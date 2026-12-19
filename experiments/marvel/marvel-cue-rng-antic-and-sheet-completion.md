@@ -1,0 +1,9 @@
+# Cue draw accounting, anticipation and texture completion
+
+Static source comparison. No new runtime route is enabled.
+
+- **Do not let a presentation cue change combat's random stream.** For one exact authored forward light-attack cue, its managed exact-name and indexed dispatch has no direct gameplay random draw at chance 1.0. The registered sample and loop behavior are not verified, nor are indirect listener or middleware effects. A native sound group can draw even with one member; a direct sound with equal nonzero pitch bounds can also draw, including after a deferred start. Reuse a verified native sample path only with the right draw behavior over its actual lifetime, not by matching a label or adding a compensating draw.
+- **Keep the typed anticipation transition and the movement gate separate.** The authored frame message writes Delivery even without a current attack. An entered horizontal pushback follows the actual ground/bypass and nonempty-impulse gates, then the live stationarity rule. The current native whole transition omits that stationarity gate. Reuse existing phase and impulse operations under the actual typed receiver; do not alias to a string, pre-poll direction or add phase gating to the event. Impact cancellation is a distinct typed result path; Blocked and Parried both matter.
+- **A converted or queued sheet is not a loaded sheet.** The selected direct-colour sheet can be copied unchanged by Xbox staging. The native owner can confirm the exact direct import synchronously, or after its existing async completion publishes successful backing; a failed job clears it. Match the result to the actual selected sheet and live load, including expected dimensions and format. Queue acceptance, indexed descriptor adoption, and a draw that silently skips missing backing are not substitutes. Do not add a second loader, new fence or extra draw to prove it.
+
+Original notes only. No builds, tests, assets or recovered source.
