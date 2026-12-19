@@ -1,0 +1,10 @@
+# Player ground query and retained resource lifetimes
+
+Static findings for the opt-in Marvel route. No scheduling, physics, or asset loading is replaced.
+
+- **The Player query has a separate live flight branch.** The base ground query uses the retained clock with its 30 ms allowance, then a toward-floor test on the actual room axis. Player checks the acting body's flight bit only when base ground is false; capability or the selected hero's flag cannot substitute. A hero-specific ground override must be admitted separately. Ordinary swap does not reset the clock on the same actor, and a freeze-frame animation can ask the question without ticking the clock.
+- **Use the live retained correction, not a fixed previous-frame snapshot.** Normal Player logic can clear it before the base clock update, and the most recent collision pass can be older than one tick. Update once in the existing Character phase with the actual body and room, or leave the route unavailable. Preserve reset ordering relative to the base animated reset; pointer reuse does not retain an old actor's clock.
+- **Typed attack identity starts before packing.** Borrow the original source row with its parser ordinal only after the whole typed catalog is validated. Stage one actual append association in the existing emitter; do not reconstruct it later from names, byte-equivalent rows or lookup order. Stock packing does not itself prove linked damage, conditional animation, projectile or resource behavior.
+- **Separate authored selection from physical sheet lifetime.** Correlate the exact selected request and its one real read to native completion. Async failure may clear backing while leaving the logical sheet marked as loaded. Retry is a distinct attempt; a delayed completion must not publish or clear newer backing. Eviction, graphics remount and backing replacement revoke the physical receipt without necessarily retiring the room's authored selection.
+
+Original notes only. No tests, builds, assets, or recovered source.
