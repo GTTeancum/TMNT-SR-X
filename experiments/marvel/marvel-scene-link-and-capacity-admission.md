@@ -1,0 +1,10 @@
+# Scene-link lifetime and native capacity admission
+
+Static source findings only. These are input and ownership constraints, not enabled gameplay.
+
+- **Remove old subscriptions at retirement, not on checkout.** Both ordinary pooled removal and scene reset can return an enemy to the pool without clearing its native scene links. Later checkout can reuse the same address in a different room. A Marvel-only channel would need immediate removal of all of that actor's occurrences in the retiring room, preserving the other channels and the order of surviving links. A focus callback that happens to call native reset is not proof the original registered again.
+- **Use the original live listener order.** The original's reverse walk starts at the initial last index and then reads the live registry. Removing an earlier entry can make a listener eligible to be visited twice. Filtering a global registry into a room bucket isn't equivalent if foreign registrations can mutate during delivery. The native random sampler has the right numeric shape; that does not establish the same cursor without the exact listeners and order.
+- **Distinguish physical capacity from a room's view.** Initial room pools can reference the same original Level-owned members. Count them once; wrong-room placeholder, capped, incomplete or mismatched rows cannot attest capacity. A room may replace its pool vector even when growth adds zero objects. Packed count, current vector length and original materialized count are therefore different observations. None alone proves the original template owner already satisfies an initialization request.
+- **Validate the actual Stage sheets.** A positively proven static nonfading sprite can use Stage drawing without a per-object Level controller. The sprite, image pieces and sheets must come from the actual retained Stage; queued loader acceptance is not completed backing, and a room graphics remount retires that evidence. An opaque object is not necessarily backed by opaque texels or an unmodified direct texture; the stock atlas may index and quantize it.
+
+No code, test or build accompanies this note.
