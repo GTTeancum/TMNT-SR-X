@@ -1,0 +1,10 @@
+# Light-attack binding and first-frame admission
+
+Static source comparison. No new gameplay path is enabled.
+
+- **Resolve the first match before checking type.** The ordered CharacterInfo list uses the final authored attack ID, clearing the legacy name lookup. The first exact catalog match is initialized and then checked for the concrete player type. A wrong-type first match is not permission to use a later duplicate. A genuine empty or unresolved link in a complete catalog differs from missing evidence; preserve list positions rather than introducing a substitute move.
+- **Separate preflight from the attack that starts.** The original reads the live combo step for the ordinary resource check, resets it on successful entry, and reads again when choosing the actual attack. A normal light attack still has authored signed cost. The native flat record also cannot express every typed damage property, including separate hurt duration by player versus non-player ownership and the original parry eligibility.
+- **Preflight capability, not frame state.** The sampled forward first frames contain only empty, audio-only, or typed antic followed by audio. Before an effect, ensure the original frame-message span and real actor subscriber will remain valid, and that each possible handler is available. Read the actual entry gates at dispatch and the per-message audio and once gates after any earlier sibling. An authored true no-op is not the same as an unbound provider.
+- **Changing a clip and replaying it are not equivalent.** Fresh ordinal install clears loop state and sets visibility before dispatch; replay dispatches before resetting visibility and preserves the once-related loop state. A genuine lookup miss can still replay. Even a loop with no fresh audio start may update sustain state, and typed antic with no current attack still writes Delivery. Do not drop those effects or use the mutable live set to recover the rest of the original frame.
+
+Original notes only. No builds, tests, assets or recovered source.
