@@ -1,0 +1,10 @@
+# Ordinary attack startup and pool ownership
+
+Static comparison only. No runtime path is enabled.
+
+- **Keep the ordinary attack constructor as the entry.** The original ordinary state sets the selected attack before calling the virtual startup. Startup then generates damage, sets up homing, and commits phase, live attack, and armor before playing the clip. The native Character path plays the clip first. An immediate first-frame transition can therefore be overwritten by native startup. A narrow product leaf at the ordinary constructor avoids altering the default scheduler; the TMNT-specific post-start Radical damage multiplier does not belong on that leaf.
+- **Do not substitute the post-clip notification.** The plain Player wrapper notifies listeners with the original incoming attack even if a synchronous frame callback changed the live attack. A qualifying enemy listener can consume shared RNG before it checks whether it can block. Omitting the event or sending a generic cue is not equivalent. Homing must use the pre-play animation as the source does, and its original time calculation is not the stock string-marker helper.
+- **Attack initialization is not asset preload.** The original ensures the Slow and Cosmic Hold effect pools in order, then initializes already-bound projectile steps; a projectile can ensure its own effect pools before ensuring the projectile pool. Native sheet preloading neither registers a pool nor guarantees its capacity, and checkout can activate an actor. The missing binding is the actual typed template and scoped pool owner, not another name lookup.
+- **Only pair rows both writers actually emit.** The cooked occurrence identifies authored input, not the object retained by live scene selection or the survivor of Stage deduplication. A typed Level controller must actually be emitted and tied to the selected Stage row. Ordinary equal-color static textures may be Stage-only; their default Level placeholder cannot authenticate a controller.
+
+These notes record implementation constraints, not an implemented path or test result.
