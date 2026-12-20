@@ -1,0 +1,51 @@
+# Target: Xbox staged sources after engine-platform.patch and prompt-t3x-source.opt-in.patch.
+diff --git a/source/anim.c b/source/anim.c
+--- a/source/anim.c
++++ b/source/anim.c
+@@ -185,5 +185,31 @@
+ }
+ 
++/* Keep drawFrame on the existing owned SheetSet descriptor. This is
++ * not an all-frame or draw-to-flush lifetime receipt. */
++bool tmnxAnimInstallVerifiedPromptSheet(AnimSet* owner, unsigned sheet,
++    bool (*verifySource)(void*, const char*, const void*, size_t),
++    bool (*verifyBacking)(void*, const C3D_Tex*), void* ctx)
++{
++	if (!owner || !owner->hdr || owner->sharesSheets || !owner->sheets ||
++	    !owner->sheetState || !owner->sheetUsed || !owner->sheetNames || !owner->strings ||
++	    sheet >= owner->hdr->sheetCount || owner->sheetState[sheet] != 0 ||
++	    !verifySource || !verifyBacking)
++		return false;
++	const uint32_t name = owner->sheetNames[sheet];
++	if (name >= owner->hdr->stringBytes || !owner->strings[name] ||
++	    !memchr(owner->strings + name, 0, owner->hdr->stringBytes - name))
++		return false;
++	C3D_Tex* const dst = &((C3D_Tex*)owner->sheets)[sheet];
++	if (dst->data ||
++	    !tmnxLoadVerifiedPromptT3x(owner->strings + name, dst,
++	        owner->sheetTop ? &owner->sheetTop[sheet] : NULL,
++	        verifySource, verifyBacking, ctx))
++		return false;
++	owner->sheetUsed[sheet] = gFrameStamp;
++	owner->sheetState[sheet] = 1;
++	return true;
++}
++
+ int animRetryFailedSheets(AnimSet* view)
+ {
+ 	int n = 0;
+diff --git a/source/anim.h b/source/anim.h
+--- a/source/anim.h
++++ b/source/anim.h
+@@ -35,4 +35,11 @@
+ // Loads all of a view's sheets now; false if any failed.
+ bool animLoadAllSheets(AnimSet* view);
++/* Only for the selected product's authenticated live texture owner.
++ * Main thread, no active decoder and no reentrant verifiers. Refuses
++ * shared aliases and previously loaded/failed slots. A successful install
++ * does not pin the texture; the caller must keep its receipt through draw. */
++bool tmnxAnimInstallVerifiedPromptSheet(AnimSet* owner, unsigned sheet,
++    bool (*verifySource)(void*, const char*, const void*, size_t),
++    bool (*verifyBacking)(void*, const C3D_Tex*), void* ctx);
+ // The sheets that failed to load (out of memory: a preload with the title card still held) tried again now; how
+ // many loaded

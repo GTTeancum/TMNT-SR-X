@@ -1,15 +1,31 @@
 #include "marvel_spawn_owner.h"
 
-MarvelSpawnStatus marvel_spawn_participant(MarvelSceneParticipants *registry,
-                                          const MarvelSpawnRequest *request, const MarvelSpawnOps *ops)
+MarvelSpawnOuterResult marvel_spawn_outer_player_gate(MarvelSceneIdentity receiver,
+                                                       MarvelSceneIdentity participant,
+                                                       const MarvelSpawnOuterOps *ops)
 {
-    if (!registry || !request || !request->participant || !ops || !ops->read_template ||
+    bool present;
+    if (!receiver || !participant || !ops || !ops->receiver_contains_player ||
+        !ops->receiver_contains_player(ops->ctx, receiver, participant, &present))
+        return MARVEL_SPAWN_OUTER_UNAVAILABLE;
+    if (present)
+        return MARVEL_SPAWN_OUTER_REJECTED;
+
+    bool ready;
+    if (!ops->can_currently_spawn ||
+        !ops->can_currently_spawn(ops->ctx, receiver, participant, &ready))
+        return MARVEL_SPAWN_OUTER_UNAVAILABLE;
+    return ready ? MARVEL_SPAWN_OUTER_READY : MARVEL_SPAWN_OUTER_REJECTED;
+}
+
+MarvelSpawnStatus marvel_spawn_participant(const MarvelSpawnRequest *request,
+                                          const MarvelSpawnOps *ops)
+{
+    if (!request || !request->participant || !ops || !ops->read_template ||
         !ops->read_live_body_list_exists || !ops->spawn_and_adopt || !ops->write_fixed_index ||
         !ops->publish_live_body || !ops->virtual_spawn_in ||
         !ops->post_spawn_body_reset_if_present || !ops->read_current_hero_index ||
-        !ops->read_live_body_count || !ops->read_live_body_at || !ops->set_raw_active ||
-        registry->count >= MARVEL_SCENE_SEATS ||
-        marvel_scene_actor_at(registry, request->participant, 0))
+        !ops->read_live_body_count || !ops->read_live_body_at || !ops->set_raw_active)
         return MARVEL_SPAWN_NOT_ADMITTED;
 
     const MarvelSpawnRequest captured = *request;

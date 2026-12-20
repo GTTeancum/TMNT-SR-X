@@ -43,6 +43,27 @@ typedef struct {
     bool (*set_raw_active)(void *, MarvelSceneIdentity, bool);
 } MarvelSpawnOps;
 
+typedef struct {
+    void *ctx;
+    /* Exact key presence in the receiving Scene, not Active Scene and
+       not 'has at least one body'. A true result may report an empty key. */
+    bool (*receiver_contains_player)(void *, MarvelSceneIdentity, MarvelSceneIdentity, bool *);
+    bool (*can_currently_spawn)(void *, MarvelSceneIdentity, MarvelSceneIdentity, bool *);
+} MarvelSpawnOuterOps;
+
+typedef enum {
+    MARVEL_SPAWN_OUTER_UNAVAILABLE,
+    MARVEL_SPAWN_OUTER_REJECTED,
+    MARVEL_SPAWN_OUTER_READY
+} MarvelSpawnOuterResult;
+
+/* Outer Scene.SpawnPlayer: call after its earlier gates and nonempty
+   GetActorTemplate(0), before choosing position or calling the inner pair.
+   Force does not bypass either of these checks. */
+MarvelSpawnOuterResult marvel_spawn_outer_player_gate(MarvelSceneIdentity receiver,
+                                                       MarvelSceneIdentity participant,
+                                                       const MarvelSpawnOuterOps *);
+
 typedef enum {
     MARVEL_SPAWN_COMPLETE,
     MARVEL_SPAWN_NOT_ADMITTED,
@@ -50,10 +71,10 @@ typedef enum {
 } MarvelSpawnStatus;
 
 /* GameInfo.SpawnPlayer inner owner, after actual Scene2d eligibility, slot-0
-   template presence, and spawn position. Outer owner broadcasts PlayerInfo
+   template presence, receiver key/readiness gate, and spawn position. Outer owner broadcasts PlayerInfo
    #17-equivalent only on COMPLETE. INCOMPLETE may contain adopted actors and
    already-fired callbacks: retain actual identities; don't retry/roll back. */
-MarvelSpawnStatus marvel_spawn_participant(MarvelSceneParticipants *registry,
-                                          const MarvelSpawnRequest *request, const MarvelSpawnOps *ops);
+MarvelSpawnStatus marvel_spawn_participant(const MarvelSpawnRequest *request,
+                                          const MarvelSpawnOps *ops);
 
 #endif
