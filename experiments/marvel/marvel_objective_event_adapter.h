@@ -20,10 +20,11 @@ typedef enum MarvelObjectiveActorKind {
 
 typedef struct MarvelObjectiveActorView {
     MarvelObjectiveActorKind kind; /* actual role/interface of this actor */
-    bool has_id,local_player,has_current_hero,has_special_instance;
+    bool has_id,local_player,has_fixed_hero_character_index,has_special_instance;
     MarvelExtId actor_id;
     MarvelExtBytes exact_object_name;
-    int32_t current_hero_index,special_instance;
+    /* Bound hero of this credited actor, never the seat's selected hero. */
+    int32_t fixed_hero_character_index,special_instance;
     const SceneObject *projectile_owner,*enemy_last_attacker;
 } MarvelObjectiveActorView;
 

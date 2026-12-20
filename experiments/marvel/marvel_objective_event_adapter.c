@@ -55,7 +55,7 @@ static MarvelObjectiveEventResult attributed(const MarvelObjectiveAdapterOps *op
         rc=read_actor(ops,s,player->enemy_last_attacker,player);
     if(rc!=MARVEL_OBJECTIVE_EVENT_TRACKED) return rc;
     return player->kind==MARVEL_OBJECTIVE_ACTOR_PLAYER&&player->local_player&&
-           player->has_current_hero&&player->current_hero_index==char_index
+           player->has_fixed_hero_character_index&&player->fixed_hero_character_index==char_index
            ?MARVEL_OBJECTIVE_EVENT_TRACKED:MARVEL_OBJECTIVE_EVENT_IGNORED;
 }
 
