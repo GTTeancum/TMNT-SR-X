@@ -6,6 +6,12 @@ Static findings. This does not wire a runtime path.
 - Resolve Team Special during the product's SetupAttacks phase before activation, from the current body's fixed hero. The native attack array is populated by name, so the existing Special pointer alone does not prove the authored attack. Binding needs the exact emitted row, its signed cost, and the current body and attack-list lifetimes.
 - A hidden prompt animation can advance without a resident texture. Hidden native frames suppress sounds, not state-affecting event callbacks. The eligible hidden update can also encounter the initial clip before either Team Special clip is selected. Qualify the authored timing and event path for every reachable clip before adopting the existing Animator call; an entry-time pack borrow alone does not do that.
 
+## Admission is not initialization
+
+- Retail looks up the first matching attack ID without initializing the other rows. It then runs that exact row's virtual initializer before the subtype check. Even a row that will fail the Player subtype check can register effect or projectile pools or initialize referenced attacks. A static wrong-class result is not permission to clear the live Special slot. Only a completed runtime resolution supplies a real null assignment; no character info leaves it untouched.
+- For the original door, require actual enrollment in the live Scene object list and the matching typed lifetime. The level's lookup list can still point at an object that has left the live list, and admission can fail at capacity. Routine exit deactivation does not retire that storage.
+- The parsed animation borrow authenticates metadata from the current DataSet generation. It does not prove that the selected frame's texture pieces are resident or retain them until the native draw queue flushes.
+
 ## Native call sites
 
 - RoomExit calls the Scene receiver after applying the exit effects and before deactivating the issuing object. The stock receiver sees only the packed record; a Marvel opt-in at that boundary needs the original enrolled exit and Scene. Reset restores position and active state without retiring the exit. Resolve target and entrance when the delay expires, while the issuing room still owns the request. Revoke active-room access at the committed focus handoff and storage access before room teardown.
