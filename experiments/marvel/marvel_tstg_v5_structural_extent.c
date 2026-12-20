@@ -1,9 +1,7 @@
-/* Optional Marvel v5 room preflight. This establishes byte extents only;
+/* Optional Marvel v5 room preflight. Byte extents and optional exact flag equality;
  * it is not a Stage loader or proof of room identity and provenance.
  * No native load or build target invokes it. */
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
+#include "marvel_tstg_v5_structural_extent.h"
 #include <limits.h>
 #include <string.h>
 #include "stage_format.h"
@@ -12,6 +10,11 @@ static uint32_t mv_le32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint16_t mv_le16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
 }
 
 static bool mv_take_size(size_t *at, size_t limit, size_t count, size_t stride)
@@ -26,7 +29,7 @@ static bool mv_take_size(size_t *at, size_t limit, size_t count, size_t stride)
  * portable to a different generation, offset, dimensions, or blob. */
 static bool marvel_tstg_v5_strip_extent(const uint8_t *bytes, size_t size,
     size_t map_at, size_t map_limit, uint16_t width, uint16_t height,
-    unsigned required, unsigned *present_out)
+    unsigned required, const uint32_t *expected_flags, unsigned *present_out)
 {
     const uint64_t cells64 = (uint64_t)width * height;
     if (!bytes || !width || !height ||
@@ -56,6 +59,7 @@ static bool marvel_tstg_v5_strip_extent(const uint8_t *bytes, size_t size,
             return false;
         /* Planes 0..4: 32 x little-endian 16-bit. Plane 5 tile IDs:
          * 32 x u8. Payload bytes are already a multiple of four. */
+        const size_t dictionary_at = at;
         if (!mv_take_size(&at, map_limit, distinct, plane == 5 ? 32u : 64u))
             return false;
 
@@ -64,6 +68,16 @@ static bool marvel_tstg_v5_strip_extent(const uint8_t *bytes, size_t size,
             const uint32_t index = (uint32_t)p[0] | ((uint32_t)p[1] << 8);
             if (index >= distinct)
                 return false;
+            if (plane == 1 && expected_flags) {
+                const size_t first = i * 32u;
+                const size_t used = cells - first < 32u ? cells - first : 32u;
+                const uint8_t *strip = bytes + dictionary_at + (size_t)index * 64u;
+                for (size_t j = 0; j < used; ++j) {
+                    const uint32_t expected = expected_flags[first + j];
+                    if (expected > UINT16_MAX || mv_le16(strip + 2u * j) != expected)
+                        return false;
+                }
+            }
         }
         present |= 1u << plane;
     }
@@ -82,11 +96,6 @@ _Static_assert(sizeof(TstgSprite) == 40, "TSTG v5 sprite");
 _Static_assert(sizeof(TstgAnim) == 36, "TSTG v5 anim");
 _Static_assert(sizeof(TstgObject) == 24, "TSTG v5 object");
 _Static_assert(sizeof(float) == 4, "TSTG v5 camera path pair");
-
-static uint16_t mv_le16(const uint8_t *p)
-{
-    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
-}
 
 
 /* Prefix table and exact string trailer have already been bounded on the
@@ -112,8 +121,8 @@ static bool mv_v5_accumulate_string_offsets(const uint8_t *file,
 /* Structure, early string extents and decoration references on the same buffer.
  * required uses native MAP_* bit positions. This Silver-room extraction
  * always requires flags; caller also requires every actual consumer plane. */
-bool marvel_tstg_v5_structural_extent(const uint8_t *file, size_t size,
-    unsigned required, unsigned *present_out)
+static bool mv_tstg_v5_extent(const uint8_t *file, size_t size,
+    unsigned required, const MarvelTstgExpectedFlags *expected, unsigned *present_out)
 {
     if (!file || size < sizeof(TstgHeader) || size > (size_t)PTRDIFF_MAX)
         return false;
@@ -128,6 +137,11 @@ bool marvel_tstg_v5_structural_extent(const uint8_t *file, size_t size,
     const uint16_t w = H16(hmWidth), h = H16(hmHeight), s = H16(hmTileSize);
     if (!w || !h || !s || w > INT16_MAX || h > INT16_MAX || s > INT16_MAX ||
         (uint64_t)w * s > INT_MAX || (uint64_t)h * s > INT_MAX)
+        return false;
+    if (expected && (!expected->rows || expected->width != w ||
+        expected->height != h || expected->scale != s ||
+        (uint64_t)expected->count != (uint64_t)w * h ||
+        expected->count > (size_t)PTRDIFF_MAX / sizeof(*expected->rows)))
         return false;
 
     size_t trailer = 0;
@@ -196,5 +210,19 @@ bool marvel_tstg_v5_structural_extent(const uint8_t *file, size_t size,
 #undef H16
 #undef H32
     return marvel_tstg_v5_strip_extent(file, size, map_at, map_limit, w, h,
-        required | (1u << 1), present_out);
+        required | (1u << 1), expected ? expected->rows : NULL, present_out);
+}
+
+/* Standalone structural path; intentionally does not compare source flags. */
+bool marvel_tstg_v5_structural_extent(const uint8_t *file, size_t size,
+    unsigned required, unsigned *present_out)
+{
+    return mv_tstg_v5_extent(file, size, required, NULL, present_out);
+}
+bool marvel_tstg_v5_verify_flag_values(const uint8_t *file, size_t size,
+    unsigned required, const MarvelTstgExpectedFlags *expected,
+    unsigned *present_out)
+{
+    return expected &&
+        mv_tstg_v5_extent(file, size, required, expected, present_out);
 }
