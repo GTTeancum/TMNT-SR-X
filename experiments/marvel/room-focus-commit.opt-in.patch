@@ -1,0 +1,38 @@
+# Optional product focus callback. Native callers keep using stageRoomsSwitch.
+diff --git a/source/stageroom.c b/source/stageroom.c
+--- a/source/stageroom.c
++++ b/source/stageroom.c
+@@ -71,7 +71,10 @@
+-void stageRoomsSwitch(Scene* from, Scene* to, Vec3 entrancePos)
++void stageRoomsSwitchWithFocusCommit(Scene* from, Scene* to, Vec3 entrancePos,
++                                    StageRoomsFocusCommit commit, void* ctx)
+ {
+ 	// Scene2d.SwitchToScene
+ 	sceneLoseFocus(from);
+ 	from->switchingScene = false;
++	if (commit)
++		commit(ctx, from, to);
+ 	sceneRegainFocus(to); // (GameInfo's randomized FX sequences go on where they were: they're the game's, fx.c)
+ 	// GameInfo.DetectCutsceneSpawnAtEntrance: a cutscene starting with the room, else the one opening the camera
+@@ -93,3 +96,8 @@
+ 		cameraSnapToClosestWaypoint(to->camera, to->spawnPoints[0].x, to->spawnPoints[0].y);
+ 	sceneFaderStop(to, 0.3f, to->faderColor);
+ }
++
++void stageRoomsSwitch(Scene* from, Scene* to, Vec3 entrancePos)
++{
++	stageRoomsSwitchWithFocusCommit(from, to, entrancePos, NULL, NULL);
++}
+diff --git a/source/stageroom.h b/source/stageroom.h
+--- a/source/stageroom.h
++++ b/source/stageroom.h
+@@ -29,3 +29,9 @@
+ // cutscene (one that starts with it, or the one in the camera block around the entrance at entrancePos) or at its
+ // spawn point, the camera snapped to the spawn point and the fade in. The player must be out of `from` already.
+ void stageRoomsSwitch(Scene* from, Scene* to, Vec3 entrancePos);
++/* Product owner prequalifies the destination. This is the logical Scene
++ * handoff, after old LoseFocus and before new RegainFocus. A failed bind
++ * must revoke product dispatch, not try to undo the native switch. */
++typedef void (*StageRoomsFocusCommit)(void* ctx, Scene* from, Scene* to);
++void stageRoomsSwitchWithFocusCommit(Scene* from, Scene* to, Vec3 entrancePos,
++                                    StageRoomsFocusCommit commit, void* ctx);
