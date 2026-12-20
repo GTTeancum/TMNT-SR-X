@@ -58,10 +58,13 @@ typedef struct MarvelPartnerOps {
     bool (*play_common_swap_sound)(void *);
     bool (*play_partner_ko_sound)(void *,MarvelPartnerIdentity actor);
     bool (*activate)(void *,MarvelPartnerIdentity entrant,MarvelPartnerIdentity old_hero,MarvelPartnerIdentity target,MarvelTeamHelp);
-    /* Live scene HUD: absent/non-MainHUD performs true no-op. #77 is a
-     * targeted self-message with sendOverNetwork/reliable both true, letting
-     * the existing message adapter gate actual transport. */
-    bool (*notify_main_hud)(void *,MarvelPartnerIdentity scene,MarvelPartnerIdentity seat);
+    /* Resolve the supplied Scene's live HUD. Genuine non-MainHUD is a
+     * no-op. Once an actual MainHUD is retained, read outgoing's live
+     * nullable PlayerInfo and invoke that HUD. Unavailable is failure. */
+    bool (*notify_live_main_hud_after_switch)(void *,MarvelPartnerIdentity scene,
+                                              MarvelPartnerIdentity outgoing);
+    /* #77: targeted self-message, sendOverNetwork/reliable both true;
+     * the real message adapter gates transport. */
     bool (*send_owner_77)(void *,MarvelPartnerIdentity actor,int index);
     bool (*read_action)(void *,MarvelPartnerIdentity actor,MarvelPartnerActionField,MarvelPartnerActionView *);
     bool (*read_flight_floor_offset)(void *,float *);

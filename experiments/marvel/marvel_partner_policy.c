@@ -82,7 +82,8 @@ bool marvel_partner_switch(const MarvelPartnerOps *o,MarvelPartnerIdentity old,i
     }
     MarvelPartnerActorView outgoing={0};
     if (!view(o,old,&outgoing)||
-        (outgoing.scene&&(!o->notify_main_hud||!o->notify_main_hud(o->ctx,outgoing.scene,s.seat)))||
+        (outgoing.scene&&(!o->notify_live_main_hud_after_switch||
+         !o->notify_live_main_hud_after_switch(o->ctx,outgoing.scene,old)))||
         !view(o,old,&outgoing)) return false;
     return outgoing.remote_role!=ROLE_SEND_HERO_SWITCH||
            (o->send_owner_77&&o->send_owner_77(o->ctx,old,index));
