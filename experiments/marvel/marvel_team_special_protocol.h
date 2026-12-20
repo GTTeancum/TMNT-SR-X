@@ -49,7 +49,9 @@ typedef struct {
     void (*send)(void *, Scene *, SceneObject *, int, const MarvelTeamMsg *, bool, bool);
     int32_t (*next_stock_random_int)(void *);
     void (*clear_special_release_buffer)(void *, void *actor);
-    bool (*start_special)(void *, void *actor, bool team);
+    /* Completion is distinct from gameplay acceptance. False may follow
+     * effects already emitted; it does not authorize cleanup or replay. */
+    bool (*start_special)(void *, void *actor, bool team, bool *accepted);
     void (*stop_special_hold_without_cancel)(void *, void *actor);
     /* Source-ordered initiator-only receipt after real StartSpecial succeeds. Optional
      * when audio is outside scope; carries real ordered IDs and shared RNG (no new RNG). */
@@ -87,16 +89,25 @@ static inline bool marvel_ts_announce_after_valid_hold(MarvelTeamOwner *o, const
     *o->ready = true;    /* after synchronous 85 fanout, exactly like UpdateSpecialHold */
     return true;
 }
-static inline bool marvel_ts_dispatch_accepted_release(MarvelTeamOwner *o, const MarvelTeamOps *ops)
+/* True means the decision completed. requested_or_started is false for a
+ * genuine solo decline; true for either a sent request or a completed start. */
+static inline bool marvel_ts_dispatch_accepted_release(MarvelTeamOwner *o,
+    const MarvelTeamOps *ops, bool *requested_or_started)
 {
-    if (!marvel_ts_owner_valid(o) || !ops || *o->released) return false;
+    if (!requested_or_started || !marvel_ts_owner_valid(o) || !ops || *o->released)
+        return false;
     if (*o->ready && o->waiting->count > 1) {
         if (!ops->send) return false;
         const MarvelTeamMsg msg = {.player_info = o->self.player_info};
         marvel_ts_send(o, ops, MARVEL_TS_REQUEST_EXECUTE, &msg, true, true);
-        return true;     /* request, not confirmed start */
+        *requested_or_started=true; /* request, not confirmed start */
+        return true;
     }
-    return ops->start_special && ops->start_special(ops->ctx, o->actor, false);
+    bool accepted=false;
+    if (!ops->start_special || !ops->start_special(ops->ctx, o->actor, false, &accepted))
+        return false;
+    *requested_or_started=accepted;
+    return true;
 }
 static inline bool marvel_ts_send_cancel(MarvelTeamOwner *o, const MarvelTeamOps *ops, bool solo_start)
 {
@@ -110,21 +121,31 @@ static inline bool marvel_ts_send_cancel(MarvelTeamOwner *o, const MarvelTeamOps
     return true;
 }
 
-static inline bool marvel_ts_handle_player_event(MarvelTeamOwner *o, const MarvelTeamOps *ops,
+typedef enum {
+    MARVEL_TS_EVENT_UNHANDLED,
+    MARVEL_TS_EVENT_COMPLETE,
+    MARVEL_TS_EVENT_INCOMPLETE
+} MarvelTeamEventResult;
+
+/* Call only on the admitted typed message path. Only UNHANDLED permits
+ * native fallback; INCOMPLETE may have emitted effects and is not replayable. */
+static inline MarvelTeamEventResult marvel_ts_handle_player_event(MarvelTeamOwner *o, const MarvelTeamOps *ops,
     int message, const MarvelTeamIdentity *sender, const MarvelTeamMsg *msg)
 {
-    if (!marvel_ts_owner_valid(o) || !ops) return false;
+    if (message < MARVEL_TS_READY || message > MARVEL_TS_EXECUTE)
+        return MARVEL_TS_EVENT_UNHANDLED;
+    if (!marvel_ts_owner_valid(o) || !ops) return MARVEL_TS_EVENT_INCOMPLETE;
     /* A non-null sender here means an actual admitted Player in same scene. 86 does
      * not require a Player sender in stock; its typed payload is independently validated. */
     const bool same_object = sender && sender->object == o->self.object;
     switch (message) {
     case MARVEL_TS_READY: {
-        if (!sender || !sender->object || !sender->player_info) return false;
+        if (!sender || !sender->object || !sender->player_info) return MARVEL_TS_EVENT_INCOMPLETE;
         const bool coordinator = !o->network_connected ? o->self.is_local_host_info :
             (o->self.is_network_player && o->self.network_uid_is_host);
         const int found = marvel_ts_find(o->waiting, sender->player_id);
         if ((coordinator && !ops->send) ||
-            (found < 0 && o->waiting->count == o->waiting->capacity)) return false;
+            (found < 0 && o->waiting->count == o->waiting->capacity)) return MARVEL_TS_EVENT_INCOMPLETE;
         if (found < 0) o->waiting->bytes[o->waiting->count++] = sender->player_id;
         if (same_object) *o->held = true;
         if (coordinator) {
@@ -132,17 +153,17 @@ static inline bool marvel_ts_handle_player_event(MarvelTeamOwner *o, const Marve
             memcpy(response.ids, o->waiting->bytes, response.count);
             marvel_ts_send(o, ops, MARVEL_TS_SYNC_WAITING, &response, true, true);
         }
-        return true;
+        return MARVEL_TS_EVENT_COMPLETE;
     }
     case MARVEL_TS_SYNC_WAITING:
-        if (!msg || msg->count > o->waiting->capacity) return false;
+        if (!msg || msg->count > o->waiting->capacity) return MARVEL_TS_EVENT_INCOMPLETE;
         o->waiting->count = 0;                  /* Clear then AddRange, preserve order */
         memcpy(o->waiting->bytes, msg->ids, msg->count);
         o->waiting->count = msg->count;
-        return true;
+        return MARVEL_TS_EVENT_COMPLETE;
     case MARVEL_TS_CANCEL: {
         if (!sender || !sender->object || !sender->player_info ||
-            !ops->clear_special_release_buffer) return false;
+            !ops->clear_special_release_buffer) return MARVEL_TS_EVENT_INCOMPLETE;
         ops->clear_special_release_buffer(ops->ctx, o->actor);
         *o->released = true;
         *o->ready = false;
@@ -154,23 +175,23 @@ static inline bool marvel_ts_handle_player_event(MarvelTeamOwner *o, const Marve
             --o->waiting->count;
         }
         if (same_object) *o->held = false;
-        return true;
+        return MARVEL_TS_EVENT_COMPLETE;
     }
     case MARVEL_TS_REQUEST_EXECUTE: {
-        if (!sender || !sender->object) return false;
+        if (!sender || !sender->object) return MARVEL_TS_EVENT_INCOMPLETE;
         const bool coordinator = o->self.is_local_host_info &&
             (!o->network_connected || !o->self.is_network_player || o->self.network_uid_is_host);
-        if (!coordinator || !o->active) return true;
-        if (!ops->send || !ops->next_stock_random_int) return false;
+        if (!coordinator || !o->active) return MARVEL_TS_EVENT_COMPLETE;
+        if (!ops->send || !ops->next_stock_random_int) return MARVEL_TS_EVENT_INCOMPLETE;
         const int32_t rng = ops->next_stock_random_int(ops->ctx);
         MarvelTeamMsg response = {.count = o->waiting->count, .random_value = rng};
         memcpy(response.ids, o->waiting->bytes, response.count);
         marvel_ts_send(o, ops, MARVEL_TS_EXECUTE, &response, true, true);
-        return true;
+        return MARVEL_TS_EVENT_COMPLETE;
     }
     case MARVEL_TS_EXECUTE: {
         if (!sender || !sender->object || !msg ||
-            msg->count > o->activated->capacity) return false;
+            msg->count > o->activated->capacity) return MARVEL_TS_EVENT_INCOMPLETE;
         /* Retail clears/replaces these BEFORE filtering sender or release latch. */
         o->waiting->count = 0;
         o->activated->count = 0;
@@ -180,24 +201,32 @@ static inline bool marvel_ts_handle_player_event(MarvelTeamOwner *o, const Marve
          * Offline and connected-local callers both require local host PlayerInfo. */
         const bool sender_ok = o->network_connected && sender->is_network_player ?
             sender->network_uid_is_host : sender->is_local_host_info;
-        if (!sender_ok || *o->released) return true;
-        if (!ops->clear_special_release_buffer || !ops->start_special ||
-            !ops->stop_special_hold_without_cancel) return false;
+        if (!sender_ok || *o->released) return MARVEL_TS_EVENT_COMPLETE;
+        if (!ops->clear_special_release_buffer) return MARVEL_TS_EVENT_INCOMPLETE;
         ops->clear_special_release_buffer(ops->ctx, o->actor);
         *o->released = true;
-        const bool team = o->activated->count > 1;
-        if (!*o->ready || o->ko || marvel_ts_find(o->activated, o->self.player_id) < 0 ||
-            !ops->start_special(ops->ctx, o->actor, team)) {
+        if (!*o->ready || o->ko || marvel_ts_find(o->activated, o->self.player_id) < 0) {
+            if (!ops->stop_special_hold_without_cancel) return MARVEL_TS_EVENT_INCOMPLETE;
             ops->stop_special_hold_without_cancel(ops->ctx, o->actor);
-            return true;
+            return MARVEL_TS_EVENT_COMPLETE;
+        }
+        const bool team = o->activated->count > 1;
+        bool accepted=false;
+        if (!ops->start_special ||
+            !ops->start_special(ops->ctx, o->actor, team, &accepted))
+            return MARVEL_TS_EVENT_INCOMPLETE;
+        if (!accepted) {
+            if (!ops->stop_special_hold_without_cancel) return MARVEL_TS_EVENT_INCOMPLETE;
+            ops->stop_special_hold_without_cancel(ops->ctx, o->actor);
+            return MARVEL_TS_EVENT_COMPLETE;
         }
         if (team && same_object && ops->accepted_team_activation)
             ops->accepted_team_activation(ops->ctx, o->actor, msg);
         *o->ready = false;
-        return true;
+        return MARVEL_TS_EVENT_COMPLETE;
     }
     default:
-        return false;           /* keep original native Player event handling */
+        return MARVEL_TS_EVENT_UNHANDLED;
     }
 }
 #endif
