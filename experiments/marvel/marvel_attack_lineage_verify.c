@@ -114,3 +114,29 @@ MarvelAttackLineageResult marvel_attack_lineage_verify_row(const MarvelAttackLin
     if(result==MARVEL_ATTACK_LINEAGE_OK) *out=occurrence.source;
     return result;
 }
+
+MarvelAttackLineageResult marvel_attack_lineage_player_cost(const MarvelAttackLineageMount *m,
+    const MarvelCookedAttackCatalog *catalog,MarvelCookedGuid fixed_attack_id,
+    size_t emitted_ordinal,const void *actual_native_row,MarvelCookedPlayerAttackCost *out)
+{
+    if(!m||!catalog||!catalog->source.data||!catalog->occurrences||!out)
+        return MARVEL_ATTACK_LINEAGE_UNAVAILABLE;
+    if(m->catalog!=catalog||m->source_rows!=catalog->count)
+        return MARVEL_ATTACK_LINEAGE_REJECTED;
+
+    MarvelAttackEmissionObservation edge;
+    const MarvelAttackLineageResult found=marvel_attack_lineage_verify_occurrence(
+        m,emitted_ordinal,actual_native_row,&edge);
+    if(found!=MARVEL_ATTACK_LINEAGE_OK)
+        return found;
+    const MarvelCookedAttackOccurrence *a=&catalog->occurrences[edge.source_ordinal];
+    if(a->source_ordinal!=edge.source_ordinal||
+        a->row.kind!=MARVEL_ATTACK_PLAYER||edge.source.authored_class!=MARVEL_ATTACK_PLAYER||
+        memcmp(a->row.id.identity,edge.source.final_id.identity,sizeof a->row.id.identity)||
+        memcmp(a->row.id.identity,fixed_attack_id.identity,sizeof a->row.id.identity))
+        return MARVEL_ATTACK_LINEAGE_REJECTED;
+
+    *out=(MarvelCookedPlayerAttackCost){.source_ordinal=edge.source_ordinal,
+        .energy=a->row.tail.player.energy};
+    return MARVEL_ATTACK_LINEAGE_OK;
+}

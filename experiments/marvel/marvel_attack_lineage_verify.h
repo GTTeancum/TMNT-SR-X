@@ -83,4 +83,12 @@ MarvelAttackLineageResult marvel_attack_lineage_verify_row(const MarvelAttackLin
 MarvelAttackLineageResult marvel_attack_lineage_verify_occurrence(const MarvelAttackLineageMount *,
     size_t emitted_ordinal,const void *actual_native_row,MarvelAttackEmissionObservation *);
 
+/* Bind a cost to the exact loaded row and original fixed body's final
+ * authored attack ID. This route requires that the emitter's catalog
+ * identity is the accepted ordered C catalog itself. No live attachment,
+ * readiness check, Init effects or resource debit; output only on OK. */
+MarvelAttackLineageResult marvel_attack_lineage_player_cost(const MarvelAttackLineageMount *,
+    const MarvelCookedAttackCatalog *,MarvelCookedGuid fixed_attack_id,
+    size_t emitted_ordinal,const void *actual_native_row,MarvelCookedPlayerAttackCost *);
+
 #endif
