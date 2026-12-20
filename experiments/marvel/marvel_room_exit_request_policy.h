@@ -20,7 +20,10 @@ typedef enum {
 static inline MarvelRoomExitTargetKind marvel_room_exit_target_kind(MarvelRoomExitTarget target)
 {
     if (!target.available) return MARVEL_ROOM_TARGET_UNAVAILABLE;
-    if (!target.present) return MARVEL_ROOM_TARGET_NULL;
+    if (!target.present) {
+        /* A null source string cannot carry a nonempty byte extent. */
+        return target.text.size ? MARVEL_ROOM_TARGET_UNAVAILABLE : MARVEL_ROOM_TARGET_NULL;
+    }
     if (!target.text.size) return MARVEL_ROOM_TARGET_EMPTY;
     return target.text.data ? MARVEL_ROOM_TARGET_PATH : MARVEL_ROOM_TARGET_UNAVAILABLE;
 }
