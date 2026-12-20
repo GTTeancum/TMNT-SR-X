@@ -217,3 +217,37 @@ bool marvel_cooked_stage_challenge_attack_at(const MarvelCookedStageChallenge *s
     *out=a;
     return true;
 }
+
+typedef struct StageOccurrencePending {
+    size_t wanted;
+    bool found;
+    MarvelCookedStageOccurrence value;
+} StageOccurrencePending;
+
+static bool capture_stage_occurrence(void *ctx, size_t ordinal,
+                                     const MarvelCookedStageRow *row)
+{
+    StageOccurrencePending *p = ctx;
+    if (ordinal == p->wanted) {
+        p->value = (MarvelCookedStageOccurrence){.source_ordinal=ordinal,.row=*row};
+        p->found = true;
+    }
+    return true;
+}
+
+MarvelCookedStageListResult marvel_cooked_stage_list_occurrence_at(
+    MarvelCookedBytes bytes, size_t source_ordinal, MarvelCookedStageOccurrence *out,
+    MarvelCookedStageListIssue *issue)
+{
+    if (!out) {
+        if (issue) *issue = (MarvelCookedStageListIssue){0};
+        return MARVEL_STAGE_LIST_MALFORMED;
+    }
+    StageOccurrencePending p = {.wanted=source_ordinal};
+    const MarvelCookedStageListOps ops = {.ctx=&p,.stage=capture_stage_occurrence};
+    MarvelCookedStageListResult result = marvel_cooked_stage_list_read(bytes,&ops,issue);
+    if (result != MARVEL_STAGE_LIST_OK) return result;
+    if (!p.found) return MARVEL_STAGE_LIST_NOT_FOUND;
+    *out = p.value;
+    return MARVEL_STAGE_LIST_OK;
+}

@@ -64,4 +64,17 @@ bool marvel_cooked_stage_room_at(const MarvelCookedStageRow *,size_t,MarvelCooke
 bool marvel_cooked_stage_challenge_attack_at(const MarvelCookedStageChallenge *,size_t,MarvelCookedStageAttackRef *);
 bool marvel_cooked_stage_challenge_target_at(const MarvelCookedStageChallenge *,size_t,MarvelCookedBytes *);
 
+
+typedef struct MarvelCookedStageOccurrence {
+    size_t source_ordinal; /* original index in this serialized StageList */
+    MarvelCookedStageRow row; /* borrows the immutable cooked payload */
+} MarvelCookedStageOccurrence;
+
+/* Raw ordinal only, not StageID/name resolution or live filtered index.
+ * Publishes only after whole supported parse reaches exact EOF.
+ * Out and issue must not alias each other or the immutable input. */
+MarvelCookedStageListResult marvel_cooked_stage_list_occurrence_at(
+    MarvelCookedBytes, size_t source_ordinal, MarvelCookedStageOccurrence *,
+    MarvelCookedStageListIssue *);
+
 #endif
