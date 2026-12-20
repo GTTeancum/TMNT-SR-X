@@ -1,0 +1,6 @@
+# Attack debit and retained-tip conditions
+
+Static findings; no gameplay or draw path is enabled by these notes.
+
+- **Energy result:** A real denied debit and an unavailable debit adapter are not interchangeable. The original dodge and parry branches continue with their respective actions after a real denial; a port that cannot obtain the debit outcome must not invent that continuation. Conversely, a real denial can emit synchronous feedback, so a subsequent live read cannot use a snapshot taken before debit. The existing fixed-hero energy helper distinguishes availability from acceptance. The signed cost change alone does not wire this contract.
+- **Retained tip padding:** With exact rebased endpoints within the verified retained-tip rectangle window, both native samplers can stay within authored texels on the padded backing. The linear sampler's second neighbor still lands inside the authored atlas in that scope. This proof is conditional on the actual piece's endpoints and does not apply to arbitrary active rope slices. Keep outline, blend, edge coverage, and source material independent from the padding proof. No texture copy or alternate sampler is warranted for the qualified case.
