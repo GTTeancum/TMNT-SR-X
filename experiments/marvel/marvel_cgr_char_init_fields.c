@@ -3,12 +3,13 @@
 #include <math.h>
 #include <string.h>
 
-enum { CGR_INIT_BOX = 1, CGR_INIT_MAX_HP = 2, CGR_INIT_PUSHBACK = 4 };
+enum { CGR_INIT_BOX = 1, CGR_INIT_MAX_HP = 2, CGR_INIT_PUSHBACK = 4, CGR_INIT_FACING = 8 };
 
 typedef struct {
     BodyBox box;
     int max_hp;
     float pushback;
+    bool face_right_on_start;
     unsigned seen;
 } Fields;
 
@@ -41,20 +42,34 @@ static bool project(void *ctx, const MarvelCookedRoleField *f)
             return false;
         at->pushback = f->value.floatv[0];
         at->seen |= CGR_INIT_PUSHBACK;
+    } else if (!strcmp(f->owner,"AnimatedGameObject") && !strcmp(f->name,"FaceRightOnStart")) {
+        if ((at->seen & CGR_INIT_FACING) || f->kind != MARVEL_ROLE_BOOL || f->width != 1)
+            return false;
+        at->face_right_on_start = f->value.flag;
+        at->seen |= CGR_INIT_FACING;
     }
     return true;
 }
 
-bool marvel_cgr_project_char_init_fields(MarvelCookedBytes bytes, CharClass *cls)
+bool marvel_cgr_project_char_init_fields_with_facing(MarvelCookedBytes bytes,
+                                                      CharClass *cls, bool *face_right_on_start)
 {
     Fields fields = {0};
     MarvelCookedObjectPrefix prefix;
+    const unsigned class_fields = CGR_INIT_BOX|CGR_INIT_MAX_HP|CGR_INIT_PUSHBACK;
+    const unsigned needed = class_fields | (face_right_on_start ? CGR_INIT_FACING : 0);
     if (!cls || !marvel_cooked_cosmic_ghost_rider_template_read(bytes,&prefix,project,&fields) ||
-        fields.seen != (CGR_INIT_BOX|CGR_INIT_MAX_HP|CGR_INIT_PUSHBACK))
+        (fields.seen & needed) != needed)
         return false;
 
     cls->collisionBox = fields.box;
     cls->maxHP = fields.max_hp;
     cls->pushbackSpeedFactor = fields.pushback;
+    if (face_right_on_start) *face_right_on_start = fields.face_right_on_start;
     return true;
+}
+
+bool marvel_cgr_project_char_init_fields(MarvelCookedBytes bytes, CharClass *cls)
+{
+    return marvel_cgr_project_char_init_fields_with_facing(bytes,cls,NULL);
 }
