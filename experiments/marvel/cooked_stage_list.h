@@ -77,4 +77,17 @@ MarvelCookedStageListResult marvel_cooked_stage_list_occurrence_at(
     MarvelCookedBytes, size_t source_ordinal, MarvelCookedStageOccurrence *,
     MarvelCookedStageListIssue *);
 
+typedef struct MarvelCookedStageRoomCandidate {
+    size_t compact_ordinal;
+    MarvelCookedBytes key; /* unchanged, borrowed raw room key */
+} MarvelCookedStageRoomCandidate;
+
+/* From an accepted immutable occurrence, count preceding nonempty keys.
+ * Empty or out-of-range raw positions have no candidate. This does not
+ * attest a loaded Scene or a successful Active transition. On failure,
+ * out is unchanged; it must not alias the occurrence or its payload. */
+MarvelCookedStageListResult marvel_cooked_stage_room_candidate_at(
+    const MarvelCookedStageOccurrence *, size_t raw_room_ordinal,
+    MarvelCookedStageRoomCandidate *);
+
 #endif

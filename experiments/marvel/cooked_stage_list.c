@@ -251,3 +251,32 @@ MarvelCookedStageListResult marvel_cooked_stage_list_occurrence_at(
     *out = p.value;
     return MARVEL_STAGE_LIST_OK;
 }
+
+MarvelCookedStageListResult marvel_cooked_stage_room_candidate_at(
+    const MarvelCookedStageOccurrence *stage, size_t raw_room_ordinal,
+    MarvelCookedStageRoomCandidate *out)
+{
+    if (!stage || !out || !stage->row.rooms.data ||
+        stage->row.room_count > (size_t)INT32_MAX ||
+        stage->row.room_count > stage->row.rooms.size)
+        return MARVEL_STAGE_LIST_MALFORMED;
+    MarvelCookedReader reader={stage->row.rooms,0};
+    MarvelCookedStageRoomCandidate pending={0};
+    size_t compact=0;
+    bool found=false;
+    for (size_t i=0;i<stage->row.room_count;++i) {
+        MarvelCookedBytes key;
+        if (!marvel_cooked_string(&reader,&key))
+            return MARVEL_STAGE_LIST_MALFORMED;
+        if (!key.size) continue;
+        if (i==raw_room_ordinal) {
+            pending=(MarvelCookedStageRoomCandidate){.compact_ordinal=compact,.key=key};
+            found=true;
+        }
+        ++compact;
+    }
+    if (reader.at!=stage->row.rooms.size) return MARVEL_STAGE_LIST_MALFORMED;
+    if (!found) return MARVEL_STAGE_LIST_NOT_FOUND;
+    *out=pending;
+    return MARVEL_STAGE_LIST_OK;
+}
