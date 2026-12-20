@@ -1,0 +1,29 @@
+diff --git a/tools/level_format.py b/tools/level_format.py
+--- a/tools/level_format.py
++++ b/tools/level_format.py
+@@ -2100,3 +2100,5 @@
+-def pack(fields, values, attack_index):
+-    """values: dict json-key -> value (keys starting with @ are computed). Returns bytes."""
++def pack(fields, values, attack_index, *, resolve_attack=None):
++    """Pack a native row. The optional typed resolver sees the field key, its
++    presence and raw value, and returns an absolute ordinal or explicit -1.
++    An unsupported or unmapped typed reference must raise, not return -1."""
+     out = b""
+@@ -2112,8 +2114,15 @@
+         elif t == "attack":
+-            out += struct.pack("<i", attack_index.get(v, -1) if v else -1)
++            if resolve_attack is None:
++                ordinal = attack_index.get(v, -1) if v else -1
++            else:
++                ordinal = resolve_attack(key, key in values, v)
++                if type(ordinal) is not int or not -1 <= ordinal <= 0x7fffffff:
++                    raise ValueError(f"{key}: invalid typed attack ordinal")
++            out += struct.pack("<i", ordinal)
+         elif t.startswith("arr:"):
+             _, sub, n = t.split(":")
+             v = v or []
+             assert len(v) <= int(n), f"{name}: too many ({len(v)})"
+             for i in range(int(n)):
+-                out += pack(SUBSTRUCTS[sub], v[i] if i < len(v) else {}, attack_index)
++                out += pack(SUBSTRUCTS[sub], v[i] if i < len(v) else {}, attack_index,
++                            resolve_attack=resolve_attack if i < len(v) else None)
