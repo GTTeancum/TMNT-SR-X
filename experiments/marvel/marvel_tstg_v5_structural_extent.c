@@ -109,7 +109,7 @@ static bool mv_v5_accumulate_string_offsets(const uint8_t *file,
     return true;
 }
 
-/* Structure and named early string extents only, on the same measured buffer.
+/* Structure, early string extents and decoration references on the same buffer.
  * required uses native MAP_* bit positions. This Silver-room extraction
  * always requires flags; caller also requires every actual consumer plane. */
 bool marvel_tstg_v5_structural_extent(const uint8_t *file, size_t size,
@@ -145,12 +145,16 @@ bool marvel_tstg_v5_structural_extent(const uint8_t *file, size_t size,
     if (!mv_take_size(&map_at, map_limit, tstgSheetTables(&sheets), 1))
         return false;
     const size_t priority_at = map_at;
-    if (!mv_take_size(&map_at, map_limit, H16(priorityCount), sizeof(TstgPriority)) ||
-        !mv_take_size(&map_at, map_limit, H16(animSetCount), sizeof(uint32_t)) ||
+    if (!mv_take_size(&map_at, map_limit, H16(priorityCount), sizeof(TstgPriority)))
+        return false;
+    const size_t anim_set_at = map_at;
+    if (!mv_take_size(&map_at, map_limit, H16(animSetCount), sizeof(uint32_t)) ||
         !mv_take_size(&map_at, map_limit, H32(imageCount), sizeof(TstgImage)) ||
         !mv_take_size(&map_at, map_limit, H32(pieceCount), sizeof(TanmPiece)) ||
-        !mv_take_size(&map_at, map_limit, H32(spriteCount), sizeof(TstgSprite)) ||
-        !mv_take_size(&map_at, map_limit, H32(animCount), sizeof(TstgAnim)))
+        !mv_take_size(&map_at, map_limit, H32(spriteCount), sizeof(TstgSprite)))
+        return false;
+    const size_t anim_at = map_at;
+    if (!mv_take_size(&map_at, map_limit, H32(animCount), sizeof(TstgAnim)))
         return false;
     const size_t object_at = map_at;
     if (!mv_take_size(&map_at, map_limit, H32(objectCount), sizeof(TstgObject)))
@@ -169,6 +173,24 @@ bool marvel_tstg_v5_structural_extent(const uint8_t *file, size_t size,
             sizeof(TstgObject), offsetof(TstgObject, type),
             strings_at, string_bytes, &any, &maximum))
         return false;
+    const uint16_t set_count = H16(animSetCount);
+    const uint16_t priority_count = H16(priorityCount);
+    const uint32_t anim_count = H32(animCount);
+    for (uint32_t i = 0; i < anim_count; ++i) {
+        /* Both fixed table spans were checked above against map_limit. */
+        const size_t row = anim_at + (size_t)i * sizeof(TstgAnim);
+        const uint16_t set = mv_le16(file + row + offsetof(TstgAnim, set));
+        const uint8_t priority = file[row + offsetof(TstgAnim, priority)];
+        if (set >= set_count || priority >= priority_count)
+            return false;
+        const size_t set_name = anim_set_at + (size_t)set * sizeof(uint32_t);
+        if (!mv_v5_accumulate_string_offsets(file, row, 1,
+                sizeof(TstgAnim), offsetof(TstgAnim, anim),
+                strings_at, string_bytes, &any, &maximum) ||
+            !mv_v5_accumulate_string_offsets(file, set_name, 1,
+                sizeof(uint32_t), 0, strings_at, string_bytes, &any, &maximum))
+            return false;
+    }
     if (any && !memchr(file + strings_at + maximum, 0, string_bytes - maximum))
         return false;
 #undef H16
