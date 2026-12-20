@@ -9,7 +9,7 @@ typedef struct {
 
 typedef struct {
     MarvelSceneIdentity participant;
-    int32_t player_id;
+    int32_t player_id; /* caller metadata, not the live publication sort key */
     MarvelSpawnPoint position;
     bool at_spawn_point; /* passed through to Player.SpawnIn; not the force flag */
     bool forced;
@@ -23,7 +23,16 @@ typedef struct {
     /* Native pool/materializer performs actual object admission (not the
        Scene.players append), native reset and load/JustSpawned services. */
     bool (*spawn_and_adopt)(void *, MarvelSceneIdentity, MarvelSpawnPoint, MarvelSceneIdentity *);
+    /* Re-resolve the active scene for each ContainsKey query. Success
+       with false is a real absent key, not an unavailable owner. */
+    bool (*read_live_body_list_exists)(void *, MarvelSceneIdentity, bool *);
     bool (*write_fixed_index)(void *, MarvelSceneIdentity, unsigned);
+    /* Resolve the live active Scene again after pool callbacks. Use the
+       earlier branch and fixed index, never recompute either. Append to
+       the live list on the existing branch, or publish/sort the new key
+       using live PlayerID on the new branch. A bounded owner which cannot
+       represent a changed list returns false, with no rollback or retry. */
+    bool (*publish_live_body)(void *, MarvelSceneIdentity, MarvelSceneIdentity, unsigned, bool);
     bool (*virtual_spawn_in)(void *, MarvelSceneIdentity, const MarvelSpawnRequest *);
     bool (*post_spawn_body_reset_if_present)(void *, MarvelSceneIdentity);
     bool (*read_current_hero_index)(void *, MarvelSceneIdentity, unsigned *);
