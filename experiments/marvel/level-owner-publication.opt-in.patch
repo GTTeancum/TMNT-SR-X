@@ -1,0 +1,91 @@
+# Target: Xbox staged after engine-platform, local-coop and level-decoded-admission patches.
+# Independent of the optional focus callback. Product supplies the observer/context.
+# Enrollment still requires the product loader observer; no caller is installed here.
+diff --git a/source/game.c b/source/game.c
+--- a/source/game.c
++++ b/source/game.c
+@@ -5303,4 +5303,7 @@
+                                     const TmnxLocalParty* party,
+-                                    bool (*admitLevel)(void*, const char*, const void*, size_t), void* admitCtx)
++                                    bool (*admitLevel)(void*, const char*, const void*, size_t), void* admitCtx,
++                                    const GameRunProductLevelHooks* lifecycle)
+ {
++	if (lifecycle && (!admitLevel || !lifecycle->publish || !lifecycle->revoke))
++		return false;
+ 	gStory = story != NULL;
+@@ -5433,4 +5436,5 @@
+ 			completionReset(&completionHUD);
+ 			consoleClear();
++			if (lifecycle) lifecycle->revoke(admitCtx);
+ 			freeRooms(); // (also those of a level that failed to load partway)
+ 			if (loaded || stageLoaded)
+@@ -5454,4 +5458,5 @@
+ 				blobSize = blob ? gReadLevelSize : 0;
+ 				if (admitLevel && (!blob || !admitLevel(admitCtx, selectedPath, blob, blobSize))) {
++					if (lifecycle) lifecycle->revoke(admitCtx);
+ 					if (blob)
+ 						linearFree(blob);
+@@ -5681,5 +5686,6 @@
+ 					}
+ 				}
++				if (!loaded && lifecycle) lifecycle->revoke(admitCtx);
+ 				if (blob && gLevel.blob != blob)
+ 					linearFree(blob);
+ 				dataDecodeEnd();
+@@ -5727,6 +5733,11 @@
+ 					if (coopActive() && !coopReserve(0)) {
+ 						loaded = false;
+ 						failed = "local party's memory reserve after preload";
++						if (lifecycle) lifecycle->revoke(admitCtx);
++					} else if (lifecycle && !lifecycle->publish(admitCtx, &gLevel, scene)) {
++						loaded = false;
++						failed = "(unqualified product Level enrollment)";
++						lifecycle->revoke(admitCtx);
+ 					} else {
+ 						stageContextDoneLoading(scene); // (its music, and its fade-in)
+ 					}
+@@ -6021,5 +6032,6 @@
+ 				audioStopAll();
+ 				audioStopMusic(0);
++				if (lifecycle) lifecycle->revoke(admitCtx);
+ 				freeRooms();
+ 				pauseFree();
+ 				levelFree(&gLevel);
+@@ -6056,5 +6068,6 @@
+ 				audioStopAll();
+ 				audioStopMusic(0);
++				if (lifecycle) lifecycle->revoke(admitCtx);
+ 				freeRooms();
+ 				pauseFree(); // (before the game over's menus: the frontend's data and sets are one)
+ 				levelFree(&gLevel);
+@@ -6519,5 +6532,6 @@
+ 	playlogNote("left the game");
+ 	playlogFlush();
++	if (lifecycle) lifecycle->revoke(admitCtx);
+ 	freeRooms();
+ 	if (loaded || stageLoaded) {
+ 		levelFree(&gLevel);
+@@ -6550,5 +6564,5 @@
+                   const TmnxLocalParty* party)
+ {
+-	return gameRunPartyWithLevelAdmission(top, animProject, palette, difficulty, story, party, NULL, NULL);
++	return gameRunPartyWithLevelAdmission(top, animProject, palette, difficulty, story, party, NULL, NULL, NULL);
+ }
+ 
+diff --git a/source/viewers.h b/source/viewers.h
+--- a/source/viewers.h
++++ b/source/viewers.h
+@@ -30,3 +30,13 @@
+ bool gameRunParty(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story,
+                   const TmnxLocalParty* party);
++struct Scene;
++/* Product-only. Publish may refuse a completed Level; revoke is idempotent
++ * and runs before disposal or after refusal, including partial startup. */
++typedef struct {
++    bool (*publish)(void*, const void* nativeLevel, const struct Scene* initialScene);
++    void (*revoke)(void*);
++} GameRunProductLevelHooks;
++bool gameRunPartyWithLevelAdmission(C3D_RenderTarget*, const char*, int, int, GameStory*,
++    const TmnxLocalParty*, bool (*)(void*, const char*, const void*, size_t), void*,
++    const GameRunProductLevelHooks*);
+ // The How To Play (GameSettings.GameContextHowToPlay: its scene with its HowToPlay HUD) on that difficulty, story
