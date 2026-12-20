@@ -47,7 +47,7 @@ bool marvel_partner_ready(const MarvelPartnerOps *o,MarvelPartnerIdentity actor,
     if (index<0||index>=s.hero_count) return false; /* native assumes a valid seat index for its Disabled read */
     MarvelPartnerSlotView slot={0};
     if (!roster(o,s.seat,index,&slot)) return false;
-    if (slot.disabled||(slot.used&&slot.hp<=0)) return true;
+    if (slot.disabled||!slot.used||slot.hp<=0) return true;
     MarvelPartnerIdentity paired=0;
     if (!actor_index(o,s.seat,index,&paired)) return false;
     if (!paired) return true;
@@ -60,7 +60,7 @@ bool marvel_partner_ready(const MarvelPartnerOps *o,MarvelPartnerIdentity actor,
 bool marvel_partner_switch(const MarvelPartnerOps *o,MarvelPartnerIdentity old,int index,bool sound,MarvelTeamHelp reason)
 {
     MarvelPartnerSeatView s={0};
-    if ((unsigned)reason>MARVEL_TEAM_NONE||!seat(o,old,&s)||!s.seat||index<0||index>=s.hero_count)
+    if ((unsigned)reason>MARVEL_TEAM_NONE||!o||!old||index<0)
         return false;
     MarvelPartnerIdentity target=0;
     if (!o->read_team_swap_target||!o->read_team_swap_target(o->ctx,old,&target)) return false;
@@ -69,6 +69,8 @@ bool marvel_partner_switch(const MarvelPartnerOps *o,MarvelPartnerIdentity old,i
         if (!view(o,target,&t)||!isfinite(t.z)) return false;
         if (t.z< -10.0f||!t.visible) target=0;
     }
+    /* Target validation can observe callbacks before the outgoing seat is read. */
+    if (!seat(o,old,&s)||!s.seat||index>=s.hero_count) return false;
     if (!o->set_current_index||!o->set_current_index(o->ctx,s.seat,index)||
         !o->set_just_swapped||!o->set_just_swapped(o->ctx,s.seat,true)) return false;
     MarvelPartnerIdentity entrant=0;
