@@ -1,0 +1,52 @@
+diff --git a/tools/TMNTExtract/LevelExport.cs b/tools/TMNTExtract/LevelExport.cs
+--- a/tools/TMNTExtract/LevelExport.cs
++++ b/tools/TMNTExtract/LevelExport.cs
+@@ -349,5 +349,14 @@
+     // stageIndex -1: the How To Play's scene instead (GameContextHowToPlay, as SceneTrace.SetupHowToPlay sets it up: no
+     // player yet, its sequences add theirs).
++    internal interface IRoomExitExportObserver
++    {
++        // Resolve against the actual admitted typed source occurrence for this
++        // data/actor pair. Live list order and JSON indices are not source IDs.
++        object ReadSource(Scene2d scene, Paris.Engine.Graphics.Playfield.GameObjectData data, GameObject2d actor);
++        void CompleteRoom(string json, IReadOnlyList<(int ExportOrdinal, object Source)> rows);
++    }
++
++    public static void Run(int stageIndex, string outPath, int sceneIndex = 0,
++        string survivalDimension = null, IRoomExitExportObserver roomExitObserver = null)
+-    public static void Run(int stageIndex, string outPath, int sceneIndex = 0, string survivalDimension = null)
+     {
+         bool howToPlay = stageIndex < 0 && survivalDimension == null;
+@@ -387,7 +396,9 @@
+         w.Key("objects");
+         w.BeginArray();
++        var exitRows = roomExitObserver == null ? null : new List<(int ExportOrdinal, object Source)>();
++        int exportOrdinal = 0;
+         foreach (var god in scene.GameObject2dList)
+         {
+             var go = god.GameObject;
+             if (go == null) continue;
+             w.BeginObject();
+@@ -405,6 +416,13 @@
+             }
+             w.Key("props"); Dump(w, go, 0, true);
+             WriteAnimatorAnim(w, go);
+             w.EndObject();
++            if (roomExitObserver != null)
++            {
++                var source = roomExitObserver.ReadSource(scene, god, go);
++                if (source != null)
++                    exitRows.Add((exportOrdinal, source));
++            }
++            ++exportOrdinal;
+         }
+         w.EndArray();
+@@ -713,5 +731,7 @@
+         w.EndObject();
+         w.EndObject();
+-        File.WriteAllText(outPath, sb.ToString());
++        var json = sb.ToString();
++        File.WriteAllText(outPath, json);
++        roomExitObserver?.CompleteRoom(json, exitRows.AsReadOnly());
+         Console.WriteLine($"{outPath}: {scene.GameObject2dList.Count} objects");
+     }
