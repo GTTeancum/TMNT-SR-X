@@ -1,0 +1,6 @@
+# Decoration references and already-resident tip material
+
+Source review only. These are separate checks, not an assertion that any room or effect is enabled.
+
+- **Decoration parsing:** The first level focus uses its level-owned animations. The packed Stage decorations are linked immediately afterward. Before that link, their names and numeric priorities must be within the corresponding string and priority tables. Their set indices must be valid before the eager or lazy animation-set loader uses them. Start-off decorations still participate in linking and borrowed-set name matching. Empty or unknown but bounded animation names may use existing fallback; do not invent a new sentinel or reject unused set entries merely because the table exists.
+- **Retained tip material:** The native animation cache has a read-only search, but its result can be a fallback. Match the exact owner and palette row and require a ready view; do not call the mutating fill path to satisfy the check. A cache row is not proof that the selected frame's sheets are ready: ordinary preload only visits variant zero, and eviction can invalidate backing while a palette view still exists. Require the actual selected frame and its backing through the existing draw flush. No independent tip cache or eager load is necessary.
