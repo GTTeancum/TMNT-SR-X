@@ -12,6 +12,9 @@ Static findings. This does not wire a runtime path.
 - For the original door, require actual enrollment in the live Scene object list and the matching typed lifetime. The level's lookup list can still point at an object that has left the live list, and admission can fail at capacity. Routine exit deactivation does not retire that storage.
 - The parsed animation borrow authenticates metadata from the current DataSet generation. It does not prove that the selected frame's texture pieces are resident or retain them until the native draw queue flushes.
 
+- The original nonempty damage-type lookup can mutate its cached index even if the attack needs no effect pool. A cold lookup chooses the last exact name match; a warm lookup uses that index against the current list without rechecking the name. A read-only replacement therefore needs a verified stable catalog generation, or the original cache behavior. A no-projectile, no-FX check alone is not enough.
+- Prompt artwork uses the prompt's own variant and shader palette, not the hero's. Native Animator fields do not carry either value. Use the prompt's verified palette view and pass its actual variant to the existing draw. Some animation sheets are intentionally not loaded by all-sheets preload; explicitly qualify the required pieces.
+
 ## Packer and backing handoff
 
 - For an authenticated typed RoomExit occurrence, record the payload index at the existing RoomExit append in `pack_level.py:859–866`, then record the actual placed-object index when the corresponding level object is appended at `:972–973`. Commit the pair with the accepted Level, not from a fresh path lookup. The loader selects the Scene during the object pass and uses the object's data index for both the RoomExit payload and storage slot. Confirm both indices, exact typed occurrence, and actual enrollment before assigning a lifetime.
