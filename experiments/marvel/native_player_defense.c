@@ -93,9 +93,10 @@ static void request_state(MarvelDefense *d,int s)
     (void)call(d,MARVEL_DEF_EVENT_STATE,s,0,0.0f);
     d->state=MARVEL_DEFENSE_NONE;
 }
-static bool selected(MarvelDefense *d,MarvelDefenseFrame f,MarvelDefenseResolvedAttack a)
+static bool selected(MarvelDefense *d,MarvelDefenseFrame f,MarvelDefenseResolvedAttack a,bool *accepted)
 {
-    return marvel_player_try_start_attack(f.attack,a.authored,a.energy_cost,false,d->ops.try_consume,d->ops.ctx);
+    return marvel_player_try_start_attack(f.attack,a.authored,a.energy_cost,false,
+                                          d->ops.try_consume,d->ops.ctx,accepted);
 }
 static bool enter_parry(MarvelDefense *d,MarvelSoloBody *b,MarvelDefenseFrame f)
 {
@@ -139,8 +140,11 @@ bool marvel_defense_tick(MarvelDefense *d,MarvelSoloBody *b,MarvelDefenseFrame f
         (void)call(d,MARVEL_DEF_EVENT_SPRINT_UPDATE,f.direction_present,0,dt);
         if(!f.grounded){request_state(d,9);return true;}
         if(call(d,MARVEL_DEF_EVENT_SHOULD_JUMP,0,0,0.0f)){request_state(d,8);return true;}
-        if(!d->tackle_requested&&marvel_player_should_attack(f.attack,swap,attack)&&
-           selected(d,f,d->cfg.tackle))d->tackle_requested=true;
+        if(!d->tackle_requested&&marvel_player_should_attack(f.attack,swap,attack)) {
+            bool accepted;
+            if(!selected(d,f,d->cfg.tackle,&accepted))return false;
+            if(accepted)d->tackle_requested=true;
+        }
         if(d->move_landed&&d->tackle_requested) {
             bool right=f.horizontal_value>0;
             if(f.direction_x!=0.0f&&(f.direction_x>0.0f)!=right) {
@@ -173,7 +177,9 @@ bool marvel_defense_tick(MarvelDefense *d,MarvelSoloBody *b,MarvelDefenseFrame f
             MarvelDefenseResolvedAttack a;
             if(!d->ops.resolve_parry_attack||
                !d->ops.resolve_parry_attack(d->ops.ctx,d->attack_step+1u,&a))return false;
-            if(selected(d,f,a)) {
+            bool accepted;
+            if(!selected(d,f,a,&accepted))return false;
+            if(accepted) {
                 ++d->attack_step;
                 return enter_parry(d,b,f);
             }

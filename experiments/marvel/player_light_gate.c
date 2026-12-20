@@ -11,8 +11,14 @@ bool marvel_player_should_attack(MarvelPlayerAttackGate info,float swap_ttl,floa
 
 bool marvel_player_try_start_attack(MarvelPlayerAttackGate info,bool resolved_candidate,
                                     int32_t authored_cost,bool power,
-                                    MarvelPlayerConsumeEnergy consume,void *ctx)
+                                    MarvelPlayerConsumeEnergy consume,void *ctx,
+                                    bool *accepted)
 {
-    return info.authority && resolved_candidate && !info.spawn_dropping &&
-           consume && consume(ctx,authored_cost,power);
+    if(!accepted)return false;
+    *accepted=false;
+    if(!info.authority||!resolved_candidate||info.spawn_dropping)return true;
+    bool live_accepted=false;
+    if(!consume||!consume(ctx,authored_cost,power,&live_accepted))return false;
+    *accepted=live_accepted;
+    return true;
 }
