@@ -19,7 +19,7 @@ typedef struct {
     uint32_t room_count, object_count, payload_count;
     MarvelRoomExitEnrollment *rows;
     size_t count, capacity;
-    bool published; /* only after final successful load/reserve */
+    bool published; /* written by the successful publication helper only */
 } MarvelRoomExitEnrollments;
 
 static inline bool marvel_room_exit_enrollments_bounded(const MarvelRoomExitEnrollments *v)
@@ -57,6 +57,84 @@ static inline bool marvel_room_exit_stage_enrollment(MarvelRoomExitEnrollments *
     }
     v->rows[v->count++] = *row;
     return true;
+}
+
+typedef struct {
+    MarvelSceneIdentity source_scene;
+    uint32_t source_ordinal, room_ordinal, object_ordinal, payload_ordinal;
+} MarvelRoomExitExpectedDoor;
+
+typedef struct {
+    const void *level;
+    uint64_t level_generation;
+    const MarvelRoomExitExpectedDoor *rows;
+    size_t count;
+} MarvelRoomExitExpectedSet;
+
+static inline bool marvel_room_exit_matches_expected(const MarvelRoomExitEnrollment *row,
+                                                     const MarvelRoomExitExpectedDoor *expected)
+{
+    return row->source_scene == expected->source_scene &&
+        row->source_ordinal == expected->source_ordinal && row->room_ordinal == expected->room_ordinal &&
+        row->object_ordinal == expected->object_ordinal && row->payload_ordinal == expected->payload_ordinal;
+}
+
+typedef const MarvelSceneIdentityOwner *(*MarvelRoomExitReadIdentityOwner)(void *, const Scene *);
+
+/* Call only after successful whole Level load and final startup reserve.
+ * Expected rows come from the same completed writer transaction, joined to
+ * its accepted room spans. NULL is missing provenance, not an empty set.
+ * Lookup and lifetime callbacks are read-only; no staged prefix or
+ * count-only match can publish. */
+static inline bool marvel_room_exit_publish_enrollments(MarvelRoomExitEnrollments *v,
+    const MarvelRoomExitExpectedSet *expected, bool level_loaded, bool startup_accepted,
+    MarvelRoomExitReadIdentityOwner read_identity, void *ctx)
+{
+    if (!level_loaded || !startup_accepted || !marvel_room_exit_enrollments_bounded(v) ||
+        v->published || !expected || expected->level != v->level ||
+        expected->level_generation != v->level_generation || expected->count != v->count ||
+        (expected->count ? (!expected->rows || !read_identity) : v->payload_count != 0))
+        return false;
+
+    for (size_t i = 0; i < v->count; ++i) {
+        const MarvelRoomExitEnrollment *row = &v->rows[i];
+        if (!marvel_room_exit_enrollment_valid(v,row))
+            return false;
+
+        bool found_expected = false, found_staged = false;
+        for (size_t j = 0; j < v->count; ++j) {
+            if (marvel_room_exit_matches_expected(row,&expected->rows[j])) {
+                if (found_expected) return false;
+                found_expected = true;
+            }
+            if (marvel_room_exit_matches_expected(&v->rows[j],&expected->rows[i])) {
+                if (found_staged) return false;
+                found_staged = true;
+            }
+        }
+        if (!found_expected || !found_staged) return false;
+
+        /* Adopted objects may have changed during the rest of startup. */
+        const MarvelSceneIdentityOwner *owner = read_identity(ctx,row->scene);
+        SceneObject *door;
+        if (!owner || owner->scene != row->scene ||
+            !marvel_scene_identity_resolve(owner,row->door,&door) ||
+            door != row->address || door->kind != OBJ_ROOM_EXIT)
+            return false;
+    }
+    v->published = true;
+    return true;
+}
+
+/* Revoke before freeRooms and on rejected adoption, not on ordinary door
+ * deactivation. Reused backing requires a new real load generation. */
+static inline void marvel_room_exit_revoke_enrollments(MarvelRoomExitEnrollments *v)
+{
+    if (!v) return;
+    v->published = false;
+    v->level = NULL;
+    v->level_generation = 0;
+    v->count = 0;
 }
 
 /* Read-only sender admission; live values come from the current Stage and
