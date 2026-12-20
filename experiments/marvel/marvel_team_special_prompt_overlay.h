@@ -121,14 +121,18 @@ typedef struct {
     uint8_t rgba[4];
 } MarvelTeamPromptDraw;
 
+/* Read the raw visibility of the same live Player-owned prompt that
+ * supplies its Spawn ID offset. Caller attests the current owner/lifetime.
+ * An unavailable sheet affects prompt drawing, not this offset. */
 static inline MarvelTeamPromptTickResult marvel_team_prompt_visible_spawn_id_y_adjustment(
-    const Animator *a, const MarvelTeamPromptBinding *binding, float *out)
+    const Animator *live_owner_prompt, float *out)
 {
     if (!out) return MARVEL_TEAM_PROMPT_UNSUPPORTED;
-    *out = 0.0f;
-    const MarvelTeamPromptTickResult admitted = marvel_team_prompt_owning_pack(a, binding);
-    if (admitted != MARVEL_TEAM_PROMPT_READY) return admitted;
-    if (!a->visible) return MARVEL_TEAM_PROMPT_HIDDEN;
+    if (!live_owner_prompt) return MARVEL_TEAM_PROMPT_UNBOUND;
+    if (!live_owner_prompt->visible) {
+        *out = 0.0f;
+        return MARVEL_TEAM_PROMPT_HIDDEN;
+    }
     *out = 10.0f;
     return MARVEL_TEAM_PROMPT_READY;
 }
