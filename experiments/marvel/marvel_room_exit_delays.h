@@ -1,0 +1,24 @@
+#ifndef MARVEL_ROOM_EXIT_DELAYS_H
+#define MARVEL_ROOM_EXIT_DELAYS_H
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "random.h"
+
+/* #13756: generate all configured entries before publication. Storage
+ * belongs to the synchronous sender. Read MaxPlayers after the global
+ * seed draw, as retail does. No player lookup or dispatch here. */
+static inline bool marvel_room_exit_delay_array(int32_t seed, int32_t max_players,
+                                               float *out, size_t capacity,
+                                               size_t *written)
+{
+    const size_t n = (size_t)(max_players > 0 ? max_players : 1);
+    if (!out || !written || capacity < n) return false;
+    Random local;
+    randomSeed(&local, (int)seed);
+    for (size_t i = 0; i < n; ++i)
+        out[i] = (float)randomDouble(&local);
+    *written = n;
+    return true;
+}
+#endif
