@@ -45,6 +45,33 @@ static inline bool marvel_team_prompt_clip_ok(const AnimSet *set, int32_t clip)
         a->frameCount <= set->hdr->frameCount - a->firstFrame;
 }
 
+/* Called only on an accepted, parsed set. Ordinals come from the
+ * typed source/full-set writer receipt, not a native name search. */
+static inline bool marvel_team_prompt_exact_schedule(const AnimSet *set,
+    uint32_t verified_clip_count, int32_t teamattack1, int32_t teamattack2)
+{
+    if (!set || !set->blob || (const void *)set->hdr != set->blob ||
+        !set->anims || !set->frames || !set->strings ||
+        verified_clip_count != 2 || set->hdr->animCount != 2 ||
+        set->hdr->frameCount != 2 || teamattack1 != 0 || teamattack2 != 1)
+        return false;
+
+    static const char names[2][sizeof("Teamattack1")] = {"Teamattack1","Teamattack2"};
+    for (uint32_t i = 0; i < 2; ++i) {
+        const TanmAnim *clip = &set->anims[i];
+        const TanmFrame *frame = &set->frames[i];
+        if (clip->frameCount != 1 || clip->firstFrame != i ||
+            (clip->flags & (TANM_ANIM_CYCLE_ON_LAST_FRAME | TANM_ANIM_FREEZE_ON_ALLOWED)) ||
+            clip->name >= set->hdr->stringBytes ||
+            sizeof(names[i]) > set->hdr->stringBytes - clip->name ||
+            memcmp(set->strings + clip->name,names[i],sizeof(names[i])) != 0 ||
+            (frame->flags & TANM_FRAME_FREEZABLE) ||
+            frame->duration != 0.1f || frame->msgCount != 0)
+            return false;
+    }
+    return true;
+}
+
 /* Use the same accepted pack before the Player constructs its dedicated
  * Animator. The producer still has to prove the chosen source rows and
  * loop configuration; these checks don't select a file or pin the DataSet. */
@@ -62,30 +89,13 @@ static inline MarvelTeamPromptTickResult marvel_team_prompt_admit_metadata(
         view.verified_manifest_key != binding->expected_manifest_key ||
         view.resident_size < sizeof(TanmHeader))
         return MARVEL_TEAM_PROMPT_UNBOUND;
-
-    /* These bounds are on the actual parsed metadata loan. This is the
-     * selected full prompt set, not a generic TANM validity predicate. */
-    const AnimSet *set = view.set;
-    if (!set->blob || (const void *)set->hdr != set->blob ||
-        !set->anims || !set->frames || !set->strings ||
-        binding->verified_clip_count != 2 || set->hdr->animCount != 2 ||
-        set->hdr->frameCount != 2 || binding->teamattack1 != 0 || binding->teamattack2 != 1)
+    if (!marvel_team_prompt_exact_schedule(view.set,binding->verified_clip_count,
+                                           binding->teamattack1,binding->teamattack2))
         return MARVEL_TEAM_PROMPT_UNSUPPORTED;
 
-    static const char names[2][sizeof("Teamattack1")] = {"Teamattack1","Teamattack2"};
-    for (uint32_t i = 0; i < 2; ++i) {
-        const TanmAnim *clip = &set->anims[i];
-        if (clip->frameCount != 1 || clip->firstFrame != i ||
-            (clip->flags & (TANM_ANIM_CYCLE_ON_LAST_FRAME | TANM_ANIM_FREEZE_ON_ALLOWED)) ||
-            clip->name >= set->hdr->stringBytes ||
-            sizeof(names[i]) > set->hdr->stringBytes - clip->name ||
-            memcmp(set->strings + clip->name,names[i],sizeof(names[i])) != 0 ||
-            set->frames[i].duration != 0.1f || set->frames[i].msgCount != 0)
-            return MARVEL_TEAM_PROMPT_UNSUPPORTED;
-    }
     /* Synchronous loan only. The owner must separately retain the exact
      * metadata through animatorInit and every use. No sheet is required. */
-    *out = set;
+    *out = view.set;
     return MARVEL_TEAM_PROMPT_READY;
 #else
     return MARVEL_TEAM_PROMPT_UNBOUND;
