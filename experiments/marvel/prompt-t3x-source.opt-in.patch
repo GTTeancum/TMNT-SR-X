@@ -51,7 +51,7 @@ diff --git a/source/data.c b/source/data.c
 -	if (gDecodeOn && !vram && queueT3x(file, size, tex, top)) {
 +	if (!verifyT3x && gDecodeOn && !vram && queueT3x(file, size, tex, top)) {
  		C3D_TexSetFilter(tex, GPU_NEAREST, GPU_NEAREST);
-@@ -376,3 +393,14 @@
+@@ -376,3 +393,25 @@
  	C3D_TexSetFilter(tex, GPU_NEAREST, GPU_NEAREST);
  	return true;
  }
@@ -62,18 +62,30 @@ diff --git a/source/data.c b/source/data.c
 +}
 +
 +bool tmnxLoadVerifiedPromptT3x(const char* rel, C3D_Tex* tex, uint8_t* top,
-+    bool (*verifyT3x)(void*, const char*, const void*, size_t), void* verifyCtx)
++    bool (*verifyT3x)(void*, const char*, const void*, size_t),
++    bool (*verifyBacking)(void*, const C3D_Tex*), void* verifyCtx)
 +{
-+	return verifyT3x && dataLoadTextureTopImpl(rel, tex, top, verifyT3x, verifyCtx);
++	uint8_t stagedTop;
++	if (!verifyT3x || !verifyBacking ||
++	    !dataLoadTextureTopImpl(rel, tex, top ? &stagedTop : NULL, verifyT3x, verifyCtx))
++		return false;
++	if (!tex->data || !verifyBacking(verifyCtx, tex)) {
++		C3D_TexDelete(tex);
++		return false;
++	}
++	if (top)
++		*top = stagedTop;
++	return true;
 +}
 diff --git a/source/data.h b/source/data.h
 --- a/source/data.h
 +++ b/source/data.h
-@@ -38,1 +38,7 @@
+@@ -38,1 +38,8 @@
  bool dataLoadTextureTop(const char* rel, C3D_Tex* tex, uint8_t* top);
 +
 +/* Optional product-only synchronous load, main thread after decode scope.
-+ * Caller owns the empty descriptor and verifies backing shape before draw.
-+ * The verifier checks the exact selected input, never substitutes an asset. */
++ * Source/backing verifiers do not mutate, reenter or retain input bytes.
++ * Backing rejection releases the new texture; top changes only on success. */
 +bool tmnxLoadVerifiedPromptT3x(const char* rel, C3D_Tex* tex, uint8_t* top,
-+    bool (*verifyT3x)(void*, const char*, const void*, size_t), void* verifyCtx);
++    bool (*verifyT3x)(void*, const char*, const void*, size_t),
++    bool (*verifyBacking)(void*, const C3D_Tex*), void* verifyCtx);
