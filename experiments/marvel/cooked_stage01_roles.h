@@ -66,4 +66,12 @@ bool marvel_cooked_stage01_role_read(MarvelCookedReader *, MarvelCookedStageType
 bool marvel_cooked_player_base_read(MarvelCookedReader *,
                                     MarvelCookedRoleFieldFn, void *);
 
+/* Read the complete direct CosmicGhostRider cooked object. The enclosing
+ * asset must have already been decompressed and selected by its real owner.
+ * No GameObjectData wrapper or trailing template key is accepted. Prefix
+ * is written only after exact EOF. Discard staged visitor events on failure. */
+bool marvel_cooked_cosmic_ghost_rider_template_read(MarvelCookedBytes,
+                                                    MarvelCookedObjectPrefix *,
+                                                    MarvelCookedRoleFieldFn, void *);
+
 #endif

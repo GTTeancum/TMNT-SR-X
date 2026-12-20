@@ -70,6 +70,18 @@ static const Field player[] = {
     FLD(PassiveAbilityExpiredSound,SOUND), FLD(PassiveAbilityStartSound,SOUND),
     FLD(UsePassiveOnFirstMeleeAttack,FLAG), END
 };
+/* Verified plain AttackID tags for this supported cooked subtype shape.
+ * Other dynamic tag variants are not silently skipped or coerced. */
+static const Field cosmic_ghost_rider[] = {
+    FLD(PassiveExtraAmmo,I1), FLD(SpecialOutscreenPosOffset,I1),
+    FLD(TackleFireTrailCount,I1), FLD(TackleFireTrailDelay,F1),
+    FLD(TackleFireTrailEnergyCost,I1), FLD(TeamSwapPowerAttackHoldDuration,F1),
+    FLD(WebPullBackSpeed,I1), FLD(WebPullCanActivate,FLAG),
+    FLD(WebPullCapturedAttack,ATTACK), FLD(WebPullDeliveredAttack,ATTACK),
+    FLD(WebPullGrazedAttack,ATTACK), FLD(WebPullMaxLength,I1),
+    FLD(WebPullRopeAnchor,STR), FLD(WebPullRopeAnimationSetPath,STR),
+    FLD(WebPullRopeTipGrazedAnimation,ANIM), FLD(WebPullRopeTipIdleAnimation,ANIM), END
+};
 static const Field npc[] = {
     FLD(FallInHoleSound,SOUND), FLD(IsTriggeredObjectAddedToWave,FLAG),
     FLD(PickupToDropHandle,GUID), FLD(SnapRewardOffset,F3), FLD(SnapRewardToLocation,FLAG),
@@ -508,6 +520,26 @@ bool marvel_cooked_player_base_read(MarvelCookedReader *reader,
     if (!character_base(&r,&s) || !fields(&r,&s,"Player",player))
         return false;
     *reader=r;
+    return true;
+}
+
+/* Source-decoded loose character template, not a Scene row. */
+bool marvel_cooked_cosmic_ghost_rider_template_read(MarvelCookedBytes bytes,
+                                                    MarvelCookedObjectPrefix *prefix,
+                                                    MarvelCookedRoleFieldFn emit, void *ctx)
+{
+    if (!prefix || !emit)
+        return false;
+    MarvelCookedReader root={.bytes=bytes}, tail={0};
+    MarvelCookedObjectPrefix p={0};
+    Sink s={.fun=emit,.ctx=ctx};
+    if (!marvel_cooked_flat_object_open(&root,&p,&tail) || root.at!=root.bytes.size ||
+        !marvel_cooked_string_equals(p.reader_name,"ParisSerializer.CosmicGhostRiderReadWriter") ||
+        !marvel_cooked_player_base_read(&tail,emit,ctx) ||
+        !fields(&tail,&s,"CosmicGhostRider",cosmic_ghost_rider) ||
+        tail.at!=tail.bytes.size)
+        return false;
+    *prefix=p;
     return true;
 }
 

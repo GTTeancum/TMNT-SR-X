@@ -39,6 +39,11 @@ bool marvel_cooked_string_equals(MarvelCookedBytes,const char *);
  * decoded all-zero GUID is valid; JSON null is not a GUID input. */
 bool marvel_cooked_guid_text(MarvelCookedBytes,MarvelCookedGuid *);
 bool marvel_cooked_guid(MarvelCookedReader *,MarvelCookedGuid *);
+/* Read the type tag and bounded object length, then the flat shared
+ * GObject2d prefix (no inline children). Outer is advanced to the end of
+ * the object, and tail is positioned after the prefix. An outer wrapper
+ * or trailing data is the caller's responsibility. No writes on failure. */
+bool marvel_cooked_flat_object_open(MarvelCookedReader *,MarvelCookedObjectPrefix *,MarvelCookedReader *);
 /* Only use on a resolved TextureGameObject reader payload, after prefix. */
 bool marvel_cooked_texture_tail(MarvelCookedReader *,MarvelCookedTextureActor *);
 

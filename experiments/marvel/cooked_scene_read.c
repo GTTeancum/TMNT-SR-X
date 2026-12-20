@@ -98,16 +98,18 @@ bool marvel_cooked_guid(MarvelCookedReader *r,MarvelCookedGuid *out)
     return out&&marvel_cooked_string(r,&text)&&marvel_cooked_guid_text(text,out);
 }
 
-static bool row(MarvelCookedReader *r,const MarvelCookedSceneOps *o,size_t index)
+bool marvel_cooked_flat_object_open(MarvelCookedReader *r, MarvelCookedObjectPrefix *out,
+                                    MarvelCookedReader *tail)
 {
+    if (!r||!out||!tail||r==tail)
+        return false;
+    MarvelCookedReader outer=*r, payload={0};
     MarvelCookedObjectPrefix a={0};
-    MarvelCookedReader payload={0};
     int32_t stored_length,children;
-    MarvelCookedBytes template_path;
-    if (!named(r,"ParisSerializer.GameObjectDataReadWriter")||
-        !marvel_cooked_string(r,&a.reader_name)||
-        !marvel_cooked_i32(r,&stored_length)||stored_length<4||
-        !marvel_cooked_read_bytes(r,(size_t)(stored_length-4),&payload.bytes)||
+    /* The serialized size includes its own four bytes. */
+    if (!marvel_cooked_string(&outer,&a.reader_name)||
+        !marvel_cooked_i32(&outer,&stored_length)||stored_length<4||
+        !marvel_cooked_read_bytes(&outer,(size_t)(stored_length-4),&payload.bytes)||
         !marvel_cooked_string(&payload,&a.instance_properties)||
         !marvel_cooked_i32(&payload,&children)||children!=0||
         !marvel_cooked_guid(&payload,&a.id)||!marvel_cooked_string(&payload,&a.name)||
@@ -115,11 +117,23 @@ static bool row(MarvelCookedReader *r,const MarvelCookedSceneOps *o,size_t index
         !marvel_cooked_f32(&payload,&a.z)||
         !named(&payload,"ParisSerializer.RenderPriorityIDReadWriter")||
         !marvel_cooked_string(&payload,&a.render_priority)||
-        !marvel_cooked_flag(&payload,&a.starts_active)||
+        !marvel_cooked_flag(&payload,&a.starts_active))
+        return false;
+    *r=outer;
+    *out=a;
+    *tail=payload;
+    return true;
+}
+
+static bool row(MarvelCookedReader *r,const MarvelCookedSceneOps *o,size_t index)
+{
+    MarvelCookedObjectPrefix a={0};
+    MarvelCookedReader payload={0};
+    MarvelCookedBytes template_path;
+    if (!named(r,"ParisSerializer.GameObjectDataReadWriter")||
+        !marvel_cooked_flat_object_open(r,&a,&payload)||
         !marvel_cooked_string(r,&template_path)||template_path.size!=0)
         return false;
-    /* The serialized ParisObject data size includes its own four bytes;
-     * this wraps the object only, not the trailing GameObjectData template. */
     return o->read_native_row(o->ctx,index,&a,&payload)&&payload.at==payload.bytes.size;
 }
 
