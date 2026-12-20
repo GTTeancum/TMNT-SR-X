@@ -12,6 +12,11 @@ Static findings. This does not wire a runtime path.
 - For the original door, require actual enrollment in the live Scene object list and the matching typed lifetime. The level's lookup list can still point at an object that has left the live list, and admission can fail at capacity. Routine exit deactivation does not retire that storage.
 - The parsed animation borrow authenticates metadata from the current DataSet generation. It does not prove that the selected frame's texture pieces are resident or retain them until the native draw queue flushes.
 
+## Packer and backing handoff
+
+- For an authenticated typed RoomExit occurrence, record the payload index at the existing RoomExit append in `pack_level.py:859–866`, then record the actual placed-object index when the corresponding level object is appended at `:972–973`. Commit the pair with the accepted Level, not from a fresh path lookup. The loader selects the Scene during the object pass and uses the object's data index for both the RoomExit payload and storage slot. Confirm both indices, exact typed occurrence, and actual enrollment before assigning a lifetime.
+- A completed texture descriptor is published by the native decode completion handler, after successful flush. A failed decode removes its descriptor. A sheet marked in use or allocated is not necessarily ready. The nonloading lookup can only be used after known completed decode, with the selected frame's backing retained through the usual renderer flush.
+
 ## Native call sites
 
 - RoomExit calls the Scene receiver after applying the exit effects and before deactivating the issuing object. The stock receiver sees only the packed record; a Marvel opt-in at that boundary needs the original enrolled exit and Scene. Reset restores position and active state without retiring the exit. Resolve target and entrance when the delay expires, while the issuing room still owns the request. Revoke active-room access at the committed focus handoff and storage access before room teardown.
