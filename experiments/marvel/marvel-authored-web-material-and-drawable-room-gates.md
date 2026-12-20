@@ -1,0 +1,8 @@
+# Authored web material and drawable room gates
+
+Static inspection only. This note contains no asset data and does not enable gameplay.
+
+- **WebSwing:** The checked original loose pixel asset is one opaque white texel. A constant-white native command is therefore a viable material candidate. It must still match the real resource winner and ordinary native draw state; the result is not proof of screen-pixel parity or permission to substitute a solid draw for WebPull.
+- **WebPull:** The authored Spider-Man actor template directs the tip to its own animation set. Static inspection confirmed its idle and grazed clips and a direct-color base material at source variant zero. This verifies the authored binding rather than inferring it from constructor defaults. It does not prove the active resource winner, runtime variant, native packed frame or texture lifetime.
+- **Drawable rooms:** The collision preflight is not actor drawing admission. Stage sorting reads its priority table even without packed decorations, and the writer and native reader resolve duplicate Default names differently. A product room claiming the writer's ordering should have exactly one authentic Default entry at the same emitted ordinal. Do not add an artificial layer or make this a restriction of the standalone collision reader.
+- **Wait to cutscene:** The original selector can choose the cutscene after a genuine player-info admission. On that transition the original wait destructor does not re-enable the body; the native wait destructor does. Reuse the common transition machinery, not that stock wait handler as a substitute.
