@@ -27,6 +27,10 @@ typedef struct {
     bool (*virtual_spawn_in)(void *, MarvelSceneIdentity, const MarvelSpawnRequest *);
     bool (*post_spawn_body_reset_if_present)(void *, MarvelSceneIdentity);
     bool (*read_current_hero_index)(void *, MarvelSceneIdentity, unsigned *);
+    /* Each query resolves Active Scene and its current body list for this
+       participant. A missing key is unavailable, not an empty list. */
+    bool (*read_live_body_count)(void *, MarvelSceneIdentity, unsigned *);
+    bool (*read_live_body_at)(void *, MarvelSceneIdentity, unsigned, MarvelSceneIdentity *);
     bool (*set_raw_active)(void *, MarvelSceneIdentity, bool);
 } MarvelSpawnOps;
 
