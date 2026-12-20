@@ -99,4 +99,30 @@ static inline bool marvel_room_exit_load_blob_slots(const void *decoded,
     return marvel_room_exit_load_slots(objects, header->objectCount, rooms,
         header->roomCount, header->roomExitCount, claimed, claimed_size);
 }
+
+typedef struct MarvelRoomExitPreparedLevel {
+    const char *selected_path; /* exact logical load key for the selected mode */
+    const void *decoded;       /* retained exact input to the authorized compressor */
+    size_t decoded_size;
+} MarvelRoomExitPreparedLevel;
+
+/* A narrow match for the selected product's already-authenticated writer
+ * transaction. Compare the actual readLevel result, never a second path
+ * read. This neither authenticates the expected record nor qualifies other
+ * Level tables; the product must establish both before allowing a load. */
+static inline bool marvel_room_exit_match_packed_level(
+    const MarvelRoomExitPreparedLevel *expected, const char *actual_path,
+    const void *actual_decoded, size_t actual_size, uint32_t native_room_limit,
+    uint8_t *claimed, size_t claimed_size)
+{
+    if (!expected || !expected->selected_path || !actual_path ||
+        !expected->selected_path[0] || strcmp(expected->selected_path, actual_path) ||
+        !expected->decoded || !actual_decoded || actual_size != expected->decoded_size ||
+        actual_size < sizeof(LvlHeader) ||
+        memcmp(expected->decoded, actual_decoded, actual_size))
+        return false;
+
+    return marvel_room_exit_load_blob_slots(actual_decoded, actual_size,
+        native_room_limit, claimed, claimed_size);
+}
 #endif
