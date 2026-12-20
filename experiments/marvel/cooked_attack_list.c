@@ -190,6 +190,25 @@ MarvelCookedAttackOccurrenceResult marvel_cooked_attack_list_first_guid(
     return MARVEL_ATTACK_OCCURRENCE_FOUND;
 }
 
+MarvelCookedPlayerAttackCostResult marvel_cooked_player_attack_cost(
+    MarvelCookedBytes bytes,MarvelCookedGuid final_id,MarvelCookedPlayerAttackCost *out)
+{
+    if (!out) return MARVEL_PLAYER_ATTACK_COST_UNAVAILABLE;
+    MarvelCookedAttackOccurrence occurrence;
+    switch (marvel_cooked_attack_list_first_guid(bytes,final_id,&occurrence)) {
+    case MARVEL_ATTACK_OCCURRENCE_EMPTY: return MARVEL_PLAYER_ATTACK_COST_EMPTY;
+    case MARVEL_ATTACK_OCCURRENCE_MISSING: return MARVEL_PLAYER_ATTACK_COST_MISSING;
+    case MARVEL_ATTACK_OCCURRENCE_UNAVAILABLE: return MARVEL_PLAYER_ATTACK_COST_UNAVAILABLE;
+    case MARVEL_ATTACK_OCCURRENCE_FOUND:
+        if (occurrence.row.kind!=MARVEL_ATTACK_PLAYER)
+            return MARVEL_PLAYER_ATTACK_COST_WRONG_CLASS;
+        *out=(MarvelCookedPlayerAttackCost){.source_ordinal=occurrence.source_ordinal,
+                                           .energy=occurrence.row.tail.player.energy};
+        return MARVEL_PLAYER_ATTACK_COST_FOUND;
+    }
+    return MARVEL_PLAYER_ATTACK_COST_UNAVAILABLE;
+}
+
 static bool plain_attack_ref_payload(T *r,MarvelCookedAttackReference *a)
 {
     return G(r,&a->indexed)&&G(r,&a->id);

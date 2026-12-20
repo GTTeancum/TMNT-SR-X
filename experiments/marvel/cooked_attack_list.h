@@ -91,6 +91,26 @@ typedef enum MarvelCookedAttackOccurrenceResult {
 MarvelCookedAttackOccurrenceResult marvel_cooked_attack_list_first_guid(
     MarvelCookedBytes,MarvelCookedGuid final_id,MarvelCookedAttackOccurrence *);
 
+typedef enum MarvelCookedPlayerAttackCostResult {
+    MARVEL_PLAYER_ATTACK_COST_FOUND,
+    MARVEL_PLAYER_ATTACK_COST_EMPTY,
+    MARVEL_PLAYER_ATTACK_COST_MISSING,
+    MARVEL_PLAYER_ATTACK_COST_WRONG_CLASS,
+    MARVEL_PLAYER_ATTACK_COST_UNAVAILABLE
+} MarvelCookedPlayerAttackCostResult;
+
+typedef struct MarvelCookedPlayerAttackCost {
+    size_t source_ordinal;
+    int32_t energy;
+} MarvelCookedPlayerAttackCost;
+
+/* Source-side only: use the fixed hero's already decoded final AttackID.
+ * The first GUID occurrence must be a Player attack; zero and negative
+ * authored costs are data. Only FOUND writes out. The returned ordinal
+ * is not a native attack index and does not authorize charging a body. */
+MarvelCookedPlayerAttackCostResult marvel_cooked_player_attack_cost(
+    MarvelCookedBytes,MarvelCookedGuid final_id,MarvelCookedPlayerAttackCost *);
+
 /* Read one exact plain tagged AttackID at an already validated property
  * cursor. The second GUID is final; an empty final GUID is a valid decoded
  * value, not a resolved attack. Other tags fail without moving the cursor
