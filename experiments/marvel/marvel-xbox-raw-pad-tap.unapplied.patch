@@ -1,6 +1,35 @@
 --- a/xbox/include/tmnx-pad-state.h
 +++ b/xbox/include/tmnx-pad-state.h
-@@ -95,4 +95,19 @@
+@@ -61,19 +61,25 @@
+ 	bank->seat[i].input = (TmnxPadSample){ 0 };
+ }
+ 
+-static inline void tmnxPadUpdate(TmnxPadBank* bank, unsigned i, uint32_t held, int dx, int dy)
++static inline bool tmnxPadUpdateAccepted(TmnxPadBank* bank, unsigned i, uint32_t held, int dx, int dy)
+ {
+ 	TmnxPadSeat* s = &bank->seat[i];
+ 	if (!s->input.attached)
+-		return;
++		return false;
+ 	if (s->waitNeutral) {
+ 		if (!held && dx >= -46 && dx <= 46 && dy >= -46 && dy <= 46)
+ 			s->waitNeutral = false;
+-		return;
++		return false;
+ 	}
+ 	s->input = (TmnxPadSample){ held, held & ~s->input.held, (int16_t)dx, (int16_t)dy, true };
++	return true;
+ }
+ 
++static inline void tmnxPadUpdate(TmnxPadBank* bank, unsigned i, uint32_t held, int dx, int dy)
++{
++	(void)tmnxPadUpdateAccepted(bank, i, held, dx, dy);
++}
++
+ /* Start a new prompt only outside a match. Unknown host-device identities
+  * are not safe to reassign to an active player's slot. */
+ static inline void tmnxPadForgetDetachedHostSeats(TmnxPadBank* bank)
+@@ -95,4 +101,21 @@
  TmnxPadSample tmnxPadRead(unsigned seat);
  void tmnxPadLobbyOpen(void);
  
@@ -9,51 +38,84 @@
 + * Epoch labels a HID scan, NOT a simulation step. Disconnected is a real
 + * completed sample; false means no suitable observation. */
 +typedef struct {
-+	uint64_t scan_epoch;
++	uint64_t scan_epoch, attachment_generation;
 +	int32_t instance;
 +	unsigned root_port;
 +	int16_t left_x, left_y; /* raw SDL, including downward-positive Y */
 +	uint32_t held_buttons; /* physical D-pad, A/B, LB/RB via existing KEY_* */
-+	bool connected, tmnt_wait_neutral_before;
++	bool connected, tmnt_wait_neutral_before, accepted_write;
 +} TmnxRawPadObservation;
 +bool tmnxPadObserveRaw(unsigned seat, TmnxRawPadObservation *out);
++/* Same acquisition, but only a live seat whose input bank was actually written. */
++bool tmnxPadObserveAccepted(unsigned seat, TmnxRawPadObservation *out);
  #endif
 +
 +#endif
 --- a/xbox/src/runtime.c
 +++ b/xbox/src/runtime.c
-@@ -57,6 +57,10 @@
+@@ -57,6 +57,12 @@
  #ifdef TMNX_LOCAL_COOP
  static SDL_GameController *pads[TMNX_LOCAL_SEATS];
  static TmnxPadBank padBank;
 +#if defined(TMNX_XBOX) && defined(TMNX_MARVEL_RAW_PAD)
 +static TmnxRawPadObservation rawPads[TMNX_LOCAL_SEATS];
-+static uint64_t rawPadEpoch;
++static uint64_t rawPadEpoch, rawPadNextAttachment;
++static uint64_t rawPadAttachment[TMNX_LOCAL_SEATS];
++static bool rawPadEpochExhausted;
 +#endif
  static aptHookCookie *hook;static u32 buttons,pressed;
  #else
  static SDL_GameController *ctl;static aptHookCookie *hook;static u32 buttons,pressed;
-@@ -164,6 +168,19 @@
+@@ -126,6 +132,9 @@
+ #ifdef TMNX_LOCAL_COOP
+ static void closePad(unsigned seat)
+ {
++#if defined(TMNX_XBOX) && defined(TMNX_MARVEL_RAW_PAD)
++ rawPadAttachment[seat]=0;
++#endif
+  if(pads[seat])SDL_GameControllerClose(pads[seat]);
+  pads[seat]=NULL;
+  tmnxPadDetach(&padBank,seat);
+@@ -156,6 +165,9 @@
+   if(SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(c))!=id){SDL_GameControllerClose(c);continue;}
+   pads[seat]=c;
+   tmnxPadAttach(&padBank,(unsigned)seat,id,port);
++#if defined(TMNX_XBOX) && defined(TMNX_MARVEL_RAW_PAD)
++  rawPadAttachment[seat]=rawPadNextAttachment==UINT64_MAX?0:++rawPadNextAttachment;
++#endif
+  }
+  SDL_UnlockJoysticks();
+ }
+@@ -164,6 +176,28 @@
   return seat<TMNX_LOCAL_SEATS?padBank.seat[seat].input:(TmnxPadSample){0};
  }
  void tmnxPadLobbyOpen(void){tmnxPadForgetDetachedHostSeats(&padBank);checkpad();}
 +#if defined(TMNX_XBOX) && defined(TMNX_MARVEL_RAW_PAD)
 +bool tmnxPadObserveRaw(unsigned seat, TmnxRawPadObservation *out)
 +{
-+ if(!out||seat>=TMNX_LOCAL_SEATS||!rawPadEpoch)return false;
++ if(!out||seat>=TMNX_LOCAL_SEATS||!rawPadEpoch||rawPadEpochExhausted)return false;
 + const TmnxRawPadObservation *r=&rawPads[seat];
 + const TmnxPadSeat *live=&padBank.seat[seat];
 + /* Another existing event pump may have changed the attachment since scan. */
 + if(r->connected!=(pads[seat]!=NULL&&live->input.attached))return false;
-+ if(r->connected&&(r->instance!=live->instance||r->root_port!=live->port))return false;
++ if(r->connected&&(!r->attachment_generation||
++    r->attachment_generation!=rawPadAttachment[seat]||
++    r->instance!=live->instance||r->root_port!=live->port))return false;
 + *out=*r;
++ return true;
++}
++bool tmnxPadObserveAccepted(unsigned seat,TmnxRawPadObservation *out)
++{
++ TmnxRawPadObservation value;
++ if(!out||!tmnxPadObserveRaw(seat,&value)||!value.connected||!value.accepted_write)return false;
++ *out=value;
 + return true;
 +}
 +#endif
  #else
  static void checkpad(void){if(ctl&&SDL_GameControllerGetAttached(ctl))return;if(ctl){SDL_GameControllerClose(ctl);ctl=NULL;}
   for(int i=0;i<SDL_NumJoysticks();i++)if(SDL_IsGameController(i)&&(ctl=SDL_GameControllerOpen(i)))break;}
-@@ -176,11 +193,20 @@
+@@ -176,11 +210,20 @@
  {SDL_CONTROLLER_BUTTON_START,KEY_START},{SDL_CONTROLLER_BUTTON_BACK,KEY_SELECT},{SDL_CONTROLLER_BUTTON_DPAD_UP,KEY_DUP},{SDL_CONTROLLER_BUTTON_DPAD_DOWN,KEY_DDOWN},{SDL_CONTROLLER_BUTTON_DPAD_LEFT,KEY_DLEFT},{SDL_CONTROLLER_BUTTON_DPAD_RIGHT,KEY_DRIGHT},
  {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,KEY_ZR},{SDL_CONTROLLER_BUTTON_LEFTSHOULDER,KEY_ZL}};
  #ifdef TMNX_LOCAL_COOP
@@ -75,32 +137,38 @@
   *x=dx*156/32768;*y=dy*156/32768;
   if(*x>46)n|=BIT(28);if(*x< -46)n|=BIT(29);if(*y>46)n|=BIT(30);if(*y< -46)n|=BIT(31);
   *held=n;
-@@ -194,10 +220,29 @@
+@@ -194,10 +237,36 @@
  }
  #endif
  void hidScanInput(void){events();checkpad();SDL_GameControllerUpdate();
 +#if defined(TMNX_XBOX) && defined(TMNX_MARVEL_RAW_PAD)
-+ const uint64_t epoch=rawPadEpoch+1;
++ if(rawPadEpoch==UINT64_MAX)rawPadEpochExhausted=true;
++ const uint64_t epoch=rawPadEpoch+(rawPadEpochExhausted?0u:1u);
 +#endif
   for(unsigned i=0;i<TMNX_LOCAL_SEATS;i++){
 +#if defined(TMNX_XBOX) && defined(TMNX_MARVEL_RAW_PAD)
 +  const TmnxPadSeat *live=&padBank.seat[i];
 +  const bool connected=pads[i]!=NULL&&live->input.attached;
 +  rawPads[i]=(TmnxRawPadObservation){
-+   .scan_epoch=epoch,.instance=connected?live->instance:-1,
++   .scan_epoch=epoch,.attachment_generation=connected?rawPadAttachment[i]:0,
++   .instance=connected?live->instance:-1,
 +   .root_port=connected?live->port:0,.connected=connected,
 +   .tmnt_wait_neutral_before=connected&&live->waitNeutral
 +  };
 +#endif
    if(!pads[i])continue;
 -  u32 n;int x,y;readPad(pads[i],&n,&x,&y);tmnxPadUpdate(&padBank,i,n,x,y);
-- }
 +  u32 n;int x,y;readPad(pads[i],&n,&x,&y
 +#if defined(TMNX_XBOX) && defined(TMNX_MARVEL_RAW_PAD)
 +   ,&rawPads[i]
 +#endif
-+  );tmnxPadUpdate(&padBank,i,n,x,y);
-+ }
++  );
++#if defined(TMNX_XBOX) && defined(TMNX_MARVEL_RAW_PAD)
++  rawPads[i].accepted_write=tmnxPadUpdateAccepted(&padBank,i,n,x,y);
++#else
++  tmnxPadUpdate(&padBank,i,n,x,y);
++#endif
+  }
 +#if defined(TMNX_XBOX) && defined(TMNX_MARVEL_RAW_PAD)
 + rawPadEpoch=epoch;
 +#endif
