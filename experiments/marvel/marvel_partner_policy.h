@@ -32,7 +32,7 @@ typedef struct MarvelPartnerSlotView {
 } MarvelPartnerSlotView;
 typedef struct MarvelPartnerActorView {
     MarvelPartnerIdentity scene,seat;
-    int hero_index,state,hp,remote_role;
+    int hero_index,state,hp;
     bool active,visible;
     float z,floor_ignoring_pits;
 } MarvelPartnerActorView;
@@ -63,6 +63,9 @@ typedef struct MarvelPartnerOps {
      * nullable PlayerInfo and invoke that HUD. Unavailable is failure. */
     bool (*notify_live_main_hud_after_switch)(void *,MarvelPartnerIdentity scene,
                                               MarvelPartnerIdentity outgoing);
+    /* Read the actual outgoing actor's role only after the HUD phase. A
+     * successful observation must supply the real role, even when offline. */
+    bool (*read_remote_role_after_switch)(void *,MarvelPartnerIdentity outgoing,int *role);
     /* #77: targeted self-message, sendOverNetwork/reliable both true;
      * the real message adapter gates transport. */
     bool (*send_owner_77)(void *,MarvelPartnerIdentity actor,int index);
