@@ -76,6 +76,20 @@ typedef struct MarvelCookedAttackOccurrence {
     MarvelCookedAttackRow row; /* borrows the immutable cooked catalog */
 } MarvelCookedAttackOccurrence;
 
+typedef struct MarvelCookedAttackCatalog {
+    MarvelCookedBytes source;
+    const MarvelCookedAttackOccurrence *occurrences;
+    size_t count;
+} MarvelCookedAttackCatalog;
+
+/* Export preparation: reuse the actual typed parser, without name-keying.
+ * Preserve every serialized occurrence (including duplicate names and IDs).
+ * Caller storage must not alias bytes or out. It and source bytes stay
+ * immutable and live while the accepted view is used. Failure publishes
+ * no view and clears only rows written by this call. This is not TATK. */
+bool marvel_cooked_attack_catalog_read(MarvelCookedBytes,
+    MarvelCookedAttackOccurrence *storage,size_t capacity,MarvelCookedAttackCatalog *out);
+
 typedef enum MarvelCookedAttackOccurrenceResult {
     MARVEL_ATTACK_OCCURRENCE_FOUND,
     MARVEL_ATTACK_OCCURRENCE_EMPTY,

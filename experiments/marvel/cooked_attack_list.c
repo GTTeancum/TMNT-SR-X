@@ -165,6 +165,31 @@ bool marvel_cooked_attack_list_validate(MarvelCookedBytes bytes)
     return marvel_cooked_attack_list_find(bytes,NULL,0,NULL);
 }
 
+bool marvel_cooked_attack_catalog_read(MarvelCookedBytes bytes,
+    MarvelCookedAttackOccurrence *storage,size_t capacity,MarvelCookedAttackCatalog *out)
+{
+    if (!out) return false;
+    *out=(MarvelCookedAttackCatalog){0};
+    T r={.bytes=bytes};
+    int32_t length;
+    if (!attack_count(&r,&length)||(size_t)length>capacity||(length&&!storage))
+        return false;
+
+    size_t parsed=0;
+    for (;parsed<(size_t)length;++parsed) {
+        MarvelCookedAttackRow next={0};
+        if (!row(&r,&next)) break;
+        storage[parsed]=(MarvelCookedAttackOccurrence){.source_ordinal=parsed,.row=next};
+    }
+    if (parsed!=(size_t)length||r.at!=r.bytes.size) {
+        while (parsed)
+            storage[--parsed]=(MarvelCookedAttackOccurrence){0};
+        return false;
+    }
+    *out=(MarvelCookedAttackCatalog){.source=bytes,.occurrences=storage,.count=parsed};
+    return true;
+}
+
 MarvelCookedAttackOccurrenceResult marvel_cooked_attack_list_first_guid(
     MarvelCookedBytes bytes,MarvelCookedGuid final_id,MarvelCookedAttackOccurrence *out)
 {
