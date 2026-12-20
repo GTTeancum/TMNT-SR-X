@@ -1,24 +1,26 @@
+# Target: Xbox staged source after engine-platform.patch, then local-coop.patch.
+# This is not a patch against pristine source/game.c.
 diff --git a/source/game.c b/source/game.c
 --- a/source/game.c
 +++ b/source/game.c
-@@ -5352,4 +5352,9 @@
--bool gameRun(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story)
-+/* For an already selected product only. The gate borrows decoded bytes
-+ * for a read-only exact artifact/span check. It cannot admit live objects
-+ * or keep this allocation after rejection. */
-+bool gameRunWithLevelAdmission(C3D_RenderTarget* top, const char* animProject,
-+                               int palette, int difficulty, GameStory* story,
-+                               bool (*admitLevel)(void*, const char*, const void*, size_t), void* admitCtx)
+@@ -5299,4 +5299,8 @@
+-bool gameRunParty(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story,
+-                  const TmnxLocalParty* party)
++/* Product gate borrows exact decoded bytes; it is not an enrollment hook
++ * and cannot retain a rejected allocation. Stock calls pass no validator. */
++bool gameRunPartyWithLevelAdmission(C3D_RenderTarget* top, const char* animProject,
++                                    int palette, int difficulty, GameStory* story,
++                                    const TmnxLocalParty* party,
++                                    bool (*admitLevel)(void*, const char*, const void*, size_t), void* admitCtx)
  {
  	gStory = story != NULL;
- 	if (story)
-@@ -5486,4 +5491,5 @@
+@@ -5436,4 +5440,5 @@
  			char levelPath[96] = "";
  			bool levelThere = false;
 +			bool rejectedLevel = false;
  			void* blob = NULL;
  			size_t blobSize = 0;
-@@ -5497,4 +5503,12 @@
+@@ -5447,4 +5452,12 @@
 -				blob = readLevel(gStory ? storyPath : levelPath, &levelThere);
 +				const char* selectedPath = gStory ? storyPath : levelPath;
 +				blob = readLevel(selectedPath, &levelThere);
@@ -32,7 +34,7 @@ diff --git a/source/game.c b/source/game.c
 +				}
  			}
  			if (loaded || stageLoaded)
-@@ -5532,5 +5546,5 @@
+@@ -5482,5 +5495,5 @@
  				hasLevel = blob != NULL;
 -				if (!blob && !levelThere) // (a stage without a level of its own: the settings' only)
 +				if (!blob && !levelThere && !rejectedLevel) // (stock settings-only fallback)
@@ -40,20 +42,21 @@ diff --git a/source/game.c b/source/game.c
  				const AnimSet* playerSet = dataSet(chr->animSet);
 -				const char* failed = NULL;
 +				const char* failed = rejectedLevel ? "(unqualified product Level)" : NULL;
-@@ -5544,5 +5558,5 @@
+@@ -5497,5 +5510,5 @@
  				// (a level that's there but couldn't be read fails the stage: it won't play without it)
  				stageLoaded = blob != NULL;
 -				if (!blob)
 +				if (!blob && !rejectedLevel)
  					failed = levelThere ? levelPath : SETTINGS_LEVEL;
  				for (int r = 0; r < roomCount && stageLoaded; r++) {
-@@ -6494,4 +6508,9 @@
- 	dataUseVideoMemory(false);
- 	return toTitle;
- }
- 
-+bool gameRun(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story)
+@@ -6536,4 +6549,10 @@
++bool gameRunParty(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story,
++                  const TmnxLocalParty* party)
 +{
-+	return gameRunWithLevelAdmission(top, animProject, palette, difficulty, story, NULL, NULL);
++	return gameRunPartyWithLevelAdmission(top, animProject, palette, difficulty, story, party, NULL, NULL);
 +}
 +
+ bool gameRun(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story)
+ {
+ 	return gameRunParty(top, animProject, palette, difficulty, story, NULL);
+ }
