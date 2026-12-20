@@ -1,0 +1,72 @@
+# Target: Xbox staged after engine-platform, prompt-t3x-source and prompt-sheet-install patches.
+diff --git a/source/anim.c b/source/anim.c
+--- a/source/anim.c
++++ b/source/anim.c
+@@ -709,5 +709,51 @@
+ }
+ 
++/* Verify every selected descriptor immediately before the stock draw.
++ * The caller owns the admitted TANM and a synchronous lease through Flush. */
++bool tmnxAnimDrawVerifiedPromptFrame(const AnimSet* set, int variant, uint32_t frame,
++    float x, float y, float depth, bool flipX, const C2D_ImageTint* tint,
++    bool (*verifyReady)(void*, const AnimSet*, unsigned, const C3D_Tex*), void* ctx)
++{
++	if (!set || !set->hdr || !set->frameImages || !set->pieces || !set->sheets ||
++	    !set->sheetState || !set->sheetUsed || set->sharesSheets || !verifyReady ||
++	    gDrawing || gFrameStamp == UINT32_MAX || variant < 0 ||
++	    variant >= set->hdr->variantCount || frame >= set->hdr->frameCount ||
++	    (uint64_t)(unsigned)variant * set->hdr->frameCount + frame > UINT32_MAX)
++		return false;
++	const TanmFrameImage* const fi = frameImage(set, variant, frame);
++	if (fi->pieceFirst == TANM_NONE)
++		return fi->pieceCount == 0;
++	if (!fi->pieceCount || fi->pieceFirst >= set->hdr->pieceCount ||
++	    fi->pieceCount > set->hdr->pieceCount - fi->pieceFirst)
++		return false;
++
++	const TanmPiece* const pieces = set->pieces + fi->pieceFirst;
++	uint16_t sheets[32];
++	const int count = frameSheets(pieces, fi->pieceCount, sheets);
++	unsigned covered = 0;
++	for (int i = 0; i < count; ++i) {
++		const unsigned sheet = sheets[i];
++		if (sheet >= set->hdr->sheetCount || set->sheetState[sheet] != 1)
++			return false;
++		const C3D_Tex* const tex = &((const C3D_Tex*)set->sheets)[sheet];
++		if (!tex->data || !verifyReady(ctx, set, sheet, tex))
++			return false;
++		for (unsigned k = 0; k < fi->pieceCount; ++k)
++			if (pieces[k].sheet == sheet)
++				++covered;
++	}
++	if (covered != fi->pieceCount)
++		return false; /* stock frameSheets would omit a sheet */
++	for (int i = 0; i < count; ++i)
++		set->sheetUsed[sheets[i]] = gFrameStamp;
++
++	/* Each sheetTex call is now a ready-state lookup, not a load or retry.
++	 * Same native piece/palette/tint path and one synchronous release fence. */
++	animDrawFrameTinted(set, variant, frame, x, y, depth, flipX, tint);
++	C2D_Flush();
++	return true;
++}
++
+ void animDrawFrameColored(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX,
+                           float clipWidth, u32 color)
+ {
+diff --git a/source/anim.h b/source/anim.h
+--- a/source/anim.h
++++ b/source/anim.h
+@@ -69,5 +69,12 @@
+ void animDrawFrameTinted(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX,
+                          const C2D_ImageTint* tint);
++/* Product-only: use after exact selected frame/palette/shape admission.
++ * Read-only verifier attests exact descriptor/source and lifetime to
++ * synchronous C2D_Flush. Main render thread, no pending replacement,
++ * reentrant load, eviction or teardown inside the verified interval. */
++bool tmnxAnimDrawVerifiedPromptFrame(const AnimSet* set, int variant, uint32_t frame,
++    float x, float y, float depth, bool flipX, const C2D_ImageTint* tint,
++    bool (*verifyReady)(void*, const AnimSet*, unsigned, const C3D_Tex*), void* ctx);
+ // ...only its first clipWidth columns (from its rectangle's left: the game's frame drawn with a smaller size, as
+ // gauges draw their bars' last units), unflipped.
+ void animDrawFrameClipped(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth,
