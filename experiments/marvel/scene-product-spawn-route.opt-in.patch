@@ -1,0 +1,48 @@
+# Target: Xbox staged sources after engine-platform and local-coop patches.
+# The product callback owns actual participant lookup, eligibility and typed success delivery.
+# This hooks normal spawner attempts, not the direct cutscene spawn callback.
+diff --git a/source/scene.c b/source/scene.c
+--- a/source/scene.c
++++ b/source/scene.c
+@@ -274,5 +274,16 @@
+ static void spawnPlayers(Scene* s, bool atSpawnPoint)
+ {
++	if (s->productSpawnSelected) {
++		if (s->productSpawnBlocked || !s->spawnProductPlayers || !spawnerEnabled(s))
++			return; /* never fall through to stock seat-count spawn */
++		const SceneProductSpawnResult result =
++		    s->spawnProductPlayers(s, atSpawnPoint, s->spawnProductPlayersCtx);
++		if (result != SCENE_PRODUCT_SPAWN_COMPLETE && result != SCENE_PRODUCT_SPAWN_REJECTED)
++			s->productSpawnBlocked = true; /* retain partial bodies; do not retry or report success */
++		if (spawnerEnabled(s))
++			s->attemptedToSpawnPlayersOnce = true;
++		return;
++	}
+ 	if (s->localPlayerCount > 1) {
+ 		if (!spawnerEnabled(s)) return;
+ 		if (s->spawnPlayer)
+diff --git a/source/scene.h b/source/scene.h
+--- a/source/scene.h
++++ b/source/scene.h
+@@ -13,4 +13,10 @@
+ typedef struct Scene Scene;
+ typedef struct SceneObject SceneObject;
+ 
++typedef enum {
++	SCENE_PRODUCT_SPAWN_REJECTED, /* ordinary no-effect gate; eligible for later reoffer */
++	SCENE_PRODUCT_SPAWN_COMPLETE, /* callback already emitted its typed success where appropriate */
++	SCENE_PRODUCT_SPAWN_INCOMPLETE
++} SceneProductSpawnResult;
++
+ // CollisionFlag
+@@ -247,4 +253,10 @@
+ 	bool              (*spawnPlayer)(Scene* s, int playerId, Vec3 pos, bool forced, void* ctx);
+ 	void*               spawnPlayerCtx;
++	/* Enabled only by the verified product Scene owner. Incomplete admission
++	 * keeps its published identities and stays blocked until owner teardown. */
++	bool                productSpawnSelected, productSpawnBlocked;
++	SceneProductSpawnResult (*spawnProductPlayers)(Scene* s, bool atSpawnPoint, void* ctx);
++	void*               spawnProductPlayersCtx;
++
+ 	// The scene's own HUD ticking with it (Scene2d.Tick's HUD.Tick: after the objects and the collisions): the How To
+ 	// Play's, survival's MainHUD parts. NULL: none (a stage's MainHUD ticks outside). In a freeze frame, only a HUD with

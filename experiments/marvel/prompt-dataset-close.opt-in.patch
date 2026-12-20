@@ -1,0 +1,75 @@
+# Target: Xbox staged after the product Level lifecycle and typed door loader patches.
+# The product hook closes only views borrowing the same live DataSet slot/identity.
+diff --git a/source/game.c b/source/game.c
+--- a/source/game.c
++++ b/source/game.c
+@@ -607,5 +607,6 @@
+ // from the same file: not one of either level's own copies), the player's set (`player`) and the HUD's kept, not
+ // read again
+-static void freeSets(const void* nextLevel, size_t nextSize, const char* player)
++static void freeSetsWithProductClose(const void* nextLevel, size_t nextSize, const char* player,
++                                     const GameRunProductLevelHooks* hooks, void* hookCtx)
+ {
+ 	static bool keep[MAX_DATA_SETS];
+@@ -624,4 +625,10 @@
+ 		keep[i] = named && !strcmp(file, d->file);
+ 	}
++	/* Close exact product borrows before any view or metadata is destroyed.
++	 * Kept native DataSets and ordinary callers are unaffected. */
++	if (hooks && hooks->beforeAnimationFree)
++		for (int i = 0; i < gDataSetCount; ++i)
++			if (!keep[i] && gDataSets[i].ok)
++				hooks->beforeAnimationFree(hookCtx, (unsigned)i, &gDataSets[i].set);
+ 	for (int i = 0; i < gSheetSetCount; i++) {
+ 		int d = -1;
+@@ -647,6 +654,11 @@
+ 		gDataSetCount--;
+ 	memset(gSheetMemo, 0, sizeof(gSheetMemo));
+ }
+ 
++static void freeSets(const void* nextLevel, size_t nextSize, const char* player)
++{
++	freeSetsWithProductClose(nextLevel, nextSize, player, NULL, NULL);
++}
++
+ // ---- Level ----
+ 
+@@ -5489,5 +5501,5 @@
+ 			}
+ 			if (loaded || stageLoaded)
+-				freeSets(blob, blobSize, chars.chars[character].animSet);
++				freeSetsWithProductClose(blob, blobSize, chars.chars[character].animSet, lifecycle, admitCtx);
+ 			st = &gStages[0];
+ 			scene = &gScenes[0];
+@@ -6065,5 +6077,5 @@
+ 				pauseFree();
+ 				levelFree(&gLevel);
+-				freeSets(NULL, 0, NULL);
++				freeSetsWithProductClose(NULL, 0, NULL, lifecycle, admitCtx);
+ 				loaded = stageLoaded = false;
+ 				audioFreeBanks();
+@@ -6101,5 +6113,5 @@
+ 				pauseFree(); // (before the game over's menus: the frontend's data and sets are one)
+ 				levelFree(&gLevel);
+-				freeSets(NULL, 0, NULL);
++				freeSetsWithProductClose(NULL, 0, NULL, lifecycle, admitCtx);
+ 				loaded = stageLoaded = false;
+ 				audioFreeBanks();
+@@ -6565,5 +6577,5 @@
+ 	if (loaded || stageLoaded) {
+ 		levelFree(&gLevel);
+-		freeSets(NULL, 0, NULL);
++		freeSetsWithProductClose(NULL, 0, NULL, lifecycle, admitCtx);
+ 	}
+ 	for (unsigned i = 0; i < sizeof(gFonts) / sizeof(gFonts[0]); i++)
+diff --git a/source/viewers.h b/source/viewers.h
+--- a/source/viewers.h
++++ b/source/viewers.h
+@@ -41,4 +41,7 @@
+     bool (*publish)(void*, const void* nativeLevel, const struct Scene* initialScene);
+     void (*revoke)(void*);
++    /* Run while the exact native metadata is still live. Context must
++       outlive Level storage and the callback must not reenter freeSets. */
++    void (*beforeAnimationFree)(void*, unsigned dataSlot, const void* nativeAnimSet);
+ } GameRunProductLevelHooks;
+ bool gameRunPartyWithLevelAdmission(C3D_RenderTarget*, const char*, int, int, GameStory*,
