@@ -45,28 +45,67 @@ static inline bool marvel_team_prompt_clip_ok(const AnimSet *set, int32_t clip)
         a->frameCount <= set->hdr->frameCount - a->firstFrame;
 }
 
-static inline MarvelTeamPromptTickResult marvel_team_prompt_owning_pack(
-    const Animator *a, const MarvelTeamPromptBinding *binding)
+/* Use the same accepted pack before the Player constructs its dedicated
+ * Animator. The producer still has to prove the chosen source rows and
+ * loop configuration; these checks don't select a file or pin the DataSet. */
+static inline MarvelTeamPromptTickResult marvel_team_prompt_admit_metadata(
+    const MarvelTeamPromptBinding *binding, const AnimSet **out)
 {
-    if (!a || !binding || !binding->pack_lease.load_generation)
+    if (!out)
+        return MARVEL_TEAM_PROMPT_UNSUPPORTED;
+    *out = NULL;
+    if (!binding || !binding->pack_lease.load_generation)
         return MARVEL_TEAM_PROMPT_UNBOUND;
 #ifdef TMNX_MARVEL_PACK_PROVENANCE
     MarvelPackBorrow view;
-    if (!marvelNativeBorrowPack(binding->pack_lease, &view) || !view.set ||
-        view.verified_manifest_key != binding->expected_manifest_key || a->set != view.set)
+    if (!marvelNativeBorrowPack(binding->pack_lease,&view) || !view.set ||
+        view.verified_manifest_key != binding->expected_manifest_key ||
+        view.resident_size < sizeof(TanmHeader))
         return MARVEL_TEAM_PROMPT_UNBOUND;
-    const AnimSet *set = view.set; /* only touch metadata from the real successful loan */
-    if (!set->hdr || !set->anims || !set->frames || !set->strings ||
-        !binding->verified_clip_count || binding->verified_clip_count != set->hdr->animCount ||
-        !marvel_team_prompt_clip_ok(set, binding->teamattack1) ||
-        !marvel_team_prompt_clip_ok(set, binding->teamattack2) ||
-        !marvel_team_prompt_clip_ok(set, a->anim) || a->frame < 0 ||
-        (uint32_t)a->frame >= set->anims[a->anim].frameCount)
+
+    /* These bounds are on the actual parsed metadata loan. This is the
+     * selected full prompt set, not a generic TANM validity predicate. */
+    const AnimSet *set = view.set;
+    if (!set->blob || (const void *)set->hdr != set->blob ||
+        !set->anims || !set->frames || !set->strings ||
+        binding->verified_clip_count != 2 || set->hdr->animCount != 2 ||
+        set->hdr->frameCount != 2 || binding->teamattack1 != 0 || binding->teamattack2 != 1)
         return MARVEL_TEAM_PROMPT_UNSUPPORTED;
+
+    static const char names[2][sizeof("Teamattack1")] = {"Teamattack1","Teamattack2"};
+    for (uint32_t i = 0; i < 2; ++i) {
+        const TanmAnim *clip = &set->anims[i];
+        if (clip->frameCount != 1 || clip->firstFrame != i ||
+            (clip->flags & (TANM_ANIM_CYCLE_ON_LAST_FRAME | TANM_ANIM_FREEZE_ON_ALLOWED)) ||
+            clip->name >= set->hdr->stringBytes ||
+            sizeof(names[i]) > set->hdr->stringBytes - clip->name ||
+            memcmp(set->strings + clip->name,names[i],sizeof(names[i])) != 0 ||
+            set->frames[i].duration != 0.1f || set->frames[i].msgCount != 0)
+            return MARVEL_TEAM_PROMPT_UNSUPPORTED;
+    }
+    /* Synchronous loan only. The owner must separately retain the exact
+     * metadata through animatorInit and every use. No sheet is required. */
+    *out = set;
     return MARVEL_TEAM_PROMPT_READY;
 #else
     return MARVEL_TEAM_PROMPT_UNBOUND;
 #endif
+}
+
+static inline MarvelTeamPromptTickResult marvel_team_prompt_owning_pack(
+    const Animator *a, const MarvelTeamPromptBinding *binding)
+{
+    if (!a)
+        return MARVEL_TEAM_PROMPT_UNBOUND;
+    const AnimSet *set;
+    const MarvelTeamPromptTickResult admitted = marvel_team_prompt_admit_metadata(binding,&set);
+    if (admitted != MARVEL_TEAM_PROMPT_READY)
+        return admitted;
+    if (a->set != set)
+        return MARVEL_TEAM_PROMPT_UNBOUND;
+    if (!marvel_team_prompt_clip_ok(set,a->anim) || a->frame != 0)
+        return MARVEL_TEAM_PROMPT_UNSUPPORTED;
+    return MARVEL_TEAM_PROMPT_READY;
 }
 
 static inline MarvelTeamPromptTickResult marvel_team_prompt_after_player_post_tick(
