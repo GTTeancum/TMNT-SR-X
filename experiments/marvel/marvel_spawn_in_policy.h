@@ -22,7 +22,9 @@ typedef struct {
     bool (*read_selected_hero_info)(void *, MarvelSceneIdentity participant, MarvelSceneIdentity *hero_info);
     bool (*read_actor_fixed_hero_info)(void *, MarvelSceneIdentity actor, MarvelSceneIdentity *hero_info);
     /* Actual authored CharacterInfo.SpawnSound at normal channel (-1 in source). */
-    bool (*play_authored_spawn_sound)(void *, MarvelSceneIdentity character_info);
+    /* Resolve audio first, then get the actual retained actor's current
+     * CharacterInfo and cue. Never consume the earlier cache probe here. */
+    bool (*play_live_authored_spawn_sound)(void *, MarvelSceneIdentity actor);
     bool (*read_editor_mode)(void *, bool *);
     bool (*read_has_player_info)(void *, MarvelSceneIdentity actor, bool *);
     bool (*read_has_cached_cutscene)(void *, MarvelSceneIdentity actor, bool *);

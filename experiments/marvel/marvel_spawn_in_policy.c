@@ -6,7 +6,7 @@ bool marvel_apply_player_spawn_in(MarvelSceneIdentity actor, MarvelSceneIdentity
     if (!actor || !participant || !ops || !ops->sample_height_at_live_xy || !ops->read_live_z ||
         !ops->write_spawn_dropping_in || !ops->set_player_info || !ops->read_cached_character_info ||
         !ops->read_spawn_dropping_in || !ops->read_selected_hero_info || !ops->read_actor_fixed_hero_info ||
-        !ops->play_authored_spawn_sound || !ops->read_editor_mode || !ops->read_has_player_info ||
+        !ops->play_live_authored_spawn_sound || !ops->read_editor_mode || !ops->read_has_player_info ||
         !ops->read_has_cached_cutscene || !ops->enter_existing_player_state)
         return false;
 
@@ -39,7 +39,7 @@ bool marvel_apply_player_spawn_in(MarvelSceneIdentity actor, MarvelSceneIdentity
                 !ops->read_actor_fixed_hero_info(context, actor, &fixed_hero))
                 return false;
             if (selected_hero == fixed_hero && !forced &&
-                !ops->play_authored_spawn_sound(context, character_info))
+                !ops->play_live_authored_spawn_sound(context, actor))
                 return false;
         }
     }
