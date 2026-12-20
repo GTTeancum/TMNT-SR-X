@@ -57,4 +57,13 @@ MarvelCookedStageType marvel_cooked_stage01_role_type(MarvelCookedBytes reader_n
 bool marvel_cooked_stage01_role_read(MarvelCookedReader *, MarvelCookedStageType,
                                      MarvelCookedRoleFieldFn, void *);
 
+/* Decode only the inline shared Player prefix of a concrete hero payload.
+ * Enter after the authenticated outer type and GObject2d prefix. There is
+ * no nested Character or Player tag here. On failure leave the cursor
+ * unchanged and discard staged visitor output. On success the cursor is
+ * at the concrete subtype suffix, not necessarily EOF. The caller must
+ * verify the complete typed object before publishing any visitor output. */
+bool marvel_cooked_player_base_read(MarvelCookedReader *,
+                                    MarvelCookedRoleFieldFn, void *);
+
 #endif

@@ -62,6 +62,14 @@ static const Field character[] = {
     FLD(TossedScalePivotOffset,F2), FLD(TurnAnim,ANIM), FLD(VulnerabilityBoxDepth,F2),
     FLD(WalkAcceleration,F1), FLD(WalkSpeed,F1), END
 };
+/* Owned PlayerReadWriter #677, immediately after Character's inline payload. */
+static const Field player[] = {
+    FLD(CanInterruptSpecialAttackAfterHit,FLAG), FLD(PassiveAbilityAttackSound,SOUND),
+    FLD(PassiveAbilityCustomFlashColor,RGBA), FLD(PassiveAbilityCustomFlashFadeInDuration,F1),
+    FLD(PassiveAbilityCustomFlashFadeOutDuration,F1), FLD(PassiveAbilityCustomFlashOpacityStepCount,I1),
+    FLD(PassiveAbilityExpiredSound,SOUND), FLD(PassiveAbilityStartSound,SOUND),
+    FLD(UsePassiveOnFirstMeleeAttack,FLAG), END
+};
 static const Field npc[] = {
     FLD(FallInHoleSound,SOUND), FLD(IsTriggeredObjectAddedToWave,FLAG),
     FLD(PickupToDropHandle,GUID), FLD(SnapRewardOffset,F3), FLD(SnapRewardToLocation,FLAG),
@@ -480,10 +488,27 @@ static bool actor_base(MarvelCookedReader *r,Sink *s)
 {
     return fields(r,s,"AnimatedGameObject",animated) && fields(r,s,"Actor2d",actor);
 }
+static bool character_base(MarvelCookedReader *r,Sink *s)
+{
+    return actor_base(r,s) && fields(r,s,"Character",character);
+}
+
 static bool npc_base(MarvelCookedReader *r,Sink *s)
 {
-    return actor_base(r,s) && fields(r,s,"Character",character) &&
-           fields(r,s,"NonPlayerCharacter",npc);
+    return character_base(r,s) && fields(r,s,"NonPlayerCharacter",npc);
+}
+
+bool marvel_cooked_player_base_read(MarvelCookedReader *reader,
+                                    MarvelCookedRoleFieldFn emit, void *ctx)
+{
+    if (!reader || !reader->bytes.data || reader->at>reader->bytes.size || !emit)
+        return false;
+    MarvelCookedReader r=*reader;
+    Sink s={.fun=emit,.ctx=ctx};
+    if (!character_base(&r,&s) || !fields(&r,&s,"Player",player))
+        return false;
+    *reader=r;
+    return true;
 }
 
 bool marvel_cooked_stage01_role_read(MarvelCookedReader *reader, MarvelCookedStageType type,
