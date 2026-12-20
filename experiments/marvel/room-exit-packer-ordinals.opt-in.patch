@@ -1,7 +1,7 @@
 diff --git a/tools/pack_level.py b/tools/pack_level.py
 --- a/tools/pack_level.py
 +++ b/tools/pack_level.py
-@@ -207,10 +207,26 @@
+@@ -207,10 +207,23 @@
 -def main():
 +def main(room_exit_observer=None):
      # pack_level.py <level.json> <out.lvl> [<the stage's next rooms' json>...]
@@ -25,26 +25,24 @@ diff --git a/tools/pack_level.py b/tools/pack_level.py
 +            if obj.get("pool"):
 +                continue
 +            if room_exit_observer is not None and obj["type"] == "RoomExit":
-+                origin = room_exit_observer.source_room_exit(room_index, input_ordinal)
-+                if origin is None:
-+                    raise ValueError("Missing typed RoomExit source occurrence")
-+                # Object identity is local to this writer and never emitted.
-+                exit_origins[id(obj)] = origin
++                # Keep pre-filter coordinates, not a receipt for a not-yet-emitted door.
++                exit_origins[id(obj)] = (room_index, input_ordinal)
 +            kept.append(obj)
 +        room["objects"] = kept
 +        rooms.append(room)
 +    level = merge_rooms(rooms)
      attack_index = {name: i for i, name in enumerate(level["attacks"])}
-@@ -972,3 +988,8 @@
+@@ -972,3 +985,9 @@
          objects.append(struct.pack("<32s64sii3fi4ii", o["type"].encode()[:31], (p.get("Name") or "").encode()[:63], kind, data,
                                     *pos, 1 if p.get("StartActive") else 0, *box, flags))
-+        if room_exit_observer is not None and o["type"] == "RoomExit":
-+            origin = exit_origins.get(id(o))
++        if room_exit_observer is not None and kind == 22:  # emitted native RoomExit, not a GameMode placeholder
++            coords = exit_origins.get(id(o))
++            origin = None if coords is None else room_exit_observer.source_room_exit(*coords)
 +            if origin is None:
 +                raise ValueError("RoomExit emitted without typed scene provenance")
 +            exit_rows.append((origin, len(objects) - 1, data))
      for name in group_names:
-@@ -1135,6 +1156,11 @@
+@@ -1135,6 +1154,11 @@
      os.makedirs(os.path.dirname(dst), exist_ok=True)
      with open(dst, "wb") as f:  # (LZ11: the level is mostly zeros, a tenth of the size to read; source/lz11.c)
 -        f.write(lz11.compress(hdr + b"".join(sections)))
