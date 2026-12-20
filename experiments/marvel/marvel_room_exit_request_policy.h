@@ -45,4 +45,37 @@ static inline MarvelRoomExitRequestDecision marvel_room_exit_request_decision(
     return existing==MARVEL_ROOM_TARGET_PATH ?
         MARVEL_ROOM_REQUEST_BLOCKED : MARVEL_ROOM_REQUEST_REPLACE;
 }
+
+typedef struct {
+    void *ctx;
+    bool (*read_target)(void *,const void *leased_door,MarvelRoomExitTarget *);
+    bool (*read_entrance)(void *,const void *leased_door,MarvelRoomExitTarget *);
+} MarvelRoomExitReadOps;
+
+typedef struct {
+    MarvelRoomExitTarget target, entrance;
+} MarvelRoomExitFields;
+
+/* Immediate issue and delay expiry share this fetch. Stage provides the
+ * original typed door lease, valid through both calls and any subsequent
+ * copy of the borrowed text. Read both getters in original order before
+ * deciding whether the pending request can be replaced. A known null
+ * entrance remains distinct from an unavailable observation. Neither
+ * the delay slot nor the pending path is mutated here. */
+static inline bool marvel_room_exit_read_fields(const MarvelRoomExitReadOps *ops,
+    const void *leased_door, MarvelRoomExitFields *out)
+{
+    if (!ops || !leased_door || !out || !ops->read_target || !ops->read_entrance)
+        return false;
+    MarvelRoomExitFields fields={0};
+    if (!ops->read_target(ops->ctx,leased_door,&fields.target) ||
+        !ops->read_entrance(ops->ctx,leased_door,&fields.entrance))
+        return false;
+    if (marvel_room_exit_target_kind(fields.target)==MARVEL_ROOM_TARGET_UNAVAILABLE ||
+        marvel_room_exit_target_kind(fields.entrance)==MARVEL_ROOM_TARGET_UNAVAILABLE)
+        return false;
+    *out=fields;
+    return true;
+}
+
 #endif
