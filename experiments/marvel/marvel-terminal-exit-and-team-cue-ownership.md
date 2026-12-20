@@ -1,0 +1,6 @@
+# Terminal exit and Team Special cue ownership
+
+Static notes only. Does not enable result handling or audio.
+
+- **Terminal exit:** A live null request is no transition. A present empty target reaches mission completion only at the actual post-scene-tick, post-reset and post-fade commit; it never runs the normal room switch. Use the existing fade and scene presentation services, not the stock level-complete message or win latch. Those trigger native challenges, rewards and save writes. Preserve the typed Marvel result and synchronous delivery before reading the active scene again for fade-out cleanup. Ordinary nonempty paths remain room transitions.
+- **Team cue and VO:** The initiating actor plays the team cue before reading the live activated roster for voice eligibility. The first eligible roster member ends the search, but the played voice belongs to the initiating actor's cached character data, not that roster member. A positively known missing or silent cue is not the same as unavailable bank/actor data. A native ordinal lookup or void play call does not alone prove the exact sound or completion; bind the actual product sound and preserve the original random decisions and owner lifetime.
