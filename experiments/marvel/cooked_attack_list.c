@@ -123,14 +123,18 @@ static bool same(MarvelCookedGuid x,MarvelCookedGuid y)
 {
     return memcmp(x.identity,y.identity,sizeof x.identity)==0;
 }
+static bool attack_count(T *r,int32_t *count)
+{
+    return n(r,TAG(AttackList))&&I(r,count)&&*count>=0&&
+           (size_t)*count<=(r->bytes.size-r->at)/16u;
+}
+
 bool marvel_cooked_attack_list_find(MarvelCookedBytes bytes,const MarvelCookedAttackLookup *want,
                                    size_t count,MarvelCookedAttackRow *out)
 {
     T r={.bytes=bytes};
     int32_t length;
-    if ((count&&(!want||!out))||!n(&r,TAG(AttackList))||!I(&r,&length)||length<0||
-        (size_t)length>(r.bytes.size-r.at)/16u)
-        return false;
+    if ((count&&(!want||!out))||!attack_count(&r,&length)) return false;
     /* Each authored attack has at least these 16 bytes. Caller-owned match
      * storage keeps this whole table streaming on a 64 MiB target. */
     const MarvelCookedGuid none={{0}};
@@ -160,6 +164,32 @@ bool marvel_cooked_attack_list_validate(MarvelCookedBytes bytes)
 {
     return marvel_cooked_attack_list_find(bytes,NULL,0,NULL);
 }
+
+MarvelCookedAttackOccurrenceResult marvel_cooked_attack_list_first_guid(
+    MarvelCookedBytes bytes,MarvelCookedGuid final_id,MarvelCookedAttackOccurrence *out)
+{
+    if (!out) return MARVEL_ATTACK_OCCURRENCE_UNAVAILABLE;
+    const MarvelCookedGuid empty={{0}};
+    if (same(final_id,empty)) return MARVEL_ATTACK_OCCURRENCE_EMPTY;
+    T r={.bytes=bytes};
+    int32_t length;
+    if (!attack_count(&r,&length)) return MARVEL_ATTACK_OCCURRENCE_UNAVAILABLE;
+    MarvelCookedAttackOccurrence pending={0};
+    bool found=false;
+    for (int32_t i=0;i<length;++i) {
+        MarvelCookedAttackRow a={0};
+        if (!row(&r,&a)) return MARVEL_ATTACK_OCCURRENCE_UNAVAILABLE;
+        if (!found&&same(final_id,a.id)) {
+            pending=(MarvelCookedAttackOccurrence){.source_ordinal=(size_t)i,.row=a};
+            found=true;
+        }
+    }
+    if (r.at!=bytes.size) return MARVEL_ATTACK_OCCURRENCE_UNAVAILABLE;
+    if (!found) return MARVEL_ATTACK_OCCURRENCE_MISSING;
+    *out=pending;
+    return MARVEL_ATTACK_OCCURRENCE_FOUND;
+}
+
 static bool plain_attack_ref_payload(T *r,MarvelCookedAttackReference *a)
 {
     return G(r,&a->indexed)&&G(r,&a->id);

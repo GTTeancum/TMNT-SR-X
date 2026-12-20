@@ -71,6 +71,26 @@ typedef struct MarvelCookedAttackLookup {
 bool marvel_cooked_attack_list_find(MarvelCookedBytes,const MarvelCookedAttackLookup *,
                                    size_t count,MarvelCookedAttackRow *);
 bool marvel_cooked_attack_list_validate(MarvelCookedBytes);
+typedef struct MarvelCookedAttackOccurrence {
+    size_t source_ordinal;
+    MarvelCookedAttackRow row; /* borrows the immutable cooked catalog */
+} MarvelCookedAttackOccurrence;
+
+typedef enum MarvelCookedAttackOccurrenceResult {
+    MARVEL_ATTACK_OCCURRENCE_FOUND,
+    MARVEL_ATTACK_OCCURRENCE_EMPTY,
+    MARVEL_ATTACK_OCCURRENCE_MISSING,
+    MARVEL_ATTACK_OCCURRENCE_UNAVAILABLE
+} MarvelCookedAttackOccurrenceResult;
+
+/* The first GUID match wins before any caller-side class check. Never use
+ * a later row to fix a class mismatch. Empty ID does not read the table;
+ * other lookups publish only after a supported full parse reaches exact EOF.
+ * Except on FOUND, out is unchanged. It must not alias the input bytes.
+ * This is an authored occurrence, not a native emitted ordinal. */
+MarvelCookedAttackOccurrenceResult marvel_cooked_attack_list_first_guid(
+    MarvelCookedBytes,MarvelCookedGuid final_id,MarvelCookedAttackOccurrence *);
+
 /* Read one exact plain tagged AttackID at an already validated property
  * cursor. The second GUID is final; an empty final GUID is a valid decoded
  * value, not a resolved attack. Other tags fail without moving the cursor
