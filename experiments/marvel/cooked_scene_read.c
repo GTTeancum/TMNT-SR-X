@@ -73,11 +73,10 @@ static unsigned nibble(uint8_t c)
     if (c>='A'&&c<='F') return c-'A'+10u;
     return 255u;
 }
-bool marvel_cooked_guid(MarvelCookedReader *r,MarvelCookedGuid *out)
+bool marvel_cooked_guid_text(MarvelCookedBytes s,MarvelCookedGuid *out)
 {
-    MarvelCookedBytes s;
     MarvelCookedGuid id;
-    if (!out||!marvel_cooked_string(r,&s)||s.size!=36) return false;
+    if (!out||!s.data||s.size!=36) return false;
     unsigned j=0;
     for (unsigned i=0;i<36;) {
         if (i==8||i==13||i==18||i==23) {
@@ -91,6 +90,12 @@ bool marvel_cooked_guid(MarvelCookedReader *r,MarvelCookedGuid *out)
     }
     *out=id;
     return true;
+}
+
+bool marvel_cooked_guid(MarvelCookedReader *r,MarvelCookedGuid *out)
+{
+    MarvelCookedBytes text;
+    return out&&marvel_cooked_string(r,&text)&&marvel_cooked_guid_text(text,out);
 }
 
 static bool row(MarvelCookedReader *r,const MarvelCookedSceneOps *o,size_t index)

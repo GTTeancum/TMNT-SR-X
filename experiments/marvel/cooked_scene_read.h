@@ -35,6 +35,9 @@ bool marvel_cooked_f32(MarvelCookedReader *,float *);
 bool marvel_cooked_flag(MarvelCookedReader *,bool *);
 bool marvel_cooked_string(MarvelCookedReader *,MarvelCookedBytes *);
 bool marvel_cooked_string_equals(MarvelCookedBytes,const char *);
+/* Exact textual 8-4-4-4-12 digits into authored text byte order. A
+ * decoded all-zero GUID is valid; JSON null is not a GUID input. */
+bool marvel_cooked_guid_text(MarvelCookedBytes,MarvelCookedGuid *);
 bool marvel_cooked_guid(MarvelCookedReader *,MarvelCookedGuid *);
 /* Only use on a resolved TextureGameObject reader payload, after prefix. */
 bool marvel_cooked_texture_tail(MarvelCookedReader *,MarvelCookedTextureActor *);
