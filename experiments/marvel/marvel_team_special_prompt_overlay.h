@@ -77,13 +77,15 @@ static inline MarvelTeamPromptTickResult marvel_team_prompt_after_player_post_ti
         return MARVEL_TEAM_PROMPT_UNSUPPORTED;
     if (live->scene_freeze_duration > 0.0f || live->initiates_activation_freeze)
         return MARVEL_TEAM_PROMPT_UNCHANGED;
+    if (!isfinite(dt) || dt < 0.0f) return MARVEL_TEAM_PROMPT_UNSUPPORTED;
     if (!live->special_held || live->special_already_released || live->scene_player_count <= 1) {
         owner_animator->visible = false; /* not Animator.Stop */
+        animatorTick(owner_animator, dt);
         return MARVEL_TEAM_PROMPT_HIDDEN;
     }
     if (!settings || !isfinite(settings->team_hold_delay) ||
         !isfinite(settings->team_hold_duration) || settings->team_hold_duration <= 0.0f ||
-        !isfinite(live->held_seconds) || !isfinite(dt) || dt < 0.0f)
+        !isfinite(live->held_seconds))
         return MARVEL_TEAM_PROMPT_UNSUPPORTED;
 
     const bool solo_wait_id = live->waiting_player_ids_count <= 1;
