@@ -71,13 +71,15 @@ static inline MarvelTeamPromptTickResult marvel_team_prompt_after_player_post_ti
     Animator *owner_animator, uint8_t *owner_alpha, const MarvelTeamPromptBinding *binding,
     const MarvelTeamPromptRead *live, const MarvelTeamPromptSettings *settings, float dt)
 {
-    const MarvelTeamPromptTickResult admitted = marvel_team_prompt_owning_pack(owner_animator, binding);
-    if (admitted != MARVEL_TEAM_PROMPT_READY) return admitted;
-    if (!live || !owner_alpha || !isfinite(live->scene_freeze_duration))
+    if (!live || !isfinite(live->scene_freeze_duration))
         return MARVEL_TEAM_PROMPT_UNSUPPORTED;
+    /* The original skips the entire hold update in these cases. No
+     * prompt owner, pack or tick inputs are needed to preserve it. */
     if (live->scene_freeze_duration > 0.0f || live->initiates_activation_freeze)
         return MARVEL_TEAM_PROMPT_UNCHANGED;
-    if (!isfinite(dt) || dt < 0.0f) return MARVEL_TEAM_PROMPT_UNSUPPORTED;
+    const MarvelTeamPromptTickResult admitted = marvel_team_prompt_owning_pack(owner_animator, binding);
+    if (admitted != MARVEL_TEAM_PROMPT_READY) return admitted;
+    if (!owner_alpha || !isfinite(dt) || dt < 0.0f) return MARVEL_TEAM_PROMPT_UNSUPPORTED;
     if (!live->special_held || live->special_already_released || live->scene_player_count <= 1) {
         owner_animator->visible = false; /* not Animator.Stop */
         animatorTick(owner_animator, dt);
