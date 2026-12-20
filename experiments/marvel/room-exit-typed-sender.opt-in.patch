@@ -1,13 +1,15 @@
 diff --git a/source/scene.h b/source/scene.h
 --- a/source/scene.h
 +++ b/source/scene.h
-@@ -259,5 +259,12 @@
+@@ -259,5 +259,14 @@
  	// Stage.ProcessMessage 114: a RoomExit sending everyone on (the stage's part), and Stage.IsSwitchingScene
  	void              (*roomExit)(Scene* s, const LvlRoomExit* exit, void* ctx);
  	void*               roomExitCtx;
 +#ifdef TMNX_MARVEL_TYPED_ROOM_EXIT
-+	/* Product Stage installs this only after typed Scene/exit admission.
-+	 * Selected with no receiver is unbound, never a stock numeric exit. */
++	/* Select before load; publish admission and receiver only after success.
++	 * Admission is read-only and must guarantee a synchronous owner/issuer
++	 * lease through any exit effects, dispatch, and final deactivation. */
++	bool              (*marvelAdmitTypedRoomExit)(const Scene* s, const SceneObject* issuer, void* ctx);
 +	bool                marvelTypedRoomExitSelected;
 +	void              (*marvelTypedRoomExit)(Scene* s, SceneObject* issuer, void* ctx);
 +	void*               marvelTypedRoomExitCtx;
@@ -17,21 +19,37 @@ diff --git a/source/scene.h b/source/scene.h
 diff --git a/source/roomexit.c b/source/roomexit.c
 --- a/source/roomexit.c
 +++ b/source/roomexit.c
-@@ -46,7 +46,15 @@
+@@ -36,17 +36,33 @@
+ static void doRoomExit(RoomExit* x, Scene* s)
+ {
++#ifdef TMNX_MARVEL_TYPED_ROOM_EXIT
++	void (*typedExit)(Scene*, SceneObject*, void*) = NULL;
++	void* typedCtx = NULL;
++	if (s->marvelTypedRoomExitSelected) {
++		typedExit = s->marvelTypedRoomExit;
++		typedCtx = s->marvelTypedRoomExitCtx;
++		if (!typedExit || !s->marvelAdmitTypedRoomExit ||
++		    !s->marvelAdmitTypedRoomExit(s, &x->obj, typedCtx))
++			return; /* no RNG, exit effects, fallback or door deactivation */
++	}
++#endif
+ 	Random r;
+ 	randomSeed(&r, (int)sceneRandomNext(s, "RoomExit.DoRoomExit")); // RoomExitExtraInfo.GeneratePlayerDelays
+ 	float delay0 = (float)randomDouble(&r);                           // (player 0's; the rest are other players')
+ 	for (int i = 0; i < s->playerCount; i++)
+ 		playerStartRoomExit(s->players[i], x->data, delay0);
+ 	for (int i = 0; i < s->objectCount; i++) // (Bumper.ProcessMessage 114: its body off, so everyone walks out)
+ 		if (s->objects[i]->kind == OBJ_BUMPER)
+ 			((Bumper*)s->objects[i])->bodyEnabled = false;
  	AutoScroll* scroll = sceneAutoScroll(s); // (AutoScrollController.ProcessMessage 114: the elevators stop)
  	if (scroll)
  		autoScrollOnRoomExit(scroll, x->data, s);
 +#ifdef TMNX_MARVEL_TYPED_ROOM_EXIT
-+	if (s->marvelTypedRoomExitSelected) {
-+		if (s->marvelTypedRoomExit)
-+			s->marvelTypedRoomExit(s, &x->obj, s->marvelTypedRoomExitCtx);
-+	} else
++	if (typedExit)
++		typedExit(s, &x->obj, typedCtx);
++	else
 +#endif
-+	{
--	if (s->roomExit)
--		s->roomExit(s, x->data, s->roomExitCtx); // (Stage.ProcessMessage)
-+		if (s->roomExit)
-+			s->roomExit(s, x->data, s->roomExitCtx); // (Stage.ProcessMessage)
-+	}
+ 	if (s->roomExit)
+ 		s->roomExit(s, x->data, s->roomExitCtx); // (Stage.ProcessMessage)
  	sceneSetActive(s, &x->obj, false);
  }
