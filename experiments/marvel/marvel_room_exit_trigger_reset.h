@@ -1,7 +1,7 @@
 #ifndef MARVEL_ROOM_EXIT_TRIGGER_RESET_H
 #define MARVEL_ROOM_EXIT_TRIGGER_RESET_H
 #include <stddef.h>
-#include "solo_body_contact.h"
+#include "stock_displacement.h"
 
 typedef enum {
     MARVEL_ROOM_EXIT_RESET_UNAVAILABLE,
@@ -101,5 +101,54 @@ static inline MarvelRoomExitActiveResult marvel_room_exit_trigger_set_active(
         !ops->set_body_enabled(ops->ctx,body,value))
         return MARVEL_ROOM_EXIT_ACTIVE_INCOMPLETE;
     return MARVEL_ROOM_EXIT_ACTIVE_COMPLETE;
+}
+
+typedef enum {
+    MARVEL_ROOM_EXIT_POSITION_UNAVAILABLE,
+    MARVEL_ROOM_EXIT_POSITION_INCOMPLETE,
+    MARVEL_ROOM_EXIT_POSITION_COMPLETE
+} MarvelRoomExitPositionResult;
+
+typedef struct {
+    void *ctx;
+    /* The real nonvirtual GameObject2d.Position setter: update Dirty
+     * on change; until initialized call virtual InitialPosition even on
+     * equality. Do not redispatch Trigger.Position. */
+    bool (*set_base_position)(void *, MarvelRingPoint);
+    MarvelRoomExitReadBody read_body;
+    bool (*read_owner_position)(void *, MarvelRingPoint *);
+    /* Resolve current shared motion for the captured body, never by
+     * rereading the owner's attachment. Keep that body alive through
+     * read_owner_position and both records alive through the write. */
+    bool (*read_body_motion)(void *, MarvelSoloBody *, MarvelStockDisplacement **);
+} MarvelRoomExitPositionOps;
+
+/* Trigger.Position adapts only the actual attached body. Finite body XYZ
+ * is the shared RigidBody adapter's supported domain. No Enabled gate or
+ * direct queue work. Do not retry an incomplete operation after base effects. */
+static inline MarvelRoomExitPositionResult marvel_room_exit_trigger_set_position(
+    const MarvelRoomExitPositionOps *ops, MarvelRingPoint requested)
+{
+    if (!ops || !ops->set_base_position || !ops->read_body ||
+        !ops->read_owner_position || !ops->read_body_motion)
+        return MARVEL_ROOM_EXIT_POSITION_UNAVAILABLE;
+    if (!ops->set_base_position(ops->ctx,requested))
+        return MARVEL_ROOM_EXIT_POSITION_INCOMPLETE;
+
+    MarvelSoloBody *body = NULL;
+    if (!ops->read_body(ops->ctx,&body))
+        return MARVEL_ROOM_EXIT_POSITION_INCOMPLETE;
+    if (!body)
+        return MARVEL_ROOM_EXIT_POSITION_COMPLETE;
+
+    body = NULL;
+    MarvelRingPoint effective;
+    MarvelStockDisplacement *motion = NULL;
+    if (!ops->read_body(ops->ctx,&body) || !body ||
+        !ops->read_owner_position(ops->ctx,&effective) ||
+        !ops->read_body_motion(ops->ctx,body,&motion) ||
+        !marvel_stock_rigid_body_set_position(body,motion,effective))
+        return MARVEL_ROOM_EXIT_POSITION_INCOMPLETE;
+    return MARVEL_ROOM_EXIT_POSITION_COMPLETE;
 }
 #endif
