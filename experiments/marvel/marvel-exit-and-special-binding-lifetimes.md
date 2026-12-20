@@ -31,3 +31,8 @@ Static findings. This does not wire a runtime path.
 
 - In the original managed Scene reader, the earliest reliable handoff is the successful insertion into the owning Scene’s object-data list. At that point, the authored row ordinal, object-data record, and actual typed object are all known together. Stage that relation during the read; make it visible only after the entire Scene is accepted. The source-only reader now also rejects exit lookups from partial reads and supplies the exact accepted byte span alongside the authored ordinal.
 - Carry the relation forward to the actual JSON append, where the same data/actor pair can be checked. A GUID-only join or the later position in the live list does not prove the emitted row came from that authored occurrence. Decoded target strings likewise cannot establish live nullness. The producer joining these seams is not wired.
+
+## Shared attack table ordinals
+
+- TATK v1 has one flat row count and no second-lane marker. The stock attack exporter has already collapsed rows by name before the attack-table packer receives them. Any opt-in ordered source input must therefore originate before that name-keying step. Use the existing writer and record the absolute ordinal at the actual append. Zero is a valid row.
+- The Level packer rebuilds its own name-to-index map, and the shared field encoder writes a signed ordinal or silently emits minus one for an unknown key. Any opt-in typed references must instead use the map from the actual completed attack artifact. Otherwise an attack can be dropped or refer to a different row without a packing error. Preserve the native format and stock writer behavior. This is a source-backed constraint, not an implemented writer or live binding.
