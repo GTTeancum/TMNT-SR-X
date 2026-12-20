@@ -1,0 +1,59 @@
+# Target: Xbox staged sources after engine-platform and local-coop patches.
+diff --git a/source/scene.c b/source/scene.c
+--- a/source/scene.c
++++ b/source/scene.c
+@@ -78,20 +78,38 @@
+-void sceneAdd(Scene* s, SceneObject* o)
++static bool sceneAppendPhysical(Scene* s, SceneObject* o)
+ {
+ 	if (s->objectCount >= SCENE_MAX_OBJECTS)
+-		return;
++		return false;
+ 	s->staticBodies = NULL; // (the collision pass's list: out of date)
+ 	o->index = s->objectCount;
+ 	s->objectInfo[s->objectCount] = infoOf(o);
+ 	s->objects[s->objectCount++] = o;
+ 	if (!o->pooled || !o->animAudibleSet) { // (a pooled one's animator keeps what it last had: JustSpawned redoes it)
+ 		o->animAudible = true;
+ 		o->animAudibleSet = true;
+ 	}
+-	if (!s->started)
+-		s->level[s->levelCount++] = o;
++	return true;
++}
++
++void sceneAdd(Scene* s, SceneObject* o)
++{
++	if (!sceneAppendPhysical(s, o))
++		return;
++	if (!s->started)
++		s->level[s->levelCount++] = o;
+ 	if (o->kind == OBJ_PLAYER && s->playerCount < SCENE_MAX_PLAYERS)
+ 		s->players[s->playerCount++] = (struct Player*)o;
+ }
++
++bool sceneAddPlayerBody(Scene* s, SceneObject* o)
++{
++	if (!s || !o || o->kind != OBJ_PLAYER || !o->vt || o->transient ||
++	    s->objectCount < 0 || s->objectCount >= SCENE_MAX_OBJECTS)
++		return false;
++	for (int i = 0; i < s->objectCount; ++i)
++		if (s->objects[i] == o)
++			return false;
++	return sceneAppendPhysical(s, o);
++}
+ 
+ void sceneAddTransient(Scene* s, SceneObject* o)
+ {
+diff --git a/source/scene.h b/source/scene.h
+--- a/source/scene.h
++++ b/source/scene.h
+@@ -329,4 +329,8 @@
+ void sceneFree(Scene* s);
+ void sceneAdd(Scene* s, SceneObject* o);
++/* Opt-in typed Player physical append only. The caller owns storage, object
++ * lifetime and later participant publication. This is not transient or an
++ * alternate pool, and updates neither authored level indices nor Scene.players. */
++bool sceneAddPlayerBody(Scene* s, SceneObject* o);
+ // Scene2d.AddGameObject of an object not saved with the stage (a SelfTriggerHazard's trigger): at the list's end.
+ void sceneAddTransient(Scene* s, SceneObject* o);
