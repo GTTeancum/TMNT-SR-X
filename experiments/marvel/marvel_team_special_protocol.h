@@ -171,16 +171,18 @@ static inline bool marvel_ts_handle_player_event(MarvelTeamOwner *o, const Marve
     case MARVEL_TS_EXECUTE: {
         if (!sender || !sender->object || !msg ||
             msg->count > o->activated->capacity) return false;
-        const bool sender_ok = !o->network_connected || (sender->is_network_player ?
-            sender->network_uid_is_host : sender->is_local_host_info);
-        if (sender_ok && !*o->released && (!ops->clear_special_release_buffer ||
-            !ops->start_special || !ops->stop_special_hold_without_cancel)) return false;
         /* Retail clears/replaces these BEFORE filtering sender or release latch. */
         o->waiting->count = 0;
         o->activated->count = 0;
         memcpy(o->activated->bytes, msg->ids, msg->count);
         o->activated->count = msg->count;
+        /* Provider must attest this post-list observation from live identities.
+         * Offline and connected-local callers both require local host PlayerInfo. */
+        const bool sender_ok = o->network_connected && sender->is_network_player ?
+            sender->network_uid_is_host : sender->is_local_host_info;
         if (!sender_ok || *o->released) return true;
+        if (!ops->clear_special_release_buffer || !ops->start_special ||
+            !ops->stop_special_hold_without_cancel) return false;
         ops->clear_special_release_buffer(ops->ctx, o->actor);
         *o->released = true;
         const bool team = o->activated->count > 1;
