@@ -70,8 +70,9 @@ bool marvel_hero_energy_try_consume(const MarvelHeroEnergyOps *o,const MarvelFix
     if (!marvel_hero_energy_has_required(o,b,authored,power,&affordable)) return false;
     if (!affordable) {
         return o->depleted_sound_if_not_playing&&o->depleted_sound_if_not_playing(o->ctx,b->actor)&&
-               o->depleted_rumble_if_controller&&o->depleted_rumble_if_controller(o->ctx,b->actor,0.0f,0.3f)&&
-               o->broadcast_depleted_40&&o->broadcast_depleted_40(o->ctx,b->own.seat);
+               o->depleted_light_rumble_if_controller&&
+               o->depleted_light_rumble_if_controller(o->ctx,b->actor,0.3f)&&
+               o->broadcast_actor_depleted_40&&o->broadcast_actor_depleted_40(o->ctx,b->actor);
     }
     bool infinite=false;
     if (!o->infinite_energy||!o->infinite_energy(o->ctx,b->actor,&infinite)) return false;

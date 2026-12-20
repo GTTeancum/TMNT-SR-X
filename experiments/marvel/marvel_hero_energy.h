@@ -18,11 +18,14 @@ typedef struct MarvelHeroEnergyOps {
      * and not PlayerHealthStat's prologue-effective floor. */
     bool (*write_raw_slot_hp)(void *,MarvelHeroSlotRef,int32_t);
     bool (*write_energy)(void *,MarvelHeroSlotRef,int32_t);
-    /* Empty/bar feedback uses actual CharacterInfo/sound and controller
-     * when available; caller's native dispatcher handles local #40. */
+    /* Depletion: actual CharacterInfo sound, then the actor's current
+     * controller with Light level (not motor strengths). A known absent
+     * controller is a no-op; an unavailable binding is not. */
     bool (*depleted_sound_if_not_playing)(void *,MarvelHeroIdentity actor);
-    bool (*depleted_rumble_if_controller)(void *,MarvelHeroIdentity actor,float left,float right);
-    bool (*broadcast_depleted_40)(void *,MarvelHeroIdentity seat);
+    bool (*depleted_light_rumble_if_controller)(void *,MarvelHeroIdentity actor,float duration_seconds);
+    /* Local #40 uses a fresh PlayerInfo read from that same actor, after
+     * sound and rumble. Do not substitute an earlier seat or selection. */
+    bool (*broadcast_actor_depleted_40)(void *,MarvelHeroIdentity actor);
     /* Actual typed actor-owned _specialAttack reference; 0 is null.
      * Resolve its cost only after TryStartAttack authority/drop checks. */
     bool (*read_native_special)(void *,MarvelHeroIdentity actor,MarvelHeroIdentity *attack);
