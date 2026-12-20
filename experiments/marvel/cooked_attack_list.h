@@ -71,6 +71,12 @@ typedef struct MarvelCookedAttackLookup {
 bool marvel_cooked_attack_list_find(MarvelCookedBytes,const MarvelCookedAttackLookup *,
                                    size_t count,MarvelCookedAttackRow *);
 bool marvel_cooked_attack_list_validate(MarvelCookedBytes);
+/* Read one exact plain tagged AttackID at an already validated property
+ * cursor. The second GUID is final; an empty final GUID is a valid decoded
+ * value, not a resolved attack. Other tags fail without moving the cursor
+ * or modifying out. Cursor and out must not alias. */
+bool marvel_cooked_plain_attack_id(MarvelCookedReader *,MarvelCookedAttackReference *);
+
 /* Parse exactly the next typed CharacterAttackInfo at a validated actor
  * reader position; supplied source ID (not the debug name) does the lookup. */
 bool marvel_cooked_character_attack_ref(MarvelCookedReader *,MarvelCookedAttackReference *);

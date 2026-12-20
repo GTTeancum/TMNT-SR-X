@@ -160,8 +160,25 @@ bool marvel_cooked_attack_list_validate(MarvelCookedBytes bytes)
 {
     return marvel_cooked_attack_list_find(bytes,NULL,0,NULL);
 }
+static bool plain_attack_ref_payload(T *r,MarvelCookedAttackReference *a)
+{
+    return G(r,&a->indexed)&&G(r,&a->id);
+}
+
+bool marvel_cooked_plain_attack_id(T *r,MarvelCookedAttackReference *a)
+{
+    if (!r||!a) return false;
+    T cursor=*r;
+    MarvelCookedAttackReference value={0};
+    if (!n(&cursor,TAG(AttackID))||!plain_attack_ref_payload(&cursor,&value))
+        return false;
+    *r=cursor;
+    *a=value;
+    return true;
+}
+
 bool marvel_cooked_character_attack_ref(T *r,MarvelCookedAttackReference *a)
 {
     return r&&a&&n(r,TAG(CharacterAttackInfo))&&n(r,TAG(AttackID))&&
-           G(r,&a->indexed)&&G(r,&a->id);
+           plain_attack_ref_payload(r,a);
 }
