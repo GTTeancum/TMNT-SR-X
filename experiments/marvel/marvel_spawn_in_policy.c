@@ -15,7 +15,7 @@ bool marvel_apply_player_spawn_in(MarvelSceneIdentity actor, MarvelSceneIdentity
     if (!ops->sample_height_at_live_xy(context, actor, &height))
         return false;
 
-    bool dropping = false;
+    bool dropping = !forced;
     if (spawn_at_start) {
         float z;
         if (!ops->read_live_z(context, actor, &z))
