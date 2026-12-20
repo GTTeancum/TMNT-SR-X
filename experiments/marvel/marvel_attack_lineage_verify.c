@@ -62,8 +62,8 @@ MarvelAttackLineageResult marvel_attack_lineage_mount(MarvelAttackLineageRoute r
     return MARVEL_ATTACK_LINEAGE_OK;
 }
 
-MarvelAttackLineageResult marvel_attack_lineage_verify_row(const MarvelAttackLineageMount *m,
-    size_t emitted_ordinal,const void *actual_native_row,MarvelAttackLineageKey *out)
+MarvelAttackLineageResult marvel_attack_lineage_verify_occurrence(const MarvelAttackLineageMount *m,
+    size_t emitted_ordinal,const void *actual_native_row,MarvelAttackEmissionObservation *out)
 {
     if(!m||!m->ops||!m->emitter||!m->catalog||!m->mounted_list||!m->mounted_pack.data||
         !actual_native_row||!out)
@@ -99,6 +99,18 @@ MarvelAttackLineageResult marvel_attack_lineage_verify_row(const MarvelAttackLin
         return MARVEL_ATTACK_LINEAGE_UNAVAILABLE;
     if(!class_ok) return MARVEL_ATTACK_LINEAGE_REJECTED;
 
-    *out=source;
+    *out=(MarvelAttackEmissionObservation){
+        .source_ordinal=edge.source_ordinal,.emitted_ordinal=emitted_ordinal,.source=source};
     return MARVEL_ATTACK_LINEAGE_OK;
+}
+
+MarvelAttackLineageResult marvel_attack_lineage_verify_row(const MarvelAttackLineageMount *m,
+    size_t emitted_ordinal,const void *actual_native_row,MarvelAttackLineageKey *out)
+{
+    if(!out) return MARVEL_ATTACK_LINEAGE_UNAVAILABLE;
+    MarvelAttackEmissionObservation occurrence;
+    const MarvelAttackLineageResult result=marvel_attack_lineage_verify_occurrence(
+        m,emitted_ordinal,actual_native_row,&occurrence);
+    if(result==MARVEL_ATTACK_LINEAGE_OK) *out=occurrence.source;
+    return result;
 }

@@ -78,4 +78,9 @@ MarvelAttackLineageResult marvel_attack_lineage_mount(MarvelAttackLineageRoute,
 MarvelAttackLineageResult marvel_attack_lineage_verify_row(const MarvelAttackLineageMount *,
     size_t emitted_ordinal,const void *actual_native_row,MarvelAttackLineageKey *);
 
+/* Same verification for prep-to-runtime joins that also need the actual
+ * append relation's source ordinal. No proof is written on failure. */
+MarvelAttackLineageResult marvel_attack_lineage_verify_occurrence(const MarvelAttackLineageMount *,
+    size_t emitted_ordinal,const void *actual_native_row,MarvelAttackEmissionObservation *);
+
 #endif
