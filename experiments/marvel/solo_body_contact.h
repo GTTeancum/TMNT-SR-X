@@ -14,6 +14,10 @@ typedef struct MarvelSoloBody {
     int camera_offset_x,camera_offset_y;
     bool enabled,displaced_by_tick,displacement_enabled,has_scene;
     bool ignore_walls,fall_through,fell_through,wall_bound_x,wall_bound_y,camera_top,camera_bottom;
+    /* Live RigidBody displacement inputs; not inferred from the last speed
+     * or from terrain. The canonical body owner supplies these values. */
+    MarvelRingPoint acceleration,override_deceleration;
+    bool has_decel_override;
 } MarvelSoloBody;
 
 typedef struct MarvelBodyCamera {
