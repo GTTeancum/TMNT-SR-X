@@ -1,0 +1,7 @@
+# Local swap, Stage name bounds, and retained WebPull tip
+
+Static comparison only. No product paths are enabled by this note.
+
+- **Disconnected hero swap:** The original asks the outgoing Player for its current remote role after updating the HUD. Genuine disconnection returns a role that skips the owner notification entirely. Do not substitute a local self-send: the receiver checks a different role, and a fabricated local delivery can run the swap again. No new network path is needed for a proven disconnected Player. Local seat alone does not prove disconnection.
+- **Priority names:** Structural room bounds are not enough. Before Stage consumes priority names, prove the actual string table contains every referenced offset and a terminator after each. Offset zero is valid. A bounded search starting at the largest valid referenced offset is sufficient to establish a terminator for every earlier start. This narrowly covers the first priority-name reads, not every later room reference.
+- **Retained WebPull tip:** The original can keep the tip visible after the rope goes away. It renders from the tip animator's retained frame, pose and priority, not the active line geometry. Reuse the existing animation draw and Stage sort only when the original visit, independent tip bounds, material and sort position are proven and the existing item budget can hold it. Do not add a draw-time Finished test, revive the culled body, or invent a second render pass.
