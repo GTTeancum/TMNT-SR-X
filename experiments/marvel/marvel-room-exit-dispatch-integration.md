@@ -13,4 +13,10 @@ Keep TMNT's stock path and room/Level lifecycle. The Marvel-only routing must be
 
 The isolated delay headers reuse the stock local generator. They do not bind the live Marvel shared RNG cursor, authorize doors, or dispatch. Reuse native per-body exit state fields only after verifying the actor identity, timer and target setup with qualified geometry and draw order. The native forward-only movement wrapper is not yet qualified as a whole. Keep TMNT's separate default route unchanged.
 
+## Correct collision phase
+
+The native door candidate loop runs just after each player moves. Marvel checks contacts only after the all-body movement, camera and first terrain phases and the link update. It dispatches from inside the ordered pair pass, before the second terrain phase and linked-owner publication. A callback at the end of the native body loop is still too early for some links; the stock post-tick is too late, after attacks and HUD.
+
+Use the existing isolated post-link pair callback only when its provider can supply the live ordered body cache. Preserve source-list order, Y then X, ascending mask bits, and each bucket's insertion order. The enrolled door is the source trigger body; use the other body's actual player owner. Do not reverse the pair, recompute overlap, or deduplicate axis visits. Normal trigger contact refuses physical solving even when it causes an effect; distinguish that from an unavailable owner binding. Keep both body slots and owners alive throughout iteration; deactivation may enqueue an invalidation but must not remove or free cached entries synchronously. No native callback has been installed.
+
 Review was static. Neither the optional route nor the delay helpers have been compiled or run.
