@@ -36,4 +36,20 @@ bool marvel_stage01_typed_catalog_bind(MarvelStage01TypedCatalog *,MarvelCookedS
 const MarvelStage01TypedActor *marvel_stage01_typed_actor(const MarvelStage01TypedCatalog *,MarvelCookedGuid);
 const MarvelCookedRoleField *marvel_stage01_typed_scalar(const MarvelStage01TypedCatalog *,
                                                const MarvelStage01TypedActor *,const char *owner,const char *name);
+
+typedef struct MarvelCookedRoomExitSource {
+    size_t scene_object_ordinal;
+    MarvelCookedGuid object_id;
+    MarvelCookedBytes target_entrance, target_scene_path;
+    size_t step_count; /* ordered step values remain in the typed row */
+    float exit_delay;
+} MarvelCookedRoomExitSource;
+
+/* The caller must supply a catalog from a complete accepted Scene read.
+ * This preserves cooked string bytes, not live nullable fields, and does
+ * not identify an exporter row or native RoomExit. Output is borrowed
+ * from the retained Scene source and unchanged on failure. */
+bool marvel_cooked_room_exit_source(const MarvelStage01TypedCatalog *,
+    size_t scene_object_ordinal,MarvelCookedRoomExitSource *);
+
 #endif
