@@ -1,0 +1,53 @@
+diff --git a/source/game.c b/source/game.c
+--- a/source/game.c
++++ b/source/game.c
+@@ -1156,5 +1156,15 @@
++/* Optional observation within the existing accepted Level transaction.
++ * Product must qualify the exact decoded Level and its tables before
++ * levelLoad or earlier typed reads; this is not an alternative loader. */
++typedef struct {
++	void* ctx;
++	bool (*match)(void*, const Level*, int room, int object, int payload);
++	bool (*enrolled)(void*, const Level*, Scene*, int room, int object, int payload, RoomExit*);
++} MarvelRoomExitLoadObserver;
++
+ // The level file's settings and classes; with `objects`, also its objects, joining the scene in the game's
+ // order, and its pools. Returns false (with the path that failed) when an animation set can't be read.
+-static bool levelLoad(Level* L, void* blob, bool objects, Scene* scenes, const AttackList* attacks, const char** failed)
++static bool levelLoad(Level* L, void* blob, bool objects, Scene* scenes, const AttackList* attacks, const char** failed,
++                      const MarvelRoomExitLoadObserver* roomExitObserver)
+ {
+ 	stageSetAnimSetLender(lendStageSet);
+@@ -1372,5 +1382,22 @@
+ 			break;
+ 		case LVL_OBJ_ROOM_EXIT:
++			if (roomExitObserver &&
++			    (!roomExitObserver->match || !roomExitObserver->enrolled ||
++			     o->data < 0 || (uint32_t)o->data >= lh->roomExitCount ||
++			     !roomExitObserver->match(roomExitObserver->ctx, L, room, i, o->data))) {
++				*failed = "(unqualified room exit)";
++				return false;
++			}
+ 			roomExitInit(&roomExits[o->data], (const LvlRoomExit*)(lvl + lh->roomExitsOffset) + o->data, o, s);
++			if (roomExitObserver) {
++				RoomExit* door = &roomExits[o->data];
++				int enrolled = door->obj.index;
++				if (enrolled < 0 || enrolled >= s->objectCount ||
++				    s->objects[enrolled] != &door->obj ||
++				    !roomExitObserver->enrolled(roomExitObserver->ctx, L, s, room, i, o->data, door)) {
++					*failed = "(room exit enrollment)";
++					return false;
++				}
++			}
+ 			set = (const AnimSet*)1;
+ 			break;
+@@ -5586,3 +5613,3 @@
+ 					enemyResetWanderSpots();
+-					if (levelLoad(&gLevel, blob, hasLevel, gScenes, &attacks, &failed)) {
++					if (levelLoad(&gLevel, blob, hasLevel, gScenes, &attacks, &failed, NULL)) {
+ 						playerInit(pl, chr, &chars.hdr->settings, playerSet, &attacks, scene, NULL, NULL);
+@@ -6801,3 +6828,3 @@
+ 		enemyResetWanderSpots();
+-		if (levelLoad(&gLevel, blob, true, gScenes, &attacks, &failed)) {
++		if (levelLoad(&gLevel, blob, true, gScenes, &attacks, &failed, NULL)) {
+ 			howToPlaySetGroups(&gLevel.groups);
