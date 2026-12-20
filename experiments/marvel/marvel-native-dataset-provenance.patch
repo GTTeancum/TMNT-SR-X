@@ -10,7 +10,7 @@ diff --git a/source/game.c b/source/game.c
 +#endif
  #include "enemy.h"
  #include "player.h"
-@@ -328,6 +331,50 @@
+@@ -328,6 +331,52 @@
  
  static DataSet  gDataSets[MAX_DATA_SETS];
  static int      gDataSetCount;
@@ -18,6 +18,7 @@ diff --git a/source/game.c b/source/game.c
 +#ifdef TMNX_MARVEL_PACK_PROVENANCE
 +typedef struct {
 +	uint64_t generation, manifest_epoch, verified_manifest_key;
++	size_t resident_size;
 +} MarvelNativePackProof;
 +
 +static MarvelPackVerifier gMarvelPackVerifier;
@@ -41,6 +42,7 @@ diff --git a/source/game.c b/source/game.c
 +	if (!d->ok || p->generation != lease.load_generation || p->manifest_epoch != lease.manifest_epoch)
 +		return false;
 +	*out = (MarvelPackBorrow){ .lease = lease, .verified_manifest_key = p->verified_manifest_key,
++	    .resident_size = p->resident_size,
 +	    .set = &d->set, .logical_path = d->path, .resolved_file = d->file };
 +	return true;
 +}
@@ -61,7 +63,7 @@ diff --git a/source/game.c b/source/game.c
  static SheetSet gSheetSets[MAX_SHEET_SETS];
  static int      gSheetSetCount;
  // (each view's set and row, apart from the views: sheetSet's lookups, every actor's every frame, read only these)
-@@ -412,36 +459,53 @@
+@@ -412,36 +461,57 @@
  
  // Where a set is read from: the level's copy of it, if it has one
 -static void setFilePath(const char* path, char* out, size_t size)
@@ -117,12 +119,16 @@ diff --git a/source/game.c b/source/game.c
  	d->ok = blob && animDataParse(&d->set, blob, size); // (a failed parse frees the blob)
 +#ifdef TMNX_MARVEL_PACK_PROVENANCE
 +	if (d->ok && proven)
-+		gMarvelPackProof[selected] = (MarvelNativePackProof){ ++gMarvelPackGeneration,
-+		    verifier.manifest_epoch, verified_key };
++		gMarvelPackProof[selected] = (MarvelNativePackProof){
++		    .generation = ++gMarvelPackGeneration,
++		    .manifest_epoch = verifier.manifest_epoch,
++		    .verified_manifest_key = verified_key,
++		    .resident_size = size,
++		};
 +#endif
  	return d->ok ? &d->set : NULL;
  }
-@@ -699,8 +763,11 @@
+@@ -699,8 +769,11 @@
  		gSheetKeys[i].data = NULL;
  	}
  	for (int i = 0; i < gDataSetCount; i++)
@@ -138,7 +144,7 @@ diff --git a/source/marvel_pack_provenance.h b/source/marvel_pack_provenance.h
 new file mode 100644
 --- /dev/null
 +++ b/source/marvel_pack_provenance.h
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,47 @@
 +#ifndef MARVEL_PACK_PROVENANCE_H
 +#define MARVEL_PACK_PROVENANCE_H
 +
@@ -168,6 +174,8 @@ new file mode 100644
 +typedef struct {
 +    MarvelPackLease lease;
 +    uint64_t verified_manifest_key;
++    /* Exact accepted byte span that the verifier and native parser saw. */
++    size_t resident_size;
 +    const AnimSet *set;
 +    const char *logical_path, *resolved_file;
 +} MarvelPackBorrow;
