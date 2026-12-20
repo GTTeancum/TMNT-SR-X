@@ -202,8 +202,8 @@ bool marvel_cooked_heightmap(const MarvelCookedTileLayer *l,MarvelCookedMaskOfTi
             int count_y;
             uint32_t slope;
             if (!find_height(l,get,ctx,x,screen_y,&rise,&count_y,&slope)) return false;
-            if (rise==VOID_HEIGHT) {height=rise;break;}
-            height=sign16((uint16_t)((int32_t)height+rise));
+            /* Drain the terminal run before the outer loop observes VOID_HEIGHT. */
+            height=rise==VOID_HEIGHT ? rise : sign16((uint16_t)((int32_t)height+rise));
             for (int i=0;i<count_y;++i,--screen_y) {
                 if (!rise||slope) {
                     if (world_y<0||!store_height(l,get,ctx,cells,x,world_y,height,slope))
