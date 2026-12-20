@@ -1,6 +1,8 @@
 #ifndef MARVEL_WEB_PULL_SOURCE_DISCOVERY_H
 #define MARVEL_WEB_PULL_SOURCE_DISCOVERY_H
 #include "animdata.h"
+#include "stock_animation_catalog.h"
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -35,6 +37,41 @@ static inline bool marvel_web_pull_discover_metadata(const MarvelWebPullAssetDem
         !staged.native_tip_set->anims[staged.actual_idle_clip].frameCount ||
         !staged.native_tip_set->anims[staged.actual_graze_clip].frameCount) return false;
     *out = staged;
+    return true;
+}
+
+/* Checks only static clock metadata for a writer-mapped clip in the same
+ * accepted authored catalog and actually mounted native set. The caller
+ * must prove those owners, bounds and mapping independently. It must also
+ * qualify the live forward unit-speed animator and tick phase separately. */
+static inline bool marvel_web_pull_tip_clock_matches(const MarvelStockAnimCatalog *source,
+    size_t source_clip, const AnimSet *packed, uint32_t packed_clip)
+{
+    if (!source || !source->clips || !source->frames || source_clip >= source->nclips ||
+        !packed || !packed->hdr || !packed->anims || !packed->frames ||
+        packed_clip >= packed->hdr->animCount) return false;
+
+    const MarvelStockAnimClipRecord *src = &source->clips[source_clip];
+    const TanmAnim *dst = &packed->anims[packed_clip];
+    const size_t frames = src->value.frame_count;
+    const bool hold_last = (dst->flags & TANM_ANIM_CYCLE_ON_LAST_FRAME) != 0;
+    if (!frames || frames != dst->frameCount || src->first_frame > source->nframes ||
+        frames > source->nframes - src->first_frame ||
+        dst->firstFrame > packed->hdr->frameCount ||
+        frames > packed->hdr->frameCount - dst->firstFrame ||
+        src->value.cycle_last != hold_last ||
+        (!hold_last && src->value.loop_frame != 0) ||
+        src->value.freeze_allowed_only || (dst->flags & TANM_ANIM_FREEZE_ON_ALLOWED))
+        return false;
+
+    for (size_t i = 0; i < frames; ++i) {
+        const MarvelStockAnimFrameRecord *a = &source->frames[src->first_frame + i];
+        const TanmFrame *b = &packed->frames[(size_t)dst->firstFrame + i];
+        if (a->messages.count || b->msgCount || a->value.freezable ||
+            (b->flags & TANM_FRAME_FREEZABLE) || !isfinite(a->value.duration) ||
+            !(a->value.duration > 0.0f) || a->value.duration != b->duration)
+            return false;
+    }
     return true;
 }
 
