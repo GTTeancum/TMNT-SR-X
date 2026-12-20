@@ -21,6 +21,8 @@ typedef struct {
 
 typedef struct {
     bool special_held, special_already_released;
+    /* Scene2d.Active.Players.Count: participant keys, not hero bodies.
+     * Read via the live selected Scene view; if unavailable, don't tick as solo. */
     uint32_t scene_player_count, waiting_player_ids_count;
     float held_seconds, scene_freeze_duration;
     bool initiates_activation_freeze;

@@ -13,6 +13,11 @@ typedef struct MarvelScenePlayerView {
 /* Only for existing seat-count/presentation paths. Do not use this
  * projection for all-body homing, collision or focus/pause iteration. */
 bool marvel_scene_publish_seat_view(Scene *,const MarvelScenePlayerView *);
+/* Read the current selected Scene's participant-key count for Player.PostTick.
+ * The caller supplies the actual active Scene and its live product owner.
+ * No body/activity filters or fallback to native Scene.players. */
+bool marvel_scene_read_participant_count(const Scene *active_scene,
+                                         const MarvelScenePlayerView *, uint32_t *);
 /* The explicit all-body path is never filtered to the representative.
  * Call at the existing native consumer and then apply its own filters. */
 bool marvel_scene_borrow_body(const MarvelScenePlayerView *,unsigned,SceneObject **,MarvelSceneBinding *);

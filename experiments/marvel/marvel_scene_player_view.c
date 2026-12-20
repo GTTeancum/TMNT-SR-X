@@ -27,6 +27,16 @@ bool marvel_scene_publish_seat_view(Scene *s,const MarvelScenePlayerView *v)
     return true;
 }
 
+bool marvel_scene_read_participant_count(const Scene *active_scene,
+                                         const MarvelScenePlayerView *v, uint32_t *out)
+{
+    if(!out||!active_scene||!usable(v)||v->identity->scene!=active_scene) return false;
+    /* Source Players.Count is the number of participant keys. A second
+     * body appends to the current key's list, without changing this count. */
+    *out=(uint32_t)v->seats->count;
+    return true;
+}
+
 bool marvel_scene_borrow_body(const MarvelScenePlayerView *v,unsigned ordinal,SceneObject **out,
                               MarvelSceneBinding *ownership)
 {
