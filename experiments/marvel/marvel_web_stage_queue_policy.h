@@ -18,6 +18,11 @@ typedef enum {
 typedef enum {
     MARVEL_WEB_QUEUE_SKIP, MARVEL_WEB_QUEUE_ADMIT, MARVEL_WEB_QUEUE_UNSUPPORTED
 } MarvelWebQueueResult;
+typedef enum {
+    MARVEL_WEB_TIP_UNOBSERVED,
+    MARVEL_WEB_TIP_SUPPRESSED,
+    MARVEL_WEB_TIP_VISIBLE_WITH_DATA
+} MarvelWebTipVisibility;
 typedef struct { float left, top, right, bottom; } MarvelWebDrawBounds;
 
 typedef struct {
@@ -36,6 +41,8 @@ typedef struct {
     uint16_t native_layer;
     double owner_existing_key;
     bool actual_owner_key_resolved;
+    /* Tip-only late animator observation, never rope/owner visibility. */
+    MarvelWebTipVisibility tip_visibility;
 } MarvelWebStagePayload;
 
 typedef bool (*MarvelWebExistingRankKey)(const void *stage, uint16_t layer, float rank, double *key);
@@ -56,8 +63,14 @@ static inline MarvelWebQueueResult marvel_web_queue_admit(const MarvelWebStagePa
 {
     if (!p || !out) return MARVEL_WEB_QUEUE_UNSUPPORTED;
     if (!p->actual_stock_phase_invoked) return MARVEL_WEB_QUEUE_SKIP;
-    if (!p->exact_native_phase_available || !p->authored_resource_and_payload_retained)
-        return MARVEL_WEB_QUEUE_UNSUPPORTED;
+    if (!p->exact_native_phase_available) return MARVEL_WEB_QUEUE_UNSUPPORTED;
+    if (p->phase == MARVEL_WEB_AFTER_PLAYER_RENDER_TIP) {
+        if (p->tip_visibility == MARVEL_WEB_TIP_SUPPRESSED)
+            return MARVEL_WEB_QUEUE_SKIP;
+        if (p->tip_visibility != MARVEL_WEB_TIP_VISIBLE_WITH_DATA)
+            return MARVEL_WEB_QUEUE_UNSUPPORTED;
+    }
+    if (!p->authored_resource_and_payload_retained) return MARVEL_WEB_QUEUE_UNSUPPORTED;
     switch (p->phase) {
     case MARVEL_WEB_AFTER_BODY_FSM:
         if (!p->source.swing || p->route != MARVEL_WEB_USE_OWNER_ITEM_KEY)
