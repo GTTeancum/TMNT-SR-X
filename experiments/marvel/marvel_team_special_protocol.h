@@ -59,6 +59,43 @@ typedef struct {
     bool (*accepted_team_activation)(void *, void *actor, int32_t packet_random);
 } MarvelTeamOps;
 
+typedef struct {
+    void *ctx;
+    /* Return false for unavailable evidence, not an observed up action. */
+    bool (*read_action_level)(void *, bool *);
+    bool (*read_in_special_state)(void *, bool *);
+    bool (*read_release_duration)(void *, float *);
+} MarvelSpecialReleaseOps;
+
+/* Owned Special branch only: after Power in the admitted UpdateBackBuffers
+ * visit. Caller already proved controller and authority and handled the
+ * cutscene branch. These are the actor's effective input-history fields,
+ * not the Team Special message's held flag. Read from the existing input
+ * sample; no second poll. False may follow writes, and is not replayable.
+ * The held fields, latch and the authored slot-2 timer must not alias. */
+static inline bool marvel_ts_sample_special_release(const MarvelSpecialReleaseOps *ops,
+    bool *was_held, bool *held, const bool *already_released, float *slot2)
+{
+    if (!ops || !ops->read_action_level || !ops->read_in_special_state ||
+        !was_held || !held || !already_released || !slot2)
+        return false;
+    *was_held=*held;
+    bool triggered=false;
+    if (!ops->read_action_level(ops->ctx,&triggered)) return false;
+    *held=triggered;
+    bool in_special=false;
+    if (!ops->read_in_special_state(ops->ctx,&in_special)) return false;
+    if (in_special) *held=false;
+    if (*was_held && !*held && !*already_released) {
+        float duration;
+        if (!ops->read_release_duration ||
+            !ops->read_release_duration(ops->ctx,&duration))
+            return false;
+        *slot2=duration;
+    }
+    return true;
+}
+
 static inline bool marvel_ts_list_valid(const MarvelTeamIDs *list)
 {
     return list && list->bytes && list->capacity <= MARVEL_TS_IDS_MAX &&
