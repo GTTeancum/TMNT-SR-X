@@ -60,4 +60,43 @@ static inline bool marvel_room_exit_load_slots(const LvlObject *objects,
     }
     return true;
 }
+
+/* Do not form a table pointer until its complete span is inside the decoded
+ * allocation. Empty tables need no backing and are never dereferenced. */
+static inline bool marvel_room_exit_table_span(const uint8_t *blob, size_t size,
+    uint32_t offset, uint32_t count, size_t stride, size_t alignment)
+{
+    return !count || (offset >= sizeof(LvlHeader) && offset <= size &&
+           count <= (size - offset) / stride &&
+           (uintptr_t)(blob + offset) % alignment == 0);
+}
+
+/* Decoded Level entry, for use before freeSets or the first room-table read.
+ * Checks only the tables needed for exit slot admission, not the rest of the
+ * Level, receipt origin, strings, payload values or successful enrollment. */
+static inline bool marvel_room_exit_load_blob_slots(const void *decoded,
+    size_t size, uint32_t native_room_limit, uint8_t *claimed, size_t claimed_size)
+{
+    const uint8_t *blob = decoded;
+    if (!blob || size < sizeof(LvlHeader) ||
+        (uintptr_t)blob % _Alignof(LvlHeader) != 0 || !native_room_limit)
+        return false;
+    const LvlHeader *header = decoded;
+    if (header->magic != LVL_MAGIC || header->version != LVL_VERSION ||
+        header->roomCount > native_room_limit ||
+        !marvel_room_exit_table_span(blob, size, header->objectsOffset,
+            header->objectCount, sizeof(LvlObject), _Alignof(LvlObject)) ||
+        !marvel_room_exit_table_span(blob, size, header->roomsOffset,
+            header->roomCount, sizeof(LvlRoom), _Alignof(LvlRoom)) ||
+        !marvel_room_exit_table_span(blob, size, header->roomExitsOffset,
+            header->roomExitCount, sizeof(LvlRoomExit), _Alignof(LvlRoomExit)))
+        return false;
+
+    const LvlObject *objects = header->objectCount ?
+        (const LvlObject *)(blob + header->objectsOffset) : NULL;
+    const LvlRoom *rooms = header->roomCount ?
+        (const LvlRoom *)(blob + header->roomsOffset) : NULL;
+    return marvel_room_exit_load_slots(objects, header->objectCount, rooms,
+        header->roomCount, header->roomExitCount, claimed, claimed_size);
+}
 #endif
