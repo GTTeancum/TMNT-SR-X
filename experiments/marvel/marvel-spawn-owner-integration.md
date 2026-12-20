@@ -19,3 +19,8 @@
 - `source/player.c:playerLinkMessages`, existing `charInit`/reset/ring/sceneInvalidate, shared geometry and object update remain native. `playerSpawn` and virtual `SpawnIn` may share true positioning/floor services but need an option seam for fixed-slot setup, sound conditions and correct next-state selection. Raw Active transitions use native scene setter plus correct runtime effects, not an independently mirrored boolean or scheduled end-of-tick patch.
 
 No first-map spawn coordinates, fighter names/IDs, demo fixture, test/build or source/main change in this deliverable.
+
+## Template resource winner
+
+- The fixed hero's template key is a request, not a loaded file. The pool translates it into the actor content namespace and requests it from the selected content manager. The selected manager can depend on the pool's global load setting, current context and the existing global cache. On the path reviewed, a requested-key cache hit comes before asset-pack lookup; on a miss, the first enabled pack with an eligible exact replacement can redirect the request.
+- Qualify the actual accepted winner before native class projection or actor Init. Retain the requested key, the selected manager and mount generation, the actual winning origin even for a cache hit, and the verified decoded object's type and extent. A path in a loose archive is useful for static reader work but cannot stand in for that receipt. Keep the class storage borrowed by the actor alive independently of temporary projection scratch.
