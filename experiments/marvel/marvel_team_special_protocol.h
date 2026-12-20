@@ -53,9 +53,10 @@ typedef struct {
      * effects already emitted; it does not authorize cleanup or replay. */
     bool (*start_special)(void *, void *actor, bool team, bool *accepted);
     void (*stop_special_hold_without_cancel)(void *, void *actor);
-    /* Source-ordered initiator-only receipt after real StartSpecial succeeds. Optional
-     * when audio is outside scope; carries real ordered IDs and shared RNG (no new RNG). */
-    void (*accepted_team_activation)(void *, void *actor, const MarvelTeamMsg *);
+    /* Initiator only: complete the authored cue, then read the actual live
+     * activated list for VO. The packet supplies its random value, not that
+     * list. True may mean a proven silent outcome; false must not be replayed. */
+    bool (*accepted_team_activation)(void *, void *actor, int32_t packet_random);
 } MarvelTeamOps;
 
 static inline bool marvel_ts_list_valid(const MarvelTeamIDs *list)
@@ -89,12 +90,14 @@ static inline bool marvel_ts_announce_after_valid_hold(MarvelTeamOwner *o, const
     *o->ready = true;    /* after synchronous 85 fanout, exactly like UpdateSpecialHold */
     return true;
 }
-/* True means the decision completed. requested_or_started is false for a
- * genuine solo decline; true for either a sent request or a completed start. */
+/* Only after the real pre-release gates and one successful slot-2 consume
+ * for this same actor and invocation. Never rerun the latch check or replay.
+ * True means completed: requested_or_started is false for a genuine solo
+ * decline, true for a sent request or a completed start. */
 static inline bool marvel_ts_dispatch_accepted_release(MarvelTeamOwner *o,
     const MarvelTeamOps *ops, bool *requested_or_started)
 {
-    if (!requested_or_started || !marvel_ts_owner_valid(o) || !ops || *o->released)
+    if (!requested_or_started || !marvel_ts_owner_valid(o) || !ops)
         return false;
     if (*o->ready && o->waiting->count > 1) {
         if (!ops->send) return false;
@@ -220,8 +223,10 @@ static inline MarvelTeamEventResult marvel_ts_handle_player_event(MarvelTeamOwne
             ops->stop_special_hold_without_cancel(ops->ctx, o->actor);
             return MARVEL_TS_EVENT_COMPLETE;
         }
-        if (team && same_object && ops->accepted_team_activation)
-            ops->accepted_team_activation(ops->ctx, o->actor, msg);
+        if (team && same_object &&
+            (!ops->accepted_team_activation ||
+             !ops->accepted_team_activation(ops->ctx, o->actor, msg->random_value)))
+            return MARVEL_TS_EVENT_INCOMPLETE;
         *o->ready = false;
         return MARVEL_TS_EVENT_COMPLETE;
     }
