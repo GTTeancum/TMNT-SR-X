@@ -600,3 +600,47 @@ bool marvel_cooked_stage01_role_read(MarvelCookedReader *reader, MarvelCookedSta
     *reader=r;
     return true;
 }
+
+typedef struct {
+    MarvelCookedRoomExitTrigger value;
+    bool have_zone, have_once;
+} RoomExitTriggerRead;
+
+static bool room_exit_trigger_field(void *ctx, const MarvelCookedRoleField *f)
+{
+    RoomExitTriggerRead *s = ctx;
+    if (f->depth || strcmp(f->owner,"Trigger")) return true;
+    if (!strcmp(f->name,"Zone")) {
+        if (s->have_zone || f->kind != MARVEL_ROLE_I32 || f->width != 4)
+            return false;
+        s->value.x = f->value.intv[0];
+        s->value.y = f->value.intv[1];
+        s->value.width = f->value.intv[2];
+        s->value.height = f->value.intv[3];
+        s->have_zone = true;
+    } else if (!strcmp(f->name,"TriggerOnce")) {
+        if (s->have_once || f->kind != MARVEL_ROLE_BOOL || f->width != 1)
+            return false;
+        s->value.trigger_once = f->value.flag;
+        s->have_once = true;
+    }
+    return true;
+}
+
+bool marvel_cooked_room_exit_trigger_read(const MarvelCookedObjectPrefix *prefix,
+                                          MarvelCookedReader *tail,
+                                          MarvelCookedRoomExitTrigger *out)
+{
+    if (!prefix || !tail || !out ||
+        marvel_cooked_stage01_role_type(prefix->reader_name) != MARVEL_COOKED_STAGE_ROOM_EXIT)
+        return false;
+    RoomExitTriggerRead staged = {0};
+    MarvelCookedReader r = *tail;
+    if (!marvel_cooked_stage01_role_read(&r,MARVEL_COOKED_STAGE_ROOM_EXIT,
+                                       room_exit_trigger_field,&staged) ||
+        !staged.have_zone || !staged.have_once)
+        return false;
+    *out = staged.value;
+    *tail = r;
+    return true;
+}

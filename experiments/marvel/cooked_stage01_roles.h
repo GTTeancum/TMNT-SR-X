@@ -74,4 +74,16 @@ bool marvel_cooked_cosmic_ghost_rider_template_read(MarvelCookedBytes,
                                                     MarvelCookedObjectPrefix *,
                                                     MarvelCookedRoleFieldFn, void *);
 
+typedef struct {
+    int32_t x, y, width, height; /* authored local Trigger.Zone, not ZoneAtWorldPos */
+    bool trigger_once;
+} MarvelCookedRoomExitTrigger;
+
+/* prefix and tail must come from the same authenticated loaded object row.
+ * Stages the local box and once flag through the full typed payload. Does
+ * not infer a live pose from the packed Level or register a body. */
+bool marvel_cooked_room_exit_trigger_read(const MarvelCookedObjectPrefix *prefix,
+                                          MarvelCookedReader *tail,
+                                          MarvelCookedRoomExitTrigger *);
+
 #endif
