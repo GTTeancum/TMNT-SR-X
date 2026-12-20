@@ -8,7 +8,7 @@ typedef enum Wire {
     ANIM_TEXTURE,D_ENEMY_ATTACK,CUBE_ID,
     PAIR_LIST, ATTACK_SETTINGS_LIST, ATTACK_REF_LIST, SEQUENCE_LIST,
     END_BLOCK_LIST,WAVE_LIST,WAYPOINT_LIST,MP_INT_LIST,MP_FLOAT_LIST,
-    CURVE_KEYS_LIST,FLOAT_LIST,HANDLE_LIST,PARTICLE_DEFS_LIST,BOSS_SUMMON_LIST,ATTACK_SETTINGS_OBJECT,PARIS_CURVE_OBJECT
+    CURVE_KEYS_LIST,FLOAT_LIST,HANDLE_LIST,PARTICLE_DEFS_LIST,BOSS_SUMMON_LIST,ATTACK_SETTINGS_OBJECT,PARIS_CURVE_OBJECT,ROOM_EXIT_STEP_LIST
 } Wire;
 
 typedef struct Field { const char *name; Wire wire; } Field;
@@ -238,6 +238,17 @@ static const Field cube_breakable[] = {
 static const Field trigger[] = {
     FLD(Targets,HANDLE_LIST), FLD(TriggerOnce,FLAG), FLD(Zone,I4), END
 };
+static const Field room_exit_step[] = {
+    FLD(Action,I1), FLD(Height,I1), FLD(KeepPreviousY,FLAG), FLD(Width,I1),
+    FLD(X,I1), FLD(Y,I1), END
+};
+static const Field room_exit[] = {
+    FLD(DecelerateAutoScroll,F1), FLD(RoomExitDelay,F1), FLD(RoomExitSteps,ROOM_EXIT_STEP_LIST),
+    FLD(StopAutoScroll,FLAG),
+    /* The cooked writer collapses null to empty; these are decoded strings,
+     * not a promise about a later live getter's nullability. */
+    FLD(TargetEntrance,STR), FLD(TargetScenePath,STR), END
+};
 static const Field sound_trigger[] = {
     FLD(PlaySound,SOUND), FLD(TriggeredBy,STR), END
 };
@@ -348,7 +359,8 @@ static const ListFormat lists[] = {
     {NULL,"ParisSerializer.ParticleFXSystemDefinitionReadWriter","ParticleFXSystemDefinition",particle_def,10},
     {NULL,NULL,"BossSummonInfo",boss_summon,14},
     {NULL,"ParisSerializer.EnemyAttackSettingsReadWriter","EnemyAttackSettings",attack_set,1},
-    {NULL,"ParisSerializer.ParisCurveReadWriter","ParisCurve",paris_curve,1}
+    {NULL,"ParisSerializer.ParisCurveReadWriter","ParisCurve",paris_curve,1},
+    {NULL,NULL,"RoomExitStep",room_exit_step,21}
 };
 
 static bool list_field(MarvelCookedReader *r,Sink *s,const char *owner,const Field *d)
@@ -455,7 +467,8 @@ MarvelCookedStageType marvel_cooked_stage01_role_type(MarvelCookedBytes reader)
         "ParisSerializer.HealthPickupReadWriter","ParisSerializer.EnergyPickupReadWriter",
         "ParisSerializer.CosmicCubePickupReadWriter","ParisSerializer.CosmicCubeBreakableReadWriter",
         "ParisSerializer.SoundTriggerReadWriter","ParisSerializer.AnimatedEnemySpawnerReadWriter",
-        "ParisSerializer.ParticleFXReadWriter","ParisSerializer.BeetleReadWriter"
+        "ParisSerializer.ParticleFXReadWriter","ParisSerializer.BeetleReadWriter",
+        "ParisSerializer.RoomExitReadWriter"
     };
     for (size_t i=1;i<sizeof known/sizeof known[0];++i)
         if (marvel_cooked_string_equals(reader,known[i]))
@@ -516,6 +529,8 @@ bool marvel_cooked_stage01_role_read(MarvelCookedReader *reader, MarvelCookedSta
         ok=actor_base(&r,&s) && fields(&r,&s,"Pickup",pickup) && fields(&r,&s,"EnergyPickup",energy); break;
     case MARVEL_COOKED_STAGE_CUBE_PICKUP:
         ok=actor_base(&r,&s) && fields(&r,&s,"Pickup",pickup) && fields(&r,&s,"CosmicCubePickup",cube_pickup); break;
+    case MARVEL_COOKED_STAGE_ROOM_EXIT:
+        ok=fields(&r,&s,"Trigger",trigger) && fields(&r,&s,"RoomExit",room_exit); break;
     case MARVEL_COOKED_STAGE_SOUND_TRIGGER:
         ok=fields(&r,&s,"Trigger",trigger) && fields(&r,&s,"SoundTrigger",sound_trigger); break;
     case MARVEL_COOKED_STAGE_ANIMATED_SPAWNER:
