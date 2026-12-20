@@ -27,17 +27,24 @@ typedef struct MarvelStage01TypedCatalog {
     bool staged;
     size_t new_group_members;
     MarvelStage01TypedActor stage;
+    MarvelCookedBytes accepted_scene; /* borrowed; set only after full read */
 } MarvelStage01TypedCatalog;
 
 /* C storage for the actual typed construction inputs, not live actors.
  * Views into the decompressed owned Scene buffer require it to remain
  * alive. Caller-owned arrays keep this separate from per-frame allocation. */
 bool marvel_stage01_typed_catalog_bind(MarvelStage01TypedCatalog *,MarvelCookedSceneOps *);
+/* Read to EOF before prep publication. Partial rows are discarded and
+ * the previous admission is invalidated on failure. Keep input alive and
+ * immutable until the catalog is retired or rebound. */
+bool marvel_stage01_typed_catalog_read(MarvelStage01TypedCatalog *,
+    MarvelCookedBytes,MarvelCookedSceneData *);
 const MarvelStage01TypedActor *marvel_stage01_typed_actor(const MarvelStage01TypedCatalog *,MarvelCookedGuid);
 const MarvelCookedRoleField *marvel_stage01_typed_scalar(const MarvelStage01TypedCatalog *,
                                                const MarvelStage01TypedActor *,const char *owner,const char *name);
 
 typedef struct MarvelCookedRoomExitSource {
+    MarvelCookedBytes scene_bytes; /* complete accepted source, not a room ID */
     size_t scene_object_ordinal;
     MarvelCookedGuid object_id;
     MarvelCookedBytes target_entrance, target_scene_path;
@@ -45,7 +52,7 @@ typedef struct MarvelCookedRoomExitSource {
     float exit_delay;
 } MarvelCookedRoomExitSource;
 
-/* The caller must supply a catalog from a complete accepted Scene read.
+/* Requires a catalog populated by marvel_stage01_typed_catalog_read.
  * This preserves cooked string bytes, not live nullable fields, and does
  * not identify an exporter row or native RoomExit. Output is borrowed
  * from the retained Scene source and unchanged on failure. */

@@ -85,12 +85,32 @@ static bool group(void *x,size_t g,int32_t difficulty,MarvelCookedBytes name,int
     c->new_group_members=0;
     return true;
 }
-bool marvel_stage01_typed_catalog_bind(MarvelStage01TypedCatalog *c,MarvelCookedSceneOps *o)
+static void clear_catalog(MarvelStage01TypedCatalog *c)
 {
-    if (!c||!o||!c->objects||!c->fields||!c->groups||!c->members) return false;
+    c->accepted_scene=(MarvelCookedBytes){0};
     c->object_count=c->field_count=c->group_count=c->member_count=c->new_group_members=0;
     c->staged=false;
+}
+bool marvel_stage01_typed_catalog_bind(MarvelStage01TypedCatalog *c,MarvelCookedSceneOps *o)
+{
+    if (!c) return false;
+    clear_catalog(c);
+    if (!o||!c->objects||!c->fields||!c->groups||!c->members) return false;
     *o=(MarvelCookedSceneOps){.ctx=c,.read_native_row=row,.group_member=member,.group_complete=group};
+    return true;
+}
+bool marvel_stage01_typed_catalog_read(MarvelStage01TypedCatalog *c,
+    MarvelCookedBytes bytes,MarvelCookedSceneData *out)
+{
+    MarvelCookedSceneOps ops;
+    MarvelCookedSceneData scene;
+    if (!marvel_stage01_typed_catalog_bind(c,&ops)) return false;
+    if (!out||!marvel_cooked_scene_read(bytes,&ops,&scene)) {
+        clear_catalog(c);
+        return false;
+    }
+    c->accepted_scene=bytes;
+    *out=scene;
     return true;
 }
 const MarvelCookedRoleField *marvel_stage01_typed_scalar(const MarvelStage01TypedCatalog *c,
@@ -110,7 +130,8 @@ const MarvelCookedRoleField *marvel_stage01_typed_scalar(const MarvelStage01Type
 bool marvel_cooked_room_exit_source(const MarvelStage01TypedCatalog *c,
     size_t ordinal,MarvelCookedRoomExitSource *out)
 {
-    if (!c||!out||c->staged||!c->objects||c->object_count>c->object_capacity||
+    if (!c||!out||!c->accepted_scene.data||c->staged||!c->objects||
+        c->object_count>c->object_capacity||
         c->field_count>c->field_capacity||ordinal>=c->object_count)
         return false;
     const MarvelStage01TypedActor *a=c->objects+ordinal;
@@ -126,7 +147,8 @@ bool marvel_cooked_room_exit_source(const MarvelStage01TypedCatalog *c,
         !delay||delay->kind!=MARVEL_ROLE_F32||delay->width!=1||
         !steps||steps->kind!=MARVEL_ROLE_LIST_COUNT)
         return false;
-    *out=(MarvelCookedRoomExitSource){.scene_object_ordinal=ordinal,.object_id=a->common.id,
+    *out=(MarvelCookedRoomExitSource){.scene_bytes=c->accepted_scene,
+        .scene_object_ordinal=ordinal,.object_id=a->common.id,
         .target_entrance=entrance->value.text[0],.target_scene_path=target->value.text[0],
         .step_count=steps->value.count,.exit_delay=delay->value.floatv[0]};
     return true;
