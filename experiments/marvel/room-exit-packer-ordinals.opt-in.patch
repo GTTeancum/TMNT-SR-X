@@ -1,0 +1,59 @@
+diff --git a/tools/pack_level.py b/tools/pack_level.py
+--- a/tools/pack_level.py
++++ b/tools/pack_level.py
+@@ -207,10 +207,26 @@
+-def main():
++def main(room_exit_observer=None):
+     # pack_level.py <level.json> <out.lvl> [<the stage's next rooms' json>...]
+     src, dst = sys.argv[1], sys.argv[2]
+-    def without_spawned(lv):
+-        # (Pool objects already spawned when the level was exported, by its setup (a hazard's active particles):
+-        # the port spawns its own the same way.)
+-        lv["objects"] = [o for o in lv["objects"] if not o.get("pool")]
+-        return lv
+-    level = merge_rooms([without_spawned(json.load(open(f, encoding="utf-8"))) for f in [src] + sys.argv[3:]])
++    # Optional product transaction supplies typed source receipts; stock JSON
++    # is not itself evidence of the original object occurrence.
++    exit_origins, exit_rows = {}, []
++    rooms = []
++    for room_index, path in enumerate([src] + sys.argv[3:]):
++        with open(path, encoding="utf-8") as f:
++            room = json.load(f)
++        kept = []
++        # Capture the input ordinal before removing spawned pool objects.
++        for input_ordinal, obj in enumerate(room["objects"]):
++            if obj.get("pool"):
++                continue
++            if room_exit_observer is not None and obj["type"] == "RoomExit":
++                origin = room_exit_observer.source_room_exit(room_index, input_ordinal)
++                if origin is None:
++                    raise ValueError("Missing typed RoomExit source occurrence")
++                # Object identity is local to this writer and never emitted.
++                exit_origins[id(obj)] = origin
++            kept.append(obj)
++        room["objects"] = kept
++        rooms.append(room)
++    level = merge_rooms(rooms)
+     attack_index = {name: i for i, name in enumerate(level["attacks"])}
+@@ -972,3 +988,8 @@
+         objects.append(struct.pack("<32s64sii3fi4ii", o["type"].encode()[:31], (p.get("Name") or "").encode()[:63], kind, data,
+                                    *pos, 1 if p.get("StartActive") else 0, *box, flags))
++        if room_exit_observer is not None and o["type"] == "RoomExit":
++            origin = exit_origins.get(id(o))
++            if origin is None:
++                raise ValueError("RoomExit emitted without typed scene provenance")
++            exit_rows.append((origin, len(objects) - 1, data))
+     for name in group_names:
+@@ -1135,6 +1156,11 @@
+     os.makedirs(os.path.dirname(dst), exist_ok=True)
+     with open(dst, "wb") as f:  # (LZ11: the level is mostly zeros, a tenth of the size to read; source/lz11.c)
+-        f.write(lz11.compress(hdr + b"".join(sections)))
++        compressed_level = lz11.compress(hdr + b"".join(sections))
++        f.write(compressed_level)
+     print(f"{dst}: {len(objects)} objects, {len(enemies)} enemies, {len(camblocks)} camera blocks, {len(waves)} waves, "
+           f"{len(groups)} groups, {len(pools)} pools ({len(pooled)} objects), {len(spawners)} spawners")
+     write_title_cards(level, os.path.join(os.path.dirname(os.path.dirname(dst)), "menu", "TitleCards.txt"))
++    if room_exit_observer is not None:
++        # Publish only after the existing writer finishes. An authorized
++        # caller binds this exact artifact and the original receipts.
++        room_exit_observer.complete_level(compressed_level, tuple(exit_rows))
