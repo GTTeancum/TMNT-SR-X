@@ -13,14 +13,17 @@ internal static class MarvelCharacterManagerCapture
         public string InternalName { get; private set; }
         public string ActorTemplate { get; private set; }
         public string AnimationSetPath { get; private set; }
+        public Guid? SpecialAttackId { get; private set; }
 
-        internal Row(int index, byte priority, string name, string actor, string anim)
+        internal Row(int index, byte priority, string name, string actor, string anim,
+                     Guid? specialAttackId)
         {
             CatalogIndex = index;
             ListPriority = priority;
             InternalName = name;
             ActorTemplate = actor;
             AnimationSetPath = anim;
+            SpecialAttackId = specialAttackId;
         }
     }
 
@@ -41,8 +44,11 @@ internal static class MarvelCharacterManagerCapture
             if (c == null || c.Disabled ||
                 (i != 0 && c.ListPriority < rows[i - 1].ListPriority))
                 throw new InvalidOperationException("Unexpected catalog row at original index " + i);
+            // Capture the reference without resolving or initializing an attack.
+            var special = c.SpecialAttack;
+            Guid? specialId = special == null ? (Guid?)null : special.ID;
             rows[i] = new Row(i, c.ListPriority, c.InternalName, c.ActorTemplate,
-                              c.AnimationSetPath);
+                              c.AnimationSetPath, specialId);
         }
         return rows;
     }
