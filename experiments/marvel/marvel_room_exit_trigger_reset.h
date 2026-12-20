@@ -9,14 +9,17 @@ typedef enum {
     MARVEL_ROOM_EXIT_RESET_COMPLETE
 } MarvelRoomExitResetResult;
 
+typedef bool (*MarvelRoomExitReadBody)(void *, MarvelSoloBody **);
+typedef bool (*MarvelRoomExitSetBodyEnabled)(void *, MarvelSoloBody *, bool);
+
 typedef struct {
     void *ctx;
     /* Read the actual door's BodyComponent. true with NULL is known absent.
      * Return a live existing body, not a cast from the native SceneObject. */
-    bool (*read_body)(void *, MarvelSoloBody **);
+    MarvelRoomExitReadBody read_body;
     /* The actual enabled setter, including invalidations and
      * synchronous effects. Do not reduce to an Enabled bit assignment. */
-    bool (*set_body_enabled)(void *, MarvelSoloBody *, bool);
+    MarvelRoomExitSetBodyEnabled set_body_enabled;
     /* The same owning door's real GameObject2d.Reset. This includes its
      * virtual Active/Position work and separate owner invalidation. */
     bool (*reset_game_object)(void *);
@@ -58,5 +61,45 @@ static inline MarvelRoomExitResetResult marvel_room_exit_trigger_reset(
     }
     return ops->reset_game_object(ops->ctx) ? MARVEL_ROOM_EXIT_RESET_COMPLETE :
                                              MARVEL_ROOM_EXIT_RESET_INCOMPLETE;
+}
+
+typedef enum {
+    MARVEL_ROOM_EXIT_ACTIVE_UNAVAILABLE,
+    MARVEL_ROOM_EXIT_ACTIVE_INCOMPLETE,
+    MARVEL_ROOM_EXIT_ACTIVE_COMPLETE
+} MarvelRoomExitActiveResult;
+
+typedef struct {
+    void *ctx;
+    /* Same owner, nonvirtual GameObject2d.Active: invalidate before the
+     * unconditional store. Never redispatch Trigger.Active here. */
+    bool (*set_base_active)(void *, bool);
+    MarvelRoomExitReadBody read_body;
+    MarvelRoomExitSetBodyEnabled set_body_enabled;
+} MarvelRoomExitActiveOps;
+
+/* Trigger.Active follows the base publication even if the value is equal.
+ * NULL in the first successful read is normal. If present, the second
+ * read must supply the live attachment to the real Enabled setter.
+ * Incomplete can follow native effects; neither retry nor fall back. */
+static inline MarvelRoomExitActiveResult marvel_room_exit_trigger_set_active(
+    const MarvelRoomExitActiveOps *ops, bool value)
+{
+    if (!ops || !ops->set_base_active || !ops->read_body || !ops->set_body_enabled)
+        return MARVEL_ROOM_EXIT_ACTIVE_UNAVAILABLE;
+    if (!ops->set_base_active(ops->ctx,value))
+        return MARVEL_ROOM_EXIT_ACTIVE_INCOMPLETE;
+
+    MarvelSoloBody *body = NULL;
+    if (!ops->read_body(ops->ctx,&body))
+        return MARVEL_ROOM_EXIT_ACTIVE_INCOMPLETE;
+    if (!body)
+        return MARVEL_ROOM_EXIT_ACTIVE_COMPLETE;
+
+    body = NULL;
+    if (!ops->read_body(ops->ctx,&body) || !body ||
+        !ops->set_body_enabled(ops->ctx,body,value))
+        return MARVEL_ROOM_EXIT_ACTIVE_INCOMPLETE;
+    return MARVEL_ROOM_EXIT_ACTIVE_COMPLETE;
 }
 #endif
