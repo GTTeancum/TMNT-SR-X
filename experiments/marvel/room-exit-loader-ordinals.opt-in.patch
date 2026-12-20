@@ -1,53 +1,93 @@
+# Target: Xbox staged after engine-platform, local-coop, level-decoded-admission,
+# level-owner-publication and room-exit-typed-sender patches.
+# Product first qualifies the exact decoded Level; callbacks only stage admitted
+# doors in this phase. This patch does not install a provider or publish any.
 diff --git a/source/game.c b/source/game.c
 --- a/source/game.c
 +++ b/source/game.c
-@@ -1156,5 +1156,15 @@
-+/* Optional observation within the existing accepted Level transaction.
-+ * Product must qualify the exact decoded Level and its tables before
-+ * levelLoad or earlier typed reads; this is not an alternative loader. */
-+typedef struct {
-+	void* ctx;
-+	bool (*match)(void*, const Level*, int room, int object, int payload);
-+	bool (*enrolled)(void*, const Level*, Scene*, int room, int object, int payload, RoomExit*);
-+} MarvelRoomExitLoadObserver;
-+
+@@ -1093,5 +1093,6 @@
  // The level file's settings and classes; with `objects`, also its objects, joining the scene in the game's
  // order, and its pools. Returns false (with the path that failed) when an animation set can't be read.
 -static bool levelLoad(Level* L, void* blob, bool objects, Scene* scenes, const AttackList* attacks, const char** failed)
 +static bool levelLoad(Level* L, void* blob, bool objects, Scene* scenes, const AttackList* attacks, const char** failed,
-+                      const MarvelRoomExitLoadObserver* roomExitObserver)
++                      const GameRunProductLevelHooks* roomExitHooks, void* roomExitCtx)
  {
  	stageSetAnimSetLender(lendStageSet);
-@@ -1372,5 +1382,22 @@
+@@ -1309,5 +1310,21 @@
  			break;
  		case LVL_OBJ_ROOM_EXIT:
-+			if (roomExitObserver &&
-+			    (!roomExitObserver->match || !roomExitObserver->enrolled ||
-+			     o->data < 0 || (uint32_t)o->data >= lh->roomExitCount ||
-+			     !roomExitObserver->match(roomExitObserver->ctx, L, room, i, o->data))) {
++			if (roomExitHooks &&
++			    (o->data < 0 || (uint32_t)o->data >= lh->roomExitCount ||
++			     !roomExitHooks->matchRoomExit(roomExitCtx, L, room, i, o->data))) {
 +				*failed = "(unqualified room exit)";
 +				return false;
 +			}
  			roomExitInit(&roomExits[o->data], (const LvlRoomExit*)(lvl + lh->roomExitsOffset) + o->data, o, s);
-+			if (roomExitObserver) {
++			if (roomExitHooks) {
 +				RoomExit* door = &roomExits[o->data];
 +				int enrolled = door->obj.index;
 +				if (enrolled < 0 || enrolled >= s->objectCount ||
 +				    s->objects[enrolled] != &door->obj ||
-+				    !roomExitObserver->enrolled(roomExitObserver->ctx, L, s, room, i, o->data, door)) {
++				    !roomExitHooks->enrollRoomExit(roomExitCtx, L, s, room, i, o->data, &door->obj)) {
 +					*failed = "(room exit enrollment)";
 +					return false;
 +				}
 +			}
  			set = (const AnimSet*)1;
  			break;
-@@ -5586,3 +5613,3 @@
+@@ -5307,4 +5324,9 @@
+ {
+-	if (lifecycle && (!admitLevel || !lifecycle->publish || !lifecycle->revoke))
++	if (lifecycle && (!admitLevel || !lifecycle->publish || !lifecycle->revoke ||
++	    (lifecycle->typedRoomExits && (!lifecycle->matchRoomExit || !lifecycle->enrollRoomExit))))
+ 		return false;
++#ifndef TMNX_MARVEL_TYPED_ROOM_EXIT
++	if (lifecycle && lifecycle->typedRoomExits)
++		return false;
++#endif
+ 	gStory = story != NULL;
+@@ -5500,4 +5522,5 @@
+ 				hasLevel = blob != NULL;
+-				if (!blob && !levelThere && !rejectedLevel) // (stock settings-only fallback)
++				if (!blob && !levelThere && !rejectedLevel &&
++				    (!lifecycle || !lifecycle->typedRoomExits)) // (stock settings-only fallback)
+ 					blob = readLevel(SETTINGS_LEVEL, NULL);
+ 				const AnimSet* playerSet = dataSet(chr->animSet);
+@@ -5533,4 +5556,8 @@
+ 					sceneInit(&gScenes[r], &gCams[r], &gMaps[r], &attacks);
++#ifdef TMNX_MARVEL_TYPED_ROOM_EXIT
++					if (lifecycle && lifecycle->typedRoomExits)
++						gScenes[r].marvelTypedRoomExitSelected = true;
++#endif
+ 					if (coopActive()) coopBindScene(&gScenes[r], &chars); // before levelLoad's first wave reset
+ 					gScenes[r].difficulty = gDifficulty;
+ 					gScenes[r].story = gStory;
+@@ -5558,4 +5585,6 @@
  					enemyResetWanderSpots();
++					const GameRunProductLevelHooks* doorHooks =
++					    lifecycle && lifecycle->typedRoomExits ? lifecycle : NULL;
 -					if (levelLoad(&gLevel, blob, hasLevel, gScenes, &attacks, &failed)) {
-+					if (levelLoad(&gLevel, blob, hasLevel, gScenes, &attacks, &failed, NULL)) {
++					if (levelLoad(&gLevel, blob, hasLevel, gScenes, &attacks, &failed, doorHooks, admitCtx)) {
  						playerInit(pl, chr, &chars.hdr->settings, playerSet, &attacks, scene, NULL, NULL);
-@@ -6801,3 +6828,3 @@
+ 						if (!strcmp(chr->name, "Casey")) // (Player.LoadPlayerInfo)
+@@ -6870,4 +6899,4 @@
  		enemyResetWanderSpots();
 -		if (levelLoad(&gLevel, blob, true, gScenes, &attacks, &failed)) {
-+		if (levelLoad(&gLevel, blob, true, gScenes, &attacks, &failed, NULL)) {
++		if (levelLoad(&gLevel, blob, true, gScenes, &attacks, &failed, NULL, NULL)) {
  			howToPlaySetGroups(&gLevel.groups);
+ 			scene->hudTick = htpSceneHudTick;
+diff --git a/source/viewers.h b/source/viewers.h
+--- a/source/viewers.h
++++ b/source/viewers.h
+@@ -32,6 +32,11 @@
+ struct Scene;
++struct SceneObject;
+ /* Product-only. Publish may refuse a completed Level; revoke is idempotent
+  * and runs before disposal or after refusal, including partial startup. */
+ typedef struct {
++    bool typedRoomExits; /* selected before any Scene reset/focus callbacks */
++    bool (*matchRoomExit)(void*, const void* nativeLevel, int room, int object, int payload);
++    bool (*enrollRoomExit)(void*, const void* nativeLevel, struct Scene*,
++                           int room, int object, int payload, struct SceneObject* issuer);
+     bool (*publish)(void*, const void* nativeLevel, const struct Scene* initialScene);
+     void (*revoke)(void*);
