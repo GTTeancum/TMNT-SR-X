@@ -1,0 +1,7 @@
+# Special reference and retained WebPull tip lifetime
+
+Static findings only. No shipped game logic or resources changed.
+
+- **Special reference:** The character property is typed as AttackID. All 15 inspected loose character records use the plain reader. Its second GUID is authoritative; the third GUID belongs to a genuinely derived serializer, not to a generic lookup that requests a player attack. An empty final GUID is valid data and resolves as no authored attack. The new bounded read does not prove the runtime winner or its corresponding native AttackList row.
+- **Tip animation selection:** A qualifying contact or miss uses the direct indexed animator setter. It can show and unpause an unchanged clip without rewinding it, so do not substitute playback by name. Ongoing idle refresh does not call that setter when the clip is already idle. A non-grabbable contact selects the grazed clip before applying direct damage; the later damage outcome is not the gate.
+- **Tip lifetime:** Stopping the rope is not the same operation as hiding the tip. The current break update may still execute its finished tail, and actual state exit hides the tip and clears its rank even if the breaking rope remains visible. Keep the retained tip on its own animator. The warm-up load is not the live animator installation, and an animation file or path match by itself does not attest to the current texture completion and backing.
