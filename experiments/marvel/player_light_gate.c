@@ -10,7 +10,7 @@ bool marvel_player_should_attack(MarvelPlayerAttackGate info,float swap_ttl,floa
 }
 
 bool marvel_player_try_start_attack(MarvelPlayerAttackGate info,bool resolved_candidate,
-                                    unsigned authored_cost,bool power,
+                                    int32_t authored_cost,bool power,
                                     MarvelPlayerConsumeEnergy consume,void *ctx)
 {
     return info.authority && resolved_candidate && !info.spawn_dropping &&

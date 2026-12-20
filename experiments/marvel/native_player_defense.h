@@ -20,7 +20,7 @@ typedef enum MarvelDefenseContactResult {
 typedef struct MarvelDefenseResolvedAttack {
     bool authored;
     uintptr_t identity;
-    unsigned energy_cost;
+    int32_t energy_cost;
 } MarvelDefenseResolvedAttack;
 typedef struct MarvelDefenseConfig {
     unsigned defense_kind; /* owned CharacterInfo Defense; Spider-Man 0 */
