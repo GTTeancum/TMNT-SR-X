@@ -1,0 +1,46 @@
+diff --git a/tools/pack_attacks.py b/tools/pack_attacks.py
+--- a/tools/pack_attacks.py
++++ b/tools/pack_attacks.py
+@@ -29,4 +29,42 @@
+     return out, index
+ 
+ 
++def pack_typed_attacks(projected, resolve_ref):
++    """Opt-in only, with attack-reference-pack. Caller owns the accepted
++    catalog and validated (source ordinal, projected native row) pairs.
++    The source resolver returns an actual source ordinal or explicit null.
++    Return finished TATK bytes and the actual append map together, or raise."""
++    rows = tuple(projected)
++    if len(rows) > 0x80000000:
++        raise ValueError("Too many signed attack ordinals")
++    planned = {}
++    for ordinal, (source, _) in enumerate(rows):
++        if type(source) is not int or source < 0 or source in planned:
++            raise ValueError("Invalid or duplicate source attack ordinal")
++        planned[source] = ordinal
++
++    def emitted_for_source(source):
++        if type(source) is not int or source not in planned:
++            raise ValueError("Typed reference to an attack not admitted for packing")
++        return planned[source]
++
++    size = lf.struct_size(lf.ATTACK_FIELDS)
++    packed = []
++    receipt = []
++    for source, row in rows:
++        def resolve(key, present, value):
++            target = resolve_ref(source, key, present, value)
++            return -1 if target is None else emitted_for_source(target)
++
++        values = dict(row["props"])
++        values["@class"] = row["class"]
++        data = lf.pack(lf.ATTACK_FIELDS, values, {}, resolve_attack=resolve)
++        if len(data) != size or len(packed) != planned[source]:
++            raise ValueError("Native attack append diverged from its typed plan")
++        packed.append(data)
++        receipt.append((source, len(packed) - 1))
++    header = struct.pack("<III", ATK_MAGIC, ATK_VERSION, len(packed))
++    return header + b"".join(packed), tuple(receipt)
++
++
+ def main():
