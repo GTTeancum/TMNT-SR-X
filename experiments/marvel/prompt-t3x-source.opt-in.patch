@@ -1,0 +1,79 @@
+# Target: Xbox staged sources after engine-platform.patch.
+diff --git a/source/data.c b/source/data.c
+--- a/source/data.c
++++ b/source/data.c
+@@ -336,4 +336,13 @@
+-bool dataLoadTextureTop(const char* rel, C3D_Tex* tex, uint8_t* top)
++static bool dataLoadTextureTopImpl(const char* rel, C3D_Tex* tex, uint8_t* top,
++    bool (*verifyT3x)(void*, const char*, const void*, size_t), void* verifyCtx)
+ {
++	if (verifyT3x) {
++		if (!rel || !tex || tex->data || gDecodeDepth || gDecodeOn || decodesPending() ||
++		    strlen(rel) >= 256 - (sizeof(TMN_DATA_ROOT) - 1))
++			return false;
++		for (int i = 0; i < gPrefetchCount; ++i)
++			if (!strcmp(gPrefetch[i].rel, rel))
++				return false;
++	}
+ 	if (top)
+ 		*top = 255;
+@@ -343,16 +352,24 @@
+ 	void* file = dataReadFile(rel, &size);
+ 	if (!file)
+ 		return false;
+-    /* Let the Xbox texture store adopt losslessly packed read-only atlases.
+-       The original importer below still handles a normal T3X. */
+-    extern int tmnxTdAdopt(C3D_Tex*,void*,size_t,uint8_t*);
+-    int adopted = tmnxTdAdopt(tex, file, size, top);
+-    if (adopted) {
+-        if (adopted < 0) free(file);
+-        return adopted > 0;
+-    }
++	if (verifyT3x) {
++		/* Verifier is read-only and must not reenter the loader or keep file. */
++		if (size < 5 || !memcmp(file, "SCX1", 4) || !memcmp(file, "SCZ1", 4) ||
++		    !verifyT3x(verifyCtx, rel, file, size)) {
++			free(file);
++			return false;
++		}
++	} else {
++		/* Existing Xbox adoption API and lifetime remain unchanged. */
++		extern int tmnxTdAdopt(C3D_Tex*,void*,size_t,uint8_t*);
++		int adopted = tmnxTdAdopt(tex, file, size, top);
++		if (adopted) {
++			if (adopted < 0) free(file);
++			return adopted > 0;
++		}
++	}
+ 	// (an Old 3DS: a stage's in video memory while there's room, beyond what a screen's render target takes, as the
+ 	// stereoscopic 3D's second one would; else, and on a New 3DS, in the linear heap)
+ 	bool vram = gVideoMemory && !dataIsNew3DS() && vramSpaceFree() > 768 * 1024;
+-	if (gDecodeOn && !vram && queueT3x(file, size, tex, top)) {
++	if (!verifyT3x && gDecodeOn && !vram && queueT3x(file, size, tex, top)) {
+ 		C3D_TexSetFilter(tex, GPU_NEAREST, GPU_NEAREST);
+@@ -376,3 +393,14 @@
+ 	C3D_TexSetFilter(tex, GPU_NEAREST, GPU_NEAREST);
+ 	return true;
+ }
++
++bool dataLoadTextureTop(const char* rel, C3D_Tex* tex, uint8_t* top)
++{
++	return dataLoadTextureTopImpl(rel, tex, top, NULL, NULL);
++}
++
++bool tmnxLoadVerifiedPromptT3x(const char* rel, C3D_Tex* tex, uint8_t* top,
++    bool (*verifyT3x)(void*, const char*, const void*, size_t), void* verifyCtx)
++{
++	return verifyT3x && dataLoadTextureTopImpl(rel, tex, top, verifyT3x, verifyCtx);
++}
+diff --git a/source/data.h b/source/data.h
+--- a/source/data.h
++++ b/source/data.h
+@@ -38,1 +38,7 @@
+ bool dataLoadTextureTop(const char* rel, C3D_Tex* tex, uint8_t* top);
++
++/* Optional product-only synchronous load, main thread after decode scope.
++ * Caller owns the empty descriptor and verifies backing shape before draw.
++ * The verifier checks the exact selected input, never substitutes an asset. */
++bool tmnxLoadVerifiedPromptT3x(const char* rel, C3D_Tex* tex, uint8_t* top,
++    bool (*verifyT3x)(void*, const char*, const void*, size_t), void* verifyCtx);
