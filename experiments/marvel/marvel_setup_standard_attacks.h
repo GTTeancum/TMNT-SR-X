@@ -1,13 +1,19 @@
 #ifndef MARVEL_SETUP_STANDARD_ATTACKS_H
 #define MARVEL_SETUP_STANDARD_ATTACKS_H
 
+#include <stddef.h>
 #include "marvel_player_info_cache.h"
 
 typedef enum MarvelSetupStandardAttackResult {
     MARVEL_SETUP_STANDARD_UNAVAILABLE = 0,
     MARVEL_SETUP_STANDARD_NO_CHARACTER_INFO,
-    MARVEL_SETUP_STANDARD_READY_AFTER_FINISHER
+    MARVEL_SETUP_STANDARD_READY_FOR_POWER_LIST
 } MarvelSetupStandardAttackResult;
+
+typedef enum MarvelSetupMeleeField {
+    MARVEL_SETUP_HEAVY_SWING, MARVEL_SETUP_HEAVY_SWING_CHARGED,
+    MARVEL_SETUP_AIR_ATTACK, MARVEL_SETUP_TACKLE, MARVEL_SETUP_DODGE_TACKLE
+} MarvelSetupMeleeField;
 
 typedef struct MarvelSetupStandardAttackOps {
     void *ctx;
@@ -31,6 +37,13 @@ typedef struct MarvelSetupStandardAttackOps {
     bool (*resolve_finisher_player_attack)(void *, MarvelSceneIdentity character_info,
                                           MarvelSceneIdentity *);
     bool (*write_finisher)(void *, MarvelSceneIdentity actor, MarvelSceneIdentity attack);
+    bool (*read_melee_attack_id)(void *, MarvelSceneIdentity character_info,
+                                 MarvelSetupMeleeField, MarvelSceneIdentity *);
+    bool (*resolve_player_attack_id)(void *, MarvelSceneIdentity id, MarvelSceneIdentity *);
+    bool (*read_attack_id_is_empty)(void *, MarvelSceneIdentity id, bool *);
+    bool (*read_live_tackle)(void *, MarvelSceneIdentity actor, MarvelSceneIdentity *);
+    bool (*write_melee_attack)(void *, MarvelSceneIdentity actor, MarvelSetupMeleeField,
+                               MarvelSceneIdentity attack);
 } MarvelSetupStandardAttackOps;
 
 /* Only the base virtual method's prefix. Preserve prior work on failure.
@@ -92,7 +105,37 @@ static inline MarvelSetupStandardAttackResult marvel_setup_standard_attacks(
         !o->resolve_finisher_player_attack(o->ctx, character_info, &finisher) ||
         !o->write_finisher || !o->write_finisher(o->ctx, actor, finisher))
         return MARVEL_SETUP_STANDARD_UNAVAILABLE;
-    return MARVEL_SETUP_STANDARD_READY_AFTER_FINISHER;
+    static const MarvelSetupMeleeField fields[] = {
+        MARVEL_SETUP_HEAVY_SWING, MARVEL_SETUP_HEAVY_SWING_CHARGED,
+        MARVEL_SETUP_AIR_ATTACK, MARVEL_SETUP_TACKLE
+    };
+    MarvelSceneIdentity id, attack;
+    for (size_t i = 0; i < sizeof fields / sizeof fields[0]; ++i) {
+        if (!o->read_melee_attack_id ||
+            !o->read_melee_attack_id(o->ctx, character_info, fields[i], &id) || !id ||
+            !o->resolve_player_attack_id ||
+            !o->resolve_player_attack_id(o->ctx, id, &attack) || !o->write_melee_attack ||
+            !o->write_melee_attack(o->ctx, actor, fields[i], attack))
+            return MARVEL_SETUP_STANDARD_UNAVAILABLE;
+    }
+
+    bool empty;
+    if (!o->read_melee_attack_id(o->ctx, character_info, MARVEL_SETUP_DODGE_TACKLE, &id) ||
+        !id || !o->read_attack_id_is_empty || !o->read_attack_id_is_empty(o->ctx, id, &empty))
+        return MARVEL_SETUP_STANDARD_UNAVAILABLE;
+    if (empty) {
+        /* Original empty-ID branch copies the currently stored Tackle,
+         * including null. It does not retain the old DodgeTackle value. */
+        if (!o->read_live_tackle || !o->read_live_tackle(o->ctx, actor, &attack))
+            return MARVEL_SETUP_STANDARD_UNAVAILABLE;
+    } else if (!o->read_melee_attack_id(o->ctx, character_info, MARVEL_SETUP_DODGE_TACKLE, &id) ||
+               !id || !o->resolve_player_attack_id(o->ctx, id, &attack)) {
+        return MARVEL_SETUP_STANDARD_UNAVAILABLE;
+    }
+    if (!o->write_melee_attack(o->ctx, actor, MARVEL_SETUP_DODGE_TACKLE, attack))
+        return MARVEL_SETUP_STANDARD_UNAVAILABLE;
+
+    return MARVEL_SETUP_STANDARD_READY_FOR_POWER_LIST;
 }
 
 #endif
