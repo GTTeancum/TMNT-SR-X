@@ -1,0 +1,104 @@
+# Target: Xbox staged engine-platform/local-coop, then level-decoded-admission
+# and level-owner-publication plus stage-room-decoded-admission. Unapplied.
+# The product owns the admitted Level and completed Stage receipts; no active
+# room, typed actor registry or file authority is created by this hook.
+diff --git a/source/viewers.h b/source/viewers.h
+--- a/source/viewers.h
++++ b/source/viewers.h
+@@ -33,6 +33,13 @@
+ typedef struct {
+     bool (*publish)(void*, const void* nativeLevel, const struct Scene* initialScene);
+     void (*revoke)(void*);
++    /* Optional exact room-artifact verifier. The actual decoded Level and
++     * Stage buffers are borrowed for this synchronous preparse visit only.
++     * Verify the unchanged path, admitted room occurrence and exact bytes;
++     * absence must refuse instead of choosing a stock or alternate path. */
++    bool (*admit_stage_room)(void*, const void* decodedLevel, size_t levelBytes,
++        unsigned room, const char* path, const void* stageBytes, size_t stageSize);
++    bool require_stage_room; /* selected product profile must supply its verifier */
+ } GameRunProductLevelHooks;
+ bool gameRunPartyWithLevelAdmission(C3D_RenderTarget*, const char*, int, int, GameStory*,
+     const TmnxLocalParty*, bool (*)(void*, const char*, const void*, size_t), void*,
+diff --git a/source/game.c b/source/game.c
+--- a/source/game.c
++++ b/source/game.c
+@@ -5299,11 +5299,49 @@
+ /* Product gate borrows exact decoded bytes; it is not an enrollment hook
+  * and cannot retain a rejected allocation. Stock calls pass no validator. */
++typedef struct {
++	const GameRunProductLevelHooks* lifecycle;
++	void* context;
++	const void* level;
++	size_t levelBytes;
++	unsigned room;
++} ProductStageRead;
++
++static bool productRoomTableBounded(const void* blob, size_t size)
++{
++	if (!blob || size < sizeof(LvlHeader) ||
++	    (uintptr_t)blob % _Alignof(LvlHeader))
++		return false;
++	const LvlHeader* h = blob;
++	const size_t offset = h->roomsOffset;
++	const size_t count = h->roomCount;
++	if (h->magic != LVL_MAGIC || h->version != LVL_VERSION ||
++	    !count || count > LEVEL_MAX_ROOMS || offset < sizeof(*h) ||
++	    offset > size || (uintptr_t)blob % _Alignof(LvlRoom) || offset % _Alignof(LvlRoom) ||
++	    count > (size - offset) / sizeof(LvlRoom))
++		return false;
++	const LvlRoom* rooms = (const LvlRoom*)((const uint8_t*)blob + offset);
++	for (size_t i = 0; i < count; ++i)
++		if (!rooms[i].stagePath[0] || !memchr(rooms[i].stagePath, 0, sizeof(rooms[i].stagePath)) ||
++		    !rooms[i].scenePath[0] || !memchr(rooms[i].scenePath, 0, sizeof(rooms[i].scenePath)))
++			return false;
++	return true;
++}
++
++static bool productAdmitStage(void* opaque, const char* path, const uint8_t* data, size_t size)
++{
++	const ProductStageRead* room = opaque;
++	return room->lifecycle->admit_stage_room(
++	    room->context, room->level, room->levelBytes, room->room, path, data, size);
++}
++
+ bool gameRunPartyWithLevelAdmission(C3D_RenderTarget* top, const char* animProject,
+                                     int palette, int difficulty, GameStory* story,
+                                     const TmnxLocalParty* party,
+                                     bool (*admitLevel)(void*, const char*, const void*, size_t), void* admitCtx,
+                                     const GameRunProductLevelHooks* lifecycle)
+ {
+ 	if (lifecycle && (!admitLevel || !lifecycle->publish || !lifecycle->revoke))
+ 		return false;
++	if (lifecycle && lifecycle->require_stage_room && !lifecycle->admit_stage_room)
++		return false;
+ 	gStory = story != NULL;
+@@ -5458,5 +5496,8 @@
+ 				blobSize = blob ? gReadLevelSize : 0;
+-				if (admitLevel && (!blob || !admitLevel(admitCtx, selectedPath, blob, blobSize))) {
++				if (admitLevel && (!blob ||
++				    (lifecycle && lifecycle->admit_stage_room &&
++				     !productRoomTableBounded(blob, blobSize)) ||
++				    !admitLevel(admitCtx, selectedPath, blob, blobSize))) {
+ 					if (lifecycle) lifecycle->revoke(admitCtx);
+ 					if (blob)
+ 						linearFree(blob);
+@@ -5515,8 +5556,17 @@
+ 				for (int r = 0; r < roomCount && stageLoaded; r++) {
+ 					const char* path = hasLevel && blh->roomCount ? rooms[r].stagePath : stagePaths[stageIndex];
+-					stageLoaded = r == 0 ? stageLoad(&gStages[r], path) : stageLoadData(&gStages[r], path);
++					const bool productStage = lifecycle && lifecycle->admit_stage_room;
++					if (productStage) {
++						ProductStageRead room = {lifecycle, admitCtx, blob, blobSize, (unsigned)r};
++						stageLoaded = r == 0
++						    ? stageLoadAdmitted(&gStages[r], path, productAdmitStage, &room)
++						    : stageLoadDataAdmitted(&gStages[r], path, productAdmitStage, &room);
++					} else {
++						stageLoaded = r == 0 ? stageLoad(&gStages[r], path) : stageLoadData(&gStages[r], path);
++					}
+ 					if (!stageLoaded) {
+-						failed = path;
++						// Product paths can borrow the unadopted Level allocation.
++						failed = productStage ? "(unqualified product room Stage)" : path;
+ 						break;
+ 					}
+ 					// The game places each room's camera before its first frame: from its stage's camera object.
