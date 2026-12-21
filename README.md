@@ -6,6 +6,8 @@ TMNT-RS-X builds on [LiamTrader43’s TMN3DS reimplementation](https://github.co
 
 ![Original Xbox box art: full back, spine, and front sleeve](docs/screenshots/xbox-full-sleeve.jpg)
 
+[Retail-style Xbox disc art](docs/screenshots/xbox-disc-art.jpg)
+
 ## Current status
 
 - Tested in xemu with 64 MiB of guest RAM: the original title menu, tutorial, character selection, Story intro, and several authored encounters in Episode 1, with game audio.
