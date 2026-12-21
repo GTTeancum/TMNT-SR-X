@@ -1,7 +1,7 @@
-"""Prep-only stock local MenuMove projection from one decoded Menu PBN payload.
+"""Prep-only Menu and Player action projections from one decoded PBN payload.
 
 No file I/O, runtime ABI, or CLI. The caller owns verified content binding and
-raw-deflate decoding, and still has to verify stock active (not custom) input.
+raw-deflate decoding, and still has to verify the active input asset/remaps.
 """
 
 from math import isfinite
@@ -104,13 +104,7 @@ _PLAIN = "ParisSerializer.InputActionReadWriter"
 _HELD = "ParisSerializer.HeldInputActionReadWriter"
 
 
-def project_stock_menu_move(payload: bytes) -> tuple[MenuMoveRow, ...]:
-    """Return (Up, Down, Left, Right), preserving authored binary32 values.
-
-    Accept only the stock local-pad MenuMove control shape. Detect file-level
-    mapping deviations; caller still proves effective game actions are the
-    same defaults before writing/passing these scalars to a consumer.
-    """
+def _read_action_rows(payload):
     r = _Reader(payload)
     r.typed("InputActionSet")
     actions = {}
@@ -134,10 +128,25 @@ def project_stock_menu_move(payload: bytes) -> tuple[MenuMoveRow, ...]:
         refs = tuple(r.string() for _ in range(r.count()))
         direction_bindings[name] = kind, alternate, refs
 
-    if r.string() != "Menu":
-        r.fail("expected Menu action-set root name")
+    return r, actions, direction_bindings
+
+
+def _finish_action_set(r, root_name):
+    if r.string() != root_name:
+        r.fail(f"expected {root_name} action-set root name")
     if r.pos != len(r.data):
         r.fail("unconsumed action-set suffix")
+
+
+def project_stock_menu_move(payload: bytes) -> tuple[MenuMoveRow, ...]:
+    """Return (Up, Down, Left, Right), preserving authored binary32 values.
+
+    Accept only the stock local-pad MenuMove control shape. Detect file-level
+    mapping deviations; caller still proves effective game actions are the
+    same defaults before writing/passing these scalars to a consumer.
+    """
+    r, actions, direction_bindings = _read_action_rows(payload)
+    _finish_action_set(r, "Menu")
     if direction_bindings.get("MenuMove") != (0, "", _NAMES):
         r.fail("unsupported MenuMove logical binding or order")
 
@@ -162,4 +171,33 @@ def project_stock_menu_move(payload: bytes) -> tuple[MenuMoveRow, ...]:
                 not isfinite(repeat) or repeat <= 0.0):
             r.fail(f"{name} has invalid scalar settings for scoped local-pad policy")
         result.append(MenuMoveRow(axial_deadzone, initial, repeat))
+    return tuple(result)
+
+
+class PlayerTeamAction(NamedTuple):
+    name: str
+    inputs: tuple[_Input, ...]
+
+
+_PLAYER_TEAM_ACTIONS = ("PlayerSpecialAttack", "PlayerTeamSwap")
+
+
+def project_player_team_actions(payload: bytes) -> tuple[PlayerTeamAction, ...]:
+    """Read the two ordinary team actions in their serialized order.
+
+    Preserve each actual typed input row (including explicit None and
+    binary32 deadzone). This neither resolves the effective ActionSet
+    through the runtime manager nor configures a controller.
+    """
+    r, actions, _ = _read_action_rows(payload)
+    _finish_action_set(r, "Player")
+    result = []
+    for name, (kind, alternate, rows, timings) in actions.items():
+        if name not in _PLAYER_TEAM_ACTIONS:
+            continue
+        if kind != 0 or alternate or timings is not None:
+            r.fail(f"{name} is not an ordinary Player action")
+        result.append(PlayerTeamAction(name, rows))
+    if len(result) != len(_PLAYER_TEAM_ACTIONS):
+        r.fail("missing Player team action")
     return tuple(result)

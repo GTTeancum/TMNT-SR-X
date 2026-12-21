@@ -1,0 +1,77 @@
+# Unapplied opt-in prompt-only continuation of the selected sheet writer.
+# Verify against the actual converter output receipt, not a filename.
+# Stock unselected files retain original staging. Product mount still must
+# match the exact staged bytes and selected origin before import.
+diff --git a/xbox/tools/pack-xbox-data.py b/xbox/tools/pack-xbox-data.py
+--- a/xbox/tools/pack-xbox-data.py
++++ b/xbox/tools/pack-xbox-data.py
+@@ -166,6 +166,20 @@
+ 
+ 
+-def build(input_path, output_path, outer):
+-    source = input_path.resolve(strict=True)
++def build(input_path, output_path, outer, *, selected_prompt_sheets=None,
++          verify_prompt_sheet=None, publish_prompt_sheets=None):
++    product = (selected_prompt_sheets is not None or verify_prompt_sheet is not None or
++               publish_prompt_sheets is not None)
++    expected = {}
++    if product:
++        require(bool(selected_prompt_sheets) and callable(verify_prompt_sheet) and
++                callable(publish_prompt_sheets), "missing selected prompt staging providers")
++        for rel, origin in selected_prompt_sheets.items():
++            path = Path(rel)
++            require(path.as_posix() == rel and path.parts and path.parts[0] == "anim" and
++                    not path.is_absolute() and ".." not in path.parts and
++                    path.suffix.casefold() == ".t3x" and origin is not None,
++                    "invalid selected prompt output path or origin")
++            expected[rel] = origin
++    source = input_path.resolve(strict=True)
+     require(source.is_dir(), "input must be the Data Builder output directory")
+     dest = output_path.absolute()
+@@ -192,5 +206,6 @@
+     require(sources, "empty input directory")
+     dest.mkdir()  # exclusive; never replace a pre-existing output
+-    counts = {"SCX1": 0, "SCZ1": 0, "copied": 0}
+-    try:
++    counts = {"SCX1": 0, "SCZ1": 0, "copied": 0}
++    staged_prompt = []
++    try:
+         for rel in sorted(dirs, key=lambda p: (len(p.parts), p)):
+@@ -197,6 +212,19 @@
+             (dest / rel).mkdir()
+         for rel in sorted(sources):
+-            src, dst = source / rel, dest / rel
+-            if rel.suffix.casefold() == ".t3x":
++            src, dst = source / rel, dest / rel
++            key = rel.as_posix() if product else None
++            if key in expected:
++                data = src.read_bytes()
++                require(verify_prompt_sheet(expected[key], key, data),
++                        f"selected prompt texture is not the admitted converter output: {rel}")
++                require(cook(data, outer) is data,
++                        f"selected prompt texture is not plain T3X after staging: {rel}")
++                # Write the admitted bytes, not a second read of the source.
++                with dst.open("xb") as stream:
++                    require(stream.write(data) == len(data), f"short selected sheet write: {rel}")
++                staged_prompt.append((expected[key], key, len(data), hashlib.sha256(data).digest()))
++                counts["copied"] += 1
++                continue
++            if rel.suffix.casefold() == ".t3x":
+                 with src.open("rb") as stream:
+                     require(stream.read(4) not in (b"SCX1", b"SCZ1"),
+@@ -213,6 +241,13 @@
+                         continue
+             shutil.copyfile(src, dst)
+-            counts["copied"] += 1
+-    except BaseException:
++            counts["copied"] += 1
++        if product:
++            require(len(staged_prompt) == len(expected),
++                    "one or more selected prompt sheets were not staged")
++            # Caller publishes all receipts atomically or none. The entire
++            # fresh tree is still rolled back on any rejection/failure.
++            require(publish_prompt_sheets(tuple(staged_prompt)),
++                    "selected prompt staging receipts were not accepted")
++    except BaseException:
+         shutil.rmtree(dest)
+         raise
