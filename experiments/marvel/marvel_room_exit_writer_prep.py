@@ -158,16 +158,18 @@ def _valid_stage_key(key):
             not any(c < 32 or c == 127 or c in b"\\:" for c in key))
 
 
-def prepare_level_room_commit(objects, rooms, prior_stages, *, level_conversion):
+def prepare_level_room_commit(objects, rooms, prior_stages, *, level_conversion, native_stage_key):
     """Join explicit emitted Level room rows to completed Stage receipts.
 
     Prior stages are independently authenticated and ordered by the actual
     StageData occurrence, after skipping genuinely absent source paths.
+    native_stage_key proves actual storage-key equivalence for each unchanged
+    emitted path in this conversion; it does not authorize rewriting the key.
     This is preparation only; the product still commits after the successful
     Level write and required dependencies, and mounts under a real owner.
     """
     if (type(level_conversion) is not str or not level_conversion or
-            not rooms or not _bounded_integer(len(rooms), _I32_MAX) or
+            not callable(native_stage_key) or not rooms or not _bounded_integer(len(rooms), _I32_MAX) or
             not _bounded_integer(len(objects), _I32_MAX) or
             len(prior_stages) != len(rooms)):
         raise ValueError("missing complete Level and Stage room sequences")
@@ -201,8 +203,11 @@ def prepare_level_room_commit(objects, rooms, prior_stages, *, level_conversion)
                 type(prior.stage_size) is not int or prior.stage_size <= 0 or
                 type(prior.stage_digest) is not bytes or len(prior.stage_digest) != 32):
             raise ValueError("Level room lacks its exact completed Stage source occurrence")
+        storage_key = native_stage_key(stage)
+        if type(storage_key) is not bytes or not storage_key:
+            raise ValueError("Stage path has no verified native storage identity")
         artifact = prior.stage_artifact, prior.stage_size, prior.stage_digest
-        if stage_by_key.setdefault(stage, artifact) != artifact:
+        if stage_by_key.setdefault(storage_key, artifact) != artifact:
             raise ValueError("one native Stage path identifies two different artifacts")
         previous_end, previous_source = first + count, prior.source_ordinal
         result.append(QualifiedLevelRoom(prior, room_index, first, count))

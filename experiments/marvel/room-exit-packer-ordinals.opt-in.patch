@@ -1,5 +1,5 @@
-# Unapplied product writer observation. prepare_level can delegate to
-# marvel_room_exit_writer_prep.prepare_room_exit_commit using its own capacities.
+# Unapplied product writer observation. Prepare whole-room Stage receipts
+# separately from RoomExit receipts before one atomic completed Level handoff.
 # Only complete_level may publish, and it must accept the whole receipt atomically.
 # A refused receipt does not roll back files the stock writer already closed.
 diff --git a/tools/pack_level.py b/tools/pack_level.py
@@ -46,11 +46,18 @@ diff --git a/tools/pack_level.py b/tools/pack_level.py
 +                raise ValueError("RoomExit emitted without typed scene provenance")
 +            exit_rows.append((origin, len(objects) - 1, data, coords[0]))
      for name in group_names:
-@@ -1135,6 +1154,21 @@
-+    qualified_exits = None
+@@ -1135,6 +1154,29 @@
++    qualified_rooms = qualified_exits = None
 +    if room_exit_observer is not None:
++        emitted_objects, emitted_rooms = tuple(objects), tuple(rooms)
++        # Even levels with no doors need the complete independent Stage
++        # dependency receipts. Do not derive them from these raw keys.
++        qualified_rooms = room_exit_observer.prepare_rooms(emitted_objects, emitted_rooms)
++        if (type(qualified_rooms) is not tuple or not emitted_rooms or
++                len(qualified_rooms) != len(emitted_rooms)):
++            raise ValueError("Stage writer receipts did not match the emitted Level rooms")
 +        qualified_exits = room_exit_observer.prepare_level(
-+            tuple(objects), tuple(rooms), len(room_exits), tuple(exit_rows))
++            emitted_objects, emitted_rooms, len(room_exits), tuple(exit_rows))
 +        if type(qualified_exits) is not tuple or len(qualified_exits) != len(exit_rows):
 +            raise ValueError("RoomExit writer receipts did not match the emitted Level")
      os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -67,5 +74,6 @@ diff --git a/tools/pack_level.py b/tools/pack_level.py
 +    if room_exit_observer is not None:
 +        # Same writer transaction: exact compressor input, actual file
 +        # bytes, and original receipts. Do not reopen a path to recover identity.
-+        if room_exit_observer.complete_level(decoded_level, compressed_level, qualified_exits) is not True:
-+            raise ValueError("RoomExit writer receipt commit was not accepted")
++        if room_exit_observer.complete_level(decoded_level, compressed_level,
++                                             qualified_exits, qualified_rooms) is not True:
++            raise ValueError("Level and Stage writer receipt commit was not accepted")
