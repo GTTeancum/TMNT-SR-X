@@ -19,36 +19,96 @@ typedef struct {
     bool (*dispose)(void *, uint64_t enumerator);
 } MarvelCharacterOverlayPauseOps;
 
-/* False may follow earlier overlay writes. Never retry or clear them. The
- * provider retains the same enumerator and observed overlay across its
- * synchronous setter. Pause does not hide or stop the overlay. */
-static inline bool marvel_character_pause_overlay_components(
-    const MarvelCharacterOverlayPauseOps *o, bool paused)
-{
-    if (!o || !o->begin || !o->move_next || !o->read_current ||
-        !o->set_overlay_paused || !o->dispose)
-        return false;
+/* Shared exact OfType enumeration tail for Character.Paused and the
+ * Player special-freeze component Tick. The caller supplies a genuine
+ * visit from that source phase, not a snapshot or renderer enumeration. */
+typedef struct {
+    void *ctx;
+    bool (*begin)(void *, uint64_t *);
+    bool (*move_next)(void *, uint64_t, bool *);
+    bool (*read_current)(void *, uint64_t, uint64_t *);
+    bool (*dispose)(void *, uint64_t);
+} MarvelCharacterOverlayEnumeration;
 
+typedef bool (*MarvelCharacterOverlayVisit)(void *, uint64_t);
+
+static inline bool marvel_character_visit_overlay_components(
+    const MarvelCharacterOverlayEnumeration *e, MarvelCharacterOverlayVisit visit, void *ctx)
+{
+    if (!e || !e->begin || !e->move_next || !e->read_current || !e->dispose || !visit)
+        return false;
     uint64_t enumerator = 0;
-    if (!o->begin(o->ctx, &enumerator) || !enumerator)
+    if (!e->begin(e->ctx, &enumerator) || !enumerator)
         return false;
 
     bool complete = false;
     for (;;) {
         bool has_current;
-        if (!o->move_next(o->ctx, enumerator, &has_current))
+        if (!e->move_next(e->ctx, enumerator, &has_current))
             break;
         if (!has_current) {
             complete = true;
             break;
         }
         uint64_t overlay = 0;
-        if (!o->read_current(o->ctx, enumerator, &overlay) || !overlay ||
-            !o->set_overlay_paused(o->ctx, overlay, paused))
+        if (!e->read_current(e->ctx, enumerator, &overlay) || !overlay ||
+            !visit(ctx, overlay))
             break;
     }
-    const bool disposed = o->dispose(o->ctx, enumerator);
+    const bool disposed = e->dispose(e->ctx, enumerator);
     return complete && disposed;
+}
+
+typedef struct {
+    const MarvelCharacterOverlayPauseOps *ops;
+    bool paused;
+} MarvelCharacterOverlayPauseVisit;
+
+static inline bool marvel_character_pause_overlay_visit(void *ctx, uint64_t overlay)
+{
+    const MarvelCharacterOverlayPauseVisit *v = ctx;
+    return v->ops->set_overlay_paused(v->ops->ctx, overlay, v->paused);
+}
+
+/* False may follow earlier writes. Never retry or clear those writes.
+ * Retain each true observed overlay through its synchronous setter. */
+static inline bool marvel_character_pause_overlay_components(
+    const MarvelCharacterOverlayPauseOps *o, bool paused)
+{
+    if (!o || !o->set_overlay_paused)
+        return false;
+    const MarvelCharacterOverlayEnumeration e = {
+        .ctx=o->ctx, .begin=o->begin, .move_next=o->move_next,
+        .read_current=o->read_current, .dispose=o->dispose
+    };
+    MarvelCharacterOverlayPauseVisit v = {o, paused};
+    return marvel_character_visit_overlay_components(&e, marvel_character_pause_overlay_visit, &v);
+}
+
+typedef bool (*MarvelCharacterOverlayTick)(void *, uint64_t, float);
+typedef struct {
+    void *ctx;
+    MarvelCharacterOverlayTick tick;
+    float dt;
+} MarvelCharacterOverlayTickVisit;
+
+static inline bool marvel_character_tick_overlay_visit(void *ctx, uint64_t overlay)
+{
+    const MarvelCharacterOverlayTickVisit *v = ctx;
+    return v->tick(v->ctx, overlay, v->dt);
+}
+
+/* #9624 additional typed overlays only, after the two ordinary overlays
+ * and before the main Animator. Tick every real selected list item without
+ * visibility filtering/deduplication. No actor timer, pause or hidden phase.
+ * False may follow an actual component Tick and must not trigger replay. */
+static inline bool marvel_character_tick_overlay_components(
+    const MarvelCharacterOverlayEnumeration *e, MarvelCharacterOverlayTick tick, void *ctx, float dt)
+{
+    if (!tick)
+        return false;
+    MarvelCharacterOverlayTickVisit v = {ctx, tick, dt};
+    return marvel_character_visit_overlay_components(e, marvel_character_tick_overlay_visit, &v);
 }
 
 #endif
