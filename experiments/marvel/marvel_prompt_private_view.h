@@ -78,7 +78,7 @@ typedef bool (*MarvelPromptVerifyBacking)(void *, const C3D_Tex *);
 typedef struct {
     void *ctx;
     /* The exact synchronous tmnxAnimInstallVerifiedPromptSheet entry. */
-    bool (*install)(AnimSet *, unsigned, MarvelPromptVerifyT3x, MarvelPromptVerifyBacking, void *);
+    bool (*install)(AnimSet *, unsigned, size_t, MarvelPromptVerifyT3x, MarvelPromptVerifyBacking, void *);
     MarvelPromptVerifyT3x verify_source;
     MarvelPromptVerifyBacking verify_backing;
 } MarvelPromptPrivateInstallOps;
@@ -92,16 +92,17 @@ typedef struct {
  * view; never publish, retry or free it independently of the view. */
 static inline MarvelPromptPrivateInstallResult marvel_prompt_private_view_install(
     MarvelPromptPrivateView *owner, uint16_t sheet, MarvelPromptSheetOrigin origin,
-    const MarvelPromptPrivateInstallOps *ops, MarvelPromptSheetInstallReceipt *out)
+    size_t expected_size, const MarvelPromptPrivateInstallOps *ops, MarvelPromptSheetInstallReceipt *out)
 {
     if (!owner || !owner->opened || !owner->metadata_lease || !owner->retained_data ||
         !owner->view.hdr || owner->view.sharesSheets || !owner->view.sheets ||
         !owner->view.sheetState || sheet >= owner->view.hdr->sheetCount ||
         owner->view.sheetState[sheet] != 0 || !marvel_prompt_sheet_origin_available(origin) ||
-        !ops || !ops->install || !ops->verify_source || !ops->verify_backing || !out)
+        !ops || !ops->install || !ops->verify_source || !ops->verify_backing || !out || expected_size < 5 ||
+        expected_size > (16u << 20))
         return MARVEL_PROMPT_INSTALL_UNQUALIFIED;
 
-    if (!ops->install(&owner->view,sheet,ops->verify_source,ops->verify_backing,ops->ctx))
+    if (!ops->install(&owner->view,sheet,expected_size,ops->verify_source,ops->verify_backing,ops->ctx))
         return MARVEL_PROMPT_INSTALL_INCOMPLETE;
     if (!marvel_prompt_sheet_capture_install(&owner->view,sheet,origin,out))
         return MARVEL_PROMPT_INSTALL_INCOMPLETE;
@@ -125,7 +126,7 @@ typedef struct {
      * digest under that live mount. Hash equality is not mount authority. */
     bool (*verify_selected_bytes)(void *,const MarvelPromptSelectedSheet *,const void *,size_t);
     MarvelPromptVerifyBacking verify_backing;
-    bool (*install)(AnimSet *,unsigned,MarvelPromptVerifyT3x,MarvelPromptVerifyBacking,void *);
+    bool (*install)(AnimSet *,unsigned,size_t,MarvelPromptVerifyT3x,MarvelPromptVerifyBacking,void *);
 } MarvelPromptSelectedInstallOps;
 
 typedef struct {
@@ -210,6 +211,6 @@ static inline MarvelPromptPrivateInstallResult marvel_prompt_private_view_instal
     const MarvelPromptPrivateInstallOps install_ops = {
         &c, ops->install, marvel_prompt_verify_selected_source, marvel_prompt_verify_selected_backing
     };
-    return marvel_prompt_private_view_install(owner,sheet,selected.origin,&install_ops,out);
+    return marvel_prompt_private_view_install(owner,sheet,selected.origin,selected.t3x_size,&install_ops,out);
 }
 #endif
