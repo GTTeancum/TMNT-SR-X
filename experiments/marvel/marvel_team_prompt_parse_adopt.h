@@ -3,7 +3,10 @@
 
 #include "marvel_team_prompt_parse_bounds.h"
 #include "marvel_team_special_prompt_overlay.h"
+#include <stdio.h>
 #include <stdlib.h>
+
+enum { MARVEL_PROMPT_STAGED_ANM_LIMIT = 16u << 20 };
 
 /* Product-only metadata boundary, independent of the stock DataSet cache.
  * Caller already proved the effective winner and the source-to-native
@@ -85,6 +88,40 @@ static inline bool marvel_team_prompt_anm_relative(const char *path,size_t n)
     return true;
 }
 
+/* Read only from the fresh binary read stream that the actual pinned
+ * product mount opened for this exact issued selection. Always consume
+ * the stream, including when arguments are rejected. A successful read
+ * yields one exclusive malloc/free buffer; no file-size probe, seek,
+ * cache, second open, namespace lookup, or verification is done here. */
+static inline bool marvel_team_prompt_read_open_stream(FILE *stream,
+    const MarvelPromptSelectedAnimation *selected,void **owned,size_t *size)
+{
+    if (!stream)
+        return false;
+    if (!selected||!owned||!size||*owned||
+        selected->anm_size<sizeof(TanmHeader)||
+        selected->anm_size>MARVEL_PROMPT_STAGED_ANM_LIMIT) {
+        fclose(stream);
+        return false;
+    }
+    const size_t extent=selected->anm_size;
+    void *buffer=malloc(extent);
+    bool exact=false;
+    if (buffer&&fread(buffer,1,extent,stream)==extent) {
+        const int extra=fgetc(stream);
+        exact=extra==EOF&&feof(stream)&&!ferror(stream);
+    }
+    if (fclose(stream)!=0)
+        exact=false;
+    if (!exact) {
+        free(buffer);
+        return false;
+    }
+    *owned=buffer;
+    *size=extent;
+    return true;
+}
+
 /* Caller pins the same actual mount for the whole nonreentrant operation.
  * Import establishes metadata only; the stable owning AnimSet must outlive
  * every dependent Animator/private sheet view. Neither the digest nor
@@ -105,7 +142,7 @@ static inline bool marvel_team_prompt_import_selected(AnimSet *out,
         selected.requested_size!=requested_size||
         memcmp(requested_key,selected.requested_key,requested_size)||
         !marvel_team_prompt_anm_relative(selected.relative_path,selected.path_size)||
-        selected.anm_size<sizeof(TanmHeader)||selected.anm_size>(16u<<20))
+        selected.anm_size<sizeof(TanmHeader)||selected.anm_size>MARVEL_PROMPT_STAGED_ANM_LIMIT)
         return false;
 
     void *data=NULL;
