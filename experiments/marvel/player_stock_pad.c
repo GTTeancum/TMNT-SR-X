@@ -66,6 +66,16 @@ bool marvel_player_stock_pad_actions(MarvelStockPad a,MarvelStockPadActions *r)
     return true;
 }
 
+float marvel_player_trigger_value(float current,float previous,float deadzone,
+                                  bool just_pressed,bool use_magnitude)
+{
+    /* The old-value boundary is strict too. An old value at the
+       deadzone is not an eligible press edge. */
+    if (!(current>deadzone) || (just_pressed && !(previous<deadzone)))
+        return 0.0f;
+    return use_magnitude ? current : 1.0f;
+}
+
 bool marvel_local_pad_family_from_observed_guid(int32_t logical_slot,
     MarvelPadGuidObservation observation, const char *guid, size_t len,
     MarvelLocalPadFamily *out)

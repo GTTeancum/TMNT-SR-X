@@ -22,6 +22,15 @@ typedef struct MarvelStockPadActions {
  * direction guessed from last input. The normal player owns final gates,
  * sum, Y interpretation and normalization, via player_direction. */
 bool marvel_player_stock_pad_actions(MarvelStockPad a,MarvelStockPadActions *out);
+/* One already-selected trigger binding of the original InputManager.
+ * Supply the current normalized accepted sample and the selected binding's
+ * deadzone. A press-edge query also needs this controller's prior accepted
+ * normalized sample; a held query does not use it.
+ * This cannot admit missing history, choose a binding, or establish the
+ * effective Released action. Zero is an observed result, not unavailable. */
+float marvel_player_trigger_value(float current,float previous,float deadzone,
+                                  bool just_pressed,bool use_magnitude);
+
 typedef enum MarvelLocalPadFamily {
     MARVEL_PAD_FAMILY_XBOX = 0,
     MARVEL_PAD_FAMILY_PS4 = 2,
