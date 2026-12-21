@@ -114,6 +114,43 @@ static inline int marvel_ts_find(const MarvelTeamIDs *list, uint8_t id)
         if (list->bytes[i] == id) return (int)i;
     return -1;
 }
+/* Local actor RequestSpecialActivationFreeze, separate from the team
+ * message receipt. The bonus is the actual receiver's live bonus flag.
+ * On the true branch sample the receiver's activated-list reference before
+ * obtaining its fresh PlayerInfo.PlayerID; read that same retained list's
+ * contents only after the ID read. Do not use the packet/ready seat snapshot.
+ * No non-match clears an existing request. The caller owns the actor request
+ * byte, and pins the actual actor/request storage and the captured list
+ * with its backing through the ID read and membership test. A genuine
+ * empty list still uses the existing valid list storage. Unavailable is not
+ * proof of nonmembership. This is not the scene timer claim or frame pause. */
+typedef struct {
+    void *ctx;
+    bool (*read_activated_reference)(void *, const MarvelTeamIDs **);
+    bool (*read_live_player_id)(void *, uint8_t *);
+} MarvelTeamFreezeRequestOps;
+
+static inline bool marvel_ts_request_activation_freeze(bool team_bonus,
+    const MarvelTeamFreezeRequestOps *ops, bool *requested)
+{
+    if (!team_bonus)
+        return true;
+    if (!ops || !ops->read_activated_reference || !ops->read_live_player_id)
+        return false;
+
+    const MarvelTeamIDs *activated = NULL;
+    uint8_t id;
+    if (!ops->read_activated_reference(ops->ctx, &activated) ||
+        !ops->read_live_player_id(ops->ctx, &id) || !marvel_ts_list_valid(activated))
+        return false;
+    if (marvel_ts_find(activated, id) < 0)
+        return true;
+    if (!requested)
+        return false;
+    *requested = true;
+    return true;
+}
+
 static inline void marvel_ts_send(const MarvelTeamOwner *o, const MarvelTeamOps *ops,
     int message, const MarvelTeamMsg *data, bool send_over_network, bool reliable)
 {
