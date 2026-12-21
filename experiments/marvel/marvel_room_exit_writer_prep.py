@@ -123,6 +123,45 @@ def prepare_room_exit_commit(objects, rooms, payload_count, exit_rows, *,
     return tuple(result)
 
 
+class QualifiedLevelDestination(NamedTuple):
+    # A provisional product-owned ticket, not evidence of a successful write.
+    level_conversion: str
+    approved_level_key: bytes
+    writer_destination: str
+    output_storage_key: bytes
+
+
+def prepare_level_destination(dst, *, level_conversion, approved_level_key, bind_output):
+    """Join the independently selected loader key with the exact writer path.
+
+    The owner supplies bind_output for the actual conversion and controlled
+    destination root. The callback authenticates this exact pair against its
+    own selection and returns the real output storage identity; no basename
+    or lexical spelling can prove that relationship. This helper does not
+    open anything or derive a native selection from a host path.
+    """
+    if (type(dst) is not str or not dst or "\0" in dst or
+            type(level_conversion) is not str or not level_conversion or
+            type(approved_level_key) is not bytes or
+            not approved_level_key.startswith(b"level/") or
+            not approved_level_key.endswith(b".lvl") or
+            not callable(bind_output)):
+        raise ValueError("missing approved Level output selection")
+
+    parts = approved_level_key.split(b"/")
+    if (len(parts[-1]) == len(b".lvl") or
+            any(part in (b"", b".", b"..") for part in parts) or
+            any(c < 32 or c == 127 or c in b"\\:" for c in approved_level_key)):
+        raise ValueError("invalid approved Level loader key")
+
+    # Do not normalize either argument or change the path the writer opens.
+    output_storage_key = bind_output(level_conversion, approved_level_key, dst)
+    if type(output_storage_key) is not bytes or not output_storage_key:
+        raise ValueError("writer destination does not own the approved Level key")
+    return QualifiedLevelDestination(level_conversion, approved_level_key,
+                                     dst, output_storage_key)
+
+
 class CompletedStageRoom(NamedTuple):
     # Issued only by the real product coordinator after required stage
     # dependency receipts have succeeded, never from a file listing.
