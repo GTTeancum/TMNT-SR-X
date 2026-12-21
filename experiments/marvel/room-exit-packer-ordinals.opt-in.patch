@@ -1,3 +1,7 @@
+# Unapplied product writer observation. prepare_level can delegate to
+# marvel_room_exit_writer_prep.prepare_room_exit_commit using its own capacities.
+# Only complete_level may publish, and it must accept the whole receipt atomically.
+# A refused receipt does not roll back files the stock writer already closed.
 diff --git a/tools/pack_level.py b/tools/pack_level.py
 --- a/tools/pack_level.py
 +++ b/tools/pack_level.py
@@ -42,17 +46,26 @@ diff --git a/tools/pack_level.py b/tools/pack_level.py
 +                raise ValueError("RoomExit emitted without typed scene provenance")
 +            exit_rows.append((origin, len(objects) - 1, data))
      for name in group_names:
-@@ -1135,6 +1154,12 @@
+@@ -1135,6 +1154,21 @@
++    qualified_exits = None
++    if room_exit_observer is not None:
++        qualified_exits = room_exit_observer.prepare_level(
++            tuple(objects), tuple(rooms), len(room_exits), tuple(exit_rows))
++        if type(qualified_exits) is not tuple or len(qualified_exits) != len(exit_rows):
++            raise ValueError("RoomExit writer receipts did not match the emitted Level")
      os.makedirs(os.path.dirname(dst), exist_ok=True)
      with open(dst, "wb") as f:  # (LZ11: the level is mostly zeros, a tenth of the size to read; source/lz11.c)
 -        f.write(lz11.compress(hdr + b"".join(sections)))
 +        decoded_level = hdr + b"".join(sections)
 +        compressed_level = lz11.compress(decoded_level)
-+        f.write(compressed_level)
++        written = f.write(compressed_level)
++        if room_exit_observer is not None and written != len(compressed_level):
++            raise OSError("short selected Level write")
      print(f"{dst}: {len(objects)} objects, {len(enemies)} enemies, {len(camblocks)} camera blocks, {len(waves)} waves, "
            f"{len(groups)} groups, {len(pools)} pools ({len(pooled)} objects), {len(spawners)} spawners")
      write_title_cards(level, os.path.join(os.path.dirname(os.path.dirname(dst)), "menu", "TitleCards.txt"))
 +    if room_exit_observer is not None:
 +        # Same writer transaction: exact compressor input, actual file
 +        # bytes, and original receipts. Do not reopen a path to recover identity.
-+        room_exit_observer.complete_level(decoded_level, compressed_level, tuple(exit_rows))
++        if room_exit_observer.complete_level(decoded_level, compressed_level, qualified_exits) is not True:
++            raise ValueError("RoomExit writer receipt commit was not accepted")
