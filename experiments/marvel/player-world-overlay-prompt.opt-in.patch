@@ -1,0 +1,48 @@
+# Unapplied product-only per-actor insertion. No product caller is installed.
+# The stock wrapper retains its guards and overlay order. Neither it nor
+# this callback chooses the product's physical overlay actor or render target.
+diff --git a/source/hud.h b/source/hud.h
+--- a/source/hud.h
++++ b/source/hud.h
+@@ -45,3 +45,10 @@
+ // Player.RenderOverlay, over the player in the stage ((drawX, drawY): the view's top left in the world).
+ void hudDrawOverlay(Hud* h, Scene* s, struct Player* pl, float drawX, float drawY);
++/* Product-only insertion in one already-qualified physical Player overlay
++ * visit. Caller carries the current target/view and actor lease in ctx.
++ * Call runs synchronously in that pass; it must never switch the target,
++ * retain the native inputs, or supply a second actor enumeration. */
++typedef void (*HudProductAfterSpawnID)(void* ctx, const Scene*, const struct Player*, float drawX, float drawY);
++void hudDrawOverlayWithProductVisit(Hud* h, Scene* s, struct Player* pl,
++    float drawX, float drawY, HudProductAfterSpawnID afterSpawnID, void* visitCtx);
+ // ButtonRender's flash: a button just pressed (the 3DS A, the backflip's, X, the special's, or L, the taunt's) shows
+diff --git a/source/hud.c b/source/hud.c
+--- a/source/hud.c
++++ b/source/hud.c
+@@ -2315,5 +2315,5 @@
+-void hudDrawOverlay(Hud* h, Scene* s, Player* pl, float drawX, float drawY)
++void hudDrawOverlayWithProductVisit(Hud* h, Scene* s, Player* pl,
++    float drawX, float drawY, HudProductAfterSpawnID afterSpawnID, void* visitCtx)
+ {
+-	(void)s;
+ 	if (!h || !h->ok || !pl || !pl->c.obj.active)
+ 		return;
+@@ -2338,5 +2338,8 @@
+ 			}
+ 		}
+ 	}
++	// Completed the spawn ID; the independent prompt is not gated by control.
++	if (afterSpawnID)
++		afterSpawnID(visitCtx, s, pl, drawX, drawY);
+ 	// A downed player's revive bubble (co-op: not in a cutscene nor waiting for the game's load; nor, survival's,
+ 	// sucked into its portal)
+@@ -2428,5 +2431,10 @@
+ 		drawControl(h, r, 0, 0, 0);
+ 	}
+ }
+ 
++void hudDrawOverlay(Hud* h, Scene* s, Player* pl, float drawX, float drawY)
++{
++	hudDrawOverlayWithProductVisit(h, s, pl, drawX, drawY, NULL, NULL);
++}
++
+ // ---- Survival: MainHUD's survival part (HudEnv.survival), what survival.c's SurvivalHud has it show ----
