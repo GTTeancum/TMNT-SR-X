@@ -56,6 +56,10 @@ typedef struct MarvelCookedStage01Globals {
     int32_t starting_hp, starting_lives, starting_energy_bars, max_energy_bars, max_heroes_per_seat;
     int32_t quick_hit_count, hero_swap_cost;
     size_t damage_count, knockdown_count;
+    /* Raw root GameSettings scalars from one complete successful read.
+     * No runtime winner, clamp, implicit fallback or participation gate. */
+    float team_special_activation_freeze_duration;
+    float special_activation_screen_dim_duration, special_activation_screen_dim_opacity;
 } MarvelCookedStage01Globals;
 
 typedef enum MarvelCookedGlobalKind {
