@@ -17,6 +17,7 @@ _ROOM_EXIT, _POOLED = 22, 0x100
 class RoomExitSource(NamedTuple):
     scene_occurrence: str  # opaque, attested source key; not a Scene filename
     source_ordinal: int
+    object_id: bytes  # cooked door GUID, not a target or native allocator ID
     target_count: int
     target_pairs: tuple[tuple[bytes, bytes], ...]
 
@@ -35,6 +36,8 @@ def _bounded_integer(value, upper):
 def _validate_origin(origin, cap):
     if type(origin) is not RoomExitSource or type(origin.scene_occurrence) is not str or not origin.scene_occurrence:
         raise ValueError("missing attested room-exit source occurrence")
+    if type(origin.object_id) is not bytes or len(origin.object_id) != 16:
+        raise ValueError("missing immutable cooked door GUID")
     if (not _bounded_integer(origin.source_ordinal, _I32_MAX) or
             type(origin.target_pairs) is not tuple or
             not _bounded_integer(origin.target_count, cap) or
@@ -96,6 +99,8 @@ def prepare_room_exit_commit(objects, rooms, payload_count, exit_rows, *,
                 emitted.get(obj) != payload):
             raise ValueError("room-exit receipt does not match a unique emitted row")
         _validate_origin(origin, min(per_door_target_capacity, remaining))
+        # Authored GUID bytes travel with the receipt; they do not prove
+        # source occurrence or replace the live object's enrollment identity.
         key = (origin.scene_occurrence, origin.source_ordinal)
         if key in used_origins:
             raise ValueError("duplicate room-exit source occurrence")
