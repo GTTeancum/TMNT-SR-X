@@ -8,6 +8,7 @@
 
 typedef struct {
     const MarvelPromptPrivateView *owner;
+    const MarvelPromptAnimationImport *adopted; /* same retained parent as installation */
     void *ctx;
     /* Resolve the exact currently installed slot in the already-held view.
      * live_origin is observed from the live product owner, not echoed from
@@ -22,12 +23,17 @@ static inline bool marvel_team_prompt_live_sheet_matches(
     unsigned sheet, const C3D_Tex *descriptor)
 {
     if (!live || !live->owner || !live->owner->opened || !live->owner->metadata_lease ||
-        !live->read_live || view != &live->owner->view || !descriptor ||
+        !live->adopted || !live->adopted->set || live->adopted->set != live->owner->retained_data ||
+        !live->adopted->selected_occurrence || !live->read_live ||
+        view != &live->owner->view || !descriptor ||
         marvel_prompt_sheet_ready_descriptor(view,sheet) != descriptor)
         return false;
     const MarvelPromptSheetInstallReceipt *receipt = NULL;
     MarvelPromptSheetOrigin origin = {0};
     return live->read_live(live->ctx,view,sheet,&receipt,&origin) &&
+        origin.verified_anm_key == live->adopted->verified_anm_key &&
+        origin.mount_epoch == live->adopted->mount_epoch &&
+        origin.anm_generation == live->adopted->anm_generation &&
         marvel_prompt_sheet_match_install(receipt,view,sheet,descriptor,origin);
 }
 
@@ -91,24 +97,25 @@ static inline MarvelTeamPromptFrameBacking marvel_team_prompt_owned_backing(
 #endif
 }
 
-/* Private product route: the live Player owner supplies its exact adopted
- * set. The opened sheet view must still pin that set; its actual metadata
- * owner revalidates the pin and returns the verified allocation extent.
- * read_sheet must match the installs against independently observed live
- * descriptors. Keep these leases through the eventual draw and flush. */
+/* Private product route: revalidate the Player's actual adopted ANM and
+ * the latest installed descriptors under one live context. Pass that same
+ * context to the final draw verifier; keep its leases through flush. */
 static inline MarvelTeamPromptFrameBacking marvel_team_prompt_prepare_adopted_draw(
-    const Animator *prompt, const AnimSet *set,
-    uint32_t verified_clip_count, int32_t teamattack1, int32_t teamattack2,
-    const MarvelPromptPrivateView *owner, uint16_t variant, uint8_t alpha,
-    const MarvelTeamPromptAnchor *anchor, MarvelTeamPromptReadSheet read_sheet,
-    void *sheet_ctx, MarvelTeamPromptDraw *out)
+    const Animator *prompt, uint32_t verified_clip_count, int32_t teamattack1, int32_t teamattack2,
+    MarvelTeamPromptLiveBacking *live, uint16_t variant, uint8_t alpha,
+    const MarvelTeamPromptAnchor *anchor, MarvelTeamPromptDraw *out)
 {
+    if (!live || !live->adopted || !live->read_live || !out)
+        return MARVEL_PROMPT_FRAME_UNQUALIFIED;
+    const MarvelPromptPrivateView *owner = live->owner;
+    const AnimSet *set = live->adopted->set;
     if (!owner || !owner->opened || !owner->metadata_lease || !set ||
-        owner->retained_data != set || !owner->ops.read_retained_extent || !out)
+        owner->retained_data != set || !owner->ops.read_retained_extent)
         return MARVEL_PROMPT_FRAME_UNQUALIFIED;
     size_t verified_blob_size = 0;
     if (!owner->ops.read_retained_extent(owner->ops.ctx,set,owner->metadata_lease,&verified_blob_size) ||
         verified_blob_size < sizeof(TanmHeader) ||
+        verified_blob_size != live->adopted->resident_size ||
         owner->view.blob != set->blob || owner->view.hdr != set->hdr ||
         marvel_team_prompt_admit_adopted_animator(prompt,set,verified_clip_count,
                                                   teamattack1,teamattack2) != MARVEL_TEAM_PROMPT_READY)
@@ -117,7 +124,7 @@ static inline MarvelTeamPromptFrameBacking marvel_team_prompt_prepare_adopted_dr
     if (marvel_team_prompt_read_draw_admitted(prompt,alpha,anchor,&draw) != MARVEL_TEAM_PROMPT_READY)
         return MARVEL_PROMPT_FRAME_UNQUALIFIED;
     const MarvelTeamPromptFrameBacking backing = marvel_team_prompt_frame_backing(
-        &owner->view,verified_blob_size,variant,draw.frame,read_sheet,sheet_ctx);
+        &owner->view,verified_blob_size,variant,draw.frame,marvel_team_prompt_read_live_sheet,live);
     if (backing == MARVEL_PROMPT_FRAME_READY)
         *out = draw;
     return backing;
