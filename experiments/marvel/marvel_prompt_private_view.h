@@ -127,7 +127,9 @@ typedef struct {
     /* Check the existing loader's same buffer against the selected staged
      * digest under that live mount. Hash equality is not mount authority. */
     bool (*verify_selected_bytes)(void *,const MarvelPromptSelectedSheet *,const void *,size_t);
-    MarvelPromptVerifyBacking verify_backing;
+    /* Check the completed descriptor against the same selected sheet
+     * receipt that authorized bytes in this synchronous install. */
+    bool (*verify_selected_backing)(void *,const MarvelPromptSelectedSheet *,const C3D_Tex *);
     bool (*install)(AnimSet *,unsigned,size_t,MarvelPromptVerifyT3x,MarvelPromptVerifyBacking,void *);
 } MarvelPromptSelectedInstallOps;
 
@@ -170,7 +172,7 @@ static inline bool marvel_prompt_verify_selected_source(void *opaque,const char 
 static inline bool marvel_prompt_verify_selected_backing(void *opaque,const C3D_Tex *tex)
 {
     const MarvelPromptSelectedInstallCtx *c = opaque;
-    return c->ops->verify_backing(c->ops->ctx,tex);
+    return c->ops->verify_selected_backing(c->ops->ctx,c->sheet,tex);
 }
 
 /* Compose the existing synchronous loader and receipt capture; no second
@@ -187,7 +189,7 @@ static inline MarvelPromptPrivateInstallResult marvel_prompt_private_view_instal
         !adopted || adopted->set != owner->retained_data || !adopted->verified_anm_key ||
         !adopted->mount_epoch || !adopted->anm_generation || !adopted->selected_occurrence ||
         !owner->ops.read_retained_extent || !ops || !ops->read_selected ||
-        !ops->verify_selected_bytes || !ops->verify_backing || !ops->install || !out)
+        !ops->verify_selected_bytes || !ops->verify_selected_backing || !ops->install || !out)
         return MARVEL_PROMPT_INSTALL_UNQUALIFIED;
 
     const AnimSet *data = owner->retained_data;
