@@ -80,17 +80,30 @@ typedef struct MarvelSpecialBindingList {
 typedef struct MarvelSpecialBindingOps {
     MarvelSpecialBindingObservation (*read)(void *,const void *action,
         MarvelLocalPadFamily,MarvelSpecialBindingSource,MarvelSpecialBindingList *);
+    /* True writes the actual observed result; missing evaluation is false. */
     bool (*evaluate)(void *,const void *action,MarvelSpecialBindingSource,
         const void *ordered_list,bool *active);
 } MarvelSpecialBindingOps;
 
-/* Called inside the actual action read after successful settings admission.
- * Caller pins the resolved PlayerSpecialAttack, controller family and
- * live list owners through evaluation, with no reentry or intervening
- * alternate-field mutation. Call only for the actual GetInputs visit,
- * after the retail action gates at that callsite. No per-frame cache.
- * Missing evidence must return UNAVAILABLE, not a known null or empty.
- * False is unsupported, not a valid inactive observation. */
+typedef struct MarvelInputBindingSelection {
+    MarvelSpecialBindingSource source;
+    MarvelSpecialBindingList list;
+} MarvelInputBindingSelection;
+
+/* Original ordinary InputAction.GetInputs selection, not evaluation.
+ * The current family and exact action must already be admitted. Only the
+ * custom route queries Count; a nonnull alternate wins even when empty.
+ * Read the actual alternate field again on its present branch. Known null
+ * from that second field read (or the real authored List property) is a
+ * final result, not a reason to fall back. If the owning property itself
+ * could not be read, return UNAVAILABLE. Only unavailable leaves out
+ * unchanged. Retain the actual action and returned list through their use. */
+MarvelSpecialBindingObservation marvel_player_select_bindings(const MarvelSpecialBindingOps *,
+    void *,const void *resolved_action,MarvelLocalPadFamily,MarvelInputBindingSelection *);
+
+/* Existing Special typed consumer. Use only at its actual admitted query.
+ * False is unsupported, not a valid inactive observation. Null/missing
+ * binding lists are never passed to its evaluator. No per-frame cache. */
 bool marvel_player_special_observe_binding(const MarvelSpecialBindingOps *,
     void *,const void *resolved_action,MarvelLocalPadFamily,bool *active);
 #endif

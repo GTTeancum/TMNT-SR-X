@@ -112,36 +112,64 @@ bool marvel_local_pad_family_from_observed_guid(int32_t logical_slot,
     return true;
 }
 
+static MarvelSpecialBindingObservation observe_binding_list(const MarvelSpecialBindingOps *ops,
+    void *ctx,const void *action,MarvelLocalPadFamily family,MarvelSpecialBindingSource source,
+    MarvelSpecialBindingList *list)
+{
+    *list=(MarvelSpecialBindingList){0};
+    const MarvelSpecialBindingObservation observed=ops->read(ctx,action,family,source,list);
+    if (observed==MARVEL_SPECIAL_BINDING_LIST && list->ordered_list &&
+        (source!=MARVEL_SPECIAL_BINDING_CUSTOM || list->count<=INT32_MAX))
+        return observed;
+    if (observed==MARVEL_SPECIAL_BINDING_KNOWN_NULL && !list->ordered_list && !list->count)
+        return observed;
+    return MARVEL_SPECIAL_BINDING_UNAVAILABLE;
+}
+
+MarvelSpecialBindingObservation marvel_player_select_bindings(const MarvelSpecialBindingOps *ops,
+    void *ctx,const void *action,MarvelLocalPadFamily family,MarvelInputBindingSelection *out)
+{
+    if (!ops || !ops->read || !action || !out ||
+        (family!=MARVEL_PAD_FAMILY_XBOX && family!=MARVEL_PAD_FAMILY_PS4 &&
+         family!=MARVEL_PAD_FAMILY_PS5 && family!=MARVEL_PAD_FAMILY_SWITCH_PRO))
+        return MARVEL_SPECIAL_BINDING_UNAVAILABLE;
+
+    MarvelInputBindingSelection choice={.source=MARVEL_SPECIAL_BINDING_CUSTOM};
+    MarvelSpecialBindingObservation observed=
+        observe_binding_list(ops,ctx,action,family,choice.source,&choice.list);
+    if (observed!=MARVEL_SPECIAL_BINDING_LIST)
+        return MARVEL_SPECIAL_BINDING_UNAVAILABLE;
+
+    if (!choice.list.count) {
+        choice.source=MARVEL_SPECIAL_BINDING_ALTERNATE;
+        observed=observe_binding_list(ops,ctx,action,family,choice.source,&choice.list);
+        if (observed==MARVEL_SPECIAL_BINDING_UNAVAILABLE)
+            return observed;
+        if (observed==MARVEL_SPECIAL_BINDING_KNOWN_NULL)
+            choice.source=MARVEL_SPECIAL_BINDING_AUTHORED;
+
+        /* The first alternate field read selects the branch. On the
+           nonnull branch the original returns a fresh field read, even
+           if that second alternate is now null or empty. */
+        observed=observe_binding_list(ops,ctx,action,family,choice.source,&choice.list);
+        if (observed==MARVEL_SPECIAL_BINDING_UNAVAILABLE)
+            return observed;
+    }
+    *out=choice;
+    return observed;
+}
+
 bool marvel_player_special_observe_binding(const MarvelSpecialBindingOps *ops,
     void *ctx,const void *action,MarvelLocalPadFamily family,bool *active)
 {
-    if (!ops||!ops->read||!ops->evaluate||!action||!active||
-        (family!=MARVEL_PAD_FAMILY_XBOX&&family!=MARVEL_PAD_FAMILY_PS4&&
-         family!=MARVEL_PAD_FAMILY_PS5&&family!=MARVEL_PAD_FAMILY_SWITCH_PRO))
+    if (!ops || !ops->evaluate || !active)
         return false;
-    MarvelSpecialBindingList list={0};
-    MarvelSpecialBindingSource selected=MARVEL_SPECIAL_BINDING_CUSTOM;
-    if (ops->read(ctx,action,family,selected,&list)!=MARVEL_SPECIAL_BINDING_LIST ||
-        !list.ordered_list || list.count>INT32_MAX)
+    MarvelInputBindingSelection choice;
+    if (marvel_player_select_bindings(ops,ctx,action,family,&choice)!=MARVEL_SPECIAL_BINDING_LIST)
         return false;
-    if (!list.count) {
-        list=(MarvelSpecialBindingList){0};
-        selected=MARVEL_SPECIAL_BINDING_ALTERNATE;
-        const MarvelSpecialBindingObservation observation=
-            ops->read(ctx,action,family,selected,&list);
-        if (observation==MARVEL_SPECIAL_BINDING_KNOWN_NULL) {
-            if (list.ordered_list||list.count)
-                return false;
-            selected=MARVEL_SPECIAL_BINDING_AUTHORED;
-            if (ops->read(ctx,action,family,selected,&list)!=MARVEL_SPECIAL_BINDING_LIST)
-                return false;
-        } else if (observation!=MARVEL_SPECIAL_BINDING_LIST)
-            return false;
-        if (!list.ordered_list)
-            return false;
-    }
-    bool result=false;
-    if (!ops->evaluate(ctx,action,selected,list.ordered_list,&result))
+
+    bool result;
+    if (!ops->evaluate(ctx,action,choice.source,choice.list.ordered_list,&result))
         return false;
     *active=result;
     return true;
