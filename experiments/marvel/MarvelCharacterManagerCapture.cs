@@ -27,6 +27,41 @@ internal static class MarvelCharacterManagerCapture
         }
     }
 
+    // Prep-side proof only. The caller must already have observed the actual
+    // reserve CharacterInfo and the action returned by its virtual lookup.
+    // Do not use this to choose a hero or action, or before a known-null
+    // target makes the property's read necessary. The index is the caller's
+    // verified native-to-managed catalog identity, not actor/seat position.
+    internal static bool TryReadSelectedHelpTargetRequirement(int catalogIndex,
+        object reserveCharacterInfo, object selectedSettings, out bool requiresTarget)
+    {
+        requiresTarget = false;
+        if (reserveCharacterInfo == null || selectedSettings == null)
+            return false;
+
+        var context = ContextManager.Singleton;
+        if (context == null || context.GlobalContentManager == null ||
+            !Object.ReferenceEquals(context.ContentManager, context.GlobalContentManager))
+            return false;
+
+        var manager = CharacterManager.Singleton;
+        if (manager == null)
+            return false;
+        var characters = manager.Characters;
+        if (characters == null || catalogIndex < 0 || catalogIndex >= characters.Count)
+            return false;
+
+        var row = characters[catalogIndex];
+        if (row == null || row.Disabled || !Object.ReferenceEquals(row, reserveCharacterInfo))
+            return false;
+        var action = row.TeamHelpSpecialAttackAction;
+        if (action == null || !Object.ReferenceEquals(action, selectedSettings))
+            return false;
+
+        requiresTarget = action.RequiresTarget;
+        return true;
+    }
+
     internal static Row[] Snapshot()
     {
         var context = ContextManager.Singleton;
