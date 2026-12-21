@@ -59,6 +59,19 @@ typedef struct MarvelCookedRoomExitSource {
 bool marvel_cooked_room_exit_source(const MarvelStage01TypedCatalog *,
     size_t scene_object_ordinal,MarvelCookedRoomExitSource *);
 
+typedef struct MarvelCookedRoomExitSourceWithTargets {
+    MarvelCookedRoomExitSource source;
+    size_t target_count;
+} MarvelCookedRoomExitSourceWithTargets;
+
+/* Reads an already-accepted Scene row's ordered handle values;
+ * never resolves a runtime target. Borrowed source data retains its original
+ * lifetime. Target scratch is disjoint and discard-on-failure; zero count
+ * can use NULL storage. Main output is unchanged on failure. */
+bool marvel_cooked_room_exit_source_with_targets(const MarvelStage01TypedCatalog *,
+    size_t scene_object_ordinal,MarvelCookedRoomExitSourceWithTargets *,
+    MarvelCookedRoomExitTarget *staged_targets,size_t staged_capacity);
+
 typedef enum MarvelCookedEntranceEquality {
     MARVEL_ENTRANCE_COMPARISON_UNKNOWN = 0,
     MARVEL_ENTRANCE_NAME_DIFFERENT,

@@ -20,6 +20,9 @@ class RoomExitSource(NamedTuple):
     object_id: bytes  # cooked door GUID, not a target or native allocator ID
     target_count: int
     target_pairs: tuple[tuple[bytes, bytes], ...]
+    # Exact cooked slices, not LvlRoomExit's lowered room/entrance fields.
+    target_entrance: bytes
+    target_scene_path: bytes
 
 
 class QualifiedRoomExit(NamedTuple):
@@ -38,6 +41,11 @@ def _validate_origin(origin, cap):
         raise ValueError("missing attested room-exit source occurrence")
     if type(origin.object_id) is not bytes or len(origin.object_id) != 16:
         raise ValueError("missing immutable cooked door GUID")
+    # The cooked strings have a signed 31-bit length limit. Preserve their
+    # exact bytes, including empty: live null/terminal is not inferred here.
+    if any(type(value) is not bytes or len(value) > _I32_MAX
+           for value in (origin.target_entrance, origin.target_scene_path)):
+        raise ValueError("missing or invalid cooked room-exit destination")
     if (not _bounded_integer(origin.source_ordinal, _I32_MAX) or
             type(origin.target_pairs) is not tuple or
             not _bounded_integer(origin.target_count, cap) or

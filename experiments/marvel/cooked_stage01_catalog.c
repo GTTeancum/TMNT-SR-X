@@ -154,6 +154,48 @@ bool marvel_cooked_room_exit_source(const MarvelStage01TypedCatalog *c,
     return true;
 }
 
+bool marvel_cooked_room_exit_source_with_targets(const MarvelStage01TypedCatalog *c,
+    size_t ordinal,MarvelCookedRoomExitSourceWithTargets *out,
+    MarvelCookedRoomExitTarget *staged_targets,size_t staged_capacity)
+{
+    MarvelCookedRoomExitSourceWithTargets staged = {0};
+    if (!out || !marvel_cooked_room_exit_source(c,ordinal,&staged.source))
+        return false;
+    const MarvelStage01TypedActor *a = c->objects+ordinal;
+    const MarvelCookedRoleField *count = marvel_stage01_typed_scalar(c,a,"Trigger","Targets");
+    if (!count || count->kind!=MARVEL_ROLE_LIST_COUNT ||
+        count->value.count>staged_capacity || (count->value.count&&!staged_targets))
+        return false;
+    staged.target_count = count->value.count;
+
+    size_t done = 0;
+    bool have_index = false;
+    MarvelCookedRoomExitTarget pair = {0};
+    for (size_t i=0;i<a->field_count;++i) {
+        const MarvelCookedRoleField *f = c->fields+a->first_field+i;
+        if (f->depth!=1 || !f->list[0] || strcmp(f->list[0],"Targets"))
+            continue;
+        if (done>=staged.target_count || f->index[0]!=done ||
+            !f->owner || strcmp(f->owner,"GameObjectHandle") ||
+            !f->name || f->kind!=MARVEL_ROLE_GUID || f->width!=1)
+            return false;
+        if (!have_index && !strcmp(f->name,"Index")) {
+            pair.serialized_index = f->value.guid[0];
+            have_index = true;
+        } else if (have_index && !strcmp(f->name,"Value")) {
+            pair.serialized_value = f->value.guid[0];
+            staged_targets[done++] = pair;
+            have_index = false;
+        } else {
+            return false;
+        }
+    }
+    if (have_index || done!=staged.target_count)
+        return false;
+    *out = staged;
+    return true;
+}
+
 bool marvel_cooked_room_entrance_ordinals(const MarvelStage01TypedCatalog *c,
     MarvelCookedBytes requested,MarvelCookedEntranceCompare compare,void *ctx,
     MarvelCookedEntranceOrdinals *out)
