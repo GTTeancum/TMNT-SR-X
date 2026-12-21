@@ -14,7 +14,7 @@ typedef struct MarvelPlayerInfoCacheOps {
     bool (*read_backing_player_info)(void *, MarvelSceneIdentity actor, MarvelSceneIdentity *);
     bool (*read_live_player_info)(void *, MarvelSceneIdentity actor, MarvelSceneIdentity *);
     bool (*read_heroes)(void *, MarvelSceneIdentity participant, MarvelSceneIdentity *);
-    bool (*read_actor_player_index)(void *, MarvelSceneIdentity actor, int32_t *);
+    bool (*read_actor_player_index)(void *, MarvelSceneIdentity actor, uint8_t *);
     bool (*read_hero_limit)(void *, MarvelSceneIdentity participant, int32_t *);
     bool (*read_hero_item)(void *, MarvelSceneIdentity heroes, int32_t index, MarvelSceneIdentity *);
     bool (*write_hero_info)(void *, MarvelSceneIdentity actor, bool alternate, MarvelSceneIdentity);
@@ -31,7 +31,7 @@ static inline bool marvel_player_info_cache_refs(const MarvelPlayerInfoCacheOps 
     MarvelSceneIdentity actor, MarvelSceneIdentity participant)
 {
     MarvelSceneIdentity info, heroes, hero, character_info;
-    int32_t index;
+    uint8_t index;
     if (!o || !actor || !o->write_player_info ||
         !o->write_player_info(o->ctx, actor, participant) ||
         !o->read_backing_player_info ||
@@ -54,14 +54,15 @@ static inline bool marvel_player_info_cache_refs(const MarvelPlayerInfoCacheOps 
         !o->read_actor_player_index(o->ctx, actor, &index))
         return false;
 
-    /* The second Heroes collection is already captured. The divisor comes
-     * from a separate live PlayerInfo getter, after the unchecked addition. */
-    index = index == INT32_MAX ? INT32_MIN : index + 1;
+    /* The property is U1; IL widens before adding, so 255 becomes 256.
+     * The second Heroes collection is already captured and the signed
+     * divisor comes from a separate live PlayerInfo getter. */
+    const int32_t alternate_index = (int32_t)index + 1;
     int32_t limit;
     if (!o->read_live_player_info || !o->read_live_player_info(o->ctx, actor, &info) ||
         !info || !o->read_hero_limit || !o->read_hero_limit(o->ctx, info, &limit) ||
-        !limit || (index == INT32_MIN && limit == -1) || !heroes ||
-        !o->read_hero_item(o->ctx, heroes, index % limit, &hero) ||
+        !limit || !heroes ||
+        !o->read_hero_item(o->ctx, heroes, alternate_index % limit, &hero) ||
         !o->write_hero_info(o->ctx, actor, true, hero))
         return false;
 
