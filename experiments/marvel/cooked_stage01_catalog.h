@@ -49,7 +49,8 @@ typedef struct MarvelCookedRoomExitSource {
     MarvelCookedGuid object_id;
     MarvelCookedBytes target_entrance, target_scene_path;
     size_t step_count; /* ordered step values remain in the typed row */
-    float exit_delay;
+    float exit_delay,decelerate_auto_scroll;
+    bool stop_auto_scroll;
 } MarvelCookedRoomExitSource;
 
 /* Requires a catalog populated by marvel_stage01_typed_catalog_read.

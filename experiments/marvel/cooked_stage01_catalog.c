@@ -140,17 +140,22 @@ bool marvel_cooked_room_exit_source(const MarvelStage01TypedCatalog *c,
     const MarvelCookedRoleField *entrance=marvel_stage01_typed_scalar(c,a,"RoomExit","TargetEntrance");
     const MarvelCookedRoleField *target=marvel_stage01_typed_scalar(c,a,"RoomExit","TargetScenePath");
     const MarvelCookedRoleField *delay=marvel_stage01_typed_scalar(c,a,"RoomExit","RoomExitDelay");
+    const MarvelCookedRoleField *decel=marvel_stage01_typed_scalar(c,a,"RoomExit","DecelerateAutoScroll");
+    const MarvelCookedRoleField *stop=marvel_stage01_typed_scalar(c,a,"RoomExit","StopAutoScroll");
     const MarvelCookedRoleField *steps=marvel_stage01_typed_scalar(c,a,"RoomExit","RoomExitSteps");
     if (!entrance||entrance->kind!=MARVEL_ROLE_STRING||entrance->width!=1||
         !entrance->value.text[0].data||!target||target->kind!=MARVEL_ROLE_STRING||
         target->width!=1||!target->value.text[0].data||
         !delay||delay->kind!=MARVEL_ROLE_F32||delay->width!=1||
+        !decel||decel->kind!=MARVEL_ROLE_F32||decel->width!=1||
+        !stop||stop->kind!=MARVEL_ROLE_BOOL||stop->width!=1||
         !steps||steps->kind!=MARVEL_ROLE_LIST_COUNT)
         return false;
     *out=(MarvelCookedRoomExitSource){.scene_bytes=c->accepted_scene,
         .scene_object_ordinal=ordinal,.object_id=a->common.id,
         .target_entrance=entrance->value.text[0],.target_scene_path=target->value.text[0],
-        .step_count=steps->value.count,.exit_delay=delay->value.floatv[0]};
+        .step_count=steps->value.count,.exit_delay=delay->value.floatv[0],
+        .decelerate_auto_scroll=decel->value.floatv[0],.stop_auto_scroll=stop->value.flag};
     return true;
 }
 

@@ -15,6 +15,15 @@ _I32_MAX = 0x7FFFFFFF
 _ROOM_EXIT, _POOLED = 22, 0x100
 
 
+class RoomExitStepSource(NamedTuple):
+    action: int  # raw authored code, not the stock enum
+    height: int
+    keep_previous_y: bool
+    width: int
+    x: int
+    y: int
+
+
 class RoomExitSource(NamedTuple):
     scene_occurrence: str  # opaque, attested source key; not a Scene filename
     source_ordinal: int
@@ -26,6 +35,8 @@ class RoomExitSource(NamedTuple):
     target_scene_path: bytes
     local_zone: tuple[int, int, int, int]  # authored Trigger.Zone, never packed world bounds
     trigger_once: bool
+    step_count: int
+    steps: tuple[RoomExitStepSource, ...]
 
 
 class QualifiedRoomExit(NamedTuple):
@@ -77,7 +88,7 @@ def prepare_stage_art_input(expected, actual, *, level_conversion,
     return QualifiedStageArtInput(expected, document)
 
 
-def _validate_origin(origin, cap):
+def _validate_origin(origin, target_cap, step_cap):
     if type(origin) is not RoomExitSource or type(origin.scene_occurrence) is not str or not origin.scene_occurrence:
         raise ValueError("missing attested room-exit source occurrence")
     if type(origin.object_id) is not bytes or len(origin.object_id) != 16:
@@ -94,9 +105,17 @@ def _validate_origin(origin, cap):
         raise ValueError("missing or invalid authored local room-exit trigger")
     if (not _bounded_integer(origin.source_ordinal, _I32_MAX) or
             type(origin.target_pairs) is not tuple or
-            not _bounded_integer(origin.target_count, cap) or
+            not _bounded_integer(origin.target_count, target_cap) or
             len(origin.target_pairs) != origin.target_count):
         raise ValueError("unbounded or incomplete room-exit target projection")
+    if (type(origin.steps) is not tuple or not _bounded_integer(origin.step_count, step_cap) or
+            len(origin.steps) != origin.step_count):
+        raise ValueError("unbounded or incomplete authored room-exit steps")
+    for step in origin.steps:
+        if (type(step) is not RoomExitStepSource or type(step.keep_previous_y) is not bool or
+                any(type(value) is not int or not -0x80000000 <= value <= _I32_MAX
+                    for value in (step.action, step.height, step.width, step.x, step.y))):
+            raise ValueError("invalid authored room-exit step")
     for pair in origin.target_pairs:
         if (type(pair) is not tuple or len(pair) != 2 or
                 any(type(guid) is not bytes or len(guid) != 16 for guid in pair)):
@@ -106,17 +125,22 @@ def _validate_origin(origin, cap):
 
 
 def prepare_room_exit_commit(objects, rooms, payload_count, exit_rows, *,
-                             per_door_target_capacity, total_target_capacity):
+                             per_door_target_capacity, total_target_capacity,
+                             per_door_step_capacity, total_step_capacity):
     """Validate immutable staged receipts before the writer closes/publishes.
 
     objects and rooms are the exact native records already staged for the
     Level sections; exit_rows are obtained only at actual kind-22 append.
+    The optional owner must supply an independent authored step budget;
+    the stock packed step bound and earlier target-only inputs are not proof.
     """
     if (not _bounded_integer(len(objects), _I32_MAX) or
             not _bounded_integer(len(rooms), _I32_MAX) or
             not _bounded_integer(payload_count, _I32_MAX) or
             not _bounded_integer(per_door_target_capacity, _I32_MAX) or
-            not _bounded_integer(total_target_capacity, _I32_MAX)):
+            not _bounded_integer(total_target_capacity, _I32_MAX) or
+            not _bounded_integer(per_door_step_capacity, _I32_MAX) or
+            not _bounded_integer(total_step_capacity, _I32_MAX)):
         raise ValueError("invalid room-exit preparation capacities")
 
     emitted = {}
@@ -144,7 +168,8 @@ def prepare_room_exit_commit(objects, rooms, payload_count, exit_rows, *,
     if len(emitted) != payload_count or len(exit_rows) != len(emitted):
         raise ValueError("incomplete emitted RoomExit receipt set")
     used_payloads, used_origins, used_objects = set(), set(), set()
-    remaining = total_target_capacity
+    remaining_targets = total_target_capacity
+    remaining_steps = total_step_capacity
     result = []
     for origin, obj, payload, input_room in exit_rows:
         if (not _bounded_integer(obj, _I32_MAX) or not _bounded_integer(payload, _I32_MAX) or
@@ -152,7 +177,8 @@ def prepare_room_exit_commit(objects, rooms, payload_count, exit_rows, *,
                 obj in used_objects or payload >= payload_count or payload in used_payloads or
                 emitted.get(obj) != payload):
             raise ValueError("room-exit receipt does not match a unique emitted row")
-        _validate_origin(origin, min(per_door_target_capacity, remaining))
+        _validate_origin(origin, min(per_door_target_capacity, remaining_targets),
+                         min(per_door_step_capacity, remaining_steps))
         # Authored GUID bytes travel with the receipt; they do not prove
         # source occurrence or replace the live object's enrollment identity.
         key = (origin.scene_occurrence, origin.source_ordinal)
@@ -169,7 +195,8 @@ def prepare_room_exit_commit(objects, rooms, payload_count, exit_rows, *,
         # supplies the input coordinate independently of the source receipt.
         if room != input_room:
             raise ValueError("source input room differs from emitted room")
-        remaining -= origin.target_count
+        remaining_targets -= origin.target_count
+        remaining_steps -= origin.step_count
         used_objects.add(obj)
         used_payloads.add(payload)
         used_origins.add(key)
