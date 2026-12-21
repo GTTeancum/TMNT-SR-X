@@ -8,3 +8,9 @@ Static source review only. This records the order for the local player tick, not
 4. If allowed, the existing help operation resolves its own target and actual reserve again. Only after it returns does the primary attempt `StartSpecial(true)`. The call sites do not combine the two activations or their charges into a transaction.
 
 Reuse the existing target and partner-action interfaces only where the live native owner can supply their exact values and ordering. A previously captured reserve, cached target, global actor search, or guessed settings property does not qualify. This note does not connect a live owner or change the default game.
+
+## Typed settings import
+
+The owned CharacterInfo reader uses the typed registry for the actual reserve action settings object. The object reader consumes `RequiresTarget` as a required Boolean between `RelativeTo` and `State`; its getter returns that field, and the writer preserves it. Keep the exact setting object selected by the live virtual action lookup. The readiness/cost record is a different setting and cannot supply this property.
+
+The current character-catalog exporter does not project it. An extension must bind the Boolean to the exact selected settings identity and distinguish a present false field from a missing or unqualified object. Do not evaluate it earlier in the player tick or turn unavailable evidence into false.
