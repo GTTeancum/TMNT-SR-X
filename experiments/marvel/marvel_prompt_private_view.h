@@ -5,6 +5,7 @@
 #include "pal.h"
 #include <string.h>
 #include "marvel_prompt_sheet_install_receipt.h"
+#include "marvel_team_prompt_parse_adopt.h"
 
 typedef struct {
     void *ctx;
@@ -111,6 +112,7 @@ static inline MarvelPromptPrivateInstallResult marvel_prompt_private_view_instal
 
 typedef struct {
     MarvelPromptSheetOrigin origin;
+    uint64_t parent_selected_occurrence;
     const char *relative_path; /* bounded canonical pack-relative bytes */
     size_t path_size, t3x_size;
     uint8_t staged_digest[32];
@@ -173,12 +175,17 @@ static inline bool marvel_prompt_verify_selected_backing(void *opaque,const C3D_
 
 /* Compose the existing synchronous loader and receipt capture; no second
  * disk read. Hold real metadata, mount and ordinal evidence through this
- * call. Verify callbacks are non-reentrant and may not retain the context. */
+ * call. The caller retains the actual adopted import receipt through return;
+ * matched fields are not themselves mount authority. Callbacks are
+ * non-reentrant and may not retain the context. */
 static inline MarvelPromptPrivateInstallResult marvel_prompt_private_view_install_selected(
-    MarvelPromptPrivateView *owner,uint16_t sheet,const MarvelPromptSelectedInstallOps *ops,
+    MarvelPromptPrivateView *owner,const MarvelPromptAnimationImport *adopted,
+    uint16_t sheet,const MarvelPromptSelectedInstallOps *ops,
     MarvelPromptSheetInstallReceipt *out)
 {
     if (!owner || !owner->opened || !owner->metadata_lease || !owner->retained_data ||
+        !adopted || adopted->set != owner->retained_data || !adopted->verified_anm_key ||
+        !adopted->mount_epoch || !adopted->anm_generation || !adopted->selected_occurrence ||
         !owner->ops.read_retained_extent || !ops || !ops->read_selected ||
         !ops->verify_selected_bytes || !ops->verify_backing || !ops->install || !out)
         return MARVEL_PROMPT_INSTALL_UNQUALIFIED;
@@ -186,7 +193,7 @@ static inline MarvelPromptPrivateInstallResult marvel_prompt_private_view_instal
     const AnimSet *data = owner->retained_data;
     size_t extent = 0;
     if (!owner->ops.read_retained_extent(owner->ops.ctx,data,owner->metadata_lease,&extent) ||
-        extent < sizeof(TanmHeader) || !data->blob || (const void *)data->hdr != data->blob ||
+        extent < sizeof(TanmHeader) || extent != adopted->resident_size || !data->blob || (const void *)data->hdr != data->blob ||
         owner->view.hdr != data->hdr || owner->view.sheetNames != data->sheetNames ||
         owner->view.strings != data->strings || !data->sheetNames || !data->strings ||
         sheet >= data->hdr->sheetCount)
@@ -201,6 +208,10 @@ static inline MarvelPromptPrivateInstallResult marvel_prompt_private_view_instal
 
     MarvelPromptSelectedSheet selected = {0};
     if (!ops->read_selected(ops->ctx,data,owner->metadata_lease,sheet,&selected) ||
+        selected.origin.verified_anm_key != adopted->verified_anm_key ||
+        selected.origin.mount_epoch != adopted->mount_epoch ||
+        selected.origin.anm_generation != adopted->anm_generation ||
+        selected.parent_selected_occurrence != adopted->selected_occurrence ||
         selected.path_size != (size_t)(end-name) ||
         !marvel_prompt_selected_relative(selected.relative_path,selected.path_size) ||
         memcmp(name,selected.relative_path,selected.path_size) || selected.t3x_size < 5 ||
