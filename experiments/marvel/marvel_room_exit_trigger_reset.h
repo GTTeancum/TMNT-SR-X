@@ -325,4 +325,43 @@ static inline MarvelRoomExitInitResult marvel_room_exit_trigger_init(
         return MARVEL_ROOM_EXIT_INIT_INCOMPLETE;
     return MARVEL_ROOM_EXIT_INIT_COMPLETE;
 }
+
+typedef enum {
+    MARVEL_ROOM_EXIT_TARGETS_UNAVAILABLE,
+    MARVEL_ROOM_EXIT_TARGETS_INCOMPLETE,
+    MARVEL_ROOM_EXIT_TARGETS_COMPLETE
+} MarvelRoomExitTargetCleanupResult;
+
+typedef struct {
+    void *ctx;
+    bool (*read_count)(void *,size_t *);
+    /* Fetch current actual Targets[index], then resolve its live handle in
+     * the real Active registry. Success with found=false is a genuine
+     * null resolution; invalid/null handle or unavailable registry fails. */
+    bool (*resolve_live_target)(void *,size_t,bool *found);
+    /* Reread the door's actual list for this RemoveAt. */
+    bool (*remove_live_target)(void *,size_t);
+} MarvelRoomExitTargetCleanupOps;
+
+/* CleanupTargets snapshots count once, but both positional operations
+ * act on the owner's current list. Keep that door alive; prior removals
+ * survive incomplete results. No stock Scene lookup or cooked array
+ * can substitute for the live handle and registry. */
+static inline MarvelRoomExitTargetCleanupResult marvel_room_exit_cleanup_targets(
+    const MarvelRoomExitTargetCleanupOps *ops)
+{
+    if (!ops || !ops->read_count || !ops->resolve_live_target || !ops->remove_live_target)
+        return MARVEL_ROOM_EXIT_TARGETS_UNAVAILABLE;
+    size_t count = 0;
+    if (!ops->read_count(ops->ctx,&count) || count > (size_t)INT32_MAX)
+        return MARVEL_ROOM_EXIT_TARGETS_UNAVAILABLE;
+    while (count) {
+        const size_t index = --count;
+        bool present = false;
+        if (!ops->resolve_live_target(ops->ctx,index,&present) ||
+            (!present && !ops->remove_live_target(ops->ctx,index)))
+            return MARVEL_ROOM_EXIT_TARGETS_INCOMPLETE;
+    }
+    return MARVEL_ROOM_EXIT_TARGETS_COMPLETE;
+}
 #endif

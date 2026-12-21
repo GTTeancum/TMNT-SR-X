@@ -81,6 +81,9 @@ typedef struct {
 } MarvelCookedRoomExitTrigger;
 
 typedef struct {
+    /* Retail retains Index as the handle ID. Value is consumed from
+     * the row but does not overwrite that retained handle. Preserve both
+     * fields; neither field alone proves a live registry resolution. */
     MarvelCookedGuid serialized_index, serialized_value;
 } MarvelCookedRoomExitTarget;
 
