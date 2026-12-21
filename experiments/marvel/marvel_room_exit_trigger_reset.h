@@ -269,4 +269,60 @@ static inline MarvelRoomExitDestroyResult marvel_room_exit_trigger_uninit(
         return MARVEL_ROOM_EXIT_DESTROY_INCOMPLETE;
     return MARVEL_ROOM_EXIT_DESTROY_COMPLETE;
 }
+
+typedef enum {
+    MARVEL_ROOM_EXIT_INIT_UNAVAILABLE,
+    MARVEL_ROOM_EXIT_INIT_INCOMPLETE,
+    MARVEL_ROOM_EXIT_INIT_COMPLETE
+} MarvelRoomExitInitResult;
+
+typedef struct {
+    void *ctx;
+    bool (*read_local_zone)(void *,MarvelRingRect *);
+    /* Genuine typed owner's fresh allocation/constructor with local Zone.
+     * The existing fresh pair seed can initialize the represented fields
+     * only after that owner supplies canonical detached storage. */
+    bool (*new_captured_body)(void *,MarvelRingRect,MarvelSoloBody **);
+    bool (*attach_body)(void *,MarvelSoloBody *); /* plain BodyComponent store */
+    MarvelRoomExitReadBody read_body;
+    bool (*read_owner_position)(void *,MarvelRingPoint *);
+    bool (*read_body_motion)(void *,MarvelSoloBody *,MarvelStockDisplacement **);
+    /* Actual target list: reverse order, resolve in the real active Scene
+     * registry, remove only known null. Unavailable is not an empty list. */
+    bool (*cleanup_targets)(void *);
+    bool (*init_game_object)(void *); /* actual nonvirtual GameObject2d.Init */
+} MarvelRoomExitInitOps;
+
+/* Only at the initial layer Init of a genuine uninitialized product
+ * Trigger. It is not a placement receipt, Reset, or stock late-init hook.
+ * The owner retains constructed storage across every step and all queues;
+ * an incomplete result can follow allocation or publication. */
+static inline MarvelRoomExitInitResult marvel_room_exit_trigger_init(
+    const MarvelRoomExitInitOps *ops)
+{
+    if (!ops || !ops->read_local_zone || !ops->new_captured_body ||
+        !ops->attach_body || !ops->read_body || !ops->read_owner_position ||
+        !ops->read_body_motion || !ops->cleanup_targets || !ops->init_game_object)
+        return MARVEL_ROOM_EXIT_INIT_UNAVAILABLE;
+    MarvelRingRect zone;
+    if (!ops->read_local_zone(ops->ctx,&zone))
+        return MARVEL_ROOM_EXIT_INIT_UNAVAILABLE;
+
+    MarvelSoloBody *body = NULL;
+    if (!ops->new_captured_body(ops->ctx,zone,&body) || !body ||
+        !ops->attach_body(ops->ctx,body))
+        return MARVEL_ROOM_EXIT_INIT_INCOMPLETE;
+
+    body = NULL;
+    MarvelRingPoint effective;
+    MarvelStockDisplacement *motion = NULL;
+    if (!ops->read_body(ops->ctx,&body) || !body ||
+        !ops->read_owner_position(ops->ctx,&effective) ||
+        !ops->read_body_motion(ops->ctx,body,&motion) ||
+        !marvel_stock_rigid_body_set_position(body,motion,effective) ||
+        !ops->cleanup_targets(ops->ctx) ||
+        !ops->init_game_object(ops->ctx))
+        return MARVEL_ROOM_EXIT_INIT_INCOMPLETE;
+    return MARVEL_ROOM_EXIT_INIT_COMPLETE;
+}
 #endif
