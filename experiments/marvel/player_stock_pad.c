@@ -88,3 +88,38 @@ bool marvel_local_pad_family_from_observed_guid(int32_t logical_slot,
     *out = family;
     return true;
 }
+
+bool marvel_player_special_observe_binding(const MarvelSpecialBindingOps *ops,
+    void *ctx,const void *action,MarvelLocalPadFamily family,bool *active)
+{
+    if (!ops||!ops->read||!ops->evaluate||!action||!active||
+        (family!=MARVEL_PAD_FAMILY_XBOX&&family!=MARVEL_PAD_FAMILY_PS4&&
+         family!=MARVEL_PAD_FAMILY_PS5&&family!=MARVEL_PAD_FAMILY_SWITCH_PRO))
+        return false;
+    MarvelSpecialBindingList list={0};
+    MarvelSpecialBindingSource selected=MARVEL_SPECIAL_BINDING_CUSTOM;
+    if (ops->read(ctx,action,family,selected,&list)!=MARVEL_SPECIAL_BINDING_LIST ||
+        !list.ordered_list || list.count>INT32_MAX)
+        return false;
+    if (!list.count) {
+        list=(MarvelSpecialBindingList){0};
+        selected=MARVEL_SPECIAL_BINDING_ALTERNATE;
+        const MarvelSpecialBindingObservation observation=
+            ops->read(ctx,action,family,selected,&list);
+        if (observation==MARVEL_SPECIAL_BINDING_KNOWN_NULL) {
+            if (list.ordered_list||list.count)
+                return false;
+            selected=MARVEL_SPECIAL_BINDING_AUTHORED;
+            if (ops->read(ctx,action,family,selected,&list)!=MARVEL_SPECIAL_BINDING_LIST)
+                return false;
+        } else if (observation!=MARVEL_SPECIAL_BINDING_LIST)
+            return false;
+        if (!list.ordered_list)
+            return false;
+    }
+    bool result=false;
+    if (!ops->evaluate(ctx,action,selected,list.ordered_list,&result))
+        return false;
+    *active=result;
+    return true;
+}

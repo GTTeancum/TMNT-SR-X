@@ -45,4 +45,37 @@ typedef enum MarvelPadGuidObservation {
 bool marvel_local_pad_family_from_observed_guid(int32_t logical_slot,
     MarvelPadGuidObservation observation, const char *guid, size_t len,
     MarvelLocalPadFamily *out);
+typedef enum MarvelSpecialBindingSource {
+    MARVEL_SPECIAL_BINDING_CUSTOM,
+    MARVEL_SPECIAL_BINDING_ALTERNATE,
+    MARVEL_SPECIAL_BINDING_AUTHORED
+} MarvelSpecialBindingSource;
+
+typedef enum MarvelSpecialBindingObservation {
+    MARVEL_SPECIAL_BINDING_UNAVAILABLE = 0,
+    MARVEL_SPECIAL_BINDING_KNOWN_NULL,
+    MARVEL_SPECIAL_BINDING_LIST
+} MarvelSpecialBindingObservation;
+
+typedef struct MarvelSpecialBindingList {
+    const void *ordered_list; /* exact borrowed live list object, never flattened */
+    size_t count;
+} MarvelSpecialBindingList;
+
+typedef struct MarvelSpecialBindingOps {
+    MarvelSpecialBindingObservation (*read)(void *,const void *action,
+        MarvelLocalPadFamily,MarvelSpecialBindingSource,MarvelSpecialBindingList *);
+    bool (*evaluate)(void *,const void *action,MarvelSpecialBindingSource,
+        const void *ordered_list,bool *active);
+} MarvelSpecialBindingOps;
+
+/* Called inside the actual action read after successful settings admission.
+ * Caller pins the resolved PlayerSpecialAttack, controller family and
+ * live list owners through evaluation, with no reentry or intervening
+ * alternate-field mutation. Call only for the actual GetInputs visit,
+ * after the retail action gates at that callsite. No per-frame cache.
+ * Missing evidence must return UNAVAILABLE, not a known null or empty.
+ * False is unsupported, not a valid inactive observation. */
+bool marvel_player_special_observe_binding(const MarvelSpecialBindingOps *,
+    void *,const void *resolved_action,MarvelLocalPadFamily,bool *active);
 #endif
