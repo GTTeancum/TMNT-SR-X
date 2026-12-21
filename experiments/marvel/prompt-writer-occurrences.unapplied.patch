@@ -2,7 +2,9 @@
 # Product must use fresh staging and own the effective occurrence provider.
 # Rows carry clip, local frame, variant, texture ordinal and actual identity,
 # then image index, first piece, count, exact native piece tuples.
-# No wire-format change. Final Xbox staging and runtime mount remain separate.
+# The final in-memory argument carries referenced converter output ordinals,
+# paths, formats, groups, sizes and digests from the exclusive fresh tree.
+# No wire-format change. Xbox staging and runtime mount remain separate.
 diff --git a/tools/pack_anims.py b/tools/pack_anims.py
 --- a/tools/pack_anims.py
 +++ b/tools/pack_anims.py
@@ -73,7 +75,23 @@ diff --git a/tools/pack_anims.py b/tools/pack_anims.py
 +                pieces = []
                  if w > 0 and h > 0 and tex is not None:
                      pieces = atlas.add(tex[y:y + h, x:x + w], round(fr["pos"][0]), round(fr["pos"][1]),
-@@ -238,7 +262,23 @@
+@@ -157,5 +181,14 @@
+     for old in glob.glob(glob.escape(os.path.join(romfs_dir, os.path.splitext(out_rel)[0])) + "_[0-9]*.t3x"):
+         os.remove(old)
+-    sheet_files = atlas.write(romfs_dir, os.path.splitext(out_rel)[0])
++    converted = {}
++    def collect_converted_sheet(ordinal, rel, fmt, group, size, digest):
++        if ordinal in converted:
++            raise ValueError(f"duplicate converted sheet ordinal {ordinal}")
++        converted[ordinal] = ordinal, rel, fmt, group, size, digest
++
++    if strict:
++        sheet_files = atlas.write(romfs_dir, os.path.splitext(out_rel)[0], collect_converted_sheet)
++    else:
++    sheet_files = atlas.write(romfs_dir, os.path.splitext(out_rel)[0])
+ 
+     strings = Strings()
+@@ -238,7 +271,28 @@
      out += strings.blob
      os.makedirs(os.path.dirname(os.path.join(romfs_dir, out_rel)), exist_ok=True)
 -    with open(os.path.join(romfs_dir, out_rel), "wb") as f:
@@ -95,8 +113,41 @@ diff --git a/tools/pack_anims.py b/tools/pack_anims.py
 +                rows.append((ai, local, v, ti, origins[ti], image, first, count, native_pieces))
 +        # In-memory observation after successful ANM close. Its owner must
 +        # discard outputs on publish failure. This is not an Xbox mount claim.
-+        if not product_publish(out_rel, tuple(sheet_files), tuple(rows)):
++        referenced = sorted({p[0] for p in pieces})
++        if any(i < 0 or i >= len(sheet_files) or i not in converted or
++               converted[i][1] != sheet_files[i] for i in referenced):
++            raise ValueError("missing exact converted output for a referenced sheet")
++        selected_sheets = tuple(converted[i] for i in referenced)
++        if not product_publish(out_rel, tuple(sheet_files), tuple(rows), selected_sheets):
 +            raise ValueError("product animation writer ledger was not accepted")
 +    return len(frames), len(atlas.unique), len(sheet_files), atlas.pixels()
  
+ 
+diff --git a/tools/sheets.py b/tools/sheets.py
+--- a/tools/sheets.py
++++ b/tools/sheets.py
+@@ -480,5 +480,5 @@
+         return [(sorted(c), its) for c, its in groups] + ([(None, direct)] if direct else [])
+ 
+-    def write(self, romfs_dir, rel_prefix):
++    def write(self, romfs_dir, rel_prefix, completed_sheet=None):
+         """Pack and convert sheets to <romfs_dir>/<rel_prefix>_<n>.t3x. Returns their romfs-relative paths."""
+         for translucent in (False, True):
+@@ -517,6 +517,15 @@
+                         os.remove(png)
+                     self.sheet_files.append(rel)
+-                    self.sheet_groups.append(0 if self.indexed else len(self.palettes) - 1 if index is not None
+-                                             else DIRECT)
++                    self.sheet_groups.append(0 if self.indexed else len(self.palettes) - 1 if index is not None
++                                             else DIRECT)
++                    if completed_sheet is not None:
++                        # Observe the real closed converter output in the
++                        # caller's exclusive fresh directory, not PNG/raw.
++                        with open(os.path.join(romfs_dir, rel), "rb") as stream:
++                            encoded = stream.read((16 << 20) + 1)
++                        if not 5 <= len(encoded) <= (16 << 20) or encoded.startswith((b"SCX1", b"SCZ1")):
++                            raise ValueError(f"invalid selected plain T3X output: {rel}")
++                        completed_sheet(first + i, rel, fmt, self.sheet_groups[-1],
++                                        len(encoded), hashlib.sha256(encoded).digest())
+         return self.sheet_files
  
