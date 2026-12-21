@@ -1,6 +1,8 @@
 # Unapplied product writer observation. Prepare whole-room Stage receipts
 # separately from RoomExit receipts before one atomic completed Level handoff.
 # The product independently qualifies the exact Level destination before output.
+# The product supplies actual retained gameplay Scene occurrences in room order,
+# independently of the door receipts and never derived from output keys.
 # Only complete_level may publish, and it must accept the whole receipt atomically.
 # A refused receipt does not roll back files the stock writer already closed.
 diff --git a/tools/pack_level.py b/tools/pack_level.py
@@ -55,7 +57,7 @@ diff --git a/tools/pack_level.py b/tools/pack_level.py
 +                raise ValueError("RoomExit emitted without typed scene provenance")
 +            exit_rows.append((origin, len(objects) - 1, data, coords[0]))
      for name in group_names:
-@@ -1135,6 +1162,30 @@
+@@ -1135,6 +1162,44 @@
 +    qualified_rooms = qualified_exits = None
 +    if room_exit_observer is not None:
 +        emitted_objects, emitted_rooms = tuple(objects), tuple(rooms)
@@ -69,6 +71,20 @@ diff --git a/tools/pack_level.py b/tools/pack_level.py
 +            emitted_objects, emitted_rooms, len(room_exits), tuple(exit_rows))
 +        if type(qualified_exits) is not tuple or len(qualified_exits) != len(exit_rows):
 +            raise ValueError("RoomExit writer receipts did not match the emitted Level")
++        # Independently resolve each completed Stage room to the exact
++        # acquired gameplay Scene occurrence. A path or an artifact digest
++        # does not distinguish repeated authored room occurrences.
++        room_scenes = room_exit_observer.read_room_scene_occurrences(qualified_rooms)
++        if (type(room_scenes) is not tuple or len(room_scenes) != len(qualified_rooms) or
++                any(type(key) is not str or not key for key in room_scenes) or
++                len(set(room_scenes)) != len(room_scenes)):
++            raise ValueError("missing distinct authored Scene occurrences for Level rooms")
++        for door in qualified_exits:
++            i = door.room_ordinal
++            source_scene = door.origin.scene_occurrence
++            if (type(i) is not int or not 0 <= i < len(room_scenes) or
++                    type(source_scene) is not str or source_scene != room_scenes[i]):
++                raise ValueError("RoomExit source Scene differs from its acquired room")
      os.makedirs(os.path.dirname(dst), exist_ok=True)
      with open(dst, "wb") as f:  # (LZ11: the level is mostly zeros, a tenth of the size to read; source/lz11.c)
 -        f.write(lz11.compress(hdr + b"".join(sections)))
@@ -85,5 +101,5 @@ diff --git a/tools/pack_level.py b/tools/pack_level.py
 +        # bytes, and original receipts. Do not reopen a path to recover identity.
 +        if room_exit_observer.complete_level(level_destination, dst,
 +                                             decoded_level, compressed_level,
-+                                             qualified_exits, qualified_rooms) is not True:
++                                             qualified_exits, qualified_rooms, room_scenes) is not True:
 +            raise ValueError("Level and Stage writer receipt commit was not accepted")
