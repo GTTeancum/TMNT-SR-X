@@ -62,6 +62,30 @@ bool marvel_stock_body_link_sync(const MarvelStockBodyLinkOps *o,const MarvelSol
            o->publish_linked_position_if_same_body(o->ctx,p);
 }
 
+bool marvel_stock_body_link_cleanup(const MarvelStockBodyLinkCleanupOps *o,MarvelBodyPairItem *parent)
+{
+    if (!o||!parent||!parent->body||!o->begin_children||!o->end_children||!o->clear_current_children)
+        return false;
+    const MarvelBodyPairList *list=NULL;
+    if (!o->begin_children(o->ctx,parent,&list))
+        return false;
+    bool complete=list&&list->count<=list->capacity&&(!list->count||list->item);
+    if (complete) {
+        for (size_t i=0;i<list->count;++i) {
+            MarvelBodyPairItem *child=list->item[i];
+            if (!child||!child->body) {
+                complete=false;
+                break;
+            }
+            child->link_parent=NULL;
+            child->fallthrough_link=false;
+            child->link_displacement=(MarvelRingPoint){0};
+        }
+    }
+    o->end_children(o->ctx,list);
+    return complete&&o->clear_current_children(o->ctx,parent);
+}
+
 bool marvel_stock_visual_link_update(const MarvelStockVisualLinkOps *o,MarvelRingPoint *prior,bool *dirty)
 {
     if (!o||!prior||!dirty||!o->active_dirty_parent||!o->parent_child_position||

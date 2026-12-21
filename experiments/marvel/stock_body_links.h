@@ -1,6 +1,6 @@
 #ifndef MARVEL_STOCK_BODY_LINKS_H
 #define MARVEL_STOCK_BODY_LINKS_H
-#include "stock_displacement.h"
+#include "stock_body_pairs.h"
 #include "stage01_boot.h"
 
 typedef struct MarvelStockBodyLink {
@@ -22,6 +22,24 @@ typedef struct MarvelStockBodyLinkOps {
 
 bool marvel_stock_body_link_tick(const MarvelStockBodyLinkOps *,const MarvelSoloBody *);
 bool marvel_stock_body_link_sync(const MarvelStockBodyLinkOps *,const MarvelSoloBody *,bool has_link_parent);
+
+/* CleanupLinkedChildren (#13677). Use the actual parent's ordered
+ * LinkedChildren list with retained canonical child pairs, never a copy of
+ * the Scene registry or a list of actor IDs. */
+typedef struct MarvelStockBodyLinkCleanupOps {
+    void *ctx;
+    /* Borrow must distinguish known empty from unavailable. Keep list
+     * shape and child lifetimes fixed through end_children. */
+    bool (*begin_children)(void *,MarvelBodyPairItem *,const MarvelBodyPairList **);
+    void (*end_children)(void *,const MarvelBodyPairList *);
+    /* Re-read the actual parent's link list and Clear once after iteration.
+     * This is not the per-row remove/reset used during TickLinks. */
+    bool (*clear_current_children)(void *,MarvelBodyPairItem *);
+} MarvelStockBodyLinkCleanupOps;
+
+/* Intended under the existing cleanup_children facade. False after a
+ * successful borrow can follow child writes; do not retry or fall back. */
+bool marvel_stock_body_link_cleanup(const MarvelStockBodyLinkCleanupOps *,MarvelBodyPairItem *);
 
 typedef struct MarvelStockVisualLinkOps {
     void *ctx;
