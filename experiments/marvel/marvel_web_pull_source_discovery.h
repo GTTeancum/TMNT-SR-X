@@ -86,6 +86,24 @@ static inline bool marvel_web_pull_source_texture(uint32_t base_count, int32_t v
     return true;
 }
 
+/* Nonnegative length and positive integer width/thickness, for Axis1.
+ * Before source slice lookup, stock walks
+ * ceil((wrap ? CurrentLength : min(CurrentLength, FrameRect.Width)) /
+ * Thickness). Restrict source operands to u16-exact range: integer division
+ * with remainder gives the same count even if the quotient is binary32.
+ * This is not phase/displacement, a camera gate, a draw or a material. */
+static inline bool marvel_web_pull_source_slice_count(uint32_t current_length,
+    uint32_t frame_width, uint32_t thickness, bool wrap, uint32_t *out)
+{
+    if (!out || !frame_width || !thickness ||
+        current_length > UINT16_MAX || frame_width > UINT16_MAX || thickness > UINT16_MAX)
+        return false;
+
+    const uint32_t extent = wrap || current_length <= frame_width ? current_length : frame_width;
+    *out = extent / thickness + (extent % thickness != 0);
+    return true;
+}
+
 typedef struct { uint32_t x, y, w, h; } MarvelWebPullUV;
 
 /* Axis1 horizontal slices used by recovered rope path. Bounds the actual source
