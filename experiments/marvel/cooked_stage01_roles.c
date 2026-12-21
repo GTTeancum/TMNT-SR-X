@@ -607,6 +607,8 @@ typedef struct {
     MarvelCookedRoomExitTarget current;
     size_t staged_capacity, next_target;
     bool have_zone, have_once, have_targets, have_index, keep_targets;
+    MarvelCookedBytes target_entrance, target_scene_path;
+    bool keep_destination, have_entrance, have_scene_path;
 } RoomExitTriggerRead;
 
 static bool room_exit_trigger_field(void *ctx, const MarvelCookedRoleField *f)
@@ -628,6 +630,20 @@ static bool room_exit_trigger_field(void *ctx, const MarvelCookedRoleField *f)
             s->have_index = false;
         } else {
             return false;
+        }
+        return true;
+    }
+    if (s->keep_destination && !f->depth && !strcmp(f->owner,"RoomExit")) {
+        if (!strcmp(f->name,"TargetEntrance")) {
+            if (s->have_entrance || f->kind != MARVEL_ROLE_STRING || f->width != 1)
+                return false;
+            s->target_entrance = f->value.text[0];
+            s->have_entrance = true;
+        } else if (!strcmp(f->name,"TargetScenePath")) {
+            if (s->have_scene_path || f->kind != MARVEL_ROLE_STRING || f->width != 1)
+                return false;
+            s->target_scene_path = f->value.text[0];
+            s->have_scene_path = true;
         }
         return true;
     }
@@ -666,7 +682,8 @@ static bool room_exit_trigger_read(const MarvelCookedObjectPrefix *prefix,
     if (!marvel_cooked_stage01_role_read(&r,MARVEL_COOKED_STAGE_ROOM_EXIT,
                                        room_exit_trigger_field,staged) ||
         !staged->have_zone || !staged->have_once || !staged->have_targets || staged->have_index ||
-        staged->next_target != staged->value.target_count)
+        staged->next_target != staged->value.target_count ||
+        (staged->keep_destination && (!staged->have_entrance || !staged->have_scene_path)))
         return false;
     *out = staged->value;
     *tail = r;
@@ -688,4 +705,20 @@ bool marvel_cooked_room_exit_trigger_read_targets(const MarvelCookedObjectPrefix
     RoomExitTriggerRead staged = {.staged_targets=staged_targets,.staged_capacity=staged_capacity,
                                   .keep_targets=true};
     return room_exit_trigger_read(prefix,tail,out,&staged);
+}
+
+bool marvel_cooked_room_exit_read_authored(const MarvelCookedObjectPrefix *prefix,
+    MarvelCookedReader *tail, MarvelCookedRoomExitAuthored *out,
+    MarvelCookedRoomExitTarget *staged_targets, size_t staged_capacity)
+{
+    if (!out)
+        return false;
+    RoomExitTriggerRead staged = {.staged_targets=staged_targets,
+        .staged_capacity=staged_capacity,.keep_targets=true,.keep_destination=true};
+    MarvelCookedRoomExitTrigger trigger;
+    if (!room_exit_trigger_read(prefix,tail,&trigger,&staged))
+        return false;
+    *out = (MarvelCookedRoomExitAuthored){.trigger=trigger,
+        .target_entrance=staged.target_entrance,.target_scene_path=staged.target_scene_path};
+    return true;
 }

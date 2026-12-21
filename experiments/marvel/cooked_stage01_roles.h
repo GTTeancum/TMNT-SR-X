@@ -104,4 +104,17 @@ bool marvel_cooked_room_exit_trigger_read_targets(const MarvelCookedObjectPrefix
     MarvelCookedReader *tail, MarvelCookedRoomExitTrigger *out,
     MarvelCookedRoomExitTarget *staged_targets, size_t staged_capacity);
 
+typedef struct {
+    MarvelCookedRoomExitTrigger trigger;
+    MarvelCookedBytes target_entrance, target_scene_path;
+} MarvelCookedRoomExitAuthored;
+
+/* Borrow both encoded strings from the retained exact row through any use.
+ * Empty is serialized data, not an active Scene or registry result.
+ * Supply disjoint cursor, output, target scratch and live input storage.
+ * Target scratch may change on failure; output and cursor do not. */
+bool marvel_cooked_room_exit_read_authored(const MarvelCookedObjectPrefix *prefix,
+    MarvelCookedReader *tail, MarvelCookedRoomExitAuthored *out,
+    MarvelCookedRoomExitTarget *staged_targets, size_t staged_capacity);
+
 #endif
