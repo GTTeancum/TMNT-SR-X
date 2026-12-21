@@ -29,7 +29,7 @@
  /* Start a new prompt only outside a match. Unknown host-device identities
   * are not safe to reassign to an active player's slot. */
  static inline void tmnxPadForgetDetachedHostSeats(TmnxPadBank* bank)
-@@ -95,4 +101,21 @@
+@@ -95,4 +101,22 @@
  TmnxPadSample tmnxPadRead(unsigned seat);
  void tmnxPadLobbyOpen(void);
  
@@ -42,6 +42,7 @@
 +	int32_t instance;
 +	unsigned root_port;
 +	int16_t left_x, left_y; /* raw SDL, including downward-positive Y */
++	int16_t left_trigger;  /* raw SDL pre-KEY_L; same physical sample */
 +	uint32_t held_buttons; /* physical D-pad, A/B, LB/RB via existing KEY_* */
 +	bool connected, tmnt_wait_neutral_before, accepted_write;
 +} TmnxRawPadObservation;
@@ -116,7 +117,7 @@
  #else
  static void checkpad(void){if(ctl&&SDL_GameControllerGetAttached(ctl))return;if(ctl){SDL_GameControllerClose(ctl);ctl=NULL;}
   for(int i=0;i<SDL_NumJoysticks();i++)if(SDL_IsGameController(i)&&(ctl=SDL_GameControllerOpen(i)))break;}
-@@ -176,11 +211,20 @@
+@@ -176,11 +211,24 @@
  {SDL_CONTROLLER_BUTTON_START,KEY_START},{SDL_CONTROLLER_BUTTON_BACK,KEY_SELECT},{SDL_CONTROLLER_BUTTON_DPAD_UP,KEY_DUP},{SDL_CONTROLLER_BUTTON_DPAD_DOWN,KEY_DDOWN},{SDL_CONTROLLER_BUTTON_DPAD_LEFT,KEY_DLEFT},{SDL_CONTROLLER_BUTTON_DPAD_RIGHT,KEY_DRIGHT},
  {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,KEY_ZR},{SDL_CONTROLLER_BUTTON_LEFTSHOULDER,KEY_ZL}};
  #ifdef TMNX_LOCAL_COOP
@@ -128,7 +129,12 @@
 +){u32 n=0;int dx=0,dy=0;
   if(ctl){for(size_t k=0;k<sizeof keys/sizeof *keys;k++)if(SDL_GameControllerGetButton(ctl,keys[k].key))n|=keys[k].code;
   dx=SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_LEFTX);dy=-((int)SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_LEFTY));
-  if(SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_TRIGGERLEFT)>10000)n|=KEY_L;
+- if(SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_TRIGGERLEFT)>10000)n|=KEY_L;
++ const int16_t left_trigger=SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_TRIGGERLEFT);
++ if(left_trigger>10000)n|=KEY_L;
++#if defined(TMNX_XBOX) && defined(TMNX_MARVEL_RAW_PAD)
++ raw->left_trigger=left_trigger;
++#endif
   if(SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_TRIGGERRIGHT)>10000)n|=KEY_R;}
 +#if defined(TMNX_XBOX) && defined(TMNX_MARVEL_RAW_PAD)
 + raw->left_x=(int16_t)dx;
@@ -138,7 +144,7 @@
   *x=dx*156/32768;*y=dy*156/32768;
   if(*x>46)n|=BIT(28);if(*x< -46)n|=BIT(29);if(*y>46)n|=BIT(30);if(*y< -46)n|=BIT(31);
   *held=n;
-@@ -194,12 +238,43 @@
+@@ -194,12 +242,43 @@
  }
  #endif
 -void hidScanInput(void){events();checkpad();SDL_GameControllerUpdate();
