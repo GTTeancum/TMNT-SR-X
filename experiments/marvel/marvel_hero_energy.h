@@ -31,6 +31,13 @@ typedef struct MarvelHeroEnergyOps {
     bool (*read_native_special)(void *,MarvelHeroIdentity actor,MarvelHeroIdentity *attack);
     bool (*read_authored_special_cost)(void *,MarvelHeroIdentity attack,int32_t *cost);
     bool (*read_team_help_team_special_cost)(void *,MarvelHeroIdentity reserve,int32_t *cost);
+    /* Read-only identity check for the actual reason-6 partner. Require the
+     * live scene's paired body and its fixed slot/enrollment to match the
+     * supplied candidate. Keep those owners valid for the synchronous
+     * preflight without reentry. Do not redo readiness, consume action buffers, or
+     * fall back to the mutable selected index/native roster. */
+    bool (*confirm_team_special_reserve)(void *,const MarvelFixedHeroBinding *,
+                                         const MarvelFixedHeroBinding *);
 } MarvelHeroEnergyOps;
 
 bool marvel_hero_energy_has_required(const MarvelHeroEnergyOps *,const MarvelFixedHeroBinding *,
@@ -41,7 +48,7 @@ bool marvel_hero_energy_try_consume(const MarvelHeroEnergyOps *,const MarvelFixe
  * call, then emits #87/bonus/FSM if accepted, not the other way around. */
 bool marvel_hero_energy_charge_special(const MarvelHeroEnergyOps *,const MarvelFixedHeroBinding *,bool *accepted);
 /* Same-seat TeamHelp reason6 preflight only: ordinary initiator special row
- * then the reserve's TeamHelpTeamSpecialAction authored cost. Does not
+ * then the verified live alternate's TeamHelpTeamSpecialAction authored cost. Does not
  * consume the special buffer, queue a Team Special, or debit either actor. */
 bool marvel_hero_energy_team_special_preflight(const MarvelHeroEnergyOps *,const MarvelFixedHeroBinding *initiator,
     const MarvelFixedHeroBinding *reserve,bool *affordable);

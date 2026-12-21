@@ -120,8 +120,7 @@ bool marvel_hero_energy_charge_special(const MarvelHeroEnergyOps *o,const Marvel
 bool marvel_hero_energy_team_special_preflight(const MarvelHeroEnergyOps *o,const MarvelFixedHeroBinding *initiator,
     const MarvelFixedHeroBinding *reserve,bool *affordable)
 {
-    if (!affordable||!bound(o,initiator)||!bound(o,reserve)||initiator->own.seat!=reserve->own.seat||
-        initiator->own.index==reserve->own.index||!o->read_native_special||!o->read_team_help_team_special_cost)
+    if (!affordable||!bound(o,initiator)||!o->read_native_special)
         return false;
     *affordable=false;
     bool primary_accepts=false;
@@ -132,6 +131,17 @@ bool marvel_hero_energy_team_special_preflight(const MarvelHeroEnergyOps *o,cons
         !marvel_hero_energy_has_required(o,initiator,primary_cost,true,&primary_accepts))
         return false;
     if (!primary_accepts) return true;
-    if (!o->read_team_help_team_special_cost(o->ctx,reserve->actor,&partner_action_cost)) return false;
+
+    /* The retained alternate is the initiator's fixed slot, not the
+     * currently selected hero or just another member of the same seat. */
+    if (!bound(o,reserve)||reserve->actor==initiator->actor||
+        initiator->alternate.seat!=initiator->own.seat||
+        reserve->own.seat!=initiator->alternate.seat||
+        reserve->own.index!=initiator->alternate.index||reserve->own.index==initiator->own.index||
+        !o->confirm_team_special_reserve||
+        !o->confirm_team_special_reserve(o->ctx,initiator,reserve)||
+        !o->read_team_help_team_special_cost||
+        !o->read_team_help_team_special_cost(o->ctx,reserve->actor,&partner_action_cost))
+        return false;
     return marvel_hero_energy_has_required(o,reserve,partner_action_cost,true,affordable);
 }
