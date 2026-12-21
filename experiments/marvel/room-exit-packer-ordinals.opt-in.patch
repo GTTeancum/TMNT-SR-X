@@ -1,15 +1,24 @@
 # Unapplied product writer observation. Prepare whole-room Stage receipts
 # separately from RoomExit receipts before one atomic completed Level handoff.
+# The product independently qualifies the exact Level destination before output.
 # Only complete_level may publish, and it must accept the whole receipt atomically.
 # A refused receipt does not roll back files the stock writer already closed.
 diff --git a/tools/pack_level.py b/tools/pack_level.py
 --- a/tools/pack_level.py
 +++ b/tools/pack_level.py
-@@ -207,10 +207,23 @@
+@@ -207,10 +207,31 @@
 -def main():
 +def main(room_exit_observer=None):
      # pack_level.py <level.json> <out.lvl> [<the stage's next rooms' json>...]
      src, dst = sys.argv[1], sys.argv[2]
++    level_destination = None
++    if room_exit_observer is not None:
++        # Independently bind the approved logical Level key to this exact
++        # destination under the selected output root before any writes.
++        # The receipt cannot rewrite dst or infer a key from its basename.
++        level_destination = room_exit_observer.prepare_level_destination(dst)
++        if level_destination is None:
++            raise ValueError("Level output destination was not qualified")
 -    def without_spawned(lv):
 -        # (Pool objects already spawned when the level was exported, by its setup (a hazard's active particles):
 -        # the port spawns its own the same way.)
@@ -36,7 +45,7 @@ diff --git a/tools/pack_level.py b/tools/pack_level.py
 +        rooms.append(room)
 +    level = merge_rooms(rooms)
      attack_index = {name: i for i, name in enumerate(level["attacks"])}
-@@ -972,3 +985,9 @@
+@@ -972,3 +993,9 @@
          objects.append(struct.pack("<32s64sii3fi4ii", o["type"].encode()[:31], (p.get("Name") or "").encode()[:63], kind, data,
                                     *pos, 1 if p.get("StartActive") else 0, *box, flags))
 +        if room_exit_observer is not None and kind == 22:  # emitted native RoomExit, not a GameMode placeholder
@@ -46,7 +55,7 @@ diff --git a/tools/pack_level.py b/tools/pack_level.py
 +                raise ValueError("RoomExit emitted without typed scene provenance")
 +            exit_rows.append((origin, len(objects) - 1, data, coords[0]))
      for name in group_names:
-@@ -1135,6 +1154,29 @@
+@@ -1135,6 +1162,30 @@
 +    qualified_rooms = qualified_exits = None
 +    if room_exit_observer is not None:
 +        emitted_objects, emitted_rooms = tuple(objects), tuple(rooms)
@@ -74,6 +83,7 @@ diff --git a/tools/pack_level.py b/tools/pack_level.py
 +    if room_exit_observer is not None:
 +        # Same writer transaction: exact compressor input, actual file
 +        # bytes, and original receipts. Do not reopen a path to recover identity.
-+        if room_exit_observer.complete_level(decoded_level, compressed_level,
++        if room_exit_observer.complete_level(level_destination, dst,
++                                             decoded_level, compressed_level,
 +                                             qualified_exits, qualified_rooms) is not True:
 +            raise ValueError("Level and Stage writer receipt commit was not accepted")
