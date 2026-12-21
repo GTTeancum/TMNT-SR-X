@@ -1,0 +1,51 @@
+# Unapplied product-only observation during the existing Xbox packer.
+# Caller supplies one bounded, trusted writer transaction and immutable
+# expected artifacts. Verify and write the same buffer. The observer is not
+# installed here and no new package format is implied.
+diff --git a/xbox/tools/pack-xbox-data.py b/xbox/tools/pack-xbox-data.py
+--- a/xbox/tools/pack-xbox-data.py
++++ b/xbox/tools/pack-xbox-data.py
+@@ -168,3 +168,3 @@
+-def build(input_path, output_path, outer):
++def build(input_path, output_path, outer, level_package=None):
+     source = input_path.resolve(strict=True)
+     require(source.is_dir(), "input must be the Data Builder output directory")
+@@ -198,3 +198,22 @@
+         for rel in sorted(sources):
+             src, dst = source / rel, dest / rel
++            if level_package is not None and rel.suffix.casefold() in (".lvl", ".stg"):
++                # Match the exact emitted relative key, independently of
++                # the packer's case-folded collision guard.
++                key = rel.as_posix()
++                size = level_package.expected_copy_size(key)
++                if size is not None:
++                    require(type(size) is int and 0 < size < sys.maxsize,
++                            "invalid authorized Level or Stage extent")
++                    with src.open("rb") as stream:
++                        data = stream.read(size + 1)
++                    require(len(data) == size, "wrong source Level or Stage extent")
++                    require(level_package.matches_committed_bytes(key, data) is True,
++                            "source is not the committed Level or Stage artifact")
++                    with dst.open("xb") as stream:
++                        require(stream.write(data) == len(data), "short Level or Stage output write")
++                    require(level_package.observe_closed_copy(key, data) is True,
++                            "closed Level or Stage output was not accepted")
++                    counts["copied"] += 1
++                    continue
+             if rel.suffix.casefold() == ".t3x":
+@@ -214,6 +233,14 @@
+             shutil.copyfile(src, dst)
+             counts["copied"] += 1
++        # Publish only the whole expected closure, after all outputs close.
++        # Completion must atomically refuse without publishing on failure.
++        if level_package is not None:
++            require(level_package.complete(dest) is True, "incomplete Level package receipt")
+     except BaseException:
+-        shutil.rmtree(dest)
++        try:
++            if level_package is not None:
++                level_package.abort()  # idempotent, only discards provisional state
++        finally:
++            shutil.rmtree(dest)
+         raise
+     return counts
