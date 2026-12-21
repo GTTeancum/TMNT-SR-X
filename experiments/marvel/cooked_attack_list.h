@@ -37,7 +37,7 @@ typedef struct MarvelCookedAttackRow {
 
     /* Present for the three typed melee classes. */
     MarvelCookedAttackGroup group[MARVEL_ATTACK_GROUP_COUNT];
-    float vertical_gravity_factor,vertical_antic_speed;
+    float vertical_gravity_factor,vertical_antic_speed; /* AttackerVerticalSpeedZ: shared by enabled antic and delivery. */
     bool enable_vertical_antic,enable_vertical_delivery,reach_adds_projectile,reach_override_enabled;
     int32_t reach_rect[4];
     bool bypass_ground_for_displacement,stop_displacement_on_impact,displace_while_stationary;
