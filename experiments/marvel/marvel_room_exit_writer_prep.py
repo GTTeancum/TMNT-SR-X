@@ -121,3 +121,91 @@ def prepare_room_exit_commit(objects, rooms, payload_count, exit_rows, *,
         used_origins.add(key)
         result.append(QualifiedRoomExit(origin, room, obj, payload))
     return tuple(result)
+
+
+class CompletedStageRoom(NamedTuple):
+    # Issued only by the real product coordinator after required stage
+    # dependency receipts have succeeded, never from a file listing.
+    level_conversion: str
+    source_ordinal: int
+    stage_key: bytes
+    scene_key: bytes
+    stage_artifact: str
+    stage_size: int
+    stage_digest: bytes
+
+
+class QualifiedLevelRoom(NamedTuple):
+    origin: CompletedStageRoom
+    room_ordinal: int
+    first_object: int
+    object_count: int
+
+
+def _room_key(field):
+    key, nul, suffix = field.partition(b"\0")
+    if not key or not nul or any(suffix):
+        raise ValueError("invalid emitted Level room key")
+    return key
+
+
+def _valid_stage_key(key):
+    if not key.startswith(b"stage/") or not key.endswith(b".stg"):
+        return False
+    parts = key.split(b"/")
+    return (len(parts[-1]) > len(b".stg") and
+            all(part not in (b"", b".", b"..") for part in parts) and
+            not any(c < 32 or c == 127 or c in b"\\:" for c in key))
+
+
+def prepare_level_room_commit(objects, rooms, prior_stages, *, level_conversion):
+    """Join explicit emitted Level room rows to completed Stage receipts.
+
+    Prior stages are independently authenticated and ordered by the actual
+    StageData occurrence, after skipping genuinely absent source paths.
+    This is preparation only; the product still commits after the successful
+    Level write and required dependencies, and mounts under a real owner.
+    """
+    if (type(level_conversion) is not str or not level_conversion or
+            not rooms or not _bounded_integer(len(rooms), _I32_MAX) or
+            not _bounded_integer(len(objects), _I32_MAX) or
+            len(prior_stages) != len(rooms)):
+        raise ValueError("missing complete Level and Stage room sequences")
+
+    placed = len(objects)
+    for index, row in enumerate(objects):
+        if type(row) is not bytes or len(row) != _OBJECT.size:
+            raise ValueError("invalid emitted object row")
+        if _OBJECT.unpack(row)[-1] & _POOLED:
+            placed = min(placed, index)
+        elif index >= placed:
+            raise ValueError("placed object after emitted pool begins")
+
+    previous_end, previous_source = 0, -1
+    stage_by_key, result = {}, []
+    for room_index, (row, prior) in enumerate(zip(rooms, prior_stages)):
+        if type(row) is not bytes or len(row) != _ROOM.size:
+            raise ValueError("invalid emitted room row")
+        first, count, raw_stage, raw_scene = _ROOM.unpack(row)
+        if (not _bounded_integer(first, placed) or first != previous_end or
+                not _bounded_integer(count, placed - first)):
+            raise ValueError("room spans do not cover the emitted placed prefix")
+        stage, scene = _room_key(raw_stage), _room_key(raw_scene)
+        if (not _valid_stage_key(stage) or type(prior) is not CompletedStageRoom or
+                prior.level_conversion != level_conversion or
+                not _bounded_integer(prior.source_ordinal, _I32_MAX) or
+                prior.source_ordinal <= previous_source or
+                type(prior.stage_key) is not bytes or prior.stage_key != stage or
+                type(prior.scene_key) is not bytes or prior.scene_key != scene or
+                type(prior.stage_artifact) is not str or not prior.stage_artifact or
+                type(prior.stage_size) is not int or prior.stage_size <= 0 or
+                type(prior.stage_digest) is not bytes or len(prior.stage_digest) != 32):
+            raise ValueError("Level room lacks its exact completed Stage source occurrence")
+        artifact = prior.stage_artifact, prior.stage_size, prior.stage_digest
+        if stage_by_key.setdefault(stage, artifact) != artifact:
+            raise ValueError("one native Stage path identifies two different artifacts")
+        previous_end, previous_source = first + count, prior.source_ordinal
+        result.append(QualifiedLevelRoom(prior, room_index, first, count))
+    if previous_end != placed:
+        raise ValueError("room spans omit placed objects")
+    return tuple(result)
