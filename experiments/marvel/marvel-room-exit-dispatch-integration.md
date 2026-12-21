@@ -27,4 +27,10 @@ Marvel's trigger owns a distinct body, not a Character body and not just its pac
 
 The next cache drain must see the same body, motion record, and active-scene owner with the final settings. Do not register eagerly in source or loader order. The player-only mask bypasses camera clamping and terrain movement; it does not bypass the ordinary 3D post-pass floor read and previous/intermediate pose bookkeeping. Initial displacement, tick-driven movement, and passive-speed participation are off for this trigger. Reuse compatible existing body services without borrowing Actor2d movement initialization. The body owner is not yet mounted.
 
+### Placement and retirement
+
+Placed triggers construct bodies in the initial GameObject layer visit, after Scene setup has installed its manager and associated the genuine typed object rows, but before the scene Reset. Only the actual product Trigger owner may allocate and attach the body there. Preserve the cooked local rectangle and match the provisional loader occurrence to the same Scene and owner. A native ordinal receipt identifies the placed object; it does not grant a body or make the stock RoomExit an uninitialized Trigger. Do not use the later tick-time Init fallback or clear a stock initialized flag to force the visit.
+
+During teardown the Trigger runs its base uninitialization, then checks and rereads the body attachment. Destroy acts on the captured physical body: if an active Scene exists, invalidate that body through the live manager before clearing its owner; with a known absent Scene, clear the owner without the queue operation. After a successful Destroy the Trigger clears its current attachment without an equality check. The Destroy step neither sets Enabled nor immediately frees anything. Keep the pair-to-body association and body storage available to the pending queue and retained contact caches until their owning lifecycle retires them. The native Scene roster and the typed active-object membership check are separate; a missing receipt is not known absence.
+
 Review was static. Neither the optional route nor the delay helpers have been compiled or run.
