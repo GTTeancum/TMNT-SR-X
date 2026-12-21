@@ -9,3 +9,11 @@ Static comparison only. No builds, runtime checks, or enabled gameplay changes.
 - **Narrow the optional execution presentation input.** The coordinator needs current host identity and raw active state, not the selected roster. The [earlier receiver notes](marvel-special-admission-corrections.md) describe the live list read after the cue. Pass only the original message random value to an actual presentation owner; don't make another draw, or assume the availability candidate is the sound actually played. The existing optional callback has no implementation.
 
 Original notes only; no assets, recovered code, or disassembly included.
+
+## Null CharacterInfo during virtual setup
+
+The base `Player.SetupAttacks` returns normally on a genuine null cached `CharacterInfo`, before mutating its existing attack list or cached attacks. For a present record it reads the cached `CharacterInfo` again before rebuilding. An unavailable cache read is not the null path, and loading stock TMNT attacks would not preserve it.
+
+This is only a base-method rule. Preserve the actual virtual dispatch and each derived suffix. Nova rebuilds its own attack collection after the base call. Spider-Man and Venom continue their own setup after the web base path; Silver Surfer still evaluates his passive. Beta Ray Bill, Cosmic Ghost Rider and the shared web base have explicit null guards in their own paths. Do not make null an unconditional skip of the entire virtual call.
+
+In the original initial assignment, a normal base return still leads to `Activate(null, null, 0)`. That route does not select a swap action. A later Team Help lookup on a null `CharacterInfo` cannot be treated as a valid character returning null action settings. An unavailable lookup during the earlier reference assignment preserves the successful prefix but must not advance into setup or activation.
