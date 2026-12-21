@@ -1,0 +1,78 @@
+# Unapplied product-only preparse Stage acquisition seam.
+# Call through the actual Level room owner; this is not room publication.
+# It authenticates the very .stg allocation the stock loader will retain.
+diff --git a/source/stage.h b/source/stage.h
+--- a/source/stage.h
++++ b/source/stage.h
+@@ -42,7 +42,14 @@
+ // Lists the .stg files on the SD card (paths relative to the data root), sorted. Scans once.
+ int         stageFindAll(char* const** paths);
+ bool        stageLoad(Stage* st, const char* path);
++// Optional product admission: synchronous read-only bytes from the one
++// actual dataReadFile, before any Stage table/header walk. The callback
++// must not take ownership, mutate the bytes, publish a room, or keep the
++// borrowed pointer. Its caller owns the accepted artifact/room context.
++typedef bool (*StageByteAdmission)(void*, const char*, const uint8_t*, size_t);
++bool        stageLoadAdmitted(Stage*, const char*, StageByteAdmission, void*);
++bool        stageLoadDataAdmitted(Stage*, const char*, StageByteAdmission, void*);
+ // A stage in two parts (a stage of several rooms keeps every room's data, but only the current room's graphics):
+ // its data (layout, collision, camera path), then its sheets; stageFreeGraphics lets go of the sheets and animation
+ // sets, keeping the data. stageLoad does both.
+ bool        stageLoadData(Stage* st, const char* path);
+diff --git a/source/stage.c b/source/stage.c
+--- a/source/stage.c
++++ b/source/stage.c
+@@ -71,11 +71,16 @@
+ static int findPriority(const Stage* st, const char* name);
+ 
+-bool stageLoadData(Stage* st, const char* path)
++bool stageLoadDataAdmitted(Stage* st, const char* path, StageByteAdmission admit, void* ctx)
+ {
+ 	memset(st, 0, sizeof(*st));
+ 	size_t size;
+ 	uint8_t* p = dataReadFile(path, &size);
+ 	if (!p)
+ 		return false;
++	if (admit && !admit(ctx, path, p, size)) {
++		// No Stage alias was installed, and parsing never began.
++		free(p);
++		return false;
++	}
+ 	st->blob = p;
+ 	const TstgHeader* h = st->hdr = (const TstgHeader*)p;
+@@ -124,6 +129,11 @@
+ 	return false;
+ }
+ 
++bool stageLoadData(Stage* st, const char* path)
++{
++	return stageLoadDataAdmitted(st, path, NULL, NULL);
++}
++
+ bool stageLoadGraphics(Stage* st)
+ {
+ 	for (int i = 0; i < st->hdr->sheetCount; i++)
+@@ -136,9 +146,9 @@
+ 	return true;
+ }
+ 
+-bool stageLoad(Stage* st, const char* path)
++bool stageLoadAdmitted(Stage* st, const char* path, StageByteAdmission admit, void* ctx)
+ {
+-	if (!stageLoadData(st, path))
++	if (!stageLoadDataAdmitted(st, path, admit, ctx))
+ 		return false;
+ 	if (!stageLoadGraphics(st)) {
+ 		stageFree(st);
+@@ -146,6 +156,11 @@
+ 	return true;
+ }
+ 
++bool stageLoad(Stage* st, const char* path)
++{
++	return stageLoadAdmitted(st, path, NULL, NULL);
++}
++
+ void stageFreeGraphics(Stage* st)
+ {
+ 	if (!st->hdr)
