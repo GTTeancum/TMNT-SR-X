@@ -1,7 +1,6 @@
 #ifndef MARVEL_SETUP_STANDARD_ATTACKS_H
 #define MARVEL_SETUP_STANDARD_ATTACKS_H
 
-#include "cooked_scene_read.h"
 #include "marvel_player_info_cache.h"
 
 typedef enum MarvelSetupStandardAttackResult {
@@ -22,10 +21,12 @@ typedef struct MarvelSetupStandardAttackOps {
     bool (*move_next)(void *, void *enumerator, bool *);
     bool (*get_current)(void *, void *enumerator, MarvelSceneIdentity *);
     void (*dispose_enumerator)(void *, void *enumerator);
-    bool (*read_attack_guid)(void *, MarvelSceneIdentity authored_row, MarvelCookedGuid *);
-    /* True with zero is an actual typed null (possibly wrong class); false
-     * is unavailable or unverified provenance, not a null to append. */
-    bool (*resolve_player_attack)(void *, MarvelCookedGuid, MarvelSceneIdentity *);
+    /* Read the row's actual AttackID and invoke its typed PlayerAttackStats
+     * lookup, including original cached index/name state. Class mismatch
+     * fails; only a genuine null lookup result may be appended as zero.
+     * An unqualified native GUID/name stand-in must refuse. */
+    bool (*resolve_row_player_attack)(void *, MarvelSceneIdentity authored_row,
+                                      MarvelSceneIdentity *);
     bool (*append_standard_attack)(void *, MarvelSceneIdentity receiver, MarvelSceneIdentity attack);
 } MarvelSetupStandardAttackOps;
 
@@ -61,7 +62,6 @@ static inline MarvelSetupStandardAttackResult marvel_setup_standard_attacks(
     for (;;) {
         bool more;
         MarvelSceneIdentity row, attack;
-        MarvelCookedGuid guid;
         if (!o->move_next || !o->move_next(o->ctx, enumerator, &more))
             break;
         if (!more) {
@@ -70,8 +70,8 @@ static inline MarvelSetupStandardAttackResult marvel_setup_standard_attacks(
         }
         if (!o->get_current || !o->get_current(o->ctx, enumerator, &row) ||
             !o->read_standard_receiver(o->ctx, actor, &receiver) ||
-            !row || !o->read_attack_guid || !o->read_attack_guid(o->ctx, row, &guid) ||
-            !o->resolve_player_attack || !o->resolve_player_attack(o->ctx, guid, &attack) ||
+            !row || !o->resolve_row_player_attack ||
+            !o->resolve_row_player_attack(o->ctx, row, &attack) ||
             !receiver || !o->append_standard_attack ||
             !o->append_standard_attack(o->ctx, receiver, attack))
             break;
