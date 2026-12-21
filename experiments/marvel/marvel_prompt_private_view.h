@@ -74,12 +74,14 @@ typedef enum {
     MARVEL_PROMPT_INSTALL_CAPTURED
 } MarvelPromptPrivateInstallResult;
 
+typedef FILE *(*MarvelPromptOpenT3x)(void *, const char *);
 typedef bool (*MarvelPromptVerifyT3x)(void *, const char *, const void *, size_t);
 typedef bool (*MarvelPromptVerifyBacking)(void *, const C3D_Tex *);
 typedef struct {
     void *ctx;
     /* The exact synchronous tmnxAnimInstallVerifiedPromptSheet entry. */
-    bool (*install)(AnimSet *, unsigned, size_t, MarvelPromptVerifyT3x, MarvelPromptVerifyBacking, void *);
+    bool (*install)(AnimSet *, unsigned, size_t, MarvelPromptOpenT3x, MarvelPromptVerifyT3x, MarvelPromptVerifyBacking, void *);
+    MarvelPromptOpenT3x open_source;
     MarvelPromptVerifyT3x verify_source;
     MarvelPromptVerifyBacking verify_backing;
 } MarvelPromptPrivateInstallOps;
@@ -99,11 +101,11 @@ static inline MarvelPromptPrivateInstallResult marvel_prompt_private_view_instal
         !owner->view.hdr || owner->view.sharesSheets || !owner->view.sheets ||
         !owner->view.sheetState || sheet >= owner->view.hdr->sheetCount ||
         owner->view.sheetState[sheet] != 0 || !marvel_prompt_sheet_origin_available(origin) ||
-        !ops || !ops->install || !ops->verify_source || !ops->verify_backing || !out || expected_size < 5 ||
+        !ops || !ops->install || !ops->open_source || !ops->verify_source || !ops->verify_backing || !out || expected_size < 5 ||
         expected_size > (16u << 20))
         return MARVEL_PROMPT_INSTALL_UNQUALIFIED;
 
-    if (!ops->install(&owner->view,sheet,expected_size,ops->verify_source,ops->verify_backing,ops->ctx))
+    if (!ops->install(&owner->view,sheet,expected_size,ops->open_source,ops->verify_source,ops->verify_backing,ops->ctx))
         return MARVEL_PROMPT_INSTALL_INCOMPLETE;
     if (!marvel_prompt_sheet_capture_install(&owner->view,sheet,origin,out))
         return MARVEL_PROMPT_INSTALL_INCOMPLETE;
@@ -129,13 +131,16 @@ typedef struct {
      * reserved install generation, with geometry from that exact staged
      * converter receipt; no path guessing, derivation or fallback. */
     bool (*read_selected)(void *,const AnimSet *,uint64_t,uint16_t,MarvelPromptSelectedSheet *);
+    /* Open once under the actual selected mount lease, at byte zero.
+     * A returned stream transfers ownership to the native exact reader. */
+    FILE *(*open_selected)(void *,const MarvelPromptSelectedSheet *);
     /* Check the existing loader's same buffer against the selected staged
      * digest under that live mount. Hash equality is not mount authority. */
     bool (*verify_selected_bytes)(void *,const MarvelPromptSelectedSheet *,const void *,size_t);
     /* Check the completed descriptor against the same selected sheet
      * receipt that authorized bytes in this synchronous install. */
     bool (*verify_selected_backing)(void *,const MarvelPromptSelectedSheet *,const C3D_Tex *);
-    bool (*install)(AnimSet *,unsigned,size_t,MarvelPromptVerifyT3x,MarvelPromptVerifyBacking,void *);
+    bool (*install)(AnimSet *,unsigned,size_t,MarvelPromptOpenT3x,MarvelPromptVerifyT3x,MarvelPromptVerifyBacking,void *);
 } MarvelPromptSelectedInstallOps;
 
 typedef struct {
@@ -183,6 +188,15 @@ static inline bool marvel_prompt_selected_geometry_ok(const MarvelPromptSelected
     return s->decoded_size == w * h * bpp / 8;
 }
 
+static inline FILE *marvel_prompt_open_selected_source(void *opaque,const char *path)
+{
+    const MarvelPromptSelectedInstallCtx *c = opaque;
+    const MarvelPromptSelectedSheet *s = c->sheet;
+    if (!path || strlen(path) != s->path_size || memcmp(path,s->relative_path,s->path_size))
+        return NULL;
+    return c->ops->open_selected(c->ops->ctx,s);
+}
+
 static inline bool marvel_prompt_verify_selected_source(void *opaque,const char *path,
     const void *blob,size_t size)
 {
@@ -216,7 +230,7 @@ static inline MarvelPromptPrivateInstallResult marvel_prompt_private_view_instal
         !adopted || adopted->set != owner->retained_data || !adopted->verified_anm_key ||
         !adopted->mount_epoch || !adopted->anm_generation || !adopted->selected_occurrence ||
         !owner->ops.read_retained_extent || !ops || !ops->read_selected ||
-        !ops->verify_selected_bytes || !ops->verify_selected_backing || !ops->install || !out)
+        !ops->open_selected || !ops->verify_selected_bytes || !ops->verify_selected_backing || !ops->install || !out)
         return MARVEL_PROMPT_INSTALL_UNQUALIFIED;
 
     const AnimSet *data = owner->retained_data;
@@ -250,7 +264,7 @@ static inline MarvelPromptPrivateInstallResult marvel_prompt_private_view_instal
 
     MarvelPromptSelectedInstallCtx c = { ops, &selected };
     const MarvelPromptPrivateInstallOps install_ops = {
-        &c, ops->install, marvel_prompt_verify_selected_source, marvel_prompt_verify_selected_backing
+        &c, ops->install, marvel_prompt_open_selected_source, marvel_prompt_verify_selected_source, marvel_prompt_verify_selected_backing
     };
     return marvel_prompt_private_view_install(owner,sheet,selected.origin,selected.t3x_size,&install_ops,out);
 }

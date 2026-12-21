@@ -2,15 +2,12 @@
 diff --git a/source/data.c b/source/data.c
 --- a/source/data.c
 +++ b/source/data.c
-@@ -336,4 +336,38 @@
+@@ -336,4 +336,32 @@
 -bool dataLoadTextureTop(const char* rel, C3D_Tex* tex, uint8_t* top)
 +/* Qualified product read only: allocate by the staged converter receipt,
 + * never by the physical file length. One open, one buffer, exact EOF. */
-+static void* readVerifiedPromptT3x(const char* rel, size_t extent)
++static void* readVerifiedPromptT3x(FILE* stream, size_t extent)
 +{
-+	char path[256];
-+	dataPath(rel, path, sizeof(path));
-+	FILE* stream = fopen(path, "rb");
 +	if (!stream)
 +		return NULL;
 +	void* buffer = malloc(extent);
@@ -29,24 +26,21 @@ diff --git a/source/data.c b/source/data.c
 +}
 +
 +static bool dataLoadTextureTopImpl(const char* rel, C3D_Tex* tex, uint8_t* top, size_t expectedSize,
++    FILE* (*openSelected)(void*, const char*),
 +    bool (*verifyT3x)(void*, const char*, const void*, size_t), void* verifyCtx)
  {
 +	if (verifyT3x) {
 +		if (!rel || !tex || tex->data || gDecodeDepth || gDecodeOn || decodesPending() ||
-+		    expectedSize < 5 || expectedSize > (16u << 20) ||
-+		    strlen(rel) >= 256 - (sizeof(TMN_DATA_ROOT) - 1))
++		    expectedSize < 5 || expectedSize > (16u << 20))
 +			return false;
-+		for (int i = 0; i < gPrefetchCount; ++i)
-+			if (!strcmp(gPrefetch[i].rel, rel))
-+				return false;
 +	}
  	if (top)
  		*top = 255;
-@@ -342,17 +376,25 @@
+@@ -342,17 +370,25 @@
 -	size_t size;
 -	void* file = dataReadFile(rel, &size);
 +	size_t size = expectedSize;
-+	void* file = verifyT3x ? readVerifiedPromptT3x(rel, expectedSize) : dataReadFile(rel, &size);
++	void* file = verifyT3x ? readVerifiedPromptT3x(openSelected(verifyCtx, rel), expectedSize) : dataReadFile(rel, &size);
  	if (!file)
  		return false;
 -    /* Let the Xbox texture store adopt losslessly packed read-only atlases.
@@ -79,23 +73,24 @@ diff --git a/source/data.c b/source/data.c
 -	if (gDecodeOn && !vram && queueT3x(file, size, tex, top)) {
 +	if (!verifyT3x && gDecodeOn && !vram && queueT3x(file, size, tex, top)) {
  		C3D_TexSetFilter(tex, GPU_NEAREST, GPU_NEAREST);
-@@ -376,3 +418,25 @@
+@@ -376,3 +412,26 @@
  	C3D_TexSetFilter(tex, GPU_NEAREST, GPU_NEAREST);
  	return true;
  }
 +
 +bool dataLoadTextureTop(const char* rel, C3D_Tex* tex, uint8_t* top)
 +{
-+	return dataLoadTextureTopImpl(rel, tex, top, 0, NULL, NULL);
++	return dataLoadTextureTopImpl(rel, tex, top, 0, NULL, NULL, NULL);
 +}
 +
 +bool tmnxLoadVerifiedPromptT3x(const char* rel, C3D_Tex* tex, uint8_t* top, size_t expectedSize,
++    FILE* (*openSelected)(void*, const char*),
 +    bool (*verifyT3x)(void*, const char*, const void*, size_t),
 +    bool (*verifyBacking)(void*, const C3D_Tex*), void* verifyCtx)
 +{
 +	uint8_t stagedTop;
-+	if (!verifyT3x || !verifyBacking ||
-+	    !dataLoadTextureTopImpl(rel, tex, top ? &stagedTop : NULL, expectedSize, verifyT3x, verifyCtx))
++	if (!openSelected || !verifyT3x || !verifyBacking ||
++	    !dataLoadTextureTopImpl(rel, tex, top ? &stagedTop : NULL, expectedSize, openSelected, verifyT3x, verifyCtx))
 +		return false;
 +	if (!tex->data || !verifyBacking(verifyCtx, tex)) {
 +		C3D_TexDelete(tex);
@@ -108,12 +103,15 @@ diff --git a/source/data.c b/source/data.c
 diff --git a/source/data.h b/source/data.h
 --- a/source/data.h
 +++ b/source/data.h
-@@ -38,1 +38,8 @@
+@@ -38,1 +38,11 @@
  bool dataLoadTextureTop(const char* rel, C3D_Tex* tex, uint8_t* top);
 +
++#include <stdio.h>
 +/* Optional product-only synchronous load of exact staged extent after decode scope.
++ * openSelected hands over a fresh binary stream from the actual mounted owner.
 + * Source/backing verifiers do not mutate, reenter or retain input bytes.
 + * Backing rejection releases the new texture; top changes only on success. */
 +bool tmnxLoadVerifiedPromptT3x(const char* rel, C3D_Tex* tex, uint8_t* top, size_t expectedSize,
++    FILE* (*openSelected)(void*, const char*),
 +    bool (*verifyT3x)(void*, const char*, const void*, size_t),
 +    bool (*verifyBacking)(void*, const C3D_Tex*), void* verifyCtx);
