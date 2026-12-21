@@ -33,6 +33,36 @@ static inline bool marvel_attack_first_frame_is_reaction(const MarvelCookedFrame
     return m->kind == MARVEL_COOKED_FRAME_CUSTOM && m->custom_type == 1;
 }
 
+/* The managed decoder splits on ':', then case-sensitive Enum.TryParse
+ * reads the first token. Prove only exact canonical spellings here. A miss
+ * is outside this proof, not managed parse-false and never EndOfAntic by
+ * default. Keep raw text, including any anchor and ignored trailing parts. */
+static inline MarvelExtAttackReactionToken marvel_attack_first_frame_canonical_token(
+    MarvelCookedBytes value)
+{
+    static const struct {
+        const char *name;
+        MarvelExtAttackReactionToken token;
+    } names[] = {
+        {"EndOfAntic", MARVEL_FRAME_REACTION_END_OF_ANTIC},
+        {"StartOfRecovery", MARVEL_FRAME_REACTION_START_OF_RECOVERY},
+        {"Shoot", MARVEL_FRAME_REACTION_SHOOT},
+        {"Hurt", MARVEL_FRAME_REACTION_HURT},
+        {"ArmorOff", MARVEL_FRAME_REACTION_ARMOR_OFF},
+        {"Landed", MARVEL_FRAME_REACTION_LANDED},
+        {"TeamSpecialHold", MARVEL_FRAME_REACTION_TEAM_SPECIAL_HOLD}
+    };
+    if (!value.data || !value.size)
+        return MARVEL_FRAME_REACTION_UNQUALIFIED;
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; ++i) {
+        const size_t n = strlen(names[i].name);
+        if (value.size >= n && (value.size == n || value.data[n] == ':') &&
+            !memcmp(value.data, names[i].name, n))
+            return names[i].token;
+    }
+    return MARVEL_FRAME_REACTION_UNQUALIFIED;
+}
+
 /* Scratch writes are provisional. On failure discard scratch/text insertions;
  * out is published only after the whole selected physical frame succeeds. */
 static inline bool marvel_project_attack_first_frame(
@@ -91,7 +121,8 @@ static inline bool marvel_project_attack_first_frame(
         const MarvelCookedFrameMessage *m = &catalog->messages[source.offset + i];
         if (!marvel_attack_first_frame_is_reaction(m)) continue;
         MarvelExtAttackFirstFrameReaction row = {
-            .source_message=(uint32_t)i, .only_trigger_once=m->only_once ? 1u : 0u
+            .source_message=(uint32_t)i, .only_trigger_once=m->only_once ? 1u : 0u,
+            .canonical_token=marvel_attack_first_frame_canonical_token(m->value)
         };
         if (!marvel_attack_first_frame_text(m->value, intern, ctx, &row.authored_value))
             return false;

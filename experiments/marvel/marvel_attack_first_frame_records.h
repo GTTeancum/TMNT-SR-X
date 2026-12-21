@@ -3,10 +3,24 @@
 #include "marvel_extension_records.h"
 
 /* Semantic records only; not a binary/wire ABI. */
+/* Proof of an exact canonical first token, not a managed enum ABI. Unsupported
+ * spellings, numeric input and combinations stay opaque. */
+typedef enum {
+    MARVEL_FRAME_REACTION_UNQUALIFIED = 0,
+    MARVEL_FRAME_REACTION_END_OF_ANTIC,
+    MARVEL_FRAME_REACTION_START_OF_RECOVERY,
+    MARVEL_FRAME_REACTION_SHOOT,
+    MARVEL_FRAME_REACTION_HURT,
+    MARVEL_FRAME_REACTION_ARMOR_OFF,
+    MARVEL_FRAME_REACTION_LANDED,
+    MARVEL_FRAME_REACTION_TEAM_SPECIAL_HOLD
+} MarvelExtAttackReactionToken;
+
 typedef struct {
     uint32_t source_message;          /* original ordinal within frame */
     uint32_t only_trigger_once;       /* canonical serialized bool */
     MarvelExtText authored_value;     /* verbatim typed custom Type 1 value, opaque */
+    MarvelExtAttackReactionToken canonical_token;
 } MarvelExtAttackFirstFrameReaction;
 
 typedef struct {
