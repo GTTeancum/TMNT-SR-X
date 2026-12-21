@@ -72,6 +72,17 @@ bool marvel_cooked_room_exit_source_with_targets(const MarvelStage01TypedCatalog
     size_t scene_object_ordinal,MarvelCookedRoomExitSourceWithTargets *,
     MarvelCookedRoomExitTarget *staged_targets,size_t staged_capacity);
 
+typedef struct MarvelCookedRoomExitStep {
+    int32_t action, height, width, x, y; /* raw authored values, not native enums/coordinates */
+    bool keep_previous_y;
+} MarvelCookedRoomExitStep;
+
+/* Same already-accepted source occurrence. Scratch is disjoint from the
+ * catalog and output, and must be discarded on failure. No native step cap. */
+bool marvel_cooked_room_exit_source_with_steps(const MarvelStage01TypedCatalog *,
+    size_t scene_object_ordinal,MarvelCookedRoomExitSource *,
+    MarvelCookedRoomExitStep *staged_steps,size_t staged_capacity);
+
 typedef enum MarvelCookedEntranceEquality {
     MARVEL_ENTRANCE_COMPARISON_UNKNOWN = 0,
     MARVEL_ENTRANCE_NAME_DIFFERENT,

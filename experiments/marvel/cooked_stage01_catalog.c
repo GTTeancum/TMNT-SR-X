@@ -205,6 +205,45 @@ bool marvel_cooked_room_exit_source_with_targets(const MarvelStage01TypedCatalog
     return true;
 }
 
+bool marvel_cooked_room_exit_source_with_steps(const MarvelStage01TypedCatalog *c,
+    size_t ordinal,MarvelCookedRoomExitSource *out,
+    MarvelCookedRoomExitStep *staged_steps,size_t staged_capacity)
+{
+    static const char *const fields[] = {"Action","Height","KeepPreviousY","Width","X","Y"};
+    MarvelCookedRoomExitSource source;
+    if (!out || !marvel_cooked_room_exit_source(c,ordinal,&source) ||
+        source.step_count>staged_capacity || (source.step_count&&!staged_steps))
+        return false;
+    const MarvelStage01TypedActor *a = c->objects+ordinal;
+    size_t done = 0, field = 0;
+    MarvelCookedRoomExitStep step = {0};
+    for (size_t i=0;i<a->field_count;++i) {
+        const MarvelCookedRoleField *f = c->fields+a->first_field+i;
+        if (f->depth!=1 || !f->list[0] || strcmp(f->list[0],"RoomExitSteps"))
+            continue;
+        if (done>=source.step_count || f->index[0]!=done || !f->owner ||
+            strcmp(f->owner,"RoomExitStep") || !f->name || strcmp(f->name,fields[field]) ||
+            f->width!=1 || f->kind!=(field==2 ? MARVEL_ROLE_BOOL : MARVEL_ROLE_I32))
+            return false;
+        switch (field) {
+        case 0: step.action=f->value.intv[0]; break;
+        case 1: step.height=f->value.intv[0]; break;
+        case 2: step.keep_previous_y=f->value.flag; break;
+        case 3: step.width=f->value.intv[0]; break;
+        case 4: step.x=f->value.intv[0]; break;
+        case 5: step.y=f->value.intv[0]; break;
+        }
+        if (++field==sizeof fields/sizeof fields[0]) {
+            staged_steps[done++]=step;
+            field=0;
+        }
+    }
+    if (field || done!=source.step_count)
+        return false;
+    *out=source;
+    return true;
+}
+
 bool marvel_cooked_room_entrance_ordinals(const MarvelStage01TypedCatalog *c,
     MarvelCookedBytes requested,MarvelCookedEntranceCompare compare,void *ctx,
     MarvelCookedEntranceOrdinals *out)

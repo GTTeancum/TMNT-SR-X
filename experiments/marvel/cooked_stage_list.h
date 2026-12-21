@@ -90,4 +90,27 @@ MarvelCookedStageListResult marvel_cooked_stage_room_candidate_at(
     const MarvelCookedStageOccurrence *, size_t raw_room_ordinal,
     MarvelCookedStageRoomCandidate *);
 
+typedef enum MarvelCookedStageRoomKeyEquality {
+    MARVEL_STAGE_ROOM_KEY_UNKNOWN = 0,
+    MARVEL_STAGE_ROOM_KEY_DIFFERENT,
+    MARVEL_STAGE_ROOM_KEY_EQUAL
+} MarvelCookedStageRoomKeyEquality;
+
+typedef MarvelCookedStageRoomKeyEquality (*MarvelCookedStageRoomKeyCompare)(
+    void *,MarvelCookedBytes authored,MarvelCookedBytes requested);
+
+typedef struct MarvelCookedStageRoomKeyMatch {
+    bool found;
+    size_t raw_room_ordinal; /* SIZE_MAX only on known no match */
+    MarvelCookedStageRoomCandidate candidate;
+} MarvelCookedStageRoomKeyMatch;
+
+/* Initial authored lookup, for an established nonempty query. The supplied
+ * read-only comparison must supply managed ordinal equality; UNKNOWN is unavailable.
+ * The last equal nonempty key wins. No loaded Scene, terminal or native room
+ * identity is inferred. Failure leaves disjoint output unchanged. */
+bool marvel_cooked_stage_room_last_candidate(
+    const MarvelCookedStageOccurrence *,MarvelCookedBytes requested,
+    MarvelCookedStageRoomKeyCompare,void *,MarvelCookedStageRoomKeyMatch *);
+
 #endif

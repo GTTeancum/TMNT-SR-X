@@ -280,3 +280,38 @@ MarvelCookedStageListResult marvel_cooked_stage_room_candidate_at(
     *out=pending;
     return MARVEL_STAGE_LIST_OK;
 }
+
+bool marvel_cooked_stage_room_last_candidate(const MarvelCookedStageOccurrence *stage,
+    MarvelCookedBytes requested,MarvelCookedStageRoomKeyCompare compare,void *ctx,
+    MarvelCookedStageRoomKeyMatch *out)
+{
+    if (!stage || !out || !requested.data || !requested.size || !stage->row.rooms.data ||
+        stage->row.room_count>(size_t)INT32_MAX || stage->row.room_count>stage->row.rooms.size)
+        return false;
+    MarvelCookedReader reader={stage->row.rooms,0};
+    MarvelCookedStageRoomKeyMatch pending={.raw_room_ordinal=SIZE_MAX,
+                                               .candidate={.compact_ordinal=SIZE_MAX}};
+    size_t compact=0;
+    for (size_t i=0;i<stage->row.room_count;++i) {
+        MarvelCookedBytes key;
+        if (!marvel_cooked_string(&reader,&key))
+            return false;
+        if (!key.size)
+            continue;
+        if (!compare)
+            return false;
+        const MarvelCookedStageRoomKeyEquality equal = compare(ctx,key,requested);
+        if (equal!=MARVEL_STAGE_ROOM_KEY_DIFFERENT && equal!=MARVEL_STAGE_ROOM_KEY_EQUAL)
+            return false;
+        if (equal==MARVEL_STAGE_ROOM_KEY_EQUAL) {
+            pending.found=true;
+            pending.raw_room_ordinal=i;
+            pending.candidate=(MarvelCookedStageRoomCandidate){.compact_ordinal=compact,.key=key};
+        }
+        ++compact;
+    }
+    if (reader.at!=stage->row.rooms.size)
+        return false;
+    *out=pending;
+    return true;
+}
