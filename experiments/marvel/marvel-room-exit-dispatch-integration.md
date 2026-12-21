@@ -33,4 +33,14 @@ Placed triggers construct bodies in the initial GameObject layer visit, after Sc
 
 During teardown the Trigger runs its base uninitialization, then checks and rereads the body attachment. Destroy acts on the captured physical body: if an active Scene exists, invalidate that body through the live manager before clearing its owner; with a known absent Scene, clear the owner without the queue operation. After a successful Destroy the Trigger clears its current attachment without an equality check. The Destroy step neither sets Enabled nor immediately frees anything. Keep the pair-to-body association and body storage available to the pending queue and retained contact caches until their owning lifecycle retires them. The native Scene roster and the typed active-object membership check are separate; a missing receipt is not known absence.
 
+## Composing the optional startup overlays
+
+The RoomExit ordinal-loader patch is a sibling of the Level/Stage admission chain, not a patch that can be applied on top of it unchanged. Both variants replace the lifecycle guard and edit the settings-only fallback. Keep the individual profiles independent when combining those hunks:
+
+- Any selected lifecycle requires decoded Level admission, revoke, and a publisher. The required Stage-room profile additionally needs key selection, per-room byte verification, and adopted publication. The typed RoomExit profile independently requires the typed-sender compile flag and both door match/enroll callbacks. Neither profile may use the settings-only fallback. The stock null lifecycle is unchanged.
+- The selected door path still matches the emitted room/object/payload before stock construction and checks actual Scene membership after it. That proves provisional native placement only. Do not run retail target cleanup in that per-row callback: later placed actors are not registered yet, and cleanup resolves through the actual active Scene registry.
+- The Stage chain checks adoption while the decoded allocation is still live, then publishes only after normal startup and the final reserve check. When an adopted publisher is present, refusal revokes; it never falls back to legacy publication. This late hook cannot supply the typed, complete Scene registry for earlier Trigger initialization or Reset.
+
+This is a source composition boundary, not a mounted typed door owner or a tested patch stack.
+
 Review was static. Neither the optional route nor the delay helpers have been compiled or run.
