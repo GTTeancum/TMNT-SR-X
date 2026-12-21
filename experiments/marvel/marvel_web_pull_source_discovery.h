@@ -104,6 +104,35 @@ static inline bool marvel_web_pull_source_slice_count(uint32_t current_length,
     return true;
 }
 
+typedef enum {
+    MARVEL_WEB_PULL_SAMPLE_UNQUALIFIED,
+    MARVEL_WEB_PULL_SAMPLE_ZERO,
+    MARVEL_WEB_PULL_SAMPLE_INDEX
+} MarvelWebPullSampleSelection;
+
+/* Axis1 sample address only, with admitted nonnegative integral phase.
+ * Recovered Draw reads i + phaseOffset, wrapping by live CurrentLength
+ * only on the actual wrap branch. Non-wrap exterior is observed zero.
+ * The callback owner must still supply the real initialized sample span;
+ * no synthetic displacement values, intensity, or artist timing. */
+static inline MarvelWebPullSampleSelection marvel_web_pull_source_sample_index(
+    uint32_t current_length, uint32_t admitted_slice_count, uint32_t slice_index,
+    int32_t observed_phase_offset, bool wrap, uint32_t *out)
+{
+    if (!out || !current_length || current_length > UINT16_MAX ||
+        admitted_slice_count > current_length || slice_index >= admitted_slice_count ||
+        observed_phase_offset < 0 || observed_phase_offset > UINT16_MAX)
+        return MARVEL_WEB_PULL_SAMPLE_UNQUALIFIED;
+
+    uint32_t i = slice_index + (uint32_t)observed_phase_offset;
+    if (wrap)
+        i %= current_length;
+    else if (i >= current_length)
+        return MARVEL_WEB_PULL_SAMPLE_ZERO;
+    *out = i;
+    return MARVEL_WEB_PULL_SAMPLE_INDEX;
+}
+
 typedef struct { uint32_t x, y, w, h; } MarvelWebPullUV;
 
 /* Axis1 horizontal slices used by recovered rope path. Bounds the actual source
