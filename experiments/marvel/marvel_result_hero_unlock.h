@@ -12,15 +12,26 @@ typedef enum {
     MARVEL_RESULT_HERO_UNLOCK_INCOMPLETE /* a write was attempted; do not replay */
 } MarvelResultHeroUnlockStatus;
 
+/* Exact managed UTF-16 code units, not NUL-terminated or normalized.
+ * A genuine null string is distinct from a nonnull zero-unit string.
+ * Provider must retain all reported units for their documented visit. */
 typedef struct {
-    /* Actual GameInfo.CurrentStageData.ID from this result listener. A null
-     * value with true means no CurrentStageData, not a provider failure. */
-    bool (*get_current_stage_id)(void *, const char **);
+    const uint16_t *units;
+    size_t count;
+    bool is_null;
+} MarvelResultHeroUnlockText;
+
+typedef struct {
+    /* Actual GameInfo.CurrentStageData and that stage's ID, not a stock
+     * scene key. Return true with stage_present=false for genuine absence.
+     * This exact leaf admits only a present nonempty ID when a Stage exists.
+     * Keep the stage ID view valid through this listener's invocation. */
+    bool (*get_current_stage_id)(void *, bool *stage_present, MarvelResultHeroUnlockText *);
     bool (*catalog_count)(void *, size_t *);
     /* Both indices must refer to the existing same catalog generation. */
     bool (*profile_hero_count)(void *, uint64_t profile, size_t *);
     bool (*read_lockstate)(void *, uint64_t profile, size_t hero, int32_t *);
-    bool (*catalog_unlock_condition)(void *, size_t hero, const char **);
+    bool (*catalog_unlock_condition)(void *, size_t hero, MarvelResultHeroUnlockText *);
     bool (*set_lockstate)(void *, uint64_t profile, size_t hero, int32_t);
 } MarvelResultHeroUnlockOps;
 

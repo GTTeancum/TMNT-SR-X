@@ -1,6 +1,25 @@
 #include "marvel_result_hero_unlock.h"
 
-#include <string.h>
+static bool valid_text(MarvelResultHeroUnlockText text)
+{
+    if (text.count > (size_t)INT32_MAX)
+        return false;
+    if (text.is_null)
+        return !text.units && !text.count;
+    return !text.count || text.units != NULL;
+}
+
+static bool same_text(MarvelResultHeroUnlockText a,MarvelResultHeroUnlockText b)
+{
+    if (a.is_null || b.is_null)
+        return false; /* admitted stage ID is nonnull and nonempty */
+    if (a.count != b.count)
+        return false;
+    for (size_t i=0;i<a.count;++i)
+        if (a.units[i]!=b.units[i])
+            return false;
+    return true;
+}
 
 enum { LOCKSTATE_LOCKED = 0, LOCKSTATE_JUST_UNLOCKED = 2 };
 
@@ -22,11 +41,14 @@ MarvelResultHeroUnlockStatus marvel_result_hero_unlock(
                 return MARVEL_RESULT_HERO_UNLOCK_UNAVAILABLE;
     }
 
-    const char *stage_id;
-    if (!ops->get_current_stage_id(owner, &stage_id))
+    bool stage_present=false;
+    MarvelResultHeroUnlockText stage_id={0};
+    if (!ops->get_current_stage_id(owner, &stage_present, &stage_id))
         return MARVEL_RESULT_HERO_UNLOCK_UNAVAILABLE;
-    if (!stage_id)
+    if (!stage_present)
         return MARVEL_RESULT_HERO_UNLOCK_UNCHANGED;
+    if (!valid_text(stage_id) || stage_id.is_null || !stage_id.count)
+        return MARVEL_RESULT_HERO_UNLOCK_UNAVAILABLE;
     size_t heroes;
     if (!ops->catalog_count(owner, &heroes))
         return MARVEL_RESULT_HERO_UNLOCK_UNAVAILABLE;
@@ -45,10 +67,10 @@ MarvelResultHeroUnlockStatus marvel_result_hero_unlock(
                 goto unavailable;
             if (lockstate != LOCKSTATE_LOCKED)
                 continue;
-            const char *condition;
-            if (!ops->catalog_unlock_condition(owner, i, &condition))
+            MarvelResultHeroUnlockText condition={0};
+            if (!ops->catalog_unlock_condition(owner, i, &condition) || !valid_text(condition))
                 goto unavailable;
-            if (!condition || strcmp(condition, stage_id) != 0)
+            if (!same_text(condition,stage_id))
                 continue;
             if (!ops->set_lockstate(owner, profiles[p], i, LOCKSTATE_JUST_UNLOCKED))
                 return MARVEL_RESULT_HERO_UNLOCK_INCOMPLETE;
