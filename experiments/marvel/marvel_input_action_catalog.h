@@ -44,4 +44,18 @@ bool marvel_input_catalog_find_action(const MarvelInputActionCatalog *,
 bool marvel_input_catalog_find_action_owner(const MarvelInputActionCatalog *,
     MarvelInputActionObject, MarvelInputSetObject *);
 
+/* Same owned registry order, but the manager asks each set's actual
+ * direction lookup. Its distinct action list and name semantics must be
+ * provided by that set; do not scan its ordinary actions instead. The
+ * catalog/order and actual sets stay retained and stable through queries. */
+typedef struct { uint64_t value; } MarvelInputDirectionObject;
+/* True fills the actual result, including zero for a known null. */
+typedef bool (*MarvelInputFindDirectionInSet)(void *, MarvelInputSetObject,
+    MarvelInputNameObject, MarvelInputDirectionObject *);
+
+/* Known missing direction is true/zero; unavailable leaves out unchanged.
+ * Empty registry needs no callback. Only the set objects are visited here. */
+bool marvel_input_catalog_find_direction(const MarvelInputActionCatalog *,
+    MarvelInputNameObject, MarvelInputFindDirectionInSet, void *, MarvelInputDirectionObject *);
+
 #endif

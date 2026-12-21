@@ -59,3 +59,23 @@ bool marvel_input_catalog_find_action_owner(const MarvelInputActionCatalog *cata
     *out=(MarvelInputSetObject){0};
     return true;
 }
+
+bool marvel_input_catalog_find_direction(const MarvelInputActionCatalog *catalog,
+    MarvelInputNameObject id, MarvelInputFindDirectionInSet find, void *ctx,
+    MarvelInputDirectionObject *out)
+{
+    if (!catalog_available(catalog) || !out)
+        return false;
+    for (size_t i=0; i<catalog->set_count; ++i) {
+        const MarvelInputSetObject set=catalog->sets[i].set;
+        MarvelInputDirectionObject found;
+        if (!set.value || !find || !find(ctx,set,id,&found))
+            return false;
+        if (found.value) {
+            *out=found;
+            return true;
+        }
+    }
+    *out=(MarvelInputDirectionObject){0};
+    return true;
+}
