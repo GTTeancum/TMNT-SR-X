@@ -59,4 +59,27 @@ typedef struct MarvelCookedRoomExitSource {
 bool marvel_cooked_room_exit_source(const MarvelStage01TypedCatalog *,
     size_t scene_object_ordinal,MarvelCookedRoomExitSource *);
 
+typedef enum MarvelCookedEntranceEquality {
+    MARVEL_ENTRANCE_COMPARISON_UNKNOWN = 0,
+    MARVEL_ENTRANCE_NAME_DIFFERENT,
+    MARVEL_ENTRANCE_NAME_EQUAL
+} MarvelCookedEntranceEquality;
+
+typedef MarvelCookedEntranceEquality (*MarvelCookedEntranceCompare)(
+    void *,MarvelCookedBytes authored_name,MarvelCookedBytes requested_name);
+
+typedef struct MarvelCookedEntranceOrdinals {
+    size_t default_ordinal; /* SIZE_MAX if the accepted room has no entrance */
+    size_t named_ordinal;   /* SIZE_MAX for absent/empty request or verified miss */
+} MarvelCookedEntranceOrdinals;
+
+/* Project the initial StageRoom candidate order from the complete accepted
+ * typed room. Do not use this as live enrollment, runtime position or
+ * launch evidence. A named query needs the product's exact ordinal string
+ * comparison for its actual decoded strings, not C-string comparison.
+ * Output is unchanged if provenance or comparison is unavailable. */
+bool marvel_cooked_room_entrance_ordinals(const MarvelStage01TypedCatalog *,
+    MarvelCookedBytes requested_name,MarvelCookedEntranceCompare,void *,
+    MarvelCookedEntranceOrdinals *);
+
 #endif

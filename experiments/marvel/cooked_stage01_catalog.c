@@ -153,3 +153,34 @@ bool marvel_cooked_room_exit_source(const MarvelStage01TypedCatalog *c,
         .step_count=steps->value.count,.exit_delay=delay->value.floatv[0]};
     return true;
 }
+
+bool marvel_cooked_room_entrance_ordinals(const MarvelStage01TypedCatalog *c,
+    MarvelCookedBytes requested,MarvelCookedEntranceCompare compare,void *ctx,
+    MarvelCookedEntranceOrdinals *out)
+{
+    if (!c||!out||!c->accepted_scene.data||!c->accepted_scene.size||c->staged||!c->objects||
+        c->object_count>c->object_capacity||
+        (requested.size&&(!requested.data||!compare)))
+        return false;
+    MarvelCookedEntranceOrdinals selection={SIZE_MAX,SIZE_MAX};
+    for (size_t i=c->object_count;i;) {
+        const MarvelStage01TypedActor *a=&c->objects[--i];
+        if (a->is_texture ||
+            (a->type!=MARVEL_COOKED_STAGE_ROOM_ENTRANCE &&
+             a->type!=MARVEL_COOKED_STAGE_PLAYER_SPAWN_POINT))
+            continue;
+        if (!a->common.name.data)
+            return false;
+        if (selection.default_ordinal==SIZE_MAX)
+            selection.default_ordinal=i;
+        if (requested.size) {
+            const MarvelCookedEntranceEquality equal=compare(ctx,a->common.name,requested);
+            if (equal==MARVEL_ENTRANCE_NAME_EQUAL)
+                selection.named_ordinal=i; /* reverse assignment keeps earliest row */
+            else if (equal!=MARVEL_ENTRANCE_NAME_DIFFERENT)
+                return false;
+        }
+    }
+    *out=selection;
+    return true;
+}
