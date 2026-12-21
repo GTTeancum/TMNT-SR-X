@@ -6,16 +6,20 @@
 
 typedef struct {
     void *ctx;
-    /* Acquire the actual accepted DataSet lifetime, not a cache lookup or
+    /* Acquire the actual accepted metadata owner's lifetime, not a cache lookup or
        a momentary borrow. This pins all metadata used by animFreeSheets. */
     bool (*retain)(void *, const AnimSet *, uint64_t *);
     void (*release)(void *, uint64_t);
     /* Revoke only receipt identities for this view; do not free any backing. */
     void (*revoke_installs)(void *, const AnimSet *);
+    /* For private draw only: revalidate this exact parent's current pin
+     * and return its verifier-approved resident extent, without reentry. */
+    bool (*read_retained_extent)(void *, const AnimSet *, uint64_t, size_t *);
 } MarvelPromptPrivateViewOps;
 
 typedef struct {
     AnimSet view;
+    const AnimSet *retained_data;
     MarvelPromptPrivateViewOps ops;
     uint64_t metadata_lease;
     bool opened;
@@ -42,7 +46,7 @@ static inline bool marvel_prompt_private_view_open(MarvelPromptPrivateView *out,
         return false;
     }
     *out = (MarvelPromptPrivateView){
-        .view=candidate,.ops=*ops,.metadata_lease=pin,.opened=true
+        .view=candidate,.retained_data=data,.ops=*ops,.metadata_lease=pin,.opened=true
     };
     return true;
 }

@@ -209,12 +209,10 @@ static inline MarvelTeamPromptTickResult marvel_team_prompt_visible_spawn_id_y_a
 /* After genuine Player spawn ID overlay. Caller still supplies actual
  * renderer VisibleAndRendered/material/viewport guard and uses same owned
  * sheet; no processing of gameplay-held state from the draw path. */
-static inline MarvelTeamPromptTickResult marvel_team_prompt_read_draw(
-    const Animator *a, const MarvelTeamPromptBinding *binding, uint8_t owner_alpha,
+static inline MarvelTeamPromptTickResult marvel_team_prompt_read_draw_admitted(
+    const Animator *a, uint8_t owner_alpha,
     const MarvelTeamPromptAnchor *in, MarvelTeamPromptDraw *out)
 {
-    const MarvelTeamPromptTickResult admitted = marvel_team_prompt_owning_pack(a, binding);
-    if (admitted != MARVEL_TEAM_PROMPT_READY) return admitted;
     if (!a->visible) return MARVEL_TEAM_PROMPT_HIDDEN;
     if (!in || !out || !isfinite(in->raw_spawn_id_seconds)) return MARVEL_TEAM_PROMPT_UNSUPPORTED;
     const float x = in->x + (in->facing_right ? in->id_offset_x : -in->id_offset_x);
@@ -224,5 +222,14 @@ static inline MarvelTeamPromptTickResult marvel_team_prompt_read_draw(
     *out = (MarvelTeamPromptDraw){.world_x=x, .world_y=y, .frame=animatorFrame(a),
         .rgba={255u,255u,255u,owner_alpha}};
     return MARVEL_TEAM_PROMPT_READY;
+}
+
+static inline MarvelTeamPromptTickResult marvel_team_prompt_read_draw(
+    const Animator *a, const MarvelTeamPromptBinding *binding, uint8_t owner_alpha,
+    const MarvelTeamPromptAnchor *in, MarvelTeamPromptDraw *out)
+{
+    const MarvelTeamPromptTickResult admitted = marvel_team_prompt_owning_pack(a,binding);
+    if (admitted != MARVEL_TEAM_PROMPT_READY) return admitted;
+    return marvel_team_prompt_read_draw_admitted(a,owner_alpha,in,out);
 }
 #endif

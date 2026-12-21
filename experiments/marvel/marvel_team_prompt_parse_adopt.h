@@ -75,6 +75,18 @@ static inline bool marvel_team_prompt_reset_adopted(Animator *prompt, const Anim
     return true;
 }
 
+static inline MarvelTeamPromptTickResult marvel_team_prompt_admit_adopted_animator(
+    const Animator *prompt, const AnimSet *set, uint32_t verified_clip_count,
+    int32_t teamattack1, int32_t teamattack2)
+{
+    if (!prompt || !set || prompt->set != set)
+        return MARVEL_TEAM_PROMPT_UNBOUND;
+    if (!marvel_team_prompt_exact_schedule(set,verified_clip_count,teamattack1,teamattack2) ||
+        !marvel_team_prompt_clip_ok(set,prompt->anim) || prompt->frame != 0)
+        return MARVEL_TEAM_PROMPT_UNSUPPORTED;
+    return MARVEL_TEAM_PROMPT_READY;
+}
+
 /* Player-owned private alternative. The caller must prove this is that
  * live Player's dedicated Animator and retain the same adopted metadata
  * throughout the call, with no teardown, rebind or reentry. Availability
@@ -86,11 +98,9 @@ static inline MarvelTeamPromptTickResult marvel_team_prompt_post_tick_adopted(
 {
     const MarvelTeamPromptTickResult gate = marvel_team_prompt_post_tick_gate(live);
     if (gate != MARVEL_TEAM_PROMPT_READY) return gate;
-    if (!prompt || !set || prompt->set != set)
-        return MARVEL_TEAM_PROMPT_UNBOUND;
-    if (!marvel_team_prompt_exact_schedule(set,verified_clip_count,teamattack1,teamattack2) ||
-        !marvel_team_prompt_clip_ok(set,prompt->anim) || prompt->frame != 0)
-        return MARVEL_TEAM_PROMPT_UNSUPPORTED;
+    const MarvelTeamPromptTickResult admitted = marvel_team_prompt_admit_adopted_animator(
+        prompt,set,verified_clip_count,teamattack1,teamattack2);
+    if (admitted != MARVEL_TEAM_PROMPT_READY) return admitted;
     return marvel_team_prompt_step_admitted(prompt,alpha,teamattack1,teamattack2,live,settings,dt);
 }
 #endif
