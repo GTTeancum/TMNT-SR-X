@@ -118,18 +118,22 @@ static inline MarvelTeamPromptTickResult marvel_team_prompt_owning_pack(
     return MARVEL_TEAM_PROMPT_READY;
 }
 
-static inline MarvelTeamPromptTickResult marvel_team_prompt_after_player_post_tick(
-    Animator *owner_animator, uint8_t *owner_alpha, const MarvelTeamPromptBinding *binding,
-    const MarvelTeamPromptRead *live, const MarvelTeamPromptSettings *settings, float dt)
+static inline MarvelTeamPromptTickResult marvel_team_prompt_post_tick_gate(
+    const MarvelTeamPromptRead *live)
 {
     if (!live || !isfinite(live->scene_freeze_duration))
         return MARVEL_TEAM_PROMPT_UNSUPPORTED;
-    /* The original skips the entire hold update in these cases. No
-     * prompt owner, pack or tick inputs are needed to preserve it. */
-    if (live->scene_freeze_duration > 0.0f || live->initiates_activation_freeze)
-        return MARVEL_TEAM_PROMPT_UNCHANGED;
-    const MarvelTeamPromptTickResult admitted = marvel_team_prompt_owning_pack(owner_animator, binding);
-    if (admitted != MARVEL_TEAM_PROMPT_READY) return admitted;
+    /* Retail skips the whole prompt update during freeze or activation freeze. */
+    return live->scene_freeze_duration > 0.0f || live->initiates_activation_freeze
+        ? MARVEL_TEAM_PROMPT_UNCHANGED : MARVEL_TEAM_PROMPT_READY;
+}
+
+/* Both owners use this one sequence, after the freeze gate and after
+ * authenticating the Animator, exact schedule and retained set. */
+static inline MarvelTeamPromptTickResult marvel_team_prompt_step_admitted(
+    Animator *owner_animator, uint8_t *owner_alpha, int32_t teamattack1, int32_t teamattack2,
+    const MarvelTeamPromptRead *live, const MarvelTeamPromptSettings *settings, float dt)
+{
     if (!owner_alpha || !isfinite(dt) || dt < 0.0f) return MARVEL_TEAM_PROMPT_UNSUPPORTED;
     if (!live->special_held || live->special_already_released || live->scene_player_count <= 1) {
         owner_animator->visible = false; /* not Animator.Stop */
@@ -150,7 +154,7 @@ static inline MarvelTeamPromptTickResult marvel_team_prompt_after_player_post_ti
         return MARVEL_TEAM_PROMPT_UNSUPPORTED;
     const bool restart = strcmp(set->strings + name_off, requested) != 0 || !owner_animator->visible;
     if (restart) {
-        const int32_t clip = solo_wait_id ? binding->teamattack1 : binding->teamattack2;
+        const int32_t clip = solo_wait_id ? teamattack1 : teamattack2;
         owner_animator->visible = true;
         animatorSetAnim(owner_animator, clip);
         animatorReset(owner_animator);
@@ -161,6 +165,18 @@ static inline MarvelTeamPromptTickResult marvel_team_prompt_after_player_post_ti
     *owner_alpha = (uint8_t)(amount * 255.0f); /* FNA Color float alpha truncates */
     animatorTick(owner_animator, dt);
     return MARVEL_TEAM_PROMPT_ADVANCED;
+}
+
+static inline MarvelTeamPromptTickResult marvel_team_prompt_after_player_post_tick(
+    Animator *owner_animator, uint8_t *owner_alpha, const MarvelTeamPromptBinding *binding,
+    const MarvelTeamPromptRead *live, const MarvelTeamPromptSettings *settings, float dt)
+{
+    const MarvelTeamPromptTickResult gate = marvel_team_prompt_post_tick_gate(live);
+    if (gate != MARVEL_TEAM_PROMPT_READY) return gate;
+    const MarvelTeamPromptTickResult admitted = marvel_team_prompt_owning_pack(owner_animator,binding);
+    if (admitted != MARVEL_TEAM_PROMPT_READY) return admitted;
+    return marvel_team_prompt_step_admitted(owner_animator,owner_alpha,binding->teamattack1,
+                                           binding->teamattack2,live,settings,dt);
 }
 
 typedef struct {

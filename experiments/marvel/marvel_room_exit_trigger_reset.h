@@ -158,22 +158,26 @@ typedef enum {
     MARVEL_ROOM_EXIT_ENABLED_COMPLETE
 } MarvelRoomExitEnabledResult;
 
+typedef bool (*MarvelRoomExitReadActiveScene)(void *,bool *);
+typedef bool (*MarvelRoomExitInvalidateBody)(void *,MarvelBodyPairItem *);
+
 typedef struct {
     void *ctx;
     /* Success with false proves that there is no active Scene. Failure
      * cannot be treated as that case. */
-    bool (*read_active_scene)(void *,bool *);
+    MarvelRoomExitReadActiveScene read_active_scene;
     /* Observe the live manager and gate for each actual call separately.
      * First use its existing body invalidator and real typed membership.
      * Then reread the manager and this captured body's current owner for
      * the existing attack invalidator. Never re-resolve door attachment. */
-    bool (*invalidate_body)(void *,MarvelBodyPairItem *);
+    MarvelRoomExitInvalidateBody invalidate_body;
     bool (*invalidate_current_body_owner)(void *,MarvelBodyPairItem *);
     bool (*cleanup_children)(void *,MarvelBodyPairItem *);
 } MarvelRoomExitEnabledOps;
 
 /* RigidBody.Enabled for the door's captured physical pair, which the
- * caller must retain through every effect, even if no longer attached.
+ * caller must retain, with the same pair-to-body binding, through every
+ * effect, even if no longer attached.
  * Same value is still a write. Do not drain caches, retry an incomplete
  * setter or route to stock Character storage. */
 static inline MarvelRoomExitEnabledResult marvel_room_exit_body_set_enabled(
@@ -200,5 +204,69 @@ static inline MarvelRoomExitEnabledResult marvel_room_exit_body_set_enabled(
     }
     body->enabled = value;
     return MARVEL_ROOM_EXIT_ENABLED_COMPLETE;
+}
+
+typedef enum {
+    MARVEL_ROOM_EXIT_DESTROY_UNAVAILABLE,
+    MARVEL_ROOM_EXIT_DESTROY_INCOMPLETE,
+    MARVEL_ROOM_EXIT_DESTROY_COMPLETE
+} MarvelRoomExitDestroyResult;
+
+typedef struct {
+    void *ctx;
+    MarvelRoomExitReadActiveScene read_active_scene;
+    MarvelRoomExitInvalidateBody invalidate_body;
+    /* Plain Owner=null on this exact captured body. Not door attachment
+     * clearing, actor invalidation, disabling, link cleanup or free. */
+    bool (*clear_captured_owner)(void *,MarvelBodyPairItem *);
+} MarvelRoomExitBodyDestroyOps;
+
+/* Keep the same body/owner storage through Destroy and until real queue
+ * and pair-cache retirement; this operation does not reclaim storage. */
+static inline MarvelRoomExitDestroyResult marvel_room_exit_body_destroy(
+    const MarvelRoomExitBodyDestroyOps *ops, MarvelBodyPairItem *captured)
+{
+    if (!ops || !captured || !captured->body || !ops->read_active_scene ||
+        !ops->clear_captured_owner)
+        return MARVEL_ROOM_EXIT_DESTROY_UNAVAILABLE;
+    bool has_scene = false;
+    if (!ops->read_active_scene(ops->ctx,&has_scene) || (has_scene && !ops->invalidate_body))
+        return MARVEL_ROOM_EXIT_DESTROY_UNAVAILABLE;
+    if (has_scene && !ops->invalidate_body(ops->ctx,captured))
+        return MARVEL_ROOM_EXIT_DESTROY_INCOMPLETE;
+    return ops->clear_captured_owner(ops->ctx,captured) ? MARVEL_ROOM_EXIT_DESTROY_COMPLETE :
+                                                        MARVEL_ROOM_EXIT_DESTROY_INCOMPLETE;
+}
+
+typedef struct {
+    void *ctx;
+    /* The real nonvirtual GameObject2d.Uninit for the same door. */
+    bool (*uninit_game_object)(void *);
+    MarvelRoomExitReadBody read_body;
+    bool (*destroy_captured_body)(void *,MarvelSoloBody *);
+    /* Plain BodyComponent=null on the door after Destroy succeeds. Never
+     * use an equality check against the previously captured body. */
+    bool (*clear_attachment)(void *);
+} MarvelRoomExitUninitOps;
+
+static inline MarvelRoomExitDestroyResult marvel_room_exit_trigger_uninit(
+    const MarvelRoomExitUninitOps *ops)
+{
+    if (!ops || !ops->uninit_game_object || !ops->read_body ||
+        !ops->destroy_captured_body || !ops->clear_attachment)
+        return MARVEL_ROOM_EXIT_DESTROY_UNAVAILABLE;
+    if (!ops->uninit_game_object(ops->ctx))
+        return MARVEL_ROOM_EXIT_DESTROY_INCOMPLETE;
+    MarvelSoloBody *body = NULL;
+    if (!ops->read_body(ops->ctx,&body))
+        return MARVEL_ROOM_EXIT_DESTROY_INCOMPLETE;
+    if (!body)
+        return MARVEL_ROOM_EXIT_DESTROY_COMPLETE;
+    body = NULL;
+    if (!ops->read_body(ops->ctx,&body) || !body ||
+        !ops->destroy_captured_body(ops->ctx,body) ||
+        !ops->clear_attachment(ops->ctx))
+        return MARVEL_ROOM_EXIT_DESTROY_INCOMPLETE;
+    return MARVEL_ROOM_EXIT_DESTROY_COMPLETE;
 }
 #endif

@@ -74,4 +74,23 @@ static inline bool marvel_team_prompt_reset_adopted(Animator *prompt, const Anim
     *palette_row = 0;
     return true;
 }
+
+/* Player-owned private alternative. The caller must prove this is that
+ * live Player's dedicated Animator and retain the same adopted metadata
+ * throughout the call, with no teardown, rebind or reentry. Availability
+ * of texture sheets affects draw only, never the logical prompt clock. */
+static inline MarvelTeamPromptTickResult marvel_team_prompt_post_tick_adopted(
+    Animator *prompt, const AnimSet *set, uint32_t verified_clip_count,
+    int32_t teamattack1, int32_t teamattack2, uint8_t *alpha,
+    const MarvelTeamPromptRead *live, const MarvelTeamPromptSettings *settings, float dt)
+{
+    const MarvelTeamPromptTickResult gate = marvel_team_prompt_post_tick_gate(live);
+    if (gate != MARVEL_TEAM_PROMPT_READY) return gate;
+    if (!prompt || !set || prompt->set != set)
+        return MARVEL_TEAM_PROMPT_UNBOUND;
+    if (!marvel_team_prompt_exact_schedule(set,verified_clip_count,teamattack1,teamattack2) ||
+        !marvel_team_prompt_clip_ok(set,prompt->anim) || prompt->frame != 0)
+        return MARVEL_TEAM_PROMPT_UNSUPPORTED;
+    return marvel_team_prompt_step_admitted(prompt,alpha,teamattack1,teamattack2,live,settings,dt);
+}
 #endif
