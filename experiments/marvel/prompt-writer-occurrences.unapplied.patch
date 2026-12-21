@@ -1,0 +1,102 @@
+# Unapplied opt-in preparation patch for the pinned stock pack_anim writer.
+# Product must use fresh staging and own the effective occurrence provider.
+# Rows carry clip, local frame, variant, texture ordinal and actual identity,
+# then image index, first piece, count, exact native piece tuples.
+# No wire-format change. Final Xbox staging and runtime mount remain separate.
+diff --git a/tools/pack_anims.py b/tools/pack_anims.py
+--- a/tools/pack_anims.py
++++ b/tools/pack_anims.py
+@@ -94,13 +94,28 @@
+ 
+ 
+-def pack_set(doc, content_dir, romfs_dir, out_rel, tex_cache, effects=False, keep=None):
+-    """Packs a set to romfs_dir/out_rel and its sheets.
+-    keep: the animations (lowercase names) a level's copy of a set is for: the others' frames go on sheets after
+-    theirs, flagged TANM_ANIM_APART (loaded only if they're ever drawn)."""
+-    src_dir = os.path.dirname(os.path.join(content_dir, doc["source"]))
+-    textures = []
+-    for name in doc["textures"]:
+-        path = os.path.join(src_dir, name + ".zxnb")
+-        if path not in tex_cache:
++def pack_set(doc, content_dir, romfs_dir, out_rel, tex_cache, effects=False, keep=None,
++             product_texture=None, product_publish=None):
++    """Packs a set to romfs_dir/out_rel and its sheets.
++    keep: the animations (lowercase names) a level's copy of a set is for: the others' frames go on sheets after
++    theirs, flagged TANM_ANIM_APART (loaded only if they're ever drawn)."""
++    strict = product_texture is not None or product_publish is not None
++    if strict and (not callable(product_texture) or not callable(product_publish) or
++                   keep is not None or doc["palette"]):
++        raise ValueError("product trace requires full non-authored-palette packing and both providers")
++    src_dir = os.path.dirname(os.path.join(content_dir, doc["source"]))
++    textures = []
++    origins = []
++    for ordinal, name in enumerate(doc["textures"]):
++        path = os.path.join(src_dir, name + ".zxnb")
++        if strict:
++            # The provider returns the actual effective occurrence and its
++            # decoded pixels, not a guessed basename or the stock cache.
++            identity, pixels = product_texture(ordinal, name, path)
++            if identity is None or pixels is None:
++                raise ValueError(f"missing selected product texture occurrence {ordinal}")
++            origins.append(identity)
++            textures.append(pixels)
++            continue
++        if path not in tex_cache:
+             tex_cache.clear()  # atlases are big; keep only the current set's
+             tex_cache[path] = xnb.load_texture(path) if os.path.exists(path) else None
+@@ -109,6 +124,9 @@
+     if doc["palette"]:
+         palette, textures = load_palette(src_dir, doc, textures)
+-    base = max(1, doc["baseTextureCount"])
+-    variants = max(1, len(textures) // base)
++    if strict and (doc["baseTextureCount"] <= 0 or not textures or
++                   len(textures) % doc["baseTextureCount"]):
++        raise ValueError("unqualified product texture/variant table")
++    base = max(1, doc["baseTextureCount"])
++    variants = max(1, len(textures) // base)
+ 
+     frames = [fr for anim in doc["animations"] for fr in anim["frames"]]
+@@ -137,7 +155,13 @@
+                 fr = frames[fi]
+                 x, y, w, h = fr["rect"]
+-                ti = v * base + fr["tex"]
+-                tex = textures[ti] if ti < len(textures) else textures[0]
+-                pieces = []
++                ti = v * base + fr["tex"]
++                if strict and not (0 <= fr["tex"] < base and 0 <= ti < len(textures)):
++                    raise ValueError(f"unqualified product TextureID on frame {fi}, variant {v}")
++                tex = textures[ti] if ti < len(textures) else textures[0]
++                if strict and w > 0 and h > 0 and (
++                    x < 0 or y < 0 or x + w > tex.shape[1] or y + h > tex.shape[0]
++                ):
++                    raise ValueError(f"product frame crop exceeds selected texture on frame {fi}")
++                pieces = []
+                 if w > 0 and h > 0 and tex is not None:
+                     pieces = atlas.add(tex[y:y + h, x:x + w], round(fr["pos"][0]), round(fr["pos"][1]),
+@@ -238,7 +262,23 @@
+     out += strings.blob
+     os.makedirs(os.path.dirname(os.path.join(romfs_dir, out_rel)), exist_ok=True)
+-    with open(os.path.join(romfs_dir, out_rel), "wb") as f:
+-        f.write(out)
+-    return len(frames), len(atlas.unique), len(sheet_files), atlas.pixels()
++    with open(os.path.join(romfs_dir, out_rel), "wb") as f:
++        if f.write(out) != len(out) and strict:
++            raise OSError(f"short product animation write: {out_rel}")
++    if strict:
++        addresses = [(ai, local) for ai, anim in enumerate(doc["animations"])
++                     for local, _ in enumerate(anim["frames"])]
++        rows = []
++        for v in range(variants):
++            for fi, (ai, local) in enumerate(addresses):
++                image = v * len(frames) + fi
++                ti = v * base + frames[fi]["tex"]
++                first, count = frame_images[image]
++                native_pieces = tuple(pieces[first:first + count]) if count else ()
++                rows.append((ai, local, v, ti, origins[ti], image, first, count, native_pieces))
++        # In-memory observation after successful ANM close. Its owner must
++        # discard outputs on publish failure. This is not an Xbox mount claim.
++        if not product_publish(out_rel, tuple(sheet_files), tuple(rows)):
++            raise ValueError("product animation writer ledger was not accepted")
++    return len(frames), len(atlas.unique), len(sheet_files), atlas.pixels()
+ 
+ 
