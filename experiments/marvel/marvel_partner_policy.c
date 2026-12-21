@@ -124,6 +124,40 @@ bool marvel_partner_check_tap(const MarvelPartnerOps *o,MarvelPartnerIdentity ac
     return true;
 }
 
+MarvelPartnerSwapRefreshResult marvel_partner_refresh_live_swap_buffer(
+    const MarvelPartnerSwapRefreshOps *ops, MarvelPartnerIdentity actor)
+{
+    if (!ops || !actor || !ops->read_swap || !ops->borrow_live_timer)
+        return MARVEL_PARTNER_SWAP_REFRESH_UNAVAILABLE;
+
+    bool pressed;
+    if (!ops->read_swap(ops->ctx, actor, MARVEL_PARTNER_SWAP_JUST_PRESSED, &pressed))
+        return MARVEL_PARTNER_SWAP_REFRESH_INCOMPLETE;
+    if (!pressed) {
+        float *old_slot;
+        if (!ops->borrow_live_timer(ops->ctx, actor, SWAP_BACK_BUFFER, &old_slot) || !old_slot)
+            return MARVEL_PARTNER_SWAP_REFRESH_INCOMPLETE;
+        if (!(*old_slot>0.0f))
+            return MARVEL_PARTNER_SWAP_REFRESH_COMPLETE;
+
+        bool held;
+        if (!ops->read_swap(ops->ctx, actor, MARVEL_PARTNER_SWAP_HELD, &held))
+            return MARVEL_PARTNER_SWAP_REFRESH_INCOMPLETE;
+        if (!held)
+            return MARVEL_PARTNER_SWAP_REFRESH_COMPLETE;
+    }
+
+    /* The destination is captured before reading the current setting;
+       don't reuse the earlier post-aging read or reacquire after settings. */
+    float *destination;
+    float duration;
+    if (!ops->borrow_live_timer(ops->ctx, actor, SWAP_BACK_BUFFER, &destination) ||
+        !ops->read_duration || !ops->read_duration(ops->ctx, &duration) || !destination)
+        return MARVEL_PARTNER_SWAP_REFRESH_INCOMPLETE;
+    *destination=duration;
+    return MARVEL_PARTNER_SWAP_REFRESH_COMPLETE;
+}
+
 bool marvel_partner_refresh_buffer(float *buffer,bool press,bool held,float duration)
 {
     if (!buffer||!isfinite(*buffer)||!isfinite(duration)) return false;

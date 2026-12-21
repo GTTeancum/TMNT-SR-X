@@ -78,6 +78,36 @@ bool marvel_partner_is_active_player(MarvelPartnerActorView,MarvelPartnerSeatVie
 bool marvel_partner_ready(const MarvelPartnerOps *,MarvelPartnerIdentity actor,int index,bool *ready);
 bool marvel_partner_switch(const MarvelPartnerOps *,MarvelPartnerIdentity old_hero,int index,bool sound,MarvelTeamHelp);
 bool marvel_partner_check_tap(const MarvelPartnerOps *,MarvelPartnerIdentity actor,bool *taken);
+typedef enum {
+    MARVEL_PARTNER_SWAP_JUST_PRESSED,
+    MARVEL_PARTNER_SWAP_HELD
+} MarvelPartnerSwapRefreshQuery;
+
+typedef struct {
+    void *ctx;
+    /* Each successful call observes this actor's actual typed Swap action
+     * at this visit, preserving the respective Player query gates. */
+    bool (*read_swap)(void *, MarvelPartnerIdentity actor, MarvelPartnerSwapRefreshQuery, bool *);
+    /* Return the actual buffer slot from the actor's then-current storage.
+     * True with NULL is a known unusable slot, not a zero timer. Retain the
+     * final captured storage through the setting lookup and write. */
+    bool (*borrow_live_timer)(void *, MarvelPartnerIdentity actor, unsigned slot, float **);
+    bool (*read_duration)(void *, float *);
+} MarvelPartnerSwapRefreshOps;
+
+typedef enum {
+    MARVEL_PARTNER_SWAP_REFRESH_UNAVAILABLE,
+    MARVEL_PARTNER_SWAP_REFRESH_INCOMPLETE,
+    MARVEL_PARTNER_SWAP_REFRESH_COMPLETE
+} MarvelPartnerSwapRefreshResult;
+
+/* Isolated normal Team Swap refresh after the original cutscene/age gates;
+ * no decrement, timeout, release check, or participant creation. Retain the
+ * actual actor during the visit. Complete may mean no refresh. An attempted
+ * action query can have changed repeat state, so incomplete is not replayable. */
+MarvelPartnerSwapRefreshResult marvel_partner_refresh_live_swap_buffer(
+    const MarvelPartnerSwapRefreshOps *, MarvelPartnerIdentity actor);
+
 /* Existing BackBuffer updater owns the decrement and cutscene clear. This
  * extends only its Marvel-specific field after aging, using real pad levels. */
 bool marvel_partner_refresh_buffer(float *post_age_slot5,bool press_edge,bool held,float input_buffer_duration);
