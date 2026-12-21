@@ -1,5 +1,6 @@
 #include "player_stock_pad.h"
 #include <math.h>
+#include <string.h>
 
 static float square_length(float x,float y)
 {
@@ -62,5 +63,28 @@ bool marvel_player_stock_pad_actions(MarvelStockPad a,MarvelStockPadActions *r)
         .up=a.dpad_up&&!(a.suppressed_digital&u)?1.0f:0.0f,
         .down=a.dpad_down&&!(a.suppressed_digital&d)?1.0f:0.0f
     };
+    return true;
+}
+
+bool marvel_local_pad_family_from_observed_guid(int32_t logical_slot,
+    MarvelPadGuidObservation observation, const char *guid, size_t len,
+    MarvelLocalPadFamily *out)
+{
+    if (!out || logical_slot < 0 || logical_slot > 5)
+        return false;
+    if (observation != MARVEL_PAD_GUID_OBSERVED_STRING || !guid)
+        return false;
+
+    /* Instance String.Equals: a null receiver is not an observed nonmatch. */
+    MarvelLocalPadFamily family = MARVEL_PAD_FAMILY_XBOX;
+    if (len == 8) {
+        if (!memcmp(guid,"4c05c405",8) || !memcmp(guid,"4c05cc09",8))
+            family = MARVEL_PAD_FAMILY_PS4;
+        else if (!memcmp(guid,"4c05e60c",8))
+            family = MARVEL_PAD_FAMILY_PS5;
+        else if (!memcmp(guid,"7e050920",8))
+            family = MARVEL_PAD_FAMILY_SWITCH_PRO;
+    }
+    *out = family;
     return true;
 }
