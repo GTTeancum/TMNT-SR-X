@@ -1,0 +1,89 @@
+#ifndef MARVEL_LEVEL_STAGE_RETAINED_ADMISSION_H
+#define MARVEL_LEVEL_STAGE_RETAINED_ADMISSION_H
+
+#include "room-exit-load-slots.h"
+
+/* Exact immutable leases from one already-authorized Level writer
+ * transaction, not inferred from a runtime path or an untrusted digest.
+ * Product owns the expected Level, the room array and all backing bytes
+ * through publication/refusal. Room entries use the actual writer ordinal. */
+typedef struct MarvelExpectedStageLease {
+    const char *stage_path;
+    const void *bytes;
+    size_t size;
+} MarvelExpectedStageLease;
+
+typedef struct MarvelLevelStageAdmission {
+    MarvelRoomExitPreparedLevel expected_level;
+    const MarvelExpectedStageLease *expected_rooms;
+    size_t expected_room_count;
+    uint32_t native_room_limit;
+    uint8_t *exit_claims;
+    size_t exit_claims_size;
+    /* Initially zero. These borrow the actual Level allocation only. */
+    const void *admitted;
+    size_t admitted_size;
+} MarvelLevelStageAdmission;
+
+/* Call from the existing admitLevel before room file acquisition. The exact
+ * Level artifact must already have been joined by the writer to the retained
+ * Stage leases; this check does not create or authenticate that join. */
+static inline bool marvel_level_stage_admit_level(MarvelLevelStageAdmission *a,
+    const char *selected_path, const void *actual, size_t actual_size)
+{
+    if (!a || a->admitted || !a->expected_rooms || !a->expected_room_count ||
+        !marvel_room_exit_match_packed_level(&a->expected_level, selected_path,
+            actual, actual_size, a->native_room_limit, a->exit_claims,
+            a->exit_claims_size))
+        return false;
+
+    const LvlHeader *header = actual;
+    if (header->roomCount != a->expected_room_count)
+        return false;
+
+    /* match_packed_level preflights the full room table before this cast. */
+    const LvlRoom *rooms = (const LvlRoom *)((const uint8_t *)actual + header->roomsOffset);
+    for (uint32_t i = 0; i < header->roomCount; ++i) {
+        const MarvelExpectedStageLease *expected = &a->expected_rooms[i];
+        if (!expected->stage_path || !expected->stage_path[0] ||
+            !expected->bytes || !expected->size ||
+            !rooms[i].stagePath[0] ||
+            !memchr(rooms[i].stagePath, 0, sizeof rooms[i].stagePath) ||
+            strcmp(rooms[i].stagePath, expected->stage_path))
+            return false;
+    }
+
+    a->admitted = actual;
+    a->admitted_size = actual_size;
+    return true;
+}
+
+/* Call only for the one already-acquired buffer; do not open the path
+ * again. Require the same admitted Level, room ordinal, and borrowed path
+ * in its unchanged packed row before comparing the actual Stage bytes. */
+static inline bool marvel_level_stage_admit_room(const MarvelLevelStageAdmission *a,
+    const void *actual_level, size_t level_size, unsigned room, const char *path,
+    const void *stage, size_t stage_size)
+{
+    if (!a || !a->admitted || actual_level != a->admitted ||
+        level_size != a->admitted_size || room >= a->expected_room_count ||
+        !stage || !stage_size)
+        return false;
+    const LvlHeader *header = actual_level;
+    const LvlRoom *rooms = (const LvlRoom *)((const uint8_t *)actual_level + header->roomsOffset);
+    const MarvelExpectedStageLease *expected = &a->expected_rooms[room];
+    return path == rooms[room].stagePath && stage_size == expected->size &&
+           !memcmp(stage, expected->bytes, stage_size);
+}
+
+/* Existing revoke/refusal clears the borrow before Level memory can free.
+ * The product separately releases its expected leases when finished. */
+static inline void marvel_level_stage_revoke(MarvelLevelStageAdmission *a)
+{
+    if (a) {
+        a->admitted = NULL;
+        a->admitted_size = 0;
+    }
+}
+
+#endif
