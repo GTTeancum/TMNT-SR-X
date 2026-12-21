@@ -77,4 +77,45 @@ typedef enum {
 MarvelSpawnStatus marvel_spawn_participant(const MarvelSpawnRequest *request,
                                           const MarvelSpawnOps *ops);
 
+typedef enum {
+    MARVEL_SPAWN_OBS_UNAVAILABLE,
+    MARVEL_SPAWN_OBS_FALSE,
+    MARVEL_SPAWN_OBS_TRUE
+} MarvelSpawnObserved;
+
+typedef enum {
+    MARVEL_SPAWN_ATTEMPT_UNAVAILABLE,
+    MARVEL_SPAWN_ATTEMPT_UNCHANGED,
+    MARVEL_SPAWN_ATTEMPT_SET
+} MarvelSpawnAttemptDecision;
+
+/* Set-only AttemptedToSpawnPlayer decision for the owning Scene, after
+   its real SpawnPlayers visits and before removed-body cleanup. The
+   provider supplies the actual outer SpawnPlayer success OR, not an
+   inner pair status, and the actual Scene participant-key dictionary
+   (an existing empty body-list key still counts). The dictionary input
+   is unnecessary when successful is genuinely true. No scene read,
+   reset or native publication in this source decision. */
+static inline MarvelSpawnAttemptDecision marvel_spawn_attempt_latch_decision(
+    MarvelSpawnObserved initialized,MarvelSpawnObserved spawner_enabled,
+    MarvelSpawnObserved successful,MarvelSpawnObserved dictionary_nonempty)
+{
+    if (initialized==MARVEL_SPAWN_OBS_FALSE)
+        return MARVEL_SPAWN_ATTEMPT_UNCHANGED;
+    if (initialized!=MARVEL_SPAWN_OBS_TRUE)
+        return MARVEL_SPAWN_ATTEMPT_UNAVAILABLE;
+    if (spawner_enabled==MARVEL_SPAWN_OBS_FALSE)
+        return MARVEL_SPAWN_ATTEMPT_UNCHANGED;
+    if (spawner_enabled!=MARVEL_SPAWN_OBS_TRUE)
+        return MARVEL_SPAWN_ATTEMPT_UNAVAILABLE;
+    if (successful==MARVEL_SPAWN_OBS_TRUE)
+        return MARVEL_SPAWN_ATTEMPT_SET;
+    if (successful!=MARVEL_SPAWN_OBS_FALSE)
+        return MARVEL_SPAWN_ATTEMPT_UNAVAILABLE;
+    if (dictionary_nonempty==MARVEL_SPAWN_OBS_TRUE)
+        return MARVEL_SPAWN_ATTEMPT_SET;
+    return dictionary_nonempty==MARVEL_SPAWN_OBS_FALSE ? MARVEL_SPAWN_ATTEMPT_UNCHANGED :
+                                                        MARVEL_SPAWN_ATTEMPT_UNAVAILABLE;
+}
+
 #endif
