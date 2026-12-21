@@ -1,0 +1,94 @@
+# Draft only; source peer review, do not apply/run. The selected owner must
+# validate the full typed Scene from this exact captured extent separately
+# and independently identify the gameplay ContentManager's winning asset.
+# This Stage-art receipt reports a single real acquisition and closed export.
+# No secondary opens or source-asset output are added.
+diff --git a/tools/TMNTExtract/GameData.cs b/tools/TMNTExtract/GameData.cs
+--- a/tools/TMNTExtract/GameData.cs
++++ b/tools/TMNTExtract/GameData.cs
+@@ -19,4 +19,30 @@
+         return BinaryContentManager.Singleton.Load(ms);
+     }
+ 
++    // Selected Stage-art prep only: the managed reader sees the exact
++    // retained decompressed bytes. This is not a gameplay asset winner or
++    // a claim that the managed reader consumed an exact typed schema.
++    internal static (object Asset, ReadOnlyMemory<byte> Decoded) LoadPbnWithEvidence(string path, int maxDecoded)
++    {
++        if (maxDecoded <= 0)
++            throw new ArgumentOutOfRangeException(nameof(maxDecoded));
++        using var packed = File.OpenRead(path);
++        using var source = new DeflateStream(packed, CompressionMode.Decompress);
++        using var staging = new MemoryStream();
++        var chunk = new byte[Math.Min(maxDecoded, 65536)];
++        while (true)
++        {
++            int toRead = (int)Math.Min(chunk.Length, maxDecoded - staging.Length + 1);
++            int n = source.Read(chunk, 0, toRead);
++            if (n == 0)
++                break;
++            if (n > maxDecoded - staging.Length)
++                throw new InvalidDataException("selected Scene decoded extent exceeded");
++            staging.Write(chunk, 0, n);
++        }
++        var decoded = staging.ToArray();
++        using var view = new MemoryStream(decoded, writable: false);
++        return (BinaryContentManager.Singleton.Load(view), decoded);
++    }
++
+     // The name of the serializer a .pbn / .zpbn starts with (its type's ReadWriter, e.g.
+diff --git a/tools/TMNTExtract/StageExport.cs b/tools/TMNTExtract/StageExport.cs
+--- a/tools/TMNTExtract/StageExport.cs
++++ b/tools/TMNTExtract/StageExport.cs
+@@ -41,5 +41,34 @@
+ 
+-    public static void Export(string contentDir, string scenePath, string outPath)
+-    {
+-        var scene = GameData.LoadPbn(Path.Combine(contentDir, scenePath + ".zpbn"));
++    // Selected product's independent authored root/room receipt, not a path alias.
++    internal interface IStageArtSourceObserver
++    {
++        (object Occurrence, int MaxDecoded) Prepare(string selectedInput, string output);
++        // Synchronous and read-only: neither this Scene nor its input may
++        // be changed while producing the authored Stage-art export.
++        // CompleteRoom stages a receipt; refusal cannot undo closed output.
++        bool AcceptSource(object occurrence, Paris.Engine.Scene.Scene2d scene, ReadOnlyMemory<byte> decoded);
++        bool CompleteRoom(object occurrence, Paris.Engine.Scene.Scene2d scene, ReadOnlyMemory<byte> decoded,
++                          string output, ReadOnlyMemory<byte> emittedJson);
++    }
++
++    public static void Export(string contentDir, string scenePath, string outPath,
++                              IStageArtSourceObserver sourceObserver = null)
++    {
++        var sourcePath = Path.Combine(contentDir, scenePath + ".zpbn");
++        object scene;
++        object occurrence = null;
++        ReadOnlyMemory<byte> decoded = default;
++        if (sourceObserver == null)
++            scene = GameData.LoadPbn(sourcePath);
++        else
++        {
++            var plan = sourceObserver.Prepare(sourcePath, outPath);
++            occurrence = plan.Occurrence;
++            if (occurrence == null || plan.MaxDecoded <= 0)
++                throw new InvalidDataException("missing admitted Stage-art source");
++            (scene, decoded) = GameData.LoadPbnWithEvidence(sourcePath, plan.MaxDecoded);
++            if (scene is not Paris.Engine.Scene.Scene2d typed ||
++                !sourceObserver.AcceptSource(occurrence, typed, decoded))
++                throw new InvalidDataException("selected Stage-art Scene was not accepted");
++        }
+         var priorities = ((IEnumerable)Get(GameData.LoadPbn(Path.Combine(contentDir, "Global", "RenderPriorities.zpbn")), "Items"))
+@@ -187,3 +216,12 @@
+         Directory.CreateDirectory(Path.GetDirectoryName(outPath));
+-        File.WriteAllText(outPath, JsonSerializer.Serialize(doc, new JsonSerializerOptions { IncludeFields = true }));
++        var json = JsonSerializer.Serialize(doc, new JsonSerializerOptions { IncludeFields = true });
++        if (sourceObserver == null)
++            File.WriteAllText(outPath, json);
++        else
++        {
++            var emitted = System.Text.Encoding.UTF8.GetBytes(json);
++            File.WriteAllBytes(outPath, emitted);
++            if (!sourceObserver.CompleteRoom(occurrence, (Paris.Engine.Scene.Scene2d)scene, decoded, outPath, emitted))
++                throw new InvalidDataException("Stage-art output receipt was not accepted");
++        }
+         Console.WriteLine($"{scenePath}: {textures.Count} textures, {anims.Count} anims, {others.Count} other objects, {layers.Count} tile layers");
