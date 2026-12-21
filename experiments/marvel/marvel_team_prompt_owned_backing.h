@@ -6,6 +6,63 @@
 #include "marvel_team_prompt_frame_backing.h"
 #include "marvel_prompt_private_view.h"
 
+typedef struct {
+    const MarvelPromptPrivateView *owner;
+    void *ctx;
+    /* Resolve the exact currently installed slot in the already-held view.
+     * live_origin is observed from the live product owner, not echoed from
+     * the returned receipt. Both observations are non-reentrant and borrowed
+     * until this synchronous draw drains; this adapter mints no lifetime. */
+    bool (*read_live)(void *,const AnimSet *,unsigned,
+                      const MarvelPromptSheetInstallReceipt **,MarvelPromptSheetOrigin *);
+} MarvelTeamPromptLiveBacking;
+
+static inline bool marvel_team_prompt_live_sheet_matches(
+    const MarvelTeamPromptLiveBacking *live, const AnimSet *view,
+    unsigned sheet, const C3D_Tex *descriptor)
+{
+    if (!live || !live->owner || !live->owner->opened || !live->owner->metadata_lease ||
+        !live->read_live || view != &live->owner->view || !descriptor ||
+        marvel_prompt_sheet_ready_descriptor(view,sheet) != descriptor)
+        return false;
+    const MarvelPromptSheetInstallReceipt *receipt = NULL;
+    MarvelPromptSheetOrigin origin = {0};
+    return live->read_live(live->ctx,view,sheet,&receipt,&origin) &&
+        marvel_prompt_sheet_match_install(receipt,view,sheet,descriptor,origin);
+}
+
+/* Shape read for the existing frame/group/crop preflight. Do not call the
+ * lazy native sheet lookup, reload a source, or publish partial outputs. */
+static inline bool marvel_team_prompt_read_live_sheet(void *ctx, const AnimSet *view,
+    uint16_t sheet, MarvelTeamPromptSheetShape *out)
+{
+    if (!out)
+        return false;
+    const C3D_Tex *tex = marvel_prompt_sheet_ready_descriptor(view,sheet);
+    if (!marvel_team_prompt_live_sheet_matches(ctx,view,sheet,tex) || tex->filter != GPU_NEAREST)
+        return false;
+    MarvelTeamPromptSheetFormat format;
+    switch (tex->fmt) {
+    case GPU_RGBA8: case GPU_RGBA5551: format = MARVEL_PROMPT_SHEET_DIRECT; break;
+    case GPU_L4: format = MARVEL_PROMPT_SHEET_L4; break;
+    case GPU_L8: format = MARVEL_PROMPT_SHEET_L8; break;
+    default: return false;
+    }
+    *out = (MarvelTeamPromptSheetShape){tex->width,tex->height,format};
+    return true;
+}
+
+/* Callback for the final native draw. The frame preflight must already have
+ * checked all pieces of this same draw; the caller holds the same view pin
+ * and installs through flush. Validate the exact descriptor passed by the
+ * native submit wrapper, not a newly discovered or substituted texture. */
+static inline bool marvel_team_prompt_verify_live_draw_sheet(void *ctx, const AnimSet *view,
+    unsigned sheet, const C3D_Tex *descriptor)
+{
+    return marvel_team_prompt_live_sheet_matches(ctx,view,sheet,descriptor) &&
+        descriptor->filter == GPU_NEAREST;
+}
+
 /* Check the exact retained draw view before submitting any sprites. The
  * caller holds its real metadata pin and sheet installs through the eventual
  * synchronous draw/flush, and supplies a non-reentrant read-only sheet
