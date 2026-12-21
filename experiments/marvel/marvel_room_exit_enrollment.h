@@ -93,6 +93,7 @@ static inline bool marvel_room_exit_publish_enrollments(MarvelRoomExitEnrollment
     if (!level_loaded || !startup_accepted || !marvel_room_exit_enrollments_bounded(v) ||
         v->published || !expected || expected->level != v->level ||
         expected->level_generation != v->level_generation || expected->count != v->count ||
+        v->count != v->payload_count ||
         (expected->count ? (!expected->rows || !read_identity) : v->payload_count != 0))
         return false;
 
