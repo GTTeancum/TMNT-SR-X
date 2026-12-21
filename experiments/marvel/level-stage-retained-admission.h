@@ -25,6 +25,55 @@ typedef struct MarvelLevelStageAdmission {
     size_t admitted_size;
 } MarvelLevelStageAdmission;
 
+/* One flat-address overlap check without computing either end address.
+ * The owner supplies valid retained objects and string starts. */
+static inline bool marvel_level_stage_disjoint(const void *first, size_t first_size,
+                                               const void *second, size_t second_size)
+{
+    if (!first_size || !second_size)
+        return true;
+    if (!first || !second)
+        return false;
+    const uintptr_t a = (uintptr_t)first, b = (uintptr_t)second;
+    if (first_size - 1 > UINTPTR_MAX - a || second_size - 1 > UINTPTR_MAX - b)
+        return false;
+    return a < b ? b - a >= first_size : a - b >= second_size;
+}
+
+/* The exit preflight can write marks after comparing the Level bytes.
+ * Its entire exposed scratch span must be exclusive to the attempt. Do not
+ * permit those stores to change bytes or descriptors we subsequently trust. */
+static inline bool marvel_level_stage_scratch_isolated(const MarvelLevelStageAdmission *a,
+    const char *selected_path, const void *actual, size_t actual_size)
+{
+    const void *scratch = a->exit_claims;
+    const size_t bytes = a->exit_claims_size;
+    if (!bytes)
+        return true;
+    if (!scratch || !selected_path || !a->expected_level.selected_path ||
+        a->expected_room_count > SIZE_MAX / sizeof *a->expected_rooms ||
+        !marvel_level_stage_disjoint(scratch, bytes, a, sizeof *a) ||
+        !marvel_level_stage_disjoint(scratch, bytes, actual, actual_size) ||
+        !marvel_level_stage_disjoint(scratch, bytes, a->expected_level.decoded,
+                                     a->expected_level.decoded_size) ||
+        !marvel_level_stage_disjoint(scratch, bytes, a->expected_rooms,
+                                     a->expected_room_count * sizeof *a->expected_rooms) ||
+        !marvel_level_stage_disjoint(scratch, bytes, selected_path, strlen(selected_path) + 1) ||
+        !marvel_level_stage_disjoint(scratch, bytes, a->expected_level.selected_path,
+                                     strlen(a->expected_level.selected_path) + 1))
+        return false;
+
+    for (size_t i = 0; i < a->expected_room_count; ++i) {
+        const MarvelExpectedStageLease *room = &a->expected_rooms[i];
+        if (!room->stage_path ||
+            !marvel_level_stage_disjoint(scratch, bytes, room->stage_path,
+                                         strlen(room->stage_path) + 1) ||
+            !marvel_level_stage_disjoint(scratch, bytes, room->bytes, room->size))
+            return false;
+    }
+    return true;
+}
+
 /* Call from the existing admitLevel before room file acquisition. The exact
  * Level artifact must already have been joined by the writer to the retained
  * Stage leases; this check does not create or authenticate that join. */
@@ -32,6 +81,8 @@ static inline bool marvel_level_stage_admit_level(MarvelLevelStageAdmission *a,
     const char *selected_path, const void *actual, size_t actual_size)
 {
     if (!a || a->admitted || !a->expected_rooms || !a->expected_room_count ||
+        a->expected_room_count > a->native_room_limit ||
+        !marvel_level_stage_scratch_isolated(a, selected_path, actual, actual_size) ||
         !marvel_room_exit_match_packed_level(&a->expected_level, selected_path,
             actual, actual_size, a->native_room_limit, a->exit_claims,
             a->exit_claims_size))
