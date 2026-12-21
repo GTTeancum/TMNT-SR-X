@@ -103,4 +103,12 @@ MarvelCookedGameSettingsResult marvel_cooked_game_settings_read(
     MarvelCookedBytes,const MarvelCookedGameSettingsOps *,MarvelCookedStage01Globals *,
     MarvelCookedGameSettingsIssue *);
 
+/* Return the exact selected GameSettings prompt key only after a complete
+ * successful parse. The value may be authored empty. Caller supplies the
+ * already-authenticated effective settings bytes and keeps them alive.
+ * This does not pick a content pack or load/normalize the animation path.
+ * On failure the output is unchanged. */
+MarvelCookedGameSettingsResult marvel_cooked_game_settings_prompt_key(
+    MarvelCookedBytes,MarvelCookedBytes *,MarvelCookedGameSettingsIssue *);
+
 #endif

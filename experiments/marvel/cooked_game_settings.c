@@ -457,3 +457,44 @@ MarvelCookedGameSettingsResult marvel_cooked_game_settings_read(
     if(out) *out=r.core;
     return r.result;
 }
+
+typedef struct PromptKeyRead {
+    bool seen;
+    MarvelCookedBytes value;
+} PromptKeyRead;
+
+static bool read_prompt_key(void *ctx,const MarvelCookedGlobalField *field)
+{
+    PromptKeyRead *key=ctx;
+    if (field->list || strcmp(field->owner,"GameSettings") ||
+        strcmp(field->name,"SpecialHUDAnimationSet"))
+        return true;
+    if (key->seen || field->index || field->width!=1 ||
+        field->kind!=MARVEL_GLOBAL_STRING || field->wire_type.data ||
+        field->wire_type.size || !field->u.text[0].data)
+        return false;
+    key->seen=true;
+    key->value=field->u.text[0];
+    return true;
+}
+
+MarvelCookedGameSettingsResult marvel_cooked_game_settings_prompt_key(
+    MarvelCookedBytes data,MarvelCookedBytes *out,MarvelCookedGameSettingsIssue *issue)
+{
+    if (!out) {
+        if (issue) *issue=(MarvelCookedGameSettingsIssue){0};
+        return MARVEL_GAME_SETTINGS_REJECTED;
+    }
+    PromptKeyRead key={0};
+    const MarvelCookedGameSettingsOps ops={.ctx=&key,.field=read_prompt_key};
+    const MarvelCookedGameSettingsResult result=
+        marvel_cooked_game_settings_read(data,&ops,NULL,issue);
+    if (result!=MARVEL_GAME_SETTINGS_OK)
+        return result;
+    if (!key.seen) {
+        if (issue) issue->at=data.size;
+        return MARVEL_GAME_SETTINGS_REJECTED;
+    }
+    *out=key.value;
+    return MARVEL_GAME_SETTINGS_OK;
+}
