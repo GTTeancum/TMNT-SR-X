@@ -2,7 +2,8 @@
 # Product must use fresh staging and own the effective occurrence provider.
 # Rows carry clip, local frame, variant, texture ordinal and actual identity,
 # then image index, first piece, count, exact native piece tuples.
-# The publisher receives the selected sheet records and a separate ANM
+# The publisher receives selected sheet records with same-buffer native geometry
+# (width, height, format, decoded bytes), and a separate ANM
 # record (requested key, actual selected occurrence, written path, size and
 # digest). These records come from one exclusive fresh writer transaction.
 # No wire-format change. Xbox staging and runtime mount remain separate.
@@ -88,10 +89,10 @@ diff --git a/tools/pack_anims.py b/tools/pack_anims.py
          os.remove(old)
 -    sheet_files = atlas.write(romfs_dir, os.path.splitext(out_rel)[0])
 +    converted = {}
-+    def collect_converted_sheet(ordinal, rel, fmt, group, size, digest):
++    def collect_converted_sheet(ordinal, rel, fmt, group, size, digest, geometry):
 +        if ordinal in converted:
 +            raise ValueError(f"duplicate converted sheet ordinal {ordinal}")
-+        converted[ordinal] = ordinal, rel, fmt, group, size, digest
++        converted[ordinal] = ordinal, rel, fmt, group, size, digest, geometry
 +
 +    if strict:
 +        sheet_files = atlas.write(romfs_dir, os.path.splitext(out_rel)[0], collect_converted_sheet)
@@ -145,7 +146,7 @@ diff --git a/tools/sheets.py b/tools/sheets.py
 +    def write(self, romfs_dir, rel_prefix, completed_sheet=None):
          """Pack and convert sheets to <romfs_dir>/<rel_prefix>_<n>.t3x. Returns their romfs-relative paths."""
          for translucent in (False, True):
-@@ -517,6 +517,15 @@
+@@ -517,6 +517,26 @@
                          os.remove(png)
                      self.sheet_files.append(rel)
 -                    self.sheet_groups.append(0 if self.indexed else len(self.palettes) - 1 if index is not None
@@ -159,7 +160,18 @@ diff --git a/tools/sheets.py b/tools/sheets.py
 +                            encoded = stream.read((16 << 20) + 1)
 +                        if not 5 <= len(encoded) <= (16 << 20) or encoded.startswith((b"SCX1", b"SCZ1")):
 +                            raise ValueError(f"invalid selected plain T3X output: {rel}")
++                        # Same-byte T3X facts, not decoded pixels or canvas-only guesses.
++                        mode = {"rgba8": (0, 32), "rgba5551": (2, 16),
++                                "l8": (7, 8), "l4": (10, 4)}.get(fmt)
++                        w = 8 << (encoded[2] & 7)
++                        h = 8 << ((encoded[2] >> 3) & 7)
++                        header_end = 5 + 12 * int.from_bytes(encoded[:2], "little")
++                        if (mode is None or encoded[2] & 0xc0 or encoded[4] or
++                                encoded[3] != mode[0] or (h, w) != canvas.shape[:2] or
++                                header_end + 4 > len(encoded)):
++                            raise ValueError(f"selected T3X descriptor differs from converter request: {rel}")
++                        geometry = (w, h, mode[0], w * h * mode[1] // 8)
 +                        completed_sheet(first + i, rel, fmt, self.sheet_groups[-1],
-+                                        len(encoded), hashlib.sha256(encoded).digest())
++                                        len(encoded), hashlib.sha256(encoded).digest(), geometry)
          return self.sheet_files
  
