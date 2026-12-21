@@ -1,0 +1,39 @@
+# Unapplied product-only room writer observation.
+# The coordinator joins this exact room occurrence and output to the actual
+# Level room row after the full dependency transaction, not by filename.
+diff --git a/tools/pack_stages.py b/tools/pack_stages.py
+--- a/tools/pack_stages.py
++++ b/tools/pack_stages.py
+@@ -70,5 +70,11 @@
+-def pack_stage(doc, content_dir, romfs_dir, out_rel, anim_json_dir, intro):
++def pack_stage(doc, content_dir, romfs_dir, out_rel, anim_json_dir, intro, *,
++               room_output_observer=None):
++    if room_output_observer is not None:
++        # Same decoded source occurrence as the actual admitted writer input.
++        origin = room_output_observer.read_source(doc, out_rel)
++        if origin is None:
++            raise ValueError("stage lacks admitted source room occurrence")
+     priorities = doc["priorities"]
+     prio_index = {p["name"]: i for i, p in enumerate(priorities)}
+     default_prio = prio_index["Default"]
+     prio = lambda name: prio_index.get(name, default_prio)
+@@ -183,8 +189,18 @@
+     out += strings.blob
+     os.makedirs(os.path.dirname(os.path.join(romfs_dir, out_rel)), exist_ok=True)
++    payload = bytes(out) if room_output_observer is not None else out
+     with open(os.path.join(romfs_dir, out_rel), "wb") as f:
+-        f.write(out)
++        written = f.write(payload)
++        if room_output_observer is not None and written != len(payload):
++            raise OSError(f"short selected Stage write: {out_rel}")
+     pack_decor_sets(used, anim_json_dir, content_dir, romfs_dir)
++    if room_output_observer is not None:
++        # Stock dependency diagnostics are not acceptance. This is only
++        # provisional: actual sheet/decor receipts and the emitted Level
++        # room must be verified before publishing the product transaction.
++        if room_output_observer.record_stage(
++                origin, out_rel, payload, tuple(sheet_files), tuple(anim_sets)) is not True:
++            raise ValueError("stage output receipt was not accepted")
+     return len(sprites), len(anims), len(objects), len(sheet_files), atlas.pixels(), anim_sets
+ 
+ 
