@@ -36,6 +36,8 @@ typedef struct MarvelCookedStage01Globals {
     float default_attack_depth[2], default_vulnerability_depth[2], default_hurt_duration;
     MarvelCookedImpulse default_pushback;
     float attack_rising_input_buffer, input_back_buffer, in_combat_timer, combo_expiration_time;
+    /* Authored release-clock duration for Player's Special buffer only. */
+    float special_release_buffer_duration;
     float getup_invulnerability_duration, respawn_invulnerability_duration;
     float quick_hit_window, ko_duration_single, ko_duration_multi;
     float death_blink_duration, death_blink_interval, damage_critical_multiplier, damage_resist_multiplier;

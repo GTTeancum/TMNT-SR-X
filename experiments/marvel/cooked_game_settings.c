@@ -271,6 +271,7 @@ static void set_core(MarvelCookedStage01Globals *out,const MarvelCookedGlobalFie
     PAIR(DefaultAttackDepth,default_attack_depth) PAIR(DefaultVulnerabilityDepth,default_vulnerability_depth)
     F(DefaultHurtDuration,default_hurt_duration)
     F(AttackRisingInputBufferDuration,attack_rising_input_buffer) F(InputBackBufferDuration,input_back_buffer)
+    F(SpecialReleaseBufferDuration,special_release_buffer_duration)
     F(InCombatTimer,in_combat_timer) F(ComboExpirationTime,combo_expiration_time)
     F(PlayerGetUpInvulnerabilityDuration,getup_invulnerability_duration)
     F(PlayerRespawnInvulnerabilityDuration,respawn_invulnerability_duration)
