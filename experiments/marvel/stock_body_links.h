@@ -28,8 +28,11 @@ bool marvel_stock_body_link_sync(const MarvelStockBodyLinkOps *,const MarvelSolo
  * the Scene registry or a list of actor IDs. */
 typedef struct MarvelStockBodyLinkCleanupOps {
     void *ctx;
-    /* Borrow must distinguish known empty from unavailable. Keep list
-     * shape and child lifetimes fixed through end_children. */
+    /* Borrow must distinguish known empty from unavailable. Success supplies
+     * a nonnull list; end_children must still tolerate the exact returned
+     * pointer on any successful borrow, even if the view fails validation.
+     * Keep list shape and children fixed through end_children, and retain
+     * the parent pair/body through the later clear_current_children. */
     bool (*begin_children)(void *,MarvelBodyPairItem *,const MarvelBodyPairList **);
     void (*end_children)(void *,const MarvelBodyPairList *);
     /* Re-read the actual parent's link list and Clear once after iteration.

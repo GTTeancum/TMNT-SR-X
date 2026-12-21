@@ -1,7 +1,7 @@
 #ifndef MARVEL_ROOM_EXIT_TRIGGER_RESET_H
 #define MARVEL_ROOM_EXIT_TRIGGER_RESET_H
 #include <stddef.h>
-#include "stock_displacement.h"
+#include "stock_body_pairs.h"
 
 typedef enum {
     MARVEL_ROOM_EXIT_RESET_UNAVAILABLE,
@@ -150,5 +150,55 @@ static inline MarvelRoomExitPositionResult marvel_room_exit_trigger_set_position
         !marvel_stock_rigid_body_set_position(body,motion,effective))
         return MARVEL_ROOM_EXIT_POSITION_INCOMPLETE;
     return MARVEL_ROOM_EXIT_POSITION_COMPLETE;
+}
+
+typedef enum {
+    MARVEL_ROOM_EXIT_ENABLED_UNAVAILABLE,
+    MARVEL_ROOM_EXIT_ENABLED_INCOMPLETE,
+    MARVEL_ROOM_EXIT_ENABLED_COMPLETE
+} MarvelRoomExitEnabledResult;
+
+typedef struct {
+    void *ctx;
+    /* Success with false proves that there is no active Scene. Failure
+     * cannot be treated as that case. */
+    bool (*read_active_scene)(void *,bool *);
+    /* Observe the live manager and gate for each actual call separately.
+     * First use its existing body invalidator and real typed membership.
+     * Then reread the manager and this captured body's current owner for
+     * the existing attack invalidator. Never re-resolve door attachment. */
+    bool (*invalidate_body)(void *,MarvelBodyPairItem *);
+    bool (*invalidate_current_body_owner)(void *,MarvelBodyPairItem *);
+    bool (*cleanup_children)(void *,MarvelBodyPairItem *);
+} MarvelRoomExitEnabledOps;
+
+/* RigidBody.Enabled for the door's captured physical pair, which the
+ * caller must retain through every effect, even if no longer attached.
+ * Same value is still a write. Do not drain caches, retry an incomplete
+ * setter or route to stock Character storage. */
+static inline MarvelRoomExitEnabledResult marvel_room_exit_body_set_enabled(
+    const MarvelRoomExitEnabledOps *ops, MarvelBodyPairItem *pair, bool value)
+{
+    if (!ops || !pair || !pair->body || !ops->read_active_scene ||
+        (!value && !ops->cleanup_children))
+        return MARVEL_ROOM_EXIT_ENABLED_UNAVAILABLE;
+    MarvelSoloBody *const body = pair->body;
+    bool has_scene = false;
+    if (!ops->read_active_scene(ops->ctx,&has_scene))
+        return MARVEL_ROOM_EXIT_ENABLED_UNAVAILABLE;
+    if (has_scene) {
+        if (!ops->invalidate_body || !ops->invalidate_current_body_owner)
+            return MARVEL_ROOM_EXIT_ENABLED_UNAVAILABLE;
+        if (!ops->invalidate_body(ops->ctx,pair) ||
+            !ops->invalidate_current_body_owner(ops->ctx,pair))
+            return MARVEL_ROOM_EXIT_ENABLED_INCOMPLETE;
+    }
+    if (!value) {
+        body->terrain_collision = (MarvelRingPoint){0};
+        if (!ops->cleanup_children(ops->ctx,pair))
+            return MARVEL_ROOM_EXIT_ENABLED_INCOMPLETE;
+    }
+    body->enabled = value;
+    return MARVEL_ROOM_EXIT_ENABLED_COMPLETE;
 }
 #endif
