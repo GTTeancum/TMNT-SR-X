@@ -77,13 +77,28 @@ bool marvel_cooked_cosmic_ghost_rider_template_read(MarvelCookedBytes,
 typedef struct {
     int32_t x, y, width, height; /* authored local Trigger.Zone, not ZoneAtWorldPos */
     bool trigger_once;
+    size_t target_count;
 } MarvelCookedRoomExitTrigger;
 
+typedef struct {
+    MarvelCookedGuid serialized_index, serialized_value;
+} MarvelCookedRoomExitTarget;
+
 /* prefix and tail must come from the same authenticated loaded object row.
- * Stages the local box and once flag through the full typed payload. Does
+ * Stages local box, once flag and target count through the full typed payload. Does
  * not infer a live pose from the packed Level or register a body. */
 bool marvel_cooked_room_exit_trigger_read(const MarvelCookedObjectPrefix *prefix,
                                           MarvelCookedReader *tail,
                                           MarvelCookedRoomExitTrigger *);
+
+
+/* Optional full ordered Targets projection from the very same typed row.
+ * The two GUIDs are cooked fields, not an already resolved scene handle.
+ * Supply caller-owned staging storage; discard it on any failure. Zero
+ * count is valid and can use NULL storage. The routine never allocates or
+ * resolves a live target. Cursor and main output commit only at exact EOF. */
+bool marvel_cooked_room_exit_trigger_read_targets(const MarvelCookedObjectPrefix *prefix,
+    MarvelCookedReader *tail, MarvelCookedRoomExitTrigger *out,
+    MarvelCookedRoomExitTarget *staged_targets, size_t staged_capacity);
 
 #endif

@@ -603,14 +603,43 @@ bool marvel_cooked_stage01_role_read(MarvelCookedReader *reader, MarvelCookedSta
 
 typedef struct {
     MarvelCookedRoomExitTrigger value;
-    bool have_zone, have_once;
+    MarvelCookedRoomExitTarget *staged_targets;
+    MarvelCookedRoomExitTarget current;
+    size_t staged_capacity, next_target;
+    bool have_zone, have_once, have_targets, have_index, keep_targets;
 } RoomExitTriggerRead;
 
 static bool room_exit_trigger_field(void *ctx, const MarvelCookedRoleField *f)
 {
     RoomExitTriggerRead *s = ctx;
+    if (f->depth == 1 && !strcmp(f->list[0],"Targets")) {
+        if (!s->have_targets || s->next_target >= s->value.target_count ||
+            f->index[0] != s->next_target || strcmp(f->owner,"GameObjectHandle") ||
+            f->kind != MARVEL_ROLE_GUID || f->width != 1)
+            return false;
+        if (!strcmp(f->name,"Index") && !s->have_index) {
+            s->current.serialized_index = f->value.guid[0];
+            s->have_index = true;
+        } else if (!strcmp(f->name,"Value") && s->have_index) {
+            s->current.serialized_value = f->value.guid[0];
+            if (s->keep_targets)
+                s->staged_targets[s->next_target] = s->current;
+            ++s->next_target;
+            s->have_index = false;
+        } else {
+            return false;
+        }
+        return true;
+    }
     if (f->depth || strcmp(f->owner,"Trigger")) return true;
-    if (!strcmp(f->name,"Zone")) {
+    if (!strcmp(f->name,"Targets")) {
+        if (s->have_targets || f->kind != MARVEL_ROLE_LIST_COUNT ||
+            (s->keep_targets && (f->value.count > s->staged_capacity ||
+                                 (f->value.count && !s->staged_targets))))
+            return false;
+        s->value.target_count = f->value.count;
+        s->have_targets = true;
+    } else if (!strcmp(f->name,"Zone")) {
         if (s->have_zone || f->kind != MARVEL_ROLE_I32 || f->width != 4)
             return false;
         s->value.x = f->value.intv[0];
@@ -627,20 +656,36 @@ static bool room_exit_trigger_field(void *ctx, const MarvelCookedRoleField *f)
     return true;
 }
 
-bool marvel_cooked_room_exit_trigger_read(const MarvelCookedObjectPrefix *prefix,
-                                          MarvelCookedReader *tail,
-                                          MarvelCookedRoomExitTrigger *out)
+static bool room_exit_trigger_read(const MarvelCookedObjectPrefix *prefix,
+    MarvelCookedReader *tail, MarvelCookedRoomExitTrigger *out, RoomExitTriggerRead *staged)
 {
     if (!prefix || !tail || !out ||
         marvel_cooked_stage01_role_type(prefix->reader_name) != MARVEL_COOKED_STAGE_ROOM_EXIT)
         return false;
-    RoomExitTriggerRead staged = {0};
     MarvelCookedReader r = *tail;
     if (!marvel_cooked_stage01_role_read(&r,MARVEL_COOKED_STAGE_ROOM_EXIT,
-                                       room_exit_trigger_field,&staged) ||
-        !staged.have_zone || !staged.have_once)
+                                       room_exit_trigger_field,staged) ||
+        !staged->have_zone || !staged->have_once || !staged->have_targets || staged->have_index ||
+        staged->next_target != staged->value.target_count)
         return false;
-    *out = staged.value;
+    *out = staged->value;
     *tail = r;
     return true;
+}
+
+bool marvel_cooked_room_exit_trigger_read(const MarvelCookedObjectPrefix *prefix,
+                                          MarvelCookedReader *tail,
+                                          MarvelCookedRoomExitTrigger *out)
+{
+    RoomExitTriggerRead staged = {0};
+    return room_exit_trigger_read(prefix,tail,out,&staged);
+}
+
+bool marvel_cooked_room_exit_trigger_read_targets(const MarvelCookedObjectPrefix *prefix,
+    MarvelCookedReader *tail, MarvelCookedRoomExitTrigger *out,
+    MarvelCookedRoomExitTarget *staged_targets, size_t staged_capacity)
+{
+    RoomExitTriggerRead staged = {.staged_targets=staged_targets,.staged_capacity=staged_capacity,
+                                  .keep_targets=true};
+    return room_exit_trigger_read(prefix,tail,out,&staged);
 }
