@@ -39,6 +39,8 @@ typedef struct {
     bool (*read_current_stage)(void *, uint64_t *stage_data);
     /* Actual typed IsPrologue property for the second live StageData result. */
     bool (*read_stage_is_prologue)(void *, uint64_t stage_data, bool *is_prologue);
+    /* Stores the exact signed raw HeroInfo.MaxHP; no clamp or HP side effect. */
+    bool (*write_raw_hero_maximum)(void *, MarvelHeroIdentity record, int32_t);
 } MarvelNativeHealthProvider;
 
 /* Signature matches MarvelPlayerHealthResetOps' callback slots. */
@@ -65,5 +67,18 @@ bool marvel_native_health_read_installed_hp(void *provider, MarvelHeroIdentity a
 /* Normal fixed PlayerHealthStat HP property only, on the supplied real
    receiver. No default write, health notification, damage, or retry. */
 bool marvel_native_health_set_fixed_hp(void *provider, MarvelHealthStatIdentity receiver, int32_t);
+
+
+/* Maximum reads select the same actual bound owner as HP, independently
+   of any prior HP read. A borrowed fixed record need only stay live for
+   its immediate raw getter; output is unchanged if ownership fails. */
+bool marvel_native_health_read_maximum(void *provider, MarvelHealthStatIdentity receiver, int32_t *);
+bool marvel_native_health_read_installed_maximum(void *provider, MarvelHeroIdentity actor, int32_t *);
+
+/* Fixed PlayerHealthStat.MaxHP only. Receiver/participant lifetime must
+   stay valid across all callbacks. False may follow a completed raw maximum
+   write; do not retry, roll back or fall back on false unless the actual owner
+   independently proves no mutation. No default mutation or health events. */
+bool marvel_native_health_set_fixed_maximum(void *provider, MarvelHealthStatIdentity receiver, int32_t);
 
 #endif

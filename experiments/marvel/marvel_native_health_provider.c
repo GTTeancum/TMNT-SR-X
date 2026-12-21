@@ -143,3 +143,61 @@ bool marvel_native_health_set_minimum(void *provider, MarvelHealthStatIdentity s
            fixed_hp_reader(ops, view.owner.fixed_slot, &unchanged_hp) &&
            fixed_hp_writer(ops, view.owner.fixed_slot, stat, NULL, unchanged_hp);
 }
+
+bool marvel_native_health_read_maximum(void *provider, MarvelHealthStatIdentity receiver,
+                                        int32_t *out)
+{
+    const MarvelNativeHealthProvider *ops = provider;
+    MarvelNativeHealthView view;
+    if (!ops || !receiver || !out || !ops->resolve_stat ||
+        !ops->resolve_stat(ops->ctx, receiver, &view))
+        return false;
+    if (view.kind == MARVEL_HEALTH_REAL_DEFAULT) {
+        const Character *c = view.owner.default_actor_cells;
+        if (!c || c->obj.kind != OBJ_PLAYER)
+            return false;
+        *out = c->maxHP;
+        return true;
+    }
+    MarvelHeroIdentity record = 0;
+    int32_t maximum;
+    if (view.kind != MARVEL_HEALTH_FIXED_HERO || !view.owner.fixed_slot.seat ||
+        !ops->resolve_fixed_hero_record || !ops->read_raw_hero_maximum ||
+        !ops->resolve_fixed_hero_record(ops->ctx, view.owner.fixed_slot, &record) || !record ||
+        !ops->read_raw_hero_maximum(ops->ctx, record, &maximum))
+        return false;
+    *out = maximum;
+    return true;
+}
+
+bool marvel_native_health_read_installed_maximum(void *provider, MarvelHeroIdentity actor,
+                                                  int32_t *out)
+{
+    MarvelHealthStatIdentity installed = 0;
+    return out && marvel_native_health_get_attached(provider, actor, &installed) &&
+           marvel_native_health_read_maximum(provider, installed, out);
+}
+
+bool marvel_native_health_set_fixed_maximum(void *provider, MarvelHealthStatIdentity receiver,
+                                             int32_t requested)
+{
+    const MarvelNativeHealthProvider *ops = provider;
+    MarvelNativeHealthView view;
+    if (!ops || !receiver || !ops->resolve_stat || !ops->resolve_fixed_hero_record ||
+        !ops->write_raw_hero_maximum || !ops->read_raw_hero_hp ||
+        !ops->read_fixed_minimum || !ops->read_raw_hero_maximum || !ops->write_raw_hero_hp ||
+        !ops->read_current_stage || !ops->read_stage_is_prologue ||
+        !ops->resolve_stat(ops->ctx, receiver, &view) ||
+        view.kind != MARVEL_HEALTH_FIXED_HERO || !view.owner.fixed_slot.seat)
+        return false;
+
+    const MarvelHeroSlotRef fixed_slot = view.owner.fixed_slot;
+    MarvelHeroIdentity maximum_record = 0;
+    int32_t unchanged_hp;
+    /* HeroInfo.MaxHP stores the supplied signed value unchanged. Only then
+       do HP.get and HP.set run, acquiring the fixed roster record separately. */
+    return ops->resolve_fixed_hero_record(ops->ctx, fixed_slot, &maximum_record) &&
+           maximum_record && ops->write_raw_hero_maximum(ops->ctx, maximum_record, requested) &&
+           fixed_hp_reader(ops, fixed_slot, &unchanged_hp) &&
+           fixed_hp_writer(ops, fixed_slot, receiver, NULL, unchanged_hp);
+}
