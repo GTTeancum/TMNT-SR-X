@@ -1,4 +1,4 @@
-"""Prep-only Menu and Player action projections from one decoded PBN payload.
+"""Prep-only startup action-set list and Menu/Player projections.
 
 No file I/O, runtime ABI, or CLI. The caller owns verified content binding and
 raw-deflate decoding, and still has to verify the active input asset/remaps.
@@ -201,3 +201,20 @@ def project_player_team_actions(payload: bytes) -> tuple[PlayerTeamAction, ...]:
     if len(result) != len(_PLAYER_TEAM_ACTIONS):
         r.fail("missing Player team action")
     return tuple(result)
+
+
+def project_input_action_set_paths(payload: bytes) -> tuple[str, ...]:
+    """Read mount requests in their serialized order, including duplicates.
+
+    Return the authored Path strings, not normalized filenames or evidence
+    that any ActionSet was mounted or won runtime resolution.
+    """
+    r = _Reader(payload)
+    r.typed("InputActionSetList")
+    paths = []
+    for _ in range(r.count()):
+        r.typed("InputActionSetListItem")
+        paths.append(r.string())
+    if r.pos != len(r.data):
+        r.fail("unconsumed action-set list suffix")
+    return tuple(paths)
