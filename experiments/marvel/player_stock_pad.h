@@ -22,6 +22,12 @@ typedef struct MarvelStockPadActions {
  * direction guessed from last input. The normal player owns final gates,
  * sum, Y interpretation and normalization, via player_direction. */
 bool marvel_player_stock_pad_actions(MarvelStockPad a,MarvelStockPadActions *out);
+/* Normalize one exact SDL trigger sample through the original FNA
+ * Circular GamePad path at accepted-state publication, not while querying
+ * each action. This applies only the FNA deadzone, not the action's own
+ * deadzone and not the stock TMNT digital threshold. */
+float marvel_player_fna_sdl_trigger(int16_t sample);
+
 /* One already-selected trigger binding of the original InputManager.
  * Supply the current normalized accepted sample and the selected binding's
  * deadzone. A press-edge query also needs this controller's prior accepted

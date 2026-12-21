@@ -66,6 +66,19 @@ bool marvel_player_stock_pad_actions(MarvelStockPad a,MarvelStockPadActions *r)
     return true;
 }
 
+float marvel_player_fna_sdl_trigger(int16_t sample)
+{
+    const float fna_deadzone = 30.0f/255.0f;
+    const volatile float axis = (float)sample/32767.0f;
+    /* Circular-mode triggers exclude their own scalar deadzone. For
+       negative values the later [0,1] clamp also produces zero. */
+    if (axis<=fna_deadzone)
+        return 0.0f;
+    const volatile float outside = axis-fna_deadzone;
+    const float v = outside/(1.0f-fna_deadzone);
+    return v>1.0f ? 1.0f : v;
+}
+
 float marvel_player_trigger_value(float current,float previous,float deadzone,
                                   bool just_pressed,bool use_magnitude)
 {
