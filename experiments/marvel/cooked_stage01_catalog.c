@@ -166,7 +166,16 @@ bool marvel_cooked_room_exit_source_with_targets(const MarvelStage01TypedCatalog
     if (!count || count->kind!=MARVEL_ROLE_LIST_COUNT ||
         count->value.count>staged_capacity || (count->value.count&&!staged_targets))
         return false;
-    staged.target_count = count->value.count;
+    const MarvelCookedRoleField *zone = marvel_stage01_typed_scalar(c,a,"Trigger","Zone");
+    const MarvelCookedRoleField *once = marvel_stage01_typed_scalar(c,a,"Trigger","TriggerOnce");
+    if (!zone || zone->kind!=MARVEL_ROLE_I32 || zone->width!=4 ||
+        !once || once->kind!=MARVEL_ROLE_BOOL || once->width!=1)
+        return false;
+    staged.trigger = (MarvelCookedRoomExitTrigger){
+        .x=zone->value.intv[0],.y=zone->value.intv[1],
+        .width=zone->value.intv[2],.height=zone->value.intv[3],
+        .trigger_once=once->value.flag,.target_count=count->value.count
+    };
 
     size_t done = 0;
     bool have_index = false;
@@ -175,7 +184,7 @@ bool marvel_cooked_room_exit_source_with_targets(const MarvelStage01TypedCatalog
         const MarvelCookedRoleField *f = c->fields+a->first_field+i;
         if (f->depth!=1 || !f->list[0] || strcmp(f->list[0],"Targets"))
             continue;
-        if (done>=staged.target_count || f->index[0]!=done ||
+        if (done>=staged.trigger.target_count || f->index[0]!=done ||
             !f->owner || strcmp(f->owner,"GameObjectHandle") ||
             !f->name || f->kind!=MARVEL_ROLE_GUID || f->width!=1)
             return false;
@@ -190,7 +199,7 @@ bool marvel_cooked_room_exit_source_with_targets(const MarvelStage01TypedCatalog
             return false;
         }
     }
-    if (have_index || done!=staged.target_count)
+    if (have_index || done!=staged.trigger.target_count)
         return false;
     *out = staged;
     return true;

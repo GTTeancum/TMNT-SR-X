@@ -1,10 +1,11 @@
-"""Private prep for an optional Level writer receipt. No reader, wire format, or live owner.
+"""Private prep for an optional Level writer receipt. No file I/O, wire format, or live owner.
 
 Receive already-authenticated cooked occurrences from source_room_exit and
 the exact table rows already emitted by the stock writer. The writer
 owner supplies explicit storage limits and atomically publishes only
 with the successful decoded/compressed Level artifact.
 """
+from json import loads as _load_stage_art_json
 from struct import Struct
 from typing import NamedTuple
 
@@ -23,6 +24,8 @@ class RoomExitSource(NamedTuple):
     # Exact cooked slices, not LvlRoomExit's lowered room/entrance fields.
     target_entrance: bytes
     target_scene_path: bytes
+    local_zone: tuple[int, int, int, int]  # authored Trigger.Zone, never packed world bounds
+    trigger_once: bool
 
 
 class QualifiedRoomExit(NamedTuple):
@@ -36,6 +39,44 @@ def _bounded_integer(value, upper):
     return type(value) is int and 0 <= value <= upper
 
 
+class CompletedStageArt(NamedTuple):
+    level_conversion: str
+    source_ordinal: int
+    scene_occurrence: str
+    emitted_json: bytes
+
+
+class QualifiedStageArtInput(NamedTuple):
+    origin: CompletedStageArt
+    document: dict
+
+
+def prepare_stage_art_input(expected, actual, *, level_conversion,
+                            source_ordinal, scene_occurrence):
+    """Parse exactly one observed buffer after matching the held source receipt.
+
+    The caller independently attests the chosen actual authored room and
+    owns the retained closed selected writer output. Paths and reserialized
+    documents are never proof; this helper opens nothing and publishes nothing.
+    """
+    if (type(expected) is not CompletedStageArt or
+            type(level_conversion) is not str or not level_conversion or
+            type(expected.level_conversion) is not str or expected.level_conversion != level_conversion or
+            not _bounded_integer(source_ordinal, _I32_MAX) or
+            not _bounded_integer(expected.source_ordinal, _I32_MAX) or expected.source_ordinal != source_ordinal or
+            type(scene_occurrence) is not str or not scene_occurrence or
+            type(expected.scene_occurrence) is not str or expected.scene_occurrence != scene_occurrence or
+            type(expected.emitted_json) is not bytes or not expected.emitted_json or
+            type(actual) is not bytes or actual != expected.emitted_json):
+        raise ValueError("Stage-art input is not the admitted closed export for this room")
+    # Same UTF-8 decode as the stock text-file read; do not auto-detect UTF-16
+    # or reserialize the parsed document to establish its source identity.
+    document = _load_stage_art_json(actual.decode("utf-8"))
+    if type(document) is not dict:
+        raise ValueError("admitted Stage-art input is not a Stage document")
+    return QualifiedStageArtInput(expected, document)
+
+
 def _validate_origin(origin, cap):
     if type(origin) is not RoomExitSource or type(origin.scene_occurrence) is not str or not origin.scene_occurrence:
         raise ValueError("missing attested room-exit source occurrence")
@@ -46,6 +87,11 @@ def _validate_origin(origin, cap):
     if any(type(value) is not bytes or len(value) > _I32_MAX
            for value in (origin.target_entrance, origin.target_scene_path)):
         raise ValueError("missing or invalid cooked room-exit destination")
+    if (type(origin.trigger_once) is not bool or type(origin.local_zone) is not tuple or
+            len(origin.local_zone) != 4 or
+            any(type(value) is not int or not -0x80000000 <= value <= _I32_MAX
+                for value in origin.local_zone)):
+        raise ValueError("missing or invalid authored local room-exit trigger")
     if (not _bounded_integer(origin.source_ordinal, _I32_MAX) or
             type(origin.target_pairs) is not tuple or
             not _bounded_integer(origin.target_count, cap) or

@@ -61,7 +61,7 @@ bool marvel_cooked_room_exit_source(const MarvelStage01TypedCatalog *,
 
 typedef struct MarvelCookedRoomExitSourceWithTargets {
     MarvelCookedRoomExitSource source;
-    size_t target_count;
+    MarvelCookedRoomExitTrigger trigger; /* authored local box and once flag */
 } MarvelCookedRoomExitSourceWithTargets;
 
 /* Reads an already-accepted Scene row's ordered handle values;
