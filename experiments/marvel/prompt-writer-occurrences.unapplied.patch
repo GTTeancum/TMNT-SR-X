@@ -1,7 +1,8 @@
 # Unapplied opt-in preparation patch for the pinned stock pack_anim writer.
 # Product must use fresh staging and own the effective occurrence provider.
 # Rows carry clip, local frame, variant, texture ordinal and actual identity,
-# then image index, first piece, count, exact native piece tuples.
+# then image index, first piece, count, exact native piece tuples and the
+# separate selected writer-input crop and f32 origin before pack rounding.
 # The publisher receives selected sheet records with same-buffer native geometry
 # (width, height, format, decoded bytes), and a separate ANM
 # record (requested key, actual selected occurrence, written path, size and
@@ -55,7 +56,7 @@ diff --git a/tools/pack_anims.py b/tools/pack_anims.py
 +        if path not in tex_cache:
              tex_cache.clear()  # atlases are big; keep only the current set's
              tex_cache[path] = xnb.load_texture(path) if os.path.exists(path) else None
-@@ -109,6 +131,9 @@
+@@ -109,6 +131,18 @@
      if doc["palette"]:
          palette, textures = load_palette(src_dir, doc, textures)
 -    base = max(1, doc["baseTextureCount"])
@@ -67,7 +68,16 @@ diff --git a/tools/pack_anims.py b/tools/pack_anims.py
 +    variants = max(1, len(textures) // base)
  
      frames = [fr for anim in doc["animations"] for fr in anim["frames"]]
-@@ -137,7 +162,13 @@
++    authored_geometry = ()
++    if strict:
++        authored_geometry = []
++        for fr in frames:
++            crop, pos = tuple(fr["rect"]), tuple(fr["pos"])
++            if (len(crop) != 4 or any(type(v) is not int or not -(1 << 31) <= v < (1 << 31) for v in crop) or
++                    len(pos) != 2 or any(type(v) not in (int, float) or not math.isfinite(v) for v in pos)):
++                raise ValueError("invalid selected writer-input animation geometry")
++            authored_geometry.append((crop, struct.pack("<ff", *pos)))
+@@ -137,7 +171,13 @@
                  fr = frames[fi]
                  x, y, w, h = fr["rect"]
 -                ti = v * base + fr["tex"]
@@ -84,7 +94,7 @@ diff --git a/tools/pack_anims.py b/tools/pack_anims.py
 +                pieces = []
                  if w > 0 and h > 0 and tex is not None:
                      pieces = atlas.add(tex[y:y + h, x:x + w], round(fr["pos"][0]), round(fr["pos"][1]),
-@@ -157,5 +188,14 @@
+@@ -157,5 +197,14 @@
      for old in glob.glob(glob.escape(os.path.join(romfs_dir, os.path.splitext(out_rel)[0])) + "_[0-9]*.t3x"):
          os.remove(old)
 -    sheet_files = atlas.write(romfs_dir, os.path.splitext(out_rel)[0])
@@ -100,7 +110,7 @@ diff --git a/tools/pack_anims.py b/tools/pack_anims.py
 +        sheet_files = atlas.write(romfs_dir, os.path.splitext(out_rel)[0])
  
      strings = Strings()
-@@ -238,7 +278,32 @@
+@@ -238,7 +287,33 @@
      out += strings.blob
      os.makedirs(os.path.dirname(os.path.join(romfs_dir, out_rel)), exist_ok=True)
 -    with open(os.path.join(romfs_dir, out_rel), "wb") as f:
@@ -119,7 +129,8 @@ diff --git a/tools/pack_anims.py b/tools/pack_anims.py
 +                ti = v * base + frames[fi]["tex"]
 +                first, count = frame_images[image]
 +                native_pieces = tuple(pieces[first:first + count]) if count else ()
-+                rows.append((ai, local, v, ti, origins[ti], image, first, count, native_pieces))
++                rows.append((ai, local, v, ti, origins[ti], image, first, count, native_pieces,
++                             authored_geometry[fi]))
 +        # In-memory observation after successful ANM close. Its owner must
 +        # discard outputs on publish failure. This is not an Xbox mount claim.
 +        referenced = sorted({p[0] for p in pieces})
