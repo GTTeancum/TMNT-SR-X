@@ -55,4 +55,15 @@ bool marvel_native_health_prepare_pending_fixed_hp(const MarvelNativeHealthProvi
                                                    MarvelHeroSlotRef fixed_slot,
                                                    int32_t *pending_minimum);
 
+/* Typed live CurrentHP property and actor-to-installed-owner bridge.
+   Default reads the actual default actor cells, fixed reads its own
+   retained roster row. Absence or mismatch never falls back to an actor
+   scalar, its selected seat, or the already-freed adapter. */
+bool marvel_native_health_read_hp(void *provider, MarvelHealthStatIdentity receiver, int32_t *);
+bool marvel_native_health_read_installed_hp(void *provider, MarvelHeroIdentity actor, int32_t *);
+
+/* Normal fixed PlayerHealthStat HP property only, on the supplied real
+   receiver. No default write, health notification, damage, or retry. */
+bool marvel_native_health_set_fixed_hp(void *provider, MarvelHealthStatIdentity receiver, int32_t);
+
 #endif

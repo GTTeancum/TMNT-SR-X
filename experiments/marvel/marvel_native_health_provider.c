@@ -18,6 +18,36 @@ static bool fixed_hp_reader(const MarvelNativeHealthProvider *ops, MarvelHeroSlo
            ops->read_raw_hero_hp(ops->ctx, record, out);
 }
 
+bool marvel_native_health_read_hp(void *provider, MarvelHealthStatIdentity receiver, int32_t *out)
+{
+    const MarvelNativeHealthProvider *ops = provider;
+    MarvelNativeHealthView view;
+    if (!ops || !receiver || !out || !ops->resolve_stat ||
+        !ops->resolve_stat(ops->ctx, receiver, &view))
+        return false;
+    if (view.kind == MARVEL_HEALTH_REAL_DEFAULT) {
+        const Character *c = view.owner.default_actor_cells;
+        if (!c || c->obj.kind != OBJ_PLAYER)
+            return false;
+        *out = c->hp;
+        return true;
+    }
+    int32_t hp;
+    if (view.kind != MARVEL_HEALTH_FIXED_HERO || !view.owner.fixed_slot.seat ||
+        !ops->resolve_fixed_hero_record || !ops->read_raw_hero_hp ||
+        !fixed_hp_reader(ops, view.owner.fixed_slot, &hp))
+        return false;
+    *out = hp;
+    return true;
+}
+
+bool marvel_native_health_read_installed_hp(void *provider, MarvelHeroIdentity actor, int32_t *out)
+{
+    MarvelHealthStatIdentity installed = 0;
+    return out && marvel_native_health_get_attached(provider, actor, &installed) &&
+           marvel_native_health_read_hp(provider, installed, out);
+}
+
 static bool fixed_hp_writer(const MarvelNativeHealthProvider *ops, MarvelHeroSlotRef fixed_slot,
                             MarvelHealthStatIdentity installed, const int32_t *pending_minimum,
                             int32_t requested)
@@ -50,6 +80,20 @@ static bool fixed_hp_writer(const MarvelNativeHealthProvider *ops, MarvelHeroSlo
     const int32_t floor = marvel_fixed_hero_hp_floor(applied_min, has_stage, prologue);
     const int32_t capped = marvel_health_slot_clamp(requested, floor, max_hp);
     return ops->write_raw_hero_hp(context, record, capped);
+}
+
+bool marvel_native_health_set_fixed_hp(void *provider, MarvelHealthStatIdentity receiver,
+                                       int32_t requested)
+{
+    const MarvelNativeHealthProvider *ops = provider;
+    MarvelNativeHealthView view;
+    if (!ops || !receiver || !ops->resolve_stat || !ops->resolve_fixed_hero_record ||
+        !ops->read_fixed_minimum || !ops->read_raw_hero_maximum || !ops->write_raw_hero_hp ||
+        !ops->read_current_stage || !ops->read_stage_is_prologue ||
+        !ops->resolve_stat(ops->ctx, receiver, &view) ||
+        view.kind != MARVEL_HEALTH_FIXED_HERO || !view.owner.fixed_slot.seat)
+        return false;
+    return fixed_hp_writer(ops, view.owner.fixed_slot, receiver, NULL, requested);
 }
 
 bool marvel_native_health_prepare_pending_fixed_hp(const MarvelNativeHealthProvider *ops,
