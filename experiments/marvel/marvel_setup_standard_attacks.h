@@ -6,7 +6,7 @@
 typedef enum MarvelSetupStandardAttackResult {
     MARVEL_SETUP_STANDARD_UNAVAILABLE = 0,
     MARVEL_SETUP_STANDARD_NO_CHARACTER_INFO,
-    MARVEL_SETUP_STANDARD_READY_FOR_SCALARS
+    MARVEL_SETUP_STANDARD_READY_AFTER_FINISHER
 } MarvelSetupStandardAttackResult;
 
 typedef struct MarvelSetupStandardAttackOps {
@@ -28,13 +28,17 @@ typedef struct MarvelSetupStandardAttackOps {
     bool (*resolve_row_player_attack)(void *, MarvelSceneIdentity authored_row,
                                       MarvelSceneIdentity *);
     bool (*append_standard_attack)(void *, MarvelSceneIdentity receiver, MarvelSceneIdentity attack);
+    bool (*resolve_finisher_player_attack)(void *, MarvelSceneIdentity character_info,
+                                          MarvelSceneIdentity *);
+    bool (*write_finisher)(void *, MarvelSceneIdentity actor, MarvelSceneIdentity attack);
 } MarvelSetupStandardAttackOps;
 
 /* Only the base virtual method's prefix. Preserve prior work on failure.
  * The real actor, current catalog and actual attack records must be pinned
- * through the respective synchronous operations. A derived method still
+ * through their respective synchronous operations, including the retained
+ * positive-path CharacterInfo through the finisher step. A derived method still
  * runs its own verified suffix even when this base returns NO_CHARACTER_INFO.
- * Caller must not continue to scalar setup on UNAVAILABLE. */
+ * Caller must not continue to later scalars on UNAVAILABLE. */
 static inline MarvelSetupStandardAttackResult marvel_setup_standard_attacks(
     const MarvelSetupStandardAttackOps *o, MarvelSceneIdentity actor)
 {
@@ -58,14 +62,14 @@ static inline MarvelSetupStandardAttackResult marvel_setup_standard_attacks(
     if (!o->begin_enumerator(o->ctx, authored, &enumerator) || !enumerator)
         return MARVEL_SETUP_STANDARD_UNAVAILABLE;
 
-    MarvelSetupStandardAttackResult outcome = MARVEL_SETUP_STANDARD_UNAVAILABLE;
+    bool list_completed = false;
     for (;;) {
         bool more;
         MarvelSceneIdentity row, attack;
         if (!o->move_next || !o->move_next(o->ctx, enumerator, &more))
             break;
         if (!more) {
-            outcome = MARVEL_SETUP_STANDARD_READY_FOR_SCALARS;
+            list_completed = true;
             break;
         }
         if (!o->get_current || !o->get_current(o->ctx, enumerator, &row) ||
@@ -78,7 +82,17 @@ static inline MarvelSetupStandardAttackResult marvel_setup_standard_attacks(
     }
 
     o->dispose_enumerator(o->ctx, enumerator);
-    return outcome;
+    if (!list_completed)
+        return MARVEL_SETUP_STANDARD_UNAVAILABLE;
+
+    /* First scalar uses the earlier retained CharacterInfo, not the actor's
+     * latest cache. Successful null still writes the finisher slot. */
+    MarvelSceneIdentity finisher;
+    if (!o->resolve_finisher_player_attack ||
+        !o->resolve_finisher_player_attack(o->ctx, character_info, &finisher) ||
+        !o->write_finisher || !o->write_finisher(o->ctx, actor, finisher))
+        return MARVEL_SETUP_STANDARD_UNAVAILABLE;
+    return MARVEL_SETUP_STANDARD_READY_AFTER_FINISHER;
 }
 
 #endif
