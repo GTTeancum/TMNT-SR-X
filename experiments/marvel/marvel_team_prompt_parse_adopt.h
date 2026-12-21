@@ -33,4 +33,45 @@ static inline bool marvel_team_prompt_parse_adopt(AnimSet *out, void *blob, size
     return true;
 }
 
+
+/* Private dedicated Player prompt only. The Player must own these cells
+ * and retain the admitted AnimSet before and throughout any Animator use.
+ * Color RGB is white on this overlay; alpha, texture and palette are owner
+ * fields, not properties of the native Animator. No sheets or event
+ * callbacks are installed here. */
+static inline bool marvel_team_prompt_init_adopted(Animator *prompt, const AnimSet *set,
+    uint32_t verified_clip_count, int32_t teamattack1, int32_t teamattack2,
+    uint8_t *alpha, uint16_t *variant, int *palette_row)
+{
+    if (!prompt || prompt->set || !alpha || !variant || !palette_row ||
+        !marvel_team_prompt_exact_schedule(set,verified_clip_count,teamattack1,teamattack2))
+        return false;
+    animatorInit(prompt,set);
+    /* Retail marks entry into clip zero, then SetAnimationData leaves a
+     * zero delay. Safe to set the latch directly on this message-free set. */
+    prompt->justChangedFrame = true;
+    prompt->delay = 0.0f;
+    *alpha = UINT8_MAX;
+    *variant = 0;
+    *palette_row = 0;
+    return true;
+}
+
+/* At the genuine Player Reset site only, while the same dedicated Animator
+ * and metadata remain alive. Reset the current clip silently; do not
+ * rebind to the startup clip, hide it or simulate a first tick. */
+static inline bool marvel_team_prompt_reset_adopted(Animator *prompt, const AnimSet *set,
+    uint32_t verified_clip_count, int32_t teamattack1, int32_t teamattack2,
+    uint8_t *alpha, uint16_t *variant, int *palette_row)
+{
+    if (!prompt || !set || prompt->set != set || !alpha || !variant || !palette_row ||
+        !marvel_team_prompt_exact_schedule(set,verified_clip_count,teamattack1,teamattack2) ||
+        !marvel_team_prompt_clip_ok(set,prompt->anim))
+        return false;
+    animatorReset(prompt);
+    *alpha = UINT8_MAX;
+    *variant = 0;
+    *palette_row = 0;
+    return true;
+}
 #endif
