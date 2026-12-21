@@ -26,13 +26,24 @@ bool marvel_health_replace_with_fixed(MarvelHealthAttachment *attachment, uint64
 {
     MarvelHealthStatIdentity old;
     if (!checked_actor || !binding || binding->actor != checked_actor || !binding->own.seat ||
-        !ops || !ops->construct_fixed_and_reclamp_hp || !displaced ||
+        !ops || !ops->construct_fixed_and_reclamp_hp || !ops->release_uninstalled_fixed || !displaced ||
         !marvel_health_read_attachment(attachment, allocation_lifetime, &old))
         return false;
+
     MarvelHealthStatIdentity next = 0;
-    if (!ops->construct_fixed_and_reclamp_hp(ops->ctx, binding->own, &next) || !next || next == old ||
-        attachment->allocation_lifetime != allocation_lifetime || attachment->installed != old)
+    if (!ops->construct_fixed_and_reclamp_hp(ops->ctx, binding->own, &next))
         return false;
+    if (!next || next == old)
+        return false; /* Invalid provider did not return a new owned stat. */
+
+    if (attachment->allocation_lifetime != allocation_lifetime || attachment->installed != old) {
+        /* Ownership of the successful pending constructor still has to end.
+           Never touch an identity that has unexpectedly become installed. */
+        if (attachment->installed != next)
+            ops->release_uninstalled_fixed(ops->ctx, next);
+        return false;
+    }
+
     attachment->installed = next;
     *displaced = old;
     return true;

@@ -13,8 +13,13 @@ typedef struct {
 typedef struct {
     void *ctx;
     /* Real new PlayerHealthStat equivalent for this fixed slot. Constructor
-       reads and reclamps slot HP using the actual provider before returning. */
+       reads and reclamps slot HP. Success transfers one fresh uninstalled
+       reference; failure transfers no ownership and cleans pending storage.
+       Construction never publishes the returned reference itself. */
     bool (*construct_fixed_and_reclamp_hp)(void *, MarvelHeroSlotRef, MarvelHealthStatIdentity *);
+    /* Release a successfully constructed reference that could not be
+       published. Not Character.Uninit, displaced-stat cleanup, or HP rollback. */
+    void (*release_uninstalled_fixed)(void *, MarvelHealthStatIdentity);
 } MarvelHealthAttachOps;
 
 /* For the genuine new DamageTaker lifetime, using the allocator's already
@@ -27,7 +32,13 @@ bool marvel_health_read_attachment(const MarvelHealthAttachment *, uint64_t allo
 
 /* Used from MarvelFixedHeroOps.attach_native_health_owner. A real actor's
    borrowed identity is validated separately against this allocator record.
-   displaced is the old installed reference for the provider's lifetime owner. */
+   Keep attachment storage and ops alive throughout construction and release,
+   even if the observed generation or installed reference changes. The real
+   owner must serialize access and exclude reference/generation reuse or an
+   undetected change-away-and-back; these local checks do not prove that.
+   Output is separate storage and unchanged on failure. On success displaced is the old
+   installed reference for the provider's lifetime owner. On failure the
+   constructor's prior slot HP effects remain; do not replay or roll back. */
 bool marvel_health_replace_with_fixed(MarvelHealthAttachment *, uint64_t allocation_lifetime,
                                       MarvelHeroIdentity checked_actor, const MarvelFixedHeroBinding *,
                                       const MarvelHealthAttachOps *, MarvelHealthStatIdentity *displaced);
