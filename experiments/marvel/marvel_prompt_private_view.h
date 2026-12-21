@@ -116,13 +116,18 @@ typedef struct {
     const char *relative_path; /* bounded canonical pack-relative bytes */
     size_t path_size, t3x_size;
     uint8_t staged_digest[32];
+    /* Geometry from the exact converter buffer accepted by the same writer. */
+    uint16_t width, height;
+    GPU_TEXCOLOR format;
+    uint32_t decoded_size;
 } MarvelPromptSelectedSheet;
 
 typedef struct {
     void *ctx;
     /* Actual product mount owner: exact live accepted ANM/pin and sheet
      * ordinal, after any allowed remap. Returns its staged winner and
-     * reserved install generation; no path guessing or fallback. */
+     * reserved install generation, with geometry from that exact staged
+     * converter receipt; no path guessing, derivation or fallback. */
     bool (*read_selected)(void *,const AnimSet *,uint64_t,uint16_t,MarvelPromptSelectedSheet *);
     /* Check the existing loader's same buffer against the selected staged
      * digest under that live mount. Hash equality is not mount authority. */
@@ -159,6 +164,25 @@ static inline bool marvel_prompt_selected_relative(const char *path,size_t n)
     return true;
 }
 
+/* Same narrow formats as the selected converter writer. This checks
+ * the receipt's arithmetic only, not the mounted bytes or heap reserve. */
+static inline bool marvel_prompt_selected_geometry_ok(const MarvelPromptSelectedSheet *s)
+{
+    const uint32_t w = s->width, h = s->height;
+    if (w < 8 || h < 8 || w > 1024 || h > 1024 ||
+        (w & (w-1)) || (h & (h-1)))
+        return false;
+    uint32_t bpp;
+    switch (s->format) {
+    case GPU_RGBA8: bpp = 32; break;
+    case GPU_RGBA5551: bpp = 16; break;
+    case GPU_L8: bpp = 8; break;
+    case GPU_L4: bpp = 4; break;
+    default: return false;
+    }
+    return s->decoded_size == w * h * bpp / 8;
+}
+
 static inline bool marvel_prompt_verify_selected_source(void *opaque,const char *path,
     const void *blob,size_t size)
 {
@@ -172,7 +196,10 @@ static inline bool marvel_prompt_verify_selected_source(void *opaque,const char 
 static inline bool marvel_prompt_verify_selected_backing(void *opaque,const C3D_Tex *tex)
 {
     const MarvelPromptSelectedInstallCtx *c = opaque;
-    return c->ops->verify_selected_backing(c->ops->ctx,c->sheet,tex);
+    const MarvelPromptSelectedSheet *s = c->sheet;
+    return tex && tex->data && tex->width == s->width && tex->height == s->height &&
+        tex->fmt == s->format && tex->size == s->decoded_size && tex->filter == GPU_NEAREST &&
+        c->ops->verify_selected_backing(c->ops->ctx,s,tex);
 }
 
 /* Compose the existing synchronous loader and receipt capture; no second
@@ -217,7 +244,8 @@ static inline MarvelPromptPrivateInstallResult marvel_prompt_private_view_instal
         selected.path_size != (size_t)(end-name) ||
         !marvel_prompt_selected_relative(selected.relative_path,selected.path_size) ||
         memcmp(name,selected.relative_path,selected.path_size) || selected.t3x_size < 5 ||
-        !marvel_prompt_sheet_origin_available(selected.origin))
+        !marvel_prompt_sheet_origin_available(selected.origin) ||
+        !marvel_prompt_selected_geometry_ok(&selected))
         return MARVEL_PROMPT_INSTALL_UNQUALIFIED;
 
     MarvelPromptSelectedInstallCtx c = { ops, &selected };
