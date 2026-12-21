@@ -27,6 +27,9 @@ case "${AUDIO_BACKEND:-analog}" in
 esac
 flags=(-std=gnu11 -ffunction-sections -fdata-sections -fno-fast-math -Wno-unused-command-line-argument -DTMNX_XBOX)
 coop_usb_include=()
+if grep -Fxq 'arcade-enhanced' "$stage/.tmnt-xbox-stage"; then
+  flags+=(-DTMNX_ARCADE_ENHANCED)
+fi
 if grep -Fxq 'TMNT-RS-X staged engine local co-op' "$stage/.tmnt-xbox-stage"; then
   flags+=(-DTMNX_LOCAL_COOP)
   coop_usb_include=(-I"$lib/usb/libusbohci/inc" -I"$lib/usb/libusbohci_xbox" '-DUSBH_USE_EXTERNAL_CONFIG="usbh_config_xbox.h"')

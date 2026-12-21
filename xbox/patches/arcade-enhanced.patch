@@ -1,0 +1,62 @@
+--- a/source/game.c
++++ b/source/game.c
+@@ -2815,4 +2815,7 @@
+ 			gContextSwitching = gContextSwitched = false;
+ 			audioStopMusic(1.5f);
++			// Branch-scoped Arcade prototype: the native boss completion HUD has
++			// already finished. Do not enter the host episode's credits or successor.
++			if (!gStory) return 17;
+ 			readStageEnd(s->stageNumber, pl->pf->internalName);
+ 			// GameInfo.OnEndStage: the arcade's last level's achievements (ClassicCouch's needs more than one player),
+@@ -5386,4 +5389,12 @@
+ 	char* const* stagePaths;
+ 	int stageCount = stageFindAll(&stagePaths);
++	// Only this opt-in executable's Arcade mode uses the external scene.
++	// Keep the host stage key for the native Rocksteady audio and animation subsets.
++	const bool enhanced = !gStory;
++	static char* const enhancedPaths[] = { "stage/Stage_02/Scene1.stg" };
++	if (enhanced) {
++		stagePaths = enhancedPaths;
++		stageCount = 1;
++	}
+ #ifdef BOSS_TEST
+ 	char bossTestStage[16];
+@@ -5399,6 +5410,6 @@
+ 			playStoryIntro(top);
+ 	} else {
+-		stageIndex = findStageIndex(stagePaths, stageCount, "Stage_01/");
+-		playStoryIntro(top); // (a new arcade game: the story intro first)
++		stageIndex = enhanced ? 0 : findStageIndex(stagePaths, stageCount, "Stage_01/");
++		if (!enhanced) playStoryIntro(top); // (a new arcade game: the story intro first)
+ 	}
+ #endif
+@@ -5495,5 +5506,11 @@
+ 					snprintf(storyPath, sizeof(storyPath), "%.*s_story.lvl", (int)(strrchr(levelPath, '.') - levelPath),
+ 					         levelPath);
+-				blob = readLevel(gStory ? storyPath : levelPath, &levelThere);
++				const char* sourceLevel = enhanced ? "arc89/scene1.lvl" : gStory ? storyPath : levelPath;
++				blob = readLevel(sourceLevel, &levelThere);
++				if (enhanced && !blob) {
++					// Missing or malformed external data must not fall back to a stock episode.
++					levelThere = true;
++					snprintf(levelPath, sizeof(levelPath), "%s", sourceLevel);
++				}
+ 				blobSize = blob ? gReadLevelSize : 0;
+ 			}
+@@ -5524,5 +5541,5 @@
+ 					const char* n = strstr(stagePaths[stageIndex], "Stage_");
+ 					dataUseVideoMemory(false); // (the card's pictures go when it does)
+-					card = titleCardCreate(n ? atoi(n + 6) : 0, fontNamed);
++					card = enhanced ? NULL : titleCardCreate(n ? atoi(n + 6) : 0, fontNamed);
+ 					dataUseVideoMemory(true); // (the stage's, from here on)
+ 					titleCardShowOnBottom(card); // (its grey picture on the bottom screen for the stage)
+@@ -5998,4 +6015,9 @@
+ 			recFrameDone(scene, pl);
+ #endif
++			if (hudState == 17) {
++				frontendGameSwitched();
++				toTitle = quit = true;
++				continue;
++			}
+ 			if (hudState == 11) {
+ 				gArcadeSessionTime += scene->timeInStage; // (ApplyLevelEndArcadeStats)

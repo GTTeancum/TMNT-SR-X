@@ -67,7 +67,7 @@ def strip_array(values, dtype):
     return out + data + bytes(-len(data) % 4)
 
 
-def pack_stage(doc, content_dir, romfs_dir, out_rel, anim_json_dir, intro):
+def pack_stage(doc, content_dir, romfs_dir, out_rel, anim_json_dir, intro, *, texture_loader=None):
     priorities = doc["priorities"]
     prio_index = {p["name"]: i for i, p in enumerate(priorities)}
     default_prio = prio_index["Default"]
@@ -84,7 +84,7 @@ def pack_stage(doc, content_dir, romfs_dir, out_rel, anim_json_dir, intro):
             continue
         if t["texture"] not in textures:
             path = os.path.join(content_dir, t["texture"].replace("\\", os.sep) + ".zxnb")
-            textures[t["texture"]] = xnb.load_texture(path)
+            textures[t["texture"]] = texture_loader(t["texture"]) if texture_loader else xnb.load_texture(path)
         tex = textures[t["texture"]]
         x, y, w, h = crop
         if w == 0 or h == 0:  # the engine treats an empty crop as the whole texture

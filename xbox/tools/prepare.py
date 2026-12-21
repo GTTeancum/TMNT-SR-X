@@ -34,13 +34,19 @@ def main():
     p.add_argument("--root", type=Path, default=XBOX.parent, help="checkout containing source/ and include/")
     p.add_argument("--stage", type=Path, help="output directory for patched sources (default: verify only)")
     p.add_argument("--local-coop", action="store_true", help="apply the separate, opt-in Xbox local-play overlay")
+    p.add_argument("--arcade-enhanced", action="store_true", help="stage the separate 1989 Scene 1 Arcade experiment (requires local co-op)")
     a=p.parse_args()
+    if a.arcade_enhanced and not a.local_coop:
+        p.error("--arcade-enhanced requires --local-coop")
     rows=source_files(a.root.resolve())
     with tempfile.TemporaryDirectory(prefix="tmnt-engine-") as tmp:
         stage=Path(tmp)
         for rel, src in rows:
             q=stage / rel; q.parent.mkdir(parents=True, exist_ok=True); q.write_bytes(src.read_bytes())
         subprocess.run(["patch","--batch","--fuzz=0","--forward","-s","-p1","-i",str(XBOX / "patches/engine-platform.patch")],cwd=stage,check=True)
+        if a.arcade_enhanced:
+            subprocess.run(["patch","--batch","--fuzz=0","--forward","-s","-p1","-i",
+                            str(XBOX / "patches/arcade-enhanced.patch")],cwd=stage,check=True)
         if a.local_coop:
             subprocess.run(["patch","--batch","--fuzz=0","--forward","-s","-p1","-i",
                             str(XBOX / "patches/local-coop.patch")],cwd=stage,check=True)
@@ -63,7 +69,7 @@ def main():
                 q.parent.mkdir(parents=True,exist_ok=True)
                 b=(stage/rel).read_bytes()
                 if not q.is_file() or q.read_bytes()!=b: q.write_bytes(b)
-            marker.write_text("TMNT-RS-X staged engine" + (" local co-op" if a.local_coop else "") + "\n")
+            marker.write_text("TMNT-RS-X staged engine" + (" local co-op" if a.local_coop else "") + "\n" + ("arcade-enhanced\n" if a.arcade_enhanced else ""))
     print("Verified 171 original engine sources/headers, eight platform patches, and 60 shared C units." +
           (" Local co-op overlay included." if a.local_coop else ""))
 if __name__=="__main__": main()

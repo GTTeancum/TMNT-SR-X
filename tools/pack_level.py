@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 22663)
+Total output lines: 1312
+
 """Packs a stage's gameplay data (from TMNTExtract `level`, extracted/level/*.json) into a level file
 (include/level_format.h): its objects in the game's scene order, enemy settings, camera blocks and their
 waves, object groups and the global game settings. The file is LZ11 (tools/lz11.py: mostly zeros, a tenth of the size
@@ -7,6 +10,7 @@ to read; the game and tools/scene_test decode it, source/lz11.c).
 """
 import json
 import os
+import re
 import struct
 import sys
 import time
@@ -177,7 +181,11 @@ def merge_rooms(rooms):
     level["strings"] = strings
     objects, groups = [], {}
     for r, room in enumerate(rooms):
-        level["rooms"].append({"scene": room["scene"], "first": len(objects), "count": len(room["objects"])})
+        external = room.get("externalStage")
+        if external is not None and not re.fullmatch(r"arc89/[A-Za-z0-9_-]{1,32}\.stg", external):
+            raise ValueError("External stage must be a named stage inside the arc89 namespace")
+        level["rooms"].append({"scene": room["scene"], "externalStage": external,
+                               "first": len(objects), "count": len(room["objects"])})
         scope = (lambda n: n) if r == 0 else (lambda n, r=r: "%d|%s" % (r, n))
         for name, g in room["groups"].items():
             groups[scope(name)] = g
@@ -613,42 +621,7 @@ def main():
                     bv["@ssGrabAnticAttack"] = "SuperShredderGrab"
                     bv["@ssThrowAttack"] = "SuperShredderThrow"
                     bv["@ssAfterImagePool"] = pool_index.get(p.get("AfterImageFX") or "", -1)
-                    bv["@ssClonePool"] = pool_index.get("Enemy\\Boss\\SuperShredderClone", -1)
-                    bv["@ssParticlePool"] = pool_index.get("FX\\SuperShredderFireLinkParticle", -1)
-                    bv["@ssCollisionBox"] = p.get("CollisionBox") or [0, 0, 0, 0]
-                    spots = [q["props"]["Position"] for q in level["objects"]
-                             if q["type"] == "CutsceneNode" and (q["props"].get("Name") or "").startswith("Clone") and
-                             q.get("room", 0) == o.get("room", 0)]
-                    assert len(spots) <= 4, "too many Super Shredder clone spots"
-                    bv["@ssCloneSpawnCount"] = len(spots)
-                    for k, v in enumerate(spots):
-                        bv[f"@ssCloneSpawn{k}"] = v
-                if o["type"] == "StatueOfTyranny":  # (StatueOfTyranny.Init)
-                    bv["@stPoundWaveAttack"] = "StatuePoundWave"
-                    bv["@stTiaraLaserAttack"] = "StatueTiaraLaser"
-                    bv["@stMaraPalmsAttack"] = "StatueMaraPalms"
-                    bv["@stBallisticScreamAttack"] = "StatueBallisticScream"
-                    bv["@stMuzzleFlashPool"] = pool_index.get(p.get("MaraPalmsMuzzleFlashFXPath") or "", -1)
-                    bv["@stKrangAnimSet"] = anim_or_empty(p.get("KrangAnimationPath"))
-                    bv["@stAntennaAnimSet"] = anim_or_empty(p.get("AntennaAnimationPath"))
-                    bv["@stSpecialFXAnimSet"] = anim_or_empty(p.get("SpecialFXAnimationPath"))
-                if o["type"] == "Krang":
-                    bv["@krangTorsoInstance"] = name_index.get(p.get("TorsoObjectName"), -1)
-                    bv["@krangRocketPunchAttack"] = "KrangRocketPunch"
-                if o["type"] == "ChromeDome":
-                    bv["@cdMissileLaunchAttack"] = "ChromeDomeMissileLaunch"
-                    bv["@cdPunchAttack"] = "ChromeDomeFirstPersonPunch"
-                    bv["@cdSpawnGroup"] = group_index.get(p.get("SpawnGroup") or "", -1)
-                    bv["@cdBarrelPool"] = pool_index.get("Enemy\\Boss\\ChromeDomeBarrel", -1)
-                    bv["@cdPOVAnimSet"] = anim_path("2d\\Animations\\Bosses\\ChromeDome\\POV\\POV")
-                if o["type"] == "Baxter":
-                    bv["@bxShootAttack"] = "BaxterShoot"
-                    bv["@bxMouserPool"] = pool_index.get(p.get("MouserTemplatePath") or "", -1)
-                    bv["@bxShieldAnimSet"] = anim_path("2d\\Animations\\Bosses\\Baxter\\Shield\\Shield")
-                if o["type"] == "Zorax":
-                    bv["@zxLaserBlastAttack"] = "ZoraxLaserBlast"
-                    bv["@stampedePool"] = pool_index.get(p.get("StampedePath") or "", -1)
-                if o["type"] == "Metalhead":
+                    bv["@ssClonePool"] = pool_index.get("Enemy\\Boss\\SuperShredderClon…663 tokens truncated…:
                     bv["@mhPunchDiagonalAttack"] = "MetalheadExtendedPunchDiagonal"
                     bv["@mhPunchHorizontalAttack"] = "MetalheadExtendedPunchHorizontal"
                     bv["@mhMissileDudAttack"] = "MetalheadMissileRainDudProjectile"
@@ -976,9 +949,11 @@ def main():
         groups.append(struct.pack("<ii", len(members), len(m)))
         members.extend(m)
 
+    if any(r["externalStage"] for r in level["rooms"]) and len(objects) + 4 > 1536:
+        raise ValueError("External stage exceeds the native 1536-object limit including hero seats")
     # Stage.Init's rooms: each scene's objects, and its stage file
     rooms = [lf.pack(lf.ROOM_FIELDS, {"@firstObject": rm["first"], "@objectCount": rm["count"],
-                                      "@stagePath": "stage/" + rm["scene"].replace("\\", "/").replace("2d/Level/Scene2d/", "") + ".stg",
+                                      "@stagePath": rm["externalStage"] or "stage/" + rm["scene"].replace("\\", "/").replace("2d/Level/Scene2d/", "") + ".stg",
                                       "@scenePath": rm["scene"]}, attack_index) for rm in level["rooms"]]
 
     settings_values = dict(level["gameSettings"])

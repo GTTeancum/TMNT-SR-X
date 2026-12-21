@@ -14,7 +14,11 @@
 #include <xboxkrnl/xboxkrnl.h>
 #define MAX_GPATH 512
 /* Local testing only. Do not assign the diagnostic save ID to a retail port. */
+#ifdef TMNX_ARCADE_ENHANCED
+#define TMNX_DIAG_SLOT "544D4E89" /* Isolate this experimental executable from the stock port save. */
+#else
 #define TMNX_DIAG_SLOT "544D4E01"
+#endif
 static bool have_save;
 static bool ensuredir(const char*p){DWORD a=GetFileAttributesA(p); if(a!=INVALID_FILE_ATTRIBUTES)return (a&FILE_ATTRIBUTE_DIRECTORY)!=0; return CreateDirectoryA(p,NULL)!=0;}
 int tmnxFsStart(void){
