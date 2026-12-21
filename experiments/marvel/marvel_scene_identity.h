@@ -2,6 +2,7 @@
 #define MARVEL_SCENE_IDENTITY_H
 #include "scene.h"
 #include "marvel_scene_participants.h"
+#include "marvel_fixed_hero_slot.h"
 
 typedef struct MarvelSceneIdentitySlot {
     SceneObject *body; /* borrowed from the native Scene object list */
@@ -29,4 +30,12 @@ bool marvel_scene_identity_resolve(const MarvelSceneIdentityOwner *,MarvelSceneI
 /* Exact lifetime token protects a newer registration if an old teardown is
  * delivered after address reuse. Only native lifecycle, not seat swap, retires it. */
 bool marvel_scene_identity_retire(MarvelSceneIdentityOwner *,SceneObject *,uint64_t owner_lifetime);
+/* For the genuine reason-6 reserve validation only. Caller supplies the
+ * independently current Scene, its retained participant table and native
+ * lifetime owner, all in the same identity namespace as these bindings.
+ * Keep the Scene, table and both bodies pinned through resource reads.
+ * This checks identity, not readiness, selection, energy or activation. */
+bool marvel_scene_matches_team_special_reserve(const Scene *,const MarvelSceneParticipants *,
+    const MarvelSceneIdentityOwner *,const MarvelFixedHeroBinding *initiator,
+    const MarvelFixedHeroBinding *reserve);
 #endif

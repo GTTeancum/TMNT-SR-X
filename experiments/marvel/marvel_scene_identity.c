@@ -63,3 +63,28 @@ bool marvel_scene_identity_retire(MarvelSceneIdentityOwner *v,SceneObject *o,uin
     }
     return true;
 }
+
+bool marvel_scene_matches_team_special_reserve(const Scene *active,
+    const MarvelSceneParticipants *participants,const MarvelSceneIdentityOwner *owner,
+    const MarvelFixedHeroBinding *initiator,const MarvelFixedHeroBinding *reserve)
+{
+    if (!active||!participants||participants->count>MARVEL_SCENE_SEATS||
+        !owner||owner->scene!=active||!initiator||!reserve||
+        !initiator->actor||!reserve->actor||initiator->actor==reserve->actor)
+        return false;
+    const MarvelHeroSlotRef own=initiator->own, alternate=initiator->alternate;
+    if (!own.seat||alternate.seat!=own.seat||reserve->own.seat!=alternate.seat||
+        reserve->own.index!=alternate.index||own.index==alternate.index||
+        own.index>=MARVEL_SCENE_HEROES_PER_SEAT||alternate.index>=MARVEL_SCENE_HEROES_PER_SEAT)
+        return false;
+    for (unsigned i=0;i<participants->count;++i)
+        if (participants->seats[i].count>MARVEL_SCENE_HEROES_PER_SEAT)
+            return false;
+    if (marvel_scene_actor_at(participants,own.seat,own.index)!=initiator->actor||
+        marvel_scene_actor_at(participants,alternate.seat,alternate.index)!=reserve->actor)
+        return false;
+    SceneObject *body,*partner;
+    return marvel_scene_identity_resolve(owner,initiator->actor,&body)&&
+        marvel_scene_identity_resolve(owner,reserve->actor,&partner)&&
+        body!=partner&&body->kind==OBJ_PLAYER&&partner->kind==OBJ_PLAYER;
+}
