@@ -91,16 +91,16 @@ static inline bool marvel_product_level_admit_stage(void *opaque, const void *de
 }
 
 static inline bool marvel_product_level_publish(void *opaque, const void *level,
-    const struct Scene *initial_scene)
+    const struct Scene *initial_scene, const void *adopted_bytes, size_t adopted_size)
 {
     MarvelProductLevelLaunch *p = opaque;
     if (!p || p->phase != MARVEL_PRODUCT_LEVEL_DECODED)
         return false;
     p->phase = MARVEL_PRODUCT_LEVEL_CHECKING;
-    if (!level || !initial_scene || !p->admission->admitted ||
+    if (!level || !initial_scene || !adopted_bytes ||
+        adopted_bytes != p->admission->admitted || adopted_size != p->admission->admitted_size ||
         p->rooms_seen != p->admission->expected_room_count ||
-        !p->publish_live(p->owner, level, initial_scene, p->admission->admitted,
-                         p->admission->admitted_size))
+        !p->publish_live(p->owner, level, initial_scene, adopted_bytes, adopted_size))
         return false;
     p->phase = MARVEL_PRODUCT_LEVEL_PUBLISHED;
     return true;

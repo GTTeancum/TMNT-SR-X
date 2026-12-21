@@ -4,7 +4,7 @@
 diff --git a/source/viewers.h b/source/viewers.h
 --- a/source/viewers.h
 +++ b/source/viewers.h
-@@ -40,4 +40,10 @@
+@@ -40,4 +40,14 @@
      bool (*admit_stage_room)(void*, const void* decodedLevel, size_t levelBytes,
          unsigned room, const char* path, const void* stageBytes, size_t stageSize);
      bool require_stage_room; /* selected product profile must supply its verifier */
@@ -14,17 +14,26 @@ diff --git a/source/viewers.h b/source/viewers.h
 +     * both bounded buffers completely or return false. */
 +    bool (*select_level_keys)(void*, const char* chosenStage, bool story,
 +        char* baseKey, size_t baseCapacity, char* selectedKey, size_t selectedCapacity);
++    /* Current native ownership proof; both pointers are borrowed through
++     * this synchronous handoff, never interpreted by private struct layout. */
++    bool (*publish_adopted)(void*, const void* nativeLevel, const struct Scene*,
++                            const void* adoptedBytes, size_t adoptedSize);
  } GameRunProductLevelHooks;
 diff --git a/source/game.c b/source/game.c
 --- a/source/game.c
 +++ b/source/game.c
-@@ -5342,3 +5342,5 @@
+@@ -5340,5 +5340,9 @@
+-	if (lifecycle && (!admitLevel || !lifecycle->publish || !lifecycle->revoke))
++	if (lifecycle && (!admitLevel || (!lifecycle->publish && !lifecycle->publish_adopted) ||
++	                  !lifecycle->revoke))
+ 		return false;
  	if (lifecycle && lifecycle->require_stage_room && !lifecycle->admit_stage_room)
  		return false;
-+	if (lifecycle && lifecycle->require_stage_room && !lifecycle->select_level_keys)
++	if (lifecycle && lifecycle->require_stage_room &&
++	    (!lifecycle->select_level_keys || !lifecycle->publish_adopted))
 +		return false;
  	gStory = story != NULL;
-@@ -5488,23 +5490,39 @@
+@@ -5488,23 +5492,39 @@
  			if (stageCount) {
 -				levelPathFor(stagePaths[stageIndex], levelPath, sizeof(levelPath));
 -				setLevelCopies(levelPath); // (before any of its sets is read)
@@ -72,7 +81,7 @@ diff --git a/source/game.c b/source/game.c
 +					setLevelCopies(levelPath);
  			}
  			if (loaded || stageLoaded)
-@@ -5530,7 +5548,8 @@
+@@ -5530,7 +5550,8 @@
  				dataDecodeBegin(); // (its textures decoded as the next ones are read; all done before the card's in)
  				audioFreePreloadedMusic(); // (the menus' and the story intro's songs: not the stage's)
 -				loadLevelBanks(levelPath, chr->animSet);
@@ -84,7 +93,7 @@ diff --git a/source/game.c b/source/game.c
 +				TitleCard* card = NULL;
 +				if (!rejectedLevel) {
  					const char* n = strstr(stagePaths[stageIndex], "Stage_");
-@@ -5545,7 +5564,7 @@
+@@ -5545,7 +5566,7 @@
  				if (!blob && !levelThere && !rejectedLevel) // (stock settings-only fallback)
  					blob = readLevel(SETTINGS_LEVEL, NULL);
 -				const AnimSet* playerSet = dataSet(chr->animSet);
@@ -94,7 +103,35 @@ diff --git a/source/game.c b/source/game.c
 -				for (unsigned id = 1; id < gCoop.party.count && partyAssets; id++)
 +				for (unsigned id = 1; !rejectedLevel && id < gCoop.party.count && partyAssets; id++)
  					partyAssets = coopLoadVoice(chars.chars[gCoop.character[id]].animSet);
-@@ -5789,6 +5808,8 @@
+@@ -5724,4 +5745,19 @@
++				const void* adoptedProductBytes = NULL;
++				size_t adoptedProductSize = 0;
++				if (loaded && lifecycle && lifecycle->publish_adopted) {
++					if (!hasLevel || !blob || blobSize < sizeof(LvlHeader) ||
++					    gLevel.blob != blob || (const void*)gLevel.lh != blob ||
++					    scene != &gScenes[0] || gLevel.roomCount <= 0 ||
++					    gLevel.roomCount != gRoomsLoaded ||
++					    (uint32_t)gLevel.roomCount != gLevel.lh->roomCount) {
++						loaded = false;
++						failed = "(unqualified native Level adoption)";
++					} else {
++						adoptedProductBytes = blob;
++						adoptedProductSize = blobSize;
++					}
++				}
+ 				if (!loaded && lifecycle) lifecycle->revoke(admitCtx);
+ 				if (blob && gLevel.blob != blob)
+ 					linearFree(blob);
+ 				dataDecodeEnd();
+@@ -5775,3 +5811,6 @@
+ 						if (lifecycle) lifecycle->revoke(admitCtx);
+-					} else if (lifecycle && !lifecycle->publish(admitCtx, &gLevel, scene)) {
++					} else if (lifecycle && !(lifecycle->publish_adopted
++					           ? lifecycle->publish_adopted(admitCtx, &gLevel, scene,
++					                 adoptedProductBytes, adoptedProductSize)
++					           : lifecycle->publish(admitCtx, &gLevel, scene))) {
+ 						loaded = false;
+@@ -5789,6 +5828,8 @@
  				if (!loaded && sweep >= 0) { // (the sweep: noted, on to the next)
 -					titleCardDestroy(card);
 +					if (card)
