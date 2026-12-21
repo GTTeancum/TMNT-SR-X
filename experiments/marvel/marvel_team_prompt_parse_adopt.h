@@ -33,6 +33,101 @@ static inline bool marvel_team_prompt_parse_adopt(AnimSet *out, void *blob, size
     return true;
 }
 
+typedef struct MarvelPromptSelectedAnimation {
+    /* Product-issued identities, from the same actual live mount. */
+    uint64_t verified_anm_key, mount_epoch, anm_generation, selected_occurrence;
+    const uint8_t *requested_key;
+    size_t requested_size;
+    const char *relative_path;
+    size_t path_size, anm_size;
+    uint8_t staged_digest[32];
+    uint32_t verified_clip_count;
+    int32_t teamattack1,teamattack2;
+} MarvelPromptSelectedAnimation;
+
+typedef struct MarvelPromptAnimationReadOps {
+    void *ctx;
+    /* Read the mounted exact staged occurrence for this requested key,
+     * including original source clip and loop verification. Not lookup by
+     * basename, digest, or root path alone. All views borrow the mount pin. */
+    bool (*read_selected)(void *,uint64_t,const uint8_t *,size_t,MarvelPromptSelectedAnimation *);
+    /* One acquisition at the authenticated pack-relative path, bounded by
+     * the selected extent. Any nonnull result is exclusive and free-
+     * compatible, even on failure. Never publish/cache or reopen it. */
+    bool (*read_owned)(void *,uint64_t,const MarvelPromptSelectedAnimation *,void **,size_t *);
+    bool (*verify_digest)(void *,const uint8_t[32],const void *,size_t);
+} MarvelPromptAnimationReadOps;
+
+typedef struct MarvelPromptAnimationImport {
+    const AnimSet *set;
+    size_t resident_size;
+    uint64_t verified_anm_key,mount_epoch,anm_generation,selected_occurrence;
+} MarvelPromptAnimationImport;
+
+static inline bool marvel_team_prompt_anm_relative(const char *path,size_t n)
+{
+    if (!path||n<10||n>255||memcmp(path,"anim/",5)||memcmp(path+n-4,".anm",4))
+        return false;
+    size_t start=5;
+    for (size_t i=5;i<=n;++i) {
+        if (i<n && path[i]!='/') {
+            const unsigned char c=(unsigned char)path[i];
+            if (c<32||c==127||c=='\\'||c==':')
+                return false;
+            continue;
+        }
+        const size_t span=i-start;
+        if (!span||(span==1&&path[start]=='.')||
+            (span==2&&path[start]=='.'&&path[start+1]=='.'))
+            return false;
+        start=i+1;
+    }
+    return true;
+}
+
+/* Caller pins the same actual mount for the whole nonreentrant operation.
+ * Import establishes metadata only; the stable owning AnimSet must outlive
+ * every dependent Animator/private sheet view. Neither the digest nor
+ * this receipt grants mount authority. Output and result are unpublished
+ * on failure, with ownership passed to the native parser exactly once. */
+static inline bool marvel_team_prompt_import_selected(AnimSet *out,
+    const MarvelPromptAnimationReadOps *ops,uint64_t mount_pin,
+    const uint8_t *requested_key,size_t requested_size,MarvelPromptAnimationImport *result)
+{
+    if (!out||out->blob||out->hdr||out->sheets||out->sheetState||!result||
+        !ops||!ops->read_selected||!ops->read_owned||!ops->verify_digest||
+        !mount_pin||!requested_key||!requested_size)
+        return false;
+    MarvelPromptSelectedAnimation selected={0};
+    if (!ops->read_selected(ops->ctx,mount_pin,requested_key,requested_size,&selected)||
+        !selected.verified_anm_key||!selected.mount_epoch||!selected.anm_generation||
+        !selected.selected_occurrence||!selected.requested_key||
+        selected.requested_size!=requested_size||
+        memcmp(requested_key,selected.requested_key,requested_size)||
+        !marvel_team_prompt_anm_relative(selected.relative_path,selected.path_size)||
+        selected.anm_size<sizeof(TanmHeader)||selected.anm_size>(16u<<20))
+        return false;
+
+    void *data=NULL;
+    size_t size=0;
+    if (!ops->read_owned(ops->ctx,mount_pin,&selected,&data,&size)||!data||
+        size!=selected.anm_size||
+        !ops->verify_digest(ops->ctx,selected.staged_digest,data,size)||
+        out->blob||out->hdr||out->sheets||out->sheetState) {
+        free(data);
+        return false;
+    }
+    /* parse_adopt consumes the exclusive input on every path from here. */
+    if (!marvel_team_prompt_parse_adopt(out,data,size,selected.verified_clip_count,
+                                        selected.teamattack1,selected.teamattack2))
+        return false;
+    *result=(MarvelPromptAnimationImport){
+        out,size,selected.verified_anm_key,selected.mount_epoch,selected.anm_generation,
+        selected.selected_occurrence
+    };
+    return true;
+}
+
 
 /* Private dedicated Player prompt only. The Player must own these cells
  * and retain the admitted AnimSet before and throughout any Animator use.
