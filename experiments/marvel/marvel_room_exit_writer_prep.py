@@ -89,8 +89,9 @@ def prepare_room_exit_commit(objects, rooms, payload_count, exit_rows, *,
     used_payloads, used_origins, used_objects = set(), set(), set()
     remaining = total_target_capacity
     result = []
-    for origin, obj, payload in exit_rows:
+    for origin, obj, payload, input_room in exit_rows:
         if (not _bounded_integer(obj, _I32_MAX) or not _bounded_integer(payload, _I32_MAX) or
+                not _bounded_integer(input_room, _I32_MAX) or
                 obj in used_objects or payload >= payload_count or payload in used_payloads or
                 emitted.get(obj) != payload):
             raise ValueError("room-exit receipt does not match a unique emitted row")
@@ -105,6 +106,10 @@ def prepare_room_exit_commit(objects, rooms, payload_count, exit_rows, *,
             room = matches[0]
         else:
             room = 0  # actual single-room encoding; not a fallback for a malformed table
+        # merge_rooms emits the original input rooms in order. The writer
+        # supplies the input coordinate independently of the source receipt.
+        if room != input_room:
+            raise ValueError("source input room differs from emitted room")
         remaining -= origin.target_count
         used_objects.add(obj)
         used_payloads.add(payload)
