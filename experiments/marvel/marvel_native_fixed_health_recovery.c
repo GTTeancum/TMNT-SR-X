@@ -30,7 +30,7 @@ static bool record_recover(const MarvelNativeFixedHealthRecovery *ops,
     if (!ops->health->read_raw_hero_hp(ops->health->ctx, record, &hp))
         return false;
     if (hp != 0)
-        return ops->read_raw_recover(ops->ctx, record, out);
+        return ops->read_raw_recover && ops->read_raw_recover(ops->ctx, record, out);
     *out = 0;
     return true;
 }
@@ -39,7 +39,7 @@ bool marvel_native_fixed_health_get_recover(const MarvelNativeFixedHealthRecover
                                             MarvelHealthStatIdentity receiver, int32_t *out)
 {
     MarvelHeroSlotRef slot;
-    if (!out || !ops || !ops->read_raw_recover)
+    if (!out)
         return false;
     const MarvelNativeHealthProvider *health = resolve_fixed_receiver(ops, receiver, &slot);
     MarvelHeroIdentity record;
@@ -65,8 +65,6 @@ bool marvel_native_fixed_health_set_recover(const MarvelNativeFixedHealthRecover
                                             MarvelHealthStatIdentity receiver, int32_t requested)
 {
     MarvelHeroSlotRef slot;
-    if (!ops || !ops->read_raw_recover || !ops->set_record_recover || !ops->write_receiver_delay)
-        return false;
     const MarvelNativeHealthProvider *health = resolve_fixed_receiver(ops, receiver, &slot);
     MarvelHeroIdentity record;
     int32_t current;
@@ -78,6 +76,7 @@ bool marvel_native_fixed_health_set_recover(const MarvelNativeFixedHealthRecover
        invoke that same retained record, then reset this receiver's delay. */
     if (current == requested)
         return true;
-    return ops->set_record_recover(ops->ctx, record, requested) &&
+    return ops->set_record_recover && ops->write_receiver_delay &&
+           ops->set_record_recover(ops->ctx, record, requested) &&
            ops->write_receiver_delay(ops->ctx, receiver, 0.f);
 }
