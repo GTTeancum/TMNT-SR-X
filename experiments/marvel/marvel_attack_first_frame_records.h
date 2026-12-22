@@ -67,4 +67,34 @@ static inline bool marvel_ext_attack_first_frame_ordered_reactions(
     }
     return true;
 }
+/* Relative references into the accepted text area, never C strings.
+ * Empty is canonical {0,0}; a nonempty reference must be representable
+ * in the existing uint32 semantic record and lie in the real area. */
+static inline bool marvel_ext_attack_text_range(MarvelExtText text, size_t text_bytes)
+{
+    if (!text.length) return text.offset == 0;
+    return text.length <= UINT32_MAX - text.offset &&
+        text.offset <= text_bytes && text.length <= text_bytes - text.offset;
+}
+
+/* Prep validation of this actual retained frame slice and the exact
+ * same committed text area's byte extent. Checks references alone,
+ * not source bytes, origin, token spelling, encoding or dispatch.
+ * Existing projection requires a genuine nonempty authored asset key. */
+static inline bool marvel_ext_attack_first_frame_text_ranges(
+    const MarvelExtAttackFirstFrame *f,
+    const MarvelExtAttackFirstFrameReaction *table, size_t table_count,
+    size_t text_bytes)
+{
+    if (!marvel_ext_attack_first_frame_ordered_reactions(f, table, table_count) ||
+        !f->authored_asset.length ||
+        !marvel_ext_attack_text_range(f->authored_asset, text_bytes))
+        return false;
+
+    const size_t first = f->reactions.first;
+    for (size_t i = 0; i < f->reactions.count; ++i)
+        if (!marvel_ext_attack_text_range(table[first + i].authored_value, text_bytes))
+            return false;
+    return true;
+}
 #endif
