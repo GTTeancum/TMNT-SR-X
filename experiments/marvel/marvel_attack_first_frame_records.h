@@ -97,4 +97,38 @@ static inline bool marvel_ext_attack_first_frame_text_ranges(
             return false;
     return true;
 }
+typedef enum {
+    MARVEL_ATTACK_FRAME_REACTION_SLOT_UNAVAILABLE = 0,
+    MARVEL_ATTACK_FRAME_REACTION_SLOT_NOT_PROJECTED,
+    MARVEL_ATTACK_FRAME_REACTION_SLOT_FOUND
+} MarvelAttackFrameReactionSlotResult;
+
+/* Prep lookup in one already authenticated, retained exact frame record
+ * and its committed semantic rows/text extent. The requested slot is the
+ * original message occurrence, not the compact reaction-array index.
+ * A gap reports only no projected Type 1 record at that slot; it is not
+ * evidence of no authored message, no callback, or a string substitute.
+ * Copy only the existing semantic row into disjoint output on FOUND.
+ * Text is still a relative reference and any token remains as stored. */
+static inline MarvelAttackFrameReactionSlotResult marvel_ext_attack_first_frame_reaction_at(
+    const MarvelExtAttackFirstFrame *f,
+    const MarvelExtAttackFirstFrameReaction *table, size_t table_count,
+    size_t text_bytes, uint32_t original_slot, MarvelExtAttackFirstFrameReaction *out)
+{
+    if (!f || !out || original_slot >= f->source_slot_count ||
+        !marvel_ext_attack_first_frame_text_ranges(f, table, table_count, text_bytes))
+        return MARVEL_ATTACK_FRAME_REACTION_SLOT_UNAVAILABLE;
+
+    const size_t first = f->reactions.first;
+    for (size_t i = 0; i < f->reactions.count; ++i) {
+        const MarvelExtAttackFirstFrameReaction *row = &table[first + i];
+        if (row->source_message > original_slot)
+            break;
+        if (row->source_message == original_slot) {
+            *out = *row;
+            return MARVEL_ATTACK_FRAME_REACTION_SLOT_FOUND;
+        }
+    }
+    return MARVEL_ATTACK_FRAME_REACTION_SLOT_NOT_PROJECTED;
+}
 #endif
