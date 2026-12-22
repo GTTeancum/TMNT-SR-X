@@ -97,8 +97,16 @@ MarvelPlayerFlightResult marvel_flight_player_policy(Character *c,const MarvelFl
         break;
     default: return MARVEL_FLIGHT_UNSUPPORTED;
     }
+    /* The earlier IsFlying value only admits the branch. ToggleFlying
+       clears Jump, then flips the live flag on this same Player. A failed
+       late read does not undo the preceding clear. */
+    bool live_flight;
     if(!o->clear_flight_buffer||!o->write_flight||!o->clear_flight_buffer(o->player)||
-       !o->write_flight(o->player,!fly)||!marvel_flight_setup_speeds(c,true,!fly,s))
+       !o->read_flight(o->player,&live_flight))
+        return MARVEL_FLIGHT_UNSUPPORTED;
+    const bool toggled_flight=!live_flight;
+    if(!o->write_flight(o->player,toggled_flight)||
+       !marvel_flight_setup_speeds(c,true,toggled_flight,s))
         return MARVEL_FLIGHT_UNSUPPORTED;
     if(site==MARVEL_FLIGHT_FALL_QUICK&&(!o->enter_idle||!o->enter_idle(o->player)))
         return MARVEL_FLIGHT_UNSUPPORTED;
