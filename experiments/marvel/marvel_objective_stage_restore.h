@@ -40,8 +40,11 @@ typedef struct MarvelObjectiveStageRestoreIssue {
 } MarvelObjectiveStageRestoreIssue;
 
 /* Only the already selected Story stage's OnBeforeResetStage owner edge.
- * No general Stage Init or new fallback stage selection. On owner error,
- * some callbacks may already have succeeded; do not retry blindly. */
+ * No general Stage Init or new fallback stage selection. Retain the stage,
+ * slot binding, native owner, immutable resources, callback table/context
+ * and profile through their visits; native slot state may change, metadata may
+ * not be replaced. A changed binding/count/slot mapping is an owner error,
+ * not a new row set to process. Effects may have occurred; do not replay. */
 MarvelObjectiveStageRestoreStatus marvel_reset_restore_bound_objectives(bool selected_marvel_story,
     const MarvelObjectiveStageBinding *,const MarvelExtObjectiveStage *current_stage,Challenges *,
     const MarvelObjectiveStageRestoreOps *,MarvelObjectiveStageRestoreIssue *);
