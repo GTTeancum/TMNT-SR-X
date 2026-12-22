@@ -183,8 +183,10 @@ typedef struct {
 /* RigidBody.Enabled for the door's captured physical pair, which the
  * caller must retain, with the same pair-to-body binding, through every
  * effect, even if no longer attached.
- * Same value is still a write. Do not drain caches, retry an incomplete
- * setter or route to stock Character storage. */
+ * Same value is still a write. UNAVAILABLE is entry preflight only;
+ * once the actual Scene observation is attempted, failure is INCOMPLETE.
+ * A genuine absent Scene skips invalidation; an unavailable observation
+ * is not absence. Do not drain caches, retry, or route to stock storage. */
 static inline MarvelRoomExitEnabledResult marvel_room_exit_body_set_enabled(
     const MarvelRoomExitEnabledOps *ops, MarvelBodyPairItem *pair, bool value)
 {
@@ -194,10 +196,10 @@ static inline MarvelRoomExitEnabledResult marvel_room_exit_body_set_enabled(
     MarvelSoloBody *const body = pair->body;
     bool has_scene = false;
     if (!ops->read_active_scene(ops->ctx,&has_scene))
-        return MARVEL_ROOM_EXIT_ENABLED_UNAVAILABLE;
+        return MARVEL_ROOM_EXIT_ENABLED_INCOMPLETE;
     if (has_scene) {
         if (!ops->invalidate_body || !ops->invalidate_current_body_owner)
-            return MARVEL_ROOM_EXIT_ENABLED_UNAVAILABLE;
+            return MARVEL_ROOM_EXIT_ENABLED_INCOMPLETE;
         if (!ops->invalidate_body(ops->ctx,pair) ||
             !ops->invalidate_current_body_owner(ops->ctx,pair))
             return MARVEL_ROOM_EXIT_ENABLED_INCOMPLETE;
