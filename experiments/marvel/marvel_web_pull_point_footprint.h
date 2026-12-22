@@ -113,4 +113,41 @@ static inline bool marvel_web_pull_point_uv_crop(
     *out = (MarvelWebPointUVCrop){{first_u, end_u}, {v0, v1}, orientation};
     return true;
 }
+
+typedef enum {
+    MARVEL_WEB_POINT_IMAGE_AT,
+    MARVEL_WEB_POINT_IMAGE_AT_ROTATED_ZERO_ANGLE
+} MarvelWebPointPlacement;
+
+/* One actual submitted axis. DrawImageAt supplies origin directly.
+ * DrawImageAtRotated at angle zero first subtracts signed extent/2,
+ * even on a flipped axis. Require an exact integral placed result in
+ * the native point-footprint domain. Not an authored pose projection;
+ * caller proves actual backend call, subtexture and angle. */
+static inline bool marvel_web_pull_point_placed_origin(
+    MarvelWebPointPlacement actual_call, float input_coordinate,
+    uint32_t actual_sub_extent, float signed_unit_scale, int32_t *out)
+{
+    if (!out || !actual_sub_extent || actual_sub_extent > 1024 ||
+        !(signed_unit_scale == 1.0f || signed_unit_scale == -1.0f) ||
+        !(input_coordinate >= -2048.0f && input_coordinate <= 2048.0f))
+        return false;
+
+    /* Use doubled integer coordinates after verifying exact halves. */
+    const float doubled = input_coordinate * 2.0f;
+    int32_t origin_twice = (int32_t)doubled;
+    if ((float)origin_twice != doubled)
+        return false;
+
+    if (actual_call == MARVEL_WEB_POINT_IMAGE_AT_ROTATED_ZERO_ANGLE) {
+        const int32_t span = (int32_t)actual_sub_extent;
+        origin_twice -= signed_unit_scale < 0.0f ? -span : span;
+    } else if (actual_call != MARVEL_WEB_POINT_IMAGE_AT) {
+        return false;
+    }
+    if (origin_twice < -2048 || origin_twice > 2048 || origin_twice % 2)
+        return false;
+    *out = origin_twice / 2;
+    return true;
+}
 #endif
