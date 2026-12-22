@@ -64,15 +64,18 @@ typedef struct {
 
 /* After actual per-panel flag rebuild, before FSM input. This does not send
  * SelectionChange or play sound. No assumptions about a missing participant.
- * INVALID also includes an incomplete owner write or presentation update;
+ * Write/update callbacks are needed only for an actual moved repair.
+ * INVALID also includes a missing or incomplete reached write or update;
  * an attempted repair is not safe to retry or use as an input fallback. */
 MarvelCharacterGridResult marvel_title_grid_repair(
     const MarvelTitleGridOps *, void *panel);
 
 /* Mode 0 only, AFTER existing StateSelectCharacter input admission and LB/RB
- * palette handling. Returns false for an unsupported/incomplete host contract,
- * possibly after real input or selection effects: do not replay.
- * Accept branch, even if refused, consumes this phase before cancel. */
+ * palette handling. Conditional callbacks are required only if their real
+ * branch is reached; no unavailable callback is treated as false or a no-op.
+ * Returns false for an unsupported/incomplete host contract, possibly
+ * after real input or other effects: do not replay. Accept, even if
+ * refused, consumes this phase before cancel. */
 bool marvel_title_grid_admitted_input(const MarvelTitleGridOps *, void *panel);
 
 #endif
