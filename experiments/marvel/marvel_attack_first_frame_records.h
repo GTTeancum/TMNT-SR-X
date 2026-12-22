@@ -1,6 +1,8 @@
 #ifndef MARVEL_ATTACK_FIRST_FRAME_RECORDS_H
 #define MARVEL_ATTACK_FIRST_FRAME_RECORDS_H
 #include "marvel_extension_records.h"
+#include <stdbool.h>
+#include <stddef.h>
 
 /* Semantic records only; not a binary/wire ABI. */
 /* Proof of an exact canonical first token, not a managed enum ABI. Unsupported
@@ -32,9 +34,37 @@ typedef struct {
     MarvelExtRows reactions;           /* input order, subset: typed Type 1 only */
 } MarvelExtAttackFirstFrame;
 
-/* Metadata transport can report exact coverage, not runtime admissibility. */
+/* Cardinality only; this does not inspect the actual table or its ordinals. */
 static inline int marvel_ext_attack_first_frame_all_slots(const MarvelExtAttackFirstFrame *f)
 {
     return f && f->source_slot_count == f->reactions.count;
+}
+/* Prep record shape only, over a genuine complete retained reaction table.
+ * Validate the physical slice, bounded source ordinals and original order
+ * without pretending it is a full frame or authorized dispatch. Mixed
+ * frames may have gaps for other message kinds; if cardinality also equals
+ * source_slot_count, strict order and bounds prove exact coverage.
+ * Canonical-token misses and raw text remain opaque; no parser or events. */
+static inline bool marvel_ext_attack_first_frame_ordered_reactions(
+    const MarvelExtAttackFirstFrame *f,
+    const MarvelExtAttackFirstFrameReaction *table, size_t table_count)
+{
+    if (!f || table_count > SIZE_MAX / sizeof(*table) ||
+        (table_count && !table) || f->source_slot_count > UINT8_MAX ||
+        f->reactions.count > f->source_slot_count ||
+        f->reactions.first > table_count ||
+        f->reactions.count > table_count - f->reactions.first)
+        return false;
+
+    const size_t first = f->reactions.first;
+    uint32_t previous = 0;
+    for (size_t i = 0; i < f->reactions.count; ++i) {
+        const MarvelExtAttackFirstFrameReaction *row = &table[first + i];
+        if (row->source_message >= f->source_slot_count ||
+            (i && row->source_message <= previous) || row->only_trigger_once > 1u)
+            return false;
+        previous = row->source_message;
+    }
+    return true;
 }
 #endif
