@@ -28,3 +28,18 @@ bool marvel_input_held_repeat_read_just_value(const MarvelInputHeldRepeatValueOp
     *out=result;
     return true;
 }
+
+bool marvel_input_held_repeat_tick_armed(const MarvelInputHeldRepeatArmedTickOps *ops,
+    MarvelGameplayActionRef wrapper, int32_t kind, uint64_t handle, float dt)
+{
+    bool held;
+    if (!ops || !wrapper.value || !ops->read_actual_held ||
+        !ops->read_actual_held(ops->ctx, wrapper, kind, handle, &held))
+        return false;
+
+    if (held)
+        return ops->decrement_actual_remainder_once &&
+               ops->decrement_actual_remainder_once(ops->ctx, wrapper, kind, dt);
+    return ops->clear_actual_kind_timer_to_null &&
+           ops->clear_actual_kind_timer_to_null(ops->ctx, wrapper, kind);
+}

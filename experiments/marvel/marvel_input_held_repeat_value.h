@@ -42,4 +42,27 @@ typedef struct {
 bool marvel_input_held_repeat_read_just_value(const MarvelInputHeldRepeatValueOps *,
     MarvelGameplayActionRef, int32_t original_kind, uint64_t original_handle, float *out);
 
+
+typedef struct {
+    void *ctx;
+    /* Original underlying Held observation, not a raw button or edge. */
+    bool (*read_actual_held)(void *, MarvelGameplayActionRef, int32_t, uint64_t, bool *);
+    /* Subtract exactly the original visit's dt from the real armed
+     * remainder for this wrapper/kind; no extra clamp or fixed step. */
+    bool (*decrement_actual_remainder_once)(void *, MarvelGameplayActionRef, int32_t, float);
+    /* Genuine nullable absence for this key only, not time zero and
+     * not the InputAction or other wrapper timers' Reset. */
+    bool (*clear_actual_kind_timer_to_null)(void *, MarvelGameplayActionRef, int32_t);
+} MarvelInputHeldRepeatArmedTickOps;
+
+/* Only the already-admitted armed continuation of the actual wrapper
+ * Tick. The real owner supplies original frame dt, controller kind and
+ * handle, retaining the wrapper and whatever real source destination
+ * was captured; callbacks preserve that operation's receiver/cell
+ * evaluation. No earlier Tick/armed admission, scheduler or fallback.
+ * A successfully observed false means released, not unavailable.
+ * Failure can follow an actual query or mutation; never replay it. */
+bool marvel_input_held_repeat_tick_armed(const MarvelInputHeldRepeatArmedTickOps *,
+    MarvelGameplayActionRef, int32_t original_kind, uint64_t original_handle, float original_dt);
+
 #endif
