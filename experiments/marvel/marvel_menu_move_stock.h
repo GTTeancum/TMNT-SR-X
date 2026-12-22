@@ -53,6 +53,41 @@ static inline MarvelMenuDpadObservation marvel_menu_dpad_observed(
                                     MARVEL_MENU_DPAD_TRIGGERED;
 }
 
+typedef enum {
+    MARVEL_MENU_STICK_UNAVAILABLE,
+    MARVEL_MENU_STICK_NOT_TRIGGERED,
+    MARVEL_MENU_STICK_TRIGGERED
+} MarvelMenuStickObservation;
+
+/* One positively resolved stock MenuMove stick contribution. Use the
+ * actual authored component deadzone and genuine projected FNA snapshots
+ * of this binding at the original fixed-step boundary. A known neutral
+ * snapshot is a value, not a missing sample. Do not feed raw Xbox axis,
+ * merged virtual directions, guessed old input, other action types, or
+ * smoothing. This does not set repeat state, combine actions, or poll. */
+static inline MarvelMenuStickObservation marvel_menu_stick_observed(
+    const MarvelMenuPad *current, const MarvelMenuPad *previous,
+    unsigned cardinal, float authored_deadzone, bool just_triggered)
+{
+    if (!current || cardinal >= MARVEL_MENU_CARDINALS ||
+        !(authored_deadzone > 0.f && authored_deadzone < 1.f))
+        return MARVEL_MENU_STICK_UNAVAILABLE;
+
+    const bool horizontal = cardinal == MARVEL_MENU_LEFT || cardinal == MARVEL_MENU_RIGHT;
+    const bool reverse = cardinal == MARVEL_MENU_LEFT || cardinal == MARVEL_MENU_DOWN;
+    const float value = horizontal ? current->x : current->y;
+    if (!((reverse ? -value : value) > authored_deadzone))
+        return MARVEL_MENU_STICK_NOT_TRIGGERED;
+    if (!just_triggered)
+        return MARVEL_MENU_STICK_TRIGGERED;
+    if (!previous)
+        return MARVEL_MENU_STICK_UNAVAILABLE;
+
+    const float old = horizontal ? previous->x : previous->y;
+    return (reverse ? -old : old) < authored_deadzone ?
+           MARVEL_MENU_STICK_TRIGGERED : MARVEL_MENU_STICK_NOT_TRIGGERED;
+}
+
 typedef struct {
     float deadzone, initial_delay, repeat_delay;
 } MarvelMenuMoveRow;
