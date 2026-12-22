@@ -9,8 +9,8 @@ enum {
     MARVEL_MENU_CARDINALS
 };
 
-/* Caller supplies logical edges matching authenticated stock D-pad button IDs,
- * and the actual SDL LEFTX/LEFTY, before Xbox engine integer quantization. */
+/* Caller supplies physical D-pad levels for the authenticated stock button IDs
+ * and actual SDL LEFTX/LEFTY before Xbox integer quantization, not edges. */
 typedef struct {
     int16_t left_x, left_y;
     bool connected;
@@ -22,6 +22,36 @@ typedef struct {
     bool connected;
     bool dpad[MARVEL_MENU_CARDINALS];
 } MarvelMenuPad;
+
+typedef enum {
+    MARVEL_MENU_DPAD_UNAVAILABLE,
+    MARVEL_MENU_DPAD_NOT_TRIGGERED,
+    MARVEL_MENU_DPAD_TRIGGERED
+} MarvelMenuDpadObservation;
+
+/* One already-resolved stock MenuMove D-pad contribution, not a whole
+ * action or its reset/priority/combo logic. Supply actual projected
+ * snapshots for the same logical binding and sampled button at the
+ * original fixed-step boundary. A null snapshot is unavailable, not a
+ * disconnect. A genuine disconnected or released current snapshot gives
+ * no contribution. Only a just query on current down needs the actual
+ * old button level. No native repoll, merged virtual bits, synthetic old,
+ * source getter ordering or reconnect policy is implied. */
+static inline MarvelMenuDpadObservation marvel_menu_dpad_observed(
+    const MarvelMenuPad *current, const MarvelMenuPad *previous,
+    unsigned cardinal, bool just_triggered)
+{
+    if (!current || cardinal >= MARVEL_MENU_CARDINALS)
+        return MARVEL_MENU_DPAD_UNAVAILABLE;
+    if (!current->connected || !current->dpad[cardinal])
+        return MARVEL_MENU_DPAD_NOT_TRIGGERED;
+    if (!just_triggered)
+        return MARVEL_MENU_DPAD_TRIGGERED;
+    if (!previous)
+        return MARVEL_MENU_DPAD_UNAVAILABLE;
+    return previous->dpad[cardinal] ? MARVEL_MENU_DPAD_NOT_TRIGGERED :
+                                    MARVEL_MENU_DPAD_TRIGGERED;
+}
 
 typedef struct {
     float deadzone, initial_delay, repeat_delay;
