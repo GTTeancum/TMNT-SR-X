@@ -16,15 +16,13 @@ typedef enum {
  * Equal row counts or this evidence alone do not prove the pairing.
  * Compare only existing stored message counts. Nonzero does not prove
  * validity, equality, permissions, dispatch or callback behavior.
- * No setter, frame selection/replay prediction, timer, or integration. */
-static inline MarvelAttackFrameMessageAbsence marvel_attack_frame_message_absence(
+ * No setter, frame selection/replay prediction, timer, or integration.
+ * Internal count body: pack is the already-validated live AnimSet. */
+static inline MarvelAttackFrameMessageAbsence marvel_attack_frame_message_absence_checked(
     const MarvelStockAnimCatalog *authored, size_t authored_clip, size_t exact_local_frame,
-    const Animator *animator, const MarvelAttackAnimBinding *binding, int32_t native_clip)
+    const AnimSet *pack, int32_t native_clip)
 {
-    if (!authored || !authored->clips || !authored->frames || authored_clip >= authored->nclips)
-        return MARVEL_ATTACK_FRAME_MESSAGES_UNAVAILABLE;
-    const AnimSet *pack;
-    if (marvel_attack_anim_pack(animator, binding, &pack) != MARVEL_ATTACK_ANIM_READY ||
+    if (!authored || !authored->clips || !authored->frames || authored_clip >= authored->nclips ||
         !marvel_attack_anim_valid_clip(pack, native_clip))
         return MARVEL_ATTACK_FRAME_MESSAGES_UNAVAILABLE;
 
@@ -40,6 +38,40 @@ static inline MarvelAttackFrameMessageAbsence marvel_attack_frame_message_absenc
     const TanmFrame *dst = &pack->frames[(size_t)native->firstFrame + exact_local_frame];
     return src->messages.count || dst->msgCount
         ? MARVEL_ATTACK_FRAME_MESSAGES_PRESENT : MARVEL_ATTACK_FRAME_MESSAGES_ABSENT_BOTH;
+}
+
+static inline MarvelAttackFrameMessageAbsence marvel_attack_frame_message_absence(
+    const MarvelStockAnimCatalog *authored, size_t authored_clip, size_t exact_local_frame,
+    const Animator *animator, const MarvelAttackAnimBinding *binding, int32_t native_clip)
+{
+    if (!authored || !authored->clips || !authored->frames || authored_clip >= authored->nclips)
+        return MARVEL_ATTACK_FRAME_MESSAGES_UNAVAILABLE;
+    const AnimSet *pack;
+    if (marvel_attack_anim_pack(animator, binding, &pack) != MARVEL_ATTACK_ANIM_READY)
+        return MARVEL_ATTACK_FRAME_MESSAGES_UNAVAILABLE;
+    return marvel_attack_frame_message_absence_checked(authored, authored_clip,
+        exact_local_frame, pack, native_clip);
+}
+
+/* Same count witness scoped to the frame the existing native Replay would
+ * select now from the actual currently bound clip. The caller still
+ * independently qualifies the matching authored frame occurrence and
+ * retains the same Animator/binding through this read. This does not
+ * predict that Replay will be reached, infer managed replay direction
+ * or messages, or permit a later dispatch from stale state. */
+static inline MarvelAttackFrameMessageAbsence marvel_attack_native_replay_message_absence(
+    const MarvelStockAnimCatalog *authored, size_t authored_clip,
+    const Animator *animator, const MarvelAttackAnimBinding *binding, int32_t matched_native_clip)
+{
+    const AnimSet *pack;
+    if (marvel_attack_anim_current(animator, binding, &pack) != MARVEL_ATTACK_ANIM_READY ||
+        animator->anim != matched_native_clip)
+        return MARVEL_ATTACK_FRAME_MESSAGES_UNAVAILABLE;
+
+    const size_t count = pack->anims[matched_native_clip].frameCount;
+    const size_t local = animator->reversed ? count - 1u : 0u;
+    return marvel_attack_frame_message_absence_checked(authored, authored_clip,
+        local, pack, matched_native_clip);
 }
 
 #endif
