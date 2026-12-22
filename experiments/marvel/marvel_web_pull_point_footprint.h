@@ -150,4 +150,52 @@ static inline bool marvel_web_pull_point_placed_origin(
     *out = origin_twice / 2;
     return true;
 }
+
+typedef struct {
+    MarvelWebPointPlacement actual_call;
+    float x, y, scale_x, scale_y;
+    float uv_left, uv_right, uv_top, uv_bottom;
+    uint32_t backing_width, backing_height;
+    uint32_t sub_width, sub_height;
+    uint32_t viewport_width, viewport_height;
+} MarvelWebPointSubmission;
+
+typedef struct {
+    MarvelWebPointFootprint x, y;
+} MarvelWebPointSampledRect;
+
+/* One coherent value witness from the same actual native image
+ * submission, bound backing and logical viewport. Call only for the
+ * previously qualified direct nearest route, with true zero angle and
+ * its unchanged descriptor/state through paint. This does not observe
+ * those facts, submit a draw, compare against FNA or prove its texture
+ * identity/content. A real empty rectangle is distinct from an
+ * unsupported axis; only BOUNDED publishes the source texel rectangle. */
+static inline MarvelWebPointFootprintResult marvel_web_pull_point_submission_footprint(
+    const MarvelWebPointSubmission *s, MarvelWebPointSampledRect *out)
+{
+    MarvelWebPointUVCrop crop;
+    int32_t x, y;
+    if (!s || !out ||
+        !marvel_web_pull_point_uv_crop(s->uv_left, s->uv_right, s->uv_top, s->uv_bottom,
+                                       s->scale_x, s->scale_y, s->backing_width, s->backing_height,
+                                       s->sub_width, s->sub_height, &crop) ||
+        !marvel_web_pull_point_placed_origin(s->actual_call, s->x, s->sub_width, s->scale_x, &x) ||
+        !marvel_web_pull_point_placed_origin(s->actual_call, s->y, s->sub_height, s->scale_y, &y))
+        return MARVEL_WEB_POINT_UNQUALIFIED;
+
+    MarvelWebPointSampledRect staged;
+    const MarvelWebPointFootprintResult xr = marvel_web_pull_point_footprint(
+        x, crop.x.first, s->sub_width, s->backing_width, s->viewport_width,
+        crop.orientation.x_reversed, &staged.x);
+    const MarvelWebPointFootprintResult yr = marvel_web_pull_point_footprint(
+        y, crop.y.first, s->sub_height, s->backing_height, s->viewport_height,
+        crop.orientation.y_reversed, &staged.y);
+    if (xr == MARVEL_WEB_POINT_UNQUALIFIED || yr == MARVEL_WEB_POINT_UNQUALIFIED)
+        return MARVEL_WEB_POINT_UNQUALIFIED;
+    if (xr == MARVEL_WEB_POINT_EMPTY || yr == MARVEL_WEB_POINT_EMPTY)
+        return MARVEL_WEB_POINT_EMPTY;
+    *out = staged;
+    return MARVEL_WEB_POINT_BOUNDED;
+}
 #endif
