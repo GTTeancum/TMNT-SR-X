@@ -63,7 +63,16 @@ bool marvel_title_grid_admitted_input(const MarvelTitleGridOps *ops, void *panel
             ops->play_move_cursor_sound(panel);
         }
     }
-    if (ops->menu_accept(panel) || ops->controller_kind(panel) == 9) {
+    bool accepted;
+    if (!ops->menu_accept(panel, &accepted))
+        return false;
+    if (!accepted) {
+        int kind;
+        if (!ops->controller_kind(panel, &kind))
+            return false;
+        accepted = kind == 9;
+    }
+    if (accepted) {
         ops->panel_status(panel, &status);
         if (status.present && status.local && status.has_confirm_callback &&
             !status.current_lock_latch) {
@@ -72,7 +81,10 @@ bool marvel_title_grid_admitted_input(const MarvelTitleGridOps *ops, void *panel
         }
         return true;
     }
-    if (ops->menu_cancel(panel)) {
+    bool canceled;
+    if (!ops->menu_cancel(panel, &canceled))
+        return false;
+    if (canceled) {
         ops->clear_selection_animation(panel);
         ops->panel_status(panel, &status);
         if (status.selecting_main) {

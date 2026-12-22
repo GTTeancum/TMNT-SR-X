@@ -25,9 +25,11 @@ typedef struct {
     /* True fills both genuine x/y values, including an observed zero.
      * False can follow repeat effects; don't invent idle or replay. */
     bool (*menu_move)(void *, float *x, float *y);
-    bool (*menu_accept)(void *);
-    bool (*menu_cancel)(void *);
-    int (*controller_kind)(void *);
+    /* A successful observation fills the actual result, including false.
+     * Unavailable input must not advance to another input branch. */
+    bool (*menu_accept)(void *, bool *just_triggered);
+    bool (*menu_cancel)(void *, bool *just_triggered);
+    bool (*controller_kind)(void *, int *kind);
     void (*panel_status)(void *, MarvelTitlePanelStatus *);
 
     /* Real control set_Selection writes index, HasChanged and cursor together. */
@@ -51,7 +53,8 @@ MarvelCharacterGridResult marvel_title_grid_repair(
     const MarvelTitleGridOps *, void *panel);
 
 /* Mode 0 only, AFTER existing StateSelectCharacter input admission and LB/RB
- * palette handling. Returns false for an unsupported/incomplete host contract.
+ * palette handling. Returns false for an unsupported/incomplete host contract,
+ * possibly after real input or selection effects: do not replay.
  * Accept branch, even if refused, consumes this phase before cancel. */
 bool marvel_title_grid_admitted_input(const MarvelTitleGridOps *, void *panel);
 
