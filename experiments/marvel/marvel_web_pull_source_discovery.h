@@ -40,6 +40,44 @@ static inline bool marvel_web_pull_discover_metadata(const MarvelWebPullAssetDem
     return true;
 }
 
+typedef enum {
+    MARVEL_WEB_PULL_TIP_CONTACT_OR_MISS,
+    MARVEL_WEB_PULL_TIP_IDLE_REFRESH
+} MarvelWebPullTipSourceVisit;
+
+typedef enum {
+    MARVEL_WEB_PULL_SAME_TIP_UNQUALIFIED,
+    MARVEL_WEB_PULL_SAME_TIP_CALL_SETTER,
+    MARVEL_WEB_PULL_SAME_TIP_SKIP_SETTER
+} MarvelWebPullSameTipSelection;
+
+/* Decide only the affirmative same-index case on the retained tip. The
+ * caller supplies actual source call-site and resolved index (not inferred
+ * from these packed names) and pins the discovered set and Animator for
+ * this visit. same_authored_clip is positively observed on the original
+ * resolved clip identities, never inferred from equal packed ordinals.
+ * Never treat UNQUALIFIED as ordinary idle skip or clip zero.
+ * No actor/target gates, changed-index behavior, or Animator write here. */
+static inline MarvelWebPullSameTipSelection marvel_web_pull_same_tip_selection(
+    const MarvelWebPullDiscovered *binding, const Animator *tip,
+    int selected_index, bool same_authored_clip, MarvelWebPullTipSourceVisit visit)
+{
+    if (!binding || !same_authored_clip || binding->actual_idle_clip == binding->actual_graze_clip ||
+        !tip || !tip->set || tip->set != binding->native_tip_set ||
+        !tip->set->hdr || selected_index < 0 ||
+        (uint32_t)selected_index >= tip->set->hdr->animCount ||
+        selected_index != tip->anim)
+        return MARVEL_WEB_PULL_SAME_TIP_UNQUALIFIED;
+
+    const uint32_t index = (uint32_t)selected_index;
+    if (visit == MARVEL_WEB_PULL_TIP_IDLE_REFRESH && index == binding->actual_idle_clip)
+        return MARVEL_WEB_PULL_SAME_TIP_SKIP_SETTER;
+    if (visit == MARVEL_WEB_PULL_TIP_CONTACT_OR_MISS &&
+        (index == binding->actual_idle_clip || index == binding->actual_graze_clip))
+        return MARVEL_WEB_PULL_SAME_TIP_CALL_SETTER;
+    return MARVEL_WEB_PULL_SAME_TIP_UNQUALIFIED;
+}
+
 /* Checks only static clock metadata for a writer-mapped clip in the same
  * accepted authored catalog and actually mounted native set. The caller
  * must prove those owners, bounds and mapping independently. It must also
