@@ -41,4 +41,37 @@ static inline bool marvel_player_flight_query(MarvelPlayerFlightQuery query,
     return true;
 }
 
+
+typedef struct {
+    bool (*read_actor_info_present)(void *, bool *);
+    bool (*read_actual_can_double_jump)(void *, bool *);
+} MarvelPlayerBaseQuickFlightOps;
+
+/* Base CanQuickToggleToFlightHero only, when the actual Player dispatch
+ * has selected it. A genuine missing actor-bound CharacterInfo returns
+ * true here without reading CanDoubleJump. The separate Jump/Fall caller
+ * still rejects missing info; this predicate is not flight admission.
+ * The positive path uses the original provider's actual receiver
+ * resolution and CanDoubleJump observation, not the seat's selected
+ * hero or an assumed reuse/reread. Unavailable leaves out unchanged. */
+static inline bool marvel_player_flight_read_base_can_quick_toggle(
+    const MarvelPlayerBaseQuickFlightOps *ops, void *already_registered_player, bool *out)
+{
+    bool present;
+    if (!ops || !already_registered_player || !out || !ops->read_actor_info_present ||
+        !ops->read_actor_info_present(already_registered_player, &present))
+        return false;
+    if (!present) {
+        *out=true;
+        return true;
+    }
+
+    bool can_double_jump;
+    if (!ops->read_actual_can_double_jump ||
+        !ops->read_actual_can_double_jump(already_registered_player, &can_double_jump))
+        return false;
+    *out=!can_double_jump;
+    return true;
+}
+
 #endif
