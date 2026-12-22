@@ -351,22 +351,26 @@ typedef struct {
 } MarvelRoomExitTargetCleanupOps;
 
 /* CleanupTargets snapshots count once, but both positional operations
- * act on the owner's current list. Keep that door alive; prior removals
- * survive incomplete results. No stock Scene lookup or cooked array
- * can substitute for the live handle and registry. */
+ * act on the owner's current list. An actual zero needs no positional
+ * capability, and a present target needs no removal. Once Count is
+ * attempted, failed or missing reached operations are INCOMPLETE.
+ * Keep the door alive; prior removals survive failure and must not be
+ * replayed. No stock Scene lookup or cooked array can replace the live
+ * handle and registry. */
 static inline MarvelRoomExitTargetCleanupResult marvel_room_exit_cleanup_targets(
     const MarvelRoomExitTargetCleanupOps *ops)
 {
-    if (!ops || !ops->read_count || !ops->resolve_live_target || !ops->remove_live_target)
+    if (!ops || !ops->read_count)
         return MARVEL_ROOM_EXIT_TARGETS_UNAVAILABLE;
     size_t count = 0;
     if (!ops->read_count(ops->ctx,&count) || count > (size_t)INT32_MAX)
-        return MARVEL_ROOM_EXIT_TARGETS_UNAVAILABLE;
+        return MARVEL_ROOM_EXIT_TARGETS_INCOMPLETE;
     while (count) {
         const size_t index = --count;
         bool present = false;
-        if (!ops->resolve_live_target(ops->ctx,index,&present) ||
-            (!present && !ops->remove_live_target(ops->ctx,index)))
+        if (!ops->resolve_live_target || !ops->resolve_live_target(ops->ctx,index,&present) ||
+            (!present && (!ops->remove_live_target ||
+                          !ops->remove_live_target(ops->ctx,index))))
             return MARVEL_ROOM_EXIT_TARGETS_INCOMPLETE;
     }
     return MARVEL_ROOM_EXIT_TARGETS_COMPLETE;
