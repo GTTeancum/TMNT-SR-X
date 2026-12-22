@@ -16,11 +16,21 @@ typedef struct MarvelObjectiveStageLifetime {
     const Scene *active;
 } MarvelObjectiveStageLifetime;
 
+/* A live roster is a retained complete native table. Check its pointer
+ * and representable byte extent before any walk; those checks alone
+ * do not authenticate the owner or make the backing readable. */
+static inline bool marvel_objective_live_room_span(const MarvelObjectiveLiveRoom *rooms,
+    size_t count)
+{
+    return rooms&&count&&count<=SIZE_MAX/sizeof *rooms;
+}
+
 static inline const MarvelObjectiveLiveRoom *marvel_objective_live_room(
     const MarvelObjectiveStageLifetime *life,const Scene *scene)
 {
-    if(!life||!life->binding||!scene||!scene->story||
-       scene->challenges!=life->binding->owner) return NULL;
+    if(!life||!life->binding||!life->binding->owner||
+       !marvel_objective_live_room_span(life->rooms,life->room_count)||
+       !scene||!scene->story||scene->challenges!=life->binding->owner) return NULL;
     for(size_t i=0;i<life->room_count;++i)
         if(life->rooms[i].scene==scene) return &life->rooms[i];
     return NULL;
@@ -34,7 +44,8 @@ static inline bool marvel_objective_stage_mount(MarvelObjectiveStageLifetime *li
     const MarvelObjectiveLiveRoom *rooms,size_t room_count,const Scene *active)
 {
     if(!life||life->binding||!binding||!binding->owner||!binding->resources||
-       !selected||selected!=binding->stage||!rooms||!room_count||!active) return false;
+       !selected||selected!=binding->stage||
+       !marvel_objective_live_room_span(rooms,room_count)||!active) return false;
     MarvelObjectiveStageLifetime candidate={binding,rooms,room_count,active};
     for(size_t i=0;i<room_count;++i) {
         const Scene *scene=rooms[i].scene;
@@ -61,16 +72,15 @@ static inline bool marvel_objective_stage_commit_room(MarvelObjectiveStageLifeti
 }
 
 /* Delegate from the actual trigger ops context; stage path is available only
- * while the event's Scene is the active registered typed room. */
+ * while the event's Scene is the active registered typed room. Failure
+ * leaves both outputs alone; it is not an observed absent room. */
 static inline bool marvel_objective_stage_active_room(const MarvelObjectiveStageLifetime *life,
     const Scene *event_scene,bool *has_stage_room,MarvelExtBytes *path)
 {
     if(!has_stage_room||!path) return false;
-    *has_stage_room=false;
-    *path=(MarvelExtBytes){0};
     if(!life||!life->binding||!event_scene||life->active!=event_scene) return false;
     const MarvelObjectiveLiveRoom *room=marvel_objective_live_room(life,event_scene);
-    if(!room) return false;
+    if(!room||!room->stage_room_path.data||!room->stage_room_path.size) return false;
     *has_stage_room=true;
     *path=room->stage_room_path;
     return true;
