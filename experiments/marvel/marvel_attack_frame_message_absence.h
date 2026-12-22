@@ -74,4 +74,32 @@ static inline MarvelAttackFrameMessageAbsence marvel_attack_native_replay_messag
         local, pack, matched_native_clip);
 }
 
+/* One ordinary nonterminal Tick advance on an independently paired
+ * current attack clip. The source position/direction are the actual
+ * retained observations from that same authored animator, not guessed
+ * from the native state. Both owners and backing stay stable for this
+ * read. This witnesses the two stored message counts at the common
+ * destination only; it does not say that either clock reaches the arm,
+ * relate duration/callback state, or authorize Tick, Replay or wrap. */
+static inline MarvelAttackFrameMessageAbsence marvel_attack_nonterminal_advance_message_absence(
+    const MarvelStockAnimCatalog *authored, size_t authored_clip,
+    int32_t actual_authored_frame, bool actual_authored_reversed,
+    const Animator *animator, const MarvelAttackAnimBinding *binding, int32_t matched_native_clip)
+{
+    const AnimSet *pack;
+    if (marvel_attack_anim_current(animator, binding, &pack) != MARVEL_ATTACK_ANIM_READY ||
+        animator->anim != matched_native_clip || animator->frame != actual_authored_frame ||
+        animator->reversed != actual_authored_reversed)
+        return MARVEL_ATTACK_FRAME_MESSAGES_UNAVAILABLE;
+
+    const size_t count = pack->anims[matched_native_clip].frameCount;
+    const size_t local = (size_t)animator->frame;
+    if (actual_authored_reversed ? local == 0 : local == count - 1u)
+        return MARVEL_ATTACK_FRAME_MESSAGES_UNAVAILABLE;
+
+    const size_t destination = actual_authored_reversed ? local - 1u : local + 1u;
+    return marvel_attack_frame_message_absence_checked(authored, authored_clip,
+        destination, pack, matched_native_clip);
+}
+
 #endif
