@@ -174,6 +174,37 @@ def project_stock_menu_move(payload: bytes) -> tuple[MenuMoveRow, ...]:
     return tuple(result)
 
 
+class MenuDecisionAction(NamedTuple):
+    name: str
+    action_type: int
+    alternate_name: str
+    inputs: tuple[_Input, ...]
+
+
+_MENU_DECISION_ACTIONS = ("MenuAccept", "MenuCancel")
+
+
+def project_menu_decision_actions(payload: bytes) -> tuple[MenuDecisionAction, ...]:
+    """Read genuine authored plain MenuAccept/Cancel rows, in stored order.
+
+    Keep the actual action type, alternate name and all typed input rows.
+    This does not choose effective inputs, configure a controller, or apply
+    a runtime A/B remap.
+    """
+    r, actions, _ = _read_action_rows(payload)
+    _finish_action_set(r, "Menu")
+    result = []
+    for name, (kind, alternate, rows, timings) in actions.items():
+        if name not in _MENU_DECISION_ACTIONS:
+            continue
+        if timings is not None:
+            r.fail(f"{name} is not a plain Menu action")
+        result.append(MenuDecisionAction(name, kind, alternate, rows))
+    if len(result) != len(_MENU_DECISION_ACTIONS):
+        r.fail("missing Menu decision action")
+    return tuple(result)
+
+
 class PlayerTeamAction(NamedTuple):
     name: str
     inputs: tuple[_Input, ...]
