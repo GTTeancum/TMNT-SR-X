@@ -7,6 +7,7 @@ MarvelNativeStageIdResult marvel_native_stage_id_lookup(
     bool empty;
     int32_t index;
     size_t count;
+    MarvelNativeStageIdResult failed = MARVEL_NATIVE_STAGE_ID_UNAVAILABLE;
 
     if (!o || !id || !stage || !o->id_is_empty ||
         !o->id_is_empty(o->owner, id, &empty))
@@ -31,21 +32,24 @@ MarvelNativeStageIdResult marvel_native_stage_id_lookup(
                 break;
             }
         }
-        if (!o->set_id_cache || !o->set_id_cache(o->owner, id, index))
-            return MARVEL_NATIVE_STAGE_ID_UNAVAILABLE;
+        if (!o->set_id_cache)
+            return failed;
+        failed = MARVEL_NATIVE_STAGE_ID_INCOMPLETE;
+        if (!o->set_id_cache(o->owner, id, index))
+            return failed;
     }
     if (!o->get_id_cache(o->owner, id, &index) ||
         !o->live_stage_count(o->owner, &count))
-        return MARVEL_NATIVE_STAGE_ID_UNAVAILABLE;
+        return failed;
     for (size_t i = 0; i < count; ++i) {
         int32_t candidate;
         uint64_t matched;
         if (!o->authored_stage_index || !o->authored_stage_index(o->owner, i, &candidate))
-            return MARVEL_NATIVE_STAGE_ID_UNAVAILABLE;
+            return failed;
         if (candidate != index)
             continue;
         if (!o->typed_stage_at || !o->typed_stage_at(o->owner, i, &matched) || !matched)
-            return MARVEL_NATIVE_STAGE_ID_UNAVAILABLE;
+            return failed;
         *stage = matched;
         return MARVEL_NATIVE_STAGE_ID_FOUND;
     }

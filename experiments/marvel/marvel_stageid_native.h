@@ -9,7 +9,8 @@
 typedef enum {
     MARVEL_NATIVE_STAGE_ID_UNAVAILABLE,
     MARVEL_NATIVE_STAGE_ID_NULL,
-    MARVEL_NATIVE_STAGE_ID_FOUND
+    MARVEL_NATIVE_STAGE_ID_FOUND,
+    MARVEL_NATIVE_STAGE_ID_INCOMPLETE
 } MarvelNativeStageIdResult;
 
 typedef struct {
@@ -26,8 +27,10 @@ typedef struct {
     bool (*typed_stage_at)(void *, size_t live_ordinal, uint64_t *);
 } MarvelNativeStageIdOps;
 
-/* Outputs zero only on source NULL; an unavailable operation is distinct.
- * No rollback of a cache write already reached before later failure. */
+/* Only source NULL and FOUND publish output, which must be disjoint from
+ * the retained StageID, owner/catalog and ops. Failure before attempting
+ * the original cache store is UNAVAILABLE; failure during or after that
+ * attempt is INCOMPLETE and does not permit rollback or replay. */
 MarvelNativeStageIdResult marvel_native_stage_id_lookup(
     const MarvelNativeStageIdOps *, uint64_t id, uint64_t *stage);
 
