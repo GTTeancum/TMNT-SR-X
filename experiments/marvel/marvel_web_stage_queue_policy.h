@@ -110,4 +110,36 @@ static inline MarvelWebQueueResult marvel_web_queue_admit(const MarvelWebStagePa
     *out = (MarvelWebQueueAdmission){key, p->native_layer, p};
     return MARVEL_WEB_QUEUE_ADMIT;
 }
+
+typedef enum {
+    MARVEL_WEB_STAGE_FOLLOW_UNOBSERVED,
+    MARVEL_WEB_STAGE_FOLLOW_ITEM,
+    MARVEL_WEB_STAGE_FOLLOW_END
+} MarvelWebStageFollowing;
+
+/* Strict adjacent-key witness only. Caller authenticates the complete
+ * existing native item sequence as actually ordered with finite comparable
+ * keys. A returned sort call alone does not prove that. Use the actual
+ * owner item and its immediate next item (or known end) in that same
+ * pass, and an already admitted tip.
+ * In this subset, inserting the tip at its real key would place it
+ * immediately after the owner. Same layer keeps the native layer shift.
+ * Equal-key/unknown ranks are refused, not assigned guessed tie order.
+ * No enqueue, permission to move other work, chosen draw phase/depth,
+ * blend/visibility, or source-to-native sort equivalence is inferred. */
+static inline bool marvel_web_tip_strict_after_owner_gap(
+    const MarvelWebQueueAdmission *tip, uint16_t actual_owner_layer,
+    double actual_owner_key, MarvelWebStageFollowing following, double actual_following_key)
+{
+    if (!tip || !tip->payload || tip->payload->phase != MARVEL_WEB_AFTER_PLAYER_RENDER_TIP ||
+        tip->payload->route != MARVEL_WEB_USE_VERIFIED_NATIVE_RANK ||
+        tip->native_layer != actual_owner_layer || !isfinite(tip->existing_key) ||
+        !isfinite(actual_owner_key) || !(actual_owner_key < tip->existing_key))
+        return false;
+    if (following == MARVEL_WEB_STAGE_FOLLOW_END)
+        return true;
+    return following == MARVEL_WEB_STAGE_FOLLOW_ITEM && isfinite(actual_following_key) &&
+        tip->existing_key < actual_following_key;
+}
+
 #endif
