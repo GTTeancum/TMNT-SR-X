@@ -65,4 +65,26 @@ typedef struct {
 bool marvel_input_held_repeat_tick_armed(const MarvelInputHeldRepeatArmedTickOps *,
     MarvelGameplayActionRef, int32_t original_kind, uint64_t original_handle, float original_dt);
 
+
+typedef struct {
+    void *ctx;
+    /* Actual underlying just-edge predicate, preserving its real
+     * action/reset/priority checks. True means the observation completed. */
+    bool (*read_actual_underlying_just_edge)(void *, MarvelGameplayActionRef,
+                                           int32_t, uint64_t, bool *);
+    /* Real InitialDelay assignment to this nullable wrapper/kind timer.
+     * Preserve original receiver/destination and delay reads; never
+     * accumulate RepeatDelay or reuse a menu/seat-local timer. */
+    bool (*arm_actual_initial_delay)(void *, MarvelGameplayActionRef, int32_t);
+} MarvelInputHeldRepeatJustArmOps;
+
+/* Only the actual ordinary Held wrapper IsJustTriggered edge/arm
+ * operations on the genuine typed wrapper and kind/handle. A completed
+ * false edge succeeds without arming; the return is completion, not
+ * the source predicate value. Not the next independent underlying
+ * GetValue query, the due path, Tick, Reset or a native input poll.
+ * Failure may follow actual provider effects; no replay or fallback. */
+bool marvel_input_held_repeat_visit_just_arm(const MarvelInputHeldRepeatJustArmOps *,
+    MarvelGameplayActionRef, int32_t original_kind, uint64_t original_handle);
+
 #endif

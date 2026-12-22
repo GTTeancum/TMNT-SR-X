@@ -43,3 +43,17 @@ bool marvel_input_held_repeat_tick_armed(const MarvelInputHeldRepeatArmedTickOps
     return ops->clear_actual_kind_timer_to_null &&
            ops->clear_actual_kind_timer_to_null(ops->ctx, wrapper, kind);
 }
+
+bool marvel_input_held_repeat_visit_just_arm(const MarvelInputHeldRepeatJustArmOps *ops,
+    MarvelGameplayActionRef wrapper, int32_t kind, uint64_t handle)
+{
+    bool edge;
+    if (!ops || !wrapper.value || !ops->read_actual_underlying_just_edge ||
+        !ops->read_actual_underlying_just_edge(ops->ctx, wrapper, kind, handle, &edge))
+        return false;
+
+    if (!edge)
+        return true;
+    return ops->arm_actual_initial_delay &&
+           ops->arm_actual_initial_delay(ops->ctx, wrapper, kind);
+}
