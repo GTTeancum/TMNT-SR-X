@@ -44,36 +44,20 @@ typedef enum {
     MARVEL_WALL_PLACE_SOURCE_ORIGINAL
 } MarvelWallPlaceResult;
 
-static inline MarvelWallFloor marvel_wall_native_certified_floor(void *unused,
-    const MarvelWallTypedView *view, Vec2 xy)
-{
-    (void)unused;
-    if (!view || !view->actual_scene || !view->native_map ||
-        view->actual_scene->map != view->native_map)
-        return (MarvelWallFloor){0};
-    const CollisionMap *m = view->native_map;
-    if (m->width <= 0 || m->height <= 0 || m->tileSize <= 0 ||
-        m->width != view->source_cols || m->height != view->source_rows ||
-        m->tileSize != view->source_tile_scale || !m->heights || !m->flags ||
-        !m->strips[MAP_HEIGHTS] || !m->strips[MAP_FLAGS] ||
-        (int64_t)m->width * m->height > INT_MAX ||
-        (int64_t)m->width * m->tileSize > INT_MAX ||
-        (int64_t)m->height * m->tileSize > INT_MAX)
-        return (MarvelWallFloor){0};
-
-    uint16_t flags;
-    bool empty;
-    const int16_t height = physicsFindFloor(m, view->live_projectile_box, xy.x, xy.y,
-        &flags, &empty);
-    return (MarvelWallFloor){.kind=empty ? MARVEL_WALL_FLOOR_SOURCE_EMPTY : MARVEL_WALL_FLOOR_CELL,
-        .height=height, .flags=flags};
-}
-
 static inline bool marvel_wall_int_domain(int64_t x) { return x >= INT32_MIN && x <= INT32_MAX; }
 static inline bool marvel_wall_trunc_domain(float x)
 {
     return isfinite(x) && (double)x >= (double)INT32_MIN &&
         (double)x < (double)INT32_MAX + 1.0;
+}
+
+static inline bool marvel_wall_box_in_domain(BodyBox box)
+{
+    return box.w >= 0 && box.h >= 0 &&
+        marvel_wall_int_domain((int64_t)box.x + box.w) &&
+        marvel_wall_int_domain((int64_t)box.y + box.h) &&
+        marvel_wall_int_domain((int64_t)box.x + box.w - 1) &&
+        marvel_wall_int_domain((int64_t)box.y + box.h - 1);
 }
 
 static inline bool marvel_wall_source_bounds(BodyBox box, int32_t w, int32_t h, Vec2 *xy)
@@ -112,6 +96,37 @@ static inline bool marvel_wall_floor_points_in_domain(BodyBox box, int32_t layer
         marvel_wall_trunc_domain((float)layer_h - bottom);
 }
 
+/* Same native read-only sampler. Callers still owe exact map/source
+ * equivalence and backing lifetime. Guard integer-conversion operands
+ * locally too, because this callback may be invoked on its own. */
+static inline MarvelWallFloor marvel_wall_native_certified_floor(void *unused,
+    const MarvelWallTypedView *view, Vec2 xy)
+{
+    (void)unused;
+    if (!view || !view->actual_scene || !view->native_map ||
+        view->actual_scene->map != view->native_map)
+        return (MarvelWallFloor){0};
+    const CollisionMap *m = view->native_map;
+    if (m->width <= 0 || m->height <= 0 || m->tileSize <= 0 ||
+        m->width != view->source_cols || m->height != view->source_rows ||
+        m->tileSize != view->source_tile_scale || !m->heights || !m->flags ||
+        !m->strips[MAP_HEIGHTS] || !m->strips[MAP_FLAGS] ||
+        (int64_t)m->width * m->height > INT_MAX ||
+        (int64_t)m->width * m->tileSize > INT_MAX ||
+        (int64_t)m->height * m->tileSize > INT_MAX ||
+        !marvel_wall_box_in_domain(view->live_projectile_box) ||
+        !marvel_wall_floor_points_in_domain(view->live_projectile_box,
+            (int32_t)((int64_t)m->height * m->tileSize), xy))
+        return (MarvelWallFloor){0};
+
+    uint16_t flags;
+    bool empty;
+    const int16_t height = physicsFindFloor(m, view->live_projectile_box, xy.x, xy.y,
+        &flags, &empty);
+    return (MarvelWallFloor){.kind=empty ? MARVEL_WALL_FLOOR_SOURCE_EMPTY : MARVEL_WALL_FLOOR_CELL,
+        .height=height, .flags=flags};
+}
+
 /* A non-null reverse_xy is a present source direction even if zero. */
 static inline MarvelWallPlaceResult marvel_native_projectile_wall_position(
     const MarvelWallTypedView *view, const MarvelWallProvider *provider,
@@ -128,11 +143,7 @@ static inline MarvelWallPlaceResult marvel_native_projectile_wall_position(
     const int64_t w = (int64_t)view->source_cols * view->source_tile_scale;
     const int64_t h = (int64_t)view->source_rows * view->source_tile_scale;
     const BodyBox box = view->live_projectile_box;
-    if (w > INT32_MAX || h > INT32_MAX || box.w < 0 || box.h < 0 ||
-        !marvel_wall_int_domain((int64_t)box.x + box.w) ||
-        !marvel_wall_int_domain((int64_t)box.y + box.h) ||
-        !marvel_wall_int_domain((int64_t)box.x + box.w - 1) ||
-        !marvel_wall_int_domain((int64_t)box.y + box.h - 1))
+    if (w > INT32_MAX || h > INT32_MAX || !marvel_wall_box_in_domain(box))
         return MARVEL_WALL_PLACE_INVALID_DOMAIN;
 
     const uint16_t mask = (view->allows_spawning_over_pits || force_allow_pits) ?
