@@ -68,4 +68,58 @@ internal static class MarvelAnimationBinding
         indices = staged;
         return true;
     }
+
+    // One full unfiltered animation writer transaction only. The caller
+    // first qualifies actual same-set identity and supplies complete source
+    // clip counts, actual emitted clip starts/counts, and per-emitted-frame
+    // source ordinals from the real writer. All lists must be stable and
+    // immutable through validation and belong to that same transaction.
+    // IReadOnlyList does not pin backing data. Matching counts, names or
+    // shapes alone cannot substitute for the observed producer relation.
+    internal static bool TryResolveObservedFrame(
+        IReadOnlyList<int> authoredFrameCounts,
+        IReadOnlyList<int> packedFirstFrames,
+        IReadOnlyList<int> packedFrameCounts,
+        IReadOnlyList<int> packedSourceFrameOrdinals,
+        int authoredClip, int localFrame, out int packedFrame)
+    {
+        packedFrame = -1;
+        if (authoredFrameCounts == null || packedFirstFrames == null ||
+            packedFrameCounts == null || packedSourceFrameOrdinals == null ||
+            authoredFrameCounts.Count != packedFirstFrames.Count ||
+            authoredFrameCounts.Count != packedFrameCounts.Count ||
+            authoredClip < 0 || authoredClip >= authoredFrameCounts.Count ||
+            localFrame < 0)
+            return false;
+
+        int next = 0;
+        int staged = -1;
+        int extent = packedSourceFrameOrdinals.Count;
+        for (int clip = 0; clip < authoredFrameCounts.Count; ++clip)
+        {
+            int frames = authoredFrameCounts[clip];
+            if (frames < 0 || frames > extent - next ||
+                packedFirstFrames[clip] != next || packedFrameCounts[clip] != frames)
+                return false;
+            if (clip == authoredClip)
+            {
+                if (localFrame >= frames)
+                    return false;
+                staged = next + localFrame;
+            }
+
+            for (int i = 0; i < frames; ++i)
+            {
+                int physicalFrame = next + i;
+                if (packedSourceFrameOrdinals[physicalFrame] != physicalFrame)
+                    return false;
+            }
+            next += frames;
+        }
+
+        if (staged < 0 || next != extent)
+            return false;
+        packedFrame = staged;
+        return true;
+    }
 }
