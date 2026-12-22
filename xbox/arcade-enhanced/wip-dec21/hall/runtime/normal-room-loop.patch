@@ -1,0 +1,72 @@
+diff --git a/source/scene.h b/source/scene.h
+--- a/source/scene.h
++++ b/source/scene.h
+@@ -262,2 +262,3 @@
+ 	bool                switchingScene;
++	const LvlRoomExit*   authoredPartyExit; /* reserved destination, not a proximity trigger */
+ 	// Scene2d.AllowSpawningOverPits (a hover board stage's): pits count as floor where things are placed
+diff --git a/source/roomexit.c b/source/roomexit.c
+--- a/source/roomexit.c
++++ b/source/roomexit.c
+@@ -64,3 +64,3 @@
+ {
+-	if (!x->obj.active)
++	if (!x->obj.active || (s->authoredPartyExit && s->authoredPartyExit == x->data))
+ 		return;
+diff --git a/source/game.c b/source/game.c
+--- a/source/game.c
++++ b/source/game.c
+@@ -60,2 +60,3 @@
+ #include "roomexit.h"
++#include "../xbox/arcade-enhanced/runtime/hall_game.h"
+ #include "stageroom.h"
+@@ -3451,2 +3452,4 @@
+ 			const Player* p = (const Player*)o;
++			ArcDoorDraw cast = arcHallGamePlayer(s,p,a);
++			if (cast != ARC_DOOR_DRAW_NORMAL) { ok = cast == ARC_DOOR_DRAW_CABINET; break; }
+ 			// Player.RenderSurvivalGameOver: survival's game over lightmote (its overlay animator, where the mote is, in
+@@ -5004,2 +5007,3 @@
+ {
++	arcHallGameLeave(NULL);
+ 	puddlesFree();
+@@ -5316,2 +5320,6 @@
+ {
++	if (arcHallGameOwnsPicture(scene)) {
++		stageUpdate(st, FRAME_TIME); /* keep the hall fire, not the hidden SR camera target or spawner */
++		return;
++	}
+ 	if (!gPlayerIn)
+@@ -5586,3 +5594,4 @@
+ 					enemyResetWanderSpots();
+-					if (levelLoad(&gLevel, blob, hasLevel, gScenes, &attacks, &failed)) {
++					if (levelLoad(&gLevel, blob, hasLevel, gScenes, &attacks, &failed) &&
++					    (!enhanced || arcHallGameEnter(scene,0,gLevel.roomCount,&failed))) {
+ 						playerInit(pl, chr, &chars.hdr->settings, playerSet, &attacks, scene, NULL, NULL);
+@@ -6112,2 +6121,3 @@
+ 			stageRoomsTickBefore(&gStageRooms, scene, FRAME_TIME);
++			arcHallGameBefore(scene,gPlayerIn && !pauseRequest && !exclusiveStoryboard(scene));
+ 			// (START: MainHUD's tick, after the objects' and their collisions', pauses the scene: Playfield.PostTick and
+@@ -6116,3 +6126,4 @@
+ 			scene->skipPostTick = pauseRequest;
+-			sceneTick(scene, FRAME_TIME);
++			if (!arcHallGameOwnsPicture(scene)) sceneTick(scene, FRAME_TIME);
++			else scene->frozeThisFrame = false; /* no SR players, collisions or input in a cabinet cutscene */
+ 			scene->skipPostTick = false;
+@@ -6162,2 +6174,3 @@
+ 				Scene* from = scene;
++				arcHallGameLeave(from); /* release original pose data before the next room loads */
+ 				// (Player.LoseFocus: out of the old room; its player info goes on to the next room's player)
+@@ -6312,2 +6325,3 @@
+ 			drawCameraFader(scene);
++			if (!arcHallGameOwnsPicture(scene)) { /* cabinet exit never overlays SR portraits */
+ 			drawObjectHUDs(scene, drawX, drawY);
+@@ -6326,2 +6340,3 @@
+ 			}
++			} /* end normal gameplay HUD */
+ 			if (paused)
+--- a/source/game.c
++++ b/source/game.c
+@@ -6157,2 +6157,3 @@
+ 				stageCameraTick(scene, cam, st, pl);
++			arcHallGameAfter(scene,&gStageRooms); /* observe the NEW camera frontier, not the previous frame */
+ 			// Stage.Tick, after the scene's: faded out, on to the next room

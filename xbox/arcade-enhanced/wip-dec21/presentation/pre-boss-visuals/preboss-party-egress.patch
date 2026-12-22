@@ -1,0 +1,152 @@
+diff --git a/xbox/arcade-enhanced/presentation/party_egress.h b/xbox/arcade-enhanced/presentation/party_egress.h
+--- /dev/null
++++ b/xbox/arcade-enhanced/presentation/party_egress.h
+@@ -0,0 +1,36 @@
++#ifndef TMNT_ARC89_PARTY_EGRESS_H
++#define TMNT_ARC89_PARTY_EGRESS_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++/* First-party, allocation-free authored doorway presentation. Native players
++ * provide their real foot positions when the encounter controller releases
++ * the room. Pictures during the walk belong to original cabinet cast slots;
++ * this interface never reads a Shredder's Revenge player texture or ROM. */
++enum { ARCE_SEATS = 4 };
++typedef struct { int32_t xq, yq; } ArcEPoint; /* board space, Q8; Y upwards */
++typedef struct {
++    int targetX, targetY, lowestY, topYExclusive;
++    uint16_t speedQ8, holdTicks;
++} ArcEDoor;
++typedef struct {
++    const uint8_t* direction; /* previously normalized owner's 32x32 lookup */
++    const uint8_t* quarter;   /* owner's 64 unsigned quarter-wave samples */
++} ArcEDirections;
++typedef struct {
++    ArcEPoint feet[ARCE_SEATS];
++    uint8_t exitState[ARCE_SEATS]; /* original signed-height walk variants */
++    uint8_t members, visible;
++    uint16_t holdRemaining;
++    bool holding, finished;
++} ArcEParty;
++typedef struct { uint8_t hiddenNow; bool roomAdvance; } ArcEStep;
++
++/* Never invent a participant or let an empty/invalid route advance. */
++bool arcEgressBegin(ArcEParty*, const ArcEDoor*, unsigned participants,
++                    const ArcEPoint feet[ARCE_SEATS]);
++/* One ORIGINAL board tick, not one Xbox draw or timer callback. */
++ArcEStep arcEgressTick(ArcEParty*, const ArcEDoor*, ArcEDirections);
++
++#endif
+diff --git a/xbox/arcade-enhanced/presentation/party_egress.c b/xbox/arcade-enhanced/presentation/party_egress.c
+--- /dev/null
++++ b/xbox/arcade-enhanced/presentation/party_egress.c
+@@ -0,0 +1,80 @@
++#include "party_egress.h"
++#include <string.h>
++
++static int boardPixel(int32_t q) {
++    /* Floor rather than relying on an implementation-defined negative shift. */
++    return q >= 0 ? q/256 : -1 - (int)((-1 - q)/256);
++}
++
++bool arcEgressBegin(ArcEParty* party, const ArcEDoor* d, unsigned seats,
++                    const ArcEPoint feet[ARCE_SEATS]) {
++    if (!party || !d || !feet || !seats || (seats & ~15u) || !d->holdTicks ||
++        !d->speedQ8 || d->speedQ8 > 0x1000u || d->lowestY > d->targetY ||
++        d->topYExclusive <= d->targetY || d->targetX < -512 || d->targetX > 1024 ||
++        d->lowestY < -512 || d->topYExclusive > 1024)
++        return false;
++    for (int i=0;i<ARCE_SEATS;i++) if (seats & (1u<<i)) {
++        int x=boardPixel(feet[i].xq), y=boardPixel(feet[i].yq);
++        if (x < -512 || x > 1024 || y < -512 || y > 1024)
++            return false;
++    }
++    memset(party,0,sizeof *party);
++    party->visible = party->members = (uint8_t)seats;
++    for (int i=0;i<ARCE_SEATS;i++) if (seats & (1u<<i)) {
++        party->feet[i] = feet[i];
++        party->exitState[i] = boardPixel(feet[i].yq) < d->targetY ? 1u : 0u;
++    }
++    return true;
++}
++
++static unsigned directionFor(int dx,int dy,const uint8_t* tab) {
++    unsigned quad = dx<0 ? 0x40u : 0u;
++    if (dy>=0) quad ^= 0xc0u;
++    unsigned x=(unsigned)(dx<0?-dx:dx), y=(unsigned)(dy<0?-dy:dy);
++    while (x>=32 || y>=32) { x>>=1; y>>=1; }
++    if (quad & 0x40u) { unsigned t=x; x=y; y=t; }
++    return quad | tab[32*y+x];
++}
++
++static void advance(ArcEPoint* p,int dx,int dy,unsigned speed,ArcEDirections t) {
++    const unsigned dir=directionFor(dx,dy,t.direction);
++    const unsigned a=dir&0x3fu;
++    const unsigned xc=(dir&0x40u)?a:63u-a;
++    const unsigned yc=63u-xc;
++    int vx=(int)(((unsigned)t.quarter[xc]*speed)>>8);
++    int vy=(int)(((unsigned)t.quarter[yc]*speed)>>8);
++    if ((dir+0x40u)&0x80u) vx=-vx;
++    if (!(dir&0x80u)) vy=-vy;
++    p->xq+=vx;
++    p->yq+=vy;
++}
++
++ArcEStep arcEgressTick(ArcEParty* p,const ArcEDoor* d,ArcEDirections t) {
++    ArcEStep out={0,false};
++    if (!p || !d || !p->members || p->finished || !t.direction || !t.quarter)
++        return out;
++    if (p->holding) {
++        if (p->holdRemaining && !--p->holdRemaining) {
++            p->finished=true;
++            out.roomAdvance=true; /* one edge, after the last arrival */
++        }
++        return out;
++    }
++    for (int i=0;i<ARCE_SEATS;i++) {
++        uint8_t bit=(uint8_t)(1u<<i);
++        if (!(p->visible&bit)) continue;
++        ArcEPoint* foot=&p->feet[i];
++        int x=boardPixel(foot->xq), y=boardPixel(foot->yq);
++        if (x>=d->targetX && y>=d->lowestY && y<d->topYExclusive) {
++            p->visible&=(uint8_t)~bit;
++            out.hiddenNow|=bit;
++        } else {
++            advance(foot,d->targetX-x,d->targetY-y,d->speedQ8,t);
++        }
++    }
++    if (!p->visible) {
++        p->holding=true;
++        p->holdRemaining=d->holdTicks;
++    }
++    return out;
++}
+diff --git a/xbox/arcade-enhanced/presentation/door_profile.py b/xbox/arcade-enhanced/presentation/door_profile.py
+--- /dev/null
++++ b/xbox/arcade-enhanced/presentation/door_profile.py
+@@ -0,0 +1,13 @@
++"""Prepare the two bounded direction tables for an owner-side presentation.
++No game bytes are embedded here. Return data for a private stage package
++only; absence or a malformed lookup must not fall back to fabricated motion.
++"""
++def direction_profile(program):
++    rows = [program.n(0x047df6+2*k,2) for k in range(32)]
++    if any(off > 992 or (off & 31) for off in rows):
++        raise ValueError("Unexpected original 32-column direction row")
++    angles = b"".join(program.take(0x047e36+off,32) for off in rows)
++    quarter = program.take(0x047d50,64)
++    if any(v>=64 for v in angles) or not any(quarter):
++        raise ValueError("Missing original doorway direction values")
++    return angles, quarter
+diff --git a/xbox/arcade-enhanced/presentation/HALL-EGRESS.md b/xbox/arcade-enhanced/presentation/HALL-EGRESS.md
+--- /dev/null
++++ b/xbox/arcade-enhanced/presentation/HALL-EGRESS.md
+@@ -0,0 +1,7 @@
++# Authored group exits, not fixed-duration fades
++
++The cabinet's 96-tick hall-clear hold and its 32-tick door hold are distinct. The first is owned by the encounter controller; the second must not start while any participating turtle is still on the way. The existing native trigger uses a random initial 0.5–0.7 s delay, stops within a 15-pixel radius and switches after a fixed interval measured from the trigger. It is not the camera-room behavior of this board.
++
++This first-party source implements the original doorway movement in its own board coordinate system. On the encounter's legitimate release capture actual active player-seat positions; don't spawn stand-ins for empty seats. Start the cabinet exit walk variant selected by the starting lane, target raw X=368 and Y=80 at speed Q8=768, hide each original actor when X reaches/passes the target and Y is in [76,84). Once all have vanished, exactly 32 **following cabinet ticks** cause one room-advance edge. Modern SR inputs, race-to-touching a trigger, a camera-radius estimate, or an up-front stopwatch shouldn't drive any of those steps.
++
++Motion uses the owner's original 32×32 first-quadrant direction table and 64-sample quarter wave, not atan/trigonometric approximations. Those tables and cabinet walk artwork are not in this source. The core doesn't generate media or fake a party: an adapter must pass real participating seat positions and the source direction data; render the original exit-walk cast, then restore those selected SR seats at the real apartment entrance. Do not wire through an SR generic Walk animation as a substitute. Source only, not yet connected to the native door, built, rendered or played.

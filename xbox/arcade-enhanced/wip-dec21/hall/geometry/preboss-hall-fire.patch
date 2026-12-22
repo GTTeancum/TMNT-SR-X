@@ -1,0 +1,142 @@
+--- /dev/null
++++ b/xbox/arcade-enhanced/environment_fire.py
+@@ -0,0 +1,71 @@
++"""Data-only playback of a four-spot scenery animation on the SR stage clock."""
++from fractions import Fraction
++
++import numpy as np
++from PIL import Image
++
++
++def cabinet_fire_keys(frames, spot):
++    """Coalesce a 25-cycle board-to-60Hz timeline into native animation keys.
++
++    SR's normal animator discards fractional overrun on each key, and uses a
++    separate finished update when wrapping. Individual board-tick durations
++    would therefore be nearly twice as long as intended before any loop.
++    """
++    if len(frames) != 8 or spot not in range(4):
++        raise ValueError("Expected one of four spots with eight visual states")
++    board_period = Fraction(384 * 264,6000000)
++    steps = 25 * 4 * len(frames)
++    refreshes = round(60 * board_period * steps)
++    runs = []
++    for t in range(refreshes):
++        # End-of-update sample for a cyclic interval, open on its right end.
++        # This keeps native tick zero on cabinet tick zero, and leaves the
++        # last board tick for at least two native refreshes across all spots.
++        board = ((t+1)*steps-1)//refreshes
++        image = ((board-spot)//4) % len(frames)
++        if runs and runs[-1][0] == image:
++            runs[-1][1] += 1
++        else:
++            runs.append([image,1])
++    # With cycleOnLastFrame false, the last key remains on screen for a
++    # further update before frame zero. Count that update, not an extra hold.
++    runs[-1][1] -= 1
++    if min(n for _,n in runs) <= 0:
++        raise ValueError("Native last-picture dwell cannot represent this phase")
++    return [{**frames[image],"duration":n/60} for image,n in runs]
++
++
++def room_fire_decor(area,scene):
++    """Preserve layer priority, four distinct phases and repeated source strips."""
++    sets, textures, regions = [],{},{}
++    name = "Arcade/Fire"
++    scale = area["scale"]
++    for spot,layer,x,y,images,source in area["fire"]:
++        start,end = max(y,area["cropTop"]),min(y+images[0].height,area["cropBottom"])
++        if end <= start:
++            continue
++        crop = (0,start-y,images[0].width,end-y)
++        plane_y = start-area["cropTop"]
++        x0,y0 = round(x*scale),round(plane_y*scale)
++        w,h = round((x+images[0].width)*scale)-x0,round((plane_y+end-start)*scale)-y0
++        # Repetitions around the 512-wide tile ring share frames only if
++        # source pixels, placement scaling and priority are identical.
++        key = (spot,layer,source[0],source[1]+start-y,source[2],source[1]+end-y,w,h)
++        seq = regions.get(key)
++        if seq is None:
++            seq = regions[key] = f"spot{spot}_{len(regions)}"
++            frames=[]
++            for i,image in enumerate(images):
++                tex = len(textures)
++                textures[f"{seq}_{i}"] = np.asarray(image.crop(crop).resize((w,h),Image.Resampling.NEAREST), dtype=np.uint8)
++                frames.append(dict(tex=tex,rect=[0,0,w,h],pos=[0,0],attack=[],vulnerable=[],anchors=[],
++                                   messages=[],freezable=False))
++            sets.append(dict(name=seq,cycleOnLastFrame=False,freezeOnAllowedFrames=False,
++                             frames=cabinet_fire_keys(frames,spot)))
++        scene["anims"].append(dict(set=name,anim=seq,initialFrame=0,palette=0,color=[255]*4,
++                                  parallax=[0,0],common=dict(pos=[x0,y0,0],startActive=True,
++                                  priority="FireFront" if layer==1 else "FireBack")))
++    doc=dict(source=name,textures=list(textures),baseTextureCount=len(textures),palette=None,
++             shareFramePieces=True,animations=sets)
++    return {name:(doc,textures.__getitem__)}
+--- a/xbox/arcade-enhanced/arcade_data.py
++++ b/xbox/arcade-enhanced/arcade_data.py
+@@ -148,7 +148,7 @@
+     return (((-((scroll_y * 256 + 0x1800) & 0xe000)) & 0xffff) >> 4) // 0x80 * 8
+ 
+ 
+-def fire_sequences(program, tiles, graphics, area, left, width):
++def fire_sequences(program, tiles, graphics, area, left, width, *, include_source_rect=False):
+     """Emit authored graphics with cabinet phase; no arcade code executed.
+ 
+     The hardware fire writer has four spots in a 512-by-256 ring. Each spot
+@@ -206,7 +206,8 @@
+                 x1, y1 = min(wx + columns * 32, right), min(wy + 80, 256)
+                 if x0 < x1 and y0 < y1:
+                     rect = (x0 - wx, y0 - wy, x1 - wx, y1 - wy)
+-                    yield spot, layer, x0-left, y0, [img.crop(rect) for img in states]
++                    entry = (spot, layer, x0-left, y0, [img.crop(rect) for img in states])
++                    yield entry + (rect,) if include_source_rect else entry
+ 
+ 
+ SPRITE_SIZES = ((1,1),(2,1),(1,2),(2,2),(4,2),(2,4),(4,4),(8,8))
+--- a/xbox/arcade-enhanced/room_geometry.py
++++ b/xbox/arcade-enhanced/room_geometry.py
+@@ -108,7 +108,10 @@
+ 
+ 
+ def fire_decor(area, scene):
+-    """Use stock looping decor animations and their native frame durations."""
++    """Use the room's opted-in authored scenery clock without changing actors."""
++    if area["section"].get("fireClock") == "four-spot-cabinet":
++        from environment_fire import room_fire_decor
++        return room_fire_decor(area,scene)
+     texture_bank, anims = {}, []
+     set_name = "Arcade/Fire"
+     for index, (spot, layer, x, y, states) in enumerate(area["fire"]):
+--- a/xbox/arcade-enhanced/import_scene1.py
++++ b/xbox/arcade-enhanced/import_scene1.py
+@@ -338,7 +338,8 @@
+     a = dict(id=area, width=w, height=h, left=left, ringY=ring, section=section, segments=segs,
+              spawnBase=spawn0, scale=scale, cameraY=cy, cropTop=top, cropBottom=bottom,
+              arcadeThreshold=threshold, spawns=list(spawn_records(program,area)),
+-             fire=list(fire_sequences(program,tiles,graphics,area,left,art.width)),
++             fire=list(fire_sequences(program,tiles,graphics,area,left,art.width,
++                                      include_source_rect=section.get("fireClock")=="four-spot-cabinet")),
+              art=art.crop((0,top,art.width,bottom)).resize((w,h),Image.Resampling.NEAREST))
+     hm = a["heightmap"] = native_heightmap(a,section,spec["view"])
+     exact = section.get("exactCollision")
+--- a/xbox/arcade-enhanced/scene1.json
++++ b/xbox/arcade-enhanced/scene1.json
+@@ -4,6 +4,7 @@
+   "areas": [
+     {"id":0,"name":"Burning building","stage":"arc89/hall.stg","spawnBoardX":48,"spawnRawY":96,
+      "floorRow":18,
++     "fireClock":"four-spot-cabinet",
+      "exactCollision":{"rimNativePx":8,"partyClearance":[-8,-8,16,16]},
+      "walls":[{"reference":"exit","column":36,"columns":12,"height":18,"slope":1}],
+      "exit":{"targetRoom":1,"entrance":"HallDoor","screenX":368,"screenOriginX":96,"rawY":80,"clearTicks":96,"holdTicks":32}},
+--- a/tools/pack_anims.py
++++ b/tools/pack_anims.py
+@@ -171,7 +171,7 @@
+     pieces, frame_images = [], []
+     repeats = {}
+     for fp in frame_pieces:
+-        match = tuple(fp) if storyboard_budget is not None else None
++        match = tuple(fp) if storyboard_budget is not None or doc.get("shareFramePieces",False) else None
+         if match is not None and match in repeats:
+             frame_images.append(repeats[match])
+             continue

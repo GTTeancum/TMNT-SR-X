@@ -1,0 +1,108 @@
+diff --git a/xbox/arcade-enhanced/presentation_roles.py b/xbox/arcade-enhanced/presentation_roles.py
+new file mode 100644
+--- /dev/null
++++ b/xbox/arcade-enhanced/presentation_roles.py
+@@ -0,0 +1,4 @@
++"""Private native presentation tags. Keep values aligned with the Xbox cutscene reader."""
++# Room-only sound or fixed-layer art. It is not an entrance director and must
++# never own the player spawner, whether auto-active or inside an entrance block.
++ROOM_AMBIENT = 5
+diff --git a/xbox/arcade-enhanced/room_balloons.py b/xbox/arcade-enhanced/room_balloons.py
+--- a/xbox/arcade-enhanced/room_balloons.py
++++ b/xbox/arcade-enhanced/room_balloons.py
+@@ -7,4 +7,6 @@
+ RECORDS = 0x030350
+ LINE_FIELDS = 5
++from presentation_roles import ROOM_AMBIENT
++
+ SCHEMA = "arcade-fixed-caption-v1"
+ 
+@@ -162,5 +164,5 @@
+                "@pos":[anchor,upper,cue["anchorLead"]*scale],
+                "Shake":[cue["grid"]*scale,cue["leftClamp"]*scale]}
+-        result[key] = {"casts":[cast], "overlay":3, "takeover":False,
++        result[key] = {"casts":[cast], "overlay":ROOM_AMBIENT, "takeover":False,
+                        "actions":[wait(0),wait(cue["opensAt"]),pin,show(True),
+                                   wait(cue["opensAt"]+cue["holdTicks"]),show(False)]}
+diff --git a/xbox/arcade-enhanced/import_scene1.py b/xbox/arcade-enhanced/import_scene1.py
+--- a/xbox/arcade-enhanced/import_scene1.py
++++ b/xbox/arcade-enhanced/import_scene1.py
+@@ -14,4 +14,5 @@
+ 
+ from arcade_data import ImageData, art_and_route, fire_sequences, palette, spawn_records, sprite_frame, sprite_track
++from presentation_roles import ROOM_AMBIENT
+ from room_geometry import TICK, clear_ground_y, fire_decor, native_heightmap, occupant_decor, pack_hazard_art
+ 
+@@ -96,5 +97,5 @@
+         if end > last:
+             act.append(wait_until(end))
+-        lv["cinemas"][scene] = {"casts":[],"actions":act,"overlay":0,"takeover":False}
++        lv["cinemas"][scene] = {"casts":[],"actions":act,"overlay":ROOM_AMBIENT,"takeover":False}
+ 
+     def cinema_object(key, active):
+diff --git a/xbox/patches/arcade-enhanced.patch b/xbox/patches/arcade-enhanced.patch
+--- a/xbox/patches/arcade-enhanced.patch
++++ b/xbox/patches/arcade-enhanced.patch
+@@ -620,5 +620,5 @@
+ +		// pos: world anchor x/y, signed label offset x; shake: grid, left bound.
+ +		if (!cast || cast->data->kind != CS_CAST_ANIMATION || !s->camera ||
+-+		    cp->data->renderedAsOverlay != 3)
+++		    cp->data->renderedAsOverlay != CS_OVERLAY_ROOM_AMBIENT)
+ +			break;
+ +		const float grid = a->shake[0];
+@@ -632,2 +632,43 @@
+  	case CS_SET_VISIBILITY:
+  		if (cast)
++--- a/source/cutscene.h
+++++ b/source/cutscene.h
++@@ -77,4 +77,6 @@
++ // Cutscene.Init: every cast finds its object (once the scene has all of them).
++ void cutscenePlayerResolve(CutscenePlayer* cp);
+++enum { CS_OVERLAY_ROOM_AMBIENT = 5 }; /* timed cues/lettering do not own the room spawner */
+++bool cutscenePlayerCanOwnEntrance(const CutscenePlayer* cp);
++ bool cutscenePlayerIsPlaying(const CutscenePlayer* cp);
++ // CutscenePlayer.IsDone: its cutscene has played out.
++--- a/source/cutscene.c
+++++ b/source/cutscene.c
++@@ -1000,4 +1000,9 @@
++ }
++ 
+++bool cutscenePlayerCanOwnEntrance(const CutscenePlayer* cp)
+++{
+++	return cp && cp->data && cp->data->renderedAsOverlay != CS_OVERLAY_ROOM_AMBIENT;
+++}
+++
++ bool cutscenePlayerIsPlaying(const CutscenePlayer* cp) { return cp->state == CP_PLAYING && !cutsceneIsDone(cp); }
++ bool cutscenePlayerIsDone(const CutscenePlayer* cp) { return cp->state == CP_FINISHED; }
++--- a/source/stageroom.c
+++++ b/source/stageroom.c
++@@ -80,5 +80,6 @@
++ 	for (int i = 0; i < to->objectCount && !cutscene; i++) {
++ 		SceneObject* o = to->objects[i];
++-		if (o->kind == OBJ_CUTSCENE && o->startActive)
+++		if (o->kind == OBJ_CUTSCENE && o->startActive &&
+++		    cutscenePlayerCanOwnEntrance((const CutscenePlayer*)o))
++ 			cutscene = o;
++ 	}
++--- a/source/camblock.c
+++++ b/source/camblock.c
++@@ -114,5 +114,6 @@
++ 		for (int k = 0; g && k < g->memberCount; k++) {
++ 			SceneObject* m = member(b, s, g, k);
++-			if (m && m->kind == OBJ_CUTSCENE)
+++			if (m && m->kind == OBJ_CUTSCENE &&
+++			    cutscenePlayerCanOwnEntrance((const CutscenePlayer*)m))
++ 				return m;
++ 		}
+diff --git a/xbox/arcade-enhanced/presentation/PRE-BOSS-ROOM-ENTRY.md b/xbox/arcade-enhanced/presentation/PRE-BOSS-ROOM-ENTRY.md
+new file mode 100644
+--- /dev/null
++++ b/xbox/arcade-enhanced/presentation/PRE-BOSS-ROOM-ENTRY.md
+@@ -0,0 +1,7 @@
++# Private Level 1: ambient cues do not own the room entrance
++
++An incoming room first looks for a start-active cutscene, then the first cutscene in the initial camera block. A selected cutscene suppresses normal player spawning. The enhanced room audio timer and original fixed-layer speech pictures cannot take or release that lock; treating either as a real director could leave the next room without the selected Turtle.
++
++The room author now marks only these timed attractions with ROOM_AMBIENT (5). Both native entrance selectors skip this role, while retaining original order for real entrance directors and using the normal spawn-point path if none exists. The native caption action accepts the same role. The rooftop movie, original room cutscenes, gameplay profiles, encounters and apartment audio timing are untouched.
++
++Source inspection only. A later legitimately scoped ordinary solo-room traversal should show the same selected Turtle ready for control on the apartment entrance; the speech picture must appear without suppressing, replacing or spawning that Turtle. No new Xbox footage or build verifies this behavior.

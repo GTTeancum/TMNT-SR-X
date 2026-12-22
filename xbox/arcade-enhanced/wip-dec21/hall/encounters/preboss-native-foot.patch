@@ -1,0 +1,157 @@
+--- a/xbox/arcade-enhanced/encounters/pool_slots.h
++++ b/xbox/arcade-enhanced/encounters/pool_slots.h
+@@ -20,7 +20,8 @@
+ bool arc_pool_open(ArcPoolBank *, uint32_t epoch, const uint8_t *bytes, size_t size);
+ /* A successful claim is pending only. Commit after actual activation, or
+    explicitly cancel on failure; never advance the scheduler on a mere claim. */
+-ArcDispatch arc_pool_claim(ArcPoolBank *, const ArcScrollRow *, ArcOutsideSlot,
++typedef enum { ARC_CLAIM_RESERVED, ARC_CLAIM_BUSY, ARC_CLAIM_UNKNOWN } ArcClaim;
++ArcClaim arc_pool_claim(ArcPoolBank *, const ArcScrollRow *, ArcOutsideSlot,
+                            void *user, ArcLease *result);
+ bool arc_pool_cancel(ArcPoolBank *, ArcLease);
+ bool arc_pool_commit(ArcPoolBank *, ArcLease, bool counted);
+--- a/xbox/arcade-enhanced/encounters/pool_slots.c
++++ b/xbox/arcade-enhanced/encounters/pool_slots.c
+@@ -16,27 +16,27 @@
+     memcpy(b->range,groups,sizeof groups);
+     return true;
+ }
+-ArcDispatch arc_pool_claim(ArcPoolBank *b, const ArcScrollRow *row,
++ArcClaim arc_pool_claim(ArcPoolBank *b, const ArcScrollRow *row,
+                            ArcOutsideSlot outside, void *ctx, ArcLease *out)
+ {
+     if (!b || !row || !out || !outside || !b->epoch || b->serial==UINT32_MAX ||
+         row->pool_group>=ARC_POOL_GROUPS || row->native_token==UINT16_MAX)
+-        return ARC_ROW_UNBOUND;
++        return ARC_CLAIM_UNKNOWN;
+     for (unsigned i=0;i<ARC_POOL_SLOTS;++i)
+         if (b->slots[i].state!=SLOT_EMPTY && b->slots[i].token==row->native_token)
+-            return ARC_ROW_NO_SLOT;
++            return ARC_CLAIM_BUSY;
+     ArcSlotRange group=b->range[row->pool_group];
+     for (unsigned i=group.first;i<(unsigned)group.first+group.n;++i) {
+         if (b->slots[i].state!=SLOT_EMPTY) continue;
+         ArcOutsideState state=outside(ctx,i);
+         if (state==ARC_OCCUPIED) continue;
+-        if (state!=ARC_FREE) return ARC_ROW_UNBOUND; /* unknown earlier slot may be first */
++        if (state!=ARC_FREE) return ARC_CLAIM_UNKNOWN; /* unknown earlier slot may be first */
+         ++b->serial;
+         b->slots[i]=(ArcSlot){.serial=b->serial,.token=row->native_token,.state=SLOT_PENDING};
+         *out=(ArcLease){b->epoch,b->serial,row->native_token,(uint8_t)i};
+-        return ARC_ROW_ACTIVE; /* reservation; gameplay callback is still required */
++        return ARC_CLAIM_RESERVED;
+     }
+-    return ARC_ROW_NO_SLOT;
++    return ARC_CLAIM_BUSY;
+ }
+ static ArcSlot *match(ArcPoolBank *b, ArcLease l, unsigned expected)
+ {
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/sr_foot_adapter.h
+@@ -0,0 +1,20 @@
++/* Experimental first hall only. Normal SR actor lifecycle, no game/ROM data. */
++#ifndef ARC89_SR_FOOT_ADAPTER_H
++#define ARC89_SR_FOOT_ADAPTER_H
++#include "pool_slots.h"
++#include "scroll_format.h"
++#include "../../../source/scene.h"
++typedef struct {
++    const Scene *scene;
++    const SceneObject *object;
++    ArcLease lease;
++} ArcFootTrack;
++typedef enum { ARC_FOOT_PENDING, ARC_FOOT_RETIRED, ARC_FOOT_UNKNOWN } ArcFootStatus;
++/* Only an explicitly matched, counted ordinary Foot is eligible. native_kind
++   is selected from the room's authored role mapping, never guessed from art.
++   The caller owns a zeroed track per simultaneously live placement. */
++ArcDispatch arc_hall_start_foot(Scene *scene, SceneObject *controller,
++  ArcPoolBank *bank, const ArcScrollRow *row, const ArcEntryPose *pos,
++  unsigned native_kind, ArcOutsideSlot external, void *user, ArcFootTrack *track);
++ArcFootStatus arc_hall_poll_foot(const Scene *scene, ArcPoolBank *bank, ArcFootTrack *track);
++#endif
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/sr_foot_adapter.c
+@@ -0,0 +1,58 @@
++#include "sr_foot_adapter.h"
++#include "../../../source/camblock.h"
++#include "../../../source/enemy.h"
++
++ArcDispatch arc_hall_start_foot(Scene *scene, SceneObject *controller,
++  ArcPoolBank *bank, const ArcScrollRow *row, const ArcEntryPose *pos,
++  unsigned native_kind, ArcOutsideSlot external, void *user, ArcFootTrack *t)
++{
++    if (!scene || !controller || !bank || !row || !pos || !t || t->object)
++        return ARC_ROW_UNBOUND;
++    SceneObject *o=sceneLevelObject(scene,row->native_token);
++    if (!o || o->kind!=OBJ_ENEMY || o->startActive || o->pooled || o->transient ||
++        o->disposed || o->markForRemove || !o->vt || !o->vt->reset)
++        return ARC_ROW_UNBOUND;
++    Enemy *e=(Enemy *)o;
++    /* A camera-view trigger on an offscreen resident can wait for a camera
++       already held by its population. A coordinator may deactivate it during
++       postReset. Both require another authored adapter, not an early count. */
++    if (!e->data || e->data->e.kind!=native_kind || e->boss || e->coordinator ||
++        e->trigger!=TRIG_CAM_BLOCK_TRIGGER) return ARC_ROW_UNBOUND;
++    if (o->active) return ARC_ROW_NO_SLOT;
++    ArcLease lease;
++    ArcClaim claim=arc_pool_claim(bank,row,external,user,&lease);
++    if (claim!=ARC_CLAIM_RESERVED)
++        return claim==ARC_CLAIM_BUSY ? ARC_ROW_NO_SLOT : ARC_ROW_UNBOUND;
++    /* The arcade's entry side is already reflected in pos->x. An entrance
++       side is not a universal sprite-flip rule: native target logic may turn.
++       Same solo non-pooled activation order as internalStartWave. */
++    o->initialPos=(Vec3){(float)pos->x,(float)pos->y,(float)pos->height};
++    o->vt->reset(o,scene);
++    sceneSetActive(scene,o,true);
++    sceneSendTo(scene,controller,o,MSG_WAVE_START,NULL);
++    if (o->vt->postReset) o->vt->postReset(o,scene);
++    if (!o->active) {
++        arc_pool_cancel(bank,lease);
++        return ARC_ROW_UNBOUND;
++    }
++    if (!arc_pool_commit(bank,lease,true)) return ARC_ROW_UNBOUND;
++    *t=(ArcFootTrack){scene,o,lease};
++    return ARC_ROW_ACTIVE;
++}
++ArcFootStatus arc_hall_poll_foot(const Scene *scene, ArcPoolBank *bank, ArcFootTrack *t)
++{
++    if (!scene || !bank || !t || !t->object || t->scene!=scene ||
++        t->lease.epoch!=bank->epoch) return ARC_FOOT_UNKNOWN;
++    const SceneObject *o=sceneLevelObject(scene,t->lease.token);
++    if (o!=t->object || o->kind!=OBJ_ENEMY || o->pooled || o->transient ||
++        o->disposed || o->markForRemove) return ARC_FOOT_UNKNOWN;
++    const Enemy *e=(const Enemy *)o;
++    /* Ko begins before the death animation ends. Even an invisible, zero-HP
++       or non-wave-blocking fighter counts while its native object is active.
++       Inactive because of pause/focus/reset is not a completed despawn. */
++    if (o->active) return ARC_FOOT_PENDING;
++    if (e->spawnState!=SPAWN_DESPAWNING || !arc_pool_retire(bank,t->lease))
++        return ARC_FOOT_UNKNOWN;
++    *t=(ArcFootTrack){0};
++    return ARC_FOOT_RETIRED;
++}
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/foot_binding.md
+@@ -0,0 +1,22 @@
++# Native Foot lifecycle adapter (first hall, ordinary actors only)
++
++An explicitly mapped source kind 00/01/02 is a defensible start: the public
++baseline routines for the bare-handed, sword and hammer Foot each count the
++original actor during setup. The room author must choose a matching existing
++SR fighter class; the native code is shared, not an AI rewrite for each class.
++Only native types covered by that source-authored registration may be passed.
++
++Code connects SR's real non-pooled reset, activation, wave-start message and
++post-reset sequence to the authored projected position and the shared arcade
++slot ledger. An offscreen entrance needs the usual SR camera-block trigger
++configured even though there is no synthetic wave lock. Reject a coordinator,
++boss, wrong type, or unexpectedly active/modified placement; unknown is not
++silently treated as dispatched. After ordinary native despawn it releases the
++count and slot once. Dying, blinking, temporarily offscreen, or already
++nonblocking in the stock SR wave logic are not grounds for release.
++
++Status: references to actual native functions, not compiled or invoked.
++Importer bindings/host slot occupancy, special original enemy entrance
++parameters, the remaining hall roles and the hall controller hookup are
++still open; stock wave gates have not been replaced in a runnable candidate.
++No boss, boot sequence, existing proof, media or public repo was modified.

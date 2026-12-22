@@ -1,0 +1,95 @@
+diff --git a/xbox/arcade-enhanced/opening_cast.py b/xbox/arcade-enhanced/opening_cast.py
+--- a/xbox/arcade-enhanced/opening_cast.py
++++ b/xbox/arcade-enhanced/opening_cast.py
+@@ -26,6 +26,18 @@
+     if box is None:
+         return None, (0, 0)
+-    rgba = final.crop(box).convert("RGBA")
+-    rgba.putalpha(different.crop(box).point([0] + [255] * 255))
++    # Anchor the sparse atlas grid to the camera. Otherwise a second actor
++    # nudging the shared bounding box by a single pixel retiles the first
++    # actor even when it held exactly the same pose.
++    step = 16
++    l,t,r,b = box
++    box = (l//step*step, t//step*step,
++           min(tile.width, (r+step-1)//step*step),
++           min(tile.height, (b+step-1)//step*step))
++    ink = different.crop(box).point([0] + [255] * 255)
++    foreground = final.crop(box).convert("RGBA")
++    # Transparent means transparent *black*: omitting invisible backdrop RGB
++    # allows Art.image and the importer to share pose textures before packing.
++    rgba = Image.new("RGBA", foreground.size)
++    rgba.paste(foreground,(0,0),ink)
+     return rgba, box[:2]
+ 
+diff --git a/xbox/arcade-enhanced/test_opening_cast_source.py b/xbox/arcade-enhanced/test_opening_cast_source.py
+new file mode 100644
+--- /dev/null
++++ b/xbox/arcade-enhanced/test_opening_cast_source.py
+@@ -0,0 +1,66 @@
++"""Host-only unit cases for the original-cast presentation contract.
++No game data/files, audio, renderer, ROM, emulator, or network are used.
++"""
++import copy
++import unittest
++from PIL import Image
++from opening_cast import CAST_ID, CAST_SCHEMA, require_opening_handoff, sprite_plane
++
++
++class OpeningPresentation(unittest.TestCase):
++    def test_no_original_sprite_means_no_opaque_layer(self):
++        tile = Image.new("RGB", (320,224), (47,91,53))
++        self.assertEqual(sprite_plane(tile,tile.copy()), (None, (0,0)))
++
++    def test_recomposition_and_sparse_storage(self):
++        tile = Image.new("RGB", (320,224), (47,91,53))
++        ref = tile.copy()
++        # Two isolated actors plus a one-channel darkening; pixels between
++        # them represent unrelated moving backdrop that must be transparent.
++        ref.putpixel((2,4), (33,91,53))
++        ref.putpixel((212,9), (255,124,19))
++        im, origin = sprite_plane(tile, ref)
++        ox,oy=origin
++        composed=tile.convert("RGBA")
++        composed.alpha_composite(im,origin)
++        self.assertEqual(ref.tobytes(),composed.convert("RGB").tobytes())
++        self.assertEqual(im.getpixel((12-ox,6-oy)),(0,0,0,0))
++        self.assertEqual(im.getpixel((2-ox,4-oy)),(33,91,53,255))
++        self.assertEqual(origin[0]%16,0)
++        self.assertEqual(origin[1]%16,0)
++
++    def test_reject_different_camera_apertures(self):
++        with self.assertRaises(ValueError):
++            sprite_plane(Image.new("RGB",(320,224)),Image.new("RGB",(320,223)))
++
++    def make_handoff(self):
++        s = dict(castPolicy=CAST_SCHEMA,storyboardPlayerOverlay=False,
++                 cameraTakeover=True,overlay=True,endTick=11,
++                 casts=[dict(id=CAST_ID,kind="animation",visibleOnStart=True,
++                             startAnimation="Story",animations={"Story":{"loop":False,"frames":[{"ticks":11}]}})],
++                 actions=[])
++        for i in range(4):
++            key=f"seat{i}"
++            s["casts"].append(dict(id=key,kind="player",seat=i,visibleOnStart=False))
++            s["actions"] += [dict(tick=11,op=o,cast=key,**field) for o,field in (
++                ("spawn",{"roomSpawn":True}),("teleport",{"roomSpawn":True}),
++                ("collision",{"on":True}),("visible",{"on":True}))]
++        return s
++
++    def test_only_authored_release_hands_over(self):
++        valid=self.make_handoff()
++        require_opening_handoff(valid)
++        for change in (
++            lambda s: s["actions"][0].update(tick=10),
++            lambda s: s["actions"][2].update(on=False),
++            lambda s: s["casts"][1].update(visibleOnStart=True),
++            lambda s: s["casts"][2].update(seat=0),
++            lambda s: s.update(storyboardPlayerOverlay=True),
++            lambda s: s["casts"][0]["animations"]["Story"]["frames"][0].update(ticks=10),
++            lambda s: s["actions"].append({"op":"move","tick":4,"target":"seat3"}),
++        ):
++            with self.subTest(change=change):
++                bad=copy.deepcopy(valid)
++                change(bad)
++                with self.assertRaises(ValueError):
++                    require_opening_handoff(bad)

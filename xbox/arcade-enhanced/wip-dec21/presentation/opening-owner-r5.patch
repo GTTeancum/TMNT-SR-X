@@ -1,0 +1,60 @@
+diff --git a/xbox/patches/arcade-enhanced.patch b/xbox/patches/arcade-enhanced.patch
+--- a/xbox/patches/arcade-enhanced.patch
++++ b/xbox/patches/arcade-enhanced.patch
+@@ -552 +552,56 @@
+  	for (int i = 0; i < cp->cs->actionCount; i++)
++--- a/source/scene.h
+++++ b/source/scene.h
++@@ -285,2 +285,3 @@
++ 	float               timeInStage;
+++	struct CutscenePlayer* presentationOwner; // active full-frame noninteractive storyboard, if any
++ 	bool                hudCutsceneActive; // MainHUD._cutsceneActive: message 14 (a cutscene's lock) seen, 15 not since
++--- a/source/scene.c
+++++ b/source/scene.c
++@@ -265,2 +265,3 @@
++ 	s->hudCutsceneActive = false; // (Scene2d.Reset: MainHUD.Reset)
+++	s->presentationOwner = NULL;
++ 	s->disableCameraShake = gDisableCameraShake; // (and the shaking as the options have it)
++--- a/source/cutscene.c
+++++ b/source/cutscene.c
++@@ -805,2 +805,4 @@
++ {
+++	if (cp->scene && cp->scene->presentationOwner == cp)
+++		cp->scene->presentationOwner = NULL;
++ 	cp->running = false;
++@@ -840,2 +842,4 @@
++ 			resolvePlayer(cp, &cp->casts[i]);
+++	if (cp->data->renderedAsOverlay == 4)
+++		cp->scene->presentationOwner = cp;
++ 	if (cp->canSendCutsceneLock) {
++@@ -987,2 +991,4 @@
++ {
+++	if (cp->scene && cp->scene->presentationOwner == cp)
+++		cp->scene->presentationOwner = NULL;
++ 	for (int i = 0; i < cp->loopingCount && gAudioHooks; i++)
++--- a/source/game.c
+++++ b/source/game.c
++@@ -2226,10 +2226,4 @@
++ {
++-	for (int i = 0; i < s->objectCount; ++i) {
++-		if (sceneKindAt(s, i) != OBJ_CUTSCENE || !s->objects[i]->active)
++-			continue;
++-		const CutscenePlayer* cp = (const CutscenePlayer*)s->objects[i];
++-		if (cp->data && cp->data->renderedAsOverlay == 4 && cutscenePlayerIsPlaying(cp))
++-			return cp;
++-	}
++-	return NULL;
+++	const CutscenePlayer* cp = s->presentationOwner;
+++	return cp && cp->scene == s && cp->proxy.obj.active && cutscenePlayerIsPlaying(cp) ? cp : NULL;
++ }
++@@ -2239,6 +2233,7 @@
++ {
++-	for (int i = 0; i < s->objectCount; i++) {
++-		if (sceneKindAt(s, i) != OBJ_CUTSCENE)
+++	const int count = exclusive ? 1 : s->objectCount;
+++	for (int i = 0; i < count; i++) {
+++		if (!exclusive && sceneKindAt(s, i) != OBJ_CUTSCENE)
++ 			continue;
++-		const SceneObject* o = s->objects[i];
+++		const SceneObject* o = exclusive ? &exclusive->proxy.obj : s->objects[i];
++ 		if (!o->active)

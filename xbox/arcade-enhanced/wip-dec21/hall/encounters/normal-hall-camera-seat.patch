@@ -1,0 +1,54 @@
+--- a/source/camera.c
++++ b/source/camera.c
+@@ -1,4 +1,7 @@
+ #include "camera.h"
++#ifdef TMNX_ARCADE_HALL
++#include "../xbox/arcade-enhanced/encounters/right_hold.h"
++#endif
+ 
+ #include <math.h>
+ #include <string.h>
+@@ -32,6 +35,9 @@
+ 			y = py;
+ 	}
+ 	float maxX = fmaxf(0.0f, c->mapW - CAMERA_FRAME_W), maxY = fmaxf(0.0f, c->mapH - CAMERA_FRAME_H);
++#ifdef TMNX_ARCADE_HALL
++	x = arcHallCameraLimitPosition(c,x);
++#endif
+ 	c->x = clampf(x, 0.0f, maxX);
+ 	c->y = clampf(y, 0.0f, maxY);
+ }
+@@ -208,6 +214,9 @@
+ 		return;
+ 	}
+ 	updateDestination(c, dt, c->forceReset);
++#ifdef TMNX_ARCADE_HALL
++	arcHallCameraLimitDestination(c);
++#endif
+ 	if (c->forceReset || dt == 0) {
+ 		setPosition(c, c->destX, c->destY);
+ 		c->forceReset = false;
+--- a/xbox/compat/tmnx-coop-game.inl
++++ b/xbox/compat/tmnx-coop-game.inl
+@@ -30,6 +30,21 @@
+ } gCoop;
+ 
+ static bool coopActive(void) { return gCoop.party.count > 1; }
++#ifdef TMNX_ARCADE_HALL
++/* Report the actual participants separately from their current actor state.
++   A joined seat temporarily missing its actor must not be deemed ready. */
++bool arcHallXboxGameplaySeats(const Scene* s,unsigned* mask)
++{
++    if(!s || !mask) return false;
++    if(coopActive()) {
++        if(gCoop.party.count>4 || gCoop.inScene>15 ||
++           s->localPlayerCount!=gCoop.party.count ||
++           gCoop.inScene>>gCoop.party.count) return false;
++        *mask=gCoop.inScene;
++    } else *mask=gPlayerIn?1u:0u;
++    return true;
++}
++#endif
+ static Player* coopPlayer(unsigned id) { return id ? &gCoop.extra[id - 1] : &gPlayer; }
+ static int coopId(const Player* p)
+ {

@@ -1,0 +1,117 @@
+--- a/xbox/arcade-enhanced/encounters/sr_party_adapter.c
++++ b/xbox/arcade-enhanced/encounters/sr_party_adapter.c
+@@ -60,6 +60,7 @@
+ {
+     if (!out) return;
+     out->party_known=false; out->all_ready=false; out->party_busy=true;
++    out->actual_turtle_ko=false;
+     if (!p || !p->opened || p->board_tick!=tick || !p->participating || !p->lookup)
+         return;
+     bool complete=p->visited==p->participating && !p->unknown, ready=true;
+@@ -74,6 +75,41 @@
+     out->party_known=complete;
+     out->all_ready=complete && ready;
+     out->party_busy=!complete || p->busy!=0;
+-    /* Do not invent an actual_turtle_ko from being down or waiting for a
+-       multiplayer revive. The owner's real final-life/knockout event owns it. */
++    out->actual_turtle_ko=p->lost_life!=0;
+ }
++
++static ArcHallParty *armed_party;
++bool arc_hall_arm_party(ArcHallParty *p)
++{
++    if (!p || !p->opened || !p->lookup || (armed_party && armed_party!=p)) return false;
++    armed_party=p;
++    return true;
++}
++void arc_hall_disarm_party(const ArcHallParty *p)
++{
++    if (armed_party==p) armed_party=NULL;
++}
++ArcLifeTicket arc_hall_before_state(const Scene *s,const Player *actor,uint8_t state,int step)
++{
++    ArcLifeTicket t={0};
++    ArcHallParty *p=armed_party;
++    if (!p || !actor || !p->opened || p->scene!=s) return t;
++    arc_hall_party_state(p,s,actor,p->board_tick,state,step);
++    /* The normal KO constructor really charges a life. Its revivable co-op
++       pre-state KO_BNO is a different state and must not zero the counter. */
++    if (state!=PLAYER_STATE_KO || step!=STEP_CONSTRUCTOR) return t;
++    for (unsigned i=0;i<4;++i) {
++        unsigned bit=1u<<i;
++        if ((p->participating&bit) && p->lookup(s,(int)i)==actor) {
++            t=(ArcLifeTicket){p,p->board_tick,(uint8_t)bit};
++            return t;
++        }
++    }
++    return t;
++}
++void arc_hall_after_state(ArcLifeTicket t,int lives_before,int lives_after)
++{
++    if (t.party && armed_party==t.party && t.party->opened && t.tick==t.party->board_tick &&
++        lives_before>=0 && lives_after==lives_before-1)
++        t.party->lost_life|=t.seat_bit;
++}
+--- a/xbox/arcade-enhanced/encounters/sr_party_adapter.h
++++ b/xbox/arcade-enhanced/encounters/sr_party_adapter.h
+@@ -9,7 +9,7 @@
+     const Scene *scene;
+     ArcNativeSeat lookup; /* pass scenePlayerById from xbox/patches/local-coop.patch */
+     uint32_t board_tick;
+-    uint8_t participating, visited, busy, unknown;
++    uint8_t participating, visited, busy, unknown, lost_life;
+     bool opened;
+ } ArcHallParty;
+ bool arc_hall_party_open(ArcHallParty *, const Scene *, ArcNativeSeat lookup,
+@@ -18,5 +18,12 @@
+    idle in the same update. A new jump also records its original busy edge. */
+ void arc_hall_party_state(ArcHallParty *, const Scene *, const Player *,
+                           uint32_t board_tick, uint8_t native_state, int native_step);
++/* Optional, single-thread normal-state checkpoint. A binding has one board
++   tick's lifetime, and must be disarmed before releasing the scene. */
++bool arc_hall_arm_party(ArcHallParty *);
++void arc_hall_disarm_party(const ArcHallParty *);
++typedef struct { ArcHallParty *party; uint32_t tick; uint8_t seat_bit; } ArcLifeTicket;
++ArcLifeTicket arc_hall_before_state(const Scene *,const Player *,uint8_t state,int step);
++void arc_hall_after_state(ArcLifeTicket,int before_lives,int after_lives);
+ void arc_hall_party_finish(const ArcHallParty *, uint32_t board_tick, ArcHallAfter *out);
+ #endif
+--- a/xbox/arcade-enhanced/encounters/party-readiness.md
++++ b/xbox/arcade-enhanced/encounters/party-readiness.md
+@@ -22,3 +22,9 @@
+ The semantic equivalents for SR-only acrobatics deliberately keep each move
+ intact; they are a conservative transition policy, not a claim those actions
+ exist in the arcade original. No run or console observation in this change.
++
++An optional small source-only patch now brackets the existing native player's
++state dispatch. Only the first hall's explicitly armed private recorder sees
++events. The normal KO constructor must actually subtract one life before
++the director resets time-without-KO; the revivable co-op down state is not
++enough. The hook is default-off and has not been applied to any binary.
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/native-party-state-hook.patch
+@@ -0,0 +1,24 @@
++--- a/source/player.c
+++++ b/source/player.c
++@@ -8462,11 +8462,21 @@
++ // FSM.ChangeState (Character's FSM runs the player's states through cvtRunState).
++ static void changeState(Ctx* c, uint8_t state) { charChangeState(&c->p->c, c->p->c.scene, state); }
++ 
+++#if defined(ARC89_FIRST_HALL_STATE_OBSERVER) && ARC89_FIRST_HALL_STATE_OBSERVER
+++#include "../xbox/arcade-enhanced/encounters/sr_party_adapter.h"
+++#endif
++ static void cvtRunState(Character* ch, Scene* s, uint8_t state, int step, float dt)
++ {
++ 	(void)s;
++ 	Ctx c = ctxOf((Player*)ch);
+++#if defined(ARC89_FIRST_HALL_STATE_OBSERVER) && ARC89_FIRST_HALL_STATE_OBSERVER
+++	int lives_before = c.p->lifeCount;
+++	ArcLifeTicket ticket = arc_hall_before_state(s, c.p, state, step);
+++#endif
++ 	runState(&c, state, step, dt);
+++#if defined(ARC89_FIRST_HALL_STATE_OBSERVER) && ARC89_FIRST_HALL_STATE_OBSERVER
+++	arc_hall_after_state(ticket, lives_before, c.p->lifeCount);
+++#endif
++ }
++ 
++ // ---- Character hooks ----

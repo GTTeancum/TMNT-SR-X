@@ -1,0 +1,241 @@
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/hall_native.h
+@@ -0,0 +1,37 @@
++/* Pre-boss native glue; independent from startup and all boss paths. */
++#ifndef ARC89_HALL_NATIVE_H
++#define ARC89_HALL_NATIVE_H
++#include "board_clock.h"
++#include "sr_foot_adapter.h"
++#include "sr_party_adapter.h"
++enum { ARC_NATIVE_OK, ARC_NATIVE_NOT_HALL, ARC_NATIVE_NO_PROVIDER,
++       ARC_NATIVE_BAD_DATA, ARC_NATIVE_MISSING_ROLE, ARC_NATIVE_MISSING_STATE,
++       ARC_NATIVE_CLOCK_GAP, ARC_NATIVE_ROOM_CONFLICT };
++typedef struct {
++    void *ctx;
++    SceneObject *sender;
++    const uint8_t *schedule, *pools; size_t schedule_size,pools_size;
++    uint32_t epoch, anchor_scene_serial, last_board_tick;
++    uint16_t board_phase;
++    ArcNativeSeat seat; /* Xbox scenePlayerById, never a dense list ordinal */
++    bool (*world_advances)(void *,const Scene *);
++    bool (*before)(void *,const Scene *,ArcHallBefore *);
++    bool (*after)(void *,const Scene *,ArcHallAfter *);
++    ArcOutsideSlot outside_slot; /* certainty about occupants not enrolled by this actor bank */
++    bool (*role_supported)(void *,const Scene *,const ArcScrollRow *,const ArcEntryPose *);
++    bool (*poll_other)(void *,const Scene *,ArcPoolBank *);
++    ArcDispatch (*activate_other)(void *,Scene *,const ArcScrollRow *,const ArcEntryPose *,ArcPoolBank *);
++    void (*right_hold)(void *,Scene *,bool); /* direction-specific; no artificial SR wave */
++    void (*release_hold)(void *,Scene *);
++    void (*close)(void *,const Scene *); /* borrowed native resources */
++} ArcHallNativeRoom;
++/* Provider is normally the owner's private room-data loader. Never substitute
++   a guessed threshold, fake empty pool, legacy synthetic wave or another hall. */
++typedef bool (*ArcHallRoomProvider)(Scene *,int area,ArcHallNativeRoom *);
++bool arcHallNativeUseProvider(ArcHallRoomProvider);
++bool arcHallNativeAttach(Scene *,int area,int *status);
++void arcHallNativeDetach(Scene *);
++void arcHallNativePre(Scene *,uint32_t nativeTick);
++bool arcHallNativePost(Scene *,uint32_t nativeTick,ArcHallEffects *out,unsigned *participating);
++int arcHallNativeStatus(const Scene *);
++#endif
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/hall_native.c
+@@ -0,0 +1,171 @@
++#include "hall_native.h"
++#include <string.h>
++
++typedef struct {
++    Scene *scene;
++    ArcHallNativeRoom room;
++    ArcBoardClock clock;
++    ArcHallDirector director;
++    ArcPoolBank bank;
++    ArcHallParty party;
++    ArcScrollPolicy policy;
++    ArcScrollRow rows[ARC_SCROLL_ROWS_MAX];
++    ArcEntryPose poses[ARC_SCROLL_ROWS_MAX];
++    ArcFootTrack foot[ARC_POOL_SLOTS];
++    uint32_t native_serial, board_tick;
++    uint8_t participating, carry_busy, carry_ko;
++    int status;
++    ArcClockResult phase;
++    bool saw_pre, finished, sampling, need_other;
++} ArcNativeState;
++static ArcNativeState h;
++static ArcHallRoomProvider provider;
++
++static bool error_out(int code,int *out)
++{
++    if (out) *out=code;
++    return false;
++}
++bool arcHallNativeUseProvider(ArcHallRoomProvider next)
++{
++    if (h.scene) return false;
++    provider=next; return true;
++}
++static void close_resource(ArcHallNativeRoom *r,const Scene *s)
++{
++    if (r->close) r->close(r->ctx,s);
++}
++static bool config_error(Scene *s,int code,int *out)
++{
++    close_resource(&h.room,s); memset(&h,0,sizeof h);
++    return error_out(code,out);
++}
++bool arcHallNativeAttach(Scene *s,int area,int *status)
++{
++    if (!s || area!=0) return error_out(ARC_NATIVE_NOT_HALL,status);
++    if (h.scene) {
++        if (h.scene!=s) return error_out(ARC_NATIVE_ROOM_CONFLICT,status);
++        if (status) *status=h.status;
++        return h.status==ARC_NATIVE_OK;
++    }
++    if (!provider) return error_out(ARC_NATIVE_NO_PROVIDER,status);
++    memset(&h,0,sizeof h);
++    if (!provider(s,area,&h.room)) return config_error(s,ARC_NATIVE_NO_PROVIDER,status);
++    ArcHallNativeRoom *r=&h.room;
++    if (!r->sender || !r->world_advances || !r->seat || !r->before || !r->after ||
++        !r->outside_slot || !r->role_supported || !r->right_hold || !r->release_hold ||
++        !arc_read_schedule(r->schedule,r->schedule_size,&h.policy,h.rows,h.poses,ARC_SCROLL_ROWS_MAX) ||
++        !arc_pool_open(&h.bank,r->epoch,r->pools,r->pools_size) ||
++        !arc_board_clock_open(&h.clock,r->anchor_scene_serial,r->last_board_tick,r->board_phase))
++        return config_error(s,ARC_NATIVE_BAD_DATA,status);
++    for (unsigned i=0;i<h.policy.count;++i) {
++        const ArcScrollRow *row=h.rows+i;
++        if (!r->role_supported(r->ctx,s,row,h.poses+i)) return config_error(s,ARC_NATIVE_MISSING_ROLE,status);
++        if (row->owner!=ARC_OWNER_DIRECT_FOOT) h.need_other=true;
++    }
++    if (h.need_other && (!r->poll_other || !r->activate_other))
++        return config_error(s,ARC_NATIVE_MISSING_ROLE,status);
++    /* Disk bytes can now be released by the provider at room close. Native
++       uses only these validated private data tables from this point. */
++    h.scene=s; h.status=ARC_NATIVE_OK;
++    if (status) *status=ARC_NATIVE_OK;
++    return true;
++}
++void arcHallNativeDetach(Scene *s)
++{
++    if (!s || h.scene!=s) return;
++    arc_hall_disarm_party(&h.party);
++    h.room.release_hold(h.room.ctx,s);
++    close_resource(&h.room,s);
++    memset(&h,0,sizeof h);
++}
++int arcHallNativeStatus(const Scene *s)
++{
++    return s && h.scene==s ? h.status : ARC_NATIVE_NOT_HALL;
++}
++static void fault(int code)
++{
++    h.status=code; h.sampling=false; h.finished=true;
++    arc_hall_disarm_party(&h.party);
++    if (h.scene && h.room.right_hold) h.room.right_hold(h.room.ctx,h.scene,true);
++}
++static bool poll_actors(void)
++{
++    for (unsigned i=0;i<ARC_POOL_SLOTS;++i)
++        if (h.foot[i].object && arc_hall_poll_foot(h.scene,&h.bank,h.foot+i)==ARC_FOOT_UNKNOWN)
++            return false;
++    return !h.need_other || h.room.poll_other(h.room.ctx,h.scene,&h.bank);
++}
++static ArcDispatch activate(void *unused,const ArcScrollRow *row)
++{
++    (void)unused;
++    /* Only arc_scroll_next passes a pointer into h.rows to this private adapter. */
++    size_t index=(size_t)(row-h.rows);
++    if (index>=h.policy.count) return ARC_ROW_UNBOUND;
++    const ArcEntryPose *pose=h.poses+index;
++    if (row->owner!=ARC_OWNER_DIRECT_FOOT)
++        return h.room.activate_other ? h.room.activate_other(h.room.ctx,h.scene,row,pose,&h.bank) : ARC_ROW_UNBOUND;
++    for (unsigned i=0;i<ARC_POOL_SLOTS;++i)
++        if (!h.foot[i].object)
++            return arc_hall_start_foot(h.scene,h.room.sender,&h.bank,row,pose,
++                h.room.outside_slot,h.room.ctx,h.foot+i);
++    return ARC_ROW_NO_SLOT;
++}
++void arcHallNativePre(Scene *s,uint32_t nativeTick)
++{
++    if (!s || h.scene!=s || h.status!=ARC_NATIVE_OK) return;
++    if (h.saw_pre && nativeTick==h.native_serial) return;
++    if (h.saw_pre && !h.finished) { fault(ARC_NATIVE_CLOCK_GAP); return; }
++    h.saw_pre=true; h.finished=false; h.sampling=false; h.native_serial=nativeTick;
++    bool advances=h.room.world_advances(h.room.ctx,s);
++    h.phase=arc_board_clock_step(&h.clock,nativeTick,advances,&h.board_tick);
++    if (h.phase==ARC_CLOCK_UNSYNCED) { fault(ARC_NATIVE_CLOCK_GAP); return; }
++    if (h.phase==ARC_CLOCK_DUPLICATE || h.phase==ARC_CLOCK_HELD) return;
++    ArcHallBefore b={0};
++    if (!poll_actors() || !h.room.before(h.room.ctx,s,&b) || b.participating>15) {
++        fault(ARC_NATIVE_MISSING_STATE); return;
++    }
++    h.participating=b.participating;
++    if (h.phase==ARC_CLOCK_ADVANCED) {
++        ArcHallStart start;
++        if (arc_hall_begin_tick(&h.director,h.board_tick,&h.policy,&h.bank,b,&start)!=ARC_HALL_OK) {
++            fault(ARC_NATIVE_MISSING_STATE); return;
++        }
++        h.room.right_hold(h.room.ctx,s,start.hold_right);
++    }
++    /* Use a unique per-native-step sampling key. A life loss can occur
++       on one of the 43/3168 native steps without its own cabinet tick. */
++    if (!arc_hall_party_open(&h.party,s,h.room.seat,nativeTick,b.participating) ||
++        !arc_hall_arm_party(&h.party)) { fault(ARC_NATIVE_MISSING_STATE); return; }
++    h.sampling=true;
++}
++bool arcHallNativePost(Scene *s,uint32_t nativeTick,ArcHallEffects *out,unsigned *participating)
++{
++    if (out) *out=(ArcHallEffects){.entry=ARC_TICK_INVALID};
++    if (participating) *participating=0;
++    if (!s || h.scene!=s || h.status!=ARC_NATIVE_OK || !h.saw_pre || h.finished ||
++        h.native_serial!=nativeTick) return false;
++    if (!out || !participating) { fault(ARC_NATIVE_MISSING_STATE); return false; }
++    h.finished=true;
++    if (!h.sampling) return false;
++    h.sampling=false;
++    arc_hall_disarm_party(&h.party);
++    ArcHallAfter a={0};
++    if (h.phase==ARC_CLOCK_ADVANCED && !h.room.after(h.room.ctx,s,&a)) {
++        fault(ARC_NATIVE_MISSING_STATE); return false;
++    }
++    arc_hall_party_finish(&h.party,nativeTick,&a);
++    h.carry_busy|=h.party.busy;
++    h.carry_ko|=h.party.lost_life;
++    if (h.phase!=ARC_CLOCK_ADVANCED) return false;
++    a.party_busy=a.party_busy || (h.carry_busy&h.participating)!=0;
++    a.actual_turtle_ko=h.carry_ko!=0;
++    h.carry_ko=h.carry_busy=0;
++    if (arc_hall_after_players(&h.director,h.board_tick,&h.policy,h.rows,a,activate,NULL,out)!=ARC_HALL_OK ||
++        out->entry==ARC_TICK_INVALID || out->entry==ARC_WAIT_BINDING) {
++        *out=(ArcHallEffects){.entry=ARC_WAIT_BINDING};
++        fault(ARC_NATIVE_MISSING_ROLE); return false;
++    }
++    *participating=h.participating;
++    return true;
++}
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/native-room-integration.md
+@@ -0,0 +1,24 @@
++# One native hallway clock and one post-player signal
++
++hall_native.h / .c exports the four scene functions agreed with the
++presentation owner. Only area zero can attach. A complete admitted room
++provider is required at attach: validate both data headers, epoch and clock
++anchor, authoritative camera observation and ownership, stable seat lookup,
++and real native support for every ordered source record. Unknown roles do
++not fall back to a generic Foot or old synthetic wave. Assets and board
++bytes are not in this source checkpoint.
++
++Call Pre/Post exactly once around ordinary scene simulation, not desktop
++time, rendering, pause screens, cinematics or the separate exit sequence.
++Freeze sim serials are accounted without a cabinet gameplay tick. A state
++or lost-life event on a fractional 60-Hz step is carried into the next real
++board tick. On success Post returns one real board step's output and the
++actual seat mask. The presentation owner consumes ARC_CLEAR_EXIT once;
++other steps, freezes, duplicate calls and missing bindings do not emit a
++door edge. Detach clears the observer and directional hold, no stock path
++is changed while unattached.
++
++The provider and all non-Foot handlers must be honestly populated before
++this is a running hallway. The previous executable is not an integration
++or test of any of these changes. No shared/game boot, no boss, no copied or
++generated media and no game/test run.

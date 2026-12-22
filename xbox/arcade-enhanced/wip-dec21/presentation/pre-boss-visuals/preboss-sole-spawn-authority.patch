@@ -1,0 +1,207 @@
+diff --git a/xbox/arcade-enhanced/runtime/level_hall.py b/xbox/arcade-enhanced/runtime/level_hall.py
+new file mode 100644
+--- /dev/null
++++ b/xbox/arcade-enhanced/runtime/level_hall.py
+@@ -0,0 +1,34 @@
++"""Build just the first, authored hallway's native object list and its private sidecars.
++
++This is an alternative to the old artificial camera-arena author, not a second
++set of actors layered on top. An unresolved source row is a hard stop.
++"""
++from encounters.author_hall import materialize_hall
++from encounters.hall_assets import write_hall_assets
++
++
++def add_authored_hall(lv, area, spec, catalog, first, placed, cinema_object, context):
++    if area["id"]!=0 or "exit" not in area["section"] or context is None:
++        raise ValueError("The original hallway needs its own complete authored data provider")
++    objects=lv["objects"];ex=area["section"]["exit"]
++    # This disabled object supplies the existing native room-loader destination.
++    # It intentionally has no volume, forced SR walk or activation group.
++    objects.append(placed("RoomExit","ArcadeAuthoredPartyDoor",[0,0,0],False,{
++        "ZoneAtWorldPos":[0,0,0,0],"RoomExitDelay":0,"@targetRoom":ex["targetRoom"],
++        "TargetEntrance":ex["entrance"],"RoomExitSteps":[]}))
++    if "hallVoice" in lv["cinemas"]:
++        cinema_object("hallVoice",False)
++    native,by_ordinal,unresolved=materialize_hall(area,spec,catalog,len(objects)-first,context)
++    if unresolved:
++        sample=list(unresolved)[:12]
++        raise ValueError(f"Original hallway has {len(unresolved)} unbound source rows: {sample}")
++    expected=set(range(len(area["spawns"])))
++    if set(by_ordinal)!=expected:
++        raise ValueError("Refusing a partial hallway schedule: original spawn ordinals do not match")
++    if any(o["type"] in {"CameraBlockTrigger","RoomExit","RoomEntrance","PlayerSpawnPoint",
++                            "BeatEmUpCamera"} for o in native):
++        raise ValueError("Hall native-actor plan tried to install a second camera, spawn or door director")
++    objects.extend(native)
++    # The same local indices go into both the normal level and its row owners.
++    write_hall_assets(context,area,spec,by_ordinal)
++    return len(native),len(by_ordinal)
+diff --git a/xbox/arcade-enhanced/import_scene1.py b/xbox/arcade-enhanced/import_scene1.py
+--- a/xbox/arcade-enhanced/import_scene1.py
++++ b/xbox/arcade-enhanced/import_scene1.py
+@@ -36,5 +36,5 @@
+ 
+ 
+-def create_level(base, spec, areas, cinemas=None, voices=None):
++def create_level(base, spec, areas, cinemas=None, voices=None, hall_context=None):
+     if int(base["stage"]) != spec["bankStage"] or base.get("gameMode") != "Arcade":
+         raise ValueError("Expected SR Arcade Stage_02 templates")
+@@ -63,4 +63,6 @@
+     # not manufacture a sound or dead-time cinema.
+     by_id = {area["id"]:area for area in areas}
++    if by_id[0].get("authoredPartyDoor"):
++        names["hallVoice"]="ArcadeAuthoredClearCue"
+     for scene, timeline in spec["roomAudioTimelines"].items():
+         events = []
+@@ -88,4 +90,12 @@
+         if not events:
+             continue
++        if timeline["clock"]=="hall-clear-hold" and by_id[timeline["area"]].get("authoredPartyDoor"):
++            if len({at for at,action in events})!=1:
++                raise ValueError("Original hallway cue must have one board-clock edge")
++            # ARC_CLEAR_CUE already occurred; no second zero gate or 32-tick
++            # delay. Nonblocking SFX/fade can execute in cutscenePlayerStart.
++            lv["cinemas"][scene]={"casts":[],"actions":[action for at,action in events],
++                                 "overlay":ROOM_AMBIENT,"takeover":False}
++            continue
+         act = [wait_until(0)]
+         last = 0
+@@ -112,4 +122,15 @@
+         lv["groups"][name] = {"type": "Group", "members": ids}
+         return dict(Group=name, StartActive=False, AvailableDifficulty="All", **properties)
++
++    def close_room(a,lo,mapped,source_owners=None):
++        section=a["section"];section_id=a["id"]
++        scene=fr"2d\Level\Scene2d\Arc89\Room{section_id}"
++        lv["rooms"].append(dict(scene=scene,path=section["stage"],first=lo,count=len(objects)-lo))
++        stats=dict(id=section_id,width=a["width"],sourceScroll=a["segments"],
++                   sourceSpawnRecords=len(a["spawns"]),mappedActors=mapped,
++                   sceneryPieces=len(a["sceneryArt"]),squareScale=a["scale"],
++                   cameraY=a["cameraY"],worldHeight=a["height"])
++        if source_owners is not None:stats["nativeRowOwners"]=source_owners
++        report["areas"].append(stats)
+ 
+     for slot, a in enumerate(areas):
+@@ -131,4 +152,9 @@
+             if rule["area"] == section_id and key in lv["cinemas"]:
+                 cinema_object(key,True)
++        if a.get("authoredPartyDoor"):
++            from runtime.level_hall import add_authored_hall
++            mapped,owners=add_authored_hall(lv,a,spec,catalog,lo,placed,cinema_object,hall_context)
++            close_room(a,lo,mapped,owners)
++            continue  # never install the old 216px arena, four-enemy groups or touch-activated exit
+         gates, mapped = [], 0
+         for rec in a["spawns"]:
+@@ -217,5 +243,5 @@
+             door_y = party_y(a, door_x, ex["rawY"], door_x+16)
+             end_groups.append(group(f"ExitGroup{section_id}", [len(objects)]))
+-            objects.append(placed("RoomExit", "ArcadeAuthoredPartyDoor" if a.get("authoredPartyDoor") else "HallExit", [door_x, door_y, 0], False, {
++            objects.append(placed("RoomExit", "HallExit", [door_x, door_y, 0], False, {
+                 "ZoneAtWorldPos": [door_x-17, door_y-20, 44, 40],
+                 "RoomExitDelay": .7+ex["holdTicks"]*TICK, "@targetRoom": ex["targetRoom"],
+@@ -277,9 +303,5 @@
+             report["gates"] += 1
+             report["waves"] += len(waves)
+-        scene = fr"2d\Level\Scene2d\Arc89\Room{section_id}"
+-        lv["rooms"].append(dict(scene=scene, path=section["stage"], first=lo, count=len(objects)-lo))
+-        report["areas"].append(dict(id=section_id, width=width, sourceScroll=a["segments"],
+-                                    sourceSpawnRecords=len(a["spawns"]), mappedActors=mapped, sceneryPieces=len(a["sceneryArt"]),
+-                                    squareScale=a["scale"], cameraY=a["cameraY"], worldHeight=a["height"]))
++        close_room(a,lo,mapped)
+     if len(objects) > 900:
+         raise ValueError("Scene exceeds native encounter object budget")
+@@ -469,5 +491,7 @@
+                 raise ValueError("Expected the authored pre-boss hallway, not another room")
+             pack_door_cast(program,sprites,tmnt_graphics,HallDoorWitness(args.hall_door_reference),first,tmp)
+-        lv, report = create_level(native.minimal_catalog(),spec,areas,cinema,voices)
++        import level_format as stage_layout
++        hall_context={"program":program,"output":tmp,"engine_classes":stage_layout.ENUMS["EnemyKind"]}
++        lv, report = create_level(native.minimal_catalog(),spec,areas,cinema,voices,hall_context)
+         report["authoredPartyDoor"] = bool(areas[0].get("authoredPartyDoor"))
+         if complete_cinema:
+diff --git a/xbox/arcade-enhanced/runtime/hall_game.c b/xbox/arcade-enhanced/runtime/hall_game.c
+--- a/xbox/arcade-enhanced/runtime/hall_game.c
++++ b/xbox/arcade-enhanced/runtime/hall_game.c
+@@ -2,4 +2,6 @@
+ #include "../encounters/hall_native.h"
+ #include "../../../source/roomexit.h"
++#include "../../../source/cutscene.h"
++#include "../../../source/camblock.h"
+ #include <string.h>
+ 
+@@ -10,4 +12,5 @@
+     bool step, ownedBefore;
+     unsigned lastMask;
++    CutscenePlayer* clearCue;
+ } hall;
+ 
+@@ -24,6 +27,15 @@
+     if(!s||!failed) return false;
+     const LvlRoomExit* target=NULL;
++    CutscenePlayer* cue=NULL;
+     for(int i=0;i<s->objectCount;i++) {
+         SceneObject* o=s->objects[i];
++        if(o->kind==OBJ_CUTSCENE && o->name && !strcmp(o->name,"ArcadeAuthoredClearCue")) {
++            CutscenePlayer* cp=(CutscenePlayer*)o;
++            if(cue||!cp->data||cp->data->renderedAsOverlay!=CS_OVERLAY_ROOM_AMBIENT||
++               cp->data->canSendCutsceneLock||o->startActive) {
++                *failed="the inactive arcade hallway clear cue";return false;
++            }
++            cue=cp;
++        }
+         if(o->kind!=OBJ_ROOM_EXIT||!o->name||strcmp(o->name,"ArcadeAuthoredPartyDoor")) continue;
+         if(target){*failed="a unique arcade hallway destination";return false;}
+@@ -37,5 +49,5 @@
+         arcHallNativeDetach(s);*failed="the arcade hallway exit cast and timing";return false;
+     }
+-    hall.owner=s;
++    hall.owner=s;hall.clearCue=cue;
+     s->authoredPartyExit=target; /* destination metadata only; proximity cannot launch a stock walk */
+     return true;
+@@ -78,4 +90,8 @@
+     }
+     if(!arcHallNativePost(s,hall.serial,&effect,&mask)) return;
++    if((effect.clear_events&ARC_CLEAR_CUE) && hall.clearCue) {
++        sceneSetActive(s,&hall.clearCue->proxy.obj,true);
++        cutscenePlayerStart(hall.clearCue); /* original voiced cue/fade at its own board edge */
++    }
+     if(!(effect.clear_events&ARC_CLEAR_EXIT)) return;
+     hall.lastMask=mask;
+diff --git a/xbox/arcade-enhanced/runtime/normal-room-loop.patch b/xbox/arcade-enhanced/runtime/normal-room-loop.patch
+--- a/xbox/arcade-enhanced/runtime/normal-room-loop.patch
++++ b/xbox/arcade-enhanced/runtime/normal-room-loop.patch
+@@ -47,10 +47,9 @@
+ +			arcHallGameBefore(scene,gPlayerIn && !pauseRequest && !exclusiveStoryboard(scene));
+  			// (START: MainHUD's tick, after the objects' and their collisions', pauses the scene: Playfield.PostTick and
+-@@ -6116,3 +6126,5 @@
++@@ -6116,3 +6126,4 @@
+  			scene->skipPostTick = pauseRequest;
+ -			sceneTick(scene, FRAME_TIME);
+ +			if (!arcHallGameOwnsPicture(scene)) sceneTick(scene, FRAME_TIME);
+ +			else scene->frozeThisFrame = false; /* no SR players, collisions or input in a cabinet cutscene */
+-+			arcHallGameAfter(scene,&gStageRooms);
+  			scene->skipPostTick = false;
+ @@ -6162,2 +6174,3 @@
+@@ -66,2 +65,8 @@
+ +			} /* end normal gameplay HUD */
+  			if (paused)
++--- a/source/game.c
+++++ b/source/game.c
++@@ -6157,2 +6157,3 @@
++ 				stageCameraTick(scene, cam, st, pl);
+++			arcHallGameAfter(scene,&gStageRooms); /* observe the NEW camera frontier, not the previous frame */
++ 			// Stage.Tick, after the scene's: faded out, on to the next room
+diff --git a/xbox/arcade-enhanced/runtime/NATIVE-LOOP.md b/xbox/arcade-enhanced/runtime/NATIVE-LOOP.md
+--- a/xbox/arcade-enhanced/runtime/NATIVE-LOOP.md
++++ b/xbox/arcade-enhanced/runtime/NATIVE-LOOP.md
+@@ -3,7 +3,7 @@
+ This source delta belongs after the private presentation and local-party deltas, not in the production game or the held boss candidate. It is not a build script, replay, capture or test instruction. It was written and inspected as source only.
+ 
+-The data author reserves a room-exit record as ArcadeAuthoredPartyDoor only after the complete private original door asset author has returned. The normal stage load first verifies that the hallway director and original animation resources both exist. The named destination is then metadata, not a collision trigger: nobody can start an SR random walk by standing on the old rectangle. No marker means an ordinary/unrelated stage is untouched.
++The data author reserves a room-exit record as ArcadeAuthoredPartyDoor only after the complete private original door asset author has returned. The new game-data author emits registered source-row actors instead of the old fixed-size arenas; an incomplete ownership table refuses the private package. The clear voice/fade is dispatched by its actual board tick, not another private timer. The normal stage load first verifies that the hallway director and original animation resources both exist. The named destination is then metadata, not a collision trigger: nobody can start an SR random walk by standing on the old rectangle. No marker means an ordinary/unrelated stage is untouched.
+ 
+-An active-simulation serial starts at zero and increments once per eligible native update. The same owner calls the encounter controller immediately before and after scene simulation, including ordinary freeze frames. The controller decides which update really corresponds to a cabinet tick. Pause, rooftop storytelling and render calls do not consume a playable tick; the incoming apartment never uses the hall clock. Its original clear edge arms a depiction of the real participating player seats. While that original depiction owns the shot, native player control/collisions, camera chase and stock HUD no longer run, but native stage scenery keeps animating. Room carry/respawn is still handled by the ordinary native switch. A departing/aborted room relinquishes its data once.
++An active-simulation serial starts at zero and increments once per eligible native update. The same owner calls the encounter controller before scene simulation and after the ordinary stage camera advances, including ordinary freeze frames. The controller decides which update really corresponds to a cabinet tick. Pause, rooftop storytelling and render calls do not consume a playable tick; the incoming apartment never uses the hall clock. Its original clear edge arms a depiction of the real participating player seats. While that original depiction owns the shot, native player control/collisions, camera chase and stock HUD no longer run, but native stage scenery keeps animating. Room carry/respawn is still handled by the ordinary native switch. A departing/aborted room relinquishes its data once.
+ 
+ This is a source-level hookup, not footage. The private authored camera/encounter data provider, the complete accepted hall-resources pack and legitimate ordinary integration are prerequisites. No claim of a new playthrough, tested memory use or validated four-player output.

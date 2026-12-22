@@ -1,0 +1,138 @@
+diff --git a/xbox/arcade-enhanced/presentation/door_witness.py b/xbox/arcade-enhanced/presentation/door_witness.py
+new file mode 100644
+--- /dev/null
++++ b/xbox/arcade-enhanced/presentation/door_witness.py
+@@ -0,0 +1,69 @@
++"""Read a *preexisting* cabinet hallway-exit reference, not an emulator.
++
++The author consumes only four original actor slots during the first hall exit
++and one synchronized palette. It never plays, builds, captures or instruments
++a game, and never consumes the following room or any boss actors.
++"""
++import csv
++from pathlib import Path
++
++PALETTE_BYTES=2048
++MAX_SEEK=120000        # reject an unknown/truncated reference early
++MAX_EXIT=2048
++class HallDoorWitness:
++    def __init__(self,directory):
++        root=Path(directory)
++        self.rows=[];self.by_board={};self._actors={};self._colors=None
++        previous=None
++        with (root/"timeline.csv").open("r",encoding="ascii",newline="") as f:
++            for i,r in enumerate(csv.DictReader(f)):
++                if i>MAX_SEEK: raise ValueError("Missing first hallway exit")
++                area,phase,board,tick=map(int,(r["area"],r["phase"],r["board_frame"],r["tick"]))
++                # Stop as soon as the first room ends. Nothing after it is an input.
++                if self.rows and (area!=0 or phase!=2): break
++                if area!=0: raise ValueError("Not a reference beginning inside the pre-boss hallway")
++                if phase==2:
++                    if not self.rows:
++                        if previous is None or previous[1]==2:
++                            raise ValueError("The original start of the hallway walk is missing")
++                    if (previous is None or board!=previous[0]+1 or tick!=previous[2]+1 or
++                        len(self.rows)>=MAX_EXIT):
++                        raise ValueError("Discontinuous original hallway exit timeline")
++                    row={"area":area,"phase":phase,"board_frame":board,"tick":tick}
++                    self.rows.append(row);self.by_board[board]=row
++                previous=(board,phase,tick)
++            else:
++                raise ValueError("The end of the original hallway exit is not present")
++        if len(self.rows)<35: raise ValueError("Original doorway walk or post-arrival hold was clipped")
++        low,high=self.rows[0]["tick"],self.rows[-1]["tick"]
++        last=-1
++        with (root/"actors.csv").open("r",encoding="ascii",newline="") as f:
++            for r in csv.DictReader(f):
++                tick=int(r["tick"])
++                if tick<last: raise ValueError("Original actor rows out of time order")
++                last=tick
++                if tick>high:break
++                if tick<low:continue
++                slot=int(r["slot"])
++                if not 0<=slot<4:continue
++                key=tick,slot
++                if key in self._actors:raise ValueError("Duplicate original turtle at one instant")
++                self._actors[key]={k:r[k] for k in ("kind","flags","screen_y_raw","frame_address")}
++        # The initial visual uses the preceding play pose; the native walk is
++        # installed on the following board frame. Only its palette is needed.
++        self._palette_frame=self.rows[1]["board_frame"]
++        with (root/"palettes.bin").open("rb") as f:
++            f.seek(self.rows[1]["tick"]*PALETTE_BYTES)
++            buf=f.read(PALETTE_BYTES)
++        if len(buf)!=PALETTE_BYTES:raise ValueError("Initial hallway cast palette is missing")
++        self._colors=[]
++        for off in range(0,len(buf),2):
++            n=(buf[off]<<8)|buf[off+1]
++            values=[(n>>shift)&31 for shift in (0,5,10)]
++            self._colors.append(tuple((v<<3)|(v>>2) for v in values))
++    def actor(self,frame,slot):
++        row=self.by_board.get(frame)
++        return self._actors.get((row["tick"],slot)) if row is not None else None
++    def colors(self,frame):
++        if frame!=self._palette_frame:raise ValueError("Only the original doorway admission palette is available")
++        return self._colors
+diff --git a/xbox/arcade-enhanced/presentation/door_cast.py b/xbox/arcade-enhanced/presentation/door_cast.py
+--- a/xbox/arcade-enhanced/presentation/door_cast.py
++++ b/xbox/arcade-enhanced/presentation/door_cast.py
+@@ -56,4 +56,5 @@
+ def _witness_walks(capture,start,tracks,target_y):
+     used=set()
++    all_hidden=None
+     n=0
+     while start+n in capture.by_board:
+@@ -86,8 +87,21 @@
+             used.add(key[0])
+         if not visible:
++            all_hidden=board
+             break
+         n+=1
+-    if used!={0,1,2,3} or not n:
+-        raise ValueError("Expected the four separately witnessed cabinet walking characters")
++    if used!={0,1,2,3} or not n or all_hidden is None:
++        raise ValueError("Expected all four original walking actors and their last arrival")
++    # The first empty visible-cast frame marks the last actual arrival.
++    # Require the 32 subsequent original board observations, not a truncated
++    # prefix that happens to include each walk once. The controller, rather
++    # than these example positions, computes the walk for a real party.
++    for f in range(all_hidden,all_hidden+32):
++        row=capture.by_board.get(f)
++        if row is None or int(row["area"])!=0 or int(row["phase"])!=2:
++            raise ValueError("The original 32-tick hold was not witnessed")
++        for slot in range(4):
++            a=capture.actor(f,slot)
++            if a and int(a["flags"])&0x80:
++                raise ValueError("Unexpected turtle after final doorway disappearance")
+ 
+ 
+diff --git a/xbox/arcade-enhanced/import_scene1.py b/xbox/arcade-enhanced/import_scene1.py
+--- a/xbox/arcade-enhanced/import_scene1.py
++++ b/xbox/arcade-enhanced/import_scene1.py
+@@ -462,5 +462,13 @@
+             from room_balloons import prepare_callouts
+             cinema.update(prepare_callouts(args.cinematic_manifest,spec,areas,tmp))
++        if args.hall_door_reference is not None:
++            from presentation.door_cast import pack_door_cast
++            from presentation.door_witness import HallDoorWitness
++            first=areas[0]
++            if first["id"]!=0 or "exit" not in first["section"]:
++                raise ValueError("Expected the authored pre-boss hallway, not another room")
++            pack_door_cast(program,sprites,tmnt_graphics,HallDoorWitness(args.hall_door_reference),first,tmp)
+         lv, report = create_level(native.minimal_catalog(),spec,areas,cinema,voices)
++        report["authoredPartyDoor"] = bool(areas[0].get("authoredPartyDoor"))
+         if complete_cinema:
+             report["remainingStoryboardBudget"] = budget
+@@ -491,4 +499,5 @@
+     p.add_argument("--cinematic-manifest", type=Path, help="owner-extracted actor-free panels and traced native cutscene inputs")
+     p.add_argument("--music-manifest", type=Path, help="sibling PCM captures and original cue/loop metadata")
++    p.add_argument("--hall-door-reference", type=Path, help="existing private first-hall timeline, actor rows and palette; no gameplay recordings are generated")
+     p.add_argument("--room-voice-manifest", type=Path, help="the original hall and April PCM captures, kept on native SFX channels")
+     p.add_argument("--output", type=Path, required=True, help="new output directory")
+diff --git a/xbox/arcade-enhanced/presentation/NATIVE-DOOR.md b/xbox/arcade-enhanced/presentation/NATIVE-DOOR.md
+--- a/xbox/arcade-enhanced/presentation/NATIVE-DOOR.md
++++ b/xbox/arcade-enhanced/presentation/NATIVE-DOOR.md
+@@ -5,3 +5,3 @@
+ The presenter converts native stage-foot space to board Q8 and back through the hall’s final camera-left, board-origin and floor-zero data. Every visible pose is resolved by native animation name, real strip length and bounded global frame offset, and submitted as a StageActor so the engine can sort it against scenery. Disappeared actors do not fall back to SR art. The original artist’s pose already contains its own appearance; no SR equipment, knockback or shadow is composited over it. Simulation updates advance the sequence, never draws or pause time.
+ 
+-The final board tick calls the first-party stageRoomsCommitAuthoredEgress entry, not the generic proximity exit, its random walk or its extra fixed delay. The ordinary stageRoomsTickAfter / stageRoomsSwitch path does the scene carry and respawn. The companion bounded loader owns the native pose sheet and timing for this scene. It checks the authored source/target-room pair, square-pixel scale, fixed terminal projection, four seat roles and animation frame ranges before returning success; unload releases only this presentation. An incomplete admission retains the original seat mask, not a smaller substitute party. The game-loop owner must still call that mount ahead of first use, submit the hall effects, skip SR input and ordinary player rendering while owned, and release the binding before unloading the room. Nothing in this change has been run, and no Xbox shot of this doorway is claimed.
++The final board tick calls the first-party stageRoomsCommitAuthoredEgress entry, not the generic proximity exit, its random walk or its extra fixed delay. The ordinary stageRoomsTickAfter / stageRoomsSwitch path does the scene carry and respawn. The stage author can now feed the dedicated doorway pack from the normal private content import. Its existing-reference reader stops as soon as the original hallway ends, reads only seats 0 through 3 and one palette, and requires the original shared hold after the last disappearance. It never opens footage or runs an emulator. The companion bounded loader owns the native pose sheet and timing for this scene. It checks the authored source/target-room pair, square-pixel scale, fixed terminal projection, four seat roles and animation frame ranges before returning success; unload releases only this presentation. An incomplete admission retains the original seat mask, not a smaller substitute party. The game-loop owner must still call that mount ahead of first use, submit the hall effects, skip SR input and ordinary player rendering while owned, and release the binding before unloading the room. Nothing in this change has been run, and no Xbox shot of this doorway is claimed.

@@ -1,0 +1,149 @@
+--- a/encounters/pool_slots.h
++++ b/encounters/pool_slots.h
+@@ -23,6 +23,11 @@
+ typedef enum { ARC_CLAIM_RESERVED, ARC_CLAIM_BUSY, ARC_CLAIM_UNKNOWN } ArcClaim;
+ ArcClaim arc_pool_claim(ArcPoolBank *, const ArcScrollRow *, ArcOutsideSlot,
+                            void *user, ArcLease *result);
++/* Child emitters may use a literal contiguous range, not a group from AHP1.
++   Both allocation paths share the same ordered physical bank. */
++ArcClaim arc_pool_claim_span(ArcPoolBank *,ArcSlotRange,uint16_t token,
++                             ArcOutsideSlot,void *,ArcLease *);
++bool arc_pool_live(const ArcPoolBank *,ArcLease,bool *counted);
+ bool arc_pool_cancel(ArcPoolBank *, ArcLease);
+ bool arc_pool_commit(ArcPoolBank *, ArcLease, bool counted);
+ bool arc_pool_count_as(ArcPoolBank *, ArcLease, bool counted);
+--- a/encounters/pool_slots.c
++++ b/encounters/pool_slots.c
+@@ -19,24 +19,38 @@
+ ArcClaim arc_pool_claim(ArcPoolBank *b, const ArcScrollRow *row,
+                            ArcOutsideSlot outside, void *ctx, ArcLease *out)
+ {
+-    if (!b || !row || !out || !outside || !b->epoch || b->serial==UINT32_MAX ||
+-        row->pool_group>=ARC_POOL_GROUPS || row->native_token==UINT16_MAX)
+-        return ARC_CLAIM_UNKNOWN;
++    if (!b || !row || row->pool_group>=ARC_POOL_GROUPS) return ARC_CLAIM_UNKNOWN;
++    return arc_pool_claim_span(b,b->range[row->pool_group],row->native_token,outside,ctx,out);
++}
++ArcClaim arc_pool_claim_span(ArcPoolBank *b,ArcSlotRange group,uint16_t token,
++                             ArcOutsideSlot outside,void *ctx,ArcLease *out)
++{
++    if (!b || !out || !outside || !b->epoch || b->serial==UINT32_MAX ||
++        token==UINT16_MAX || !group.n || group.first>=ARC_POOL_SLOTS ||
++        group.n>ARC_POOL_SLOTS-group.first) return ARC_CLAIM_UNKNOWN;
+     for (unsigned i=0;i<ARC_POOL_SLOTS;++i)
+-        if (b->slots[i].state!=SLOT_EMPTY && b->slots[i].token==row->native_token)
++        if (b->slots[i].state!=SLOT_EMPTY && b->slots[i].token==token)
+             return ARC_CLAIM_BUSY;
+-    ArcSlotRange group=b->range[row->pool_group];
+     for (unsigned i=group.first;i<(unsigned)group.first+group.n;++i) {
+         if (b->slots[i].state!=SLOT_EMPTY) continue;
+         ArcOutsideState state=outside(ctx,i);
+         if (state==ARC_OCCUPIED) continue;
+         if (state!=ARC_FREE) return ARC_CLAIM_UNKNOWN; /* unknown earlier slot may be first */
+         ++b->serial;
+-        b->slots[i]=(ArcSlot){.serial=b->serial,.token=row->native_token,.state=SLOT_PENDING};
+-        *out=(ArcLease){b->epoch,b->serial,row->native_token,(uint8_t)i};
++        b->slots[i]=(ArcSlot){.serial=b->serial,.token=token,.state=SLOT_PENDING};
++        *out=(ArcLease){b->epoch,b->serial,token,(uint8_t)i};
+         return ARC_CLAIM_RESERVED;
+     }
+     return ARC_CLAIM_BUSY;
++}
++bool arc_pool_live(const ArcPoolBank *b,ArcLease l,bool *counted)
++{
++    if (!b || !l.serial || !l.epoch || l.epoch!=b->epoch || l.slot>=ARC_POOL_SLOTS)
++        return false;
++    const ArcSlot *s=b->slots+l.slot;
++    if (s->state!=SLOT_LIVE || s->serial!=l.serial || s->token!=l.token) return false;
++    if (counted) *counted=s->counted;
++    return true;
+ }
+ static ArcSlot *match(ArcPoolBank *b, ArcLease l, unsigned expected)
+ {
+--- /dev/null
++++ b/encounters/screen_series.h
+@@ -0,0 +1,26 @@
++/* Data-only repeated child events, driven by the normal shared hall pool. */
++#ifndef ARC89_SCREEN_SERIES_H
++#define ARC89_SCREEN_SERIES_H
++#include "pool_slots.h"
++enum { ARC_SERIES_MAX=16 };
++typedef struct { int16_t screen_at_or_below; uint16_t native_token; } ArcSeriesChild;
++typedef struct {
++    ArcLease owner; ArcSlotRange child_slots;
++    const ArcSeriesChild *children; uint8_t total,next;
++    uint32_t last_tick; bool complete;
++} ArcScreenSeries;
++typedef enum { ARC_SERIES_INVALID, ARC_SERIES_SAME_TICK, ARC_SERIES_WAIT_POSITION,
++    ARC_SERIES_WAIT_SLOT, ARC_SERIES_BIRTH, ARC_SERIES_LAST, ARC_SERIES_FINISHED } ArcSeriesResult;
++/* Called on the actor's actual setup tick, after its uncounted lease is live.
++   The supplied per-actor data must remain immutable until the series ends. */
++bool arc_series_start(ArcScreenSeries *,const ArcPoolBank *,ArcLease,
++    uint32_t setup_tick,ArcSlotRange,const ArcSeriesChild *,uint8_t n);
++/* This callback only activates one authored uncounted child, in its reserved
++   slot and at its parent's actual game position. Failure must have no side
++   effects. It may not mutate the bank or the series; the returned child
++   lease belongs to the caller until that specific child's real native exit. */
++typedef bool (*ArcSeriesBirth)(void *user,unsigned index,ArcLease parent,ArcLease pending_child);
++ArcSeriesResult arc_series_tick(ArcScreenSeries *,ArcPoolBank *,uint32_t board_tick,
++    int16_t actual_screen_x,ArcOutsideSlot,void *occupancy,ArcSeriesBirth,
++    void *birth_context,ArcLease *born);
++#endif
+--- /dev/null
++++ b/encounters/screen_series.c
+@@ -0,0 +1,46 @@
++#include "screen_series.h"
++
++bool arc_series_start(ArcScreenSeries *s,const ArcPoolBank *bank,ArcLease owner,
++    uint32_t tick,ArcSlotRange span,const ArcSeriesChild *events,uint8_t n)
++{
++    bool counted=false;
++    if (!s || !events || !n || n>ARC_SERIES_MAX || !span.n ||
++        span.first>=ARC_POOL_SLOTS || span.n>ARC_POOL_SLOTS-span.first ||
++        !arc_pool_live(bank,owner,&counted) || counted) return false;
++    for (unsigned i=0;i<n;++i) {
++        if(events[i].native_token==UINT16_MAX || events[i].native_token==owner.token ||
++           (i && events[i].screen_at_or_below>events[i-1].screen_at_or_below)) return false;
++        for(unsigned j=0;j<i;++j)
++            if(events[j].native_token==events[i].native_token) return false;
++    }
++    *s=(ArcScreenSeries){.owner=owner,.child_slots=span,.children=events,.total=n,.last_tick=tick};
++    return true;
++}
++ArcSeriesResult arc_series_tick(ArcScreenSeries *s,ArcPoolBank *bank,uint32_t tick,
++    int16_t screen_x,ArcOutsideSlot outside,void *slots,ArcSeriesBirth birth,
++    void *context,ArcLease *born)
++{
++    if(born) *born=(ArcLease){0};
++    if(!s || !bank || !outside || !birth || !born || !s->children || !s->total)
++        return ARC_SERIES_INVALID;
++    if(s->complete) return ARC_SERIES_FINISHED;
++    if(tick==s->last_tick) return ARC_SERIES_SAME_TICK;
++    bool counted=false;
++    if(tick!=s->last_tick+UINT32_C(1) || s->next>=s->total ||
++       !arc_pool_live(bank,s->owner,&counted) || counted) return ARC_SERIES_INVALID;
++    const ArcSeriesChild *e=s->children+s->next;
++    if(screen_x>e->screen_at_or_below){s->last_tick=tick;return ARC_SERIES_WAIT_POSITION;}
++    ArcLease lease;
++    ArcClaim q=arc_pool_claim_span(bank,s->child_slots,e->native_token,outside,slots,&lease);
++    if(q==ARC_CLAIM_BUSY){s->last_tick=tick;return ARC_SERIES_WAIT_SLOT;}
++    if(q!=ARC_CLAIM_RESERVED) return ARC_SERIES_INVALID;
++    if(!birth(context,s->next,s->owner,lease)){
++        (void)arc_pool_cancel(bank,lease);return ARC_SERIES_INVALID;
++    }
++    if(!arc_pool_commit(bank,lease,false)) return ARC_SERIES_INVALID;
++    s->last_tick=tick;*born=lease;
++    if(++s->next<s->total) return ARC_SERIES_BIRTH;
++    if(!arc_pool_retire(bank,s->owner)) return ARC_SERIES_INVALID;
++    s->complete=true;
++    return ARC_SERIES_LAST;
++}
+--- /dev/null
++++ b/encounters/screen-series.md
+@@ -0,0 +1,6 @@
++# Repeated, screen-triggered hallway hazards (private source)
++The apartment hallway's ball trap was authored as four separate preplaced hazards. Original source evidence instead describes a single invisible parent that takes at most one step per object update. After a successful birth it advances to the next screen-X event; if all eight slots 4–11 are occupied it waits and retries the same event. It vanishes after the fourth success; its already-emitted children do not vanish with it. An invisible parent or thrown ball is not one of the Foot soldiers counted to hold the camera.
++
++The shared screen-series accepts monotone thresholds from content, a concrete physical object subrange, and real native child leases. It can use the very same slots as other types. An unknown earlier slot does not magically become empty. Input is the original object's screen coordinate, not a guessed moment in the music, a clamped trigger rectangle or elapsed time since room entry. Fixed slots in the original are zero-based. Authority: requested donor at 762dec84, objects/scenery.c ball_dropper_start/wait/drop_ball; objects/helpers.c find_free_object. This child scan uses a count of eight, not the decremented max-index representation of a spawn-table group.
++
++Source checkpoint only. Do not enable independent preplaced old hazards together with the new provider. A native role has to bind each child to its start/land/despawn, supply the actual per-tick occupancy, and account for the original object iteration order; no runtime or hardware claim is made.

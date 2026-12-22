@@ -1,0 +1,214 @@
+diff --git a/xbox/arcade-enhanced/presentation/native_door.h b/xbox/arcade-enhanced/presentation/native_door.h
+new file mode 100644
+--- /dev/null
++++ b/xbox/arcade-enhanced/presentation/native_door.h
+@@ -0,0 +1,45 @@
++#ifndef ARC89_NATIVE_DOOR_H
++#define ARC89_NATIVE_DOOR_H
++#include "party_presentation.h"
++#include "../encounters/hall_director.h"
++#include "../../../source/player.h"
++#include "../../../source/stage.h"
++#include "../../../source/stageroom.h"
++
++/* Geometry is bound from this hall's authored camera and floor, not from
++ * a string name, the current draw zoom or a touch rectangle. Actor assets
++ * and the original timing bank are borrowed until the room unloads. */
++typedef struct {
++    ArcEDoor route;
++    float finalCameraLeft,scale,screenOriginX,groundZeroMinusCropTop;
++    uint8_t cabinetRole[4];
++} ArcStageDoorProfile;
++typedef struct {
++    Scene* owner;
++    const LvlRoomExit* destination;
++    const AnimSet* poseSet;   /* resident native sheet view, not data-only */
++    ArcEPoseBank bank;
++    ArcStageDoorProfile profile;
++    ArcEPresenter picture;
++    const Player* seats[4];
++    unsigned frames[8], base[8];
++    uint32_t lastUpdate;
++    bool hasUpdate, armed, transferSent;
++} ArcStageDoor;
++typedef enum { ARC_DOOR_STAGE_INERT, ARC_DOOR_STAGE_ARMED, ARC_DOOR_STAGE_PRESENTING,
++               ARC_DOOR_STAGE_SWITCHED, ARC_DOOR_STAGE_INCOMPLETE } ArcDoorState;
++typedef enum { ARC_DOOR_DRAW_NORMAL, ARC_DOOR_DRAW_CABINET, ARC_DOOR_DRAW_HIDDEN } ArcDoorDraw;
++
++bool arcStageDoorBind(ArcStageDoor*,Scene*,const LvlRoomExit*,int roomCount,
++                      const ArcStageDoorProfile*,const AnimSet*,const void* timing,size_t timingSize);
++/* Call only with the actual portable controller's result for this room.
++ * The exit edge is retained while a participating native seat is reattached;
++ * it cannot be forged by merely walking near a door. */
++ArcDoorState arcStageDoorReceive(ArcStageDoor*,Scene*,const ArcHallEffects*,
++                                 unsigned participating);
++ArcDoorState arcStageDoorUpdate(ArcStageDoor*,Scene*,StageRooms*,uint32_t nativeUpdate,
++                                bool simulationAdvances);
++bool arcStageDoorOwnsPlayer(const ArcStageDoor*,const Scene*,const Player*);
++ArcDoorDraw arcStageDoorDrawPlayer(const ArcStageDoor*,const Scene*,const Player*,StageActor*);
++void arcStageDoorLeave(ArcStageDoor*);
++#endif
+diff --git a/xbox/arcade-enhanced/presentation/native_door.c b/xbox/arcade-enhanced/presentation/native_door.c
+new file mode 100644
+--- /dev/null
++++ b/xbox/arcade-enhanced/presentation/native_door.c
+@@ -0,0 +1,113 @@
++#include "native_door.h"
++#include <math.h>
++#include <stdio.h>
++#include <string.h>
++
++/* The Xbox co-op bridge exposes stable logical seats, not indices into the
++ * active scene list (which is compacted when an actor leaves). */
++static bool scenePoint(const ArcStageDoorProfile* q,const Player* p,ArcEPoint* out) {
++    double x=(p->c.obj.pos.x-q->finalCameraLeft)/q->scale+q->screenOriginX;
++    double y=q->groundZeroMinusCropTop-p->c.obj.pos.y/q->scale;
++    if(!isfinite(x)||!isfinite(y)||x < -512.0||x > 1024.0||y < -512.0||y > 1024.0) return false;
++    out->xq=(int32_t)lrint(x*256.0);
++    out->yq=(int32_t)lrint(y*256.0);
++    return true;
++}
++
++bool arcStageDoorBind(ArcStageDoor* d,Scene* s,const LvlRoomExit* exit,int roomCount,
++                      const ArcStageDoorProfile* profile,const AnimSet* poseSet,
++                      const void* timing,size_t size) {
++    if(!d||d->owner||!s||!exit||exit->targetRoom<0||exit->targetRoom>=roomCount||
++       !memchr(exit->targetEntrance,0,sizeof exit->targetEntrance)||!exit->targetEntrance[0]||
++       !profile||!isfinite(profile->scale)||profile->scale<=0||
++       !isfinite(profile->finalCameraLeft)||!isfinite(profile->screenOriginX)||
++       !isfinite(profile->groundZeroMinusCropTop)||!poseSet||!poseSet->hdr||
++       !poseSet->anims||!poseSet->frames||!poseSet->sheets||poseSet->hdr->animCount!=8) return false;
++    ArcStageDoor prepared={0};
++    if(!arcEgressReadPoseBank(&prepared.bank,timing,size)) return false;
++    unsigned roleMask=0;
++    for(unsigned seat=0;seat<4;seat++) {
++        unsigned role=profile->cabinetRole[seat];
++        if(role>=4 || (roleMask&(1u<<role))) return false;
++        roleMask|=1u<<role;
++    }
++    for(unsigned i=0;i<8;i++) {
++        char name[20];snprintf(name,sizeof name,"Exit%uSide%u",i/2u,i&1u);
++        int anim=animFind(poseSet,name);
++        if(anim<0||(unsigned)anim>=poseSet->hdr->animCount) return false;
++        const TanmAnim* a=&poseSet->anims[anim];
++        if(!a->frameCount||a->frameCount!=prepared.bank.pose[i].size||
++           a->firstFrame>poseSet->hdr->frameCount||
++           a->frameCount>poseSet->hdr->frameCount-a->firstFrame) return false;
++        prepared.frames[i]=a->frameCount;prepared.base[i]=a->firstFrame;
++    }
++    prepared.owner=s; prepared.destination=exit; prepared.poseSet=poseSet;
++    prepared.profile=*profile;
++    *d=prepared;
++    return true;
++}
++
++ArcDoorState arcStageDoorReceive(ArcStageDoor* d,Scene* s,const ArcHallEffects* effects,
++                                 unsigned participating) {
++    if(!d||!s||s!=d->owner||!effects) return ARC_DOOR_STAGE_INERT;
++    if(d->transferSent) return ARC_DOOR_STAGE_SWITCHED;
++    if(d->picture.owns) return ARC_DOOR_STAGE_PRESENTING;
++    if(effects->clear_events&ARC_CLEAR_EXIT) d->armed=true;
++    if(!d->armed) return ARC_DOOR_STAGE_INERT;
++    if(!participating || (participating&~15u)) return ARC_DOOR_STAGE_INCOMPLETE;
++    ArcEPoint feet[4]={{0}};
++    const Player* present[4]={0};
++    for(unsigned i=0;i<4;i++) if(participating&(1u<<i)) {
++        present[i]=scenePlayerById(s,(int)i);
++        if(!present[i]||!scenePoint(&d->profile,present[i],&feet[i])) return ARC_DOOR_STAGE_INCOMPLETE;
++    }
++    if(!arcEgressBeginPresentation(&d->picture,&d->profile.route,&d->bank,d->frames,
++                                   participating,d->profile.cabinetRole,feet))
++        return ARC_DOOR_STAGE_INCOMPLETE;
++    memcpy(d->seats,present,sizeof present);
++    return ARC_DOOR_STAGE_ARMED;
++}
++
++bool arcStageDoorOwnsPlayer(const ArcStageDoor* d,const Scene* s,const Player* p) {
++    if(!d||!s||!p||d->owner!=s||!d->picture.owns) return false;
++    for(unsigned seat=0;seat<4;seat++) if(d->seats[seat]==p) return true;
++    return false;
++}
++
++ArcDoorDraw arcStageDoorDrawPlayer(const ArcStageDoor* d,const Scene* s,const Player* p,StageActor* out) {
++    if(!arcStageDoorOwnsPlayer(d,s,p)) return ARC_DOOR_DRAW_NORMAL;
++    if(!out) return ARC_DOOR_DRAW_HIDDEN;
++    unsigned seat=0;
++    while(seat<4&&d->seats[seat]!=p) seat++;
++    if(seat==4 || !(d->picture.party.visible&(1u<<seat))) return ARC_DOOR_DRAW_HIDDEN;
++    unsigned clip=d->picture.which[seat],key=d->picture.key[seat];
++    if(clip>=8||key>=d->frames[clip]) return ARC_DOOR_DRAW_HIDDEN;
++    ArcEPoint pos=d->picture.party.feet[seat]; const ArcStageDoorProfile* q=&d->profile;
++    *out=(StageActor){.set=d->poseSet,.frame=d->base[clip]+key,
++         .x=q->finalCameraLeft+(pos.xq/256.0f-q->screenOriginX)*q->scale,
++         .y=(q->groundZeroMinusCropTop-pos.yq/256.0f)*q->scale,
++         .scale=1.0f,.layer=p->c.renderLayer};
++    return ARC_DOOR_DRAW_CABINET;
++}
++
++ArcDoorState arcStageDoorUpdate(ArcStageDoor* d,Scene* s,StageRooms* st,uint32_t nativeUpdate,
++                                bool simulationAdvances) {
++    if(!d||!s||!st||d->owner!=s||!d->picture.owns) return ARC_DOOR_STAGE_INERT;
++    if(d->transferSent) return ARC_DOOR_STAGE_SWITCHED;
++    if(!simulationAdvances || (d->hasUpdate&&d->lastUpdate==nativeUpdate))
++        return ARC_DOOR_STAGE_PRESENTING;
++    d->hasUpdate=true; d->lastUpdate=nativeUpdate;
++    if(!d->picture.party.finished) (void)arcEgressTickNative60(&d->picture);
++    if(!d->picture.party.finished) return ARC_DOOR_STAGE_PRESENTING;
++    /* Never start the old random SR exit walk, advance a hidden player via
++     * gameplay, or apply the door delay again. This is the existing camera
++     * room switch's single named destination and normal carry/respawn path. */
++    if(!stageRoomsCommitAuthoredEgress(st,s,d->destination))
++        return ARC_DOOR_STAGE_INCOMPLETE;
++    d->transferSent=true;
++    return ARC_DOOR_STAGE_SWITCHED;
++}
++
++void arcStageDoorLeave(ArcStageDoor* d) {
++    if(d) memset(d,0,sizeof *d);
++}
+diff --git a/xbox/arcade-enhanced/presentation/NATIVE-DOOR.md b/xbox/arcade-enhanced/presentation/NATIVE-DOOR.md
+new file mode 100644
+--- /dev/null
++++ b/xbox/arcade-enhanced/presentation/NATIVE-DOOR.md
+@@ -0,0 +1,7 @@
++# From the actual hall clear to the apartment entrance
++
++The adapter accepts ArcHallEffects.clear_events directly. Only the original controller’s ARC_CLEAR_EXIT edge authorizes movement. It retains that edge if a real participating seat cannot yet be resolved. The Xbox local-co-op bridge’s scenePlayerById lookup supplies each actual active player; scene-list order is not a controller index. The cabinet-original cast is indexed by the authored board seats for this noninteractive shot. The underlying SR characters, costumes and saved state are never changed.
++
++The presenter converts native stage-foot space to board Q8 and back through the hall’s final camera-left, board-origin and floor-zero data. Every visible pose is resolved by native animation name, real strip length and bounded global frame offset, and submitted as a StageActor so the engine can sort it against scenery. Disappeared actors do not fall back to SR art. The original artist’s pose already contains its own appearance; no SR equipment, knockback or shadow is composited over it. Simulation updates advance the sequence, never draws or pause time.
++
++The final board tick calls the first-party stageRoomsCommitAuthoredEgress entry, not the generic proximity exit, its random walk or its extra fixed delay. The ordinary stageRoomsTickAfter / stageRoomsSwitch path does the scene carry and respawn. Current source supplies the binding; the game-loop owner must still mount the private animation bank ahead of first use, submit the hall effects, skip SR input and ordinary player rendering while owned, and release the binding before unloading the room. Nothing in this change has been run, and no Xbox shot of this doorway is claimed.
+diff --git a/xbox/patches/arcade-enhanced.patch b/xbox/patches/arcade-enhanced.patch
+--- a/xbox/patches/arcade-enhanced.patch
++++ b/xbox/patches/arcade-enhanced.patch
+@@ -673,2 +673,30 @@
+  				return m;
+  		}
++--- a/source/stageroom.h
+++++ b/source/stageroom.h
++@@ -21,4 +21,6 @@
++ // Stage.ProcessMessage 114 (a RoomExit)
++ void stageRoomsOnRoomExit(StageRooms* st, Scene* s, const LvlRoomExit* exit);
+++/* A completed authored group movement already consumed the departure wait. */
+++bool stageRoomsCommitAuthoredEgress(StageRooms* st, Scene* s, const LvlRoomExit* exit);
++ // Stage.Tick before the scene's: the exit's delay (then RequestSceneSwitch, fading out)
++ void stageRoomsTickBefore(StageRooms* st, Scene* s, float dt);
++--- a/source/stageroom.c
+++++ b/source/stageroom.c
++@@ -28,4 +28,16 @@
++ 	if (s->faderState != FADER_FADED_OUT && s->faderState != FADER_FADING_OUT)
++ 		sceneFaderStart(s, duration, black);
+++}
+++
+++bool stageRoomsCommitAuthoredEgress(StageRooms* st, Scene* s, const LvlRoomExit* exit)
+++{
+++	if (!st || !s || !exit || exit->targetRoom < 0 || st->roomExit || st->nextRoom >= 0)
+++		return false;
+++	st->nextRoom = exit->targetRoom;
+++	st->nextEntrance = exit->targetEntrance;
+++	st->nextWaitingForFadeOut = false;
+++	st->nextDelayTimer = 0.0f;
+++	s->switchingScene = true;
+++	return true;
++ }
++ 

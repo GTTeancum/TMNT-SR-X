@@ -1,0 +1,68 @@
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/board_clock.h
+@@ -0,0 +1,16 @@
++/* One shared fixed-step clock for the normal hall director. No wall time. */
++#ifndef ARC89_BOARD_CLOCK_H
++#define ARC89_BOARD_CLOCK_H
++#include <stdbool.h>
++#include <stdint.h>
++enum { ARC_BOARD_PER_NATIVE=3125, ARC_NATIVE_DENOMINATOR=3168 };
++typedef struct { uint32_t scene_serial, board_tick; uint16_t phase; bool armed; } ArcBoardClock;
++typedef enum { ARC_CLOCK_UNSYNCED, ARC_CLOCK_DUPLICATE, ARC_CLOCK_HELD,
++               ARC_CLOCK_FRACTION, ARC_CLOCK_ADVANCED } ArcClockResult;
++/* last_board_tick is the original tick already consumed by the controlling
++   phase. If cutting at an exact shared edge, use starting phase zero. */
++bool arc_board_clock_open(ArcBoardClock *,uint32_t scene_serial,
++                          uint32_t last_board_tick,uint16_t starting_phase);
++ArcClockResult arc_board_clock_step(ArcBoardClock *,uint32_t scene_serial,
++                                    bool normal_world_advanced,uint32_t *tick);
++#endif
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/board_clock.c
+@@ -0,0 +1,27 @@
++#include "board_clock.h"
++bool arc_board_clock_open(ArcBoardClock *c,uint32_t serial,uint32_t tick,uint16_t phase)
++{
++    if (!c || phase>=ARC_NATIVE_DENOMINATOR) return false;
++    *c=(ArcBoardClock){.scene_serial=serial,.board_tick=tick,.phase=phase,.armed=true};
++    return true;
++}
++ArcClockResult arc_board_clock_step(ArcBoardClock *c,uint32_t serial,
++                                    bool advances,uint32_t *tick)
++{
++    if (!c || !c->armed || !tick) return ARC_CLOCK_UNSYNCED;
++    *tick=c->board_tick;
++    if (serial==c->scene_serial) return ARC_CLOCK_DUPLICATE;
++    /* Do not synthesize all missed world ticks, replay enemy spawns or
++       skip an area event on a callback gap. A new scene must re-anchor. */
++    if (serial!=c->scene_serial+UINT32_C(1)) return ARC_CLOCK_UNSYNCED;
++    c->scene_serial=serial;
++    if (!advances) return ARC_CLOCK_HELD;
++    unsigned p=c->phase+ARC_BOARD_PER_NATIVE;
++    if (p<ARC_NATIVE_DENOMINATOR) {
++        c->phase=(uint16_t)p; return ARC_CLOCK_FRACTION;
++    }
++    c->phase=(uint16_t)(p-ARC_NATIVE_DENOMINATOR);
++    ++c->board_tick;
++    *tick=c->board_tick;
++    return ARC_CLOCK_ADVANCED;
++}
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/board-clock.md
+@@ -0,0 +1,16 @@
++# An original frame is not an Xbox render frame
++
++The shipped project’s story loop supplies FRAME_TIME = 1/60 to sceneTick.
++The documented cabinet timing is 135168 cycles at 8 MHz: a board tick is
++16.896 ms, not 16.667 ms. The exact ratio is 3125 board ticks per 3168
++unpaused 60-Hz native steps. A 96-tick room clear is 1.622016 seconds of
++normal progression; an unconditional 96/60 countdown ends early.
++
++This small normal-scene clock takes the actual scene tick serial, retaining
++the exact rational remainder without float drift. Duplicate callbacks cannot
++advance the state twice; missing a serial never causes a burst of catch-up
++spawns. Supply whether the normal world really advanced: a frozen SR scene or
++a transition screen must not add gameplay elapsed time. Audio stream output
++runs independently. An incoming release/door ownership handoff still needs
++to supply the known source tick/phase; do not guess from a video screenshot
++or reset the phase per encounter. Source only, not a new run.

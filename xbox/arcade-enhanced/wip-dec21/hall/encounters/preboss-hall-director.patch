@@ -1,0 +1,154 @@
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/hall_director.h
+@@ -0,0 +1,51 @@
++/* First-party, source-only director for the first side-scrolling room. */
++#ifndef ARC89_HALL_DIRECTOR_H
++#define ARC89_HALL_DIRECTOR_H
++#include "scroll_format.h"
++#include "pool_slots.h"
++typedef struct {
++    uint16_t no_ko_ticks;   /* original unsigned word, including natural wrap */
++    uint8_t previous_time_bonus;
++} ArcHallRankClock;
++typedef struct {
++    bool have_tick, waiting_for_players;
++    uint32_t tick;
++    uint8_t rank, population_at_start;
++    bool hold_right;
++    ArcHallRankClock rank_clock;
++    ArcScrollCursor entries;
++    ArcClearClock clear;
++} ArcHallDirector;
++typedef enum {
++    ARC_HALL_OK, ARC_HALL_DUPLICATE, ARC_HALL_MISSING, ARC_HALL_OUT_OF_ORDER
++} ArcHallPhase;
++typedef struct {
++    uint8_t difficulty_dip;    /* original two-bit setting, not a guessed SR mode */
++    uint8_t participating;     /* original-equivalent seats in play; low four bits */
++    bool game_on, explicit_hold;
++    bool population_known;    /* every current hall owner reported; ghosts don't count */
++    uint8_t counted_elsewhere;/* excluding all enrolled native placements in bank */
++} ArcHallBefore;
++typedef struct {
++    uint8_t rank;
++    bool hold_right;
++} ArcHallStart;
++typedef struct {
++    bool at_terminal, party_known, all_ready, party_busy;
++    bool actual_turtle_ko;    /* a new final knockout event this tick, not still-down */
++    int16_t new_frontier;     /* right-hand source frontier after player/layer motion */
++} ArcHallAfter;
++typedef struct {
++    unsigned clear_events;   /* ARC_CLEAR_EXIT is the existing door owner's sole start edge */
++    ArcScrollStep entry;
++    uint8_t rank;
++} ArcHallEffects;
++
++/* World's playable board tick, not vblank, showcase/cinematic tick or a
++   60-Hz render boundary. No tests or startup assumptions baked in. */
++ArcHallPhase arc_hall_begin_tick(ArcHallDirector *, uint32_t tick,
++    const ArcScrollPolicy *, const ArcPoolBank *, ArcHallBefore, ArcHallStart *);
++ArcHallPhase arc_hall_after_players(ArcHallDirector *, uint32_t tick,
++    const ArcScrollPolicy *, const ArcScrollRow *, ArcHallAfter, ArcActivate,
++    void *actor_context, ArcHallEffects *);
++#endif
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/hall_director.c
+@@ -0,0 +1,67 @@
++#include "hall_director.h"
++
++static unsigned seats(unsigned mask)
++{
++    unsigned count=0;
++    for (unsigned i=0;i<4;++i) count+=(mask>>i)&1u;
++    return count;
++}
++ArcHallPhase arc_hall_begin_tick(ArcHallDirector *d, uint32_t tick,
++    const ArcScrollPolicy *p, const ArcPoolBank *b, ArcHallBefore before, ArcHallStart *out)
++{
++    if (!out) return ARC_HALL_MISSING;
++    *out=(ArcHallStart){.hold_right=true};
++    if (!d || !p || !b || !b->epoch || !p->count || p->count>ARC_SCROLL_ROWS_MAX)
++        return ARC_HALL_MISSING;
++    if (d->have_tick && d->tick==tick) {
++        *out=(ArcHallStart){d->rank,d->hold_right};
++        return ARC_HALL_DUPLICATE;
++    }
++    if (d->have_tick && (d->waiting_for_players || d->tick+UINT32_C(1)!=tick))
++        return ARC_HALL_OUT_OF_ORDER;
++    if (!before.population_known || before.difficulty_dip>3 || before.participating>15 ||
++        (unsigned)b->counted+before.counted_elsewhere>ARC_POOL_SLOTS)
++        return ARC_HALL_MISSING;
++    d->tick=tick; d->have_tick=true; d->waiting_for_players=true;
++    /* update_difficulty runs BEFORE update_time_without_knockout. It reads
++       the bonus saved on the preceding tick, even just after a final KO. */
++    unsigned rank=before.game_on ?
++        before.difficulty_dip+seats(before.participating)+d->rank_clock.previous_time_bonus : 2u;
++    d->rank=(uint8_t)(rank>7u?7u:rank);
++    d->rank_clock.no_ko_ticks=(uint16_t)(d->rank_clock.no_ko_ticks+1u);
++    d->rank_clock.previous_time_bonus=(uint8_t)(d->rank_clock.no_ko_ticks>>13);
++    d->population_at_start=(uint8_t)(b->counted+before.counted_elsewhere);
++    d->hold_right=d->clear.locked || arc_scroll_hold_right(p->enemy_limits,d->rank,
++        d->population_at_start,before.explicit_hold);
++    *out=(ArcHallStart){d->rank,d->hold_right};
++    return ARC_HALL_OK;
++}
++ArcHallPhase arc_hall_after_players(ArcHallDirector *d, uint32_t tick,
++    const ArcScrollPolicy *p, const ArcScrollRow *rows, ArcHallAfter after,
++    ArcActivate activate, void *ctx, ArcHallEffects *out)
++{
++    if (!out) return ARC_HALL_MISSING;
++    *out=(ArcHallEffects){.entry=ARC_TICK_INVALID};
++    if (!d || !p || !rows || !activate || !p->count || p->count>ARC_SCROLL_ROWS_MAX ||
++        !p->clear.wait_ticks || !p->clear.cue_when_remaining ||
++        p->clear.cue_when_remaining>=p->clear.wait_ticks)
++        return ARC_HALL_MISSING;
++    if (!d->have_tick || tick!=d->tick) return ARC_HALL_OUT_OF_ORDER;
++    out->rank=d->rank;
++    if (!d->waiting_for_players) {
++        out->entry=ARC_TICK_DUPLICATE;
++        return ARC_HALL_DUPLICATE; /* never replay dialogue or the door edge */
++    }
++    if (!after.party_known) return ARC_HALL_MISSING;
++    d->waiting_for_players=false;
++    /* A real turtle removal resets the word during the player half of the
++       frame, not the time bonus already latched earlier in that frame. */
++    if (after.actual_turtle_ko) d->rank_clock.no_ko_ticks=0;
++    out->clear_events=arc_room_clear_step(&d->clear,tick,after.at_terminal,
++        after.all_ready,d->population_at_start,after.party_busy,p->clear);
++    /* run_objects checks ONE spawn row after player/scroll updates and
++       before main object AI. Do not flush all tied/offscreen rows at once. */
++    out->entry=arc_scroll_next(&d->entries,tick,after.new_frontier,d->rank,
++                               rows,p->count,activate,ctx);
++    return ARC_HALL_OK;
++}
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/hall-frame-order.md
+@@ -0,0 +1,27 @@
++# The hall is not locked to difficulty four
++
++The older importer uses a default fixed threshold of four. The public donor
++uses an actual live rank before spawns/scroll on every playable board tick
++(scenes/game.c::update_difficulty and the normal play loop). On a live game:
++take the two-bit cabinet difficulty setting, add one per participating seat
++and the previous no-KO-time bonus, clamp to seven. The bonus uses the upper
++three bits of a 16-bit board-tick counter. A real final turtle knockout
++resets the word; an ordinary hit does not. In the non-gameplay/demo rank
++path the existing source returns two. Never translate an SR menu difficulty
++to an arbitrary DIP without an owner-selected mapping.
++
++The order matters: rank and initial camera hold; native players and the
++terminal all-ready/busy check; newly updated right-hand frontier; one
++ordered original spawn attempt; then object AI/animations retire things.
++A fourth local player can change both the incoming roster and the active
++population cap without turning it into a different fabricated wave.
++The first-hall director exposes the terminal signal to the independent door
++owner as ArcHallEffects.clear_events & ARC_CLEAR_EXIT; the +32 door-arrival
++hold remains completely outside this clock. Call the door start only on
++that pulse, never because someone touches a rectangle. Duplicate board-tick
++calls cannot replay an encounter, dialogue or door signal.
++
++The director consumes observations; no guest or ROM lookup, boss-facing
++path, production change or binary. Actual cabinet setting, an honest seat
++mask, native player-state classification, full population and an original
++board-clock input are required before installing this in a playable scene.

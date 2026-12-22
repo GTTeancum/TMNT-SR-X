@@ -1,0 +1,267 @@
+--- a/xbox/arcade-enhanced/scene1.json
++++ b/xbox/arcade-enhanced/scene1.json
+@@ -6,6 +6,7 @@
+      "floorRow":18,
+      "fireClock":"four-spot-cabinet",
+      "hazardSpriteClock":"cabinet",
++     "directFootEntries":{"00":{"parameters":[0]},"01":{},"02":{}},
+      "exactCollision":{"rimNativePx":8,"partyClearance":[-8,-8,16,16]},
+      "walls":[{"reference":"exit","column":36,"columns":12,"height":18,"slope":1}],
+      "exit":{"targetRoom":1,"entrance":"HallDoor","screenX":368,"screenOriginX":96,"rawY":80,"clearTicks":96,"holdTicks":32}},
+--- a/xbox/arcade-enhanced/encounters/author_schedule.py
++++ b/xbox/arcade-enhanced/encounters/author_schedule.py
+@@ -3,12 +3,13 @@
+ No template, source bytes, enemy-limit values or media are embedded; this
+ writer is opt-in and refuses to manufacture bindings. It is not a build.
+ """
++from dataclasses import dataclass
+ from fractions import Fraction
+ import struct
+ 
+-MAGIC=b"AHS1"
++MAGIC=b"AHS2"
+ HEADER=struct.Struct("<4sHH8BBB2x")
+-ROW=struct.Struct("<hBBHhhhB1x")
++ROW=struct.Struct("<hBBHhhhBBBBB1x")
+ MAX_ROWS=512
+ ENEMY_LIMITS=0x02F67C  # publicly named u8 table in tmnt-port-x 762dec84
+ 
+@@ -17,6 +18,23 @@
+     if not -32768<=value<=32767:
+         raise ValueError("Coordinate does not fit the scene envelope")
+     return value
++
++
++DIRECT_FOOT,AUTHORED_PROP,HAZARD,SCRIPTED_ENTRANCE=range(1,5)
++
++@dataclass(frozen=True)
++class Binding:
++    token: int
++    owner: int
++    native_class: int=255
++
++
++def project_entry(area,view,rec):
++    scale=Fraction(view["width"],view["visibleBoardWidth"])
++    raw0=area["groundZeroBoardY"]
++    return (_s16(round(scale*area["localObjectX"](rec))),
++            _s16(round(scale*(raw0-rec.y-view["visibleBoardTop"]))),
++            _s16(round(scale*rec.height)))
+ 
+ 
+ def assemble_hall_schedule(program, area, view, timings, bindings):
+@@ -37,21 +55,21 @@
+     cue_remaining=wait-times.pop()
+     if not 0<cue_remaining<wait<=255:
+         raise ValueError("Invalid hall clear timing")
+-    scale=Fraction(view["width"],view["visibleBoardWidth"])
+-    raw0=area["groundZeroBoardY"]
+-    out=bytearray(HEADER.pack(MAGIC,1,len(entries),*caps,wait,cue_remaining))
++    out=bytearray(HEADER.pack(MAGIC,2,len(entries),*caps,wait,cue_remaining))
+     for i,rec in enumerate(entries):
+-        token=bindings[i]
+-        if isinstance(token,bool) or not isinstance(token,int) or not 0<=token<65535:
+-            raise ValueError(f"Missing native object/placement at source ordinal {i}")
++        binding=bindings[i]
++        if (not isinstance(binding,Binding) or type(binding.token) is not int or
++            not 0<=binding.token<65535 or binding.owner not in (DIRECT_FOOT,AUTHORED_PROP,HAZARD,SCRIPTED_ENTRANCE) or
++            type(binding.native_class) is not int or not 0<=binding.native_class<=255 or
++            (binding.owner==DIRECT_FOOT and binding.native_class==255)):
++            raise ValueError(f"Missing native handler/class/placement at source ordinal {i}")
+         # Do not snap the entry to an arbitrary arena's +/-30px margin.
+         # SR can materialize at an original off-camera edge. Its normal
+         # collision takes over as the character walks into the playfield.
+-        x=_s16(round(scale*area["localObjectX"](rec)))
+-        y=_s16(round(scale*(raw0-rec.y-view["visibleBoardTop"])))
+-        z=_s16(round(scale*rec.height))
++        x,y,z=project_entry(area,view,rec)
+         # The board compares both X inputs as signed 16-bit pixel quantities.
+         frontier=rec.scroll if rec.scroll<0x8000 else rec.scroll-0x10000
+-        out.extend(ROW.pack(_s16(frontier),rec.flags&15,(rec.flags>>4)&3,token,
+-                            x,y,z,1 if rec.flags&0x40 else 0))
++        out.extend(ROW.pack(_s16(frontier),rec.flags&15,(rec.flags>>4)&3,binding.token,
++                            x,y,z,1 if rec.flags&0x40 else 0,binding.owner,
++                            rec.kind,rec.parameter,binding.native_class))
+     return bytes(out)
+--- a/xbox/arcade-enhanced/encounters/scroll_schedule.h
++++ b/xbox/arcade-enhanced/encounters/scroll_schedule.h
+@@ -5,10 +5,14 @@
+ #include <stddef.h>
+ #include <stdint.h>
+ 
++enum { ARC_OWNER_DIRECT_FOOT=1, ARC_OWNER_AUTHORED_PROP=2, ARC_OWNER_HAZARD=3,
++       ARC_OWNER_SCRIPTED_ENTRANCE=4 };
+ typedef struct {
+     int16_t frontier;                    /* signed original right-edge coordinate */
+     uint8_t minimum_rank, pool_group;    /* difficulty nibble; original allocation class */
+     uint16_t native_token;               /* local object/placement assigned by adapter */
++    uint8_t owner, native_class;         /* explicit handler and its verified native class */
++    uint8_t source_kind, source_parameter; /* special entrances are not generic feet */
+ } ArcScrollRow;
+ 
+ typedef enum { ARC_ROW_ACTIVE, ARC_ROW_NO_SLOT, ARC_ROW_UNBOUND } ArcDispatch;
+--- a/xbox/arcade-enhanced/encounters/scroll_format.c
++++ b/xbox/arcade-enhanced/encounters/scroll_format.c
+@@ -1,7 +1,7 @@
+ #include "scroll_format.h"
+ #include <string.h>
+ 
+-enum { HEADER = 20, ROW = 14 };
++enum { HEADER = 20, ROW = 18 };
+ static uint16_t u16le(const uint8_t *p)
+ {
+     return (uint16_t)(p[0] | (uint16_t)p[1] << 8);
+@@ -15,7 +15,7 @@
+                        ArcScrollRow *rows, ArcEntryPose *poses, size_t capacity)
+ {
+     if (!bytes || !out || !rows || !poses || size < HEADER ||
+-        memcmp(bytes,"AHS1",4) || u16le(bytes+4)!=1 || bytes[18] || bytes[19])
++        memcmp(bytes,"AHS2",4) || u16le(bytes+4)!=2 || bytes[18] || bytes[19])
+         return false;
+     uint16_t count = u16le(bytes+6);
+     if (!count || count>ARC_SCROLL_ROWS_MAX || count>capacity ||
+@@ -24,7 +24,9 @@
+         return false;
+     for (size_t i=0;i<count;++i) {
+         const uint8_t *p = bytes+HEADER+i*ROW;
+-        if (p[2]>15 || p[3]>3 || u16le(p+4)==UINT16_MAX || p[12]>1 || p[13])
++        if (p[2]>15 || p[3]>3 || u16le(p+4)==UINT16_MAX || p[12]>1 ||
++            p[13]<ARC_OWNER_DIRECT_FOOT || p[13]>ARC_OWNER_SCRIPTED_ENTRANCE ||
++            (p[13]==ARC_OWNER_DIRECT_FOOT && p[16]==UINT8_MAX) || p[17])
+             return false;
+     }
+     ArcScrollPolicy policy = { .count=count, .clear={bytes[16],bytes[17]} };
+@@ -32,7 +34,9 @@
+     for (size_t i=0;i<count;++i) {
+         const uint8_t *p = bytes+HEADER+i*ROW;
+         rows[i]=(ArcScrollRow){ .frontier=s16le(p), .minimum_rank=p[2],
+-                                .pool_group=p[3], .native_token=u16le(p+4) };
++                                .pool_group=p[3], .native_token=u16le(p+4),
++                                .owner=p[13],.source_kind=p[14],.source_parameter=p[15],
++                                .native_class=p[16] };
+         poses[i]=(ArcEntryPose){ .x=s16le(p+6), .y=s16le(p+8),
+                                  .height=s16le(p+10), .from_left=p[12]!=0 };
+     }
+--- a/xbox/arcade-enhanced/encounters/sr_foot_adapter.h
++++ b/xbox/arcade-enhanced/encounters/sr_foot_adapter.h
+@@ -10,11 +10,11 @@
+     ArcLease lease;
+ } ArcFootTrack;
+ typedef enum { ARC_FOOT_PENDING, ARC_FOOT_RETIRED, ARC_FOOT_UNKNOWN } ArcFootStatus;
+-/* Only an explicitly matched, counted ordinary Foot is eligible. native_kind
++/* Only an explicitly matched, counted ordinary Foot is eligible. row->native_class
+    is selected from the room's authored role mapping, never guessed from art.
+    The caller owns a zeroed track per simultaneously live placement. */
+ ArcDispatch arc_hall_start_foot(Scene *scene, SceneObject *controller,
+   ArcPoolBank *bank, const ArcScrollRow *row, const ArcEntryPose *pos,
+-  unsigned native_kind, ArcOutsideSlot external, void *user, ArcFootTrack *track);
++  ArcOutsideSlot external, void *user, ArcFootTrack *track);
+ ArcFootStatus arc_hall_poll_foot(const Scene *scene, ArcPoolBank *bank, ArcFootTrack *track);
+ #endif
+--- a/xbox/arcade-enhanced/encounters/sr_foot_adapter.c
++++ b/xbox/arcade-enhanced/encounters/sr_foot_adapter.c
+@@ -4,9 +4,10 @@
+ 
+ ArcDispatch arc_hall_start_foot(Scene *scene, SceneObject *controller,
+   ArcPoolBank *bank, const ArcScrollRow *row, const ArcEntryPose *pos,
+-  unsigned native_kind, ArcOutsideSlot external, void *user, ArcFootTrack *t)
++  ArcOutsideSlot external, void *user, ArcFootTrack *t)
+ {
+-    if (!scene || !controller || !bank || !row || !pos || !t || t->object)
++    if (!scene || !controller || !bank || !row || row->owner!=ARC_OWNER_DIRECT_FOOT ||
++        !pos || !t || t->object)
+         return ARC_ROW_UNBOUND;
+     SceneObject *o=sceneLevelObject(scene,row->native_token);
+     if (!o || o->kind!=OBJ_ENEMY || o->startActive || o->pooled || o->transient ||
+@@ -16,8 +17,9 @@
+     /* A camera-view trigger on an offscreen resident can wait for a camera
+        already held by its population. A coordinator may deactivate it during
+        postReset. Both require another authored adapter, not an early count. */
+-    if (!e->data || e->data->e.kind!=native_kind || e->boss || e->coordinator ||
+-        e->trigger!=TRIG_CAM_BLOCK_TRIGGER) return ARC_ROW_UNBOUND;
++    if (!e->data || e->data->e.kind!=row->native_class || e->boss || e->coordinator ||
++        e->data->e.spawnCoordinator>=0 || e->trigger!=TRIG_CAM_BLOCK_TRIGGER ||
++        e->strategy!=STRAT_WAIT) return ARC_ROW_UNBOUND;
+     if (o->active) return ARC_ROW_NO_SLOT;
+     ArcLease lease;
+     ArcClaim claim=arc_pool_claim(bank,row,external,user,&lease);
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/author_feet.py
+@@ -0,0 +1,48 @@
++"""Author direct/grounded first-hall SR replacements; special entrances stay unresolved."""
++from copy import deepcopy
++from .author_schedule import Binding, DIRECT_FOOT, project_entry
++
++def plan_direct_feet(area,spec,catalog,first_room_slot,engine_classes):
++    """Return privately staged objects, by-row bindings, and deferred row ordinals.
++    first_room_slot is a native SCENE-LOCAL object index; not an offset into
++    a merged level file. engine_classes is the packer's ordered EnemyKind enum.
++    Nothing is added to the original level and absent bindings are never elided.
++    """
++    if area["id"]!=0 or type(first_room_slot) is not int or not 0<=first_room_slot<=65534:
++        raise ValueError("Expected the first hall with a valid room-local insertion point")
++    direct=area["section"]["directFootEntries"]
++    objects,bindings,deferred=[],{},[]
++    for ordinal,rec in enumerate(area["spawns"]):
++        k=f"{rec.kind:02x}"
++        rule=direct.get(k)
++        if (rule is None or ("parameters" in rule and rec.parameter not in rule["parameters"])
++            or rec.height!=0):
++            deferred.append(ordinal)
++            continue
++        # No generic fallback for an unmapped class. Use only the owner's
++        # ordered known alternatives in the original role table (e.g. a
++        # sword Foot may use a catalogued short-melee variant).
++        name=next((n for n in spec["roles"].get(k,()) if n in catalog),None)
++        if name is None or name not in engine_classes:
++            deferred.append(ordinal)
++            continue
++        template=catalog[name]
++        if template.get("type")!=name or not isinstance(template.get("props"),dict):
++            raise ValueError("Mismatched native actor template")
++        token=first_room_slot+len(objects)
++        cls=engine_classes.index(name)
++        if token>=65535 or not 0<=cls<255:
++            raise ValueError("Native actor index does not fit hall sidecar")
++        o=deepcopy(template)
++        # Strip lifted scene-unique spawn coordination, not characters,
++        # moves, weapons, animations, hit logic, or ordinary enemy AI.
++        o.pop("spawnCoordinator",None)
++        pos=list(project_entry(area,spec["view"],rec))
++        key=f"Arc89HallFoot{ordinal}"
++        o["props"].update(Name=key,Id=key,Position=pos,InitialPosition=pos.copy(),
++                          StartActive=False,Trigger="CamBlockTrigger",Strategy="Wait")
++        # The SR Wait strategy enters its normal targeting/roaming finite-state
++        # machine instead of relocating itself to a camera-relative run-in.
++        objects.append(o)
++        bindings[ordinal]=Binding(token,DIRECT_FOOT,cls)
++    return objects,bindings,deferred
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/native-placements.md
+@@ -0,0 +1,26 @@
++# First-hall replacements: direct versus scripted entrances
++
++The source-side author now assigns native room-local slots to eligible
++ground-level Foot records, including high-difficulty entries, before timing.
++The data mapping marks only the proven immediately thinking variants: kind
++00 parameter zero, and the sword/hammer variants of 01/02. Nonzero special
++entrances on 00, elevated entries, unresolved variants and other owners stay
++explicit in the pending list; the complete schedule writer refuses holes.
++SR moves, combat and art stay native. Original kind/parameter, handler and
++actual native class now also travel in each version-two record.
++
++SR native RunIn calls repositionForRunIn and synthesizes a camera-relative
++X. CameraView can also wait for visibility while the camera is itself held.
++For direct entries only, author a camera-block **message trigger** without
++an actual camera lock, plus SR's Wait strategy: that goes to native pending,
++target acquisition and ordinary combat without the run-in coordinate
++rewrite. A coordinator can be initialized during Reset even if its pointer
++was null before Reset, so reject a configured coordinator too. The incoming
++position is the projected arcade entry rather than a fixed 30px margin.
++
++The prior first-hall import report covers 76 original rows versus 36
++mapped fighters for its then-selected difficulty. The difference is not
++forty missing fighters: the source queue includes difficulty gates, hazards
++and scenery. These are historical inventory counts, not evidence of this
++new code running. Only a future legitimate ordinary run would establish
++movement, timing, collision and authentic camera behavior on screen.

@@ -1,0 +1,184 @@
+--- a/xbox/arcade-enhanced/room_geometry.py
++++ b/xbox/arcade-enhanced/room_geometry.py
+@@ -1,5 +1,6 @@
+ """Convert board-screen geometry into native SR room, collision and animation data."""
+ import math
++from fractions import Fraction
+ 
+ import numpy as np
+ from PIL import Image
+@@ -31,27 +32,79 @@
+                 yield x, row
+ 
+ 
++def collision_step(area, spec, view):
++    """Largest grid that preserves board cell edges and the native safety rim."""
++    if "exactCollision" not in spec:
++        return 8
++    settings = spec["exactCollision"]
++    scale = Fraction(view["width"], view["visibleBoardWidth"])
++    # Cropping the art offsets the board grid. Include both origins, even
++    # when a room does not begin exactly at the start of an eight-pixel cell.
++    spans = [scale * 8, scale * area["left"],
++             scale * (view["visibleBoardTop"] + area["ringY"])]
++    if any(v.denominator != 1 for v in spans):
++        raise ValueError("A board grid edge falls between native pixels")
++    rim = settings["rimNativePx"]
++    step = math.gcd(*(int(v) for v in spans), rim, area["width"], area["height"])
++    if rim <= 0 or step < 2 or (area["width"] // step) * (area["height"] // step) > 65536:
++        raise ValueError("No bounded exact collision lattice for this room")
++    return step
++
++
++def clear_ground_y(hm, x, preferred, clearance, through_x=None):
++    """Find the nearest clear authored placement without moving the wall.
++
++    clearance is a section-authored XY envelope, not a change to actor physics.
++    through_x checks the entire horizontal walk, not just its two ends.
++    """
++    dx, dy, w, h = clearance
++    step, cols, rows = hm["tileSize"], hm["width"], hm["height"]
++    end_x = x if through_x is None else through_x
++    left, right = min(x,end_x)+dx, max(x,end_x)+dx+w
++    if w <= 0 or h <= 0 or left < 0 or right > cols * step:
++        raise ValueError("Placement envelope is outside the room horizontally")
++    first_x, last_x = math.floor(left/step), math.ceil(right/step)-1
++    # These bounds preserve the existing safe band for authored feet. On
++    # exact rows the native height sample belongs to the row just above;
++    # the swept rectangle itself ends just before the exclusive lower edge.
++    lo, hi = max(25, -dy), min(rows*step-16, rows*step-dy-h)
++    if lo > hi:
++        raise ValueError("Placement envelope is outside the room vertically")
++    target = min(hi,max(lo,round(preferred)))
++    for ground_y in sorted(range(lo,hi+1), key=lambda pos:abs(pos-target)):
++        top, bottom = ground_y+dy, ground_y+dy+h
++        r0, r1 = max(0, math.ceil(top/step)-1), min(rows-1,math.ceil(bottom/step)-1)
++        if all(hm["heights"][r*cols+c]==0 for r in range(r0,r1+1) for c in range(first_x,last_x+1)):
++            return ground_y
++    raise ValueError("No walkable floor for the complete placement envelope")
++
++
+ def native_heightmap(area, spec, view):
+-    """Sample the original 8px-cell collision bands and the shaped wall masks."""
+-    cols, rows = math.ceil(area["width"] / 8), math.ceil(area["height"] / 8)
++    """Project the original eight-pixel collision cells in the artwork's space."""
++    step = collision_step(area, spec, view)
++    half = step / 2
++    width, height = area["width"], area["height"]
++    cols, rows = math.ceil(width / step), math.ceil(height / step)
++    rim = spec.get("exactCollision", {}).get("rimNativePx", 8)
+     physical = set(wall_cells(area, spec))
+     heights, flags = [], []
+     for y in range(rows):
+         # Shift the source's wrapped K052109 rows the same way as its pixels,
+         # then use the floor map's recorded first solid row.
+         ys = min(view["visibleBoardTop"]+view["visibleBoardHeight"]-1,
+-                 view["visibleBoardTop"] + math.floor((y * 8 + 4) / area["scale"]))
++                 view["visibleBoardTop"] + math.floor((y * step + half) / area["scale"]))
+         row = ((ys + area["ringY"]) & 255) // 8
+         for x in range(cols):
+-            xs = area["left"] + math.floor((x * 8 + 4) / area["scale"])
++            xs = area["left"] + math.floor((x * step + half) / area["scale"])
+             source_column = xs - xs % 8
+             hit = row < spec["floorRow"] or (source_column, row) in physical
+             # Keep native actor bodies in each room; only the RoomExit moves
+             # them across. Height and wall flag agree for leaps and knockback.
+-            hit |= x == 0 or x == cols - 1 or y == 0 or y == rows - 1
++            hit |= (x*step < rim or (cols-1-x)*step < rim or
++                    y*step < rim or (rows-1-y)*step < rim)
+             heights.append(32767 if hit else 0)
+             flags.append(0x80 if hit else 0x100)
+-    return dict(width=cols, height=rows, tileSize=8, heights=heights, flags=flags)
++    return dict(width=cols, height=rows, tileSize=step, heights=heights, flags=flags)
+ 
+ 
+ def fire_decor(area, scene):
+--- a/xbox/arcade-enhanced/import_scene1.py
++++ b/xbox/arcade-enhanced/import_scene1.py
+@@ -13,7 +13,7 @@
+ from PIL import Image
+ 
+ from arcade_data import ImageData, art_and_route, fire_sequences, palette, spawn_records, sprite_frame, sprite_track
+-from room_geometry import TICK, fire_decor, native_heightmap, occupant_decor, pack_hazard_art
++from room_geometry import TICK, clear_ground_y, fire_decor, native_heightmap, occupant_decor, pack_hazard_art
+ 
+ HERE = Path(__file__).resolve().parent
+ TOOLS = HERE.parents[1] / "tools"
+@@ -27,6 +27,11 @@
+ 
+ def clamp(v, lo, hi):
+     return max(lo, min(v, hi))
++
++
++def party_y(area, x, raw_y, through_x=None):
++    query = area.get("placePartyY")
++    return query(x,raw_y,through_x) if query is not None else area["placeY"](x,raw_y)
+ 
+ 
+ def create_level(base, spec, areas, cinemas=None, voices=None):
+@@ -110,7 +115,7 @@
+         final = width-fw
+         lo = len(objects)
+         spawn_x = clamp(round(section["spawnBoardX"]*a["scale"]), 16, width-16)
+-        walk_y = a["placeY"](spawn_x, section["spawnRawY"])
++        walk_y = party_y(a, spawn_x, section["spawnRawY"])
+         objects.append(placed("BeatEmUpCamera", "Camera", [fw/2,a["cameraY"],0], True))
+         objects.append(placed("PlayerSpawnPoint", "Spawn", [spawn_x, walk_y, 0], True))
+         if slot > 0:
+@@ -203,7 +208,7 @@
+         if "exit" in section:
+             ex = section["exit"]
+             door_x = clamp(final + round((ex["screenX"]-ex["screenOriginX"])*a["scale"]), final+50, width-45)
+-            door_y = a["placeY"](door_x, ex["rawY"])
++            door_y = party_y(a, door_x, ex["rawY"], door_x+16)
+             end_groups.append(group(f"ExitGroup{section_id}", [len(objects)]))
+             objects.append(placed("RoomExit", "HallExit", [door_x, door_y, 0], False, {
+                 "ZoneAtWorldPos": [door_x-17, door_y-20, 44, 40],
+@@ -288,7 +293,7 @@
+                  playfieldSize=[area["width"],area["height"]], backgroundColor=[0,0,0,255],
+                  cameraPath=[[fw/2,area["cameraY"]],[area["width"]-fw/2,area["cameraY"]]], heightmap=area["heightmap"])
+     sx = clamp(round(area["section"]["spawnBoardX"]*area["scale"]), 16, area["width"]-16)
+-    sy = area["placeY"](sx, area["section"]["spawnRawY"])
++    sy = party_y(area, sx, area["section"]["spawnRawY"])
+     for kind, name, pos in (("BeatEmUpCamera","BeatEmUpCamera",[fw/2,area["cameraY"],0]),
+                              ("PlayerSpawnPoint","Spawn",[sx,sy,0]), ("RoomEntrance","HallDoor",[sx,sy,0])):
+         scene["objects"].append(dict(type=kind,name=name,pos=pos,priority="Default",startActive=True))
+@@ -336,9 +341,18 @@
+              fire=list(fire_sequences(program,tiles,graphics,area,left,art.width)),
+              art=art.crop((0,top,art.width,bottom)).resize((w,h),Image.Resampling.NEAREST))
+     hm = a["heightmap"] = native_heightmap(a,section,spec["view"])
++    exact = section.get("exactCollision")
++    if exact is not None:
++        def party_ground(x, raw_y, through_x=None):
++            return clear_ground_y(hm,x,(start_y-raw_y-top)*scale,exact["partyClearance"],through_x)
++        a["placePartyY"] = party_ground
+     def place_y(x,y):
++        nearest = clamp(round((start_y-y-top)*scale),25,h-16)
++        if exact is not None:
++            # Non-party anchors keep their own shapes in the engine; use
++            # their old single-column depth clearance, not a turtle's body.
++            return clear_ground_y(hm,x,nearest,(0,-8,1,17))
+         col = clamp(int(x)//8,1,hm["width"]-2)
+-        nearest = clamp(round((start_y-y-top)*scale),25,h-16)
+         # Pick a floor with one adjacent depth cell of space for SR's bodies.
+         floor = [r*8+4 for r in range(2,hm["height"]-2)
+                  if all(hm["heights"][(r+d)*hm["width"]+col]==0 for d in (-1,0,1))]
+@@ -433,7 +447,7 @@
+             dy=first["section"]["spawnRawY"]
+             def native_spawn(seat):
+                 sx=x+seat*12
+-                return [sx,first["placeY"](sx,dy),0]
++                return [sx,party_y(first,sx,dy),0]
+             for key, scene in read_manifest(args.cinematic_manifest,spec["variant"]).items():
+                 cinema[key] = prepare_scene(key,scene,args.cinematic_manifest.parent,tmp,tracks,spec["cabinetStoryTime"],budget,native_spawn)
+         complete_cinema = bool(cinema)
+--- a/xbox/arcade-enhanced/scene1.json
++++ b/xbox/arcade-enhanced/scene1.json
+@@ -4,6 +4,7 @@
+   "areas": [
+     {"id":0,"name":"Burning building","stage":"arc89/hall.stg","spawnBoardX":48,"spawnRawY":96,
+      "floorRow":18,
++     "exactCollision":{"rimNativePx":8,"partyClearance":[-8,-8,16,16]},
+      "walls":[{"reference":"exit","column":36,"columns":12,"height":18,"slope":1}],
+      "exit":{"targetRoom":1,"entrance":"HallDoor","screenX":368,"screenOriginX":96,"rawY":80,"clearTicks":96,"holdTicks":32}},
+     {"id":1,"name":"April's apartment","stage":"arc89/apart.stg","spawnBoardX":51,"spawnRawY":88,

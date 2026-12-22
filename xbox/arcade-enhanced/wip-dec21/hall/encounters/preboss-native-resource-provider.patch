@@ -1,0 +1,386 @@
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/hall_provider.h
+@@ -0,0 +1,19 @@
++/* The resolver for the named private first room. No generic stage fallback. */
++#ifndef ARC89_HALL_PROVIDER_H
++#define ARC89_HALL_PROVIDER_H
++#include "hall_native.h"
++typedef struct {
++    void *ctx;
++    /* A domain may own several concrete mechanisms. It must affirm the
++       specific original kind, parameter and native placement before play. */
++    bool (*owns)(void *,const Scene *,const ArcScrollRow *,const ArcEntryPose *);
++    ArcDispatch (*activate)(void *,Scene *,const ArcScrollRow *,const ArcEntryPose *,ArcPoolBank *);
++    bool (*poll)(void *,const Scene *,ArcPoolBank *);
++    /* A designated external physical slot can have several producers.
++       Its one owner must reconcile all of them; never count a bank lease twice. */
++    ArcOutsideState (*slot)(void *,const Scene *,unsigned,unsigned *counted);
++    bool (*hold)(void *,const Scene *,bool *on);
++} ArcHallRoleDomain;
++bool arcHallRegisterDomain(unsigned domain_id,const ArcHallRoleDomain *);
++bool arcHallAssetsProvide(Scene *,int,ArcHallNativeRoom *);
++#endif
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/hall_provider.c
+@@ -0,0 +1,209 @@
++#include "hall_provider.h"
++#include "right_hold.h"
++#include "../../../source/data.h"
++#include <stdio.h>
++#include <string.h>
++#include <math.h>
++enum { DOMAINS=16, RULE_FILE=32, SLOT_FILE=8+4*ARC_POOL_SLOTS };
++enum { ONLY_BANK=1, JOINED_SEAT, FIXED_OBJECT, OTHER_DOMAIN };
++static ArcHallRoleDomain domains[DOMAINS];
++static bool registered[DOMAINS];
++typedef struct {
++    Scene *owner; StageCamera *camera; bool camera_bound;
++    uint8_t rows[20+18*ARC_SCROLL_ROWS_MAX], pools[16], slots[SLOT_FILE];
++    uint8_t dip, mask; uint16_t board_width,native_width,terminal;
++    int16_t first_frontier,last_frontier; bool release_latch;
++} Assets;
++static Assets a;
++static uint32_t last_epoch;
++bool arcHallRegisterDomain(unsigned id,const ArcHallRoleDomain *d)
++{
++    if(a.owner || id>=DOMAINS || registered[id] || !d ||
++       (!d->owns && !d->slot && !d->hold) ||
++       (d->owns && (!d->activate || !d->poll))) return false;
++    domains[id]=*d;registered[id]=true;return true;
++}
++static unsigned u16(const uint8_t *p){return (unsigned)p[0]|(unsigned)p[1]<<8;}
++static int s16(const uint8_t *p){unsigned u=u16(p);return u>32767?(int)u-65536:(int)u;}
++static uint32_t u32(const uint8_t *p){
++    return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;
++}
++static bool file(const char *path,uint8_t *buf,size_t cap,size_t *len)
++{
++    char real[256];dataPath(path,real,sizeof real);
++    FILE *f=fopen(real,"rb");if(!f)return false;
++    size_t n=fread(buf,1,cap,f);
++    int next=fgetc(f);
++    bool ok=n && next==EOF && !ferror(f);
++    fclose(f);if(ok)*len=n;return ok;
++}
++static void finish(void *ctx,const Scene *s)
++{
++    Assets *p=ctx;
++    if(!p || p!=&a || !s || p->owner!=s)return;
++    if(p->camera_bound)arcHallCameraUnbind(p->camera);
++    memset(p,0,sizeof *p);
++}
++static SceneObject *camera_sender(const Scene *s)
++{
++    SceneObject *match=NULL;
++    for(int i=0;i<s->levelCount;++i){
++        SceneObject *o=sceneLevelObject(s,i);
++        if(!o || o->kind!=OBJ_CAMERA)continue;
++        if(match || !o->initialized || !o->active || o->disposed)return NULL;
++        match=o;
++    }
++    return match;
++}
++static const ArcHallRoleDomain *role(const Scene *s,const ArcScrollRow *r,const ArcEntryPose *p)
++{
++    const ArcHallRoleDomain *d=NULL;
++    for(unsigned i=0;i<DOMAINS;++i) if(registered[i] && domains[i].owns &&
++        domains[i].owns(domains[i].ctx,s,r,p)){if(d)return NULL;d=domains+i;}
++    return d;
++}
++static bool supports(void *unused,const Scene *s,const ArcScrollRow *r,const ArcEntryPose *pos)
++{
++    (void)unused;
++    if(r->owner==ARC_OWNER_DIRECT_FOOT)return arc_hall_admit_foot(s,r);
++    return role(s,r,pos)!=NULL;
++}
++static ArcDispatch spawn(void *unused,Scene *s,const ArcScrollRow *r,const ArcEntryPose *pos,ArcPoolBank *b)
++{
++    (void)unused;const ArcHallRoleDomain *d=role(s,r,pos);
++    return d?d->activate(d->ctx,s,r,pos,b):ARC_ROW_UNBOUND;
++}
++static bool refresh(void *unused,const Scene *s,ArcPoolBank *b)
++{
++    (void)unused;
++    for(unsigned j=0;j<DOMAINS;++j) if(registered[j] && domains[j].poll &&
++        !domains[j].poll(domains[j].ctx,s,b))return false;
++    return true;
++}
++static bool slots_valid(const Assets *p,const Scene *s)
++{
++    const uint8_t *v=p->slots;
++    if(memcmp(v,"AHO1",4) || v[4]!=1 || v[5]!=ARC_POOL_SLOTS || v[6] || v[7])
++        return false;
++    unsigned seats=0;
++    for(unsigned i=0;i<ARC_POOL_SLOTS;++i){
++        const uint8_t *q=v+8+4*i;unsigned mode=q[0],flags=q[1],arg=u16(q+2);
++        if(flags>1)return false;
++        switch(mode) {
++          case ONLY_BANK: if(arg!=65535 || flags)return false;break;
++          case JOINED_SEAT:
++            if(arg>3 || flags || (seats&(1u<<arg)))return false;
++            seats|=1u<<arg;break;
++          case FIXED_OBJECT:{
++            SceneObject *o=sceneLevelObject(s,(int)arg);
++            if(!o || o->pooled || o->transient || o->disposed)return false;
++            for(unsigned j=0;j<i;++j){const uint8_t *jv=v+8+4*j;
++                if(jv[0]==FIXED_OBJECT && u16(jv+2)==arg)return false;}
++            break;
++          }
++          case OTHER_DOMAIN:
++            if(arg>=DOMAINS || !registered[arg] || !domains[arg].slot || flags)return false;
++            break;
++          default:return false;
++        }
++    }
++    return true;
++}
++/* ONLY_BANK means every possible writer of that physical slot during this
++   particular section is enrolled in ArcPoolBank. Not a default for unknowns. */
++static ArcOutsideState observe(Assets *p,unsigned i,unsigned *counted)
++{
++    *counted=0;
++    if(!p || !p->owner || i>=ARC_POOL_SLOTS)return ARC_UNKNOWN;
++    const uint8_t *v=p->slots+8+4*i;unsigned arg=u16(v+2);
++    switch(v[0]){
++      case ONLY_BANK:return ARC_FREE;
++      case JOINED_SEAT:return p->mask&(1u<<arg)?ARC_OCCUPIED:ARC_FREE;
++      case FIXED_OBJECT:{
++        const SceneObject *o=sceneLevelObject(p->owner,(int)arg);
++        if(!o || o->disposed || o->markForRemove)return ARC_UNKNOWN;
++        if(!o->active)return ARC_FREE;
++        *counted=v[1];return ARC_OCCUPIED;
++      }
++      case OTHER_DOMAIN:{
++        const ArcHallRoleDomain *d=domains+arg;
++        ArcOutsideState st=d->slot(d->ctx,p->owner,i,counted);
++        if(*counted>1 || (*counted && st!=ARC_OCCUPIED))return ARC_UNKNOWN;
++        return st;
++      }
++      default:return ARC_UNKNOWN;
++    }
++}
++static ArcOutsideState outside(void *ctx,unsigned i){unsigned n;return observe(ctx,i,&n);}
++static bool before(void *ctx,const Scene *s,ArcHallBefore *result)
++{
++    Assets *p=ctx;unsigned mask=0,foreign_count=0;
++    if(s!=p->owner || !arcHallXboxGameplaySeats(s,&mask) || mask>15)return false;
++    p->mask=(uint8_t)mask;
++    for(unsigned i=0;i<ARC_POOL_SLOTS;++i){unsigned n=0;
++        if(observe(p,i,&n)==ARC_UNKNOWN)return false;
++        foreign_count+=n;
++    }
++    bool explicit_stop=p->release_latch;
++    for(unsigned j=0;j<DOMAINS;++j) if(registered[j] && domains[j].hold) {
++        bool hold=false;if(!domains[j].hold(domains[j].ctx,s,&hold))return false;
++        explicit_stop=explicit_stop || hold;
++    }
++    *result=(ArcHallBefore){.difficulty_dip=p->dip,.participating=p->mask,
++       .game_on=mask!=0,.explicit_hold=explicit_stop,.population_known=true,
++       .counted_elsewhere=(uint8_t)foreign_count};
++    return true;
++}
++static bool after(void *ctx,const Scene *s,ArcHallAfter *out)
++{
++    const Assets *p=ctx;const StageCamera *c=s->camera;
++    if(s!=p->owner || c!=p->camera || c->takenOver || !isfinite(c->x) ||
++       c->x<0.0f || c->x>(float)p->terminal)return false;
++    /* The real normal camera's viewport *after* its update; no shake,
++       integer screen-zone pre-rounding or subtraction of a sprite's width. */
++    int new_right=p->first_frontier+(int)floorf((c->x*p->board_width)/p->native_width);
++    if(new_right<p->first_frontier || new_right>p->last_frontier)return false;
++    out->new_frontier=(int16_t)new_right;
++    out->at_terminal=c->x>=(float)p->terminal;return true;
++}
++static bool moves(void *ctx,const Scene *s)
++{
++    const Assets *p=ctx;
++    return p->owner==s && !(s->freezeFrameDuration>0.0f);
++}
++static void hold(void *ctx,Scene *s,bool x){
++    const Assets *p=ctx;if(p->owner==s)arcHallCameraHold(p->camera,x);
++}
++static void release(void *ctx,Scene *s){hold(ctx,s,false);}
++bool arcHallAssetsProvide(Scene *s,int area,ArcHallNativeRoom *out)
++{
++    if(!out || !s || area!=0 || a.owner || !s->camera || last_epoch==UINT32_MAX)return false;
++    memset(&a,0,sizeof a);a.owner=s;a.camera=s->camera;
++    *out=(ArcHallNativeRoom){.ctx=&a,.close=finish,.decline_status=ARC_NATIVE_BAD_DATA};
++    SceneObject *sender=camera_sender(s);
++    uint8_t p[RULE_FILE];size_t rule=0,rows=0,pools=0,slots=0;
++    if(!sender || !file("arc89/hall/rules.bin",p,sizeof p,&rule) || rule!=sizeof p ||
++       !file("arc89/hall/rows.bin",a.rows,sizeof a.rows,&rows) ||
++       !file("arc89/hall/pools.bin",a.pools,sizeof a.pools,&pools) || pools!=sizeof a.pools ||
++       !file("arc89/hall/slots.bin",a.slots,sizeof a.slots,&slots) || slots!=sizeof a.slots) return false;
++    if(memcmp(p,"AHR1",4)||u16(p+4)!=1||p[6]||p[7]||p[8]>3||p[9]>7||
++       u16(p+12)>=ARC_NATIVE_DENOMINATOR || !u16(p+14) || u16(p+16)!=CAMERA_FRAME_W ||
++       !u16(p+22) || u16(p+28)>1 || u16(p+30))return false;
++    a.dip=p[8];a.board_width=(uint16_t)u16(p+14);a.native_width=(uint16_t)u16(p+16);
++    a.first_frontier=(int16_t)s16(p+18);a.last_frontier=(int16_t)s16(p+20);
++    a.terminal=(uint16_t)u16(p+22);a.release_latch=u16(p+28)!=0;
++    uint32_t span=(uint32_t)a.terminal*a.board_width;
++    if(a.first_frontier>a.last_frontier || span%a.native_width ||
++       span/a.native_width!=(unsigned)((int)a.last_frontier-(int)a.first_frontier))return false;
++    out->decline_status=ARC_NATIVE_MISSING_STATE;
++    if(!slots_valid(&a,s) || !arcHallCameraBind(s->camera,a.terminal))return false;
++    a.camera_bound=true;
++    *out=(ArcHallNativeRoom){.ctx=&a,.sender=sender,.schedule=a.rows,.pools=a.pools,
++      .schedule_size=rows,.pools_size=pools,.epoch=++last_epoch,.anchor_scene_serial=0,
++      .last_board_tick=u32(p+24),.board_phase=(uint16_t)u16(p+12),.rank_at_release_known=true,
++      .rank_at_release={(uint16_t)u16(p+10),p[9]},.seat=scenePlayerById,
++      .world_advances=moves,.before=before,.after=after,.outside_slot=outside,
++      .role_supported=supports,.poll_other=refresh,.activate_other=spawn,
++      .right_hold=hold,.release_hold=release,.close=finish};
++    return true;
++}
+--- a/xbox/arcade-enhanced/encounters/hall_native.c
++++ b/xbox/arcade-enhanced/encounters/hall_native.c
+@@ -1,4 +1,5 @@
+ #include "hall_native.h"
++#include "hall_provider.h"
+ #include <string.h>
+ 
+ typedef struct {
+@@ -48,9 +49,14 @@
+         if (status) *status=h.status;
+         return h.status==ARC_NATIVE_OK;
+     }
+-    if (!provider) return error_out(ARC_NATIVE_NO_PROVIDER,status);
++    if (!provider && !arcHallNativeUseProvider(arcHallAssetsProvide))
++        return error_out(ARC_NATIVE_NO_PROVIDER,status);
+     memset(&h,0,sizeof h);
+-    if (!provider(s,area,&h.room)) return config_error(s,ARC_NATIVE_NO_PROVIDER,status);
++    if (!provider(s,area,&h.room)) {
++        int reason=h.room.decline_status;
++        return config_error(s,reason>=ARC_NATIVE_NO_PROVIDER && reason<=ARC_NATIVE_ROOM_CONFLICT ?
++            reason:ARC_NATIVE_NO_PROVIDER,status);
++    }
+     ArcHallNativeRoom *r=&h.room;
+     if (!r->rank_at_release_known || r->rank_at_release.previous_time_bonus>7 ||
+         !r->sender || !r->world_advances || !r->seat || !r->before || !r->after ||
+--- a/xbox/arcade-enhanced/encounters/sr_foot_adapter.h
++++ b/xbox/arcade-enhanced/encounters/sr_foot_adapter.h
+@@ -13,6 +13,7 @@
+ /* Only an explicitly matched, counted ordinary Foot is eligible. row->native_class
+    is selected from the room's authored role mapping, never guessed from art.
+    The caller owns a zeroed track per simultaneously live placement. */
++bool arc_hall_admit_foot(const Scene *,const ArcScrollRow *);
+ ArcDispatch arc_hall_start_foot(Scene *scene, SceneObject *controller,
+   ArcPoolBank *bank, const ArcScrollRow *row, const ArcEntryPose *pos,
+   ArcOutsideSlot external, void *user, ArcFootTrack *track);
+--- a/xbox/arcade-enhanced/encounters/sr_foot_adapter.c
++++ b/xbox/arcade-enhanced/encounters/sr_foot_adapter.c
+@@ -1,6 +1,23 @@
+ #include "sr_foot_adapter.h"
+ #include "../../../source/camblock.h"
+ #include "../../../source/enemy.h"
++
++bool arc_hall_admit_foot(const Scene *scene,const ArcScrollRow *row)
++{
++    if(!scene || !row || row->owner!=ARC_OWNER_DIRECT_FOOT)return false;
++    SceneObject *o=sceneLevelObject(scene,row->native_token);
++    if (!o || o->kind!=OBJ_ENEMY || o->startActive || o->pooled || o->transient ||
++        o->disposed || o->markForRemove || !o->vt || !o->vt->reset)
++        return false;
++    Enemy *e=(Enemy *)o;
++    /* A camera-view trigger on an offscreen resident can wait for a camera
++       already held by its population. A coordinator may deactivate it during
++       postReset. Both require another authored adapter, not an early count. */
++    if (!e->data || e->data->e.kind!=row->native_class || e->boss || e->coordinator ||
++        e->data->e.spawnCoordinator>=0 || e->trigger!=TRIG_CAM_BLOCK_TRIGGER ||
++        e->strategy!=STRAT_WAIT) return false;
++    return true;
++}
+ 
+ ArcDispatch arc_hall_start_foot(Scene *scene, SceneObject *controller,
+   ArcPoolBank *bank, const ArcScrollRow *row, const ArcEntryPose *pos,
+@@ -9,17 +26,8 @@
+     if (!scene || !controller || !bank || !row || row->owner!=ARC_OWNER_DIRECT_FOOT ||
+         !pos || !t || t->object)
+         return ARC_ROW_UNBOUND;
++    if(!arc_hall_admit_foot(scene,row))return ARC_ROW_UNBOUND;
+     SceneObject *o=sceneLevelObject(scene,row->native_token);
+-    if (!o || o->kind!=OBJ_ENEMY || o->startActive || o->pooled || o->transient ||
+-        o->disposed || o->markForRemove || !o->vt || !o->vt->reset)
+-        return ARC_ROW_UNBOUND;
+-    Enemy *e=(Enemy *)o;
+-    /* A camera-view trigger on an offscreen resident can wait for a camera
+-       already held by its population. A coordinator may deactivate it during
+-       postReset. Both require another authored adapter, not an early count. */
+-    if (!e->data || e->data->e.kind!=row->native_class || e->boss || e->coordinator ||
+-        e->data->e.spawnCoordinator>=0 || e->trigger!=TRIG_CAM_BLOCK_TRIGGER ||
+-        e->strategy!=STRAT_WAIT) return ARC_ROW_UNBOUND;
+     if (o->active) return ARC_ROW_NO_SLOT;
+     ArcLease lease;
+     ArcClaim claim=arc_pool_claim(bank,row,external,user,&lease);
+--- a/xbox/arcade-enhanced/encounters/hall_assets.py
++++ b/xbox/arcade-enhanced/encounters/hall_assets.py
+@@ -12,6 +12,7 @@
+     no_ko_ticks:int            # u16 original time without a lost life
+     board_tick:int             # last original tick consumed by intro/handoff
+     phase:int                  # exact fraction, denominator 3168
++    explicit_hold:int          # literal gameplay-entry latch, not inferred from screen position
+ 
+ def assemble_hall_profile(area,view,handoff):
+     if area["id"]!=0 or not isinstance(handoff,GameplayHandoff):
+@@ -19,7 +20,7 @@
+     d=handoff
+     if (any(type(v) is not int for v in vars(d).values()) or not 0<=d.difficulty_dip<4
+         or not 0<=d.previous_bonus<8 or not 0<=d.no_ko_ticks<65536 or not 0<=d.phase<3168
+-        or not 0<=d.board_tick<2**32):
++        or d.explicit_hold not in (0,1) or not 0<=d.board_tick<2**32):
+         raise ValueError("Out-of-range original time, rank or cabinet setting")
+     segs=area["segments"]
+     if len(segs)!=1 or len(segs[0])!=2:raise ValueError("A single horizontal segment is required")
+@@ -33,7 +34,7 @@
+         and Fraction(str(area["scale"]))==Fraction(native,board)):
+         raise ValueError("The original scroll and target view do not describe the same hallway")
+     return struct.pack("<4sHBBBBHHHHhhHIHH",b"AHR1",1,0,0,d.difficulty_dip,d.previous_bonus,
+-        d.no_ko_ticks,d.phase,board,native,frontier,frontier+end-start,width-native,d.board_tick,0,0)
++        d.no_ko_ticks,d.phase,board,native,frontier,frontier+end-start,width-native,d.board_tick,d.explicit_hold,0)
+ 
+ def assemble_hall_files(program,area,view,timings,bindings,handoff):
+     """Return a file map for the existing private packer, only after the
+@@ -41,6 +42,35 @@
+     return {"arc89/hall/rows.bin":assemble_hall_schedule(program,area,view,timings,bindings),
+             "arc89/hall/pools.bin":assemble_hall_pools(program),
+             "arc89/hall/rules.bin":assemble_hall_profile(area,view,handoff)}
++
++
++@dataclass(frozen=True)
++class SlotSource:
++    mode:str             # owned, seat, fixed, observer
++    ref:int              # 65535, participant index, native room index, or observer ID
++    counts:int           # fixed native occupant only; dynamic observers provide their own
++    evidence:str         # named original producer/family; not a default or empty marker
++
++def assemble_hall_slots(records):
++    if not isinstance(records,(tuple,list)) or len(records)!=50:
++        raise ValueError("Need evidenced ownership for every physical first-hall object slot")
++    out=bytearray(struct.pack("<4sBBH",b"AHO1",1,50,0));fixed=set();seats=set()
++    modes={"owned":1,"seat":2,"fixed":3,"observer":4}
++    for i,r in enumerate(records):
++        if (not isinstance(r,SlotSource) or r.mode not in modes or not isinstance(r.evidence,str) or
++            len(r.evidence.strip())<3 or type(r.ref) is not int or type(r.counts) is not int):
++            raise ValueError(f"Missing physical-slot provenance at {i}")
++        if not (0<=r.ref<=65535 and r.counts in (0,1)):raise ValueError("Invalid slot reference")
++        if r.mode=="owned" and (r.ref!=65535 or r.counts):raise ValueError("Invalid exclusive bank slot")
++        if r.mode=="seat":
++            if not 0<=r.ref<4 or r.counts or r.ref in seats:raise ValueError("Duplicate or invalid seat slot")
++            seats.add(r.ref)
++        if r.mode=="fixed":
++            if r.ref==65535 or r.ref in fixed:raise ValueError("Unbound or duplicated fixed scene actor")
++            fixed.add(r.ref)
++        if r.mode=="observer" and (r.ref>=16 or r.counts):raise ValueError("Invalid external slot observer")
++        out.extend(struct.pack("<BBH",modes[r.mode],r.counts,r.ref))
++    return bytes(out)
+ 
+ 
+ def write_hall_assets(context,area,spec,byOrdinal):
+@@ -52,6 +82,7 @@
+         raise ValueError("Missing first-playable hallway difficulty/clock handoff; cannot assume defaults")
+     files=assemble_hall_files(context["program"],area,spec["view"],
+         spec["roomAudioTimelines"]["hallVoice"],byOrdinal,handoff)
++    files["arc89/hall/slots.bin"]=assemble_hall_slots(context.get("hall_slots"))
+     new=Path(context["output"])/"arc89"/"hall"
+     if new.exists():
+         raise ValueError("Refusing to replace an existing hall data folder")

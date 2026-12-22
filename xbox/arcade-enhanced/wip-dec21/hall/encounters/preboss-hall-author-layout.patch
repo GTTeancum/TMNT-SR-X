@@ -1,0 +1,99 @@
+--- /dev/null
++++ b/encounters/author_hall.py
+@@ -0,0 +1,50 @@
++"""One first-room object index, including source rows ineligible at the current rank."""
++from dataclasses import dataclass
++from .author_feet import plan_direct_feet
++from .author_schedule import Binding,AUTHORED_PROP,HAZARD,SCRIPTED_ENTRANCE
++
++@dataclass(frozen=True)
++class OwnedPlacement:
++    objects: tuple
++    owner: int
++    primary: int             # index in objects, not an original or global slot
++    native_class: int         # 255 allowed for non-character controllers
++
++def materialize_hall(area,spec,catalog,first_room_slot,context):
++    """Planners may *not* insert or mutate the shared level. A missing role is
++    returned with its ordinal; callers must not serialize incomplete play.
++    This dispatcher contains no enemy AI, character- or level-specific rules.
++    """
++    classes=context["engine_classes"]
++    if len(classes)!=len(set(classes)):
++        raise ValueError("Ambiguous native enemy class names")
++    objects,by_ordinal,deferred=plan_direct_feet(area,spec,catalog,first_room_slot,classes)
++    planners=context.get("role_planners",{})
++    unresolved=[]
++    for ordinal in deferred:
++        rec=area["spawns"][ordinal]
++        plan=planners.get(rec.kind)
++        if not callable(plan):
++            unresolved.append(ordinal);continue
++        first=first_room_slot+len(objects)
++        result=plan(area,spec,catalog,ordinal,rec,first,context)
++        if result is None:
++            unresolved.append(ordinal);continue
++        if (not isinstance(result,OwnedPlacement) or not result.objects or
++            result.owner not in (AUTHORED_PROP,HAZARD,SCRIPTED_ENTRANCE) or
++            type(result.primary) is not int or not 0<=result.primary<len(result.objects) or
++            type(result.native_class) is not int or not 0<=result.native_class<=255 or
++            first+len(result.objects)>65535):
++            raise ValueError(f"Invalid native ownership for original hallway row {ordinal}")
++        for p in result.objects:
++            if not isinstance(p,dict) or not isinstance(p.get("props"),dict):
++                raise ValueError(f"Missing native placement for original row {ordinal}")
++            if p["props"].get("StartActive") is not False or not p["props"].get("Name"):
++                raise ValueError(f"Room event {ordinal} would already be active or anonymous")
++        by_ordinal[ordinal]=Binding(first+result.primary,result.owner,result.native_class)
++        objects.extend(result.objects)
++    roots=[b.token for b in by_ordinal.values()]
++    if (len(set(roots))!=len(roots) or set(by_ordinal)&set(unresolved) or
++        set(by_ordinal)|set(unresolved)!=set(range(len(area["spawns"])))):
++        raise ValueError("Every source event must be accounted for exactly once")
++    return objects,by_ordinal,unresolved
+--- /dev/null
++++ b/encounters/hall_assets.py
+@@ -0,0 +1,43 @@
++"""Normalized normal-gameplay first-hall inputs. Does not contain game data or run itself."""
++from dataclasses import dataclass
++from fractions import Fraction
++import struct
++from .author_schedule import assemble_hall_schedule
++from .author_pools import assemble_hall_pools
++
++@dataclass(frozen=True)
++class GameplayHandoff:
++    difficulty_dip:int         # original two-bit cabinet configuration, not SR's difficulty enum
++    previous_bonus:int         # latched before the first ordinary game tick
++    no_ko_ticks:int            # u16 original time without a lost life
++    board_tick:int             # last original tick consumed by intro/handoff
++    phase:int                  # exact fraction, denominator 3168
++
++def assemble_hall_profile(area,view,handoff):
++    if area["id"]!=0 or not isinstance(handoff,GameplayHandoff):
++        raise ValueError("Missing original first-room gameplay handoff")
++    d=handoff
++    if (any(type(v) is not int for v in vars(d).values()) or not 0<=d.difficulty_dip<4
++        or not 0<=d.previous_bonus<8 or not 0<=d.no_ko_ticks<65536 or not 0<=d.phase<3168
++        or not 0<=d.board_tick<2**32):
++        raise ValueError("Out-of-range original time, rank or cabinet setting")
++    segs=area["segments"]
++    if len(segs)!=1 or len(segs[0])!=2:raise ValueError("A single horizontal segment is required")
++    board=view["visibleBoardWidth"]; native=view["width"]; width=area["width"]
++    start,end=segs[0];frontier=area["spawnBase"]
++    if any(type(v) is not int for v in (board,native,width,start,end,frontier)):
++        raise ValueError("Nonintegral camera geometry")
++    if not (0<board<=65535 and 0<native<width<=32767 and -32768<=frontier<=32767
++        and 0<=start<end and end-start==Fraction((width-native)*board,native)
++        and frontier+end-start<=32767 and area["left"]==start
++        and Fraction(str(area["scale"]))==Fraction(native,board)):
++        raise ValueError("The original scroll and target view do not describe the same hallway")
++    return struct.pack("<4sHBBBBHHHHhhHIHH",b"AHR1",1,0,0,d.difficulty_dip,d.previous_bonus,
++        d.no_ko_ticks,d.phase,board,native,frontier,frontier+end-start,width-native,d.board_tick,0,0)
++
++def assemble_hall_files(program,area,view,timings,bindings,handoff):
++    """Return a file map for the existing private packer, only after the
++    whole room's bound placements and authentic handoff are available."""
++    return {"arc89/hall/rows.bin":assemble_hall_schedule(program,area,view,timings,bindings),
++            "arc89/hall/pools.bin":assemble_hall_pools(program),
++            "arc89/hall/rules.bin":assemble_hall_profile(area,view,handoff)}

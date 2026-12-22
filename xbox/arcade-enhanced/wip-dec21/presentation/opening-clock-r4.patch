@@ -1,0 +1,102 @@
+diff --git a/xbox/patches/arcade-enhanced.patch b/xbox/patches/arcade-enhanced.patch
+--- a/xbox/patches/arcade-enhanced.patch
++++ b/xbox/patches/arcade-enhanced.patch
+@@ -471,2 +471,82 @@
+  			if (paused)
+  				pauseDraw();
++--- a/source/cutscene.h
+++++ b/source/cutscene.h
++@@ -17,4 +17,5 @@
++ 	Vec3                   pos;      // an animation or text cast's own position
++ 	Vec3                   offset;
+++	double                 storyboardFrameEnd; // exclusive story picture cursor; no extra frame table
++ 	Animator               anim;     // an animation cast's animator
++ 	bool                   flipped;  // an animation cast's
++@@ -49,5 +50,6 @@
++ 	Scene*                   scene;
++ 	int                      state;     // 0 idle, 1 playing, 2 finished
++-	float                    time, storyboardTime;
+++	float                    time;
+++	double                   storyboardTime;
++ 	CutsceneCast*            casts;
++ 	CutsceneActionState*     actions;
++--- a/source/cutscene.c
+++++ b/source/cutscene.c
++@@ -836,4 +836,13 @@
++ 	cp->current = -1;
++ 	cp->waitUntilReady = cp->cs->waitUntilPlayersReady;
+++	if (cp->data->renderedAsOverlay == 4) {
+++		for (int i = 0; i < cp->cs->castCount; ++i) {
+++			CutsceneCast* c = &cp->casts[i];
+++			if (c->data->kind == CS_CAST_ANIMATION) {
+++				resetCast(cp, c);
+++				c->storyboardFrameEnd = -1.0;
+++			}
+++		}
+++	}
++ 	for (int i = 0; i < cp->cs->castCount; i++)
++ 		if (cp->casts[i].data->kind == CS_CAST_PLAYER)
++@@ -856,4 +865,34 @@
++ }
++ 
+++// Exclusive presentation tracks are simple authored pictures: no gameplay
+++// frame messages, animation substitutions or motion side effects. Follow the
+++// same elapsed time as the cutscene's actions. The stock animator deliberately
+++// discards sub-frame carry and is not appropriate for these mixed-rate strips.
+++static void sampleStoryboardPicture(CutsceneCast* c, double now)
+++{
+++	Animator* a = &c->anim;
+++	const AnimSet* set = a->set;
+++	if (!set || !set->hdr || a->anim < 0 || a->anim >= set->hdr->animCount)
+++		return;
+++	const TanmAnim* clip = &set->anims[a->anim];
+++	if (!clip->frameCount || clip->firstFrame >= set->hdr->frameCount ||
+++	    clip->frameCount > set->hdr->frameCount - clip->firstFrame)
+++		return;
+++	const TanmFrame* frames = set->frames + clip->firstFrame;
+++	if (c->storyboardFrameEnd < 0.0) {
+++		a->frame = 0;
+++		c->storyboardFrameEnd = (double)frames[0].duration;
+++	}
+++	const int before = a->frame;
+++	// Each row is visited at most once per play; tracking adds no heap or I/O.
+++	while (a->frame + 1 < clip->frameCount && now >= c->storyboardFrameEnd) {
+++		++a->frame;
+++		c->storyboardFrameEnd += (double)frames[a->frame].duration;
+++	}
+++	a->justChangedFrame = a->frame != before;
+++	a->finished = (a->frame + 1 == clip->frameCount && now >= c->storyboardFrameEnd);
+++	a->delay = c->storyboardFrameEnd > now ? (float)(c->storyboardFrameEnd - now) : 0.0f;
+++}
+++
++ static void cutsceneTick(CutscenePlayer* cp, float dt)
++ {
++@@ -865,6 +904,10 @@
++ 	for (int i = 0; i < cp->cs->castCount; i++) {
++ 		CutsceneCast* c = &cp->casts[i];
++-		if (c->data->kind == CS_CAST_ANIMATION && c->visible && c->anim.set)
++-			animatorTick(&c->anim, dt);
+++		if (c->data->kind == CS_CAST_ANIMATION && c->anim.set) {
+++			if (cp->data->renderedAsOverlay == 4)
+++				sampleStoryboardPicture(c, cp->storyboardTime);
+++			else if (c->visible)
+++				animatorTick(&c->anim, dt);
+++		}
++ 	}
++ 	for (int i = 0; i < cp->cs->actionCount; i++)
+diff --git a/xbox/arcade-enhanced/opening_cast.py b/xbox/arcade-enhanced/opening_cast.py
+--- a/xbox/arcade-enhanced/opening_cast.py
++++ b/xbox/arcade-enhanced/opening_cast.py
+@@ -89,4 +89,12 @@
+             or not scene.get("cameraTakeover") or not scene.get("overlay")):
+         raise ValueError("Opening must show the cabinet cast without a playable-hero overlay")
++    # Equal-time sampling is safe here precisely because picture tracks have
++    # no frame messages and cannot be restarted by an ordinary animation op.
++    if any(c.get("kind") not in ("animation","player") for c in scene["casts"]):
++        raise ValueError("Opening cannot substitute a gameplay object or text for a picture")
++    picture_ids = {c["id"] for c in scene["casts"] if c["kind"] == "animation"}
++    for a in scene["actions"]:
++        if a.get("cast") in picture_ids and a.get("op") not in ("teleport","visible"):
++            raise ValueError("Opening pictures are driven by the original common clock")
+     actors = [c for c in scene["casts"] if c.get("id") == CAST_ID and c.get("kind") == "animation"]
+     if len(actors) != 1 or not actors[0].get("visibleOnStart"):

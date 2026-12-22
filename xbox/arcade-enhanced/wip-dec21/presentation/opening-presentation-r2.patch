@@ -1,0 +1,86 @@
+diff --git a/xbox/patches/arcade-enhanced.patch b/xbox/patches/arcade-enhanced.patch
+--- a/xbox/patches/arcade-enhanced.patch
++++ b/xbox/patches/arcade-enhanced.patch
+@@ -420,2 +420,53 @@
+  		st->timer = 0;
+  		break;
++--- a/source/game.c
+++++ b/source/game.c
++@@ -2223,5 +2223,20 @@
++ // CutscenePlayer.RenderOverlay: a playing cutscene drawn over everything, its casts placed on the screen (the
++ // boss banners: their sprites and text).
++-static void drawCutsceneOverlays(const Scene* s, float camX, float camY, float viewX, float viewY)
+++// An exclusive noninteractive presentation owns the picture, not simulation
+++// or pause handling. Other scenes, native boss banners and gameplay are unchanged.
+++static const CutscenePlayer* exclusiveStoryboard(const Scene* s)
+++{
+++	for (int i = 0; i < s->objectCount; ++i) {
+++		if (sceneKindAt(s, i) != OBJ_CUTSCENE || !s->objects[i]->active)
+++			continue;
+++		const CutscenePlayer* cp = (const CutscenePlayer*)s->objects[i];
+++		if (cp->data && cp->data->renderedAsOverlay == 4 && cutscenePlayerIsPlaying(cp))
+++			return cp;
+++	}
+++	return NULL;
+++}
+++
+++static void drawCutsceneOverlays(const Scene* s, float camX, float camY, float viewX, float viewY,
+++                                 const CutscenePlayer* exclusive)
++ {
++ 	for (int i = 0; i < s->objectCount; i++) {
++@@ -2233,4 +2248,8 @@
++ 		const CutscenePlayer* cp = (const CutscenePlayer*)o;
++ 		if (!cp->data->renderedAsOverlay || cp->state != 1)
+++			continue;
+++		// With a playing exclusive shot, draw only its original cast. Without one,
+++		// skip a mode-4 player that finished on this tick but hasn't changed state yet.
+++		if ((exclusive && cp != exclusive) || (cp->data->renderedAsOverlay == 4 && cp != exclusive))
++ 			continue;
++ 		// (its texts moved right together, the name and the line under it still lined up, when one would start past
++@@ -6299,6 +6318,10 @@
++ 			memcpy(st->backgroundColor, scene->backgroundOverlay.output, 4);
++ 			memcpy(st->foregroundColor, scene->foregroundOverlay.output, 4);
+++			const CutscenePlayer* exclusive = exclusiveStoryboard(scene);
+++			if (exclusive) {
+++				drawCutsceneOverlays(scene, cam->x, cam->y, drawX, drawY, exclusive);
+++			} else {
++ 			stageDraw(st, drawX, drawY, cam->x + CAMERA_FRAME_W / 2.0f, cam->y + CAMERA_FRAME_H / 2.0f, gActors, actorCount);
++-			drawCutsceneOverlays(scene, cam->x, cam->y, drawX, drawY);
+++			drawCutsceneOverlays(scene, cam->x, cam->y, drawX, drawY, NULL);
++ 			drawSpeechBubbles(scene, drawX, drawY);
++ 			drawPickupCelebrations(scene, cam->x, cam->y, drawX, drawY);
++@@ -6325,4 +6348,5 @@
++ 				hudDrawTop(hud);
++ 			}
+++			} // ordinary gameplay/HUD; pause and context fade remain available in both modes
++ 			if (paused)
++ 				pauseDraw();
+diff --git a/xbox/arcade-enhanced/cinematics.py b/xbox/arcade-enhanced/cinematics.py
+--- a/xbox/arcade-enhanced/cinematics.py
++++ b/xbox/arcade-enhanced/cinematics.py
+@@ -215,4 +215,4 @@
+     if native_player_overlay and (not scene.get("overlay") or not scene.get("cameraTakeover")):
+         raise ValueError("A full storyboard with native player casts requires overlay plus camera takeover")
+-    return {"casts":casts,"actions":actions,"overlay":2 if native_player_overlay else 3 if scene.get("overlay") else 0,
++    return {"casts":casts,"actions":actions,"overlay":4 if key=="intro" else 2 if native_player_overlay else 3 if scene.get("overlay") else 0,
+             "takeover":bool(scene.get("cameraTakeover"))}
+diff --git a/xbox/arcade-enhanced/opening_cast.py b/xbox/arcade-enhanced/opening_cast.py
+--- a/xbox/arcade-enhanced/opening_cast.py
++++ b/xbox/arcade-enhanced/opening_cast.py
+@@ -47,11 +47,9 @@
+                 raise ValueError("Missing synchronized reference/background pair")
+             tile = capture.picture(start+t, "tile")
+-            if t < card:
+-                actor, offset = sprite_plane(tile, capture.picture(start+t, "full"))
+-                if actor is not None:
+-                    pictured_steps.add(int(record["cutscene_step"]))
+-            else:
+-                # Keep the existing room/card framing and mask the donor HUD.
+-                tile.paste((0, 0, 0, 255), (0, 0, 320, 29))
++            # The card and its authentic game lettering are part of the
++            # noninteractive story; mode four suppresses any modern HUD.
++            actor, offset = sprite_plane(tile, capture.picture(start+t, "full"))
++            if t < card and actor is not None:
++                pictured_steps.add(int(record["cutscene_step"]))
+         art.sample(tiles, tile)
+         art.sample(sprites, actor, offset)

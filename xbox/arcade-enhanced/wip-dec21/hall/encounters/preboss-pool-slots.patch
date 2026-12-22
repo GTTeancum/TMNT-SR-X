@@ -1,0 +1,166 @@
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/pool_slots.h
+@@ -0,0 +1,29 @@
++/* First-party shared admission ledger, confined to the pre-boss prototype. */
++#ifndef ARC89_POOL_SLOTS_H
++#define ARC89_POOL_SLOTS_H
++#include "scroll_schedule.h"
++enum { ARC_POOL_GROUPS=4, ARC_POOL_SLOTS=50 };
++typedef struct { uint8_t first, n; } ArcSlotRange;
++typedef struct { uint32_t epoch, serial; uint16_t token; uint8_t slot; } ArcLease;
++typedef struct {
++    uint32_t serial; uint16_t token; uint8_t state; bool counted;
++} ArcSlot;
++typedef struct {
++    ArcSlotRange range[ARC_POOL_GROUPS];
++    ArcSlot slots[ARC_POOL_SLOTS];
++    uint32_t epoch, serial; uint8_t counted;
++} ArcPoolBank;
++typedef enum { ARC_FREE, ARC_OCCUPIED, ARC_UNKNOWN } ArcOutsideState;
++typedef ArcOutsideState (*ArcOutsideSlot)(void *user, unsigned slot);
++/* Called exactly once on a room generation, using a nonzero distinct epoch.
++   On invalid bytes bank is unchanged. Does not mark any stock actor absent. */
++bool arc_pool_open(ArcPoolBank *, uint32_t epoch, const uint8_t *bytes, size_t size);
++/* A successful claim is pending only. Commit after actual activation, or
++   explicitly cancel on failure; never advance the scheduler on a mere claim. */
++ArcDispatch arc_pool_claim(ArcPoolBank *, const ArcScrollRow *, ArcOutsideSlot,
++                           void *user, ArcLease *result);
++bool arc_pool_cancel(ArcPoolBank *, ArcLease);
++bool arc_pool_commit(ArcPoolBank *, ArcLease, bool counted);
++bool arc_pool_count_as(ArcPoolBank *, ArcLease, bool counted);
++bool arc_pool_retire(ArcPoolBank *, ArcLease);
++#endif
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/pool_slots.c
+@@ -0,0 +1,79 @@
++#include "pool_slots.h"
++#include <string.h>
++enum { SLOT_EMPTY, SLOT_PENDING, SLOT_LIVE };
++bool arc_pool_open(ArcPoolBank *b, uint32_t epoch, const uint8_t *p, size_t n)
++{
++    if (!b || !epoch || !p || n!=16 || memcmp(p,"AHP1",4) || p[4]!=1 ||
++        p[5]!=ARC_POOL_GROUPS || p[6]!=ARC_POOL_SLOTS || p[7]) return false;
++    ArcSlotRange groups[ARC_POOL_GROUPS];
++    for (unsigned i=0;i<ARC_POOL_GROUPS;++i) {
++        unsigned first=p[8+2*i], count=p[9+2*i];
++        if (!count || first>=ARC_POOL_SLOTS || count>ARC_POOL_SLOTS-first) return false;
++        groups[i]=(ArcSlotRange){(uint8_t)first,(uint8_t)count};
++    }
++    memset(b,0,sizeof *b);
++    b->epoch=epoch;
++    memcpy(b->range,groups,sizeof groups);
++    return true;
++}
++ArcDispatch arc_pool_claim(ArcPoolBank *b, const ArcScrollRow *row,
++                           ArcOutsideSlot outside, void *ctx, ArcLease *out)
++{
++    if (!b || !row || !out || !outside || !b->epoch || b->serial==UINT32_MAX ||
++        row->pool_group>=ARC_POOL_GROUPS || row->native_token==UINT16_MAX)
++        return ARC_ROW_UNBOUND;
++    for (unsigned i=0;i<ARC_POOL_SLOTS;++i)
++        if (b->slots[i].state!=SLOT_EMPTY && b->slots[i].token==row->native_token)
++            return ARC_ROW_NO_SLOT;
++    ArcSlotRange group=b->range[row->pool_group];
++    for (unsigned i=group.first;i<(unsigned)group.first+group.n;++i) {
++        if (b->slots[i].state!=SLOT_EMPTY) continue;
++        ArcOutsideState state=outside(ctx,i);
++        if (state==ARC_OCCUPIED) continue;
++        if (state!=ARC_FREE) return ARC_ROW_UNBOUND; /* unknown earlier slot may be first */
++        ++b->serial;
++        b->slots[i]=(ArcSlot){.serial=b->serial,.token=row->native_token,.state=SLOT_PENDING};
++        *out=(ArcLease){b->epoch,b->serial,row->native_token,(uint8_t)i};
++        return ARC_ROW_ACTIVE; /* reservation; gameplay callback is still required */
++    }
++    return ARC_ROW_NO_SLOT;
++}
++static ArcSlot *match(ArcPoolBank *b, ArcLease l, unsigned expected)
++{
++    if (!b || !l.serial || !l.epoch || l.epoch!=b->epoch || l.slot>=ARC_POOL_SLOTS)
++        return NULL;
++    ArcSlot *s=b->slots+l.slot;
++    return s->state==expected && s->serial==l.serial && s->token==l.token ? s : NULL;
++}
++bool arc_pool_cancel(ArcPoolBank *b, ArcLease l)
++{
++    ArcSlot *s=match(b,l,SLOT_PENDING);
++    if (!s) return false;
++    *s=(ArcSlot){0}; return true;
++}
++bool arc_pool_commit(ArcPoolBank *b, ArcLease l, bool counted)
++{
++    ArcSlot *s=match(b,l,SLOT_PENDING);
++    if (!s) return false;
++    s->state=SLOT_LIVE; s->counted=counted;
++    if (counted) ++b->counted;
++    return true;
++}
++bool arc_pool_count_as(ArcPoolBank *b, ArcLease l, bool counted)
++{
++    ArcSlot *s=match(b,l,SLOT_LIVE);
++    if (!s) return false;
++    if (s->counted!=counted) {
++        if (counted) ++b->counted; else --b->counted;
++        s->counted=counted;
++    }
++    return true;
++}
++bool arc_pool_retire(ArcPoolBank *b, ArcLease l)
++{
++    ArcSlot *s=match(b,l,SLOT_LIVE);
++    if (!s) return false;
++    if (s->counted) --b->counted;
++    *s=(ArcSlot){0};
++    return true;
++}
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/author_pools.py
+@@ -0,0 +1,22 @@
++"""Author first-hall slot ranges; no donor arrays, binaries or media stored here."""
++import struct
++
++# Public tmnt-port-x 762dec84: src/ram.h OBJECT_ADDRESS(n) and the two
++# named tables; src/objects/spawns.c take_free_object uses a DBF-like loop.
++COUNT_TABLE=0x047BDE
++GROUP_TABLE=0x047BE2
++SLOT_ZERO=0x62000
++SLOT_STRIDE=0x50
++SLOTS=50
++
++def assemble_hall_pools(program):
++    groups=bytearray()
++    for i in range(4):
++        delta=program.n(GROUP_TABLE+4*i,4)-SLOT_ZERO
++        first,rem=divmod(delta,SLOT_STRIDE)
++        n=program.n(COUNT_TABLE+i,1)+1
++        if rem or not (0<=first<SLOTS) or not (1<=n<=SLOTS-first):
++            raise ValueError("Unrecognized actor pool range")
++        groups.extend((first,n))
++    # Overlaps are legal and remain overlaps, not four independent capacities.
++    return struct.pack("<4sBBBB",b"AHP1",1,4,SLOTS,0)+groups
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/pool-foot-observation.md
+@@ -0,0 +1,24 @@
++# First-hall admission: slot lifetime is not the wave counter
++
++Public source: tmnt-port-x 762dec84, src/objects/spawns.c::take_free_object
++and src/ram.h. The four groups are ranges of the same fifty original slots;
++the stored group count is the maximum index (inclusive), not the capacity.
++An external occupant can take the first candidate slot. Unknown occupancy
++is not free. The native token is not the arcade slot or an SR combat-ring
++token. In the first-party ledger, a failed native activation releases its
++reservation without advancing the original row.
++
++The arcade's ordinary Foot increments its presence when its start routine
++runs, and enemy_die_vanish drops it at the end of its death picture (there
++are separate removal paths). The replacement in source/enemy.c::stateKO
++usually sets isActiveInWave=false at the BEGINNING of the KO. It actually
++finishes via despawn/spawnStateDespawning. Reusing the stock wave flag or
++testing zero health would release the hallway while the Foot is still
++falling. A nonparticipating or paused scene is not a despawn either.
++
++Source only. The slot bank counts explicitly enrolled objects only; other
++original-equivalent counted actors still need enrollment before the number
++can drive the scroll cap. Effects or scenery are not blanket counted or
++blanket free. A producer must establish a distinct scene-generation ID and
++an honest slot-occupancy reader on every new hall entry. No hidden fallback
++to all-free pools. No build or gameplay proof here.

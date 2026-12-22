@@ -1,0 +1,62 @@
+--- a/source/game.c
++++ b/source/game.c
+@@ -3018,2 +3018,46 @@
+ 		audioLoadBank(folder);
++}
++
++// Optional arcade presentation overlay. The room owns its own score;
++// the bank selected for actor sounds must not select room music.
++static const char* arcadeRoomTrack(const Stage* st, uint32_t offset, size_t cap)
++{
++    if (!st || !st->hdr || !st->strings || offset >= st->hdr->stringBytes)
++        return NULL;
++    const char* start = st->strings + offset;
++    size_t left = st->hdr->stringBytes - offset;
++    const char* end = memchr(start, 0, left < cap ? left : cap);
++    if (!end)
++        return NULL;
++    for (const char* p = start; p < end; ++p) {
++        unsigned char c = (unsigned char)*p;
++        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
++              (c >= '0' && c <= '9') || c == '_' || c == '-'))
++            return NULL; // track stem only; never a path
++    }
++    return start;
++}
++
++static void arcadeEnterRoomScore(Scene* s, const Stage* room, bool beginNow)
++{
++    // Don't let an ordinary camera block resume the hall tune after the
++    // clear voice and deliberate fade. Scripted music changes remain active.
++    s->music[0] = 0;
++    s->musicIntro[0] = 0;
++    if (!beginNow)
++        return; // the scripted opening starts its own cue, then the hall loop
++    const char* song = room && room->hdr ?
++        arcadeRoomTrack(room, room->hdr->music, sizeof(s->music)) : NULL;
++    const char* intro = room && room->hdr ?
++        arcadeRoomTrack(room, room->hdr->musicIntro, sizeof(s->musicIntro)) : NULL;
++    if (!song || !song[0] || !intro) {
++        audioStopMusic(0); // empty or unusable means silence, not host music
++        return;
++    }
++    if (strcmp(audioCurrentMusic(), song) != 0) {
++        // This entry is its own authored cue after the preceding hall fade;
++        // do not add playStream's implicit crossfade.
++        audioStopMusic(0);
++        audioPlayMusic(song, intro, true, false, 1.0f);
++    }
+ }
+@@ -5648,2 +5692,7 @@
+ 						startLevelAudio(scene, levelPath, chr->animSet);
++						if (enhanced) {
++							// Keep the SR actor banks, not the host episode's random opening line.
++							gPlayedLevelIntroVO = true;
++							arcadeEnterRoomScore(scene, st, !hasLevel || !levelIntroSpawnsPlayer(&gLevel));
++						}
+ 						audioSetWakeVoice(chr->name); // (the lid opened: the player's character select line)
+@@ -6204,2 +6253,4 @@
+ 				stageRoomsSwitch(from, scene, entrancePos);
++				if (enhanced)
++					arcadeEnterRoomScore(scene, st, true);
+ 				hudRoomChanged(hud);

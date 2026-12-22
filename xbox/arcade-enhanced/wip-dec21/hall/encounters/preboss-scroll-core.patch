@@ -1,0 +1,167 @@
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/scroll_schedule.h
+@@ -0,0 +1,48 @@
++/* First-party, engine-neutral support for a scrolling room. No donor data. */
++#ifndef ARC89_SCROLL_SCHEDULE_H
++#define ARC89_SCROLL_SCHEDULE_H
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++typedef struct {
++    int16_t frontier;                    /* signed original right-edge coordinate */
++    uint8_t minimum_rank, pool_group;    /* difficulty nibble; original allocation class */
++    uint16_t native_token;               /* local object/placement assigned by adapter */
++} ArcScrollRow;
++
++typedef enum { ARC_ROW_ACTIVE, ARC_ROW_NO_SLOT, ARC_ROW_UNBOUND } ArcDispatch;
++typedef ArcDispatch (*ArcActivate)(void *ctx, const ArcScrollRow *row);
++typedef enum {
++    ARC_TICK_INVALID, ARC_TICK_DUPLICATE, ARC_WAIT_POSITION, ARC_WAIT_SLOT,
++    ARC_WAIT_BINDING, ARC_ROW_FILTERED, ARC_ROW_DISPATCHED, ARC_LIST_EXHAUSTED
++} ArcScrollStep;
++
++typedef struct {
++    size_t cursor;
++    uint32_t last_tick;
++    bool has_tick;
++} ArcScrollCursor;
++
++typedef struct {
++    uint8_t wait;
++    bool locked, beaten, handed_off, has_tick;
++    uint32_t last_tick;
++} ArcClearClock;
++enum {
++    ARC_CLEAR_LOCK = 1u << 0, ARC_CLEAR_CUE = 1u << 1,
++    ARC_CLEAR_EXIT = 1u << 2
++};
++typedef struct { uint8_t wait_ticks, cue_when_remaining; } ArcClearRule;
++
++/* One source board tick, repeated calls are harmless. No timing, geometry
++   or camera-global state is hidden inside the scheduler. */
++ArcScrollStep arc_scroll_next(ArcScrollCursor *, uint32_t tick, int16_t frontier,
++                              uint8_t rank, const ArcScrollRow *, size_t count,
++                              ArcActivate, void *ctx);
++bool arc_scroll_hold_right(const uint8_t limits[8], uint8_t rank,
++                           unsigned counted_enemies, bool authored_hold);
++unsigned arc_room_clear_step(ArcClearClock *, uint32_t tick, bool at_terminal,
++                             bool party_ready, unsigned counted_enemies,
++                             bool party_busy, ArcClearRule);
++#endif
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/scroll_schedule.c
+@@ -0,0 +1,75 @@
++#include "scroll_schedule.h"
++
++ArcScrollStep arc_scroll_next(ArcScrollCursor *s, uint32_t tick, int16_t frontier,
++                              uint8_t rank, const ArcScrollRow *rows, size_t count,
++                              ArcActivate activate, void *ctx)
++{
++    if (!s || (!rows && count) || !activate || rank >= 8 || s->cursor > count)
++        return ARC_TICK_INVALID;
++    if (s->has_tick && s->last_tick == tick)
++        return ARC_TICK_DUPLICATE;
++    s->has_tick = true;
++    s->last_tick = tick;
++    if (s->cursor == count)
++        return ARC_LIST_EXHAUSTED;
++    const ArcScrollRow *row = rows + s->cursor;
++    if (row->pool_group >= 4 || row->minimum_rank >= 16)
++        return ARC_TICK_INVALID;
++    if (frontier < row->frontier)
++        return ARC_WAIT_POSITION;
++    /* Even skipping an ineligible row consumes this tick. Do not dispatch
++       later entries at the same X early, or skip a busy pool's row. */
++    if (rank < row->minimum_rank) {
++        ++s->cursor;
++        return ARC_ROW_FILTERED;
++    }
++    switch (activate(ctx,row)) {
++    case ARC_ROW_ACTIVE:
++        ++s->cursor;
++        return ARC_ROW_DISPATCHED;
++    case ARC_ROW_NO_SLOT:
++        return ARC_WAIT_SLOT;
++    default:
++        return ARC_WAIT_BINDING;
++    }
++}
++
++bool arc_scroll_hold_right(const uint8_t limits[8], uint8_t rank,
++                           unsigned counted_enemies, bool authored_hold)
++{
++    /* Invalid bindings must not silently let the camera cross a gate. */
++    return !limits || rank >= 8 || authored_hold || counted_enemies > limits[rank];
++}
++
++unsigned arc_room_clear_step(ArcClearClock *s, uint32_t tick, bool at_terminal,
++                             bool party_ready, unsigned counted_enemies,
++                             bool party_busy, ArcClearRule rule)
++{
++    if (!s || !rule.wait_ticks || !rule.cue_when_remaining ||
++        rule.cue_when_remaining >= rule.wait_ticks || !at_terminal ||
++        (s->has_tick && tick == s->last_tick) || s->handed_off)
++        return 0;
++    s->has_tick = true;
++    s->last_tick = tick;
++    if (!s->locked) {
++        s->locked = true;
++        return ARC_CLEAR_LOCK;
++    }
++    if (!s->beaten && !s->wait) {
++        if (party_ready && !counted_enemies)
++            s->wait = rule.wait_ticks;
++        return 0;
++    }
++    unsigned events = 0;
++    if (!s->beaten) {
++        --s->wait;
++        if (s->wait == rule.cue_when_remaining)
++            events |= ARC_CLEAR_CUE;
++        s->beaten = !s->wait;
++    }
++    if (s->beaten && !party_busy) {
++        s->handed_off = true;
++        events |= ARC_CLEAR_EXIT;
++    }
++    return events;
++}
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/ROOM-PACING.md
+@@ -0,0 +1,35 @@
++# First-hall encounter clocks (no binary, no gameplay proof)
++
++The current importer merges spawns within 216 native pixels, groups them in
++fours and holds each SR camera block until its wave is empty. This is not
++the original arcade pacing. The independent source module here is **not
++connected to a running build**, and the old gates have not been removed.
++
++The public donor at 762dec84, `src/objects/spawns.c` (`spawn_enemies`, 
++`take_free_object`), `src/stage/scroll.c` (`hold_scroll_building`),
++`src/stage/area_clear.c` (`players_ready`, `check_cleared_building`), and
++`src/objects/turtles.c` distinguish three jobs:
++
++- Compare the **right-hand spawn frontier** with the next row. At most one row
++  is consumed per board tick, including records skipped by current difficulty.
++  A busy object pool does not skip the head or release every tied record at
++  once. Which side, spawn height and lane are data, not a wave's center.
++  Configuration and landscape objects also occupy their positions in that
++  queue; dropping them in advance can shift the next fighter's entry time.
++- The rightward camera is held when the *counted* enemy population strictly
++  exceeds the stage/difficulty cap, or a separate stage latch is set. Equality
++  permits movement. This is not a full stop every N pixels, not "all enemies
++  must die before each camera step," and not a count of hazards or decorations.
++- At the final segment, lock the camera. After the original-equivalent
++  all-party ready condition and zero counted enemies, start the 96-tick wait.
++  The existing hall dialogue and music fade belong at 64 remaining. At zero
++  the area is beaten; yield to the partner's exit only once the party is not
++  busy. The subsequent arrival-at-door hold is **not** this clock.
++
++The generic core accepts a caller-owned native token/pool availability, the
++original right-edge coordinate, per-tick rank/occupancy, and per-section clear
++timings. It has no guest access, media, fixed fighter classes or game-specific
++synthetic test data. Hooks for the existing controller/scene, eligible source
++row import, exact occupancy classification, and semantic party readiness
++remain necessary. Do not use `playerCount` or an SR wave count as a substitute.
++Do not stage a replacement candidate or interpret this as a passed playthrough.

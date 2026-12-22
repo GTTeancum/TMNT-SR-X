@@ -1,0 +1,268 @@
+diff --git a/xbox/arcade-enhanced/presentation/door_cast.py b/xbox/arcade-enhanced/presentation/door_cast.py
+--- /dev/null
++++ b/xbox/arcade-enhanced/presentation/door_cast.py
+@@ -0,0 +1,125 @@
++"""Prepare four original hallway-exit performers and their real timelines.
++Sources are the owner's verified private board material. No SR player art,
++modern costumes or recorded RGB images are accepted for these poses.
++"""
++from pathlib import Path
++import struct
++from arcade_data import sprite_frame
++from room_geometry import pack_sprite_image, TICK
++from .door_profile import direction_profile
++
++MAX_KEYS = 64
++NO_LOOP = 255
++
++
++def walk_keys(program, family, state):
++    # Original turtle_set_animation selects kind -> routine -> state.
++    if family not in range(4) or state not in (0,1):
++        raise ValueError("Expected an original turtle and its exit walk variant")
++    aset = program.n(0x0208c0 + 4*family,4)
++    routine = program.n(aset+4,4)
++    here = program.n(routine+4*state,4)
++    addrs,times=[],[]
++    while len(times)<=MAX_KEYS:
++        if here<0x1000 or here>=0x60000 or here&1:
++            raise ValueError("Walk sequence points outside owner program data")
++        ticks,n,link=struct.unpack(">BBI",program.take(here,6))
++        if not ticks:
++            if not addrs:
++                raise ValueError("Missing original walking pose")
++            if not n:
++                return addrs,times,NO_LOOP
++            if link not in addrs:
++                raise ValueError("Exit walk has an unsupported external animation link")
++            return addrs,times,addrs.index(link)
++        if here in addrs or not 1<=n<=15:
++            raise ValueError("Invalid original walk drawing row")
++        addrs.append(here)
++        times.append(ticks)
++        here += 10 if program.n(here+8,2)&0x8000 else 18
++    raise ValueError("Unbounded walking pose sequence")
++
++
++def _entry(capture):
++    for row in capture.rows:
++        if int(row["area"])!=0 or int(row["phase"])!=2:
++            continue
++        # First phase frame is the preceding gameplay pose; the next frame
++        # has set the cabinet walk but has not moved a first step yet.
++        start=int(row["board_frame"])+1
++        if start in capture.by_board and int(capture.by_board[start]["phase"])==2:
++            return start
++        break
++    raise ValueError("No continuous original hallway exit entry")
++
++
++def _witness_walks(capture,start,tracks,target_y):
++    used=set()
++    n=0
++    while start+n in capture.by_board:
++        board=start+n
++        row=capture.by_board[board]
++        if int(row["phase"])!=2 or int(row["area"])!=0:
++            break
++        visible=False
++        for seat in range(4):
++            initial=capture.actor(start,seat)
++            actor=capture.actor(board,seat)
++            if not initial or not (int(initial["flags"])&1):
++                continue
++            if not actor or not (int(actor["flags"])&0x80):
++                continue
++            visible=True
++            key=(int(initial["kind"]),int(int(initial["screen_y_raw"])<target_y))
++            addrs,times,loop=tracks[key]
++            elapsed,cursor=n,0
++            while elapsed>=times[cursor]:
++                elapsed-=times[cursor]
++                if cursor+1<len(times):
++                    cursor+=1
++                elif loop!=NO_LOOP:
++                    cursor=loop
++                else:
++                    break
++            if int(actor["frame_address"],16)!=addrs[cursor]:
++                raise ValueError("Missing original hall walk pose or timing")
++            used.add(key[0])
++        if not visible:
++            break
++        n+=1
++    if used!={0,1,2,3} or not n:
++        raise ValueError("Expected the four separately witnessed cabinet walking characters")
++
++
++def pack_door_cast(program,sprites,graphics,capture,area,output):
++    """Write a native pose sheet and bounded timing data in private staging."""
++    from pack_anims import pack_set
++    tracks={(role,state):walk_keys(program,role,state) for role in range(4) for state in (0,1)}
++    start=_entry(capture)
++    _witness_walks(capture,start,tracks,area["section"]["exit"]["rawY"])
++    palette=capture.colors(start)
++    directions,quarter=direction_profile(program)
++    textures,clips={},[]
++    profile=bytearray(struct.pack("<4sHHH",b"AED1",1,8,0))
++    profile.extend(directions)
++    profile.extend(quarter)
++    for (role,state),(addrs,times,loop) in tracks.items():
++        name=f"Exit{role}Side{state}"
++        frames=[]
++        for addr,ticks in zip(addrs,times):
++            _,pieces=sprite_frame(program,sprites,graphics,palette,addr,actor_color=255,actor_flip=False)
++            w,h,dx,dy=pack_sprite_image(textures,name,frames,pieces,area["scale"])
++            frames.append(dict(tex=len(textures)-1,rect=[0,0,w,h],pos=[dx,dy],duration=ticks*TICK,
++                               attack=[],vulnerable=[],anchors=[],messages=[],freezable=False))
++        # The presentation uses original board ticks and its explicit loop
++        # target, not a generic restarting native animation.
++        clips.append(dict(name=name,cycleOnLastFrame=True,freezeOnAllowedFrames=False,frames=frames))
++        profile.extend(bytes((role,state,len(times),loop)))
++        profile.extend(bytes(times))
++    doc=dict(source="Arcade/PartyEgress",textures=list(textures),baseTextureCount=len(textures),
++             shareFramePieces=True,palette=None,animations=clips)
++    pack_set(doc,"",str(output),"arc89/present/exitwalk.anm",{},texture_loader=textures.__getitem__)
++    path=Path(output)/"arc89"/"present"/"exitwalk.timing"
++    path.parent.mkdir(parents=True,exist_ok=True)
++    with path.open("xb") as out:
++        out.write(profile)
+diff --git a/xbox/arcade-enhanced/presentation/party_presentation.h b/xbox/arcade-enhanced/presentation/party_presentation.h
+--- /dev/null
++++ b/xbox/arcade-enhanced/presentation/party_presentation.h
+@@ -0,0 +1,31 @@
++#ifndef TMNT_ARC89_PARTY_PRESENTATION_H
++#define TMNT_ARC89_PARTY_PRESENTATION_H
++
++#include <stddef.h>
++#include "party_egress.h"
++
++typedef struct { uint8_t size, loop; const uint8_t* duration; } ArcEPoseTrack;
++typedef struct { ArcEDirections movement; ArcEPoseTrack pose[8]; } ArcEPoseBank;
++typedef struct {
++    ArcEParty party;
++    ArcEPoseBank art;
++    ArcEDoor door;
++    uint8_t which[4], key[4], left[4];
++    uint32_t phase;
++    bool owns;
++} ArcEPresenter;
++typedef struct { uint8_t seat, clip, key; ArcEPoint foot; } ArcEOnscreen;
++
++/* Bytes stay borrowed until teardown. A stale/incomplete set must fail
++ * before replacing any player art or taking an input lock. */
++bool arcEgressReadPoseBank(ArcEPoseBank*,const void* bytes,size_t len);
++bool arcEgressBeginPresentation(ArcEPresenter*,const ArcEDoor*,const ArcEPoseBank*,
++                       const unsigned nativeFrameCounts[8],unsigned participants,
++                       const uint8_t roleBySeat[4],const ArcEPoint feet[4]);
++/* Only feed successful, unpaused 60Hz GAME updates. A render does not tick
++ * the actors. One frame can display zero to four script-owned original poses. */
++ArcEStep arcEgressTickNative60(ArcEPresenter*);
++unsigned arcEgressPictures(const ArcEPresenter*,ArcEOnscreen out[4]);
++void arcEgressCancelPresentation(ArcEPresenter*);
++
++#endif
+diff --git a/xbox/arcade-enhanced/presentation/party_presentation.c b/xbox/arcade-enhanced/presentation/party_presentation.c
+--- /dev/null
++++ b/xbox/arcade-enhanced/presentation/party_presentation.c
+@@ -0,0 +1,89 @@
++#include "party_presentation.h"
++#include <string.h>
++
++static unsigned little16(const uint8_t* p) { return p[0] | (unsigned)p[1]<<8; }
++
++bool arcEgressReadPoseBank(ArcEPoseBank* out,const void* bytes,size_t length) {
++    const uint8_t* p=bytes;
++    ArcEPoseBank candidate={0};
++    if (!out || !p || length < 10u+1024u+64u+8u*5u ||
++        length > 10u+1024u+64u+8u*(4u+64u) || memcmp(p,"AED1",4) ||
++        little16(p+4)!=1 || little16(p+6)!=8 || little16(p+8)!=0) return false;
++    size_t at=10;
++    candidate.movement.direction=p+at; at+=1024;
++    for (unsigned i=0;i<1024u;i++) if (candidate.movement.direction[i]>=64u) return false;
++    candidate.movement.quarter=p+at; at+=64;
++    for (unsigned i=0;i<8;i++) {
++        if (length-at<4u) return false;
++        unsigned role=p[at],variant=p[at+1],count=p[at+2],loop=p[at+3]; at+=4;
++        if (role!=i/2u || variant!=(i&1u) || !count || count>64u ||
++            (loop!=255u && loop>=count) || length-at<count) return false;
++        for (unsigned j=0;j<count;j++) if (!p[at+j]) return false;
++        candidate.pose[i]=(ArcEPoseTrack){(uint8_t)count,(uint8_t)loop,p+at};
++        at+=count;
++    }
++    if (at!=length) return false;
++    *out=candidate;
++    return true;
++}
++
++bool arcEgressBeginPresentation(ArcEPresenter* out,const ArcEDoor* door,const ArcEPoseBank* bank,
++                       const unsigned counts[8],unsigned seats,
++                       const uint8_t roles[4],const ArcEPoint feet[4]) {
++    ArcEPresenter p={0};
++    if (!out || out->owns || !bank || !counts || !roles || !bank->movement.direction ||
++        !bank->movement.quarter || !arcEgressBegin(&p.party,door,seats,feet)) return false;
++    for (unsigned i=0;i<8;i++)
++        if (!bank->pose[i].size || counts[i]!=bank->pose[i].size || !bank->pose[i].duration)
++            return false;
++    unsigned used=0;
++    for (unsigned i=0;i<4;i++) if (seats&(1u<<i)) {
++        unsigned kind=roles[i];
++        if (kind>=4 || (used&(1u<<kind))) return false;
++        used|=1u<<kind;
++        p.which[i]=(uint8_t)(2u*kind+p.party.exitState[i]);
++        p.left[i]=bank->pose[p.which[i]].duration[0];
++    }
++    p.art=*bank;
++    p.door=*door;
++    p.owns=true;
++    *out=p;
++    return true;
++}
++
++ArcEStep arcEgressTickNative60(ArcEPresenter* p) {
++    ArcEStep none={0,false};
++    if (!p || !p->owns || p->party.finished) return none;
++    /* 16,896 us per cabinet video tick. Count the exact rational ratio instead
++     * of advancing the cabinet once per 16.667ms native update. No lag catch-up
++     * from draw time or a long pause. */
++    p->phase+=1000000u;
++    if (p->phase<60u*16896u) return none;
++    p->phase-=60u*16896u;
++    ArcEStep result=arcEgressTick(&p->party,&p->door,p->art.movement);
++    for (unsigned s=0;s<4;s++) if (p->party.visible&(1u<<s)) {
++        ArcEPoseTrack t=p->art.pose[p->which[s]];
++        if (p->left[s] && !--p->left[s]) {
++            if (p->key[s]+1u<t.size) ++p->key[s];
++            else if (t.loop!=255u) p->key[s]=t.loop;
++            else continue; /* last picture holds */
++            p->left[s]=t.duration[p->key[s]];
++        }
++    }
++    /* Retain ownership through a native fade; normal destination-room entry
++     * or cancellation releases it. Repeated reads cannot advance twice. */
++    return result;
++}
++
++unsigned arcEgressPictures(const ArcEPresenter* p,ArcEOnscreen out[4]) {
++    if (!p || !out || !p->owns) return 0;
++    unsigned n=0;
++    for (unsigned i=0;i<4;i++) if (p->party.visible&(1u<<i)) {
++        out[n++]=(ArcEOnscreen){(uint8_t)i,p->which[i],p->key[i],p->party.feet[i]};
++    }
++    return n;
++}
++
++void arcEgressCancelPresentation(ArcEPresenter* p) {
++    if (p) memset(p,0,sizeof *p);
++}
+diff --git a/xbox/arcade-enhanced/presentation/HALL-EGRESS.md b/xbox/arcade-enhanced/presentation/HALL-EGRESS.md
+--- a/xbox/arcade-enhanced/presentation/HALL-EGRESS.md
++++ b/xbox/arcade-enhanced/presentation/HALL-EGRESS.md
+@@ -5,3 +5,7 @@
+ This first-party source implements the original doorway movement in its own board coordinate system. On the encounter's legitimate release capture actual active player-seat positions; don't spawn stand-ins for empty seats. Start the cabinet exit walk variant selected by the starting lane, target raw X=368 and Y=80 at speed Q8=768, hide each original actor when X reaches/passes the target and Y is in [76,84). Once all have vanished, exactly 32 **following cabinet ticks** cause one room-advance edge. Modern SR inputs, race-to-touching a trigger, a camera-radius estimate, or an up-front stopwatch shouldn't drive any of those steps.
+ 
+ Motion uses the owner's original 32×32 first-quadrant direction table and 64-sample quarter wave, not atan/trigonometric approximations. Those tables and cabinet walk artwork are not in this source. The core doesn't generate media or fake a party: an adapter must pass real participating seat positions and the source direction data; render the original exit-walk cast, then restore those selected SR seats at the real apartment entrance. Do not wire through an SR generic Walk animation as a substitute. Source only, not yet connected to the native door, built, rendered or played.
++
++Door cast authoring traces each turtle's original animation set through routine 1, preserving both walk variants selected by the starting Y lane. It prepares one native pose sheet and a compact timing table with original loop edges. Those are not substitutes or images from a recorded playthrough. The source compares the animation row of every visible turtle against the existing four-seat cabinet example. Its first phase frame still shows the prior gameplay pose, then the walk is installed before anyone moves. The four actors disappear at different times. Neither the authoring function nor a new Xbox has run, and no pose bundle has been generated yet.
++
++The stage-facing presenter accepts the real participating seats at the clear gate and requires eight matching native walk strips before taking visual ownership. It exposes each still-visible original actor's role, frame and foot position every draw. The clock advances only on real, unpaused simulation updates, stepping 16.896 ms cabinet frames against the native 60 Hz loop without double-speeding animation. Do not call it from the renderer. A missing asset or bad table must be reported before hiding any player, and a scene cancel must release ownership. The pending platform hookup is where current screen-camera positions, stage actor depth, pad ownership and the new room handoff must be attached.

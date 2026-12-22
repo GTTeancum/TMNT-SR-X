@@ -1,0 +1,152 @@
+--- a/xbox/arcade-enhanced/encounters/hall_director.c
++++ b/xbox/arcade-enhanced/encounters/hall_director.c
+@@ -52,13 +52,13 @@
+         out->entry=ARC_TICK_DUPLICATE;
+         return ARC_HALL_DUPLICATE; /* never replay dialogue or the door edge */
+     }
+-    if (!after.party_known) return ARC_HALL_MISSING;
+     d->waiting_for_players=false;
+     /* A real turtle removal resets the word during the player half of the
+        frame, not the time bonus already latched earlier in that frame. */
+     if (after.actual_turtle_ko) d->rank_clock.no_ko_ticks=0;
+     out->clear_events=arc_room_clear_step(&d->clear,tick,after.at_terminal,
+-        after.all_ready,d->population_at_start,after.party_busy,p->clear);
++        after.party_known && after.all_ready,d->population_at_start,
++        !after.party_known || after.party_busy,p->clear);
+     /* run_objects checks ONE spawn row after player/scroll updates and
+        before main object AI. Do not flush all tied/offscreen rows at once. */
+     out->entry=arc_scroll_next(&d->entries,tick,after.new_frontier,d->rank,
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/sr_party_adapter.h
+@@ -0,0 +1,22 @@
++/* Seat-correct snapshots for the pre-boss hall; use the shared local-coop lookup. */
++#ifndef ARC89_SR_PARTY_ADAPTER_H
++#define ARC89_SR_PARTY_ADAPTER_H
++#include "hall_director.h"
++#include "../../../source/player.h"
++typedef struct Player *(*ArcNativeSeat)(const Scene *, int seat);
++typedef struct { bool known, ready, busy; } ArcSeatMeaning;
++typedef struct {
++    const Scene *scene;
++    ArcNativeSeat lookup; /* pass scenePlayerById from xbox/patches/local-coop.patch */
++    uint32_t board_tick;
++    uint8_t participating, visited, busy, unknown;
++    bool opened;
++} ArcHallParty;
++bool arc_hall_party_open(ArcHallParty *, const Scene *, ArcNativeSeat lookup,
++                         uint32_t board_tick, uint8_t participating);
++/* Observe the native state's real STEP_TICK, before it can transition to
++   idle in the same update. A new jump also records its original busy edge. */
++void arc_hall_party_state(ArcHallParty *, const Scene *, const Player *,
++                          uint32_t board_tick, uint8_t native_state, int native_step);
++void arc_hall_party_finish(const ArcHallParty *, uint32_t board_tick, ArcHallAfter *out);
++#endif
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/sr_party_adapter.c
+@@ -0,0 +1,79 @@
++#include "sr_party_adapter.h"
++
++static ArcSeatMeaning meaning(uint8_t state)
++{
++    const ArcSeatMeaning idle={true,true,false}, move={true,true,true},
++        struck={true,false,false}, unknown={false,false,true};
++    /* The shared SR combo handler covers the entire named numeric range
++       for every selected hero, including unlocked costumes; not four copies. */
++    if (state>=PLAYER_STATE_STATIONARY_ATTACK && state<=PLAYER_STATE_BACK_KICK)
++        return move;
++    if ((state>=PLAYER_STATE_HURT && state<=PLAYER_STATE_THROWN) ||
++        state==PLAYER_STATE_GET_UP || state==PLAYER_STATE_FROZEN_REACTION ||
++        state==PLAYER_STATE_BURNT_REACTION || state==PLAYER_STATE_ELECTROCUTED_REACTION ||
++        state==PLAYER_STATE_SQUISHED || state==PLAYER_STATE_KO ||
++        state==PLAYER_STATE_KO_BNO || state==PLAYER_STATE_FALL_IN_HOLE) return struck;
++    switch (state) {
++    case PLAYER_STATE_IDLE: case PLAYER_STATE_WALK: case PLAYER_STATE_SPRINT: return idle;
++    case PLAYER_STATE_JUMP: case PLAYER_STATE_FALL: case PLAYER_STATE_LAND:
++    case PLAYER_STATE_WALL_JUMP: case PLAYER_STATE_SPECIAL_ATTACK:
++    case PLAYER_STATE_SHOULDER_BASH: case PLAYER_STATE_HEAVY_SWING_CHARGING:
++    case PLAYER_STATE_HEAVY_SWING: case PLAYER_STATE_HEAVY_SWING_SECOND:
++    case PLAYER_STATE_DIVE_KICK: case PLAYER_STATE_SUPER_DIVE_KICK:
++    case PLAYER_STATE_RISING_KICK: case PLAYER_STATE_WHIRLWIND_ATTACK:
++    case PLAYER_STATE_GRAB: case PLAYER_STATE_GRAB_ABORT: case PLAYER_STATE_THROW:
++    case PLAYER_STATE_SLAM: case PLAYER_STATE_TOSS: case PLAYER_STATE_SUPLEX:
++    case PLAYER_STATE_BACKFLIP: case PLAYER_STATE_FLYING_KICK:
++    case PLAYER_STATE_SUPER_FLYING_KICK: case PLAYER_STATE_FLYING_GUILLOTINE:
++    case PLAYER_STATE_SOMERSAULT: case PLAYER_STATE_ROUND_OFF: case PLAYER_STATE_ROLL:
++    case PLAYER_STATE_SLIDING_KICK: return move;
++    default: return unknown; /* e.g. modern revive/perks, not guessed neutral */
++    }
++}
++bool arc_hall_party_open(ArcHallParty *p, const Scene *s, ArcNativeSeat fn,
++                         uint32_t tick, uint8_t mask)
++{
++    if (!p || !s || !fn || mask>15u) return false;
++    if (p->opened && p->scene==s && p->board_tick==tick)
++        return p->participating==mask && p->lookup==fn;
++    *p=(ArcHallParty){.scene=s,.lookup=fn,.board_tick=tick,.participating=mask,.opened=true};
++    return true;
++}
++void arc_hall_party_state(ArcHallParty *p, const Scene *s, const Player *actor,
++                          uint32_t tick, uint8_t state, int step)
++{
++    if (!p || !p->opened || p->scene!=s || p->board_tick!=tick || !actor) return;
++    /* Original jump setup sets the busy flag immediately. The general
++       attack-start routine does not; the actual attack routine does. */
++    if (step!=STEP_TICK && !(step==STEP_CONSTRUCTOR && state==PLAYER_STATE_JUMP)) return;
++    for (unsigned i=0;i<4;++i) {
++        unsigned bit=1u<<i;
++        if (!(p->participating&bit) || p->lookup(s,(int)i)!=actor) continue;
++        ArcSeatMeaning m=meaning(state);
++        if (step==STEP_TICK) p->visited|=(uint8_t)bit;
++        if (!m.known) p->unknown|=(uint8_t)bit;
++        if (m.busy) p->busy|=(uint8_t)bit;
++        return;
++    }
++}
++void arc_hall_party_finish(const ArcHallParty *p, uint32_t tick, ArcHallAfter *out)
++{
++    if (!out) return;
++    out->party_known=false; out->all_ready=false; out->party_busy=true;
++    if (!p || !p->opened || p->board_tick!=tick || !p->participating || !p->lookup)
++        return;
++    bool complete=p->visited==p->participating && !p->unknown, ready=true;
++    for (unsigned i=0;i<4;++i) {
++        if (!(p->participating&(1u<<i))) continue;
++        const Player *actor=p->lookup(p->scene,(int)i);
++        if (!actor || !playerIsActivePlayerObject(actor)) {complete=false;ready=false;continue;}
++        ArcSeatMeaning m=meaning(actor->c.state);
++        complete=complete && m.known;
++        ready=ready && m.ready;
++    }
++    out->party_known=complete;
++    out->all_ready=complete && ready;
++    out->party_busy=!complete || p->busy!=0;
++    /* Do not invent an actual_turtle_ko from being down or waiting for a
++       multiplayer revive. The owner's real final-life/knockout event owns it. */
++}
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/party-readiness.md
+@@ -0,0 +1,24 @@
++# Four controllers are four seats, not the order actors happened to spawn
++
++Original refs: objects/turtles.c (turtle control, jump setup/routine, attacks)
++and stage/area_clear.c::players_ready. Every participating original seat
++must have an active turtle not in the hit routine for the 96-tick clear
++window to begin. Jumping or attacking can be perfectly "ready" here. Later,
++at the transition edge, the original waits if any turtle is actively
++jumping or attacking. These are separate questions.
++
++The new observer accepts the Xbox fixed-seat scenePlayerById callback,
++rather than assuming the dense scene list is in pad order. Track the actual
++native state-tick, then sample each seat after players finish: if a player
++is ending an attack this tick, their earlier busy action is not erased by a
++later switch to idle. The original jump can mark busy at its start; an
++ordinary attack does so when its routine executes. Unknown SR-only states,
++including revives, never silently pass as idle, but they do not halt unrelated
++nonterminal spawns or extend the cabinet's 96-tick timer once armed. A
++temporary down state is never treated as a confirmed final knockout for rank.
++
++Ready for source integration: fixed-seat lookup is in the project’s normal
++local-coop patch. Its hook in the real native state phases is still required.
++The semantic equivalents for SR-only acrobatics deliberately keep each move
++intact; they are a conservative transition policy, not a claim those actions
++exist in the arcade original. No run or console observation in this change.

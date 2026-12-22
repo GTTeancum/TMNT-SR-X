@@ -1,0 +1,143 @@
+--- /dev/null
++++ b/xbox/arcade-enhanced/cabinet_timing.py
+@@ -0,0 +1,52 @@
++"""Author decorative cabinet timings for SR's normal 60Hz visual animator."""
++from bisect import bisect_right
++from fractions import Fraction
++from itertools import accumulate
++
++
++BOARD_PERIOD = Fraction(384*264,6000000)
++NATIVE_HZ = 60
++
++
++def visual_keys(frames, period, picture_at, *, cycles=1, wraps):
++    """Map an authored cycle to update-count keys without accumulating overrun.
++
++    The callback receives the relative cabinet tick, not a 60Hz frame. Use
++    only for pure visuals: audio, attack callbacks and gameplay events are
++    independent and must not be merged by this function.
++    """
++    if not frames or not 1 <= period <= 8192 or cycles < 1 or period*cycles > 16384:
++        raise ValueError("Unbounded cabinet visual track")
++    steps = period*cycles
++    native = round(NATIVE_HZ*BOARD_PERIOD*steps)
++    runs = []
++    for tick in range(native):
++        # Take the picture at the end of the interval, open at the right.
++        board = ((tick+1)*steps-1)//native
++        pic = picture_at(board%period)
++        if not 0 <= pic < len(frames):
++            raise ValueError("Cabinet picture lies outside its own track")
++        if runs and runs[-1][0] == pic:
++            runs[-1][1] += 1
++        else:
++            runs.append([pic,1])
++    # With cycleOnLastFrame=False, animatorTick adds one finished update
++    # before it wraps. Budget it here, without adding a duplicate picture.
++    if wraps:
++        runs[-1][1] -= 1
++    if any(hold <= 0 for _,hold in runs):
++        raise ValueError("Cabinet hold cannot be represented by the native animator")
++    return [{**frames[i],"duration":hold/NATIVE_HZ} for i,hold in runs]
++
++
++def track_keys(frames, holds, loops):
++    """An explicit donor link loops; an ordinary terminator holds the last pose."""
++    if len(holds)!=len(frames) or not holds or any(not isinstance(n,int) or not 1<=n<=255 for n in holds):
++        raise ValueError("Invalid cabinet sprite holds")
++    ends = list(accumulate(holds))
++    period = ends[-1]
++    # For sustained loops keep enough cycles to express the fractional rate
++    # without rounding every repeat independently. Short one-shots never
++    # repeat and can simply hold their last picture indefinitely.
++    cycles = (800+period-1)//period if loops else 1
++    return visual_keys(frames, period, lambda t:bisect_right(ends,t), cycles=cycles,wraps=loops)
+--- a/xbox/arcade-enhanced/environment_fire.py
++++ b/xbox/arcade-enhanced/environment_fire.py
+@@ -1,5 +1,5 @@
+ """Data-only playback of a four-spot scenery animation on the SR stage clock."""
+-from fractions import Fraction
++from cabinet_timing import visual_keys
+ 
+ import numpy as np
+ from PIL import Image
+@@ -14,26 +14,8 @@
+     """
+     if len(frames) != 8 or spot not in range(4):
+         raise ValueError("Expected one of four spots with eight visual states")
+-    board_period = Fraction(384 * 264,6000000)
+-    steps = 25 * 4 * len(frames)
+-    refreshes = round(60 * board_period * steps)
+-    runs = []
+-    for t in range(refreshes):
+-        # End-of-update sample for a cyclic interval, open on its right end.
+-        # This keeps native tick zero on cabinet tick zero, and leaves the
+-        # last board tick for at least two native refreshes across all spots.
+-        board = ((t+1)*steps-1)//refreshes
+-        image = ((board-spot)//4) % len(frames)
+-        if runs and runs[-1][0] == image:
+-            runs[-1][1] += 1
+-        else:
+-            runs.append([image,1])
+-    # With cycleOnLastFrame false, the last key remains on screen for a
+-    # further update before frame zero. Count that update, not an extra hold.
+-    runs[-1][1] -= 1
+-    if min(n for _,n in runs) <= 0:
+-        raise ValueError("Native last-picture dwell cannot represent this phase")
+-    return [{**frames[image],"duration":n/60} for image,n in runs]
++    return visual_keys(frames,4*len(frames),lambda t:((t-spot)//4) % len(frames),
++                       cycles=25,wraps=True)
+ 
+ 
+ def room_fire_decor(area,scene):
+--- a/xbox/arcade-enhanced/room_geometry.py
++++ b/xbox/arcade-enhanced/room_geometry.py
+@@ -150,12 +150,14 @@
+     if not area["hazardArt"]:
+         return
+     from pack_anims import pack_set
++    from cabinet_timing import track_keys
+ 
+     scale = area["scale"]
++    timed = area["section"].get("hazardSpriteClock") == "cabinet"
+     for rule, tracks in area["hazardArt"]:
+         bank, animations = {}, []
+         for name, referenced_frames in tracks.items():
+-            frames = []
++            frames, holds = [],[]
+             while True:
+                 try:
+                     ticks, pieces = next(referenced_frames)
+@@ -163,13 +165,19 @@
+                     loop = stop.value
+                     break
+                 w,h,dx,dy = pack_sprite_image(bank,name,frames,pieces,scale)
++                holds.append(ticks)
+                 frames.append(dict(tex=len(bank)-1,rect=[0,0,w,h],pos=[dx,dy],duration=ticks*TICK,
+                                    attack=[],vulnerable=[],anchors=[],messages=[],freezable=False))
+             if not frames:
+                 raise ValueError("Empty cabinet hazard sprite track")
+-            animations.append(dict(name=name,cycleOnLastFrame=loop,freezeOnAllowedFrames=False,frames=frames))
++            if timed:
++                # Native "cycle on last" really means stay on the last frame.
++                # A donor back-link repeats the whole track instead.
++                frames=track_keys(frames,holds,loop)
++            animations.append(dict(name=name,cycleOnLastFrame=(not loop) if timed else loop,
++                                   freezeOnAllowedFrames=False,frames=frames))
+         doc = dict(source=f"Arcade/Hazard{area['id']}",textures=list(bank),baseTextureCount=len(bank),
+-                   palette=None,animations=animations)
++                   shareFramePieces=timed,palette=None,animations=animations)
+         pack_set(doc,"",str(output),rule["activeSet"].format(area=area["id"]),{},texture_loader=bank.__getitem__)
+ 
+ 
+--- a/xbox/arcade-enhanced/scene1.json
++++ b/xbox/arcade-enhanced/scene1.json
+@@ -5,6 +5,7 @@
+     {"id":0,"name":"Burning building","stage":"arc89/hall.stg","spawnBoardX":48,"spawnRawY":96,
+      "floorRow":18,
+      "fireClock":"four-spot-cabinet",
++     "hazardSpriteClock":"cabinet",
+      "exactCollision":{"rimNativePx":8,"partyClearance":[-8,-8,16,16]},
+      "walls":[{"reference":"exit","column":36,"columns":12,"height":18,"slope":1}],
+      "exit":{"targetRoom":1,"entrance":"HallDoor","screenX":368,"screenOriginX":96,"rawY":80,"clearTicks":96,"holdTicks":32}},

@@ -1,0 +1,322 @@
+diff --git a/xbox/arcade-enhanced/room_balloons.py b/xbox/arcade-enhanced/room_balloons.py
+--- /dev/null
++++ b/xbox/arcade-enhanced/room_balloons.py
+@@ -0,0 +1,167 @@
++"""Build a pre-boss fixed-layer caption from the owner's cabinet tiles, not a
++screen grab, a substituted typeface, or a copy of the actor underneath it.
++Only the code and structural timing belong in the project.
++"""
++from PIL import Image
++
++RECORDS = 0x030350
++LINE_FIELDS = 5
++SCHEMA = "arcade-fixed-caption-v1"
++
++
++def _first_bubble(capture, spec):
++    """Find the room's first visible balloon and its preceding music latch."""
++    in_room = (r for r in capture.rows if int(r["area"]) == spec["area"] and int(r["drill_step"]) == 0)
++    score = None
++    for r in in_room:
++        board = int(r["board_frame"])
++        if score is None and int(r["last_sound_latch"]) == spec["entryCue"]:
++            score = board
++        if score is None or int(r["balloon_time"]) == 0:
++            continue
++        if board != score + spec["opensAt"]:
++            raise ValueError("Unexpected first pre-boss fixed-layer balloon onset")
++        by = capture.by_board
++        hold = spec["holdTicks"]
++        if (int(by[board - 1]["balloon_time"]) != 0 or
++              any(int(by[board + k]["balloon_time"]) != hold - k for k in range(hold + 1)) or
++              int(by[board + spec["voiceDelay"]]["last_sound_latch"]) != spec["voiceCue"]):
++            raise ValueError("Caption and following speech do not match their cabinet witness")
++        return board
++    raise ValueError("Missing pre-boss fixed-layer caption witness")
++
++
++def _shape(program, tiles, graphics, spec):
++    adr = RECORDS + spec["lineOffset"]
++    cue, base, attr, width_m1, hold = program.take(adr, LINE_FIELDS)
++    if (cue != spec["voiceCue"] or hold != spec["holdTicks"] or
++        (attr >> 2 & 3) != 3 or not 1 <= width_m1 < 16):
++        raise ValueError("Unexpected fixed-layer speech record")
++    # The narrow-bubble writer selects character bank 2 for fixed-layer bank
++    # slot 3. Row codes progress in sixteen-tile strips, not in packed rows.
++    bank = 2
++    mapped = (attr & 0xf3) | ((bank & 3) << 2)
++    hi = ((mapped & 3) << 8) | ((mapped & 16) << 6) | ((mapped & 12) << 9) | ((bank >> 2) << 13)
++    rows = []
++    for ty in range(4):
++        row = []
++        for tx in range(width_m1 + 1):
++            index = hi | ((base + 16*ty + tx) & 255)
++            if index*32 + 32 > len(tiles):
++                raise ValueError("Fixed-layer speech tile missing from the owner's set")
++            row.append(graphics.tile_pens(tiles, index))
++        rows.append(row)
++    return rows, (attr >> 5) * 16
++
++
++def _rgba(rows, swatch, colors, tile_flip):
++    w, h = len(rows[0]) * 8, len(rows) * 8
++    out = Image.new("RGBA",(w,h))
++    pixels = []
++    for y in range(h):
++        py = 7 - y%8 if tile_flip else y%8
++        for x in range(w):
++            pen = rows[y//8][x//8][py][x%8]
++            pixels.append((*colors[swatch + pen],255) if pen else (0,0,0,0))
++    out.putdata(pixels)
++    if out.getbbox() is None:
++        raise ValueError("The original fixed-layer caption decoded blank")
++    return out
++
++
++def _matches(tile_frame, img, x, y):
++    if not 0 <= x <= tile_frame.width - img.width or not 0 <= y <= tile_frame.height - img.height:
++        return False
++    view = tile_frame.crop((x,y,x+img.width,y+img.height)).convert("RGB")
++    # Transparent pen zero still contains a live, moving room in the
++    # witness. Do not transfer any of that background or demand it match.
++    return all(not src[3] or src[:3] == actual
++               for src,actual in zip(img.getdata(),view.getdata()))
++
++
++def author_callout(art, program, tiles, graphics, captures, spec):
++    if spec["layout"] != "fixed-right-narrow" or len(captures) < 2:
++        raise ValueError("This authoring path needs two original fixed-layer room entries")
++    rows, swatch = _shape(program,tiles,graphics,spec)
++    verified = None
++    witness_x = set()
++    for cap in captures:
++        frame = _first_bubble(cap,spec)
++        # The room calls say_help_me *before* April's per-tick pace
++        # and scroll update. The post-update row can be a tile off.
++        actor = cap.actor(frame-1,spec["slot"])
++        if not actor or not int(actor["flags"]) & 1:
++            raise ValueError("Missing original speaker at the balloon's screen latch")
++        # The cabinet quantizes the speaker's *live* X only on the entry
++        # frame. Its fixed-layer balloon then stays still until expiry.
++        xx = max(0, ((int(actor["screen_x_raw"]) - 48)//8)*8 - 96)
++        yy = 64 - 16  # original row 8, below the 16-line bezel
++        witness_x.add(xx)
++        frame_image, colors = cap.picture(frame,"tile"), cap.colors(frame)
++        candidates = [_rgba(rows,swatch,colors,flip) for flip in (False,True)]
++        matches = {c.tobytes():c for c in candidates if _matches(frame_image,c,xx,yy)}
++        if len(matches) != 1:
++            raise ValueError("Caption pixels do not uniquely match the original fixed-layer window")
++        found = next(iter(matches.values()))
++        if verified is not None and verified.tobytes() != found.tobytes():
++            raise ValueError("The independent room entries disagree about the original lettering")
++        verified = found
++    if len(witness_x) < 2:
++        raise ValueError("Need two distinct original views to witness the speech anchor")
++    name, sha = art.image(verified)
++    return {"schema":SCHEMA, "file":name, "sha256":sha,
++            "size":list(verified.size), "opensAt":spec["opensAt"], "holdTicks":spec["holdTicks"]}
++
++
++def prepare_callouts(manifest, spec, areas, output):
++    import json
++    import numpy as np
++    from cinematics import _file_for, TICK
++    from pack_anims import pack_set
++
++    metadata = json.loads(manifest.read_text(encoding="utf8")).get("roomBalloons", {})
++    expected = spec.get("roomBalloons", {})
++    if set(metadata) != set(expected):
++        raise ValueError("Missing separately witnessed original pre-boss speech picture")
++    result = {}
++    for key,cue in expected.items():
++        m = metadata[key]
++        if (m.get("schema") != SCHEMA or m.get("opensAt") != cue["opensAt"]
++                or m.get("holdTicks") != cue["holdTicks"] or not key.isascii() or not key.isalnum()):
++            raise ValueError("Room speech manifest does not match stage data")
++        area = next(a for a in areas if a["id"] == cue["area"])
++        residents = [s for s in area["section"]["occupants"] if s["name"] == cue["speaker"]]
++        if len(residents) != 1 or cue["layout"] != "fixed-right-narrow":
++            raise ValueError("The authored window speaker is missing or ambiguous")
++        with Image.open(_file_for(manifest.parent,m)) as im:
++            if im.mode != "RGBA" or list(im.size) != m.get("size") or not 8 <= im.width <= 128 or im.height != 32:
++                raise ValueError("Invalid fixed-layer caption texture")
++            pixels = np.array(im)
++        # Generic native fixed-camera cast, with no blocking/KO/takeover.
++        # No voice bank is required to show the original words.
++        w,h = pixels.shape[1],pixels.shape[0]
++        path = f"arc89/cine/{key}.anm"
++        fr = dict(tex=0,rect=[0,0,w,h],pos=[0,0],duration=TICK,
++                  attack=[],vulnerable=[],anchors=[],messages=[],freezable=False)
++        bank={"Caption":pixels}
++        doc=dict(source="Arcade/FixedCaption", textures=list(bank), baseTextureCount=1,
++                 palette=None, animations=[dict(name="Hold",cycleOnLastFrame=True,
++                                               freezeOnAllowedFrames=False,frames=[fr])])
++        pack_set(doc,"",str(output),path,{},texture_loader=bank.__getitem__)
++        scale = area["scale"]
++        anchor = (residents[0]["screenX"] - 96)*scale
++        upper = (cue["fixedBoardY"] - area["cropTop"])*scale
++        cast = {"@kind":2,"@animSet":path,"StartVisible":False,"StartAnimation":"Hold","Scale":scale}
++        def wait(t):
++            return {"@kind":0,"@cast":-1,"@targetCast":-1,"@flag":True,"Duration":t*TICK,"IsBlocking":True}
++        def show(on):
++            return {"@kind":4,"@cast":0,"@targetCast":-1,"@flag":on}
++        # Shared action 28 latches the atlas in camera space once, snapping
++        # the speaker anchor to the cabinet grid without touching any actor.
++        pin = {"@kind":28,"@cast":0,"@targetCast":-1,
++               "@pos":[anchor,upper,cue["anchorLead"]*scale],
++               "Shake":[cue["grid"]*scale,cue["leftClamp"]*scale]}
++        result[key] = {"casts":[cast], "overlay":3, "takeover":False,
++                       "actions":[wait(0),wait(cue["opensAt"]),pin,show(True),
++                                  wait(cue["opensAt"]+cue["holdTicks"]),show(False)]}
++    return result
+diff --git a/xbox/arcade-enhanced/author_storyboards.py b/xbox/arcade-enhanced/author_storyboards.py
+--- a/xbox/arcade-enhanced/author_storyboards.py
++++ b/xbox/arcade-enhanced/author_storyboards.py
+@@ -265,8 +265,14 @@
+             records[key]["castPolicy"]=CAST_SCHEMA
+         if key=="arrival":
+             records[key]["bossCueTick"]=clock[key]["bossMusicTick"]
++    # This is a separate nonblocking room presentation, not a captured
++    # playthrough or a layer attached to the player's choice of hero.
++    from room_balloons import author_callout
++    tiles = gfx.tiles_for_chips(rom.build_tiles(owns))
++    room_pictures = {key:author_callout(art,program,tiles,gfx,(arrival,escape),rule)
++                     for key,rule in spec["roomBalloons"].items()}
+     (args.output/"cinematic-manifest.json").write_text(json.dumps({
+-        "variant":spec["variant"],"provenance":"owner-world-x-board-trace","scenes":records},
++        "variant":spec["variant"],"provenance":"owner-world-x-board-trace","scenes":records,"roomBalloons":room_pictures},
+         indent=2)+"\n",encoding="utf8")
+ 
+ 
+diff --git a/xbox/arcade-enhanced/import_scene1.py b/xbox/arcade-enhanced/import_scene1.py
+--- a/xbox/arcade-enhanced/import_scene1.py
++++ b/xbox/arcade-enhanced/import_scene1.py
+@@ -51,6 +51,8 @@
+     objects = lv["objects"]
+     names = {"intro":"ArcadeIntro","arrival":"ArcadeArrival","escape":"ArcadeEscape",
+              "hallVoice":"ArcadeHallVoice","aprilVoice":"ArcadeAprilVoice"}
++
++    names.update({key:rule["name"] for key,rule in spec.get("roomBalloons",{}).items()})
+ 
+     def wait_until(tick):
+         return {"@kind":0,"@cast":-1,"@targetCast":-1,"Duration":tick*TICK,"@flag":True,"IsBlocking":True}
+@@ -124,6 +126,9 @@
+                 cinema_object("aprilVoice",True)
+         elif "intro" in lv["cinemas"]:
+             cinema_object("intro", True)
++        for key, rule in spec.get("roomBalloons",{}).items():
++            if rule["area"] == section_id and key in lv["cinemas"]:
++                cinema_object(key,True)
+         gates, mapped = [], 0
+         for rec in a["spawns"]:
+             kind = f"{rec.kind:02x}"
+@@ -452,6 +457,9 @@
+             for key, scene in read_manifest(args.cinematic_manifest,spec["variant"]).items():
+                 cinema[key] = prepare_scene(key,scene,args.cinematic_manifest.parent,tmp,tracks,spec["cabinetStoryTime"],budget,native_spawn)
+         complete_cinema = bool(cinema)
++        if args.cinematic_manifest:
++            from room_balloons import prepare_callouts
++            cinema.update(prepare_callouts(args.cinematic_manifest,spec,areas,tmp))
+         lv, report = create_level(native.minimal_catalog(),spec,areas,cinema,voices)
+         if complete_cinema:
+             report["remainingStoryboardBudget"] = budget
+diff --git a/xbox/arcade-enhanced/scene1.json b/xbox/arcade-enhanced/scene1.json
+--- a/xbox/arcade-enhanced/scene1.json
++++ b/xbox/arcade-enhanced/scene1.json
+@@ -16,6 +16,11 @@
+               {"reference":"exit","column":52,"columns":8,"height":19,"slope":1}]}
+   ],
+   "boss":{"area":1,"actor":"Rocksteady","drillScroll":160,"drillXQ8":120575,"actorBoardX":360,"actorBoardY":108,"screenOriginX":96,"rumbleTicks":192,"exitWaitTicks":32},
++  "roomBalloons":{
++    "aprilHelp":{"area":1,"name":"ArcadeAprilBalloon","clock":"apartment-entry","entryCue":104,"voiceCue":193,"voiceDelay":1,
++       "opensAt":49,"holdTicks":64,"layout":"fixed-right-narrow","slot":47,"lineOffset":45,
++       "speaker":"AprilAtWindow","anchorLead":-48,"fixedBoardY":64,"grid":8,"leftClamp":0}
++  },
+   "roomAudioTimelines":{
+     "hallVoice":{"area":0,"clock":"hall-clear-hold","endTick":96,
+       "events":[{"at":32,"voice":"ba"},{"at":32,"fadeTicks":64}]},
+diff --git a/xbox/patches/arcade-enhanced.patch b/xbox/patches/arcade-enhanced.patch
+--- a/xbox/patches/arcade-enhanced.patch
++++ b/xbox/patches/arcade-enhanced.patch
+@@ -605,3 +605,29 @@
+ -		const SceneObject* o = s->objects[i];
+ +		const SceneObject* o = exclusive ? &exclusive->proxy.obj : s->objects[i];
+  		if (!o->active)
++--- a/include/level_format.h
+++++ b/include/level_format.h
++@@ -82,2 +82,3 @@
++ 	CS_SURVIVAL_SPAWN_IN, CS_SURVIVAL_GENERATE_PORTALS, CS_WAIT_ANIMATION_FINISH,
+++	CS_PIN_SCREEN_CAPTION, // bind an animation to a quantized camera-space anchor, once (28)
++ };
++--- a/source/cutscene.c
+++++ b/source/cutscene.c
++@@ -499,2 +499,17 @@
+++	case CS_PIN_SCREEN_CAPTION: {
+++		// A fixed-layer caption samples its speaker position at onset,
+++		// then stays on screen irrespective of later camera/actor motion.
+++		// pos: world anchor x/y, signed label offset x; shake: grid, left bound.
+++		if (!cast || cast->data->kind != CS_CAST_ANIMATION || !s->camera ||
+++		    cp->data->renderedAsOverlay != 3)
+++			break;
+++		const float grid = a->shake[0];
+++		if (!isfinite(grid) || grid <= 0.0f)
+++			break;
+++		float x = floorf((a->pos[0] - s->camera->x + a->pos[2]) / grid) * grid;
+++		setCastPosition(cp, cast, (Vec3){fmaxf(a->shake[1], x),
+++		                          a->pos[1] - s->camera->y, 0});
+++		break;
+++	}
++ 	case CS_SET_VISIBILITY:
++ 		if (cast)
+diff --git a/xbox/arcade-enhanced/FIDELITY.md b/xbox/arcade-enhanced/FIDELITY.md
+--- a/xbox/arcade-enhanced/FIDELITY.md
++++ b/xbox/arcade-enhanced/FIDELITY.md
+@@ -4,8 +4,8 @@
+ 
+ | Beat | Donor evidence | Native SR integration status |
+ |---|---|---|
+-| Rooftop prologue | scenes/intro.c: start_intro and intro_rooftop open the rooftop picture with Splinter and four Turtles looking toward the burning building. The donor’s label for one sprite is misleading: the observed opening sprite is Splinter. In the 0x100 countdown the original speech balloons occur at 0xD0 and 0x70; title sample 0x7D at 0x90. scenes/game.c permits a button skip after 0xB4 ticks. | Unskipped original reference captured. Private input manifest separates exact tile/speech art and Splinter from native SR actor positions; score renders original overlapping speech/music. No stock SR Story movie substituted. Native appearance, skip and handoff need their own validation. |
+-| Climb, burning roof, title | intro_climb_start/intro_climb: low-angle building, four climb poses rise 8 px per applicable frame. intro_roof_start/intro_roof_land: staggered descent, land and run-off; fire/smoke has its own three-frame cycle, one change every eight ticks. The area title follows before control. | Original board panel frames and cabinet fire are present in the prepared private art; native hero paths interpolate verified positions, then pass control at the original room cue. No stock SR Episode 2 card. Native handoff and timing remain unverified. |
++| Rooftop prologue | scenes/intro.c: start_intro and intro_rooftop open the rooftop picture with Splinter and four Turtles looking toward the burning building. The donor’s label for one sprite is misleading: the observed opening sprite is Splinter. In the 0x100 countdown the original speech balloons occur at 0xD0 and 0x70; title sample 0x7D at 0x90. scenes/game.c gates a new cabinet action-button press for the title card, not a direct jump to play. | Source now uses separate visible original sprite and tile planes for the four Turtles and Splinter. Only SR gameplay-seat references exist before handoff, and their sprites/HUD aren’t presented. The previous media is not evidence for this source revision. |
++| Climb, burning roof, title | intro_climb_start/intro_climb: low-angle building, four climb poses rise 8 px per applicable frame. intro_roof_start/intro_roof_land: staggered descent, land and run-off; fire/smoke has its own three-frame cycle, one change every eight ticks. The area title follows before control. | Original panels, exact visible poses and the original title card share the cabinet scene clock. Normal SR control is authored for tick 884. Smooth playback, the clock and handoff are unverified; the timed skip remains unwired. |
+ | Hall and arcade fire | stage/layers.c sets floor row 18, a 12-column diagonal wall from column 36 at scroll 960. stage/fire.c uses four spots with eight frames each and a half-height third row. | Separate hall with authored floor/wall mask, actor roles and ordered encounters. Native decor fires have all eight authored visual states and four phases. Physical collision for the reported 0:18 case remains unverified. |
+ | Floor flame, debris, four balls | Harmless 0x3E scenery has three flame sizes. Each has one zero-duration sprite frame in the four-player World X tables, distinct from animated tile fire. 0x47 falls at the proximity/screen threshold and burns harmlessly after landing. 0x63 emits four balls at the entries of the table 0x00F938 (3→0). | Draft restores all three source floor-flame art variants as harmless, depth-sorted scenery (seven placements in the hall); visible tile fire remains animated. Locally imported cabinet sprite cycles replace the SR art stand-ins: debris 3×2-tick falling frames, 3×4-tick burning frames for the landing transition; balls use their eight one-tick frames. Four camera thresholds corrected to the board right-edge calculation (320, 256, 208, 160 in threshold order); they activate on camera scroll without inserting combat locks. A reusable native hazard trigger requests hero proximity for debris until the camera is almost past; landing turns it harmless. Ball settings use the donor’s drop speed (4.5 px/tick), 48 px launch height, +4 px/tick rebound, +1.875 screen px/tick along each ground axis, and 0.375 px/tick² gravity. The reusable two-phase profile switches from non-damaging drop to moving/damaging bounces. Exact physical response, offscreen/edge handling and impact audio remain unverified; debris uses native gravity rather than borrowing the cabinet integrator. The new generic hazard behaviors are part of the opt-in Xbox Arcade patch only; pinned shared engine source is kept byte-for-byte. |
+ | Hall clear and exit | stage/area_clear.c: players ready, screen clear, hold scroll for 96 ticks; at count 64 command 0xBA and 0xFE. scenes/area_exits.c: everybody walks toward (0x170,0x50) on the board, hides at the exit and waits 32 ticks. | Native camera lock and 96-tick hold, then door trigger activating a party walk/hold, fade and transfer. Not a seamless art stitch. The first verified BA voice and fade are wired to an independent blocking clear beat before the door. The second observed BA and the doorway’s precise visual mask still need direct comparison. |
+diff --git a/xbox/arcade-enhanced/CINEMATIC-INPUTS.md b/xbox/arcade-enhanced/CINEMATIC-INPUTS.md
+--- a/xbox/arcade-enhanced/CINEMATIC-INPUTS.md
++++ b/xbox/arcade-enhanced/CINEMATIC-INPUTS.md
+@@ -2,7 +2,7 @@
+ 
+ The importer accepts --cinematic-manifest only when the verified owner-side trace covers the same World X set. It expects three scene entries named intro, arrival and escape; partial manifests fail rather than presenting a different cutscene as the arcade's.
+ 
+-Top-level fields: variant (exact text from scene1.json), provenance equal to owner-world-x-board-trace, and scenes. Each scene provides casts, actions, endTick, and may set overlay and cameraTakeover. Set storyboardPlayerOverlay for an opaque camera-relative story panel that should draw its actual selected SR players above the panel in cast order. Player cast positions are world-space native logical units; actor overlays are composed against the taken-over view, not a rescaled global hitbox. All ticks are in original cabinet frames, not host milliseconds. The renderer counts against one absolute scene clock, so native frame rounding cannot accumulate across a sequence of short recorded actions. Exact prologue, drill and escape durations are the verified values in scene1.json. Extract backgrounds without in-game arcade heroes baked into them. Use actual native SR player casts for the selected heroes; keep April, Splinter, pod, Shredder, speech/portraits, and background/fire panels as separate cabinet-driven tracks.
++Top-level fields: variant (exact text from scene1.json), provenance equal to owner-world-x-board-trace, and scenes. Each scene provides casts, actions, endTick, and may set overlay and cameraTakeover. Set storyboardPlayerOverlay for an opaque camera-relative story panel that should draw its actual selected SR players above the panel in cast order. Player cast positions are world-space native logical units; actor overlays are composed against the taken-over view, not a rescaled global hitbox. All ticks are in original cabinet frames, not host milliseconds. The renderer counts against one absolute scene clock, so native frame rounding cannot accumulate across a sequence of short recorded actions. Exact prologue, drill and escape durations are the verified values in scene1.json. In the noninteractive opening, use original synchronized tile and keyed actor planes. Never replace original rooftop/climb/landing sprites with SR hero sprites. Keep the potential SR seats unspawned by the storyboard until control starts in the hall. The older escape draft still uses SR actors and does **not** meet the new rule.
+ 
+ Casts have a short unique id and a kind: player (seat 0 through 3), object (a named native stage object), text (text from the verified script, with optional font and color), or animation (startAnimation plus animations keyed by track name). Each animation has its loop flag and a list of owner-extracted PNG frames. For each frame record its sibling filename, SHA-256, original frame duration in ticks, and optional sprite offset. The source-only importer validates input boundaries and packs each trace into native animation data. No arcade sprite material exists in this repository. The actual private scene manifest uses shared fixed 16px cells and cloned frame references rather than loading PNGs in the Xbox. The packer caps the aggregate padded cinematic sheet area at 1,280 Ki texels (at most 5 MiB RGBA; indexed sheets normally use less) and estimated serialized draw-piece metadata at 2 MiB. Captured original artwork and the native SR actor sheets never share a fake merged frame. Native residency and load performance still need to be measured.
+ 
+@@ -14,10 +14,10 @@
+ 
+ First build these in the cloud only after explicit approval. Inspect the generated native full-stage metadata and playable route before giving anyone a revised XBE. See the end-to-end acceptance list in FIDELITY.md. The manifest and all rendered audio/visual files stay in private staging only.
+ 
+-The new capture_board_intro.c emits private original-board reference frames, phase/cabinet tick markers and per-slot cast origin, pose and timing from the original objects (actors.csv), plus separate sprite-suppressed tile samples for tracing backdrop/fire. For the rooftop use slots 45–48 as the native hero positions and consult slot 44 for the original Splinter sprite. The climb and landing use slots 44–47 instead. Cabinet traces distinguish prologue, hall exit, apartment cameo, drill, and defeat/escape, with frame and native audio IRQ timestamps. No cabinet game code, source-ROM data or captured files are included here. The renderer shows a latched sprite list, so use the reference frames to align the raw object trace by the actual render tick. Do not use rows with tile_only=0 as a sprite-suppressed backdrop. This is a host-only donor tool, not part of the Xbox executable or playtest. The original-only capture ran with explicit approval. The Xbox importer, compile and run each remain unapproved. Tile-authored actors still need masking where present. Full-screen reference frames are not a substitute for a port with native SR heroes. Use the tile/actor references to prepare the scene manifest above, not as fabricated progression.
++The new capture_board_intro.c emits private original-board reference frames, phase/cabinet tick markers and per-slot cast origin, pose and timing from the original objects (actors.csv), plus separate sprite-suppressed tile samples for tracing backdrop/fire. Rooftop slots 45–48 are the original scripted turtles, slot 44 is Splinter, and climb/landing use slots 44–47. Do not use these positions to move SR heroes: rendered cabinet art supplies its actual pose, occlusion and timing. Cabinet traces distinguish prologue, hall exit, apartment cameo, drill, and defeat/escape, with frame and native audio IRQ timestamps. No cabinet game code, source-ROM data or captured files are included here. The renderer shows a latched sprite list, so use the reference frames to align the raw object trace by the actual render tick. Do not use rows with tile_only=0 as a sprite-suppressed backdrop. This is a host-only donor tool, not part of the Xbox executable or playtest. The original-only capture ran with explicit approval. The Xbox importer, compile and run each remain unapproved. Tile-authored actors still need masking where present. Full-screen reference frames are not a substitute for an interactive room with native SR heroes. Use the tile/actor references to prepare the scene manifest above, not as fabricated progression.
+ 
+ The ROM-derived audio encoder still requires FFmpeg and a native DSPADPCM tool (set DSPADPCM to it); building/using that for the Xbox import awaits explicit revision approval. Keep capture-only and import/run approvals distinct.
+ 
+ ## Conversion and launch materials
+ 
+-With verified originals and synchronized palette and cast traces, author_storyboards.py turns the original captures into a private authoring manifest and original PNG inputs. It is not the Xbox importer or an executable test. The prepared three scenes include original balloons and tiles where they are part of the captured prologue, clean isolated pose tracks for Splinter, the drill and Shredder/April, and the original noninteractive painted portrait. The native players move separately through captured positions. Do not ship these as screenshots or bake the cabinet turtles into interactive gameplay. The original timed skip flow and some gameplay-layer balloons are separate future parity work.
++With verified originals and synchronized palette and cast traces, author_storyboards.py turns the original captures into a private authoring manifest and original PNG inputs. It is not the Xbox importer or an executable test. The prepared three scenes include original balloons and tiles where they are part of the captured prologue, clean isolated pose tracks for Splinter, the drill and Shredder/April, and the original noninteractive painted portrait. The original visible sprites own the opening; only the player-selected SR characters enter controllable gameplay. The independent window callout is read from the original fixed-layer tiles and has separate verification metadata. Never bake the cabinet turtles into interactive gameplay. The two-step skip and other room callouts remain separate parity work. See [presentation and input boundaries](PRESENTATION-SCOPE.md).
+diff --git a/xbox/arcade-enhanced/PRESENTATION-SCOPE.md b/xbox/arcade-enhanced/PRESENTATION-SCOPE.md
+--- /dev/null
++++ b/xbox/arcade-enhanced/PRESENTATION-SCOPE.md
+@@ -0,0 +1,9 @@
++# Scene 1 presentation boundaries
++
++**Rooftop, climb, landing, title:** original cabinet performers only. The art authoring source takes just the visible original sprite pixels above the original backdrop, preserving layering and shadows. Native SR portraits and selected player characters don't enter the shot. The gameplay handoff is at the room cue (884 board ticks); it must produce a normally controllable selected hero, not a second hidden demo character.
++
++**April at the window:** an independently witnessed room-entry event. Normal gameplay continues. Two existing cabinet runs put the apartment music latch at frames 911 / 33245; the original fixed-layer words appear at 960 / 33294 (49 ticks later), the voice latches at 961 / 33295, and the bubble clears at 1024 / 33358. At fixed-layer onset the original width is eight 8-pixel cells across, four high. The caption tile writer reads April's X *before* her pace/scroll update. It snaps the label to an 8-cabinet-pixel grid and holds that screen position for its 64-tick life. The two captures place her in different horizontal cells; a single hardcoded screenshot placement is wrong. Data links a resident speaker, offset, lifetime and an independent audio tag. The optional original sound bank is not a requirement for displaying the original words. No playthrough, artwork, sound, ROM or binary is in this checkpoint.
++
++**Skip is not complete.** Original game.c separates the rooftop prologue skip from the scene-title wait. After the rooftop timer expires and the palette transition finishes, a rising edge on either cabinet action button in any seat cuts *to the title card*, with the authored sound-stop command. It doesn't jump straight to gameplay. The title starts a fresh 180-tick counter; an action may shorten it only after the decremented counter drops below 140; otherwise it counts out. A held button is not a second press. The available natural-play trace records the visible card and room handoff but not the title-loader/wait substep or palette-busy ramp. Do not present an estimated timestamp or a Start-to-skip-to-player shortcut as arcade behavior.
++
++**Verification:** all changes here are source-level. The stored private arcade recordings are reference evidence, not evidence that this Xbox program played these frames. The corrected speech tiles, camera-latched placement, onset/clear and pad control must be observed together in legitimate future gameplay. A captured prior build, a pass in another route, the late-scene SR player substitution or the stopped Rocksteady candidate does not establish success.

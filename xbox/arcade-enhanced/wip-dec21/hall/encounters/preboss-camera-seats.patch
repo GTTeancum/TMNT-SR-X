@@ -1,0 +1,179 @@
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/right_hold.h
+@@ -0,0 +1,10 @@
++/* One explicitly bound, ordinary horizontal gameplay camera. */
++#ifndef ARC89_RIGHT_HOLD_H
++#define ARC89_RIGHT_HOLD_H
++#include "../../../source/camera.h"
++bool arcHallCameraBind(StageCamera *,unsigned authored_terminal_x);
++void arcHallCameraHold(StageCamera *,bool rightward);
++void arcHallCameraUnbind(StageCamera *);
++void arcHallCameraLimitDestination(StageCamera *);
++float arcHallCameraLimitPosition(StageCamera *,float requested_x);
++#endif
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/right_hold.c
+@@ -0,0 +1,43 @@
++#include "right_hold.h"
++#include <stddef.h>
++static StageCamera *owner;
++static float terminal;
++static bool latched;
++bool arcHallCameraBind(StageCamera *c,unsigned end)
++{
++    /* This hall is authored with two horizontal center points. A multi-
++       segment, vertical, backwards or transplanted camera isn't this scope. */
++    if(!c || owner || !end || end>32767 || c->waypointCount!=2 ||
++       c->waypoints[0][0]!=(float)CAMERA_FRAME_W/2 ||
++       c->waypoints[1][0]!=(float)end+(float)CAMERA_FRAME_W/2 ||
++       c->waypoints[0][1]!=c->waypoints[1][1] ||
++       c->mapW!=(float)(end+CAMERA_FRAME_W)) return false;
++    terminal=(float)end;owner=c;latched=false;return true;
++}
++void arcHallCameraHold(StageCamera *c,bool hold)
++{
++    if(c&&c==owner) latched=hold;
++}
++void arcHallCameraUnbind(StageCamera *c)
++{
++    if(c&&c==owner){owner=NULL;latched=false;terminal=0;}
++}
++static bool limited(StageCamera *c){return c && c==owner && latched && !c->takenOver;}
++void arcHallCameraLimitDestination(StageCamera *c)
++{
++    if(!limited(c)) return;
++    /* Do not let the SR camera's acceleration and path/drag integrators
++       advance invisibly during a hold and cause a jump when it releases. */
++    float cap=c->x/terminal;
++    if(cap<0) cap=0;
++    if(cap>1) cap=1;
++    if(c->destX>c->x) c->destX=c->x;
++    if(c->pathRatio>cap) c->pathRatio=cap;
++    if(c->dragRatio>cap) {c->dragRatio=cap;c->dragSegment=0;}
++    if(c->pathSpeed>0) c->pathSpeed=0;
++    if(c->speedX>0) c->speedX=0;
++}
++float arcHallCameraLimitPosition(StageCamera *c,float x)
++{
++    return limited(c)&&x>c->x ? c->x : x;
++}
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/normal-hall-camera-seat.patch
+@@ -0,0 +1,54 @@
++--- a/source/camera.c
+++++ b/source/camera.c
++@@ -1,4 +1,7 @@
++ #include "camera.h"
+++#ifdef TMNX_ARCADE_HALL
+++#include "../xbox/arcade-enhanced/encounters/right_hold.h"
+++#endif
++ 
++ #include <math.h>
++ #include <string.h>
++@@ -32,6 +35,9 @@
++ 			y = py;
++ 	}
++ 	float maxX = fmaxf(0.0f, c->mapW - CAMERA_FRAME_W), maxY = fmaxf(0.0f, c->mapH - CAMERA_FRAME_H);
+++#ifdef TMNX_ARCADE_HALL
+++	x = arcHallCameraLimitPosition(c,x);
+++#endif
++ 	c->x = clampf(x, 0.0f, maxX);
++ 	c->y = clampf(y, 0.0f, maxY);
++ }
++@@ -208,6 +214,9 @@
++ 		return;
++ 	}
++ 	updateDestination(c, dt, c->forceReset);
+++#ifdef TMNX_ARCADE_HALL
+++	arcHallCameraLimitDestination(c);
+++#endif
++ 	if (c->forceReset || dt == 0) {
++ 		setPosition(c, c->destX, c->destY);
++ 		c->forceReset = false;
++--- a/xbox/compat/tmnx-coop-game.inl
+++++ b/xbox/compat/tmnx-coop-game.inl
++@@ -30,6 +30,21 @@
++ } gCoop;
++ 
++ static bool coopActive(void) { return gCoop.party.count > 1; }
+++#ifdef TMNX_ARCADE_HALL
+++/* Report the actual participants separately from their current actor state.
+++   A joined seat temporarily missing its actor must not be deemed ready. */
+++bool arcHallXboxGameplaySeats(const Scene* s,unsigned* mask)
+++{
+++    if(!s || !mask) return false;
+++    if(coopActive()) {
+++        if(gCoop.party.count>4 || gCoop.inScene>15 ||
+++           s->localPlayerCount!=gCoop.party.count ||
+++           gCoop.inScene>>gCoop.party.count) return false;
+++        *mask=gCoop.inScene;
+++    } else *mask=gPlayerIn?1u:0u;
+++    return true;
+++}
+++#endif
++ static Player* coopPlayer(unsigned id) { return id ? &gCoop.extra[id - 1] : &gPlayer; }
++ static int coopId(const Player* p)
++ {
+--- a/xbox/arcade-enhanced/encounters/hall_assets.py
++++ b/xbox/arcade-enhanced/encounters/hall_assets.py
+@@ -41,3 +41,22 @@
+     return {"arc89/hall/rows.bin":assemble_hall_schedule(program,area,view,timings,bindings),
+             "arc89/hall/pools.bin":assemble_hall_pools(program),
+             "arc89/hall/rules.bin":assemble_hall_profile(area,view,handoff)}
++
++
++def write_hall_assets(context,area,spec,byOrdinal):
++    """All bytes assembled in memory before one write. The caller owns a
++    *fresh private staging root*, never stock assets or an existing release."""
++    from pathlib import Path
++    handoff=context.get("hall_handoff")
++    if not isinstance(handoff,GameplayHandoff):
++        raise ValueError("Missing first-playable hallway difficulty/clock handoff; cannot assume defaults")
++    files=assemble_hall_files(context["program"],area,spec["view"],
++        spec["roomAudioTimelines"]["hallVoice"],byOrdinal,handoff)
++    new=Path(context["output"])/"arc89"/"hall"
++    if new.exists():
++        raise ValueError("Refusing to replace an existing hall data folder")
++    new.mkdir(parents=True,exist_ok=False)
++    for name,body in files.items():
++        with (new/Path(name).name).open("xb") as f:
++            f.write(body)
++    return tuple(files)
+--- a/xbox/arcade-enhanced/encounters/hall_native.h
++++ b/xbox/arcade-enhanced/encounters/hall_native.h
+@@ -13,6 +13,9 @@
+     const uint8_t *schedule, *pools; size_t schedule_size,pools_size;
+     uint32_t epoch, anchor_scene_serial, last_board_tick;
+     uint16_t board_phase;
++    ArcHallRankClock rank_at_release; /* saved, not restarted at every mount */
++    bool rank_at_release_known;
++    int decline_status; /* fail closed with a useful private reason */
+     ArcNativeSeat seat; /* Xbox scenePlayerById, never a dense list ordinal */
+     bool (*world_advances)(void *,const Scene *);
+     bool (*before)(void *,const Scene *,ArcHallBefore *);
+@@ -34,4 +37,5 @@
+ void arcHallNativePre(Scene *,uint32_t nativeTick);
+ bool arcHallNativePost(Scene *,uint32_t nativeTick,ArcHallEffects *out,unsigned *participating);
+ int arcHallNativeStatus(const Scene *);
++bool arcHallXboxGameplaySeats(const Scene *,unsigned *mask);
+ #endif
+--- a/xbox/arcade-enhanced/encounters/hall_native.c
++++ b/xbox/arcade-enhanced/encounters/hall_native.c
+@@ -52,7 +52,8 @@
+     memset(&h,0,sizeof h);
+     if (!provider(s,area,&h.room)) return config_error(s,ARC_NATIVE_NO_PROVIDER,status);
+     ArcHallNativeRoom *r=&h.room;
+-    if (!r->sender || !r->world_advances || !r->seat || !r->before || !r->after ||
++    if (!r->rank_at_release_known || r->rank_at_release.previous_time_bonus>7 ||
++        !r->sender || !r->world_advances || !r->seat || !r->before || !r->after ||
+         !r->outside_slot || !r->role_supported || !r->right_hold || !r->release_hold ||
+         !arc_read_schedule(r->schedule,r->schedule_size,&h.policy,h.rows,h.poses,ARC_SCROLL_ROWS_MAX) ||
+         !arc_pool_open(&h.bank,r->epoch,r->pools,r->pools_size) ||
+@@ -67,6 +68,7 @@
+         return config_error(s,ARC_NATIVE_MISSING_ROLE,status);
+     /* Disk bytes can now be released by the provider at room close. Native
+        uses only these validated private data tables from this point. */
++    h.director.rank_clock=r->rank_at_release;
+     h.scene=s; h.status=ARC_NATIVE_OK;
+     if (status) *status=ARC_NATIVE_OK;
+     return true;

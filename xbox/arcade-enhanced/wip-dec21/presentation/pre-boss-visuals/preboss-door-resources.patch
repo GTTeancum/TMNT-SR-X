@@ -1,0 +1,200 @@
+diff --git a/xbox/arcade-enhanced/scene1.json b/xbox/arcade-enhanced/scene1.json
+--- a/xbox/arcade-enhanced/scene1.json
++++ b/xbox/arcade-enhanced/scene1.json
+@@ -10,5 +10,6 @@
+      "exactCollision":{"rimNativePx":8,"partyClearance":[-8,-8,16,16]},
+      "walls":[{"reference":"exit","column":36,"columns":12,"height":18,"slope":1}],
+-     "exit":{"targetRoom":1,"entrance":"HallDoor","screenX":368,"screenOriginX":96,"rawY":80,"clearTicks":96,"holdTicks":32}},
++     "exit":{"targetRoom":1,"entrance":"HallDoor","screenX":368,"screenOriginX":96,"rawY":80,"clearTicks":96,"holdTicks":32,
++             "walkSpeedQ8":768,"vanishY":[76,84],"cinematicRoleBySeat":[0,1,2,3]}},
+     {"id":1,"name":"April's apartment","stage":"arc89/apart.stg","spawnBoardX":51,"spawnRawY":88,
+      "floorRow":19,
+diff --git a/xbox/arcade-enhanced/presentation/door_cast.py b/xbox/arcade-enhanced/presentation/door_cast.py
+--- a/xbox/arcade-enhanced/presentation/door_cast.py
++++ b/xbox/arcade-enhanced/presentation/door_cast.py
+@@ -120,4 +120,6 @@
+              shareFramePieces=True,palette=None,animations=clips)
+     pack_set(doc,"",str(output),"arc89/present/exitwalk.anm",{},texture_loader=textures.__getitem__)
++    from .door_profile import write_runtime_profile
++    write_runtime_profile(area,output)
+     path=Path(output)/"arc89"/"present"/"exitwalk.timing"
+     path.parent.mkdir(parents=True,exist_ok=True)
+diff --git a/xbox/arcade-enhanced/presentation/door_profile.py b/xbox/arcade-enhanced/presentation/door_profile.py
+--- a/xbox/arcade-enhanced/presentation/door_profile.py
++++ b/xbox/arcade-enhanced/presentation/door_profile.py
+@@ -12,2 +12,30 @@
+         raise ValueError("Missing original doorway direction values")
+     return angles, quarter
++
++
++def write_runtime_profile(area,output):
++    from pathlib import Path
++    from fractions import Fraction
++    import struct
++    ex=area["section"]["exit"]
++    scale=Fraction(str(area["scale"]))
++    seats=ex["cinematicRoleBySeat"]
++    if sorted(seats)!=[0,1,2,3]:
++        raise ValueError("A cabinet cutscene needs four distinct original seat roles")
++    # The area geometry uses one square-pixel scaling: viewport width 320
++    # board pixels. Save the real stage/terminal origin rather than reproduce
++    # the old native proximity zone's clamping or randomness.
++    board_width=area["visibleBoardWidth"]
++    visible_width=scale*board_width
++    if visible_width.denominator!=1 or not 0<visible_width<=65535 or not 0<board_width<=65535:
++        raise ValueError("Invalid original/target viewport")
++    raw=struct.pack("<4sHHHH4h4H3i4B",b"AEDG",1,0,area["id"],ex["targetRoom"],
++                    ex["screenX"],ex["rawY"],*ex["vanishY"],
++                    ex["walkSpeedQ8"],ex["holdTicks"],int(visible_width),board_width,
++                    area["width"]-int(visible_width),ex["screenOriginX"],
++                    area["groundZeroBoardY"]-area["cropTop"],*seats)
++    dest=Path(output)/"arc89"/"present"/"exitwalk.room"
++    dest.parent.mkdir(parents=True,exist_ok=True)
++    with dest.open("xb") as f:
++        f.write(raw)
++
+diff --git a/xbox/arcade-enhanced/import_scene1.py b/xbox/arcade-enhanced/import_scene1.py
+--- a/xbox/arcade-enhanced/import_scene1.py
++++ b/xbox/arcade-enhanced/import_scene1.py
+@@ -343,5 +343,5 @@
+     start_y = program.n(0x0479e6+8*area,4) >> 8
+     a = dict(id=area, width=w, height=h, left=left, ringY=ring, section=section, segments=segs,
+-             spawnBase=spawn0, groundZeroBoardY=start_y, scale=scale, cameraY=cy, cropTop=top, cropBottom=bottom,
++             spawnBase=spawn0, groundZeroBoardY=start_y, scale=scale, visibleBoardWidth=view["visibleBoardWidth"], cameraY=cy, cropTop=top, cropBottom=bottom,
+              arcadeThreshold=threshold, spawns=list(spawn_records(program,area)),
+              fire=list(fire_sequences(program,tiles,graphics,area,left,art.width,
+diff --git a/xbox/arcade-enhanced/presentation/native_door.h b/xbox/arcade-enhanced/presentation/native_door.h
+--- a/xbox/arcade-enhanced/presentation/native_door.h
++++ b/xbox/arcade-enhanced/presentation/native_door.h
+@@ -25,5 +25,6 @@
+     unsigned frames[8], base[8];
+     uint32_t lastUpdate;
+-    bool hasUpdate, armed, transferSent;
++    uint8_t requestedSeats;
++    bool hasUpdate, armed, transferSent, badAdmission;
+ } ArcStageDoor;
+ typedef enum { ARC_DOOR_STAGE_INERT, ARC_DOOR_STAGE_ARMED, ARC_DOOR_STAGE_PRESENTING,
+diff --git a/xbox/arcade-enhanced/presentation/native_door.c b/xbox/arcade-enhanced/presentation/native_door.c
+--- a/xbox/arcade-enhanced/presentation/native_door.c
++++ b/xbox/arcade-enhanced/presentation/native_door.c
+@@ -50,10 +50,14 @@
+ ArcDoorState arcStageDoorReceive(ArcStageDoor* d,Scene* s,const ArcHallEffects* effects,
+                                  unsigned participating) {
+-    if(!d||!s||s!=d->owner||!effects) return ARC_DOOR_STAGE_INERT;
++    if(!d||!s||s!=d->owner) return ARC_DOOR_STAGE_INERT;
+     if(d->transferSent) return ARC_DOOR_STAGE_SWITCHED;
+     if(d->picture.owns) return ARC_DOOR_STAGE_PRESENTING;
+-    if(effects->clear_events&ARC_CLEAR_EXIT) d->armed=true;
++    if(!d->armed && effects && (effects->clear_events&ARC_CLEAR_EXIT)) {
++        d->armed=true;
++        if(!participating || (participating&~15u)) d->badAdmission=true;
++        else d->requestedSeats=(uint8_t)participating;
++    }
+     if(!d->armed) return ARC_DOOR_STAGE_INERT;
+-    if(!participating || (participating&~15u)) return ARC_DOOR_STAGE_INCOMPLETE;
++    if(d->badAdmission || participating!=d->requestedSeats) return ARC_DOOR_STAGE_INCOMPLETE;
+     ArcEPoint feet[4]={{0}};
+     const Player* present[4]={0};
+diff --git a/xbox/arcade-enhanced/presentation/native_door_load.h b/xbox/arcade-enhanced/presentation/native_door_load.h
+new file mode 100644
+--- /dev/null
++++ b/xbox/arcade-enhanced/presentation/native_door_load.h
+@@ -0,0 +1,16 @@
++#ifndef ARC89_NATIVE_DOOR_LOAD_H
++#define ARC89_NATIVE_DOOR_LOAD_H
++#include "native_door.h"
++/* Owned by the ordinary stage scope. Do not move a mounted record. */
++typedef struct {
++    ArcStageDoor door;
++    AnimSet poses;
++    /* Eight clips, maximum 64 frames per clip, 1024 direction and 64
++     * quarter-wave samples and their compact header. Always a bounded borrow. */
++    uint8_t timing[10 + 1024 + 64 + 8*(4+64)];
++    bool loaded;
++} ArcOwnedStageDoor;
++bool arcStageDoorLoad(ArcOwnedStageDoor*,Scene*,int sourceRoom,int roomCount,
++                      const LvlRoomExit* authoredDestination);
++void arcStageDoorUnload(ArcOwnedStageDoor*);
++#endif
+diff --git a/xbox/arcade-enhanced/presentation/native_door_load.c b/xbox/arcade-enhanced/presentation/native_door_load.c
+new file mode 100644
+--- /dev/null
++++ b/xbox/arcade-enhanced/presentation/native_door_load.c
+@@ -0,0 +1,69 @@
++#include "native_door_load.h"
++#include "../../../source/data.h"
++#include "../../../source/anim.h"
++#include <stdio.h>
++#include <string.h>
++
++static unsigned u16(const uint8_t* p) {return (unsigned)p[0]|(unsigned)p[1]<<8;}
++static int s16(const uint8_t* p) {
++    unsigned v=u16(p);return v>=0x8000u?(int)v-65536:(int)v;
++}
++static bool viewCoord(const uint8_t* p,int* out) {
++    unsigned v=(unsigned)p[0]|(unsigned)p[1]<<8|(unsigned)p[2]<<16|(unsigned)p[3]<<24;
++    /* Geometry authored by our stage creator; reject values outside a
++     * useful signed 16-bit coordinate range, no int overflow or truncation. */
++    if(v<=32767u){*out=(int)v;return true;}
++    if(v>=0xffff8000u){*out=-(int)(0xffffffffu-v)-1;return true;}
++    return false;
++}
++static bool smallFile(const char* relative,uint8_t* out,size_t cap,size_t* actual) {
++    char full[256]; dataPath(relative,full,sizeof full);
++    FILE* f=fopen(full,"rb");if(!f) return false;
++    size_t n=fread(out,1,cap,f);int extra=fgetc(f);
++    bool ok=!ferror(f)&&n>0&&extra==EOF;
++    fclose(f);if(ok) *actual=n;return ok;
++}
++static bool readProfile(ArcStageDoorProfile* out,const uint8_t p[44],
++                        int room,int target) {
++    int finalLeft,originX,zeroY;
++    if(memcmp(p,"AEDG",4)||u16(p+4)!=1||u16(p+6)!=0||
++       room<0||target<0||u16(p+8)!=(unsigned)room||u16(p+10)!=(unsigned)target||
++       !viewCoord(p+28,&finalLeft)||!viewCoord(p+32,&originX)||!viewCoord(p+36,&zeroY)||
++       !u16(p+24)||!u16(p+26)) return false;
++    ArcStageDoorProfile q={0};
++    q.route=(ArcEDoor){s16(p+12),s16(p+14),s16(p+16),s16(p+18),
++                         (uint16_t)u16(p+20),(uint16_t)u16(p+22)};
++    q.finalCameraLeft=(float)finalLeft;q.screenOriginX=(float)originX;
++    q.groundZeroMinusCropTop=(float)zeroY;
++    q.scale=(float)u16(p+24)/(float)u16(p+26);
++    if(finalLeft<0||q.scale<0.25f||q.scale>8.0f||!q.route.holdTicks||
++       !q.route.speedQ8||q.route.speedQ8>4096||q.route.lowestY>q.route.targetY||
++       q.route.topYExclusive<=q.route.targetY) return false;
++    memcpy(q.cabinetRole,p+40,4);*out=q;return true;
++}
++bool arcStageDoorLoad(ArcOwnedStageDoor* pack,Scene* s,int sourceRoom,int roomCount,
++                      const LvlRoomExit* exit) {
++    /* Metadata uses the same mounted root as normal game data. Read only
++     * fixed bounds rather than allocate from a reported file size at startup. */
++    if(!pack||pack->loaded||pack->door.owner||!s||!exit||sourceRoom<0||
++       sourceRoom>=roomCount||exit->targetRoom==sourceRoom) return false;
++    uint8_t room[44];size_t bytes=0;
++    ArcStageDoorProfile profile;
++    if(!smallFile("arc89/present/exitwalk.room",room,sizeof room,&bytes)||bytes!=sizeof room||
++       !readProfile(&profile,room,sourceRoom,exit->targetRoom)||
++       !smallFile("arc89/present/exitwalk.timing",pack->timing,sizeof pack->timing,&bytes))
++        return false;
++    /* Use the ordinary eager native animation/sheet loader. A lazy sheet
++     * table existing without its textures does not constitute a playable cast. */
++    if(!animLoad(&pack->poses,"arc89/present/exitwalk.anm",0)) return false;
++    if(!arcStageDoorBind(&pack->door,s,exit,roomCount,&profile,&pack->poses,pack->timing,bytes)) {
++        animFree(&pack->poses);memset(&pack->poses,0,sizeof pack->poses);return false;
++    }
++    pack->loaded=true;return true;
++}
++void arcStageDoorUnload(ArcOwnedStageDoor* pack) {
++    if(!pack) return;
++    arcStageDoorLeave(&pack->door);
++    if(pack->loaded) animFree(&pack->poses);
++    memset(pack,0,sizeof *pack);
++}
+diff --git a/xbox/arcade-enhanced/presentation/NATIVE-DOOR.md b/xbox/arcade-enhanced/presentation/NATIVE-DOOR.md
+--- a/xbox/arcade-enhanced/presentation/NATIVE-DOOR.md
++++ b/xbox/arcade-enhanced/presentation/NATIVE-DOOR.md
+@@ -5,3 +5,3 @@
+ The presenter converts native stage-foot space to board Q8 and back through the hall’s final camera-left, board-origin and floor-zero data. Every visible pose is resolved by native animation name, real strip length and bounded global frame offset, and submitted as a StageActor so the engine can sort it against scenery. Disappeared actors do not fall back to SR art. The original artist’s pose already contains its own appearance; no SR equipment, knockback or shadow is composited over it. Simulation updates advance the sequence, never draws or pause time.
+ 
+-The final board tick calls the first-party stageRoomsCommitAuthoredEgress entry, not the generic proximity exit, its random walk or its extra fixed delay. The ordinary stageRoomsTickAfter / stageRoomsSwitch path does the scene carry and respawn. Current source supplies the binding; the game-loop owner must still mount the private animation bank ahead of first use, submit the hall effects, skip SR input and ordinary player rendering while owned, and release the binding before unloading the room. Nothing in this change has been run, and no Xbox shot of this doorway is claimed.
++The final board tick calls the first-party stageRoomsCommitAuthoredEgress entry, not the generic proximity exit, its random walk or its extra fixed delay. The ordinary stageRoomsTickAfter / stageRoomsSwitch path does the scene carry and respawn. The companion bounded loader owns the native pose sheet and timing for this scene. It checks the authored source/target-room pair, square-pixel scale, fixed terminal projection, four seat roles and animation frame ranges before returning success; unload releases only this presentation. An incomplete admission retains the original seat mask, not a smaller substitute party. The game-loop owner must still call that mount ahead of first use, submit the hall effects, skip SR input and ordinary player rendering while owned, and release the binding before unloading the room. Nothing in this change has been run, and no Xbox shot of this doorway is claimed.

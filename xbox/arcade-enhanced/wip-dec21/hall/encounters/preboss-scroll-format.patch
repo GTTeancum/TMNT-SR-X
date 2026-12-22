@@ -1,0 +1,136 @@
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/scroll_format.h
+@@ -0,0 +1,18 @@
++/* First-party room data: no native structs overlaid on disk bytes. */
++#ifndef ARC89_SCROLL_FORMAT_H
++#define ARC89_SCROLL_FORMAT_H
++#include "scroll_schedule.h"
++#define ARC_SCROLL_ROWS_MAX 512u
++typedef struct {
++    int16_t x, y, height;       /* projected world position; may enter off camera */
++    bool from_left;
++} ArcEntryPose;
++typedef struct {
++    uint16_t count;
++    uint8_t enemy_limits[8];
++    ArcClearRule clear;
++} ArcScrollPolicy;
++/* On error, output tables and policy are unchanged. supply row capacity. */
++bool arc_read_schedule(const uint8_t *bytes, size_t size, ArcScrollPolicy *policy,
++                       ArcScrollRow *rows, ArcEntryPose *poses, size_t capacity);
++#endif
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/scroll_format.c
+@@ -0,0 +1,41 @@
++#include "scroll_format.h"
++#include <string.h>
++
++enum { HEADER = 20, ROW = 14 };
++static uint16_t u16le(const uint8_t *p)
++{
++    return (uint16_t)(p[0] | (uint16_t)p[1] << 8);
++}
++static int16_t s16le(const uint8_t *p)
++{
++    uint16_t n = u16le(p);
++    return (int16_t)(n <= INT16_MAX ? n : (int)n-65536);
++}
++bool arc_read_schedule(const uint8_t *bytes, size_t size, ArcScrollPolicy *out,
++                       ArcScrollRow *rows, ArcEntryPose *poses, size_t capacity)
++{
++    if (!bytes || !out || !rows || !poses || size < HEADER ||
++        memcmp(bytes,"AHS1",4) || u16le(bytes+4)!=1 || bytes[18] || bytes[19])
++        return false;
++    uint16_t count = u16le(bytes+6);
++    if (!count || count>ARC_SCROLL_ROWS_MAX || count>capacity ||
++        size != HEADER + (size_t)count*ROW || !bytes[16] || !bytes[17] ||
++        bytes[17] >= bytes[16])
++        return false;
++    for (size_t i=0;i<count;++i) {
++        const uint8_t *p = bytes+HEADER+i*ROW;
++        if (p[2]>15 || p[3]>3 || u16le(p+4)==UINT16_MAX || p[12]>1 || p[13])
++            return false;
++    }
++    ArcScrollPolicy policy = { .count=count, .clear={bytes[16],bytes[17]} };
++    memcpy(policy.enemy_limits,bytes+8,sizeof policy.enemy_limits);
++    for (size_t i=0;i<count;++i) {
++        const uint8_t *p = bytes+HEADER+i*ROW;
++        rows[i]=(ArcScrollRow){ .frontier=s16le(p), .minimum_rank=p[2],
++                                .pool_group=p[3], .native_token=u16le(p+4) };
++        poses[i]=(ArcEntryPose){ .x=s16le(p+6), .y=s16le(p+8),
++                                 .height=s16le(p+10), .from_left=p[12]!=0 };
++    }
++    *out=policy;
++    return true;
++}
+--- /dev/null
++++ b/xbox/arcade-enhanced/encounters/author_schedule.py
+@@ -0,0 +1,57 @@
++"""Normalize a pre-boss hall schedule supplied by the owner's existing importer.
++
++No template, source bytes, enemy-limit values or media are embedded; this
++writer is opt-in and refuses to manufacture bindings. It is not a build.
++"""
++from fractions import Fraction
++import struct
++
++MAGIC=b"AHS1"
++HEADER=struct.Struct("<4sHH8BBB2x")
++ROW=struct.Struct("<hBBHhhhB1x")
++MAX_ROWS=512
++ENEMY_LIMITS=0x02F67C  # publicly named u8 table in tmnt-port-x 762dec84
++
++
++def _s16(value):
++    if not -32768<=value<=32767:
++        raise ValueError("Coordinate does not fit the scene envelope")
++    return value
++
++
++def assemble_hall_schedule(program, area, view, timings, bindings):
++    """bindings[ordinal] names an explicit native actor/hazard/decor owner.
++    Retain even normally filtered rows: difficulty is evaluated at dispatch.
++    """
++    if area["id"]!=0:
++        raise ValueError("This admission is for the first hallway only")
++    entries=area["spawns"]
++    if not 1<=len(entries)<=MAX_ROWS or set(bindings)!=set(range(len(entries))):
++        raise ValueError("Each source row needs a registered native owner")
++    # Read only already-documented data when the owner prepares the level.
++    caps=[program.n(ENEMY_LIMITS+i,1) for i in range(8)]
++    wait=area["section"]["exit"]["clearTicks"]
++    times={e["at"] for e in timings["events"] if "voice" in e or "fadeTicks" in e}
++    if timings["endTick"]!=wait or len(times)!=1:
++        raise ValueError("The exit cue is not a single authored board tick")
++    cue_remaining=wait-times.pop()
++    if not 0<cue_remaining<wait<=255:
++        raise ValueError("Invalid hall clear timing")
++    scale=Fraction(view["width"],view["visibleBoardWidth"])
++    raw0=area["groundZeroBoardY"]
++    out=bytearray(HEADER.pack(MAGIC,1,len(entries),*caps,wait,cue_remaining))
++    for i,rec in enumerate(entries):
++        token=bindings[i]
++        if isinstance(token,bool) or not isinstance(token,int) or not 0<=token<65535:
++            raise ValueError(f"Missing native object/placement at source ordinal {i}")
++        # Do not snap the entry to an arbitrary arena's +/-30px margin.
++        # SR can materialize at an original off-camera edge. Its normal
++        # collision takes over as the character walks into the playfield.
++        x=_s16(round(scale*area["localObjectX"](rec)))
++        y=_s16(round(scale*(raw0-rec.y-view["visibleBoardTop"])))
++        z=_s16(round(scale*rec.height))
++        # The board compares both X inputs as signed 16-bit pixel quantities.
++        frontier=rec.scroll if rec.scroll<0x8000 else rec.scroll-0x10000
++        out.extend(ROW.pack(_s16(frontier),rec.flags&15,(rec.flags>>4)&3,token,
++                            x,y,z,1 if rec.flags&0x40 else 0))
++    return bytes(out)
+--- a/xbox/arcade-enhanced/import_scene1.py
++++ b/xbox/arcade-enhanced/import_scene1.py
+@@ -341,7 +341,7 @@
+     cy = clamp(round((view["cameraCenterBoardY"]-top)*scale),fh/2,h-fh/2)
+     start_y = program.n(0x0479e6+8*area,4) >> 8
+     a = dict(id=area, width=w, height=h, left=left, ringY=ring, section=section, segments=segs,
+-             spawnBase=spawn0, scale=scale, cameraY=cy, cropTop=top, cropBottom=bottom,
++             spawnBase=spawn0, groundZeroBoardY=start_y, scale=scale, cameraY=cy, cropTop=top, cropBottom=bottom,
+              arcadeThreshold=threshold, spawns=list(spawn_records(program,area)),
+              fire=list(fire_sequences(program,tiles,graphics,area,left,art.width,
+                                       include_source_rect=section.get("fireClock")=="four-spot-cabinet")),

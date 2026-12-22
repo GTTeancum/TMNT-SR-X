@@ -1,0 +1,209 @@
+diff --git a/xbox/arcade-enhanced/author_storyboards.py b/xbox/arcade-enhanced/author_storyboards.py
+--- a/xbox/arcade-enhanced/author_storyboards.py
++++ b/xbox/arcade-enhanced/author_storyboards.py
+@@ -15,6 +15,7 @@
+ from PIL import Image
+ 
+ from arcade_data import ImageData, sprite_frame
++from opening_cast import CAST_SCHEMA, render_opening_planes
+ 
+ HERE=Path(__file__).resolve().parent
+ FIT=270/224
+@@ -215,18 +216,10 @@
+         casts=[]; actions=[]
+         length=clock[key]["frames"]
+         if key=="intro":
+-            panel=[]
+             casts.append(art.cast("Letterbox",black,480))
+-            for t in range(length):
+-                if t>=873:
+-                    art.sample(panel)
+-                else:
+-                    im=capture.picture(start+t,"tile")
+-                    if t>=685:
+-                        im.paste((0,0,0,255),(0,0,320,29)) # native HUD owns its own seats
+-                    art.sample(panel,im)
+-            casts.append(art.cast("Rooftops",panel,FIT))
+-            place_animation(actions,"Rooftops",FIT_X,0)
++            layers, handoff = render_opening_planes(art,capture,start,clock[key],FIT,FIT_X)
++            casts.extend(layers)
++            actions.extend(handoff)
+         if key=="escape":
+             room=[]
+             portrait=[]
+@@ -247,7 +240,7 @@
+             actions.append(event(222,"visible","PortraitMatte",on=True))
+             place_animation(actions,"Portrait",FIT_X,0)
+         prop_roles={
+-            "intro":(("Splinter",44,6,281),),
++            "intro":(),  # Splinter and turtles are already occluded correctly in the original sprite layer.
+             "arrival":(("Ceiling",44,194,604),("Drill",45,194,604),("Pod",46,194,604)),
+             "escape":(("April",47,0,222),("Shredder",48,0,222)),
+         }[key]
+@@ -261,13 +254,15 @@
+             casts.append(art.cast(role,frames,FIT if key=="intro" else PLAY_SCALE))
+             if key=="intro":
+                 place_animation(actions,role,FIT_X,0)
+-        if key in ("intro","escape"):
+-            native_heroes(casts,actions,capture,start,intro=key=="intro")
++        if key=="escape":
++            native_heroes(casts,actions,capture,start,intro=False)
+         if key=="arrival":
+             actions.append(event(2,"shake",ticks=192,shake=[2,1]))
+         actions.sort(key=lambda a:a["tick"])
+         records[key]={"casts":casts,"actions":actions,"endTick":length,"overlay":True,
+-                      "storyboardPlayerOverlay":key!="arrival","cameraTakeover":key!="arrival"}
++                      "storyboardPlayerOverlay":key=="escape","cameraTakeover":key!="arrival"}
++        if key=="intro":
++            records[key]["castPolicy"]=CAST_SCHEMA
+         if key=="arrival":
+             records[key]["bossCueTick"]=clock[key]["bossMusicTick"]
+     (args.output/"cinematic-manifest.json").write_text(json.dumps({
+diff --git a/xbox/arcade-enhanced/cinematics.py b/xbox/arcade-enhanced/cinematics.py
+--- a/xbox/arcade-enhanced/cinematics.py
++++ b/xbox/arcade-enhanced/cinematics.py
+@@ -14,6 +14,7 @@
+ import level_format as lf
+ from pack_anims import pack_set
+ from room_geometry import TICK
++from opening_cast import require_opening_handoff
+ 
+ SCENES = ("intro", "arrival", "escape")
+ CUTSCENE_NAMES = {"intro":"ArcadeIntro", "arrival":"ArcadeArrival", "escape":"ArcadeEscape"}
+@@ -41,6 +42,7 @@
+         raise ValueError("Need a matching, traced intro, arrival and escape manifest")
+     if data.get("provenance") != "owner-world-x-board-trace":
+         raise ValueError("Cinema manifests must come from the verified cabinet set")
++    require_opening_handoff(data["scenes"]["intro"])
+     return data["scenes"]
+ 
+ 
+@@ -185,7 +187,8 @@
+                 raise ValueError("Screen-space teleports are for player storyboard actors only")
+             flags=True
+         if a.get("roomSpawn"):
+-            if key!="intro" or op!="teleport" or cast_id<0 or flags:
++            if (key!="intro" or op not in ("spawn","teleport") or cast_id<0 or flags
++                    or casts[cast_id]["@kind"]!=KINDS["player"]):
+                 raise ValueError("The native stage spawn is an intro-only world position")
+             dest=spawn(casts[cast_id]["PlayerID"])
+         v = {"@kind":OPS[op],"@cast":cast_id,"@targetCast":target_id,"Duration":span*TICK,
+diff --git a/xbox/arcade-enhanced/scene1.json b/xbox/arcade-enhanced/scene1.json
+--- a/xbox/arcade-enhanced/scene1.json
++++ b/xbox/arcade-enhanced/scene1.json
+@@ -32,7 +32,7 @@
+   },
+   "cabinetStoryTime":{
+     "cpuHz":8000000,"cyclesPerFrame":135168,
+-    "intro":{"frames":884,"lastPictureTick":872,"hallMusicTick":884,"climbTick":287,"landingTick":496,"cardTick":685},
++    "intro":{"actorWitnessSteps":[1,3,5],"frames":884,"lastPictureTick":872,"hallMusicTick":884,"climbTick":287,"landingTick":496,"cardTick":685},
+     "arrival":{"frames":606,"rumbleTick":2,"emergeTick":194,"doorTick":543,"bossMusicTick":606},
+     "escape":{"frames":487,"kidnapMusicTick":66,"portraitTick":222,"portraitVoiceTick":247}
+   },
+diff --git a/xbox/arcade-enhanced/opening_cast.py b/xbox/arcade-enhanced/opening_cast.py
+new file mode 100644
+--- /dev/null
++++ b/xbox/arcade-enhanced/opening_cast.py
+@@ -0,0 +1,102 @@
++"""Private stage authoring: keep a noninteractive shot's visible cabinet sprites
++separate from its tile background and from SR's chosen, playable characters.
++No assets, donor addresses or captured frames are contained in this module.
++"""
++from PIL import Image, ImageChops
++
++CAST_SCHEMA = "native-story-planes-v1"
++CAST_ID = "CabinetStoryActors"
++
++
++def sprite_plane(tile, reference):
++    """Return just the visible sprite/composite pixels and viewport origin.
++
++    Compare two *synchronized* cabinet render passes from the same vblank.
++    Use the final reference color, including existing shadows and foreground
++    tile priority. Re-blending an already darkened shadow would darken twice.
++    RGB equality is intentional: if a sprite equals the tile, the correct
++    composite is already there. Nothing here knows the chosen player or ROM.
++    """
++    if tile.size != reference.size or tile.size != (320, 224):
++        raise ValueError("Unmatched cabinet apertures")
++    base, final = tile.convert("RGB"), reference.convert("RGB")
++    dr, dg, db = ImageChops.difference(base, final).split()
++    different = ImageChops.lighter(ImageChops.lighter(dr, dg), db)
++    box = different.getbbox()
++    if box is None:
++        return None, (0, 0)
++    rgba = final.crop(box).convert("RGBA")
++    rgba.putalpha(different.crop(box).point([0] + [255] * 255))
++    return rgba, box[:2]
++
++
++def render_opening_planes(art, capture, start, timing, fit, center_x):
++    """Author native reusable animation layers only while the opening is scripted."""
++    length, card, picture = (timing[k] for k in ("frames", "cardTick", "lastPictureTick"))
++    if not 0 < card <= picture < length:
++        raise ValueError("Invalid cabinet shot and gameplay handoff boundaries")
++    tiles, sprites = [], []
++    # Each original shot must really contain visible sprite-plane data.
++    # This catches accidentally supplying two copies of the tile-only file.
++    pictured_steps = set()
++    for t in range(length):
++        actor, offset, tile = None, (0, 0), None
++        if t <= picture:
++            record = capture.by_board[start+t]
++            if int(record["board_frame"]) != start+t or record["tile_only"] != "1":
++                raise ValueError("Missing synchronized reference/background pair")
++            tile = capture.picture(start+t, "tile")
++            if t < card:
++                actor, offset = sprite_plane(tile, capture.picture(start+t, "full"))
++                if actor is not None:
++                    pictured_steps.add(int(record["cutscene_step"]))
++            else:
++                # Keep the existing room/card framing and mask the donor HUD.
++                tile.paste((0, 0, 0, 255), (0, 0, 320, 29))
++        art.sample(tiles, tile)
++        art.sample(sprites, actor, offset)
++    if not set(timing["actorWitnessSteps"]) <= pictured_steps:
++        raise ValueError("One or more original shots have no visible cabinet cast")
++    # Same spatial transform, separate atlas-backed sprite and tile timelines.
++    casts = [art.cast("Rooftops", tiles, fit), art.cast(CAST_ID, sprites, fit)]
++    actions = [dict(tick=0, op="teleport", cast=c["id"], position=[center_x,0,0]) for c in casts]
++    # A cutscene-start spawner lock owns the room until these actions drain.
++    # On the release tick use SR's normal per-seat spawn routine; no offscreen
++    # substitute players, made-up jump poses, or costume lookup during shots.
++    for seat in range(4):
++        name = f"PlaySeat{seat}"
++        casts.append(dict(id=name, kind="player", seat=seat, visibleOnStart=False))
++        actions.extend((dict(tick=length, op="spawn", cast=name, roomSpawn=True),
++                        dict(tick=length, op="teleport", cast=name, roomSpawn=True),
++                        dict(tick=length, op="collision", cast=name, on=True),
++                        dict(tick=length, op="visible", cast=name, on=True)))
++    return casts, actions
++
++
++def require_opening_handoff(scene):
++    """Reject a legacy mixed-cast manifest *before* writing packed outputs."""
++    if (scene.get("castPolicy") != CAST_SCHEMA or scene.get("storyboardPlayerOverlay")
++            or not scene.get("cameraTakeover") or not scene.get("overlay")):
++        raise ValueError("Opening must show the cabinet cast without a playable-hero overlay")
++    actors = [c for c in scene["casts"] if c.get("id") == CAST_ID and c.get("kind") == "animation"]
++    if len(actors) != 1 or not actors[0].get("visibleOnStart"):
++        raise ValueError("Opening is missing its bespoke cabinet sprite plane")
++    # A named but transparent placeholder is not fidelity. The authoring pass
++    # checks for actual differences, while the consumer checks track duration.
++    plane = actors[0]
++    track = plane["animations"][plane["startAnimation"]]
++    if track.get("loop") or sum(f["ticks"] for f in track["frames"]) != scene["endTick"]:
++        raise ValueError("Opening cast does not cover the complete storyboard")
++    seats = {c["id"]: c for c in scene["casts"] if c.get("kind") == "player"}
++    if (len(seats) != 4 or {c["seat"] for c in seats.values()} != {0,1,2,3}
++            or any(c.get("visibleOnStart") for c in seats.values())):
++        raise ValueError("Expected four hidden gameplay handoff seats")
++    if any(a.get("target") in seats or a.get("op") == "refreshPlayers" for a in scene["actions"]):
++        raise ValueError("Opening cannot use game players as cinematic targets")
++    for seat in seats:
++        seq = [a for a in scene["actions"] if a.get("cast") == seat]
++        if (any(a.get("tick") != scene["endTick"] for a in seq)
++                or [a.get("op") for a in seq] != ["spawn","teleport","collision","visible"]
++                or any(a.get("roomSpawn") is not True for a in seq[:2])
++                or any(a.get("on") is not True for a in seq[2:])):
++            raise ValueError("Selected hero referenced before play or missing full room handoff")

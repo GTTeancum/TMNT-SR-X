@@ -1,0 +1,66 @@
+--- a/xbox/arcade-enhanced/import_scene1.py
++++ b/xbox/arcade-enhanced/import_scene1.py
+@@ -51,11 +51,43 @@
+         return {"@kind":0,"@cast":-1,"@targetCast":-1,"Duration":tick*TICK,"@flag":True,"IsBlocking":True}
+ 
+-    if voices:
+-        for scene, cue, at, end, fade in (("hallVoice","ba",32,96,True),("aprilVoice","c1",60,61,False)):
+-            act = [wait_until(0),wait_until(at),
+-                   {"@kind":13,"@cast":-1,"@targetCast":-1,"@sound":voices[cue]}]
+-            if fade:
+-                act.append({"@kind":15,"@cast":-1,"@targetCast":-1,"Duration":64*TICK})
+-            lv["cinemas"][scene] = {"casts":[],"actions":[*act,wait_until(end)],"overlay":0,"takeover":False}
++    # A room score and a room voice are separate optional assets. A music-only
++    # install must still fade at the end of the hall; a silent install must
++    # not manufacture a sound or dead-time cinema.
++    by_id = {area["id"]:area for area in areas}
++    for scene, timeline in spec["roomAudioTimelines"].items():
++        events = []
++        end = timeline["endTick"]
++        last = -1
++        for event in timeline["events"]:
++            at = event["at"]
++            if not isinstance(at, int) or not 0 <= at <= end or at < last:
++                raise ValueError("Room audio events must be ordered within their own local timeline")
++            last = at
++            if "voice" in event and "fadeTicks" not in event:
++                if not voices or event["voice"] not in voices:
++                    continue
++                action = {"@kind":13,"@sound":voices[event["voice"]]}
++            elif "fadeTicks" in event and "voice" not in event:
++                if not by_id[timeline["area"]].get("music"):
++                    continue
++                fade_ticks = event["fadeTicks"]
++                if not isinstance(fade_ticks, int) or fade_ticks <= 0:
++                    raise ValueError("Room music fade must have positive duration")
++                action = {"@kind":15,"Duration":fade_ticks*TICK}
++            else:
++                raise ValueError("Unknown or ambiguous room audio event")
++            events.append((at,{"@cast":-1,"@targetCast":-1,**action}))
++        if not events:
++            continue
++        act = [wait_until(0)]
++        last = 0
++        for at, action in events:
++            if at != last:
++                act.append(wait_until(at))
++            act.append(action)
++            last = at
++        if end > last:
++            act.append(wait_until(end))
++        lv["cinemas"][scene] = {"casts":[],"actions":act,"overlay":0,"takeover":False}
+ 
+     def cinema_object(key, active):
+--- a/xbox/arcade-enhanced/scene1.json
++++ b/xbox/arcade-enhanced/scene1.json
+@@ -14,4 +14,10 @@
+   ],
+   "boss":{"area":1,"actor":"Rocksteady","drillScroll":160,"drillXQ8":120575,"actorBoardX":360,"actorBoardY":108,"screenOriginX":96,"rumbleTicks":192,"exitWaitTicks":32},
++  "roomAudioTimelines":{
++    "hallVoice":{"area":0,"clock":"hall-clear-hold","endTick":96,
++      "events":[{"at":32,"voice":"ba"},{"at":32,"fadeTicks":64}]},
++    "aprilVoice":{"area":1,"clock":"apartment-entry","endTick":51,
++      "events":[{"at":50,"voice":"c1"}]}
++  },
+   "bankStage":2,
+   "arenaSpacing":216,
