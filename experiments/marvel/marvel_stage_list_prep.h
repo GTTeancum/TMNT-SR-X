@@ -10,9 +10,12 @@ typedef struct {
 } MarvelStageListPrepView;
 
 /* All source rows, same order and borrowed slices, after exact reader EOF.
- * Zero capacity is valid only for a valid empty catalog. On failure out
- * remains unchanged; scratch may have partial rows and must be discarded.
- * Neither scratch nor out may overlap the input or any published view. */
+ * The caller supplies real writable backing for the declared row capacity;
+ * a representable byte extent alone does not prove that backing. Zero
+ * capacity is valid only for a valid empty catalog. On failure out remains
+ * unchanged; scratch may have partial rows and must be discarded. Scratch,
+ * out and any issue record must be mutually disjoint and not overlap the
+ * input or any published view. */
 MarvelCookedStageListResult marvel_stage_list_prepare_view(
     MarvelCookedBytes input, MarvelCookedStageRow *scratch, size_t capacity,
     MarvelStageListPrepView *out, MarvelCookedStageListIssue *issue);

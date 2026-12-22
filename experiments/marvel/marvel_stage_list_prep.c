@@ -1,4 +1,5 @@
 #include "marvel_stage_list_prep.h"
+#include <stdint.h>
 
 typedef struct {
     MarvelCookedStageRow *rows;
@@ -18,7 +19,7 @@ MarvelCookedStageListResult marvel_stage_list_prepare_view(
     MarvelCookedBytes input, MarvelCookedStageRow *scratch, size_t capacity,
     MarvelStageListPrepView *out, MarvelCookedStageListIssue *issue)
 {
-    if (!out || (!scratch && capacity)) {
+    if (!out || (!scratch && capacity) || capacity > SIZE_MAX / sizeof *scratch) {
         if (issue)
             *issue = (MarvelCookedStageListIssue){0};
         return MARVEL_STAGE_LIST_MALFORMED;
