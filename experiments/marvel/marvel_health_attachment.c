@@ -1,5 +1,14 @@
 #include "marvel_health_attachment.h"
 
+/* Both sidecar cells have the same integer type as the output handle.
+   A direct alias cannot receive ownership without corrupting the sidecar. */
+static bool separate_displaced(const MarvelHealthAttachment *attachment,
+                               const MarvelHealthStatIdentity *displaced)
+{
+    return attachment && displaced && displaced != &attachment->installed &&
+           displaced != &attachment->allocation_lifetime;
+}
+
 bool marvel_health_install_default(MarvelHealthAttachment *attachment, uint64_t allocation_lifetime,
                                    MarvelHealthStatIdentity real_default)
 {
@@ -26,7 +35,8 @@ bool marvel_health_replace_with_fixed(MarvelHealthAttachment *attachment, uint64
 {
     MarvelHealthStatIdentity old;
     if (!checked_actor || !binding || binding->actor != checked_actor || !binding->own.seat ||
-        !ops || !ops->construct_fixed_and_reclamp_hp || !ops->release_uninstalled_fixed || !displaced ||
+        !ops || !ops->construct_fixed_and_reclamp_hp || !ops->release_uninstalled_fixed ||
+        !separate_displaced(attachment, displaced) ||
         !marvel_health_read_attachment(attachment, allocation_lifetime, &old))
         return false;
 
@@ -52,8 +62,11 @@ bool marvel_health_replace_with_fixed(MarvelHealthAttachment *attachment, uint64
 bool marvel_health_clear_after_character_uninit(MarvelHealthAttachment *attachment, uint64_t allocation_lifetime,
                                                 MarvelHealthStatIdentity *displaced)
 {
-    if (!marvel_health_read_attachment(attachment, allocation_lifetime, displaced))
+    MarvelHealthStatIdentity old;
+    if (!separate_displaced(attachment, displaced) ||
+        !marvel_health_read_attachment(attachment, allocation_lifetime, &old))
         return false;
     *attachment = (MarvelHealthAttachment){0};
+    *displaced = old;
     return true;
 }

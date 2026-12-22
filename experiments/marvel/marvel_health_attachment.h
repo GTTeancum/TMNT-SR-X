@@ -36,15 +36,19 @@ bool marvel_health_read_attachment(const MarvelHealthAttachment *, uint64_t allo
    even if the observed generation or installed reference changes. The real
    owner must serialize access and exclude reference/generation reuse or an
    undetected change-away-and-back; these local checks do not prove that.
-   Output is separate storage and unchanged on failure. On success displaced is the old
-   installed reference for the provider's lifetime owner. On failure the
+   Displaced must be separate output storage, not either sidecar field; it is
+   unchanged on failure. On success it receives the old installed reference
+   for the provider's lifetime owner. On failure the
    constructor's prior slot HP effects remain; do not replay or roll back. */
 bool marvel_health_replace_with_fixed(MarvelHealthAttachment *, uint64_t allocation_lifetime,
                                       MarvelHeroIdentity checked_actor, const MarvelFixedHeroBinding *,
                                       const MarvelHealthAttachOps *, MarvelHealthStatIdentity *displaced);
 
 /* Call only after genuine Character.Uninit completes. Not at Reset, LoseFocus,
-   Active=false, pooled Unspawn, or removal from scene participant records. */
+   Active=false, pooled Unspawn, or removal from scene participant records.
+   Displaced must be separate output storage, not either sidecar field.
+   On success it receives the old installed reference after the sidecar is
+   cleared. On failure neither output nor sidecar changes. */
 bool marvel_health_clear_after_character_uninit(MarvelHealthAttachment *, uint64_t allocation_lifetime,
                                                 MarvelHealthStatIdentity *displaced);
 
