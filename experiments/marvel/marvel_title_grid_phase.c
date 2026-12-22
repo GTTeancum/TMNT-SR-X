@@ -18,10 +18,9 @@ MarvelCharacterGridResult marvel_title_grid_repair(
     size_t next;
     MarvelCharacterGridResult result = marvel_character_grid_validate(
         v.items, v.count, v.current, &next);
-    if (result == MARVEL_GRID_MOVED) {
-        ops->set_selection(panel, next);
-        ops->update_character_selection(panel);
-    }
+    if (result == MARVEL_GRID_MOVED &&
+        (!ops->set_selection(panel, next) || !ops->update_character_selection(panel)))
+        return MARVEL_GRID_INVALID;
     return result;
 }
 
@@ -48,8 +47,8 @@ bool marvel_title_grid_admitted_input(const MarvelTitleGridOps *ops, void *panel
         v.max_move_distance, v.dot_restriction, &next);
     if (moved == MARVEL_GRID_INVALID)
         return false;
-    if (moved == MARVEL_GRID_MOVED)
-        ops->set_selection(panel, next);
+    if (moved == MARVEL_GRID_MOVED && !ops->set_selection(panel, next))
+        return false;
 
     /* Stock reads actual HasChanged even when this directional call didn't
      * write. A preceding validation may have set it on the real control. */
@@ -57,14 +56,15 @@ bool marvel_title_grid_admitted_input(const MarvelTitleGridOps *ops, void *panel
     if (!ops->selection_changed(panel, &changed))
         return false;
     if (changed) {
-        ops->clear_selection_animation(panel);
-        ops->update_character_selection(panel);
+        if (!ops->clear_selection_animation(panel) ||
+            !ops->update_character_selection(panel))
+            return false;
         MarvelTitlePanelStatus status;
         if (!ops->panel_status(panel, MARVEL_TITLE_STATUS_SELECTION_NOTICE, &status))
             return false;
         if (status.present && status.local && status.has_selection_callback) {
-            ops->emit_selection_change(panel);
-            ops->play_move_cursor_sound(panel);
+            if (!ops->emit_selection_change(panel) || !ops->play_move_cursor_sound(panel))
+                return false;
         }
     }
     bool accepted;
@@ -82,8 +82,9 @@ bool marvel_title_grid_admitted_input(const MarvelTitleGridOps *ops, void *panel
             return false;
         if (status.present && status.local && status.has_confirm_callback &&
             !status.current_lock_latch) {
-            ops->confirm_character(panel, status.selecting_main ? 0u : 1u);
-            ops->update_enabled_characters(panel);
+            if (!ops->confirm_character(panel, status.selecting_main ? 0u : 1u) ||
+                !ops->update_enabled_characters(panel))
+                return false;
         }
         return true;
     }
@@ -91,16 +92,18 @@ bool marvel_title_grid_admitted_input(const MarvelTitleGridOps *ops, void *panel
     if (!ops->menu_cancel(panel, &canceled))
         return false;
     if (canceled) {
-        ops->clear_selection_animation(panel);
+        if (!ops->clear_selection_animation(panel))
+            return false;
         MarvelTitlePanelStatus status;
         if (!ops->panel_status(panel, MARVEL_TITLE_STATUS_CANCEL, &status))
             return false;
         if (status.selecting_main) {
-            if (status.present && !status.local_host)
-                ops->remove_nonhost_participant(panel);
+            if (status.present && !status.local_host && !ops->remove_nonhost_participant(panel))
+                return false;
         } else if (status.present && status.local && status.has_cancel_callback) {
-            ops->cancel_character(panel, status.secondary_used);
-            ops->update_enabled_characters(panel);
+            if (!ops->cancel_character(panel, status.secondary_used) ||
+                !ops->update_enabled_characters(panel))
+                return false;
         }
     }
     return true;

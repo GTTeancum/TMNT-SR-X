@@ -43,24 +43,29 @@ typedef struct {
      * selection, accept and cancel. False ends the visit without fallback. */
     bool (*panel_status)(void *, MarvelTitlePanelStatusSite, MarvelTitlePanelStatus *);
 
+    /* Effect callbacks report completed original synchronous visits,
+     * even a genuine guarded no-op or decline inside the real operation.
+     * False may follow an effect: stop without rollback or replay. */
     /* Real control set_Selection writes index, HasChanged and cursor together. */
-    void (*set_selection)(void *, size_t);
+    bool (*set_selection)(void *, size_t);
     /* True fills the actual HasChanged value, including genuine false. */
     bool (*selection_changed)(void *, bool *has_changed);
-    void (*clear_selection_animation)(void *);
-    void (*update_character_selection)(void *);
-    void (*emit_selection_change)(void *);
-    void (*play_move_cursor_sound)(void *);
+    bool (*clear_selection_animation)(void *);
+    bool (*update_character_selection)(void *);
+    bool (*emit_selection_change)(void *);
+    bool (*play_move_cursor_sound)(void *);
 
     /* Real synchronous owner callbacks; do not replace by stage actor writes. */
-    void (*confirm_character)(void *, unsigned slot);
-    void (*cancel_character)(void *, bool secondary_used);
-    void (*remove_nonhost_participant)(void *);
-    void (*update_enabled_characters)(void *);
+    bool (*confirm_character)(void *, unsigned slot);
+    bool (*cancel_character)(void *, bool secondary_used);
+    bool (*remove_nonhost_participant)(void *);
+    bool (*update_enabled_characters)(void *);
 } MarvelTitleGridOps;
 
 /* After actual per-panel flag rebuild, before FSM input. This does not send
- * SelectionChange or play sound. No assumptions about a missing participant. */
+ * SelectionChange or play sound. No assumptions about a missing participant.
+ * INVALID also includes an incomplete owner write or presentation update;
+ * an attempted repair is not safe to retry or use as an input fallback. */
 MarvelCharacterGridResult marvel_title_grid_repair(
     const MarvelTitleGridOps *, void *panel);
 
