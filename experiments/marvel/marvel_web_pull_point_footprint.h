@@ -75,4 +75,42 @@ static inline bool marvel_web_pull_point_uv_orientation(
     };
     return true;
 }
+
+typedef struct {
+    MarvelWebPointFootprint x, y;
+    MarvelWebPointUVOrientation orientation;
+} MarvelWebPointUVCrop;
+
+/* Recover the exact integral native crop from a positively identified
+ * ordinary point submission. Width/height are the given subtexture
+ * destination extents before unit scale, not inferred from UV length.
+ * A fit and the canonical normalization must both match. No texture
+ * sampling, destination positioning, state or authored-art proof. */
+static inline bool marvel_web_pull_point_uv_crop(
+    float left, float right, float top, float bottom, float scale_x, float scale_y,
+    uint32_t backing_width, uint32_t backing_height,
+    uint32_t sub_width, uint32_t sub_height, MarvelWebPointUVCrop *out)
+{
+    MarvelWebPointUVOrientation orientation;
+    if (!out || !backing_width || !backing_height || backing_width > 1024 ||
+        backing_height > 1024 || (backing_width & (backing_width - 1u)) ||
+        (backing_height & (backing_height - 1u)) || !sub_width || !sub_height ||
+        !marvel_web_pull_point_uv_orientation(left, right, top, bottom,
+                                              scale_x, scale_y, &orientation))
+        return false;
+
+    const float w = (float)backing_width, h = (float)backing_height;
+    const uint32_t u0 = (uint32_t)(left * w), u1 = (uint32_t)(right * w);
+    const uint32_t v0 = (uint32_t)((1.0f - top) * h), v1 = (uint32_t)((1.0f - bottom) * h);
+    /* Check the actual endpoints, not just successful truncation. */
+    if ((float)u0 / w != left || (float)u1 / w != right ||
+        1.0f - (float)v0 / h != top || 1.0f - (float)v1 / h != bottom)
+        return false;
+
+    const uint32_t first_u = u0 < u1 ? u0 : u1, end_u = u0 < u1 ? u1 : u0;
+    if (end_u - first_u != sub_width || v1 < v0 || v1 - v0 != sub_height)
+        return false;
+    *out = (MarvelWebPointUVCrop){{first_u, end_u}, {v0, v1}, orientation};
+    return true;
+}
 #endif
