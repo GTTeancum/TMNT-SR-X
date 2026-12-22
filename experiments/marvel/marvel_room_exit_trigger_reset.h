@@ -126,14 +126,16 @@ typedef struct {
     bool (*read_body_motion)(void *, MarvelSoloBody *, MarvelStockDisplacement **);
 } MarvelRoomExitPositionOps;
 
-/* Trigger.Position adapts only the actual attached body. Finite body XYZ
- * is the shared RigidBody adapter's supported domain. No Enabled gate or
- * direct queue work. Do not retry an incomplete operation after base effects. */
+/* Trigger.Position adapts only the actual attached body. A genuine
+ * absent body completes after base publication without requiring the
+ * position or motion providers used only by the present-body branch.
+ * Finite body XYZ is the shared RigidBody adapter's supported domain.
+ * No Enabled gate or direct queue work. Do not retry an incomplete
+ * operation after base effects. */
 static inline MarvelRoomExitPositionResult marvel_room_exit_trigger_set_position(
     const MarvelRoomExitPositionOps *ops, MarvelRingPoint requested)
 {
-    if (!ops || !ops->set_base_position || !ops->read_body ||
-        !ops->read_owner_position || !ops->read_body_motion)
+    if (!ops || !ops->set_base_position || !ops->read_body)
         return MARVEL_ROOM_EXIT_POSITION_UNAVAILABLE;
     if (!ops->set_base_position(ops->ctx,requested))
         return MARVEL_ROOM_EXIT_POSITION_INCOMPLETE;
@@ -148,8 +150,8 @@ static inline MarvelRoomExitPositionResult marvel_room_exit_trigger_set_position
     MarvelRingPoint effective;
     MarvelStockDisplacement *motion = NULL;
     if (!ops->read_body(ops->ctx,&body) || !body ||
-        !ops->read_owner_position(ops->ctx,&effective) ||
-        !ops->read_body_motion(ops->ctx,body,&motion) ||
+        !ops->read_owner_position || !ops->read_owner_position(ops->ctx,&effective) ||
+        !ops->read_body_motion || !ops->read_body_motion(ops->ctx,body,&motion) ||
         !marvel_stock_rigid_body_set_position(body,motion,effective))
         return MARVEL_ROOM_EXIT_POSITION_INCOMPLETE;
     return MARVEL_ROOM_EXIT_POSITION_COMPLETE;
