@@ -82,10 +82,12 @@ bool marvel_scene_actor_binding(const MarvelSceneParticipants *registry, MarvelS
 bool marvel_scene_body_at(const MarvelSceneParticipants *registry, unsigned ordinal,
                           MarvelSceneBinding *out)
 {
-    if (!registry || !out)
+    if (!registry || !out || registry->count > MARVEL_SCENE_SEATS)
         return false;
     for (unsigned s = 0; s < registry->count; ++s) {
         const MarvelSceneSeat *seat = &registry->seats[s];
+        if (seat->count > MARVEL_SCENE_HEROES_PER_SEAT)
+            return false;
         if (ordinal < seat->count) {
             *out = (MarvelSceneBinding){seat->participant, seat->actor[ordinal], ordinal};
             return true;

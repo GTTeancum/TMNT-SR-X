@@ -44,7 +44,10 @@ MarvelSceneIdentity marvel_scene_actor_at(const MarvelSceneParticipants *registr
                                           MarvelSceneIdentity participant, unsigned hero_index);
 bool marvel_scene_actor_binding(const MarvelSceneParticipants *registry, MarvelSceneIdentity actor,
                                 MarvelSceneBinding *out);
-/* Ordered seat/hero flattening by value. Returns false when ordinal is absent. */
+/* Ordered seat/hero flattening over the actual retained registry. A
+ * seat with no bodies contributes no ordinals. An absent ordinal or an
+ * out-of-capacity count in the scanned prefix leaves output unchanged.
+ * This is an array-bound guard, not proof that the roster was populated. */
 bool marvel_scene_body_at(const MarvelSceneParticipants *registry, unsigned ordinal,
                           MarvelSceneBinding *out);
 /* Actual Scene2d.GetPlayer fallback for this adapter's retained ordered
