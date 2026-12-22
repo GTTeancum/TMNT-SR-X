@@ -37,17 +37,25 @@ static inline bool marvel_prompt_backing_section(const uint8_t *base, size_t siz
     return true;
 }
 
-/* Narrow preflight for a verified generated-palette or direct-color prompt
- * animation set. The caller supplies the same retained blob extent and
- * exact selected frame/variant that will be used by the stock draw.
- * Does not load, bind palettes, draw or prove the lifetime of a receipt. */
-static inline MarvelTeamPromptFrameBacking marvel_team_prompt_frame_backing(
+typedef struct {
+    TanmHeader header;
+    TanmFrameImage image;
+    const uint8_t *pieces, *groups;
+} MarvelFramePieceSpan;
+
+/* Bounded geometry only: caller retains the exact already accepted
+ * immutable native blob and matching parsed view, and supplies the
+ * actual selected native frame/variant, not the requested fallback.
+ * Output must be disjoint from these held inputs. True includes the
+ * canonical empty image; it establishes no sheet residency, piece
+ * material, palette, draw or asset lineage. Pointers remain borrowed. */
+static inline bool marvel_tanm_bound_frame_piece_span(
     const AnimSet *set, size_t verified_blob_size, uint16_t variant, uint32_t frame,
-    MarvelTeamPromptReadSheet read_sheet, void *ctx)
+    MarvelFramePieceSpan *out)
 {
-    if (!set || !set->blob || (const void *)set->hdr != set->blob ||
+    if (!out || !set || !set->blob || (const void *)set->hdr != set->blob ||
         verified_blob_size < sizeof(TanmHeader))
-        return MARVEL_PROMPT_FRAME_UNQUALIFIED;
+        return false;
 
     const uint8_t *base = set->blob;
     TanmHeader h;
@@ -55,7 +63,7 @@ static inline MarvelTeamPromptFrameBacking marvel_team_prompt_frame_backing(
     if (h.magic != TANM_MAGIC || h.version != TANM_VERSION || h.paletteRows != 0 ||
         variant >= h.variantCount || frame >= h.frameCount ||
         h.frameCount > SIZE_MAX / h.variantCount)
-        return MARVEL_PROMPT_FRAME_UNQUALIFIED;
+        return false;
 
     size_t at = sizeof(h);
     const uint8_t *sheets, *palettes=NULL, *groups=NULL, *images, *anims, *frames, *pieces;
@@ -72,16 +80,38 @@ static inline MarvelTeamPromptFrameBacking marvel_team_prompt_frame_backing(
         (const void *)set->sheetNames != sheets || set->palettes != palettes || set->sheetGroups != groups ||
         (const void *)set->frameImages != images || (const void *)set->frames != frames ||
         (const void *)set->anims != anims || (const void *)set->pieces != pieces)
-        return MARVEL_PROMPT_FRAME_UNQUALIFIED;
+        return false;
 
     const size_t image_index = (size_t)variant*h.frameCount + frame;
-    if (image_index > UINT32_MAX) return MARVEL_PROMPT_FRAME_UNQUALIFIED;
+    if (image_index > UINT32_MAX) return false;
     TanmFrameImage image;
     memcpy(&image, images + image_index*sizeof(image), sizeof(image));
+    if (image.pieceFirst == TANM_NONE ? image.pieceCount != 0 :
+        !image.pieceCount || image.pieceFirst >= h.pieceCount ||
+        image.pieceCount > h.pieceCount-image.pieceFirst)
+        return false;
+
+    *out = (MarvelFramePieceSpan){h, image, pieces, groups};
+    return true;
+}
+
+/* Narrow preflight for a verified generated-palette or direct-color prompt
+ * animation set. The caller supplies the same retained blob extent and
+ * exact selected frame/variant that will be used by the stock draw.
+ * Does not load, bind palettes, draw or prove the lifetime of a receipt. */
+static inline MarvelTeamPromptFrameBacking marvel_team_prompt_frame_backing(
+    const AnimSet *set, size_t verified_blob_size, uint16_t variant, uint32_t frame,
+    MarvelTeamPromptReadSheet read_sheet, void *ctx)
+{
+    MarvelFramePieceSpan span;
+    if (!marvel_tanm_bound_frame_piece_span(set, verified_blob_size, variant, frame, &span))
+        return MARVEL_PROMPT_FRAME_UNQUALIFIED;
+    const TanmHeader h = span.header;
+    const TanmFrameImage image = span.image;
+    const uint8_t *pieces = span.pieces, *groups = span.groups;
     if (image.pieceFirst == TANM_NONE)
-        return image.pieceCount ? MARVEL_PROMPT_FRAME_UNQUALIFIED : MARVEL_PROMPT_FRAME_EMPTY;
-    if (!image.pieceCount || image.pieceFirst >= h.pieceCount ||
-        image.pieceCount > h.pieceCount-image.pieceFirst || !read_sheet)
+        return MARVEL_PROMPT_FRAME_EMPTY;
+    if (!read_sheet)
         return MARVEL_PROMPT_FRAME_UNQUALIFIED;
 
     /* Stock frameSheets admits at most 32 distinct sheets. Refuse rather
