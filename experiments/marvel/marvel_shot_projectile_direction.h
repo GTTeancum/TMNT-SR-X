@@ -131,7 +131,13 @@ static inline MarvelShotDirectionResult marvel_shot_direction_apply(
         return MARVEL_SHOT_DIRECTION_INVALID;
     if (c.reverse_after_set) return MARVEL_SHOT_DIRECTION_UNSUPPORTED;
 
-    if (a->anim != row) {
+    if (a->anim == row) {
+        /* Native SetAnim still clears paused and sets visible before
+         * its equal-ID return. No original proof admits those effects
+         * on this same-row branch. Only an inert pair is supported. */
+        if (a->paused || !a->visible)
+            return MARVEL_SHOT_DIRECTION_UNSUPPORTED;
+    } else {
         const bool native_state_exact = explicit_row0 ?
             m->row0_changed_row_semantics_verified : p->changed_row_semantics_verified;
         const bool source_no_messages = explicit_row0 ?
