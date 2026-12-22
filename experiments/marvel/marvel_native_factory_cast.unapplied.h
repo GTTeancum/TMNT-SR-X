@@ -55,21 +55,28 @@ typedef struct {
 
 /* Caller first proves current generation/owner/point-in-time cast membership
    corresponds to source-observed ordinary binding. For reused rooms, it must
-   own the live resolution epoch too; no lifetime inferred here. */
+   own the live resolution epoch too; no lifetime inferred here.
+   target is disjoint caller-owned storage. UNAVAILABLE never writes it;
+   only an authenticated KNOWN_NULL publishes NULL. The borrow must not
+   overwrite the actual cast slot or its receipt's actor pointer. */
 static inline MarvelCastState marvel_borrow_existing_cast(
     const MarvelCastReceipt* r, uint64_t current_generation,
     const CutscenePlayer* cp, const CutsceneCast* actual, SceneObject** target)
 {
     if (!target) return MARVEL_CAST_UNAVAILABLE;
-    *target = NULL;
     if (!r || !current_generation || r->level_generation != current_generation ||
         !cp || !actual || actual != r->slot || r->controller != cp || r->scene != cp->scene ||
         !actual->data || actual->data != r->cast_row ||
         actual->data->kind != CS_CAST_GAMEOBJECT || !marvel_live_member(r->scene, &cp->proxy.obj))
         return MARVEL_CAST_UNAVAILABLE;
+    if ((const void*)target == (const void*)&actual->obj ||
+        (const void*)target == (const void*)&r->actor.object)
+        return MARVEL_CAST_UNAVAILABLE;
     if (r->state == MARVEL_CAST_KNOWN_NULL && !r->actor.object &&
-        !r->actor.row && !r->actor.scene)
+        !r->actor.row && !r->actor.scene) {
+        *target = NULL;
         return MARVEL_CAST_KNOWN_NULL;
+    }
     if (r->state != MARVEL_CAST_BOUND || !r->actor.row || r->actor.scene != r->scene)
         return MARVEL_CAST_UNAVAILABLE;
     SceneObject* o = r->actor.object;
