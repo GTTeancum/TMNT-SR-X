@@ -130,6 +130,37 @@ static inline bool marvel_web_pull_source_texture(uint32_t base_count, int32_t v
     return true;
 }
 
+/* Native packed frameImage selects variant 0 on an out-of-range variant,
+ * not source texture slot 0. Qualify that existing draw choice only where
+ * both routes resolve to the same source slot for this very frame.
+ * Caller proves the exact writer used the unchanged source texture order
+ * and base (no palette expansion/replacement), and the same retained
+ * authored frame maps to this packed frame. This is not a sheet lease. */
+static inline bool marvel_web_pull_packed_variant_matches(
+    uint32_t base_count, int32_t live_variant, uint32_t frame_texture_id,
+    uint32_t source_texture_count, uint16_t actual_packed_variants, int32_t *out)
+{
+    if (!out || !base_count || !source_texture_count || !actual_packed_variants ||
+        base_count > INT32_MAX || source_texture_count > INT32_MAX || live_variant < 0)
+        return false;
+    const uint32_t full_variants = source_texture_count / base_count;
+    const uint32_t writer_variants = full_variants ? full_variants : 1u;
+    if (writer_variants != actual_packed_variants)
+        return false;
+
+    const int32_t drawn_variant =
+        live_variant < actual_packed_variants ? live_variant : 0;
+    uint32_t source_slot, packed_slot;
+    if (!marvel_web_pull_source_texture(base_count, live_variant,
+                                         frame_texture_id, source_texture_count, &source_slot) ||
+        !marvel_web_pull_source_texture(base_count, drawn_variant,
+                                         frame_texture_id, source_texture_count, &packed_slot) ||
+        source_slot != packed_slot)
+        return false;
+    *out = drawn_variant;
+    return true;
+}
+
 /* Nonnegative length and positive integer width/thickness, for Axis1.
  * Before source slice lookup, stock walks
  * ceil((wrap ? CurrentLength : min(CurrentLength, FrameRect.Width)) /
