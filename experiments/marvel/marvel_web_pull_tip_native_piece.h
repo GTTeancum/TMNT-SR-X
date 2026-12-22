@@ -2,6 +2,7 @@
 #define MARVEL_WEB_PULL_TIP_NATIVE_PIECE_H
 
 #include "marvel_team_prompt_frame_backing.h"
+#include "marvel_web_pull_point_footprint.h"
 
 typedef struct {
     uint32_t image_ordinal, first_piece;
@@ -43,6 +44,38 @@ static inline bool marvel_web_pull_tip_native_piece(
 
     *out = piece;
     return true;
+}
+
+/* Point-geometry join for the actual ordinary PLACE_PIXEL visit of the
+ * verified whole piece, with no clip or stretch. Caller authenticates
+ * same piece/sheet and actual submitted call, endpoint/scale snapshot,
+ * and real flips. The guard compares exact submitted crop/direction;
+ * it does not re-create placement, assume the authored anchor, prove
+ * texture residency, or assert an original FNA pose/sample. */
+static inline bool marvel_web_pull_tip_piece_matches_point_submission(
+    const TanmPiece *piece, bool actual_flip_x, bool actual_flip_y,
+    const MarvelWebPointSubmission *submission)
+{
+    if (!piece || !submission || !piece->w || !piece->h ||
+        submission->actual_call != MARVEL_WEB_POINT_IMAGE_AT ||
+        submission->scale_x != 1.0f ||
+        submission->scale_y != (actual_flip_y ? -1.0f : 1.0f) ||
+        submission->sub_width != piece->w || submission->sub_height != piece->h ||
+        submission->backing_width < 8 || submission->backing_height < 8)
+        return false;
+
+    MarvelWebPointUVCrop crop;
+    if (!marvel_web_pull_point_uv_crop(
+            submission->uv_left, submission->uv_right, submission->uv_top,
+            submission->uv_bottom, submission->scale_x, submission->scale_y,
+            submission->backing_width, submission->backing_height,
+            submission->sub_width, submission->sub_height, &crop))
+        return false;
+
+    return crop.x.first == piece->x && crop.x.end == (uint32_t)piece->x + piece->w &&
+           crop.y.first == piece->y && crop.y.end == (uint32_t)piece->y + piece->h &&
+           crop.orientation.x_reversed == actual_flip_x &&
+           crop.orientation.y_reversed == actual_flip_y;
 }
 
 #endif
