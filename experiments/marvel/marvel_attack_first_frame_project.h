@@ -63,8 +63,11 @@ static inline MarvelExtAttackReactionToken marvel_attack_first_frame_canonical_t
     return MARVEL_FRAME_REACTION_UNQUALIFIED;
 }
 
-/* Scratch writes are provisional. On failure discard scratch/text insertions;
- * out is published only after the whole selected physical frame succeeds. */
+/* Scratch writes are provisional. Keep the admitted catalog, proof, and
+ * borrowed source bytes immutable through both passes and every synchronous
+ * intern. Intern must not mutate source records or alias provisional rows or
+ * out. On failure discard scratch/text insertions; out is published only
+ * after the whole selected physical frame succeeds. */
 static inline bool marvel_project_attack_first_frame(
     const MarvelStockAnimCatalog *catalog, MarvelCookedBytes actual_catalog_identity,
     const MarvelAttackFirstFrameProof *proof,
@@ -120,6 +123,7 @@ static inline bool marvel_project_attack_first_frame(
     for (size_t i = 0; i < source.count; ++i) {
         const MarvelCookedFrameMessage *m = &catalog->messages[source.offset + i];
         if (!marvel_attack_first_frame_is_reaction(m)) continue;
+        if (j >= n) return false; /* no writes beyond the admitted projection */
         MarvelExtAttackFirstFrameReaction row = {
             .source_message=(uint32_t)i, .only_trigger_once=m->only_once ? 1u : 0u,
             .canonical_token=marvel_attack_first_frame_canonical_token(m->value)
@@ -128,6 +132,7 @@ static inline bool marvel_project_attack_first_frame(
             return false;
         rows[j++] = row;
     }
+    if (j != n) return false; /* never publish a shorter provisional slice */
     *out = result;
     return true;
 }
