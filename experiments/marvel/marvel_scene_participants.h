@@ -47,7 +47,12 @@ bool marvel_scene_actor_binding(const MarvelSceneParticipants *registry, MarvelS
 /* Ordered seat/hero flattening by value. Returns false when ordinal is absent. */
 bool marvel_scene_body_at(const MarvelSceneParticipants *registry, unsigned ordinal,
                           MarvelSceneBinding *out);
-/* Actual Scene2d.GetPlayer fallback. Success with zero actor means no seat. */
+/* Actual Scene2d.GetPlayer fallback for this adapter's retained ordered
+ * registry. Keep its shape, backing, selected seat identity and member slots
+ * unchanged across provider visits; actor flags may change. Output storage
+ * must be disjoint from the registry. Success with zero
+ * proves absence of the actual nonzero participant key. Malformed query
+ * or unavailable observation returns false without writing output. */
 bool marvel_scene_representative(const MarvelSceneParticipants *registry, MarvelSceneIdentity participant,
                                  MarvelSceneReadPlayerFlag read, void *context, MarvelSceneIdentity *out);
 

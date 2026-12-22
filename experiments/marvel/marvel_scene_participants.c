@@ -98,21 +98,22 @@ bool marvel_scene_body_at(const MarvelSceneParticipants *registry, unsigned ordi
 bool marvel_scene_representative(const MarvelSceneParticipants *registry, MarvelSceneIdentity participant,
                                  MarvelSceneReadPlayerFlag read, void *context, MarvelSceneIdentity *out)
 {
-    if (!registry || !out)
+    if (!registry || !participant || !out || registry->count > MARVEL_SCENE_SEATS)
         return false;
-    *out = 0;
     const unsigned at = seat_index(registry, participant);
-    if (at == MARVEL_SCENE_SEATS)
+    if (at == MARVEL_SCENE_SEATS) {
+        *out = 0; /* actual admitted absent key, not an unavailable query */
         return true;
-    if (!read)
-        return false;
+    }
     const MarvelSceneSeat *seat = &registry->seats[at];
+    if (!read || !seat->count || seat->count > MARVEL_SCENE_HEROES_PER_SEAT)
+        return false;
     const MarvelScenePlayerProperty order[] = {MARVEL_SCENE_ACTIVE_PLAYER_OBJECT, MARVEL_SCENE_RAW_ACTIVE};
     for (unsigned phase = 0; phase < sizeof(order) / sizeof(order[0]); ++phase)
         for (unsigned h = 0; h < seat->count; ++h) {
             bool matches;
             const MarvelSceneIdentity actor = seat->actor[h];
-            if (!read(context, actor, order[phase], &matches))
+            if (!actor || !read(context, actor, order[phase], &matches))
                 return false;
             if (matches) {
                 *out = actor;
