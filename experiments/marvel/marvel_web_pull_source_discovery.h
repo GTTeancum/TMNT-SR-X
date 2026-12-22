@@ -190,4 +190,41 @@ static inline bool marvel_web_pull_source_slice(MarvelWebPullUV full_source_fram
     *out = (MarvelWebPullUV){(uint32_t)x, full_source_frame.y, width, full_source_frame.h};
     return true;
 }
+
+typedef enum {
+    MARVEL_WEB_PULL_WINDOW_UNQUALIFIED,
+    MARVEL_WEB_PULL_WINDOW_EMPTY,
+    MARVEL_WEB_PULL_WINDOW_BOUNDED
+} MarvelWebPullSourceWindow;
+
+/* Exact rectangular hull of the positive Axis1 logical source requests in
+ * one admitted layout, before sampling. Reuse the stock slice helpers so
+ * a request crossing the authored frame edge is kept, not narrowed.
+ * This is not a texel/halo proof, copied backing, or per-frame draw path. */
+static inline MarvelWebPullSourceWindow marvel_web_pull_source_window(
+    MarvelWebPullUV authored_frame, uint32_t tex_width, uint32_t tex_height,
+    uint32_t current_length, uint32_t thickness, bool wrap, MarvelWebPullUV *out)
+{
+    uint32_t count;
+    if (!out || !authored_frame.h || !tex_width || !tex_height ||
+        !marvel_web_pull_source_slice_count(current_length, authored_frame.w, thickness, wrap, &count))
+        return MARVEL_WEB_PULL_WINDOW_UNQUALIFIED;
+    if (!count)
+        return MARVEL_WEB_PULL_WINDOW_EMPTY;
+
+    uint32_t right = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        MarvelWebPullUV slice;
+        if (!marvel_web_pull_source_slice(authored_frame, tex_width, tex_height, thickness, i, &slice))
+            return MARVEL_WEB_PULL_WINDOW_UNQUALIFIED;
+        const uint32_t end = slice.x + slice.w; /* bounded by tex_width */
+        if (end > right)
+            right = end;
+    }
+
+    /* i=0 has zero stride; all later source starts are at or after it. */
+    *out = (MarvelWebPullUV){authored_frame.x, authored_frame.y,
+        right - authored_frame.x, authored_frame.h};
+    return MARVEL_WEB_PULL_WINDOW_BOUNDED;
+}
 #endif
