@@ -116,20 +116,37 @@ static inline bool marvel_level_stage_admit_level(MarvelLevelStageAdmission *a,
 }
 
 /* Call only for the one already-acquired buffer; do not open the path
- * again. Require the same admitted Level, room ordinal, and borrowed path
- * in its unchanged packed row before comparing the actual Stage bytes. */
+ * again. Rebound the current room table and require the same admitted
+ * Level, ordinal, and exact borrowed path before comparing Stage bytes.
+ * This is a structural recheck, not re-admission or replacement for the
+ * owner's immutable Level, expected leases, and actual readable backing. */
 static inline bool marvel_level_stage_admit_room(const MarvelLevelStageAdmission *a,
     const void *actual_level, size_t level_size, unsigned room, const char *path,
     const void *stage, size_t stage_size)
 {
     if (!a || !a->admitted || actual_level != a->admitted ||
-        level_size != a->admitted_size || room >= a->expected_room_count ||
+        level_size != a->admitted_size || level_size < sizeof(LvlHeader) ||
+        (uintptr_t)actual_level % _Alignof(LvlHeader) ||
+        !a->expected_rooms || room >= a->expected_room_count ||
+        a->expected_room_count > a->native_room_limit ||
+        a->expected_room_count > SIZE_MAX / sizeof *a->expected_rooms ||
         !stage || !stage_size)
         return false;
+
     const LvlHeader *header = actual_level;
+    if (header->magic != LVL_MAGIC || header->version != LVL_VERSION ||
+        header->roomCount != a->expected_room_count ||
+        !marvel_room_exit_table_span(actual_level, level_size, header->roomsOffset,
+            header->roomCount, sizeof(LvlRoom), _Alignof(LvlRoom)))
+        return false;
+
     const LvlRoom *rooms = (const LvlRoom *)((const uint8_t *)actual_level + header->roomsOffset);
+    const LvlRoom *row = &rooms[room];
     const MarvelExpectedStageLease *expected = &a->expected_rooms[room];
-    return path == rooms[room].stagePath && stage_size == expected->size &&
+    return path == row->stagePath && row->stagePath[0] &&
+           memchr(row->stagePath, 0, sizeof row->stagePath) &&
+           expected->stage_path && !strcmp(row->stagePath, expected->stage_path) &&
+           expected->bytes && stage_size == expected->size &&
            !memcmp(stage, expected->bytes, stage_size);
 }
 
