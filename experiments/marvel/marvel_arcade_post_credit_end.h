@@ -2,6 +2,7 @@
 #define MARVEL_ARCADE_POST_CREDIT_END_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 typedef enum {
     MARVEL_ARCADE_POST_CREDIT_UNAVAILABLE,
@@ -66,5 +67,57 @@ marvel_arcade_post_credit_tick_result(const MarvelArcadePostCreditHudOps *ops)
         return MARVEL_ARCADE_POST_CREDIT_HUD_INCOMPLETE;
     return visible ? MARVEL_ARCADE_POST_CREDIT_HUD_WAIT :
                      MARVEL_ARCADE_POST_CREDIT_HUD_ENTER_CUTSCENE_PHASE;
+}
+
+typedef enum {
+    MARVEL_POST_CREDIT_OBS_UNAVAILABLE,
+    MARVEL_POST_CREDIT_OBS_FALSE,
+    MARVEL_POST_CREDIT_OBS_TRUE
+} MarvelPostCreditObservation;
+
+typedef enum {
+    MARVEL_POST_CREDIT_CUTSCENE_UNAVAILABLE,
+    MARVEL_POST_CREDIT_CUTSCENE_INCOMPLETE,
+    MARVEL_POST_CREDIT_CUTSCENE_WAIT,
+    MARVEL_POST_CREDIT_CUTSCENE_HOST_EDGE
+} MarvelPostCreditCutsceneResult;
+
+typedef struct {
+    void *ctx;
+    /* Original start operation on the resolved retained typed cutscene,
+     * including any actual state/latch changes in their original order. */
+    bool (*activate_original_cutscene)(void *,uint64_t);
+} MarvelPostCreditCutsceneOps;
+
+/* After the actual result HUD is no longer visible. Use genuine source
+ * observations only: has_cutscene is the actual typed presence,
+ * started is the original state latch, and settled is the real
+ * finished-or-inactive condition after the actual start visit. This leaf
+ * does not resolve assets or sample/reorder those getters. A witnessed
+ * absence needs no started/settled value. Actual start returns this
+ * tick; HOST_EDGE only enters the original host/not-yet-sent logic.
+ * Incomplete can follow actual start effects and is not replayable. */
+static inline MarvelPostCreditCutsceneResult
+marvel_arcade_post_credit_cutscene(const MarvelPostCreditCutsceneOps *ops,
+    MarvelPostCreditObservation has_cutscene,uint64_t cutscene,
+    MarvelPostCreditObservation started,MarvelPostCreditObservation settled)
+{
+    if (has_cutscene==MARVEL_POST_CREDIT_OBS_FALSE)
+        return cutscene==0 ? MARVEL_POST_CREDIT_CUTSCENE_HOST_EDGE :
+                             MARVEL_POST_CREDIT_CUTSCENE_UNAVAILABLE;
+    if (has_cutscene!=MARVEL_POST_CREDIT_OBS_TRUE || !cutscene)
+        return MARVEL_POST_CREDIT_CUTSCENE_UNAVAILABLE;
+    if (started==MARVEL_POST_CREDIT_OBS_FALSE) {
+        if (!ops || !ops->activate_original_cutscene)
+            return MARVEL_POST_CREDIT_CUTSCENE_UNAVAILABLE;
+        return ops->activate_original_cutscene(ops->ctx,cutscene) ?
+            MARVEL_POST_CREDIT_CUTSCENE_WAIT : MARVEL_POST_CREDIT_CUTSCENE_INCOMPLETE;
+    }
+    if (started!=MARVEL_POST_CREDIT_OBS_TRUE)
+        return MARVEL_POST_CREDIT_CUTSCENE_UNAVAILABLE;
+    if (settled==MARVEL_POST_CREDIT_OBS_TRUE)
+        return MARVEL_POST_CREDIT_CUTSCENE_HOST_EDGE;
+    return settled==MARVEL_POST_CREDIT_OBS_FALSE ?
+        MARVEL_POST_CREDIT_CUTSCENE_WAIT : MARVEL_POST_CREDIT_CUTSCENE_UNAVAILABLE;
 }
 #endif
