@@ -113,13 +113,19 @@ static inline bool marvel_web_pull_tip_clock_matches(const MarvelStockAnimCatalo
     return true;
 }
 
-/* CurrentAnimationTextureID is a variant, not palette index. Real source upper
- * fallback to atlas texture 0 mirrors Animator2dData.TryGetDrawArguments. */
+/* CurrentAnimationTextureID is a variant, not palette index. In the
+ * nonnegative signed-index domain, preserve TryGetDrawArguments' true
+ * upper-index fallback to texture 0. Refuse operands outside the original
+ * scalar domains or evaluation overflow, not a fabricated fallback. */
 static inline bool marvel_web_pull_source_texture(uint32_t base_count, int32_t variant,
     uint32_t texture_id, uint32_t texture_count, uint32_t *out)
 {
-    if (!texture_count || variant < 0 || !out) return false;
+    if (!out || !texture_count || texture_count > INT32_MAX ||
+        base_count > INT32_MAX || variant < 0 || texture_id > UINT8_MAX)
+        return false;
     const uint64_t i = (uint64_t)(uint32_t)variant * base_count + texture_id;
+    if (i > INT32_MAX)
+        return false;
     *out = i < texture_count ? (uint32_t)i : 0;
     return true;
 }
