@@ -48,4 +48,31 @@ static inline MarvelWebPointFootprintResult marvel_web_pull_point_footprint(
     return MARVEL_WEB_POINT_BOUNDED;
 }
 
+
+typedef struct {
+    bool x_reversed, y_reversed;
+} MarvelWebPointUVOrientation;
+
+/* Direction-only witness from the actual C2D_Image subtexture endpoints
+ * and submitted signed unit scales. Xbox treats top<bottom as a rotated
+ * atlas discriminator, not ordinary vertical mirroring. Reject rotated or
+ * degenerate UVs instead of folding them into this Cartesian footprint.
+ * Caller still proves actual integer texel endpoints and submitted pose. */
+static inline bool marvel_web_pull_point_uv_orientation(
+    float left, float right, float top, float bottom, float scale_x, float scale_y,
+    MarvelWebPointUVOrientation *out)
+{
+    if (!out || !(left >= 0.0f && left <= 1.0f && right >= 0.0f && right <= 1.0f &&
+                  top <= 1.0f && bottom >= 0.0f && top > bottom) || left == right ||
+        !(scale_x == 1.0f || scale_x == -1.0f) ||
+        !(scale_y == 1.0f || scale_y == -1.0f))
+        return false;
+
+    const bool endpoint_reflects_x = right < left;
+    *out = (MarvelWebPointUVOrientation){
+        endpoint_reflects_x != (scale_x < 0.0f),
+        scale_y < 0.0f
+    };
+    return true;
+}
 #endif
