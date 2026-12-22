@@ -23,22 +23,32 @@ typedef struct MarvelPlayerInfoCacheOps {
     bool (*write_character_info)(void *, MarvelSceneIdentity actor, bool alternate, MarvelSceneIdentity);
 } MarvelPlayerInfoCacheOps;
 
-/* Use inside, not instead of, the actual virtual SetPlayerInfo callback.
- * On success continue into the native palette/health/attack/Activate steps.
- * False after a successful prefix is incomplete ownership, not a retry or
- * rollback. Do not use a reserve/preflight cache or active seat selection. */
-static inline bool marvel_player_info_cache_refs(const MarvelPlayerInfoCacheOps *o,
-    MarvelSceneIdentity actor, MarvelSceneIdentity participant)
+typedef enum MarvelPlayerInfoCacheResult {
+    MARVEL_PLAYER_INFO_CACHE_UNAVAILABLE,
+    MARVEL_PLAYER_INFO_CACHE_INCOMPLETE,
+    MARVEL_PLAYER_INFO_CACHE_KNOWN_NULL,
+    MARVEL_PLAYER_INFO_CACHE_REFS_WRITTEN
+} MarvelPlayerInfoCacheResult;
+
+/* Reference-assignment prefix only, inside the genuine virtual SetPlayerInfo.
+ * KNOWN_NULL means the written backing PlayerInfo was observed null and no
+ * cache-owner setters were visited. REFS_WRITTEN certifies only the nonnull
+ * prefix, not palette/health/attack/Activate work. It grants no downstream
+ * authority for either outcome. INCOMPLETE can follow real mutations; never
+ * retry, clear matching references, or reroute by current seat selection. */
+static inline MarvelPlayerInfoCacheResult marvel_player_info_cache_refs_phase(
+    const MarvelPlayerInfoCacheOps *o, MarvelSceneIdentity actor, MarvelSceneIdentity participant)
 {
     MarvelSceneIdentity info, heroes, hero, character_info;
     uint8_t index;
-    if (!o || !actor || !o->write_player_info ||
-        !o->write_player_info(o->ctx, actor, participant) ||
+    if (!o || !actor || !o->write_player_info)
+        return MARVEL_PLAYER_INFO_CACHE_UNAVAILABLE;
+    if (!o->write_player_info(o->ctx, actor, participant) ||
         !o->read_backing_player_info ||
         !o->read_backing_player_info(o->ctx, actor, &info))
-        return false;
+        return MARVEL_PLAYER_INFO_CACHE_INCOMPLETE;
     if (!info)
-        return true; /* no implicit clear of the four cached references */
+        return MARVEL_PLAYER_INFO_CACHE_KNOWN_NULL;
 
     if (!o->read_backing_player_info(o->ctx, actor, &info) || !info ||
         !o->read_heroes || !o->read_heroes(o->ctx, info, &heroes) ||
@@ -47,12 +57,12 @@ static inline bool marvel_player_info_cache_refs(const MarvelPlayerInfoCacheOps 
         !heroes || !o->read_hero_item ||
         !o->read_hero_item(o->ctx, heroes, index, &hero) ||
         !o->write_hero_info || !o->write_hero_info(o->ctx, actor, false, hero))
-        return false;
+        return MARVEL_PLAYER_INFO_CACHE_INCOMPLETE;
 
     if (!o->read_backing_player_info(o->ctx, actor, &info) || !info ||
         !o->read_heroes(o->ctx, info, &heroes) ||
         !o->read_actor_player_index(o->ctx, actor, &index))
-        return false;
+        return MARVEL_PLAYER_INFO_CACHE_INCOMPLETE;
 
     /* The property is U1; IL widens before adding, so 255 becomes 256.
      * The second Heroes collection is already captured and the signed
@@ -64,7 +74,7 @@ static inline bool marvel_player_info_cache_refs(const MarvelPlayerInfoCacheOps 
         !limit || !heroes ||
         !o->read_hero_item(o->ctx, heroes, alternate_index % limit, &hero) ||
         !o->write_hero_info(o->ctx, actor, true, hero))
-        return false;
+        return MARVEL_PLAYER_INFO_CACHE_INCOMPLETE;
 
     for (unsigned alternate = 0; alternate < 2; ++alternate) {
         if (!o->read_cached_hero_info ||
@@ -73,9 +83,20 @@ static inline bool marvel_player_info_cache_refs(const MarvelPlayerInfoCacheOps 
             !o->read_character_info(o->ctx, hero, &character_info) ||
             !o->write_character_info ||
             !o->write_character_info(o->ctx, actor, alternate != 0, character_info))
-            return false;
+            return MARVEL_PLAYER_INFO_CACHE_INCOMPLETE;
     }
-    return true;
+    return MARVEL_PLAYER_INFO_CACHE_REFS_WRITTEN;
+}
+
+/* Compatibility for the original prefix-only caller. True still includes
+ * an observed null backing reference; it never certifies a nonnull refresh. */
+static inline bool marvel_player_info_cache_refs(const MarvelPlayerInfoCacheOps *o,
+    MarvelSceneIdentity actor, MarvelSceneIdentity participant)
+{
+    const MarvelPlayerInfoCacheResult result =
+        marvel_player_info_cache_refs_phase(o, actor, participant);
+    return result == MARVEL_PLAYER_INFO_CACHE_KNOWN_NULL ||
+           result == MARVEL_PLAYER_INFO_CACHE_REFS_WRITTEN;
 }
 
 #endif

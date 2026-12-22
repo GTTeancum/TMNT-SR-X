@@ -13,8 +13,7 @@ bool marvel_native_fixed_refill(const MarvelNativeFixedRefill *ops, MarvelArcade
                                 float refill_delay, int32_t refill_amount, bool *gained_hp)
 {
     if (!ops || action != MARVEL_HEALTH_DELEGATE_RECOVERY || !receiver || !gained_hp ||
-        !ops->recovery || !ops->recovery->health || !ops->recovery->health->resolve_stat ||
-        !ops->recovery->write_receiver_delay || !ops->read_receiver_delay)
+        !ops->recovery || !ops->recovery->health || !ops->recovery->health->resolve_stat)
         return false;
     const MarvelNativeFixedHealthRecovery *recovery = ops->recovery;
     const MarvelNativeHealthProvider *health = recovery->health;
@@ -41,7 +40,8 @@ bool marvel_native_fixed_refill(const MarvelNativeFixedRefill *ops, MarvelArcade
     }
 
     float elapsed;
-    if (!ops->read_receiver_delay(ops->ctx, receiver, &elapsed) ||
+    if (!ops->read_receiver_delay || !recovery->write_receiver_delay ||
+        !ops->read_receiver_delay(ops->ctx, receiver, &elapsed) ||
         !recovery->write_receiver_delay(recovery->ctx, receiver, elapsed + dt) ||
         !ops->read_receiver_delay(ops->ctx, receiver, &elapsed))
         return false;

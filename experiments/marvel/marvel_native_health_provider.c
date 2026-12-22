@@ -66,13 +66,14 @@ static bool fixed_hp_writer(const MarvelNativeHealthProvider *ops, MarvelHeroSlo
            Do not reuse the first result or fall back on a failed second read. */
         stage = 0;
         if (!ops->read_current_stage(context, &stage) || !stage ||
-            !ops->read_stage_is_prologue(context, stage, &prologue))
+            !ops->read_stage_is_prologue || !ops->read_stage_is_prologue(context, stage, &prologue))
             return false;
     }
     if (!(has_stage && prologue)) {
         if (pending_minimum)
             applied_min = *pending_minimum;
-        else if (!ops->read_fixed_minimum(context, installed, &applied_min))
+        else if (!ops->read_fixed_minimum ||
+                 !ops->read_fixed_minimum(context, installed, &applied_min))
             return false;
     }
     if (!ops->read_raw_hero_maximum(context, record, &max_hp))
@@ -88,8 +89,7 @@ bool marvel_native_health_set_fixed_hp(void *provider, MarvelHealthStatIdentity 
     const MarvelNativeHealthProvider *ops = provider;
     MarvelNativeHealthView view;
     if (!ops || !receiver || !ops->resolve_stat || !ops->resolve_fixed_hero_record ||
-        !ops->read_fixed_minimum || !ops->read_raw_hero_maximum || !ops->write_raw_hero_hp ||
-        !ops->read_current_stage || !ops->read_stage_is_prologue ||
+        !ops->read_raw_hero_maximum || !ops->write_raw_hero_hp || !ops->read_current_stage ||
         !ops->resolve_stat(ops->ctx, receiver, &view) ||
         view.kind != MARVEL_HEALTH_FIXED_HERO || !view.owner.fixed_slot.seat)
         return false;
@@ -102,7 +102,7 @@ bool marvel_native_health_prepare_pending_fixed_hp(const MarvelNativeHealthProvi
 {
     if (!ops || !fixed_slot.seat || !pending_minimum || !ops->resolve_fixed_hero_record ||
         !ops->read_raw_hero_hp || !ops->read_raw_hero_maximum || !ops->write_raw_hero_hp ||
-        !ops->read_current_stage || !ops->read_stage_is_prologue)
+        !ops->read_current_stage)
         return false;
 
     /* The fresh managed adapter's local min is zero; the base constructor
@@ -132,9 +132,9 @@ bool marvel_native_health_set_minimum(void *provider, MarvelHealthStatIdentity s
         return true;
     }
     if (view.kind != MARVEL_HEALTH_FIXED_HERO || !view.owner.fixed_slot.seat ||
-        !ops->write_fixed_minimum || !ops->read_fixed_minimum || !ops->resolve_fixed_hero_record ||
+        !ops->write_fixed_minimum || !ops->resolve_fixed_hero_record ||
         !ops->read_raw_hero_hp || !ops->read_raw_hero_maximum || !ops->write_raw_hero_hp ||
-        !ops->read_current_stage || !ops->read_stage_is_prologue)
+        !ops->read_current_stage)
         return false;
 
     int32_t unchanged_hp;
@@ -185,8 +185,7 @@ bool marvel_native_health_set_fixed_maximum(void *provider, MarvelHealthStatIden
     MarvelNativeHealthView view;
     if (!ops || !receiver || !ops->resolve_stat || !ops->resolve_fixed_hero_record ||
         !ops->write_raw_hero_maximum || !ops->read_raw_hero_hp ||
-        !ops->read_fixed_minimum || !ops->read_raw_hero_maximum || !ops->write_raw_hero_hp ||
-        !ops->read_current_stage || !ops->read_stage_is_prologue ||
+        !ops->read_raw_hero_maximum || !ops->write_raw_hero_hp || !ops->read_current_stage ||
         !ops->resolve_stat(ops->ctx, receiver, &view) ||
         view.kind != MARVEL_HEALTH_FIXED_HERO || !view.owner.fixed_slot.seat)
         return false;
