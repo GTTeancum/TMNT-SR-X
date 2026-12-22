@@ -3,6 +3,9 @@
 #include <stdbool.h>
 
 typedef struct MarvelMovementBinding {
+    /* present=false is a positively qualified zero contribution, not an
+     * unavailable owner or unvalidated null. For a real present action,
+     * resolved_valid confirms its actual supplied values. */
     bool present,resolved_valid,digital_action_type;
     /* Original InputAction GetValue outputs after active device mapping.
      * Deadzone, smoothing and platform axis conversion happen upstream. */
@@ -15,8 +18,10 @@ typedef struct MarvelPlayerDirectionInput {
     MarvelMovementBinding analog,digital;
 } MarvelPlayerDirectionInput;
 
-/* Source GamePlayerController sums both action vectors; Player.GetDirection
- * negates Y and normalizes once. Unsupported special movement fails without
- * creating a substitute. Outputs actual world-oriented direction or zero. */
+/* Source GamePlayerController sums both resolved action vectors;
+ * Player.GetDirection negates Y and normalizes once. With the actual
+ * admission gates assumed, true fills both distinct output cells with real
+ * world direction or observed zero. False leaves both untouched. No
+ * inference of missing action, raw mapping, or original getter ordering. */
 bool marvel_player_direction(MarvelPlayerDirectionInput a,float *world_dx,float *world_dy);
 #endif
