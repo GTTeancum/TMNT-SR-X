@@ -81,13 +81,14 @@ typedef struct {
 } MarvelRoomExitActiveOps;
 
 /* Trigger.Active follows the base publication even if the value is equal.
- * NULL in the first successful read is normal. If present, the second
- * read must supply the live attachment to the real Enabled setter.
+ * NULL in the first successful read is normal and needs no Enabled setter.
+ * If present, the second read must supply the live attachment to the real
+ * Enabled setter, which is required on that branch only.
  * Incomplete can follow native effects; neither retry nor fall back. */
 static inline MarvelRoomExitActiveResult marvel_room_exit_trigger_set_active(
     const MarvelRoomExitActiveOps *ops, bool value)
 {
-    if (!ops || !ops->set_base_active || !ops->read_body || !ops->set_body_enabled)
+    if (!ops || !ops->set_base_active || !ops->read_body)
         return MARVEL_ROOM_EXIT_ACTIVE_UNAVAILABLE;
     if (!ops->set_base_active(ops->ctx,value))
         return MARVEL_ROOM_EXIT_ACTIVE_INCOMPLETE;
@@ -99,7 +100,7 @@ static inline MarvelRoomExitActiveResult marvel_room_exit_trigger_set_active(
         return MARVEL_ROOM_EXIT_ACTIVE_COMPLETE;
 
     body = NULL;
-    if (!ops->read_body(ops->ctx,&body) || !body ||
+    if (!ops->read_body(ops->ctx,&body) || !body || !ops->set_body_enabled ||
         !ops->set_body_enabled(ops->ctx,body,value))
         return MARVEL_ROOM_EXIT_ACTIVE_INCOMPLETE;
     return MARVEL_ROOM_EXIT_ACTIVE_COMPLETE;
