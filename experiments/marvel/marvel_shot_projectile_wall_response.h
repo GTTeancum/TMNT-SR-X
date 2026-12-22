@@ -21,7 +21,8 @@ typedef enum {
     MARVEL_SHOT_WALL_AUTHORITY_NOOP,
     MARVEL_SHOT_WALL_KILLED,
     MARVEL_SHOT_WALL_GROUND_STOP,
-    MARVEL_SHOT_WALL_GROUND_PLAY
+    MARVEL_SHOT_WALL_GROUND_PLAY,
+    MARVEL_SHOT_WALL_INCOMPLETE /* an original effect may have run; no replay */
 } MarvelShotWallResult;
 
 typedef enum {
@@ -36,8 +37,9 @@ typedef enum {
 } MarvelShotWallOwnerRequirement;
 
 typedef struct {
-    /* Bound actor callbacks must be real owner methods; authorize is a read-only
-     * capability check, not an early call to IsValid/Play or an alternate FSM. */
+    /* Bound callbacks keep the actual same actor retained. Authorize is a
+     * read-only owner/admission check for the requested branch, not an early
+     * call to IsValid/Play or a requirement that the optional clip exist. */
     bool (*authorize)(void *, const MarvelShotWallLive *, MarvelShotWallOwnerRequirement);
     bool (*read_authority)(void *, bool *); /* true return means checked */
     bool (*change_dead_from_base_kill)(void *); /* only for proven authority */
@@ -62,25 +64,26 @@ static inline MarvelShotWallResult marvel_shot_no_bounce_wall(
             !ops->read_authority(live_owner, &authority))
             return MARVEL_SHOT_WALL_UNBOUND;
         if (!authority) return MARVEL_SHOT_WALL_AUTHORITY_NOOP; /* false: no network */
-        return ops->change_dead_from_base_kill &&
-            ops->change_dead_from_base_kill(live_owner) ?
-            MARVEL_SHOT_WALL_KILLED : MARVEL_SHOT_WALL_UNBOUND;
+        if (!ops->change_dead_from_base_kill) return MARVEL_SHOT_WALL_UNBOUND;
+        return ops->change_dead_from_base_kill(live_owner) ?
+            MARVEL_SHOT_WALL_KILLED : MARVEL_SHOT_WALL_INCOMPLETE;
     }
 
     if (!w->has_hit_ground) return MARVEL_SHOT_WALL_KEEP;
     if (!ops->authorize || !ops->reset_live_displacement ||
-        !ops->read_typed_ground_clip || !ops->play_ground_keep_false_speed_one ||
-        !ops->authorize(live_owner, w, MARVEL_SHOT_WALL_REQUIRE_GROUND_RESET_PLAY) ||
-        !ops->reset_live_displacement(live_owner))
+        !ops->authorize(live_owner, w, MARVEL_SHOT_WALL_REQUIRE_GROUND_RESET_PLAY))
         return MARVEL_SHOT_WALL_UNBOUND;
+    if (!ops->reset_live_displacement(live_owner) || !ops->read_typed_ground_clip)
+        return MARVEL_SHOT_WALL_INCOMPLETE;
 
     uint32_t clip_key;
     switch (ops->read_typed_ground_clip(live_owner, &clip_key)) {
     case MARVEL_SHOT_GROUND_CLIP_PROVEN_INVALID: return MARVEL_SHOT_WALL_GROUND_STOP;
     case MARVEL_SHOT_GROUND_CLIP_VALID:
-        return ops->play_ground_keep_false_speed_one(live_owner, clip_key) ?
-            MARVEL_SHOT_WALL_GROUND_PLAY : MARVEL_SHOT_WALL_UNBOUND;
-    default: return MARVEL_SHOT_WALL_UNBOUND;
+        return ops->play_ground_keep_false_speed_one &&
+            ops->play_ground_keep_false_speed_one(live_owner, clip_key) ?
+            MARVEL_SHOT_WALL_GROUND_PLAY : MARVEL_SHOT_WALL_INCOMPLETE;
+    default: return MARVEL_SHOT_WALL_INCOMPLETE;
     }
 }
 #endif
