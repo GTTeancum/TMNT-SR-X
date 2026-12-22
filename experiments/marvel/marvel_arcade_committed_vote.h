@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 typedef enum {
     MARVEL_ARCADE_HOST_VOTE_UNAVAILABLE,
@@ -38,5 +39,41 @@ static inline bool marvel_arcade_pick_committed_stage_vote(size_t first,size_t s
     default:
         return false;
     }
+}
+
+typedef enum {
+    MARVEL_ARCADE_VOTE_STAGE_UNAVAILABLE,
+    MARVEL_ARCADE_VOTE_STAGE_INCOMPLETE,
+    MARVEL_ARCADE_VOTE_STAGE_SELECTED
+} MarvelArcadeVoteStageResult;
+
+typedef struct {
+    void *ctx;
+    /* Read the winning actual panel's already bound typed StageData.
+     * The index addresses this retained panel pair only, not a stage
+     * catalog ordinal, cursor, native name or first-Stage fallback. */
+    bool (*read_winning_panel_stage)(void *,unsigned,uint64_t *);
+    /* This owner's real CurrentStageData setter, including its own
+     * effects, not a write to the native pending room index. */
+    bool (*set_current_stage)(void *,uint64_t);
+} MarvelArcadeVoteStageOps;
+
+/* Positive StateVoteEnded selection only, with the real ordered pair
+ * retained from the admitted vote. Actual stage identity remains live
+ * through the setter. Refuse unproved/null StageData in this domain.
+ * No early SwitchToStage, host Launch, Ready rule or transport. Incomplete
+ * can follow setter effects and cannot be replayed. */
+static inline MarvelArcadeVoteStageResult marvel_arcade_select_winning_panel_stage(
+    const MarvelArcadeVoteStageOps *ops,unsigned winning_panel)
+{
+    if (!ops || winning_panel>1 || !ops->read_winning_panel_stage ||
+        !ops->set_current_stage)
+        return MARVEL_ARCADE_VOTE_STAGE_UNAVAILABLE;
+
+    uint64_t stage=0;
+    if (!ops->read_winning_panel_stage(ops->ctx,winning_panel,&stage) || !stage)
+        return MARVEL_ARCADE_VOTE_STAGE_UNAVAILABLE;
+    return ops->set_current_stage(ops->ctx,stage) ? MARVEL_ARCADE_VOTE_STAGE_SELECTED :
+                                                   MARVEL_ARCADE_VOTE_STAGE_INCOMPLETE;
 }
 #endif
