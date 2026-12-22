@@ -40,35 +40,40 @@ static inline bool marvel_level_stage_disjoint(const void *first, size_t first_s
     return a < b ? b - a >= first_size : a - b >= second_size;
 }
 
-/* The exit preflight can write marks after comparing the Level bytes.
- * Its entire exposed scratch span must be exclusive to the attempt. Do not
- * permit those stores to change bytes or descriptors we subsequently trust. */
-static inline bool marvel_level_stage_scratch_isolated(const MarvelLevelStageAdmission *a,
+/* Claims and admission publication both write. Require those two
+ * writable regions to be mutually exclusive and separate from every
+ * retained input they could otherwise change after validation. Inputs
+ * may still share backing with one another. This is not a lifetime or
+ * readable-memory proof: every nonempty span and C string stays valid. */
+static inline bool marvel_level_stage_borrow_isolated(const MarvelLevelStageAdmission *a,
+    const void *borrow, size_t size)
+{
+    return marvel_level_stage_disjoint(a, sizeof *a, borrow, size) &&
+           marvel_level_stage_disjoint(a->exit_claims, a->exit_claims_size, borrow, size);
+}
+
+static inline bool marvel_level_stage_attempt_storage_isolated(const MarvelLevelStageAdmission *a,
     const char *selected_path, const void *actual, size_t actual_size)
 {
-    const void *scratch = a->exit_claims;
-    const size_t bytes = a->exit_claims_size;
-    if (!bytes)
-        return true;
-    if (!scratch || !selected_path || !a->expected_level.selected_path ||
+    if (!selected_path || !a->expected_level.selected_path ||
         a->expected_room_count > SIZE_MAX / sizeof *a->expected_rooms ||
-        !marvel_level_stage_disjoint(scratch, bytes, a, sizeof *a) ||
-        !marvel_level_stage_disjoint(scratch, bytes, actual, actual_size) ||
-        !marvel_level_stage_disjoint(scratch, bytes, a->expected_level.decoded,
-                                     a->expected_level.decoded_size) ||
-        !marvel_level_stage_disjoint(scratch, bytes, a->expected_rooms,
-                                     a->expected_room_count * sizeof *a->expected_rooms) ||
-        !marvel_level_stage_disjoint(scratch, bytes, selected_path, strlen(selected_path) + 1) ||
-        !marvel_level_stage_disjoint(scratch, bytes, a->expected_level.selected_path,
-                                     strlen(a->expected_level.selected_path) + 1))
+        !marvel_level_stage_disjoint(a->exit_claims, a->exit_claims_size, a, sizeof *a) ||
+        !marvel_level_stage_borrow_isolated(a, actual, actual_size) ||
+        !marvel_level_stage_borrow_isolated(a, a->expected_level.decoded,
+                                            a->expected_level.decoded_size) ||
+        !marvel_level_stage_borrow_isolated(a, a->expected_rooms,
+                                            a->expected_room_count * sizeof *a->expected_rooms) ||
+        !marvel_level_stage_borrow_isolated(a, selected_path, strlen(selected_path) + 1) ||
+        !marvel_level_stage_borrow_isolated(a, a->expected_level.selected_path,
+                                            strlen(a->expected_level.selected_path) + 1))
         return false;
 
-    for (size_t i = 0; i < a->expected_room_count; ++i) {
-        const MarvelExpectedStageLease *room = &a->expected_rooms[i];
+    for (size_t k = 0; k < a->expected_room_count; ++k) {
+        const MarvelExpectedStageLease *room = &a->expected_rooms[k];
         if (!room->stage_path ||
-            !marvel_level_stage_disjoint(scratch, bytes, room->stage_path,
-                                         strlen(room->stage_path) + 1) ||
-            !marvel_level_stage_disjoint(scratch, bytes, room->bytes, room->size))
+            !marvel_level_stage_borrow_isolated(a, room->stage_path,
+                                                strlen(room->stage_path) + 1) ||
+            !marvel_level_stage_borrow_isolated(a, room->bytes, room->size))
             return false;
     }
     return true;
@@ -80,9 +85,10 @@ static inline bool marvel_level_stage_scratch_isolated(const MarvelLevelStageAdm
 static inline bool marvel_level_stage_admit_level(MarvelLevelStageAdmission *a,
     const char *selected_path, const void *actual, size_t actual_size)
 {
-    if (!a || a->admitted || !a->expected_rooms || !a->expected_room_count ||
+    if (!a || a->admitted || a->admitted_size || !a->expected_rooms ||
+        !a->expected_room_count ||
         a->expected_room_count > a->native_room_limit ||
-        !marvel_level_stage_scratch_isolated(a, selected_path, actual, actual_size) ||
+        !marvel_level_stage_attempt_storage_isolated(a, selected_path, actual, actual_size) ||
         !marvel_room_exit_match_packed_level(&a->expected_level, selected_path,
             actual, actual_size, a->native_room_limit, a->exit_claims,
             a->exit_claims_size))
@@ -127,11 +133,12 @@ static inline bool marvel_level_stage_admit_room(const MarvelLevelStageAdmission
            !memcmp(stage, expected->bytes, stage_size);
 }
 
-/* Existing revoke/refusal clears the borrow before Level memory can free.
- * The product separately releases its expected leases when finished. */
+/* Revoke only a published borrow, before Level memory can free. A refused
+ * fresh attempt never published and needs no writes here. The owner keeps
+ * this control block disjoint and releases its expected leases separately. */
 static inline void marvel_level_stage_revoke(MarvelLevelStageAdmission *a)
 {
-    if (a) {
+    if (a && a->admitted) {
         a->admitted = NULL;
         a->admitted_size = 0;
     }
