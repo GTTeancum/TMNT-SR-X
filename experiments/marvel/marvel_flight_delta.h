@@ -29,6 +29,12 @@ typedef struct MarvelPlayerFlightOps {
     bool (*clear_flight_buffer)(void *);
     bool (*write_flight)(void *,bool);
     bool (*enter_idle)(void *);
+    /* At the earlier Jump/Fall quick site, a true callback result must
+     * fill the actual CharacterInfo presence (including known absence).
+     * No Flying read here. After the genuine virtual accepts, the separate
+     * original read_character_flying visit owns the reached authored read.
+     * Keep original receiver resolution/lifetime with those providers. */
+    bool (*read_quick_character_info_present)(void *,bool *character_exists);
 } MarvelPlayerFlightOps;
 typedef enum MarvelPlayerFlightResult {
     MARVEL_FLIGHT_UNSUPPORTED,MARVEL_FLIGHT_CONTINUE,

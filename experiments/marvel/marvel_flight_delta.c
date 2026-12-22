@@ -87,7 +87,11 @@ MarvelPlayerFlightResult marvel_flight_player_policy(Character *c,const MarvelFl
         if(fly) return MARVEL_FLIGHT_CONTINUE;
         if(!o->should_jump||!o->should_jump(o->player,&want)) return MARVEL_FLIGHT_UNSUPPORTED;
         if(!want) return MARVEL_FLIGHT_CONTINUE;
-        if(!o->read_character_flying(o->player,&has_info,&author_fly)) return MARVEL_FLIGHT_UNSUPPORTED;
+        /* The first admitted observation is presence only. Authored
+           Flying is reached after the actual virtual quick-toggle gate. */
+        if(!o->read_quick_character_info_present||
+           !o->read_quick_character_info_present(o->player,&has_info))
+            return MARVEL_FLIGHT_UNSUPPORTED;
         if(!has_info) return MARVEL_FLIGHT_CONTINUE;
         if(!o->can_quick_toggle||!o->can_quick_toggle(o->player,&want)) return MARVEL_FLIGHT_UNSUPPORTED;
         if(!want) return MARVEL_FLIGHT_CONTINUE;
