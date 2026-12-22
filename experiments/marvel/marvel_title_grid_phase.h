@@ -11,7 +11,15 @@ typedef struct {
     float max_move_distance, dot_restriction;
 } MarvelTitleGridView;
 
-/* Read from the existing participant/panel at the time of the request. */
+typedef enum {
+    MARVEL_TITLE_STATUS_SELECTION_NOTICE,
+    MARVEL_TITLE_STATUS_ACCEPT,
+    MARVEL_TITLE_STATUS_CANCEL
+} MarvelTitlePanelStatusSite;
+
+/* Actual current participant/panel values for one reached source site.
+ * A genuine absent participant/delegate is distinct from an unavailable
+ * read. Do not prefetch fields used only by another branch. */
 typedef struct {
     bool present, local, local_host;
     bool selecting_main, secondary_used;
@@ -30,11 +38,15 @@ typedef struct {
     bool (*menu_accept)(void *, bool *just_triggered);
     bool (*menu_cancel)(void *, bool *just_triggered);
     bool (*controller_kind)(void *, int *kind);
-    void (*panel_status)(void *, MarvelTitlePanelStatus *);
+    /* True supplies all fields actually inspected on this source branch.
+     * Keep the original provider's conditional reads; don't cache across
+     * selection, accept and cancel. False ends the visit without fallback. */
+    bool (*panel_status)(void *, MarvelTitlePanelStatusSite, MarvelTitlePanelStatus *);
 
     /* Real control set_Selection writes index, HasChanged and cursor together. */
     void (*set_selection)(void *, size_t);
-    bool (*selection_changed)(void *);
+    /* True fills the actual HasChanged value, including genuine false. */
+    bool (*selection_changed)(void *, bool *has_changed);
     void (*clear_selection_animation)(void *);
     void (*update_character_selection)(void *);
     void (*emit_selection_change)(void *);

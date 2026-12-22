@@ -53,11 +53,15 @@ bool marvel_title_grid_admitted_input(const MarvelTitleGridOps *ops, void *panel
 
     /* Stock reads actual HasChanged even when this directional call didn't
      * write. A preceding validation may have set it on the real control. */
-    MarvelTitlePanelStatus status;
-    if (ops->selection_changed(panel)) {
+    bool changed;
+    if (!ops->selection_changed(panel, &changed))
+        return false;
+    if (changed) {
         ops->clear_selection_animation(panel);
         ops->update_character_selection(panel);
-        ops->panel_status(panel, &status);
+        MarvelTitlePanelStatus status;
+        if (!ops->panel_status(panel, MARVEL_TITLE_STATUS_SELECTION_NOTICE, &status))
+            return false;
         if (status.present && status.local && status.has_selection_callback) {
             ops->emit_selection_change(panel);
             ops->play_move_cursor_sound(panel);
@@ -73,7 +77,9 @@ bool marvel_title_grid_admitted_input(const MarvelTitleGridOps *ops, void *panel
         accepted = kind == 9;
     }
     if (accepted) {
-        ops->panel_status(panel, &status);
+        MarvelTitlePanelStatus status;
+        if (!ops->panel_status(panel, MARVEL_TITLE_STATUS_ACCEPT, &status))
+            return false;
         if (status.present && status.local && status.has_confirm_callback &&
             !status.current_lock_latch) {
             ops->confirm_character(panel, status.selecting_main ? 0u : 1u);
@@ -86,7 +92,9 @@ bool marvel_title_grid_admitted_input(const MarvelTitleGridOps *ops, void *panel
         return false;
     if (canceled) {
         ops->clear_selection_animation(panel);
-        ops->panel_status(panel, &status);
+        MarvelTitlePanelStatus status;
+        if (!ops->panel_status(panel, MARVEL_TITLE_STATUS_CANCEL, &status))
+            return false;
         if (status.selecting_main) {
             if (status.present && !status.local_host)
                 ops->remove_nonhost_participant(panel);
