@@ -2,7 +2,6 @@
 #define MARVEL_ARCADE_STAGE_SWITCH_TAIL_H
 
 #include <stdbool.h>
-#include <stddef.h>
 #include <stdint.h>
 
 typedef enum {
@@ -54,33 +53,18 @@ typedef struct {
     bool (*set_original_last_stage_played)(void *,uint64_t save,uint64_t stage);
 } MarvelArcadeStageSavesOps;
 
-/* The original ordered LastStagePlayed visits of positive nonnull
- * Arcade StageList.SwitchToStage(stage,false,false), before its later
- * SaveDisabled/RequestSave effects. Supply the actual unique PlayerSave
- * order for this operation, not necessarily a SaveGame-only result list.
- * Keep real object identities and the immutable source view retained
- * throughout. No actual profile discovery, disk I/O, flag changes,
- * stage switch or retry after an incomplete original setter. */
-static inline MarvelArcadeStageSavesResult marvel_arcade_mark_stage_played(
-    const MarvelArcadeStageSavesOps *ops,uint64_t stage,
-    const uint64_t *ordered_unique_saves,size_t count)
+/* One genuine LastStagePlayed visit of positive nonnull Arcade
+ * StageList.SwitchToStage(stage,false,false). The original owner controls
+ * actual unique PlayerSave enumeration and any per-save flag effects.
+ * Do not use a bulk pass that could move marks across SaveDisabled or
+ * RequestSave writes. Retain this real save and stage for the original
+ * in-memory setter; no lookup, persistence, or retry after a failure. */
+static inline MarvelArcadeStageSavesResult marvel_arcade_mark_one_stage_played(
+    const MarvelArcadeStageSavesOps *ops,uint64_t save,uint64_t stage)
 {
-    if (!stage || (count&&(!ordered_unique_saves || !ops ||
-                          !ops->set_original_last_stage_played)))
+    if (!ops || !save || !stage || !ops->set_original_last_stage_played)
         return MARVEL_ARCADE_STAGE_SAVES_UNAVAILABLE;
-
-    /* Verify only the supplied immutable identity view, not live owners. */
-    for (size_t i=0;i<count;++i) {
-        if (!ordered_unique_saves[i])
-            return MARVEL_ARCADE_STAGE_SAVES_UNAVAILABLE;
-        for (size_t j=0;j<i;++j)
-            if (ordered_unique_saves[j]==ordered_unique_saves[i])
-                return MARVEL_ARCADE_STAGE_SAVES_UNAVAILABLE;
-    }
-
-    for (size_t i=0;i<count;++i)
-        if (!ops->set_original_last_stage_played(ops->ctx,ordered_unique_saves[i],stage))
-            return MARVEL_ARCADE_STAGE_SAVES_INCOMPLETE;
-    return MARVEL_ARCADE_STAGE_SAVES_MARKED;
+    return ops->set_original_last_stage_played(ops->ctx,save,stage) ?
+        MARVEL_ARCADE_STAGE_SAVES_MARKED : MARVEL_ARCADE_STAGE_SAVES_INCOMPLETE;
 }
 #endif
