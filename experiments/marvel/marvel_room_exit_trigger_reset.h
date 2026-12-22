@@ -256,11 +256,15 @@ typedef struct {
     bool (*clear_attachment)(void *);
 } MarvelRoomExitUninitOps;
 
+/* Original Trigger.Uninit: base cleanup then actual body observation.
+ * Known absence needs no body teardown capabilities. If present, reread
+ * the actual body, attempt its destruction, then clear the attachment on
+ * the same door. A missing reached operation after base is incomplete;
+ * do not replay or fall back after any attempted effect. */
 static inline MarvelRoomExitDestroyResult marvel_room_exit_trigger_uninit(
     const MarvelRoomExitUninitOps *ops)
 {
-    if (!ops || !ops->uninit_game_object || !ops->read_body ||
-        !ops->destroy_captured_body || !ops->clear_attachment)
+    if (!ops || !ops->uninit_game_object || !ops->read_body)
         return MARVEL_ROOM_EXIT_DESTROY_UNAVAILABLE;
     if (!ops->uninit_game_object(ops->ctx))
         return MARVEL_ROOM_EXIT_DESTROY_INCOMPLETE;
@@ -271,8 +275,8 @@ static inline MarvelRoomExitDestroyResult marvel_room_exit_trigger_uninit(
         return MARVEL_ROOM_EXIT_DESTROY_COMPLETE;
     body = NULL;
     if (!ops->read_body(ops->ctx,&body) || !body ||
-        !ops->destroy_captured_body(ops->ctx,body) ||
-        !ops->clear_attachment(ops->ctx))
+        !ops->destroy_captured_body || !ops->destroy_captured_body(ops->ctx,body) ||
+        !ops->clear_attachment || !ops->clear_attachment(ops->ctx))
         return MARVEL_ROOM_EXIT_DESTROY_INCOMPLETE;
     return MARVEL_ROOM_EXIT_DESTROY_COMPLETE;
 }
