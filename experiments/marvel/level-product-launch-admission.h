@@ -34,6 +34,10 @@ typedef struct MarvelProductLevelLaunch {
     } phase;
 } MarvelProductLevelLaunch;
 
+/* Reuse native's separate writable base and selected key buffers.
+ * Caller keeps both actual output spans separate from the launch state,
+ * owner inputs and retained receipt; numeric comparison here cannot prove
+ * allocation or lifetime. The two writes must not overwrite each other. */
 static inline bool marvel_product_level_select_keys(void *opaque, const char *chosen_stage,
     bool story, char *base, size_t base_capacity, char *selected, size_t selected_capacity)
 {
@@ -44,7 +48,8 @@ static inline bool marvel_product_level_select_keys(void *opaque, const char *ch
         !p->admission || p->package->admission != p->admission ||
         p->admission->admitted || !p->read_selected_stage ||
         !p->publish_live || !p->revoke_live || !base || !selected ||
-        base_capacity < sizeof keys.base || selected_capacity < sizeof keys.selected)
+        base_capacity < sizeof keys.base || selected_capacity < sizeof keys.selected ||
+        !marvel_level_stage_disjoint(base, sizeof keys.base, selected, sizeof keys.selected))
         return false;
 
     p->phase = MARVEL_PRODUCT_LEVEL_CHECKING;
