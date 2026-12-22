@@ -26,6 +26,11 @@ typedef struct MarvelSceneIdentityOwner {
 /* Bind after native object admission, before virtual SpawnIn. The caller
  * zero-initializes slot storage. Failure does not allocate or publish a proxy. */
 bool marvel_scene_identity_bind(MarvelSceneIdentityOwner *,SceneObject *,MarvelSceneIdentity *);
+/* Keep the owner, scene and slot backing retained through the callback;
+ * callback success must pin the reported body/lifetime through the rest
+ * of this synchronous query. Revalidates the captured row and current
+ * native index; changing/replacing a row never returns another body.
+ * On failure, no output is published and there is no second lookup. */
 bool marvel_scene_identity_resolve(const MarvelSceneIdentityOwner *,MarvelSceneIdentity,SceneObject **);
 /* Exact lifetime token protects a newer registration if an old teardown is
  * delivered after address reuse. Only native lifecycle, not seat swap, retires it. */

@@ -39,15 +39,29 @@ bool marvel_scene_identity_resolve(const MarvelSceneIdentityOwner *v,MarvelScene
 {
     const uint32_t slot=(uint32_t)id;
     if(!v||!slot||!out||!v->slots||!v->scene||!v->read_lifetime||
-       slot>v->capacity||v->scene->objectCount<0||v->scene->objectCount>SCENE_MAX_OBJECTS)
+       slot>v->capacity||v->capacity>SIZE_MAX/sizeof *v->slots)
         return false;
-    const MarvelSceneIdentitySlot *s=v->slots+(slot-1u);
+    const Scene *const scene=v->scene;
+    if(scene->objectCount<0||scene->objectCount>SCENE_MAX_OBJECTS) return false;
+    const MarvelSceneIdentitySlot *const slots=v->slots;
+    const MarvelSceneIdentitySlot *const s=slots+(slot-1u);
+    const MarvelSceneIdentitySlot captured=*s;
+    if(captured.id!=id||!captured.body||!captured.owner_lifetime) return false;
+
     uint64_t life;
-    if(s->id!=id||!s->body||!v->read_lifetime(v->ctx,v->scene,s->body,&life)||life!=s->owner_lifetime)
+    if(!v->read_lifetime(v->ctx,scene,captured.body,&life)||life!=captured.owner_lifetime)
         return false;
-    const int i=s->body->index; /* only after the actual lifetime was proven */
-    if(i<0||i>=v->scene->objectCount||v->scene->objects[i]!=s->body) return false;
-    *out=s->body;
+    /* A synchronous owner visit is not proof the adapter slot still
+     * refers to the captured incarnation. Never use a replacement body
+     * merely because the lookup began with its predecessor's handle. */
+    if(v->scene!=scene||v->slots!=slots||slot>v->capacity||
+       scene->objectCount<0||scene->objectCount>SCENE_MAX_OBJECTS||
+       s->id!=id||s->body!=captured.body||s->owner_lifetime!=life)
+        return false;
+    const int index=captured.body->index; /* captured lifetime still admitted */
+    if(index<0||index>=scene->objectCount||scene->objects[index]!=captured.body)
+        return false;
+    *out=captured.body;
     return true;
 }
 
