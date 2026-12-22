@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "opening_nxdk_shader_admission.h"
+
 /* Only a categorical comparison for the ordinary source Simple threshold
  * and native RGBA8 point sample at one independently verified, uniform
  * shader-effective UNORM8 alpha. The compared native configuration uses
@@ -23,4 +25,25 @@ static inline bool marvel_web_pull_point_byte_cutout_agrees(uint8_t effective_a)
     return first_surviving_sample * a >= 128u;
 }
 
+
+typedef enum {
+    MARVEL_WEB_CUTOUT_BOTH_DISCARD,
+    MARVEL_WEB_CUTOUT_BOTH_SURVIVE,
+    MARVEL_WEB_CUTOUT_SOURCE_ONLY,
+    MARVEL_WEB_CUTOUT_NATIVE_ONLY
+} MarvelWebPullPointCutoutPair;
+
+/* Compare only two authentic corresponding LOD0 point alpha samples with
+ * the same actual shader-effective UNORM8 alpha and the unmodified
+ * native mul8 then GREATER 0. No trim, absent piece, color, surviving
+ * alpha, depth, blend, sampler identity or mounted-state proof. */
+static inline MarvelWebPullPointCutoutPair marvel_web_pull_point_cutout_pair(
+    uint8_t source_alpha, uint8_t native_alpha, uint8_t effective_alpha)
+{
+    const bool source_survives = mnxs_stock_cutout_two_unorm8(source_alpha, effective_alpha);
+    const bool native_survives = (uint32_t)native_alpha * effective_alpha >= 128u;
+    if (source_survives)
+        return native_survives ? MARVEL_WEB_CUTOUT_BOTH_SURVIVE : MARVEL_WEB_CUTOUT_SOURCE_ONLY;
+    return native_survives ? MARVEL_WEB_CUTOUT_NATIVE_ONLY : MARVEL_WEB_CUTOUT_BOTH_DISCARD;
+}
 #endif
