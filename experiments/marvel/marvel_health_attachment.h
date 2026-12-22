@@ -27,6 +27,9 @@ typedef struct {
 bool marvel_health_install_default(MarvelHealthAttachment *, uint64_t allocation_lifetime,
                                    MarvelHealthStatIdentity real_default);
 
+/* Borrow only the matching lifetime's installed identity; no transfer.
+   Output is separate storage, not either sidecar field, and is unchanged
+   on failure. This operation never writes the sidecar. */
 bool marvel_health_read_attachment(const MarvelHealthAttachment *, uint64_t allocation_lifetime,
                                    MarvelHealthStatIdentity *);
 

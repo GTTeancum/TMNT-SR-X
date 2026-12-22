@@ -1,12 +1,12 @@
 #include "marvel_health_attachment.h"
 
-/* Both sidecar cells have the same integer type as the output handle.
-   A direct alias cannot receive ownership without corrupting the sidecar. */
-static bool separate_displaced(const MarvelHealthAttachment *attachment,
-                               const MarvelHealthStatIdentity *displaced)
+/* Both sidecar cells have the handle type. An output must not alias
+   either cell, including when merely borrowing the installed identity. */
+static bool separate_attachment_output(const MarvelHealthAttachment *attachment,
+                                       const MarvelHealthStatIdentity *out)
 {
-    return attachment && displaced && displaced != &attachment->installed &&
-           displaced != &attachment->allocation_lifetime;
+    return attachment && out && out != &attachment->installed &&
+           out != &attachment->allocation_lifetime;
 }
 
 bool marvel_health_install_default(MarvelHealthAttachment *attachment, uint64_t allocation_lifetime,
@@ -22,7 +22,7 @@ bool marvel_health_install_default(MarvelHealthAttachment *attachment, uint64_t 
 bool marvel_health_read_attachment(const MarvelHealthAttachment *attachment, uint64_t allocation_lifetime,
                                    MarvelHealthStatIdentity *out)
 {
-    if (!attachment || !allocation_lifetime || !out ||
+    if (!allocation_lifetime || !separate_attachment_output(attachment, out) ||
         attachment->allocation_lifetime != allocation_lifetime || !attachment->installed)
         return false;
     *out = attachment->installed;
@@ -36,7 +36,7 @@ bool marvel_health_replace_with_fixed(MarvelHealthAttachment *attachment, uint64
     MarvelHealthStatIdentity old;
     if (!checked_actor || !binding || binding->actor != checked_actor || !binding->own.seat ||
         !ops || !ops->construct_fixed_and_reclamp_hp || !ops->release_uninstalled_fixed ||
-        !separate_displaced(attachment, displaced) ||
+        !separate_attachment_output(attachment, displaced) ||
         !marvel_health_read_attachment(attachment, allocation_lifetime, &old))
         return false;
 
@@ -63,7 +63,7 @@ bool marvel_health_clear_after_character_uninit(MarvelHealthAttachment *attachme
                                                 MarvelHealthStatIdentity *displaced)
 {
     MarvelHealthStatIdentity old;
-    if (!separate_displaced(attachment, displaced) ||
+    if (!separate_attachment_output(attachment, displaced) ||
         !marvel_health_read_attachment(attachment, allocation_lifetime, &old))
         return false;
     *attachment = (MarvelHealthAttachment){0};
