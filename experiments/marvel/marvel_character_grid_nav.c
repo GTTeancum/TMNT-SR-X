@@ -1,6 +1,7 @@
 #include "marvel_character_grid_nav.h"
 
 #include <math.h>
+#include <stdint.h>
 
 static bool chooseable(const MarvelCharacterGridItem *item)
 {
@@ -19,7 +20,7 @@ MarvelCharacterGridResult marvel_character_grid_validate(
     const MarvelCharacterGridItem *items, size_t count, size_t current,
     size_t *next)
 {
-    if (!items || !next || current >= count)
+    if (!items || !next || current >= count || count > SIZE_MAX / sizeof(*items))
         return MARVEL_GRID_INVALID;
     *next = current;
     if (chooseable(&items[current]))
@@ -41,7 +42,7 @@ MarvelCharacterGridResult marvel_character_grid_move(
     float control_x, float control_y, float max_move_distance,
     float dot_restriction, size_t *next)
 {
-    if (!items || !next || current >= count)
+    if (!items || !next || current >= count || count > SIZE_MAX / sizeof(*items))
         return MARVEL_GRID_INVALID;
     *next = current;
 

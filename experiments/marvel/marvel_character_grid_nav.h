@@ -5,7 +5,10 @@
 #include <stddef.h>
 
 /* Snapshot of the real mode-0 SelectionItem fields, in control Items order.
- * Lock/claim/update decisions remain with the panel that owns these items. */
+ * Lock/claim/update decisions remain with the panel that owns these items.
+ * For both queries the caller owns a live complete array of count rows.
+ * An impossible byte extent is rejected before accesses or output writes;
+ * a representable count alone does not prove the backing is complete. */
 typedef struct {
     float x, y;
     bool disabled, hidden;
