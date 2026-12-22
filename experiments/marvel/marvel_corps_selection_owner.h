@@ -53,4 +53,19 @@ bool marvel_corps_read_selection_arrows(
     int32_t selected_ref_index, int32_t base_position, int32_t max_shown,
     bool cheat_unlock_vault, MarvelCorpsArrowState *);
 
+typedef struct {
+    void *menu;
+    bool (*play_top_arrow)(void *, const char *animation);
+    bool (*play_bottom_arrow)(void *, const char *animation);
+} MarvelCorpsArrowOps;
+
+/* Last step of the real UpdateSelectionArrows visit, after the original
+ * ordered row pass completed. Each provider acts on the actual corresponding
+ * bound arrow in this retained Corps Files menu, with the other original
+ * animator arguments owned by that provider. No selected-index update,
+ * extra visitation after a render edge, or animation-success inference.
+ * INCOMPLETE means an attempted play may already have had effects. */
+MarvelCorpsSelectionResult marvel_corps_apply_selection_arrows(
+    const MarvelCorpsArrowOps *, const MarvelCorpsArrowState *);
+
 #endif

@@ -43,3 +43,23 @@ MarvelVaultPurchaseCommitResult marvel_vault_commit_held_purchase(
         return MARVEL_VAULT_PURCHASE_INCOMPLETE;
     return MARVEL_VAULT_PURCHASE_SEQUENCE_FINISHED;
 }
+
+MarvelVaultUnheldResult marvel_vault_finish_unheld_tick(
+    const MarvelVaultUnheldOps *ops)
+{
+    bool playing;
+    if (!ops || !ops->read_unlocking_sound_playing || !ops->reset_held_timer ||
+        !ops->read_unlocking_sound_playing(ops->menu, &playing))
+        return MARVEL_VAULT_UNHELD_UNAVAILABLE;
+
+    if (playing) {
+        if (!ops->stop_unlocking_sound_immediate)
+            return MARVEL_VAULT_UNHELD_UNAVAILABLE;
+        if (!ops->stop_unlocking_sound_immediate(ops->menu))
+            return MARVEL_VAULT_UNHELD_INCOMPLETE;
+    }
+
+    if (!ops->reset_held_timer(ops->menu))
+        return MARVEL_VAULT_UNHELD_INCOMPLETE;
+    return MARVEL_VAULT_UNHELD_COMPLETE;
+}

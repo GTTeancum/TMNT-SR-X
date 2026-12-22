@@ -105,3 +105,17 @@ bool marvel_corps_read_selection_arrows(
     *out = state;
     return true;
 }
+
+MarvelCorpsSelectionResult marvel_corps_apply_selection_arrows(
+    const MarvelCorpsArrowOps *ops, const MarvelCorpsArrowState *state)
+{
+    if (!ops || !state || !ops->play_top_arrow || !ops->play_bottom_arrow)
+        return MARVEL_CORPS_SELECTION_UNAVAILABLE;
+
+    const bool up = state->up_has_new;
+    const bool down = state->down_has_new;
+    if (!ops->play_top_arrow(ops->menu, up ? "Scrollupnew" : "Scrollup") ||
+        !ops->play_bottom_arrow(ops->menu, down ? "Scrolldownnew" : "Scrolldown"))
+        return MARVEL_CORPS_SELECTION_INCOMPLETE;
+    return MARVEL_CORPS_SELECTION_APPLIED;
+}
