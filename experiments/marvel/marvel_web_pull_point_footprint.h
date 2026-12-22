@@ -198,4 +198,41 @@ static inline MarvelWebPointFootprintResult marvel_web_pull_point_submission_foo
     *out = staged;
     return MARVEL_WEB_POINT_BOUNDED;
 }
+
+typedef struct {
+    MarvelWebPointFootprint screen;
+    MarvelWebPointFootprint texels;
+    bool actual_reversed;
+} MarvelWebPointAxisMap;
+
+typedef enum {
+    MARVEL_WEB_POINT_MAP_UNQUALIFIED,
+    MARVEL_WEB_POINT_MAP_DIFFERENT,
+    MARVEL_WEB_POINT_MAP_SAME
+} MarvelWebPointMapComparison;
+
+/* Compare two already-observed nonempty unit point maps, in the same
+ * screen and source texel namespaces. An equal sampled interval alone
+ * does not identify which screen pixel samples which texel. This proves
+ * addresses only: no source/target binding, filter, alpha, order or
+ * visibility qualification. Fully clipped draws remain outside this
+ * two-positive-map comparison. */
+static inline MarvelWebPointMapComparison marvel_web_pull_point_compare_axis(
+    const MarvelWebPointAxisMap *a, const MarvelWebPointAxisMap *b)
+{
+    if (!a || !b ||
+        a->screen.first >= a->screen.end || b->screen.first >= b->screen.end ||
+        a->texels.first >= a->texels.end || b->texels.first >= b->texels.end)
+        return MARVEL_WEB_POINT_MAP_UNQUALIFIED;
+    const uint32_t n = a->screen.end - a->screen.first;
+    const uint32_t m = b->screen.end - b->screen.first;
+    if (n != a->texels.end - a->texels.first || m != b->texels.end - b->texels.first)
+        return MARVEL_WEB_POINT_MAP_UNQUALIFIED;
+
+    if (a->screen.first != b->screen.first || a->screen.end != b->screen.end ||
+        a->texels.first != b->texels.first || a->texels.end != b->texels.end ||
+        (n > 1u && a->actual_reversed != b->actual_reversed))
+        return MARVEL_WEB_POINT_MAP_DIFFERENT;
+    return MARVEL_WEB_POINT_MAP_SAME;
+}
 #endif
