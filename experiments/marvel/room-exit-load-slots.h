@@ -6,18 +6,42 @@
 #include <string.h>
 #include "../../include/level_format.h"
 
+static inline size_t marvel_room_exit_mark_bytes(uint32_t payload_count)
+{
+    return (size_t)(payload_count / 8u) + (payload_count % 8u != 0u);
+}
+
+/* Check flat target addresses without forming either one-past pointer. */
+static inline bool marvel_room_exit_marks_disjoint(const uint8_t *claimed, size_t marks,
+    const void *retained, size_t retained_size)
+{
+    if (!marks || !retained_size)
+        return true;
+    if (!claimed || !retained)
+        return false;
+    const uintptr_t a = (uintptr_t)claimed, b = (uintptr_t)retained;
+    if (marks - 1 > UINTPTR_MAX - a || retained_size - 1 > UINTPTR_MAX - b)
+        return false;
+    return a < b ? b - a >= marks : a - b >= retained_size;
+}
+
 /* Preflight against the actual typed tables in the same accepted Level.
  * The caller must already have checked the blob extent, header/version,
  * alignment and table spans. This does not establish authored identity or
- * live enrollment. Payload marks are temporary caller-owned scratch. */
+ * live enrollment. The writable marks must not overlap either table. */
 static inline bool marvel_room_exit_load_slots(const LvlObject *objects,
     uint32_t object_count, const LvlRoom *rooms, uint32_t room_count,
     uint32_t payload_count, uint8_t *claimed, size_t claimed_size)
 {
-    const size_t marks = (size_t)(payload_count / 8u) + (payload_count % 8u != 0u);
+    const size_t marks = marvel_room_exit_mark_bytes(payload_count);
     if ((object_count && !objects) || (room_count && !rooms) ||
         object_count > INT32_MAX || room_count > INT32_MAX ||
-        (marks && (!claimed || claimed_size < marks)))
+        object_count > SIZE_MAX / sizeof *objects || room_count > SIZE_MAX / sizeof *rooms ||
+        (marks && (!claimed || claimed_size < marks)) ||
+        !marvel_room_exit_marks_disjoint(claimed, marks, objects,
+                                       (size_t)object_count * sizeof *objects) ||
+        !marvel_room_exit_marks_disjoint(claimed, marks, rooms,
+                                       (size_t)room_count * sizeof *rooms))
         return false;
 
     uint32_t placed = 0;
@@ -92,6 +116,12 @@ static inline bool marvel_room_exit_load_blob_slots(const void *decoded,
             header->roomExitCount, sizeof(LvlRoomExit), _Alignof(LvlRoomExit)))
         return false;
 
+    /* Protect the whole decoded artifact, including the header, the exit
+     * payloads and other bytes subsequent native consumers may trust. */
+    if (!marvel_room_exit_marks_disjoint(claimed, marvel_room_exit_mark_bytes(header->roomExitCount),
+                                       decoded, size))
+        return false;
+
     const LvlObject *objects = header->objectCount ?
         (const LvlObject *)(blob + header->objectsOffset) : NULL;
     const LvlRoom *rooms = header->roomCount ?
@@ -118,8 +148,22 @@ static inline bool marvel_room_exit_match_packed_level(
     if (!expected || !expected->selected_path || !actual_path ||
         !expected->selected_path[0] || strcmp(expected->selected_path, actual_path) ||
         !expected->decoded || !actual_decoded || actual_size != expected->decoded_size ||
-        actual_size < sizeof(LvlHeader) ||
+        actual_size < sizeof(LvlHeader) || (uintptr_t)actual_decoded % _Alignof(LvlHeader) != 0 ||
         memcmp(expected->decoded, actual_decoded, actual_size))
+        return false;
+
+    /* The aligned header is in bounds. The decode entry still owns all
+     * format checks. Guard only the prefix it can write, including against
+     * the independently retained expected lease. */
+    const LvlHeader *header = actual_decoded;
+    const size_t marks = marvel_room_exit_mark_bytes(header->roomExitCount);
+    if (marks && (claimed_size < marks ||
+        !marvel_room_exit_marks_disjoint(claimed, marks, expected, sizeof *expected) ||
+        !marvel_room_exit_marks_disjoint(claimed, marks, expected->decoded, actual_size) ||
+        !marvel_room_exit_marks_disjoint(claimed, marks, expected->selected_path,
+                                       strlen(expected->selected_path) + 1) ||
+        !marvel_room_exit_marks_disjoint(claimed, marks, actual_path,
+                                       strlen(actual_path) + 1)))
         return false;
 
     return marvel_room_exit_load_blob_slots(actual_decoded, actual_size,
