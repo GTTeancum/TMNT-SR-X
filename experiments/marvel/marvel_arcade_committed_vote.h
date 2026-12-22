@@ -76,4 +76,37 @@ static inline MarvelArcadeVoteStageResult marvel_arcade_select_winning_panel_sta
     return ops->set_current_stage(ops->ctx,stage) ? MARVEL_ARCADE_VOTE_STAGE_SELECTED :
                                                    MARVEL_ARCADE_VOTE_STAGE_INCOMPLETE;
 }
+
+typedef enum {
+    MARVEL_ARCADE_VOTE_LAUNCH_UNAVAILABLE,
+    MARVEL_ARCADE_VOTE_LAUNCH_INCOMPLETE,
+    MARVEL_ARCADE_VOTE_LAUNCH_REQUESTED
+} MarvelArcadeVoteLaunchResult;
+
+typedef struct {
+    void *ctx;
+    /* Read the actual current typed StageData at the real launch edge,
+     * not the earlier winning row pointer or a native stage ordinal. */
+    bool (*read_current_stage)(void *,uint64_t *);
+    /* The real StageList.SwitchToStage operation. Flags control its
+     * original intro request and registered-player ResetArcade pass. */
+    bool (*switch_stage)(void *,uint64_t,bool play_intro,bool reset_arcade);
+} MarvelArcadeVoteLaunchOps;
+
+/* Only the genuine host Launch/StartStage after both actual panels are
+ * Ready. The known admitted stage identity is retained through request.
+ * Refuse an unavailable or unqualified null stage; this is not proof of
+ * a committed Stage load or a new credits seed. No replay after a partial
+ * switch, and nothing here reads votes or decides host/Ready. */
+static inline MarvelArcadeVoteLaunchResult
+marvel_arcade_request_committed_vote_launch(const MarvelArcadeVoteLaunchOps *ops)
+{
+    if (!ops || !ops->read_current_stage || !ops->switch_stage)
+        return MARVEL_ARCADE_VOTE_LAUNCH_UNAVAILABLE;
+    uint64_t stage=0;
+    if (!ops->read_current_stage(ops->ctx,&stage) || !stage)
+        return MARVEL_ARCADE_VOTE_LAUNCH_UNAVAILABLE;
+    return ops->switch_stage(ops->ctx,stage,false,false) ?
+        MARVEL_ARCADE_VOTE_LAUNCH_REQUESTED : MARVEL_ARCADE_VOTE_LAUNCH_INCOMPLETE;
+}
 #endif
