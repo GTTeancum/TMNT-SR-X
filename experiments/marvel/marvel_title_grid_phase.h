@@ -22,7 +22,9 @@ typedef struct {
 typedef struct {
     /* Obtain current values through real panel/menu input/controller owners. */
     bool (*grid_view)(void *, MarvelTitleGridView *);
-    void (*menu_move)(void *, float *x, float *y);
+    /* True fills both genuine x/y values, including an observed zero.
+     * False can follow repeat effects; don't invent idle or replay. */
+    bool (*menu_move)(void *, float *x, float *y);
     bool (*menu_accept)(void *);
     bool (*menu_cancel)(void *);
     int (*controller_kind)(void *);

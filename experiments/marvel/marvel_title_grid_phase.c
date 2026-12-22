@@ -37,7 +37,8 @@ bool marvel_title_grid_admitted_input(const MarvelTitleGridOps *ops, void *panel
         return false;
 
     float x, y;
-    ops->menu_move(panel, &x, &y);
+    if (!ops->menu_move(panel, &x, &y))
+        return false;
     MarvelTitleGridView v;
     if (!view(ops, panel, &v))
         return false;
