@@ -1,6 +1,7 @@
 #ifndef MARVEL_MISSION_GAME_INFO_RESULT_H
 #define MARVEL_MISSION_GAME_INFO_RESULT_H
 
+#include "marvel_global_ko_count.h"
 #include "marvel_mission_result_publish.h"
 #include "marvel_result_xp.h"
 
@@ -43,4 +44,21 @@ static inline MarvelGameInfoResult marvel_game_info_store_and_apply_result(
         return MARVEL_GAME_INFO_RESULT_INCOMPLETE;
     return MARVEL_GAME_INFO_RESULT_COMPLETE;
 }
+typedef bool (*MarvelGameInfoClearResult)(void *);
+
+/* Original GameInfo OnBeforeResetStage after the actual base call:
+ * zero the same persistent counter (including Arcade), then clear this
+ * same GameInfo's actual result. Keep its context and counter cell valid
+ * through clear. Caller runs the optional Story/typed
+ * StageData branch later. Never use for a mere room/focus reset. */
+static inline MarvelGameInfoResult marvel_game_info_reset_mission_result(
+    int32_t *live_game_info_count,void *game_info_ctx,MarvelGameInfoClearResult clear_result)
+{
+    if (!live_game_info_count || !clear_result)
+        return MARVEL_GAME_INFO_RESULT_UNAVAILABLE;
+    marvel_global_ko_stage_reset(live_game_info_count);
+    return clear_result(game_info_ctx) ? MARVEL_GAME_INFO_RESULT_COMPLETE :
+                                        MARVEL_GAME_INFO_RESULT_INCOMPLETE;
+}
+
 #endif
