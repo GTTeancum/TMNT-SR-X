@@ -3,6 +3,14 @@
 
 #include "marvel_native_health_provider.h"
 
+/* Complete only the raw default HealthStat constructor seed, on the real
+   fresh Player DamageTaker's actual unpublished default cells. The
+   constructor owner must prove both freshness and exclusive ownership;
+   OBJ_PLAYER alone is not that proof. Never invoke at Actor.Reset, pooled
+   scene adoption, fixed-stat replacement, or after publication. No
+   allocation, attachment, virtual setters, or resource notifications. */
+bool marvel_native_health_seed_fresh_default(Character *);
+
 /* Virtual MinHP getter on the actual installed stat: default Character
    cells or the fixed adapter's own local value, never effective stage
    floor, raw HeroInfo maximum, or current actor selection. On failure

@@ -1,6 +1,19 @@
 #include "marvel_native_health_bounds.h"
 #include "marvel_player_health_reset.h"
 
+bool marvel_native_health_seed_fresh_default(Character *actor)
+{
+    if (!actor || actor->obj.kind != OBJ_PLAYER)
+        return false;
+
+    /* Constructor-complete values of the real default HealthStat.
+       No virtual setters, health-change effects, or fixed HeroInfo. */
+    actor->hp = 1;
+    actor->maxHP = 1;
+    actor->minHP = 0;
+    return true;
+}
+
 bool marvel_native_health_read_raw_minimum(
     const MarvelNativeHealthProvider *ops, MarvelHealthStatIdentity receiver, int32_t *out)
 {
