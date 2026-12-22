@@ -19,9 +19,12 @@ typedef struct {
      * True with zero is known null, not an unavailable product binding. */
     bool (*read_controller)(void *, MarvelPlayerActionActor, MarvelGameplayController *);
     bool (*read_active_player_object)(void *, MarvelPlayerActionActor, bool *);
-    /* Test the actual typed MainHUD (including its derived HUDs). A
-     * successful false may include genuinely no Scene or no MainHUD;
-     * a missing Scene/HUD provider is not evidence for that result. */
+    /* Observe the original MainHUD type gate (including derived HUDs).
+     * A genuine null result of that cast means unpaused without reading
+     * Paused; a missing Scene, HUD observation, or provider does not by
+     * itself establish that cast result. On a real MainHUD, the provider
+     * must preserve the source receiver resolution and actual Paused
+     * read, without assuming a captured or refreshed receiver here. */
     bool (*read_main_hud_paused)(void *, MarvelPlayerActionActor, bool *paused);
     /* Call the real controller on this exact already-selected action ref
      * with its original query. Own/pin receiver and ref for the call.
