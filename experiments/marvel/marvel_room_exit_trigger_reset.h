@@ -229,7 +229,10 @@ typedef struct {
 } MarvelRoomExitBodyDestroyOps;
 
 /* Keep the same body/owner storage through Destroy and until real queue
- * and pair-cache retirement; this operation does not reclaim storage. */
+ * and pair-cache retirement; this operation does not reclaim storage.
+ * Once the original active Scene read is attempted, failure or a reached
+ * missing invalidator is incomplete. Genuine absence skips invalidation;
+ * do not replay or fall back after an incomplete visit. */
 static inline MarvelRoomExitDestroyResult marvel_room_exit_body_destroy(
     const MarvelRoomExitBodyDestroyOps *ops, MarvelBodyPairItem *captured)
 {
@@ -237,9 +240,9 @@ static inline MarvelRoomExitDestroyResult marvel_room_exit_body_destroy(
         !ops->clear_captured_owner)
         return MARVEL_ROOM_EXIT_DESTROY_UNAVAILABLE;
     bool has_scene = false;
-    if (!ops->read_active_scene(ops->ctx,&has_scene) || (has_scene && !ops->invalidate_body))
-        return MARVEL_ROOM_EXIT_DESTROY_UNAVAILABLE;
-    if (has_scene && !ops->invalidate_body(ops->ctx,captured))
+    if (!ops->read_active_scene(ops->ctx,&has_scene))
+        return MARVEL_ROOM_EXIT_DESTROY_INCOMPLETE;
+    if (has_scene && (!ops->invalidate_body || !ops->invalidate_body(ops->ctx,captured)))
         return MARVEL_ROOM_EXIT_DESTROY_INCOMPLETE;
     return ops->clear_captured_owner(ops->ctx,captured) ? MARVEL_ROOM_EXIT_DESTROY_COMPLETE :
                                                         MARVEL_ROOM_EXIT_DESTROY_INCOMPLETE;
