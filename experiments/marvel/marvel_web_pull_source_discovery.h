@@ -130,6 +130,54 @@ static inline bool marvel_web_pull_source_texture(uint32_t base_count, int32_t v
     return true;
 }
 
+typedef struct {
+    const MarvelCookedFrame *frame;
+    uint32_t texture_ordinal;
+    MarvelCookedBytes authored_texture_name;
+} MarvelWebPullAuthoredTipTexture;
+
+/* Select the actual authored texture-table row for an independently
+ * resolved retained tip clip/frame and live variant. Use only the real
+ * complete accepted catalog from the held selected bytes. The result
+ * borrows frame and raw name until that catalog/backing is released.
+ * This is not resource-name normalization, loading, effective override
+ * selection, a native packed-variant proof, or a PointClamp sample.
+ * Output must be disjoint from all held inputs. */
+static inline bool marvel_web_pull_authored_tip_texture(
+    const MarvelStockAnimCatalog *catalog, MarvelCookedBytes selected_cooked,
+    int32_t clip, int32_t local_frame, int32_t current_variant,
+    MarvelWebPullAuthoredTipTexture *out)
+{
+    if (!catalog || !out || !selected_cooked.data || !selected_cooked.size ||
+        catalog->backing.data != selected_cooked.data ||
+        catalog->backing.size != selected_cooked.size ||
+        !catalog->clips || !catalog->frames || !catalog->textures ||
+        catalog->nclips != catalog->meta.clips || catalog->nclips > catalog->clip_capacity ||
+        catalog->nframes > catalog->frame_capacity ||
+        catalog->ntextures != catalog->meta.texture_count ||
+        catalog->ntextures > catalog->texture_capacity || catalog->ntextures > INT32_MAX ||
+        catalog->meta.base_texture_count < 0 || clip < 0 ||
+        (size_t)clip >= catalog->nclips || local_frame < 0)
+        return false;
+
+    const MarvelStockAnimClipRecord *row = &catalog->clips[clip];
+    if (row->first_frame > catalog->nframes ||
+        row->value.frame_count > catalog->nframes - row->first_frame ||
+        (size_t)local_frame >= row->value.frame_count)
+        return false;
+    const MarvelCookedFrame *frame = &catalog->frames[row->first_frame + (size_t)local_frame].value;
+    uint32_t slot;
+    if (!marvel_web_pull_source_texture((uint32_t)catalog->meta.base_texture_count,
+                                        current_variant, frame->texture_id,
+                                        (uint32_t)catalog->ntextures, &slot))
+        return false;
+    const MarvelCookedBytes name = catalog->textures[slot];
+    if (!name.data)
+        return false;
+    *out = (MarvelWebPullAuthoredTipTexture){frame, slot, name};
+    return true;
+}
+
 /* Native packed frameImage selects variant 0 on an out-of-range variant,
  * not source texture slot 0. Qualify that existing draw choice only where
  * both routes resolve to the same source slot for this very frame.
