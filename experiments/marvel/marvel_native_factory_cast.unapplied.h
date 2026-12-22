@@ -1,5 +1,6 @@
 #ifndef MARVEL_NATIVE_FACTORY_CAST_UNAPPLIED_H
 #define MARVEL_NATIVE_FACTORY_CAST_UNAPPLIED_H
+#include <stddef.h>
 #include <stdint.h>
 #include "cutscene.h"
 
@@ -47,6 +48,7 @@ typedef struct {
     uint64_t level_generation;        /* nonzero, issued by actual active Level owner */
     const CutscenePlayer* controller; /* exact materialized controller; store only after admitted */
     const CutsceneCast* slot;       /* actual bound slot, not just a shared row */
+    size_t cast_ordinal;              /* exact emitted ordinal within this controller */
     const LvlCutsceneCast* cast_row;  /* exact existing cp->casts[j].data, from accepted ordinal */
     const Scene* scene;
     MarvelCastState state;
@@ -56,17 +58,30 @@ typedef struct {
 /* Caller first proves current generation/owner/point-in-time cast membership
    corresponds to source-observed ordinary binding. For reused rooms, it must
    own the live resolution epoch too; no lifetime inferred here.
+   current_cast_span is the independently known exact initialized count
+   of both current cp->casts and cp->castData spans; don't derive storage
+   authority from the embedded castCount. Keep controller, spans and
+   metadata live and stable across this synchronous borrow. The ordinal
+   comparison only checks structure, not source cast identity or lifetime.
    target is disjoint caller-owned storage. UNAVAILABLE never writes it;
    only an authenticated KNOWN_NULL publishes NULL. The borrow must not
    overwrite the actual cast slot or its receipt's actor pointer. */
 static inline MarvelCastState marvel_borrow_existing_cast(
     const MarvelCastReceipt* r, uint64_t current_generation,
-    const CutscenePlayer* cp, const CutsceneCast* actual, SceneObject** target)
+    const CutscenePlayer* cp, size_t current_cast_span,
+    const CutsceneCast* actual, SceneObject** target)
 {
     if (!target) return MARVEL_CAST_UNAVAILABLE;
     if (!r || !current_generation || r->level_generation != current_generation ||
         !cp || !actual || actual != r->slot || r->controller != cp || r->scene != cp->scene ||
-        !actual->data || actual->data != r->cast_row ||
+        !cp->cs || !cp->casts || !cp->castData || cp->cs->castCount <= 0 ||
+        current_cast_span != (size_t)cp->cs->castCount ||
+        current_cast_span > SIZE_MAX / sizeof(*cp->casts) ||
+        current_cast_span > SIZE_MAX / sizeof(*cp->castData) ||
+        r->cast_ordinal >= current_cast_span)
+        return MARVEL_CAST_UNAVAILABLE;
+    if (actual != &cp->casts[r->cast_ordinal] ||
+        r->cast_row != &cp->castData[r->cast_ordinal] || actual->data != r->cast_row ||
         actual->data->kind != CS_CAST_GAMEOBJECT || !marvel_live_member(r->scene, &cp->proxy.obj))
         return MARVEL_CAST_UNAVAILABLE;
     if ((const void*)target == (const void*)&actual->obj ||
