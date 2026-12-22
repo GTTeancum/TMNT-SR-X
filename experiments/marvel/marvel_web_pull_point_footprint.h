@@ -11,8 +11,14 @@ typedef enum {
 } MarvelWebPointFootprintResult;
 
 typedef struct {
-    uint32_t first, end; /* half-open texel interval in the actual backing */
+    uint32_t first, end; /* half-open interval in the named screen or texel space */
 } MarvelWebPointFootprint;
+
+typedef struct {
+    MarvelWebPointFootprint screen;
+    MarvelWebPointFootprint texels;
+    bool actual_reversed;
+} MarvelWebPointAxisMap;
 
 /* One axis of the qualified Xbox direct nearest route: actual integral
  * zero-angle, zero-pivot 1:1 submission, ordinary atlas orientation and
@@ -22,10 +28,10 @@ typedef struct {
  * is the actual submitted crop's first texel in this native backing,
  * not an uncooked atlas origin. No asset read,
  * draw, original FNA raster claim, or result on EMPTY/UNQUALIFIED. */
-static inline MarvelWebPointFootprintResult marvel_web_pull_point_footprint(
+static inline MarvelWebPointFootprintResult marvel_web_pull_point_axis_map(
     int32_t submitted_origin, uint32_t authored_first, uint32_t extent,
     uint32_t backing_extent, uint32_t viewport_extent, bool actual_uv_reversed,
-    MarvelWebPointFootprint *out)
+    MarvelWebPointAxisMap *out)
 {
     if (!out || submitted_origin < -1024 || submitted_origin > 1024 ||
         !extent || !backing_extent || backing_extent > 1024 ||
@@ -41,13 +47,29 @@ static inline MarvelWebPointFootprintResult marvel_web_pull_point_footprint(
 
     const uint32_t local_first = (uint32_t)(first - submitted_origin);
     const uint32_t local_end = (uint32_t)(end - submitted_origin);
-    *out = actual_uv_reversed ?
+    const MarvelWebPointFootprint texels = actual_uv_reversed ?
         (MarvelWebPointFootprint){authored_first + extent - local_end,
                                   authored_first + extent - local_first} :
         (MarvelWebPointFootprint){authored_first + local_first, authored_first + local_end};
+    *out = (MarvelWebPointAxisMap){{(uint32_t)first, (uint32_t)end}, texels, actual_uv_reversed};
     return MARVEL_WEB_POINT_BOUNDED;
 }
 
+static inline MarvelWebPointFootprintResult marvel_web_pull_point_footprint(
+    int32_t submitted_origin, uint32_t authored_first, uint32_t extent,
+    uint32_t backing_extent, uint32_t viewport_extent, bool actual_uv_reversed,
+    MarvelWebPointFootprint *out)
+{
+    if (!out)
+        return MARVEL_WEB_POINT_UNQUALIFIED;
+    MarvelWebPointAxisMap map;
+    const MarvelWebPointFootprintResult result = marvel_web_pull_point_axis_map(
+        submitted_origin, authored_first, extent, backing_extent, viewport_extent,
+        actual_uv_reversed, &map);
+    if (result == MARVEL_WEB_POINT_BOUNDED)
+        *out = map.texels;
+    return result;
+}
 
 typedef struct {
     bool x_reversed, y_reversed;
@@ -164,15 +186,19 @@ typedef struct {
     MarvelWebPointFootprint x, y;
 } MarvelWebPointSampledRect;
 
+typedef struct {
+    MarvelWebPointAxisMap x, y;
+} MarvelWebPointSubmissionMap;
+
 /* One coherent value witness from the same actual native image
  * submission, bound backing and logical viewport. Call only for the
  * previously qualified direct nearest route, with true zero angle and
  * its unchanged descriptor/state through paint. This does not observe
  * those facts, submit a draw, compare against FNA or prove its texture
  * identity/content. A real empty rectangle is distinct from an
- * unsupported axis; only BOUNDED publishes the source texel rectangle. */
-static inline MarvelWebPointFootprintResult marvel_web_pull_point_submission_footprint(
-    const MarvelWebPointSubmission *s, MarvelWebPointSampledRect *out)
+ * unsupported axis; only BOUNDED publishes both complete axis maps. */
+static inline MarvelWebPointFootprintResult marvel_web_pull_point_submission_map(
+    const MarvelWebPointSubmission *s, MarvelWebPointSubmissionMap *out)
 {
     MarvelWebPointUVCrop crop;
     int32_t x, y;
@@ -184,11 +210,11 @@ static inline MarvelWebPointFootprintResult marvel_web_pull_point_submission_foo
         !marvel_web_pull_point_placed_origin(s->actual_call, s->y, s->sub_height, s->scale_y, &y))
         return MARVEL_WEB_POINT_UNQUALIFIED;
 
-    MarvelWebPointSampledRect staged;
-    const MarvelWebPointFootprintResult xr = marvel_web_pull_point_footprint(
+    MarvelWebPointSubmissionMap staged;
+    const MarvelWebPointFootprintResult xr = marvel_web_pull_point_axis_map(
         x, crop.x.first, s->sub_width, s->backing_width, s->viewport_width,
         crop.orientation.x_reversed, &staged.x);
-    const MarvelWebPointFootprintResult yr = marvel_web_pull_point_footprint(
+    const MarvelWebPointFootprintResult yr = marvel_web_pull_point_axis_map(
         y, crop.y.first, s->sub_height, s->backing_height, s->viewport_height,
         crop.orientation.y_reversed, &staged.y);
     if (xr == MARVEL_WEB_POINT_UNQUALIFIED || yr == MARVEL_WEB_POINT_UNQUALIFIED)
@@ -199,11 +225,60 @@ static inline MarvelWebPointFootprintResult marvel_web_pull_point_submission_foo
     return MARVEL_WEB_POINT_BOUNDED;
 }
 
+/* Compatibility projection of the identical admitted submission map. */
+static inline MarvelWebPointFootprintResult marvel_web_pull_point_submission_footprint(
+    const MarvelWebPointSubmission *s, MarvelWebPointSampledRect *out)
+{
+    if (!out)
+        return MARVEL_WEB_POINT_UNQUALIFIED;
+    MarvelWebPointSubmissionMap map;
+    const MarvelWebPointFootprintResult result = marvel_web_pull_point_submission_map(s, &map);
+    if (result == MARVEL_WEB_POINT_BOUNDED)
+        *out = (MarvelWebPointSampledRect){map.x.texels, map.y.texels};
+    return result;
+}
+
+static inline bool marvel_web_pull_point_axis_shape(const MarvelWebPointAxisMap *axis)
+{
+    return axis && axis->screen.first < axis->screen.end &&
+        axis->texels.first < axis->texels.end &&
+        axis->screen.end - axis->screen.first == axis->texels.end - axis->texels.first;
+}
+
 typedef struct {
-    MarvelWebPointFootprint screen;
-    MarvelWebPointFootprint texels;
-    bool actual_reversed;
-} MarvelWebPointAxisMap;
+    uint32_t x, y;
+} MarvelWebPointTexel;
+
+typedef enum {
+    MARVEL_WEB_POINT_ADDRESS_UNQUALIFIED,
+    MARVEL_WEB_POINT_ADDRESS_NOT_COVERED,
+    MARVEL_WEB_POINT_ADDRESS_MAPPED
+} MarvelWebPointAddressResult;
+
+/* Both axes must come from the same already-authenticated submission
+ * and grid. A noncovered pixel has no address from this submission;
+ * this does not mean a transparent texel, no other draw, or no color/Z.
+ * Only MAPPED writes the coordinate. Does not fetch a texel. */
+static inline MarvelWebPointAddressResult marvel_web_pull_point_address(
+    const MarvelWebPointSubmissionMap *map, uint32_t screen_x, uint32_t screen_y,
+    MarvelWebPointTexel *out)
+{
+    if (!map || !out || !marvel_web_pull_point_axis_shape(&map->x) ||
+        !marvel_web_pull_point_axis_shape(&map->y))
+        return MARVEL_WEB_POINT_ADDRESS_UNQUALIFIED;
+
+    if (screen_x < map->x.screen.first || screen_x >= map->x.screen.end ||
+        screen_y < map->y.screen.first || screen_y >= map->y.screen.end)
+        return MARVEL_WEB_POINT_ADDRESS_NOT_COVERED;
+
+    const uint32_t x = screen_x - map->x.screen.first;
+    const uint32_t y = screen_y - map->y.screen.first;
+    *out = (MarvelWebPointTexel){
+        map->x.actual_reversed ? map->x.texels.end - 1u - x : map->x.texels.first + x,
+        map->y.actual_reversed ? map->y.texels.end - 1u - y : map->y.texels.first + y
+    };
+    return MARVEL_WEB_POINT_ADDRESS_MAPPED;
+}
 
 typedef enum {
     MARVEL_WEB_POINT_MAP_UNQUALIFIED,
@@ -220,14 +295,9 @@ typedef enum {
 static inline MarvelWebPointMapComparison marvel_web_pull_point_compare_axis(
     const MarvelWebPointAxisMap *a, const MarvelWebPointAxisMap *b)
 {
-    if (!a || !b ||
-        a->screen.first >= a->screen.end || b->screen.first >= b->screen.end ||
-        a->texels.first >= a->texels.end || b->texels.first >= b->texels.end)
+    if (!marvel_web_pull_point_axis_shape(a) || !marvel_web_pull_point_axis_shape(b))
         return MARVEL_WEB_POINT_MAP_UNQUALIFIED;
     const uint32_t n = a->screen.end - a->screen.first;
-    const uint32_t m = b->screen.end - b->screen.first;
-    if (n != a->texels.end - a->texels.first || m != b->texels.end - b->texels.first)
-        return MARVEL_WEB_POINT_MAP_UNQUALIFIED;
 
     if (a->screen.first != b->screen.first || a->screen.end != b->screen.end ||
         a->texels.first != b->texels.first || a->texels.end != b->texels.end ||
