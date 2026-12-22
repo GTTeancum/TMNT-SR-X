@@ -89,4 +89,42 @@ static inline bool marvel_web_pull_active_tip(Vec3 world, Vec3 resolved_offset,
         .sprite_flipped = horizontal_flipped, .render_priority = priority};
     return true;
 }
+
+typedef struct {
+    Vec2 frame_offset;
+    Vec2 initial_position_2d;
+    float draw_rotation;
+} MarvelWebPullSliceOrigin;
+
+/* Axis1 active rope. Inputs are the retained rope Animator's Position2D,
+ * rotation/effects and the selected authored frame's unrounded Pos/Rect.
+ * Take the origin from TryGetDrawArguments, then apply the initial
+ * DistortionRenderer destination adjustment. This is before any slice
+ * stride/displacement and before the actual Renderer's camera Offset. */
+static inline bool marvel_web_pull_slice_origin(Vec2 animator_position_2d,
+    Vec2 frame_pos, int32_t frame_width, int32_t frame_height,
+    float animator_rotation, bool hflip, bool vflip, MarvelWebPullSliceOrigin *out)
+{
+    if (!out || frame_width <= 0 || frame_width > UINT16_MAX ||
+        frame_height <= 0 || frame_height > UINT16_MAX ||
+        !isfinite(frame_pos.x) || !isfinite(frame_pos.y) ||
+        !isfinite(animator_rotation)) return false;
+
+    Vec2 frame_offset = {-frame_pos.x, -frame_pos.y};
+    if (hflip) {
+        frame_offset.x = (float)frame_width - frame_offset.x;
+        animator_rotation = -animator_rotation;
+    }
+    if (vflip)
+        frame_offset.y = (float)frame_height - frame_offset.y;
+
+    const Vec2 initial = {
+        animator_position_2d.x + (hflip ? frame_offset.x : 1.0f),
+        animator_position_2d.y + (vflip ? frame_offset.y : 1.0f)
+    };
+    if (!isfinite(frame_offset.x) || !isfinite(frame_offset.y) ||
+        !isfinite(initial.x) || !isfinite(initial.y)) return false;
+    *out = (MarvelWebPullSliceOrigin){frame_offset, initial, animator_rotation};
+    return true;
+}
 #endif
