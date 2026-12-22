@@ -40,12 +40,21 @@ static inline bool marvel_ext_objective_range(MarvelExtRows rows,size_t count)
     return rows.first<=count&&rows.count<=count-rows.first;
 }
 
+/* A logical row range is not a representable C array by itself. Check
+ * the supplied complete typed table's byte extent before any indexing.
+ * Retained real backing and lifetime remain the caller's responsibility. */
+static inline bool marvel_ext_objective_array_range(MarvelExtRows rows,size_t count,size_t row_size)
+{
+    return row_size&&count<=SIZE_MAX/row_size&&marvel_ext_objective_range(rows,count);
+}
+
 /* Expose only the final effective AttackStats GUID to the policy, not the
  * earlier indexed half of CharacterAttackInfo. No serialization occurs here. */
 static inline bool marvel_ext_objective_attack_at(const MarvelExtObjectiveResources *r,
     MarvelExtRows rows,size_t i,MarvelExtId *out)
 {
-    if(!r||!out||!r->attacks||!marvel_ext_objective_range(rows,r->attack_count)||i>=rows.count)
+    if(!r||!out||!r->attacks||
+       !marvel_ext_objective_array_range(rows,r->attack_count,sizeof *r->attacks)||i>=rows.count)
         return false;
     *out=r->attacks[(size_t)rows.first+i].attack_stats_id;
     return true;
@@ -54,7 +63,8 @@ static inline bool marvel_ext_objective_attack_at(const MarvelExtObjectiveResour
 static inline bool marvel_ext_objective_target_at(const MarvelExtObjectiveResources *r,
     MarvelExtRows rows,size_t i,MarvelExtBytes *out)
 {
-    if(!r||!r->targets||!marvel_ext_objective_range(rows,r->target_count)||i>=rows.count)
+    if(!r||!r->targets||
+       !marvel_ext_objective_array_range(rows,r->target_count,sizeof *r->targets)||i>=rows.count)
         return false;
     return marvel_ext_text_at(r->text,r->targets[(size_t)rows.first+i],out);
 }

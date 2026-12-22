@@ -39,7 +39,7 @@ MarvelObjectiveStageBindStatus marvel_bind_objective_stage(bool selected_marvel_
     *out=(MarvelObjectiveStageBinding){0}; /* avoid a stale prior-stage bind after failure */
     if(!selected_marvel_story) return MARVEL_OBJECTIVE_STAGE_NOT_SELECTED;
     if(!native||!stage||!resources||!selected_key.data||!selected_key.size||
-       native->count<0||!marvel_ext_objective_range(stage->objectives,count)||
+       native->count<0||!marvel_ext_objective_array_range(stage->objectives,count,sizeof *objectives)||
        (!objectives&&count))
         return MARVEL_OBJECTIVE_STAGE_INVALID;
     MarvelExtBytes authored_key;
