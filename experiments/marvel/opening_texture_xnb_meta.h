@@ -154,4 +154,32 @@ static inline bool mxt_linear_color_budget(const MxtMeta *m,unsigned byte_align,
     if (p>UINT32_MAX) return false;
     *pitch=(uint32_t)p;*bytes=p*m->height;return true;
 }
+
+/* Locate one authored SurfaceFormat.Color LOD0 RGBA texel in the
+ * exact fully accepted decoded XNB stream. The current owner supplies
+ * that same accepted metadata and an already resolved logical point
+ * coordinate, and keeps decoded_offset disjoint from retained metadata.
+ * This is a byte offset only, not a stream/pixel read,
+ * resolver, source runtime winner or sampler/material proof. */
+static inline bool mxt_color_mip0_point_offset(const MxtMeta *m,
+    uint32_t x,uint32_t y,uint32_t *decoded_offset)
+{
+    if (!m||!decoded_offset||!m->complete_stream_verified||
+        m->format!=MXT_COLOR_RGBA8||!m->mip_count||m->mip_count>MXT_XNB_MAX_MIPS||
+        m->observed_mip_records!=m->mip_count||m->xnb_bytes>MXT_XNB_MAX_DECODED)
+        return false;
+    const MxtMip *level=&m->mip[0];
+    uint32_t bytes;
+    if (level->width!=m->width||level->height!=m->height||
+        !mxt_level(MXT_COLOR_RGBA8,level->width,level->height,&bytes)||
+        level->block_bytes!=bytes||level->offset<10||level->offset>m->xnb_bytes||
+        bytes>m->xnb_bytes-level->offset||x>=level->width||y>=level->height)
+        return false;
+    /* The qualified maximum is 4096*4096 texels, so both the pixel
+     * ordinal and four-byte stride are bounded, and all four bytes
+     * lie within this exact level span. */
+    *decoded_offset=level->offset+4u*(y*level->width+x);
+    return true;
+}
+
 #endif
