@@ -30,7 +30,8 @@ typedef enum {
     MARVEL_ATTACK_ANIM_READY,
     MARVEL_ATTACK_ANIM_APPLIED,
     MARVEL_ATTACK_ANIM_NO_DURATION,
-    MARVEL_ATTACK_ANIM_HAS_DURATION
+    MARVEL_ATTACK_ANIM_HAS_DURATION,
+    MARVEL_ATTACK_ANIM_INCOMPLETE /* an animation effect was attempted; do not replay */
 } MarvelAttackAnimResult;
 
 static inline MarvelAttackAnimResult marvel_attack_anim_pack(const Animator *a,
@@ -74,7 +75,12 @@ static inline MarvelAttackAnimResult marvel_attack_anim_current(const Animator *
     return MARVEL_ATTACK_ANIM_READY;
 }
 
-/* Only the base attack route's keepFrame=false / speed=1 stock call. */
+/* Only the base attack route's keepFrame=false / speed=1 stock call.
+ * The caller must retain the actual Animator, immutable original binding
+ * descriptor and native pack backing through synchronous frame callbacks.
+ * Separately qualify source-equivalent callback behavior; the pack
+ * borrow itself is not a pin. Failed post-effect checks report INCOMPLETE, never
+ * UNBOUND/INVALID. Do not replay or substitute after INCOMPLETE. */
 static inline MarvelAttackAnimResult marvel_attack_anim_play_base(Animator *a,
     const MarvelAttackAnimBinding *b, MarvelAttackAnimRef requested)
 {
@@ -93,14 +99,14 @@ static inline MarvelAttackAnimResult marvel_attack_anim_play_base(Animator *a,
             return MARVEL_ATTACK_ANIM_INVALID;
         animatorSetAnim(a, requested.ordinal);
         rc = marvel_attack_anim_current(a, b, &set);
-        if (rc != MARVEL_ATTACK_ANIM_READY) return rc;
+        if (rc != MARVEL_ATTACK_ANIM_READY) return MARVEL_ATTACK_ANIM_INCOMPLETE;
     }
     /* Managed Play snapshots old ID and tests actual ID after selection.
      * A proven lookup miss never calls the native -1 setter. */
     if (a->anim == old) {
         animatorReplay(a); /* managed Replay(false): retain reverse mode */
         rc = marvel_attack_anim_current(a, b, &set);
-        if (rc != MARVEL_ATTACK_ANIM_READY) return rc;
+        if (rc != MARVEL_ATTACK_ANIM_READY) return MARVEL_ATTACK_ANIM_INCOMPLETE;
     }
     a->playSpeed = 1.0f;
     return MARVEL_ATTACK_ANIM_APPLIED;
