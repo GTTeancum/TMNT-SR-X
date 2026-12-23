@@ -19,6 +19,7 @@ typedef struct MarvelIdleInputsOps {
      * distinct from returning true with taken=false. Fall means
      * !frozen && !IsOnGround. */
     bool (*try_action)(void *,MarvelIdleAction,bool *taken);
+    /* Original Marvel FSM ID. Do not pass the number as a native state. */
     bool (*enter_state)(void *,unsigned);
     bool (*dispatch_dodge_or_block)(void *);
     /* Resolve live standard index, call TryStartAttack, and only on success
@@ -29,6 +30,12 @@ typedef struct MarvelIdleInputsOps {
     bool (*select_movement)(void *,float,bool);
 } MarvelIdleInputsOps;
 
+/* Existing reached input-dispatch span of the real Player.Idle owner.
+ * Keep its operations stable during the visit; only try_action is needed
+ * at entry, and each other capability is required only if truly reached.
+ * True is a completed branch visit, not automatic gameplay readiness or
+ * proof of a loaded level. False can follow prior real queries or effects;
+ * never treat it as an untaken action, default branch or replay request. */
 bool marvel_player_idle_inputs_dispatch(const MarvelIdleInputsOps *ops,void *ctx,
                                          float dt,bool movement_flag);
 #endif
