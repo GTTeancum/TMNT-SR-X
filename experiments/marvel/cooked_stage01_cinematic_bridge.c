@@ -121,6 +121,57 @@ bool marvel_ny_cut_player_tick(MarvelNYCutPlayerBridge *b,float dt)
     return true;
 }
 
+bool marvel_ny_room_intro_init(MarvelNYRoomIntroBridge *b,
+    MarvelStage01Id scene,MarvelStage01Id actor,MarvelStage01Id selected_cutscene,
+    MarvelCookedBytes payload,const MarvelNYCutBuffers *buffers,MarvelCookedActionIssue *issue,
+    const MarvelNYCutOps *inner,const MarvelNYCutPlayerOps *outer)
+{
+    if (!b || b->phase!=MARVEL_NY_ROOM_INTRO_BOUND || !scene ||
+        !actor || actor!=b->actor || !selected_cutscene || !inner || !outer)
+        return false;
+    b->phase=MARVEL_NY_ROOM_INTRO_BUSY;
+    if (!marvel_ny_cut_program_read(payload,buffers,&b->program,issue) ||
+        !marvel_ny_cut_require_stage01_first_spawn(&b->program,actor,b->first_cast_target) ||
+        !marvel_ny_cut_program_init(&b->program,inner,actor)) {
+        b->phase=MARVEL_NY_ROOM_INTRO_FAILED;
+        return false;
+    }
+
+    b->scene=scene;
+    b->selected_cutscene=selected_cutscene;
+    b->player=(MarvelNYCutPlayerBridge){.program=&b->program,.inner=inner,.outer=outer};
+    b->phase=MARVEL_NY_ROOM_INTRO_LIVE;
+    return true;
+}
+
+static bool room_intro_reached(const MarvelNYRoomIntroBridge *b,MarvelStage01Id scene,
+                               MarvelStage01Id actor,MarvelStage01Id selected_cutscene)
+{
+    return b && b->phase==MARVEL_NY_ROOM_INTRO_LIVE &&
+           b->scene==scene && b->actor==actor && b->selected_cutscene==selected_cutscene &&
+           b->player.program==&b->program && b->program.owner==actor;
+}
+
+bool marvel_ny_room_intro_reset(MarvelNYRoomIntroBridge *b,MarvelStage01Id scene,
+                                MarvelStage01Id actor,MarvelStage01Id selected_cutscene)
+{
+    if (!room_intro_reached(b,scene,actor,selected_cutscene)) return false;
+    b->phase=MARVEL_NY_ROOM_INTRO_BUSY;
+    const bool ok=marvel_ny_cut_player_reset(&b->player);
+    b->phase=ok?MARVEL_NY_ROOM_INTRO_LIVE:MARVEL_NY_ROOM_INTRO_FAILED;
+    return ok;
+}
+
+bool marvel_ny_room_intro_tick(MarvelNYRoomIntroBridge *b,MarvelStage01Id scene,
+                               MarvelStage01Id actor,MarvelStage01Id selected_cutscene,float dt)
+{
+    if (!room_intro_reached(b,scene,actor,selected_cutscene)) return false;
+    b->phase=MARVEL_NY_ROOM_INTRO_BUSY;
+    const bool ok=marvel_ny_cut_player_tick(&b->player,dt);
+    b->phase=ok?MARVEL_NY_ROOM_INTRO_LIVE:MARVEL_NY_ROOM_INTRO_FAILED;
+    return ok;
+}
+
 bool marvel_ny_illustration_context_tick(MarvelNYStoryStartup *s,MarvelStage01Id context,
     const MarvelNYIllustrationTickOps *o,MarvelNYCutPlayerBridge *b,float dt)
 {

@@ -54,6 +54,63 @@ typedef struct MarvelNYCutPlayerBridge {
 bool marvel_ny_cut_player_reset(MarvelNYCutPlayerBridge *);
 bool marvel_ny_cut_player_tick(MarvelNYCutPlayerBridge *,float dt);
 
+typedef enum MarvelNYRoomIntroPhase {
+    MARVEL_NY_ROOM_INTRO_EMPTY,
+    MARVEL_NY_ROOM_INTRO_BOUND,
+    MARVEL_NY_ROOM_INTRO_BUSY,
+    MARVEL_NY_ROOM_INTRO_LIVE,
+    MARVEL_NY_ROOM_INTRO_FAILED
+} MarvelNYRoomIntroPhase;
+
+typedef struct MarvelNYRoomIntroBridge {
+    MarvelNYRoomIntroPhase phase;
+    MarvelStage01Id actor,first_cast_target,scene,selected_cutscene;
+    MarvelNYCutProgram program;
+    MarvelNYCutPlayerBridge player;
+} MarvelNYRoomIntroBridge;
+
+/* Called from the first room's existing bind_hooks visit with the actual
+ * IntroCutscene and Player0Spawn identities, before their Init. Zero the
+ * caller-owned storage for this one actor incarnation. Retain it at a
+ * stable address until genuine scene/actor retirement. This only binds
+ * roles; no asset read, Cast Init, reset, tick or scene append happens. */
+static inline bool marvel_ny_room_intro_bind(MarvelNYRoomIntroBridge *b,
+                                             MarvelStage01Id actor,
+                                             MarvelStage01Id first_cast_target)
+{
+    if (!b || b->phase!=MARVEL_NY_ROOM_INTRO_EMPTY || !actor ||
+        !first_cast_target || actor==first_cast_target)
+        return false;
+    b->actor=actor;
+    b->first_cast_target=first_cast_target;
+    b->phase=MARVEL_NY_ROOM_INTRO_BOUND;
+    return true;
+}
+
+/* At this actual actor's original reached Cutscene.Init, not at room
+ * binding. Supply its real owning Scene and already selected persistent
+ * Cutscene identity and complete typed decoded payload. Retain that same
+ * payload, arrays, selected object and actual native providers through all
+ * upcoming uses. Never reload a guessed path or borrow the illustration.
+ * This is the inner Init (including its own Reset), not the later
+ * actor Reset, a spawn, or a Stage/Level-complete receipt. Once attempted
+ * it is not replayed after a failed decode, arm, or Init. */
+bool marvel_ny_room_intro_init(MarvelNYRoomIntroBridge *,
+    MarvelStage01Id scene,MarvelStage01Id actor,MarvelStage01Id selected_cutscene,
+    MarvelCookedBytes payload,const MarvelNYCutBuffers *,MarvelCookedActionIssue *,
+    const MarvelNYCutOps *,const MarvelNYCutPlayerOps *);
+
+/* Connect at this same actor's original Reset and ordinary Tick sites,
+ * instead of running a second outer or inner cinematic driver. Actual
+ * owner routing supplies the stable retained identities, not extra
+ * gameplay getter observations. A false visited operation is not replayed
+ * through the previous adapter. */
+bool marvel_ny_room_intro_reset(MarvelNYRoomIntroBridge *,
+    MarvelStage01Id scene,MarvelStage01Id actor,MarvelStage01Id selected_cutscene);
+bool marvel_ny_room_intro_tick(MarvelNYRoomIntroBridge *,
+    MarvelStage01Id scene,MarvelStage01Id actor,MarvelStage01Id selected_cutscene,float dt);
+
+
 typedef struct MarvelNYIllustrationTickOps {
     void *ctx;
     bool (*menu_base_tick)(void *,MarvelStage01Id,float);

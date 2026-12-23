@@ -47,6 +47,8 @@ typedef struct MarvelNYStoryIllustrationView {
     bool active,done,hold_to_skip_triggered;
 } MarvelNYStoryIllustrationView;
 
+struct MarvelNYRoomIntroBridge;
+
 typedef struct MarvelNYStoryOps {
     void *ctx;
     MarvelCookedFileOps files;
@@ -103,6 +105,11 @@ typedef struct MarvelNYStoryOps {
      * native roots here. Other Stage01Ops steps still belong to world. */
     bool (*adopt_loaded_room)(void *,MarvelStage01Id stage,MarvelCookedBytes room,
                               const MarvelStage01NativeContent *);
+    /* For the product owner routing the actual in-room Intro callbacks.
+     * First room binding attaches its real Intro actor and marker to this
+     * stable zero-initialized lifetime, before native Init. NULL retains
+     * the existing world adapter path; it does not prove a mounted Intro. */
+    struct MarvelNYRoomIntroBridge *room_intro;
 } MarvelNYStoryOps;
 
 typedef enum MarvelNYStoryPhase {

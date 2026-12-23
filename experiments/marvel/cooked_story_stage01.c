@@ -1,4 +1,5 @@
 #include "cooked_story_stage01.h"
+#include "cooked_stage01_cinematic_bridge.h"
 #include <string.h>
 
 static const uint8_t engine_path[]="Global/EngineSettings",menu_path[]="Global/MenuSettings";
@@ -247,7 +248,12 @@ static bool native_entrance(void *w,MarvelStage01Id i,const char *n,bool def)
 {const MarvelStage01Ops *o=&((MarvelNYStoryStartup *)w)->ops->world;return o->entrance(o->world,i,n,def);}
 static bool native_bind(void *w,MarvelStage01Id a,MarvelStage01Id b,MarvelStage01Id c,
                         MarvelStage01Id d,MarvelStage01Id e,MarvelStage01Id f)
-{const MarvelStage01Ops *o=&((MarvelNYStoryStartup *)w)->ops->world;return o->bind_hooks(o->world,a,b,c,d,e,f);}
+{
+    const MarvelNYStoryOps *s=((MarvelNYStoryStartup *)w)->ops;
+    const MarvelStage01Ops *o=&s->world;
+    if (!o->bind_hooks(o->world,a,b,c,d,e,f)) return false;
+    return !s->room_intro || marvel_ny_room_intro_bind(s->room_intro,e,f);
+}
 static MarvelStage01Ops adapter(MarvelNYStoryStartup *s)
 {
     return (MarvelStage01Ops){s,native_step,native_describe,native_count,native_object,native_actor,
