@@ -5,7 +5,8 @@ static bool owner(void*ctx,uint64_t gen,int ch)
 {
     MarvelOriginalScopedMusic*s=ctx;
     return s&&s->catalog&&s->catalog->accepted&&s->catalog->generation==gen&&ch==2&&
-        s->ops&&s->ops->owns_exclusive_native_audio&&s->ops->owns_exclusive_native_audio(s->ops->ctx,gen);
+        s->ops&&(s->shared_backend?(s->ops->owns_shared_native_audio&&s->ops->owns_shared_native_audio(s->ops->ctx,gen,ch)):
+        (s->ops->owns_exclusive_native_audio&&s->ops->owns_exclusive_native_audio(s->ops->ctx,gen)));
 }
 static bool exact_file(void*ctx,const MarvelOriginalPcmProof*p,FILE*f)
 {
@@ -24,7 +25,8 @@ static bool start(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c
     const MarvelOriginalScopedMusicOps*ops,MarvelCookedBytes name,bool boundary,bool loop,bool resume)
 {
     if(!s||!c||!c->accepted||!scalar||!scalar->accepted||scalar->catalog!=c||!ops||
-       !ops->owns_exclusive_native_audio||!ops->owns_exclusive_native_audio(ops->ctx,c->generation)||
+       (!!ops->owns_exclusive_native_audio==!!ops->owns_shared_native_audio)||
+       (ops->owns_shared_native_audio?!ops->owns_shared_native_audio(ops->ctx,c->generation,2):!ops->owns_exclusive_native_audio(ops->ctx,c->generation))||
        !ops->read_actual_source_volumes||!loop||!name.data||!name.size||
        (!boundary&&(!ops->observed_original_play_music||!ops->observed_original_play_music(ops->ctx,name,loop,resume))))return false;
     int32_t handle;
@@ -37,7 +39,7 @@ static bool start(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c
     MarvelOriginalAudioEvent e;MarvelOriginalAudioPlan p;
     if(!marvel_original_audio_event_by_handle(c,handle,&e)||!(e.kind&1)||
        !marvel_original_audio_read_plan(c,&e,&p)||p.loop_kind!=2||p.selection||p.variants!=1||p.automation)return false;
-    memset(s,0,sizeof *s);s->catalog=c;s->scalar=scalar;s->ops=ops;s->event=e;s->plan=p;s->diagnostic_boundary=boundary;
+    memset(s,0,sizeof *s);s->catalog=c;s->scalar=scalar;s->ops=ops;s->event=e;s->plan=p;s->diagnostic_boundary=boundary;s->shared_backend=ops->owns_shared_native_audio!=NULL;
     if(!marvel_original_audio_read_variant(c,&s->event,&s->plan,0,&s->variant)||
        s->variant.pitch!=0||s->variant.volume_db!=0||!volume(s))return false;
     uint32_t first=s->variant.first,event_end=s->variant.first+s->plan.timeline_end;
@@ -45,12 +47,12 @@ static bool start(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c
         if(event_end-s->plan.loop_first<=MARVEL_PCM_BLOCK_FRAMES||event_end-first<MARVEL_PCM_BLOCK_FRAMES)return false;
         first=event_end-MARVEL_PCM_BLOCK_FRAMES;
     }
-    if(ndspInit()!=0)return false;
+    if(!s->shared_backend&&ndspInit()!=0)return false;
     s->pcm_ops=(MarvelOriginalPcmOps){.ctx=s,.verify_actual_file=exact_file,.owns_channel=owner};
     tmnxAudioSnapshot(&s->before);
     if(!marvel_original_pcm_open_timeline(&s->stream,&s->variant.pcm,&s->pcm_ops,2,first,s->variant.end,event_end,true,
        s->plan.loop_first,48000.f,s->projection.scalar_gain,s->projection.scalar_gain)){
-        ndspExit();return false;}
+        if(!s->shared_backend)ndspExit();return false;}
     s->active=true;return true;
 }
 bool marvel_original_scoped_music_start(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
@@ -79,7 +81,7 @@ bool marvel_original_scoped_music_query(MarvelOriginalScopedMusic*s,MarvelOrigin
         .output_frames=actual.frames-s->before.frames,.callbacks=actual.callbacks-s->before.callbacks,
         .physical_opens=actual.physical_opens,.static_db=s->projection.static_db,.vca_db=s->projection.vca_db,
         .actual_gain=s->projection.scalar_gain,.actual_source_occurrence=!s->diagnostic_boundary,
-        .actual_native_playing=playing,.diagnostic_boundary=s->diagnostic_boundary,.scalar_only=true};
+        .actual_native_playing=playing,.diagnostic_boundary=s->diagnostic_boundary,.scalar_only=true,.shared_backend=s->shared_backend};
     memcpy(out->event_guid,s->event.guid,16);return true;
 }
 bool marvel_original_scoped_music_close(MarvelOriginalScopedMusic*s)
@@ -88,5 +90,5 @@ bool marvel_original_scoped_music_close(MarvelOriginalScopedMusic*s)
     if(!s->active)return !s->stream.file;
     if(!owner(s,s->catalog->generation,2))return false;
     marvel_original_pcm_close(&s->stream);if(s->stream.file)return false;
-    ndspExit();s->active=false;return true;
+    if(!s->shared_backend)ndspExit();s->active=false;return true;
 }

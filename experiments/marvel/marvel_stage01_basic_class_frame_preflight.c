@@ -197,10 +197,18 @@ static bool reset(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
 }
 static bool verify_reset(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
 {Scope*s=u;return b->kind==OBJ_BASICANIM?marvel_level01_class_basic_verify_reset(&s->basic,p,b):verify_init(u,p,b);}
+static void batch_progress(void*u,MarvelStage01ClassBatchPhase phase,size_t emitted,size_t ordinal,bool completed)
+{
+    Scope*s=u;(void)emitted;
+    if(s&&s->in->progress)s->in->progress[1]=((0x10u+(uint32_t)phase)<<16)|(completed?0x8000u:0u)|(ordinal==SIZE_MAX?0u:(uint32_t)(ordinal+1));
+}
 static bool begin_init(void*u,MarvelStage01ClassAdmissionProof*p)
 {
     Scope*s=u;progress(s,3);actor_progress(s,5,0);
-    return (marvel_stage01_class_local_scope_begin_init(&s->local,p)&&marvel_level01_source_class_rng_prepare(&s->rng,&s->scene,&s->guid,s,owns_rng_scene))||trouble(s,"source class Active/Loading/RNG initial scope");
+    if(!marvel_stage01_class_local_scope_begin_init(&s->local,p))return trouble(s,"source class Active/Loading/registry initial scope");
+    if(s->in->progress)s->in->progress[1]=0x50001u;
+    if(!marvel_level01_source_class_rng_prepare(&s->rng,&s->scene,&s->guid,s,owns_rng_scene))return trouble(s,"actual source independent class RNG prepare");
+    if(s->in->progress)s->in->progress[1]=0x50002u;return true;
 }
 static bool begin_reset(void*u,MarvelStage01ClassAdmissionProof*p)
 {Scope*s=u;progress(s,4);actor_progress(s,7,0);return marvel_stage01_class_local_scope_begin_reset(&s->local,p)||trouble(s,"source class reverse Reset scope");}
@@ -277,7 +285,7 @@ static bool prepare(Scope*s)
     for(size_t j=0;j<c->object_count;j++)if(c->objects[j].type==MARVEL_COOKED_STAGE_SOUND_TRIGGER){MarvelStage01SoundTriggerSource sound={0};int32_t handle=-1;if(!marvel_stage01_sound_trigger_source(c,j,&sound)||!marvel_original_audio_find_event(i->audio,sound.sound,false,&handle)||handle<0)return trouble(s,"original SoundID class source");}
     s->sound=(MarvelStage01SoundOps){.ctx=s,.play_original_sound=sound_play};
     s->extra=(MarvelStage01ClassBatchExtra){.ctx=s,.include_basic=true,.include_particle=true,.construct=construct,.owns_shell=shell,.owns_init_context=init_context,
-       .original_init=init,.verify_init=verify_init,.original_reset=reset,.verify_reset=verify_reset,.begin_init=begin_init,.begin_reset=begin_reset,.verify_dynamic=dynamic};
+       .original_init=init,.verify_init=verify_init,.original_reset=reset,.verify_reset=verify_reset,.begin_init=begin_init,.begin_reset=begin_reset,.verify_dynamic=dynamic,.progress=batch_progress};
     return true;
 }
 bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameRecord*out,const MarvelStage01BasicClassFrameInput*i)

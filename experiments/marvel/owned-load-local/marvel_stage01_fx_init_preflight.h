@@ -6,6 +6,11 @@
 typedef struct {
     MarvelAttackFXRuntime *runtime;
     MarvelCookedBytes receipt,actor[4],animator[4];
+#ifdef MARVEL_IMMUTABLE_ORIGINAL_FX_SOURCE_BUILD
+    const MarvelStage01SourceAdmission *source_authority;
+    MarvelCookedBytes actual_attack_source,actual_settings_source;
+    MarvelAttackFXImmutableSourceOps immutable_ops;
+#endif
     uint8_t actor_storage[4][8192],animator_storage[4][8192];
     uint32_t step,loaded_resources,registered_pools,add_visits,detached_bodies;
     uint64_t source_generation;

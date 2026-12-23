@@ -11,22 +11,36 @@ typedef struct MarvelAttackFXReceipt {
     MarvelNativeAnimSheetExpected sheets[MARVEL_ATTACK_FX_MAX_SHEETS];
     MarvelNativeAnimBackingExpected backing;
 } MarvelAttackFXReceipt;
+/* The actual source content owner authenticates its own previously read
+ * immutable decoded occurrence and generation, not a proposed digest.
+ * Return false if source mount/storage was retired or changed. */
+typedef struct MarvelAttackFXImmutableSourceOps {
+    void *ctx;
+    bool (*owns_immutable_decoded)(void*,const char* original_key,MarvelCookedBytes,uint64_t);
+} MarvelAttackFXImmutableSourceOps;
 typedef struct MarvelAttackFXAsset {
     MarvelAttackFXReceipt receipt;
     MarvelStage01AttackFXInput source;
     MarvelCookedBytes source_animator;
     AnimSet parsed,view;
     uint64_t source_generation,resource_id,lease,parse_generation;
+    /* Actual private loader-owned native artifact accepted by SHA and
+     * parsed in this allocation. Sealed metadata never mutated in place. */
+    const void *sealed_native_blob;
+    size_t sealed_native_extent;
+    uint64_t sealed_parse_generation;
     bool source_exact,native_live;
 } MarvelAttackFXAsset;
 typedef struct MarvelAttackFXAssets {
     MarvelAttackFXAsset rows[MARVEL_ATTACK_FX_ASSET_COUNT];
     uint64_t next_identity;
     size_t receipt_count;
+    const MarvelAttackFXImmutableSourceOps *immutable_source;
     bool receipt_read;
 } MarvelAttackFXAssets;
 /* Generated receipt retained and accepted by actual source pack owner.
  * Bounded exact parse; no path guessing. Fresh stable zeroed struct. */
+bool marvel_attack_fx_assets_bind_immutable_source(MarvelAttackFXAssets*,const MarvelAttackFXImmutableSourceOps*);
 bool marvel_attack_fx_assets_read_receipt(MarvelAttackFXAssets *,MarvelCookedBytes receipt);
 /* Exact original source body and Animator2dData bytes from real product
  * content resolver, not original executable execution. The separately

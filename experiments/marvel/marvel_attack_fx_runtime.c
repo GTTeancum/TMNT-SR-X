@@ -136,10 +136,15 @@ static bool unregistered(void*u,const MarvelStage01AttackFXPool*p){
  for(size_t i=0;i<o->registered_count;i++)if(o->registered[i]==p)return false;
  return true;
 }
+static bool immutable_globals(const MarvelAttackFXImmutableSourceOps*ops,MarvelCookedBytes a,MarvelCookedBytes g,uint64_t gen){
+ return ops&&ops->owns_immutable_decoded&&ops->owns_immutable_decoded(ops->ctx,"Attacks\\Attacks",a,gen)&&
+    ops->owns_immutable_decoded(ops->ctx,"Global\\GameSettings",g,gen);
+}
 static bool global(void*u,MarvelCookedBytes a,MarvelCookedBytes g,uint64_t generation){
  MarvelAttackFXRuntime*o=u;
  return o->prepared&&!o->failed&&o->source_generation==generation&&
-    same(a,o->attack.catalog.source)&&same(g,o->attack.settings_source)&&hash(a,o->attack_sha)&&hash(g,o->settings_sha);
+    same(a,o->attack.catalog.source)&&same(g,o->attack.settings_source)&&
+    (o->immutable_source?immutable_globals(o->immutable_source,a,g,generation):(hash(a,o->attack_sha)&&hash(g,o->settings_sha)));
 }
 static bool add(void*u,MarvelCookedBytes k,int32_t n,bool persistent){
  MarvelAttackFXRuntime*o=u;
@@ -163,6 +168,13 @@ bool marvel_attack_fx_runtime_prepare(MarvelAttackFXRuntime*o,MarvelCookedBytes 
  o->attack_ops=(MarvelNativeAttackOwnerOps){.ctx=o,.owns_original_globals=global,.add_original_fx_pool=add,.owns_registered_fx_pool=owns};
  o->prepared=true;return true;
 fail:marvel_native_attack_owner_release(&o->attack);marvel_attack_fx_assets_release(&o->assets);memset(o,0,sizeof *o);return false;
+}
+bool marvel_attack_fx_runtime_bind_immutable_source(MarvelAttackFXRuntime*o,const MarvelAttackFXImmutableSourceOps*ops){
+ if(!o||!o->prepared||o->failed||o->attack.init_complete||o->immutable_source||!ops||
+    !immutable_globals(ops,o->attack.catalog.source,o->attack.settings_source,o->source_generation)||
+    !hash(o->attack.catalog.source,o->attack_sha)||!hash(o->attack.settings_source,o->settings_sha)||
+    !marvel_attack_fx_assets_bind_immutable_source(&o->assets,ops))return false;
+ o->immutable_source=ops;return true;
 }
 bool marvel_attack_fx_runtime_load(MarvelAttackFXRuntime*o,MarvelCookedBytes key,
  MarvelCookedBytes actor,MarvelCookedBytes animator){

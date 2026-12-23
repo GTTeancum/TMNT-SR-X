@@ -11,6 +11,10 @@ typedef struct {
     bool (*owns_exclusive_native_audio)(void*,uint64_t);
     bool (*observed_original_play_music)(void*,MarvelCookedBytes,bool loop,bool resume);
     bool (*read_actual_source_volumes)(void*,MarvelOriginalAudioVolumes*);
+    /* Actual shared initialized source native backend + channel2 lease.
+     * Mutually exclusive with isolated owns_exclusive_native_audio. Shared
+     * close never tears down live source SFX or the physical endpoint. */
+    bool (*owns_shared_native_audio)(void*,uint64_t,int channel);
 } MarvelOriginalScopedMusicOps;
 typedef struct {
     const MarvelOriginalAudioCatalog *catalog;
@@ -23,7 +27,7 @@ typedef struct {
     MarvelOriginalPcmStream stream;
     MarvelOriginalAudioScalarProjection projection;
     TmnxAudioStats before;
-    bool active,diagnostic_boundary;
+    bool active,diagnostic_boundary,shared_backend;
 } MarvelOriginalScopedMusic;
 typedef struct {
     uint8_t event_guid[16];
@@ -32,7 +36,9 @@ typedef struct {
     uint64_t completed_source_frames,completed_wraps,completed_tail_frames,audible_frames,output_frames;
     uint32_t callbacks,physical_opens;
     float static_db,vca_db,actual_gain;
-    bool actual_source_occurrence,actual_native_playing,diagnostic_boundary,scalar_only;
+    bool actual_source_occurrence,actual_native_playing,diagnostic_boundary,scalar_only,shared_backend;
+    /* Audible/output counters aggregate shared mixer when shared_backend;
+     * exact music cursor/frames/wraps remain per-channel native receipts. */
 } MarvelOriginalScopedMusicRecord;
 /* Exact actual source menu event occurrence; resume on same playing source
  * event retains actual native stream, not restart or dummy music timer.

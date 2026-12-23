@@ -58,11 +58,31 @@ static bool normalized(MarvelCookedBytes b,const char*s){
  for(size_t i=0;i<b.size;i++)if((b.data[i]=='\\'?'/':b.data[i])!=(uint8_t)s[i])return false;
  return true;
 }
+static bool source_immutable(const MarvelAttackFXImmutableSourceOps*ops,const MarvelAttackFXAsset*a,MarvelCookedBytes actor,MarvelCookedBytes anim,uint64_t gen){
+ if(!ops||!ops->owns_immutable_decoded)return false;
+ char key[272];int n=snprintf(key,sizeof key,"Actor2d\\%s",a->receipt.actor_key);
+ if(n<0||(size_t)n>=sizeof key)return false;
+ return ops->owns_immutable_decoded(ops->ctx,key,actor,gen)&&
+   ops->owns_immutable_decoded(ops->ctx,a->receipt.source_animator_key,anim,gen);
+}
+bool marvel_attack_fx_assets_bind_immutable_source(MarvelAttackFXAssets*o,const MarvelAttackFXImmutableSourceOps*ops){
+ if(!o||!o->receipt_read||o->immutable_source||!ops||!ops->owns_immutable_decoded)return false;
+ for(size_t i=0;i<o->receipt_count;i++){
+  const MarvelAttackFXAsset*a=o->rows+i;if(!a->source_exact)continue;
+  if(!source_immutable(ops,a,a->source.source,a->source_animator,a->source_generation)||
+     !hash(a->source.source,a->receipt.source_actor_sha)||!hash(a->source_animator,a->receipt.source_animator_sha))return false;
+  if(a->native_live&&(!a->sealed_native_blob||a->parsed.blob!=a->sealed_native_blob||a->view.blob!=a->sealed_native_blob||
+     a->sealed_native_extent!=a->receipt.backing.blob_bytes||a->sealed_parse_generation!=a->parse_generation||
+     !hash((MarvelCookedBytes){a->sealed_native_blob,a->sealed_native_extent},a->receipt.native_sha)))return false;
+ }
+ o->immutable_source=ops;return true;
+}
 bool marvel_attack_fx_assets_register_source(MarvelAttackFXAssets*o,MarvelCookedBytes key,
      MarvelCookedBytes actor,MarvelCookedBytes animator,uint64_t source_generation){
  MarvelAttackFXAsset*a=row(o,key);
  if(!a||a->source_exact||!source_generation||!hash(actor,a->receipt.source_actor_sha)||
-    !hash(animator,a->receipt.source_animator_sha))return false;
+    !hash(animator,a->receipt.source_animator_sha)||
+    (o->immutable_source&&!source_immutable(o->immutable_source,a,actor,animator,source_generation)))return false;
  MarvelStage01AttackFXInput source;
  if(!marvel_stage01_attack_fx_input_read(actor,key,&source)||
     !normalized(source.animator_key,a->receipt.source_animator_key))return false;
@@ -96,6 +116,7 @@ bool marvel_attack_fx_assets_load_native(MarvelAttackFXAssets*o,MarvelCookedByte
       &a->receipt.backing,&pixels)||!pixels)goto fail_view;
  if(o->next_identity>UINT64_MAX-3)goto fail_view;
  a->resource_id=++o->next_identity;a->lease=++o->next_identity;a->parse_generation=++o->next_identity;
+ a->sealed_native_blob=a->parsed.blob;a->sealed_native_extent=a->receipt.backing.blob_bytes;a->sealed_parse_generation=a->parse_generation;
  a->native_live=true;return true;
 fail_view:if(a->view.sheets)animFreeSheets(&a->view);memset(&a->view,0,sizeof a->view);
 fail:animDataFree(&a->parsed);return false;
@@ -118,8 +139,12 @@ bool marvel_attack_fx_assets_owns_resource(MarvelAttackFXAssets*o,const MarvelSt
       v->actual_native_key==a->receipt.native_key&&v->expected_backing==&a->receipt.backing&&
       v->actual_blob_bytes==a->receipt.backing.blob_bytes&&v->source_owner==a->source_generation&&
       v->resource==a->resource_id&&v->retained_lease==a->lease&&v->parse_generation==a->parse_generation&&
-      hash(a->source.source,a->receipt.source_actor_sha)&&hash(a->source_animator,a->receipt.source_animator_sha)&&
-      hash((MarvelCookedBytes){a->parsed.blob,a->receipt.backing.blob_bytes},a->receipt.native_sha)&&
+      (o->immutable_source?
+       (source_immutable(o->immutable_source,a,a->source.source,a->source_animator,a->source_generation)&&
+        a->sealed_native_blob&&a->parsed.blob==a->sealed_native_blob&&a->view.blob==a->sealed_native_blob&&
+        a->sealed_native_extent==a->receipt.backing.blob_bytes&&a->sealed_parse_generation==a->parse_generation):
+       (hash(a->source.source,a->receipt.source_actor_sha)&&hash(a->source_animator,a->receipt.source_animator_sha)&&
+        hash((MarvelCookedBytes){a->parsed.blob,a->receipt.backing.blob_bytes},a->receipt.native_sha)))&&
       marvel_native_anim_backing_live(&a->view,v->actual_blob_bytes,v->actual_native_key,v->expected_backing,&pixels)&&pixels!=0;
  }
  return false;

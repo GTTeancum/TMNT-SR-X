@@ -11,6 +11,25 @@ static bool original(const char *key,uint8_t *storage,size_t capacity,
     return marvel_cooked_open_typed((MarvelCookedBytes){(const uint8_t*)key,strlen(key)},
         &ops,path,path_capacity,storage,capacity,stream,window,out)==MARVEL_COOKED_CONTENT_OK;
 }
+#ifdef MARVEL_IMMUTABLE_ORIGINAL_FX_SOURCE_BUILD
+static bool same_key(const char*a,const char*b){
+ if(!a||!b)return false;while(*a&&*b){char x=*a++,y=*b++;if(x=='\\')x='/';if(y=='\\')y='/';if(x!=y)return false;}return !*a&&!*b;
+}
+static bool same_span(MarvelCookedBytes a,MarvelCookedBytes b){return a.data&&a.data==b.data&&a.size&&a.size==b.size;}
+static bool owns_immutable_decoded(void*ctx,const char*logical,MarvelCookedBytes decoded,uint64_t generation){
+ const MarvelStage01FXInitPreflight*p=ctx;
+ if(!p||!p->source_authority||!p->source_authority->admitted||generation!=p->source_generation)return false;
+ if(same_key(logical,"Attacks/Attacks"))return same_span(decoded,p->actual_attack_source);
+ if(same_key(logical,"Global/GameSettings"))return p->source_authority->visits[MARVEL_SOURCE_GAME].typed&&same_span(decoded,p->actual_settings_source)&&same_span(decoded,p->source_authority->visits[MARVEL_SOURCE_GAME].decoded);
+ static const char*const actors[]={"Actor2d/FX/SlowFX","Actor2d/FX/Webbed","Actor2d/FX/CosmicHold","Actor2d/FX/HealthRegen"};
+ static const char*const animators[]={"Animations/FX/Status/Slowed/Slowed","Animations/FX/Status/Webbed/Webbed","Animations/FX/Status/Cosmic/Cosmic","Animations/FX/Status/Regen/Regen"};
+ for(unsigned i=0;i<4;i++){
+  if(same_key(logical,actors[i]))return p->actor[i].data==p->actor_storage[i]&&same_span(decoded,p->actor[i]);
+  if(same_key(logical,animators[i]))return p->animator[i].data==p->animator_storage[i]&&same_span(decoded,p->animator[i]);
+ }
+ return false;
+}
+#endif
 bool marvel_stage01_fx_init_preflight(MarvelStage01FXInitPreflight *p,
     MarvelStage01AttackPreflight *old,const MarvelStage01SourceAdmission *source,
     uint64_t *serial,uint8_t *stream,size_t window,char *path,size_t path_capacity)
@@ -46,11 +65,21 @@ bool marvel_stage01_fx_init_preflight(MarvelStage01FXInitPreflight *p,
      * original global read, independent of any Story context or selected
      * StageData. Preserve same decoded pointers; no second source read. */
     p->source_generation=++*serial;
+#ifdef MARVEL_IMMUTABLE_ORIGINAL_FX_SOURCE_BUILD
+    /* Source spans came from actual read-only mounted XISO and strict typed
+     * source readers, retained unchanged in this owner. Runtime bind does
+     * initial independent hashes; subsequent proof uses exact ownership. */
+    p->source_authority=source;p->actual_attack_source=attacks;p->actual_settings_source=settings;
+    p->immutable_ops=(MarvelAttackFXImmutableSourceOps){p,owns_immutable_decoded};
+#endif
     p->step=5;
     marvel_native_attack_owner_release(&old->original);
     p->runtime=calloc(1,sizeof *p->runtime);
     if(!p->runtime || !marvel_attack_fx_runtime_prepare(p->runtime,attacks,settings,p->receipt,p->source_generation,NULL))
         return false;
+#ifdef MARVEL_IMMUTABLE_ORIGINAL_FX_SOURCE_BUILD
+    if(!marvel_attack_fx_runtime_bind_immutable_source(p->runtime,&p->immutable_ops))return false;
+#endif
     for(unsigned i=0;i<3;++i) {
         p->step=6+i;
         if(!marvel_attack_fx_runtime_load(p->runtime,(MarvelCookedBytes){(const uint8_t*)keys[i],strlen(keys[i])},

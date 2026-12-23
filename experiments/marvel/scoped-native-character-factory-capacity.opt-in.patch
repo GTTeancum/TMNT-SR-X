@@ -1,0 +1,94 @@
+--- a/experiments/marvel/marvel_stage01_live_actor_dispatch.h
++++ b/experiments/marvel/marvel_stage01_live_actor_dispatch.h
+@@ -39,6 +39,13 @@
+ /* Configure from actual prepared immutable metadata source plan (not the
+  * native Scene's current object count). Allocations retained through actual
+  * sceneFree/levelFree. No Init, no mount, no source ownership invented. */
++/* Explicit CLASS_PROOF scoped factory. Allocate only actual selected
++ * source native roles, preserving exact 412 immutable join table. Omitted
++ * authored source roles have no native storage/member. Production
++ * configure below still requires all original 247 supported roles. */
++bool marvel_stage01_live_factory_configure_scope(MarvelStage01LiveFactoryOwner*,MarvelStage01RoomOwner*,
++    uint64_t generation,uint64_t owner,const MarvelStage01LiveCharacterOps*,const MarvelStage01LiveSpawnerOps*,
++    const MarvelStage01LivePickupOps*,MarvelParticleRuntimeOwner*,const bool included[412],size_t selected);
+ bool marvel_stage01_live_factory_configure(MarvelStage01LiveFactoryOwner *,MarvelStage01RoomOwner *,
+     uint64_t,uint64_t,const MarvelStage01LiveCharacterOps *,const MarvelStage01LiveSpawnerOps *,
+     const MarvelStage01LivePickupOps *,MarvelParticleRuntimeOwner *);
+--- a/experiments/marvel/marvel_stage01_live_actor_dispatch.c
++++ b/experiments/marvel/marvel_stage01_live_actor_dispatch.c
+@@ -36,14 +36,15 @@
+     free(f->slots);free(f->characters);free(f->spawners);free(f->pickups);free(f->particles);
+     f->slots=NULL;f->characters=NULL;f->spawners=NULL;f->pickups=NULL;f->particles=NULL;
+ }
+-bool marvel_stage01_live_factory_configure(MarvelStage01LiveFactoryOwner *f,MarvelStage01RoomOwner *room,
++static bool configure(MarvelStage01LiveFactoryOwner *f,MarvelStage01RoomOwner *room,
+     uint64_t generation,uint64_t owner,const MarvelStage01LiveCharacterOps *co,const MarvelStage01LiveSpawnerOps *so,
+-    const MarvelStage01LivePickupOps *po,MarvelParticleRuntimeOwner *particle)
++    const MarvelStage01LivePickupOps *po,MarvelParticleRuntimeOwner *particle,const bool*included,size_t selected)
+ {
+     if(!f||f->configured||f->failed||!room||!room->plan||!room->plan->catalog||!room->plan->joins||
+-       !generation||!owner||!co||!so||!po||!particle||(room->phase>MARVEL_STAGE01_ROOM_STAGED&&room->phase!=MARVEL_STAGE01_ROOM_CLASS_PROOF)||
++       !generation||!owner||!co||!particle||(!included&&(!so||!po))||(room->phase>MARVEL_STAGE01_ROOM_STAGED&&room->phase!=MARVEL_STAGE01_ROOM_CLASS_PROOF)||
+        (room->scene&&room->scene->objectCount)||
+-       room->plan->join_count!=412||room->plan->catalog->object_count!=417)return false;
++       room->plan->join_count!=412||room->plan->catalog->object_count!=417||
++       (included&&(room->phase!=MARVEL_STAGE01_ROOM_CLASS_PROOF||!selected||selected>247)))return false;
+     const MarvelStage01RoomPlan *p=room->plan;
+     f->room=room;f->source_generation=generation;f->source_owner=owner;f->character_ops=co;
+     f->spawner_ops=so;f->pickup_ops=po;f->particle_owner=particle;f->slot_count=p->join_count;
+@@ -61,6 +62,10 @@
+             release_alloc(f);return fail(f);
+         }
+         MarvelStage01LiveFactorySlot *s=f->slots+i;s->cls=cls(a->type);
++        if(included){
++            if(!included[i]){s->cls=MARVEL_FACTORY_OTHER;continue;}
++            if(s->cls==MARVEL_FACTORY_OTHER){release_alloc(f);return fail(f);}
++        }
+         switch(s->cls){
+         case MARVEL_FACTORY_CHARACTER:s->index=f->character_count++;break;
+         case MARVEL_FACTORY_SPAWNER:s->index=f->spawner_count++;break;
+@@ -72,16 +77,26 @@
+     /* All non-Texture original occurrences are accounted for once. */
+     for(size_t i=0;i<p->catalog->object_count;++i)
+         if(source_seen[i]==p->catalog->objects[i].is_texture){release_alloc(f);return fail(f);}
+-    if(f->character_count!=224||f->spawner_count!=11||f->pickup_count!=9||f->particle_count!=3){
++    if(included?(f->character_count+f->spawner_count+f->pickup_count+f->particle_count!=selected):
++       (f->character_count!=224||f->spawner_count!=11||f->pickup_count!=9||f->particle_count!=3)){
+         release_alloc(f);return fail(f);
+     }
+-    f->characters=sceneObjectsAlloc(f->character_count,sizeof *f->characters);
+-    f->spawners=sceneObjectsAlloc(f->spawner_count,sizeof *f->spawners);
+-    f->pickups=sceneObjectsAlloc(f->pickup_count,sizeof *f->pickups);
+-    f->particles=sceneObjectsAlloc(f->particle_count,sizeof *f->particles);
++    if((f->spawner_count&&!so)||(f->pickup_count&&!po)){release_alloc(f);return fail(f);}
++    f->characters=sceneObjectsAlloc(f->character_count?f->character_count:1,sizeof *f->characters);
++    f->spawners=sceneObjectsAlloc(f->spawner_count?f->spawner_count:1,sizeof *f->spawners);
++    f->pickups=sceneObjectsAlloc(f->pickup_count?f->pickup_count:1,sizeof *f->pickups);
++    f->particles=sceneObjectsAlloc(f->particle_count?f->particle_count:1,sizeof *f->particles);
+     if(!f->characters||!f->spawners||!f->pickups||!f->particles){release_alloc(f);return fail(f);}
+     f->configured=true;return live(f);
+ }
++bool marvel_stage01_live_factory_configure(MarvelStage01LiveFactoryOwner*f,MarvelStage01RoomOwner*r,
++ uint64_t generation,uint64_t owner,const MarvelStage01LiveCharacterOps*co,const MarvelStage01LiveSpawnerOps*so,
++ const MarvelStage01LivePickupOps*po,MarvelParticleRuntimeOwner*p)
++{return configure(f,r,generation,owner,co,so,po,p,NULL,0);}
++bool marvel_stage01_live_factory_configure_scope(MarvelStage01LiveFactoryOwner*f,MarvelStage01RoomOwner*r,
++ uint64_t generation,uint64_t owner,const MarvelStage01LiveCharacterOps*co,const MarvelStage01LiveSpawnerOps*so,
++ const MarvelStage01LivePickupOps*po,MarvelParticleRuntimeOwner*p,const bool included[412],size_t count)
++{return included&&configure(f,r,generation,owner,co,so,po,p,included,count);}
+ static MarvelStage01LiveFactorySlot *slot(const MarvelStage01LiveFactoryOwner *f,const MarvelStage01RoomOwner *room,
+     const MarvelStage01ActorJoin *j,const MarvelStage01TypedActor *a)
+ {
+--- a/experiments/marvel/marvel_stage01_live_subtype.c
++++ b/experiments/marvel/marvel_stage01_live_subtype.c
+@@ -264,7 +264,9 @@
+     if(!r||r->configured||!common||!co||!factory||!att||!ops||!ops->ctx||
+        !ops->effective_inputs||!ops->owns_effective_source_class||!ops->visit||!ops->read_tougher_enemies||
+        !ops->read_enemy_passive_speed||!ops->read_autoscroll_level||!ops->read_registry_handle||!ops->add_group_pool||!ops->owns_group_pool||
+-       !ops->message||!ops->fault||!actors||n<224||!marvel_native_attack_owner_still_live(att))return false;
++       !ops->message||!ops->fault||!actors||!factory->room||
++       (factory->room->phase==MARVEL_STAGE01_ROOM_CLASS_PROOF?n<factory->character_count:n<224)||
++       !marvel_native_attack_owner_still_live(att))return false;
+     for(size_t i=0;i<n;++i)if(actors[i].actor)return false;
+     r->common=common;r->common_class_ops=co;r->factory=factory;r->attacks=att;r->ops=ops;r->actors=actors;r->capacity=n;
+     r->live_ops=(MarvelStage01LiveCharacterOps){.ctx=r,.prepare_actual=prepare_actual,.owns_actual=owns_actual,

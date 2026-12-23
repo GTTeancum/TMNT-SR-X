@@ -33,6 +33,7 @@ struct MarvelAttackFXRuntime {
     uint64_t registered_generation[MARVEL_ATTACK_FX_ASSET_COUNT],next_generation;
     uint8_t attack_sha[32],settings_sha[32];
     const MarvelAttackFXRuntimeMessageSystem *message_system;
+    const MarvelAttackFXImmutableSourceOps *immutable_source;
     uint64_t source_generation;
     size_t registered_count,add_visits,character_add_visits;
     bool failed,prepared;
@@ -44,6 +45,9 @@ struct MarvelAttackFXRuntime {
 bool marvel_attack_fx_runtime_prepare(MarvelAttackFXRuntime *,MarvelCookedBytes attacks,
     MarvelCookedBytes settings,MarvelCookedBytes bundle,uint64_t actual_content_generation,
     const MarvelAttackFXRuntimeMessageSystem *);
+/* Optional genuine retained XISO/source ContentManager owner. Bind before
+ * original Init. Old strict SHA rechecks remain if no immutable owner. */
+bool marvel_attack_fx_runtime_bind_immutable_source(MarvelAttackFXRuntime*,const MarvelAttackFXImmutableSourceOps*);
 bool marvel_attack_fx_runtime_load(MarvelAttackFXRuntime *,MarvelCookedBytes key,
     MarvelCookedBytes actor,MarvelCookedBytes animator);
 /* Executes actual original global AttackList.Init and native FX Init

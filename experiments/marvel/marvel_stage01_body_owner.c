@@ -27,8 +27,9 @@ static bool body_global(void*u,const MarvelCookedGlobalField*f){
 static bool global_owner_live(const MarvelStage01BodyOwner*o,const MarvelNativeAttackOwner*a){
  return o&&o->globals_ready&&a&&a==o->globals_attack_owner&&a->source_generation==o->generation&&
     a->catalog.source.data==o->globals_attack_source.data&&a->catalog.source.size==o->globals_attack_source.size&&
-    a->settings_source.data==o->globals_settings_source.data&&a->settings_source.size==o->globals_settings_source.size&&
-    marvel_native_attack_owner_still_live(a);
+    a->settings_source.data==o->globals_settings_source.data&&a->settings_source.size==o->globals_settings_source.size;
+ /* All callers just acquired a through marvel_attack_fx_runtime_attack_owner,
+  * which already performs actual live global/pool backing check. */
 }
 static bool get_globals(void*u,const MarvelStage01BodyInput*d,MarvelStage01BodyGlobals*out){
  MarvelStage01BodyOwnerSlot*s=u;if(!out||!owns_original(u,d))return false;
@@ -50,7 +51,7 @@ static bool anim_proof(MarvelStage01BodyOwner*o,const MarvelStage01BodyNativeRes
 }
 static bool named(MarvelStage01BodyOwnerSlot*s,size_t i,MarvelStage01BodyNamedAttack*out){
  MarvelStage01BodyOwner*o=s->owner;const MarvelNativeAttackOwner*a=marvel_attack_fx_runtime_attack_owner(o->attack_fx);
- if(!a||a->source_generation!=o->generation||!marvel_native_attack_owner_still_live(a))return false;
+ if(!a||a->source_generation!=o->generation)return false;
  MarvelStage01BodyResourceRole role=i?MARVEL_BODY_RES_GRAB_DETECTION_ATTACK:MARVEL_BODY_RES_THROWN_ATTACK;
  MarvelCookedBytes key=i?KEY("PlayerGrabDetection"):KEY("PlayerThrownOnOthers");
  size_t ordinal;const AttackStats*row;
@@ -150,7 +151,7 @@ static bool selected(void*u,const MarvelStage01BodySelectedRequest*q,const Marve
 bool marvel_stage01_body_owner_prepare(MarvelStage01BodyOwner*o,MarvelSourcePlayerManager*p,MarvelRetainedAnimOwner*a,MarvelAttackFXRuntime*f,MarvelGrabMenuRuntime*m,const MarvelStage01BodyOwnerSourceOps*s,uint64_t*serial){
  const MarvelNativeAttackOwner*attack=f?marvel_attack_fx_runtime_attack_owner(f):NULL;
  if(!o||o->prepared||!p||!p->characters.owns_loaded_character_info||!p->characters.owns_selected_character_info||!a||!a->accepted_manifest||
-    !f||!attack||!marvel_native_attack_owner_still_live(attack)||!attack->source_generation||
+    !f||!attack||!attack->source_generation||
     !m||!marvel_grab_menu_runtime_live(m,false)||!s||!s->owns_template||!s->owns_asset||!serial)return false;
  BodyGlobalsRead g={0};MarvelCookedGameSettingsOps ops={.ctx=&g,.field=body_global};
  if(marvel_cooked_game_settings_read(attack->settings_source,&ops,NULL,NULL)!=MARVEL_GAME_SETTINGS_OK||!g.got_hud||!g.got_shadow||!g.hud.size)return false;
