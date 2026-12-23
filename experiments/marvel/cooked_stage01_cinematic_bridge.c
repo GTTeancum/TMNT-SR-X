@@ -164,15 +164,19 @@ bool marvel_ny_cinematic_spawn_player(void *ctx,MarvelStage01Id seat,
                                         const float xyz[3],bool at_spawn,bool force)
 {
     const MarvelNYCutSpawnBridge *b=ctx;
-    if(!b||!b->active_scene||!b->get_scene_spawner||!seat||!xyz||!at_spawn||!force||
+    if(!b||!b->active_scene||!seat||!xyz||!at_spawn||!force||
        !isfinite(xyz[0])||!isfinite(xyz[1])||!isfinite(xyz[2])) return false;
+
     MarvelStage01Id scene=0;
     if(!b->active_scene(b->ctx,&scene)) return false;
-    if(!scene) return true; /* genuine null Scene2d.Active short circuit */
-    MarvelNYSpawnOps spawner={0};
-    if(!b->get_scene_spawner(b->ctx,scene,&spawner)) return false;
-    MarvelStage01Id spawned[2]={0,0}; /* not a new mapping; the native seat registry owns it */
+    if(!scene) return true; /* Genuine null Scene2d.Active. */
+    if(!b->visit_original_scene_spawn_player) return false;
+
     const MarvelNYPosition p={xyz[0],xyz[1],xyz[2]};
-    return marvel_ny_spawn_seat_pair(&spawner,seat,p,at_spawn,force,spawned)
-        != MARVEL_NY_SPAWN_INCOMPLETE;
+    const MarvelNYCutSpawnVisit result=b->visit_original_scene_spawn_player(
+        b->ctx,scene,seat,p,at_spawn,force);
+    /* Original action discards the actual returned bool. Its existing
+       caller re-resolves the same cast after either normal return. */
+    return result==MARVEL_NY_CUT_SPAWN_ORIGINAL_REFUSED||
+           result==MARVEL_NY_CUT_SPAWN_ORIGINAL_RETURNED;
 }

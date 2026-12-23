@@ -83,16 +83,32 @@ typedef struct MarvelNYCutSceneReadyOps {
 bool marvel_ny_cinematic_scene_ready(const MarvelNYCutSceneReadyOps *,
                                     MarvelStage01Id scene,bool *);
 
+typedef enum MarvelNYCutSpawnVisit {
+    MARVEL_NY_CUT_SPAWN_UNAVAILABLE,
+    MARVEL_NY_CUT_SPAWN_ORIGINAL_REFUSED,
+    MARVEL_NY_CUT_SPAWN_ORIGINAL_RETURNED,
+    MARVEL_NY_CUT_SPAWN_INCOMPLETE
+} MarvelNYCutSpawnVisit;
+
 typedef struct MarvelNYCutSpawnBridge {
     void *ctx;
     bool (*active_scene)(void *,MarvelStage01Id *);
-    /* Select SpawnOps for exactly this current scene's registry/seat map. */
-    bool (*get_scene_spawner)(void *,MarvelStage01Id,MarvelNYSpawnOps *);
+    /* Actual original Scene2d.SpawnPlayer with the retained receiver,
+       real PlayerInfo, requested position and both original flags.
+       The owner preserves its eligibility, native pool/roster effects
+       and original success-only participant notice. ORIGINAL_REFUSED
+       is a genuine normal false return, not unsupported preparation. */
+    MarvelNYCutSpawnVisit (*visit_original_scene_spawn_player)(
+        void *,MarvelStage01Id scene,MarvelStage01Id participant,
+        MarvelNYPosition requested,bool at_spawn_point,bool force_spawn);
 } MarvelNYCutSpawnBridge;
 
-/* Fits MarvelNYCutOps.spawn_player. The true failed native admission
- * result is discarded by SpawnPlayerCutsceneAction; failure to carry out
- * an admitted spawn is an adapter error. PlayerCast re-resolves outside. */
+/* Fits MarvelNYCutOps.spawn_player for the positively scoped authored
+ * in-room forced single-seat action. Keep the actual scene and PlayerInfo
+ * retained through this visit. The caller re-resolves its own original
+ * PlayerCast after a genuine normal result, not from a fixed array or
+ * a success-only output here. False can follow partial native effects;
+ * do not retry, synthesize a guard decline or fall through to stock. */
 bool marvel_ny_cinematic_spawn_player(void *,MarvelStage01Id seat,
                                         const float xyz[3],bool at_spawn,bool force);
 

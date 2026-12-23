@@ -6,7 +6,7 @@ raw-deflate decoding, and still has to verify the active input asset/remaps.
 
 from math import isfinite
 from struct import unpack_from
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 
 class MenuMoveFormatError(ValueError):
@@ -249,3 +249,49 @@ def project_input_action_set_paths(payload: bytes) -> tuple[str, ...]:
     if r.pos != len(r.data):
         r.fail("unconsumed action-set list suffix")
     return tuple(paths)
+
+
+class PlayerScalarDeclaration(NamedTuple):
+    name: str
+    record_type: str
+    kind: int
+    alternate: str
+    inputs: tuple[_Input, ...]
+    repeat_timings: Optional[tuple[float, float]]
+
+
+class PlayerDirectionDeclaration(NamedTuple):
+    name: str
+    kind: int
+    alternate: str
+    refs: tuple[str, ...]
+
+
+class PlayerActionDeclarations(NamedTuple):
+    scalars: tuple[PlayerScalarDeclaration, ...]
+    directions: tuple[PlayerDirectionDeclaration, ...]
+
+
+def project_player_action_declarations(payload: bytes) -> PlayerActionDeclarations:
+    """Return typed authored Player rows, not an effective device map.
+
+    Keep actual row/ref order and alternate names. A direction child's
+    name remains a reference: the source owner resolves it, not this
+    file projection. No default keys, remaps, fabricated required
+    actions, or claim that this member won the runtime registry.
+    """
+    r, scalars, directions = _read_action_rows(payload)
+    _finish_action_set(r, "Player")
+    return PlayerActionDeclarations(
+        tuple(
+            PlayerScalarDeclaration(
+                name, _HELD if timings is not None else _PLAIN,
+                kind, alternate, rows, timings
+            )
+            for name, (kind, alternate, rows, timings) in scalars.items()
+        ),
+        tuple(
+            PlayerDirectionDeclaration(name, kind, alternate, refs)
+            for name, (kind, alternate, refs) in directions.items()
+        ),
+    )
