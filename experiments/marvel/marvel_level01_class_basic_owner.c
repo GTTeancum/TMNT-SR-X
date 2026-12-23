@@ -23,7 +23,7 @@ static bool msg_origin(void*u,const BasicAnim*b,const AnimSet*set)
 static bool msg_gate(void*u,const Scene*s,const BasicAnim*b,bool*out)
 {
     MarvelLevel01ClassBasicEntry*e=u;MarvelCommonContext ctx;
-    if(!out||!msg_actor(u,s,b,&b->anim)||!marvel_stage01_product_common_read_context(e->owner->common,&ctx)||ctx.active_scene!=s)return false;
+    if(!out||!b||!msg_actor(u,s,b,&b->anim)||!marvel_stage01_product_common_read_context(e->owner->common,&ctx)||ctx.active_scene!=s)return false;
     *out=!ctx.scene_messages_disabled;return true;
 }
 static bool msg_sound(void*u,const BasicAnim*b,const AnimSet*set,const char*key)
@@ -41,18 +41,18 @@ static bool msg_deliver(void*u,BasicAnim*b,const AnimSet*set,const MarvelTypedAn
     return o->ops->deliver_other_custom&&o->ops->deliver_other_custom(o->ops->ctx,b,set,v);
 }
 static bool class_scope(void*u,const Scene*s,const BasicAnim*b)
-{MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=entry(o,&b->obj);return current(o,e)&&s==b->scene&&o->common->class_loading&&gContextLoading&&o->common->active_scene_stores==1;}
+{MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=b?entry(o,&b->obj):NULL;return current(o,e)&&s==b->scene&&o->common->class_loading&&gContextLoading&&o->common->active_scene_stores==1;}
 bool marvel_level01_class_basic_prepare(MarvelLevel01ClassBasicOwner*o,MarvelStage01ClassAdmissionProof*p,const MarvelLevel01VisualPackage*k,
     MarvelStage01SourceRegistry*r,MarvelStage01ProductCommonOwner*c,MarvelLevel01OriginalDrawOwner*d,const MarvelLevel01ClassBasicOps*ops)
 {
     if(!o||o->prepared||!p||!k||!k->accepted||k->receipts.basics.count!=60||k->receipts.placed.count!=412||!r||!c||!d||
-       !ops||!ops->actual_views||!ops->owns_actual_views||!ops->owns_actual_source_rng||!ops->owns_source_shadow_posttick||
+       !ops||!ops->actual_views||!ops->owns_actual_views||!ops->owns_actual_source_rng||!ops->owns_source_shadow_posttick||!p->room.plan||
        d->basics!=&k->receipts.basics||d->placed!=&k->receipts.placed||p->room.plan->catalog!=k->catalog)return false;
     memset(o,0,sizeof *o);o->proof=p;o->package=k;o->registry=r;o->common=c;o->draw=d;o->ops=ops;o->prepared=true;
     return scope(o,p)||fail(o);
 }
 bool marvel_level01_class_basic_bind_spawn(MarvelLevel01ClassBasicOwner*o,const MarvelLevel01BasicSpawnOps*s)
-{if(!scope(o,o->proof)||o->spawn||!s||!s->current_source_actor||!s->spawn_actual)return false;o->spawn=s;return true;}
+{if(!o||!scope(o,o->proof)||o->spawn||!s||!s->current_source_actor||!s->spawn_actual)return false;o->spawn=s;return true;}
 bool marvel_level01_class_basic_construct(void*u,MarvelStage01ClassAdmissionProof*p,size_t emitted,const LvlObject*row,SceneObject**out)
 {
     MarvelLevel01ClassBasicOwner*o=u;if(!scope(o,p)||!row||!out||row->kind!=LVL_OBJ_BASICANIM||row->data<0||row->data>=60||emitted>=412||o->common->active)return fail(o);
@@ -109,9 +109,9 @@ bool marvel_level01_class_basic_verify_reset(void*u,const MarvelStage01ClassAdmi
 {MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=entry(o,b);return marvel_level01_class_basic_verify_init(u,p,b)&&e->reset&&!e->body.marvelVisualFault&&!animatorMarvelMessageFault(&e->body.anim);}
 bool marvel_level01_class_basic_shadow_posttick(MarvelLevel01ClassBasicOwner*o,const BasicAnim*b)
 {
-    MarvelLevel01ClassBasicEntry*e=entry(o,&b->obj);if(!current(o,e)||!e->reset||e->post_tick||!b->data->hasShadow||!b->obj.active||!b->obj.vt->postTick||
+    MarvelLevel01ClassBasicEntry*e=b?entry(o,&b->obj):NULL;if(!current(o,e)||!e->reset||e->post_tick||!b->data->hasShadow||!b->obj.active||!b->obj.vt->postTick||
        !o->ops->owns_source_shadow_posttick(o->ops->ctx,b->scene,b))return fail(o);
     e->body.obj.vt->postTick(&e->body.obj,b->scene,0);if(!e->body.marvelShadowCurrent)return fail(o);e->post_tick=true;return true;
 }
 bool marvel_level01_class_basic_owns_draw(void*u,const Scene*s,const BasicAnim*b,const MarvelStage01BasicReceipt*r)
-{MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=entry(o,&b->obj);return current(o,e)&&e->receipt==r&&e->body.scene==s&&e->init&&e->reset&&(!b->obj.active||!b->data->hasShadow||(e->post_tick&&b->marvelShadowCurrent));}
+{MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=b?entry(o,&b->obj):NULL;return current(o,e)&&e->receipt==r&&e->body.scene==s&&e->init&&e->reset&&(!b->obj.active||!b->data->hasShadow||(e->post_tick&&b->marvelShadowCurrent));}

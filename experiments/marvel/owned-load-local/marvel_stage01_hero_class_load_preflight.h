@@ -19,6 +19,7 @@ typedef struct {
     uint8_t window[4096];
     char path[512];
     uint32_t step;
+    volatile uint32_t *guest_progress; /* optional diagnostic milestone words: step, actual typed folder count */
     bool prepared,passed;
 } MarvelStage01HeroClassLoadPreflight;
 /* Actual XISO folder enumeration, original loose Nova class (not user

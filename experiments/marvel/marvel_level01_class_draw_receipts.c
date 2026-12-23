@@ -57,7 +57,7 @@ bool marvel_level01_class_draw_receipts_prepare(MarvelLevel01ClassDrawReceipts*r
     const MarvelLevel01VisualPackage*k,MarvelLevel01ClassBasicOwner*b,const MarvelLevel01ClassDrawReceiptOps*ops)
 {
     if(!r||r->prepared||!p||!p->prepared||p->failed||p->room.phase!=MARVEL_STAGE01_ROOM_CLASS_PROOF||p->room.scene_id||
-       !k||!k->accepted||!k->source||!k->source->admitted||!k->catalog||p->room.plan->catalog!=k->catalog||
+       !k||!k->accepted||!k->source||!k->source->admitted||!k->catalog||!p->room.plan||p->room.plan->catalog!=k->catalog||
        p->room.plan->original!=&k->source->original||!k->artifacts.accepted||!b||!ops||!ops->owns_actual_stage_sheet||!ops->verify_class_actor_join||
        !p->stage||!p->stage->hdr||!p->stage->blob||!p->stage->sheets||!p->stage->animLive||!p->stage->sheetNames||
        p->stage->hdr->spriteCount!=5||p->stage->hdr->animCount!=60||p->stage->hdr->sheetCount!=8||

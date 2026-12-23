@@ -84,3 +84,38 @@ bool marvel_stage01_newspaper_product_verify_spawn(const MarvelStage01NewspaperP
     if(count!=1||detached!=4)return false;
     *out=count;return true;
 }
+
+bool marvel_stage01_newspaper_product_retire_local(MarvelStage01NewspaperProductOwner*o)
+{
+    size_t spawned=0;
+    if(!o||!o->common||!o->common->class_local_scene||!o->spawn.registry->class_proof||
+       !marvel_stage01_newspaper_product_verify_spawn(o,&spawned)||spawned!=1||
+       !marvel_original_global_pool_runtime_begin(o->pools))return false;
+    bool ok=true;Scene*s=o->spawn.registry->room->scene;
+    for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE&&ok;++i){
+        MarvelStage01NewspaperMember*m=o->spawn.members+i;
+        if(!m->member_id)continue;
+        SceneObject*b=&m->particle->native.obj;MarvelSceneIdentity id=m->member_id;
+        /* Original GameObject2d.set_Disposed(true): store first, then
+         * actual UnlinkAll, SetScene(NULL), Creator=null, actual DateTime.Now. */
+        b->disposed=true;
+        if(!marvel_level01_newspaper_unlink(&o->receiver,b)||
+           !marvel_stage01_source_registry_unregister_external(o->spawn.registry,m->guid,b,id)){
+            ok=false;break;
+        }
+        particleFXSetScene(&m->particle->native,NULL);
+        m->creator=NULL;m->creator_id=0;m->creator_linked=false;
+        int64_t ticks;
+        if(!marvel_source_local_datetime_ticks(NULL,&ticks)||ticks<0){ok=false;break;}
+        m->disposed_time=(uint64_t)ticks;m->disposed_time_valid=true;
+        sceneRemoveObject(s,b);
+        SceneObject*again=NULL;
+        if(b->index!=-1||b->active||marvel_scene_identity_resolve(&o->spawn.registry->room->identities,id,&again)){ok=false;break;}
+        m->member_id=0;m->spawn_complete=false;m->spawn_lifecycle=false;m->flip_set=false;
+    }
+    if(ok)ok=marvel_original_global_pool_remove(&o->pools->dictionary,&o->spawn.particles.native_pool,o->spawn.particles.pool_generation);
+    if(ok){o->spawn.particles.registered=false;o->pools->newspapers=NULL;ok=marvel_newspaper_particle_release_detached(&o->spawn.particles);}
+    bool ended=marvel_original_global_pool_runtime_end(o->pools);
+    if(!ok||!ended)return fail(o);
+    o->prepared=false;return true;
+}

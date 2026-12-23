@@ -48,6 +48,8 @@ int main(int argc,char**argv)
         if(!locked){++stage_open;assert(marvel_cooked_string_equals(r->occurrence.row.name,"Stage01")||r->occurrence.row.index==0);}
     }
     assert(stage_open==2);
+    assert(save.save.save_disabled&&!save.save.used&&!save.save.accepted_eula);
+    assert(marvel_source_save_mark_used(&save,save.save.id,555)&&save.save.used&&!save.save.save_disabled&&!save.save.accepted_eula);
     printf("New source save genuine source unlock results: %zu heroes and %zu stage map items. No EULA acceptance or saved file written.\n",open,stage_open);
     return 0;
 }

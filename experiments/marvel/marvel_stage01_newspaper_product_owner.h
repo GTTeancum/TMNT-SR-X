@@ -26,4 +26,9 @@ bool marvel_stage01_newspaper_product_prepare(MarvelStage01NewspaperProductOwner
 const MarvelLevel01BasicSpawnOps*marvel_stage01_newspaper_product_spawn_ops(MarvelStage01NewspaperProductOwner*);
 /* Exact scoped transient source identity proof after reverse Reset. */
 bool marvel_stage01_newspaper_product_verify_spawn(const MarvelStage01NewspaperProductOwner*,size_t*actual_spawned);
+/* Successful isolated local scope teardown only: source SetDisposed(true)
+ * unlinks actual receiver/Scene/Creator, records actual time, removes
+ * physical native member and revokes lifetime, retires the isolated
+ * persistent pool from the real dictionary. Never use to clear product. */
+bool marvel_stage01_newspaper_product_retire_local(MarvelStage01NewspaperProductOwner*);
 #endif

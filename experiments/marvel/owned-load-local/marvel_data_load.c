@@ -603,7 +603,9 @@ int main(void)
             marvel_smoke_record[PARTICLE_BASE+13]=0; /* no emitted particles/direct Scene actor */
 #endif
 #ifdef MARVEL_HERO_CLASS_GATE_BUILD
+            marvel_smoke_record[HERO_CLASS_BASE]=0x48524f31u; /* HRO1 live pending */
             hero_class=calloc(1,sizeof *hero_class);
+            if(hero_class)hero_class->guest_progress=&marvel_smoke_record[HERO_CLASS_BASE+2];
             const bool hero=particles&&hero_class&&marvel_stage01_hero_class_load_preflight(hero_class,&admission,fx_proof.runtime,particle_proof.owner,MARVEL_HERO_ROOM_MANIFEST_SHA);
             marvel_smoke_record[HERO_CLASS_BASE]=0x48524f31u; /* HRO1 */
             marvel_smoke_record[HERO_CLASS_BASE+1]=hero?1u:2u;
