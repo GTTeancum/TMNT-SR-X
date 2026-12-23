@@ -115,11 +115,14 @@ static inline bool marvel_level01_bind_source_actor_order(MarvelLevel01OriginalD
     return true;
 }
 
-static inline bool marvel_level01_bind_original_basic_draw(MarvelLevel01OriginalDrawOwner *o,
+static inline bool marvel_level01_bind_original_basic_draw_internal(MarvelLevel01OriginalDrawOwner *o,
     size_t emitted,const LvlObject *exact_native_row,BasicAnim *body,AnimSet *body_view,
-    AnimSet *blob_view,MarvelLevel01BasicMessageOwner *message_owner)
+    AnimSet *blob_view,MarvelLevel01BasicMessageOwner *message_owner,
+    bool class_reset_only,void *class_scope,bool(*owns_class_reset)(void*,const Scene*,const BasicAnim*))
 {
-    if(!body||body->marvelVisualBound||!marvel_draw_same_actual_actor(o,emitted,exact_native_row,&body->obj)||
+    if((class_reset_only&&(!body||!o||!class_scope||!owns_class_reset||!owns_class_reset(class_scope,o->room,body)||
+        !body->marvelOriginalShell||body->obj.initialized||o->room->marvelOriginalSourceCount||o->stage->marvelOriginalSourceCount))||
+       !body||body->marvelVisualBound||!marvel_draw_same_actual_actor(o,emitted,exact_native_row,&body->obj)||
        body->obj.kind!=OBJ_BASICANIM||body->scene!=o->room||!body->data||!body->anim.set||!body_view||
        !body_view->hdr||!body_view->blob||body_view->blob!=body->anim.set->blob||
        !o->typed_playfield||!o->typed_playfield->is_3d||o->original_shadow_type!=2||
@@ -184,7 +187,10 @@ static inline bool marvel_level01_bind_original_basic_draw(MarvelLevel01Original
     if(body->anim.set->marvelClipMeta){
         if(!message_owner||message_owner->body!=body||message_owner->room!=o->room||
            !marvel_level01_bind_basic_typed_messages(message_owner)||
-           !animatorRequireMarvelClip(&body->anim,(unsigned)r->clip))return false;
+           (!class_reset_only&&!animatorRequireMarvelClip(&body->anim,(unsigned)r->clip)))return false;
+        /* A separate scoped actual class Reset does NOT promise later clip
+         * Tick/Play events. The current reached v4 message always passes
+         * real source gate/qualify/deliver, no silent fallback. */
     }else if(message_owner)return false;
     body->obj.marvelSourceOrdinalPlusOne=(uint32_t)r->source_ordinal+1;
     body->marvelVisualBound=true;body->marvelFlatDraw=r->orientation==1;
@@ -196,6 +202,14 @@ static inline bool marvel_level01_bind_original_basic_draw(MarvelLevel01Original
     o->stage->animLive[si]=true;
     return true;
 }
+
+static inline bool marvel_level01_bind_original_basic_draw(MarvelLevel01OriginalDrawOwner *o,
+    size_t emitted,const LvlObject *row,BasicAnim *body,AnimSet *body_view,AnimSet *blob_view,MarvelLevel01BasicMessageOwner *messages)
+{return marvel_level01_bind_original_basic_draw_internal(o,emitted,row,body,body_view,blob_view,messages,false,NULL,NULL);}
+static inline bool marvel_level01_bind_original_basic_class_draw(MarvelLevel01OriginalDrawOwner *o,
+    size_t emitted,const LvlObject *row,BasicAnim *body,AnimSet *body_view,AnimSet *blob_view,MarvelLevel01BasicMessageOwner *messages,
+    void*scope,bool(*owns_class_reset)(void*,const Scene*,const BasicAnim*))
+{return marvel_level01_bind_original_basic_draw_internal(o,emitted,row,body,body_view,blob_view,messages,true,scope,owns_class_reset);}
 
 /* Called only after genuine factory joins/visual owners were bound. Match
  * all source priorities, art append rows, actual current actor identities,

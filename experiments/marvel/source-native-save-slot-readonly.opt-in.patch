@@ -1,0 +1,35 @@
+--- a/xbox/src/xbox_fs.c
++++ b/xbox/src/xbox_fs.c
+@@ -23,6 +23,22 @@
+     if(nxIsDriveMounted('U')||!ensuredir("E:\\UDATA")||!ensuredir("E:\\UDATA\\" TMNX_DIAG_SLOT))return -1;
+     have_save=nxMountDrive('U',"\\Device\\Harddisk0\\Partition1\\UDATA\\" TMNX_DIAG_SLOT);
+     return have_save?0:-1;
++}
++
++// Read-only source port save probe. This mount is explicitly the existing
++// diagnostic slot, not the user's retail/original PC account. Never
++// interpret inaccessible/corrupt/existing data as a fresh missing save.
++int tmnxOriginalSaveSlotProbe(const char *filename,unsigned player,unsigned slot,unsigned long *native_error)
++{
++    if(!native_error)return -1;
++    *native_error=ERROR_INVALID_PARAMETER;
++    if(!filename||strcmp(filename,"gamesave.sav")||player!=0||slot!=0)return -1;
++    if(!have_save||!nxIsDriveMounted('U')){*native_error=ERROR_PATH_NOT_FOUND;return -1;}
++    SetLastError(ERROR_SUCCESS);
++    DWORD attrs=GetFileAttributesA("U:\\gamesave.sav");
++    if(attrs!=INVALID_FILE_ATTRIBUTES){*native_error=ERROR_SUCCESS;return 1;}
++    const DWORD error=GetLastError();*native_error=error;
++    return error==ERROR_FILE_NOT_FOUND?0:-1;
+ }
+ static int xname(const char *s,char*out,size_t max,int write) {
+     const char*pre="";
+--- /dev/null
++++ b/xbox/include/tmnx-original-save-slot.h
+@@ -0,0 +1,7 @@
++#ifndef TMNX_ORIGINAL_SAVE_SLOT_H
++#define TMNX_ORIGINAL_SAVE_SLOT_H
++/* Existing mounted native diagnostic storage only; return 0 genuinely
++ * absent, 1 existing (including unsupported directory), -1 unavailable.
++ * No writes, no examination of existing content, no consent state. */
++int tmnxOriginalSaveSlotProbe(const char *filename,unsigned player,unsigned slot,unsigned long *native_error);
++#endif

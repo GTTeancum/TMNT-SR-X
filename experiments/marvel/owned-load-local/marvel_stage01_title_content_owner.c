@@ -53,7 +53,7 @@ static bool original_raw_page(MarvelTitleContentOwner*o,const char *name,MarvelC
 {
     if(o->count>=MARVEL_TITLE_SOURCE_CAPACITY||!out)return false;
     MarvelTitleSourceFile*f=find(o,key(name),true);if(f){if(f->released)return false;*out=f->bytes;return true;}
-    f=o->files+o->count;if(!normalize(key(name),f->key)||strncmp(f->key,"Fonts/",6))return false;
+    f=o->files+o->count;if(!normalize(key(name),f->key)||(strncmp(f->key,"Fonts/",6)&&strncmp(f->key,"Menu/",5)))return false;
     char path[512];int n=snprintf(path,sizeof path,"D:/Marvel/%s.zxnb",f->key);
     if(n<0||(size_t)n>=sizeof path)return false;
     FILE*file=tmnx_fopen(path,"rb");if(!file)return false;
@@ -64,6 +64,22 @@ static bool original_raw_page(MarvelTitleContentOwner*o,const char *name,MarvelC
     const bool closed=fclose(file)==0;
     if(!read||!closed){free(b);return false;}
     f->raw=true;f->bytes=(MarvelCookedBytes){b,(size_t)extent};marvel_source_sha256(b,(size_t)extent,f->sha256);f->immutable=true;++o->count;*out=f->bytes;return true;
+}
+/* Shared scoped original frontend content owner; exact existing immutable
+ * XISO occurrence (raw texture or cooked source) must remain retained. */
+bool marvel_stage01_title_content_read_cooked(MarvelTitleContentOwner*o,MarvelCookedBytes name,size_t capacity,MarvelCookedBytes*out)
+{return o&&o->prepared&&!o->failed&&cooked(o,name,capacity,out);}
+bool marvel_stage01_title_content_raw_owns(void*ctx,const char*name,MarvelCookedBytes b,uint64_t generation)
+{
+    MarvelTitleContentOwner*o=ctx;MarvelTitleSourceFile*f=find(o,key(name),true);
+    return o&&o->prepared&&!o->failed&&generation==o->generation&&f&&!f->released&&f->immutable&&same_pointer(f->bytes,b);
+}
+bool marvel_stage01_title_content_raw_read(void*ctx,const char*name,MarvelCookedBytes*out,uint64_t*generation)
+{
+    MarvelTitleContentOwner*o=ctx;if(!o||!name||!out||!generation||!o->prepared||o->failed)return false;
+    char normalized[160];if(!normalize(key(name),normalized)||strncmp(normalized,"Menu/",5))return false;
+    if(!original_raw_page(o,normalized,out))return false;
+    *generation=o->generation;return marvel_stage01_title_content_raw_owns(o,normalized,*out,*generation);
 }
 static bool font_owns(void *ctx,const char*name,const uint8_t sha[32],bool decoded,uint64_t generation)
 {

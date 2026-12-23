@@ -21,6 +21,13 @@
 #include "marvel_stage01_native_static_art_draw.h"
 #ifdef MARVEL_PRODUCT_LEVEL_METADATA_GATE_BUILD
 #include "marvel_stage01_native_level_metadata_preflight.h"
+#ifdef MARVEL_HERO_CLASS_GATE_BUILD
+#include "marvel_stage01_hero_class_load_preflight.h"
+#ifndef MARVEL_HERO_ROOM_MANIFEST_SHA
+#error Supply independently verified native retained actor manifest digest.
+#endif
+static MarvelStage01HeroClassLoadPreflight *hero_class;
+#endif
 #ifdef MARVEL_PARTICLE_POOL_GATE_BUILD
 #include "marvel_stage01_particle_pool_preflight.h"
 #endif
@@ -151,7 +158,12 @@ static uint64_t visual_serial;
 #ifdef MARVEL_PLAIN_CLASS_GATE_BUILD
 volatile uint32_t marvel_smoke_record[PLAIN_CLASS_BASE+14u];
 #else
+#ifdef MARVEL_HERO_CLASS_GATE_BUILD
+#define HERO_CLASS_BASE PLAIN_CLASS_BASE
+volatile uint32_t marvel_smoke_record[HERO_CLASS_BASE+16u];
+#else
 volatile uint32_t marvel_smoke_record[PLAIN_CLASS_BASE];
+#endif
 #endif
 #else
 volatile uint32_t marvel_smoke_record[BASIC_SHELL_BASE];
@@ -590,6 +602,30 @@ int main(void)
             marvel_smoke_record[PARTICLE_BASE+12]=particle_proof.pool_live?1u:0u;
             marvel_smoke_record[PARTICLE_BASE+13]=0; /* no emitted particles/direct Scene actor */
 #endif
+#ifdef MARVEL_HERO_CLASS_GATE_BUILD
+            hero_class=calloc(1,sizeof *hero_class);
+            const bool hero=particles&&hero_class&&marvel_stage01_hero_class_load_preflight(hero_class,&admission,fx_proof.runtime,particle_proof.owner,MARVEL_HERO_ROOM_MANIFEST_SHA);
+            marvel_smoke_record[HERO_CLASS_BASE]=0x48524f31u; /* HRO1 */
+            marvel_smoke_record[HERO_CLASS_BASE+1]=hero?1u:2u;
+            if(hero_class){
+                const MarvelStage01HeroClassProof *h=&hero_class->proof;
+                marvel_smoke_record[HERO_CLASS_BASE+2]=hero_class->step;
+                marvel_smoke_record[HERO_CLASS_BASE+3]=(uint32_t)hero_class->folder_count;
+                marvel_smoke_record[HERO_CLASS_BASE+4]=hero_class->prepared;
+                marvel_smoke_record[HERO_CLASS_BASE+5]=(uint32_t)h->phase;
+                marvel_smoke_record[HERO_CLASS_BASE+6]=(uint32_t)h->actual_bodies;
+                marvel_smoke_record[HERO_CLASS_BASE+7]=(uint32_t)h->actual_initialized;
+                marvel_smoke_record[HERO_CLASS_BASE+8]=(uint32_t)h->actual_disposed;
+                marvel_smoke_record[HERO_CLASS_BASE+9]=(uint32_t)h->actual_trails;
+                marvel_smoke_record[HERO_CLASS_BASE+10]=(uint32_t)h->actual_rings;
+                marvel_smoke_record[HERO_CLASS_BASE+11]=(uint32_t)h->actual_rope_components;
+                marvel_smoke_record[HERO_CLASS_BASE+12]=(uint32_t)h->actual_menu_init_visits;
+                marvel_smoke_record[HERO_CLASS_BASE+13]=(uint32_t)h->actual_character_pool_visits;
+                marvel_smoke_record[HERO_CLASS_BASE+14]=0; /* no selected seat */
+                marvel_smoke_record[HERO_CLASS_BASE+15]=0; /* no room or movement */
+                debugPrint("ORIGINAL DETACHED HERO: %u %s\n",hero_class->step,h->failure);
+            }
+#endif
             debugPrint("ORIGINAL GLOBAL FX INIT: %u pools / %u bodies / %u AddPool calls\n",
                 fx_proof.registered_pools,fx_proof.detached_bodies,fx_proof.add_visits);
 #endif
@@ -604,6 +640,9 @@ int main(void)
 #endif
 #ifdef MARVEL_PARTICLE_POOL_GATE_BUILD
                     && particles
+#endif
+#ifdef MARVEL_HERO_CLASS_GATE_BUILD
+                    && hero
 #endif
                     ;
 #elif defined(MARVEL_FX_INIT_GATE_BUILD)

@@ -21,6 +21,7 @@ typedef struct MarvelSourceFrontendTitle {
  * from original executable assembly metadata owner. Scoped diagnostic may
  * invoke visual-only source projection without claiming full Init/audio. */
 bool marvel_source_frontend_title_visual(MarvelSourceFrontendTitle *,MarvelNativeMenuTree *,MarvelCookedBytes actual_assembly_version);
+bool marvel_source_frontend_title_pressed(MarvelSourceFrontendTitle *);
 bool marvel_source_frontend_title_tick(MarvelSourceFrontendTitle *,float dt);
 const MarvelSourceFrontendVisualOverride *marvel_source_frontend_title_override(const MarvelSourceFrontendTitle *,uint64_t control);
 

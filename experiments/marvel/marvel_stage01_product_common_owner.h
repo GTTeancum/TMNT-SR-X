@@ -68,7 +68,10 @@ typedef struct MarvelStage01ProductCommonOwner {
     bool messages_disabled,collision_invalidation_disabled,prepared,failed;
     /* Explicit non-Story detached class diagnostic. Never enters a
      * source context or activates a scene, publishes no PlayerInfo. */
-    bool class_only,class_global_content;
+    bool class_only,class_global_content,class_local_scene,class_loading;
+    uint64_t class_scene_token;
+    const void *class_scene_scope;
+    bool (*owns_class_scene)(const void *,const MarvelStage01RoomOwner *,uint64_t,bool entering_active);
     MarvelCookedBytes class_engine,class_game;
     const void *class_scope;
     bool (*owns_class_scope)(const void *,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
@@ -87,6 +90,19 @@ bool marvel_stage01_product_common_prepare_class_only(MarvelStage01ProductCommon
     const MarvelProductCommonHooks *,MarvelAttackFXRuntime *,MarvelParticleRuntimeOwner *,MarvelRetainedAnimOwner *,
     MarvelStage01CommonRuntimeActor *,size_t,uint64_t *,MarvelProductCommonLink *,size_t);
 bool marvel_stage01_product_common_class_only_live(const MarvelStage01ProductCommonOwner *);
+/* Explicit separate CLASS_PROOF native local Scene diagnostic, never
+ * normal room publication. Bind before physical shell allocation, set
+ * active only when independent scoped owner confirms real shell batch.
+ * Token is source diagnostic scope identity, NOT RoomOwner.scene_id. */
+bool marvel_stage01_product_common_bind_class_scene(MarvelStage01ProductCommonOwner *,MarvelStage01RoomOwner *,
+    uint64_t actual_class_scene_token,const void *scope,
+    bool (*owns_class_scene)(const void *,const MarvelStage01RoomOwner *,uint64_t,bool entering_active));
+bool marvel_stage01_product_common_class_scene_active(MarvelStage01ProductCommonOwner *,bool reset_visit);
+/* Outer scoped diagnostic owner executes real local original Loading
+ * entry/exit and sets actual native animation loading state. Record and
+ * cross-check the actual value; detached hero proof still requires false. */
+bool marvel_stage01_product_common_class_scene_loading(MarvelStage01ProductCommonOwner *,bool actual_loading);
+bool marvel_stage01_product_common_class_scene_live(const MarvelStage01ProductCommonOwner *);
 bool marvel_stage01_product_common_attach_room(MarvelStage01ProductCommonOwner *,MarvelStage01RoomOwner *,
     MarvelStage01CinematicBus *);
 bool marvel_stage01_product_common_phase(MarvelStage01ProductCommonOwner *,MarvelStage01RoomOwner *,MarvelStage01RoomSourcePhase);

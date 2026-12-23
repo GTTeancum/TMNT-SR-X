@@ -141,7 +141,9 @@ bool marvel_frontend_flow_title_tick(MarvelFrontendFlow *f,uint64_t visit,float 
      * SomeonePressedSomething type; product precursor owns actual reset,
      * device/controller/save registry. No selected hero on title input. */
     if(!r.attachment_generation||!f->ops->prepare_title_join(f->ops->ctx,&r,&player_id,&controller,&save)||
-        !marvel_source_players_add_local(f->players,visit,player_id,controller,save,&p)||!p)return fail(f);
+        !f->ops->add_actual_title_player||!f->ops->set_title_controller||
+        !f->ops->add_actual_title_player(f->ops->ctx,visit,player_id,controller,save,&p)||!p||
+        !f->ops->set_title_controller(f->ops->ctx,f->current.actual_context,p))return fail(f);
     f->participant=p->id;f->controller=controller;f->save=save;f->main_state=MARVEL_MAIN_WAIT_SAVE;
     if(!f->ops->play_menu_sound(f->ops->ctx,"PressAnyButtonSound"))return fail(f);
     return true;

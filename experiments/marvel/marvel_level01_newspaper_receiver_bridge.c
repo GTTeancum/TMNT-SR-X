@@ -47,7 +47,7 @@ static bool process(void*u,SceneObject*body,SceneObject*sender,int32_t id,const 
 bool marvel_level01_newspaper_receiver_prepare(MarvelLevel01NewspaperReceiverBridge*b,MarvelStage01NewspaperSpawnOwner*s,
     MarvelStage01ProductCommonOwner*c,const MarvelLevel01NewspaperReceiverOps*o)
 {
-    if(!b||b->prepared||!s||!s->prepared||s->failed||!c||!c->prepared||c->failed||c->class_only||
+    if(!b||b->prepared||!s||!s->prepared||s->failed||!c||!c->prepared||c->failed||(c->class_only&&(!c->class_local_scene||!marvel_stage01_product_common_class_scene_live(c)))||
        !o||!o->read_actual_member_allocation||!o->read_actual_remote_role||!o->despawn_actual||
        !o->camera_owner||!o->actual_scene_visible_rect)return false;
     memset(b,0,sizeof *b);b->spawn=s;b->common=c;b->ops=o;b->prepared=true;return true;

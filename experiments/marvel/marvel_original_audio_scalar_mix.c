@@ -90,3 +90,15 @@ bool marvel_original_audio_scalar_project(const MarvelOriginalAudioScalarMix*m,c
     *out=(MarvelOriginalAudioScalarProjection){.static_db=current.static_db,.vca_db=db,.scalar_gain=scalar,.vca_gain=vca,
         .vca_mask=mask,.scalar_only=true};return true;
 }
+/* Exact scalar projection for independently source-qualified layer route.
+ * Caller MUST authenticate source layer manifest mask and static dB; this
+ * API does not itself authorize an event or claim original bus DSP. */
+bool marvel_original_audio_scalar_route_gain(const MarvelOriginalAudioScalarMix*m,uint32_t mask,float static_db,
+    const MarvelOriginalAudioVolumes*v,float*out)
+{
+    if(!m||!m->accepted||!m->catalog||!m->catalog->accepted||m->generation!=m->catalog->generation||
+       (mask!=3&&mask!=5&&mask!=9)||!isfinite(static_db)||!v||!out)return false;
+    float values[]={v->master,v->music,v->sfx,v->vo},db=0;
+    for(unsigned i=0;i<4;i++){float x;if(!mixed_db(m,i,values[i],&x))return false;if(mask&(1u<<i))db+=x;}
+    *out=v->game_active?powf(10.f,(db+static_db)/20.f):0.f;return isfinite(*out)&&*out>=0&&*out<=8;
+}

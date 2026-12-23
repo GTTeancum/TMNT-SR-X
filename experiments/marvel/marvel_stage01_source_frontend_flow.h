@@ -29,6 +29,10 @@ typedef struct MarvelFrontendFlowOps {
      * controller construction+Reset+SetInputType, actual loaded SaveGame
      * owner, available ID, MarkSaveUsed; concrete records must stay live. */
     bool (*prepare_title_join)(void *,const MarvelFrontendTitlePress *,unsigned *player_id,uint64_t *controller,uint64_t *save);
+    /* Actual original AddPlayer ordered SetReady/MarkSaveUsed, then
+     * actual MenuContext.set_Controller + PressAnyButton source opacity. */
+    bool (*add_actual_title_player)(void *,uint64_t visit,unsigned player_id,uint64_t controller,uint64_t save,MarvelSourcePlayer **);
+    bool (*set_title_controller)(void *,uint64_t context,const MarvelSourcePlayer *);
     bool (*controller_ready)(void *,uint64_t controller,uint64_t save,bool *save_loaded,bool *eula_valid);
     /* Actual source MenuContext control owner and real focus/cursor visual
      * entry; no automated acceptance. */

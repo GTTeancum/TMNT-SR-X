@@ -473,7 +473,10 @@ static void object_tick(SceneObject *o,Scene *s,float dt)
     if (!native_event(b,s,MARVEL_NATIVE_BODY_TICK_EARLY,dt,NULL,0,NULL)) {
         fail(b,"original Player.Tick early prefix");return;
     }
-    if (!b->fixed_hero) return; /* original Player.Tick return before Character.Tick */
+    if (!b->fixed_hero) { /* original Player.Tick returns; virtual subtype tail still runs */
+        if(!native_event(b,s,MARVEL_NATIVE_BODY_SUBCLASS_TICK,dt,NULL,0,NULL))fail(b,"original Player subtype Tick");
+        return;
+    }
     MarvelStage01BodySelectedRequest actual;
     if (!b->plan->source->read_actual_hero_character(b->plan->source->ctx,b->player_info,b->fixed_hero,&actual) ||
         actual.hero_info!=b->fixed_hero||actual.character_info!=b->character_info) {
@@ -481,7 +484,8 @@ static void object_tick(SceneObject *o,Scene *s,float dt)
     }
     if (!native_event(b,s,MARVEL_NATIVE_BODY_TICK,dt,NULL,0,NULL) ||
         !marvel_stage01_common_actor_tick(&b->common,dt) ||
-        !native_event(b,s,MARVEL_NATIVE_BODY_TICK_AFTER_COMMON,dt,NULL,0,NULL))
+        !native_event(b,s,MARVEL_NATIVE_BODY_TICK_AFTER_COMMON,dt,NULL,0,NULL)||
+        !native_event(b,s,MARVEL_NATIVE_BODY_SUBCLASS_TICK,dt,NULL,0,NULL))
         fail(b,"original Player.Tick");
 }
 static void object_post(SceneObject *o,Scene *s,float dt)

@@ -114,8 +114,8 @@ bool marvel_source_players_init(MarvelSourcePlayerManager *m,uint64_t manager,ui
     m->selected=(MarvelStage01SelectedTemplateOwner){m,spawn_view,roster_shape,roster_slot,roster_char,default_template,template_identity,retains};
     m->characters=(MarvelStage01CharacterInfoOwner){m,loaded,selected};return true;
 }
-bool marvel_source_players_add_local(MarvelSourcePlayerManager *m,uint64_t visit,unsigned player_id,uint64_t controller,
-    uint64_t save,MarvelSourcePlayer **out)
+static bool add_local(MarvelSourcePlayerManager *m,uint64_t visit,unsigned player_id,uint64_t controller,
+    uint64_t save,bool (*before_reset)(void *,MarvelSourcePlayer *),void *ctx,MarvelSourcePlayer **out)
 {
     unsigned max_players,limit;int32_t hp,energy;
     if(!catalog_current(m)||!out||!visit||visit<=m->last_join||!controller||!save||
@@ -126,6 +126,7 @@ bool marvel_source_players_add_local(MarvelSourcePlayerManager *m,uint64_t visit
     MarvelSourcePlayer *p=m->rows+m->count;
     *p=(MarvelSourcePlayer){.id=++*m->serial,.controller=controller,.save=save,.join_visit=visit,
         .player_id=player_id,.hero_limit=limit,.local=true,.live=true};
+    if(before_reset&&!before_reset(ctx,p)){m->failed=true;return false;}
     for(unsigned i=0;i<limit;++i){
         /* ctor #92, then GamePlayerInfo.Reset #608 and Hero.Reset #122 */
         p->heroes[i]=(MarvelSourceHero){.id=++*m->serial,.owner=p->id,.character_index=-1,.palette_index=1,
@@ -135,6 +136,11 @@ bool marvel_source_players_add_local(MarvelSourcePlayerManager *m,uint64_t visit
     if(!m->ops->player_added_message(m->ops->ctx,p)){m->failed=true;return false;}
     *out=p;return true;
 }
+bool marvel_source_players_add_local(MarvelSourcePlayerManager*m,uint64_t v,unsigned i,uint64_t c,uint64_t s,MarvelSourcePlayer**p)
+{return add_local(m,v,i,c,s,NULL,NULL,p);}
+bool marvel_source_players_add_local_ordered(MarvelSourcePlayerManager*m,uint64_t v,unsigned i,uint64_t c,uint64_t s,
+    bool (*before_reset)(void*,MarvelSourcePlayer*),void*ctx,MarvelSourcePlayer**p)
+{return before_reset&&add_local(m,v,i,c,s,before_reset,ctx,p);}
 static int32_t clamp(int32_t x,int32_t max){return x<0?0:x>max?max:x;}
 bool marvel_source_hero_set_character(MarvelSourcePlayerManager *m,MarvelSourcePlayer *p,unsigned slot,int32_t index)
 {

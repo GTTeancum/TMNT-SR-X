@@ -35,4 +35,7 @@ bool marvel_stage01_title_content_prepare(MarvelTitleContentOwner *,uint64_t *so
 bool marvel_stage01_title_content_owns(void *,MarvelCookedBytes canonical,MarvelCookedBytes decoded,uint64_t source_generation);
 bool marvel_stage01_title_content_lookup(MarvelTitleContentOwner *,MarvelCookedBytes loc_id,MarvelCookedBytes *);
 MarvelNativePagedFont *marvel_stage01_title_content_font(MarvelTitleContentOwner *,MarvelCookedBytes font_name);
+bool marvel_stage01_title_content_read_cooked(MarvelTitleContentOwner *,MarvelCookedBytes,size_t capacity,MarvelCookedBytes *);
+bool marvel_stage01_title_content_raw_read(void *,const char *,MarvelCookedBytes *,uint64_t *);
+bool marvel_stage01_title_content_raw_owns(void *,const char *,MarvelCookedBytes,uint64_t);
 #endif

@@ -1,0 +1,79 @@
+#ifndef MARVEL_ORIGINAL_AUDIO_LAYERS_H
+#define MARVEL_ORIGINAL_AUDIO_LAYERS_H
+#include "marvel_original_audio_scalar_mix.h"
+#include "ndsp_xbox.h"
+enum {MARVEL_LAYER_MAX_EVENTS=16,MARVEL_LAYER_MAX_VOICES=4,MARVEL_LAYER_MAX_ROWS=7};
+typedef struct {uint32_t position,mode;float value,shape;} MarvelOriginalLayerCurvePoint;
+typedef struct {
+    MarvelOriginalAudioEvent event;
+    uint32_t flags,timeline_end;
+    unsigned direct,alternatives;
+    uint8_t playlist[16],curve[16],mapping[16];
+    MarvelOriginalLayerCurvePoint points[2];
+    size_t rows;
+} MarvelOriginalLayerPlan;
+typedef struct {
+    uint8_t waveform[16],instrument[16],route_digest[32];
+    uint32_t subsound,first,end,mask;
+    float weight,pitch,volume_db,route_db;
+    MarvelOriginalPcmProof pcm;
+    char key[96];
+} MarvelOriginalLayerRow;
+typedef struct {
+    const MarvelOriginalAudioCatalog *catalog;
+    MarvelCookedBytes manifest;
+    size_t count,offsets[MARVEL_LAYER_MAX_EVENTS];
+    bool accepted;
+} MarvelOriginalLayerCatalog;
+bool marvel_original_layer_catalog_admit(MarvelOriginalLayerCatalog*,const MarvelOriginalAudioCatalog*,MarvelCookedBytes,
+    bool(*verify_exact_source_layer_package)(void*,uint64_t,MarvelCookedBytes),void*);
+bool marvel_original_layer_find(const MarvelOriginalLayerCatalog*,MarvelCookedBytes,MarvelOriginalLayerPlan*);
+bool marvel_original_layer_read_row(const MarvelOriginalLayerCatalog*,const MarvelOriginalLayerPlan*,size_t,MarvelOriginalLayerRow*);
+/* Actual source event occurrence and native group voice owner. This is
+ * scalar-only implementation; do NOT qualify complete source FMOD DSP.
+ * PressAnyButton cannot begin unless its actual authored nonlinear
+ * property evaluator is available. No guessing shape, silent substitute
+ * or partial publication of three out of four real layers. */
+typedef struct {
+    void*ctx;
+    bool (*observed_actual_source_play)(void*,const MarvelOriginalAudioEvent*);
+    bool (*read_actual_source_volumes)(void*,MarvelOriginalAudioVolumes*);
+    bool (*choose_actual_smart_random)(void*,const MarvelOriginalLayerPlan*,unsigned*);
+    bool (*owns_actual_curve)(void*,const MarvelOriginalLayerPlan*);
+    bool (*eval_actual_curve)(void*,const MarvelOriginalLayerPlan*,uint32_t,float*);
+    bool (*claim_voice)(void*,uint64_t,int*);
+    bool (*owns_voice)(void*,uint64_t,int);
+    void (*release_voice)(void*,uint64_t,int);
+} MarvelOriginalLayerOps;
+struct MarvelOriginalLayeredScope;
+typedef struct {
+    struct MarvelOriginalLayeredScope *scope;
+    MarvelOriginalLayerRow row;
+    MarvelOriginalPcmOps ops;
+    MarvelOriginalPcmStream stream;
+    int channel;
+    bool curved,claimed,finished;
+} MarvelOriginalLayerVoice;
+typedef struct MarvelOriginalLayeredScope {
+    const MarvelOriginalLayerCatalog *catalog;
+    const MarvelOriginalAudioScalarMix *scalar;
+    const MarvelOriginalLayerOps *ops;
+    MarvelOriginalLayerPlan plan;
+    MarvelOriginalLayerVoice voices[MARVEL_LAYER_MAX_VOICES];
+    size_t count;
+    uint64_t start_output_frame;
+    bool active,failed;
+} MarvelOriginalLayeredScope;
+typedef struct {
+    uint8_t event_guid[16];
+    uint64_t source_complete[MARVEL_LAYER_MAX_VOICES],actual_output_frames;
+    size_t voices,finished;
+    bool playing,scalar_only;
+} MarvelOriginalLayeredRecord;
+/* Actual caller owns initialized shared native DSP backend; no ndspInit/Exit
+ * here (music may be playing). Group voice publication atomic to mixer. */
+bool marvel_original_layered_start(MarvelOriginalLayeredScope*,const MarvelOriginalLayerCatalog*,const MarvelOriginalAudioScalarMix*,
+    const MarvelOriginalLayerOps*,MarvelCookedBytes exact_source_name);
+bool marvel_original_layered_tick(MarvelOriginalLayeredScope*,MarvelOriginalLayeredRecord*);
+bool marvel_original_layered_close(MarvelOriginalLayeredScope*);
+#endif

@@ -52,9 +52,13 @@ bool marvel_stage01_product_common_read_context(void*u,MarvelCommonContext*out)
          * Scene2d.Active static null; retail ContextManager ctor no
          * EditorMode/Loading, no network attachment. Explicit class
          * diagnostic owner proves no native Story/Scene ticks. */
-        if(!out||!marvel_stage01_product_common_class_only_live(o)||gContextLoading)return false;
-        *out=(MarvelCommonContext){.source_generation=o->source_generation,
-           .scene_is3d=o->common.settings.engine_typed.default_3d_scenes,
+        if(!out||!(o->class_local_scene?marvel_stage01_product_common_class_scene_live(o):
+           marvel_stage01_product_common_class_only_live(o))||
+           gContextLoading!=(o->class_local_scene?o->class_loading:false))return false;
+        *out=(MarvelCommonContext){.active_scene=o->active,.source_generation=o->source_generation,
+           .room_generation=o->active?o->room->room_generation:0,
+           .scene_is3d=o->active?o->room->plan->original->playfield.is_3d:o->common.settings.engine_typed.default_3d_scenes,
+           .scene_messages_disabled=o->messages_disabled,
            .collision_invalidation_disabled=o->collision_invalidation_disabled};
         return true;
     }
@@ -81,7 +85,7 @@ bool marvel_stage01_product_common_read_active(void*u,MarvelStage01Id*out)
 {
     MarvelStage01ProductCommonOwner*o=u;MarvelCommonContext c;
     if(!out||!marvel_stage01_product_common_read_context(o,&c))return false;
-    *out=c.active_scene?o->room->scene_id:0;return true;
+    *out=c.active_scene?(o->class_local_scene?o->class_scene_token:o->room->scene_id):0;return true;
 }
 static bool actor(const MarvelStage01ProductCommonOwner*o,const MarvelStage01CommonRuntimeActor*a)
 {
@@ -201,8 +205,47 @@ bool marvel_stage01_product_common_prepare(MarvelStage01ProductCommonOwner*o,con
 }
 bool marvel_stage01_product_common_class_only_live(const MarvelStage01ProductCommonOwner*o)
 {
-    return o&&o->prepared&&o->class_only&&!o->room&&!o->active&&!o->catalog&&!o->contexts&&!o->cinematics&&
+    return o&&o->prepared&&o->class_only&&!o->class_local_scene&&!o->room&&!o->active&&!o->catalog&&!o->contexts&&!o->cinematics&&
         marvel_stage01_product_common_owns_globals((void*)o,o->class_engine,o->class_game,o->source_generation);
+}
+bool marvel_stage01_product_common_class_scene_live(const MarvelStage01ProductCommonOwner*o)
+{
+    const MarvelStage01RoomOwner*r=o?o->room:NULL;
+    return o&&o->prepared&&o->class_only&&o->class_local_scene&&!o->failed&&!o->catalog&&!o->contexts&&!o->cinematics&&
+        r&&r->phase==MARVEL_STAGE01_ROOM_CLASS_PROOF&&!r->failed&&!r->scene_id&&r->scene&&
+        r->room_generation&&r->scene->nativeMembership==&r->membership&&!r->membership.fault&&!r->scene->started&&
+        r->plan&&r->plan->original&&r->plan->catalog&&r->prepared.native_scene==r->scene&&
+        span(r->plan->catalog->accepted_scene,r->plan->original->scene_bytes)&&
+        (!o->active||o->active==r->scene)&&o->class_scene_token&&o->class_scene_scope&&o->owns_class_scene&&
+        o->owns_class_scene(o->class_scene_scope,r,o->class_scene_token,false)&&
+        marvel_stage01_product_common_owns_globals((void*)o,o->class_engine,o->class_game,o->source_generation);
+}
+bool marvel_stage01_product_common_bind_class_scene(MarvelStage01ProductCommonOwner*o,MarvelStage01RoomOwner*r,
+    uint64_t token,const void*scope,bool(*owns)(const void*,const MarvelStage01RoomOwner*,uint64_t,bool))
+{
+    if(!marvel_stage01_product_common_class_only_live(o)||!r||r->phase!=MARVEL_STAGE01_ROOM_CLASS_PROOF||
+       !token||!scope||!owns||!owns(scope,r,token,false)||r->scene_id)return false;
+    o->room=r;o->class_local_scene=true;o->class_scene_token=token;o->class_scene_scope=scope;o->owns_class_scene=owns;
+    if(!marvel_stage01_product_common_class_scene_live(o)||!marvel_stage01_common_runtime_attach_room(&o->common,r))
+        return fail(o,NULL,"actual local class diagnostic room");
+    return true;
+}
+bool marvel_stage01_product_common_class_scene_active(MarvelStage01ProductCommonOwner*o,bool reset)
+{
+    if(!marvel_stage01_product_common_class_scene_live(o)||!o->owns_class_scene(o->class_scene_scope,o->room,o->class_scene_token,true))return false;
+    if(!reset){
+        if(o->active||o->active_scene_stores)return false;
+        o->active=o->room->scene;o->active_scene_stores=1;
+    }else{
+        if(o->active!=o->room->scene||o->active_scene_stores!=1)return false;
+        o->messages_disabled=false;o->active=o->room->scene;o->active_scene_stores=2;
+    }
+    return true;
+}
+bool marvel_stage01_product_common_class_scene_loading(MarvelStage01ProductCommonOwner*o,bool loading)
+{
+    if(!marvel_stage01_product_common_class_scene_live(o)||gContextLoading!=loading)return false;
+    o->class_loading=loading;return true;
 }
 bool marvel_stage01_product_common_prepare_class_only(MarvelStage01ProductCommonOwner*o,MarvelCookedBytes engine,
     MarvelCookedBytes game,const void*scope,bool(*owns)(const void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t),
@@ -249,7 +292,7 @@ bool marvel_stage01_product_common_pool_begin(MarvelStage01ProductCommonOwner*o,
 {
     MarvelNYNativeCurrentContext c;MarvelProductEngineFlags f;
     if(o&&o->class_only){
-        if(!s||s->entered||!marvel_stage01_product_common_class_only_live(o))return false;
+        if(!s||s->entered||!(o->class_local_scene?marvel_stage01_product_common_class_scene_live(o):marvel_stage01_product_common_class_only_live(o)))return false;
         *s=(MarvelProductPoolScope){o->collision_invalidation_disabled,o->class_global_content,true};
         o->collision_invalidation_disabled=true;o->class_global_content=global;return true;
     }
@@ -262,7 +305,7 @@ bool marvel_stage01_product_common_pool_begin(MarvelStage01ProductCommonOwner*o,
 bool marvel_stage01_product_common_pool_end(MarvelStage01ProductCommonOwner*o,MarvelProductPoolScope*s)
 {
     if(o&&o->class_only){
-        if(!s||!s->entered||!marvel_stage01_product_common_class_only_live(o))return false;
+        if(!s||!s->entered||!(o->class_local_scene?marvel_stage01_product_common_class_scene_live(o):marvel_stage01_product_common_class_only_live(o)))return false;
         o->class_global_content=s->old_global;o->collision_invalidation_disabled=s->old_invalid;s->entered=false;return true;
     }
     if(!o||!s||!s->entered||!o->hooks->set_use_global_content||

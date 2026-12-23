@@ -5,6 +5,18 @@
 #include "marvel_stage01_title_native_draw.h"
 #include "tmnx-original-pad.h"
 #include "pal.h"
+#ifdef MARVEL_POPUP_VISUAL_GATE_BUILD
+#include "marvel_stage01_popup_native_draw.h"
+#include "marvel_source_sha256.h"
+#include "data.h"
+static MarvelPopupNativeDraw *popup;
+static bool popup_manifest(MarvelCookedBytes *out){
+    static const uint8_t expected[]={0xd4,0x52,0xa6,0x57,0x82,0xe0,0xcc,0xa7,0x11,0xe4,0xe7,0x4c,0xef,0x62,0x8d,0x89,0x2e,0xa8,0xf5,0xbe,0xc9,0x9b,0xb4,0x9e,0x67,0x0b,0x81,0x20,0x27,0x2d,0xf7,0x9b};
+    size_t n=0;void *p=dataReadFile("manifest/PopupTextures.mmtx",&n);uint8_t sha[32];
+    if(!p||!n){free(p);return false;}marvel_source_sha256(p,n,sha);
+    if(memcmp(sha,expected,sizeof sha)){free(p);return false;}*out=(MarvelCookedBytes){p,n};return true;
+}
+#endif
 #ifndef MARVEL_TITLE_ART_MANIFEST_SHA
 #error Supply independently verified native frontend art manifest digest.
 #endif
@@ -19,7 +31,11 @@
 #endif
 /* Separate native guest scoped title visual proof, not an invented
  * full MenuContext/Game.Init or accepted legal/user input state. */
+#ifdef MARVEL_POPUP_VISUAL_GATE_BUILD
+volatile uint32_t marvel_smoke_record[50];
+#else
 volatile uint32_t marvel_smoke_record[40];
+#endif
 static MarvelTitleContentOwner *content;
 static MarvelTitleNativeDraw *draw;
 static uint64_t serial;
@@ -68,6 +84,19 @@ int main(void)
     marvel_smoke_record[32]=0; /* no consent */
     marvel_smoke_record[33]=0; /* no complete source context entered */
     marvel_smoke_record[34]=0; /* no mounted room */
+#ifdef MARVEL_POPUP_VISUAL_GATE_BUILD
+    /* Separate actual source legal VISUAL projection only; do not call
+     * source user-flow acceptance, mutate SaveGame, or dispatch inputs. */
+    MarvelCookedBytes manifest={0};popup=calloc(1,sizeof *popup);
+    bool projected=popup&&popup_manifest(&manifest)&&marvel_stage01_popup_native_draw(popup,draw,manifest);
+    marvel_smoke_record[40]=0x50555031u; /* PUP1 */
+    marvel_smoke_record[41]=projected?1u:2u;
+    if(popup){marvel_smoke_record[42]=popup->step;marvel_smoke_record[43]=popup->drawn_dialogs;
+      marvel_smoke_record[44]=popup->drawn_boxes;marvel_smoke_record[45]=popup->drawn_labels;
+      marvel_smoke_record[46]=popup->drawn_cursor;marvel_smoke_record[47]=popup->nonclear_pixels;
+      marvel_smoke_record[48]=popup->rgba_checksum;marvel_smoke_record[49]=0; /* no consent */}
+    free((void*)manifest.data);if(!projected)goto failed;
+#endif
     marvel_smoke_record[2]=4;marvel_smoke_record[1]=0x4c4f4144u;
     for(;;){svcSleepThread(100000000LL);}
 failed:

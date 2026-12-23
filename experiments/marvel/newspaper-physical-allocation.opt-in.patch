@@ -1,0 +1,82 @@
+--- a/experiments/marvel/marvel_stage01_newspaper_spawn_owner.h
++++ b/experiments/marvel/marvel_stage01_newspaper_spawn_owner.h
+@@ -23,7 +23,7 @@
+     MarvelParticleFXNative *particle;
+     MarvelSceneIdentity member_id,creator_id;
+     SceneObject *creator;
+-    uint64_t disposed_time;
++    uint64_t disposed_time,allocation_generation;
+     bool identity,has_focus,disposed_time_valid,pending,spawn_lifecycle,creator_linked,flip_set,spawn_complete;
+ } MarvelStage01NewspaperMember;
+ typedef struct {
+@@ -38,6 +38,11 @@
+ } MarvelStage01NewspaperSpawnOwner;
+ /* Keep actual source assets and source service backing alive. This is a
+  * scoped exact Newspaper source receiver, not general pool growth or Tick. */
++/* Actual source physical allocation identity and original base class
++ * virtual roles. ParticleFX inherits Role, RemoteRole and IsDespawning,
++ * each is a literal zero getter. No substitute network role. */
++bool marvel_stage01_newspaper_read_allocation(void*,const MarvelStage01NewspaperMember*,uint64_t*);
++bool marvel_stage01_newspaper_read_remote_role(void*,const MarvelStage01NewspaperMember*,int32_t*,bool*);
+ bool marvel_stage01_newspaper_spawn_prepare(MarvelStage01NewspaperSpawnOwner*,MarvelStage01SourceRegistry*,
+     MarvelSourceNewGuidOwner*,const MarvelStage01NewspaperSceneOps*,MarvelRetainedAnimOwner*,
+     MarvelCookedBytes actor,MarvelCookedBytes project,uint64_t generation,uint64_t*serial);
+--- a/experiments/marvel/marvel_stage01_newspaper_spawn_owner.c
++++ b/experiments/marvel/marvel_stage01_newspaper_spawn_owner.c
+@@ -6,11 +6,8 @@
+ static bool fail(MarvelStage01NewspaperSpawnOwner*o){if(o)o->failed=true;return false;}
+ static bool live(const MarvelStage01NewspaperSpawnOwner*o,const Scene*s)
+ {
+-    MarvelStage01Id current=0;
+-    return o&&o->prepared&&!o->failed&&o->registry&&o->registry->prepared&&!o->registry->failed&&
+-       o->registry->room&&s&&o->registry->room->scene==s&&o->registry->room->ops&&
+-       o->registry->room->ops->read_active_scene&&o->registry->room->ops->read_active_scene(o->registry->room->ops->ctx,&current)&&
+-       current==o->registry->room->scene_id&&s->nativeMembership==&o->registry->room->membership&&!s->nativeMembership->fault;
++    return o&&o->prepared&&!o->failed&&o->registry&&
++       marvel_stage01_source_registry_active_scene(o->registry,s);
+ }
+ static MarvelStage01NewspaperMember* member(const MarvelStage01NewspaperSpawnOwner*o,const SceneObject*b)
+ {
+@@ -33,7 +30,11 @@
+     MarvelCookedGuid id;
+     if(!marvel_source_new_guid(o->guid_owner,&id))return fail(o);
+     for(size_t j=0;j<i;j++)if(o->members[j].identity&&eq(o->members[j].guid,id))return fail(o);
+-    o->members[i]=(MarvelStage01NewspaperMember){.particle=p,.guid=id,.identity=true,.has_focus=true};return true;
++    if(!o->particles.serial||*o->particles.serial==UINT64_MAX)return fail(o);
++    int64_t ticks;
++    if(!marvel_source_local_datetime_ticks(NULL,&ticks)||ticks<0)return fail(o);
++    o->members[i]=(MarvelStage01NewspaperMember){.particle=p,.guid=id,.identity=true,.has_focus=true,
++        .allocation_generation=++*o->particles.serial,.disposed_time=(uint64_t)ticks,.disposed_time_valid=true};return true;
+ }
+ static bool record_disposed(void*ctx,SceneObject*b)
+ {
+@@ -94,7 +95,7 @@
+     MarvelParticleFXNative*p=marvel_newspaper_particle_pick_disposed(&o->particles);
+     if(!p)return fail(o); /* actual initial spawn fits pool5; growth requires separate source owner */
+     Scene*s=r->scene;SceneObject*b=&p->native.obj;MarvelStage01NewspaperMember*m=member(o,b);
+-    if(!m||m->member_id||m->pending||!b->initialized||!b->disposed||!b->pooled||b->active)return fail(o);
++    if(!m||!m->allocation_generation||m->member_id||m->pending||!b->initialized||!b->disposed||!b->pooled||b->active)return fail(o);
+     for(int i=0;i<s->objectCount;i++)if(s->objects[i]==b)return fail(o);
+     /* Actual first set_Scene before AddGameObject. Source GUID registered
+      * synchronously but never represented as a fake membership incarnation. */
+@@ -172,3 +173,20 @@
+ }
+ const MarvelLevel01BasicSpawnOps*marvel_stage01_newspaper_spawn_ops(MarvelStage01NewspaperSpawnOwner*o)
+ {return o&&o->prepared&&!o->failed?&o->spawn_ops:NULL;}
++
++bool marvel_stage01_newspaper_read_allocation(void*ctx,const MarvelStage01NewspaperMember*m,uint64_t*out)
++{
++    MarvelStage01NewspaperSpawnOwner*o=ctx;
++    if(!o||!m||!m->particle||!out||!m->allocation_generation||member(o,&m->particle->native.obj)!=m||
++       !marvel_newspaper_particle_owns_member(&o->particles,m->particle))return false;
++    *out=m->allocation_generation;return true;
++}
++bool marvel_stage01_newspaper_read_remote_role(void*ctx,const MarvelStage01NewspaperMember*m,int32_t*role,bool*despawning)
++{
++    uint64_t actual;
++    if(!role||!despawning||!marvel_stage01_newspaper_read_allocation(ctx,m,&actual)||
++       m->particle->native.obj.kind!=OBJ_PARTICLEFX)return false;
++    /* Actual GameObject2d getters: RemoteRole=0 and IsDespawning=false.
++     * ParticleFX has no override in original Game or ParisEngine. */
++    *role=0;*despawning=false;return true;
++}

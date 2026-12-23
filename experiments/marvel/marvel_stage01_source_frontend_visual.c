@@ -50,8 +50,14 @@ bool marvel_source_frontend_title_tick(MarvelSourceFrontendTitle *t,float dt)
     if(a>1)a=1;
     const float alpha=(float)(round(a*32.0)/32.0);
     uint32_t a8=(uint32_t)(alpha*255.f);
-    t->press.color=(t->press.color&0xffffffu)|(a8<<24);t->press.outline=(t->press.outline&0xffffffu)|(a8<<24);
+    t->press.color=(t->press.color&0xffffffu)|(a8<<24);t->press.outline=(t->press.outline&0xffffffu)|0xff000000u;
     t->elapsed+=dt;return true;
+}
+bool marvel_source_frontend_title_pressed(MarvelSourceFrontendTitle*t)
+{
+    if(!t||!t->ready||t->failed||!show(t->tree,"PressAnyButton",true))return fail(t);
+    t->press.color|=0xff000000u;t->press.outline|=0xff000000u;
+    return true;
 }
 const MarvelSourceFrontendVisualOverride *marvel_source_frontend_title_override(const MarvelSourceFrontendTitle*t,uint64_t id)
 {

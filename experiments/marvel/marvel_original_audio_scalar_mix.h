@@ -25,4 +25,6 @@ bool marvel_original_audio_scalar_admit(MarvelOriginalAudioScalarMix*,const Marv
     MarvelCookedBytes,bool(*verify_source)(void*,uint64_t,MarvelCookedBytes),void*);
 bool marvel_original_audio_scalar_project(const MarvelOriginalAudioScalarMix*,const MarvelOriginalAudioEvent*,
     const MarvelOriginalAudioPlan*,const MarvelOriginalAudioVolumes*,MarvelOriginalAudioScalarProjection*);
+bool marvel_original_audio_scalar_route_gain(const MarvelOriginalAudioScalarMix*,uint32_t verified_source_mask,
+    float verified_static_db,const MarvelOriginalAudioVolumes*,float*);
 #endif

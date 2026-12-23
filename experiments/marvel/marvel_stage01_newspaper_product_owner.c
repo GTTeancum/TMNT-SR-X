@@ -1,0 +1,86 @@
+#include "marvel_stage01_newspaper_product_owner.h"
+static bool fail(MarvelStage01NewspaperProductOwner*o){if(o)o->failed=true;return false;}
+static bool asset(void*ctx,MarvelCookedBytes key,MarvelCookedBytes bytes,uint64_t gen)
+{MarvelStage01NewspaperProductOwner*o=ctx;return o&&!o->failed&&o->owns_asset(o->asset_ctx,key,bytes,gen);}
+static bool lock(void*ctx)
+{MarvelStage01NewspaperProductOwner*o=ctx;return o&&!o->failed&&marvel_original_global_pool_runtime_begin(o->pools);}
+static bool unlock(void*ctx)
+{MarvelStage01NewspaperProductOwner*o=ctx;return o&&marvel_original_global_pool_runtime_end(o->pools);}
+static bool begin_add(void*ctx)
+{MarvelStage01NewspaperProductOwner*o=ctx;return o&&!o->failed&&marvel_stage01_product_common_pool_begin(o->common,true,&o->add_scope);}
+static bool end_add(void*ctx)
+{MarvelStage01NewspaperProductOwner*o=ctx;return o&&marvel_stage01_product_common_pool_end(o->common,&o->add_scope);}
+static bool register_pool(void*ctx,ScenePool*p,uint64_t generation)
+{MarvelStage01NewspaperProductOwner*o=ctx;return o&&!o->failed&&marvel_original_global_pool_runtime_register(o->pools,p,generation);}
+static bool owns_pool(void*ctx,const ScenePool*p,uint64_t generation)
+{MarvelStage01NewspaperProductOwner*o=ctx;return o&&!o->failed&&marvel_original_global_pool_runtime_owns(o->pools,p,generation);}
+static bool message18(void*ctx,Scene*s,SceneObject*b)
+{MarvelStage01NewspaperProductOwner*o=ctx;return o&&!o->failed&&marvel_level01_newspaper_link_message18(&o->receiver,s,b);}
+static bool just_spawned(void*ctx,Scene*s,MarvelParticleFXNative*p)
+{MarvelStage01NewspaperProductOwner*o=ctx;return o&&!o->failed&&marvel_level01_newspaper_just_spawned(&o->receiver,s,p);}
+static bool source_despawn(void*ctx,MarvelStage01NewspaperMember*m)
+{
+    MarvelStage01NewspaperSpawnOwner*s=ctx;int32_t role;bool despawning;
+    if(!s||!m||!m->particle||!marvel_stage01_newspaper_read_remote_role(s,m,&role,&despawning)||role||despawning||
+       !s->registry||!s->registry->room||!marvel_stage01_source_registry_active_scene(s->registry,s->registry->room->scene))return false;
+    /* Actual inherited source GameObject2d.Despawn: set_Active(false)
+     * invalidates the active collision manager first; NotifyDespawn then
+     * checks Role==1. Exact original ParticleFX inherits Role=0 so no send. */
+    SceneObject*b=&m->particle->native.obj;sceneInvalidate(s->registry->room->scene,b);b->active=false;return true;
+}
+bool marvel_stage01_newspaper_product_prepare(MarvelStage01NewspaperProductOwner*o,MarvelStage01SourceRegistry*r,
+    MarvelStage01ProductCommonOwner*c,MarvelOriginalGlobalPoolRuntime*p,MarvelSourceNewGuidOwner*g,
+    MarvelRetainedAnimOwner*a,MarvelCookedBytes actor,MarvelCookedBytes project,uint64_t generation,uint64_t*serial,
+    void*asset_ctx,bool(*owns_asset)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t),
+    void*camera_owner,bool(*visible)(void*,const Scene*,Rect,bool*))
+{
+    if(!o||o->prepared||!r||!r->prepared||!c||!c->prepared||c->failed||c->room!=r->room||
+       !p||!p->prepared||p->dictionary.source_generation!=generation||c->source_generation!=generation||
+       !asset_ctx||!owns_asset||!camera_owner||!visible)return false;
+    o->common=c;o->pools=p;o->asset_ctx=asset_ctx;o->owns_asset=owns_asset;
+    o->scene_ops=(MarvelStage01NewspaperSceneOps){.ctx=o,.owns_asset=asset,.begin_spawn_lock=lock,.end_spawn_lock=unlock,
+        .begin_pool_scope=begin_add,.end_pool_scope=end_add,.register_persistent_pool=register_pool,
+        .owns_persistent_pool=owns_pool,.link_pool_message18=message18,.original_particle_just_spawned=just_spawned};
+    if(!marvel_stage01_newspaper_spawn_prepare(&o->spawn,r,g,&o->scene_ops,a,actor,project,generation,serial)||
+       !marvel_original_global_pool_runtime_attach_newspapers(p,&o->spawn.particles)||
+       !marvel_original_global_pool_runtime_adopt_current(p))return fail(o);
+    o->receiver_ops=(MarvelLevel01NewspaperReceiverOps){.ctx=&o->spawn,
+        .read_actual_member_allocation=marvel_stage01_newspaper_read_allocation,
+        .read_actual_remote_role=marvel_stage01_newspaper_read_remote_role,.despawn_actual=source_despawn,
+        .camera_owner=camera_owner,.actual_scene_visible_rect=visible};
+    if(!marvel_level01_newspaper_receiver_prepare(&o->receiver,&o->spawn,c,&o->receiver_ops))return fail(o);
+    o->prepared=true;return true;
+}
+const MarvelLevel01BasicSpawnOps*marvel_stage01_newspaper_product_spawn_ops(MarvelStage01NewspaperProductOwner*o)
+{return o&&o->prepared&&!o->failed?marvel_stage01_newspaper_spawn_ops(&o->spawn):NULL;}
+bool marvel_stage01_newspaper_product_verify_spawn(const MarvelStage01NewspaperProductOwner*o,size_t*out)
+{
+    if(!o||!o->prepared||o->failed||o->spawn.failed||o->receiver.failed||!out||
+       !marvel_newspaper_particle_owns_pool(&o->spawn.particles))return false;
+    size_t count=0,detached=0;
+    for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;++i){
+        const MarvelStage01NewspaperMember*m=o->spawn.members+i;
+        if(!m->particle||!m->allocation_generation||!m->identity||!m->disposed_time_valid||
+            !marvel_newspaper_particle_owns_member(&o->spawn.particles,m->particle))return false;
+        const SceneObject*b=&m->particle->native.obj;
+        if(m->spawn_complete){
+            const MarvelStage01SourceRegistryRow*r=NULL,*creator=NULL;
+            bool visible=false,audible=false;
+            if(!m->member_id||m->pending||!m->spawn_lifecycle||!m->has_focus||!m->creator_linked||!m->flip_set||
+               !m->creator||!m->creator_id||b->disposed||!b->active||!b->transient||!b->pooled||
+               !marvel_stage01_source_registry_find_body(o->spawn.registry,b,&r)||r->member_id!=m->member_id||
+               !marvel_stage01_source_registry_find_body(o->spawn.registry,m->creator,&creator)||creator->member_id!=m->creator_id||
+               creator->source!=o->spawn.registry->room->plan->catalog->objects+332||
+               b->pos.x!=1318.f||b->pos.y!=770.1f||b->pos.z!=0||b->flipped||
+               !marvel_level01_newspaper_source_visibility((MarvelLevel01NewspaperReceiverBridge*)&o->receiver,b,&visible,&audible)||
+               m->particle->native.systemCount!=1||!m->particle->native.systems[0].marvelStartPending||
+               m->particle->native.systems[0].emitterCount||m->particle->native.systems[0].particleCount)return false;
+            ++count;
+        }else{
+            if(m->pending||m->member_id||b->active||!b->disposed||m->creator_linked||m->spawn_lifecycle)return false;
+            ++detached;
+        }
+    }
+    if(count!=1||detached!=4)return false;
+    *out=count;return true;
+}

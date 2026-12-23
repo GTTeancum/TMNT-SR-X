@@ -33,7 +33,7 @@ typedef struct MarvelSourcePlayer {
     unsigned player_id,current_hero,hero_limit;
     bool local,started,live,just_swapped;
     int32_t score,combo_points,longest_streak,enemies_defeated,jumps,dodges,blocks,parries;
-    float time_sprinting;
+    float time_sprinting,combo_points_expiration_timer;
     int32_t damage_taken,pickups,swaps,power_attacks;
     MarvelSourceHero heroes[MARVEL_SOURCE_HERO_LIMIT];
 } MarvelSourcePlayer;
@@ -71,6 +71,11 @@ bool marvel_source_players_init(MarvelSourcePlayerManager *,uint64_t manager,uin
     const MarvelSourceCharacterCatalog *,const MarvelSourcePlayerOps *);
 bool marvel_source_players_add_local(MarvelSourcePlayerManager *,uint64_t join_visit,unsigned player_id,
     uint64_t controller,uint64_t save,MarvelSourcePlayer **);
+/* Actual source AddPlayer #10310: SetReady then MarkSaveUsed before
+ * virtual Reset, insertion, message3. Older scoped fixture API can
+ * retain its existing checked precondition instead of this live route. */
+bool marvel_source_players_add_local_ordered(MarvelSourcePlayerManager *,uint64_t join_visit,unsigned player_id,
+    uint64_t controller,uint64_t save,bool (*before_reset)(void *,MarvelSourcePlayer *),void *,MarvelSourcePlayer **);
 MarvelSourcePlayer *marvel_source_player(MarvelSourcePlayerManager *,uint64_t participant);
 const MarvelStage01CharacterInfo *marvel_source_player_character(const MarvelSourcePlayerManager *,const MarvelSourcePlayer *,unsigned slot);
 /* Source property, invoked ONLY from reached Panel.SelectCharacter (normal

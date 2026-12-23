@@ -21,8 +21,10 @@ typedef struct MarvelSourceHeroRuntimeEntry {
     MarvelGrabDetectionDamageInfo grab_detection;
     MarvelSourceBackBuffers backbuffers;
     bool allocated,pending,registered,reloadable,ctor_done,subclass_initialized,failed;
-    float team_swap_timer,in_combat_timer,spawn_id_show_timer;
-    MarvelSourceDirection bot_direction;
+    float team_swap_timer,in_combat_timer,spawn_id_show_timer,health_delay_refill,vampire_consumption;
+    int32_t web_pull_break_type;
+    MarvelSourceDirection bot_direction,initial_heavy_input_direction;
+    bool waiting_to_release_heavy_input;
     SceneObject *team_swap_target,*creator;
     bool special_held,special_was_held,special_released,death_completed,leaving;
     Vec3 previous_speed;
@@ -38,6 +40,11 @@ typedef struct MarvelSourceHeroRuntimeEntry {
  * controller, camera, later class/combat visits. This runtime provides
  * concrete selected roster, source body identity, common physical actor,
  * original ctor/Init/Reset fields, fixed health stat, Trail and ring. */
+typedef struct MarvelSourceHeroTickSettings {
+    float energy_regen_interval,vampire_loss_interval,show_id_doubletap,slowed_movement_factor;
+    int32_t energy_regen_count,energy_concentration_multiplier,vampire_hp_loss,energy_per_bar;
+} MarvelSourceHeroTickSettings;
+bool marvel_source_hero_tick_settings_decode(MarvelCookedBytes,MarvelSourceHeroTickSettings *);
 typedef struct MarvelSourceHeroRuntimeHooks {
     void *ctx;
     bool (*read_pool_count)(void *,uint64_t template_id,size_t *);
@@ -51,6 +58,8 @@ typedef struct MarvelSourceHeroRuntimeHooks {
     bool (*read_stage_prologue)(void *,bool *);
     bool (*set_just_swapped)(void *,MarvelSourcePlayer *,bool);
     bool (*input_predicate)(void *,MarvelStage01DetachedBody *,MarvelStage01InputPredicate,bool *);
+    /* Actual source controller movement converted once into final Player.GetDirection
+     * world axes (Y negated + normalize); runtime performs source eligibility. */
     bool (*input_direction)(void *,MarvelStage01DetachedBody *,MarvelSourceDirection *);
     /* Real current selected source controller and source action-set, never
      * native stock pad bits. Read BaseController trigger (raw) here; the
@@ -64,7 +73,7 @@ typedef struct MarvelSourceHeroRuntimeHooks {
     /* Actual saved static sprint mode and original GetDirection on
      * MovementAnalog/MovementDigital with true,false arguments. */
     bool (*sprint_analog_flick)(void *,bool *);
-    bool (*sprint_raw_direction)(void *,MarvelStage01DetachedBody *,bool analog,MarvelSourceDirection *);
+    bool (*sprint_raw_direction)(void *,MarvelStage01DetachedBody *,bool analog,bool first_arg,MarvelSourceDirection *);
     bool (*locomotion_visit)(void *,MarvelStage01DetachedBody *,MarvelStage01LocomotionVisit,float,bool,MarvelSourceDirection,bool *);
     bool (*movement_factor)(void *,MarvelStage01DetachedBody *,float *);
     bool (*flying_movement)(void *,MarvelStage01DetachedBody *,float,bool,float);
@@ -87,6 +96,7 @@ struct MarvelSourceHeroRuntime {
     MarvelStage01NativeFirstLiveOps first_ops;
     MarvelHeroInitialOps initial_ops;
     MarvelStage01FirstLiveSettings first_settings;
+    MarvelSourceHeroTickSettings tick_settings;
     MarvelOriginalDamageCounter *damage_counter;
     uint64_t damage_process_generation;
     MarvelSourceHeroRuntimeEntry *entries;size_t capacity;

@@ -63,7 +63,7 @@ bool marvel_source_save_create_new(MarvelSourceSaveOwner *o,const MarvelSourceSa
 bool marvel_source_save_mark_used(MarvelSourceSaveOwner *o,uint64_t id,uint64_t participant)
 {
     if(!live(o,id)||!participant||o->save.used)return false;
-    o->save.used=true;o->save.owner=participant;return true;
+    o->save.used=true;o->save.owner=participant;o->save.save_disabled=false;return true;
 }
 bool marvel_source_save_read_ready(MarvelSourceSaveOwner *o,uint64_t id,bool *ready,bool *accepted)
 {
