@@ -7,7 +7,7 @@
 #include "marvel_native_paged_font.h"
 #include "marvel_original_localization.h"
 enum { MARVEL_TITLE_SOURCE_CAPACITY=64,MARVEL_TITLE_FONT_COUNT=3 };
-typedef struct MarvelTitleSourceFile {char key[160];MarvelCookedBytes bytes;bool raw;} MarvelTitleSourceFile;
+typedef struct MarvelTitleSourceFile {char key[160];MarvelCookedBytes bytes;uint8_t sha256[32];bool raw,immutable,released;} MarvelTitleSourceFile;
 typedef struct MarvelTitleContentOwner {
     uint64_t generation;
     MarvelTitleSourceFile files[MARVEL_TITLE_SOURCE_CAPACITY];
@@ -21,6 +21,7 @@ typedef struct MarvelTitleContentOwner {
     MarvelRetainedAnimOwner assets;
     MarvelFrontendRetainedAnimOwner frontend_assets;
     MarvelNativePagedFont fonts[MARVEL_TITLE_FONT_COUNT];
+    MarvelNativeFontSourceAuthority font_authority;
     MarvelOriginalLocOwner loc;
     int language;uint32_t native_language;
     uint32_t step,assets_loaded,fonts_initialized,localized_tables;

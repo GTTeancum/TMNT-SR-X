@@ -8,6 +8,7 @@
 #include "marvel_source_identity_time.h"
 #include "marvel_stage01_source_registry.h"
 #include "marvel_grab_detection_damage_info.h"
+#include "marvel_stage01_source_backbuffers.h"
 typedef struct MarvelSourceHeroRuntime MarvelSourceHeroRuntime;
 typedef struct MarvelSourceHeroRuntimeEntry {
     MarvelStage01DetachedBody *body;
@@ -18,11 +19,19 @@ typedef struct MarvelSourceHeroRuntimeEntry {
     MarvelSourceHeroTrail trail;
     MarvelSourceWebComponents web;
     MarvelGrabDetectionDamageInfo grab_detection;
+    MarvelSourceBackBuffers backbuffers;
     bool allocated,pending,registered,reloadable,ctor_done,subclass_initialized,failed;
     float team_swap_timer;
     SceneObject *team_swap_target,*creator;
     bool special_held,special_was_held,special_released,death_completed,leaving;
     Vec3 previous_speed;
+    const void *current_team_swap_settings;
+    float current_flying_z_offset,fly_double_tap[2],block_start_timer,ammo_refresh_cooldown,
+        dodge_time_elapsed,grab_reaction_button_timer,special_hold_timer,nova_force_duration;
+    bool heavy_swing_fully_charged,finish_celebration,special_ready_for_teamup,special_teamup_bonus;
+    int32_t special_attack_instance_id;
+    uint64_t *special_waiting_ids,*special_activated_ids;
+    size_t special_waiting_count,special_activated_count,special_id_capacity;
 } MarvelSourceHeroRuntimeEntry;
 /* External genuine original source owners still needed at real reached
  * controller, camera, later class/combat visits. This runtime provides
@@ -35,10 +44,17 @@ typedef struct MarvelSourceHeroRuntimeHooks {
     bool (*guid_exists_elsewhere)(void *,MarvelCookedGuid,bool *);
     bool (*add_camera_target)(void *,MarvelStage01DetachedBody *);
     bool (*read_camera_horizontal)(void *,MarvelStage01DetachedBody *,int32_t *);
+    /* Original Scene2d.IsVisibleOnScreen checks actual camera registry
+     * with source ForceReset and actual camera zones. */
+    bool (*scene_visible_rect)(void *,MarvelStage01DetachedBody *,Rect,bool *);
     bool (*read_stage_prologue)(void *,bool *);
     bool (*set_just_swapped)(void *,MarvelSourcePlayer *,bool);
     bool (*input_predicate)(void *,MarvelStage01DetachedBody *,MarvelStage01InputPredicate,bool *);
     bool (*input_direction)(void *,MarvelStage01DetachedBody *,MarvelSourceDirection *);
+    /* Actual saved static sprint mode and original GetDirection on
+     * MovementAnalog/MovementDigital with true,false arguments. */
+    bool (*sprint_analog_flick)(void *,bool *);
+    bool (*sprint_raw_direction)(void *,MarvelStage01DetachedBody *,bool analog,MarvelSourceDirection *);
     bool (*locomotion_visit)(void *,MarvelStage01DetachedBody *,MarvelStage01LocomotionVisit,float,bool,MarvelSourceDirection,bool *);
     bool (*movement_factor)(void *,MarvelStage01DetachedBody *,float *);
     bool (*flying_movement)(void *,MarvelStage01DetachedBody *,float,bool,float);
@@ -71,6 +87,12 @@ bool marvel_source_hero_runtime_prepare(MarvelSourceHeroRuntime *,MarvelStage01P
     const MarvelSourceHeroRuntimeHooks *,MarvelSourceHeroRuntimeEntry *,size_t,uint64_t *guid_serial);
 /* Actual shared source process counter initialized once outside the
  * room/hero lifetime. No per-actor or per-scene counter reset. */
+/* Invoke at original Player.Tick offset 056c or TickFreezeFrame offset
+ * 0015; caller owns the actual current GamePlayerController action lookup.
+ * Source base method is performed even for WebUsingPlayer, whose extra
+ * subclass inputs are a separate reached source override. */
+bool marvel_source_hero_runtime_update_backbuffers(MarvelSourceHeroRuntime *,
+    MarvelStage01DetachedBody *,const MarvelSourceBackBufferOps *,float);
 bool marvel_source_hero_runtime_bind_damage_counter(MarvelSourceHeroRuntime *,MarvelOriginalDamageCounter *,uint64_t);
 bool marvel_source_hero_runtime_guid_exists(void *,MarvelCookedGuid,bool *);
 MarvelSourceHeroRuntimeEntry *marvel_source_hero_runtime_entry(MarvelSourceHeroRuntime *,MarvelStage01DetachedBody *);

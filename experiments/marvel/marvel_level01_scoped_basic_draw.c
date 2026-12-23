@@ -1,0 +1,114 @@
+#include "marvel_level01_scoped_basic_draw.h"
+#include <math.h>
+#include <string.h>
+static bool route(const MarvelLevel01OriginalDrawOwner*o,MarvelLevel01ScopedBasicDrawRecord*r)
+{
+    const MarvelStage01TypedCatalog*c=o->placed->catalog;const MarvelStage01TypedActor*a=NULL;
+    for(size_t i=0;i<c->object_count;i++)if(c->objects[i].type==MARVEL_COOKED_STAGE_WAYPOINTS){
+        if(a)return false;a=c->objects+i;r->source_route_ordinal=(uint32_t)i;}
+    if(!a||a->is_texture||!o->stage->path||o->stage->hdr->pathCount<2||
+       a->first_field>c->field_count||a->field_count>c->field_count-a->first_field||!c->fields)return false;
+    const MarvelCookedRoleField*count=marvel_stage01_typed_scalar(c,a,"WaypointContainer","Waypoints");
+    if(!count||count->kind!=MARVEL_ROLE_LIST_COUNT||count->value.count!=o->stage->hdr->pathCount)return false;
+    for(size_t i=0;i<count->value.count;i++){
+        const MarvelCookedRoleField*x=NULL,*t=NULL;
+        for(size_t j=0;j<a->field_count;j++){const MarvelCookedRoleField*f=c->fields+a->first_field+j;
+            if(f->depth!=1||f->index[0]!=i||!f->owner||!f->name||!f->list[0]||
+               strcmp(f->owner,"WaypointInfo")||strcmp(f->list[0],"Waypoints"))continue;
+            if(!strcmp(f->name,"Position")){if(x)return false;x=f;}
+            else if(!strcmp(f->name,"Tolerance")){if(t)return false;t=f;}
+        }
+        if(!x||!t||x->kind!=MARVEL_ROLE_F32||x->width!=2||t->kind!=MARVEL_ROLE_F32||t->width!=1||
+           t->value.floatv[0]||x->value.floatv[0]!=o->stage->path[2*i]||x->value.floatv[1]!=o->stage->path[2*i+1])return false;
+    }
+    r->route_center_x=o->stage->path[0];r->route_center_y=o->stage->path[1];
+    return isfinite(r->route_center_x)&&isfinite(r->route_center_y);
+}
+static bool framebuffer(const uint8_t bg[4],uint32_t*sum,uint32_t*nonclear)
+{
+    u16 w=0,h=0;const uint8_t*p=gfxGetFramebuffer(GFX_TOP,GFX_LEFT,&w,&h);
+    if(!p||w!=240||h!=400||gfxGetScreenFormat(GFX_TOP)!=GSP_BGR8_OES)return false;
+    uint32_t v=2166136261u,n=0;
+    for(size_t i=0;i<(size_t)w*h;i++){
+        const uint8_t*x=p+3*i;n+=x[0]!=bg[2]||x[1]!=bg[1]||x[2]!=bg[0];
+        for(unsigned j=0;j<3;j++){v^=x[j];v*=16777619u;}
+    }*sum=v;*nonclear=n;return true;
+}
+static bool frame(Stage*view,C3D_RenderTarget*top,float cx,float cy,const StageActor*rows,size_t n,uint32_t*sum,uint32_t*changed)
+{
+    float x=roundf(fminf(fmaxf(cx-200.f,0),fmaxf(view->hdr->playfieldW-400.f,0)));
+    float y=roundf(fminf(fmaxf(cy-120.f,0),fmaxf(view->hdr->playfieldH-240.f,0)));
+    if(n>INT32_MAX||!C3D_FrameBegin(C3D_FRAME_SYNCDRAW))return false;
+    gfxSet3D(false);stageSetStereo(0);
+    const uint8_t*bg=view->hdr->bgColor;C2D_TargetClear(top,C2D_Color32(bg[0],bg[1],bg[2],bg[3]));
+    C2D_SceneBegin(top);stageDraw(view,x,y,cx,cy,rows,(int)n);C3D_FrameEnd(0);
+    return framebuffer(bg,sum,changed);
+}
+bool marvel_level01_scoped_basic_draw(MarvelLevel01ScopedBasicDrawRecord*r,MarvelLevel01OriginalDrawOwner*o,
+    const LvlObject*rows,size_t row_count,const MarvelLevel01ScopedBasicDrawOps*ops,
+    C3D_RenderTarget*top,StageActor*draw,size_t capacity)
+{
+    int shadow;
+    if(!r||r->source_class_frame||!o||!o->stage||!o->stage->hdr||!o->room||!o->placed||!o->placed->catalog||
+       !o->basics||!rows||row_count!=o->placed->count||!ops||!ops->owns_initialized_source_basic||
+       !ops->collect_actual_other||!top||!draw||!capacity||!o->verify_original_global_receipt||
+       !o->verify_original_global_receipt(o->ctx,o->typed_playfield,o->original_priorities,o->original_shadow_priority,
+         o->original_shadow_opacity,o->original_shadow_type)||o->original_shadow_type!=2||
+       !isfinite(o->original_shadow_opacity)||o->original_shadow_opacity<0||o->original_shadow_opacity>1||
+       !marvel_draw_match_priority_rows(o,&shadow)||!o->stage->priorities[shadow].background||
+       o->stage->marvelOriginalSourceCount||o->room->marvelOriginalSourceCount||!o->typed_playfield||!o->typed_playfield->is_3d||
+       !o->stage->animLive||!o->verify_sprite_append||!o->verify_anim_append||
+       !o->sprite_source_plus_one||!o->anim_source_plus_one||o->sprite_count!=o->stage->hdr->spriteCount||
+       o->anim_count!=o->stage->hdr->animCount||o->anim_count!=o->basics->count||!route(o,r))return false;
+    size_t source_count=o->placed->catalog->object_count;
+    for(size_t i=0;i<o->sprite_count;i++)if(!o->sprite_source_plus_one[i]||o->sprite_source_plus_one[i]>source_count||
+        !o->verify_sprite_append(o->ctx,o->stage,i,o->sprite_source_plus_one[i]-1))return false;
+    for(size_t i=0;i<o->anim_count;i++)if(!o->stage->animLive[i]||!o->anim_source_plus_one[i]||
+        o->anim_source_plus_one[i]>source_count||!o->verify_anim_append(o->ctx,o->stage,i,o->anim_source_plus_one[i]-1))return false;
+    uint32_t basics=0,active=0,drawn=0,blobs=0,flats=0,other=0;size_t n=0;
+    for(size_t i=0;i<o->basics->count;i++){
+        const MarvelStage01BasicReceipt*b=o->basics->receipts+i;SceneObject*a=NULL;
+        if(b->emitted_index>=row_count||b->native_index!=i)return false;
+        for(int j=0;j<o->room->objectCount;j++){
+            SceneObject*x=o->room->objects[j];if(!x)return false;
+            if(x->marvelSourceOrdinalPlusOne==b->source_ordinal+1){if(a)return false;a=x;}
+        }
+        if(!a||a->kind!=OBJ_BASICANIM||!a->initialized||!marvel_draw_same_actual_actor(o,b->emitted_index,rows+b->emitted_index,a))return false;
+        BasicAnim*body=(BasicAnim*)a;
+        if(!body->marvelVisualBound||body->marvelVisualFault||animatorMarvelMessageFault(&body->anim)||
+           !ops->owns_initialized_source_basic(ops->ctx,o->room,body,b))return false;
+        basics++;
+    }
+    /* Gather actual same Scene list order; source priority tie uses actual
+     * retained source ordinal. Dynamic source actors cannot be silently
+     * dropped, even in the scoped class frame. */
+    for(int i=0;i<o->room->objectCount;i++){
+        SceneObject*a=o->room->objects[i];if(!a||a->index!=i)return false;
+        if(!a->active)continue;if(n>=capacity)return false;size_t written=0;
+        if(a->kind==OBJ_BASICANIM){bool yes=false;active++;
+            if(!gameCollectOriginalBasicDrawActor(a,draw+n,&yes))return false;
+            if(yes){written=1;drawn++;blobs+=draw[n].shadow;flats+=draw[n].marvelOriginalFlat;}
+        }else{
+            if(!ops->collect_actual_other(ops->ctx,o->room,a,draw+n,capacity-n,&written)||written>capacity-n||written>32767)return false;
+            other+=(uint32_t)written;
+        }
+        for(size_t k=0;k<written;k++){StageActor*d=draw+n+k;
+            if(!d->set||!d->set->hdr||d->frame>=d->set->hdr->frameCount||d->variant>=d->set->hdr->variantCount)return false;
+            d->marvelActualObject=a;d->marvelSourceOrdinalPlusOne=a->marvelSourceOrdinalPlusOne;
+            d->marvelSourceDrawSuborder=(uint16_t)(2*k+(d->marvelOriginalFlat?0:1));}
+        n+=written;
+    }
+    if(basics!=o->basics->count||!drawn)return false;
+    /* Same actual Stage backing; scoped visual metadata only. Do not set
+     * production Scene or Stage ownership flags or publish a partial room. */
+    Stage view=*o->stage;unsigned alpha=(unsigned)(o->original_shadow_opacity*255.f);
+    view.marvelOriginalSourceCount=(uint32_t)source_count;view.marvelSpriteSourceOrdinals=o->sprite_source_plus_one;
+    view.marvelOriginalShadowAlpha=(float)(unsigned)((float)alpha*((float)alpha/255.f))/255.f;view.shadowLayer=shadow;
+    r->physical_basics=basics;r->active_basics=active;r->drawn_basics=drawn;r->blob_rows=blobs;r->flat_rows=flats;r->other_rows=other;
+    r->source_class_frame=true;
+    uint32_t clear=0;
+    if(!frame(&view,top,r->route_center_x,r->route_center_y,NULL,0,&r->static_checksum,&clear)||
+       !frame(&view,top,r->route_center_x,r->route_center_y,draw,n,&r->live_checksum,&r->live_nonclear))return false;
+    r->drawn=true;r->live_changed=r->static_checksum!=r->live_checksum;
+    return r->live_changed&&r->live_nonclear>0;
+}

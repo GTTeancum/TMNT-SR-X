@@ -1,11 +1,13 @@
 #include "marvel_native_paged_font_draw.h"
 #include "marvel_native_controller_owner.h"
+#include "marvel_native_original_ui_blend.h"
 #include <citro2d.h>
 #include <math.h>
 typedef struct Draw {
  MarvelNativePagedFont *owner;
  float x,y,scale,depth;
  uint32_t color;
+ bool premultiplied;
 } Draw;
 static bool acquire(void*u,const MarvelOriginalGameFont*f,const MarvelPagedFontPiece*p){
  Draw*d=u;const C3D_Tex*t=NULL;
@@ -17,7 +19,7 @@ static bool render(void*u,const MarvelOriginalGameFont*f,const MarvelOriginalFon
  Tex3DS_SubTexture sub={.width=(uint16_t)p->width,.height=(uint16_t)p->height,
   .left=(float)p->local_x/t->width,.right=(float)(p->local_x+p->width)/t->width,
   .top=1.0f-(float)p->local_y/t->height,.bottom=1.0f-(float)(p->local_y+p->height)/t->height};
- C2D_Image img={(C3D_Tex*)t,&sub};C2D_ImageTint tint;C2D_PlainImageTint(&tint,d->color,1.0f);
+ C2D_Image img={(C3D_Tex*)t,&sub};C2D_ImageTint tint;C2D_PlainImageTint(&tint,d->premultiplied?marvel_native_original_ui_premult_color(d->color):d->color,1.0f);
  return C2D_DrawImageAt(img,d->x+p->dest_x*d->scale,d->y+p->dest_y*d->scale,d->depth,&tint,d->scale,d->scale);
 }
 static bool layer(Draw*d,const MarvelOriginalFontGlyph*g,MarvelOriginalGlyphLayer l){
@@ -31,7 +33,7 @@ bool marvel_native_paged_font_draw_glyph(MarvelNativePagedFont*o,int32_t code,in
  if(code==10)return false; /* line transition belongs original text walker */
  MarvelOriginalFontGlyph value;if(!marvel_native_paged_font_glyph_read(o,code,&value))return false;
  const MarvelOriginalFontGlyph*g=&value;
- Draw d={o,s->x,s->y+g->offset_y*s->scale,s->scale,s->depth,s->outline};
+ Draw d={o,s->x,s->y+g->offset_y*s->scale,s->scale,s->depth,s->outline,s->source_original_alpha_blend};
  C2D_SetTintMode(C2D_TintMult);
  bool ok=true;
  if((s->outline>>24)>0){
@@ -43,7 +45,7 @@ bool marvel_native_paged_font_draw_glyph(MarvelNativePagedFont*o,int32_t code,in
   }
   ok=layer(&d,&outline,MARVEL_FONT_OUTLINE);d.x=s->x;
  }
- if(ok){d.color=s->color;ok=layer(&d,g,MARVEL_FONT_MAIN);}
+ if(ok&&(s->color>>24)){d.color=s->color;ok=layer(&d,g,MARVEL_FONT_MAIN);}
  if(ok&&(s->gradient>>24)){d.color=s->gradient;ok=layer(&d,g,MARVEL_FONT_GRADIENT);}
  C2D_SetTintMode(C2D_TintSolid);
  if(!ok)return false;

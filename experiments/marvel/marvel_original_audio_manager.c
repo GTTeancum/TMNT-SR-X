@@ -133,7 +133,8 @@ static bool play(MarvelOriginalAudioManager*m,MarvelOriginalAudioState*s,int32_t
        !m->ops->claim_voice(m->ops->ctx,m->catalog->generation,&s->channel)||s->channel<2||s->channel>=24||
        !owns_channel(s,m->catalog->generation,s->channel))return fail(m);
     uint32_t loop_first=s->plan.loop_kind==2?s->plan.loop_first:s->variant.first;
-    if(!marvel_original_pcm_open(&s->stream,&s->variant.pcm,&s->pcm_ops,s->channel,first,s->variant.end,
+    uint32_t event_end=s->plan.loop_kind==2?s->variant.first+s->plan.timeline_end:s->variant.end;
+    if(!marvel_original_pcm_open_timeline(&s->stream,&s->variant.pcm,&s->pcm_ops,s->channel,first,s->variant.end,event_end,
        s->plan.loop_kind!=0,s->plan.loop_kind?loop_first:0,rate,left,right)){(void)close_state(m,s);return fail(m);}
     s->playing=s->renewed=true;s->cooldown=s->event.cooldown;
     uint32_t duration=s->plan.timeline_end?s->plan.timeline_end:s->variant.end-s->variant.first;

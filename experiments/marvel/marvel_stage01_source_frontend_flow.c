@@ -222,6 +222,48 @@ static size_t stage_index(MarvelFrontendFlow *f,MarvelCookedBytes name)
     for(size_t i=0;i<f->item_count;++i)if(same(name,f->items[i].stage->occurrence.row.name))return i;
     return SIZE_MAX;
 }
+static bool next_contains(const MarvelFrontendMissionItem *a,const MarvelFrontendMissionItem *b)
+{
+    MarvelCookedBytes list=a->stage->occurrence.row.next_stages,key=b->stage->occurrence.row.name;
+    for(size_t i=0;i<list.size;){
+        size_t start=i;while(i<list.size&&list.data[i]!=',')++i;
+        if(same((MarvelCookedBytes){list.data+start,i-start},key))return true;
+        if(i<list.size)++i;
+    }
+    return false;
+}
+static bool mission_update_info(MarvelFrontendFlow *f)
+{
+    /* #1899 clears selection of every actual dictionary entry first. */
+    for(size_t j=0;j<f->item_count;++j)
+        if(!f->ops->set_mission_item_selected(f->ops->ctx,f->items+j,false))return false;
+    return f->ops->set_mission_item_selected(f->ops->ctx,f->items+f->selected,true)&&
+        f->ops->update_mission_stage_info(f->ops->ctx,f->current.actual_context,f->items+f->selected);
+}
+static size_t mission_direction(const MarvelFrontendFlow *f,float x,float y)
+{
+    const MarvelFrontendMissionItem *from=f->items+f->selected;
+    float n=sqrtf(x*x+y*y);if(!(n>0))return SIZE_MAX;x/=n;y=-y/n;
+    float limit=0;
+    for(size_t i=0;i<f->item_count;++i){
+        const MarvelFrontendMissionItem *to=f->items+i;
+        if(next_contains(from,to)||next_contains(to,from)){
+            float dx=to->x-from->x,dy=to->y-from->y,dz=to->z-from->z;
+            limit=fmaxf(limit,sqrtf(dx*dx+dy*dy+dz*dz));
+        }
+    }
+    limit+=5.f;
+    float best=.5f;size_t found=SIZE_MAX;
+    for(size_t i=0;i<f->item_count;++i){
+        const MarvelFrontendMissionItem *to=f->items+i;
+        if(i==f->selected||to->locked)continue;
+        float dx=to->x-from->x,dy=to->y-from->y,len=sqrtf(dx*dx+dy*dy);
+        if(!(len>0)||len>limit)continue;
+        float dot=dx/len*x+dy/len*y;
+        if(dot>best){best=dot;found=i;}
+    }
+    return found;
+}
 bool marvel_frontend_flow_mission_enter(MarvelFrontendFlow *f,uint64_t context,MarvelNativeMenuTree *tree,MarvelCookedBytes first)
 {
     if(!f||f->failed||!f->request_live||f->requested.target!=MARVEL_NY_NATIVE_MISSION_SELECT||!context||
@@ -229,7 +271,7 @@ bool marvel_frontend_flow_mission_enter(MarvelFrontendFlow *f,uint64_t context,M
         !f->ops->construct_mission_item||!f->ops->set_mission_item_selected||!f->ops->update_mission_stage_info||
         !marvel_cooked_string_equals(tree->typed->key,"Menu\\Project\\MissionSelect"))return fail(f);
     f->current=(MarvelNYNativeCurrentContext){MARVEL_NY_NATIVE_MISSION_SELECT,context};
-    f->tree=tree;f->request_live=false;f->item_count=0;
+    f->tree=tree;f->request_live=false;f->item_count=0;f->mission_move_remaining=0;
     MarvelNativeMenuControl *map=by_name(tree,"Stages");if(!map)return fail(f);
     /* #1882 Reset forwards actual StageList registry order, only real
      * stage name matching authored AnimatedObjectControl child. */
@@ -242,20 +284,25 @@ bool marvel_frontend_flow_mission_enter(MarvelFrontendFlow *f,uint64_t context,M
         if(f->item_count>=sizeof f->items/sizeof *f->items||
             !marvel_cooked_string_equals(node->source->base.reader_name,"ParisSerializer.AnimatedObjectControlReadWriter"))return fail(f);
         MarvelFrontendMissionItem *it=f->items+f->item_count++;
-        *it=(MarvelFrontendMissionItem){.stage=s,.control=node->id,.x=node->x,.y=node->y,.live=true};
+        *it=(MarvelFrontendMissionItem){.stage=s,.control=node->id,.x=node->x,.y=node->y,.z=node->z,.live=true};
         if(!f->ops->construct_mission_item(f->ops->ctx,s,node,&it->item)||!it->item||
             !f->ops->read_original_stage_lock(f->ops->ctx,f->save,s,&it->locked))return fail(f);
     }
     bool progress;MarvelCookedBytes last;
     if(!f->ops->read_host_save(f->ops->ctx,f->save,&progress,&last))return fail(f);
     size_t i=stage_index(f,last.size?last:first);
-    /* Genuine new save initial first stage source selection. Locked prior
-     * saved stage previous-link walk unsupported here; never override. */
-    if(i==SIZE_MAX||f->items[i].locked)return fail(f);
+    /* #1898 takes PreviousStages[0] while locked if available.
+     * Keep exact StageData dictionary insertion order; reject cycles. */
+    if(i==SIZE_MAX)return fail(f);
+    for(size_t hop=0;f->items[i].locked;++hop){
+        size_t prior=SIZE_MAX;
+        for(size_t j=0;j<f->item_count;++j)if(next_contains(f->items+j,f->items+i)){prior=j;break;}
+        if(prior==SIZE_MAX)break;
+        if(hop>=f->item_count)return fail(f);
+        i=prior;
+    }
     f->selected=i;
-    if(!f->ops->set_mission_item_selected(f->ops->ctx,f->items+i,true)||
-        !f->ops->update_mission_stage_info(f->ops->ctx,context,f->items+i)||
-        !f->ops->ensure_menu_music(f->ops->ctx,"HeroAndMapSelectionMusic"))return fail(f);
+    if(!mission_update_info(f)||!f->ops->ensure_menu_music(f->ops->ctx,"HeroAndMapSelectionMusic"))return fail(f);
     return true;
 }
 bool marvel_frontend_flow_mission_tick(MarvelFrontendFlow *f,uint64_t visit,float dt)
@@ -265,13 +312,23 @@ bool marvel_frontend_flow_mission_tick(MarvelFrontendFlow *f,uint64_t visit,floa
     if(f->request_live)return true;
     bool enabled,accepted;
     if(!f->ops->read_context_input_enabled(f->ops->ctx,f->current.actual_context,&enabled))return fail(f);
+    if(f->mission_move_remaining>0)f->mission_move_remaining=fmaxf(0,f->mission_move_remaining-dt);
+    if(enabled){
+        float x,y;if(!f->ops->read_menu_direction(f->ops->ctx,f->controller,visit,&x,&y)||!isfinite(x)||!isfinite(y))return fail(f);
+        size_t next=mission_direction(f,x,y);
+        if(next!=SIZE_MAX){
+            if(!f->ops->begin_mission_move||!f->ops->mission_set_bg||
+                !f->ops->begin_mission_move(f->ops->ctx,f->items+f->selected,.2f))return fail(f);
+            f->mission_move_remaining=.2f;f->selected=next;
+            if(!mission_update_info(f)||!f->ops->mission_set_bg(f->ops->ctx,f->current.actual_context,true)||
+                !f->ops->mission_packet14(f->ops->ctx,f->current.actual_context,0,f->items[next].stage->occurrence.row.name)||
+                !f->ops->play_menu_sound(f->ops->ctx,"MenuMoveCursorSound"))return fail(f);
+        }
+    }
+    /* #1906 source cursor/map transforms tick even if source input disabled. */
+    if(!f->ops->tick_mission_view||
+        !f->ops->tick_mission_view(f->ops->ctx,f->items+f->selected,f->mission_move_remaining))return fail(f);
     if(!enabled)return true;
-    float x,y;if(!f->ops->read_menu_direction(f->ops->ctx,f->controller,visit,&x,&y)||!isfinite(x)||!isfinite(y))return fail(f);
-    /* MissionSelect.StateIdle source directional graph algorithm requires
-     * actual next/previous neighbor extent. For the fresh-save single
-     * unlocked Stage01 path it genuinely has no other eligible item;
-     * do not invent navigation for other unlocked source map states. */
-    if(x||y)for(size_t i=0;i<f->item_count;++i)if(i!=f->selected&&!f->items[i].locked)return false;
     if(!action(f,"MenuAccept",&accepted))return fail(f);
     if(!accepted)return true;
     MarvelFrontendMissionItem *it=f->items+f->selected;

@@ -4,7 +4,9 @@
 static const char *const keys[MARVEL_STAGE01_FIRST_LIVE_SETTINGS]={
     "HeroSwapAttackLinkTimeWindow","HeroSwapCancelIntoPowerAttackTimeWindow",
     "JumpMoveAcceleration","PlayerMoveSpeedFactorWhenReversing",
-    "SprintDeceleration","SprintMinimumDuration","SprintMaxVerticalSpeed"
+    "SprintDeceleration","SprintMinimumDuration","SprintMaxVerticalSpeed",
+    "InputBackBufferDuration","SpecialReleaseBufferDuration","AttackRisingInputBufferDuration","InputMenuPauseBackBufferDuration",
+    "SprintAnalogFlickTime","SprintAnalogDoubleTapTime","SprintDigitalDoubleTapTime"
 };
 typedef struct Sink { MarvelStage01FirstLiveSettings staged; unsigned mask; } Sink;
 static bool collect(void *ctx,const MarvelCookedGlobalField *f)

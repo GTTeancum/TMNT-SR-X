@@ -6,5 +6,20 @@
  * and whether another UTF-16 source character follows this slice. */
 typedef struct MarvelNativeFontLineMeasure {float width,height;} MarvelNativeFontLineMeasure;
 bool marvel_native_font_measure_line(MarvelNativePagedFont*,MarvelCookedBytes source_line,bool next_char,bool from_baseline,MarvelNativeFontLineMeasure*);
+typedef struct MarvelNativeFontAlignedLine {
+ MarvelNativeFontDrawStyle style;
+ unsigned alignment; /* original 0 left,1 right,2 centered */
+ bool keep_safe_frame;
+ float game_width;
+ bool shadow_enabled,shadow_outline_matches_main;
+ float shadow_x,shadow_y;
+ uint32_t shadow_color;
+ bool forced_color;
+ uint32_t actual_forced_color;
+} MarvelNativeFontAlignedLine;
+/* Actual Renderer.DrawTextAligned and DropShadow ordinary source path.
+ * Source width measured before scale; round source aligned baseline,
+ * source safe frame and actual resolved colors, no stock layout. */
+bool marvel_native_font_draw_aligned_line(MarvelNativePagedFont*,MarvelCookedBytes source_line,bool next_char,const MarvelNativeFontAlignedLine*);
 bool marvel_native_font_draw_line(MarvelNativePagedFont*,MarvelCookedBytes source_line,bool next_char,const MarvelNativeFontDrawStyle*,float *advance);
 #endif

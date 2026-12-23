@@ -54,7 +54,9 @@ static bool variant_at(const MarvelOriginalAudioCatalog*c,const MarvelOriginalAu
         first=rd32(v+52),end=rd32(v+56);
     if(!guid(v)||!guid(v+16)||sub>99999||rate!=48000||(channels!=1&&channels!=2)||
        frames>(UINT32_MAX-44)/(2*channels)||extent!=44+frames*2*channels||first>=end||end>frames||
-       (p->timeline_end&&end-first!=p->timeline_end)||(!p->timeline_end&&end!=frames)||
+       (p->timeline_end&&end-first!=p->timeline_end&&
+        !(p->loop_kind==2&&first==0&&end==frames&&end!=UINT32_MAX&&p->timeline_end==end+1))||
+       (!p->timeline_end&&end!=frames)||
        (p->loop_kind==2&&p->loop_first>=end)||!isfinite(f32(v+60))||f32(v+60)<=0||f32(v+60)>100||
        !isfinite(f32(v+64))||!isfinite(f32(v+68)))return false;
     *out=(MarvelOriginalAudioVariant){.subsound=sub,.first=first,.end=end,.weight=f32(v+60),.pitch=f32(v+64),.volume_db=f32(v+68)};

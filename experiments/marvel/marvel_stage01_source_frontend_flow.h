@@ -11,7 +11,7 @@ typedef enum MarvelFrontendMainState {
 typedef struct MarvelFrontendMissionItem {
     const MarvelStageDataObject *stage;
     uint64_t control,item;
-    float x,y;
+    float x,y,z;
     bool locked,live;
 } MarvelFrontendMissionItem;
 typedef struct MarvelFrontendTitlePress {
@@ -66,6 +66,10 @@ typedef struct MarvelFrontendFlowOps {
     bool (*construct_mission_item)(void *,const MarvelStageDataObject *,MarvelNativeMenuControl *,uint64_t *actual_item);
     bool (*set_mission_item_selected)(void *,const MarvelFrontendMissionItem *,bool selected);
     bool (*update_mission_stage_info)(void *,uint64_t context,const MarvelFrontendMissionItem *);
+    /* Exact original saved cursor center before selection change and
+     * source #1906 per-tick EaseInOut/map/cursor position update. */
+    bool (*begin_mission_move)(void *,const MarvelFrontendMissionItem *previous,float duration);
+    bool (*tick_mission_view)(void *,const MarvelFrontendMissionItem *current,float source_time_remaining);
     bool (*mission_set_bg)(void *,uint64_t context,bool animated);
     bool (*mission_packet14)(void *,uint64_t context,unsigned source_message,MarvelCookedBytes stage_id);
 } MarvelFrontendFlowOps;
@@ -82,7 +86,7 @@ typedef struct MarvelFrontendFlow {
     uint64_t participant,controller,save,visit,popup;
     uint64_t main_selection,story_selection;
     unsigned main_index,story_index;
-    float transition_timer;
+    float transition_timer,mission_move_remaining;
     MarvelFrontendMissionItem items[64];
     size_t item_count,selected;
     const MarvelStageDataObject *chosen_stage; /* actual MissionSelect.CurrentStageData */

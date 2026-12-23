@@ -37,7 +37,7 @@ bool marvel_stage01_title_content_owns(void *ctx,MarvelCookedBytes name,MarvelCo
 static bool cooked(MarvelTitleContentOwner*o,MarvelCookedBytes name,size_t capacity,MarvelCookedBytes*out)
 {
     if(!o||!out||!capacity)return false;
-    MarvelTitleSourceFile*f=find(o,name,false);if(f){*out=f->bytes;return true;}
+    MarvelTitleSourceFile*f=find(o,name,false);if(f){if(f->released)return false;*out=f->bytes;return true;}
     if(o->count>=MARVEL_TITLE_SOURCE_CAPACITY)return false;
     f=o->files+o->count;if(!normalize(name,f->key))return false;
     uint8_t *b=malloc(capacity);if(!b)return false;
@@ -47,12 +47,12 @@ static bool cooked(MarvelTitleContentOwner*o,MarvelCookedBytes name,size_t capac
     if(marvel_cooked_open_typed(name,&op,o->path,sizeof o->path,b,capacity,o->window,sizeof o->window,&v)!=MARVEL_COOKED_CONTENT_OK||
         !v.size||v.data!=b){free(b);return false;}
     uint8_t* exact=realloc(b,v.size);if(exact)v.data=exact;
-    f->bytes=v;++o->count;*out=v;return true;
+    f->bytes=v;marvel_source_sha256(v.data,v.size,f->sha256);f->immutable=true;++o->count;*out=v;return true;
 }
 static bool original_raw_page(MarvelTitleContentOwner*o,const char *name,MarvelCookedBytes*out)
 {
     if(o->count>=MARVEL_TITLE_SOURCE_CAPACITY||!out)return false;
-    MarvelTitleSourceFile*f=find(o,key(name),true);if(f){*out=f->bytes;return true;}
+    MarvelTitleSourceFile*f=find(o,key(name),true);if(f){if(f->released)return false;*out=f->bytes;return true;}
     f=o->files+o->count;if(!normalize(key(name),f->key)||strncmp(f->key,"Fonts/",6))return false;
     char path[512];int n=snprintf(path,sizeof path,"D:/Marvel/%s.zxnb",f->key);
     if(n<0||(size_t)n>=sizeof path)return false;
@@ -63,7 +63,21 @@ static bool original_raw_page(MarvelTitleContentOwner*o,const char *name,MarvelC
     const bool read=fread(b,1,(size_t)extent,file)==(size_t)extent&&!ferror(file);
     const bool closed=fclose(file)==0;
     if(!read||!closed){free(b);return false;}
-    f->raw=true;f->bytes=(MarvelCookedBytes){b,(size_t)extent};++o->count;*out=f->bytes;return true;
+    f->raw=true;f->bytes=(MarvelCookedBytes){b,(size_t)extent};marvel_source_sha256(b,(size_t)extent,f->sha256);f->immutable=true;++o->count;*out=f->bytes;return true;
+}
+static bool font_owns(void *ctx,const char*name,const uint8_t sha[32],bool decoded,uint64_t generation)
+{
+    MarvelTitleContentOwner*o=ctx;MarvelTitleSourceFile*f=find(o,key(name),!decoded);
+    /* The immutable native XISO read-only D:/Marvel actual file visit
+     * produced this SHA, before releasing the temporary source buffer.
+     * Never infer authority from the hash supplied by the manifest. */
+    return o&&!o->failed&&o->generation==generation&&f&&f->immutable&&!memcmp(f->sha256,sha,32);
+}
+static bool release_source_buffer(MarvelTitleContentOwner*o,MarvelCookedBytes name,bool raw)
+{
+    MarvelTitleSourceFile*f=find(o,name,raw);
+    if(!f||!f->immutable||f->released||!f->bytes.data)return false;
+    free((void*)f->bytes.data);f->bytes=(MarvelCookedBytes){0};f->released=true;return true;
 }
 static bool digest(const char*hex,uint8_t out[32])
 {
@@ -141,7 +155,7 @@ bool marvel_stage01_title_content_prepare(MarvelTitleContentOwner*o,uint64_t*ser
         ++o->localized_tables;
     }
     if(!marvel_original_loc_source_closure(&o->loc)||!actual_language(o))goto fail;
-    o->step=5;
+    o->step=5;o->font_authority=(MarvelNativeFontSourceAuthority){.ctx=o,.still_owns=font_owns};
     MarvelCookedBytes list={0};if(!cooked(o,o->engine.font_list,8192,&list))goto fail;
     static const char*const keys[]={"Fonts/NutshellNewsSettings","Fonts/AverageJoeSettings","Fonts/GroundhogSettings"};
     static const char*const manifests[]={"manifest/TitleNutshellNews.mfnb","manifest/TitleAverageJoe.mfnb","manifest/TitleGroundhog.mfnb"};
@@ -150,11 +164,14 @@ bool marvel_stage01_title_content_prepare(MarvelTitleContentOwner*o,uint64_t*ser
         if(!cooked(o,key(keys[i]),3*1024*1024,&font)||!manifest(manifests[i],font_sha[i],&fm)||
             !marvel_native_paged_font_prepare(f,fm,list,font,o->generation,8*1024*1024))goto fail;
         free((void*)fm.data);
+        if(!marvel_native_paged_font_enable_streamed(f,&o->font_authority)||
+            !release_source_buffer(o,key(keys[i]),false))goto fail;
         for(size_t page=0;page<f->page_count;++page){
             MarvelCookedBytes raw={0};if(!original_raw_page(o,f->pages[page].source_key,&raw)||
-                !marvel_native_paged_font_register_page(f,page,raw))goto fail;
+                !marvel_native_paged_font_register_page_streamed(f,page,raw)||
+                !release_source_buffer(o,key(f->pages[page].source_key),true))goto fail;
         }
-        if(!marvel_native_paged_font_init(f))goto fail;
+        if(!marvel_native_paged_font_compact_source(f)||!marvel_native_paged_font_init(f))goto fail;
         ++o->fonts_initialized;
     }
     o->step=6;o->prepared=true;return true;

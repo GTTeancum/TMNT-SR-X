@@ -1,6 +1,7 @@
 #include "marvel_native_font_text_line.h"
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 typedef struct Text {uint16_t *chars;size_t count;} Text;
 static bool decode(MarvelCookedBytes b,Text*t){
  if(!t||(!b.data&&b.size)||b.size>SIZE_MAX/sizeof(uint16_t))return false;
@@ -46,4 +47,33 @@ bool marvel_native_font_draw_line(MarvelNativePagedFont*o,MarvelCookedBytes line
   s.x+=w;
  }
  free(t.chars);if(!ok)return false;*advance=s.x-style->x;return true;
+}
+
+static bool aligned(MarvelNativePagedFont*o,MarvelCookedBytes line,bool next,const MarvelNativeFontAlignedLine*a,MarvelNativeFontDrawStyle s){
+ if(a->alignment>2||!isfinite(s.x)||!isfinite(s.y)||!isfinite(s.scale)||s.scale<=0)return false;
+ MarvelNativeFontLineMeasure m;
+ if(!marvel_native_font_measure_line(o,line,next,false,&m))return false;
+ if(a->alignment==2)s.x-=ceilf(m.width*.5f)*s.scale;
+ else if(a->alignment==1)s.x-=m.width*s.scale;
+ if(a->keep_safe_frame){
+  if(!isfinite(a->game_width)||a->game_width<=0)return false;
+  float margin=a->game_width*.05f;
+  if(s.x<margin)s.x=margin;
+  else if(s.x+m.width*s.scale>a->game_width-margin)s.x=a->game_width-margin-m.width*s.scale;
+ }
+ /* Original Renderer.DrawText #15578 Math.Round nearest-even. */
+ s.x=nearbyintf(s.x);s.y=nearbyintf(s.y);
+ float ignored;return marvel_native_font_draw_line(o,line,next,&s,&ignored);
+}
+bool marvel_native_font_draw_aligned_line(MarvelNativePagedFont*o,MarvelCookedBytes line,bool next,const MarvelNativeFontAlignedLine*a){
+ if(!a)return false;
+ MarvelNativeFontDrawStyle main=a->style;
+ if(a->forced_color)main.color=a->actual_forced_color;
+ if(a->shadow_enabled&&(a->shadow_x!=0||a->shadow_y!=0)){
+  MarvelNativeFontDrawStyle shadow=main;shadow.x+=a->shadow_x;shadow.y+=a->shadow_y;
+  shadow.color=a->shadow_color;shadow.outline=a->shadow_outline_matches_main&&(main.outline>>24)?a->shadow_color:0;
+  shadow.gradient=0;
+  if(!aligned(o,line,next,a,shadow))return false;
+ }
+ return aligned(o,line,next,a,main);
 }

@@ -9,6 +9,12 @@ typedef struct MarvelNewspaperParticleSourceOps {
  bool (*owns_asset)(void*,MarvelCookedBytes original_key,MarvelCookedBytes actual_decoded,uint64_t generation);
  /* Real original global GameObjectPoolManager/Scene owner registration,
   * not an internal fake pointer. The scene source registry owns admission. */
+ /* Exact original per-physical-member source identity immediately after
+  * actual detached shell construction, before virtual Init. */
+ bool (*prepare_member_identity)(void*,MarvelParticleFXNative*,size_t);
+ /* Source DisposedTime set at reached source SetDisposed(true), before
+  * the subsequent Active=false assignment. */
+ bool (*record_disposed_transition)(void*,SceneObject*);
  bool (*register_pool)(void*,ScenePool*,uint64_t pool_generation);
  bool (*owns_pool)(void*,const ScenePool*,uint64_t pool_generation);
  bool (*read_disposed_time)(void*,const SceneObject*,uint64_t *);

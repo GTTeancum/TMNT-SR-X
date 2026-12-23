@@ -9,6 +9,7 @@ typedef struct MarvelNativeFontDrawStyle {
  float x,y,scale,depth;
  uint32_t color,outline,gradient;
  bool source_font_shader_active;
+ bool source_original_alpha_blend; /* true only in actual original premultiplied scope */
 } MarvelNativeFontDrawStyle;
 bool marvel_native_paged_font_draw_glyph(MarvelNativePagedFont*,int32_t code,
  int32_t previous_source_char,bool has_previous,bool has_next,const MarvelNativeFontDrawStyle*,float *advance);

@@ -29,16 +29,16 @@ typedef struct MarvelOriginalPcmOps {
 typedef struct MarvelOriginalPcmBlock {
     ndspWaveBuf native;
     uint8_t pcm[MARVEL_PCM_BLOCK_FRAMES*4]; /* bounded stereo PCM16 */
-    uint32_t source_first,source_frames;uint64_t submission;
+    uint32_t source_first,source_frames,tail_frames;uint64_t submission;
 } MarvelOriginalPcmBlock;
 typedef struct MarvelOriginalPcmStream {
     FILE *file;
     const MarvelOriginalPcmProof *proof;
     const MarvelOriginalPcmOps *ops;
     int channel;
-    uint32_t data_offset,current,first,end,loop_first;
+    uint32_t data_offset,current,first,end,physical_end,loop_first;
     bool loop,started,failed,exhausted,submitted;
-    uint64_t submitted_serial,completed_serial,completed_source_frames,completed_wraps;
+    uint64_t submitted_serial,completed_serial,completed_source_frames,completed_wraps,completed_tail_frames;
     uint32_t completed_cursor;
     MarvelOriginalPcmBlock blocks[MARVEL_PCM_QUEUE_COUNT];
 } MarvelOriginalPcmStream;
@@ -49,6 +49,13 @@ typedef struct MarvelOriginalPcmStream {
 bool marvel_original_pcm_open(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,
     const MarvelOriginalPcmOps*,int channel,uint32_t first,uint32_t end,bool loop,uint32_t loop_first,
     float actual_playback_rate,float actual_left_gain,float actual_right_gain);
+/* For a proved time-locked source loop only: exact event timeline can
+ * outlive its physical waveform by one 48k frame. That single empty
+ * interval is queued separately and reported as timeline tail, not actual
+ * source PCM read. Existing PCM-only callers use the unchanged wrapper. */
+bool marvel_original_pcm_open_timeline(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,
+    const MarvelOriginalPcmOps*,int channel,uint32_t first,uint32_t physical_end,uint32_t event_end,
+    bool loop,uint32_t loop_first,float actual_playback_rate,float actual_left_gain,float actual_right_gain);
 bool marvel_original_pcm_update(MarvelOriginalPcmStream*);
 bool marvel_original_pcm_is_playing(const MarvelOriginalPcmStream*,bool*);
 /* Native callback DONE receipts: actual fully read source buffers and

@@ -1,0 +1,66 @@
+--- a/experiments/marvel/marvel_stage01_enemy_local_attacks.h
++++ b/experiments/marvel/marvel_stage01_enemy_local_attacks.h
+@@ -10,7 +10,7 @@
+     const AttackStats *first_attack;
+     MarvelStage01EnemyAttackInstance instance;
+     size_t index,attack_count;
+-    unsigned range_category,direction,reaction;
++    unsigned range_category,direction,reaction,available_layers;
+     float min_dist_square;
+     Rect reach;
+     Range depth;
+@@ -32,6 +32,7 @@
+     const MarvelStage01EnemyAttackOps *ops;
+     MarvelStage01EnemyAttackSetting *melee,*ranged;
+     size_t melee_count,ranged_count;
++    const AttackStats *death_explosion,*body_attack,*burn_detonation;
+     bool configured,can_grab,failed;
+ } MarvelStage01EnemyLocalAttacks;
+ /* Original enum metadata EnemyAttackState and derived Boss/Beetle names.
+--- a/experiments/marvel/marvel_stage01_enemy_local_attacks.c
++++ b/experiments/marvel/marvel_stage01_enemy_local_attacks.c
+@@ -1,4 +1,5 @@
+ #include "marvel_stage01_enemy_local_attacks.h"
++#include "marvel_stage01_enemy_eager_reach.h"
+ #include <stdlib.h>
+ #include <string.h>
+ #include <math.h>
+@@ -95,18 +96,34 @@
+                 if(!f)return false;
+                 if(f->value.intv[0]>0)v->reaction|=8u<<z;
+             }
+-            if(!o->ops->finish_original_settings_setup(o->ops->ctx,a,v))return false;
++            const MarvelCookedRoleField*limited=row(a,list,i,"EnemyAttackSettings","HasLimitedReachProjectile",MARVEL_ROLE_BOOL,1);
++            const MarvelCookedStage01Globals*g=&o->global->globals;
++            if(!limited||!marvel_stage01_enemy_available_layers(v->ranged,limited->value.flag,v->reach,
++                g->slot_close_offset,g->slot_medium_offset,g->slot_far_offset,&v->available_layers))return false;
++            if(o->ops->finish_original_settings_setup&&!o->ops->finish_original_settings_setup(o->ops->ctx,a,v))return false;
+             v->configured=true;
+         }
+     }
+-    return o->ops->finish_enemy_setup_attacks(o->ops->ctx,a);
++    /* Original Enemy.SetupAttacks resolves these three typed derived
++     * getters in this order, including each actual AttackStats.Init.
++     * Source census of all 211 eager Stage01 Enemy/Boss occurrences:
++     * DeathExplosion and Body have no resolved native row, Burn all 211.
++     * Refuse an unexpected body attack until the actual virtual source
++     * HasDamageAuthority/StartBodyAttack owner is supplied. */
++    const char*names[]={"DeathExplosionAttack","BodyAttack","BurnDetonationAttackID"};
++    const AttackStats**out[]={&o->death_explosion,&o->body_attack,&o->burn_detonation};
++    for(size_t i=0;i<3;++i){
++        const MarvelCookedRoleField*f=marvel_stage01_typed_scalar(a->room->plan->catalog,a->source,"Enemy",names[i]);size_t emitted;
++        if(!f||!marvel_native_attack_owner_read(o->global,f,MARVEL_ATTACK_CAST_MELEE,&emitted,out[i]))return false;
++    }
++    if(o->body_attack&&!o->ops->finish_enemy_setup_attacks)return false;
++    return !o->ops->finish_enemy_setup_attacks||o->ops->finish_enemy_setup_attacks(o->ops->ctx,a);
+ }
+ bool marvel_stage01_enemy_local_load(MarvelStage01EnemyLocalAttacks*o,MarvelStage01LiveCharacter*a,
+     const MarvelNativeAttackOwner*g,const MarvelStage01EnemyAttackOps*ops)
+ {
+     if(!o||o->configured||o->failed||!a||!a->source||a->join->native_kind!=OBJ_ENEMY||
+-       !g||!marvel_native_attack_owner_still_live(g)||!ops||!ops->read_attack_reach||
+-       !ops->finish_original_settings_setup||!ops->finish_enemy_setup_attacks)return false;
++       !g||!marvel_native_attack_owner_still_live(g)||!ops||!ops->read_attack_reach)return false;
+     const MarvelStage01TypedCatalog*c=a->room->plan->catalog;
+     const MarvelCookedRoleField*m=marvel_stage01_typed_scalar(c,a->source,"Enemy","MeleeAttacks"),
+         *r=marvel_stage01_typed_scalar(c,a->source,"Enemy","RangedAttacks");

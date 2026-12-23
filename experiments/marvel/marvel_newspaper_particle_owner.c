@@ -45,7 +45,7 @@ static bool project_init(void*u,const MarvelParticleProjectView*v){
  return o->project.resources_bound?marvel_particle_native_project_revisit(&o->project,&o->project_ops):marvel_particle_native_project_bind(&o->project,&o->project_ops);
 }
 bool marvel_newspaper_particle_prepare(MarvelNewspaperParticleOwner*o,MarvelRetainedAnimOwner*a,const MarvelNewspaperParticleSourceOps*s,MarvelCookedBytes actor,MarvelCookedBytes project,uint64_t generation,uint64_t*serial){
- if(!o||o->prepared||!a||!a->accepted_manifest||!s||!s->owns_asset||!s->register_pool||!s->owns_pool||!s->read_disposed_time||
+ if(!o||o->prepared||!a||!a->accepted_manifest||!s||!s->owns_asset||!s->prepare_member_identity||!s->record_disposed_transition||!s->register_pool||!s->owns_pool||!s->read_disposed_time||
     !generation||!serial||*serial>UINT64_MAX-3||
     !s->owns_asset(s->ctx,K("FX\\Newspapers"),actor,generation)||!s->owns_asset(s->ctx,K("Particles\\Newspapers"),project,generation))return false;
  if(!marvel_particle_fx_loose_read(actor,generation,generation,&o->actor)||o->actor.count!=1||
@@ -75,8 +75,13 @@ bool marvel_newspaper_particle_add_pool(MarvelNewspaperParticleOwner*o,MarvelCoo
  if(*o->serial==UINT64_MAX)return false;
  for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;i++){
   char name[32];int n=snprintf(name,sizeof name,"POOLED_Newspapers_%03u",(unsigned)i);
-  if(n<0||(size_t)n>=sizeof name||!marvel_particle_fx_native_init(o->pool+i,&o->actor,&o->actor_ops,true,name,NULL))goto fail;
-  ParticleFX*p=&o->pool[i].native;p->obj.active=false;p->obj.disposed=true;
+  if(n<0||(size_t)n>=sizeof name||!marvel_particle_fx_native_prepare_shell(o->pool+i,&o->actor,&o->actor_ops,true,name)||
+     !o->source_ops->prepare_member_identity(o->source_ops->ctx,o->pool+i,i)||
+     !marvel_particle_fx_native_init(o->pool+i,&o->actor,&o->actor_ops,true,name,NULL))goto fail;
+  ParticleFX*p=&o->pool[i].native;
+  p->obj.disposed=true;
+  if(!o->source_ops->record_disposed_transition(o->source_ops->ctx,&p->obj))goto fail;
+  p->obj.active=false;
   if(p->systemCount!=1||!p->systems[0].marvelStartPending||p->systems[0].emitterCount||p->systems[0].particleCount)goto fail;
   o->members[i]=&p->obj;
  }

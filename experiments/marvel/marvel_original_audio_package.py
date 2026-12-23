@@ -88,25 +88,53 @@ def route_receipt(banks,table,paths,event):
             if len(raw)!=52:raise ValueError("unsupported controller extent")
             add(raw[32:48],(b'CRVS',))
         for x in prop["modulators"]:add(uuid.UUID(x).bytes_le,(b'MODS',))
-    while g!=bytes(16):
-        if g in seen:raise ValueError("cyclic original audio route")
-        seen.add(g);bank,tag,row,fields=lookup(g,bus_kinds);b=banks[bank]
-        if tag not in (b'IBSS',b'GBSS',b'MBSS'):raise ValueError("nonbus route")
-        head=fields[0];raw=b[head.start:head.end]
-        if len(raw)!=42 or raw[:16]!=g or int.from_bytes(raw[16:18],"little")!=24:raise ValueError("unknown bus route")
-        bus=next(x for x in fields if x.tag==b'BUS ')
-        p=Read(b[bus.start:bus.end]);flags,layout=struct.unpack("<II",p.take(8))
-        pre=p.elems(16);post=p.elems(16);p.u16();db,pitch=struct.unpack("<ff",p.take(8));vca=p.elems(16)
-        maxpoly,limit=struct.unpack("<ii",p.take(8));pre_layout=p.elems(4);post_layout=p.elems(4)
-        objectpan,port=struct.unpack("<iI",p.take(8));p.end()
-        if not math.isfinite(db) or not math.isfinite(pitch):raise ValueError("invalid source bus scalar")
-        props=property_fields(b,fields)
-        for x in pre+post:add(x,effect_kinds)
-        for x in vca:add(x,(b'VCAS',))
-        for prop in props:prop_deps(prop)
-        route.append({**details(g,bus_kinds),"volume_db":db,"pitch":pitch,"flags":flags,"layout":layout,
-            "pre_effects":list(map(_g,pre)),"post_effects":list(map(_g,post)),"vca":list(map(_g,vca)),"properties":props})
-        g=raw[18:34]
+    def bus_walk(g,local):
+        result=[];seen=set()
+        while g!=bytes(16):
+            if g in seen:raise ValueError("cyclic original audio route")
+            seen.add(g);bank,tag,row,fields=lookup(g,bus_kinds);b=banks[bank]
+            if tag not in (b'IBSS',b'GBSS',b'MBSS') or (local and bank!=event["bank"]):raise ValueError("nonbus route")
+            head=fields[0];raw=b[head.start:head.end]
+            if len(raw)!=42 or raw[:16]!=g or int.from_bytes(raw[16:18],"little")!=24:raise ValueError("unknown bus route")
+            bus=next(x for x in fields if x.tag==b'BUS ')
+            p=Read(b[bus.start:bus.end]);flags,layout=struct.unpack("<II",p.take(8))
+            pre=p.elems(16);post=p.elems(16);p.u16();db,pitch=struct.unpack("<ff",p.take(8));vca=p.elems(16)
+            maxpoly,limit=struct.unpack("<ii",p.take(8));pre_layout=p.elems(4);post_layout=p.elems(4)
+            objectpan,port=struct.unpack("<iI",p.take(8));p.end()
+            if not math.isfinite(db) or not math.isfinite(pitch):raise ValueError("invalid source bus scalar")
+            props=property_fields(b,fields)
+            for x in pre+post:add(x,effect_kinds)
+            for x in vca:add(x,(b'VCAS',))
+            for prop in props:prop_deps(prop)
+            result.append({**details(g,bus_kinds),"volume_db":db,"pitch":pitch,"flags":flags,"layout":layout,
+                "pre_effects":list(map(_g,pre)),"post_effects":list(map(_g,post)),"vca":list(map(_g,vca)),"properties":props})
+            g=raw[18:34]
+        return result
+    global_route=bus_walk(g,False)
+    master=event["master_track"];items={x["instrument_guid"]:x for x in event["samples"]+event["playlists"]}
+    parents={}
+    for x in event["playlists"]:
+        for child in x["entries"]:
+            if child["guid"] in parents:raise ValueError("ambiguous inherited source track")
+            parents[child["guid"]]=x["instrument_guid"]
+    def effective_track(x):
+        seen=set()
+        while True:
+            if x["instrument_guid"] in seen:raise ValueError("cyclic playlist track")
+            seen.add(x["instrument_guid"])
+            track=x["route_guid"]
+            if track!=str(uuid.UUID(int=0)):return track
+            parent=parents.get(x["instrument_guid"])
+            if not parent:raise ValueError("unqualified source track inheritance")
+            x=items[parent]
+    local_routes=[]
+    for sample in event["samples"]:
+        track=effective_track(sample);local=bus_walk(uuid.UUID(track).bytes_le,True)
+        if not local or local[-1]["guid"]!=master:raise ValueError("event local track did not reach exact source master track")
+        local_routes.append(local)
+    if not local_routes or any(x!=local_routes[0] for x in local_routes[1:]):
+        raise ValueError("distinct layered local tracks need actual layered source mixer")
+    route=local_routes[0]+global_route
     # Instrument control/modulation graph dependencies, exact source.
     for item in event["samples"]+event["playlists"]:
         for prop in item.get("properties",[]):prop_deps(prop)
@@ -179,6 +207,12 @@ def _plan(graph,pcm,route):
         if g["numberOfSamples"]<=0 or g["sampleRate"]!=48000 or g["channels"] not in (1,2) or g["loopingInfo"] is not None:
             raise ValueError("unsupported source decoded waveform geometry")
         first=s["left_trim_raw"];end=first+timeline_end if timeline_end else g["numberOfSamples"]
+        # Authored time-locked loop can end one 48k timeline frame after the
+        # original waveform has exhausted (e.g. source illustrated music).
+        # Keep exact physical end and timeline end distinct; never extend
+        # PCM bytes or relocate the source transition marker.
+        if (loop_kind==2 and first==0 and end==g["numberOfSamples"]+1):
+            end=g["numberOfSamples"]
         if not 0<=first<end<=g["numberOfSamples"]:raise ValueError("source trim extent")
         if loop_kind==2 and not first<=loop_first<end:raise ValueError("source loop range")
         entries.append((s,r,first,end,w))
