@@ -26,6 +26,8 @@ typedef struct MarvelNYCutProgram {
     size_t cast_count,chapter_count,action_count,cursor;
     MarvelStage01Id owner; /* native CutscenePlayer that owns these concrete actions */
     bool stored_wait,waiting,can_send_lock,prepared,initialized,begun,exhausted,failed;
+    size_t required_spawn_action; /* valid only with nonzero marker */
+    MarvelStage01Id required_spawn_owner,required_spawn_marker;
 } MarvelNYCutProgram;
 typedef struct MarvelNYCutBuffers {
     MarvelNYCutCast *casts;
@@ -38,6 +40,11 @@ typedef struct MarvelNYCutView {
     bool active,animation_finished,can_do,animated_actor_class;
     float position[3],alpha;
     uint8_t anim_rgba[4];
+    /* Affirm only when actor is the actual currently bound room object of
+     * this cast in the active owning Scene, retained for original use and
+     * not a preview or retired identity. position is the original Cast
+     * Position result, not a fresh world read or replacement coordinate. */
+    bool current_room_actor_binding;
 } MarvelNYCutView;
 typedef struct MarvelNYCutCurve {
     float position[3],end_offset,evaluated_y;
@@ -99,6 +106,19 @@ typedef struct MarvelNYCutOps {
  * content is launched and unsupported variants fail. Caller owns slices. */
 bool marvel_ny_cut_program_read(MarvelCookedBytes,const MarvelNYCutBuffers *,MarvelNYCutProgram *,
                                  MarvelCookedActionIssue *);
+/* Opt in only for the actual in-room Stage01 Intro program decoded from that
+ * owner's retained typed action asset, before Cutscene Init. Use the same
+ * existing room_intro/first_cast_target IDs from Stage01 bind_hooks. These
+ * are the real owning IntroCutscene and Player0Spawn CutsceneNode of that
+ * room incarnation, not row ordinals or the ordinary PlayerSpawner.
+ * Refusal of canonical preparation is not permission to run this program
+ * with generic fallbacks. The reached action still uses the authentic
+ * Scene-present decision and original get_cast before PlayerCast resolve;
+ * the marker view must name the same current actor with its actual cast
+ * Position result. Caller retains room, source arrays and owners through
+ * the original visit. No gameplay or spawn is certified by preparation. */
+bool marvel_ny_cut_require_stage01_first_spawn(MarvelNYCutProgram *,
+    MarvelStage01Id room_intro,MarvelStage01Id first_cast_target);
 bool marvel_ny_cut_program_init(MarvelNYCutProgram *,const MarvelNYCutOps *,MarvelStage01Id owner);
 bool marvel_ny_cut_program_reset(MarvelNYCutProgram *,const MarvelNYCutOps *);
 bool marvel_ny_cut_program_stop(MarvelNYCutProgram *,const MarvelNYCutOps *,bool send_unlock);

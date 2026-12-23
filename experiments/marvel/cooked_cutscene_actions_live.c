@@ -113,9 +113,31 @@ static const MarvelNYCutCast *lookup(const MarvelNYCutProgram *p,MarvelCookedGui
     for(size_t i=0;i<p->cast_count;++i) if(eq(p->casts[i].authored.id,id)) return p->casts+i;
     return NULL;
 }
+bool marvel_ny_cut_require_stage01_first_spawn(MarvelNYCutProgram *p,MarvelStage01Id room_intro,
+                                               MarvelStage01Id first_cast_target)
+{
+    if(!p||!p->prepared||p->initialized||p->failed||p->required_spawn_marker) return false;
+    if(!room_intro||!first_cast_target||room_intro==first_cast_target) return fail(p);
+    for(size_t i=0;i<p->action_count;++i) {
+        const MarvelCookedCutsceneAction *a=&p->actions[i].authored;
+        if(a->kind!=MARVEL_COOKED_CUT_SPAWN_PLAYER) continue;
+        const MarvelNYCutCast *caster=lookup(p,a->base_cast);
+        const MarvelNYCutCast *target=lookup(p,a->u.place.target_cast);
+        if(!caster||caster->authored.kind!=MARVEL_COOKED_CAST_PLAYER||caster->authored.player_id!=0||
+           !target||target->authored.kind!=MARVEL_COOKED_CAST_GAME_OBJECT||
+           !marvel_cooked_string_equals(target->authored.game_object_name,"Player0Spawn"))
+            return fail(p);
+        p->required_spawn_action=i;
+        p->required_spawn_owner=room_intro;
+        p->required_spawn_marker=first_cast_target;
+        return true;
+    }
+    return fail(p);
+}
 bool marvel_ny_cut_program_init(MarvelNYCutProgram *p,const MarvelNYCutOps *o,MarvelStage01Id owner)
 {
-    if(!p||p->failed||!p->prepared||p->initialized||!owner||!valid_ops(o)) return false;
+    if(!p||p->failed||!p->prepared||p->initialized||!owner||!valid_ops(o)||
+       (p->required_spawn_marker&&p->required_spawn_owner!=owner)) return false;
     p->owner=owner;
     for(size_t i=0;i<p->cast_count;++i) {
         MarvelNYCutCast *c=p->casts+i;
@@ -195,8 +217,12 @@ static bool do_start(MarvelNYCutProgram *p,const MarvelNYCutOps *o,size_t index,
         if(!active_scene) return true;
         const float *point=a->u.place.position;
         target=lookup(p,a->u.place.target_cast);
+        const bool required=p->required_spawn_marker&&p->required_spawn_action==index;
+        if(required&&(!target||!target->instance)) return false;
         if(target){
             if(!view(o,target->instance,&position)) return false;
+            if(required&&(!position.current_room_actor_binding||position.actor!=p->required_spawn_marker))
+                return false;
             point=position.position;
         }
         if(!c) {

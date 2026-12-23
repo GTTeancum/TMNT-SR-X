@@ -1,4 +1,5 @@
 #include "cooked_playfield_read.h"
+#include "marvel_world_floor_index.h"
 #include <limits.h>
 #include <math.h>
 
@@ -221,63 +222,37 @@ bool marvel_cooked_heightmap(const MarvelCookedTileLayer *l,MarvelCookedMaskOfTi
 }
 
 
-static bool i4_float(float x)
-{
-    return isfinite(x)&&(double)x>=(double)INT32_MIN&&(double)x<=(double)INT32_MAX;
-}
-
-static int clamp_index(int64_t a,int maximum)
-{
-    if (a<0) return 0;
-    if (a>maximum) return maximum;
-    return (int)a;
-}
-
 static bool query_ready(const MarvelCookedTileLayer *l,const MarvelCookedHeight *rows,size_t count)
 {
     return l&&rows&&l->tile_scale>0&&l->width>0&&l->height>0&&
            count==(size_t)l->width*(size_t)l->height;
 }
 
+static bool cooked_floor_flags(const void *opaque, size_t slot, uint32_t *out)
+{
+    const MarvelCookedHeight *rows = opaque;
+    *out = rows[slot].flag;
+    return true;
+}
+
 bool marvel_cooked_get_height(const MarvelCookedTileLayer *l,const MarvelCookedHeight *rows,
                               size_t count,float wx,float wy,MarvelCookedHeight *out)
 {
-    if (!out||!query_ready(l,rows,count)||!i4_float(wx)) return false;
-    const float inverse_y=(float)((int32_t)l->height*l->tile_scale)-wy;
-    if (!i4_float(inverse_y)) return false;
-    const int x=clamp_index((int32_t)wx/l->tile_scale,l->width-1);
-    const int y=clamp_index((int64_t)l->height-(int32_t)inverse_y/l->tile_scale,l->height-1);
-    size_t slot=(size_t)y*(size_t)l->width+(size_t)x;
-    if (y<l->height-1) {
-        const float ax=(float)((int32_t)x*l->tile_scale),scale=(float)l->tile_scale;
-        uint32_t flag=rows[slot].flag;
-        float from_y,delta_y;
-        bool slope_up=false;
-        if (flag&4096u) {
-            from_y=(float)((int32_t)y*l->tile_scale);
-            delta_y=(from_y+scale)-from_y;
-            slope_up=true;
-        } else if (flag&8192u) {
-            from_y=(float)((int32_t)(y+1)*l->tile_scale);
-            delta_y=(from_y-scale)-from_y;
-        } else {
-            *out=rows[slot];
-            return true;
-        }
-        const float delta_x=(ax+scale)-ax;
-        const volatile float xstep=((wy-from_y)/delta_y)*delta_x;
-        const float cross=xstep+ax;
-        if (slope_up?cross>=wx:cross<=wx) slot+=(size_t)l->width;
-    }
+    size_t slot;
+    if (!out || !query_ready(l,rows,count) ||
+        !marvel_world_floor_index(l->width, l->height, l->tile_scale,
+                                  wx, wy, cooked_floor_flags, rows, &slot))
+        return false;
     *out=rows[slot];
     return true;
 }
+
 bool marvel_cooked_get_screen_height(const MarvelCookedTileLayer *l,const MarvelCookedHeight *rows,
                                      size_t count,float sx,float sy,float *out)
 {
     if (!out||!query_ready(l,rows,count)) return false;
     const float xf=sx/(float)l->tile_scale,yf=sy/(float)l->tile_scale;
-    if (!i4_float(xf)||!i4_float(yf)) return false;
+    if (!marvel_floor_i4_float(xf)||!marvel_floor_i4_float(yf)) return false;
     const int32_t x=(int32_t)xf,y=(int32_t)yf;
     *out=(x<0||y<0||x>=l->width||y>=l->height)?0.0f:
          (float)rows[(size_t)y*(size_t)l->width+(size_t)x].screen_space_height;
