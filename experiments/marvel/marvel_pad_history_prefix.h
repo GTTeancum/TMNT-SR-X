@@ -41,4 +41,21 @@ typedef struct {
  * No retry or fallback after INCOMPLETE. No physical/provider binding. */
 MarvelPadHistoryResult marvel_pad_history_prefix(const MarvelPadHistoryOps *, unsigned slot);
 
+typedef struct MarvelPadHistoryActivePair {
+    unsigned slot; /* original InputManager slot, not physical controller ID */
+    MarvelPadHistoryValue old_value, current_value;
+} MarvelPadHistoryActivePair;
+
+/* One original prefix, not a second visit. Only the actual enabled active
+ * continuation publishes the two captured value copies that really went
+ * into the Old and Current stores; all other results leave out untouched.
+ * For this opt-in path the owner retains both immutable captured values
+ * independently through publication and the caller's original use, not one
+ * reused mutable temporary. Output is disjoint from all original cells,
+ * ops and provider storage. These are store operands, not a new read or
+ * proof of later cell contents, prior connected pad identity, accepted
+ * physical chronology, remaining Tick effects or an effective press. */
+MarvelPadHistoryResult marvel_pad_history_prefix_observe_active(
+    const MarvelPadHistoryOps *,unsigned slot,MarvelPadHistoryActivePair *out);
+
 #endif
