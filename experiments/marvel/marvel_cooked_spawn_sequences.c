@@ -38,7 +38,8 @@ static bool field(MarvelCookedReader*r,MarvelCookedSpawnSequences*o,const char*n
  case 'a':f.kind=MARVEL_SPAWN_ATTACK;if(!tag(r,TAG("AttackID"))||!marvel_cooked_guid(r,&f.value.guid[0])||!marvel_cooked_guid(r,&f.value.guid[1]))return false;break;
  case 'r':f.kind=MARVEL_SPAWN_RGBA;if(!marvel_cooked_read_bytes(r,4,&b))return false;memcpy(f.value.rgba,b.data,4);break;
  default:return false;}
- o->fields[o->field_count++]=f;return true;
+ if(o->fields)o->fields[o->field_count]=f;
+ o->field_count++;return true;
 }
 static bool action(MarvelCookedReader*r,MarvelCookedSpawnSequences*o){
  if(o->action_count>=o->action_capacity)return false;
@@ -48,23 +49,34 @@ static bool action(MarvelCookedReader*r,MarvelCookedSpawnSequences*o){
   int32_t n;if(!marvel_cooked_i32(r,&n)||n<0||n>65535)return false;
   for(int32_t j=0;j<n;j++)if(!field(r,o,"Steps.Color",'r',(unsigned)j)||!field(r,o,"Steps.Duration",'f',(unsigned)j))return false;
  }else if(!field(r,o,s->fields[i],k,0))return false;}
- a.accepted=(MarvelCookedBytes){r->bytes.data+start,r->at-start};a.field_count=o->field_count-a.first_field;o->actions[o->action_count++]=a;return true;
+ a.accepted=(MarvelCookedBytes){r->bytes.data+start,r->at-start};a.field_count=o->field_count-a.first_field;if(o->actions)o->actions[o->action_count]=a;
+ o->action_count++;return true;
 }
-bool marvel_cooked_spawn_sequences_read(MarvelCookedBytes b,MarvelCookedSpawnSequences*o){
- if(!o||!o->rows||!o->actions||!o->fields||o->row_count||o->action_count||o->field_count||o->source.data)return false;
+static bool parse(MarvelCookedBytes b,MarvelCookedSpawnSequences*o){
+ if(!o||o->row_count||o->action_count||o->field_count||o->source.data)return false;
  MarvelCookedReader r={.bytes=b};int32_t n;if(!tag(&r,TAG("SpawnSequenceList"))||!marvel_cooked_i32(&r,&n)||n<0||(size_t)n>o->row_capacity)goto fail;
  for(int32_t i=0;i<n;i++){
   size_t start=r.at;int32_t count;MarvelSpawnSequenceSource s={.first_action=o->action_count};
   if(!tag(&r,TAG("SpawnSequence"))||!marvel_cooked_i32(&r,&count)||count<0||(size_t)count>o->action_capacity-o->action_count)goto fail;
   for(int32_t j=0;j<count;j++)if(!action(&r,o))goto fail;
   if(!marvel_cooked_guid(&r,&s.id)||!marvel_cooked_string(&r,&s.name))goto fail;
-  s.action_count=(size_t)count;s.accepted=(MarvelCookedBytes){b.data+start,r.at-start};o->rows[o->row_count++]=s;
+  s.action_count=(size_t)count;s.accepted=(MarvelCookedBytes){b.data+start,r.at-start};if(o->rows)o->rows[o->row_count]=s;
+  o->row_count++;
  }
  if(r.at!=b.size)goto fail;
  o->source=b;return true;
 fail:o->row_count=o->action_count=o->field_count=0;return false;
 }
-const MarvelSpawnSequenceSource*marvel_cooked_spawn_sequence_find(const MarvelCookedSpawnSequences*o,const MarvelCookedGuid*g){
+bool marvel_cooked_spawn_sequence_catalog_extent(MarvelCookedBytes b,size_t*r,size_t*a,size_t*f){
+ if(!r||!a||!f)return false;
+ MarvelCookedSpawnSequences o={.row_capacity=SIZE_MAX,.action_capacity=SIZE_MAX,.field_capacity=SIZE_MAX};
+ if(!parse(b,&o))return false;
+ *r=o.row_count;*a=o.action_count;*f=o.field_count;return true;
+}
+bool marvel_cooked_spawn_sequence_catalog_read(MarvelCookedBytes b,MarvelCookedSpawnSequences*o){
+ return o&&o->rows&&o->actions&&o->fields&&parse(b,o);
+}
+const MarvelSpawnSequenceSource*marvel_cooked_spawn_sequence_catalog_find(const MarvelCookedSpawnSequences*o,const MarvelCookedGuid*g){
  if(!o||!o->source.data||!g)return NULL;
  for(size_t i=0;i<o->row_count;i++)if(!memcmp(&o->rows[i].id,g,sizeof*g))return o->rows+i;
  return NULL;

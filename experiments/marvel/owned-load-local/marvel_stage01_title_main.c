@@ -87,7 +87,9 @@ int main(void)
 #ifdef MARVEL_POPUP_VISUAL_GATE_BUILD
     /* Separate actual source legal VISUAL projection only; do not call
      * source user-flow acceptance, mutate SaveGame, or dispatch inputs. */
+    marvel_smoke_record[40]=0x50555031u; /* PUP1 live pending */
     MarvelCookedBytes manifest={0};popup=calloc(1,sizeof *popup);
+    if(popup)popup->guest_progress=&marvel_smoke_record[42];
     bool projected=popup&&popup_manifest(&manifest)&&marvel_stage01_popup_native_draw(popup,draw,manifest);
     marvel_smoke_record[40]=0x50555031u; /* PUP1 */
     marvel_smoke_record[41]=projected?1u:2u;

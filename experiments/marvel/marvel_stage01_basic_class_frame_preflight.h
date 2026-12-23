@@ -1,0 +1,47 @@
+#ifndef MARVEL_STAGE01_BASIC_CLASS_FRAME_PREFLIGHT_H
+#define MARVEL_STAGE01_BASIC_CLASS_FRAME_PREFLIGHT_H
+#include "marvel_stage01_native_stage_preflight.h"
+#include "marvel_stage01_native_resource_preflight.h"
+#include "marvel_stage01_direct_particle_preflight.h"
+#include "marvel_stage01_native_class_batch.h"
+#include "marvel_stage01_class_local_scope.h"
+#include "marvel_stage01_newspaper_product_owner.h"
+#include "marvel_level01_class_draw_receipts.h"
+#include "marvel_level01_scoped_basic_draw.h"
+#include "marvel_level01_source_class_rng.h"
+#include "marvel_original_audio_event_catalog.h"
+/* Authentic scoped 58 plain + 60 Basic + 3 direct ParticleFX native
+ * source Init/Reset in one actual native Scene, plus source Newspaper
+ * dynamic Spawn. Does not construct remaining source classes or publish
+ * actual product room/party/camera/frame session. */
+typedef struct MarvelStage01BasicClassFrameInput {
+    MarvelStage01NativeStagePreflight *stage;
+    const MarvelLevel01VisualPackage *visual;
+    size_t actual_level_extent;
+    const MarvelStage01NativeResourcePreflightProof *resources;
+    MarvelAttackFXRuntime *attack_fx;
+    MarvelStage01ParticlePoolPreflight *particles;
+    MarvelStage01DirectParticlePreflight *direct;
+    MarvelRetainedAnimOwner *animations; /* actual Newspaper animator source hash/native resource owner */
+    const MarvelOriginalAudioCatalog *audio;
+    MarvelCookedBytes newspaper_actor,newspaper_project;
+    void *asset_ctx;
+    bool (*owns_newspaper_asset)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
+    /* Complete actual additional detached global GUID/source template
+     * collision authority if other native source allocations hold GUIDs. */
+    bool (*read_other_source_guid)(void*,MarvelCookedGuid,bool*);
+    uint64_t *durable_serial;
+    C3D_RenderTarget *target;
+    /* Optional actual guest diagnostic progress words, stable readback. */
+    volatile uint32_t *progress;
+} MarvelStage01BasicClassFrameInput;
+typedef struct MarvelStage01BasicClassFrameRecord {
+    uint32_t step,plain,basics,particles,constructed,initialized,reset,dynamic,source_random_draws,basic_random_draws,
+        newspaper_pool_members,source_message18_links,plain_no_draw,pfx_empty_draw,shadow_posttick;
+    MarvelLevel01ScopedBasicDrawRecord draw;
+    char failure[128];
+    bool actual_class_lifecycle,accepted,retired;
+    void *pinned_failure; /* source allocation remains pinned if partial native transaction cannot retire safely */
+} MarvelStage01BasicClassFrameRecord;
+bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameRecord*,const MarvelStage01BasicClassFrameInput*);
+#endif

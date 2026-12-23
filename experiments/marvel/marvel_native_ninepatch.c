@@ -2,6 +2,9 @@
 #include <citro2d.h>
 #include <math.h>
 #include <limits.h>
+#include <float.h>
+#include <string.h>
+_Static_assert(sizeof(float)==sizeof(uint32_t)&&FLT_RADIX==2&&FLT_MANT_DIG==24&&FLT_MAX_EXP==128,"IEEE-754 binary32 native required");
 static bool emit(size_t x,size_t y,const int64_t*sx,const int64_t*sy,const int64_t*sw,const int64_t*sh,
  const float*dx,const float*dy,const int64_t*dw,const int64_t*dh,bool wrapped,MarvelNinePatchCellFn fn,void*u){
  MarvelNinePatchCell c={sx[x],sy[y],sw[x],sh[y],dx[x],dy[y],(float)dw[x],(float)dh[y],wrapped};
@@ -32,7 +35,13 @@ bool marvel_native_ninepatch_cells(size_t w,size_t h,const MarvelNinePatchSource
 }
 static float bounded(float x,float extent){
  if(x<0.0f)return 0.0f;
- if(x>=extent)return nextafterf(extent,0.0f);
+ if(x>=extent){
+  /* extent is positive finite >=1 from validated source pixel width.
+   * Exact IEEE-754 predecessor toward zero, equivalent to nextafterf.
+   * nxdk pdclib nextafterf is an assert-only stub. */
+  uint32_t bits;memcpy(&bits,&extent,sizeof bits);--bits;
+  memcpy(&extent,&bits,sizeof extent);return extent;
+ }
  return x;
 }
 bool marvel_native_point_clamp_spans(size_t extent,float src,float len,float dst,float dst_len,MarvelPointClampSpan out[3],size_t*n){

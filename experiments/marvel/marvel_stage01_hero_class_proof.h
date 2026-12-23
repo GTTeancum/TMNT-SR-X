@@ -35,6 +35,11 @@ typedef struct MarvelStage01HeroClassProof {
     uint64_t actual_menu_init_visits,actual_character_pool_visits;
     char failure[160];
     bool running,passed;
+    /* Optional externally visible guest diagnostic words:
+     * [0] exact proof phase, [1] actual pool count before body ctor,
+     * [2] last successfully reached materializer milestone,
+     * [3] low32 actual allocation generation. No synthetic pass. */
+    volatile uint32_t *diagnostic_progress;
 } MarvelStage01HeroClassProof;
 /* actual typed canonical loose source body already retained by Asset BodyOwner
  * in same real original global resource owner. Use class template ID

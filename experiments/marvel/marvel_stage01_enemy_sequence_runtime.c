@@ -1,0 +1,90 @@
+#include "marvel_stage01_enemy_sequence_runtime.h"
+#include <stdlib.h>
+#include <string.h>
+static bool fail(MarvelStage01EnemySequenceRuntime*r){if(r)r->failed=true;return false;}
+static bool source(void*ctx,MarvelCookedBytes k,MarvelCookedBytes b,uint64_t gen)
+{MarvelStage01EnemySequenceRuntime*r=ctx;return r&&!r->failed&&r->owns_source(r->source_ctx,k,b,gen);}
+static MarvelStage01CommonRuntimeActor*actual(MarvelStage01EnemySequenceRuntime*r,const SceneObject*b,uint64_t gen)
+{
+    if(!r||!r->prepared||r->failed||!b||!gen||b->kind!=OBJ_ENEMY||!b->initialized)return NULL;
+    MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(r->common,(const Character*)b);
+    return e&&e->eager&&e->character&&b==&e->character->obj&&e->eager->source&&
+       e->allocation_generation==gen&&e->common&&e->common->initialized&&e->common_ops.owns_actual_actor&&
+       e->common_ops.owns_actual_actor(e->common_ops.ctx,e->common)?e:NULL;
+}
+static bool owns_actor(void*ctx,const SceneObject*b,uint64_t gen)
+{return actual(ctx,b,gen)!=NULL;}
+static MarvelStage01EnemySequenceEntry* find(MarvelStage01EnemySequenceRuntime*r,const MarvelStage01LiveCharacter*a)
+{
+    if(!r||!a)return NULL;
+    for(size_t i=0;i<r->capacity;++i)if(r->entries[i].actor==a)return r->entries+i;
+    return NULL;
+}
+static bool owns_ids(void*ctx,const SceneObject*b,uint64_t gen,const MarvelCookedGuid*ids,size_t count)
+{
+    MarvelStage01EnemySequenceRuntime*r=ctx;MarvelStage01CommonRuntimeActor*e=actual(r,b,gen);
+    MarvelStage01EnemySequenceEntry*v=e?find(r,e->eager):NULL;
+    return v&&v->prepared&&v->actor_generation==gen&&v->local_attack_source_bound&&
+       v->source.count==count&&v->source.actor==e->eager->source&&v->local_attacks&&v->local_attacks->actor==e->eager&&
+       marvel_stage01_enemy_spawn_sequence_input_matches(&v->source)&&
+       (!count||(ids&&v->ids&&!memcmp(ids,v->ids,count*sizeof *ids)));
+}
+static bool invulnerable(void*ctx,SceneObject*b,uint64_t gen,bool value)
+{
+    MarvelStage01CommonRuntimeActor*e=actual(ctx,b,gen);
+    if(!e)return false;
+    /* Exact original DamageTaker.set_IsInvulnerable body is literal field
+     * store. Actual native common Character owns this same DamageTaker. */
+    e->character->isInvulnerable=value;return true;
+}
+bool marvel_stage01_enemy_sequence_prepare(MarvelStage01EnemySequenceRuntime*r,MarvelStage01CommonRuntime*c,
+    MarvelStage01EagerEnemyRuntime*enemies,MarvelCookedBytes raw,uint64_t generation,uint64_t*serial,
+    MarvelStage01EnemySequenceEntry*entries,size_t cap,void*ctx,bool(*owns_source)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t))
+{
+    if(!r||r->prepared||!c||!c->prepared||!enemies||!enemies->prepared||enemies->common!=c||
+       !serial||!entries||!cap||!ctx||!owns_source||generation!=c->settings.source_generation)return false;
+    for(size_t i=0;i<cap;++i)if(entries[i].actor||entries[i].ids||entries[i].prepared)return false;
+    r->common=c;r->enemies=enemies;r->entries=entries;r->capacity=cap;r->serial=serial;r->source_ctx=ctx;r->owns_source=owns_source;
+    r->source_ops=(MarvelNativeSpawnSequenceOps){r,source,owns_actor,owns_ids,invulnerable};
+    static const char key[]="SpawnSequences\\SpawnSequences";
+    if(!marvel_native_spawn_sequence_prepare(&r->source,&r->source_ops,(MarvelCookedBytes){(const uint8_t*)key,sizeof key-1},raw,generation,serial))return fail(r);
+    r->prepared=true;return true;
+}
+bool marvel_stage01_enemy_sequence_setup(MarvelStage01EnemySequenceRuntime*r,MarvelStage01SubtypeActor*s)
+{
+    if(!r||!r->prepared||r->failed||!s||!s->actor||!s->actor->source||!s->actor->join||find(r,s->actor))return fail(r);
+    MarvelStage01LiveCharacter*a=s->actor;
+    MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(r->common,&a->native.common);
+    if(!e||!actual(r,&a->native.common.obj,e->allocation_generation))return fail(r);
+    const MarvelStage01EnemyLocalAttacks*local=NULL;
+    for(size_t i=0;i<r->enemies->capacity;++i){
+        const MarvelStage01EagerEnemyEntry*v=r->enemies->entries+i;
+        if(v->actor==a&&v->allocation_generation==e->allocation_generation&&v->attacks.configured){local=&v->attacks;break;}
+    }
+    if(!local)return fail(r);
+    MarvelStage01EnemySequenceEntry*v=NULL;
+    for(size_t i=0;i<r->capacity;++i)if(!r->entries[i].actor){v=r->entries+i;break;}
+    if(!v)return fail(r);
+    const MarvelCookedRoleField*n=marvel_stage01_typed_scalar(a->room->plan->catalog,a->source,"Enemy","SpawnSequences");
+    if(!n||n->kind!=MARVEL_ROLE_LIST_COUNT||n->value.count>SIZE_MAX/sizeof(MarvelCookedGuid))return fail(r);
+    v->ids=n->value.count?calloc(n->value.count,sizeof *v->ids):NULL;
+    if(n->value.count&&!v->ids)return fail(r);
+    if(!marvel_stage01_enemy_spawn_sequence_input(a->room->plan->catalog,a->join->source_ordinal,v->ids,n->value.count,&v->source))return fail(r);
+    v->actor=a;v->actor_generation=e->allocation_generation;v->local_attacks=local;
+    /* Source local EnemyAttackID.set_Source stores actual Enemy/its local
+     * attack settings owner. The ID's lookup is not forced until reached. */
+    v->local_attack_source_bound=true;v->prepared=true;
+    return (marvel_native_spawn_sequence_create(&r->source,&a->native.common.obj,e->allocation_generation,v->ids,
+        v->source.count,r->serial,&v->player)&&marvel_native_spawn_sequence_player_live(&v->player))||fail(r);
+}
+const MarvelStage01EnemySequenceEntry*marvel_stage01_enemy_sequence_member(const MarvelStage01EnemySequenceRuntime*r,const MarvelStage01LiveCharacter*a)
+{
+    MarvelStage01EnemySequenceEntry*v=find((MarvelStage01EnemySequenceRuntime*)r,a);
+    return v&&v->prepared&&v->local_attack_source_bound&&marvel_native_spawn_sequence_player_live(&v->player)?v:NULL;
+}
+bool marvel_stage01_enemy_sequence_reset_reached(MarvelStage01EnemySequenceRuntime*r,MarvelStage01LiveCharacter*a,MarvelStage01EnemySequenceResetVisit visit)
+{
+    if(visit<MARVEL_SEQUENCE_RESET_JUST_SPAWNED||visit>MARVEL_SEQUENCE_RESET_SOURCE_MESSAGE)return false;
+    MarvelStage01EnemySequenceEntry*v=find(r,a);
+    return (v&&v->prepared&&v->local_attack_source_bound&&marvel_native_spawn_sequence_reset_initial(&v->player))||fail(r);
+}

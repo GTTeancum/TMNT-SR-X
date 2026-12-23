@@ -15,6 +15,8 @@ typedef struct MarvelPopupNativeDraw {
  Animator cursor;
  uint64_t serial;
  unsigned step,drawn_dialogs,drawn_boxes,drawn_labels,drawn_cursor,nonclear_pixels,rgba_checksum;
+ /* Optional diagnostic progress word, actual source milestones only. */
+ volatile uint32_t *guest_progress;
  bool accepted,failed;
 } MarvelPopupNativeDraw;
 /* Diagnostic-only actual source visual overlay, genuine prior title

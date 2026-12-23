@@ -25,7 +25,14 @@ static bool thread(void*u)
     return p&&p->running&&!p->passed&&p->phase>=MARVEL_HERO_CLASS_PROOF_SOURCE&&p->phase<=MARVEL_HERO_CLASS_PROOF_POOL;
 }
 static bool count(void*u,uint64_t id,size_t*out)
-{MarvelStage01HeroClassProof*p=u;return thread(p)&&marvel_source_hero_pool_count(&p->pool,id,out);}
+{
+    MarvelStage01HeroClassProof*p=u;
+    if(!thread(p)||!marvel_source_hero_pool_count(&p->pool,id,out))return false;
+    if(p->diagnostic_progress)p->diagnostic_progress[1]=(uint32_t)*out;
+    return true;
+}
+static void phase(MarvelStage01HeroClassProof*p,MarvelHeroClassProofPhase v)
+{p->phase=v;if(p->diagnostic_progress)p->diagnostic_progress[0]=(uint32_t)v;}
 static bool guid_elsewhere(void*u,MarvelCookedGuid id,bool*out)
 {
     MarvelStage01HeroClassProof*p=u;
@@ -46,7 +53,7 @@ static void actor_fault(void*u,MarvelStage01DetachedBody*b,const char*why)
 static void common_fault(void*u,const SceneObject*b,const char*why)
 {(void)b;reason(u,why);}
 static bool fail(MarvelStage01HeroClassProof*p,const char*why)
-{reason(p,why);p->phase=MARVEL_HERO_CLASS_PROOF_FAILED;p->running=false;return false;}
+{reason(p,why);phase(p,MARVEL_HERO_CLASS_PROOF_FAILED);p->running=false;return false;}
 bool marvel_stage01_hero_class_proof_run(MarvelStage01HeroClassProof*p,const MarvelStage01SourceAdmission*original,
     MarvelStage01BodyOwner*assets,MarvelParticleRuntimeOwner*particles,uint64_t character,uint64_t templ)
 {
@@ -54,29 +61,30 @@ bool marvel_stage01_hero_class_proof_run(MarvelStage01HeroClassProof*p,const Mar
        assets->players->count||gContextLoading)return false;
     const MarvelStage01BodyOwnerSlot*s=marvel_stage01_body_owner_find(assets,character,templ);
     if(!s)return false;
-    p->original=original;p->assets=assets;p->source_slot=s;p->running=true;p->phase=MARVEL_HERO_CLASS_PROOF_SOURCE;
+    p->original=original;p->assets=assets;p->source_slot=s;p->running=true;phase(p,MARVEL_HERO_CLASS_PROOF_SOURCE);
     MarvelCookedBytes eng=original->visits[MARVEL_SOURCE_ENGINE].decoded,game=original->visits[MARVEL_SOURCE_GAME].decoded;
     if(!scope(p,eng,game,assets->generation))return fail(p,"actual class-only global source scope");
-    p->bodies=(MarvelStage01NativeBodyOwner){p->body_storage,MARVEL_HERO_CLASS_PROOF_CAPACITY,&p->allocations,false};
+    p->bodies=(MarvelStage01NativeBodyOwner){.allocations=p->body_storage,.capacity=MARVEL_HERO_CLASS_PROOF_CAPACITY,
+        .allocation_serial=&p->allocations,.diagnostic_progress=p->diagnostic_progress?p->diagnostic_progress+2:NULL};
     p->context_hooks=(MarvelProductCommonHooks){.ctx=p,.fault=common_fault};
     if(!marvel_stage01_product_common_prepare_class_only(&p->product,eng,game,p,scope,&p->context_hooks,
         assets->attack_fx,particles,assets->animations,p->common_storage,MARVEL_HERO_CLASS_PROOF_CAPACITY,
         &p->allocations,p->message_links,256))return fail(p,"actual detached class common owner");
-    p->phase=MARVEL_HERO_CLASS_PROOF_COMMON;
+    phase(p,MARVEL_HERO_CLASS_PROOF_COMMON);
     p->hero_hooks=(MarvelSourceHeroRuntimeHooks){.ctx=p,.read_pool_count=count,.guid_exists_elsewhere=guid_elsewhere,.fault=actor_fault};
     if(!marvel_source_hero_runtime_prepare(&p->runtime,&p->product,&p->bodies,NULL,assets->players,
         &p->hero_hooks,p->runtime_storage,MARVEL_HERO_CLASS_PROOF_CAPACITY,&p->guids)||
        !marvel_source_hero_pool_prepare(&p->pool,&p->runtime,assets,p->pool_template_storage,2,
         p->pool_body_storage,MARVEL_HERO_CLASS_PROOF_CAPACITY,p,thread))return fail(p,"actual class-only hero runtime");
-    p->phase=MARVEL_HERO_CLASS_PROOF_RUNTIME;
+    phase(p,MARVEL_HERO_CLASS_PROOF_RUNTIME);
     if(!marvel_source_hero_pool_add_template(&p->pool,character,templ))return fail(p,"actual source retained hero template plan");
-    p->phase=MARVEL_HERO_CLASS_PROOF_TEMPLATE;
+    phase(p,MARVEL_HERO_CLASS_PROOF_TEMPLATE);
     const uint64_t menu_start=assets->grab_menu->init_visits;
     const uint64_t regen_start=assets->attack_fx->character_add_visits;
     if(!marvel_source_hero_pool_enter(&p->pool))return fail(p,"actual original class pool lock");
     bool ok=marvel_source_hero_pool_grow(&p->pool,templ,MARVEL_HERO_CLASS_PROOF_CAPACITY,true,false);
     if(!marvel_source_hero_pool_leave(&p->pool)||!ok)return fail(p,"actual original detached hero AddPool/Init");
-    p->phase=MARVEL_HERO_CLASS_PROOF_POOL;
+    phase(p,MARVEL_HERO_CLASS_PROOF_POOL);
     p->actual_menu_init_visits=assets->grab_menu->init_visits-menu_start;
     p->actual_character_pool_visits=assets->attack_fx->character_add_visits-regen_start;
     for(size_t i=0;i<MARVEL_HERO_CLASS_PROOF_CAPACITY;i++){
@@ -105,5 +113,5 @@ bool marvel_stage01_hero_class_proof_run(MarvelStage01HeroClassProof*p,const Mar
        p->product.collision_invalidation_disabled||p->product.class_global_content||p->pool.lock_depth||assets->players->count||
        p->actual_menu_init_visits!=MARVEL_HERO_CLASS_PROOF_CAPACITY||p->actual_character_pool_visits!=MARVEL_HERO_CLASS_PROOF_CAPACITY)
         return fail(p,"actual detached pool completed original global visits");
-    p->phase=MARVEL_HERO_CLASS_PROOF_COMPLETE;p->passed=true;p->running=false;return true;
+    phase(p,MARVEL_HERO_CLASS_PROOF_COMPLETE);p->passed=true;p->running=false;return true;
 }

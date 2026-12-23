@@ -9,6 +9,7 @@ typedef struct MarvelCookedSpawnSequences {MarvelCookedBytes source;MarvelSpawnS
 /* Strict original complete SpawnSequenceList #545 + sequence #539 + all
  * concrete source action readers. No enum coercion, unknown tag rejection,
  * retain exact source occurrence and typed field values. No runtime action. */
-bool marvel_cooked_spawn_sequences_read(MarvelCookedBytes,MarvelCookedSpawnSequences*);
-const MarvelSpawnSequenceSource*marvel_cooked_spawn_sequence_find(const MarvelCookedSpawnSequences*,const MarvelCookedGuid*);
+bool marvel_cooked_spawn_sequence_catalog_extent(MarvelCookedBytes,size_t *rows,size_t *actions,size_t *fields);
+bool marvel_cooked_spawn_sequence_catalog_read(MarvelCookedBytes,MarvelCookedSpawnSequences*);
+const MarvelSpawnSequenceSource*marvel_cooked_spawn_sequence_catalog_find(const MarvelCookedSpawnSequences*,const MarvelCookedGuid*);
 #endif
