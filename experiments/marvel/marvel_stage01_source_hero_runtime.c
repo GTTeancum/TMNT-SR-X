@@ -321,9 +321,19 @@ static bool actor_visit(void*u,MarvelStage01DetachedBody*b,Scene*s,MarvelStage01
          * settings, flying DoubleTapTrackAction.Reset and heavy/block fields
          * maintained by original controller/subclass owner. */
         return external_visit(r,b,s,visit,dt,sender,msg,param);
-    case MARVEL_NATIVE_BODY_RESET_GRAB_DETECTION:
-        if(!param||!r->hooks->source_grab_detection||!r->hooks->source_grab_detection(r->hooks->ctx,b,param,&e->grab_detection))return false;
-        b->common.source_grab_detection_damage=&e->grab_detection;return true;
+    case MARVEL_NATIVE_BODY_RESET_GRAB_DETECTION:{
+        const MarvelNativeAttackOwner*a=marvel_attack_fx_runtime_attack_owner(r->product->common.fx);
+        const AttackStats*row=NULL;size_t ordinal=SIZE_MAX;
+        static const uint8_t key[]="PlayerGrabDetection";
+        /* Materializer just executed actual AttackList.GetAttack/Init and
+         * passed its exact native row. Peek confirms same source lineage
+         * without replaying the source getter effects. Original
+         * DamageInfoEx zero-damage branch has no dynamic bonus call. */
+        if(!param||!a||!r->damage_counter||!r->damage_process_generation||
+           !marvel_native_attack_owner_peek_named(a,(MarvelCookedBytes){key,sizeof key-1},&ordinal,&row)||
+           row!=param||!marvel_grab_detection_damage_generate(&e->grab_detection,a,ordinal,row,&b->player.c.obj,
+               r->damage_counter,r->damage_process_generation))return false;
+        b->common.source_grab_detection_damage=&e->grab_detection;return true;}
     case MARVEL_NATIVE_BODY_RESET_BEFORE_COMBAT_RING:
         e->team_swap_target=NULL;e->team_swap_timer=0;return true; /* original setter #9435(null) */
     case MARVEL_NATIVE_BODY_RESET_AFTER_PLAYER_ANIMS:
@@ -400,4 +410,11 @@ bool marvel_source_hero_runtime_prepare(MarvelSourceHeroRuntime*r,MarvelStage01P
         .predicate=predicate,.visit=locomotion,.read_direction=direction,.update_flying_movement=flying,
         .read_sprint_direction=sprint_direction,.read_movement_factor=movement_factor};
     return true;
+}
+
+bool marvel_source_hero_runtime_bind_damage_counter(MarvelSourceHeroRuntime*r,MarvelOriginalDamageCounter*c,uint64_t process)
+{
+    if(!r||!r->prepared||r->failed||r->damage_counter||!c||!c->initialized||!process||
+        c->process_generation!=process||r->product->class_only)return false;
+    r->damage_counter=c;r->damage_process_generation=process;return true;
 }

@@ -18,20 +18,35 @@ typedef struct MarvelNativeFontPage {
  size_t first_tile,tile_count;
  bool source_registered;
 } MarvelNativeFontPage;
+typedef struct MarvelNativeFontSourceAuthority {
+ void *ctx;
+ /* Actual immutable source ContentManager/file owner, retained source key
+  * and accepted decoded/raw SHA identity. Must not simply echo hash input.
+  * Allows verified temporary source buffers to be freed rather than hold
+  * all original decoded fonts and raw texture pages in 64MiB memory. */
+ bool (*still_owns)(void *,const char *exact_source_key,const uint8_t sha[32],bool decoded,uint64_t generation);
+} MarvelNativeFontSourceAuthority;
+typedef struct MarvelCompactFontGlyph {
+ uint16_t code;
+ int16_t fields[17];
+} MarvelCompactFontGlyph;
 typedef struct MarvelNativePagedFont {
  MarvelCookedBytes font_list_source,font_source;
  MarvelOriginalFontList font_list;
  MarvelCookedBytes *font_paths;
  MarvelOriginalGameFont source;
  MarvelOriginalFontGlyph *glyphs;
+ MarvelCompactFontGlyph *compact;
  int32_t *glyph_index;
- char *font_key;
+ char *font_key,*owned_texture_prefix;
+ uint8_t list_sha[32],font_sha[32];
+ const MarvelNativeFontSourceAuthority *source_authority;
  MarvelNativeFontPage *pages;
  MarvelOriginalFontPage *source_pages;
  MarvelNativeFontTile *tiles;
  size_t font_index,page_count,tile_count,resident_bytes,cache_budget;
  uint64_t source_generation,resource,lease,clock;
- bool prepared,source_init_complete,frame_open;
+ bool prepared,source_init_complete,frame_open,source_geometry_qualified,streamed;
 } MarvelNativePagedFont;
 /* Exact original source FontList row and actual full typed font
  * glyphs. Generated private manifest binds original page hashes and all
@@ -40,6 +55,12 @@ bool marvel_native_paged_font_prepare(MarvelNativePagedFont *,MarvelCookedBytes 
     MarvelCookedBytes decoded_font_list,MarvelCookedBytes decoded_font,uint64_t actual_source_generation,size_t cache_budget);
 /* Actual original page source bytes from user content resolver (raw
  * compressed zxnb, source SHA from independently accepted converter). */
+/* Before releasing caller-owned decoded font source buffer, authenticate
+ * immutable original source owner and switch to streamed page registration.
+ * FontList small original source remains retained by actual manager. */
+bool marvel_native_paged_font_enable_streamed(MarvelNativePagedFont *,const MarvelNativeFontSourceAuthority *);
+bool marvel_native_paged_font_register_page_streamed(MarvelNativePagedFont *,size_t page,MarvelCookedBytes temporary_raw_original_page);
+bool marvel_native_paged_font_compact_source(MarvelNativePagedFont *);
 bool marvel_native_paged_font_register_page(MarvelNativePagedFont *,size_t page,MarvelCookedBytes raw_original_page);
 /* Source page closure only; does not qualify native residency/Init. */
 bool marvel_native_paged_font_source_closure(MarvelNativePagedFont *);
@@ -48,6 +69,11 @@ bool marvel_native_paged_font_source_closure(MarvelNativePagedFont *);
  * load lazily from this complete source-backed native owner. */
 bool marvel_native_paged_font_init(MarvelNativePagedFont *);
 bool marvel_native_paged_font_live(const MarvelNativePagedFont *);
+/* Value form supports compact source backing without a mutable global
+ * scratch pointer. Legacy pointer lookup exists only while expanded. */
+/* Exact ordinal source metadata with no GPU readiness claim. */
+bool marvel_native_paged_font_source_glyph_at(const MarvelNativePagedFont *,size_t ordinal,MarvelOriginalFontGlyph *);
+bool marvel_native_paged_font_glyph_read(const MarvelNativePagedFont *,int32_t source_code,MarvelOriginalFontGlyph *);
 const MarvelOriginalFontGlyph *marvel_native_paged_font_glyph(const MarvelNativePagedFont *,int32_t source_code);
 /* Source MeasureString single-glyph geometry; caller supplies actual
  * source from-baseline option. No fabricated controller draw width. */

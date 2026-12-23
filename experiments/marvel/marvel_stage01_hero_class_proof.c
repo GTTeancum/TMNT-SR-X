@@ -6,7 +6,8 @@ static bool same(MarvelCookedGuid a,MarvelCookedGuid b){return !memcmp(a.identit
 static bool scope(const void*u,MarvelCookedBytes eng,MarvelCookedBytes game,uint64_t gen)
 {
     const MarvelStage01HeroClassProof*p=u;
-    if(!p||!p->running||p->passed||!p->original||!p->assets||!p->source_slot||
+    if(!p||(!p->running&&!(p->passed&&p->phase==MARVEL_HERO_CLASS_PROOF_COMPLETE))||
+        !p->original||!p->assets||!p->source_slot||
         !p->assets->players||p->assets->players->count||p->assets->players->failed||
         !p->assets->players->catalog||!p->assets->players->catalog->sealed||
         !p->original->admitted||p->original->status!=MARVEL_SOURCE_ADMITTED||

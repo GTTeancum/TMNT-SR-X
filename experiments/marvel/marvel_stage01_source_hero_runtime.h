@@ -7,6 +7,7 @@
 #include "marvel_stage01_hero_web_components.h"
 #include "marvel_source_identity_time.h"
 #include "marvel_stage01_source_registry.h"
+#include "marvel_grab_detection_damage_info.h"
 typedef struct MarvelSourceHeroRuntime MarvelSourceHeroRuntime;
 typedef struct MarvelSourceHeroRuntimeEntry {
     MarvelStage01DetachedBody *body;
@@ -16,7 +17,7 @@ typedef struct MarvelSourceHeroRuntimeEntry {
     const MarvelStage01FixedHealth *health_stat;
     MarvelSourceHeroTrail trail;
     MarvelSourceWebComponents web;
-    DamageInfo grab_detection;
+    MarvelGrabDetectionDamageInfo grab_detection;
     bool allocated,pending,registered,reloadable,ctor_done,subclass_initialized,failed;
     float team_swap_timer;
     SceneObject *team_swap_target,*creator;
@@ -43,7 +44,6 @@ typedef struct MarvelSourceHeroRuntimeHooks {
     bool (*flying_movement)(void *,MarvelStage01DetachedBody *,float,bool,float);
     bool (*source_actor_visit)(void *,MarvelStage01DetachedBody *,Scene *,MarvelStage01BodyActorVisit,float,SceneObject *,int,const void *);
     bool (*source_subclass_init)(void *,MarvelStage01DetachedBody *);
-    bool (*source_grab_detection)(void *,MarvelStage01DetachedBody *,const AttackStats *,DamageInfo *);
     bool (*source_late_state)(void *,MarvelStage01DetachedBody *,Scene *,uint8_t,int,float);
     bool (*owns_late_state)(void *,MarvelStage01BodyClass,unsigned);
     bool (*source_show_slow)(void *,MarvelStage01DetachedBody *);
@@ -61,12 +61,17 @@ struct MarvelSourceHeroRuntime {
     MarvelStage01NativeFirstLiveOps first_ops;
     MarvelHeroInitialOps initial_ops;
     MarvelStage01FirstLiveSettings first_settings;
+    MarvelOriginalDamageCounter *damage_counter;
+    uint64_t damage_process_generation;
     MarvelSourceHeroRuntimeEntry *entries;size_t capacity;
     bool prepared,failed;
 };
 bool marvel_source_hero_runtime_prepare(MarvelSourceHeroRuntime *,MarvelStage01ProductCommonOwner *,
     MarvelStage01NativeBodyOwner *,MarvelStage01SourceRegistry *,MarvelSourcePlayerManager *,
     const MarvelSourceHeroRuntimeHooks *,MarvelSourceHeroRuntimeEntry *,size_t,uint64_t *guid_serial);
+/* Actual shared source process counter initialized once outside the
+ * room/hero lifetime. No per-actor or per-scene counter reset. */
+bool marvel_source_hero_runtime_bind_damage_counter(MarvelSourceHeroRuntime *,MarvelOriginalDamageCounter *,uint64_t);
 bool marvel_source_hero_runtime_guid_exists(void *,MarvelCookedGuid,bool *);
 MarvelSourceHeroRuntimeEntry *marvel_source_hero_runtime_entry(MarvelSourceHeroRuntime *,MarvelStage01DetachedBody *);
 #endif

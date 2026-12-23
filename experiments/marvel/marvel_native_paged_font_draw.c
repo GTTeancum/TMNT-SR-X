@@ -29,8 +29,8 @@ bool marvel_native_paged_font_draw_glyph(MarvelNativePagedFont*o,int32_t code,in
     !isfinite(s->x)||!isfinite(s->y)||!isfinite(s->scale)||s->scale<=0||!isfinite(s->depth))return false;
  if(code==32||code==160){*advance=o->source.space_size*s->scale;return true;}
  if(code==10)return false; /* line transition belongs original text walker */
- const MarvelOriginalFontGlyph*g=marvel_native_paged_font_glyph(o,code);
- if(!g)return false;
+ MarvelOriginalFontGlyph value;if(!marvel_native_paged_font_glyph_read(o,code,&value))return false;
+ const MarvelOriginalFontGlyph*g=&value;
  Draw d={o,s->x,s->y+g->offset_y*s->scale,s->scale,s->depth,s->outline};
  C2D_SetTintMode(C2D_TintMult);
  bool ok=true;

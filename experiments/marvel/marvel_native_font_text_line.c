@@ -29,8 +29,8 @@ bool marvel_native_font_measure_line(MarvelNativePagedFont*o,MarvelCookedBytes l
  MarvelNativeFontLineMeasure m={0};bool ok=true;
  for(size_t i=0;i<t.count;i++){
   int32_t c=t.chars[i];if(c==32||c==160){m.width+=o->source.space_size;continue;}
-  const MarvelOriginalFontGlyph*g=marvel_native_paged_font_glyph(o,c);
-  if(!g){ok=false;break;}
+  MarvelOriginalFontGlyph value;if(!marvel_native_paged_font_glyph_read(o,c,&value)){ok=false;break;}
+  const MarvelOriginalFontGlyph*g=&value;
   m.width+=g->zone[2]+((i+1<t.count||next)?o->source.spacing+g->kerning:0);
   float h=(float)(baseline?-g->offset_y:g->zone[3]);if(h>m.height)m.height=h;
  }
