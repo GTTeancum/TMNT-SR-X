@@ -1,0 +1,210 @@
+--- a/source/viewers.h
++++ b/source/viewers.h
+@@ -105,7 +105,7 @@
+ typedef struct {
+     AttackList attacks;
+     uint64_t stage_data, catalog_generation, context, ticket;
+-    uint64_t participant, attack_generation;
++    uint64_t participant, attack_generation, settings_generation;
+     int difficulty, authored_stage_index;
+ } GameRunProductLaunchView;
+ typedef struct {
+@@ -118,6 +118,13 @@
+     /* Actual product globals, graphics, audio and controller session Init.
+      * Failure unwinds via release_original_launch; no stock paths. */
+     bool (*prepare_original_session)(void*, C3D_RenderTarget*, const GameRunProductLaunchView*);
++    /* Verify actual original Engine/Game/Scene settings source lease and
++     * explicit product version's settings disposition against this exact
++     * admitted Level allocation. Return only the qualified common native
++     * projection. All non-equivalent fields stay under original typed
++     * owners, not inferred stock defaults. Caller retains the owner. */
++    bool (*read_original_common_settings)(void*,const GameRunProductLaunchView*,
++        const void* admittedLevel,size_t admittedBytes,const LvlSettings**);
+     /* Exact authored typed camera row and the adopted native Stage camera
+      * position/identity, not a stock camera lookup/default coordinate. */
+     bool (*read_original_camera_seed)(void*, const GameRunProductLaunchView*,
+--- a/source/game.c
++++ b/source/game.c
+@@ -719,7 +719,12 @@
+ // by the stages before could fail to hold it in one piece (the stage then played with no level). NULL if it can't be
+ // read; *exists: whether the file's there.
+ static size_t gReadLevelSize; // (the last readLevel's file size)
+-static void* readLevel(const char* path, bool* exists)
++/* Distinct original product wire. No stock v16 alias. Shared source
++ * package writer may already publish this constant in its format header. */
++#ifndef LVL_VERSION_MARVEL
++#define LVL_VERSION_MARVEL 0x4D000011u
++#endif
++static void* readLevelVersion(const char* path, bool* exists,uint32_t version)
+ {
+ 	size_t size;
+ 	LvlHeader* lh = dataReadFileLinear(path, &size);
+@@ -737,11 +742,16 @@
+ 		size = ok ? full : 0;
+ 	}
+ 	gReadLevelSize = size;
+-	if (lh && (size < sizeof(*lh) || lh->magic != LVL_MAGIC || lh->version != LVL_VERSION)) {
++	if (lh && (size < sizeof(*lh) || lh->magic != LVL_MAGIC || lh->version != version)) {
+ 		linearFree(lh);
+ 		lh = NULL;
+ 	}
+ 	return lh;
++}
++
++static void* readLevel(const char* path, bool* exists)
++{
++    return readLevelVersion(path,exists,LVL_VERSION);
+ }
+ 
+ static void levelFree(Level* L)
+@@ -1092,11 +1102,22 @@
+ 
+ // The level file's settings and classes; with `objects`, also its objects, joining the scene in the game's
+ // order, and its pools. Returns false (with the path that failed) when an animation set can't be read.
+-static bool levelLoad(Level* L, void* blob, bool objects, Scene* scenes, const AttackList* attacks, const char** failed,
+-                      const GameRunProductLevelHooks* lifecycle, void* productCtx)
++static bool levelLoadWithSettings(Level* L, void* blob, bool objects, Scene* scenes, const AttackList* attacks, const char** failed,
++                      const GameRunProductLevelHooks* lifecycle, void* productCtx,
++                      const LvlSettings* productSettings)
+ {
+ 	const bool productActors = lifecycle && lifecycle->admit_camera_actor;
+ 	bool productCameraSeen = false;
++    /* Product settings are supplied only by the verified original
++     * source owner. Stock and product file versions cannot alias. */
++    const LvlHeader* h=blob;
++    if (!h || h->magic!=LVL_MAGIC ||
++        (productActors ? (h->version!=LVL_VERSION_MARVEL || h->settingsOffset ||
++            h->playerClassCount || !productSettings) :
++            (h->version!=LVL_VERSION || productSettings))) {
++        *failed="(unqualified native Level/settings version)";
++        return false;
++    }
+ 	if (productActors && !objects) {
+ 		*failed = "(product requires actual Level objects)";
+ 		return false;
+@@ -1111,8 +1132,13 @@
+ 		*failed = "(product lifecycle requires genuine sole room)";
+ 		return false;
+ 	}
+-	L->classes = (const LvlPlayerClass*)(lvl + lh->playerClassesOffset);
+-	gSettings = *(const LvlSettings*)(lvl + lh->settingsOffset);
++    if (productActors) {
++        L->classes=NULL; /* actual character classes belong to global source owner */
++        gSettings=*productSettings; /* qualified common projection, NEVER file offset */
++    } else {
++	    L->classes = (const LvlPlayerClass*)(lvl + lh->playerClassesOffset);
++	    gSettings = *(const LvlSettings*)(lvl + lh->settingsOffset);
++    }
+ 	if (!productActors)
+ 		flashBuildSettingsAnims();
+ 	if (!objects)
+@@ -1933,6 +1959,13 @@
+ 
+ // A player's sheets (with `coop`, the How To Play's, its co-op moves' and radical mode's animations too, packed apart
+ // from the others), and what it draws besides itself, in its palette row
++/* Stock/legacy caller has no original product global lease. */
++static bool levelLoad(Level* L,void* blob,bool objects,Scene* scenes,const AttackList* attacks,const char** failed,
++    const GameRunProductLevelHooks* lifecycle,void* productCtx)
++{
++    return levelLoadWithSettings(L,blob,objects,scenes,attacks,failed,lifecycle,productCtx,NULL);
++}
++
+ static void preloadPlayer(Level* L, Scene* scene, const Player* pl, const AnimSet* playerSet, bool coop)
+ {
+ 	const int row = coopPalette(pl);
+@@ -5428,7 +5461,7 @@
+ 	unsigned room;
+ } ProductStageRead;
+ 
+-static bool productRoomTableBounded(const void* blob, size_t size)
++static bool productRoomTableBoundedVersion(const void* blob, size_t size,uint32_t version)
+ {
+ 	if (!blob || size < sizeof(LvlHeader) ||
+ 	    (uintptr_t)blob % _Alignof(LvlHeader))
+@@ -5436,7 +5469,7 @@
+ 	const LvlHeader* h = blob;
+ 	const size_t offset = h->roomsOffset;
+ 	const size_t count = h->roomCount;
+-	if (h->magic != LVL_MAGIC || h->version != LVL_VERSION ||
++	if (h->magic != LVL_MAGIC || h->version != version ||
+ 	    !count || count > LEVEL_MAX_ROOMS || offset < sizeof(*h) ||
+ 	    offset > size || (uintptr_t)blob % _Alignof(LvlRoom) || offset % _Alignof(LvlRoom) ||
+ 	    count > (size - offset) / sizeof(LvlRoom))
+@@ -5449,6 +5482,11 @@
+ 	return true;
+ }
+ 
++static bool productRoomTableBounded(const void* blob,size_t size)
++{
++    return productRoomTableBoundedVersion(blob,size,LVL_VERSION);
++}
++
+ static bool productAdmitStage(void* opaque, const char* path, const uint8_t* data, size_t size)
+ {
+ 	const ProductStageRead* room = opaque;
+@@ -5475,7 +5513,8 @@
+         !lifecycle->construct_original_actor || !lifecycle->prepare_level_actors ||
+         !lifecycle->run_original_room_lifecycle || !lifecycle->publish_adopted ||
+         !session || !session->acquire_original_launch || !session->still_owns_launch ||
+-        !session->qualify_room_selection || !session->prepare_original_session || !session->read_original_camera_seed ||
++        !session->qualify_room_selection || !session->prepare_original_session ||
++        !session->read_original_common_settings || !session->read_original_camera_seed ||
+         !session->bind_original_participants || !session->run_original_session ||
+         !session->release_original_launch)
+         return false;
+@@ -5486,6 +5525,8 @@
+     bool decode=false,stageRead=false,success=false,selectionAttempted=false;
+     bool copiesChanged=false,globalsChanged=false;
+     const bool oldStory=gStory,oldLoading=gContextLoading;
++    const LvlSettings oldSettings=gSettings;
++    const LvlSettings* sourceSettings=NULL;
+     const int oldDifficulty=gDifficulty;
+     const __typeof__(gContextSkips) oldSkips=gContextSkips;
+     const __typeof__(gPickupStoryFound) oldFound=gPickupStoryFound;
+@@ -5497,7 +5538,7 @@
+     Scene* scene=&gScenes[0];
+     if (!session->acquire_original_launch(session->ctx,story,&launch) ||
+         !launch.stage_data || !launch.catalog_generation || !launch.context || !launch.ticket ||
+-        !launch.participant || !launch.attack_generation || !launch.attacks.attacks ||
++        !launch.participant || !launch.attack_generation || !launch.settings_generation || !launch.attacks.attacks ||
+         launch.attacks.count<=0 || launch.difficulty<0 || launch.difficulty>2 ||
+         launch.authored_stage_index<=0 || story->stage!=launch.authored_stage_index ||
+         !session->still_owns_launch(session->ctx,&launch))
+@@ -5518,11 +5559,17 @@
+      * settings-only fallback. The genuine package owner verifies both reads. */
+     setLevelCopies("");
+     copiesChanged=true;
+-    blob=readLevel(selectedKey,NULL);
++    blob=readLevelVersion(selectedKey,NULL,LVL_VERSION_MARVEL);
+     bytes=blob?gReadLevelSize:0;
+-    if (!blob || !productRoomTableBounded(blob,bytes) ||
++    if (!blob || !productRoomTableBoundedVersion(blob,bytes,LVL_VERSION_MARVEL) ||
+         ((const LvlHeader*)blob)->roomCount!=1 ||
+-        !admitLevel(admitCtx,selectedKey,blob,bytes))
++        ((const LvlHeader*)blob)->settingsOffset ||
++        ((const LvlHeader*)blob)->playerClassCount ||
++        ((const LvlHeader*)blob)->stringsOffset<sizeof(LvlHeader) ||
++        ((const LvlHeader*)blob)->stringsOffset>=bytes ||
++        !admitLevel(admitCtx,selectedKey,blob,bytes) ||
++        !session->read_original_common_settings(session->ctx,&launch,blob,bytes,&sourceSettings) ||
++        !sourceSettings || !session->still_owns_launch(session->ctx,&launch))
+         goto retire;
+     const LvlHeader* lh=blob;
+     const LvlRoom* room=(const LvlRoom*)((const uint8_t*)blob+lh->roomsOffset);
+@@ -5559,7 +5606,7 @@
+      * legacy gameSpawnPlayer or inferred TMNT party membership. */
+     if (!lifecycle->prepare_adopted_room(admitCtx,blob,bytes,0,room->stagePath,stage,stageBytes,scene) ||
+         !session->still_owns_launch(session->ctx,&launch) ||
+-        !levelLoad(&gLevel,blob,true,gScenes,&launch.attacks,&failure,lifecycle,admitCtx) ||
++        !levelLoadWithSettings(&gLevel,blob,true,gScenes,&launch.attacks,&failure,lifecycle,admitCtx,sourceSettings) ||
+         gLevel.blob!=blob || (const void*)gLevel.lh!=blob || gLevel.roomCount!=1 ||
+         !session->still_owns_launch(session->ctx,&launch) ||
+         !session->bind_original_participants(session->ctx,&launch,&gLevel,scene) ||
+@@ -5587,6 +5634,7 @@
+     if (blob) linearFree(blob);
+     if (copiesChanged) setLevelCopies("");
+     if (globalsChanged) {
++        gSettings=oldSettings;
+         gContextLoading=oldLoading;
+         gContextSkips=oldSkips;
+         gStory=oldStory;
