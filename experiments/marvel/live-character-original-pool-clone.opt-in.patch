@@ -1,0 +1,135 @@
+--- a/experiments/marvel/marvel_stage01_live_factory.c
++++ b/experiments/marvel/marvel_stage01_live_factory.c
+@@ -12,15 +12,24 @@
+ }
+ static bool live(const MarvelStage01LiveCharacter *a)
+ {
+-    return a&&!a->failed&&a->admitted&&a->scene&&a->join&&a->ops&&a->ops->owns_actual&&
+-        a->native.common.obj.index>=0&&a->native.common.obj.index<a->scene->objectCount&&
+-        a->scene->objects[a->native.common.obj.index]==&a->native.common.obj&&a->ops->owns_actual(a->ops->ctx,a);
++    if(!a||a->failed||!a->scene||!a->join||!a->ops||!a->ops->owns_actual)return false;
++    if(a->pool_allocated&&(!a->pool_proof||!a->pool_proof->owns_original_allocation||
++       !a->pool_proof->owns_original_allocation(a->pool_proof->ctx,a)||!a->native.common.obj.pooled))return false;
++    if(a->admitted){
++        if(a->native.common.obj.index<0||a->native.common.obj.index>=a->scene->objectCount||
++           a->scene->objects[a->native.common.obj.index]!=&a->native.common.obj)return false;
++    }else if(!a->pool_allocated||a->native.common.obj.index!=-1)return false;
++    return a->ops->owns_actual(a->ops->ctx,a);
+ }
+ bool marvel_stage01_live_character_matches(const MarvelStage01LiveCharacter *a,const SceneObject *o)
+ {
+-    return live(a)&&o==&a->native.common.obj&&o->kind==a->join->native_kind&&
++    return live(a)&&a->admitted&&o==&a->native.common.obj&&o->kind==a->join->native_kind&&
+         a->base.character==&a->native.common&&a->base.input==&a->input&&a->base.bound;
+ }
++bool marvel_stage01_live_character_pool_matches(const MarvelStage01LiveCharacter *a)
++{
++    return live(a)&&a->pool_allocated&&a->base.bound&&a->base.character==&a->native.common&&a->base.input==&a->input;
++}
+ static void reset(SceneObject *o,Scene *s)
+ {
+     MarvelStage01LiveCharacter *a=(MarvelStage01LiveCharacter *)o;
+@@ -59,10 +68,14 @@
+     if(!live(a)||a->scene!=s||!a->initialized||!a->ops->message(a->ops->ctx,a,sender,msg,param))fail(a);
+ }
+ static const ObjectVT class_vt={.reset=reset,.postReset=post_reset,.preTick=pre,.tick=tick,.postTick=post,.message=message};
+-bool marvel_stage01_live_character_construct(MarvelStage01LiveCharacter *a,MarvelStage01RoomOwner *room,
+-    const MarvelStage01ActorJoin *j,const LvlObject *row,const MarvelStage01LiveCharacterOps *ops,SceneObject **out)
+-{
+-    if(!a||a->admitted||a->failed||!room||!room->scene||room->scene->started||!j||!row||!out||
++static bool construct(MarvelStage01LiveCharacter *a,MarvelStage01RoomOwner *room,
++    const MarvelStage01ActorJoin *j,const LvlObject *row,const MarvelStage01LiveCharacterOps *ops,SceneObject **out,
++    const MarvelStage01LiveCharacterPoolProof *pool,MarvelCookedGuid instance,const char *name)
++{
++    static const uint8_t zero_guid[16]={0};
++    if(!a||a->admitted||a->pool_allocated||a->failed||!room||!room->scene||(!pool&&room->scene->started)||!j||!row||!out||
++       (pool&&(!pool->ctx||!pool->owns_original_allocation||!name||!name[0]||
++          !memcmp(instance.identity,zero_guid,16)||!memcmp(instance.identity,j->source_guid.identity,16)))||
+        !ops||!ops->ctx||!ops->prepare_actual||!ops->owns_actual||!ops->before_init||!ops->after_init||
+        !ops->before_reset||!ops->after_reset||!ops->after_post_reset||!ops->pre_tick||!ops->tick||!ops->post_tick||!ops->message||!ops->fault||
+        j->source_ordinal>=room->plan->catalog->object_count||row->kind!=LVL_OBJ_OTHER||row->data!=-1||
+@@ -79,16 +92,24 @@
+         if(!marvel_stage01_gameplay_role_source(catalog,j->source_ordinal,&proof)||!proof.character.accepted)return false;
+     }
+     a->room=room;a->scene=room->scene;a->join=j;a->source=source;a->native_row=row;a->ops=ops;a->fields=a->wire.source;
++    a->pool_proof=pool;a->pool_allocated=pool!=NULL;a->instance_guid=pool?instance:j->source_guid;
++    a->instance_name=pool?name:row->name;
+     Character *c=character(a);
+     CharClass *cls=j->native_kind==OBJ_ENEMY?&a->native.enemy.cls:&a->native.breakable.cls;
+-    c->obj=(SceneObject){.vt=&class_vt,.kind=j->native_kind,.name=row->name,.startActive=row->startActive,
++    c->obj=(SceneObject){.vt=&class_vt,.kind=j->native_kind,.name=a->instance_name,.startActive=row->startActive,.pooled=pool!=NULL,.index=-1,
+         .active=row->startActive,.pos={row->pos[0],row->pos[1],row->pos[2]},.initialPos={row->pos[0],row->pos[1],row->pos[2]}};
+-    c->scene=a->scene;c->cls=cls;c->className=row->type;
++    c->scene=pool?NULL:a->scene;c->cls=cls;c->className=row->type;
+     if(!ops->prepare_actual(ops->ctx,a)||!a->common_ops||!c->cvt||c->obj.initialized||
+        a->input.effective_class!=cls||a->input.animated!=&a->animated||a->input.fields!=&a->fields||
+-       !a->input.class_owner||a->animated.prefix.id.identity[0]!=source->common.id.identity[0]||
+-       memcmp(a->animated.prefix.id.identity,source->common.id.identity,16)||
+-       c->obj.vt!=&class_vt||c->obj.kind!=j->native_kind||c->cls!=cls)return fail(a);
++       !a->input.class_owner||
++       memcmp(a->animated.prefix.id.identity,a->instance_guid.identity,16)||
++       c->obj.vt!=&class_vt||c->obj.kind!=j->native_kind||c->cls!=cls||
++       c->obj.pooled!=(pool!=NULL)||c->obj.name!=a->instance_name)return fail(a);
++    if(pool){
++        if(c->obj.index!=-1||!pool->owns_original_allocation(pool->ctx,a)||
++           !marvel_stage01_common_actor_bind(&a->base,c,&a->input,a->common_ops)||!live(a))return fail(a);
++        *out=&c->obj;return true;
++    }
+     Scene *s=a->scene;
+     if(s->objectCount>=SCENE_MAX_OBJECTS||s->levelCount>=SCENE_MAX_OBJECTS)return fail(a);
+     int n=s->objectCount,l=s->levelCount;
+@@ -97,6 +118,19 @@
+     if(!a->admitted||!marvel_stage01_common_actor_bind(&a->base,c,&a->input,a->common_ops)||!live(a))return fail(a);
+     *out=&c->obj;return true;
+ }
++bool marvel_stage01_live_character_construct(MarvelStage01LiveCharacter *a,MarvelStage01RoomOwner *room,
++    const MarvelStage01ActorJoin *j,const LvlObject *row,const MarvelStage01LiveCharacterOps *ops,SceneObject **out)
++{
++    return construct(a,room,j,row,ops,out,NULL,(MarvelCookedGuid){0},NULL);
++}
++bool marvel_stage01_live_character_construct_pool(MarvelStage01LiveCharacter *a,MarvelStage01RoomOwner *room,
++    const MarvelStage01ActorJoin *j,const LvlObject *row,const MarvelStage01LiveCharacterOps *ops,
++    const MarvelStage01LiveCharacterPoolProof *proof,MarvelCookedGuid instance,const char *name)
++{
++    SceneObject *out=NULL;
++    return proof&&construct(a,room,j,row,ops,&out,proof,instance,name)&&out==&a->native.common.obj&&
++           !a->admitted&&a->pool_allocated;
++}
+ bool marvel_stage01_live_character_init(MarvelStage01LiveCharacter *a)
+ {
+     if(!live(a)||a->initialized||a->native.common.obj.initialized||
+--- a/experiments/marvel/marvel_stage01_live_factory.h
++++ b/experiments/marvel/marvel_stage01_live_factory.h
+@@ -7,6 +7,10 @@
+ #include "enemy.h"
+ #include "breakable.h"
+ typedef struct MarvelStage01LiveCharacter MarvelStage01LiveCharacter;
++typedef struct MarvelStage01LiveCharacterPoolProof {
++    void *ctx;
++    bool (*owns_original_allocation)(void *,const MarvelStage01LiveCharacter *);
++} MarvelStage01LiveCharacterPoolProof;
+ typedef struct MarvelStage01LiveCharacterOps {
+     void *ctx;
+     /* Genuine selected source actor input, Asset source class resource
+@@ -47,10 +51,20 @@
+     const MarvelStage01TypedActor *source;
+     const LvlObject *native_row;
+     Scene *scene;
+-    bool admitted,initialized,reset_done,post_reset_done,failed;
++    const MarvelStage01LiveCharacterPoolProof *pool_proof;
++    MarvelCookedGuid instance_guid; /* source template GUID stays immutable */
++    const char *instance_name;
++    bool pool_allocated,admitted,initialized,reset_done,post_reset_done,failed;
+ };
+ bool marvel_stage01_live_character_construct(MarvelStage01LiveCharacter *,MarvelStage01RoomOwner *,
+     const MarvelStage01ActorJoin *,const LvlObject *,const MarvelStage01LiveCharacterOps *,SceneObject **);
++/* Original SceneInstance pool clones exact source template into distinct
++ * detached native storage. New source GUID/name before virtual Init,
++ * no SceneAdd until actual SpawnObject. */
++bool marvel_stage01_live_character_construct_pool(MarvelStage01LiveCharacter *,MarvelStage01RoomOwner *,
++    const MarvelStage01ActorJoin *,const LvlObject *,const MarvelStage01LiveCharacterOps *,
++    const MarvelStage01LiveCharacterPoolProof *,MarvelCookedGuid,const char *);
++bool marvel_stage01_live_character_pool_matches(const MarvelStage01LiveCharacter *);
+ bool marvel_stage01_live_character_init(MarvelStage01LiveCharacter *);
+ bool marvel_stage01_live_character_matches(const MarvelStage01LiveCharacter *,const SceneObject *);
+ #endif

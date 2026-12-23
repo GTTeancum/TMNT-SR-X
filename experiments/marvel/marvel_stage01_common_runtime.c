@@ -101,6 +101,13 @@ static bool source_owned(const MarvelStage01CommonRuntimeActor*e)
             e->character!=&a->native.common||e->common!=&a->base||
             e->source_generation!=r->room_generation||!e->class_ops||!e->class_ops->owns_class||
             !e->class_ops->owns_class(e->class_ops->ctx,e))return false;
+        /* Actual source detached SceneInstance clones have independent
+         * original allocation proof and GUID. Template source remains
+         * immutable; do not invent native Scene membership until spawn. */
+        if(a->pool_allocated&&(!a->pool_proof||!a->pool_proof->owns_original_allocation||
+            !a->pool_proof->owns_original_allocation(a->pool_proof->ctx,a)||!e->character->obj.pooled))return false;
+        if(a->pool_allocated&&!a->admitted&&
+            (e->character->obj.index!=-1||e->character->scene))return false;
         /* Actual eager scene shell/native append before CommonActor.Bind. */
         if(a->admitted) {
             uint64_t life;
@@ -168,7 +175,7 @@ static bool visibility_group(void*u,const MarvelStage01NativeAnimatedBase*a,bool
         if(!e->eager)return false; /* actual source dynamic pooled membership owner needed if such group exists */
         if(g->first_member>catalog->member_count||g->member_count>catalog->member_count-g->first_member)return false;
         for(size_t k=0;k<g->member_count;k++)
-            if(!memcmp(catalog->members[g->first_member+k].identity,e->eager->source->common.id.identity,16)){
+            if(!memcmp(catalog->members[g->first_member+k].identity,e->eager->instance_guid.identity,16)){
                 *v=true;return true;
             }
     }
@@ -242,8 +249,10 @@ static bool sector(void*u,float*x,float*y){MarvelStage01CommonRuntimeActor*e=u;*
 static bool source_gate(MarvelStage01CommonRuntimeActor*e,bool*v)
 {
     MarvelCommonContext c;if(!source_owned(e)||!context(e->runtime,&c))return false;
-    if(!c.active_scene||e->character->scene!=c.active_scene||e->character->obj.disposed)return false;
-    *v=!c.scene_messages_disabled&&!c.editor;return true;
+    /* Exact Animator2d.ProcessAnimationMessages #16902: active scene is
+     * optional; if present read its global disable flag. No actor Scene
+     * membership or Disposed predicate here (message receiver may add one). */
+    *v=(!c.active_scene||!c.scene_messages_disabled)&&!c.editor;return true;
 }
 static bool main_gate(void*u,const MarvelStage01NativeAnimatedBase*a,bool*v)
 {return owns_animated(u,a)&&source_gate(u,v);}
@@ -565,6 +574,9 @@ bool marvel_stage01_common_runtime_prepare_eager(MarvelStage01CommonRuntime*r,Ma
         .source_lease=e->primary->lease,.allocation_generation=e->allocation_generation,.prefix=a->source->common,
         .animator_key=key,.anim_data=&e->primary->base,.orientation=orient->value.intv[0],
         .enable_messages_on_start=start->value.flag,.reenable_messages_on_play=reenable->value.flag,.face_right_on_start=right->value.flag};
+    a->animated.prefix.id=a->instance_guid;
+    if(!a->instance_name)return fail(e,"original named source actor instance");
+    a->animated.prefix.name=bytes(a->instance_name);
     memcpy(a->animated.rgba,rgba->value.rgba,4);memcpy(a->animated.audibility_zone,zone->value.intv,sizeof a->animated.audibility_zone);
     a->input=(MarvelStage01NativeCommonActorInput){.animated=&a->animated,.fields=&a->fields,.effective_class=c->cls,
         .equipment=e->equipment?&e->equipment->base:NULL,.class_owner=input->extras.original_class_owner,

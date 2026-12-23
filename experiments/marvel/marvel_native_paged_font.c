@@ -67,11 +67,16 @@ bool marvel_native_paged_font_prepare(MarvelNativePagedFont*o,MarvelCookedBytes 
  uint8_t*seen=calloc(8192,1);
  if(!o->font_paths||!o->glyphs||!o->glyph_index||!seen){free(seen);goto fail;}
  if(!marvel_original_font_list_read(list,o->font_paths,4096,&o->font_list)||
-    !equal(o->font_list.paths[0],o->font_key)||
     !marvel_original_game_font_read(font,o->glyphs,glyphs,seen,&o->source)){
     free(seen);goto fail;
  }
  free(seen);
+ bool found=false;
+ for(size_t i=0;i<o->font_list.count;i++)if(equal(o->font_list.paths[i],o->font_key)){
+  if(found)goto fail;
+  o->font_index=i;found=true;
+ }
+ if(!found)goto fail;
  if(o->source.glyph_count!=glyphs||o->source.texture_count!=pages||
     (uint32_t)o->source.font_size!=font_size||(uint32_t)o->source.space_size!=space)goto fail;
  for(size_t i=0;i<65536;i++)o->glyph_index[i]=-1;

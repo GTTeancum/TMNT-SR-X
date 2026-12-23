@@ -71,13 +71,15 @@ def readback_t3x(path,expected):
     if not np.array_equal(actual,expected):
         raise ValueError("native unswizzle pixel mismatch")
     return dict(sha256=sha(b),bytes=len(b),decoded_bytes=raw_size,width=w,height=h,format=0)
-def convert(content,dest,receipt,tex3ds,stock_tools):
+def convert(content,dest,receipt,tex3ds,stock_tools,font_index=0):
     sys.path.insert(0,str(Path(stock_tools).resolve()));import xnb
     root,dest,receipt=map(lambda p:Path(p).resolve(),(content,dest,receipt))
     dest.mkdir(parents=True,exist_ok=False)
     if receipt.exists():raise ValueError("receipt already exists")
     font_list=source_bytes(root/"Global/Fonts.zpbn")
-    paths=parse_font_list(font_list);font_path=resolved(root,paths[0],".zpbn")
+    paths=parse_font_list(font_list)
+    if not 0<=font_index<len(paths):raise ValueError("source FontList index out of range")
+    font_path=resolved(root,paths[font_index],".zpbn")
     font=source_bytes(font_path);glyphs,spacing,size,space,prefix,count=parse_font(font)
     rows=[];prefix_text=prefix.decode("utf-8").replace("\\","/")
     with tempfile.TemporaryDirectory() as td:
@@ -106,11 +108,12 @@ def convert(content,dest,receipt,tex3ds,stock_tools):
                                source_pixel_sha256=sha(tile[:sh,:sw].tobytes()))
                     page_row["slices"].append(row)
             rows.append(page_row);print("Verified all native slice pixels for page",page,flush=True)
-    out=dict(source_font_list_sha256=sha(font_list),source_font_key=paths[0].decode(),
+    out=dict(source_font_list_sha256=sha(font_list),source_font_key=paths[font_index].decode(),source_font_index=font_index,
              source_font_decoded_sha256=sha(font),glyph_count=len(glyphs),spacing=spacing,size=size,space=space,
              page_count=count,slice_size=TILE,pages=rows,native_live_backing=False)
     receipt.write_text(json.dumps(out,indent=2)+"\n");return out
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("content_root","private_romfs","private_receipt","tex3ds","stock_tools"):p.add_argument(k,type=Path)
-    a=p.parse_args();convert(a.content_root,a.private_romfs,a.private_receipt,a.tex3ds,a.stock_tools)
+    p.add_argument("--font-index",type=int,default=0)
+    a=p.parse_args();convert(a.content_root,a.private_romfs,a.private_receipt,a.tex3ds,a.stock_tools,a.font_index)

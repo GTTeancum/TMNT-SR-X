@@ -29,11 +29,11 @@ typedef struct MarvelNativePagedFont {
  MarvelNativeFontPage *pages;
  MarvelOriginalFontPage *source_pages;
  MarvelNativeFontTile *tiles;
- size_t page_count,tile_count,resident_bytes,cache_budget;
+ size_t font_index,page_count,tile_count,resident_bytes,cache_budget;
  uint64_t source_generation,resource,lease,clock;
  bool prepared,source_init_complete,frame_open;
 } MarvelNativePagedFont;
-/* Exact original default source FontList row0 and actual full typed font
+/* Exact original source FontList row and actual full typed font
  * glyphs. Generated private manifest binds original page hashes and all
  * verified native slices. No stock TFNT substitution or glyph subset. */
 bool marvel_native_paged_font_prepare(MarvelNativePagedFont *,MarvelCookedBytes manifest,
