@@ -8,7 +8,7 @@ typedef struct MarvelHeroClassSourceRecord {
     MarvelHeroClassOwnedFile owned;
 } MarvelHeroClassSourceRecord;
 typedef struct {
-    uint64_t generation,serial;
+    uint64_t generation,serial,verified_folder_generation;
     MarvelHeroClassSourceRecord records[32];
     MarvelHeroClassOwnedFile folder[MARVEL_HERO_CLASS_CHARACTER_ROWS];
     size_t count,folder_count;
@@ -20,7 +20,7 @@ typedef struct {
     char path[512];
     uint32_t step;
     volatile uint32_t *guest_progress; /* optional diagnostic milestone words: step, actual typed folder count */
-    bool prepared,passed;
+    bool folder_verified,prepared,passed;
 } MarvelStage01HeroClassLoadPreflight;
 /* Actual XISO folder enumeration, original loose Nova class (not user
  * hero selection), strict typed source assets and independent native

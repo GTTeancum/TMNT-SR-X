@@ -1,8 +1,8 @@
 #ifndef MARVEL_STAGE01_BASIC_CLASS_FRAME_PREFLIGHT_H
 #define MARVEL_STAGE01_BASIC_CLASS_FRAME_PREFLIGHT_H
-#include "marvel_stage01_native_stage_preflight.h"
-#include "marvel_stage01_native_resource_preflight.h"
-#include "marvel_stage01_direct_particle_preflight.h"
+#include "owned-load-local/marvel_stage01_native_stage_preflight.h"
+#include "owned-load-local/marvel_stage01_native_resource_preflight.h"
+#include "owned-load-local/marvel_stage01_direct_particle_preflight.h"
 #include "marvel_stage01_native_class_batch.h"
 #include "marvel_stage01_class_local_scope.h"
 #include "marvel_stage01_newspaper_product_owner.h"
@@ -27,8 +27,10 @@ typedef struct MarvelStage01BasicClassFrameInput {
     MarvelCookedBytes newspaper_actor,newspaper_project;
     void *asset_ctx;
     bool (*owns_newspaper_asset)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
-    /* Complete actual additional detached global GUID/source template
-     * collision authority if other native source allocations hold GUIDs. */
+    /* Optional additional actual detached GUID collision authority. Source
+     * GameObject2d.Register indexes only attached Scene; independent prior
+     * detached class proofs with no actual GUID owner do not invent IDs.
+     * This driver separately checks actual scoped Newspaper detached IDs. */
     bool (*read_other_source_guid)(void*,MarvelCookedGuid,bool*);
     uint64_t *durable_serial;
     C3D_RenderTarget *target;

@@ -31,7 +31,7 @@ static MarvelStage01HeroClassLoadPreflight *hero_class;
 #ifdef MARVEL_PARTICLE_POOL_GATE_BUILD
 #include "marvel_stage01_particle_pool_preflight.h"
 #endif
-#ifdef MARVEL_PLAIN_CLASS_GATE_BUILD
+#if defined(MARVEL_PLAIN_CLASS_GATE_BUILD)||defined(MARVEL_COMBINED_CLASS_GATE_BUILD)
 #include "marvel_stage01_audio_catalog_preflight.h"
 #ifndef MARVEL_AUDIO_CATALOG_SHA256_HEX
 #error Supply independently approved original named source audio catalog conversion receipt
@@ -39,6 +39,10 @@ static MarvelStage01HeroClassLoadPreflight *hero_class;
 #endif
 #ifdef MARVEL_VISUAL_PACKAGE_GATE_BUILD
 #include "marvel_stage01_visual_package_preflight.h"
+#ifdef MARVEL_COMBINED_CLASS_GATE_BUILD
+#include "marvel_stage01_basic_class_frame_preflight.h"
+#include "marvel_stage01_newspaper_resource_preflight.h"
+#endif
 #endif
 #endif
 #endif
@@ -142,10 +146,17 @@ static MarvelStage01DirectParticlePreflight direct_particle;
 static MarvelStage01VisualPackagePreflight visual_proof;
 #ifdef MARVEL_BASIC_SHELL_GATE_BUILD
 static MarvelStage01BasicShellPreflight basic_shell_proof;
-#ifdef MARVEL_PLAIN_CLASS_GATE_BUILD
+#if defined(MARVEL_PLAIN_CLASS_GATE_BUILD)||defined(MARVEL_COMBINED_CLASS_GATE_BUILD)
 static MarvelStage01AudioCatalogPreflight audio_catalog_proof;
-static MarvelStage01PlainClassPreflight plain_classes;
 static uint64_t audio_catalog_serial;
+#endif
+#ifdef MARVEL_PLAIN_CLASS_GATE_BUILD
+static MarvelStage01PlainClassPreflight plain_classes;
+#endif
+#ifdef MARVEL_COMBINED_CLASS_GATE_BUILD
+static MarvelStage01NewspaperResourcePreflight *newspaper_resources;
+static MarvelStage01BasicClassFrameRecord combined_classes;
+static uint64_t combined_serial;
 #endif
 #endif
 static uint64_t visual_serial;
@@ -160,9 +171,14 @@ volatile uint32_t marvel_smoke_record[PLAIN_CLASS_BASE+14u];
 #else
 #ifdef MARVEL_HERO_CLASS_GATE_BUILD
 #define HERO_CLASS_BASE PLAIN_CLASS_BASE
-volatile uint32_t marvel_smoke_record[HERO_CLASS_BASE+16u];
+volatile uint32_t marvel_smoke_record[HERO_CLASS_BASE+20u];
+#else
+#ifdef MARVEL_COMBINED_CLASS_GATE_BUILD
+#define COMBINED_CLASS_BASE PLAIN_CLASS_BASE
+volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+64u];
 #else
 volatile uint32_t marvel_smoke_record[PLAIN_CLASS_BASE];
+#endif
 #endif
 #endif
 #else
@@ -342,6 +358,46 @@ static bool record_stage_catalog(const MarvelStage01SourceAdmission *s)
 #endif
 #ifdef MARVEL_STATIC_ART_DRAW_GATE_BUILD
 static uint32_t float_word(float v) {uint32_t w; memcpy(&w,&v,sizeof w); return w;}
+#ifdef MARVEL_COMBINED_CLASS_GATE_BUILD
+static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*visual,const void*level,size_t extent)
+{
+    (void)owner;
+    const MarvelNativeAttackOwner*attack=marvel_attack_fx_runtime_attack_owner(fx_proof.runtime);
+    marvel_smoke_record[COMBINED_CLASS_BASE]=0x43424631u; /* CBF1 actual live pending */
+    if(!visual||visual->receipts.profile.header!=level||!attack||!attack->source_generation||!audio_catalog_proof.accepted||!art_proof.target)return false;
+    newspaper_resources=calloc(1,sizeof *newspaper_resources);
+    if(!newspaper_resources||!marvel_stage01_newspaper_resource_preflight(newspaper_resources,attack->source_generation)){
+        marvel_smoke_record[COMBINED_CLASS_BASE+1]=2;
+        marvel_smoke_record[COMBINED_CLASS_BASE+30]=newspaper_resources?newspaper_resources->step:0;
+        return false;
+    }
+    marvel_smoke_record[COMBINED_CLASS_BASE+30]=newspaper_resources->step;
+    static MarvelStage01BasicClassFrameInput in;
+    in=(MarvelStage01BasicClassFrameInput){.stage=&stage_art,.visual=visual,.actual_level_extent=extent,.resources=&resource_proof,
+        .attack_fx=fx_proof.runtime,.particles=&particle_proof,.direct=&direct_particle,.animations=&newspaper_resources->animations,
+        .audio=&audio_catalog_proof.catalog,.newspaper_actor=newspaper_resources->actor,.newspaper_project=newspaper_resources->project,
+        .asset_ctx=newspaper_resources,.owns_newspaper_asset=marvel_stage01_newspaper_resource_owns,
+        .durable_serial=&combined_serial,.target=art_proof.target,.progress=&marvel_smoke_record[COMBINED_CLASS_BASE+2]};
+    const bool ok=marvel_stage01_basic_class_frame_preflight(&combined_classes,&in);
+    const MarvelStage01BasicClassFrameRecord *c=&combined_classes;
+    volatile uint32_t *record=marvel_smoke_record+COMBINED_CLASS_BASE;
+    record[1]=ok?1u:2u;record[2]=c->step;record[4]=c->plain;record[5]=c->basics;record[6]=c->particles;
+    record[7]=c->constructed;record[8]=c->initialized;record[9]=c->reset;record[10]=c->dynamic;
+    record[11]=c->source_random_draws;record[12]=c->basic_random_draws;record[13]=c->newspaper_pool_members;
+    record[14]=c->source_message18_links;record[15]=c->plain_no_draw;record[16]=c->pfx_empty_draw;record[17]=c->shadow_posttick;
+    record[18]=c->draw.physical_basics;record[19]=c->draw.active_basics;record[20]=c->draw.drawn_basics;record[21]=c->draw.blob_rows;
+    record[22]=c->draw.flat_rows;record[23]=c->draw.other_rows;record[24]=c->draw.source_route_ordinal;
+    record[25]=c->draw.static_checksum;record[26]=c->draw.live_checksum;record[27]=c->draw.live_nonclear;
+    record[28]=c->actual_class_lifecycle;record[29]=c->retired;record[31]=0; /* not production mount */
+    for(unsigned j=0;j<32;j++)memcpy((void*)(record+32u+j),c->failure+4u*j,4);
+    /* If actual partial class scope cannot legally retire, the candidate
+     * visitor's exact TLVL, visual authority, original bytes and resources
+     * all must remain live. Stop diagnostic here without any frame/tick;
+     * host sees failure marker and captures actual native scanout. */
+    if(!ok&&c->pinned_failure){marvel_smoke_record[1]=SMOKE_BAD;for(;;)Sleep(250);}
+    return ok;
+}
+#endif
 static bool draw_art(const MarvelStage01SourceAdmission *s)
 {
     static const uint8_t key[]="Global/RenderPriorities";
@@ -356,9 +412,21 @@ static bool draw_art(const MarvelStage01SourceAdmission *s)
     visual_proof.basic_shell=&basic_shell_proof;
     visual_proof.native_resources=&resource_proof;
 #endif
-#ifdef MARVEL_PLAIN_CLASS_GATE_BUILD
+#if defined(MARVEL_PLAIN_CLASS_GATE_BUILD)||defined(MARVEL_COMBINED_CLASS_GATE_BUILD)
     const bool audio_catalog=marvel_stage01_audio_catalog_preflight(&audio_catalog_proof,&audio_catalog_serial,
         read_window,sizeof read_window,path,sizeof path,MARVEL_AUDIO_CATALOG_SHA256_HEX);
+#endif
+#ifdef MARVEL_COMBINED_CLASS_GATE_BUILD
+    /* Initialize actual graphics and independently capture static Stage
+     * baseline before the retained class callback. Do not overwrite the
+     * later actual live class frame. */
+    const bool drawn=read&&s->admitted&&marvel_stage01_draw_native_static_art(&art_proof,&stage_art,&catalog,priorities);
+    marvel_smoke_record[ART_BASE]=0x41525431u;
+    marvel_smoke_record[ART_BASE+1]=drawn?1u:2u;
+    marvel_smoke_record[ART_BASE+17]=art_proof.graphics_initialized;
+    if(!drawn||!audio_catalog)return false;
+    visual_proof.retained_ctx=&combined_classes;
+    visual_proof.visit_retained=combined_class_visit;
 #endif
     level_metadata=(MarvelStage01LevelMetadataPreflight){
         .source=s,.catalog=&catalog,.stage=&stage_art,
@@ -443,7 +511,9 @@ static bool draw_art(const MarvelStage01SourceAdmission *s)
 #endif
 #endif
 #endif
+#ifndef MARVEL_COMBINED_CLASS_GATE_BUILD
     const bool drawn=read && s->admitted && marvel_stage01_draw_native_static_art(&art_proof,&stage_art,&catalog,priorities);
+#endif
     marvel_smoke_record[ART_BASE]=0x41525431u; /* ART1 */
     marvel_smoke_record[ART_BASE+1]=drawn?1u:2u;
     marvel_smoke_record[ART_BASE+2]=(uint32_t)files.bytes_read;
@@ -469,6 +539,46 @@ static bool draw_art(const MarvelStage01SourceAdmission *s)
 #else
     return drawn;
 #endif
+}
+#endif
+#ifdef MARVEL_HERO_CLASS_GATE_BUILD
+static bool run_hero_class_after_prior_scopes(void)
+{
+    /* The actual independent 28-set resource proof and all visual/Basic
+     * shell/native metadata scopes completed and retired their member views.
+     * Release that unrelated diagnostic cache before allocating the only
+     * five actual source hero groups. No active actor refers to these views;
+     * previous native residency words describe the prior completed scope. */
+    if(!resource_proof.admitted||!basic_shell_proof.accepted||basic_shell_proof.retired!=60||!level_metadata.accepted||
+       !direct_particle.accepted||particle_proof.owner->direct_count!=0)return false;
+    marvel_stage01_native_resource_retire(&resource_proof);
+    if(resource_proof.admitted||resource_proof.resident_sheets)return false;
+            marvel_smoke_record[HERO_CLASS_BASE]=0x48524f31u; /* HRO1 live pending */
+            hero_class=calloc(1,sizeof *hero_class);
+            if(hero_class){hero_class->guest_progress=&marvel_smoke_record[HERO_CLASS_BASE+2];
+                    hero_class->proof.diagnostic_progress=&marvel_smoke_record[HERO_CLASS_BASE+16];}
+            const bool hero=particle_proof.pool_live&&hero_class&&marvel_stage01_hero_class_load_preflight(hero_class,&admission,fx_proof.runtime,particle_proof.owner,MARVEL_HERO_ROOM_MANIFEST_SHA);
+            marvel_smoke_record[HERO_CLASS_BASE]=0x48524f31u; /* HRO1 */
+            marvel_smoke_record[HERO_CLASS_BASE+1]=hero?1u:2u;
+            if(hero_class){
+                const MarvelStage01HeroClassProof *h=&hero_class->proof;
+                marvel_smoke_record[HERO_CLASS_BASE+2]=hero_class->step;
+                marvel_smoke_record[HERO_CLASS_BASE+3]=(uint32_t)hero_class->folder_count;
+                marvel_smoke_record[HERO_CLASS_BASE+4]=hero_class->prepared;
+                marvel_smoke_record[HERO_CLASS_BASE+5]=(uint32_t)h->phase;
+                marvel_smoke_record[HERO_CLASS_BASE+6]=(uint32_t)h->actual_bodies;
+                marvel_smoke_record[HERO_CLASS_BASE+7]=(uint32_t)h->actual_initialized;
+                marvel_smoke_record[HERO_CLASS_BASE+8]=(uint32_t)h->actual_disposed;
+                marvel_smoke_record[HERO_CLASS_BASE+9]=(uint32_t)h->actual_trails;
+                marvel_smoke_record[HERO_CLASS_BASE+10]=(uint32_t)h->actual_rings;
+                marvel_smoke_record[HERO_CLASS_BASE+11]=(uint32_t)h->actual_rope_components;
+                marvel_smoke_record[HERO_CLASS_BASE+12]=(uint32_t)h->actual_menu_init_visits;
+                marvel_smoke_record[HERO_CLASS_BASE+13]=(uint32_t)h->actual_character_pool_visits;
+                marvel_smoke_record[HERO_CLASS_BASE+14]=0; /* no selected seat */
+                marvel_smoke_record[HERO_CLASS_BASE+15]=0; /* no room or movement */
+                /* Actual class scope result words retained; no diagnostic text over prior static frame. */
+            }
+    return hero;
 }
 #endif
 int main(void)
@@ -602,32 +712,6 @@ int main(void)
             marvel_smoke_record[PARTICLE_BASE+12]=particle_proof.pool_live?1u:0u;
             marvel_smoke_record[PARTICLE_BASE+13]=0; /* no emitted particles/direct Scene actor */
 #endif
-#ifdef MARVEL_HERO_CLASS_GATE_BUILD
-            marvel_smoke_record[HERO_CLASS_BASE]=0x48524f31u; /* HRO1 live pending */
-            hero_class=calloc(1,sizeof *hero_class);
-            if(hero_class)hero_class->guest_progress=&marvel_smoke_record[HERO_CLASS_BASE+2];
-            const bool hero=particles&&hero_class&&marvel_stage01_hero_class_load_preflight(hero_class,&admission,fx_proof.runtime,particle_proof.owner,MARVEL_HERO_ROOM_MANIFEST_SHA);
-            marvel_smoke_record[HERO_CLASS_BASE]=0x48524f31u; /* HRO1 */
-            marvel_smoke_record[HERO_CLASS_BASE+1]=hero?1u:2u;
-            if(hero_class){
-                const MarvelStage01HeroClassProof *h=&hero_class->proof;
-                marvel_smoke_record[HERO_CLASS_BASE+2]=hero_class->step;
-                marvel_smoke_record[HERO_CLASS_BASE+3]=(uint32_t)hero_class->folder_count;
-                marvel_smoke_record[HERO_CLASS_BASE+4]=hero_class->prepared;
-                marvel_smoke_record[HERO_CLASS_BASE+5]=(uint32_t)h->phase;
-                marvel_smoke_record[HERO_CLASS_BASE+6]=(uint32_t)h->actual_bodies;
-                marvel_smoke_record[HERO_CLASS_BASE+7]=(uint32_t)h->actual_initialized;
-                marvel_smoke_record[HERO_CLASS_BASE+8]=(uint32_t)h->actual_disposed;
-                marvel_smoke_record[HERO_CLASS_BASE+9]=(uint32_t)h->actual_trails;
-                marvel_smoke_record[HERO_CLASS_BASE+10]=(uint32_t)h->actual_rings;
-                marvel_smoke_record[HERO_CLASS_BASE+11]=(uint32_t)h->actual_rope_components;
-                marvel_smoke_record[HERO_CLASS_BASE+12]=(uint32_t)h->actual_menu_init_visits;
-                marvel_smoke_record[HERO_CLASS_BASE+13]=(uint32_t)h->actual_character_pool_visits;
-                marvel_smoke_record[HERO_CLASS_BASE+14]=0; /* no selected seat */
-                marvel_smoke_record[HERO_CLASS_BASE+15]=0; /* no room or movement */
-                debugPrint("ORIGINAL DETACHED HERO: %u %s\n",hero_class->step,h->failure);
-            }
-#endif
             debugPrint("ORIGINAL GLOBAL FX INIT: %u pools / %u bodies / %u AddPool calls\n",
                 fx_proof.registered_pools,fx_proof.detached_bodies,fx_proof.add_visits);
 #endif
@@ -642,9 +726,6 @@ int main(void)
 #endif
 #ifdef MARVEL_PARTICLE_POOL_GATE_BUILD
                     && particles
-#endif
-#ifdef MARVEL_HERO_CLASS_GATE_BUILD
-                    && hero
 #endif
                     ;
 #elif defined(MARVEL_FX_INIT_GATE_BUILD)
@@ -688,7 +769,12 @@ int main(void)
     /* Finish all diagnostic text before real GPU/scanout art frame. */
     if(art_ready) {
         const bool art=draw_art(&admission);
+#ifdef MARVEL_HERO_CLASS_GATE_BUILD
+        const bool hero=art&&all_prereqs&&run_hero_class_after_prior_scopes();
+        marvel_smoke_record[1]=(art&&all_prereqs&&hero)?SMOKE_OK:SMOKE_BAD;
+#else
         marvel_smoke_record[1]=(art&&all_prereqs)?SMOKE_OK:SMOKE_BAD;
+#endif
     } else marvel_smoke_record[1]=SMOKE_BAD;
 #endif
     for (;;) Sleep(250);

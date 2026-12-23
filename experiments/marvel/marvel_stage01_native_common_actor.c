@@ -100,6 +100,87 @@ static bool body_set_position(MarvelStage01NativeCommonActor *a,Vec3 p)
     /* Same actual native displacement carrier, not independent stand-in. */
     c->pendingBodyPos=p;c->hasPendingBodyPos=false;c->colIsStill=false;return true;
 }
+bool marvel_stage01_common_actor_set_body_position(MarvelStage01NativeCommonActor*a,Vec3 p)
+{
+    if(!marvel_stage01_common_actor_is_live(a)||!a->body_present||!body_set_position(a,p))return false;
+    Character*c=a->character;
+    /* RigidBody.SetPosition invalidates its quadrant as necessary, but
+     * does not set GameObject2d.Position. Native original frame owner
+     * consumes actual retained body position, not stock charCollide. */
+    c->stalePos=c->obj.pos;
+    c->hasPendingBodyPos=p.x!=c->obj.pos.x||p.y!=c->obj.pos.y||p.z!=c->obj.pos.z;
+    return true;
+}
+bool marvel_stage01_common_actor_set_collision_mask(MarvelStage01NativeCommonActor*a,uint16_t mask)
+{
+    if(!marvel_stage01_common_actor_is_live(a)||!a->body_present)return false;
+    a->character->collisionMask=mask;return true; /* actual plain setter */
+}
+bool marvel_stage01_common_actor_set_can_treat_pit_like_floor(MarvelStage01NativeCommonActor*a,bool value)
+{
+    if(!marvel_stage01_common_actor_is_live(a)||!a->body_present)return false;
+    a->can_treat_pit_like_floor=value;return true; /* actual plain setter */
+}
+bool marvel_stage01_common_actor_stop(MarvelStage01NativeCommonActor*a)
+{
+    if(!marvel_stage01_common_actor_is_live(a)||!a->initialized)return false;
+    Character*c=a->character;
+    /* Source Character.StopAnimation -> primary Animator2d.Stop,
+     * then ordinary and equipment OverlayComponent.Stop(false).
+     * The false branch preserves CanResume. */
+    animatorStop(&c->anim);
+    if(a->overlay_present)animatorStop(&c->overlay);
+    if(a->equip_present)animatorStop(&c->equip);
+    return true;
+}
+float marvel_source_displacement_update_speed(float dt,float speed,float acceleration,float deceleration,float maximum)
+{
+    /* Original ParisEngine Vector3Displacement.UpdateSpeed source. */
+    bool over=fabsf(speed)>fabsf(maximum);
+    float delta=speed>=maximum?(over?-fabsf(deceleration):acceleration):(over?fabsf(deceleration):acceleration);
+    if(delta==0)return maximum;
+    speed+=delta*dt;
+    if((delta>0&&speed>maximum)||(delta<0&&speed<maximum))speed=maximum;
+    return speed;
+}
+static Vec3 multiply3(Vec3 a,Vec3 b,float factor)
+{return (Vec3){(a.x*factor)*b.x,(a.y*factor)*b.y,(a.z*factor)*b.z};}
+bool marvel_stage01_common_actor_tick_body_displacement(MarvelStage01NativeCommonActor*a,float dt,bool moved_by_tick)
+{
+    if(!marvel_stage01_common_actor_is_live(a)||!a->body_present||!isfinite(dt)||dt<0)return false;
+    Character*c=a->character;
+    if(!c->bodyEnabled)return true;
+    bool replicate;
+    if(!read_bool(a,MARVEL_COMMON_CAN_REPLICATE,&replicate)||replicate)return false; /* exact local source scope */
+    if(!finite3(a->body_position)||!finite3(c->speed)||!finite3(c->accel)||!finite3(c->maxSpeed)||
+       !finite3(a->accel_factor)||!finite3(a->max_speed_factor)||!isfinite(a->displacement_factor))return false;
+    if(moved_by_tick){c->previousPos=a->body_position;a->body_intermediate=a->body_position;}
+    c->col.type=0;c->col.correction=zero;c->pushedAgainst=NULL;
+    a->body_was_inside_pit=c->col.insidePit;c->col.insidePit=false;
+    if(c->displacementEnabled){
+        Vec3 acc=multiply3(c->accel,a->accel_factor,a->displacement_factor);
+        Vec3 dec=multiply3(c->hasOverrideDecel?c->overrideDecel:c->accel,a->accel_factor,a->displacement_factor);
+        c->speed=(Vec3){
+            marvel_source_displacement_update_speed(dt,c->speed.x,acc.x,dec.x,c->maxSpeed.x),
+            marvel_source_displacement_update_speed(dt,c->speed.y,acc.y,dec.y,c->maxSpeed.y),
+            marvel_source_displacement_update_speed(dt,c->speed.z,acc.z,dec.z,c->maxSpeed.z)};
+        if(c->speed.x||c->speed.y||c->speed.z){
+            Vec3 step={c->speed.x*dt,c->speed.y*dt,c->speed.z*dt};
+            Vec3 d=multiply3(step,a->max_speed_factor,a->displacement_factor);
+            Vec3 p={a->body_position.x+d.x,a->body_position.y+d.y,a->body_position.z+d.z};
+            if(!marvel_stage01_common_actor_set_body_position(a,p))return false;
+            a->body_invalid_quadrant=true;
+        }
+    }
+    if(c->affectedByPassiveSpeed&&(c->passiveSpeed.x||c->passiveSpeed.y||c->passiveSpeed.z)){
+        Vec3 p={a->body_position.x+c->passiveSpeed.x*dt,a->body_position.y+c->passiveSpeed.y*dt,
+            a->body_position.z+c->passiveSpeed.z*dt};
+        if(!marvel_stage01_common_actor_set_body_position(a,p))return false;
+        a->body_invalid_quadrant=true;c->passiveSpeed=zero;
+    }
+    if(a->gravity_modified){a->accel_factor=a->previous_gravity_accel_factor;a->max_speed_factor=a->previous_gravity_max_factor;a->gravity_modified=false;}
+    c->colIsStill=false;return true;
+}
 static bool body_reset(MarvelStage01NativeCommonActor *a)
 {
     Character *c=a->character;
@@ -109,7 +190,7 @@ static bool body_reset(MarvelStage01NativeCommonActor *a)
     a->fall_thru=a->fell_thru=false;c->col=(CollisionResult){0};c->colIsStill=false;
     if (!visit(a,MARVEL_COMMON_BODY_LINK_CLEANUP,0,false))return false;
     c->accel=c->speed=c->maxSpeed=zero;c->hasOverrideDecel=false;
-    a->displacement_factor=1.f;a->accel_factor=a->max_speed_factor=one;
+    a->displacement_factor=1.f;a->accel_factor=a->max_speed_factor=one;a->gravity_modified=false;
     c->collideWithBoundaryX=c->collideWithBoundaryY=true;
     c->collideWithCameraTop=c->collideWithCameraBottom=true;
     c->pushedAgainst=NULL;c->affectedByPassiveSpeed=true;c->ignoreWalls=false;c->passiveSpeed=zero;
@@ -130,6 +211,7 @@ static bool create_body(MarvelStage01NativeCommonActor *a)
     c->cameraMarginOverrideX=c->cls->cameraMarginX;
     c->pushedAgainst=NULL;
     a->body_position=zero;
+    a->previous_gravity_accel_factor=a->previous_gravity_max_factor=one;
     /* Actor2d.CreateBody passes actual current Position then Reset. */
     return body_set_position(a,c->obj.pos)&&body_reset(a);
 }
@@ -183,7 +265,8 @@ bool marvel_stage01_common_actor_set_visible(MarvelStage01NativeCommonActor *a,b
 {
     if (!marvel_stage01_common_actor_is_live(a))return false;
     Character *c=a->character;
-    c->visible=c->anim.visible=value;c->shadowVisible=value;
+    c->visible=c->anim.visible=value;
+    if(!visit(a,MARVEL_COMMON_SHADOW_TOGGLE,0,value))return false;
     if (a->overlay_present)c->overlay.visible=!c->overlay.paused&&value;
     if (a->equip_present)c->equip.visible=!c->equip.paused&&value;
     return true;
@@ -627,7 +710,7 @@ bool marvel_stage01_common_actor_tick(MarvelStage01NativeCommonActor *a,float dt
     if(!read_bool(a,MARVEL_COMMON_HAS_SHADOW,&shadow))return false;
     if(shadow&&c->anim.visible!=c->shadowVisible) {
         if(!read_bool(a,MARVEL_COMMON_CAN_TOGGLE_SHADOW,&toggle))return false;
-        if(toggle)c->shadowVisible=c->anim.visible; /* original ToggleShadow(false spawn flag) */
+        if(toggle&&!visit(a,MARVEL_COMMON_SHADOW_TOGGLE,0,c->anim.visible))return false; /* exact ToggleShadow(false spawn flag) */
     }
     if(!visit(a,MARVEL_COMMON_DELAYED_MESSAGES,0,false)||
         !marvel_stage01_common_actor_is_on_ground(a,&c->previouslyOnGround)||

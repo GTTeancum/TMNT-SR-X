@@ -62,8 +62,72 @@ bool marvel_native_spawn_sequence_reset_initial(MarvelNativeSpawnSequencePlayer*
  p->have_play_index=false;p->play_index=0;p->pre_spawn=false;p->reset_visits++;
  return marvel_native_spawn_sequence_player_live(p);
 }
+static const MarvelSpawnField *action_field(const MarvelNativeSpawnSequencePlayer*p,const MarvelSpawnActionSource*a,const char*n,MarvelSpawnFieldKind kind){
+ const MarvelCookedSpawnSequences*c=&p->owner->catalog;if(a->first_field>c->field_count||a->field_count>c->field_count-a->first_field)return NULL;
+ for(size_t i=0;i<a->field_count;i++){const MarvelSpawnField*f=c->fields+a->first_field+i;if(!strcmp(f->name,n)&&f->kind==kind)return f;}return NULL;
+}
+static bool is_class(const MarvelSpawnActionSource*a,const char*k){return marvel_cooked_string_equals(a->tag,k);}
+static bool prefix_action(MarvelNativeSpawnSequencePlayer*p,const MarvelSpawnActionSource*a,bool execute){
+ const MarvelNativeSpawnSequenceOps*o=p->owner->ops;SceneObject*actor=p->actor;uint64_t gen=p->actor_generation;void*ctx=o->ctx;
+ if(is_class(a,"ParisSerializer.PlayAnimationSpawnActionReadWriter")){
+  const MarvelSpawnField*f=action_field(p,a,"Anim",MARVEL_SPAWN_STRING);
+  /* #8331 source Start -> PlayAnimation(Anim,false,1), inherited
+   * IsDone=true and Stop empty. Actual current source clip required. */
+  return f&&a->field_count==1&&o->play_animation&&(!execute||o->play_animation(ctx,actor,gen,f->value.text,false,1.f));
+ }
+ if(is_class(a,"ParisSerializer.SetShadowVisibilitySpawnActionReadWriter")){
+  const MarvelSpawnField*f=action_field(p,a,"IsVisible",MARVEL_SPAWN_FLAG);
+  if(!f||a->field_count!=1||!o->toggle_shadow||(f->value.flag&&!o->get_has_shadow))return false;
+  if(execute){bool visible=false;if(f->value.flag&&!o->get_has_shadow(ctx,actor,gen,&visible))return false;
+   /* #8375 source short circuit IsVisible&&owner.HasShadow; force true. */
+   if(!o->toggle_shadow(ctx,actor,gen,visible,true))return false;
+   p->changed_shadow=true;p->shadow_override_pending=true;
+  }
+  return true;
+ }
+ if(is_class(a,"ParisSerializer.OverrideRenderPrioritySpawnActionReadWriter")){
+  const MarvelSpawnField*f=action_field(p,a,"Priority",MARVEL_SPAWN_PRIORITY);
+  if(!f||a->field_count!=1||!o->set_render_priority)return false;
+  if(execute){if(!o->set_render_priority(ctx,actor,gen,f->value.text))return false;p->changed_priority=true;}
+  return true;
+ }
+ return false; /* reached unfamiliar source prefix MUST have real class */
+}
+bool marvel_native_spawn_sequence_start_pre_spawn(MarvelNativeSpawnSequencePlayer*p){
+ if(!marvel_native_spawn_sequence_player_live(p)||!p->present||p->pre_spawn||p->have_play_index||!p->owner->ops->set_playfield_collision)return false;
+ /* First actual Stage01 waiting-state sequence always has source Trigger.
+  * Validate all reached class bodies before mutating actual collision. */
+ size_t n=0;for(;n<p->action_count&&!trigger(p->actions[n]);n++)if(!prefix_action(p,p->actions[n],false))return false;
+ if(n>=p->action_count||n>INT32_MAX)return false;
+ p->pre_spawn=true;p->changed_collisions=true;
+ if(!p->owner->ops->set_playfield_collision(p->owner->ops->ctx,p->actor,p->actor_generation,false))return false;
+ /* #8233 PlayNextActions zeros both timers, sets nullable playIndex 0
+  * then increments; actual three prefix Start bodies all immediate done
+  * and Stop inherited empty. Actual trigger is retained but never started. */
+ p->previous_timer=p->timer=0;p->have_play_index=true;
+ for(size_t i=0;i<n;i++){p->play_index=(int32_t)i;if(!prefix_action(p,p->actions[i],true))return false;}
+ p->play_index=(int32_t)n;return marvel_native_spawn_sequence_player_live(p);
+}
+bool marvel_native_spawn_sequence_reset_waiting(MarvelNativeSpawnSequencePlayer*p){
+ if(!marvel_native_spawn_sequence_player_live(p))return false;
+ if(!p->present)return true;
+ if(p->have_play_index&&(!p->pre_spawn||p->play_index<0||(size_t)p->play_index>=p->action_count||!trigger(p->actions[p->play_index])))return false;
+ const MarvelNativeSpawnSequenceOps*o=p->owner->ops;SceneObject*a=p->actor;uint64_t gen=p->actor_generation;void*ctx=o->ctx;
+ if((p->changed_collisions&&(!o->update_collisions||!o->set_playfield_collision))||(p->changed_priority&&!o->set_render_priority)||(p->changed_shadow&&(!o->read_visible||!o->get_has_shadow||!o->toggle_shadow)))return false;
+ p->previous_timer=p->timer=0; /* #8221 before Stop */
+ /* Current Trigger.Stop is inherited empty. Original #8227 uses actual
+  * forced UpdateCollisions then CollisionMask|1, source priority Clear,
+  * shadow restoration (Visible && HasShadow, force=false), invulnerable
+  * setter for each retained source action. */
+ if(p->changed_collisions){if(!o->update_collisions(ctx,a,gen,true)||!o->set_playfield_collision(ctx,a,gen,true))return false;p->changed_collisions=false;}
+ if(p->changed_priority){if(!o->set_render_priority(ctx,a,gen,(MarvelCookedBytes){0}))return false;p->changed_priority=false;}
+ if(p->changed_shadow){bool v=false,has=false;if(!o->read_visible(ctx,a,gen,&v)||(v&&!o->get_has_shadow(ctx,a,gen,&has))||!o->toggle_shadow(ctx,a,gen,v&&has,false))return false;p->shadow_override_pending=false;/* source #8227 does NOT clear field _shadowVisibilityOverride; preserve */}
+ for(size_t i=0;i<p->action_count;i++)if(invulnerability(p->actions[i]))if(!o->set_invulnerable||!o->set_invulnerable(ctx,a,gen,false))return false;
+ p->have_play_index=false;p->play_index=0;p->pre_spawn=false;p->reset_visits++;
+ return marvel_native_spawn_sequence_player_live(p);
+}
 bool marvel_native_spawn_sequence_player_release(MarvelNativeSpawnSequencePlayer*p){
- if(!p||!p->created||!p->owner||!p->owner->live_players||p->have_play_index||p->changed_collisions||p->changed_priority||p->changed_shadow||p->pre_spawn)return false;
+ if(!p||!p->created||!p->owner||!p->owner->live_players||p->have_play_index||p->changed_collisions||p->changed_priority||p->shadow_override_pending||p->pre_spawn)return false;
  p->owner->live_players--;free(p->actions);free(p->ids);memset(p,0,sizeof*p);return true;
 }
 bool marvel_native_spawn_sequence_release(MarvelNativeSpawnSequenceOwner*o){if(!o||!o->preloaded||o->live_players)return false;free_catalog(&o->catalog);memset(o,0,sizeof*o);return true;}

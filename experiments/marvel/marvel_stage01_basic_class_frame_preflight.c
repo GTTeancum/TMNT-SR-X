@@ -57,7 +57,7 @@ static bool guid_exists(void*u,MarvelCookedGuid id,bool*out)
     Scope*s=u;if(!s||!out||!marvel_stage01_source_registry_guid_exists(&s->local.registry,id,out))return false;
     if(*out)return true;
     for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;i++)if(s->newspapers.spawn.members[i].identity&&guid_equal(id,s->newspapers.spawn.members[i].guid)){*out=true;return true;}
-    return s->in->read_other_source_guid&&s->in->read_other_source_guid(s->in->asset_ctx,id,out);
+    return !s->in->read_other_source_guid||s->in->read_other_source_guid(s->in->asset_ctx,id,out);
 }
 static bool sheet_file(void*u,const MarvelNativeArtifactManifest*m,const char*key)
 {
@@ -85,13 +85,21 @@ static bool native_materials(Scope*s)
 {
     const MarvelLevel01VisualPackage*k=s->in->visual;
     if(k->material_count!=16||!s->in->resources->admitted)return false;
-    for(size_t i=0;i<16;i++){const MarvelLevel01RetainedMaterial*m=k->materials+i;
+    for(size_t i=0;i<16;i++){if(s->in->progress)s->in->progress[1]=(uint32_t)(0x100u+i);const MarvelLevel01RetainedMaterial*m=k->materials+i;
         const AnimSet*set=marvel_stage01_native_resource_resolve(s->in->resources,m->key,m->metadata.blob,m->bytes);
-        if(!set||!marvel_native_artifact_verify_anim(&k->artifacts,m->key,set->blob,m->bytes,set,sheet_file,s))return false;s->materials[i]=set;}
-    const char*shadow="anim/Animations/Shadow/Shadow.anm";size_t n=0;void*raw=dataReadFile(shadow,&n);
-    if(!raw||!n){free(raw);return false;}s->shadow=marvel_stage01_native_resource_resolve(s->in->resources,shadow,raw,n);
-    bool ok=s->shadow&&marvel_native_artifact_verify_anim(&k->artifacts,shadow,raw,n,s->shadow,sheet_file,s);free(raw);
-    if(!ok||s->shadow->hdr->paletteRows)return false;s->shadow_view=*s->shadow;s->shadow_view.sharesSheets=true;return animSetPalette(&s->shadow_view,0);
+        if(!set)return trouble(s,m->key);if(!marvel_native_artifact_verify_anim(&k->artifacts,m->key,set->blob,m->bytes,set,sheet_file,s))return trouble(s,m->key);s->materials[i]=set;}
+    if(s->in->progress)s->in->progress[1]=0x200u;const char*shadow="anim/Animations/Shadow/Shadow.anm";size_t n=0;void*raw=dataReadFile(shadow,&n);
+    if(!raw||!n){free(raw);return trouble(s,"actual Shadow file read");}
+    if(!marvel_native_artifact_verify(&k->artifacts,shadow,0,raw,n)){free(raw);return trouble(s,"actual Shadow file identity");}
+    s->shadow=marvel_stage01_native_resource_resolve(s->in->resources,shadow,raw,n);
+    if(!s->shadow||memcmp(s->shadow->blob,raw,n)){free(raw);return trouble(s,"actual resident Shadow lookup/extent");}
+    free(raw);if(s->in->progress)s->in->progress[1]=0x201u;
+    /* Actual independently read source file already authenticated and exact
+     * extent/bytes joined to the retained resident native allocation. The
+     * native parser's header/view receipt MUST name its own actual blob,
+     * not the temporary independent read pointer. */
+    if(!marvel_native_artifact_verify_anim(&k->artifacts,shadow,s->shadow->blob,n,s->shadow,sheet_file,s)||s->shadow->hdr->paletteRows)return trouble(s,"actual resident Shadow art/physical sheets");
+    s->shadow_view=*s->shadow;s->shadow_view.sharesSheets=true;return animSetPalette(&s->shadow_view,0)||trouble(s,"actual Shadow source palette view");
 }
 static int material_index(const Scope*s,const MarvelLevel01VisualPackage*k,const MarvelStage01BasicReceipt*r)
 {
@@ -272,7 +280,7 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
 {
     if(!out||out->step||!i||!i->stage||!i->stage->loaded||!i->stage->source||!i->visual||!i->visual->accepted||i->visual->source!=i->stage->source||
        !i->actual_level_extent||!i->resources||!i->resources->admitted||!i->attack_fx||!i->particles||!i->particles->pool_live||!i->direct||!i->direct->accepted||i->direct->qualifies||
-       !i->animations||!i->audio||!i->audio->accepted||!i->newspaper_actor.data||!i->newspaper_project.data||!i->asset_ctx||!i->owns_newspaper_asset||!i->read_other_source_guid||!i->durable_serial||!i->target)return false;
+       !i->animations||!i->audio||!i->audio->accepted||!i->newspaper_actor.data||!i->newspaper_project.data||!i->asset_ctx||!i->owns_newspaper_asset||!i->durable_serial||!i->target)return false;
     Scope*s=calloc(1,sizeof *s);if(!s)return false;s->in=i;s->record=out;progress(s,1);
     if(!prepare(s))goto fail;progress(s,2);
     bool complete=marvel_stage01_native_class_batch_run(&s->batch,&s->proof,&s->sound,&s->extra);

@@ -50,11 +50,16 @@ static bool visibility(void*u,const Scene*s,MarvelCookedGuid id,bool*out)
 bool marvel_stage01_source_hero_plan_prepare(MarvelStage01SourceHeroPlan*p,MarvelSourceHeroRuntime*r,
     MarvelStage01BodyOwner*a,uint64_t character,uint64_t id)
 {
+    if(p&&p->diagnostic_stage)*p->diagnostic_stage=103;
     if(!p||p->configured||!r||!r->prepared||!a||a->players!=r->roster.players||
        a->animations!=r->product->common.animations||a->attack_fx!=r->product->common.fx||!stock_inaccessible(r))return false;
+    if(p->diagnostic_stage)*p->diagnostic_stage=104;
     const MarvelStage01BodyOwnerSlot*slot=marvel_stage01_body_owner_find(a,character,id);
-    if(!slot||!marvel_stage01_body_owner_owns(a,slot)||!marvel_stage01_original_initial_class_inputs(
-        &r->product->common.settings,id,true,true,&p->inputs))return false;
+    if(!slot)return false;
+    if(p->diagnostic_stage)*p->diagnostic_stage=105;
+    if(!marvel_stage01_body_owner_owns(a,slot))return false;
+    if(p->diagnostic_stage)*p->diagnostic_stage=106;
+    if(!marvel_stage01_original_initial_class_inputs(&r->product->common.settings,id,true,true,&p->inputs))return false;
     p->runtime=r;p->assets=a;p->slot=slot;
     p->proof=(MarvelStage01NativeCharClassProof){p,proof};
     p->menu_scene=(MarvelGrabMenuSceneOps){r,visibility,active_menu};
@@ -63,5 +68,8 @@ bool marvel_stage01_source_hero_plan_prepare(MarvelStage01SourceHeroPlan*p,Marve
     p->body=(MarvelStage01NativeBodyPlan){.lease=&slot->lease,.assets=(MarvelStage01BodyNativeRegistry*)&slot->registry,
         .class_inputs=&p->inputs,.class_proof=&p->proof,.source=&r->body_ops,.first_live=&r->first_ops,
         .hero_initial=&p->initial,.common_runtime_ctx=&r->product->common,.attach_common_runtime=marvel_stage01_common_runtime_attach_hero};
-    p->configured=true;return proof(p,&slot->lease,&p->inputs);
+    p->configured=true;if(p->diagnostic_stage)*p->diagnostic_stage=107;
+    bool ok=proof(p,&slot->lease,&p->inputs);
+    if(ok&&p->diagnostic_stage)*p->diagnostic_stage=108;
+    return ok;
 }

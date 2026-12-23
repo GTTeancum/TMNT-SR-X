@@ -106,6 +106,18 @@ static bool visit(void *opaque,const char *key,const void *bytes,size_t extent)
     if(at!=v.trailer->attack_pool_count)return false;
     marvel_source_sha256(bytes,extent,p->level_sha256);
     p->step=7;
+#ifdef MARVEL_COMBINED_CLASS_GATE_BUILD
+#ifdef MARVEL_DIRECT_PARTICLE_GATE_BUILD
+    if(!p->direct_particle||!p->particle_pool||!marvel_stage01_direct_particle_preflight(p->direct_particle,p->particle_pool,
+        p->source,p->catalog,&v,bytes,extent,p->particle_serial))return false;
+    p->step=9;
+#endif
+#ifdef MARVEL_VISUAL_PACKAGE_GATE_BUILD
+    if(!p->visual||!marvel_stage01_visual_package_preflight(p->visual,p->stage,p->catalog,p->priorities,
+            bytes,extent,p->visual_serial,p->approved_visual_sha,p->approved_art_sha))return false;
+    p->step=8;
+#endif
+#else
 #ifdef MARVEL_VISUAL_PACKAGE_GATE_BUILD
     if(!p->visual||!marvel_stage01_visual_package_preflight(p->visual,p->stage,p->catalog,p->priorities,
             bytes,extent,p->visual_serial,p->approved_visual_sha,p->approved_art_sha))return false;
@@ -115,6 +127,7 @@ static bool visit(void *opaque,const char *key,const void *bytes,size_t extent)
     if(!p->direct_particle||!p->particle_pool||!marvel_stage01_direct_particle_preflight(p->direct_particle,p->particle_pool,
         p->source,p->catalog,&v,bytes,extent,p->particle_serial))return false;
     p->step=9;
+#endif
 #endif
 #ifdef MARVEL_PLAIN_CLASS_GATE_BUILD
     if(!p->plain_classes||!marvel_stage01_plain_class_preflight(p->plain_classes,p->stage,p->catalog,p->attacks,

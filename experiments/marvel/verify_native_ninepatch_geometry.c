@@ -19,6 +19,13 @@ int main(void){
  assert(a.cells[0].source_h==999&&a.cells[0].dest_h==999);
  assert(marvel_native_point_clamp_spans(26,0,999,0,999,spans,&n)&&n==2);
  assert(spans[0].dest0==0&&fabsf(spans[0].dest1-26)<.001f&&spans[1].source0==25.5f&&spans[1].source1==25.5f);
+ /* Host standard nextafterf is real (nxdk guest stub is not): exact
+  * independent IEEE predecessor comparison for reached source extent. */
+ assert(spans[0].source1==nextafterf(26.0f,0.0f));
+ for(size_t extent=1;extent<=4096;extent*=2){
+  assert(marvel_native_point_clamp_spans(extent,0,(float)extent,0,(float)extent,spans,&n)&&n==1);
+  assert(spans[0].source1==nextafterf((float)extent,0.0f));
+ }
  printf("Actual Popup source signed center -8x2 ->232x106; oversized Cursor source top999 preserved and PointClamp original bottom edge, no native draw claim\n");
  return 0;
 }

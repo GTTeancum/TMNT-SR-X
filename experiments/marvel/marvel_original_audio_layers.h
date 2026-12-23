@@ -1,9 +1,9 @@
 #ifndef MARVEL_ORIGINAL_AUDIO_LAYERS_H
 #define MARVEL_ORIGINAL_AUDIO_LAYERS_H
 #include "marvel_original_audio_scalar_mix.h"
+#include "marvel_original_audio_curve.h"
 #include "ndsp_xbox.h"
 enum {MARVEL_LAYER_MAX_EVENTS=16,MARVEL_LAYER_MAX_VOICES=4,MARVEL_LAYER_MAX_ROWS=7};
-typedef struct {uint32_t position,mode;float value,shape;} MarvelOriginalLayerCurvePoint;
 typedef struct {
     MarvelOriginalAudioEvent event;
     uint32_t flags,timeline_end;
@@ -31,9 +31,9 @@ bool marvel_original_layer_find(const MarvelOriginalLayerCatalog*,MarvelCookedBy
 bool marvel_original_layer_read_row(const MarvelOriginalLayerCatalog*,const MarvelOriginalLayerPlan*,size_t,MarvelOriginalLayerRow*);
 /* Actual source event occurrence and native group voice owner. This is
  * scalar-only implementation; do NOT qualify complete source FMOD DSP.
- * PressAnyButton cannot begin unless its actual authored nonlinear
- * property evaluator is available. No guessing shape, silent substitute
- * or partial publication of three out of four real layers. */
+ * PressAnyButton uses the proved original CURV mode0 source evaluator.
+ * Optional external property owner can independently cross-check it, but
+ * no guessing shape, silent substitute or partial publication. */
 typedef struct {
     void*ctx;
     bool (*observed_actual_source_play)(void*,const MarvelOriginalAudioEvent*);
@@ -59,6 +59,7 @@ typedef struct MarvelOriginalLayeredScope {
     const MarvelOriginalAudioScalarMix *scalar;
     const MarvelOriginalLayerOps *ops;
     MarvelOriginalLayerPlan plan;
+    MarvelOriginalAudioCurve source_curve;
     MarvelOriginalLayerVoice voices[MARVEL_LAYER_MAX_VOICES];
     size_t count;
     uint64_t start_output_frame;

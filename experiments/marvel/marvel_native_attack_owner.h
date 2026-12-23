@@ -20,6 +20,8 @@ typedef struct MarvelNativeAttackOwnerOps {
     bool (*owns_registered_fx_pool)(void *,MarvelCookedBytes,int32_t size,bool persistent);
 } MarvelNativeAttackOwnerOps;
 
+typedef struct MarvelAttackFXRequirement {MarvelCookedBytes key;int32_t size;bool persistent;} MarvelAttackFXRequirement;
+
 struct MarvelNativeAttackOwner {
     MarvelCookedAttackCatalog catalog;
     MarvelCookedAttackOccurrence *rows;
@@ -37,6 +39,8 @@ struct MarvelNativeAttackOwner {
     MarvelAttackLineageMount lineage;
     const MarvelNativeAttackOwnerOps *ops;
     uint64_t source_generation;
+    MarvelAttackFXRequirement *fx_requirements;
+    size_t fx_requirement_count,fx_requirement_capacity; /* immutable source closure after Init */
     bool mounted_exact,init_complete;
 };
 

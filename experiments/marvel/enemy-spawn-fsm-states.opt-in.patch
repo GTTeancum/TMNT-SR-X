@@ -1,0 +1,43 @@
+--- a/experiments/marvel/marvel_stage01_eager_enemy_runtime.h
++++ b/experiments/marvel/marvel_stage01_eager_enemy_runtime.h
+@@ -21,8 +21,8 @@
+     uint64_t allocation_generation;
+     MarvelStage01NativeEnemyMovement movement;
+     MarvelStage01EnemyLocalAttacks attacks;
+-    const char *main_states[36];
+-    unsigned main_count;
++    const char *main_states[36],*spawn_states[6];
++    unsigned main_count,spawn_count;
+     uint8_t spawn_current,spawn_previous,spawn_next;
+     bool spawn_changed,spawn_initialized,found_grudge,found_post_grudge,found_block_counter;
+ } MarvelStage01EagerEnemyEntry;
+--- a/experiments/marvel/marvel_stage01_eager_enemy_runtime.c
++++ b/experiments/marvel/marvel_stage01_eager_enemy_runtime.c
+@@ -64,7 +64,17 @@
+     MarvelStage01EagerEnemyRuntime*r=ctx;MarvelStage01EagerEnemyEntry*v=s?entry(r,s->actor,false):NULL;
+     const char*actual=s?marvel_stage01_source_class_state_name(s->type,i):NULL;
+     if(!v||!actual||!name||strcmp(actual,name)||i!=v->main_count||i>=36||v->main_states[i])return fail(r);
+-    v->main_states[i]=actual;++v->main_count;return true;
++    v->main_states[i]=actual;++v->main_count;
++    if(i==31){
++        /* Original Enemy.AddStates appends these six delegates to the
++         * separate _fsmSpawnSequence immediately after base main states,
++         * before EnemyRusher/Boss derived AddStates continue. */
++        const char*spawn[]={"SpawnSequenceStateNone","SpawnSequenceStateIdle","SpawnSequenceStateJumpFall",
++            "SpawnSequenceStateLand","SpawnSequenceStateRunIn","SpawnSequenceStateFlyIn"};
++        if(v->spawn_count)return fail(r);
++        for(size_t n=0;n<6;++n)v->spawn_states[v->spawn_count++]=spawn[n];
++    }
++    return true;
+ }
+ bool marvel_stage01_eager_enemy_component_visit(void*ctx,MarvelStage01SubtypeActor*s,const void*component,
+     MarvelStage01CommonComponentPhase phase,float dt)
+@@ -107,7 +117,7 @@
+     }
+     case MARVEL_SUB_ENEMY_SPAWN_FSM_INIT:
+         v=entry(r,a,false);
+-        if(!v||v->spawn_initialized||v->main_count!=marvel_stage01_source_class_state_count(s->type))return fail(r);
++        if(!v||v->spawn_initialized||v->spawn_count!=6||v->main_count!=marvel_stage01_source_class_state_count(s->type))return fail(r);
+         v->spawn_current=255;v->spawn_changed=false;v->spawn_initialized=true;return true;
+     case MARVEL_SUB_ENEMY_LOAD_ATTACK_INSTANCES:
+         v=entry(r,a,false);

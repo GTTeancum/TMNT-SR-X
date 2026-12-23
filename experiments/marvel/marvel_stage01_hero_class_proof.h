@@ -47,4 +47,19 @@ typedef struct MarvelStage01HeroClassProof {
 bool marvel_stage01_hero_class_proof_run(MarvelStage01HeroClassProof *,
     const MarvelStage01SourceAdmission *,MarvelStage01BodyOwner *,
     MarvelParticleRuntimeOwner *,uint64_t actual_character,uint64_t actual_template);
+/* Explicit detached class visual diagnostic. Returns the actual
+ * initialized native Animator's current frame, actual live native asset
+ * and palette backing. No source scene/member, no chosen hero, no
+ * activation, no animation playback mutation, no stock hero sprite. */
+typedef struct MarvelHeroClassDrawView {
+    const Player *actual_native_body;
+    const AnimSet *actual_anim_set;
+    const char *actual_animation_name;
+    MarvelCookedBytes original_character_name;
+    uint32_t actual_frame;
+    uint64_t allocation_generation;
+    int32_t source_palette_row,native_variant;
+    bool source_flipped,source_animator_visible;
+} MarvelHeroClassDrawView;
+bool marvel_stage01_hero_class_proof_draw_view(MarvelStage01HeroClassProof *,size_t native_body_ordinal,MarvelHeroClassDrawView *);
 #endif

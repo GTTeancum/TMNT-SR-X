@@ -78,7 +78,7 @@ bool marvel_stage01_visual_package_preflight(MarvelStage01VisualPackagePreflight
         proof->native_resources,level,bytes))){proof->accepted=false;goto retire;}
     if(proof->accepted)proof->step=5;
 #endif
-    ok=proof->accepted;
+    ok=proof->accepted&&(!proof->visit_retained||proof->visit_retained(proof->retained_ctx,p,level,bytes));
 retire:
     if(p){marvel_level01_visual_package_retire(p);free(p->materials);free(p->appends);
         free(p->storage.rows);free(p->storage.joins);free(p->storage.basic_records);

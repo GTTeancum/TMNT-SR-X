@@ -57,15 +57,20 @@ bool marvel_source_hero_pool_prepare(MarvelSourceHeroPoolOwner*o,MarvelSourceHer
 }
 bool marvel_source_hero_pool_add_template(MarvelSourceHeroPoolOwner*o,uint64_t character,uint64_t id)
 {
+    if(o&&o->diagnostic_stage)*o->diagnostic_stage=101;
     if(!live(o)||row(o,id)||!o->owns_source_game_thread(o->thread_ctx))return false;
     for(size_t i=0;i<2;i++)if(!o->slots[i].plan.configured){
         MarvelSourceHeroPoolSlot*s=o->slots+i;
+        s->plan.diagnostic_stage=o->diagnostic_stage;
+        if(o->diagnostic_stage)*o->diagnostic_stage=102;
         if(!marvel_stage01_source_hero_plan_prepare(&s->plan,o->runtime,o->assets,character,id))return false;
         MarvelCookedBytes k=s->plan.slot->input.source.actor_template_key;
         if(k.size>=sizeof s->key||!k.size)return false;
         memcpy(s->key,k.data,k.size);s->key[k.size]=0;
         s->pool=(ScenePool){.key=s->key,.sceneObject=-1};
-        return publish(o,s);
+        if(o->diagnostic_stage)*o->diagnostic_stage=109;
+        bool ok=publish(o,s);if(ok&&o->diagnostic_stage)*o->diagnostic_stage=110;
+        return ok;
     }return false;
 }
 bool marvel_source_hero_pool_max(void*u,uint64_t id,bool*known,int32_t*out)

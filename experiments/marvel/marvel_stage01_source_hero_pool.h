@@ -19,6 +19,7 @@ typedef struct MarvelSourceHeroPoolOwner {
     bool (*owns_source_game_thread)(void *);
     unsigned lock_depth;
     bool prepared,failed;
+    volatile uint32_t *diagnostic_stage;
 } MarvelSourceHeroPoolOwner;
 bool marvel_source_hero_pool_prepare(MarvelSourceHeroPoolOwner *,MarvelSourceHeroRuntime *,MarvelStage01BodyOwner *,
     MarvelStage01PoolTemplateRow *,size_t,MarvelStage01PoolBodyRow *,size_t,void *,bool(*)(void*));

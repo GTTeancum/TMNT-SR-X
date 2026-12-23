@@ -14,8 +14,19 @@ static bool scope(const void*u,MarvelCookedBytes eng,MarvelCookedBytes game,uint
         !p->original->visits[MARVEL_SOURCE_ENGINE].typed||!p->original->visits[MARVEL_SOURCE_GAME].typed||
         !eq(eng,p->original->visits[MARVEL_SOURCE_ENGINE].decoded)||
         !eq(game,p->original->visits[MARVEL_SOURCE_GAME].decoded)||
-        gen!=p->assets->generation||p->product.active||p->product.room||p->product.contexts||p->product.catalog||
-        !marvel_stage01_body_owner_owns(p->assets,p->source_slot))return false;
+        gen!=p->assets->generation||p->product.active||p->product.room||p->product.contexts||p->product.catalog)return false;
+    /* ContextManager source scope authenticates the immutable actual
+     * BodyOwner slot identity and source generation, not the entire
+     * material resource graph on every unrelated context read. Full
+     * actual BodyLease/native backing is separately revalidated by
+     * source plan, actual template registration, materializer and common
+     * actor resource ownership at their source lifetime boundaries. */
+    bool member=false;
+    for(size_t i=0;i<MARVEL_BODY_OWNER_SLOTS;i++)if(p->assets->slots+i==p->source_slot)member=true;
+    const MarvelStage01BodyOwnerSlot*s=p->source_slot;
+    if(!member||!p->assets->prepared||s->owner!=p->assets||!s->source_ready||!s->live||!s->character||
+       s->input.source.content_owner!=gen||s->lease.input!=&s->input||s->lease.template_lease!=s->lease_id||
+       s->character->content_owner!=gen||s->character->character_info!=s->input.source.character_info)return false;
     const MarvelNativeAttackOwner*a=marvel_attack_fx_runtime_attack_owner(p->assets->attack_fx);
     return a&&a->source_generation==gen&&eq(a->settings_source,game);
 }
@@ -77,6 +88,7 @@ bool marvel_stage01_hero_class_proof_run(MarvelStage01HeroClassProof*p,const Mar
        !marvel_source_hero_pool_prepare(&p->pool,&p->runtime,assets,p->pool_template_storage,2,
         p->pool_body_storage,MARVEL_HERO_CLASS_PROOF_CAPACITY,p,thread))return fail(p,"actual class-only hero runtime");
     phase(p,MARVEL_HERO_CLASS_PROOF_RUNTIME);
+    p->pool.diagnostic_stage=p->diagnostic_progress?p->diagnostic_progress+2:NULL;
     if(!marvel_source_hero_pool_add_template(&p->pool,character,templ))return fail(p,"actual source retained hero template plan");
     phase(p,MARVEL_HERO_CLASS_PROOF_TEMPLATE);
     const uint64_t menu_start=assets->grab_menu->init_visits;
@@ -114,4 +126,34 @@ bool marvel_stage01_hero_class_proof_run(MarvelStage01HeroClassProof*p,const Mar
        p->actual_menu_init_visits!=MARVEL_HERO_CLASS_PROOF_CAPACITY||p->actual_character_pool_visits!=MARVEL_HERO_CLASS_PROOF_CAPACITY)
         return fail(p,"actual detached pool completed original global visits");
     phase(p,MARVEL_HERO_CLASS_PROOF_COMPLETE);p->passed=true;p->running=false;return true;
+}
+
+
+bool marvel_stage01_hero_class_proof_draw_view(MarvelStage01HeroClassProof*p,size_t i,MarvelHeroClassDrawView*out)
+{
+    if(!p||!out||!p->passed||p->phase!=MARVEL_HERO_CLASS_PROOF_COMPLETE||p->running||
+       i>=p->actual_bodies||i>=MARVEL_HERO_CLASS_PROOF_CAPACITY||
+       !marvel_stage01_product_common_class_only_live(&p->product))return false;
+    MarvelStage01DetachedBody*b=p->body_storage[i],*actual=NULL;
+    if(!b||!marvel_stage01_native_materialized_body(&p->bodies,&b->player,&actual)||actual!=b||
+       b->phase!=MARVEL_NATIVE_BODY_READY||b->player.c.scene||b->player.c.obj.active||
+       !b->player.c.obj.initialized||!b->player.c.obj.disposed||b->player_info||b->fixed_hero||
+       !b->common.initialized)return false;
+    MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(&p->product.common,&b->player.c);
+    const Animator*a=&b->player.c.anim;
+    if(!e||!e->primary||!marvel_retained_anim_owns(p->assets->animations,e->primary)||
+       !a->set||!a->set->hdr||a->anim<0||(unsigned)a->anim>=a->set->hdr->animCount||
+       a->frame<0||(unsigned)a->frame>=a->set->anims[a->anim].frameCount)return false;
+    int32_t palette=0,variant=0;
+    if(e->palette.live){
+        if(a->set!=&e->palette.native_view||!marvel_retained_anim_owns_view(p->assets->animations,&e->palette))return false;
+        palette=e->palette.effective_source_palette;variant=e->palette.variant;
+    }else if(a->set!=&e->primary->base)return false;
+    const char*name=animatorName(a);uint32_t frame=animatorFrame(a);
+    if(!name||frame>=a->set->hdr->frameCount)return false;
+    *out=(MarvelHeroClassDrawView){.actual_native_body=&b->player,.actual_anim_set=a->set,.actual_animation_name=name,
+       .original_character_name=p->source_slot->character->internal_name,.actual_frame=frame,
+       .allocation_generation=b->allocation_generation,.source_palette_row=palette,.native_variant=variant,
+       .source_flipped=b->player.c.obj.flipped,.source_animator_visible=a->visible};
+    return true;
 }

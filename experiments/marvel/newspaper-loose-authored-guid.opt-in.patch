@@ -1,0 +1,64 @@
+--- a/experiments/marvel/marvel_stage01_newspaper_spawn_owner.c
++++ b/experiments/marvel/marvel_stage01_newspaper_spawn_owner.c
+@@ -27,10 +27,17 @@
+     MarvelStage01NewspaperSpawnOwner*o=ctx;
+     if(!o||o->failed||i>=MARVEL_NEWSPAPER_POOL_SIZE||p!=o->particles.pool+i||!p->shell_prepared||p->initialized||
+        o->members[i].identity||!p->native.obj.pooled)return fail(o);
+-    MarvelCookedGuid id;
+-    if(!marvel_source_new_guid(o->guid_owner,&id))return fail(o);
+-    for(size_t j=0;j<i;j++)if(o->members[j].identity&&eq(o->members[j].guid,id))return fail(o);
+-    if(!o->particles.serial||*o->particles.serial==UINT64_MAX)return fail(o);
++    /* Original GameObject2d ctor generates an unused transient GUID;
++     * cached loose GameObjectData reader subsequently calls set_Id with
++     * the actual serialized prefab ID, unconditionally. All five
++     * detached source objects therefore share this template GUID.
++     * Physical allocation identity is distinct, not the authored GUID. */
++    MarvelCookedGuid constructor_guid;
++    if(!marvel_source_new_guid(o->guid_owner,&constructor_guid))return fail(o);
++    MarvelCookedGuid id=o->particles.actor.prefix.id;
++    if(p->source!=&o->particles.actor||eq(id,(MarvelCookedGuid){0})||
++       !o->particles.actor.complete_source.data||!o->particles.serial||*o->particles.serial==UINT64_MAX)return fail(o);
++    if(!eq(p->source->prefix.id,id))return fail(o);
+     int64_t ticks;
+     if(!marvel_source_local_datetime_ticks(NULL,&ticks)||ticks<0)return fail(o);
+     o->members[i]=(MarvelStage01NewspaperMember){.particle=p,.guid=id,.identity=true,.has_focus=true,
+@@ -97,6 +104,13 @@
+     Scene*s=r->scene;SceneObject*b=&p->native.obj;MarvelStage01NewspaperMember*m=member(o,b);
+     if(!m||!m->allocation_generation||m->member_id||m->pending||!b->initialized||!b->disposed||!b->pooled||b->active)return fail(o);
+     for(int i=0;i<s->objectCount;i++)if(s->objects[i]==b)return fail(o);
++    /* The first actual source Newspaper has no attached duplicate. Other
++     * detached pool bodies share the prefab GUID and do not register.
++     * Original attached duplicate branch requires its real Registry
++     * disposition and is not inferred here. Do not mint a substitute ID. */
++    bool collision=false;
++    if(!eq(m->guid,o->particles.actor.prefix.id)||
++       !marvel_stage01_source_registry_guid_exists(o->registry,m->guid,&collision)||collision)return fail(o);
+     /* Actual first set_Scene before AddGameObject. Source GUID registered
+      * synchronously but never represented as a fake membership incarnation. */
+     particleFXSetScene(&p->native,s);m->pending=true;
+--- a/experiments/marvel/marvel_stage01_newspaper_product_owner.c
++++ b/experiments/marvel/marvel_stage01_newspaper_product_owner.c
+@@ -1,4 +1,5 @@
+ #include "marvel_stage01_newspaper_product_owner.h"
++#include <string.h>
+ static bool fail(MarvelStage01NewspaperProductOwner*o){if(o)o->failed=true;return false;}
+ static bool asset(void*ctx,MarvelCookedBytes key,MarvelCookedBytes bytes,uint64_t gen)
+ {MarvelStage01NewspaperProductOwner*o=ctx;return o&&!o->failed&&o->owns_asset(o->asset_ctx,key,bytes,gen);}
+@@ -61,7 +62,9 @@
+     for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;++i){
+         const MarvelStage01NewspaperMember*m=o->spawn.members+i;
+         if(!m->particle||!m->allocation_generation||!m->identity||!m->disposed_time_valid||
++            memcmp(m->guid.identity,o->spawn.particles.actor.prefix.id.identity,16)||
+             !marvel_newspaper_particle_owns_member(&o->spawn.particles,m->particle))return false;
++        for(size_t j=0;j<i;++j)if(o->spawn.members[j].allocation_generation==m->allocation_generation)return false;
+         const SceneObject*b=&m->particle->native.obj;
+         if(m->spawn_complete){
+             const MarvelStage01SourceRegistryRow*r=NULL,*creator=NULL;
+@@ -69,6 +72,7 @@
+             if(!m->member_id||m->pending||!m->spawn_lifecycle||!m->has_focus||!m->creator_linked||!m->flip_set||
+                !m->creator||!m->creator_id||b->disposed||!b->active||!b->transient||!b->pooled||
+                !marvel_stage01_source_registry_find_body(o->spawn.registry,b,&r)||r->member_id!=m->member_id||
++               memcmp(r->id.identity,o->spawn.particles.actor.prefix.id.identity,16)||
+                !marvel_stage01_source_registry_find_body(o->spawn.registry,m->creator,&creator)||creator->member_id!=m->creator_id||
+                creator->source!=o->spawn.registry->room->plan->catalog->objects+332||
+                b->pos.x!=1318.f||b->pos.y!=770.1f||b->pos.z!=0||b->flipped||

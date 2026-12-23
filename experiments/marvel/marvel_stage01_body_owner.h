@@ -43,6 +43,13 @@ struct MarvelStage01BodyOwner {
  MarvelGrabMenuRuntime *grab_menu;
  const MarvelStage01BodyOwnerSourceOps *source;
  uint64_t *serial,generation;
+ /* Immutable, exact same retained source Attack/GameSettings occurrence.
+  * Parsed once after true owner qualification, live pool/asset identity
+  * still checked every resource lease visit. */
+ const MarvelNativeAttackOwner *globals_attack_owner;
+ MarvelCookedBytes globals_attack_source,globals_settings_source,globals_special_hud;
+ int32_t globals_shadow;
+ bool globals_ready;
  MarvelStage01BodyOwnerSlot slots[MARVEL_BODY_OWNER_SLOTS];
  bool prepared;
 };

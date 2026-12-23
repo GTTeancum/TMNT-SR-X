@@ -31,9 +31,11 @@ static bool gate(void *ctx,const MarvelXboxMenuVisit *v,const MarvelSourceMenuAc
     /* Source default authored Menu action registry has no prioritized
      * action unless explicitly assigned by source owner. Never silently
      * neglect a nonnull prioritized action. */
-    if(r->prioritized)return false;
+    bool priority_absent=false,override_present=false;
+    if(r->prioritized||!o->ops->read_priority_absent(o->ops->ctx,o->id,a,&priority_absent)||!priority_absent)return false;
     size_t custom;
-    if(!o->ops->read_custom_input_count(o->ops->ctx,o->id,a,&custom)||custom)return false;
+    if(!o->ops->read_custom_input_count(o->ops->ctx,o->id,a,&custom)||custom||
+        !o->ops->read_override_present(o->ops->ctx,o->id,a,&override_present)||override_present)return false;
     *inputs=o->catalog->inputs+a->base.first_input;*n=a->base.input_count;return true;
 }
 static bool virtual_buttons(void *ctx,const MarvelXboxMenuVisit *v,const TmnxOriginalPadRaw *r,bool connected,uint32_t *mask)
@@ -45,7 +47,7 @@ bool marvel_source_controller_create(MarvelSourceControllerOwner *o,uint64_t *se
 {
     if(!o||o->id||!serial||!gen||seat>=4||!c||!c->source.data||!c->action_count||c->action_count>MARVEL_SOURCE_MENU_ACTIONS||
         *serial>UINT64_MAX-c->action_count-1||!ops||!ops->owns_menu_catalog||!ops->read_custom_input_count||
-        !ops->owns_context_visit||!ops->virtual_buttons||!ops->axis_just||!ops->held_value||!ops->owns_menu_catalog(ops->ctx,c))return false;
+        !ops->read_override_present||!ops->read_priority_absent||!ops->owns_context_visit||!ops->virtual_buttons||!ops->axis_just||!ops->held_value||!ops->owns_menu_catalog(ops->ctx,c))return false;
     *o=(MarvelSourceControllerOwner){.id=++*serial,.attachment_generation=gen,.native_seat=seat,.catalog=c,.ops=ops,.live=true};
     for(size_t i=0;i<c->action_count;++i)o->actions[i]=(MarvelSourceControllerAction){.id=++*serial,.source=c->actions+i};
     o->source=(MarvelXboxMenuSourceOps){.ctx=o,.read_live_visit=read_visit,.owns_action=owns,.read_gate=gate,

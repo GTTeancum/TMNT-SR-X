@@ -9,8 +9,12 @@ typedef struct MarvelNewspaperParticleSourceOps {
  bool (*owns_asset)(void*,MarvelCookedBytes original_key,MarvelCookedBytes actual_decoded,uint64_t generation);
  /* Real original global GameObjectPoolManager/Scene owner registration,
   * not an internal fake pointer. The scene source registry owns admission. */
- /* Exact original per-physical-member source identity immediately after
-  * actual detached shell construction, before virtual Init. */
+ /* Actual detached shell source Id after original cached template Read
+  * (#16391/#1961 unconditionally applies authored prefix Guid). The
+  * source Guid is shared across detached loose members; physical native
+  * allocation identity is independent, and only actual attached Scene
+  * Registry resolves collisions. Do not substitute random unique Guid
+  * before Init (constructor entropy was overwritten by source Read). */
  bool (*prepare_member_identity)(void*,MarvelParticleFXNative*,size_t);
  /* Source DisposedTime set at reached source SetDisposed(true), before
   * the subsequent Active=false assignment. */
@@ -43,5 +47,14 @@ bool marvel_newspaper_particle_owns_member(const MarvelNewspaperParticleOwner*,c
  * Disposed=false/InitialPosition/StartActive/Creator=null before this
  * native class Reset. Reached PostReset/Load/JustSpawned remain Scene owner. */
 bool marvel_newspaper_particle_reset_admitted(MarvelNewspaperParticleOwner*,MarvelParticleFXNative*,Scene*,Vec3 source_initial);
+typedef struct MarvelNewspaperParticleFrameObservation {
+ float time_alive,initial_x,initial_y,initial_z,system_x,system_y,system_z;
+ int emitters,particles;
+ bool pending_start,source_fault,finished,active,flipped;
+} MarvelNewspaperParticleFrameObservation;
+/* Read actual admitted native particle instance after actual Scene Tick,
+ * never executes extra Tick. Source RNG/terrain/event/frame authority
+ * remains actual Scene owner; this readback does not certify renderer. */
+bool marvel_newspaper_particle_frame_read(const MarvelNewspaperParticleOwner*,const MarvelParticleFXNative*,const Scene*,MarvelNewspaperParticleFrameObservation*);
 bool marvel_newspaper_particle_release_detached(MarvelNewspaperParticleOwner*);
 #endif

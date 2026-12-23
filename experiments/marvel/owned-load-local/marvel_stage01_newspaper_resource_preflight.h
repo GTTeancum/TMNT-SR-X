@@ -1,0 +1,16 @@
+#ifndef MARVEL_STAGE01_NEWSPAPER_RESOURCE_PREFLIGHT_H
+#define MARVEL_STAGE01_NEWSPAPER_RESOURCE_PREFLIGHT_H
+#include "marvel_owned_files.h"
+#include "marvel_retained_anim_owner.h"
+typedef struct {
+ MarvelRetainedAnimOwner animations;
+ MarvelCookedBytes actor,project,animator;
+ uint64_t generation;
+ uint8_t window[4096];
+ char path[512];
+ uint32_t step;
+ bool accepted;
+} MarvelStage01NewspaperResourcePreflight;
+bool marvel_stage01_newspaper_resource_preflight(MarvelStage01NewspaperResourcePreflight*,uint64_t actual_original_generation);
+bool marvel_stage01_newspaper_resource_owns(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
+#endif

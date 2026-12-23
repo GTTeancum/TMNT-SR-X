@@ -19,6 +19,7 @@ typedef struct MarvelStage01SourceHeroPlan {
     MarvelStage01HeroInitialPlan initial;
     MarvelStage01NativeBodyPlan body;
     bool configured;
+    volatile uint32_t *diagnostic_stage; /* optional observation, no source gate */
 } MarvelStage01SourceHeroPlan;
 /* Actual canonical loaded BodyOwner slot, not character recommendation or
  * configured default. Plan retained through all actual source pool bodies. */

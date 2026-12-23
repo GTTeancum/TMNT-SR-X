@@ -24,13 +24,17 @@ static bool body_global(void*u,const MarvelCookedGlobalField*f){
  }
  return true;
 }
+static bool global_owner_live(const MarvelStage01BodyOwner*o,const MarvelNativeAttackOwner*a){
+ return o&&o->globals_ready&&a&&a==o->globals_attack_owner&&a->source_generation==o->generation&&
+    a->catalog.source.data==o->globals_attack_source.data&&a->catalog.source.size==o->globals_attack_source.size&&
+    a->settings_source.data==o->globals_settings_source.data&&a->settings_source.size==o->globals_settings_source.size&&
+    marvel_native_attack_owner_still_live(a);
+}
 static bool get_globals(void*u,const MarvelStage01BodyInput*d,MarvelStage01BodyGlobals*out){
  MarvelStage01BodyOwnerSlot*s=u;if(!out||!owns_original(u,d))return false;
  MarvelStage01BodyOwner*o=s->owner;const MarvelNativeAttackOwner*a=marvel_attack_fx_runtime_attack_owner(o->attack_fx);
- if(!a||a->source_generation!=o->generation||!marvel_native_attack_owner_still_live(a))return false;
- BodyGlobalsRead g={0};MarvelCookedGameSettingsOps ops={.ctx=&g,.field=body_global};
- if(marvel_cooked_game_settings_read(a->settings_source,&ops,NULL,NULL)!=MARVEL_GAME_SETTINGS_OK||!g.got_hud||!g.got_shadow||!g.hud.size)return false;
- *out=(MarvelStage01BodyGlobals){.game_settings_owner=o->generation,.special_hud_key=g.hud,.effective_shadow_type=d->shadow_type?d->shadow_type:g.shadow,.ordinary_non_editor=true};
+ if(!global_owner_live(o,a))return false;
+ *out=(MarvelStage01BodyGlobals){.game_settings_owner=o->generation,.special_hud_key=o->globals_special_hud,.effective_shadow_type=d->shadow_type?d->shadow_type:o->globals_shadow,.ordinary_non_editor=true};
  return true;
 }
 static bool anim_proof(MarvelStage01BodyOwner*o,const MarvelStage01BodyNativeResourceView*v){
@@ -53,6 +57,22 @@ static bool named(MarvelStage01BodyOwnerSlot*s,size_t i,MarvelStage01BodyNamedAt
  return marvel_native_attack_owner_peek_named(a,key,&ordinal,&row)&&
   marvel_stage01_body_named_attack_verify(&a->catalog,&a->lineage,role,key,ordinal,row,out);
 }
+static bool named_live(MarvelStage01BodyOwnerSlot*s,size_t i){
+ MarvelStage01BodyOwner*o=s->owner;const MarvelNativeAttackOwner*a=marvel_attack_fx_runtime_attack_owner(o->attack_fx);
+ if(i>1||!global_owner_live(o,a))return false;
+ const MarvelStage01BodyNamedAttack*n=s->named+i;
+ /* Initial actual ordered name lookup/lineage verified before publishing.
+  * Still verify the same immutable source catalog/row and exact native
+  * mounted occurrence (and actual registered global FX pool backing). */
+ if(!n->present)return i==1&&!n->source&&!n->native_attack&&n->emitted_ordinal==SIZE_MAX;
+ if(!n->source||n->source->source_ordinal>=a->catalog.count||n->source!=a->catalog.occurrences+n->source->source_ordinal||
+    n->emitted_ordinal>=(size_t)a->list.count||n->native_attack!=a->list.attacks+n->emitted_ordinal||
+    !eq(n->source->row.name,n->requested_name))return false;
+ MarvelAttackEmissionObservation e;
+ return marvel_attack_lineage_verify_occurrence(&a->lineage,n->emitted_ordinal,n->native_attack,&e)==MARVEL_ATTACK_LINEAGE_OK&&
+    e.source_ordinal==n->source->source_ordinal&&e.source.authored_class==n->source->row.kind&&
+    !memcmp(e.source.final_id.identity,n->source->row.id.identity,sizeof e.source.final_id.identity);
+}
 static bool native_proof(void*u,const MarvelStage01BodyNativeResourceView*v){
  MarvelStage01BodyOwnerSlot*s=u;if(!v||!owns_original(s,v->typed_input))return false;
  MarvelStage01BodyOwner*o=s->owner;
@@ -61,11 +81,10 @@ static bool native_proof(void*u,const MarvelStage01BodyNativeResourceView*v){
    o->source->owns_asset(o->source->ctx,o->grab_menu->source.exact_key,o->grab_menu->source.exact_payload,o->grab_menu->generation);
  }
  if(v->dependency.role==MARVEL_BODY_RES_THROWN_ATTACK||v->dependency.role==MARVEL_BODY_RES_GRAB_DETECTION_ATTACK){
-  size_t i=v->dependency.role==MARVEL_BODY_RES_GRAB_DETECTION_ATTACK;MarvelStage01BodyNamedAttack now;
-  return named(s,i,&now)&&now.native_attack==s->named[i].native_attack&&now.source==s->named[i].source&&
-   now.emitted_ordinal==s->named[i].emitted_ordinal&&v->native_object==now.native_attack&&
+  size_t i=v->dependency.role==MARVEL_BODY_RES_GRAB_DETECTION_ATTACK;const MarvelStage01BodyNamedAttack*now=s->named+i;
+  return named_live(s,i)&&v->native_object==now->native_attack&&
    v->source_artifact==o->generation&&v->native_artifact==s->attack_lease[i]&&v->parse_generation==o->generation&&
-   v->dependency.resource==(now.present?s->attack_resource[i]:0)&&v->dependency.retained_lease==s->attack_lease[i]&&eq(v->dependency.requested_key,now.requested_name);
+   v->dependency.resource==(now->present?s->attack_resource[i]:0)&&v->dependency.retained_lease==s->attack_lease[i]&&eq(v->dependency.requested_key,now->requested_name);
  }
  return anim_proof(o,v);
 }
@@ -133,7 +152,11 @@ bool marvel_stage01_body_owner_prepare(MarvelStage01BodyOwner*o,MarvelSourcePlay
  if(!o||o->prepared||!p||!p->characters.owns_loaded_character_info||!p->characters.owns_selected_character_info||!a||!a->accepted_manifest||
     !f||!attack||!marvel_native_attack_owner_still_live(attack)||!attack->source_generation||
     !m||!marvel_grab_menu_runtime_live(m,false)||!s||!s->owns_template||!s->owns_asset||!serial)return false;
- o->players=p;o->animations=a;o->attack_fx=f;o->grab_menu=m;o->source=s;o->serial=serial;o->generation=attack->source_generation;o->prepared=true;return true;
+ BodyGlobalsRead g={0};MarvelCookedGameSettingsOps ops={.ctx=&g,.field=body_global};
+ if(marvel_cooked_game_settings_read(attack->settings_source,&ops,NULL,NULL)!=MARVEL_GAME_SETTINGS_OK||!g.got_hud||!g.got_shadow||!g.hud.size)return false;
+ o->players=p;o->animations=a;o->attack_fx=f;o->grab_menu=m;o->source=s;o->serial=serial;o->generation=attack->source_generation;
+ o->globals_attack_owner=attack;o->globals_attack_source=attack->catalog.source;o->globals_settings_source=attack->settings_source;
+ o->globals_special_hud=g.hud;o->globals_shadow=g.shadow;o->globals_ready=true;o->prepared=true;return true;
 }
 static void release_slot(MarvelStage01BodyOwnerSlot*s){
  for(size_t i=0;i<MARVEL_BODY_OWNER_DRAW_VIEWS;i++)if(s->draws[i].used)marvel_retained_anim_release_view(&s->draws[i].view);

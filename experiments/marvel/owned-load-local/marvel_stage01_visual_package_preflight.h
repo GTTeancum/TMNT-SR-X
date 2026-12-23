@@ -9,6 +9,9 @@ typedef struct {
     uint32_t step,materials,appends,joins,basics,static_sheets;
     uint64_t generation;
     bool accepted;
+    /* Optional synchronous source visitor while real package and candidate bytes are live. */
+    void *retained_ctx;
+    bool (*visit_retained)(void*,const MarvelLevel01VisualPackage*,const void*,size_t);
 #ifdef MARVEL_BASIC_SHELL_GATE_BUILD
     MarvelStage01BasicShellPreflight *basic_shell;
     const MarvelStage01NativeResourcePreflightProof *native_resources;

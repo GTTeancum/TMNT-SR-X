@@ -49,7 +49,7 @@ static bool enumerate(MarvelStage01HeroClassLoadPreflight*p,bool load)
 static bool owns_folder(void*ctx,const MarvelHeroClassOwnedFile*files,size_t count)
 {
     MarvelStage01HeroClassLoadPreflight*p=ctx;
-    if(!p||!files||count!=p->folder_count||count!=MARVEL_HERO_CLASS_CHARACTER_ROWS||!enumerate(p,false))return false;
+    if(!p||!files||count!=p->folder_count||count!=MARVEL_HERO_CLASS_CHARACTER_ROWS||!p->folder_verified||p->verified_folder_generation!=p->generation)return false;
     for(size_t i=0;i<count;++i)if(!equal_key(files[i].key,p->folder[i].key)||
        files[i].decoded.data!=p->folder[i].decoded.data||files[i].decoded.size!=p->folder[i].decoded.size||!owns_file(p,files+i))return false;
     return true;
@@ -85,7 +85,15 @@ bool marvel_stage01_hero_class_load_preflight(MarvelStage01HeroClassLoadPrefligh
         MarvelHeroClassOwnedFile a={0};if(!open_owned(p,keys[i],keys[i],512*1024,&a)||
             !marvel_retained_anim_load(&p->animations,a.key,a.decoded,p->generation))return false;
     }
-    progress(p,4);p->source_ops=(MarvelHeroClassSourceOps){p,owns_file,owns_folder};
+    progress(p,4);
+    /* Actual read-only D:/Marvel/Characters XISO directory is enumerated a
+     * second time before issuing its immutable source-generation receipt.
+     * Every subsequent catalog/BodyLease revalidation matches all ordered
+     * captured original key/pointer/extents; no repeated physical DVD
+     * readdir on the identical read-only mounted source occurrence. */
+    if(!enumerate(p,false))return false;
+    p->folder_verified=true;p->verified_folder_generation=p->generation;
+    p->source_ops=(MarvelHeroClassSourceOps){p,owns_file,owns_folder};
     if(!marvel_hero_class_inputs_prepare(&p->inputs,&p->source_ops,p->folder,p->folder_count,body,menu,
         &p->animations,fx,&p->serial))return false;
     p->prepared=true;progress(p,5);

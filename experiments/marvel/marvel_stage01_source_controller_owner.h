@@ -15,6 +15,8 @@ typedef struct MarvelSourceControllerOwnerOps {
      * source custom binding list empty for actual family0. */
     bool (*owns_menu_catalog)(void *,const MarvelSourceMenuCatalog *);
     bool (*read_custom_input_count)(void *,uint64_t controller,const MarvelSourceMenuAction *,size_t *);
+    bool (*read_override_present)(void *,uint64_t controller,const MarvelSourceMenuAction *,bool *);
+    bool (*read_priority_absent)(void *,uint64_t controller,const MarvelSourceMenuAction *,bool *);
     /* Actual source current ContextManager registry and retained input visit. */
     bool (*owns_context_visit)(void *,uint64_t context,uint64_t visit);
     /* Real original FNA conversions over actual SDL sample owner (Xbox lane). */

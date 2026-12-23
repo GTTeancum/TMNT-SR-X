@@ -111,6 +111,14 @@ bool marvel_newspaper_particle_reset_admitted(MarvelNewspaperParticleOwner*o,Mar
     p->native.systemCount==1&&p->native.systems[0].scene==s&&p->native.systems[0].marvelStartPending&&
     !p->native.systems[0].emitterCount&&!p->native.systems[0].particleCount;
 }
+bool marvel_newspaper_particle_frame_read(const MarvelNewspaperParticleOwner*o,const MarvelParticleFXNative*p,const Scene*s,MarvelNewspaperParticleFrameObservation*out){
+ if(!s||!out||!marvel_newspaper_particle_owns_pool(o)||!marvel_newspaper_particle_owns_member(o,p)||p->native.systemCount!=1)return false;
+ const SceneObject*b=&p->native.obj;const ParticleSystem*sys=p->native.systems;
+ if(b->disposed||b->index<0||b->index>=s->objectCount||s->objects[b->index]!=b||sys->scene!=s||!sys->marvelOriginalLifecycle)return false;
+ *out=(MarvelNewspaperParticleFrameObservation){.time_alive=p->native.timeAlive[0],.initial_x=sys->initialPosition.x,.initial_y=sys->initialPosition.y,.initial_z=sys->initialPosition.z,
+   .system_x=sys->position.x,.system_y=sys->position.y,.system_z=sys->position.z,.emitters=sys->emitterCount,.particles=sys->particleCount,.pending_start=sys->marvelStartPending,.source_fault=sys->marvelSourceFault,.finished=sys->finished,.active=b->active,.flipped=sys->flipped};
+ return true;
+}
 bool marvel_newspaper_particle_release_detached(MarvelNewspaperParticleOwner*o){
  if(!o||!o->prepared||o->registered)return false; /* real owner deregisters first */
  for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;i++)if(o->pool[i].native.obj.initialized&&
