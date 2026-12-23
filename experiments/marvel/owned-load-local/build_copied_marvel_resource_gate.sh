@@ -38,6 +38,16 @@ if [[ ${MARVEL_CHARACTER_FX_GATE:-0} == 1 ]]; then
     echo "Character FX gate requires retained native paired metadata diagnostic" >&2; exit 2; }
   build="$exp/build-character-fx-gate"
 fi
+if [[ ${MARVEL_PARTICLE_POOL_GATE:-0} == 1 ]]; then
+  [[ ${MARVEL_CHARACTER_FX_GATE:-0} == 1 ]] || { echo "Particle gate requires Character FX mode" >&2; exit 2; }
+  build="$exp/build-particle-pool-gate"
+fi
+if [[ ${MARVEL_VISUAL_PACKAGE_GATE:-0} == 1 ]]; then
+  [[ ${MARVEL_PARTICLE_POOL_GATE:-0} == 1 ]] || { echo "Visual package gate requires Particle mode" >&2; exit 2; }
+  [[ ${MARVEL_VISUAL_MVIS_SHA256_HEX:-} =~ ^[0-9a-f]{64}$ && ${MARVEL_VISUAL_MART_SHA256_HEX:-} =~ ^[0-9a-f]{64}$ ]] || {
+    echo "Provide independently approved exact private MVIS and MART SHA256 values" >&2; exit 2; }
+  build="$exp/build-particle-visual-gate"
+fi
 mkdir -p "$build"
 TMPDIR="$build" python3 "$x/tools/prepare.py" --root "$root" --stage "$build/stage" --local-coop
 grep -Fxq 'TMNT-RS-X staged engine local co-op' "$build/stage/.tmnt-xbox-stage"
@@ -75,6 +85,17 @@ patch --batch --fuzz=0 --forward -p1 -d "$product_tree" < "$exp/../stage01-intro
 # in an executable staging tree (already used to produce the verified pack).
 sed '/^diff --git a\/tools\/pack_anims.py /,$d' "$exp/../animator-v4-authored-messages-loop.opt-in.patch" > "$build/animator-native-only.patch"
 patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$build/animator-native-only.patch"
+if [[ ${MARVEL_PARTICLE_POOL_GATE:-0} == 1 ]]; then
+  for k in stage01-original-runtime-disposition-gate stage01-original-wave-actor-dispatch stage01-original-scene-frame-dispatch; do
+    patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../$k.opt-in.patch"
+  done
+  # Preserve the exact native engine side of the already qualified material conversion.
+  sed '/^--- a\/experiments\/marvel/,$d' "$exp/../level01-required-decor-native-owner.unapplied.patch" > "$build/required-decor-native.patch"
+  patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$build/required-decor-native.patch"
+  patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../level01-original-basic-flat-draw.opt-in.patch"
+  patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../level01-product-original-stage-render.opt-in.patch"
+  patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../particle-original-eager-lifecycle.opt-in.patch"
+fi
 # The real native loader resolves the exact canonical converted Marvel
 # resource keys under its own read-only disc root, not stock TMNT data.
 paths="$build/stage/marvel-paths"
@@ -122,6 +143,10 @@ if [[ ${MARVEL_FX_INIT_GATE:-0} == 1 ]]; then flags+=(-DMARVEL_FX_INIT_GATE_BUIL
 if [[ ${MARVEL_STATIC_ART_DRAW_GATE:-0} == 1 ]]; then flags+=(-DMARVEL_STATIC_ART_DRAW_GATE_BUILD); fi
 if [[ ${MARVEL_PRODUCT_LEVEL_METADATA_GATE:-0} == 1 ]]; then flags+=(-DMARVEL_PRODUCT_LEVEL_METADATA_GATE_BUILD); fi
 if [[ ${MARVEL_CHARACTER_FX_GATE:-0} == 1 ]]; then flags+=(-DMARVEL_CHARACTER_FX_GATE_BUILD); fi
+if [[ ${MARVEL_PARTICLE_POOL_GATE:-0} == 1 ]]; then flags+=(-DMARVEL_PARTICLE_POOL_GATE_BUILD); fi
+if [[ ${MARVEL_VISUAL_PACKAGE_GATE:-0} == 1 ]]; then
+  flags+=(-DMARVEL_VISUAL_PACKAGE_GATE_BUILD "-DMARVEL_VISUAL_MVIS_SHA256_HEX=\"$MARVEL_VISUAL_MVIS_SHA256_HEX\"" "-DMARVEL_VISUAL_MART_SHA256_HEX=\"$MARVEL_VISUAL_MART_SHA256_HEX\"")
+fi
 coop_usb_include=()
 if grep -Fxq 'TMNT-RS-X staged engine local co-op' "$stage/.tmnt-xbox-stage"; then
   flags+=(-DTMNX_LOCAL_COOP)
@@ -189,6 +214,16 @@ if [[ ${MARVEL_PRODUCT_LEVEL_METADATA_GATE:-0} == 1 ]]; then
   prod+=(marvel_stage01_product_level_format marvel_stage01_common_settings marvel_product_sha256
       marvel_stage01_engine_shared_settings)
 fi
+if [[ ${MARVEL_PARTICLE_POOL_GATE:-0} == 1 ]]; then
+  prod+=(marvel_stage01_product_settings_join marvel_particle_assets marvel_particle_fx_native
+    marvel_particle_project_native marvel_particle_runtime_owner)
+  product_entry+=(-include:_marvel_stage01_product_settings_attach)
+fi
+if [[ ${MARVEL_VISUAL_PACKAGE_GATE:-0} == 1 ]]; then
+  prod+=(marvel_level01_visual_package marvel_native_artifact_manifest
+      marvel_stage01_native_basic_writer marvel_stage01_paired_stage_metadata_gate
+      marvel_stage01_product_read_receipts)
+fi
 for k in "${prod[@]}"; do
   nxdk-cc "${flags[@]}" -O1 -D__3DS__ -DZ_SOLO "${includes[@]}" -I"$exp" -I"$prodroot" -I"$lib/zlib/zlib" -Werror=implicit-function-declaration -c "$prodroot/$k.c" -o "$obj/$k.obj"
   objects+=("$obj/$k.obj")
@@ -203,6 +238,8 @@ fi
 if [[ ${MARVEL_FX_INIT_GATE:-0} == 1 ]]; then preflight+=(marvel_stage01_fx_init_preflight); fi
 if [[ ${MARVEL_STATIC_ART_DRAW_GATE:-0} == 1 ]]; then preflight+=(marvel_stage01_native_static_art_draw); fi
 if [[ ${MARVEL_PRODUCT_LEVEL_METADATA_GATE:-0} == 1 ]]; then preflight+=(marvel_stage01_native_level_metadata_preflight); fi
+if [[ ${MARVEL_PARTICLE_POOL_GATE:-0} == 1 ]]; then preflight+=(marvel_stage01_particle_pool_preflight); fi
+if [[ ${MARVEL_VISUAL_PACKAGE_GATE:-0} == 1 ]]; then preflight+=(marvel_stage01_visual_package_preflight); fi
 for k in "${preflight[@]}"; do
   preflight_source="$exp/$k.c"
   [[ "$k" != marvel_stage01_native_static_art_draw ]] || preflight_source="$prodroot/$k.c"

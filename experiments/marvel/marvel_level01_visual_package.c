@@ -91,7 +91,7 @@ bool marvel_level01_visual_package_prepare(MarvelLevel01VisualPackage*p,const vo
        !p->source||!p->source->admitted||!p->catalog||p->catalog->staged||
        !p->conversion||!p->owns_package||!p->materials||!p->material_capacity||!p->appends||
        !same(p->scene,p->source->original.scene_bytes)||!same(p->scene,p->catalog->accepted_scene)||
-       !same(p->playfield,p->source->visits[MARVEL_SOURCE_PLAYFIELD].decoded)||
+       !same(p->playfield,p->source->original.playfield_bytes)||
        !p->visual_manifest.data||p->visual_manifest.size<192||!p->stage.data||p->stage.size<sizeof(TstgHeader))
         return false;
     const uint8_t*b=p->visual_manifest.data;
@@ -116,9 +116,27 @@ bool marvel_level01_visual_package_prepare(MarvelLevel01VisualPackage*p,const vo
     MarvelProductReadReceiptOps ops={.ctx=p,.read_basic_material=read_material,.owns_basic_material=owns_material};
     if(!marvel_stage01_read_product_metadata_receipts(&in,&p->storage,&ops,&p->receipts))goto fail;
     TstgHeader hdr;memcpy(&hdr,p->stage.data,sizeof hdr);
+    /* Independent canonical static sheet file proof, not hdr.sheetCount
+     * alone. The actual Stage loader separately verifies texture residency. */
+    if(hdr.sheetCount==0||hdr.stringBytes>p->stage.size||
+       sizeof hdr+(size_t)hdr.sheetCount*4>p->stage.size-hdr.stringBytes)goto fail;
+    size_t verified_sheets=0;
+    const uint8_t*strings=p->stage.data+p->stage.size-hdr.stringBytes;
+    for(unsigned i=0;i<hdr.sheetCount;i++){
+        uint32_t off=le(p->stage.data+sizeof hdr+i*4);
+        if(off>=hdr.stringBytes||!memchr(strings+off,0,hdr.stringBytes-off))goto fail;
+        const char*key=(const char*)strings+off;
+        for(unsigned j=0;j<i;j++){
+            uint32_t previous=le(p->stage.data+sizeof hdr+j*4);
+            if(!strcmp(key,(const char*)strings+previous))goto fail;
+        }
+        if(!sheet(p,&p->artifacts,key))goto fail;
+        verified_sheets++;
+    }
     p->paired=(MarvelStage01PairedStageInput){.conversion=p->conversion,.original=&p->source->original,
         .actual_stage_key="stage/Level/Scene2d/Level01/Level01.stg",.decoded_stage=p->stage.data,
-        .stage_extent=p->stage.size,.independent_sheet_count=hdr.sheetCount};
+        .actual_scene_key="Level/Scene2d/Level01/Level01",.approved_level_key="level/Level01_story.lvl",
+        .stage_extent=p->stage.size,.independent_sheet_count=verified_sheets};
     if(!marvel_stage01_verify_paired_stage_metadata(&p->paired,&p->receipts.placed,&p->receipts.basics,p->appends,p->append_count))goto fail;
     p->accepted=true;return true;
 fail:

@@ -1,0 +1,121 @@
+#include "marvel_original_pcm_stream.h"
+#include "data.h"
+#include "ndsp_xbox.h"
+#include "marvel_native_artifact_manifest.h"
+#include <string.h>
+#include <limits.h>
+#include <math.h>
+#include <stdatomic.h>
+
+static uint16_t le16(const uint8_t*p){return p[0]|((uint16_t)p[1]<<8);}
+static uint32_t le32(const uint8_t*p){return p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
+static bool canonical(const char*k)
+{
+    static const char prefix[]="audio/Original/FSB/";
+    if(!k||strncmp(k,prefix,sizeof prefix-1))return false;
+    k+=sizeof prefix-1;
+    if(!strncmp(k,"MUS/",4)||!strncmp(k,"SFX/",4))k+=4;
+    else if(!strncmp(k,"Master/",7))k+=7;
+    else return false;
+    for(unsigned i=0;i<5;i++)if(k[i]<'0'||k[i]>'9')return false;
+    return !strcmp(k+5,".wav");
+}
+static bool exact_wave(FILE*f,const MarvelOriginalPcmProof*p,uint32_t*offset)
+{
+    if(p->extent<44||p->extent>LONG_MAX||fseek(f,0,SEEK_END)||ftell(f)!=(long)p->extent||
+       fseek(f,0,SEEK_SET))return false;
+    uint8_t h[16];
+    if(fread(h,1,12,f)!=12||memcmp(h,"RIFF",4)||memcmp(h+8,"WAVE",4)||le32(h+4)!=p->extent-8)return false;
+    size_t at=12,bytes=0;bool format=false,data=false;
+    *offset=0;
+    while(at<p->extent){
+        if(p->extent-at<8||fread(h,1,8,f)!=8)return false;
+        size_t n=le32(h+4);at+=8;
+        if(n>p->extent-at||n+(n&1)>p->extent-at)return false;
+        if(!memcmp(h,"fmt ",4)){
+            if(format||n!=16||fread(h,1,16,f)!=16||le16(h)!=1||
+               le16(h+2)!=p->channels||le32(h+4)!=p->sample_rate||
+               le32(h+8)!=p->sample_rate*p->channels*2||le16(h+12)!=p->channels*2||le16(h+14)!=16)return false;
+            format=true;
+        }else if(!memcmp(h,"data",4)){
+            if(data||at>UINT32_MAX)return false;
+            bytes=n;*offset=(uint32_t)at;data=true;
+        }else return false; /* exact known vgmstream PCM16 RIFF fmt/data only */
+        at+=n+(n&1);if(fseek(f,(long)at,SEEK_SET))return false;
+    }
+    return format&&data&&p->frames<=SIZE_MAX/(2u*p->channels)&&bytes==(size_t)p->frames*p->channels*2u;
+}
+static bool owns(const MarvelOriginalPcmStream*s)
+{return s&&s->file&&s->proof&&s->ops&&s->ops->owns_channel&&
+    s->ops->owns_channel(s->ops->ctx,s->proof->source_generation,s->channel);}
+bool marvel_original_pcm_open(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
+    const MarvelOriginalPcmOps*ops,int channel,uint32_t first,uint32_t end,bool loop,uint32_t loop_first,
+    float rate,float left,float right)
+{
+    if(!s||s->file||s->started||!p||!ops||!ops->verify_actual_file||!ops->owns_channel||
+       channel<2||channel>=24||!p->source_generation||!canonical(p->key)||
+       (p->channels!=1&&p->channels!=2)||p->sample_rate!=48000||!p->frames||
+       first>=end||end>p->frames||(loop&&(loop_first<first||loop_first>=end))||(!loop&&loop_first)||
+       !isfinite(rate)||rate<=0||rate>384000||!isfinite(left)||!isfinite(right)||
+       left<0||left>8||right<0||right>8||
+       !ops->owns_channel(ops->ctx,p->source_generation,channel))return false;
+    char path[256];dataPath(p->key,path,sizeof path);
+    FILE*f=fopen(path,"rb");if(!f)return false;
+    uint32_t offset=0;uint8_t digest[32];
+    if(!ops->verify_actual_file(ops->ctx,p,f)||
+       !marvel_native_artifact_sha256_file(f,p->extent,digest)||memcmp(digest,p->sha256,32)||!exact_wave(f,p,&offset)){fclose(f);return false;}
+    memset(s,0,sizeof *s);s->file=f;s->proof=p;s->ops=ops;s->channel=channel;
+    s->data_offset=offset;s->first=s->current=first;s->end=end;s->loop=loop;s->loop_first=loop_first;
+    ndspChnReset(channel);ndspChnSetRate(channel,rate);
+    /* Unit-rate source PCM does not need resampling; use existing exact
+     * source-compatible FIR when original authored pitch changes rate. */
+    ndspChnSetInterp(channel,rate==48000?-1:NDSP_INTERP_POLYPHASE);
+    float gain[12]={left,right};ndspChnSetMix(channel,gain);
+    s->started=true;
+    if(!marvel_original_pcm_update(s)){marvel_original_pcm_close(s);return false;}
+    return true;
+}
+bool marvel_original_pcm_update(MarvelOriginalPcmStream*s)
+{
+    if(!owns(s)||s->failed||!s->started)return false;
+    if(s->submitted&&!s->exhausted&&!ndspChnIsPlaying(s->channel)){s->failed=true;return false;}
+    const size_t stride=s->proof->channels*2u;
+    /* Native owner marks DONE only after actual callback finished reading.
+     * Fill/submit at most four bounded buffers per actual source tick. */
+    for(unsigned i=0;i<MARVEL_PCM_QUEUE_COUNT;i++){
+        MarvelOriginalPcmBlock*b=s->blocks+i;
+        unsigned status=atomic_load_explicit(&b->native.status,memory_order_acquire);
+        if(status==NDSP_WBUF_PLAYING||status==NDSP_WBUF_QUEUED)continue;
+        if(s->current==s->end){if(!s->loop){s->exhausted=true;break;}s->current=s->loop_first;}
+        uint32_t frames=s->end-s->current;
+        if(frames>MARVEL_PCM_BLOCK_FRAMES)frames=MARVEL_PCM_BLOCK_FRAMES;
+        uint64_t at=(uint64_t)s->data_offset+(uint64_t)s->current*stride;
+        size_t bytes=(size_t)frames*stride;
+        if(!frames||at>LONG_MAX||fseek(s->file,(long)at,SEEK_SET)||fread(b->pcm,1,bytes,s->file)!=bytes||
+           !tmnxAudioQueuePCM16(s->channel,&b->native,b->pcm,bytes,frames,s->proof->channels,false)){
+            s->failed=true;ndspChnWaveBufClear(s->channel);return false;
+        }
+        s->current+=frames;s->submitted=true;
+    }
+    if(s->current==s->end&&!s->loop)s->exhausted=true;
+    return true;
+}
+bool marvel_original_pcm_is_playing(const MarvelOriginalPcmStream*s,bool*out)
+{
+    if(!owns(s)||!out||s->failed||!s->started)return false;
+    *out=ndspChnIsPlaying(s->channel);
+    /* A source loop or remaining source range cannot legitimately be
+     * silent merely because producer did not service its real queue. */
+    if(!*out&&!s->exhausted)return false;
+    return true;
+}
+void marvel_original_pcm_close(MarvelOriginalPcmStream*s)
+{
+    if(!s)return;
+    if(s->file){
+        if(owns(s))ndspChnWaveBufClear(s->channel);
+        else return; /* actual stream remains pinned until real lease resolved */
+        fclose(s->file);
+    }
+    memset(s,0,sizeof *s);
+}

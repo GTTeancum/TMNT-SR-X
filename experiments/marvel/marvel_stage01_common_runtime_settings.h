@@ -13,7 +13,8 @@ typedef struct MarvelCommonRuntimeSettings {
     uint64_t source_generation;
     MarvelCookedStage01Globals common;
     MarvelCookedBootEngineSettings engine_typed;
-    MarvelCommonPulseSpec pulse[3]; /* slow, regen, stagger */
+    MarvelCommonPulseSpec pulse[4]; /* slow, regen, stagger, Player passive */
+    float swap_link_window;
     int32_t shadow_type;
     float hop_max,blink_frequency,sector[2];
 } MarvelCommonRuntimeSettings;

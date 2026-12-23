@@ -1,0 +1,241 @@
+diff --git a/xbox/sound/ndsp_xbox.c b/xbox/sound/ndsp_xbox.c
+--- a/xbox/sound/ndsp_xbox.c
++++ b/xbox/sound/ndsp_xbox.c
+@@ -25,13 +25,15 @@
+     uint32_t samples;
+     ndspAdpcmData state;
+     bool set_state, loop;
++    unsigned pcm_channels; // zero=existing DSP-ADPCM; 1/2=original PCM16
+ } Buffer;
+ typedef struct {
+     Buffer queue[QSIZE];
+     int read, count;
+     uint32_t pos, phase, step;
+     int16_t coefs[16], newest, previous;
+-    int16_t tap[FIR_TAPS * 2];
++    int16_t tap[FIR_TAPS * 2], tap_r[FIR_TAPS * 2];
++    unsigned pcm_channels;
+     uint8_t tail, next, filter;
+     bool began, paused, poly, primed;
+     int mix_l, mix_r;
+@@ -102,7 +104,7 @@
+     atomic_store_explicit(&owner->status, NDSP_WBUF_DONE, memory_order_release);
+ }
+ 
+-static bool fetch_sample(Voice *v, int16_t *out)
++static bool fetch_sample(Voice *v, int16_t *out,int16_t *right)
+ {
+     if (!v->count) return false;
+     Buffer *b = &v->queue[v->read];
+@@ -116,11 +118,18 @@
+     }
+ 
+     uint32_t at = v->pos++;
+-    const uint8_t *frame = b->bytes + (at / 14u) * 8u;
+-    unsigned header = (!at && b->set_state) ? b->state.index : frame[0];
+-    *out = decode_sample(frame, at, header, v->coefs, v->newest, v->previous);
+-    v->previous = v->newest;
+-    v->newest = *out;
++    if(b->pcm_channels){
++        const uint8_t *p=b->bytes+(size_t)at*b->pcm_channels*2u;
++        *out=(int16_t)((uint16_t)p[0]|((uint16_t)p[1]<<8));
++        *right=b->pcm_channels==2?(int16_t)((uint16_t)p[2]|((uint16_t)p[3]<<8)):*out;
++    }else{
++        const uint8_t *frame = b->bytes + (at / 14u) * 8u;
++        unsigned header = (!at && b->set_state) ? b->state.index : frame[0];
++        *out = decode_sample(frame, at, header, v->coefs, v->newest, v->previous);
++        v->previous = v->newest;
++        v->newest = *out;
++        *right=*out;
++    }
+     if (v->pos == b->samples) {
+         if (b->loop) {
+             v->pos = 0;
+@@ -132,15 +141,16 @@
+     return true;
+ }
+ 
+-static void push(Voice *v, int16_t s)
++static void push(Voice *v, int16_t s,int16_t r)
+ {
+     v->tap[v->next + FIR_TAPS] = v->tap[v->next] = s;
++    v->tap_r[v->next + FIR_TAPS] = v->tap_r[v->next] = r;
+     v->next = (v->next + 1) & (FIR_TAPS - 1);
+ }
+ 
+-static int interpolate(const Voice *v)
++static int interpolate(const Voice *v,bool right)
+ {
+-    const int16_t *tap = v->tap + v->next;
++    const int16_t *tap = (right?v->tap_r:v->tap) + v->next;
+     if (!v->poly) return tap[FIR_TAPS - 1];
+     const int16_t *w = fir[v->filter][v->phase >> 19];
+     int32_t value = 0;
+@@ -148,32 +158,34 @@
+     return (value + 8192) >> 14;
+ }
+ 
+-static int render_voice(Voice *v)
++static int render_voice(Voice *v,int *right)
+ {
+     if (!v->primed) {
+-        int16_t sample;
+-        if (!fetch_sample(v, &sample)) return 0;
++        int16_t sample,r;
++        if (!fetch_sample(v, &sample,&r)) {*right=0;return 0;}
+         v->primed = true;
+         v->tail = FIR_GUARD;
+-        push(v, sample);
++        push(v, sample,r);
+     }
+-    int sample = interpolate(v);
++    int sample = interpolate(v,false);
++    *right=v->pcm_channels==2?interpolate(v,true):sample;
+     v->phase += v->step;
+     while (v->phase >= ONE) {
+-        int16_t next;
++        int16_t next,next_r;
+         v->phase -= ONE;
+-        if (fetch_sample(v, &next)) {
++        if (fetch_sample(v, &next,&next_r)) {
+             v->tail = FIR_GUARD;
+         } else {
+-            next = 0;
++            next = next_r = 0;
+             if (!v->poly || !v->tail || --v->tail == 0) {
+                 memset(v->tap, 0, sizeof(v->tap));
++                memset(v->tap_r,0,sizeof(v->tap_r));
+                 v->phase = 0;
+                 v->primed = false;
+                 break;
+             }
+         }
+-        push(v, next);
++        push(v, next,next_r);
+     }
+     return sample;
+ }
+@@ -197,9 +209,9 @@
+         int l = 0, r = 0;
+         for (unsigned a = 0; a < used; a++) {
+             Voice *v = &voice[active[a]];
+-            int s = render_voice(v);
++            int sr;int s = render_voice(v,&sr);
+             l += (s * v->mix_l) >> 12;
+-            r += (s * v->mix_r) >> 12;
++            r += (sr * v->mix_r) >> 12;
+         }
+         /* The master setting is mute/unmute in TMN3DS and can be applied after
+          * the sum; use a wide intermediate for arbitrary gain. */
+@@ -248,6 +260,7 @@
+     v->primed = false;
+     v->newest = v->previous = 0;
+     memset(v->tap, 0, sizeof(v->tap));
++                memset(v->tap_r,0,sizeof(v->tap_r));
+ }
+ 
+ static void reset_voice(Voice *v)
+@@ -380,43 +393,47 @@
+ {
+     if (good(ch)) { audio_lock(); clear_queue(&voice[ch]); audio_unlock(); }
+ }
+-void ndspChnWaveBufAdd(int ch, ndspWaveBuf *wave)
++static bool queue_buffer(int ch,ndspWaveBuf *wave,unsigned pcm_channels)
+ {
+-    if (!wave) return;
++    if (!wave) return false;
+     if (!good(ch) || !wave->data_adpcm || !wave->nsamples) {
+         atomic_store_explicit(&wave->status, NDSP_WBUF_DONE, memory_order_release);
+-        return;
++        return false;
+     }
+     audio_lock();
+     if (!logical_live) {
+         atomic_store_explicit(&wave->status, NDSP_WBUF_DONE, memory_order_release);
+         audio_unlock();
+-        return;
++        return false;
+     }
+     Voice *v = &voice[ch];
++    if((available(v)||(ch<2&&music_pending[ch].owner))&&v->pcm_channels!=pcm_channels){
++        ++stats.rejected_buffers;audio_unlock();return false;
++    }
+     for (int i = 0; i < v->count; ++i) {
+         if (v->queue[(v->read + i) % QSIZE].owner == wave) {
+             ++stats.rejected_buffers;
+             audio_unlock();
+-            return;
++            return false;
+         }
+     }
+     if (ch < 2 && music_pending[ch].owner == wave) {
+         ++stats.rejected_buffers;
+         audio_unlock();
+-        return;
++        return false;
+     }
+     if (v->count == QSIZE || (ch < 2 && music_pending[ch].owner)) {
+         ++stats.rejected_buffers;
+         atomic_store_explicit(&wave->status, NDSP_WBUF_DONE, memory_order_release);
+         audio_unlock();
+-        return;
++        return false;
+     }
+     Buffer *b = ch < 2 ? &music_pending[ch] : &v->queue[(v->read + v->count++) % QSIZE];
+     b->owner = wave;
+     b->bytes = wave->data_adpcm;
+     b->samples = wave->nsamples;
+-    b->set_state = wave->adpcm_data != NULL;
++    b->pcm_channels=pcm_channels;v->pcm_channels=pcm_channels;
++    b->set_state = !pcm_channels&&wave->adpcm_data != NULL;
+     if (b->set_state) b->state = *wave->adpcm_data;
+     b->loop = wave->looping;
+     atomic_store_explicit(&wave->status, NDSP_WBUF_QUEUED, memory_order_release);
+@@ -429,5 +446,21 @@
+             music_pending[i].owner = NULL;
+         }
+     }
+-    audio_unlock();
++    audio_unlock();return true;
++}
++void ndspChnWaveBufAdd(int ch,ndspWaveBuf *wave)
++{
++    (void)queue_buffer(ch,wave,0);
++}
++bool tmnxAudioQueuePCM16(int ch,ndspWaveBuf*owner,const void*pcm,size_t bytes,
++    uint32_t frames,unsigned channels,bool loop)
++{
++    if(ch<2||!good(ch)||!owner||!pcm||!frames||(channels!=1&&channels!=2)||
++       frames>SIZE_MAX/(2u*channels)||bytes!=(size_t)frames*2u*channels)return false;
++    /* Owner may only mutate a completed/unpublished buffer. No data is
++     * rewritten while callback reads the actual original PCM. */
++    unsigned status=atomic_load_explicit(&owner->status,memory_order_acquire);
++    if(status==NDSP_WBUF_QUEUED||status==NDSP_WBUF_PLAYING)return false;
++    owner->data_adpcm=(uint8_t*)pcm;owner->nsamples=frames;owner->adpcm_data=NULL;owner->looping=loop;
++    return queue_buffer(ch,owner,channels);
+ }
+diff --git a/xbox/sound/ndsp_xbox.h b/xbox/sound/ndsp_xbox.h
+--- a/xbox/sound/ndsp_xbox.h
++++ b/xbox/sound/ndsp_xbox.h
+@@ -1,6 +1,9 @@
+ /* SPDX-License-Identifier: GPL-3.0-or-later */
+ #pragma once
+ #include <stdint.h>
++#include <stdbool.h>
++#include <stddef.h>
++#include <3ds.h>
+ typedef struct {
+     uint64_t frames;
+     uint64_t audible_frames;
+@@ -13,3 +16,11 @@
+ void tmnxAudioSnapshot(TmnxAudioStats *stats);
+ 
+ void tmnxAudioPlatformShutdown(void);
++
++/* Product-only actual original PCM16 sample/stream buffer. Native Xbox
++ * interleaved little-endian frames, mono or stereo. Channel 0/1 retain
++ * stock ADPCM paired music semantics; product uses normal voices >=2.
++ * Owner retains immutable bytes until status DONE (or synchronous clear).
++ * Source event/loop/timing/volume semantics stay with the actual owner. */
++bool tmnxAudioQueuePCM16(int ch,ndspWaveBuf *owner,const void *pcm,size_t bytes,
++                        uint32_t frames,unsigned channels,bool loop);

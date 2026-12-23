@@ -1,0 +1,55 @@
+--- a/experiments/marvel/marvel_stage01_room_owner.h
++++ b/experiments/marvel/marvel_stage01_room_owner.h
+@@ -60,6 +60,11 @@
+  * on the native loader thread; no reentrant/second lifecycle transaction. */
+ typedef struct MarvelStage01RoomOps {
+     void *ctx;
++    /* Retained real source scene owners installed on native membership
++     * before ANY factory admission. No stock Wave/Frame fallback. */
++    const SceneOriginalWaveOps *original_wave;
++    const SceneOriginalFrameOps *original_frame;
++    bool (*verify_original_factory_ready)(void *,const MarvelStage01RoomOwner *);
+     bool (*read_stage_selection)(void *, MarvelStage01SelectionVisit *);
+     /* Validate current original context/source startup and all actual
+      * native global prerequisites (characters, attacks, settings, etc.)
+--- a/experiments/marvel/marvel_stage01_room_owner.c
++++ b/experiments/marvel/marvel_stage01_room_owner.c
+@@ -315,7 +315,8 @@
+         !cameraObjectProductResetReady(p->camera,p->scene) ||
+         !p->intro || cutscenePlayerAuthoredFailed(p->intro) ||
+         p->intro->authoredResolveCount!=1 || p->intro->authoredResetCount!=1 ||
+-        !all_initialized(p) || !all_cinematics(p,true) || !p->ops->verify_typed_cinematics(p->ops->ctx,p,true) ||
++        !all_initialized(p) || !p->ops->verify_original_factory_ready(p->ops->ctx,p) ||
++        !all_cinematics(p,true) || !p->ops->verify_typed_cinematics(p->ops->ctx,p,true) ||
+         !p->ops->publish_original_room(p->ops->ctx,p))
+         return reject(p);
+     p->phase=MARVEL_STAGE01_ROOM_PUBLISHED;
+@@ -389,6 +390,7 @@
+ {
+     if (!p || p->phase!=MARVEL_STAGE01_ROOM_EMPTY || p->plan || p->ops ||
+         p->membership.scene || !source_plan(plan) || !ops || !s ||
++        !ops->original_wave || !ops->original_frame || !ops->verify_original_factory_ready ||
+         !ops->read_stage_selection || !ops->read_original_launch_ready ||
+         !ops->qualify_native_level || !ops->prepare_original_resources || !ops->qualify_native_actor ||
+         !ops->bind_original_actor_visual || !ops->finish_original_draw ||
+@@ -498,7 +500,9 @@
+     p->room_generation=++*p->storage.room_serial;
+     if (!marvel_stage01_install_native_membership(scene,&p->membership,&p->identities,
+             p->storage.identity_slots,p->storage.identity_capacity,
+-            p->storage.native_serial,p->storage.actor_serial))
++            p->storage.native_serial,p->storage.actor_serial) ||
++        !sceneInstallOriginalWaveOps(scene,p->ops->original_wave) ||
++        !sceneInstallOriginalFrameOps(scene,p->ops->original_frame))
+         return reject(p);
+     p->phase=MARVEL_STAGE01_ROOM_STAGED;
+     return true;
+@@ -868,7 +872,8 @@
+     if (!p->ops->run_original_room_lifecycle(p->ops->ctx,p) ||
+         p->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED || p->failed ||
+         !source_active(p) || !scene->started ||
+-        !all_initialized(p) || !intro_marker_member(p) ||
++        !all_initialized(p) || !p->ops->verify_original_factory_ready(p->ops->ctx,p) ||
++        !intro_marker_member(p) ||
+         !cameraObjectProductResetReady(p->camera,scene) ||
+         cutscenePlayerAuthoredFailed(p->intro) ||
+         p->intro->authoredResolveCount!=1 || p->intro->authoredResetCount!=1 ||

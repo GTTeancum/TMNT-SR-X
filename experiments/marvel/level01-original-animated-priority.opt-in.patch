@@ -1,0 +1,110 @@
+diff --git a/source/stage.c b/source/stage.c
+--- a/source/stage.c
++++ b/source/stage.c
+@@ -310,6 +310,7 @@
+ 	uint16_t kind; // 0 sprite, 1 anim, 2 actor, 3 its shadow, 4 color overlay, 5 its board, 6 overlay, 8 original flat
+ 	uint16_t priority; // (its layer: its depth in 3D)
+ 	uint32_t index;
++	uint64_t marvelTie; // actual source RenderItem.Index order on equal source priority
+ } DrawItem;
+ 
+ // The items by key, ties in the order they were added (the stage's own order): a stable merge sort, `scratch` as big
+@@ -322,7 +323,8 @@
+ 			uint32_t mid = lo + width < n ? lo + width : n, hi = lo + 2 * width < n ? lo + 2 * width : n;
+ 			uint32_t a = lo, b = mid, o = lo;
+ 			while (a < mid && b < hi)
+-				to[o++] = from[b].key < from[a].key ? from[b++] : from[a++];
++				to[o++] = (from[b].key < from[a].key || (from[b].key == from[a].key &&
++					from[b].marvelTie < from[a].marvelTie)) ? from[b++] : from[a++];
+ 			while (a < mid)
+ 				to[o++] = from[a++];
+ 			while (b < hi)
+@@ -369,12 +371,27 @@
+ // Source background priorities have equal depth in both flat and ordinary passes. Preserve authored order
+ // rather than stock stage-sprites-first grouping. The original flat insertion immediately precedes normal
+ // for the same source object; only the explicitly selected render route produces a draw.
+-static double marvelBackgroundKey(const Stage* st,int priority,uint32_t source,uint16_t suborder,uint32_t dynamic)
++static uint64_t marvelDrawTie(const Stage* st,uint32_t source,uint16_t suborder,uint32_t dynamic)
+ {
+-	if (!source) source=st->marvelOriginalSourceCount+1+dynamic;
+-	return (double)priority*100000.0+(double)source+(double)suborder/65536.0;
++	if(!source)source=st->marvelOriginalSourceCount+1+dynamic;
++	return (uint64_t)source*65536u+suborder;
++}
++static double marvelSourcePriorityKey(const Stage* st,int index,float y,bool flat,float bias)
++{
++	/* Exact source normalized float priority, source clamped world Y ratio.
++	 * Preserve priority comparisons independently from insertion index.
++	 * This also preserves a spawner overlay's actual priority-1e-5, which
++	 * can sort after other authored actors in the same background layer. */
++	float step=1.f/(float)st->hdr->priorityCount;
++	float priority=1.f-(float)index*step;
++	priority=fminf(fmaxf(priority,0),1);
++	if(!st->priorities[index].background){
++		float ratio=fminf(fmaxf(y/(float)st->hdr->playfieldH,0),1);
++		priority+=((flat?1.f:.5f)-ratio/2.f)*step;
++	}
++	priority+=bias;
++	return (1.0-(double)priority)*(double)st->hdr->priorityCount*100000.0;
+ }
+-
+ // A listOrder stage's (Stage.listOrder): by priority layer, then its group (0 the actors before the stage's own, 1 the
+ // stage's sprites and anims, 2 the other actors), then its place in its group
+ static float listKey(int priority, int group, uint32_t seq)
+@@ -976,10 +993,11 @@
+ 		float top = s->y - s->originY + (s->y + s->originY - cy) * s->parallaxY;
+ 		if (left > viewX + SCREEN_W || top > viewY + SCREEN_H || left + img->w < viewX || top + img->h < viewY)
+ 			continue;
+-		double key=st->marvelOriginalSourceCount && st->priorities[s->priority].background ?
+-		    marvelBackgroundKey(st,s->priority,st->marvelSpriteSourceOrdinals[i],1,i) :
++		double key=st->marvelOriginalSourceCount ?
++		    marvelSourcePriorityKey(st,s->priority,s->y,false,0) :
+ 		    st->listOrder ? listKey(s->priority,1,i) : sortKey(st,s->priority,s->y);
+-		items[n++]=(DrawItem){key,0,s->priority,i};
++		uint64_t tie=st->marvelOriginalSourceCount?marvelDrawTie(st,st->marvelSpriteSourceOrdinals[i],1,i):0;
++		items[n++]=(DrawItem){key,0,s->priority,i,tie};
+ 	}
+ 	for (uint32_t i = 0; i < h->animCount; i++) {
+ 		const TstgAnim* a = &st->anims[i];
+@@ -1060,19 +1078,22 @@
+ 		double key = st->listOrder ? listKey(priority, actors[i].beforeStageAnims ? 0 : 2, (uint32_t)i)
+ 		          : top           ? (double)h->priorityCount * 100000.0 + actors[i].y // (after the last layer, its overlay too)
+ 		                          : objectSortKey(st, priority, actors[i].y);
+-		if (st->marvelOriginalSourceCount && st->priorities[priority].background && !top)
+-			key=marvelBackgroundKey(st,priority,actors[i].marvelSourceOrdinalPlusOne,
+-			    actors[i].marvelSourceDrawSuborder,i);
++		uint64_t tie=0;
++		if (st->marvelOriginalSourceCount && !top) {
++			float sortY=actors[i].marvelHasOriginalSortY?actors[i].marvelOriginalSortY:actors[i].y;
++			key=marvelSourcePriorityKey(st,priority,sortY,actors[i].marvelOriginalFlat,actors[i].marvelOriginalPriorityBias);
++			tie=marvelDrawTie(st,actors[i].marvelSourceOrdinalPlusOne,actors[i].marvelSourceDrawSuborder,i);
++		}
+ 		if (actors[i].marvelOriginalFlat) {
+ 			// Original Basic.RenderFlat: genuine background priority, flat path one time only, no silhouette or
+ 			// board substitution. Never draw via ordinary path if an exact source lease wasn't installed.
+ 			if (!st->marvelOriginalSourceCount || !actors[i].marvelSourceOrdinalPlusOne ||
+ 			    !st->priorities[priority].background || top || actors[i].shadow || actors[i].repeat>1)
+ 				continue;
+-			items[n++]=(DrawItem){key,8,(uint16_t)priority,i};
++			items[n++]=(DrawItem){key,8,(uint16_t)priority,i,tie};
+ 			continue;
+ 		}
+-		items[n++] = (DrawItem){ key, 2, (uint16_t)priority, i };
++		items[n++] = (DrawItem){ key, 2, (uint16_t)priority, i,tie };
+ 		if (actors[i].charOverlaySet)
+ 			items[n++] = (DrawItem){ st->listOrder ? key + 0.5f : objectSortKey(st, priority, actors[i].y + overlayDY), 6,
+ 			                         (uint16_t)priority, i };
+diff --git a/source/stage.h b/source/stage.h
+--- a/source/stage.h
++++ b/source/stage.h
+@@ -161,6 +161,10 @@
+ 	uint16_t marvelSourceDrawSuborder;
+ 	bool marvelOriginalFlat; // source Basic.RenderFlat only, never normal Render or shadow item.
+ 	bool marvelOriginalBasicColor;
++	// AnimatedGameObject.GetRenderPosition includes AnimationOffset; Basic
++	// uses raw object Position. Original overlay priority subtracts 1e-5.
++	bool marvelHasOriginalSortY;
++	float marvelOriginalSortY, marvelOriginalPriorityBias;
+ 	uint32_t marvelComposedColor; // Renderer.DrawTexture effective premultiplied source color bytes
+ 	float marvelDrawOffsetX,marvelDrawOffsetY,marvelDrawOffsetZ; // actual source Animator.Position offset, NOT floor/sort
+ 	const void* marvelActualObject; // actual native source owner, never inferred from sprite/name

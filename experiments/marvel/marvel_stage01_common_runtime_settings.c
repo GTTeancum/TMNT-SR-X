@@ -3,15 +3,16 @@
 #include <stdlib.h>
 #include <string.h>
 typedef struct Collect { MarvelCommonRuntimeSettings s; uint32_t seen; } Collect;
-static const char *const pulse_fields[3][4]={
+static const char *const pulse_fields[4][4]={
     {"SlowFxFlashColor","SlowFxFlashFadeInDuration","SlowFxFlashFadeOutDuration","SlowFxFlashDefaultOpacityStepCount"},
     {"RegenFxFlashColor","RegenSlashFadeInDuration","RegenSlashFadeOutDuration","RegenFxFlashDefaultOpacityStepCount"},
-    {"StaggerFxFlashColor","StaggerFxFlashFadeInDuration","StaggerFxFlashFadeOutDuration","StaggerFxFlashDefaultOpacityStepCount"}
+    {"StaggerFxFlashColor","StaggerFxFlashFadeInDuration","StaggerFxFlashFadeOutDuration","StaggerFxFlashDefaultOpacityStepCount"},
+    {"PassiveAbilityDefaultFlashColor","PassiveAbilityFlashDefaultFadeInDuration","PassiveAbilityFlashDefaultFadeOutDuration","PassiveAbilityFlashDefaultOpacityStepCount"}
 };
 static bool game(void *ctx,const MarvelCookedGlobalField *f)
 {
     Collect *c=ctx;if(f->list||strcmp(f->owner,"GameSettings"))return true;
-    for(unsigned p=0;p<3;++p)for(unsigned k=0;k<4;++k)if(!strcmp(f->name,pulse_fields[p][k])) {
+    for(unsigned p=0;p<4;++p)for(unsigned k=0;k<4;++k)if(!strcmp(f->name,pulse_fields[p][k])) {
         unsigned bit=1u<<(p*4+k);
         if(c->seen&bit)return false;
         MarvelCommonPulseSpec *s=&c->s.pulse[p];
@@ -28,11 +29,14 @@ static bool game(void *ctx,const MarvelCookedGlobalField *f)
         c->seen|=bit;return true;
     }
     if(!strcmp(f->name,"ShadowType")) {
-        if((c->seen&(1u<<12))||f->kind!=MARVEL_GLOBAL_I32||f->width!=1)return false;
-        c->s.shadow_type=f->u.ints[0];c->seen|=1u<<12;
+        if((c->seen&(1u<<16))||f->kind!=MARVEL_GLOBAL_I32||f->width!=1)return false;
+        c->s.shadow_type=f->u.ints[0];c->seen|=1u<<16;
     } else if(!strcmp(f->name,"MaxHopStepSize")) {
-        if((c->seen&(1u<<13))||f->kind!=MARVEL_GLOBAL_F32||f->width!=1||!isfinite(f->u.floats[0]))return false;
-        c->s.hop_max=f->u.floats[0];c->seen|=1u<<13;
+        if((c->seen&(1u<<17))||f->kind!=MARVEL_GLOBAL_F32||f->width!=1||!isfinite(f->u.floats[0]))return false;
+        c->s.hop_max=f->u.floats[0];c->seen|=1u<<17;
+    } else if(!strcmp(f->name,"HeroSwapAttackLinkTimeWindow")) {
+        if((c->seen&(1u<<20))||f->kind!=MARVEL_GLOBAL_F32||f->width!=1||!isfinite(f->u.floats[0]))return false;
+        c->s.swap_link_window=f->u.floats[0];c->seen|=1u<<20;
     }
     return true;
 }
@@ -40,12 +44,12 @@ static bool engine(void *ctx,const MarvelCookedEngineSharedField *f)
 {
     Collect *c=ctx;
     if(!strcmp(f->name,"DamageTakerInvulnerabilityBlinkFrequency")) {
-        if(c->seen&(1u<<14)||f->kind!=MARVEL_ENGINE_SHARED_F32||!isfinite(f->value.vector[0])||f->value.vector[0]<=0)return false;
-        c->s.blink_frequency=f->value.vector[0];c->seen|=1u<<14;
+        if(c->seen&(1u<<18)||f->kind!=MARVEL_ENGINE_SHARED_F32||!isfinite(f->value.vector[0])||f->value.vector[0]<=0)return false;
+        c->s.blink_frequency=f->value.vector[0];c->seen|=1u<<18;
     } else if(!strcmp(f->name,"SceneSectorSize")){
-        if(c->seen&(1u<<15)||f->kind!=MARVEL_ENGINE_SHARED_VEC2||!isfinite(f->value.vector[0])||
+        if(c->seen&(1u<<19)||f->kind!=MARVEL_ENGINE_SHARED_VEC2||!isfinite(f->value.vector[0])||
             !isfinite(f->value.vector[1])||f->value.vector[0]<=0||f->value.vector[1]<=0)return false;
-        memcpy(c->s.sector,f->value.vector,sizeof c->s.sector);c->seen|=1u<<15;
+        memcpy(c->s.sector,f->value.vector,sizeof c->s.sector);c->seen|=1u<<19;
     }
     return true;
 }
@@ -56,7 +60,7 @@ bool marvel_common_runtime_settings_read(MarvelCookedBytes eng,MarvelCookedBytes
     const MarvelCookedGameSettingsOps go={.ctx=&c,.field=game};
     const MarvelCookedEngineSharedOps eo={&c,engine};
     if(marvel_cooked_game_settings_read(g,&go,&c.s.common,NULL)!=MARVEL_GAME_SETTINGS_OK||
-       !marvel_cooked_boot_engine_settings_visit(eng,&eo,&c.s.engine_typed)||c.seen!=0xffffu)return false;
+       !marvel_cooked_boot_engine_settings_visit(eng,&eo,&c.s.engine_typed)||c.seen!=0x1fffffu)return false;
     *out=c.s;return true;
 }
 static float clamp01(float v){return v<0?0:v>1?1:v;}

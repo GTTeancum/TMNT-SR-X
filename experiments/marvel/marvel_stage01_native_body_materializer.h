@@ -10,6 +10,8 @@
 
 typedef struct MarvelStage01DetachedBody MarvelStage01DetachedBody;
 typedef struct MarvelStage01NativeBodyOwner MarvelStage01NativeBodyOwner;
+typedef struct MarvelStage01HeroInitialPlan MarvelStage01HeroInitialPlan;
+typedef struct MarvelStage01HeroInitialComponents MarvelStage01HeroInitialComponents;
 
 typedef enum MarvelStage01NativeBodyPhase {
     MARVEL_NATIVE_BODY_EMPTY, MARVEL_NATIVE_BODY_ALLOCATED,
@@ -47,6 +49,7 @@ typedef enum MarvelStage01BodyInitVisit {
 typedef enum MarvelStage01BodyActorVisit {
     MARVEL_NATIVE_BODY_RESET_BEFORE_PLAYER_ANIMS, /* source Player-specific prefix BEFORE Character.Reset, after cleared PlayerInfo */
     MARVEL_NATIVE_BODY_RESET_GRAB_DETECTION, /* actual GenerateDamageInfo from retained named attack; payload exact AttackStats */
+    MARVEL_NATIVE_BODY_RESET_BEFORE_COMBAT_RING, /* after body flags/team target, before original ring.Reset */
     MARVEL_NATIVE_BODY_RESET_AFTER_PLAYER_ANIMS, /* source remainder before SelectStartState(true) */
     MARVEL_NATIVE_BODY_RESET_WEB_SWING,
     MARVEL_NATIVE_BODY_RESET_WEB_ROPE_HIDE,
@@ -142,6 +145,9 @@ typedef struct MarvelStage01NativeBodyPlan {
     const MarvelStage01NativeBodySourceOps *source;
     const MarvelStage01NativeFirstLiveOps *first_live;
     const MarvelStage01NativeCommonActorOps *common_ops;
+    const MarvelStage01HeroInitialPlan *hero_initial; /* real per-body source ring/flash/menu init */
+    void *common_runtime_ctx;
+    bool (*attach_common_runtime)(void *,MarvelStage01DetachedBody *,const MarvelStage01NativeCommonActorOps **);
 } MarvelStage01NativeBodyPlan;
 
 /* Real stable native Player allocation (Player is first). Distinct
@@ -154,6 +160,7 @@ struct MarvelStage01DetachedBody {
     uint64_t allocation_generation;
     MarvelStage01NativeBodyPhase phase;
     CharacterVT native_character_dispatch;
+    MarvelStage01HeroInitialComponents *hero_components;
     MarvelStage01NativeCommonActor common;
     MarvelStage01NativeCommonActorInput common_input;
     MarvelStage01NativeAnimatedInput common_animated_input;

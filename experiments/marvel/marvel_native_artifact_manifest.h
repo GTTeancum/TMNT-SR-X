@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include "animdata.h"
 
 typedef struct {
@@ -24,4 +25,6 @@ bool marvel_native_artifact_verify(const MarvelNativeArtifactManifest *,const ch
  * resource-view owner separately proves exact current palette/clip/residency. */
 bool marvel_native_artifact_verify_anim(const MarvelNativeArtifactManifest *,const char *,const void *,size_t,
     const AnimSet *,bool (*verify_actual_sheet)(void*,const MarvelNativeArtifactManifest*,const char*),void *);
+/* Bounded streaming SHA256 on an exact retained file, no whole WAV allocation. */
+bool marvel_native_artifact_sha256_file(FILE*,size_t,uint8_t out[32]);
 #endif

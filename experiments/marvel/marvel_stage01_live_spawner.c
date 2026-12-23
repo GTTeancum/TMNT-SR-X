@@ -31,7 +31,7 @@ static bool clip_name(const AnimSet *set,MarvelCookedBytes source,int *out)
         const char *name=animString(set,set->anims[i].name);
         if(name&&strlen(name)==source.size&&!memcmp(name,source.data,source.size)){*out=(int)i;return true;}
     }
-    return false;
+    *out=-1;return true; /* source IsValid observes a genuine missing bound ID */
 }
 static bool play(MarvelStage01LiveSpawner *s,int i)
 {

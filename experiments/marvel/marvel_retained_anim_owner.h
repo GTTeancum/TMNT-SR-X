@@ -21,6 +21,7 @@ typedef struct MarvelRetainedAnimAsset {
     MarvelCookedBytes source_data;
     uint64_t source_generation,source_artifact,native_artifact,resource,lease,parse_generation;
     AnimSet parsed,base;
+    uint64_t *clip_resources,*palette_resources;
     bool live;
 } MarvelRetainedAnimAsset;
 typedef struct MarvelRetainedAnimOwner {
@@ -48,6 +49,10 @@ bool marvel_retained_anim_owns(const MarvelRetainedAnimOwner *,const MarvelRetai
  * beyond physical source palette height; source setter maps out-of-range
  * to row zero. This API does not select a HeroInfo or body. */
 int32_t marvel_retained_anim_source_palette_index(const MarvelRetainedAnimAsset *,MarvelCookedBytes label);
+bool marvel_retained_anim_clip(const MarvelRetainedAnimAsset *,MarvelCookedBytes exact_source_label,
+    int32_t *ordinal,uint64_t *actual_resource);
+bool marvel_retained_anim_palette(const MarvelRetainedAnimAsset *,MarvelCookedBytes exact_source_label,
+    int32_t *raw_index,int32_t *effective,uint64_t *actual_resource);
 /* Actual selected HeroInfo/CharacterInfo owner supplies original source
  * requested palette and exact texture variant. Create separate shared
  * native draw view; do not modify retained base or other actor's view. */
@@ -58,4 +63,6 @@ bool marvel_retained_anim_owns_view(const MarvelRetainedAnimOwner *,const Marvel
 void marvel_retained_anim_release_view(MarvelRetainedAnimView *);
 /* After all real actor/resource leases/views are retired. */
 void marvel_retained_anim_owner_release(MarvelRetainedAnimOwner *);
+/* Source-only receipt parse tests/preload abort, refuses any loaded native allocation. */
+bool marvel_retained_anim_release_unloaded(MarvelRetainedAnimOwner *);
 #endif

@@ -61,6 +61,7 @@ typedef struct MarvelStage01NativeCommonActorInput {
     const CharClass *effective_class; /* independently completed effective getters */
     const AnimSet *equipment; /* actual source EquipmentAnimationSet, or genuine absence */
     uint64_t class_owner;
+    bool source_has_indexed_shader; /* actual original Animator2dData.HasIndexedShader */
 } MarvelStage01NativeCommonActorInput;
 
 typedef struct MarvelStage01NativeCommonActorOps {

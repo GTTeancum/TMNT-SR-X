@@ -39,6 +39,26 @@ static void hash(const void *data,size_t n,uint8_t out[32]){
     compress(&s);
     for(unsigned i=0;i<8;i++)for(unsigned j=0;j<4;j++)out[i*4+j]=(uint8_t)(s.h[i]>>(24-j*8));
 }
+bool marvel_native_artifact_sha256_file(FILE*f,size_t n,uint8_t out[32])
+{
+    if(!f||!out||!n||fseek(f,0,SEEK_SET))return false;
+    Sha s={.h={0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19},.bytes=n};
+    uint8_t block[4096];size_t remaining=n;
+    while(remaining>=sizeof block){
+        if(fread(block,1,sizeof block,f)!=sizeof block)return false;
+        for(size_t i=0;i<sizeof block;i+=64){memcpy(s.block,block+i,64);compress(&s);}
+        remaining-=sizeof block;
+    }
+    while(remaining>=64){if(fread(block,1,64,f)!=64)return false;memcpy(s.block,block,64);compress(&s);remaining-=64;}
+    if(fread(block,1,remaining,f)!=remaining||fgetc(f)!=EOF||ferror(f))return false;
+    memset(s.block,0,sizeof s.block);memcpy(s.block,block,remaining);s.block[remaining++]=0x80;
+    if(remaining>56){compress(&s);memset(s.block,0,sizeof s.block);}
+    uint64_t bits=s.bytes*8u;
+    for(unsigned i=0;i<8;i++)s.block[63-i]=(uint8_t)(bits>>(i*8));
+    compress(&s);
+    for(unsigned i=0;i<8;i++)for(unsigned j=0;j<4;j++)out[i*4+j]=(uint8_t)(s.h[i]>>(24-j*8));
+    return fseek(f,0,SEEK_SET)==0;
+}
 static uint16_t le16(const uint8_t*p){return (uint16_t)(p[0]|((uint16_t)p[1]<<8));}
 static uint32_t le32(const uint8_t*p){return p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
 typedef struct {unsigned kind;uint32_t bytes;const uint8_t *key,*digest;size_t keylen;} Entry;

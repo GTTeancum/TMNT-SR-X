@@ -106,6 +106,11 @@ static bool visit(void *opaque,const char *key,const void *bytes,size_t extent)
     if(at!=v.trailer->attack_pool_count)return false;
     marvel_source_sha256(bytes,extent,p->level_sha256);
     p->step=7;
+#ifdef MARVEL_VISUAL_PACKAGE_GATE_BUILD
+    if(!p->visual||!marvel_stage01_visual_package_preflight(p->visual,p->stage,p->catalog,p->priorities,
+            bytes,extent,p->visual_serial,p->approved_visual_sha,p->approved_art_sha))return false;
+    p->step=8;
+#endif
     p->accepted=true;
     return true;
 }

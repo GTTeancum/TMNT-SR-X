@@ -3,6 +3,9 @@
 #include "marvel_stage01_native_stage_preflight.h"
 #include "marvel_stage01_attack_preflight.h"
 #include "marvel_stage01_product_level_format.h"
+#ifdef MARVEL_VISUAL_PACKAGE_GATE_BUILD
+#include "marvel_stage01_visual_package_preflight.h"
+#endif
 
 typedef struct {
     const MarvelStage01SourceAdmission *source;
@@ -14,6 +17,11 @@ typedef struct {
     uint32_t native_tables,source_owner_tables,no_local_tables;
     uint8_t level_sha256[32];
     bool metadata_only,accepted;
+#ifdef MARVEL_VISUAL_PACKAGE_GATE_BUILD
+    MarvelStage01VisualPackagePreflight *visual;
+    uint64_t *visual_serial;
+    const char *approved_visual_sha,*approved_art_sha;
+#endif
 } MarvelStage01LevelMetadataPreflight;
 
 /* Actual native product TLVL file read, distinct-version profile parse,

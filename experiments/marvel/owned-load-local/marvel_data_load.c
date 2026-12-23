@@ -21,6 +21,12 @@
 #include "marvel_stage01_native_static_art_draw.h"
 #ifdef MARVEL_PRODUCT_LEVEL_METADATA_GATE_BUILD
 #include "marvel_stage01_native_level_metadata_preflight.h"
+#ifdef MARVEL_PARTICLE_POOL_GATE_BUILD
+#include "marvel_stage01_particle_pool_preflight.h"
+#endif
+#ifdef MARVEL_VISUAL_PACKAGE_GATE_BUILD
+#include "marvel_stage01_visual_package_preflight.h"
+#endif
 #endif
 #endif
 #endif
@@ -101,7 +107,29 @@ static MarvelStage01LevelMetadataPreflight level_metadata;
 #define LEVEL_BASE (ART_BASE+20u)
 #ifdef MARVEL_CHARACTER_FX_GATE_BUILD
 #define CHAR_FX_BASE (LEVEL_BASE+22u)
-volatile uint32_t marvel_smoke_record[CHAR_FX_BASE+8u];
+#define CHAR_FX_END (CHAR_FX_BASE+8u)
+#ifdef MARVEL_PARTICLE_POOL_GATE_BUILD
+static MarvelStage01ParticlePoolPreflight particle_proof;
+static uint64_t particle_serial;
+#define PARTICLE_BASE CHAR_FX_END
+#define PARTICLE_END (PARTICLE_BASE+14u)
+#else
+#define PARTICLE_END CHAR_FX_END
+#endif
+#ifdef MARVEL_VISUAL_PACKAGE_GATE_BUILD
+#ifndef MARVEL_VISUAL_MVIS_SHA256_HEX
+#error Supply independently approved private actual converter MVIS hash
+#endif
+#ifndef MARVEL_VISUAL_MART_SHA256_HEX
+#error Supply independently approved private actual converter MART hash
+#endif
+static MarvelStage01VisualPackagePreflight visual_proof;
+static uint64_t visual_serial;
+#define VISUAL_BASE PARTICLE_END
+volatile uint32_t marvel_smoke_record[VISUAL_BASE+8u];
+#else
+volatile uint32_t marvel_smoke_record[PARTICLE_END];
+#endif
 #else
 volatile uint32_t marvel_smoke_record[LEVEL_BASE+22u];
 #endif
@@ -284,7 +312,12 @@ static bool draw_art(const MarvelStage01SourceAdmission *s)
         .source=s,.catalog=&catalog,.stage=&stage_art,
         .attacks=fx_proof.runtime?&fx_proof.runtime->attack:&attack_proof.original,
         .priorities=priorities,
-        .attack_source={attack_bytes,attack_proof.decoded_bytes}};
+        .attack_source={attack_bytes,attack_proof.decoded_bytes}
+#ifdef MARVEL_VISUAL_PACKAGE_GATE_BUILD
+        ,.visual=&visual_proof,.visual_serial=&visual_serial,
+        .approved_visual_sha=MARVEL_VISUAL_MVIS_SHA256_HEX,.approved_art_sha=MARVEL_VISUAL_MART_SHA256_HEX
+#endif
+    };
     const bool metadata=read && marvel_stage01_native_level_metadata_preflight(&level_metadata);
     marvel_smoke_record[LEVEL_BASE]=0x4c564c31u; /* LVL1 */
     marvel_smoke_record[LEVEL_BASE+1]=metadata?1u:2u;
@@ -301,6 +334,16 @@ static bool draw_art(const MarvelStage01SourceAdmission *s)
     marvel_smoke_record[LEVEL_BASE+12]=level_metadata.no_local_tables;
     marvel_smoke_record[LEVEL_BASE+13]=level_metadata.metadata_only?1u:0u;
     for(unsigned i=0;i<8;++i)memcpy((void *)&marvel_smoke_record[LEVEL_BASE+14u+i],level_metadata.level_sha256+4u*i,4u);
+#ifdef MARVEL_VISUAL_PACKAGE_GATE_BUILD
+    marvel_smoke_record[VISUAL_BASE]=0x56495331u; /* VIS1 */
+    marvel_smoke_record[VISUAL_BASE+1]=visual_proof.accepted?1u:2u;
+    marvel_smoke_record[VISUAL_BASE+2]=visual_proof.step;
+    marvel_smoke_record[VISUAL_BASE+3]=visual_proof.materials;
+    marvel_smoke_record[VISUAL_BASE+4]=visual_proof.appends;
+    marvel_smoke_record[VISUAL_BASE+5]=visual_proof.joins;
+    marvel_smoke_record[VISUAL_BASE+6]=visual_proof.basics;
+    marvel_smoke_record[VISUAL_BASE+7]=visual_proof.static_sheets;
+#endif
 #endif
     const bool drawn=read && s->admitted && marvel_stage01_draw_native_static_art(&art_proof,&stage_art,&catalog,priorities);
     marvel_smoke_record[ART_BASE]=0x41525431u; /* ART1 */
@@ -439,6 +482,24 @@ int main(void)
             marvel_smoke_record[CHAR_FX_BASE+6]=fx_proof.add_visits;
             marvel_smoke_record[CHAR_FX_BASE+7]=0; /* no Character/Player Init, no FX playback */
 #endif
+#ifdef MARVEL_PARTICLE_POOL_GATE_BUILD
+            const bool particles=fx && marvel_stage01_particle_pool_preflight(&particle_proof,&admission,
+                &particle_serial,read_window,sizeof read_window,path,sizeof path);
+            marvel_smoke_record[PARTICLE_BASE]=0x50465831u; /* PFX1 */
+            marvel_smoke_record[PARTICLE_BASE+1]=particles?1u:2u;
+            marvel_smoke_record[PARTICLE_BASE+2]=particle_proof.step;
+            marvel_smoke_record[PARTICLE_BASE+3]=particle_proof.decoded_projects;
+            marvel_smoke_record[PARTICLE_BASE+4]=particle_proof.loaded_animators;
+            marvel_smoke_record[PARTICLE_BASE+5]=particle_proof.bound_projects;
+            marvel_smoke_record[PARTICLE_BASE+6]=particle_proof.typed_fields;
+            marvel_smoke_record[PARTICLE_BASE+7]=particle_proof.patterns;
+            marvel_smoke_record[PARTICLE_BASE+8]=particle_proof.bound_pattern_resources;
+            marvel_smoke_record[PARTICLE_BASE+9]=particle_proof.detached_bodies;
+            marvel_smoke_record[PARTICLE_BASE+10]=particle_proof.pending_start;
+            marvel_smoke_record[PARTICLE_BASE+11]=particle_proof.add_visits;
+            marvel_smoke_record[PARTICLE_BASE+12]=particle_proof.pool_live?1u:0u;
+            marvel_smoke_record[PARTICLE_BASE+13]=0; /* no emitted particles/direct Scene actor */
+#endif
             debugPrint("ORIGINAL GLOBAL FX INIT: %u pools / %u bodies / %u AddPool calls\n",
                 fx_proof.registered_pools,fx_proof.detached_bodies,fx_proof.add_visits);
 #endif
@@ -450,6 +511,9 @@ int main(void)
                 all_prereqs=loaded
 #ifdef MARVEL_FX_INIT_GATE_BUILD
                     && fx
+#endif
+#ifdef MARVEL_PARTICLE_POOL_GATE_BUILD
+                    && particles
 #endif
                     ;
 #elif defined(MARVEL_FX_INIT_GATE_BUILD)

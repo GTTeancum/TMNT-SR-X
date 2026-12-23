@@ -321,7 +321,7 @@ bool marvel_stage01_common_actor_init(MarvelStage01NativeCommonActor *a)
             return fail(a,"Character.AddComponent overlay");
     }
     if (a->equip_present)animatorInit(&c->equip,a->input->equipment);
-    if (!visit(a,c->anim.set->hdr->paletteGroups?MARVEL_COMMON_FLASH_CONSTRUCT_INDEXED:MARVEL_COMMON_FLASH_CONSTRUCT_STANDARD,0,false)||
+    if (!visit(a,a->input->source_has_indexed_shader?MARVEL_COMMON_FLASH_CONSTRUCT_INDEXED:MARVEL_COMMON_FLASH_CONSTRUCT_STANDARD,0,false)||
         !visit(a,MARVEL_COMMON_FLASH_PULSE_SLOW,0,false)||
         !visit(a,MARVEL_COMMON_FLASH_PULSE_REGEN,0,false)||
         !visit(a,MARVEL_COMMON_FLASH_PULSE_STAGGER,0,false)||!typed_clips(a))return fail(a,"original Character.Init flash and clip binding");
@@ -348,7 +348,7 @@ bool marvel_stage01_common_actor_init(MarvelStage01NativeCommonActor *a)
     if (!a->ops->animated->read_editor||!a->ops->animated->read_editor(a->ops->animated->ctx,&editor)||
         !read_bool(a,MARVEL_COMMON_HAS_TRAIL,&a->trail_present))return fail(a,"source editor/trail");
     if (!editor) {
-        if ((a->trail_present&&!visit(a,MARVEL_COMMON_TRAIL_INIT,0,c->anim.set->hdr->paletteGroups!=0))||
+        if ((a->trail_present&&!visit(a,MARVEL_COMMON_TRAIL_INIT,0,a->input->source_has_indexed_shader))||
             !visit(a,MARVEL_COMMON_FLASH_INIT,0,false)||
             (a->equip_present&&(!a->ops->equipment_visit||
                 !a->ops->equipment_visit(a->ops->ctx,a,MARVEL_COMMON_COMPONENT_INIT,0)))||
@@ -495,7 +495,7 @@ bool marvel_stage01_common_actor_reset(MarvelStage01NativeCommonActor *a)
     }
     a->cosmic_damage_timer=0.f;a->cosmic_damage_hits=0;
     a->residual_cosmic_damage=a->burn_instigator=a->residual_burn_damage=NULL;
-    if (c->anim.set&&c->anim.set->hdr->paletteGroups) {
+    if (c->anim.set&&a->input->source_has_indexed_shader) {
         int32_t palette;
         if (!integer(a,"ShaderPaletteIndex",&palette)||!a->ops->apply_palette||
             !a->ops->apply_palette(a->ops->ctx,a,palette))return false;

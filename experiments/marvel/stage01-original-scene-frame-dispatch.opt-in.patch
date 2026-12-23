@@ -1,0 +1,119 @@
+--- a/source/scene.h
++++ b/source/scene.h
+@@ -163,6 +163,19 @@
+     bool (*spawn_repeated_group)(void*,Scene*,SceneObject* block,const LvlGroup*,SceneObject**,size_t,size_t*);
+     bool (*cutscene_sender)(void*,Scene*,SceneObject*,bool* controller,bool* takeover);
+ } SceneOriginalWaveOps;
++/* Original Scene2d/Playfield frame owner. A positive visit requires the
++ * actual live native source scene and original source lifecycle. Legacy
++ * charCollide/stock pickupMove/stock combat are not valid for source-owned
++ * actor classes or original AttackList sentinel fields. */
++typedef struct SceneOriginalFrameOps {
++    void *ctx;
++    bool (*tick_original_scene)(void*,Scene*,float);
++    bool (*post_tick_original_playfield)(void*,Scene*,float);
++} SceneOriginalFrameOps;
++/* Ordered actual native member visit available inside the source owner's
++ * reached original GameObjectLayer phases. Source owner chooses the real
++ * phase/type and validates the exact incarnation before its native action. */
++typedef bool (*SceneOriginalMemberVisit)(void*,Scene*,SceneObject*,uint64_t incarnation);
+ typedef struct {
+     const Scene* scene;
+     uint64_t* serial;
+@@ -175,6 +188,8 @@
+     void* retireCtx;
+     SceneNativeMember rows[SCENE_MAX_OBJECTS];
+     const SceneOriginalWaveOps *originalWaveOps;
++    const SceneOriginalFrameOps *originalFrameOps;
++    bool inOriginalFrame;
+ } SceneNativeMembership;
+ 
+ // Scene.objectInfo: an object's kind in its low bits (above them: scene.c's passes)
+@@ -374,6 +389,9 @@
+     bool (*retire)(void*, SceneObject*, uint64_t), void*);
+ void sceneNativeMembershipDetach(Scene*);
+ bool sceneInstallOriginalWaveOps(Scene*,const SceneOriginalWaveOps*);
++bool sceneInstallOriginalFrameOps(Scene*,const SceneOriginalFrameOps*);
++bool sceneVisitOriginalFrameMembers(Scene*,SceneOriginalMemberVisit,void*);
++bool sceneOriginalFrameFaulted(const Scene*);
+ /* Matches MarvelSceneIdentityOwner.read_lifetime's signature. Caller
+  * serializes this visit against native room/membership removal. */
+ bool sceneNativeMembershipRead(void*, const Scene*, const SceneObject*, uint64_t*);
+--- a/source/scene.c
++++ b/source/scene.c
+@@ -1166,8 +1166,62 @@
+ 	return gStaticStates;
+ }
+ 
++bool sceneInstallOriginalFrameOps(Scene* s,const SceneOriginalFrameOps* ops)
++{
++    if(!s||!s->nativeMembership||s->nativeMembership->scene!=s||
++        s->nativeMembership->count||s->nativeMembership->fault||s->nativeMembership->originalFrameOps||
++        !ops||!ops->tick_original_scene||!ops->post_tick_original_playfield)
++        return false;
++    s->nativeMembership->originalFrameOps=ops;
++    return true;
++}
++bool sceneOriginalFrameFaulted(const Scene* s)
++{
++    return s&&s->nativeMembership&&s->nativeMembership->fault;
++}
++bool sceneVisitOriginalFrameMembers(Scene* s,SceneOriginalMemberVisit visit,void* ctx)
++{
++    SceneNativeMembership* m=s?s->nativeMembership:NULL;
++    if(!m||m->fault||!m->inOriginalFrame||!visit||!membershipMatches(m,s))return false;
++    /* Actual original source tick-list snapshot, stable incarnation per
++     * visit. New births are deferred; removed/reused addresses are not
++     * treated as their old actor. Source callback controls reached class. */
++    SceneNativeMember snapshot[SCENE_MAX_OBJECTS];
++    const unsigned count=m->count;
++    if(count>SCENE_MAX_OBJECTS){m->fault=true;return false;}
++    memcpy(snapshot,m->rows,count*sizeof snapshot[0]);
++    for(unsigned i=0;i<count;++i) {
++        uint64_t incarnation=0;
++        if(!sceneNativeMembershipRead(m,s,snapshot[i].body,&incarnation)) {
++            if(m->fault)return false;
++            continue; /* actual removed member */
++        }
++        if(incarnation!=snapshot[i].incarnation)continue; /* actual reused body */
++        if(!visit(ctx,s,snapshot[i].body,incarnation)||m->fault){m->fault=true;return false;}
++    }
++    return true;
++}
++static bool originalFrame(Scene* s,float dt,bool post)
++{
++    SceneNativeMembership* m=s?s->nativeMembership:NULL;
++    if(!m||m->fault)return false;
++    const SceneOriginalFrameOps* ops=m->originalFrameOps;
++    if(!ops||m->inOriginalFrame||!isfinite(dt)||dt<0||!membershipMatches(m,s)){
++        m->fault=true;return false;
++    }
++    m->inOriginalFrame=true;
++    const bool ok=post?ops->post_tick_original_playfield(ops->ctx,s,dt):ops->tick_original_scene(ops->ctx,s,dt);
++    m->inOriginalFrame=false;
++    if(!ok||m->fault||!membershipMatches(m,s)){m->fault=true;return false;}
++    return true;
++}
++
+ void sceneTick(Scene* s, float dt)
+ {
++    /* Source-owned product classes have real original body/collision/
++     * pickup/message owners, not legacy data offsets. No stock fallback. */
++    if(s&&s->nativeMembership){(void)originalFrame(s,dt,false);return;}
++
+ 	// GameInfo.Tick (the frame before's, after its stage tick): GroupAttackDelayManager's timers
+ 	for (int i = 0; i < s->whipDelayCount; i++)
+ 		s->whipDelayTimers[i] -= dt;
+@@ -1258,7 +1312,11 @@
+ 		playfieldPostTick(s, dt);
+ }
+ 
+-void scenePostTick(Scene* s, float dt) { playfieldPostTick(s, dt); }
++void scenePostTick(Scene* s, float dt)
++{
++    if(s&&s->nativeMembership){(void)originalFrame(s,dt,true);return;}
++    playfieldPostTick(s,dt);
++}
+ 
+ // Playfield.PostTick: GameObjectLayer.PostTick, then screen visibility and the held objects' links
+ static void playfieldPostTick(Scene* s, float dt)

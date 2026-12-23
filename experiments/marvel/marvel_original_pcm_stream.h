@@ -1,0 +1,49 @@
+#ifndef MARVEL_ORIGINAL_PCM_STREAM_H
+#define MARVEL_ORIGINAL_PCM_STREAM_H
+#include <3ds.h>
+#include <stdio.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#define MARVEL_PCM_BLOCK_FRAMES 4096u
+#define MARVEL_PCM_QUEUE_COUNT 4u
+typedef struct MarvelOriginalPcmProof {
+    const char *key; /* exact original graph-selected canonical PCM key */
+    uint32_t frames,sample_rate;
+    unsigned channels;
+    uint64_t source_generation;
+    size_t extent;
+    uint8_t sha256[32];
+} MarvelOriginalPcmProof;
+typedef struct MarvelOriginalPcmOps {
+    void*ctx;
+    /* Actual retained original event->waveform->PCM source receipt AND
+     * bounded integrity verification on this exact opened file. This is
+     * separate from source event selection/timeline/loop authority. */
+    bool (*verify_actual_file)(void*,const MarvelOriginalPcmProof*,FILE*);
+    bool (*owns_channel)(void*,uint64_t,int); /* actual audio manager voice lease */
+} MarvelOriginalPcmOps;
+typedef struct MarvelOriginalPcmBlock {
+    ndspWaveBuf native;
+    uint8_t pcm[MARVEL_PCM_BLOCK_FRAMES*4]; /* bounded stereo PCM16 */
+} MarvelOriginalPcmBlock;
+typedef struct MarvelOriginalPcmStream {
+    FILE *file;
+    const MarvelOriginalPcmProof *proof;
+    const MarvelOriginalPcmOps *ops;
+    int channel;
+    uint32_t data_offset,current,first,end,loop_first;
+    bool loop,started,failed,exhausted,submitted;
+    MarvelOriginalPcmBlock blocks[MARVEL_PCM_QUEUE_COUNT];
+} MarvelOriginalPcmStream;
+/* Exact bounded read, not a stock audio bank. Source owner supplies exact
+ * authored sample range; timeline duration/trigger pitch/gain and source
+ * looping mode remain independent. Never substitute whole sample for a
+ * source time-locked trim or infer loop from filename/metadata. */
+bool marvel_original_pcm_open(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,
+    const MarvelOriginalPcmOps*,int channel,uint32_t first,uint32_t end,bool loop,uint32_t loop_first,
+    float actual_playback_rate,float actual_left_gain,float actual_right_gain);
+bool marvel_original_pcm_update(MarvelOriginalPcmStream*);
+bool marvel_original_pcm_is_playing(const MarvelOriginalPcmStream*,bool*);
+void marvel_original_pcm_close(MarvelOriginalPcmStream*);
+#endif
