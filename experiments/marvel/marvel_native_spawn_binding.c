@@ -13,7 +13,6 @@ bool marvel_spawn_catalog_lookup(void *owner,MarvelExtId id,MarvelSpawnRecipeVie
     const MarvelSpawnRecipeCatalog *c=owner;
     if(!c||!out||(c->recipe_count&&!c->recipes)||(c->action_count&&!c->actions)||
        (c->text_pool.size&&!c->text_pool.data)) return false;
-    *out=(MarvelSpawnRecipeView){0};
     for(size_t i=0;i<c->recipe_count;++i){
         const MarvelExtSpawnRecipeIndex *r=c->recipes+i;
         if(memcmp(r->id.bytes,id.bytes,sizeof id.bytes)) continue;
@@ -23,6 +22,8 @@ bool marvel_spawn_catalog_lookup(void *owner,MarvelExtId id,MarvelSpawnRecipeVie
             .text_pool=c->text_pool,.count=range.count,.found=true};
         return true;
     }
+
+    *out=(MarvelSpawnRecipeView){0};
     return true;
 }
 

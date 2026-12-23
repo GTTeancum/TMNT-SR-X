@@ -148,7 +148,11 @@ MarvelNativeSpawnStatus marvel_native_spawn_start(const MarvelNativeSpawnOp *p,c
 MarvelNativeSpawnStatus marvel_native_spawn_done(const MarvelNativeSpawnOp *p,const MarvelNativeSpawnOps *o,
    Enemy *e,Scene *s,float elapsed,bool *done)
 {
-    if(!done||!isfinite(elapsed)||elapsed<0.f) return MARVEL_NATIVE_SPAWN_BAD_INPUT;
+    /* Only WaitTime consumes the action timer. Immediate and body-driven
+     * completion predicates must not depend on an unused elapsed value. */
+    if(!done || (p&&p->decoded.kind==MARVEL_EXT_SPAWN_WAIT_TIME&&
+                  (!isfinite(elapsed)||elapsed<0.f)))
+        return MARVEL_NATIVE_SPAWN_BAD_INPUT;
     const MarvelNativeSpawnStatus rc=validate(p,o,e,s);
     if(rc!=MARVEL_NATIVE_SPAWN_OK) return rc;
     bool value=false;

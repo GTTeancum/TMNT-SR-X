@@ -20,8 +20,9 @@ typedef struct MarvelSpawnRecipeCatalog {
 } MarvelSpawnRecipeCatalog;
 
 /* Native source uses the first authored matching GUID, including when
- * that recipe has no action rows. A missing selected catalog is an error,
- * while a missing GUID in a present catalog remains a valid null lookup. */
+ * that recipe has no action rows. A genuine miss in a present catalog
+ * returns a cleared view. On failure (including a malformed first match),
+ * out remains unchanged; an invalid range is not a successful miss. */
 bool marvel_spawn_catalog_lookup(void *,MarvelExtId,MarvelSpawnRecipeView *);
 
 typedef struct MarvelSpawnInstalledProgram {

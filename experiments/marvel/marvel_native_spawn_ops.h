@@ -55,6 +55,8 @@ typedef struct MarvelNativeSpawnOps {
  * order and ordinal. This is not a whole-file runtime validator. */
 MarvelNativeSpawnStatus marvel_native_spawn_translate(const MarvelExtSpawnAction *,MarvelSpawnTextView text_pool,MarvelNativeSpawnOp *);
 MarvelNativeSpawnStatus marvel_native_spawn_start(const MarvelNativeSpawnOp *,const MarvelNativeSpawnOps *,Enemy *,Scene *);
+/* The owner supplies a finite nonnegative timer for WaitTime only.
+ * Other operation kinds do not consult owner_action_elapsed. */
 MarvelNativeSpawnStatus marvel_native_spawn_done(const MarvelNativeSpawnOp *,const MarvelNativeSpawnOps *,Enemy *,Scene *,
                                                  float owner_action_elapsed,bool *);
 MarvelNativeSpawnStatus marvel_native_spawn_stop(const MarvelNativeSpawnOp *,const MarvelNativeSpawnOps *,Enemy *,Scene *);

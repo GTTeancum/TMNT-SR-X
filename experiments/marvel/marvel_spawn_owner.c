@@ -25,7 +25,7 @@ MarvelSpawnStatus marvel_spawn_participant(const MarvelSpawnRequest *request,
         !ops->read_live_body_list_exists || !ops->spawn_and_adopt || !ops->write_fixed_index ||
         !ops->publish_live_body || !ops->virtual_spawn_in ||
         !ops->post_spawn_body_reset_if_present || !ops->read_current_hero_index ||
-        !ops->read_live_body_count || !ops->read_live_body_at || !ops->set_raw_active)
+        !ops->read_live_body_count || !ops->read_live_body_at || !ops->set_original_virtual_active)
         return MARVEL_SPAWN_NOT_ADMITTED;
 
     const MarvelSpawnRequest captured = *request;
@@ -66,7 +66,7 @@ MarvelSpawnStatus marvel_spawn_participant(const MarvelSpawnRequest *request,
 
         MarvelSceneIdentity actor;
         if (!ops->read_live_body_at(ops->ctx, participant, i, &actor) ||
-            !actor || !ops->set_raw_active(ops->ctx, actor, i == current))
+            !actor || !ops->set_original_virtual_active(ops->ctx, actor, i == current))
             return MARVEL_SPAWN_INCOMPLETE;
     }
 }

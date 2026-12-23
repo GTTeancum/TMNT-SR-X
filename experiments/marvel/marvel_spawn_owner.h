@@ -40,7 +40,10 @@ typedef struct {
        participant. A missing key is unavailable, not an empty list. */
     bool (*read_live_body_count)(void *, MarvelSceneIdentity, unsigned *);
     bool (*read_live_body_at)(void *, MarvelSceneIdentity, unsigned, MarvelSceneIdentity *);
-    bool (*set_raw_active)(void *, MarvelSceneIdentity, bool);
+    /* Genuine final virtual Active setter on the real same-iteration
+       Player body, including a reached false value. A raw object flag,
+       duplicated actor activation or notification does not satisfy it. */
+    bool (*set_original_virtual_active)(void *, MarvelSceneIdentity, bool);
 } MarvelSpawnOps;
 
 typedef struct {

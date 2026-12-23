@@ -19,10 +19,18 @@ typedef struct {
 
 typedef struct {
     void *ctx;
-    /* Checked native allocator record, not the current Scene.players view. */
+    /* Checked native allocator record, not the current Scene.players view.
+       Actual caller/provider scope retains the returned sidecar backing
+       and serializes its field reads against retirement or replacement
+       through the attachment read after this callback returns. The
+       generation check is not a retain or a synchronization primitive. */
     bool (*lookup_actor_attachment)(void *, MarvelHeroIdentity actor, uint64_t *allocation_lifetime,
                                     const MarvelHealthAttachment **);
-    /* Actual still-installed, scoped HealthStat type and borrowed owner. */
+    /* Actual still-installed, scoped HealthStat type and borrowed owner.
+       Exclude identity reuse while an installed identity is borrowed.
+       If it ceased to be installed before dispatch, fail; do not resolve
+       the same numeric token to a replacement. Retain the borrowed owner
+       for its actual field/callback use in that admitted operation. */
     bool (*resolve_stat)(void *, MarvelHealthStatIdentity, MarvelNativeHealthView *);
     /* Adapter-local minimum. These never write HeroInfo or native Character.hp. */
     bool (*write_fixed_minimum)(void *, MarvelHealthStatIdentity, int32_t);
@@ -43,7 +51,10 @@ typedef struct {
     bool (*write_raw_hero_maximum)(void *, MarvelHeroIdentity record, int32_t);
 } MarvelNativeHealthProvider;
 
-/* Signature matches MarvelPlayerHealthResetOps' callback slots. */
+/* Signatures match MarvelPlayerHealthResetOps' callback slots.
+   get_attached returns a borrowed identity, not a retained reference.
+   Keep its owner scope over the subsequent original stat operation;
+   these functions do not acquire a pin or extend an actor's lifetime. */
 bool marvel_native_health_get_attached(void *provider, MarvelHeroIdentity actor, MarvelHealthStatIdentity *);
 bool marvel_native_health_set_minimum(void *provider, MarvelHealthStatIdentity stat, int32_t minimum);
 
