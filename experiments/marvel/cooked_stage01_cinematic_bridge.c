@@ -121,17 +121,19 @@ bool marvel_ny_cut_player_tick(MarvelNYCutPlayerBridge *b,float dt)
     return true;
 }
 
-bool marvel_ny_room_intro_init(MarvelNYRoomIntroBridge *b,
+static bool room_intro_can_init(const MarvelNYRoomIntroBridge *b,
     MarvelStage01Id scene,MarvelStage01Id actor,MarvelStage01Id selected_cutscene,
-    MarvelCookedBytes payload,const MarvelNYCutBuffers *buffers,MarvelCookedActionIssue *issue,
     const MarvelNYCutOps *inner,const MarvelNYCutPlayerOps *outer)
 {
-    if (!b || b->phase!=MARVEL_NY_ROOM_INTRO_BOUND || !scene ||
-        !actor || actor!=b->actor || !selected_cutscene || !inner || !outer)
-        return false;
-    b->phase=MARVEL_NY_ROOM_INTRO_BUSY;
-    if (!marvel_ny_cut_program_read(payload,buffers,&b->program,issue) ||
-        !marvel_ny_cut_require_stage01_first_spawn(&b->program,actor,b->first_cast_target) ||
+    return b && b->phase==MARVEL_NY_ROOM_INTRO_BOUND && scene &&
+           actor && actor==b->actor && selected_cutscene && inner && outer;
+}
+
+static bool room_intro_finish_init(MarvelNYRoomIntroBridge *b,
+    MarvelStage01Id scene,MarvelStage01Id actor,MarvelStage01Id selected_cutscene,
+    const MarvelNYCutOps *inner,const MarvelNYCutPlayerOps *outer)
+{
+    if (!marvel_ny_cut_require_stage01_first_spawn(&b->program,actor,b->first_cast_target) ||
         !marvel_ny_cut_program_init(&b->program,inner,actor)) {
         b->phase=MARVEL_NY_ROOM_INTRO_FAILED;
         return false;
@@ -142,6 +144,35 @@ bool marvel_ny_room_intro_init(MarvelNYRoomIntroBridge *b,
     b->player=(MarvelNYCutPlayerBridge){.program=&b->program,.inner=inner,.outer=outer};
     b->phase=MARVEL_NY_ROOM_INTRO_LIVE;
     return true;
+}
+
+bool marvel_ny_room_intro_init(MarvelNYRoomIntroBridge *b,
+    MarvelStage01Id scene,MarvelStage01Id actor,MarvelStage01Id selected_cutscene,
+    MarvelCookedBytes payload,const MarvelNYCutBuffers *buffers,MarvelCookedActionIssue *issue,
+    const MarvelNYCutOps *inner,const MarvelNYCutPlayerOps *outer)
+{
+    if (!room_intro_can_init(b,scene,actor,selected_cutscene,inner,outer)) return false;
+    b->phase=MARVEL_NY_ROOM_INTRO_BUSY;
+    if (!marvel_ny_cut_program_read(payload,buffers,&b->program,issue)) {
+        b->phase=MARVEL_NY_ROOM_INTRO_FAILED;
+        return false;
+    }
+    return room_intro_finish_init(b,scene,actor,selected_cutscene,inner,outer);
+}
+
+bool marvel_ny_room_intro_init_prepared(MarvelNYRoomIntroBridge *b,
+    MarvelStage01Id scene,MarvelStage01Id actor,MarvelStage01Id selected_cutscene,
+    MarvelNYCutProgram *prepared,const MarvelNYCutOps *inner,
+    const MarvelNYCutPlayerOps *outer)
+{
+    if (!room_intro_can_init(b,scene,actor,selected_cutscene,inner,outer) ||
+        !prepared || prepared==&b->program || !prepared->prepared || prepared->owner ||
+        prepared->initialized || prepared->failed || prepared->required_spawn_marker)
+        return false;
+    b->phase=MARVEL_NY_ROOM_INTRO_BUSY;
+    b->program=*prepared;
+    *prepared=(MarvelNYCutProgram){0};
+    return room_intro_finish_init(b,scene,actor,selected_cutscene,inner,outer);
 }
 
 static bool room_intro_reached(const MarvelNYRoomIntroBridge *b,MarvelStage01Id scene,

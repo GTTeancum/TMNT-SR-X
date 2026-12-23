@@ -1,0 +1,70 @@
+diff --git a/source/anim.c b/source/anim.c
+--- a/source/anim.c
++++ b/source/anim.c
+@@ -218,4 +218,55 @@
+ }
+ 
++/* The product owner has authenticated this exact stable TANM view,
++ * including its real table backing and current actor/set lease.
++ * Select the actual variant; never use frameImage's variant-0 fallback. */
++static bool visitVariantClipSheets(AnimSet* view, const TanmAnim* clip,
++                                  size_t variant_base, unsigned phase)
++{
++    const C3D_Tex* sheets = view->sheets;
++    for (size_t f = 0; f < clip->frameCount; ++f) {
++        const TanmFrameImage* image = &view->frameImages[variant_base + clip->firstFrame + f];
++        if (image->pieceFirst == TANM_NONE) {
++            if (image->pieceCount)
++                return false;
++            continue;
++        }
++        if (image->pieceFirst > view->hdr->pieceCount ||
++            image->pieceCount > view->hdr->pieceCount - image->pieceFirst)
++            return false;
++        for (size_t i = 0; i < image->pieceCount; ++i) {
++            const uint16_t sheet = view->pieces[image->pieceFirst + i].sheet;
++            if (sheet >= view->hdr->sheetCount)
++                return false;
++            if (phase == 1 && !sheetTex(view, sheet))
++                return false;
++            if (phase == 2 &&
++                (!sheets[sheet].data || (view->sheetState && view->sheetState[sheet] != 1)))
++                return false;
++        }
++    }
++    return true;
++}
++
++bool animLoadRequiredVariantClip(AnimSet* view, unsigned anim, unsigned variant)
++{
++    if (!view || !view->blob || !view->hdr || !view->sheets ||
++        !view->anims || !view->frames || !view->frameImages || !view->pieces ||
++        anim >= view->hdr->animCount || variant >= view->hdr->variantCount ||
++        !view->hdr->frameCount ||
++        view->hdr->variantCount > SIZE_MAX / view->hdr->frameCount)
++        return false;
++    const TanmAnim* clip = &view->anims[anim];
++    if (!clip->frameCount || clip->firstFrame > view->hdr->frameCount ||
++        clip->frameCount > view->hdr->frameCount - clip->firstFrame)
++        return false;
++    const size_t base = (size_t)variant * view->hdr->frameCount;
++    if (!visitVariantClipSheets(view, clip, base, 0))
++        return false;
++    const bool requested = visitVariantClipSheets(view, clip, base, 1);
++    dataDecodeFinish(); /* a queued return is not completion */
++    return requested && visitVariantClipSheets(view, clip, base, 2);
++}
++
+ void animFreeSheets(AnimSet* view)
+ {
+diff --git a/source/anim.h b/source/anim.h
+--- a/source/anim.h
++++ b/source/anim.h
+@@ -41,2 +41,7 @@
+ void animLoadAnimSheets(AnimSet* view, int anim);
++/* Required product clip, after actual retained material/variant resolution.
++ * Run on the native load thread with stable verified backing under native
++ * eviction, decoder completion and later use. False may follow real
++ * loads; fail this publication, don't fall back to another variant. */
++bool animLoadRequiredVariantClip(AnimSet* view, unsigned anim, unsigned variant);
+ void animFreeSheets(AnimSet* view);

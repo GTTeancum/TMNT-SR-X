@@ -100,6 +100,15 @@ bool marvel_ny_room_intro_init(MarvelNYRoomIntroBridge *,
     MarvelCookedBytes payload,const MarvelNYCutBuffers *,MarvelCookedActionIssue *,
     const MarvelNYCutOps *,const MarvelNYCutPlayerOps *);
 
+/* Same reached inner Init when the genuine selected resource already owns
+ * a full typed parse. Transfer use of its arrays from the prepared value
+ * to this one live bridge (their backing is not copied). The prepared
+ * value is consumed before Init effects. Retain immutable decoded bytes
+ * and the exclusively claimed writable arrays through this actor's lifetime. */
+bool marvel_ny_room_intro_init_prepared(MarvelNYRoomIntroBridge *,
+    MarvelStage01Id scene,MarvelStage01Id actor,MarvelStage01Id selected_cutscene,
+    MarvelNYCutProgram *prepared,const MarvelNYCutOps *,const MarvelNYCutPlayerOps *);
+
 /* Connect at this same actor's original Reset and ordinary Tick sites,
  * instead of running a second outer or inner cinematic driver. Actual
  * owner routing supplies the stable retained identities, not extra
