@@ -125,3 +125,24 @@ def read_original_event_catalog(original_audio_root):
     for e in events:
         if e.path is not None:by_path.setdefault(e.path,[]).append(e)
     return paths,events,{p:tuple(v) for p,v in by_path.items()}
+
+def original_event_name(event):
+    """Original SoundEventInstance.Init uses path.Replace("event:/","").
+    Its music classification uses starts Music or MUS, VO starts VO.
+    Actual IsLoop needs FMOD EventDescription.isOneshot result, not name.
+    """
+    if type(event) is not Event or event.path is None or not event.path.startswith("event:/"):
+        return None
+    name=event.path.replace("event:/","")
+    return name,name.startswith(("Music","MUS")),name.startswith("VO")
+
+def resolve_exact_source_event_name(events,name,*,music):
+    """Original exact Name equality; return real authored event identity,
+    never a numerical FMOD runtime index or native sample ID."""
+    if type(name) is not str or not name:return None
+    matches=[]
+    for event in events:
+        decoded=original_event_name(event)
+        if decoded is not None and decoded[0]==name and decoded[1] is music:matches.append(event)
+    if len(matches)>1:raise ValueError("ambiguous exact original source event name")
+    return matches[0] if matches else None

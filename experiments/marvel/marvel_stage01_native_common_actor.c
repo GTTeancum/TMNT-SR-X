@@ -443,9 +443,9 @@ bool marvel_stage01_common_actor_reset(MarvelStage01NativeCommonActor *a)
     if (a->equip_shadow_present&&!visit(a,MARVEL_COMMON_EQUIP_SHADOW_RESET,0,c->shadowVisible))return false;
     c->currentAttack=NULL;c->currentAttackDamage.valid=false;c->currentBodyAttack=NULL;
     c->currentBodyAttackDamage.valid=false;
-    /* Source current grab detection damage has its own native counterpart
-     * in product ownership; existing carrier's poke fields start invalid. */
-    c->currentPokeTriggerDamage.valid=false;c->currentPokeAttackDamage.valid=false;
+    /* Source current grab detection DamageInfo has its own actual retained
+     * common state, separate from native TMNT PokeAttack/Trigger fields. */
+    a->source_grab_detection_damage=NULL;
     if (!damage_reset(a)||!stop_freeze(a))return fail(a,"original DamageTaker/Freezable.Reset");
     c->freezeIgnoreTimer=0.f;a->freezable_just_started=false;
     c->pbDir=c->pbInitialSpeed=c->pbLastPosition=zero;
@@ -505,8 +505,8 @@ bool marvel_stage01_common_actor_reset(MarvelStage01NativeCommonActor *a)
 bool marvel_stage01_common_actor_post_reset(MarvelStage01NativeCommonActor *a)
 {
     if (!marvel_stage01_common_actor_is_live(a)||!a->initialized)return false;
-    /* GameObject2d.PostReset originally invokes ParisObject.PostReset
-     * (need no invented post-load continuation); actual ordered components. */
+    /* Original GameObject2d.PostReset is an exact empty method. Actual
+     * Character.PostReset then visits original ordered components. */
     return component_list(a,MARVEL_COMMON_COMPONENT_POSTRESET,0);
 }
 

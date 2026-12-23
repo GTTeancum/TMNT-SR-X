@@ -25,6 +25,35 @@ static inline bool marvel_basic_live_action_current(const MarvelLevel01BasicLive
         !strcmp(o->canonical_original_set,o->body->data->animSet)&&o->current_original_actor&&
         o->current_original_actor(o->ctx,o->room,o->body);
 }
+/* Original Basic virtual Position writes base object position then Animator
+ * position=(Position+AnimationOffset). Native body sidecar keeps exact
+ * offset separate from object sort/floor and raw spawn-message position. */
+static inline bool marvel_basic_live_set_position(MarvelLevel01BasicLiveActionOwner *o,Vec3 position)
+{
+    if(!marvel_basic_live_action_current(o)||!isfinite(position.x)||!isfinite(position.y)||!isfinite(position.z))return false;
+    sceneInvalidate(o->room,&o->body->obj);
+    o->body->obj.pos=position;
+    return true;
+}
+static inline bool marvel_basic_live_set_animation_offset(MarvelLevel01BasicLiveActionOwner *o,Vec3 offset)
+{
+    if(!marvel_basic_live_action_current(o)||!isfinite(offset.x)||!isfinite(offset.y)||!isfinite(offset.z))return false;
+    o->body->marvelAnimationOffset=offset;
+    return true;
+}
+static inline bool marvel_basic_live_set_horizontal_flip(MarvelLevel01BasicLiveActionOwner *o,bool flip)
+{
+    if(!marvel_basic_live_action_current(o))return false;
+    o->body->obj.flipped=flip;
+    return true;
+}
+static inline bool marvel_basic_live_positions(const MarvelLevel01BasicLiveActionOwner *o,Vec3 *object,Vec3 *animator,bool *flip)
+{
+    if(!object||!animator||!flip||!marvel_basic_live_action_current(o))return false;
+    *object=o->body->obj.pos;Vec3 d=o->body->marvelAnimationOffset;
+    *animator=(Vec3){object->x+d.x,object->y+d.y,object->z+d.z};
+    *flip=o->body->obj.flipped;return true;
+}
 static inline bool marvel_basic_live_get_rgba(const MarvelLevel01BasicLiveActionOwner *o,uint8_t rgba[4])
 {
     if(!rgba||!marvel_basic_live_action_current(o))return false;

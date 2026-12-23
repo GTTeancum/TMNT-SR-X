@@ -21,6 +21,18 @@ if [[ ${MARVEL_STAGE_ART_GATE:-0} == 1 ]]; then
   [[ ${MARVEL_ATTACK_GATE:-0} == 1 ]] || { echo "Stage art gate requires attack gate mode" >&2; exit 2; }
   build="$exp/build-stage-art-gate"
 fi
+if [[ ${MARVEL_FX_INIT_GATE:-0} == 1 ]]; then
+  [[ ${MARVEL_STAGE_ART_GATE:-0} == 1 ]] || { echo "FX Init gate requires Stage/Attack gate" >&2; exit 2; }
+  build="$exp/build-fx-init-gate"
+fi
+if [[ ${MARVEL_STATIC_ART_DRAW_GATE:-0} == 1 ]]; then
+  [[ ${MARVEL_FX_INIT_GATE:-0} == 1 ]] || { echo "Static art draw gate requires FX Init mode" >&2; exit 2; }
+  build="$exp/build-fx-art-gate"
+fi
+if [[ ${MARVEL_PRODUCT_LEVEL_METADATA_GATE:-0} == 1 ]]; then
+  [[ ${MARVEL_STATIC_ART_DRAW_GATE:-0} == 1 ]] || { echo "Product TLVL metadata gate requires native static art mode" >&2; exit 2; }
+  build="$exp/build-tlvl-gate"
+fi
 mkdir -p "$build"
 TMPDIR="$build" python3 "$x/tools/prepare.py" --root "$root" --stage "$build/stage" --local-coop
 grep -Fxq 'TMNT-RS-X staged engine local co-op' "$build/stage/.tmnt-xbox-stage"
@@ -30,6 +42,18 @@ patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../stage01-native
 if [[ ${MARVEL_ORIGINAL_PRODUCT_LAUNCH:-0} == 1 ]]; then
   patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../stage01-original-product-session-launch.opt-in.patch"
 fi
+if [[ ${MARVEL_FX_INIT_GATE:-0} == 1 ]]; then
+  patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../stage01-native-product-version-settings.opt-in.patch"
+  patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../fx-original-detached-carrier.opt-in.patch"
+fi
+if [[ ${MARVEL_PRODUCT_LEVEL_METADATA_GATE:-0} == 1 ]]; then
+  patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../stage01-product-metadata-native-read.opt-in.patch"
+  # Exact Max wire enums only for structural metadata; do not install an unqualified native cutscene dispatch.
+  sed '/^--- a\/experiments\/marvel/,$d' "$exp/../stage01-native-cinematic-metadata.opt-in.patch" > "$build/metadata-enum.patch"
+  sed '/^--- a\/source\/cutscene.c/,$d' "$exp/../stage01-eager-cutscene-native-kinds.opt-in.patch" > "$build/eager-enum.patch"
+  patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$build/metadata-enum.patch"
+  patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$build/eager-enum.patch"
+fi
 # Product-specific experiment overlay also stays off the source tree.
 product_tree="$build/stage"
 # Keep experiment relative includes (../../include, ../../source) inside
@@ -37,6 +61,10 @@ product_tree="$build/stage"
 prodroot="$product_tree/experiments/marvel"
 mkdir -p "$prodroot"
 cp "$exp/../"*.c "$exp/../"*.h "$prodroot/"
+if [[ ${MARVEL_FX_INIT_GATE:-0} == 1 ]]; then
+  patch --batch --fuzz=0 --forward -p1 -d "$product_tree" < "$exp/../stage01-story-retained-global-source.opt-in.patch"
+  patch --batch --fuzz=0 --forward -p1 -d "$product_tree" < "$exp/../stage01-engine-shared-source-visitor.opt-in.patch"
+fi
 patch --batch --fuzz=0 --forward -p1 -d "$product_tree" < "$exp/../stage01-intro-active-room.opt-in.patch"
 # Apply actual native v4 Animator hunks; host packer changes do not belong
 # in an executable staging tree (already used to produce the verified pack).
@@ -85,6 +113,9 @@ fi
 if [[ ${MARVEL_STAGE_ART_GATE:-0} == 1 ]]; then
   flags+=(-DMARVEL_STAGE_ART_GATE_BUILD)
 fi
+if [[ ${MARVEL_FX_INIT_GATE:-0} == 1 ]]; then flags+=(-DMARVEL_FX_INIT_GATE_BUILD); fi
+if [[ ${MARVEL_STATIC_ART_DRAW_GATE:-0} == 1 ]]; then flags+=(-DMARVEL_STATIC_ART_DRAW_GATE_BUILD); fi
+if [[ ${MARVEL_PRODUCT_LEVEL_METADATA_GATE:-0} == 1 ]]; then flags+=(-DMARVEL_PRODUCT_LEVEL_METADATA_GATE_BUILD); fi
 coop_usb_include=()
 if grep -Fxq 'TMNT-RS-X staged engine local co-op' "$stage/.tmnt-xbox-stage"; then
   flags+=(-DTMNX_LOCAL_COOP)
@@ -142,6 +173,16 @@ fi
 if [[ ${MARVEL_ATTACK_GATE:-0} == 1 ]]; then
   prod+=(cooked_attack_list marvel_attack_lineage_verify marvel_stage01_guid_attack_lease marvel_native_attack_owner)
 fi
+if [[ ${MARVEL_FX_INIT_GATE:-0} == 1 ]]; then
+  prod+=(marvel_stage01_product_attack_join marvel_native_anim_backing marvel_attack_fx_runtime
+      marvel_attack_fx_assets marvel_source_sha256 marvel_stage01_attack_fx_pool
+      marvel_stage01_attack_fx_input marvel_stage01_native_animated_base)
+  product_entry+=(-include:_marvel_stage01_product_attack_attach)
+fi
+if [[ ${MARVEL_PRODUCT_LEVEL_METADATA_GATE:-0} == 1 ]]; then
+  prod+=(marvel_stage01_product_level_format marvel_stage01_common_settings marvel_product_sha256
+      marvel_stage01_engine_shared_settings)
+fi
 for k in "${prod[@]}"; do
   nxdk-cc "${flags[@]}" -O1 -D__3DS__ -DZ_SOLO "${includes[@]}" -I"$exp" -I"$prodroot" -I"$lib/zlib/zlib" -Werror=implicit-function-declaration -c "$prodroot/$k.c" -o "$obj/$k.obj"
   objects+=("$obj/$k.obj")
@@ -153,8 +194,13 @@ fi
 if [[ ${MARVEL_STAGE_ART_GATE:-0} == 1 ]]; then
   preflight+=(marvel_stage01_native_stage_preflight)
 fi
+if [[ ${MARVEL_FX_INIT_GATE:-0} == 1 ]]; then preflight+=(marvel_stage01_fx_init_preflight); fi
+if [[ ${MARVEL_STATIC_ART_DRAW_GATE:-0} == 1 ]]; then preflight+=(marvel_stage01_native_static_art_draw); fi
+if [[ ${MARVEL_PRODUCT_LEVEL_METADATA_GATE:-0} == 1 ]]; then preflight+=(marvel_stage01_native_level_metadata_preflight); fi
 for k in "${preflight[@]}"; do
-  nxdk-cc "${flags[@]}" -O1 -D__3DS__ -DZ_SOLO "${includes[@]}" -I"$exp" -I"$prodroot" -I"$lib/zlib/zlib" -Werror=implicit-function-declaration -c "$exp/$k.c" -o "$obj/$k.obj"
+  preflight_source="$exp/$k.c"
+  [[ "$k" != marvel_stage01_native_static_art_draw ]] || preflight_source="$prodroot/$k.c"
+  nxdk-cc "${flags[@]}" -O1 -D__3DS__ -DZ_SOLO "${includes[@]}" -I"$exp" -I"$prodroot" -I"$lib/zlib/zlib" -Werror=implicit-function-declaration -c "$preflight_source" -o "$obj/$k.obj"
   objects+=("$obj/$k.obj")
 done
 printf "COMPILE_OK %s Xbox object files\n" "${#objects[@]}"

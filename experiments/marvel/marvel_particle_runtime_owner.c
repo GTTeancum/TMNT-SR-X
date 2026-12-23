@@ -43,7 +43,8 @@ static bool project_view(void*u,const MarvelParticleFXSource*s,size_t i,MarvelCo
 static bool owns_view(void*u,const MarvelParticleFXSource*s,size_t i,const MarvelParticleProjectView*v){
  MarvelParticleProjectView actual;
  return v&&project_view(u,s,i,v->actual_key,&actual)&&actual.project==v->project&&actual.resource==v->resource&&
-   actual.lease==v->lease&&actual.generation==v->generation;
+   actual.lease==v->lease&&actual.generation==v->generation&&
+   (!actual.project->resources_bound||marvel_particle_native_project_still_live(actual.project,&((MarvelParticleRuntimeOwner*)u)->project_ops));
 }
 static bool project_init(void*u,const MarvelParticleProjectView*v){
  MarvelParticleRuntimeOwner*o=u;
@@ -97,15 +98,21 @@ bool marvel_particle_runtime_add_spawnbin(MarvelParticleRuntimeOwner*o,MarvelCoo
  if(o->next_id==UINT64_MAX)return false;
  for(size_t i=0;i<5;i++){
   char name[32];int n=snprintf(name,sizeof name,"POOLED_SpawnBin_%03u",(unsigned)i);
-  if(n<0||(size_t)n>=sizeof name||!marvel_particle_fx_native_init(o->pool+i,&o->spawn_bin,&o->actor_ops,true,name,NULL))return false;
+  if(n<0||(size_t)n>=sizeof name||!marvel_particle_fx_native_init(o->pool+i,&o->spawn_bin,&o->actor_ops,true,name,NULL))goto failed_new;
   ParticleFX*p=&o->pool[i].native;
   p->obj.active=false;p->obj.disposed=true;
-  if(p->systemCount!=1||!p->systems[0].marvelStartPending||p->systems[0].emitterCount||p->systems[0].particleCount)return false;
+  if(p->systemCount!=1||!p->systems[0].marvelStartPending||p->systems[0].emitterCount||p->systems[0].particleCount)goto failed_new;
   o->members[i]=&p->obj;
  }
  o->registered_pool=(ScenePool){.key="FX\\SpawnBin",.objects=o->members,.count=5,.sceneObject=-1,.ownsObjects=false};
  o->pool_generation=++o->next_id;++o->add_visits;
  return marvel_particle_runtime_owns_spawnbin(o,key,size,persistent);
+failed_new:
+ /* This new detached transaction was never registered; release any
+  * native system storage, no user-visible source effect escaped. */
+ for(size_t i=0;i<5;i++)particleFXFree(&o->pool[i].native);
+ memset(o->pool,0,sizeof o->pool);memset(o->members,0,sizeof o->members);
+ return false;
 }
 bool marvel_particle_runtime_release_direct_detached(MarvelParticleRuntimeOwner*o,MarvelParticleFXNative*p){
  if(!o||!p||!o->direct_count||p->ops!=&o->actor_ops||!p->initialized||p->native.obj.pooled||

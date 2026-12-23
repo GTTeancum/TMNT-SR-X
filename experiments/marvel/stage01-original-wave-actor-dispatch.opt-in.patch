@@ -1,0 +1,351 @@
+--- a/source/scene.h
++++ b/source/scene.h
+@@ -148,6 +148,21 @@
+     uint64_t incarnation;
+ } SceneNativeMember;
+ 
++/* Actual source-owned product wave operations. A metadata OTHER row is
++ * not a stock Enemy/Breakable/WaveProxy object. Every callback operates
++ * on the exact admitted source actor identity and actual native Scene.
++ * A failed visit sets the native membership's sticky fault. */
++typedef struct SceneOriginalWaveOps {
++    void *ctx;
++    bool (*set_active)(void*,Scene*,SceneObject*,bool);
++    bool (*reset)(void*,Scene*,SceneObject*,bool post);
++    bool (*count_blocking)(void*,Scene*,const SceneObject*,bool*);
++    bool (*wander_offsets)(void*,Scene*,float,float,float);
++    bool (*send_message)(void*,Scene*,SceneObject*,SceneObject*,int);
++    bool (*broadcast)(void*,Scene*,SceneObject*,int);
++    bool (*spawn_repeated_group)(void*,Scene*,SceneObject* block,const LvlGroup*,SceneObject**,size_t,size_t*);
++    bool (*cutscene_sender)(void*,Scene*,SceneObject*,bool* controller,bool* takeover);
++} SceneOriginalWaveOps;
+ typedef struct {
+     const Scene* scene;
+     uint64_t* serial;
+@@ -159,6 +174,7 @@
+     bool (*retire)(void*, SceneObject*, uint64_t);
+     void* retireCtx;
+     SceneNativeMember rows[SCENE_MAX_OBJECTS];
++    const SceneOriginalWaveOps *originalWaveOps;
+ } SceneNativeMembership;
+ 
+ // Scene.objectInfo: an object's kind in its low bits (above them: scene.c's passes)
+@@ -357,6 +373,7 @@
+ bool sceneNativeMembershipAttach(Scene*, SceneNativeMembership*, uint64_t*,
+     bool (*retire)(void*, SceneObject*, uint64_t), void*);
+ void sceneNativeMembershipDetach(Scene*);
++bool sceneInstallOriginalWaveOps(Scene*,const SceneOriginalWaveOps*);
+ /* Matches MarvelSceneIdentityOwner.read_lifetime's signature. Caller
+  * serializes this visit against native room/membership removal. */
+ bool sceneNativeMembershipRead(void*, const Scene*, const SceneObject*, uint64_t*);
+--- a/source/camblock.h
++++ b/source/camblock.h
+@@ -53,6 +53,7 @@
+ SceneObject* camBlockEntranceCutscene(Scene* s, Vec3 pos);
+ void camBlockTrigger(CamBlock* b, Scene* s); // CameraBlockTrigger.TriggerBlock
+ void camBlockAddToWave(CamBlock* b, SceneObject* o); // CameraBlockTrigger.AddToWave
++bool camBlockShouldCountWaveObjectInScene(Scene*,const SceneObject*);
+ bool camBlockShouldCountWaveObject(const SceneObject* o); // CameraBlockTrigger.ShouldCountWaveObject
+ 
+ // The scene's camera as an object in the scene's list (BeatEmUpCamera): it triggers the camera blocks in
+--- a/source/camblock.c
++++ b/source/camblock.c
+@@ -25,8 +25,36 @@
+ 	return n <= 1 ? 1 : n <= 3 ? 2 : 4;
+ }
+ 
++static bool originalFault(Scene* s)
++{
++    return s && s->nativeMembership && s->nativeMembership->fault;
++}
++static bool originalVisit(Scene* s,bool ok)
++{
++    if (!ok && s && s->nativeMembership) s->nativeMembership->fault=true;
++    return ok;
++}
++static const SceneOriginalWaveOps* originalOps(Scene* s)
++{
++    return s && s->nativeMembership && !s->nativeMembership->fault ? s->nativeMembership->originalWaveOps : NULL;
++}
++bool sceneInstallOriginalWaveOps(Scene* s,const SceneOriginalWaveOps* ops)
++{
++    if (!s || !s->nativeMembership || s->nativeMembership->scene!=s ||
++        s->nativeMembership->count || s->nativeMembership->fault || s->nativeMembership->originalWaveOps ||
++        !ops || !ops->set_active || !ops->reset || !ops->count_blocking || !ops->wander_offsets ||
++        !ops->send_message || !ops->broadcast || !ops->spawn_repeated_group || !ops->cutscene_sender)
++        return false;
++    s->nativeMembership->originalWaveOps=ops;
++    return true;
++}
+ void sceneSetActive(Scene* s, SceneObject* o, bool active)
+ {
++    if (s && s->nativeMembership) {
++        const SceneOriginalWaveOps* ops=originalOps(s);
++        originalVisit(s,ops && o && ops->set_active(ops->ctx,s,o,active));
++        return;
++    }
+ 	if (o->kind == OBJ_ENEMY) {
+ 		enemySetActive((Enemy*)o, s, active);
+ 		return;
+@@ -45,12 +73,22 @@
+ 
+ static void objReset(Scene* s, SceneObject* o)
+ {
++    if (s && s->nativeMembership) {
++        const SceneOriginalWaveOps* ops=originalOps(s);
++        originalVisit(s,ops && o && ops->reset(ops->ctx,s,o,false));
++        return;
++    }
+ 	if (o->vt && o->vt->reset)
+ 		o->vt->reset(o, s);
+ }
+ 
+ static void objPostReset(Scene* s, SceneObject* o)
+ {
++    if (s && s->nativeMembership) {
++        const SceneOriginalWaveOps* ops=originalOps(s);
++        originalVisit(s,ops && o && ops->reset(ops->ctx,s,o,true));
++        return;
++    }
+ 	if (o->vt && o->vt->postReset)
+ 		o->vt->postReset(o, s);
+ }
+@@ -96,6 +134,40 @@
+ }
+ 
+ bool camBlockShouldCountWaveObject(const SceneObject* o) { return shouldCountWaveObject(o); }
++bool camBlockShouldCountWaveObjectInScene(Scene* s,const SceneObject* o)
++{
++    if (s && s->nativeMembership) {
++        bool blocking=true; /* never clear a blocked source wave when proof is unavailable */
++        const SceneOriginalWaveOps* ops=originalOps(s);
++        if (!originalVisit(s,ops && o && ops->count_blocking(ops->ctx,s,o,&blocking)))return true;
++        return blocking;
++    }
++    return shouldCountWaveObject(o);
++}
++static void waveWander(Scene* s,float a,float b,float c)
++{
++    if(s&&s->nativeMembership) {
++        const SceneOriginalWaveOps* ops=originalOps(s);
++        originalVisit(s,ops&&ops->wander_offsets(ops->ctx,s,a,b,c));return;
++    }
++    enemySetWanderScreenOffsets(a,b,c);
++}
++static bool waveSend(Scene* s,SceneObject* from,SceneObject* to,int message)
++{
++    if(s&&s->nativeMembership) {
++        const SceneOriginalWaveOps* ops=originalOps(s);
++        return originalVisit(s,ops&&ops->send_message(ops->ctx,s,from,to,message));
++    }
++    sceneSendTo(s,from,to,message,NULL);return true;
++}
++static bool waveBroadcast(Scene* s,SceneObject* from,int message)
++{
++    if(s&&s->nativeMembership) {
++        const SceneOriginalWaveOps* ops=originalOps(s);
++        return originalVisit(s,ops&&ops->broadcast(ops->ctx,s,from,message));
++    }
++    sceneBroadcast(s,from,message,NULL);return true;
++}
+ 
+ bool camBlockDone(const CamBlock* b) { return b->state == CAMBLOCK_DONE && !b->data->neverUnlockCamera; }
+ 
+@@ -141,10 +213,10 @@
+ 	return &b->waves[b->currentWaveIndex];
+ }
+ 
+-static void cleanupWave(CamBlock* b)
++static void cleanupWave(CamBlock* b,Scene* s)
+ {
+ 	for (int i = b->contentCount - 1; i >= 0; i--) {
+-		if (!shouldCountWaveObject(b->content[i])) {
++		if (!camBlockShouldCountWaveObjectInScene(s,b->content[i])) {
+ 			memmove(&b->content[i], &b->content[i + 1], (size_t)(b->contentCount - i - 1) * sizeof(SceneObject*));
+ 			b->contentCount--;
+ 		}
+@@ -158,14 +230,15 @@
+ 	if (!g)
+ 		return false;
+ 	for (int i = 0; i < g->memberCount; i++)
+-		if (shouldCountWaveObject(member(b, s, g, i)))
++		if (camBlockShouldCountWaveObjectInScene(s,member(b,s,g,i)))
+ 			return false;
+ 	return true;
+ }
+ 
+ static bool internalStartWave(CamBlock* b, Scene* s)
+ {
+-	cleanupWave(b);
++	cleanupWave(b,s);
++    if(originalFault(s))return false;
+ 	const LvlWave* w = currentWave(b);
+ 	if (!w)
+ 		return false;
+@@ -187,15 +260,25 @@
+ 					if (n < CAMBLOCK_MAX_CONTENT)
+ 						toPostReset[n++] = o;
+ 				}
+-				sceneSendTo(s, &b->obj, o, MSG_WAVE_START, NULL);
++				if(originalFault(s)||!waveSend(s,&b->obj,o,MSG_WAVE_START))return false;
+ 			}
+-			for (int i = 0; i < n; i++)
++			for (int i = 0; i < n; i++) {
+ 				objPostReset(s, toPostReset[i]);
++                if(originalFault(s))return false;
++            }
+ 		}
+ 		else {
+ 			// A wave repeating a group: pooled copies of its members (GameObjectPoolManager.SpawnInstancedGroup).
+ 			SceneObject* spawned[CAMBLOCK_MAX_CONTENT];
+ 			int n = 0;
++            if (s->nativeMembership) {
++                size_t count=0; const SceneOriginalWaveOps* ops=originalOps(s);
++                if(!originalVisit(s,ops&&ops->spawn_repeated_group(ops->ctx,s,&b->obj,g,
++                    spawned,CAMBLOCK_MAX_CONTENT,&count)&&count<=CAMBLOCK_MAX_CONTENT))
++                    return false;
++                for(size_t k=0;k<count;++k)if(!originalVisit(s,spawned[k]!=NULL))return false;
++                n=(int)count;
++            } else
+ 			for (int i = 0; i < g->memberCount; i++) {
+ 				int idx = b->groups->members[g->firstMember + i];
+ 				SceneObject* src = sceneLevelObject(s, idx);
+@@ -214,17 +297,17 @@
+ 			for (int i = 0; i < n; i++) {
+ 				if (!w->startActive)
+ 					sceneSetActive(s, spawned[i], true);
+-				sceneSendTo(s, &b->obj, spawned[i], MSG_WAVE_START, NULL);
++				if(originalFault(s)||!waveSend(s,&b->obj,spawned[i],MSG_WAVE_START))return false;
+ 			}
+ 		}
+ 	}
+-	if (g && gSurvival) // (survival: the wave's enemies get their ranks)
++	if (g && gSurvival && !s->nativeMembership) // (survival: the wave's enemies get their ranks)
+ 		survivalApplyEnemyRanks(gSurvival);
+ 	if (w->delayToNextWave > 0) {
+ 		b->forceDelayNextWave = shouldWaveForceDelayNext(b, s, w);
+ 		b->delayNextWaveTimer = w->delayToNextWave;
+ 	}
+-	return true;
++	return !originalFault(s);
+ }
+ 
+ static bool startWave(CamBlock* b, Scene* s)
+@@ -265,6 +348,7 @@
+ 
+ static void runState(CamBlock* b, Scene* s, uint8_t st, int step, float dt)
+ {
++    if(originalFault(s))return;
+ 	switch (st) {
+ 	case CAMBLOCK_IDLE:
+ 		// (with a camera path, blocks are triggered by the camera; without one, once its center is well inside; survival's
+@@ -280,7 +364,7 @@
+ 	case CAMBLOCK_ACTIVATING:
+ 		if (step == 0) {
+ 			b->difficulty = currentDifficulty(s);
+-			enemySetWanderScreenOffsets(b->data->wanderScreenOffsetPositionTop, b->data->wanderScreenOffsetPositionMiddle,
++			waveWander(s,b->data->wanderScreenOffsetPositionTop,b->data->wanderScreenOffsetPositionMiddle,
+ 			                            b->data->wanderScreenOffsetPositionBottom);
+ 			b->localTimer = b->data->delayStart;
+ 		} else if (step == 1) {
+@@ -303,7 +387,7 @@
+ 		break;
+ 	case CAMBLOCK_ACTIVE:
+ 		if (step == 0) {
+-			sceneBroadcast(s, &b->obj, MSG_CAMBLOCK_ACTIVE_START, NULL);
++			if(!waveBroadcast(s,&b->obj,MSG_CAMBLOCK_ACTIVE_START))return;
+ 		} else if (step == 1) {
+ 			b->delayNextWaveTimer -= dt;
+ 			if (b->managedManually)
+@@ -313,9 +397,10 @@
+ 			if (w) {
+ 				int n = 0;
+ 				for (int i = 0; i < b->contentCount; i++)
+-					if (shouldCountWaveObject(b->content[i]))
++					if (camBlockShouldCountWaveObjectInScene(s,b->content[i]))
+ 						n++;
+ 				// (survival: a block's last wave waits for every one of its enemies)
++                if(originalFault(s))return;
+ 				int threshold = !gSurvival || hasNextWave(b) ? w->enemyThresholdToNextWave : 0;
+ 				if (n > threshold || b->forceDelayNextWave)
+ 					next = false;
+@@ -329,13 +414,14 @@
+ 			if (!startWave(b, s))
+ 				changeState(b, s, CAMBLOCK_DONE);
+ 		} else if (step == 3) {
+-			sceneBroadcast(s, &b->obj, MSG_CAMBLOCK_ACTIVE_END, NULL);
++			if(!waveBroadcast(s,&b->obj,MSG_CAMBLOCK_ACTIVE_END))return;
+ 		}
+ 		break;
+ 	case CAMBLOCK_DONE:
+ 		// (Cameos to free are story mode's. Message 61 goes to the block itself, which ignores it.)
+ 		if (step == 0) {
+-			enemySetWanderScreenOffsets(0, 0, 0);
++			waveWander(s,0,0,0);
++            if(originalFault(s))return;
+ 			toggleEndOfBlock(b, s, true);
+ 			if (!b->data->neverUnlockCamera)
+ 				scenePlayMusic(s);
+@@ -357,16 +443,19 @@
+ 			SceneObject* o = member(b, s, g, k);
+ 			if (!o)
+ 				continue;
+-			sceneSetActive(s, o, active || e->startActive);
++			sceneSetActive(s,o,active||e->startActive);
++            if(originalFault(s))return;
+ 			if (o->active)
+-				sceneSendTo(s, &b->obj, o, active ? MSG_WAVE_START : MSG_WAVE_RESET, NULL);
++				if(!waveSend(s,&b->obj,o,active?MSG_WAVE_START:MSG_WAVE_RESET))return;
+ 		}
+ 	}
+ }
+ 
+ static void changeState(CamBlock* b, Scene* s, uint8_t st)
+ {
++    if(originalFault(s))return;
+ 	runState(b, s, b->state, 3, 0);
++    if(originalFault(s))return;
+ 	b->state = st;
+ 	runState(b, s, st, 0, 0);
+ }
+@@ -394,9 +483,10 @@
+ 			SceneObject* o = member(b, s, g, k);
+ 			if (!o)
+ 				continue;
+-			sceneSetActive(s, o, flag);
+-			o->startActive = flag;
+-			sceneSendTo(s, &b->obj, o, MSG_WAVE_RESET, NULL);
++			sceneSetActive(s,o,flag);
++            if(originalFault(s))return;
++            o->startActive=flag;
++            if(!waveSend(s,&b->obj,o,MSG_WAVE_RESET))return;
+ 		}
+ 	}
+ }
+@@ -754,6 +844,15 @@
+ 	(void)param;
+ 	CameraObject* c = (CameraObject*)o;
+ 	if (message == MSG_CUTSCENE_LOCK) {
++        if(s->nativeMembership) {
++            bool controller=false,takeover=false;
++            const SceneOriginalWaveOps* ops=originalOps(s);
++            if(!originalVisit(s,ops&&ops->cutscene_sender(ops->ctx,s,sender,&controller,&takeover)))return;
++            c->cutscene=controller?sender:NULL;
++            s->cameraInCutscene=c->cutscene!=NULL;
++            s->camera->takenOver=controller&&takeover;
++            return;
++        }
+ 		// (sender as ICutsceneController: a cutscene player, or the Tenderizer, which never takes the camera over)
+ 		c->cutscene = sender && (sender->kind == OBJ_CUTSCENE ||
+ 		                         (sender->kind == OBJ_ENEMY && enemyIsCutsceneController((const Enemy*)sender))) ? sender : NULL;
+--- a/source/exotic.c
++++ b/source/exotic.c
+@@ -224,7 +224,7 @@
+ 		const SceneObject* o = b->content[i];
+ 		if (o == &f->obj && found < 0) {
+ 			found = 1;
+-		} else if (found >= 0 && o != &f->obj && camBlockShouldCountWaveObject(o)) {
++		} else if (found >= 0 && o != &f->obj && camBlockShouldCountWaveObjectInScene(s,o)) {
+ 			bool mine = false;
+ 			for (int k = 0; k < f->spawnedCount; k++)
+ 				if (&f->spawned[k]->c.obj == o)

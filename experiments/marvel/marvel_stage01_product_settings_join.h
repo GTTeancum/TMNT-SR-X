@@ -12,6 +12,9 @@ typedef struct MarvelStage01ProductSettingsOps {
     /* Actual complete runtime profile/pair owner verifies the exact
      * admitted native Level allocation, not metadata-only artifact. */
     bool (*read_admitted_runtime_profile)(void *,const void *,size_t,MarvelProductLevelView *);
+    /* Immutable metadata accepted only through actual external runtime
+     * disposition/class/provider authority, not the metadata flag. */
+    bool (*owns_runtime_dispositions)(void *,const MarvelProductLevelView *);
     /* Source-equivalent shared native consumer coverage for this real
      * product session. Unsupported fields stay with actual original
      * typed owners, not stock fallback/poison consumption. */
@@ -32,7 +35,7 @@ typedef struct MarvelStage01ProductSettingsOwner {
 /* Use inside actual GameRunProductSessionOps.read_original_common_settings.
  * Only emits native common settings when actual entered original context,
  * actual global source owner, qualified full runtime profile and genuine
- * consumer coverage are simultaneously retained. Metadata-only never
+ * consumer coverage are simultaneously retained. Immutable metadata alone never
  * materializes runtime common settings. */
 bool marvel_stage01_product_settings_attach(MarvelStage01ProductSettingsOwner *,
     const MarvelStageDataCatalogOwner *,const MarvelStage01ProductSettingsOps *,

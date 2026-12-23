@@ -398,6 +398,8 @@ static bool reset_body(MarvelStage01DetachedBody *b)
         b->player.c.collisionType!=COL_PLAYER || b->player.c.collisionMask!=COL_PLAYFIELD ||
         b->collide_with_tiles!=65533u || !same_room_live(b,scene))
         return false;
+    b->source_hidden_by_cinematic=false; /* original Player.Reset _cutsceneHidden */
+    if (!b->player.currentCutscene)b->source_current_cutscene=0;
     /* Source SelectStartState(true) starts with FSM.Init; actual original
      * FSM.Init sets current=255 and changed=false only. */
     b->player.c.state=STATE_NONE; b->player.c.stateChanged=false;
@@ -562,7 +564,7 @@ static bool dispatch_ready(const MarvelStage01NativeBodyPlan *p,unsigned states)
     const MarvelStage01NativeBodySourceOps *s=p->source;
     if (!s->character_dispatch || !s->owns_original_dispatch ||
         !s->owns_original_dispatch(s->ctx,p->lease,s->character_dispatch,states) ||
-        !s->implements_source_state || !s->run_original_state || !s->init_visit ||
+        !s->init_visit ||
         !s->read_ctor_values || !s->actor_visit ||
         !s->unregister_original || !s->register_original || !s->unlink_all_original_messages ||
         !s->clear_original_creator || !s->read_local_datetime_ticks ||

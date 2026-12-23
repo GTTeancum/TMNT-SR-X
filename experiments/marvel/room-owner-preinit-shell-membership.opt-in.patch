@@ -1,0 +1,78 @@
+--- a/experiments/marvel/marvel_stage01_room_owner.c
++++ b/experiments/marvel/marvel_stage01_room_owner.c
+@@ -302,6 +302,7 @@
+                                                   &p->identities,p->marker_id);
+ }
+ static bool all_cinematics(MarvelStage01RoomOwner *,bool);
++static bool all_initialized(MarvelStage01RoomOwner *);
+ static bool publish_live(void *opaque,const void *level,const struct Scene *scene,
+                          const void *bytes,size_t extent)
+ {
+@@ -314,7 +315,7 @@
+         !cameraObjectProductResetReady(p->camera,p->scene) ||
+         !p->intro || cutscenePlayerAuthoredFailed(p->intro) ||
+         p->intro->authoredResolveCount!=1 || p->intro->authoredResetCount!=1 ||
+-        !all_cinematics(p,true) || !p->ops->verify_typed_cinematics(p->ops->ctx,p,true) ||
++        !all_initialized(p) || !all_cinematics(p,true) || !p->ops->verify_typed_cinematics(p->ops->ctx,p,true) ||
+         !p->ops->publish_original_room(p->ops->ctx,p))
+         return reject(p);
+     p->phase=MARVEL_STAGE01_ROOM_PUBLISHED;
+@@ -596,12 +597,31 @@
+ static bool record_actor(MarvelStage01RoomOwner *p,const MarvelStage01ActorJoin *j,
+                          const LvlObject *row,SceneObject *actual)
+ {
+-    if (!j || !actual || !actual->initialized || actual->pooled || actual->transient ||
++    if (!j || !actual || actual->pooled || actual->transient ||
+         actual->kind!=j->native_kind ||
+         p->storage.receipts[j->emitted_index].actor_id)
+         return reject(p);
+     MarvelSceneIdentity id=0;
+     const MarvelStage01TypedActor *a=p->plan->catalog->objects+j->source_ordinal;
++    if (!actual->initialized) {
++        /* Original source constructs/registers these physical actors before
++         * its per-source Init visit. Only an authenticated real source shell
++         * may enter scene membership here; READY still requires Init. */
++        if (a->is_texture || row->kind!=LVL_OBJ_OTHER ||
++            !(a->type==MARVEL_COOKED_STAGE_ENEMY ||
++              a->type==MARVEL_COOKED_STAGE_ENEMY_RUSHER ||
++              a->type==MARVEL_COOKED_STAGE_TROOPER_SHIELD ||
++              a->type==MARVEL_COOKED_STAGE_BEETLE ||
++              a->type==MARVEL_COOKED_STAGE_BREAKABLE ||
++              a->type==MARVEL_COOKED_STAGE_CUBE_BREAKABLE ||
++              a->type==MARVEL_COOKED_STAGE_HEALTH_PICKUP ||
++              a->type==MARVEL_COOKED_STAGE_ENERGY_PICKUP ||
++              a->type==MARVEL_COOKED_STAGE_CUBE_PICKUP ||
++              a->type==MARVEL_COOKED_STAGE_PARTICLE_FX ||
++              a->type==MARVEL_COOKED_STAGE_ANIMATED_SPAWNER) ||
++            !p->ops->qualify_native_actor(p->ops->ctx,p,j,a,actual))
++            return reject(p);
++    }
+     if (!marvel_scene_identity_bind(&p->identities,actual,&id))
+         return reject(p);
+     MarvelStage01NativeCutsceneNode *node=NULL;
+@@ -710,6 +730,16 @@
+     }
+     return true;
+ }
++static bool all_initialized(MarvelStage01RoomOwner *p)
++{
++    if(!all_live(p))return false;
++    for(size_t i=0;i<p->receipt_count;++i){
++        SceneObject *actual=NULL;
++        if(!native_member(p,p->storage.receipts[i].actor_id,&actual)||
++           !actual||!actual->initialized)return false;
++    }
++    return true;
++}
+ static bool all_cinematics(MarvelStage01RoomOwner *p,bool reset_ready)
+ {
+     if(!p||!p->scene||p->receipt_count!=p->plan->join_count)return false;
+@@ -838,7 +868,7 @@
+     if (!p->ops->run_original_room_lifecycle(p->ops->ctx,p) ||
+         p->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED || p->failed ||
+         !source_active(p) || !scene->started ||
+-        !all_live(p) || !intro_marker_member(p) ||
++        !all_initialized(p) || !intro_marker_member(p) ||
+         !cameraObjectProductResetReady(p->camera,scene) ||
+         cutscenePlayerAuthoredFailed(p->intro) ||
+         p->intro->authoredResolveCount!=1 || p->intro->authoredResetCount!=1 ||

@@ -5,7 +5,7 @@ static bool source_join(const MarvelStageDataCatalogOwner *catalog,const GameRun
 {
     MarvelStageDataLiveSelection stage={0};
     if(!catalog || !catalog->story || !view || !ops || !ops->owns_global_source ||
-        !ops->read_admitted_runtime_profile || !ops->owns_reached_consumers || !view->settings_generation ||
+        !ops->read_admitted_runtime_profile || !ops->owns_runtime_dispositions || !ops->owns_reached_consumers || !view->settings_generation ||
         !marvel_stage_data_read_live_selection(catalog,&stage) || !stage.original_story_handoff ||
         stage.stage_data!=view->stage_data || stage.catalog_generation!=view->catalog_generation ||
         stage.stage_context!=view->context || stage.stage_ticket!=view->ticket)
@@ -34,7 +34,7 @@ static bool profile_join(const void *level,size_t extent,const MarvelProductLeve
     const MarvelProductTrailer *t=v->trailer;
     const size_t at=v->header->stringsOffset;
     if(t->magic!=MARVEL_PRODUCT_TRAILER_MAGIC||t->version!=MARVEL_PRODUCT_TRAILER_VERSION||
-        t->extent!=extent-at||t->metadata_only!=0||t->setting_count!=92||
+        t->extent!=extent-at||t->metadata_only!=1||t->setting_count!=92||
         t->source_count!=MARVEL_PRODUCT_SOURCE_COUNT||
         t->sources_offset>extent-at||t->settings_offset>extent-at)
         return false;
@@ -55,6 +55,7 @@ bool marvel_stage01_product_settings_attach(MarvelStage01ProductSettingsOwner *o
         !source_join(catalog,view,ops,&engine,&game) ||
         !ops->read_admitted_runtime_profile(ops->ctx,level,extent,&o->profile) ||
         !profile_join(level,extent,&o->profile) ||
+        !ops->owns_runtime_dispositions(ops->ctx,&o->profile) ||
         !marvel_stage01_combined_settings_match(&o->profile,game,engine,&o->combined))
         return false;
     const MarvelCombinedSettingsOps native={ops->ctx,ops->owns_reached_consumers};
@@ -71,7 +72,7 @@ bool marvel_stage01_product_settings_still_owned(const MarvelStage01ProductSetti
     return o&&o->admitted&&view&&view->settings_generation==o->generation&&
         source_join(o->catalog,view,o->ops,&engine,&game)&&
         o->ops->read_admitted_runtime_profile(o->ops->ctx,o->level,o->extent,&current)&&
-        profile_join(o->level,o->extent,&current)&&same_view(&o->profile,&current)&&
+        profile_join(o->level,o->extent,&current)&&o->ops->owns_runtime_dispositions(o->ops->ctx,&current)&&same_view(&o->profile,&current)&&
         engine.data==o->combined.engine.data&&engine.size==o->combined.engine.size&&
         game.data==o->combined.game.data&&game.size==o->combined.game.size&&
         marvel_stage01_combined_settings_match(&current,game,engine,&combined)&&

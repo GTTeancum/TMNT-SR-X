@@ -1,0 +1,14 @@
+# Round 6: sealed native metadata and pre-Init physical actor admission
+
+The source-only integration below is opt-in. Legacy v16 remains unchanged. Install C/H and host test sources into experiments/marvel, after the earlier Mission, Max, High and Wave overlays. Apply patches in order:
+1. product-level-retained-admission.opt-in.patch
+2. room-owner-eager-cinematics.opt-in.patch
+3. room-owner-preinit-shell-membership.opt-in.patch
+
+The product Level metadata format (0x4D000011) has 45 explicit table dispositions, 12 native / 20 original source-owned / 13 positively no-local-row tables, 8 independently checked source stamps, 412 native object metadata joins, all native group/wave/camera/cinematic/VO metadata, and 92 exact sparse original settings (76 Game + 16 Engine). No stock settings row, synthetic party/actor/pool or guessed source index. Character source pool census counts 236 reached requests (12 SpawnBin + 224 HealthRegen, pool 5 persistent); separate AttackList original source pool census 43 requests, 3 unique pools. Native metadata-only header stays immutable and runtime must independently qualify every retained source owner disposition.
+
+Host exact TSTG+TLVL source rebuild and independent parser/extent tests pass, including version, stamp, group and stock action mutations; retained admission host version and byte/extent mutation checks pass. Native Xemu guest separately reported exact 344168-byte TLVL (SHA256 9a673b7ddedbb57c734695026d7a5d66feab1fab342e6c8ba5387d899c31a822), all 45 table dispositions, 8 stamps, 412 joins, 92 settings and actual original AttackList Init, as well as actual 68021-byte TSTG/native static art. Artifacts remain private and are not included in source backup.
+
+Product read receipts recheck paired original source and actual 60 BasicAnim parsed material rows; Wave live draw bridge consumes these, requiring actual guest resources. Generic all-30 eager cinematic gate installs actual bound driver before source Init, resolves once in original order and verifies reset; no Intro duplicate. RoomOwner preinit patch permits only authenticated actual source-owned native shells, binds existing scene membership lifetime and insists every admitted row is initialized at READY/publication. Sources compile on coherent host native overlay.
+
+Live factory implements true existing physical Character-first Enemy/Breakable native shell and source lifecycle wrapper, not stock LvlEnemy/Breakable. The actual High shared class/material/source lease plus concrete subtype provider and exact original Init, Reset, message, tick and fault callbacks remain mandatory; unresolved providers return false. No actor runtime mount or actual first controllable frame is claimed. Source Pickup/Spawner and ParticleFX composite bindings, actual source wave callback ownership, complete common/shared class owner and original selected session/party/context remain required. No metadata flag is flipped.

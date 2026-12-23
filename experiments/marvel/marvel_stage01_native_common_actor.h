@@ -131,7 +131,7 @@ struct MarvelStage01NativeCommonActor {
     SceneObject *last_grab_instigator,*stagger_instigator,*slow_fx,*cosmic_hold_fx,*burn_fx;
     float regen_timer,cosmic_damage_timer;
     int32_t cosmic_damage_hits,last_packet_attack_id;
-    const void *residual_cosmic_damage,*residual_burn_damage,*burn_instigator;
+    const void *residual_cosmic_damage,*residual_burn_damage,*burn_instigator,*source_grab_detection_damage;
     float displacement_factor;
     Vec3 accel_factor,max_speed_factor;
 };

@@ -22,7 +22,7 @@ diff --git a/source/scene.h b/source/scene.h
 diff --git a/source/fx.h b/source/fx.h
 --- a/source/fx.h
 +++ b/source/fx.h
-@@ -43,6 +43,16 @@
+@@ -43,6 +43,17 @@
  	float               alpha;  // Animator.AnimColor's alpha (cutscene and triggered fades; drawing only)
  	float               scale;  // Animator.Scale (a cutscene's zoom; drawing only)
  	TriggeredFade       fade;
@@ -32,6 +32,7 @@ diff --git a/source/fx.h b/source/fx.h
 +	uint8_t marvelPaletteRow, marvelVariant;
 +	AnimSet* marvelBodyView;
 +	uint8_t marvelAnimRGBA[4];
++	Vec3 marvelAnimationOffset;
 +	const AnimSet* marvelBlobSet;
 +	uint32_t marvelBlobClip, marvelBlobFrame;
 +	Vec3 marvelShadowPosition;
@@ -42,7 +43,7 @@ diff --git a/source/fx.h b/source/fx.h
 diff --git a/source/fx.c b/source/fx.c
 --- a/source/fx.c
 +++ b/source/fx.c
-@@ -447,6 +447,11 @@
+@@ -447,6 +447,12 @@
  static void basicAnimReset(SceneObject* o, Scene* s)
  {
  	BasicAnim* b = (BasicAnim*)o;
@@ -50,11 +51,12 @@ diff --git a/source/fx.c b/source/fx.c
 +	if (b->marvelVisualBound) {
 +		b->marvelShadowCurrent = false;
 +		memcpy(b->marvelAnimRGBA,b->data->animationColor,4);
++		b->marvelAnimationOffset=(Vec3){0};
 +	}
  	// GameObject2d, AnimatedGameObject
  	o->active = o->startActive;
  	sceneInvalidate(s, o);
-@@ -541,7 +546,20 @@
+@@ -541,7 +547,20 @@
  	BasicAnim* b = (BasicAnim*)o;
  	if (b->anim.set)
  		animatorTick(&b->anim, dt);
@@ -75,7 +77,7 @@ diff --git a/source/fx.c b/source/fx.c
  	if (!b->anim.set)
  		return;
  	// TriggerableBasicAnim.Tick: its trigger animation over, back to its own (unless it stays triggered)
-@@ -586,10 +604,32 @@
+@@ -586,10 +605,32 @@
  
  static void basicAnimAddMessageLinks(SceneObject* o, Scene* s) { fadeRelink(&((BasicAnim*)o)->fade, o, s); }
  
@@ -123,7 +125,7 @@ diff --git a/source/stage.h b/source/stage.h
  } Stage;
  
  // Lists the .stg files on the SD card (paths relative to the data root), sorted. Scans once.
-@@ -139,6 +144,13 @@
+@@ -139,6 +144,14 @@
  	bool           boardFlipX;
  	bool           clipped;       // only its part within [clipL, clipR) x [clipT, clipB) (world screen space), unflipped
  	float          clipL, clipT, clipR, clipB;
@@ -133,6 +135,7 @@ diff --git a/source/stage.h b/source/stage.h
 +	bool marvelOriginalFlat; // source Basic.RenderFlat only, never normal Render or shadow item.
 +	bool marvelOriginalBasicColor;
 +	uint32_t marvelComposedColor; // Renderer.DrawTexture effective premultiplied source color bytes
++	float marvelDrawOffsetX,marvelDrawOffsetY,marvelDrawOffsetZ; // actual source Animator.Position offset, NOT floor/sort
 +	const void* marvelActualObject; // actual native source owner, never inferred from sprite/name
  	bool           beforeStageAnims; // (a listOrder stage's: its scene object comes before the stage's own on its layer)
  } StageActor;
@@ -178,7 +181,7 @@ diff --git a/source/stage.c b/source/stage.c
 +	fadeEnd();
 +	if(ac->hidden)return;
 +	float scale=ac->scale>0?ac->scale:1;
-+	float x=ac->x-viewX,y=ac->y-ac->z-viewY;
++	float x=ac->x+ac->marvelDrawOffsetX-viewX,y=ac->y+ac->marvelDrawOffsetY-ac->z-ac->marvelDrawOffsetZ-viewY;
 +	uint32_t packed=ac->marvelComposedColor;
 +	if(packed==0xffffffffu) {
 +		animDrawFrameScaled(ac->set,ac->variant,ac->frame,x,y,.5f,ac->flipX,scale,NULL);
@@ -229,7 +232,20 @@ diff --git a/source/stage.c b/source/stage.c
  		animDrawFrameScaled(ac->shadowBlobSet, 0, ac->shadowBlobFrame, shadowX - viewX, shadowY - viewY, gShadowDepth,
  		                    false, ac->shadowBlobScale > 0 ? ac->shadowBlobScale : 1, &t);
  		return;
-@@ -860,6 +901,7 @@
+@@ -834,8 +875,11 @@
+ 		r = fmaxf(r, stageFrameReach(ac->underlaySet, ac->underlayFrame, false));
+ 	if (ac->vfxSet)
+ 		r = fmaxf(r, stageFrameReach(ac->vfxSet, ac->vfxFrame, false));
+-	if (stageReachesScreen(ac->x, r, viewX))
++	if (stageReachesScreen(ac->x+(ac->marvelOriginalBasicColor?ac->marvelDrawOffsetX:0),r,viewX))
+ 		return false;
++	if (ac->marvelOriginalBasicColor && ac->shadow && ac->shadowBlobSet &&
++	    stageReachesScreen(ac->x+ac->shadowDX,
++	        stageFrameReach(ac->shadowBlobSet,ac->shadowBlobFrame,false),viewX))return false;
+ 	for (int g = 0; g < ac->ghostCount; g++)
+ 		if (stageReachesScreen(ac->ghosts[g].x, stageFrameReach(ac->set, ac->ghosts[g].frame, false), viewX))
+ 			return false;
+@@ -860,6 +904,7 @@
                 int actorCount)
  {
  	const TstgHeader* h = st->hdr;
@@ -237,7 +253,7 @@ diff --git a/source/stage.c b/source/stage.c
  	float viewX = viewX0; // (the eye's, per layer, when drawn)
  	float shift[MAX_PRIORITIES] = { 0 };
  	int shiftCount = h->priorityCount < MAX_PRIORITIES ? h->priorityCount : MAX_PRIORITIES;
-@@ -887,8 +929,10 @@
+@@ -887,8 +932,10 @@
  		float top = s->y - s->originY + (s->y + s->originY - cy) * s->parallaxY;
  		if (left > viewX + SCREEN_W || top > viewY + SCREEN_H || left + img->w < viewX || top + img->h < viewY)
  			continue;
@@ -250,7 +266,7 @@ diff --git a/source/stage.c b/source/stage.c
  	}
  	for (uint32_t i = 0; i < h->animCount; i++) {
  		const TstgAnim* a = &st->anims[i];
-@@ -969,6 +1013,18 @@
+@@ -969,6 +1016,18 @@
  		double key = st->listOrder ? listKey(priority, actors[i].beforeStageAnims ? 0 : 2, (uint32_t)i)
  		          : top           ? (double)h->priorityCount * 100000.0 + actors[i].y // (after the last layer, its overlay too)
  		                          : objectSortKey(st, priority, actors[i].y);
@@ -269,7 +285,7 @@ diff --git a/source/stage.c b/source/stage.c
  		items[n++] = (DrawItem){ key, 2, (uint16_t)priority, i };
  		if (actors[i].charOverlaySet)
  			items[n++] = (DrawItem){ st->listOrder ? key + 0.5f : objectSortKey(st, priority, actors[i].y + overlayDY), 6,
-@@ -1024,6 +1080,11 @@
+@@ -1024,6 +1083,11 @@
  			                    faded ? &fade : NULL);
  		} else if (items[k].kind == 2 && actors[items[k].index].repeat > 1) {
  			drawRow(&actors[items[k].index], viewX0, viewX, viewY); // (an ExpandableHazard's row: StageActor.repeat)
@@ -320,7 +336,7 @@ diff --git a/source/game.c b/source/game.c
  				if (b->data->shadowFloorHeightOverride > -1)
  					floor = b->data->shadowFloorHeightOverride;
  				else if (s->map) {
-@@ -4098,13 +4111,36 @@
+@@ -4098,13 +4111,39 @@
  			float alpha = b->alpha;
  			if (gSurvActive && gSurvStage && survForegroundLayer(gSurvStage, layer))
  				alpha *= gSurvForegroundAlpha;
@@ -336,6 +352,9 @@ diff --git a/source/game.c b/source/game.c
 +			if (ok && b->marvelVisualBound) {
 +				a->marvelOriginalFlat=b->marvelFlatDraw;
 +				a->marvelOriginalBasicColor=true;
++				a->marvelDrawOffsetX=b->marvelAnimationOffset.x;
++				a->marvelDrawOffsetY=b->marvelAnimationOffset.y;
++				a->marvelDrawOffsetZ=b->marvelAnimationOffset.z;
 +				unsigned srcA=(unsigned)(fminf(fmaxf(b->alpha,0),1)*255.f+.5f);
 +				float factor=(float)srcA/255.f;
 +				a->marvelComposedColor=C2D_Color32((uint8_t)(b->marvelAnimRGBA[0]*factor),
@@ -359,7 +378,7 @@ diff --git a/source/game.c b/source/game.c
  			break;
  		}
  		case OBJ_SURVIVAL_PORTAL: {
-@@ -4288,6 +4324,12 @@
+@@ -4288,6 +4327,12 @@
  		}
  		if (ok)
  			n++;

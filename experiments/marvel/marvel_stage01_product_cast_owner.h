@@ -21,6 +21,8 @@ typedef struct MarvelStage01ProductCastClassOps {
     bool (*basic_ready)(void *,MarvelStage01Id,BasicAnim *,const MarvelStage01BasicReceipt *);
     bool (*basic_rgba)(void *,BasicAnim *,uint8_t[4]);
     bool (*basic_set_rgba)(void *,BasicAnim *,const uint8_t[4]);
+    bool (*basic_position)(void *,BasicAnim *,Vec3); /* virtual setter also updates animator offset position */
+    bool (*basic_flip)(void *,BasicAnim *,bool); /* base then actual animator flip */
     bool (*basic_prepare_clip)(void *,BasicAnim *,unsigned clip); /* exact Wave variant sheets + message readiness */
     /* Actual concrete common Actor2d owner of real Player or actual
      * authored Beetle; check exact Character pointer and real input lease.

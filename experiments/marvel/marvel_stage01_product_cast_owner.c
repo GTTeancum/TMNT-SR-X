@@ -125,7 +125,8 @@ static bool position(void *ctx,MarvelStage01Id id,SceneObject *obj,Vec3 p)
         cameraSetPosition(o->room->scene->camera,p.x,p.y);
         obj->pos=(Vec3){o->room->scene->camera->x,o->room->scene->camera->y,0.f};return true;
     }
-    if(a.basic||a.source->type==MARVEL_COOKED_STAGE_PLAYER_SPAWN_POINT||
+    if(a.basic)return o->ops->basic_position(o->ops->ctx,a.basic,p)||fail(o);
+    if(a.source->type==MARVEL_COOKED_STAGE_PLAYER_SPAWN_POINT||
         a.source->type==MARVEL_COOKED_STAGE_CUTSCENE_NODE||a.source->type==MARVEL_COOKED_STAGE_CURVE) {
         obj->pos=p;return true;
     }
@@ -146,6 +147,7 @@ static bool flipped(void *ctx,MarvelStage01Id id,SceneObject *obj,bool f)
     MarvelStage01ProductCastOwner *o=ctx;Subject a;
     if(!subject(o,id,obj,&a))return fail(o);
     if(a.common)return marvel_stage01_common_actor_set_flipped(a.common,f)||fail(o);
+    if(a.basic)return o->ops->basic_flip(o->ops->ctx,a.basic,f)||fail(o);
     if(a.source->type==MARVEL_COOKED_STAGE_PARTICLE_FX)
         return (o->ops->particle_flip&&o->ops->particle_flip(o->ops->ctx,id,obj,f))||fail(o);
     obj->flipped=f;return true;
@@ -376,7 +378,7 @@ bool marvel_stage01_product_cast_owner_arm(MarvelStage01ProductCastOwner *o)
     const MarvelStage01ProductCastClassOps *p=o?o->ops:NULL;
     if(!o||o->bound||o->failed||!o->room||!o->body_owner||!o->placement||!o->basics||!o->selected||
         o->placement->room!=o->room||!o->animators||!o->animator_capacity||o->animator_count||!o->animator_serial||
-        !p||!p->basic_ready||!p->basic_rgba||!p->basic_set_rgba||!p->basic_prepare_clip||!p->common_actor||
+        !p||!p->basic_ready||!p->basic_rgba||!p->basic_set_rgba||!p->basic_position||!p->basic_flip||!p->basic_prepare_clip||!p->common_actor||
         !p->common_rgba_publish||!p->camera_geometry||!p->active_collision_manager||!p->player_count||
         !p->player_at||!p->player_id||!p->current_hero_index||!p->player_is_ko||!p->player_is_jumping||!p->player_authority)
         return false;

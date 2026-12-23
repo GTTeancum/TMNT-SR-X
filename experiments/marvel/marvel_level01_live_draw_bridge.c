@@ -198,7 +198,8 @@ bool marvel_level01_prepare_live_draw_bridge(MarvelLevel01LiveDrawBridge*b,Marve
         .verify_body_view=verify_body,.verify_shadow_view=verify_shadow,.verify_original_global_receipt=verify_globals};
     b->prepared=true;
     int shadow_index;
-    return marvel_draw_match_priority_rows(&b->owner,&shadow_index);
+    if(!marvel_draw_match_priority_rows(&b->owner,&shadow_index)){b->prepared=false;return false;}
+    return true;
 }
 bool marvel_level01_bind_live_actor_visual(void*ctx,MarvelStage01RoomOwner*p,size_t emitted,const LvlObject*row,SceneObject*a)
 {
@@ -263,10 +264,27 @@ bool marvel_level01_verify_live_draw_actors(void*ctx,const GameRunProductLaunchV
            d->frame!=animatorFrame(&body->anim)||d->variant!=body->marvelVariant||d->layer!=body->marvelLayerName||
            d->x!=a->pos.x||d->y!=a->pos.y||d->z!=a->pos.z||d->flipX!=a->flipped||
            d->marvelOriginalFlat!=body->marvelFlatDraw||!d->marvelOriginalBasicColor||
+           d->marvelDrawOffsetX!=body->marvelAnimationOffset.x||d->marvelDrawOffsetY!=body->marvelAnimationOffset.y||
+           d->marvelDrawOffsetZ!=body->marvelAnimationOffset.z||
            d->marvelSourceOrdinalPlusOne!=a->marvelSourceOrdinalPlusOne||
            (body->data->hasShadow&&(!body->marvelShadowCurrent||!d->shadow||
                d->shadowBlobSet!=body->marvelBlobSet||d->shadowBlobFrame!=body->marvelBlobFrame)))
             return false;
+        unsigned srcA=(unsigned)(fminf(fmaxf(body->alpha,0),1)*255.f+.5f);
+        float factor=(float)srcA/255.f;
+        uint32_t composed=C2D_Color32((uint8_t)(body->marvelAnimRGBA[0]*factor),
+            (uint8_t)(body->marvelAnimRGBA[1]*factor),(uint8_t)(body->marvelAnimRGBA[2]*factor),(uint8_t)(srcA*factor));
+        if(d->marvelComposedColor!=composed||d->hidden!=(srcA==0)||
+           body->anim.anim<0||!animRequiredVariantClipReady(body->marvelBodyView,
+                 (unsigned)body->anim.anim,body->marvelVariant))return false;
+        if(body->data->hasShadow){
+            float air=fmaxf(a->pos.z-fmaxf(body->marvelShadowFloor,0),0);
+            float scale=.75f+.25f*(1.f-fminf(air/80.f,1.f));
+            if(d->floorHeight!=body->marvelShadowFloor||
+               d->shadowDX!=body->marvelShadowPosition.x-a->pos.x||
+               d->shadowDY!=body->marvelShadowPosition.y-a->pos.y||
+               d->shadowBlobScale!=scale||d->shadowReticle)return false;
+        }
         for(size_t k=0;k<i;k++)if(draw[k].marvelActualObject==a)return false;
     }
     for(size_t i=0;i<b->basics->count;i++){
