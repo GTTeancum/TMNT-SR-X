@@ -25,6 +25,12 @@ int main(int argc,char**argv)
         r.slots[0].occupant=&carrier->c;r.slots[0].target_offset.x=1;
         assert(marvel_source_combat_ring_reset(&r,&s.common,d));
         for(int k=0;k<10;k++)assert(!r.slots[k].occupant&&r.slots[k].action==1&&r.slots[k].target_offset.x==0);
+        assert(r.token_count>=2);r.cooldowns[0]=.1f;r.cooldowns[1]=.5f;r.cooldown_count=2;
+        assert(marvel_source_combat_ring_tick(&r,.2f,true,(Rect){10,20,100,80}));
+        assert(r.cooldown_count==1&&r.cooldowns[0]>.29f&&r.cooldowns[0]<.31f);
+        assert(r.combat_bounds.x==26&&r.combat_bounds.y==24&&r.combat_bounds.w==68&&r.combat_bounds.h==72);
+        assert(marvel_source_combat_ring_tick(&r,.4f,false,(Rect){0}));
+        assert(r.cooldown_count==0&&r.combat_bounds.x==26&&r.combat_bounds.h==72);
         marvel_source_combat_ring_release(&r);
     }
     int32_t ids[32];size_t n;

@@ -46,11 +46,12 @@ int main(int argc,char**argv)
     MarvelOriginalScopedMusicOps ops={.ctx=&source,.owns_exclusive_native_audio=owns,.read_actual_source_volumes=readvol};
     assert(marvel_original_scoped_music_boundary(&scope,&cat,&scalar,&ops,name));
     char path[256];dataPath(v.key,path,sizeof path);FILE*f=fopen(path,"rb");assert(f);int16_t output[512*2];uint8_t original[512*4];
-    uint32_t cursor=v.end-MARVEL_PCM_BLOCK_FRAMES;unsigned total=0;int qgain=(int)(projection.scalar_gain*GAIN_ONE);
+    uint32_t event_end=v.first+p.timeline_end,cursor=event_end-MARVEL_PCM_BLOCK_FRAMES;unsigned total=0;int qgain=(int)(projection.scalar_gain*GAIN_ONE);
     while(total<MARVEL_PCM_BLOCK_FRAMES*3u){
-        assert(marvel_original_scoped_music_tick(&scope));if(cursor==v.end)cursor=p.loop_first;
-        unsigned n=v.end-cursor<512?v.end-cursor:512;
-        assert(!fseek(f,(long)(scope.stream.data_offset+cursor*4u),SEEK_SET)&&fread(original,4,n,f)==n);
+        assert(marvel_original_scoped_music_tick(&scope));if(cursor==event_end)cursor=p.loop_first;
+        bool tail=cursor>=v.end;unsigned remain=(tail?event_end:v.end)-cursor;
+        unsigned n=remain<512?remain:512;
+        if(tail)memset(original,0,n*4);else assert(!fseek(f,(long)(scope.stream.data_offset+cursor*4u),SEEK_SET)&&fread(original,4,n,f)==n);
         render_stereo(output,n);
         for(unsigned i=0;i<n*2;i++){
             int16_t sample=(int16_t)((uint16_t)original[i*2]|((uint16_t)original[i*2+1]<<8));
@@ -61,9 +62,9 @@ int main(int argc,char**argv)
     assert(marvel_original_scoped_music_tick(&scope));
     MarvelOriginalScopedMusicRecord record;
     assert(marvel_original_scoped_music_query(&scope,&record)&&record.actual_native_playing&&record.completed_wraps>=1&&
-        record.completed_source_frames>=2*MARVEL_PCM_BLOCK_FRAMES&&record.diagnostic_boundary&&!record.actual_source_occurrence);
-    printf("Actual source %s PCM static/VCA projection %.6f, loop endpoint %u -> %u; host native callback completed %llu frames and %llu source wrap(s), exact sample readback.\n",
-        argv[7],projection.scalar_gain,p.timeline_end,p.loop_first,(unsigned long long)record.completed_source_frames,(unsigned long long)record.completed_wraps);
+        record.completed_source_frames>=2*MARVEL_PCM_BLOCK_FRAMES&&record.completed_tail_frames==(event_end-v.end)&&record.diagnostic_boundary&&!record.actual_source_occurrence);
+    printf("Actual source %s PCM static/VCA projection %.6f, loop endpoint %u -> %u; host native callback completed %llu frames and %llu source wrap(s), %llu exact empty timeline-tail frame(s), exact sample readback.\n",
+        argv[7],projection.scalar_gain,p.timeline_end,p.loop_first,(unsigned long long)record.completed_source_frames,(unsigned long long)record.completed_wraps,(unsigned long long)record.completed_tail_frames);
     assert(marvel_original_scoped_music_close(&scope));fclose(f);
     free((void*)b.data);free((void*)settings.data);free((void*)mix.data);
 }

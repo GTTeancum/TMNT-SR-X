@@ -100,8 +100,48 @@ static bool link(void*u,MarvelStage01CommonRuntimeActor*a,int32_t id)
     if(a->hero&&(id==15||id==16||id==30)){
         if(!o->cinematics||!marvel_stage01_cinematic_link_player_message(o->cinematics,&a->hero->player,id))return false;
     }
-    o->links[o->link_count++]=(MarvelProductCommonLink){a,a->allocation_generation,a->source_generation,++o->link_serial,id};
+    o->links[o->link_count++]=(MarvelProductCommonLink){.actor=a,.allocation=a->allocation_generation,.source_generation=a->source_generation,.serial=++o->link_serial,.message=id};
     return true;
+}
+static bool external_live(MarvelStage01ProductCommonOwner*o,const MarvelProductExternalReceiver*r)
+{
+    MarvelCommonContext c;SceneObject*actual=NULL;
+    return o&&r&&r->ctx&&r->body&&r->member&&r->allocation&&r->room_generation&&
+        r->owns&&r->has_focus&&r->process&&
+        marvel_stage01_product_common_read_context(o,&c)&&c.active_scene&&
+        c.room_generation==r->room_generation&&o->room&&o->room->scene==c.active_scene&&
+        marvel_scene_identity_resolve(&o->room->identities,r->member,&actual)&&actual==r->body&&
+        r->owns(r->ctx,r->body,r->member,r->allocation);
+}
+static bool same_external(const MarvelProductExternalReceiver*a,const MarvelProductExternalReceiver*b)
+{
+    return a->ctx==b->ctx&&a->body==b->body&&a->member==b->member&&a->allocation==b->allocation&&
+        a->room_generation==b->room_generation&&a->owns==b->owns&&a->has_focus==b->has_focus&&a->process==b->process;
+}
+bool marvel_stage01_product_common_link_external(MarvelStage01ProductCommonOwner*o,const MarvelProductExternalReceiver*r,int32_t id)
+{
+    if(!external_live(o,r)||id<0||id==15||id==16||id==30||
+       o->link_count>=o->link_capacity||o->link_serial==UINT64_MAX)return false;
+    o->links[o->link_count++]=(MarvelProductCommonLink){.allocation=r->allocation,.source_generation=o->source_generation,
+        .serial=++o->link_serial,.message=id,.external=*r};
+    return true;
+}
+bool marvel_stage01_product_common_unlink_external(MarvelStage01ProductCommonOwner*o,const MarvelProductExternalReceiver*r)
+{
+    if(!external_live(o,r))return false;
+    for(size_t i=o->link_count;i-->0;)if(!o->links[i].actor&&same_external(&o->links[i].external,r)){
+        memmove(o->links+i,o->links+i+1,(o->link_count-i-1)*sizeof *o->links);--o->link_count;}
+    return true;
+}
+bool marvel_stage01_product_common_default_visibility(MarvelStage01ProductCommonOwner*o,
+    const MarvelProductExternalReceiver*r,void*camera,bool(*visible_rect)(void*,const Scene*,Rect,bool*),bool*audible)
+{
+    bool visible;
+    if(!external_live(o,r)||!camera||!visible_rect||!audible||
+       !visible_rect(camera,o->active,(Rect){0,0,0,0},&visible))return false;
+    /* Original GameObject2d.RecomputeVisibleAudibleOnScreen; absent
+     * explicit source audibility zone falls through to visibility. */
+    r->body->visibleOnScreen=visible;*audible=visible;return true;
 }
 bool marvel_stage01_product_common_unlink_actor(MarvelStage01ProductCommonOwner*o,MarvelStage01CommonRuntimeActor*a)
 {
@@ -250,6 +290,17 @@ bool marvel_stage01_product_common_send(MarvelStage01ProductCommonOwner*o,SceneO
         for(size_t i=0;i<o->link_count;i++)if(o->links[i].message==id&&at++==idx){entry=o->links+i;break;}
         if(!entry)return fail(o,sender,"original MessageSystem index invalidated");
         const MarvelProductCommonLink l=*entry;
+        if(!l.actor){
+            const MarvelProductExternalReceiver*r=&l.external;bool focus;
+            if(l.source_generation!=o->source_generation||l.allocation!=r->allocation||!external_live(o,r)||
+               !r->has_focus(r->ctx,r->body,&focus))return fail(o,sender,"stale external source message receiver");
+            if(!focus||r->body->disposed)continue;
+            const Scene*sender_scene=NULL;
+            if(sender&&(!o->hooks->sender_scene||!o->hooks->sender_scene(o->hooks->ctx,sender,&sender_scene)))return false;
+            if(sender&&sender_scene!=c.active_scene)continue;
+            if(!r->process(r->ctx,r->body,sender,id,p))return fail(o,r->body,"original external typed source class message receiver");
+            continue;
+        }
         if(!actor(o,l.actor)||l.actor->allocation_generation!=l.allocation||l.actor->source_generation!=l.source_generation)return fail(o,sender,"stale source message receiver");
         Character*a=l.actor->character;
         if(!l.actor->common->animated.has_focus||a->obj.disposed)continue;

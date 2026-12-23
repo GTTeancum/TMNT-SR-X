@@ -21,7 +21,8 @@ typedef struct MarvelSourceHeroRuntimeEntry {
     MarvelGrabDetectionDamageInfo grab_detection;
     MarvelSourceBackBuffers backbuffers;
     bool allocated,pending,registered,reloadable,ctor_done,subclass_initialized,failed;
-    float team_swap_timer;
+    float team_swap_timer,in_combat_timer,spawn_id_show_timer;
+    MarvelSourceDirection bot_direction;
     SceneObject *team_swap_target,*creator;
     bool special_held,special_was_held,special_released,death_completed,leaving;
     Vec3 previous_speed;
@@ -51,6 +52,15 @@ typedef struct MarvelSourceHeroRuntimeHooks {
     bool (*set_just_swapped)(void *,MarvelSourcePlayer *,bool);
     bool (*input_predicate)(void *,MarvelStage01DetachedBody *,MarvelStage01InputPredicate,bool *);
     bool (*input_direction)(void *,MarvelStage01DetachedBody *,MarvelSourceDirection *);
+    /* Real current selected source controller and source action-set, never
+     * native stock pad bits. Read BaseController trigger (raw) here; the
+     * Player wrappers below apply actual active/HUD guards themselves. */
+    bool (*controller_action)(void *,uint64_t controller,MarvelSourceBufferAction,bool just_triggered,bool *);
+    bool (*main_hud_paused)(void *,const Scene *,bool *); /* false if actual HUD absent/not MainHUD */
+    bool (*cheat_value)(void *,int32_t source_cheat_id,int32_t *);
+    bool (*cheat_active)(void *,int32_t source_cheat_id,bool *);
+    bool (*current_camera_zone)(void *,const Scene *,bool *present,bool *beat_em_up,Rect *);
+    bool (*custom_config_active)(void *,int32_t,bool *);
     /* Actual saved static sprint mode and original GetDirection on
      * MovementAnalog/MovementDigital with true,false arguments. */
     bool (*sprint_analog_flick)(void *,bool *);

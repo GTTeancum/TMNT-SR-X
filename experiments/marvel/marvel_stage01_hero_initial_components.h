@@ -20,10 +20,15 @@ typedef struct MarvelSourceCombatRing {
     float *cooldowns;
     int32_t attack_slot_count,token_count;
     size_t token_holder_count,cooldown_count;
+    Rect combat_bounds;
     bool initialized;
 } MarvelSourceCombatRing;
 bool marvel_source_combat_ring_init(MarvelSourceCombatRing *,Player *,const MarvelCookedStage01Globals *,int32_t actual_difficulty);
 bool marvel_source_combat_ring_reset(MarvelSourceCombatRing *,const MarvelCookedStage01Globals *,int32_t actual_difficulty);
+/* Original CombatRing.Tick: cooldown list reverse RemoveAt, then
+ * actual current GameCamera2d.GetScreenZone Inflate(-16,-4). Genuine
+ * absent camera retains original CombatBounds unchanged. */
+bool marvel_source_combat_ring_tick(MarvelSourceCombatRing *,float,bool actual_camera,Rect actual_screen_zone);
 void marvel_source_combat_ring_release(MarvelSourceCombatRing *);
 typedef struct MarvelStage01HeroInitialComponents {
     MarvelStage01DetachedBody *body;

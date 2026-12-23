@@ -116,6 +116,11 @@ static bool visit(void *opaque,const char *key,const void *bytes,size_t extent)
         p->source,p->catalog,&v,bytes,extent,p->particle_serial))return false;
     p->step=9;
 #endif
+#ifdef MARVEL_PLAIN_CLASS_GATE_BUILD
+    if(!p->plain_classes||!marvel_stage01_plain_class_preflight(p->plain_classes,p->stage,p->catalog,p->attacks,
+        p->particle_pool,p->direct_particle,bytes,extent,p->actual_audio_catalog,p->particle_serial))return false;
+    p->step=10;
+#endif
     p->accepted=true;
     return true;
 }

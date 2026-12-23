@@ -256,7 +256,7 @@ ROSTER(write_hp,marvel_hero_roster_write_hp,(void*u,uint64_t h,int32_t value),(&
 ROSTER(write_max,marvel_hero_roster_write_max_hp,(void*u,uint64_t h,int32_t value),(&r->roster,h,value))
 #undef ROSTER
 static bool swapped(void*u,uint64_t p,bool v)
-{MarvelSourceHeroRuntime*r=u;MarvelSourcePlayer*a=marvel_source_player(r?r->roster.players:NULL,p);return a&&r->hooks->set_just_swapped&&r->hooks->set_just_swapped(r->hooks->ctx,a,v);}
+{MarvelSourceHeroRuntime*r=u;MarvelSourcePlayer*a=marvel_source_player(r?r->roster.players:NULL,p);if(!a)return false;a->just_swapped=v;return true;}
 static bool attack_owner(void*u,MarvelStage01DetachedBody*b,const MarvelNativeAttackOwner**out)
 {
     MarvelSourceHeroRuntime*r=u;if(!body(r,b)||!out)return false;
@@ -318,9 +318,108 @@ static bool source_control(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b
     /* Original IsActiveHero #9525 checks native Active, not FSM0,
      * actual PlayerInfo, then actual fixed/current HeroIndex. */
     if(!c->obj.active||!c->state||!b->player_info)return true;
-    if(!current_index(r,b,&index)||!marvel_stage01_first_live_health_read(b,&hp,&max))return false;
-    *active=index==b->player.marvelPlayerIndex&&hp>0;
+    if(!current_index(r,b,&index))return false;
+    if(index!=b->player.marvelPlayerIndex)return true;
+    if(!marvel_stage01_first_live_health_read(b,&hp,&max))return false;
+    *active=hp>0;
     *control=*active&&c->state!=1;return true;
+}
+static bool player_controller(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,uint64_t*out)
+{
+    if(!r||!out||!b)return false;
+    *out=0;if(!b->player_info)return true;
+    MarvelSourcePlayer*p=marvel_source_player(r->roster.players,b->player_info);
+    if(!p)return false;
+    *out=p->controller;return true;
+}
+static bool player_action(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,MarvelSourceBufferAction action,
+    bool just,bool raw,bool*out)
+{
+    uint64_t controller;bool active,control,paused;
+    if(!out||!player_controller(r,b,&controller))return false;
+    *out=false;if(!controller)return true;
+    if(!raw){
+        if(!just){if(!source_control(r,b,&active,&control))return false;if(!active)return true;}
+        if(b->player.c.scene){
+            if(!r->hooks->main_hud_paused||!r->hooks->main_hud_paused(r->hooks->ctx,b->player.c.scene,&paused))return false;
+            if(paused)return true;}
+    }
+    return r->hooks->controller_action&&r->hooks->controller_action(r->hooks->ctx,controller,action,just,out);
+}
+typedef struct SourceBufferAdapter {MarvelSourceHeroRuntime*r;MarvelStage01DetachedBody*b;} SourceBufferAdapter;
+static bool buffer_operands(void*u,MarvelSourceBackBufferOperands*out)
+{
+    SourceBufferAdapter*x=u;MarvelSourceHeroRuntime*r=x->r;MarvelStage01DetachedBody*b=x->b;
+    MarvelCommonContext c;uint64_t controller;bool ground,auth;
+    if(!out||!context(r,&c)||!c.active_scene||c.active_scene!=b->player.c.scene||
+       !player_controller(r,b,&controller)||!authority(r,b,&auth)||
+       !marvel_stage01_common_actor_is_on_ground(&b->common,&ground))return false;
+    /* Actual Player/Nova/Web source IsJumping and SpecialAttackState
+     * base virtuals: FSM8/9, base IsAerialAttackState false, Special 16. */
+    *out=(MarvelSourceBackBufferOperands){.cutscene_locked=b->source_current_cutscene!=0,
+        .controller_present=controller!=0,.authority=auth,.in_special=b->player.c.state==16,
+        .on_ground=ground,.jumping=b->player.c.state==8||b->player.c.state==9,
+        .frozen=b->player.c.freezeTimer>0,.freeze_frame_duration=c.active_scene->freezeFrameDuration};
+    return true;
+}
+static bool buffer_action(void*u,MarvelSourceBufferAction action,bool just,bool*out)
+{SourceBufferAdapter*x=u;return player_action(x->r,x->b,action,just,false,out);}
+static bool source_update_buffers(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,float dt)
+{
+    SourceBufferAdapter x={r,b};MarvelSourceBackBufferOps o={&x,buffer_operands,buffer_action};
+    if(!marvel_source_hero_runtime_update_backbuffers(r,b,&o,dt))return false;
+    return !b->has_web; /* WebUsingPlayer.UpdateBackBuffers extra source override still gated */
+}
+static bool source_secondary(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,MarvelStage01DetachedBody**out)
+{
+    MarvelCommonContext c;if(!out||!context(r,&c))return false;*out=NULL;
+    if(!c.active_scene||!b->player_info)return true;
+    MarvelSourcePlayer*p=marvel_source_player(r->roster.players,b->player_info);
+    if(!p||!r->registry||!p->hero_limit||p->current_hero>=p->hero_limit)return false;
+    const MarvelSceneParticipants*rows=&r->registry->room->participants;
+    const MarvelSceneSeat*seat=NULL;
+    for(unsigned i=0;i<rows->count;i++)if(rows->seats[i].participant==p->id){if(seat)return false;seat=rows->seats+i;}
+    if(!seat)return true; /* actual source Scene.Players.ContainsKey false */
+    unsigned index=(p->current_hero+1u)%p->hero_limit;
+    MarvelSceneIdentity id=marvel_scene_actor_at(rows,p->id,index);
+    if(!id)return false; /* unproved indexed actual dictionary value */
+    SceneObject*object=NULL;
+    if(!marvel_scene_identity_resolve(&r->registry->room->identities,id,&object))return false;
+    MarvelStage01DetachedBody*found=NULL;
+    for(size_t i=0;i<r->capacity;i++)if(r->entries[i].registered&&r->entries[i].member==id&&
+       &r->entries[i].body->player.c.obj==object){if(found)return false;found=r->entries[i].body;}
+    if(!found||!actor_live(r,found)||found->player_info!=p->id||found->player.marvelPlayerIndex!=index)return false;
+    *out=found;return true;
+}
+static bool source_hero_ready(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,bool*out)
+{
+    *out=false;if(b->source_current_cutscene)return true;
+    MarvelSourcePlayer*p=marvel_source_player(r->roster.players,b->player_info);
+    if(!p||!p->hero_limit||p->hero_limit>MARVEL_SOURCE_HERO_LIMIT||p->current_hero>=p->hero_limit)return false;
+    if(p->just_swapped)return true;
+    unsigned i=(p->current_hero+1u)%p->hero_limit;const MarvelSourceHero*h=&p->heroes[i];
+    if(h->disabled||h->character_index<0||(size_t)h->character_index>=r->roster.players->catalog->count||h->hp<=0)return true;
+    MarvelStage01DetachedBody*secondary;
+    if(!source_secondary(r,b,&secondary)||!secondary)return false;
+    *out=!secondary->player.c.obj.active;return true;
+}
+static bool source_energy(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,int32_t*out)
+{
+    bool cheat;MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);
+    if(!out||!e||!e->health_source||!r->hooks->cheat_active||!r->hooks->cheat_active(r->hooks->ctx,36,&cheat))return false;
+    *out=cheat?e->health_source->max_energy:e->health_source->energy;return true;
+}
+static bool launcher_cost(const MarvelStage01CharacterInfo*c,int32_t*out)
+{
+    const MarvelCookedRoleField*f=NULL;
+    for(size_t i=0;c&&i<c->count;i++){
+        const MarvelCookedRoleField*x=c->fields+i;
+        if(x->depth==1&&x->index[0]==0&&!strcmp(x->owner,"SwapActionSettings")&&
+           !strcmp(x->list[0],"TeamHelpLauncherAction")&&!strcmp(x->name,"EnergyCost")){
+            if(f)return false;f=x;}
+    }
+    if(!f||f->kind!=MARVEL_ROLE_I32)return false;
+    *out=f->value.intv[0];return true;
 }
 static bool predicate(void*u,MarvelStage01DetachedBody*b,MarvelStage01InputPredicate p,bool*out)
 {
@@ -374,6 +473,12 @@ static bool predicate(void*u,MarvelStage01DetachedBody*b,MarvelStage01InputPredi
         bool grounded;
         if(!marvel_stage01_common_actor_is_on_ground(&b->common,&grounded))return false;
         *out=grounded&&buffer[3]>0;return true;}
+    case MARVEL_PLAYER_LAUNCH:{
+        bool ready;int32_t cost,energy;MarvelStage01DetachedBody*other;const MarvelStage01CharacterInfo*ci;
+        if(!source_hero_ready(r,b,&ready))return false;
+        if(!ready){*out=false;return true;}
+        if(!source_secondary(r,b,&other)||!other||!char_info(r,other,&ci)||!launcher_cost(ci,&cost)||!source_energy(r,b,&energy))return false;
+        *out=energy>=cost&&buffer[5]>0&&buffer[3]>0;return true;}
     case MARVEL_PLAYER_ATTACK:
         if(!authority(r,b,&auth)||!source_control(r,b,&active,&control))return false;
         *out=auth&&control&&!b->player.roomExit&&buffer[5]<=0&&buffer[0]>0;

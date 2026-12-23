@@ -600,6 +600,13 @@ bool marvel_stage01_common_runtime_prepare_eager(MarvelStage01CommonRuntime*r,Ma
     if(!source_owned(e))return fail(e,"actual eager original class identity");
     return true;
 }
+bool marvel_stage01_common_runtime_attack_flags(MarvelStage01CommonRuntime*r,const Character*c,int32_t*alternate,bool*started_in_air)
+{
+    MarvelStage01CommonRuntimeActor*a=marvel_stage01_common_runtime_actor(r,c);
+    if(!a||!alternate||!started_in_air||!a->common||!a->common_ops.owns_actual_actor||
+       !a->common_ops.owns_actual_actor(a->common_ops.ctx,a->common))return false;
+    *alternate=a->common->attack_alternate_counter;*started_in_air=a->common->attack_started_in_air;return true;
+}
 bool marvel_stage01_common_runtime_retire_actor(MarvelStage01CommonRuntime*r,Character*c)
 {
     MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(r,c);

@@ -9,6 +9,9 @@
 #ifdef MARVEL_DIRECT_PARTICLE_GATE_BUILD
 #include "marvel_stage01_direct_particle_preflight.h"
 #endif
+#ifdef MARVEL_PLAIN_CLASS_GATE_BUILD
+#include "marvel_stage01_plain_class_preflight.h"
+#endif
 
 typedef struct {
     const MarvelStage01SourceAdmission *source;
@@ -29,6 +32,10 @@ typedef struct {
     MarvelStage01DirectParticlePreflight *direct_particle;
     MarvelStage01ParticlePoolPreflight *particle_pool;
     uint64_t *particle_serial;
+#endif
+#ifdef MARVEL_PLAIN_CLASS_GATE_BUILD
+    MarvelStage01PlainClassPreflight *plain_classes;
+    const MarvelOriginalAudioCatalog *actual_audio_catalog;
 #endif
 } MarvelStage01LevelMetadataPreflight;
 

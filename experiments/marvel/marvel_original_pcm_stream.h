@@ -56,6 +56,10 @@ bool marvel_original_pcm_open(MarvelOriginalPcmStream*,const MarvelOriginalPcmPr
 bool marvel_original_pcm_open_timeline(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,
     const MarvelOriginalPcmOps*,int channel,uint32_t first,uint32_t physical_end,uint32_t event_end,
     bool loop,uint32_t loop_first,float actual_playback_rate,float actual_left_gain,float actual_right_gain);
+/* Stage real finite PCM voice paused. Atomic product group publication
+ * is separately performed by tmnxAudioStartPCMGroup. */
+bool marvel_original_pcm_open_paused(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,const MarvelOriginalPcmOps*,
+    int channel,uint32_t first,uint32_t end,float rate,float left,float right);
 bool marvel_original_pcm_update(MarvelOriginalPcmStream*);
 bool marvel_original_pcm_is_playing(const MarvelOriginalPcmStream*,bool*);
 /* Native callback DONE receipts: actual fully read source buffers and

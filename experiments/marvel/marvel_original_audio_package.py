@@ -53,7 +53,7 @@ def _route_nodes(banks):
                 if local in table:raise ValueError("ambiguous same-bank routing GUID")
                 table[local]=item
     return table
-def route_receipt(banks,table,paths,event):
+def route_receipt(banks,table,paths,event,allow_distinct_layers=False):
     reverse={v.bytes_le:k for k,v in paths.items()}
     g=uuid.UUID(event["event_input_bus"]).bytes_le;route=[];seen=set()
     def lookup(g,kinds):
@@ -132,12 +132,17 @@ def route_receipt(banks,table,paths,event):
         track=effective_track(sample);local=bus_walk(uuid.UUID(track).bytes_le,True)
         if not local or local[-1]["guid"]!=master:raise ValueError("event local track did not reach exact source master track")
         local_routes.append(local)
-    if not local_routes or any(x!=local_routes[0] for x in local_routes[1:]):
+    if not local_routes or (not allow_distinct_layers and any(x!=local_routes[0] for x in local_routes[1:])):
         raise ValueError("distinct layered local tracks need actual layered source mixer")
     route=local_routes[0]+global_route
     # Instrument control/modulation graph dependencies, exact source.
     for item in event["samples"]+event["playlists"]:
         for prop in item.get("properties",[]):prop_deps(prop)
+    if allow_distinct_layers:
+        return {"layers":[{"instrument_guid":sample["instrument_guid"],"route":local+global_route,
+            "source_static_db":sum(x["volume_db"] for x in local+global_route),
+            "source_static_pitch":sum(x["pitch"] for x in local+global_route)}
+            for sample,local in zip(event["samples"],local_routes)],"dependencies":list(dep.values())}
     return {"route":route,"dependencies":list(dep.values()),"source_static_db":sum(x["volume_db"] for x in route),
         "source_static_pitch":sum(x["pitch"] for x in route)}
 

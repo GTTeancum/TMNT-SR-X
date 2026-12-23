@@ -24,6 +24,12 @@
 #ifdef MARVEL_PARTICLE_POOL_GATE_BUILD
 #include "marvel_stage01_particle_pool_preflight.h"
 #endif
+#ifdef MARVEL_PLAIN_CLASS_GATE_BUILD
+#include "marvel_stage01_audio_catalog_preflight.h"
+#ifndef MARVEL_AUDIO_CATALOG_SHA256_HEX
+#error Supply independently approved original named source audio catalog conversion receipt
+#endif
+#endif
 #ifdef MARVEL_VISUAL_PACKAGE_GATE_BUILD
 #include "marvel_stage01_visual_package_preflight.h"
 #endif
@@ -129,6 +135,11 @@ static MarvelStage01DirectParticlePreflight direct_particle;
 static MarvelStage01VisualPackagePreflight visual_proof;
 #ifdef MARVEL_BASIC_SHELL_GATE_BUILD
 static MarvelStage01BasicShellPreflight basic_shell_proof;
+#ifdef MARVEL_PLAIN_CLASS_GATE_BUILD
+static MarvelStage01AudioCatalogPreflight audio_catalog_proof;
+static MarvelStage01PlainClassPreflight plain_classes;
+static uint64_t audio_catalog_serial;
+#endif
 #endif
 static uint64_t visual_serial;
 #define VISUAL_BASE PARTICLE_END
@@ -136,7 +147,12 @@ static uint64_t visual_serial;
 #ifdef MARVEL_DIRECT_PARTICLE_GATE_BUILD
 #define BASIC_SHELL_BASE (DIRECT_PARTICLE_BASE+10u)
 #ifdef MARVEL_BASIC_SHELL_GATE_BUILD
-volatile uint32_t marvel_smoke_record[BASIC_SHELL_BASE+10u];
+#define PLAIN_CLASS_BASE (BASIC_SHELL_BASE+10u)
+#ifdef MARVEL_PLAIN_CLASS_GATE_BUILD
+volatile uint32_t marvel_smoke_record[PLAIN_CLASS_BASE+14u];
+#else
+volatile uint32_t marvel_smoke_record[PLAIN_CLASS_BASE];
+#endif
 #else
 volatile uint32_t marvel_smoke_record[BASIC_SHELL_BASE];
 #endif
@@ -328,6 +344,10 @@ static bool draw_art(const MarvelStage01SourceAdmission *s)
     visual_proof.basic_shell=&basic_shell_proof;
     visual_proof.native_resources=&resource_proof;
 #endif
+#ifdef MARVEL_PLAIN_CLASS_GATE_BUILD
+    const bool audio_catalog=marvel_stage01_audio_catalog_preflight(&audio_catalog_proof,&audio_catalog_serial,
+        read_window,sizeof read_window,path,sizeof path,MARVEL_AUDIO_CATALOG_SHA256_HEX);
+#endif
     level_metadata=(MarvelStage01LevelMetadataPreflight){
         .source=s,.catalog=&catalog,.stage=&stage_art,
         .attacks=fx_proof.runtime?&fx_proof.runtime->attack:&attack_proof.original,
@@ -339,6 +359,9 @@ static bool draw_art(const MarvelStage01SourceAdmission *s)
 #endif
 #ifdef MARVEL_DIRECT_PARTICLE_GATE_BUILD
         ,.direct_particle=&direct_particle,.particle_pool=&particle_proof,.particle_serial=&particle_serial
+#endif
+#ifdef MARVEL_PLAIN_CLASS_GATE_BUILD
+        ,.plain_classes=&plain_classes,.actual_audio_catalog=audio_catalog?&audio_catalog_proof.catalog:NULL
 #endif
     };
     const bool metadata=read && marvel_stage01_native_level_metadata_preflight(&level_metadata);
@@ -388,6 +411,22 @@ static bool draw_art(const MarvelStage01SourceAdmission *s)
     marvel_smoke_record[BASIC_SHELL_BASE+7]=basic_shell_proof.exact_views;
     marvel_smoke_record[BASIC_SHELL_BASE+8]=basic_shell_proof.retired;
     marvel_smoke_record[BASIC_SHELL_BASE+9]=basic_shell_proof.source_inits;
+#ifdef MARVEL_PLAIN_CLASS_GATE_BUILD
+    marvel_smoke_record[PLAIN_CLASS_BASE]=0x504c4e31u; /* PLN1 */
+    marvel_smoke_record[PLAIN_CLASS_BASE+1]=plain_classes.accepted?1u:2u;
+    marvel_smoke_record[PLAIN_CLASS_BASE+2]=plain_classes.step;
+    marvel_smoke_record[PLAIN_CLASS_BASE+3]=audio_catalog_proof.accepted?1u:2u;
+    marvel_smoke_record[PLAIN_CLASS_BASE+4]=(uint32_t)audio_catalog_proof.catalog.event_count;
+    marvel_smoke_record[PLAIN_CLASS_BASE+5]=plain_classes.plain_count;
+    marvel_smoke_record[PLAIN_CLASS_BASE+6]=plain_classes.particles;
+    marvel_smoke_record[PLAIN_CLASS_BASE+7]=plain_classes.constructed;
+    marvel_smoke_record[PLAIN_CLASS_BASE+8]=plain_classes.initialized;
+    marvel_smoke_record[PLAIN_CLASS_BASE+9]=plain_classes.reset;
+    marvel_smoke_record[PLAIN_CLASS_BASE+10]=plain_classes.identities;
+    marvel_smoke_record[PLAIN_CLASS_BASE+11]=plain_classes.spawn_points;
+    marvel_smoke_record[PLAIN_CLASS_BASE+12]=plain_classes.curves;
+    marvel_smoke_record[PLAIN_CLASS_BASE+13]=plain_classes.nodes;
+#endif
 #endif
 #endif
 #endif

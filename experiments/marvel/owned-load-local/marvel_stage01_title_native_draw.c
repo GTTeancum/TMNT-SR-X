@@ -116,12 +116,20 @@ static bool draw_text(void*u,const MarvelNativeMenuControl*n,float x,float y,flo
             !center->value.flag||!vertical||vertical->value.flag||!offset||offset->kind!=MARVEL_FRONTEND_F32||
             offset->count!=2||!text_offset||text_offset->kind!=MARVEL_FRONTEND_F32||text_offset->count!=2||
             !marvel_cooked_string_equals(n->source->base.name,"LegalLines"))return false;
-        float tx=x+box->value.f[0]*.5f+text_offset->value.f[0],ty=y+text_offset->value.f[1];
+        const MarvelFrontendField*base_offset=field(n,"Offset"),*first=field(n,"FirstLineOffsetX");
+        if(!base_offset||base_offset->kind!=MARVEL_FRONTEND_F32||base_offset->count!=2||
+            !first||first->kind!=MARVEL_FRONTEND_F32)return false;
+        const float text_width=box->value.f[0]-2.f*text_offset->value.f[0];
+        if(text_width<=0.f)return false;
+        float tx=x+base_offset->value.f[0]+text_offset->value.f[0]+ceilf(text_width*.5f);
+        float ty=y+base_offset->value.f[1]+text_offset->value.f[1];
+        bool first_line=true;
         for(size_t i=0,start=0;i<=s.size;++i)if(i==s.size||s.data[i]=='\n'){
             MarvelCookedBytes one={s.data+start,i-start};MarvelNativeFontLineMeasure measure={0};
-            if(!one.size||!marvel_native_font_measure_line(f,one,false,true,&measure)||measure.width>box->value.f[0]||
-                !line(d,f,one,tx,ty,1.f,z,2,fill,outline,0,shadow,shadow_offset->value.f[0],shadow_offset->value.f[1],true))return false;
-            tx+=offset->value.f[0];ty+=offset->value.f[1];start=i+1;
+            if(!one.size||!marvel_native_font_measure_line(f,one,false,true,&measure)||measure.width>text_width||
+                !line(d,f,one,tx-floorf(measure.width*.5f)+(first_line?first->value.f[0]:0.f),ty,1.f,z,0,
+                    fill,outline,0,shadow,shadow_offset->value.f[0],shadow_offset->value.f[1],false))return false;
+            first_line=false;ty+=offset->value.f[1];start=i+1;
         }
     }else if(type(n,T(MenuTextControl))||type(n,T(FloatTextControl))){
         const MarvelFrontendField*scale=field(n,"Scale"),*align=field(n,"TextAlignement");

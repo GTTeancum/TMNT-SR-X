@@ -48,9 +48,9 @@ static bool exact_wave(FILE*f,const MarvelOriginalPcmProof*p,uint32_t*offset)
 static bool owns(const MarvelOriginalPcmStream*s)
 {return s&&s->file&&s->proof&&s->ops&&s->ops->owns_channel&&
     s->ops->owns_channel(s->ops->ctx,s->proof->source_generation,s->channel);}
-bool marvel_original_pcm_open_timeline(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
+static bool open_native(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
     const MarvelOriginalPcmOps*ops,int channel,uint32_t first,uint32_t physical_end,uint32_t end,bool loop,uint32_t loop_first,
-    float rate,float left,float right)
+    float rate,float left,float right,bool paused)
 {
     if(!s||s->file||s->started||!p||!ops||!ops->verify_actual_file||!ops->owns_channel||
        channel<2||channel>=24||!p->source_generation||!canonical(p->key)||
@@ -68,7 +68,7 @@ bool marvel_original_pcm_open_timeline(MarvelOriginalPcmStream*s,const MarvelOri
        !marvel_native_artifact_sha256_file(f,p->extent,digest)||memcmp(digest,p->sha256,32)||!exact_wave(f,p,&offset)){fclose(f);return false;}
     memset(s,0,sizeof *s);s->file=f;s->proof=p;s->ops=ops;s->channel=channel;
     s->data_offset=offset;s->first=s->current=s->completed_cursor=first;s->end=end;s->physical_end=physical_end;s->loop=loop;s->loop_first=loop_first;
-    ndspChnReset(channel);ndspChnSetRate(channel,rate);
+    ndspChnReset(channel);if(paused)ndspChnSetPaused(channel,true);ndspChnSetRate(channel,rate);
     /* Unit-rate source PCM does not need resampling; use existing exact
      * source-compatible FIR when original authored pitch changes rate. */
     ndspChnSetInterp(channel,rate==48000?-1:NDSP_INTERP_POLYPHASE);
@@ -77,6 +77,13 @@ bool marvel_original_pcm_open_timeline(MarvelOriginalPcmStream*s,const MarvelOri
     if(!marvel_original_pcm_update(s)){marvel_original_pcm_close(s);return false;}
     return true;
 }
+bool marvel_original_pcm_open_timeline(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
+    const MarvelOriginalPcmOps*ops,int ch,uint32_t first,uint32_t physical_end,uint32_t event_end,bool loop,uint32_t loop_first,
+    float rate,float left,float right)
+{return open_native(s,p,ops,ch,first,physical_end,event_end,loop,loop_first,rate,left,right,false);}
+bool marvel_original_pcm_open_paused(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
+    const MarvelOriginalPcmOps*ops,int ch,uint32_t first,uint32_t end,float rate,float left,float right)
+{return open_native(s,p,ops,ch,first,end,end,false,0,rate,left,right,true);}
 bool marvel_original_pcm_open(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
     const MarvelOriginalPcmOps*ops,int channel,uint32_t first,uint32_t end,bool loop,uint32_t loop_first,
     float rate,float left,float right)

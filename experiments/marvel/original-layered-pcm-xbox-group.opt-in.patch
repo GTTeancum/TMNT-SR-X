@@ -1,0 +1,33 @@
+--- a/xbox/sound/ndsp_xbox.c
++++ b/xbox/sound/ndsp_xbox.c
+@@ -381,6 +381,21 @@
+ {
+     if (good(ch)) { audio_lock(); voice[ch].paused = pause; audio_unlock(); }
+ }
++/* Product-only atomically publish genuinely prequeued source PCM voices.
++ * Callback cannot consume any layer before all start at the same output
++ * sample boundary. Does not affect stock paired music or ADPCM. */
++bool tmnxAudioStartPCMGroup(const int *channels,size_t count,uint64_t *output_start_frame)
++{
++    if(!channels||!count||count>CHANNELS-2||!output_start_frame)return false;
++    audio_lock();bool ok=logical_live;uint32_t seen=0;
++    for(size_t i=0;ok&&i<count;i++){
++        int ch=channels[i];if(ch<2||ch>=CHANNELS||(seen&(1u<<ch))){ok=false;break;}
++        seen|=1u<<ch;Voice*v=voice+ch;
++        if(!v->paused||!available(v)||v->pcm_channels<1||v->pcm_channels>2||v->began||v->pos||v->phase)ok=false;
++    }
++    if(ok){*output_start_frame=stats.frames;for(size_t i=0;i<count;i++)voice[channels[i]].paused=false;}
++    audio_unlock();return ok;
++}
+ bool ndspChnIsPlaying(int ch)
+ {
+     if (!good(ch)) return false;
+--- a/xbox/sound/ndsp_xbox.h
++++ b/xbox/sound/ndsp_xbox.h
+@@ -24,3 +24,6 @@
+  * Source event/loop/timing/volume semantics stay with the actual owner. */
+ bool tmnxAudioQueuePCM16(int ch,ndspWaveBuf *owner,const void *pcm,size_t bytes,
+                         uint32_t frames,unsigned channels,bool loop);
++
++/* Actual simultaneous source PCM group, all voices prequeued paused. */
++bool tmnxAudioStartPCMGroup(const int *channels,size_t count,uint64_t *output_start_frame);

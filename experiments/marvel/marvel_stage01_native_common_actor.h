@@ -129,6 +129,7 @@ struct MarvelStage01NativeCommonActor {
     int32_t reinforced_max_hp,reinforced_hp,reinforced_repair_threshold,reinforced_repair_count;
     float reinforced_repair_limit,reinforced_repair_timer;
     int32_t attack_alternate_counter;
+    bool attack_started_in_air; /* source auto-property CLR default; only actual StartAttack writes */
     SceneObject *last_grab_instigator,*stagger_instigator,*slow_fx,*cosmic_hold_fx,*burn_fx;
     float regen_timer,cosmic_damage_timer;
     int32_t cosmic_damage_hits,last_packet_attack_id;

@@ -120,5 +120,10 @@ bool marvel_stage01_common_runtime_attach_hero(void *,MarvelStage01DetachedBody 
 /* Actual subtype Component.Add call, preserving ordered original list. */
 bool marvel_stage01_common_runtime_add_component(MarvelStage01CommonRuntimeActor *,const void *);
 MarvelStage01CommonRuntimeActor *marvel_stage01_common_runtime_actor(MarvelStage01CommonRuntime *,const Character *);
+/* Actual original Character AttackAlternateCounter / AttackStartedInAir
+ * retained per physical owner. Not inferred from attack-list index/pose.
+ * Actor source bind constructs default false; original Reset only clears
+ * alternate counter. Later actual StartAttack must store true operand. */
+bool marvel_stage01_common_runtime_attack_flags(MarvelStage01CommonRuntime *,const Character *,int32_t *,bool *);
 bool marvel_stage01_common_runtime_retire_actor(MarvelStage01CommonRuntime *,Character *);
 #endif

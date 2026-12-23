@@ -34,10 +34,24 @@ typedef struct MarvelProductCommonHooks {
     bool (*message_achievement)(void *,SceneObject *,int32_t,const void *);
     void (*fault)(void *,const SceneObject *,const char *);
 } MarvelProductCommonHooks;
+/* Physical native non-Character receiver. Actual typed source class
+ * owner must authenticate the object and current allocation/member and
+ * report original HasFocus, not the stock native active flag. The
+ * independent room identity is re-resolved on every link/dispatch. */
+typedef struct MarvelProductExternalReceiver {
+    void *ctx;
+    SceneObject *body;
+    MarvelSceneIdentity member;
+    uint64_t allocation,room_generation;
+    bool (*owns)(void *,const SceneObject *,MarvelSceneIdentity,uint64_t);
+    bool (*has_focus)(void *,const SceneObject *,bool *);
+    bool (*process)(void *,SceneObject *,SceneObject *,int32_t,const void *);
+} MarvelProductExternalReceiver;
 typedef struct MarvelProductCommonLink {
     MarvelStage01CommonRuntimeActor *actor;
     uint64_t allocation,source_generation,serial;
     int32_t message;
+    MarvelProductExternalReceiver external;
 } MarvelProductCommonLink;
 typedef struct MarvelStage01ProductCommonOwner {
     const MarvelStageDataCatalogOwner *catalog;
@@ -87,6 +101,18 @@ bool marvel_stage01_product_common_disable_anim_messages(MarvelStage01ProductCom
 bool marvel_stage01_product_common_read_active(void *,MarvelStage01Id *);
 bool marvel_stage01_product_common_read_context(void *,MarvelCommonContext *);
 bool marvel_stage01_product_common_owns_globals(void *,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
+/* Original Link/UnlinkAll from a concrete non-Character object's
+ * source lifecycle with real current scene membership. Repeated source
+ * links append (no dedup); unlink removes every exact receiver incarnation.
+ * Cinematic IDs remain owned by their dedicated typed actual bus. */
+bool marvel_stage01_product_common_link_external(MarvelStage01ProductCommonOwner *,const MarvelProductExternalReceiver *,int32_t);
+bool marvel_stage01_product_common_unlink_external(MarvelStage01ProductCommonOwner *,const MarvelProductExternalReceiver *);
+/* Source GameObject2d inherited visibility/audibility getters return
+ * Rectangle.Empty / nullable empty respectively (ParticleFX). Execute
+ * actual scene camera owner query; the result is not assumed false. */
+bool marvel_stage01_product_common_default_visibility(MarvelStage01ProductCommonOwner *,
+    const MarvelProductExternalReceiver *,void *camera_owner,
+    bool (*actual_scene_visible_rect)(void *,const Scene *,Rect,bool *),bool *source_audible);
 bool marvel_stage01_product_common_unlink_actor(MarvelStage01ProductCommonOwner *,MarvelStage01CommonRuntimeActor *);
 /* Source global MessageSystem only; source ID direct, never native scene
  * stock enum. Cinematic channels use Max dedicated same-source bus, all

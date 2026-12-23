@@ -1,6 +1,8 @@
 #include "marvel_stage01_hero_initial_components.h"
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#include <limits.h>
 static bool difficulty(MarvelCookedDifficultyI32 d,int32_t i,int32_t*out)
 {
     switch(i){case 0:*out=d.easy;return true;case 1:*out=d.normal;return true;case 2:*out=d.hard;return true;default:return false;}
@@ -33,6 +35,22 @@ bool marvel_source_combat_ring_reset(MarvelSourceCombatRing*r,const MarvelCooked
 {
     if(!r||!r->initialized||!g||!reallocate(r,g,d))return false;
     for(int i=0;i<10;i++){r->slots[i].occupant=NULL;r->slots[i].action=1;r->slots[i].target_offset=(Vec3){0,0,0};}
+    return true;
+}
+bool marvel_source_combat_ring_tick(MarvelSourceCombatRing*r,float dt,bool actual_camera,Rect zone)
+{
+    if(!r||!r->initialized||!r->owner||!isfinite(dt)||dt<0||r->token_count<0||
+       r->cooldown_count>(size_t)r->token_count||(r->cooldown_count&&!r->cooldowns))return false;
+    for(size_t i=r->cooldown_count;i-->0;){
+        r->cooldowns[i]-=dt;
+        if(r->cooldowns[i]<=0){
+            memmove(r->cooldowns+i,r->cooldowns+i+1,(r->cooldown_count-i-1)*sizeof *r->cooldowns);
+            --r->cooldown_count;}
+    }
+    if(actual_camera){
+        if(zone.x>INT_MAX-16||zone.y>INT_MAX-4||zone.w<INT_MIN+32||zone.h<INT_MIN+8)return false;
+        r->combat_bounds=(Rect){zone.x+16,zone.y+4,zone.w-32,zone.h-8};
+    }
     return true;
 }
 void marvel_source_combat_ring_release(MarvelSourceCombatRing*r)
