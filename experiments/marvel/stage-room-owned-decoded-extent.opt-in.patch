@@ -1,0 +1,93 @@
+# Unapplied; layer after stage-room-decoded-admission.opt-in.patch (0d681fbb).
+# Only opt-in successful Stage loads expose the original retained byte extent.
+# No product caller wired here. No change to the Stage layout or default wrappers.
+diff --git a/source/stage.h b/source/stage.h
+--- a/source/stage.h
++++ b/source/stage.h
+@@ -49,6 +49,11 @@
+ typedef bool (*StageByteAdmission)(void*, const char*, const uint8_t*, size_t);
+ bool        stageLoadAdmitted(Stage*, const char*, StageByteAdmission, void*);
+ bool        stageLoadDataAdmitted(Stage*, const char*, StageByteAdmission, void*);
++// Product admission and separate output are required. Only a successful load
++// writes the count of the very allocation Stage now owns. Graphics failure
++// never publishes a count. Caller guards the matching Stage's lifetime.
++bool        stageLoadAdmittedWithExtent(Stage*, const char*, StageByteAdmission, void*, size_t*);
++bool        stageLoadDataAdmittedWithExtent(Stage*, const char*, StageByteAdmission, void*, size_t*);
+ // A stage in two parts (a stage of several rooms keeps every room's data, but only the current room's graphics):
+ // its data (layout, collision, camera path), then its sheets; stageFreeGraphics lets go of the sheets and animation
+ // sets, keeping the data. stageLoad does both.
+diff --git a/source/stage.c b/source/stage.c
+--- a/source/stage.c
++++ b/source/stage.c
+@@ -68,7 +68,8 @@
+ 
+ static int findPriority(const Stage* st, const char* name);
+ 
+-bool stageLoadDataAdmitted(Stage* st, const char* path, StageByteAdmission admit, void* ctx)
++static bool stageLoadDataAdmittedImpl(Stage* st, const char* path, StageByteAdmission admit,
++                                      void* ctx, size_t* decodedSize)
+ {
+ 	memset(st, 0, sizeof(*st));
+ 	size_t size;
+@@ -121,6 +122,8 @@
+ 	st->actorLayer = findPriority(st, "Default");
+ 	st->shadowLayer = findPriority(st, "BG/Overlay02");
+ 	st->pitLayer = findPriority(st, "PitObjects");
++	if (decodedSize)
++		*decodedSize = size;
+ 	return true;
+ 
+ fail:
+@@ -128,6 +131,17 @@
+ 	return false;
+ }
+ 
++bool stageLoadDataAdmitted(Stage* st, const char* path, StageByteAdmission admit, void* ctx)
++{
++	return stageLoadDataAdmittedImpl(st, path, admit, ctx, NULL);
++}
++
++bool stageLoadDataAdmittedWithExtent(Stage* st, const char* path, StageByteAdmission admit,
++                                    void* ctx, size_t* decodedSize)
++{
++	return admit && decodedSize && stageLoadDataAdmittedImpl(st, path, admit, ctx, decodedSize);
++}
++
+ bool stageLoadData(Stage* st, const char* path)
+ {
+ 	return stageLoadDataAdmitted(st, path, NULL, NULL);
+@@ -143,17 +157,32 @@
+ 	return true;
+ }
+ 
+-bool stageLoadAdmitted(Stage* st, const char* path, StageByteAdmission admit, void* ctx)
++static bool stageLoadAdmittedImpl(Stage* st, const char* path, StageByteAdmission admit,
++                                  void* ctx, size_t* decodedSize)
+ {
+-	if (!stageLoadDataAdmitted(st, path, admit, ctx))
++	size_t size;
++	if (!stageLoadDataAdmittedImpl(st, path, admit, ctx, decodedSize ? &size : NULL))
+ 		return false;
+ 	if (!stageLoadGraphics(st)) {
+ 		stageFree(st);
+ 		return false;
+ 	}
++	if (decodedSize)
++		*decodedSize = size;
+ 	return true;
+ }
+ 
++bool stageLoadAdmitted(Stage* st, const char* path, StageByteAdmission admit, void* ctx)
++{
++	return stageLoadAdmittedImpl(st, path, admit, ctx, NULL);
++}
++
++bool stageLoadAdmittedWithExtent(Stage* st, const char* path, StageByteAdmission admit,
++                                void* ctx, size_t* decodedSize)
++{
++	return admit && decodedSize && stageLoadAdmittedImpl(st, path, admit, ctx, decodedSize);
++}
++
+ bool stageLoad(Stage* st, const char* path)
+ {
+ 	return stageLoadAdmitted(st, path, NULL, NULL);
