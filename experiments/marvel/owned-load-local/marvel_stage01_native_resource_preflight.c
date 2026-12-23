@@ -77,8 +77,12 @@ static bool qualify(const AnimSet *set,const SourceReceipt *r,MarvelNativeResour
 void marvel_stage01_native_resource_retire(MarvelStage01NativeResourceProof *p)
 {
     if (!p) return;
-    for (unsigned i=0;i<MARVEL_NATIVE_RESOURCE_SET_COUNT;++i)
+    for (unsigned i=0;i<MARVEL_NATIVE_RESOURCE_SET_COUNT;++i) {
         if (p->sets[i].blob) animFree(p->sets+i);
+        p->observed[i].live=false;
+    }
+    p->resident_sheets=0;
+    p->texture_bytes=0;
     p->admitted=false;
 }
 

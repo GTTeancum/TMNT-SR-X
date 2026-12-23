@@ -5,6 +5,9 @@
 #include "marvel_stage01_source_admission.h"
 #ifdef MARVEL_PRODUCT_GATE_BUILD
 #include "marvel_stage01_product_preflight.h"
+#ifdef MARVEL_RESOURCE_GATE_BUILD
+#include "marvel_stage01_native_resource_preflight.h"
+#endif
 #endif
 
 #define COUNT(a) (sizeof(a)/sizeof((a)[0]))
@@ -45,7 +48,14 @@ static MarvelStage01SourceAdmission admission;
 #define PRODUCT_BASE SOURCE_RECORD_WORDS
 static uint32_t native_terrain_scratch[64u*1024u];
 static MarvelStage01ProductTerrainProof terrain_proof;
+#ifdef MARVEL_RESOURCE_GATE_BUILD
+#define RESOURCE_BASE (PRODUCT_BASE+15u)
+#define RESOURCE_WORDS 8u
+static MarvelStage01NativeResourceProof resource_proof;
+volatile uint32_t marvel_smoke_record[RESOURCE_BASE+5u+RESOURCE_WORDS*MARVEL_NATIVE_RESOURCE_SET_COUNT];
+#else
 volatile uint32_t marvel_smoke_record[PRODUCT_BASE+15u];
+#endif
 #else
 volatile uint32_t marvel_smoke_record[SOURCE_RECORD_WORDS];
 #endif
@@ -137,6 +147,28 @@ static void record_terrain(const MarvelStage01ProductTerrainProof *p)
         marvel_smoke_record[PRODUCT_BASE+8u+i]=p->distinct_strips[i];
     marvel_smoke_record[PRODUCT_BASE+14]=0; /* actual native room mount not attempted */
 }
+#ifdef MARVEL_RESOURCE_GATE_BUILD
+static void record_resources(const MarvelStage01NativeResourceProof *p,bool attempted)
+{
+    marvel_smoke_record[RESOURCE_BASE]=0x52534331u; /* RSC1 */
+    marvel_smoke_record[RESOURCE_BASE+1]=attempted?(p->admitted?1u:2u):0u;
+    marvel_smoke_record[RESOURCE_BASE+2]=p->loaded_sets;
+    marvel_smoke_record[RESOURCE_BASE+3]=p->resident_sheets;
+    marvel_smoke_record[RESOURCE_BASE+4]=p->failed_set;
+    for (unsigned i=0;i<MARVEL_NATIVE_RESOURCE_SET_COUNT;++i) {
+        const MarvelNativeResourceObservation *v=p->observed+i;
+        const size_t n=RESOURCE_BASE+5u+i*RESOURCE_WORDS;
+        marvel_smoke_record[n]=v->version;
+        marvel_smoke_record[n+1]=v->clips;
+        marvel_smoke_record[n+2]=v->frames;
+        marvel_smoke_record[n+3]=v->sheets;
+        marvel_smoke_record[n+4]=v->rows;
+        marvel_smoke_record[n+5]=v->messages;
+        marvel_smoke_record[n+6]=v->texture_bytes;
+        marvel_smoke_record[n+7]=v->live?1u:0u;
+    }
+}
+#endif
 #endif
 int main(void)
 {
@@ -174,8 +206,25 @@ int main(void)
             debugPrint("NATIVE TERRAIN PREPARED: %u bytes\n%u original/native floor points compared\nPlayer0Spawn source floor %d flags %u\n",
                 (unsigned)terrain_proof.packed_bytes,(unsigned)terrain_proof.compared_points,
                 (int)terrain_proof.marker_height,(unsigned)terrain_proof.marker_flags);
+#ifdef MARVEL_RESOURCE_GATE_BUILD
+            const bool loaded=marvel_stage01_native_resource_preflight(&resource_proof);
+            record_resources(&resource_proof,true);
+            if (loaded) {
+                debugPrint("NATIVE RESOURCES RESIDENT: %u sets / %u sheets\n",
+                    resource_proof.loaded_sets,resource_proof.resident_sheets);
+                marvel_smoke_record[1]=SMOKE_OK;
+            } else {
+                debugPrint("NATIVE RESOURCE PREFLIGHT FAILED: %u\n",resource_proof.failed_set);
+                marvel_smoke_record[1]=SMOKE_BAD;
+            }
+            debugPrint("Handlers and actors NOT attempted.\n");
+#else
             marvel_smoke_record[1]=SMOKE_OK;
+#endif
         } else {
+#ifdef MARVEL_RESOURCE_GATE_BUILD
+            record_resources(&resource_proof,false);
+#endif
             debugPrint("NATIVE TERRAIN PREFLIGHT FAILED: %u\n",(unsigned)native);
             marvel_smoke_record[1]=SMOKE_BAD;
         }
@@ -188,6 +237,9 @@ int main(void)
 #ifdef MARVEL_PRODUCT_GATE_BUILD
         terrain_proof.marker_ordinal=SIZE_MAX;
         record_terrain(&terrain_proof);
+#ifdef MARVEL_RESOURCE_GATE_BUILD
+        record_resources(&resource_proof,false);
+#endif
 #endif
         marvel_smoke_record[1]=SMOKE_BAD;
         debugPrint("SOURCE NOT ADMITTED: step %u / status %u\n",

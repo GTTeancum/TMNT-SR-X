@@ -80,7 +80,9 @@ bool marvel_stage01_native_charclass_project(const MarvelStage01BodyInput *d,
         d->collision_box[2]<=0 || d->collision_box[3]<=0)
         return false;
     const MarvelStage01NativeCharClassExtras *x=&in->extras;
-    if (!isfinite(x->hit_spark_wall_offset_z) || !isfinite(x->height))
+    /* Source Player constructor sets Character.CanGrab=true; neither
+     * scoped subtype overrides this nor serializes another value. */
+    if (!x->can_grab || !isfinite(x->hit_spark_wall_offset_z) || !isfinite(x->height))
         return false;
     for (unsigned i=0;i<2;++i)
         if (!isfinite(x->grab_reach[i]) || !isfinite(x->grab_zone[i]))

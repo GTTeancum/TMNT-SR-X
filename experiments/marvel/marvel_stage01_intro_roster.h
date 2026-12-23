@@ -23,7 +23,7 @@ typedef struct MarvelStage01IntroRoster {
     /* Actual reached source virtual/field observations on same body.
      * Native stock state IDs or a guessed HP are not the source values. */
     bool (*read_active)(void *,MarvelStage01Id,const Player *,bool *);
-    bool (*read_source_inactive)(void *,MarvelStage01Id,const Player *,bool *);
+    bool (*read_source_state0)(void *,MarvelStage01Id,const Player *,bool *);
     bool (*read_player_info)(void *,MarvelStage01Id,const Player *,MarvelStage01Id *);
     bool (*read_current_hero_index)(void *,MarvelStage01Id,unsigned *);
     bool (*read_player_index)(void *,MarvelStage01Id,const Player *,unsigned *);

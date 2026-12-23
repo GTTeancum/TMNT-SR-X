@@ -53,13 +53,13 @@ bool marvel_stage01_intro_read_player_flag(void *ctx,MarvelStage01Id id,
     }
     if (property!=MARVEL_SCENE_ACTIVE_PLAYER_OBJECT) return false;
     /* Game.Player.IsActiveHero #9525 and IsActivePlayerObject #9526:
-     * Active AND source FSM not inactive AND actual PlayerInfo present
+     * Active AND source FSM not state0 (WaitForGameToLoad) AND actual PlayerInfo present
      * AND CurrentHeroIndex equals this PlayerIndex; then actual HP > 0.
      * Preserve the reached order; no stock PlayerHasControl gate. */
-    bool inactive;
-    if (!r->read_source_inactive||!r->read_source_inactive(r->ctx,id,p,&inactive))
+    bool state0;
+    if (!r->read_source_state0||!r->read_source_state0(r->ctx,id,p,&state0))
         return false;
-    if (inactive) {*out=false;return true;}
+    if (state0) {*out=false;return true;}
     MarvelStage01Id info=0;
     if (!r->read_player_info||!r->read_player_info(r->ctx,id,p,&info)) return false;
     if (!info) {*out=false;return true;}

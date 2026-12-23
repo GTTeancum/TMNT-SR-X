@@ -78,6 +78,9 @@ typedef struct MarvelStage01NativeBodySourceOps {
     bool (*run_original_state)(void *,MarvelStage01DetachedBody *,Scene *,uint8_t,int,float);
     bool (*init_visit)(void *,MarvelStage01DetachedBody *,MarvelStage01BodyInitVisit);
     bool (*read_ctor_values)(void *,MarvelStage01DetachedBody *,MarvelStage01NativeCtorValues *);
+    /* MESSAGE receives actual native transport ID + sender/payload.
+     * Provider authenticates and maps reached source semantics, never
+     * compares unrelated Marvel and TMNT numeric message IDs. */
     bool (*actor_visit)(void *,MarvelStage01DetachedBody *,Scene *,MarvelStage01BodyActorVisit,
                         float,SceneObject *,int,const void *);
     bool (*animation_message)(void *,MarvelStage01DetachedBody *,const Animator *,const char *);

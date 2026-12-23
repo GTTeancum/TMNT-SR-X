@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Isolated native product-gate and original body/shared resource residency preflight.
+# Never stack historical native patches or launch a fabricated Level/Stage.
+set -euo pipefail
+exp=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$exp/../../.." && pwd)
+x="$root/xbox"; build="$exp/build-resource-gate"
+mkdir -p "$build"
+TMPDIR="$build" python3 "$x/tools/prepare.py" --root "$root" --stage "$build/stage" --local-coop
+grep -Fxq 'TMNT-RS-X staged engine local co-op' "$build/stage/.tmnt-xbox-stage"
+# Unified source-only product overlay: exact local-coop stage, no fuzz or retry.
+patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../stage01-native-product-path.unified.opt-in.patch"
+# Product-specific experiment overlay also stays off the source tree.
+product_tree="$build/stage"
+# Keep experiment relative includes (../../include, ../../source) inside
+# the SAME staged engine tree, avoiding two distinct #pragma-once types.
+prodroot="$product_tree/experiments/marvel"
+mkdir -p "$prodroot"
+cp "$exp/../"*.c "$exp/../"*.h "$prodroot/"
+patch --batch --fuzz=0 --forward -p1 -d "$product_tree" < "$exp/../stage01-intro-active-room.opt-in.patch"
+# Apply actual native v4 Animator hunks; host packer changes do not belong
+# in an executable staging tree (already used to produce the verified pack).
+sed '/^diff --git a\/tools\/pack_anims.py /,$d' "$exp/../animator-v4-authored-messages-loop.opt-in.patch" > "$build/animator-native-only.patch"
+patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$build/animator-native-only.patch"
+# The real native loader resolves the exact canonical converted Marvel
+# resource keys under its own read-only disc root, not stock TMNT data.
+paths="$build/stage/marvel-paths"
+mkdir -p "$paths"
+python3 - "$x/include/tmnx_paths.h" "$paths/tmnx_paths.h" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]).read_text()
+old=r'D:\\TMN3DS\\'
+new=r'D:\\MarvelNative\\'
+assert p.count(old)==1
+pathlib.Path(sys.argv[2]).write_text(p.replace(old,new))
+PY
+: "${NXDK_DIR:?Set NXDK_DIR to the pinned nxdk checkout; see xbox/README.md.}"
+NXDK_DIR=$(cd "$NXDK_DIR" && pwd); export NXDK_DIR
+pin=848bc0e9b4cfbc07905b95acd63d7a08f82f89dc
+if [[ $(git -C "$NXDK_DIR" rev-parse HEAD) != "$pin" ]]; then
+  printf 'This Xbox HAL/audio patch expects nxdk %s. See xbox/README.md.\n' "$pin" >&2; exit 2
+fi
+export PATH="$NXDK_DIR/bin:$PATH"
+for cmd in python3 clang nxdk-cc nxdk-link; do command -v "$cmd" >/dev/null || { echo "Missing $cmd" >&2; exit 2; }; done
+lib="$NXDK_DIR/lib"; sdl="$lib/sdl/SDL2"
+names=(libpdclib winmm libwinapi libnxdk_hal libnxdk libnxdk_automount_d libpbkit nxdk_usb libxboxrt libzlib libpng libjpeg libSDL2)
+libs=("$lib/xboxkrnl/libxboxkrnl.lib"); for k in "${names[@]}"; do libs+=("$lib/$k.lib"); done
+for f in "${libs[@]}" "$NXDK_DIR/tools/cxbe/cxbe"; do [[ -f "$f" ]] || { echo "Missing $(basename "$f"); run make -C xbox sdk-libs with the SDK toolchain active." >&2; exit 2; }; done
+mkdir -p "$build/obj" "$build/disc"
+obj="$build/obj"; stage="$build/stage"
+python3 "$x/tools/stage-sdk-video.py" "$lib/hal/video.c" "$obj/hal_single_scanout.c"
+python3 "$x/tools/stage-sdk-audio.py" "$lib/hal/audio.c" "$sdl/src/audio/xbox/SDL_xboxaudio.c" "$obj"
+case "${AUDIO_BACKEND:-analog}" in
+  analog) python3 "$x/tools/patch-analog.py" "$obj";;
+  irq) ;;
+  *) echo 'AUDIO_BACKEND must be analog or irq' >&2; exit 2;;
+esac
+flags=(-std=gnu11 -ffunction-sections -fdata-sections -fno-fast-math -Wno-unused-command-line-argument -DTMNX_XBOX -DMARVEL_PRODUCT_GATE_BUILD -DMARVEL_RESOURCE_GATE_BUILD)
+coop_usb_include=()
+if grep -Fxq 'TMNT-RS-X staged engine local co-op' "$stage/.tmnt-xbox-stage"; then
+  flags+=(-DTMNX_LOCAL_COOP)
+  coop_usb_include=(-I"$lib/usb/libusbohci/inc" -I"$lib/usb/libusbohci_xbox" '-DUSBH_USE_EXTERNAL_CONFIG="usbh_config_xbox.h"')
+fi
+includes=(-I"$x/compat" -I"$paths" -I"$x/include" -I"$stage/include" -I"$stage/source")
+shared=("${flags[@]}" -O1 -D__3DS__ "${includes[@]}" -include "$x/compat/posix.h" -include "$x/compat/fs-wrap.h" -Werror=implicit-function-declaration)
+# No playtest cheats, debug-room entrypoints, recorder overrides or scripted inputs.
+objects=(); skip='^(libctru_apt|crash|drawcall|pal)$'; n=0
+for f in "$stage"/source/*.c; do
+  k=$(basename "$f" .c); [[ $k =~ $skip ]] && continue
+  entry=(); [[ $k != main ]] || entry=(-Dmain=tmnx_copied_original_main)
+  nxdk-cc "${shared[@]}" "${entry[@]}" -c "$f" -o "$obj/$k.obj"; objects+=("$obj/$k.obj"); n=$((n+1))
+done
+[[ $n == 60 ]]
+platform=("${flags[@]}" -O2 -DXBOX "${includes[@]}" -I"$sdl/include" -I"$x/render" -I"$x/sound")
+for k in xbox_fs decimal; do nxdk-cc "${platform[@]}" -c "$x/src/$k.c" -o "$obj/$k.obj"; objects+=("$obj/$k.obj"); done
+nxdk-cc "${flags[@]}" -O2 -fno-builtin -c "$x/src/memory.c" -o "$obj/memory.obj"
+nxdk-cc "${platform[@]}" "${coop_usb_include[@]}" -O1 -DTMNX_ADAPTIVE_SCANOUT -c "$x/src/runtime.c" -o "$obj/runtime.obj"
+nxdk-cc "${platform[@]}" -D__3DS__ -O1 -DTMNX_TD_TARGET -DTMNX_A8_DEPTH_EXPERIMENT -DTMNX_RASTER_LANES -DTMNX_SHADER_TABLE -DTMNX_DEPTH_LANES -c "$x/render/render.c" -o "$obj/render.obj"
+nxdk-cc "${platform[@]}" -D__3DS__ -DTMNX_TD_TARGET -DTMNX_SCX_DEFLATE -DZ_SOLO -I"$lib/zlib/zlib" -c "$x/render/textures.c" -o "$obj/textures.obj"
+nxdk-cc "${platform[@]}" -c "$x/sound/ndsp_xbox.c" -o "$obj/ndsp_xbox.obj"
+nxdk-cc "${flags[@]}" -O2 -c "$obj/hal_single_scanout.c" -o "$obj/hal_single_scanout.obj"
+nxdk-cc "${flags[@]}" -O2 -c "$obj/hal_audio_release.c" -o "$obj/hal_audio_release.obj"
+nxdk-cc "${flags[@]}" -O2 -DXBOX -I"$x/sound" -I"$sdl/include" -iquote "$sdl/src/audio/xbox" -c "$obj/sdl_xbox_audio_release.c" -o "$obj/sdl_xbox_audio_release.obj"
+for k in memory runtime render textures ndsp_xbox hal_single_scanout hal_audio_release sdl_xbox_audio_release; do objects+=("$obj/$k.obj"); done
+for k in cooked_content_source cooked_deflate_nxdk cooked_scene_read cooked_stage_list cooked_boot_settings cooked_game_settings cooked_stage01_roles cooked_scene_role_bind cooked_stage01_catalog cooked_playfield_read marvel_owned_files marvel_stage01_source_admission; do
+  src="$exp/$k.c"; case "$k" in cooked_scene_read|cooked_stage_list|cooked_boot_settings|cooked_game_settings|cooked_stage01_roles|cooked_scene_role_bind|cooked_stage01_catalog|cooked_playfield_read) src="$prodroot/$k.c";; esac
+  nxdk-cc "${flags[@]}" -O1 -DZ_SOLO -I"$exp" -I"$prodroot" -I"$lib/zlib/zlib" -Werror=implicit-function-declaration -c "$src" -o "$obj/$k.obj"
+  objects+=("$obj/$k.obj")
+done
+# Product-native objects borrow the actual staged engine API and source
+# admission layout. Only real implementation sources are linked; no stubs.
+prod=(marvel_scene_identity marvel_scene_participants marvel_native_player_pool
+      marvel_spawn_owner marvel_spawn_in_policy cooked_stage01_actions
+      cooked_cutscene_actions_live cooked_stage01_cinematic_bridge cooked_story_stage01
+      stage01_roster stage01_boot cooked_stage01_content stock_actor_pool
+      marvel_stage01_room_intro_source marvel_tstg_v5_structural_extent
+      marvel_stage01_native_cutscene_node marvel_stage01_native_intro_casts
+      marvel_stage01_native_placement marvel_stage01_native_placement_owner
+      marvel_stage01_native_pool_registry marvel_stage01_room_owner
+      marvel_stage01_native_level_writer)
+for k in "${prod[@]}"; do
+  nxdk-cc "${flags[@]}" -O1 -D__3DS__ -DZ_SOLO "${includes[@]}" -I"$exp" -I"$prodroot" -I"$lib/zlib/zlib" -Werror=implicit-function-declaration -c "$prodroot/$k.c" -o "$obj/$k.obj"
+  objects+=("$obj/$k.obj")
+done
+for k in marvel_stage01_product_preflight marvel_stage01_native_resource_preflight marvel_data_load; do
+  nxdk-cc "${flags[@]}" -O1 -D__3DS__ -DZ_SOLO "${includes[@]}" -I"$exp" -I"$prodroot" -I"$lib/zlib/zlib" -Werror=implicit-function-declaration -c "$exp/$k.c" -o "$obj/$k.obj"
+  objects+=("$obj/$k.obj")
+done
+printf "COMPILE_OK %s Xbox object files\n" "${#objects[@]}"
+# Force real dormant product integration boundaries into the XBE even though
+# this source/terrain diagnostic does not invoke a nonexistent launch owner.
+nxdk-link -include:_automount_d_drive -include:_tmnx_copied_original_main \
+  -include:_gameRunPartyWithLevelAdmission -include:_marvel_stage01_room_owner_configure \
+  -include:_marvel_stage01_room_hooks -include:_marvel_stage01_room_admit_level \
+  -include:_marvel_stage01_assemble_paired_native_level -stack:524288 -map:"$build/main.map" -out:"$build/main.exe" "${objects[@]}" "${libs[@]}"
+printf "LINK_OK %s\n" "$build/main.exe"
+"$NXDK_DIR/tools/cxbe/cxbe" -OUT:"$build/disc/default.xbe" '-TITLE:Marvel Resource Gate' "$build/main.exe"
+echo "Built $build/disc/default.xbe (source/terrain/resource preflight; product native launch not invoked)."
