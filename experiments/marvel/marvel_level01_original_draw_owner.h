@@ -190,6 +190,7 @@ static inline bool marvel_level01_bind_original_basic_draw(MarvelLevel01Original
     body->marvelVisualBound=true;body->marvelFlatDraw=r->orientation==1;
     body->marvelLayerName=layer_name;body->marvelPaletteRow=a->palette;body->marvelVariant=a->variant;
     body->marvelBodyView=body_view;body->marvelBlobSet=blob_view;
+    memcpy(body->marvelAnimRGBA,body->data->animationColor,4);
     body->marvelBlobClip=bc;body->marvelBlobFrame=bf;
     /* Exact paired source row is now live; stage cannot draw a duplicate. */
     o->stage->animLive[si]=true;

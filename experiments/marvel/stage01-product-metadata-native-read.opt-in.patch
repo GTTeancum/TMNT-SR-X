@@ -1,0 +1,66 @@
+--- a/source/viewers.h
++++ b/source/viewers.h
+@@ -142,6 +142,11 @@
+      * acquire/prepare refused after partial source-owner setup. */
+     void (*release_original_launch)(void*, GameRunProductLaunchView*);
+ } GameRunProductSessionOps;
++/* Native original product TLVL candidate file read for independent
++ * metadata/source qualification. Borrow only for synchronous visit;
++ * file is freed here, no Level/Scene construction or mount. */
++typedef bool (*GameProductLevelCandidateVisit)(void*,const char*,const void*,size_t);
++bool gameProductReadLevelCandidate(const char*,GameProductLevelCandidateVisit,void*);
+ bool gameRunProductWithLevelAdmission(C3D_RenderTarget*, GameStory*,
+     bool (*)(void*, const char*, const void*, size_t), void*,
+     const GameRunProductLevelHooks*, const GameRunProductSessionOps*);
+--- a/source/game.c
++++ b/source/game.c
+@@ -66,6 +66,7 @@
+ #include "howtoplay.h"
+ #include "save.h"
+ #include "viewers.h"
++#include "../experiments/marvel/marvel_stage01_product_level_format.h"
+ #include "worldmap.h"
+ #include "../include/level_format.h"
+ #ifdef INPUT_RECORDER
+@@ -5487,6 +5488,32 @@
+     return productRoomTableBoundedVersion(blob,size,LVL_VERSION);
+ }
+ 
++bool gameProductReadLevelCandidate(const char* key,GameProductLevelCandidateVisit visit,void* ctx)
++{
++    if (!key || !key[0] || !visit) return false;
++    void* bytes=readLevelVersion(key,NULL,LVL_VERSION_MARVEL);
++    const size_t extent=bytes?gReadLevelSize:0;
++    const bool ok=bytes && productRoomTableBoundedVersion(bytes,extent,LVL_VERSION_MARVEL) &&
++        visit(ctx,key,bytes,extent);
++    if (bytes) linearFree(bytes);
++    return ok;
++}
++
++/* Source metadata is explicitly not a runtime Level. Even an erroneous
++ * product owner cannot mount it through the actual native loader. A
++ * future authored runtime profile must carry distinct false metadata-only
++ * mode and pass the original provider's full runtime qualification. */
++static bool productRuntimeMode(const void* bytes,size_t extent)
++{
++    if (!productRoomTableBoundedVersion(bytes,extent,LVL_VERSION_MARVEL)) return false;
++    const LvlHeader* h=bytes;
++    const size_t at=h->stringsOffset;
++    if (at<sizeof *h || at>extent || at%4 || sizeof(MarvelProductTrailer)>extent-at) return false;
++    const MarvelProductTrailer* t=(const MarvelProductTrailer*)((const uint8_t*)bytes+at);
++    return t->magic==MARVEL_PRODUCT_TRAILER_MAGIC && t->version==MARVEL_PRODUCT_TRAILER_VERSION &&
++        t->extent==extent-at && t->metadata_only==0;
++}
++
+ static bool productAdmitStage(void* opaque, const char* path, const uint8_t* data, size_t size)
+ {
+ 	const ProductStageRead* room = opaque;
+@@ -5561,7 +5588,7 @@
+     copiesChanged=true;
+     blob=readLevelVersion(selectedKey,NULL,LVL_VERSION_MARVEL);
+     bytes=blob?gReadLevelSize:0;
+-    if (!blob || !productRoomTableBoundedVersion(blob,bytes,LVL_VERSION_MARVEL) ||
++    if (!blob || !productRuntimeMode(blob,bytes) ||
+         ((const LvlHeader*)blob)->roomCount!=1 ||
+         ((const LvlHeader*)blob)->settingsOffset ||
+         ((const LvlHeader*)blob)->playerClassCount ||

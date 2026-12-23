@@ -21,6 +21,7 @@ typedef struct MarvelStage01AttackFXPool {
     ScenePool native_pool;
     char key[64];
     uint64_t pool_generation;
+    int32_t allocated_count;
     bool persistent;
 } MarvelStage01AttackFXPool;
 typedef struct MarvelStage01AttackFXPoolOps {
@@ -39,7 +40,7 @@ typedef struct MarvelStage01AttackFXPoolOps {
 } MarvelStage01AttackFXPoolOps;
 typedef struct MarvelStage01AttackFXPoolOwner {
     const MarvelStage01AttackFXPoolOps *ops;
-    MarvelStage01AttackFXPool pools[3];size_t count;
+    MarvelStage01AttackFXPool pools[4];size_t count;
 } MarvelStage01AttackFXPoolOwner;
 /* Adapter for the actual AttackList.Init source AddPool path. Source
  * evidence #12987: existing same key count>=requested returns without

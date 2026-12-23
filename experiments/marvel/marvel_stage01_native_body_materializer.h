@@ -6,6 +6,7 @@
 #include "marvel_stage01_native_player_states.h"
 #include "marvel_stage01_native_pool_registry.h"
 #include "marvel_stage01_native_first_live.h"
+#include "marvel_stage01_native_common_actor.h"
 
 typedef struct MarvelStage01DetachedBody MarvelStage01DetachedBody;
 typedef struct MarvelStage01NativeBodyOwner MarvelStage01NativeBodyOwner;
@@ -44,7 +45,7 @@ typedef enum MarvelStage01BodyInitVisit {
 } MarvelStage01BodyInitVisit;
 
 typedef enum MarvelStage01BodyActorVisit {
-    MARVEL_NATIVE_BODY_RESET_BEFORE_PLAYER_ANIMS, /* source Player reset prefix through Character.Reset (before named getter) */
+    MARVEL_NATIVE_BODY_RESET_BEFORE_PLAYER_ANIMS, /* source Player-specific prefix BEFORE Character.Reset, after cleared PlayerInfo */
     MARVEL_NATIVE_BODY_RESET_GRAB_DETECTION, /* actual GenerateDamageInfo from retained named attack; payload exact AttackStats */
     MARVEL_NATIVE_BODY_RESET_AFTER_PLAYER_ANIMS, /* source remainder before SelectStartState(true) */
     MARVEL_NATIVE_BODY_RESET_WEB_SWING,
@@ -53,8 +54,10 @@ typedef enum MarvelStage01BodyActorVisit {
     MARVEL_NATIVE_BODY_LOAD,
     MARVEL_NATIVE_BODY_JUSTSPAWN_BASE,
     MARVEL_NATIVE_BODY_PRETICK,
-    MARVEL_NATIVE_BODY_TICK,
-    MARVEL_NATIVE_BODY_POSTTICK,
+    MARVEL_NATIVE_BODY_TICK, /* source Player-specific Tick prefix AFTER CurrentHeroInfo gate up to Character.Tick */
+    MARVEL_NATIVE_BODY_TICK_EARLY, /* source room exit, crush/prediction, trail BEFORE CurrentHeroInfo gate */
+    MARVEL_NATIVE_BODY_TICK_AFTER_COMMON, /* source Player.Tick suffix AFTER Character.Tick */
+    MARVEL_NATIVE_BODY_POSTTICK, /* source Player.PostTick suffix AFTER Character.PostTick */
     MARVEL_NATIVE_BODY_FREEZE_TICK,
     MARVEL_NATIVE_BODY_VISIBILITY,
     MARVEL_NATIVE_BODY_MESSAGE,
@@ -138,6 +141,7 @@ typedef struct MarvelStage01NativeBodyPlan {
     const MarvelStage01NativeCharClassProof *class_proof;
     const MarvelStage01NativeBodySourceOps *source;
     const MarvelStage01NativeFirstLiveOps *first_live;
+    const MarvelStage01NativeCommonActorOps *common_ops;
 } MarvelStage01NativeBodyPlan;
 
 /* Real stable native Player allocation (Player is first). Distinct
@@ -150,6 +154,10 @@ struct MarvelStage01DetachedBody {
     uint64_t allocation_generation;
     MarvelStage01NativeBodyPhase phase;
     CharacterVT native_character_dispatch;
+    MarvelStage01NativeCommonActor common;
+    MarvelStage01NativeCommonActorInput common_input;
+    MarvelStage01NativeAnimatedInput common_animated_input;
+    MarvelStage01CommonCharacterFields common_fields;
     unsigned source_state_count, action_buffer_count;
     float action_back_buffers[MARVEL_NATIVE_SOURCE_SPIDERMAN_BUFFER_COUNT];
     int32_t character_clip[MARVEL_STAGE01_CHARACTER_INIT_CLIPS];
@@ -163,6 +171,8 @@ struct MarvelStage01DetachedBody {
     bool source_animation_messages_enabled,source_reenable_animation_messages;
     int64_t disposed_time;
     MarvelSceneIdentity player_info,fixed_hero,alternate_hero,character_info,alternate_character_info;
+    MarvelSceneIdentity source_current_cutscene;
+    bool source_hidden_by_cinematic;
     MarvelStage01BodySelectedView selected_draw;
     float nova_force_time_remaining,web_pull_unroll_timer,last_show_player_id_time;
     MarvelStage01FixedHealth fixed_health;
@@ -170,7 +180,7 @@ struct MarvelStage01DetachedBody {
     const MarvelStage01CharacterInfo *source_character_info;
     char effective_idle[128];
     uint8_t source_state_before_deactivated,source_delay_next_state;
-    bool source_hero_swap_attacked,source_team_swap_active;
+    bool source_hero_swap_attacked,source_team_swap_active,source_is_flying;
     unsigned source_current_attack_step;
     float source_time_since_attack,source_hero_swap_cancel_window,source_delay_activation_timer;
     int32_t old_energy,old_ammo;
@@ -218,4 +228,17 @@ bool marvel_stage01_native_body_owns_ordinary_spawn(void *,const Player *,Marvel
 bool marvel_stage01_native_body_change_state(MarvelStage01DetachedBody *,uint8_t source_state);
 bool marvel_stage01_native_body_set_player_info(MarvelStage01DetachedBody *,MarvelSceneIdentity);
 bool marvel_stage01_native_body_clear_action_buffers(MarvelStage01DetachedBody *);
+/* Actual CommonActor source owner adapters for retained live Player stat and
+ * source FSM; common owner context still authenticates native allocation. */
+bool marvel_stage01_native_body_common_external_health(void *,const MarvelStage01NativeCommonActor *,bool *);
+bool marvel_stage01_native_body_common_run_state(void *,MarvelStage01NativeCommonActor *,uint8_t,int,float);
+bool marvel_stage01_native_body_common_reset_health(MarvelStage01NativeCommonActor *,bool);
+bool marvel_stage01_native_body_common_add_states(void *,MarvelStage01NativeCommonActor *,unsigned *);
+bool marvel_stage01_native_body_common_known_bool(const MarvelStage01NativeCommonActor *,
+    MarvelStage01CommonBool,bool *handled,bool *value);
+bool marvel_stage01_native_body_common_read_gravity(void *,const MarvelStage01NativeCommonActor *,float *,float *);
+bool marvel_stage01_native_body_animated_set_active(void *,MarvelStage01NativeAnimatedBase *,bool);
+bool marvel_stage01_native_body_animated_set_position(void *,MarvelStage01NativeAnimatedBase *,Vec3);
+bool marvel_stage01_native_body_animated_set_flipped(void *,MarvelStage01NativeAnimatedBase *,bool);
+bool marvel_stage01_native_body_animated_set_force_sync(void *,MarvelStage01NativeAnimatedBase *,bool);
 #endif

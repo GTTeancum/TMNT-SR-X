@@ -1,0 +1,119 @@
+--- a/source/particles.h
++++ b/source/particles.h
+@@ -77,6 +77,8 @@
+ 	int              emitterCount, emitterCap;
+ 	Particle*        particles;
+ 	int              particleCount, particleCap;
++	/* Original source lifecycle: Reset only clears; first actual Tick starts. */
++	bool marvelOriginalLifecycle, marvelStartPending, marvelSourceFault;
+ } ParticleSystem;
+ 
+ #define PARTICLEFX_MAX_SYSTEMS 4
+@@ -95,6 +97,12 @@
+ } ParticleFX;
+ 
+ void particleFXInit(ParticleFX* p, const LvlParticleFX* data, const LvlObject* obj, const ParticleLibrary* lib, Scene* s);
++/* Original source detached carrier (no Scene append) and eager original
++ * ParticleSystem.Init/Reset completion, only after actual resource owner
++ * proved all pattern AnimationData source bindings. */
++bool particleFXInitOriginalCarrier(ParticleFX*,const LvlParticleFX*,const LvlObject*,
++    const ParticleLibrary* const libraries[PARTICLEFX_MAX_SYSTEMS],Scene*);
++bool particleFXCompleteOriginalEagerInit(ParticleFX*);
+ void particleFXFree(ParticleFX* p);
+ // The HorizontalFlipped setter (its systems follow).
+ void particleFXSetFlipped(ParticleFX* p, bool flipped);
+--- a/source/particles.c
++++ b/source/particles.c
+@@ -526,6 +526,17 @@
+ 
+ // ---- ParticleSystem ----
+ 
++static bool startEmitters(ParticleSystem* sys)
++{
++	const LvlParticleProject* pr = sys->project;
++	if (!pr) return false;
++	for (int i = 0; i < pr->emitterInstanceCount; i++) {
++		const LvlEmitterInstance* ei = &sys->lib->emitterInstances[pr->firstEmitterInstance + i];
++		if (ei->clusterId <= 0 && !spawnEmitter(sys, ei, sys->position) && sys->marvelOriginalLifecycle) return false;
++	}
++	return true;
++}
++
+ static void systemReset(ParticleSystem* sys)
+ {
+ 	sys->emitterCount = 0; // ReleaseSystem
+@@ -533,18 +544,24 @@
+ 	sys->finished = false;
+ 	sys->position = sys->initialPosition;
+ 	sys->paused = false;
+-	// SpawnStartEmitters
+-	const LvlParticleProject* pr = sys->project;
+-	for (int i = 0; i < pr->emitterInstanceCount; i++) {
+-		const LvlEmitterInstance* ei = &sys->lib->emitterInstances[pr->firstEmitterInstance + i];
+-		if (ei->clusterId <= 0)
+-			spawnEmitter(sys, ei, sys->position);
++	if (sys->marvelOriginalLifecycle) {
++		/* Original ParticleSystem.Reset #15943 does not call Start. */
++		sys->marvelStartPending = true;
++		sys->marvelSourceFault = false;
++	} else {
++		/* Stock route unchanged (its Reset eagerly starts emitters). */
++		(void)startEmitters(sys);
+ 	}
+ }
+ 
+ static void systemTick(ParticleSystem* sys, float dt)
+ {
+-	if (sys->paused)
++	/* Original ParticleSystem.Tick #15951 calls Start before Paused check. */
++	if (sys->marvelOriginalLifecycle && sys->marvelStartPending) {
++		sys->marvelStartPending = false;
++		if (!startEmitters(sys)) sys->marvelSourceFault = true;
++	}
++	if (sys->marvelSourceFault || sys->paused)
+ 		return;
+ 	// (Each list ticked from its end, as the game does, and its released ones taken out after it in one pass that
+ 	// keeps the others in order: what taking out each in turn leaves, without moving all after it down once per
+@@ -789,6 +806,42 @@
+ 		sceneAdd(s, &p->obj);
+ }
+ 
++bool particleFXInitOriginalCarrier(ParticleFX* p,const LvlParticleFX* data,const LvlObject* obj,
++	const ParticleLibrary* const libraries[PARTICLEFX_MAX_SYSTEMS],Scene* s)
++{
++	if (!p || !data || !obj || !libraries || data->definitionCount<1 ||
++	    data->definitionCount>PARTICLEFX_MAX_SYSTEMS) return false;
++	memset(p,0,sizeof *p);
++	p->obj.vt=&pfxVT; p->obj.kind=OBJ_PARTICLEFX; p->obj.name=obj->name;
++	p->obj.startActive=p->obj.active=obj->startActive;
++	p->obj.initialPos=p->obj.pos=(Vec3){obj->pos[0],obj->pos[1],obj->pos[2]};
++	p->obj.pooled=(obj->flags&LVL_OBJ_POOLED)!=0; p->data=data;
++	const int32_t projects[4]={data->project0,data->project1,data->project2,data->project3};
++	for(int i=0;i<data->definitionCount;++i) {
++		if(projects[i]!=0 || !libraries[i] || !libraries[i]->projects) return false;
++		ParticleSystem* sys=&p->systems[p->systemCount++];
++		sys->lib=libraries[i];sys->project=libraries[i]->projects;sys->scene=s;
++		sys->marvelOriginalLifecycle=true;
++	}
++	return true;
++}
++
++bool particleFXCompleteOriginalEagerInit(ParticleFX* p)
++{
++	if(!p||!p->obj.vt||p->obj.initialized||!p->systemCount) return false;
++	for(int i=0;i<p->systemCount;++i) {
++		ParticleSystem* sys=&p->systems[i];
++		if(!sys->marvelOriginalLifecycle||!sys->lib||!sys->project||
++		   sys->emitterCount||sys->particleCount) return false;
++		/* Original LoadAnimations/Init was completed through the source-
++		 * owned ParticleLibrary; real Reset has no Start or emissions. */
++		systemReset(sys);
++		if(!sys->marvelStartPending||sys->emitterCount||sys->particleCount) return false;
++	}
++	p->obj.initialized=true;p->obj.disposed=false;
++	return true;
++}
++
+ void particleFXFree(ParticleFX* p)
+ {
+ 	for (int i = 0; i < p->systemCount; i++) {

@@ -101,6 +101,7 @@ bool marvel_stage01_first_live_install_health(MarvelStage01DetachedBody *,uint64
 bool marvel_stage01_first_live_health_read(MarvelStage01DetachedBody *,int32_t *,int32_t *);
 bool marvel_stage01_first_live_health_set_hp(MarvelStage01DetachedBody *,int32_t);
 bool marvel_stage01_first_live_health_set_max_hp(MarvelStage01DetachedBody *,int32_t);
+bool marvel_stage01_first_live_health_reset_stat(MarvelStage01DetachedBody *,bool reset_hp);
 /* Original first activation: Activate(null,null,0), not alternate swaps. */
 bool marvel_stage01_first_live_activate(MarvelStage01DetachedBody *);
 bool marvel_stage01_first_live_play_animation(MarvelStage01DetachedBody *,const char *,bool,float);

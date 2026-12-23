@@ -60,9 +60,9 @@ bool marvel_stage01_product_camera_seed(const MarvelStageDataCatalogOwner *catal
     if (!c->objects || raw>=c->object_count || c->accepted_scene.data!=original->scene_bytes.data ||
         c->accepted_scene.size!=original->scene_bytes.size ||
         !h || a->admitted_size<sizeof *h ||
-        !marvel_room_exit_table_span(h,a->admitted_size,h->roomsOffset,h->roomCount,
+        !marvel_room_exit_table_span((const uint8_t*)h,a->admitted_size,h->roomsOffset,h->roomCount,
             sizeof(LvlRoom),_Alignof(LvlRoom)) ||
-        !marvel_room_exit_table_span(h,a->admitted_size,h->objectsOffset,h->objectCount,
+        !marvel_room_exit_table_span((const uint8_t*)h,a->admitted_size,h->objectsOffset,h->objectCount,
             sizeof(LvlObject),_Alignof(LvlObject)))
         return false;
     const LvlRoom *native_rooms=(const LvlRoom*)((const uint8_t*)h+h->roomsOffset);

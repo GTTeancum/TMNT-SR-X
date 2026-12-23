@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <string.h>
 #include <windows.h>
 #include <hal/video.h>
 #include <hal/debug.h>
@@ -13,6 +14,15 @@
 #include "marvel_stage01_attack_preflight.h"
 #ifdef MARVEL_STAGE_ART_GATE_BUILD
 #include "marvel_stage01_native_stage_preflight.h"
+#ifdef MARVEL_FX_INIT_GATE_BUILD
+#include "marvel_stage01_fx_init_preflight.h"
+#endif
+#ifdef MARVEL_STATIC_ART_DRAW_GATE_BUILD
+#include "marvel_stage01_native_static_art_draw.h"
+#ifdef MARVEL_PRODUCT_LEVEL_METADATA_GATE_BUILD
+#include "marvel_stage01_native_level_metadata_preflight.h"
+#endif
+#endif
 #endif
 #endif
 #endif
@@ -73,7 +83,29 @@ static MarvelStage01AttackPreflight attack_proof;
 #ifdef MARVEL_STAGE_ART_GATE_BUILD
 static MarvelStage01NativeStagePreflight stage_art;
 #define STAGE_BASE (ATTACK_BASE+14u)
-volatile uint32_t marvel_smoke_record[STAGE_BASE+13u];
+#define STAGE_END (STAGE_BASE+13u)
+#ifdef MARVEL_FX_INIT_GATE_BUILD
+static MarvelStage01FXInitPreflight fx_proof;
+static uint64_t fx_source_serial;
+#define FX_BASE STAGE_END
+#define FX_END (FX_BASE+10u)
+#else
+#define FX_END STAGE_END
+#endif
+#ifdef MARVEL_STATIC_ART_DRAW_GATE_BUILD
+static MarvelStage01StaticArtDrawProof art_proof;
+static uint8_t render_priorities_bytes[8192];
+#define ART_BASE FX_END
+#ifdef MARVEL_PRODUCT_LEVEL_METADATA_GATE_BUILD
+static MarvelStage01LevelMetadataPreflight level_metadata;
+#define LEVEL_BASE (ART_BASE+20u)
+volatile uint32_t marvel_smoke_record[LEVEL_BASE+22u];
+#else
+volatile uint32_t marvel_smoke_record[ART_BASE+20u];
+#endif
+#else
+volatile uint32_t marvel_smoke_record[FX_END];
+#endif
 #else
 volatile uint32_t marvel_smoke_record[ATTACK_BASE+14u];
 #endif
@@ -231,8 +263,73 @@ static bool record_stage_catalog(const MarvelStage01SourceAdmission *s)
     return ok;
 }
 #endif
+#ifdef MARVEL_STATIC_ART_DRAW_GATE_BUILD
+static uint32_t float_word(float v) {uint32_t w; memcpy(&w,&v,sizeof w); return w;}
+static bool draw_art(const MarvelStage01SourceAdmission *s)
+{
+    static const uint8_t key[]="Global/RenderPriorities";
+    MarvelXboxOwnedFiles files={.compressed_limit=MARVEL_LIMIT};
+    const MarvelCookedFileOps ops=marvel_xbox_owned_file_ops(&files);
+    MarvelCookedBytes priorities={0};
+    const bool read=marvel_cooked_open_typed((MarvelCookedBytes){key,sizeof key-1u},&ops,
+        path,sizeof path,render_priorities_bytes,sizeof render_priorities_bytes,read_window,sizeof read_window,
+        &priorities)==MARVEL_COOKED_CONTENT_OK;
+#ifdef MARVEL_PRODUCT_LEVEL_METADATA_GATE_BUILD
+    level_metadata=(MarvelStage01LevelMetadataPreflight){
+        .source=s,.catalog=&catalog,.stage=&stage_art,
+        .attacks=fx_proof.runtime?&fx_proof.runtime->attack:&attack_proof.original,
+        .priorities=priorities,
+        .attack_source={attack_bytes,attack_proof.decoded_bytes}};
+    const bool metadata=read && marvel_stage01_native_level_metadata_preflight(&level_metadata);
+    marvel_smoke_record[LEVEL_BASE]=0x4c564c31u; /* LVL1 */
+    marvel_smoke_record[LEVEL_BASE+1]=metadata?1u:2u;
+    marvel_smoke_record[LEVEL_BASE+2]=level_metadata.step;
+    marvel_smoke_record[LEVEL_BASE+3]=level_metadata.bytes;
+    marvel_smoke_record[LEVEL_BASE+4]=level_metadata.version;
+    marvel_smoke_record[LEVEL_BASE+5]=level_metadata.sections;
+    marvel_smoke_record[LEVEL_BASE+6]=level_metadata.matched_stamps;
+    marvel_smoke_record[LEVEL_BASE+7]=level_metadata.matched_joins;
+    marvel_smoke_record[LEVEL_BASE+8]=level_metadata.matched_settings;
+    marvel_smoke_record[LEVEL_BASE+9]=level_metadata.matched_pool_requests;
+    marvel_smoke_record[LEVEL_BASE+10]=level_metadata.native_tables;
+    marvel_smoke_record[LEVEL_BASE+11]=level_metadata.source_owner_tables;
+    marvel_smoke_record[LEVEL_BASE+12]=level_metadata.no_local_tables;
+    marvel_smoke_record[LEVEL_BASE+13]=level_metadata.metadata_only?1u:0u;
+    for(unsigned i=0;i<8;++i)memcpy((void *)&marvel_smoke_record[LEVEL_BASE+14u+i],level_metadata.level_sha256+4u*i,4u);
+#endif
+    const bool drawn=read && s->admitted && marvel_stage01_draw_native_static_art(&art_proof,&stage_art,&catalog,priorities);
+    marvel_smoke_record[ART_BASE]=0x41525431u; /* ART1 */
+    marvel_smoke_record[ART_BASE+1]=drawn?1u:2u;
+    marvel_smoke_record[ART_BASE+2]=(uint32_t)files.bytes_read;
+    marvel_smoke_record[ART_BASE+3]=(uint32_t)priorities.size;
+    marvel_smoke_record[ART_BASE+4]=art_proof.camera_source_ordinal;
+    marvel_smoke_record[ART_BASE+5]=art_proof.route_source_ordinal;
+    marvel_smoke_record[ART_BASE+6]=art_proof.source_priority_count;
+    marvel_smoke_record[ART_BASE+7]=art_proof.original_static_count;
+    marvel_smoke_record[ART_BASE+8]=art_proof.excluded_live_animations;
+    marvel_smoke_record[ART_BASE+9]=float_word(art_proof.authored_camera_x);
+    marvel_smoke_record[ART_BASE+10]=float_word(art_proof.authored_camera_y);
+    marvel_smoke_record[ART_BASE+11]=float_word(art_proof.first_route_x);
+    marvel_smoke_record[ART_BASE+12]=float_word(art_proof.first_route_y);
+    marvel_smoke_record[ART_BASE+13]=art_proof.seed_frame_nonclear_pixels;
+    marvel_smoke_record[ART_BASE+14]=art_proof.seed_frame_checksum;
+    marvel_smoke_record[ART_BASE+15]=art_proof.route_frame_nonclear_pixels;
+    marvel_smoke_record[ART_BASE+16]=art_proof.route_frame_checksum;
+    marvel_smoke_record[ART_BASE+17]=art_proof.graphics_initialized?1u:0u;
+    marvel_smoke_record[ART_BASE+18]=art_proof.seed_frame_drawn?1u:0u;
+    marvel_smoke_record[ART_BASE+19]=art_proof.route_frame_drawn?1u:0u;
+#ifdef MARVEL_PRODUCT_LEVEL_METADATA_GATE_BUILD
+    return drawn && metadata;
+#else
+    return drawn;
+#endif
+}
+#endif
 int main(void)
 {
+#ifdef MARVEL_STATIC_ART_DRAW_GATE_BUILD
+    bool art_ready=false,all_prereqs=false;
+#endif
     MarvelXboxOwnedFiles owner={.compressed_limit=MARVEL_LIMIT};
     const MarvelStage01SourceStorage storage={
         .payload={BUFFER(engine_bytes),BUFFER(menu_bytes),BUFFER(game_bytes),
@@ -314,10 +411,37 @@ int main(void)
             const bool loaded=marvel_stage01_native_resource_preflight(&resource_proof);
 #endif
             record_resources(&resource_proof,true);
+#ifdef MARVEL_FX_INIT_GATE_BUILD
+            const bool fx=attacks && marvel_stage01_fx_init_preflight(&fx_proof,&attack_proof,&admission,
+                &fx_source_serial,read_window,sizeof read_window,path,sizeof path);
+            marvel_smoke_record[FX_BASE]=0x46584931u; /* FXI1 */
+            marvel_smoke_record[FX_BASE+1]=fx?1u:2u;
+            marvel_smoke_record[FX_BASE+2]=fx_proof.step;
+            marvel_smoke_record[FX_BASE+3]=fx_proof.loaded_resources;
+            marvel_smoke_record[FX_BASE+4]=fx_proof.registered_pools;
+            marvel_smoke_record[FX_BASE+5]=fx_proof.add_visits;
+            marvel_smoke_record[FX_BASE+6]=fx_proof.detached_bodies;
+            marvel_smoke_record[FX_BASE+7]=fx_proof.init_live?1u:0u;
+            marvel_smoke_record[FX_BASE+8]=(uint32_t)fx_proof.source_generation;
+            marvel_smoke_record[FX_BASE+9]=0; /* no FX playback or Scene attachment */
+            debugPrint("ORIGINAL GLOBAL FX INIT: %u pools / %u bodies / %u AddPool calls\n",
+                fx_proof.registered_pools,fx_proof.detached_bodies,fx_proof.add_visits);
+#endif
             if (loaded) {
                 debugPrint("NATIVE RESOURCES RESIDENT: %u sets / %u sheets\n",
                     resource_proof.loaded_sets,resource_proof.resident_sheets);
+#ifdef MARVEL_STATIC_ART_DRAW_GATE_BUILD
+                art_ready=stage_ok;
+                all_prereqs=loaded
+#ifdef MARVEL_FX_INIT_GATE_BUILD
+                    && fx
+#endif
+                    ;
+#elif defined(MARVEL_FX_INIT_GATE_BUILD)
+                marvel_smoke_record[1]=fx?SMOKE_OK:SMOKE_BAD;
+#else
                 marvel_smoke_record[1]=SMOKE_OK;
+#endif
             } else {
                 debugPrint("NATIVE RESOURCE PREFLIGHT FAILED: %u\n",resource_proof.failed_set);
                 marvel_smoke_record[1]=SMOKE_BAD;
@@ -350,5 +474,12 @@ int main(void)
         debugPrint("SOURCE NOT ADMITTED: step %u / status %u\n",
             (unsigned)admission.step,(unsigned)status);
     }
+#ifdef MARVEL_STATIC_ART_DRAW_GATE_BUILD
+    /* Finish all diagnostic text before real GPU/scanout art frame. */
+    if(art_ready) {
+        const bool art=draw_art(&admission);
+        marvel_smoke_record[1]=(art&&all_prereqs)?SMOKE_OK:SMOKE_BAD;
+    } else marvel_smoke_record[1]=SMOKE_BAD;
+#endif
     for (;;) Sleep(250);
 }

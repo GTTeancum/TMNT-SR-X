@@ -42,6 +42,7 @@ typedef struct MarvelStage01CinematicProductOps {
      * message/loop semantics). The owner pins the animator through use. */
     bool (*resolve_native_animator)(void *,MarvelStage01Id,MarvelStage01Id *actor,Animator **);
     bool (*native_animator_ready)(void *,MarvelStage01Id actor,Animator *);
+    bool (*prepare_native_clip)(void *,MarvelStage01Id animator,Animator *,int32_t clip);
     /* Original PlayAnimation.Start always sets AnimationID.Source to real
      * Animator; only read GetAnimID if fallback Name is empty. Return
      * genuine resolved source index on that branch, not a guessed name. */

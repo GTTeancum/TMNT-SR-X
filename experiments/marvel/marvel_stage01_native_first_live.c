@@ -173,8 +173,9 @@ static bool fixed_hero(MarvelStage01DetachedBody *b,uint64_t *out)
     const MarvelStage01NativeFirstLiveOps *o=ops(b);
     const MarvelStage01FixedHealth *h=&b->fixed_health;
     uint64_t hero;
-    if (!usable(b) || !o || !h->participant || h->participant!=b->player_info ||
-        h->fixed_index!=b->player.marvelPlayerIndex || h->hero_info!=b->fixed_hero ||
+    if (!usable(b) || !o || !h->participant ||
+        (b->player_info && (h->participant!=b->player_info ||
+            h->fixed_index!=b->player.marvelPlayerIndex || h->hero_info!=b->fixed_hero)) ||
         !o->read_fixed_hero(o->ctx,h->participant,h->fixed_index,&hero) ||
         hero!=h->hero_info) return false;
     *out=hero; return hero!=0;
@@ -238,6 +239,18 @@ bool marvel_stage01_first_live_health_set_max_hp(MarvelStage01DetachedBody *b,in
         fixed_hero(b,&hero) && o->read_hero_hp(o->ctx,hero,&hp) && set_hp(b,hp) && refresh_health(b);
 }
 
+bool marvel_stage01_first_live_health_reset_stat(MarvelStage01DetachedBody *b,bool reset_hp)
+{
+    const MarvelStage01NativeFirstLiveOps *o=ops(b);int32_t hp,max;uint64_t hero;
+    if(!o||!b->fixed_health.installed||!o->owns_damage_taker_health(o->ctx,b,&b->fixed_health)||
+        !fixed_hero(b,&hero)||!o->read_hero_hp(o->ctx,hero,&hp))return false;
+    b->fixed_health.min_hp=0;
+    if(!set_hp(b,hp))return false;
+    if(reset_hp) {
+        if(!fixed_hero(b,&hero)||!o->read_hero_max_hp(o->ctx,hero,&max)||!set_hp(b,max))return false;
+    }
+    return refresh_health(b);
+}
 static bool setting(MarvelStage01DetachedBody *b,const char *name,float *v)
 {
     const MarvelStage01NativeFirstLiveOps *o=ops(b);
@@ -313,7 +326,16 @@ bool marvel_stage01_first_live_is_hurt(const Character *c)
 static bool predicate(MarvelStage01DetachedBody *b,MarvelStage01InputPredicate p,bool *v)
 {
     const MarvelStage01NativeFirstLiveOps *o=ops(b);
-    return usable(b) && o->predicate(o->ctx,b,p,v) && usable(b);
+    if(!usable(b)||!v)return false;
+    if(p==MARVEL_PLAYER_ON_GROUND)return marvel_stage01_common_actor_is_on_ground(&b->common,v);
+    if(p==MARVEL_PLAYER_FROZEN){*v=b->player.c.freezeTimer>0.f;return true;}
+    if(p==MARVEL_PLAYER_FLYING){*v=b->source_is_flying;return true;}
+    if(p==MARVEL_PLAYER_KO) {
+        int32_t hp=b->player.c.hp,max=b->player.c.maxHP;
+        if(b->fixed_health.installed&&!marvel_stage01_first_live_health_read(b,&hp,&max))return false;
+        *v=hp<=0;return true;
+    }
+    return o->predicate(o->ctx,b,p,v) && usable(b);
 }
 static bool visit(MarvelStage01DetachedBody *b,MarvelStage01LocomotionVisit v,
     float dt,bool arg,MarvelSourceDirection d,bool *out)
@@ -330,30 +352,8 @@ static bool direction(MarvelStage01DetachedBody *b,MarvelSourceDirection *d)
 static bool grounded_move(MarvelStage01DetachedBody *b,float dt,bool *moved);
 bool marvel_stage01_first_live_play_animation(MarvelStage01DetachedBody *b,const char *name,bool keep,float speed)
 {
-    if (!usable(b) || !name || !*name || !isfinite(speed) || !b->player.c.anim.set ||
-        b->player.c.hasEquip || b->plan->lease->input->equipment_key.size) return false;
-    Character *c=&b->player.c;Animator *a=&c->anim;
-    char flipped[132];
-    const char *selected=name;
-    const size_t n=strlen(name);
-    if (c->obj.flipped && n+4<sizeof flipped) {
-        memcpy(flipped,name,n);memcpy(flipped+n,"flip",5);
-        if (animFind(a->set,flipped)>=0)selected=flipped;
-    }
-    if (b->source_reenable_animation_messages && !b->source_animation_messages_enabled)
-        b->source_animation_messages_enabled=true;
-    int id=animFind(a->set,selected);
-    /* Scoped first-level clips must exist in actual retained authored
-     * animator. Native animatorPlay's string-based replay decision differs
-     * from source Animator2d.Play's numerical CurrentAnimationID. */
-    if (id<0) return false;
-    int old_id=a->anim,old_frame=a->frame;float old_delay=a->delay;
-    animatorSetAnim(a,id);
-    if (!usable(b)) return false;
-    if (keep) { animatorSetFrame(a,old_frame);a->delay=old_delay; }
-    else if (a->anim==old_id) animatorReplay(a);
-    if (!usable(b)) return false;
-    a->playSpeed=speed;return true;
+    return usable(b)&&b->common.initialized&&
+        marvel_stage01_common_actor_play(&b->common,name,keep,speed);
 }
 static bool anim_play(MarvelStage01DetachedBody *b,const char *key,bool keep)
 {

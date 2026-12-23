@@ -1,0 +1,176 @@
+# Apply after exact round5 RoomOwner draw/sound patches and product format source. Stock default version checks unchanged.
+--- a/experiments/marvel/room-exit-load-slots.h
++++ b/experiments/marvel/room-exit-load-slots.h
+@@ -5,6 +5,7 @@
+ #include <stddef.h>
+ #include <string.h>
+ #include "../../include/level_format.h"
++#include "marvel_stage01_product_level_format.h"
+ 
+ static inline size_t marvel_room_exit_mark_bytes(uint32_t payload_count)
+ {
+@@ -98,15 +99,16 @@
+ /* Decoded Level entry, for use before freeSets or the first room-table read.
+  * Checks only the tables needed for exit slot admission, not the rest of the
+  * Level, receipt origin, strings, payload values or successful enrollment. */
+-static inline bool marvel_room_exit_load_blob_slots(const void *decoded,
+-    size_t size, uint32_t native_room_limit, uint8_t *claimed, size_t claimed_size)
++static inline bool marvel_room_exit_load_blob_slots_version(const void *decoded,
++    size_t size, uint32_t native_room_limit, uint32_t expected_version, uint8_t *claimed, size_t claimed_size)
+ {
+     const uint8_t *blob = decoded;
+     if (!blob || size < sizeof(LvlHeader) ||
+         (uintptr_t)blob % _Alignof(LvlHeader) != 0 || !native_room_limit)
+         return false;
+     const LvlHeader *header = decoded;
+-    if (header->magic != LVL_MAGIC || header->version != LVL_VERSION ||
++    if (header->magic != LVL_MAGIC || header->version != expected_version ||
++        (expected_version!=LVL_VERSION&&expected_version!=LVL_VERSION_MARVEL) ||
+         header->roomCount > native_room_limit ||
+         !marvel_room_exit_table_span(blob, size, header->objectsOffset,
+             header->objectCount, sizeof(LvlObject), _Alignof(LvlObject)) ||
+@@ -116,6 +118,10 @@
+             header->roomExitCount, sizeof(LvlRoomExit), _Alignof(LvlRoomExit)))
+         return false;
+ 
++    if(expected_version==LVL_VERSION_MARVEL) {
++        MarvelProductLevelView profile;
++        if(!marvel_product_level_profile_parse(decoded,size,&profile))return false;
++    }
+     /* Protect the whole decoded artifact, including the header, the exit
+      * payloads and other bytes subsequent native consumers may trust. */
+     if (!marvel_room_exit_marks_disjoint(claimed, marvel_room_exit_mark_bytes(header->roomExitCount),
+@@ -130,6 +136,12 @@
+         header->roomCount, header->roomExitCount, claimed, claimed_size);
+ }
+ 
++/* Default remains the original stock16-only API. */
++static inline bool marvel_room_exit_load_blob_slots(const void *decoded,
++    size_t size,uint32_t native_room_limit,uint8_t *claimed,size_t claimed_size)
++{
++    return marvel_room_exit_load_blob_slots_version(decoded,size,native_room_limit,LVL_VERSION,claimed,claimed_size);
++}
+ typedef struct MarvelRoomExitPreparedLevel {
+     const char *selected_path; /* exact logical load key for the selected mode */
+     const void *decoded;       /* retained exact input to the authorized compressor */
+@@ -140,10 +152,10 @@
+  * transaction. Compare the actual readLevel result, never a second path
+  * read. This neither authenticates the expected record nor qualifies other
+  * Level tables; the product must establish both before allowing a load. */
+-static inline bool marvel_room_exit_match_packed_level(
++static inline bool marvel_room_exit_match_packed_level_version(
+     const MarvelRoomExitPreparedLevel *expected, const char *actual_path,
+     const void *actual_decoded, size_t actual_size, uint32_t native_room_limit,
+-    uint8_t *claimed, size_t claimed_size)
++    uint32_t expected_version,uint8_t *claimed, size_t claimed_size)
+ {
+     if (!expected || !expected->selected_path || !actual_path ||
+         !expected->selected_path[0] || strcmp(expected->selected_path, actual_path) ||
+@@ -166,7 +178,14 @@
+                                        strlen(actual_path) + 1)))
+         return false;
+ 
+-    return marvel_room_exit_load_blob_slots(actual_decoded, actual_size,
+-        native_room_limit, claimed, claimed_size);
++    return marvel_room_exit_load_blob_slots_version(actual_decoded, actual_size,
++        native_room_limit,expected_version,claimed, claimed_size);
++}
++static inline bool marvel_room_exit_match_packed_level(
++    const MarvelRoomExitPreparedLevel *expected,const char *actual_path,
++    const void *actual,size_t actual_size,uint32_t native_room_limit,uint8_t *claimed,size_t claimed_size)
++{
++    return marvel_room_exit_match_packed_level_version(expected,actual_path,actual,actual_size,
++        native_room_limit,LVL_VERSION,claimed,claimed_size);
+ }
+ #endif
+--- a/experiments/marvel/level-stage-retained-admission.h
++++ b/experiments/marvel/level-stage-retained-admission.h
+@@ -23,6 +23,7 @@
+     /* Initially zero. These borrow the actual Level allocation only. */
+     const void *admitted;
+     size_t admitted_size;
++    uint32_t expected_level_version; /* zero/default = stock16; opt-in product explicit */
+ } MarvelLevelStageAdmission;
+ 
+ /* One flat-address overlap check without computing either end address.
+@@ -89,8 +90,8 @@
+         !a->expected_room_count ||
+         a->expected_room_count > a->native_room_limit ||
+         !marvel_level_stage_attempt_storage_isolated(a, selected_path, actual, actual_size) ||
+-        !marvel_room_exit_match_packed_level(&a->expected_level, selected_path,
+-            actual, actual_size, a->native_room_limit, a->exit_claims,
++        !marvel_room_exit_match_packed_level_version(&a->expected_level, selected_path,
++            actual, actual_size, a->native_room_limit,a->expected_level_version?a->expected_level_version:LVL_VERSION, a->exit_claims,
+             a->exit_claims_size))
+         return false;
+ 
+@@ -134,7 +135,7 @@
+         return false;
+ 
+     const LvlHeader *header = actual_level;
+-    if (header->magic != LVL_MAGIC || header->version != LVL_VERSION ||
++    if (header->magic != LVL_MAGIC || header->version != (a->expected_level_version?a->expected_level_version:LVL_VERSION) ||
+         header->roomCount != a->expected_room_count ||
+         !marvel_room_exit_table_span(actual_level, level_size, header->roomsOffset,
+             header->roomCount, sizeof(LvlRoom), _Alignof(LvlRoom)))
+--- a/experiments/marvel/marvel_stage01_room_owner.c
++++ b/experiments/marvel/marvel_stage01_room_owner.c
+@@ -1,4 +1,5 @@
+ #include "marvel_stage01_room_owner.h"
++#include "marvel_stage01_product_level_format.h"
+ #include "marvel_stage01_native_scene_roles.h"
+ #include "marvel_stage01_native_sound_trigger.h"
+ #include "marvel_level01_admitted_camera.h"
+@@ -49,6 +50,7 @@
+     if (!p||!p->package||!p->selection_owner||!p->admission||
+         p->package->admission!=p->admission || !p->package->story ||
+         !p->admission->expected_rooms || p->admission->expected_room_count!=1 ||
++        p->admission->expected_level_version!=LVL_VERSION_MARVEL ||
+         p->admission->admitted || p->admission->admitted_size ||
+         !p->original || !p->catalog || p->catalog->staged || !p->catalog->objects ||
+         p->catalog->object_count>p->catalog->object_capacity ||
+@@ -89,13 +91,15 @@
+         return false;
+     const LvlHeader *h=bytes;
+     const uint8_t *b=bytes;
+-    if (h->magic!=LVL_MAGIC || h->version!=LVL_VERSION ||
++    MarvelProductLevelView profile;
++    if (!marvel_product_level_profile_parse(bytes,size,&profile)||
++        h->magic!=LVL_MAGIC || h->version!=LVL_VERSION_MARVEL ||
+         h->roomCount!=1 || h->survivalOffset || h->howToPlayCount ||
+         h->survivalPortalCount || h->objectCount>INT_MAX ||
+         h->stringsOffset>size)
+         return false;
+ #define TABLE(C,O,T) table_span(b,size,h->O,h->C,sizeof(T),_Alignof(T))
+-    return table_span(b,size,h->settingsOffset,1,sizeof(LvlSettings),_Alignof(LvlSettings)) &&
++    return h->settingsOffset==0 &&
+         TABLE(attackCount,attacksOffset,LvlAttack) &&
+         TABLE(objectCount,objectsOffset,LvlObject) &&
+         TABLE(enemyCount,enemiesOffset,LvlEnemy) &&
+@@ -144,7 +148,12 @@
+ static bool actor_join_plan(const MarvelStage01RoomPlan *p,
+                             const void *bytes,size_t size)
+ {
+-    if (!level_spans(bytes,size))
++    MarvelProductLevelView profile;
++    if (!level_spans(bytes,size)||!marvel_product_level_profile_parse(bytes,size,&profile)||
++        !marvel_product_level_match_source_stamp(&profile,MARVEL_PRODUCT_SOURCE_SCENE,p->original->scene_bytes.data,p->original->scene_bytes.size)||
++        !marvel_product_level_match_source_stamp(&profile,MARVEL_PRODUCT_SOURCE_PLAYFIELD,p->original->playfield_bytes.data,p->original->playfield_bytes.size)||
++        !marvel_product_level_match_source_stamp(&profile,MARVEL_PRODUCT_SOURCE_NATIVE_STAGE,p->admission->expected_rooms[0].bytes,p->admission->expected_rooms[0].size)||
++        profile.trailer->join_count!=p->join_count)
+         return false;
+     const LvlHeader *h=bytes;
+     const uint8_t *b=bytes;
+@@ -169,6 +178,12 @@
+             !memchr(row->name,0,sizeof row->name) || !memchr(row->type,0,sizeof row->type))
+             return false;
+         const MarvelStage01TypedActor *a=p->catalog->objects+j->source_ordinal;
++        const MarvelProductActorJoin *wire=profile.joins+i;
++        if(wire->source_ordinal!=j->source_ordinal||wire->emitted_index!=j->emitted_index||
++           wire->native_kind!=(uint32_t)j->native_kind||wire->packed_kind!=(uint32_t)j->packed_kind||
++           wire->packed_data!=j->packed_data||wire->field_count!=a->field_count||
++           wire->source_type!=(uint32_t)a->type||memcmp(wire->guid,j->source_guid.identity,16))return false;
++
+         if (!guid_equal(a->common.id,j->source_guid) ||
+             marvel_stage01_typed_actor(p->catalog,j->source_guid)!=a ||
+             !marvel_cooked_string_equals(a->common.name,row->name))

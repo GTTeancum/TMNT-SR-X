@@ -1,0 +1,91 @@
+#include "marvel_stage01_fx_init_preflight.h"
+#include "data.h"
+#include <stdlib.h>
+#include <string.h>
+
+static bool original(const char *key,uint8_t *storage,size_t capacity,
+    uint8_t *stream,size_t window,char *path,size_t path_capacity,MarvelCookedBytes *out)
+{
+    MarvelXboxOwnedFiles files={.compressed_limit=2u*1024u*1024u};
+    const MarvelCookedFileOps ops=marvel_xbox_owned_file_ops(&files);
+    return marvel_cooked_open_typed((MarvelCookedBytes){(const uint8_t*)key,strlen(key)},
+        &ops,path,path_capacity,storage,capacity,stream,window,out)==MARVEL_COOKED_CONTENT_OK;
+}
+bool marvel_stage01_fx_init_preflight(MarvelStage01FXInitPreflight *p,
+    MarvelStage01AttackPreflight *old,const MarvelStage01SourceAdmission *source,
+    uint64_t *serial,uint8_t *stream,size_t window,char *path,size_t path_capacity)
+{
+    static const char *const keys[]={"FX\\SlowFX","FX\\Webbed","FX\\CosmicHold"};
+    static const char *const actors[]={"Actor2d/FX/SlowFX","Actor2d/FX/Webbed","Actor2d/FX/CosmicHold"};
+    static const char *const animators[]={"Animations/FX/Status/Slowed/Slowed",
+        "Animations/FX/Status/Webbed/Webbed","Animations/FX/Status/Cosmic/Cosmic"};
+    if(!p || p->runtime || !old || !old->mounted || !source || !source->admitted ||
+        !old->original.mounted_exact || old->original.init_complete || !serial || *serial==UINT64_MAX)
+        return false;
+    const MarvelCookedBytes attacks=old->original.catalog.source;
+    const MarvelCookedBytes settings=source->visits[MARVEL_SOURCE_GAME].decoded;
+    if (!attacks.data || !attacks.size || old->original.settings_source.data!=settings.data ||
+        old->original.settings_source.size!=settings.size)
+        return false;
+    p->step=1;
+    size_t bundle_size=0;
+    const void *bundle=dataReadFile("manifest/AttackFX.mfxb",&bundle_size);
+    if(!bundle || !bundle_size) return false;
+    p->receipt=(MarvelCookedBytes){bundle,bundle_size};
+    for(unsigned i=0;i<3;++i) {
+        p->step=2+i;
+        if(!original(actors[i],p->actor_storage[i],sizeof p->actor_storage[i],stream,window,path,path_capacity,p->actor+i) ||
+            !original(animators[i],p->animator_storage[i],sizeof p->animator_storage[i],stream,window,path,path_capacity,p->animator+i))
+            return false;
+    }
+    /* Exact diagnostic source generation follows the actual retained
+     * original global read, independent of any Story context or selected
+     * StageData. Preserve same decoded pointers; no second source read. */
+    p->source_generation=++*serial;
+    p->step=5;
+    marvel_native_attack_owner_release(&old->original);
+    p->runtime=calloc(1,sizeof *p->runtime);
+    if(!p->runtime || !marvel_attack_fx_runtime_prepare(p->runtime,attacks,settings,p->receipt,p->source_generation,NULL))
+        return false;
+    for(unsigned i=0;i<3;++i) {
+        p->step=6+i;
+        if(!marvel_attack_fx_runtime_load(p->runtime,(MarvelCookedBytes){(const uint8_t*)keys[i],strlen(keys[i])},
+                p->actor[i],p->animator[i]))
+            return false;
+        dataDecodeFinish();
+        ++p->loaded_resources;
+    }
+    p->step=9;
+    const bool init=marvel_attack_fx_runtime_init(p->runtime);
+    p->registered_pools=(uint32_t)p->runtime->registered_count;
+    p->add_visits=(uint32_t)p->runtime->add_visits;
+    if(!init || p->registered_pools!=3 || p->add_visits!=43 ||
+        !marvel_attack_fx_runtime_still_live(p->runtime))
+        return false;
+    const MarvelNativeAttackOwner *mounted=marvel_attack_fx_runtime_attack_owner(p->runtime);
+    if(!mounted || mounted->catalog.source.data!=attacks.data || mounted->catalog.source.size!=attacks.size ||
+        mounted->settings_source.data!=settings.data || mounted->settings_source.size!=settings.size ||
+        mounted->list.count!=(int)old->exact_lineage_rows)
+        return false;
+    p->step=10;
+    for(unsigned k=0;k<3;++k) {
+        const MarvelStage01AttackFXPool *pool=p->runtime->registered[k];
+        if(!pool || !pool->persistent || !pool->pool_generation || !pool->members || !pool->bodies)
+            return false;
+        for(unsigned i=0;i<16;++i) {
+            const SceneObject *obj=pool->members[i];
+            const MarvelAttackFXRuntimeBody *body=&p->runtime->body[k][i];
+            if(!obj || obj!=&pool->bodies[i].obj || obj->kind!=OBJ_FX || !obj->pooled ||
+                !obj->initialized || obj->active || !obj->disposed ||
+                body->fx!=pool->bodies+i || !body->source_bound || !body->base.initialized ||
+                body->base.object!=obj || !body->base.typed_messages.gate)
+                return false;
+            for(unsigned a=0;a<=k;++a)for(unsigned b=0;b<(a==k?i:16u);++b)
+                if(p->runtime->registered[a]->members[b]==obj) return false;
+            ++p->detached_bodies;
+        }
+    }
+    p->init_live=p->detached_bodies==48;
+    if(p->init_live)p->step=11;
+    return p->init_live;
+}

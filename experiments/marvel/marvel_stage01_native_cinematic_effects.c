@@ -276,15 +276,17 @@ static bool replay(void *ctx,MarvelStage01Id id)
 {
     MarvelStage01NativeCinematicEffects *e=inner(ctx);
     Animator *a=animator(e,id);
-    if (!a||a->anim<0||a->anim>=a->set->hdr->animCount) return fail(e);
-    animatorReplay(a);return true;
+    if (!a||a->anim<0||a->anim>=a->set->hdr->animCount||!e->product->prepare_native_clip||
+        !e->product->prepare_native_clip(e->product->ctx,id,a,a->anim)) return fail(e);
+    animatorReplay(a);return !animatorMarvelMessageFault(a)||fail(e);
 }
 static bool select_animation(void *ctx,MarvelStage01Id id,int32_t selected)
 {
     MarvelStage01NativeCinematicEffects *e=inner(ctx);
     Animator *a=animator(e,id);
-    if (!a||selected<0||selected>=a->set->hdr->animCount) return fail(e);
-    animatorSetAnim(a,selected);return true;
+    if (!a||selected<0||selected>=a->set->hdr->animCount||!e->product->prepare_native_clip||
+        !e->product->prepare_native_clip(e->product->ctx,id,a,selected)) return fail(e);
+    animatorSetAnim(a,selected);return !animatorMarvelMessageFault(a)||fail(e);
 }
 static bool sound_info(void *ctx,MarvelCookedBytes key,bool *loop,int32_t *index)
 {
@@ -400,7 +402,7 @@ bool marvel_stage01_native_cinematic_effects_configure(
     if (!e||e->bound||e->failed||!casts||!casts->armed||casts->effects_ctx||!source||!source->accepted||
         !p||!in||!outer||!p->read_mode||!p->write_step_playing||!p->visit_base_reset||!p->visit_base_tick||!p->scene_ready||
         !p->set_actor_active||!p->send_cinematic_lock||!p->send_cinematic_unlock||
-        !p->resolve_native_animator||!p->native_animator_ready||!p->bind_typed_animation_id||
+        !p->resolve_native_animator||!p->native_animator_ready||!p->prepare_native_clip||!p->bind_typed_animation_id||
         !p->actor_play_animation||!p->set_animator_rgba||!p->sound_is_looped||!p->sound_index||
         !p->play_sound_id||!p->play_loop_index||!p->sound_is_playing||!p->play_music_id||
         !p->music_is_playing||!p->stop_music)

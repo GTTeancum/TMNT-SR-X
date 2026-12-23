@@ -1,0 +1,33 @@
+--- a/experiments/marvel/cooked_stage01_cinematic_bridge.h
++++ b/experiments/marvel/cooked_stage01_cinematic_bridge.h
+@@ -56,6 +56,8 @@
+ /* Each bridge corresponds to one actual initialized CutscenePlayer. Use
+  * this bridge OR the existing stage01_intro FSM/iterator, never both. */
+ bool marvel_ny_cut_player_reset(MarvelNYCutPlayerBridge *);
++/* Reached original CutscenePlayer.Start, distinct from idle/audio gate. */
++bool marvel_ny_cut_player_start(MarvelNYCutPlayerBridge *);
+ bool marvel_ny_cut_player_tick(MarvelNYCutPlayerBridge *,float dt);
+ 
+ typedef enum MarvelNYRoomIntroPhase {
+--- a/experiments/marvel/cooked_stage01_cinematic_bridge.c
++++ b/experiments/marvel/cooked_stage01_cinematic_bridge.c
+@@ -44,6 +44,19 @@
+     return o->set_background_black(o->ctx,actor)&&o->set_time(o->ctx,actor,0.f);
+ }
+ 
++bool marvel_ny_cut_player_start(MarvelNYCutPlayerBridge *b)
++{
++    MarvelNYCutPlayerView v;
++    if(!valid(b)||!b->reset_done||!read_player(b,&v))return false;
++    /* Original Start #19769 sets ForceNetworkSync and ChangeState(1)
++     * without the StateIdle audio admission check. The original first
++     * reached start is this program's one iterator; repeated start while
++     * already Playing does not create a second native iterator. */
++    if(v.phase==MARVEL_NY_CUT_PLAYER_PLAYING)
++        return b->outer->set_force_network_sync(b->outer->ctx,b->program->owner,v.authority&&v.network_host_synched)||cut_fail(b);
++    if(v.phase!=MARVEL_NY_CUT_PLAYER_IDLE||b->program->begun)return cut_fail(b);
++    return start_player(b,v)||cut_fail(b);
++}
+ bool marvel_ny_cut_player_reset(MarvelNYCutPlayerBridge *b)
+ {
+     if(!valid(b)) return false;

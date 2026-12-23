@@ -1,7 +1,70 @@
 diff --git a/source/game.c b/source/game.c
 --- a/source/game.c
 +++ b/source/game.c
-@@ -5461,6 +5461,71 @@
+@@ -252,6 +252,7 @@
+ typedef struct {
+ 	char    path[96];
+ 	char    file[160]; // (where it was read from: setFilePath's)
++	size_t bytes;    // actual bounded native data parser extent
+ 	AnimSet set;
+ 	bool    ok;
+ } DataSet;
+@@ -263,6 +264,7 @@
+ 	bool           ok;
+ } SheetSet;
+ 
++static bool gOriginalProductResourceScope;
+ static DataSet  gDataSets[MAX_DATA_SETS];
+ static int      gDataSetCount;
+ static SheetSet gSheetSets[MAX_SHEET_SETS];
+@@ -363,12 +365,30 @@
+ 	snprintf(out, size, "%s", path);
+ }
+ 
++static bool originalCanonicalAnimationKey(const char* path)
++{
++    static const char prefix[]="anim/Animations/";
++    if(!path||strncmp(path,prefix,sizeof prefix-1)||strlen(path)>=96)return false;
++    size_t n=strlen(path);
++    if(n<=sizeof prefix+3||strcmp(path+n-4,".anm")||strchr(path,'\\')||strchr(path,':'))return false;
++    const char* p=path;
++    while(*p) {
++        const char* q=strchr(p,'/');
++        size_t z=q?(size_t)(q-p):strlen(p);
++        if(!z||(z==1&&*p=='.')||(z==2&&!memcmp(p,"..",2)))return false;
++        if(!q)break;p=q+1;
++    }
++    return true;
++}
++
+ static const AnimSet* dataSet(const char* path)
+ {
++    if(gOriginalProductResourceScope&&!originalCanonicalAnimationKey(path))return NULL;
+ 	int slot = -1; // (a slot freeSets emptied, else a new one: the sets it kept stay where they are)
+ 	for (int i = 0; i < gDataSetCount; i++) {
+ 		if (!strcmp(gDataSets[i].path, path))
+-			return gDataSets[i].ok ? &gDataSets[i].set : NULL;
++			return gDataSets[i].ok && (!gOriginalProductResourceScope||
++			    (gDataSets[i].bytes&&!strcmp(gDataSets[i].file,path))) ? &gDataSets[i].set : NULL;
+ 		if (slot < 0 && !gDataSets[i].path[0])
+ 			slot = i;
+ 	}
+@@ -377,9 +397,14 @@
+ 	DataSet* d = &gDataSets[slot >= 0 ? slot : gDataSetCount++];
+ 	snprintf(d->path, sizeof(d->path), "%s", path);
+ 	setFilePath(path, d->file, sizeof(d->file));
++    d->bytes=0;
++    if(gOriginalProductResourceScope&&strcmp(d->file,path)) {
++        d->ok=false;return NULL; /* no stock LevelCopy alias for a canonical source key */
++    }
+ 	size_t size;
+ 	void* blob = dataReadFile(d->file, &size);
+ 	d->ok = blob && animDataParse(&d->set, blob, size); // (a failed parse frees the blob)
++    if(d->ok)d->bytes=size;
+ 	return d->ok ? &d->set : NULL;
+ }
+ 
+@@ -5499,6 +5524,105 @@
   * the legacy game loop, it never consults TMNT CharacterInfo/AttackList
   * files, default hero, fixed fonts/HUD/audio or story intro. It cannot run
   * without the original live source session and room owner. */
@@ -10,6 +73,40 @@ diff --git a/source/game.c b/source/game.c
 +static const GameRunProductLaunchView* gProductDrawLaunch;
 +static const GameRunProductSessionOps* gProductDrawSession;
 +static C3D_RenderTarget* gProductDrawTarget;
++static const GameRunProductLaunchView* gProductResourceLaunch;
++static const GameRunProductSessionOps* gProductResourceSession;
++static Scene* gProductResourceScene;
++
++bool gameProductAcquireOriginalAnimationView(void* nativeLevel,Scene* scene,
++    const GameRunProductOriginalAnimationRequest* r,GameRunProductOriginalAnimationView* out)
++{
++    if(!r||!out||!gOriginalProductResourceScope||!gProductResourceLaunch||!gProductResourceSession||
++       nativeLevel!=&gLevel||scene!=gProductResourceScene||scene!=&gScenes[0]||gRoomsLoaded!=1||
++       !gProductResourceSession->still_owns_launch(gProductResourceSession->ctx,gProductResourceLaunch)||
++       !originalCanonicalAnimationKey(r->canonical_key)||!r->qualify_original_request||
++       !r->verify_actual_native_art||!r->qualify_original_request(r->ctx,r->canonical_key,r->palette_row,
++            r->clip,r->variant))return false;
++    const AnimSet* data=dataSet(r->canonical_key);
++    if(!data||!data->hdr||r->clip>=data->hdr->animCount||r->variant>=data->hdr->variantCount||
++       r->palette_row<0||(data->hdr->paletteRows?(r->palette_row>=data->hdr->paletteRows):r->palette_row!=0))
++        return false;
++    const DataSet* retained=NULL;
++    for(int i=0;i<gDataSetCount;i++)if(gDataSets[i].ok&&data==&gDataSets[i].set){
++        if(retained)return false;retained=&gDataSets[i];
++    }
++    if(!retained||!retained->bytes||strcmp(retained->path,r->canonical_key)||
++       strcmp(retained->file,r->canonical_key))return false;
++    AnimSet* view=(AnimSet*)sheetSet(data,r->palette_row);
++    if(!view||view->blob!=data->blob||view->hdr!=data->hdr||
++       (data->hdr->paletteRows&&view->paletteRow!=r->palette_row)||
++       !animLoadRequiredVariantClip(view,r->clip,r->variant)||
++       !animRequiredVariantClipReady(view,r->clip,r->variant)||
++       !r->verify_actual_native_art(r->ctx,r->canonical_key,data->blob,retained->bytes,data,view))
++        return false;
++    *out=(GameRunProductOriginalAnimationView){data,view,data->blob,retained->bytes};
++    return true;
++}
++
 +
 +static bool productOriginalDrawContext(C3D_RenderTarget* top,const GameRunProductLaunchView* launch,
 +    void* nativeLevel,Scene* scene)
@@ -73,22 +170,42 @@ diff --git a/source/game.c b/source/game.c
  bool gameRunProductWithLevelAdmission(C3D_RenderTarget* top, GameStory* story,
      bool (*admitLevel)(void*, const char*, const void*, size_t), void* admitCtx,
      const GameRunProductLevelHooks* lifecycle,const GameRunProductSessionOps* session)
-@@ -5570,7 +5635,11 @@
+@@ -5575,7 +5699,7 @@
+     const LvlRoom* room=(const LvlRoom*)((const uint8_t*)blob+lh->roomsOffset);
+     if (strcmp(room->stagePath,stagePath)!=0 || !session->still_owns_launch(session->ctx,&launch))
+         goto retire;
+-    setLevelCopies(baseKey);
++    setLevelCopies(""); /* exact canonical original resources; no stock aliases */
+     globalsChanged=true;
+     gStory=true;
+     gDifficulty=launch.difficulty;
+@@ -5604,6 +5728,8 @@
+     scene->story=true;
+     /* Source owner supplies real room exits/pool binding. Never enable
+      * legacy gameSpawnPlayer or inferred TMNT party membership. */
++    gOriginalProductResourceScope=true;
++    gProductResourceLaunch=&launch;gProductResourceSession=session;gProductResourceScene=scene;
+     if (!lifecycle->prepare_adopted_room(admitCtx,blob,bytes,0,room->stagePath,stage,stageBytes,scene) ||
+         !session->still_owns_launch(session->ctx,&launch) ||
+         !levelLoadWithSettings(&gLevel,blob,true,gScenes,&launch.attacks,&failure,lifecycle,admitCtx,sourceSettings) ||
+@@ -5617,9 +5743,13 @@
      if (!lifecycle->publish_adopted(admitCtx,&gLevel,scene,blob,bytes) ||
          !session->still_owns_launch(session->ctx,&launch))
          goto retire;
-+    gProductDrawLaunch=&launch;
-+    gProductDrawSession=session;
-+    gProductDrawTarget=top;
++    gProductDrawLaunch=&launch;gProductDrawSession=session;gProductDrawTarget=top;
      success=session->run_original_session(session->ctx,top,&launch,&gLevel,scene,story);
 +    gProductDrawLaunch=NULL;gProductDrawSession=NULL;gProductDrawTarget=NULL;
  
  retire:
++    gOriginalProductResourceScope=false;
++    gProductResourceLaunch=NULL;gProductResourceSession=NULL;gProductResourceScene=NULL;
      if (decode) dataDecodeEnd();
+     if (selectionAttempted) lifecycle->revoke(admitCtx);
+     if (gRoomsLoaded) freeRooms();
 diff --git a/source/viewers.h b/source/viewers.h
 --- a/source/viewers.h
 +++ b/source/viewers.h
-@@ -135,6 +135,22 @@
+@@ -142,6 +142,42 @@
       * acquire/prepare refused after partial source-owner setup. */
      void (*release_original_launch)(void*, GameRunProductLaunchView*);
  } GameRunProductSessionOps;
@@ -107,6 +224,26 @@ diff --git a/source/viewers.h b/source/viewers.h
 +    struct Scene*,bool sourceLoading);
 +bool gameProductDrawOriginalStageFrame(C3D_RenderTarget*,const GameRunProductLaunchView*,void* nativeLevel,
 +    struct Scene*,const GameRunProductOriginalDrawFrame*);
++
++/* Exact native canonical product cache/view acquisition. Actual artifact
++ * owner qualifies the source request before native read, then verifies
++ * actual native parsed raw bytes and texture-backed view. No stock copies. */
++typedef struct {
++    void* ctx;
++    const char* canonical_key;
++    int palette_row;
++    unsigned clip,variant;
++    bool (*qualify_original_request)(void*,const char*,int,unsigned,unsigned);
++    bool (*verify_actual_native_art)(void*,const char*,const void*,size_t,const void*,const void*);
++} GameRunProductOriginalAnimationRequest;
++typedef struct {
++    const void* native_data;
++    void* native_view;
++    const void* actual_blob;
++    size_t bytes;
++} GameRunProductOriginalAnimationView;
++bool gameProductAcquireOriginalAnimationView(void* nativeLevel,struct Scene*,
++    const GameRunProductOriginalAnimationRequest*,GameRunProductOriginalAnimationView*);
 +
  bool gameRunProductWithLevelAdmission(C3D_RenderTarget*, GameStory*,
      bool (*)(void*, const char*, const void*, size_t), void*,
