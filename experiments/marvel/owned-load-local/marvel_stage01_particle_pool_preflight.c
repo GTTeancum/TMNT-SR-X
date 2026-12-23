@@ -32,7 +32,7 @@ bool marvel_stage01_particle_pool_preflight(MarvelStage01ParticlePoolPreflight *
     if(!original("Actor2d/FX/SpawnBin",p->spawn_storage,sizeof p->spawn_storage,stream,window,path,path_capacity,&p->spawn_bin))return false;
     p->source_generation=++*serial;
     p->owner=calloc(1,sizeof *p->owner);
-    if(!p->owner||!marvel_particle_runtime_prepare(p->owner,p->receipt,p->source_generation,NULL,NULL))return false;
+    if(!p->owner||!marvel_particle_runtime_prepare(p->owner,p->receipt,p->source_generation,p->scene_authority,p->owns_scene_source))return false;
     for(unsigned i=0;i<3;++i){
         p->step=6+i;
         if(!marvel_particle_runtime_load_animator(p->owner,key(animators[i]),p->animators[i]))return false;

@@ -5,12 +5,21 @@
 typedef enum MarvelNYNativeContextKind {
     MARVEL_NY_NATIVE_CHARACTER_SELECT,
     MARVEL_NY_NATIVE_ILLUSTRATION,
-    MARVEL_NY_NATIVE_STAGE
+    MARVEL_NY_NATIVE_STAGE,
+    MARVEL_NY_NATIVE_MAIN_MENU,
+    MARVEL_NY_NATIVE_MISSION_SELECT
 } MarvelNYNativeContextKind;
 typedef struct MarvelNYNativeCurrentContext {
     MarvelNYNativeContextKind kind;
     MarvelStage01Id actual_context;
 } MarvelNYNativeCurrentContext;
+typedef struct MarvelNYNativeFrontendSwitch {
+    MarvelNYNativeContextKind target;
+    MarvelStage01Id source_context,source_visit;
+    float duration;
+    uint8_t rgba[4];
+    bool transition_flag,fade_out_music;
+} MarvelNYNativeFrontendSwitch;
 typedef struct MarvelNYNativeContextOps {
     void *ctx;
     /* Real current native product/frontend registry, not a queued ID. */
@@ -28,6 +37,11 @@ typedef struct MarvelNYNativeContextOps {
      * (illustration or Stage launch) once, never a queued-only callback. */
     bool (*reached_entry)(void *,MarvelNYNativeContextKind,MarvelStage01Id ticket,
         MarvelStage01Id actual_context);
+    /* Actual reached original MainMenu/Story or MissionSelect launch visit.
+     * Recheck the retained source switch and pending native ticket at the
+     * black-frame edge. No inferred switch from arbitrary button state. */
+    bool (*owns_frontend_switch)(void *,const MarvelNYNativeCurrentContext *,
+        const MarvelNYNativeFrontendSwitch *,MarvelStage01Id pending_ticket);
 } MarvelNYNativeContextOps;
 typedef struct MarvelNYNativeContextOwner {
     const MarvelNYNativeContextOps *ops;
@@ -36,7 +50,9 @@ typedef struct MarvelNYNativeContextOwner {
     MarvelNYNativeCurrentContext current;
     MarvelStage01Id entered_ticket,pending_ticket;
     MarvelNYNativeContextKind pending_target;
-    bool pending,live,failed,ticking;
+    MarvelNYNativeFrontendSwitch pending_frontend;
+    MarvelStage01Id last_frontend_visit;
+    bool pending,pending_is_frontend,live,failed,ticking;
 } MarvelNYNativeContextOwner;
 
 /* Attach only to actual registered current CharacterSelect context in
@@ -49,6 +65,10 @@ bool marvel_ny_native_context_attach(MarvelNYNativeContextOwner *,
  * native fade transaction, never an entered-context claim. */
 bool marvel_ny_native_context_request(MarvelNYNativeContextOwner *,
     const MarvelNYStorySwitch *,MarvelStage01Id *);
+/* Real normal Story frontend path only: MainMenu accepted source prompt
+ * -> MissionSelect -> current StageData -> CharacterSelect. */
+bool marvel_ny_native_context_request_frontend(MarvelNYNativeContextOwner *,
+    const MarvelNYNativeFrontendSwitch *,MarvelStage01Id *);
 bool marvel_ny_native_context_owns(const MarvelNYNativeContextOwner *,
     MarvelNYStoryContext,MarvelStage01Id ticket,MarvelStage01Id context);
 /* Tick at actual native ContextManager pre-visit, using actual frame dt,

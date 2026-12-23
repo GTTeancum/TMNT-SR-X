@@ -1,0 +1,218 @@
+#include "marvel_stage01_product_common_owner.h"
+#include <string.h>
+static bool span(MarvelCookedBytes a,MarvelCookedBytes b){return a.data&&a.data==b.data&&a.size&&a.size==b.size;}
+static bool fail(MarvelStage01ProductCommonOwner*o,const SceneObject*a,const char*why)
+{
+    if(o&&!o->failed){o->failed=true;o->common.failed=true;
+        if(o->hooks&&o->hooks->fault)o->hooks->fault(o->hooks->ctx,a,why);}
+    return false;
+}
+static bool current(const MarvelStage01ProductCommonOwner*o,MarvelNYNativeCurrentContext*out)
+{
+    const MarvelNYNativeContextOwner*c=o?o->contexts:NULL;
+    return c&&c->live&&!c->failed&&c->story==o->catalog->story&&c->ops&&c->ops->read_active&&
+        c->ops->read_active(c->ops->ctx,out)&&out->actual_context&&out->actual_context==c->current.actual_context&&
+        out->kind==c->current.kind;
+}
+bool marvel_stage01_product_common_owns_globals(void*u,MarvelCookedBytes engine,MarvelCookedBytes game,uint64_t gen)
+{
+    MarvelStage01ProductCommonOwner*o=u;
+    const MarvelStageDataCatalogOwner*c=o?o->catalog:NULL;
+    const MarvelNYStoryStartup*s=c?c->story:NULL;
+    if(!o||o->failed||!c||!c->live||c->generation!=o->catalog_generation||!s||
+       s->phase==MARVEL_NY_STORY_EMPTY||s->phase==MARVEL_NY_STORY_FAILED||
+       s->global_status!=MARVEL_GAME_SETTINGS_OK||s->stage_status!=MARVEL_STAGE_LIST_OK||
+       !span(c->source,s->globals.stages)||gen!=o->source_generation||
+       !span(engine,s->globals.engine_source)||!span(game,s->globals.game_source))return false;
+    return true;
+}
+static bool room_live(const MarvelStage01ProductCommonOwner*o,MarvelNYNativeCurrentContext*current_context)
+{
+    MarvelStageDataLiveSelection v;
+    const MarvelStage01RoomOwner*r=o?o->room:NULL;
+    return r&&r->scene&&r->scene_id&&r->room_generation&&!r->failed&&
+        r->phase>=MARVEL_STAGE01_ROOM_STAGED&&r->phase<=MARVEL_STAGE01_ROOM_PUBLISHED&&
+        r->plan&&r->plan->original&&r->plan->catalog&&
+        span(r->plan->catalog->accepted_scene,r->plan->original->scene_bytes)&&
+        marvel_stage_data_read_live_selection(o->catalog,&v)&&v.original_story_handoff&&
+        r->selection.stage_data==v.stage_data&&r->selection.catalog_generation==v.catalog_generation&&
+        current(o,current_context)&&current_context->kind==MARVEL_NY_NATIVE_STAGE&&
+        current_context->actual_context==v.stage_context&&
+        marvel_ny_native_context_owns(o->contexts,MARVEL_NY_STORY_STAGE,v.stage_ticket,v.stage_context);
+}
+bool marvel_stage01_product_common_read_context(void*u,MarvelCommonContext*out)
+{
+    MarvelStage01ProductCommonOwner*o=u;MarvelNYNativeCurrentContext c;
+    MarvelProductEngineFlags f;
+    if(!o||!o->prepared||!out||o->failed||!current(o,&c)||!o->hooks->read_engine_flags||
+       !o->hooks->read_engine_flags(o->hooks->ctx,&f)||f.context!=c.actual_context||
+       f.editor||f.network_connected)return false; /* scoped actual local retail product, no guessed flags */
+    const MarvelNYStoryGlobals*g=&o->catalog->story->globals;
+    if(!marvel_stage01_product_common_owns_globals(o,g->engine_source,g->game_source,o->source_generation))return false;
+    bool is3d=g->engine.default_3d_scenes;uint64_t generation=0;
+    if(o->active) {
+        if(!room_live(o,&c)||o->active!=o->room->scene||!o->room->plan->original->has_collision||
+            o->room->prepared.native_scene!=o->active)return false;
+        is3d=o->room->plan->original->playfield.is_3d;generation=o->room->room_generation;
+    }
+    /* Wave typed animator uses this actual source Loading observation for
+     * original audio-only gate. Root owns native transition, not a guessed fade. */
+    if(gContextLoading!=f.loading)return false;
+    *out=(MarvelCommonContext){.active_scene=o->active,.source_generation=o->source_generation,.room_generation=generation,
+        .editor=f.editor,.network_connected=f.network_connected,.scene_is3d=is3d,.scene_messages_disabled=o->messages_disabled,
+        .collision_invalidation_disabled=o->collision_invalidation_disabled};
+    return true;
+}
+bool marvel_stage01_product_common_read_active(void*u,MarvelStage01Id*out)
+{
+    MarvelStage01ProductCommonOwner*o=u;MarvelCommonContext c;
+    if(!out||!marvel_stage01_product_common_read_context(o,&c))return false;
+    *out=c.active_scene?o->room->scene_id:0;return true;
+}
+static bool actor(const MarvelStage01ProductCommonOwner*o,const MarvelStage01CommonRuntimeActor*a)
+{
+    /* Caller address must first be a real stable common owner entry.
+     * Common owns_actual_actor revalidates actual immutable source/lease,
+     * independent native allocation, and native membership if admitted. */
+    if(!o||!o->prepared||o->failed||!a)return false;
+    bool found=false;for(size_t i=0;i<o->common.capacity;i++)if(o->common.actors+i==a){found=true;break;}
+    return found&&a->registered&&a->runtime==&o->common&&a->common&&a->character&&
+        a->common_ops.owns_actual_actor&&a->common_ops.owns_actual_actor(a->common_ops.ctx,a->common);
+}
+static bool link(void*u,MarvelStage01CommonRuntimeActor*a,int32_t id)
+{
+    MarvelStage01ProductCommonOwner*o=u;
+    if(!actor(o,a)||id<0||o->link_count>=o->link_capacity||o->link_serial==UINT64_MAX)return false;
+    if(a->hero&&(id==15||id==16||id==30)){
+        if(!o->cinematics||!marvel_stage01_cinematic_link_player_message(o->cinematics,&a->hero->player,id))return false;
+    }
+    o->links[o->link_count++]=(MarvelProductCommonLink){a,a->allocation_generation,a->source_generation,++o->link_serial,id};
+    return true;
+}
+bool marvel_stage01_product_common_unlink_actor(MarvelStage01ProductCommonOwner*o,MarvelStage01CommonRuntimeActor*a)
+{
+    if(!actor(o,a))return false;
+    bool cinema=false;
+    for(size_t i=0;i<o->link_count;i++)if(o->links[i].actor==a&&o->links[i].allocation==a->allocation_generation&&
+        (o->links[i].message==15||o->links[i].message==16||o->links[i].message==30))cinema=true;
+    if(a->hero&&cinema&&(!o->cinematics||!marvel_stage01_cinematic_unlink_receiver(o->cinematics,&a->hero->player)))return false;
+    /* Original UnlinkAll loops every channel; Unlink removes every
+     * occurrence. Common array preserves per-channel relative order. */
+    for(size_t i=o->link_count;i-->0;)if(o->links[i].actor==a&&o->links[i].allocation==a->allocation_generation){
+        memmove(o->links+i,o->links+i+1,(o->link_count-i-1)*sizeof *o->links);--o->link_count;
+    }
+    a->source_messages_linked=false;return true;
+}
+static bool clear_link(void*u,MarvelStage01CommonRuntimeActor*a,SceneObject*parent)
+{
+    MarvelStage01ProductCommonOwner*o=u;
+    return actor(o,a)&&parent&&a->character->obj.link==parent&&
+        o->hooks->clear_source_parent_child&&o->hooks->clear_source_parent_child(o->hooks->ctx,a,parent);
+}
+static bool msg_can(void*u,const MarvelStage01CommonRuntimeActor*a,const Animator*n,const AnimSet*s,uint32_t k,int32_t t,const char*d)
+{
+    MarvelStage01ProductCommonOwner*o=u;
+    return actor(o,a)&&n&&s&&d&&o->hooks->animation_can&&o->hooks->animation_deliver&&
+        o->hooks->animation_can(o->hooks->ctx,a,n,s,k,t,d);
+}
+static bool msg_deliver(void*u,MarvelStage01CommonRuntimeActor*a,const Animator*n,const AnimSet*s,uint32_t k,int32_t t,const char*d)
+{
+    MarvelStage01ProductCommonOwner*o=u;
+    return msg_can(u,a,n,s,k,t,d)&&o->hooks->animation_deliver(o->hooks->ctx,a,n,s,k,t,d);
+}
+static bool anim_finished(void*u,MarvelStage01CommonRuntimeActor*a,const Animator*n)
+{
+    /* ParisEngine AnimatedGameObject.AnimationFinished #17800 is ret;
+     * concrete Stage01 enemy/Breakable and selected Nova/Web/Spider have
+     * no override (actual MethodDef inventory). */
+    return actor(u,a)&&n==&a->character->anim;
+}
+static void fault(void*u,const SceneObject*a,const char*why){(void)fail(u,a,why);}
+bool marvel_stage01_product_common_prepare(MarvelStage01ProductCommonOwner*o,const MarvelStageDataCatalogOwner*c,
+    const MarvelNYNativeContextOwner*n,const MarvelProductCommonHooks*h,MarvelAttackFXRuntime*fx,
+    MarvelParticleRuntimeOwner*p,MarvelRetainedAnimOwner*anim,MarvelStage01CommonRuntimeActor*actors,size_t capacity,
+    uint64_t*serial,MarvelProductCommonLink*links,size_t link_cap)
+{
+    const MarvelNativeAttackOwner*attack=marvel_attack_fx_runtime_attack_owner(fx);
+    if(!o||o->prepared||!c||!n||!h||!h->read_engine_flags||!attack||!links||!link_cap||!c->story||!c->live||
+       !span(attack->settings_source,c->story->globals.game_source))return false;
+    *o=(MarvelStage01ProductCommonOwner){.catalog=c,.contexts=n,.hooks=h,.links=links,.link_capacity=link_cap,
+        .source_generation=attack->source_generation,.catalog_generation=c->generation};
+    o->common_ops=(MarvelCommonRuntimeOps){.ctx=o,.owns_global_source=marvel_stage01_product_common_owns_globals,
+        .read_context=marvel_stage01_product_common_read_context,.link_original_message=link,.clear_original_link=clear_link,
+        .source_message_can=msg_can,.source_message_deliver=msg_deliver,.source_animation_finished=anim_finished,.fault=fault};
+    if(!marvel_stage01_common_runtime_prepare(&o->common,&o->common_ops,fx,p,anim,
+          c->story->globals.engine_source,o->source_generation,actors,capacity,serial))return fail(o,NULL,"original common global owner");
+    o->prepared=true;return true;
+}
+bool marvel_stage01_product_common_attach_room(MarvelStage01ProductCommonOwner*o,MarvelStage01RoomOwner*r,MarvelStage01CinematicBus*b)
+{
+    if(!o||!o->prepared||o->failed||o->room||!r||!b||b->room!=r)return false;
+    o->room=r;o->cinematics=b;MarvelNYNativeCurrentContext c;
+    if(!room_live(o,&c)||!marvel_stage01_common_runtime_attach_room(&o->common,r))return fail(o,NULL,"original room/common context");
+    return true;
+}
+bool marvel_stage01_product_common_phase(MarvelStage01ProductCommonOwner*o,MarvelStage01RoomOwner*r,MarvelStage01RoomSourcePhase p)
+{
+    MarvelNYNativeCurrentContext c;
+    if(!o||o->room!=r||!room_live(o,&c)||r->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED)return false;
+    switch(p){
+    case MARVEL_ROOM_INIT_OPEN_ACTIVE_CONTEXT: /* Scene2d.Init #static active store */
+        if(o->active||o->active_scene_stores)return false;
+        o->active=r->scene;o->active_scene_stores=1;return true;
+    case MARVEL_ROOM_RESET_SCENE_FLAGS_AND_CACHE:
+        if(o->active!=r->scene||o->active_scene_stores!=1)return false;
+        o->messages_disabled=false;return true; /* actual original setter */
+    case MARVEL_ROOM_RESET_ACTIVE_SCENE_AND_REGISTRY:
+        if(o->active!=r->scene||o->active_scene_stores!=1)return false;
+        o->active=r->scene;o->active_scene_stores=2;return true;
+    default:return false; /* only reached source operations owned here, no fake other phase */
+    }
+}
+bool marvel_stage01_product_common_pool_begin(MarvelStage01ProductCommonOwner*o,bool global,MarvelProductPoolScope*s)
+{
+    MarvelNYNativeCurrentContext c;MarvelProductEngineFlags f;
+    if(!o||!s||s->entered||!o->hooks->set_use_global_content||!current(o,&c)||
+       !o->hooks->read_engine_flags(o->hooks->ctx,&f)||f.context!=c.actual_context)return false;
+    *s=(MarvelProductPoolScope){o->collision_invalidation_disabled,f.use_global_content,true};
+    o->collision_invalidation_disabled=true;
+    return o->hooks->set_use_global_content(o->hooks->ctx,global);
+}
+bool marvel_stage01_product_common_pool_end(MarvelStage01ProductCommonOwner*o,MarvelProductPoolScope*s)
+{
+    if(!o||!s||!s->entered||!o->hooks->set_use_global_content||
+       !o->hooks->set_use_global_content(o->hooks->ctx,s->old_global))return false;
+    o->collision_invalidation_disabled=s->old_invalid;s->entered=false;return true;
+}
+bool marvel_stage01_product_common_disable_anim_messages(MarvelStage01ProductCommonOwner*o,Scene*s,bool value)
+{
+    MarvelCommonContext c;if(!marvel_stage01_product_common_read_context(o,&c)||!s||s!=c.active_scene)return false;
+    o->messages_disabled=value;return true;
+}
+bool marvel_stage01_product_common_send(MarvelStage01ProductCommonOwner*o,SceneObject*sender,int32_t id,const void*p)
+{
+    MarvelCommonContext c;if(!marvel_stage01_product_common_read_context(o,&c)||id<0||id==15||id==16||id==30||
+       !o->hooks->class_message||!o->hooks->message_context||!o->hooks->message_game_info||!o->hooks->message_achievement)return false;
+    if(!o->hooks->owns_complete_common_channel||!o->hooks->owns_complete_common_channel(o->hooks->ctx,id))return false;
+    size_t count=0;
+    for(size_t i=0;i<o->link_count;i++)if(o->links[i].message==id)++count;
+    /* Original #13792 takes initial per-channel Count-1 then indexes
+     * the current mutable list at each reached index in reverse order.
+     * If a callback removes too many earlier entries source would throw;
+     * fail closed rather than change ordering or pretend completion. */
+    for(size_t idx=count;idx-->0;){
+        const MarvelProductCommonLink*entry=NULL;size_t at=0;
+        for(size_t i=0;i<o->link_count;i++)if(o->links[i].message==id&&at++==idx){entry=o->links+i;break;}
+        if(!entry)return fail(o,sender,"original MessageSystem index invalidated");
+        const MarvelProductCommonLink l=*entry;
+        if(!actor(o,l.actor)||l.actor->allocation_generation!=l.allocation||l.actor->source_generation!=l.source_generation)return fail(o,sender,"stale source message receiver");
+        Character*a=l.actor->character;
+        if(!l.actor->common->animated.has_focus||a->obj.disposed)continue;
+        const Scene*sender_scene=NULL;
+        if(sender&&(!o->hooks->sender_scene||!o->hooks->sender_scene(o->hooks->ctx,sender,&sender_scene)))return false;
+        if(sender&&sender_scene!=a->scene)continue; /* source GameObject2d.ShouldProcessMessage */
+        if(!o->hooks->class_message(o->hooks->ctx,l.actor,sender,id,p))return fail(o,&a->obj,"original source class message receiver");
+    }
+    return o->hooks->message_context(o->hooks->ctx,sender,id,p)&&
+        o->hooks->message_game_info(o->hooks->ctx,sender,id,p)&&o->hooks->message_achievement(o->hooks->ctx,sender,id,p);
+}

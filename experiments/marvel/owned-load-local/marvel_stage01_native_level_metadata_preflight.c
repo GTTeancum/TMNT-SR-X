@@ -111,6 +111,11 @@ static bool visit(void *opaque,const char *key,const void *bytes,size_t extent)
             bytes,extent,p->visual_serial,p->approved_visual_sha,p->approved_art_sha))return false;
     p->step=8;
 #endif
+#ifdef MARVEL_DIRECT_PARTICLE_GATE_BUILD
+    if(!p->direct_particle||!p->particle_pool||!marvel_stage01_direct_particle_preflight(p->direct_particle,p->particle_pool,
+        p->source,p->catalog,&v,bytes,extent,p->particle_serial))return false;
+    p->step=9;
+#endif
     p->accepted=true;
     return true;
 }

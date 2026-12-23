@@ -152,7 +152,8 @@ static bool inv_game(void*u,SceneObject*o)
 {
     MarvelStage01CommonRuntimeActor*e=u;MarvelCommonContext c;
     if(!source_owned(e)||o!=&e->character->obj||!src_context(u,&c)||!c.active_scene)return false;
-    sceneInvalidate(c.active_scene,o);return true;
+    if(!c.collision_invalidation_disabled)sceneInvalidate(c.active_scene,o);
+    return true;
 }
 static bool inv_body(void*u,MarvelStage01NativeCommonActor*a)
 {
@@ -359,8 +360,13 @@ static bool component_visit(void*u,MarvelStage01NativeCommonActor*a,const void*p
 {
     MarvelStage01CommonRuntimeActor*e=u;
     if(!owns_actor(u,a)||p==&e->character->overlay)return false;
-    for(size_t i=0;i<e->component_count;i++)if(e->components[i]==p)
+    for(size_t i=0;i<e->component_count;i++)if(e->components[i]==p){
+        if(e->hero) {
+            const MarvelStage01NativeBodySourceOps*s=e->hero->plan->source;
+            return s->component_visit&&s->component_visit(s->ctx,e->hero,p,k,dt);
+        }
         return e->class_ops&&e->class_ops->visit_component&&e->class_ops->visit_component(e->class_ops->ctx,e,p,k,dt);
+    }
     return false;
 }
 static bool pool(void*u,MarvelStage01NativeCommonActor*a,MarvelCookedBytes k,int32_t n,bool persistent)
@@ -469,6 +475,8 @@ static bool visit(void*u,MarvelStage01NativeCommonActor*a,MarvelStage01CommonVis
     case MARVEL_COMMON_UPDATE_REINFORCED_ARMOR:if(a->reinforced_max_hp<=0)return true;break;
     case MARVEL_COMMON_SOURCE_PAUSED_OVERLAYS:
         if(!e->component_count||(e->component_count==1&&e->components[0]==&c->overlay))return true;
+        if(e->hero){const MarvelStage01NativeBodySourceOps*s=e->hero->plan->source;
+            return s->component_pause&&s->component_pause(s->ctx,e->hero,flag);}
         break;
     case MARVEL_COMMON_SOURCE_GRAB_TARGET_CLEAR:if(!c->grabTarget&&!c->grabInstigator)return true;break;
     case MARVEL_COMMON_SOURCE_SYNC_TARGET_CLEAR:if(!c->syncedReactionTarget&&!c->syncedReactionInstigator)return true;break;

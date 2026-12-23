@@ -23,7 +23,7 @@ typedef struct MarvelFrontendMenu {
     size_t capacity,field_capacity,count,field_count,roots;
 } MarvelFrontendMenu;
 /* Exact all concrete source controls present in original MainMenu,
- * CharacterSelect, CharacterSelectPanel and Cutscene assets. Positional
+ * CharacterSelect, CharacterSelectPanel, MissionSelect, MissionSelectItem, Popup, SpeechBubble and Cutscene assets. Positional
  * typed read of each bounded source object and payload through exact EOF;
  * retains all derived fields and authored parent order. Does not
  * instantiate UI/menu renderer or resolve content dependencies. */

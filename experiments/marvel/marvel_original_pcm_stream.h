@@ -21,7 +21,10 @@ typedef struct MarvelOriginalPcmOps {
      * bounded integrity verification on this exact opened file. This is
      * separate from source event selection/timeline/loop authority. */
     bool (*verify_actual_file)(void*,const MarvelOriginalPcmProof*,FILE*);
-    bool (*owns_channel)(void*,uint64_t,int); /* actual audio manager voice lease */
+    bool (*owns_channel)(void*,uint64_t,int);
+    /* Optional exact source property controller; called only after raw
+     * source file integrity/geometry verification and before queue. */
+    bool (*transform_pcm)(void*,const MarvelOriginalPcmProof*,uint32_t,uint8_t*,uint32_t,unsigned); /* actual audio manager voice lease */
 } MarvelOriginalPcmOps;
 typedef struct MarvelOriginalPcmBlock {
     ndspWaveBuf native;

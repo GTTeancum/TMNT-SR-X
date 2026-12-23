@@ -48,6 +48,14 @@ if [[ ${MARVEL_VISUAL_PACKAGE_GATE:-0} == 1 ]]; then
     echo "Provide independently approved exact private MVIS and MART SHA256 values" >&2; exit 2; }
   build="$exp/build-particle-visual-gate"
 fi
+if [[ ${MARVEL_DIRECT_PARTICLE_GATE:-0} == 1 ]]; then
+  [[ ${MARVEL_VISUAL_PACKAGE_GATE:-0} == 1 ]] || { echo "Direct Particle class gate requires paired visual metadata and source resources" >&2; exit 2; }
+  build="$exp/build-direct-particle-gate"
+fi
+if [[ ${MARVEL_BASIC_SHELL_GATE:-0} == 1 ]]; then
+  [[ ${MARVEL_DIRECT_PARTICLE_GATE:-0} == 1 ]] || { echo "Basic native source shell gate requires exact original direct class and visual metadata proofs" >&2; exit 2; }
+  build="$exp/build-basic-shell-gate"
+fi
 mkdir -p "$build"
 TMPDIR="$build" python3 "$x/tools/prepare.py" --root "$root" --stage "$build/stage" --local-coop
 grep -Fxq 'TMNT-RS-X staged engine local co-op' "$build/stage/.tmnt-xbox-stage"
@@ -76,15 +84,24 @@ product_tree="$build/stage"
 prodroot="$product_tree/experiments/marvel"
 mkdir -p "$prodroot"
 cp "$exp/../"*.c "$exp/../"*.h "$prodroot/"
+# The copied owned-load API is the canonical diagnostic authority superset.
+# Only the private staged duplicate header is removed, never repo sources.
+for duplicate in cooked_content_source.h marvel_stage01_source_admission.h; do
+  if [[ -f "$exp/$duplicate" && -f "$prodroot/$duplicate" ]]; then rm "$prodroot/$duplicate"; fi
+done
 if [[ ${MARVEL_FX_INIT_GATE:-0} == 1 ]]; then
   patch --batch --fuzz=0 --forward -p1 -d "$product_tree" < "$exp/../stage01-story-retained-global-source.opt-in.patch"
   patch --batch --fuzz=0 --forward -p1 -d "$product_tree" < "$exp/../stage01-engine-shared-source-visitor.opt-in.patch"
 fi
 patch --batch --fuzz=0 --forward -p1 -d "$product_tree" < "$exp/../stage01-intro-active-room.opt-in.patch"
+if [[ ${MARVEL_DIRECT_PARTICLE_GATE:-0} == 1 ]]; then
+  patch --batch --fuzz=0 --forward -p1 -d "$product_tree" < "$exp/../typed-catalog-retained-row-tail.opt-in.patch"
+fi
 # Apply actual native v4 Animator hunks; host packer changes do not belong
 # in an executable staging tree (already used to produce the verified pack).
 sed '/^diff --git a\/tools\/pack_anims.py /,$d' "$exp/../animator-v4-authored-messages-loop.opt-in.patch" > "$build/animator-native-only.patch"
 patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$build/animator-native-only.patch"
+patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../stage01-native-anim-retained-extent.opt-in.patch"
 if [[ ${MARVEL_PARTICLE_POOL_GATE:-0} == 1 ]]; then
   for k in stage01-original-runtime-disposition-gate stage01-original-wave-actor-dispatch stage01-original-scene-frame-dispatch; do
     patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../$k.opt-in.patch"
@@ -95,6 +112,9 @@ if [[ ${MARVEL_PARTICLE_POOL_GATE:-0} == 1 ]]; then
   patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../level01-original-basic-flat-draw.opt-in.patch"
   patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../level01-product-original-stage-render.opt-in.patch"
   patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../particle-original-eager-lifecycle.opt-in.patch"
+fi
+if [[ ${MARVEL_BASIC_SHELL_GATE:-0} == 1 ]]; then
+  patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../stage01-original-basic-preinit-shell.opt-in.patch"
 fi
 # The real native loader resolves the exact canonical converted Marvel
 # resource keys under its own read-only disc root, not stock TMNT data.
@@ -147,6 +167,8 @@ if [[ ${MARVEL_PARTICLE_POOL_GATE:-0} == 1 ]]; then flags+=(-DMARVEL_PARTICLE_PO
 if [[ ${MARVEL_VISUAL_PACKAGE_GATE:-0} == 1 ]]; then
   flags+=(-DMARVEL_VISUAL_PACKAGE_GATE_BUILD "-DMARVEL_VISUAL_MVIS_SHA256_HEX=\"$MARVEL_VISUAL_MVIS_SHA256_HEX\"" "-DMARVEL_VISUAL_MART_SHA256_HEX=\"$MARVEL_VISUAL_MART_SHA256_HEX\"")
 fi
+if [[ ${MARVEL_DIRECT_PARTICLE_GATE:-0} == 1 ]]; then flags+=(-DMARVEL_DIRECT_PARTICLE_GATE_BUILD); fi
+if [[ ${MARVEL_BASIC_SHELL_GATE:-0} == 1 ]]; then flags+=(-DMARVEL_BASIC_SHELL_GATE_BUILD); fi
 coop_usb_include=()
 if grep -Fxq 'TMNT-RS-X staged engine local co-op' "$stage/.tmnt-xbox-stage"; then
   flags+=(-DTMNX_LOCAL_COOP)
@@ -240,6 +262,8 @@ if [[ ${MARVEL_STATIC_ART_DRAW_GATE:-0} == 1 ]]; then preflight+=(marvel_stage01
 if [[ ${MARVEL_PRODUCT_LEVEL_METADATA_GATE:-0} == 1 ]]; then preflight+=(marvel_stage01_native_level_metadata_preflight); fi
 if [[ ${MARVEL_PARTICLE_POOL_GATE:-0} == 1 ]]; then preflight+=(marvel_stage01_particle_pool_preflight); fi
 if [[ ${MARVEL_VISUAL_PACKAGE_GATE:-0} == 1 ]]; then preflight+=(marvel_stage01_visual_package_preflight); fi
+if [[ ${MARVEL_DIRECT_PARTICLE_GATE:-0} == 1 ]]; then preflight+=(marvel_stage01_direct_particle_preflight); fi
+if [[ ${MARVEL_BASIC_SHELL_GATE:-0} == 1 ]]; then preflight+=(marvel_stage01_basic_shell_preflight); fi
 for k in "${preflight[@]}"; do
   preflight_source="$exp/$k.c"
   [[ "$k" != marvel_stage01_native_static_art_draw ]] || preflight_source="$prodroot/$k.c"

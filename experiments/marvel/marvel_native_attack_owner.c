@@ -184,13 +184,21 @@ bool marvel_native_attack_owner_still_live(const MarvelNativeAttackOwner*o){
  }
  return true;
 }
-static bool get_occurrence(const MarvelNativeAttackOwner*o,const MarvelCookedAttackOccurrence*a,size_t*ord,const AttackStats**row){
+static bool peek_occurrence(const MarvelNativeAttackOwner*o,const MarvelCookedAttackOccurrence*a,size_t*ord,const AttackStats**row){
  size_t i;bool unique;
  if(!reverse((void*)o,o,a->source_ordinal,&i,&unique)||!unique||i>=(size_t)o->list.count)return false;
  const AttackStats*p=&o->list.attacks[i];MarvelAttackEmissionObservation edge;
  if(marvel_attack_lineage_verify_occurrence(&o->lineage,i,p,&edge)!=MARVEL_ATTACK_LINEAGE_OK||
-   edge.source_ordinal!=a->source_ordinal||!init_row(o,a))return false;
+   edge.source_ordinal!=a->source_ordinal)return false;
  *ord=i;*row=p;return true;
+}
+static bool get_occurrence(const MarvelNativeAttackOwner*o,const MarvelCookedAttackOccurrence*a,size_t*ord,const AttackStats**row){
+ return peek_occurrence(o,a,ord,row)&&init_row(o,a);
+}
+bool marvel_native_attack_owner_peek_named(const MarvelNativeAttackOwner*o,MarvelCookedBytes name,size_t*ord,const AttackStats**row){
+ if(!ord||!row||!marvel_native_attack_owner_still_live(o))return false;
+ for(size_t i=0;i<o->catalog.count;i++)if(bytes_eq(o->rows[i].row.name,name))return peek_occurrence(o,o->rows+i,ord,row);
+ *ord=SIZE_MAX;*row=NULL;return true;
 }
 bool marvel_native_attack_owner_read(const MarvelNativeAttackOwner*o,const MarvelCookedRoleField*f,
  MarvelStage01GlobalAttackCast cast,size_t*ord,const AttackStats**row){

@@ -1,0 +1,83 @@
+#ifndef MARVEL_STAGE01_PRODUCT_COMMON_OWNER_H
+#define MARVEL_STAGE01_PRODUCT_COMMON_OWNER_H
+#include "marvel_stage01_common_runtime.h"
+#include "marvel_stage_data_catalog_owner.h"
+#include "marvel_ny_native_context_owner.h"
+#include "marvel_stage01_cinematic_message_bus.h"
+#include "marvel_stage01_original_room_lifecycle.h"
+
+typedef struct MarvelProductEngineFlags {
+    uint64_t context;
+    bool editor,network_connected,loading,use_global_content;
+} MarvelProductEngineFlags;
+typedef struct MarvelProductCommonHooks {
+    void *ctx;
+    /* Actual current native product ContextManager flags from the same
+     * registry which provides NativeContextOps.read_active. */
+    bool (*read_engine_flags)(void *,MarvelProductEngineFlags *);
+    bool (*set_use_global_content)(void *,bool);
+    /* Exact source custom/string handler already associated with actual
+     * source class and animation event registry. No generic stock message.
+     * Source character classes share the common registration below; only
+     * reached class handler behavior remains class-owned. */
+    bool (*animation_can)(void *,const MarvelStage01CommonRuntimeActor*,const Animator*,const AnimSet*,uint32_t,int32_t,const char*);
+    bool (*animation_deliver)(void *,MarvelStage01CommonRuntimeActor*,const Animator*,const AnimSet*,uint32_t,int32_t,const char*);
+    bool (*clear_source_parent_child)(void *,MarvelStage01CommonRuntimeActor *,SceneObject*);
+    bool (*sender_scene)(void *,const SceneObject *,const Scene **);
+    bool (*class_message)(void *,MarvelStage01CommonRuntimeActor *,SceneObject *,int32_t,const void *);
+    /* Authenticate complete actual channel (including external class owners).
+     * Common-only receiver list cannot stand for unseen other classes. */
+    bool (*owns_complete_common_channel)(void *,int32_t);
+    /* Actual original MessageSystem.SendMessage final global visits. */
+    bool (*message_context)(void *,SceneObject *,int32_t,const void *);
+    bool (*message_game_info)(void *,SceneObject *,int32_t,const void *);
+    bool (*message_achievement)(void *,SceneObject *,int32_t,const void *);
+    void (*fault)(void *,const SceneObject *,const char *);
+} MarvelProductCommonHooks;
+typedef struct MarvelProductCommonLink {
+    MarvelStage01CommonRuntimeActor *actor;
+    uint64_t allocation,source_generation,serial;
+    int32_t message;
+} MarvelProductCommonLink;
+typedef struct MarvelStage01ProductCommonOwner {
+    const MarvelStageDataCatalogOwner *catalog;
+    const MarvelNYNativeContextOwner *contexts;
+    MarvelStage01RoomOwner *room;
+    const MarvelProductCommonHooks *hooks;
+    MarvelStage01CinematicBus *cinematics;
+    MarvelStage01CommonRuntime common;
+    MarvelCommonRuntimeOps common_ops;
+    MarvelProductCommonLink *links;
+    size_t link_capacity,link_count;
+    uint64_t source_generation,catalog_generation,link_serial,active_scene_stores;
+    Scene *active;
+    bool messages_disabled,collision_invalidation_disabled,prepared,failed;
+} MarvelStage01ProductCommonOwner;
+
+/* Actual entered product retains original source byte spans from Story
+ * and same live AttackList/FX native owner. No diagnostic owner or
+ * substitute ContextManager registry. */
+bool marvel_stage01_product_common_prepare(MarvelStage01ProductCommonOwner *,const MarvelStageDataCatalogOwner *,
+    const MarvelNYNativeContextOwner *,const MarvelProductCommonHooks *,MarvelAttackFXRuntime *,
+    MarvelParticleRuntimeOwner *,MarvelRetainedAnimOwner *,MarvelStage01CommonRuntimeActor *,size_t,uint64_t *,
+    MarvelProductCommonLink *,size_t);
+bool marvel_stage01_product_common_attach_room(MarvelStage01ProductCommonOwner *,MarvelStage01RoomOwner *,
+    MarvelStage01CinematicBus *);
+bool marvel_stage01_product_common_phase(MarvelStage01ProductCommonOwner *,MarvelStage01RoomOwner *,MarvelStage01RoomSourcePhase);
+/* Actual original source Scene2d.AnimationMessagesDisabled setter, not
+ * inferred from a native camera/cutscene flag. */
+/* Real original AddPoolInternal saves and sets CollisionManager.DisableInvalidate
+ * and ContextManager.UseGlobalContentManager; restore exact previous values. */
+typedef struct MarvelProductPoolScope {bool old_invalid,old_global,entered;} MarvelProductPoolScope;
+bool marvel_stage01_product_common_pool_begin(MarvelStage01ProductCommonOwner *,bool global,MarvelProductPoolScope *);
+bool marvel_stage01_product_common_pool_end(MarvelStage01ProductCommonOwner *,MarvelProductPoolScope *);
+bool marvel_stage01_product_common_disable_anim_messages(MarvelStage01ProductCommonOwner *,Scene *,bool);
+bool marvel_stage01_product_common_read_active(void *,MarvelStage01Id *);
+bool marvel_stage01_product_common_read_context(void *,MarvelCommonContext *);
+bool marvel_stage01_product_common_owns_globals(void *,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
+bool marvel_stage01_product_common_unlink_actor(MarvelStage01ProductCommonOwner *,MarvelStage01CommonRuntimeActor *);
+/* Source global MessageSystem only; source ID direct, never native scene
+ * stock enum. Cinematic channels use Max dedicated same-source bus, all
+ * other common class channels dispatch reverse actual link order. */
+bool marvel_stage01_product_common_send(MarvelStage01ProductCommonOwner *,SceneObject *,int32_t,const void *);
+#endif

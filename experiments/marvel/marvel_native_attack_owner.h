@@ -64,6 +64,9 @@ bool marvel_native_attack_owner_still_live(const MarvelNativeAttackOwner *);
 bool marvel_native_attack_owner_read(const MarvelNativeAttackOwner *,
     const MarvelCookedRoleField *,MarvelStage01GlobalAttackCast,
     size_t *emitted_ordinal,const AttackStats **);
+/* Retained asset identity query ONLY; original getter Init side effect
+ * must still occur later at actual Player.Init/Reset source boundary. */
+bool marvel_native_attack_owner_peek_named(const MarvelNativeAttackOwner *,MarvelCookedBytes,size_t *,const AttackStats **);
 bool marvel_native_attack_owner_read_named(const MarvelNativeAttackOwner *,
     MarvelCookedBytes name,size_t *emitted_ordinal,const AttackStats **);
 #endif

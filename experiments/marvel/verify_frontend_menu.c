@@ -6,11 +6,11 @@
 static MarvelCookedBytes file(const char *p){FILE*f=fopen(p,"rb");assert(f);assert(!fseek(f,0,SEEK_END));long n=ftell(f);assert(n>0);rewind(f);uint8_t*b=malloc(n);assert(b&&fread(b,1,n,f)==(size_t)n);fclose(f);return(MarvelCookedBytes){b,(size_t)n};}
 int main(int argc,char**argv)
 {
-    assert(argc==5);
-    const char* names[]={"MainMenu","CharacterSelect","CharacterSelectPanel","Cutscene"};
-    for(unsigned i=0;i<4;++i){
+    assert(argc==9);
+    const char* names[]={"MainMenu","CharacterSelect","CharacterSelectPanel","Cutscene","MissionSelect","MissionSelectItem","Popup","SpeechBubble"};
+    for(unsigned i=0;i<8;++i){
         char key[128];snprintf(key,sizeof key,"Menu\\Project\\%s",names[i]);MarvelCookedBytes k={(const uint8_t*)key,strlen(key)},b=file(argv[i+1]);
-        MarvelFrontendMenu m={.nodes=calloc(128,sizeof *m.nodes),.fields=calloc(1024,sizeof *m.fields),.capacity=128,.field_capacity=1024};
+        MarvelFrontendMenu m={.nodes=calloc(128,sizeof *m.nodes),.fields=calloc(4096,sizeof *m.fields),.capacity=128,.field_capacity=4096};
         assert(m.nodes&&m.fields);
         assert(!marvel_cooked_frontend_menu_read(k,(MarvelCookedBytes){b.data,b.size-1},&m));
         assert(marvel_cooked_frontend_menu_read(k,b,&m));

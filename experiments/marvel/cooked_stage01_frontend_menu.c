@@ -53,7 +53,7 @@ static const struct {const char *tag;const Field *f;} types[]={
  {TAG(AnimatedObjectControl),anim},{TAG(ColoredBoxControl),box},{TAG(ButtonControl),button},
  {TAG(NinePatchControl),nine},{TAG(DialogControl),dialog},{TAG(GameSelectionMenuControl),selection},
  {TAG(FloatTextControl),ftext},{TAG(MenuTextControl),text},{TAG(SubMenuControl),sub},
- {TAG(MultiDirectionSelectionMenuControl),empty},{TAG(GroupControl),empty}};
+ {TAG(MultiDirectionSelectionMenuControl),empty},{TAG(GroupControl),empty},{TAG(RenderStepControl),empty}};
 static bool tag(MarvelCookedReader *r,const char *name)
 {MarvelCookedBytes s;return marvel_cooked_string(r,&s)&&marvel_cooked_string_equals(s,name);}
 static bool color(MarvelCookedReader *r,uint8_t out[4])
@@ -118,7 +118,11 @@ bool marvel_cooked_frontend_menu_read(MarvelCookedBytes key,MarvelCookedBytes b,
     if(!marvel_cooked_string_equals(key,"Menu\\Project\\CharacterSelect")&&
         !marvel_cooked_string_equals(key,"Menu\\Project\\CharacterSelectPanel")&&
         !marvel_cooked_string_equals(key,"Menu\\Project\\MainMenu")&&
-        !marvel_cooked_string_equals(key,"Menu\\Project\\Cutscene"))return false;
+        !marvel_cooked_string_equals(key,"Menu\\Project\\Cutscene")&&
+        !marvel_cooked_string_equals(key,"Menu\\Project\\MissionSelect")&&
+        !marvel_cooked_string_equals(key,"Menu\\Project\\MissionSelectItem")&&
+        !marvel_cooked_string_equals(key,"Menu\\Project\\Popup")&&
+        !marvel_cooked_string_equals(key,"Menu\\Project\\SpeechBubble"))return false;
     MarvelCookedReader r={.bytes=b};int32_t roots;
     if(!tag(&r,TAG(GameMenu))||!marvel_cooked_i32(&r,&roots)||roots<0||(size_t)roots>m->capacity)return false;
     for(int32_t i=0;i<roots;++i)if(!object(&r,m,SIZE_MAX,0))goto fail;

@@ -10,6 +10,8 @@ typedef struct {
         bound_pattern_resources,detached_bodies,pending_start,add_visits;
     uint64_t source_generation;
     bool pool_live;
+    const void *scene_authority;
+    bool (*owns_scene_source)(const void *,const MarvelParticleFXSource *);
 } MarvelStage01ParticlePoolPreflight;
 /* Real exact original projectile/garbage ParticleFX project resources and
  * actual detached source SpawnBin pool5 Init. The other projects are

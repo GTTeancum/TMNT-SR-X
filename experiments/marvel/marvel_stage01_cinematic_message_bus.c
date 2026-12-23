@@ -60,6 +60,21 @@ bool marvel_stage01_cinematic_link_player(MarvelStage01CinematicBus *b,Player *p
     return (b&&p&&marvel_stage01_native_materialized_body(b->bodies,p,&body)&&body&&
         link_three(b,MARVEL_CINEMATIC_RECEIVER_PLAYER,body->allocation_generation,p))||fail(b);
 }
+bool marvel_stage01_cinematic_link_player_message(MarvelStage01CinematicBus *b,Player *p,int32_t source)
+{
+    MarvelStage01DetachedBody *body=NULL;
+    MarvelStage01CinematicMessage k;
+    switch(source){
+    case 15:k=MARVEL_SOURCE_CINEMATIC_LOCK;break;
+    case 16:k=MARVEL_SOURCE_CINEMATIC_UNLOCK;break;
+    case 30:k=MARVEL_SOURCE_CINEMATIC_BOSS_LOCK;break;
+    default:return fail(b);
+    }
+    if(!b||!b->bound||b->failed||b->count>=b->capacity||!p||
+        !marvel_stage01_native_materialized_body(b->bodies,p,&body)||!body||!body->allocation_generation)return fail(b);
+    b->links[b->count++]=(MarvelStage01CinematicLink){MARVEL_CINEMATIC_RECEIVER_PLAYER,k,body->allocation_generation,p};
+    return true;
+}
 bool marvel_stage01_cinematic_link_hud(MarvelStage01CinematicBus *b,MarvelStage01Id id,void *hud)
 {
     return (b&&b->ops&&b->ops->owns_hud(b->ops->ctx,id,hud)&&

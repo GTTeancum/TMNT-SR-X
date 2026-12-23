@@ -31,7 +31,7 @@ typedef struct MarvelSourceHero {
 typedef struct MarvelSourcePlayer {
     uint64_t id,controller,save,join_visit;
     unsigned player_id,current_hero,hero_limit;
-    bool local,started,live;
+    bool local,started,live,just_swapped;
     int32_t score,combo_points,longest_streak,enemies_defeated,jumps,dodges,blocks,parries;
     float time_sprinting;
     int32_t damage_taken,pickups,swaps,power_attacks;

@@ -6,6 +6,9 @@
 #ifdef MARVEL_VISUAL_PACKAGE_GATE_BUILD
 #include "marvel_stage01_visual_package_preflight.h"
 #endif
+#ifdef MARVEL_DIRECT_PARTICLE_GATE_BUILD
+#include "marvel_stage01_direct_particle_preflight.h"
+#endif
 
 typedef struct {
     const MarvelStage01SourceAdmission *source;
@@ -21,6 +24,11 @@ typedef struct {
     MarvelStage01VisualPackagePreflight *visual;
     uint64_t *visual_serial;
     const char *approved_visual_sha,*approved_art_sha;
+#endif
+#ifdef MARVEL_DIRECT_PARTICLE_GATE_BUILD
+    MarvelStage01DirectParticlePreflight *direct_particle;
+    MarvelStage01ParticlePoolPreflight *particle_pool;
+    uint64_t *particle_serial;
 #endif
 } MarvelStage01LevelMetadataPreflight;
 

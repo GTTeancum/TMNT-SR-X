@@ -2,10 +2,17 @@
 #define MARVEL_STAGE01_VISUAL_PACKAGE_PREFLIGHT_H
 #include "marvel_level01_visual_package.h"
 #include "marvel_stage01_native_stage_preflight.h"
+#ifdef MARVEL_BASIC_SHELL_GATE_BUILD
+#include "marvel_stage01_basic_shell_preflight.h"
+#endif
 typedef struct {
     uint32_t step,materials,appends,joins,basics,static_sheets;
     uint64_t generation;
     bool accepted;
+#ifdef MARVEL_BASIC_SHELL_GATE_BUILD
+    MarvelStage01BasicShellPreflight *basic_shell;
+    const MarvelStage01NativeResourcePreflightProof *native_resources;
+#endif
 } MarvelStage01VisualPackagePreflight;
 /* Actual pre-factory native metadata/Stage/manifest/visual owner. Private
  * independently approved converter SHA-256 manifest receipt supplied by

@@ -55,7 +55,7 @@ bool marvel_original_pcm_open(MarvelOriginalPcmStream*s,const MarvelOriginalPcmP
     if(!s||s->file||s->started||!p||!ops||!ops->verify_actual_file||!ops->owns_channel||
        channel<2||channel>=24||!p->source_generation||!canonical(p->key)||
        (p->channels!=1&&p->channels!=2)||p->sample_rate!=48000||!p->frames||
-       first>=end||end>p->frames||(loop&&(loop_first<first||loop_first>=end))||(!loop&&loop_first)||
+       first>=end||end>p->frames||(loop&&loop_first>=end)||(!loop&&loop_first)||
        !isfinite(rate)||rate<=0||rate>384000||!isfinite(left)||!isfinite(right)||
        left<0||left>8||right<0||right>8||
        !ops->owns_channel(ops->ctx,p->source_generation,channel))return false;
@@ -92,6 +92,7 @@ bool marvel_original_pcm_update(MarvelOriginalPcmStream*s)
         uint64_t at=(uint64_t)s->data_offset+(uint64_t)s->current*stride;
         size_t bytes=(size_t)frames*stride;
         if(!frames||at>LONG_MAX||fseek(s->file,(long)at,SEEK_SET)||fread(b->pcm,1,bytes,s->file)!=bytes||
+           (s->ops->transform_pcm&&!s->ops->transform_pcm(s->ops->ctx,s->proof,s->current,b->pcm,frames,s->proof->channels))||
            !tmnxAudioQueuePCM16(s->channel,&b->native,b->pcm,bytes,frames,s->proof->channels,false)){
             s->failed=true;ndspChnWaveBufClear(s->channel);return false;
         }

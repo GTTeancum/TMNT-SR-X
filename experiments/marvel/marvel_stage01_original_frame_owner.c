@@ -1,0 +1,132 @@
+#include "marvel_stage01_original_frame_owner.h"
+#include <math.h>
+static bool fail(MarvelStage01OriginalFrameOwner*o)
+{ if(o){o->failed=true;if(o->source&&o->source->fault)o->source->fault(o->source->ctx);}return false; }
+static bool live(const MarvelStage01OriginalFrameOwner*o,Scene*s)
+{
+    return o&&o->configured&&!o->failed&&o->room&&o->room->phase==MARVEL_STAGE01_ROOM_PUBLISHED&&
+        o->room->scene==s&&s&&s->started&&s->nativeMembership==&o->room->membership&&!o->room->membership.fault&&
+        o->room->membership.originalFrameOps==&o->native&&marvel_stage01_source_registry_ready(o->wave->registry);
+}
+static bool actual(MarvelStage01OriginalFrameOwner*o,Scene*s,SceneObject*m,uint64_t incarnation)
+{
+    uint64_t now=0;
+    return live(o,s)&&m&&incarnation&&sceneNativeMembershipRead(&o->room->membership,s,m,&now)&&now==incarnation&&
+        o->source->owns_member(o->source->ctx,s,m,incarnation);
+}
+static bool phase(MarvelStage01OriginalFrameOwner*o,Scene*s,MarvelStage01FrameVisit v,float dt)
+{ return (live(o,s)&&o->source->visit_source(o->source->ctx,s,v,dt)&&live(o,s))||fail(o); }
+static bool visit_actor(MarvelStage01OriginalFrameOwner*o,Scene*s,SceneObject*m,uint64_t incarnation,
+    MarvelStage01ActorFrameVisit v,float dt)
+{
+    if(!actual(o,s,m,incarnation)||!o->source->actor_visit(o->source->ctx,s,m,v,dt)||
+       !o->source->actor_verify(o->source->ctx,s,m,v))return fail(o);
+    return true;
+}
+typedef struct Visit {MarvelStage01OriginalFrameOwner*owner;float dt;bool ready;} Visit;
+static bool init_load(void*ctx,Scene*s,SceneObject*m,uint64_t incarnation)
+{
+    Visit*v=ctx;
+    if(!actual(v->owner,s,m,incarnation))return fail(v->owner);
+    return m->initialized||visit_actor(v->owner,s,m,incarnation,MARVEL_ACTOR_FRAME_INIT_LOAD,v->dt);
+}
+static bool build_tick(void*ctx,Scene*s,SceneObject*m,uint64_t incarnation)
+{
+    Visit*v=ctx;MarvelStage01OriginalFrameOwner*o=v->owner;
+    MarvelStage01ActorFramePredicates p;
+    if(!actual(o,s,m,incarnation)||!m->initialized||!o->source->predicates(o->source->ctx,s,m,&p))return fail(o);
+    if(!m->active||(!v->ready&&!p.ticked_when_not_ready)||!p.should_tick||!p.should_process)return true;
+    if(o->count>=o->capacity)return fail(o);
+    o->tick_snapshot[o->count++]=(MarvelStage01FrameActorRef){m,incarnation};return true;
+}
+static bool post_member(void*ctx,Scene*s,SceneObject*m,uint64_t incarnation)
+{
+    Visit*v=ctx;MarvelStage01OriginalFrameOwner*o=v->owner;MarvelStage01ActorFramePredicates p;
+    if(!actual(o,s,m,incarnation)||!o->source->predicates(o->source->ctx,s,m,&p))return fail(o);
+    if(!m->active||!m->initialized)return true;
+    if(p.should_process)return visit_actor(o,s,m,incarnation,MARVEL_ACTOR_FRAME_POSTTICK,v->dt);
+    /* Original GameObjectLayer.PostTick checks actual IObjectWithBodyComponent
+     * before disabling body. Source class owner must attest genuine absence. */
+    return visit_actor(o,s,m,incarnation,MARVEL_ACTOR_FRAME_BODY_DISABLE,v->dt);
+}
+static bool visible_member(void*ctx,Scene*s,SceneObject*m,uint64_t incarnation)
+{
+    Visit*v=ctx;MarvelStage01OriginalFrameOwner*o=v->owner;MarvelStage01ActorFramePredicates p;
+    if(!actual(o,s,m,incarnation)||!o->source->predicates(o->source->ctx,s,m,&p))return fail(o);
+    return !p.should_tick||!p.should_process||!p.needs_visibility||
+           visit_actor(o,s,m,incarnation,MARVEL_ACTOR_FRAME_VISIBILITY,v->dt);
+}
+static bool playfield_post(MarvelStage01OriginalFrameOwner*o,Scene*s,float dt)
+{
+    Visit v={o,dt,true};
+    return phase(o,s,MARVEL_FRAME_PLAYFIELD_PRE_GO_POSTTICK,dt)&&
+        phase(o,s,MARVEL_FRAME_GO_LAYER_BASE_POSTTICK_AND_REMOVE,dt)&&
+        sceneVisitOriginalFrameMembers(s,post_member,&v)&&
+        sceneVisitOriginalFrameMembers(s,visible_member,&v)&&
+        phase(o,s,MARVEL_FRAME_GO_LAYER_OUTSIDE_SCENE_AND_LINKS,dt)&&
+        phase(o,s,MARVEL_FRAME_PLAYFIELD_POST_GO_POSTTICK,dt);
+}
+static bool context(MarvelStage01OriginalFrameOwner*o,Scene*s,MarvelStage01FrameContext*c)
+{
+    return live(o,s)&&o->source->read_source_context(o->source->ctx,o->room,c)&&
+           isfinite(c->speed_ratio)&&c->speed_ratio>=0;
+}
+static bool tick(void*ctx,Scene*s,float dt)
+{
+    MarvelStage01OriginalFrameOwner*o=ctx;MarvelStage01FrameContext c;
+    if(!live(o,s)||o->in_frame||!isfinite(dt)||dt<0||o->frames_completed==UINT64_MAX||!context(o,s,&c))return fail(o);
+    o->in_frame=true;o->count=0;
+    if(!phase(o,s,MARVEL_FRAME_RESET_CACHE_AND_SHOULD_RESET,dt))return fail(o);
+    bool held=false;if(!c.paused&&!o->source->tick_source_freeze_frame(o->source->ctx,s,dt,&held))return fail(o);
+    if(held){o->in_frame=false;++o->frames_completed;return true;}
+    const float scaled=dt*c.speed_ratio;if(!isfinite(scaled)||!phase(o,s,MARVEL_FRAME_BASE_CONTEXT_TICK,scaled)||!context(o,s,&c))return fail(o);
+    /* TestEveryoneReady is the actual source result captured before Playfield.Tick. */
+    const bool everyone_ready=c.everyone_ready;
+    if(!c.paused&&!c.joining_network){
+        if(c.playfield_present){
+            Visit v={o,scaled,c.scene_ready};
+            if(!phase(o,s,MARVEL_FRAME_PLAYFIELD_PRE_GO_TICK,scaled)||!phase(o,s,MARVEL_FRAME_GO_LAYER_BASE_TICK,scaled)||
+               !sceneVisitOriginalFrameMembers(s,init_load,&v)||!sceneVisitOriginalFrameMembers(s,build_tick,&v))return fail(o);
+            /* Original GameObjectLayer constructs one _objectsToTick list;
+             * PreTick and Tick visit that exact same ordered snapshot. A
+             * retired incarnation fails rather than dereference stale data. */
+            for(size_t i=0;i<o->count;++i){const MarvelStage01FrameActorRef*r=o->tick_snapshot+i;
+                if(!visit_actor(o,s,r->body,r->incarnation,MARVEL_ACTOR_FRAME_PRETICK,scaled))return fail(o);}
+            for(size_t i=0;i<o->count;++i){const MarvelStage01FrameActorRef*r=o->tick_snapshot+i;
+                if(!visit_actor(o,s,r->body,r->incarnation,MARVEL_ACTOR_FRAME_TICK,scaled))return fail(o);}
+            if(!phase(o,s,MARVEL_FRAME_PLAYFIELD_POST_GO_TICK_AND_TILESETS,scaled)||!context(o,s,&c))return fail(o);
+        }
+        if(everyone_ready&&c.active_scene&&(!phase(o,s,MARVEL_FRAME_COLLISION_INVALIDATE_AND_BODY_TICK,scaled)||
+           !phase(o,s,MARVEL_FRAME_ATTACK_BOX_COLLISION,scaled)))return fail(o);
+    }else if(!phase(o,s,MARVEL_FRAME_PAUSED_OR_JOINING_CAMERA_HUD,scaled))return fail(o);
+    if(!phase(o,s,MARVEL_FRAME_MAIN_HUD,scaled)||!phase(o,s,MARVEL_FRAME_SET_TILE_FREEZE,scaled)||!context(o,s,&c))return fail(o);
+    o->post_pending=everyone_ready&&c.playfield_present&&c.paused&&!c.joining_network;
+    o->pending_delta=scaled;
+    if(everyone_ready&&!c.paused&&c.playfield_present&&!c.joining_network&&!playfield_post(o,s,scaled))return fail(o);
+    if(scaled>0&&!phase(o,s,MARVEL_FRAME_CAMERA_UPDATE_POSITION,scaled))return fail(o);
+    if(!context(o,s,&c))return fail(o);
+    if(!c.paused&&!c.joining_network&&!phase(o,s,MARVEL_FRAME_DAMAGE_DISPLAY,scaled))return fail(o);
+    if(!phase(o,s,MARVEL_FRAME_DEBUG_AND_ADJUST_CAMERAS,scaled)||!phase(o,s,MARVEL_FRAME_SPAWN_PLAYERS,scaled)||
+       !phase(o,s,MARVEL_FRAME_CLEAN_LOCK_AND_FAILSAFE,scaled)||!phase(o,s,MARVEL_FRAME_RESET_IF_REQUESTED,scaled)||
+       !phase(o,s,MARVEL_FRAME_SCENE_INFO_POSTTICK,scaled))return fail(o);
+    o->in_frame=false;++o->frames_completed;return true;
+}
+static bool post(void*ctx,Scene*s,float dt)
+{
+    MarvelStage01OriginalFrameOwner*o=ctx;
+    if(!live(o,s)||o->in_frame||!o->post_pending||!isfinite(dt)||!o->source->resume_post_allowed(o->source->ctx,s))return fail(o);
+    /* Copied native pause-resume visit only with actual original pending
+     * Playfield.PostTick proof. Never replay a normal completed frame. */
+    if(!playfield_post(o,s,o->pending_delta))return fail(o);
+    o->post_pending=false;return true;
+}
+bool marvel_stage01_original_frame_owner_prepare(MarvelStage01OriginalFrameOwner*o,MarvelStage01RoomOwner*r,
+    MarvelStage01OriginalWaveOwner*w,const MarvelStage01OriginalFrameOps*ops,MarvelStage01FrameActorRef*scratch,size_t cap)
+{
+    if(!o||o->configured||!r||!w||!ops||!ops->ctx||!ops->read_source_context||!ops->tick_source_freeze_frame||
+       !ops->visit_source||!ops->owns_member||!ops->predicates||!ops->actor_visit||!ops->actor_verify||
+       !ops->resume_post_allowed||!ops->fault||!scratch||cap<SCENE_MAX_OBJECTS)return false;
+    o->room=r;o->wave=w;o->source=ops;o->tick_snapshot=scratch;o->capacity=cap;
+    o->native=(SceneOriginalFrameOps){.ctx=o,.tick_original_scene=tick,.post_tick_original_playfield=post};
+    o->configured=true;return true;
+}

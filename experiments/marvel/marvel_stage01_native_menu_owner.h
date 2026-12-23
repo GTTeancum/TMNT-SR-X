@@ -2,7 +2,7 @@
 #define MARVEL_STAGE01_NATIVE_MENU_OWNER_H
 #include "cooked_stage01_frontend_menu.h"
 #include "marvel_stage01_source_players.h"
-enum { MARVEL_NATIVE_MENU_NODES=64,MARVEL_NATIVE_MENU_PANELS=4 };
+enum { MARVEL_NATIVE_MENU_NODES=128,MARVEL_NATIVE_MENU_PANELS=4 };
 typedef struct MarvelNativeMenuControl {
     uint64_t id,parent,menu;
     const MarvelFrontendNode *source;

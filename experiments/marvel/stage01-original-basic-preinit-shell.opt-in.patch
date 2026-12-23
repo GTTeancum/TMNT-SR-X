@@ -1,0 +1,83 @@
+--- a/source/fx.h
++++ b/source/fx.h
+@@ -47,7 +47,7 @@
+ 	float               scale;  // Animator.Scale (a cutscene's zoom; drawing only)
+ 	TriggeredFade       fade;
+ 	// Opt-in actual original Basic visual owner; not part of stock LvlBasicAnim.
+-	bool marvelVisualBound, marvelFlatDraw, marvelShadowCurrent, marvelVisualFault;
++	bool marvelVisualBound, marvelFlatDraw, marvelShadowCurrent, marvelVisualFault, marvelOriginalShell;
+ 	const char* marvelLayerName;
+ 	uint8_t marvelPaletteRow, marvelVariant;
+ 	AnimSet* marvelBodyView;
+@@ -64,6 +64,13 @@
+ } BasicAnim;
+ 
+ void basicAnimInit(BasicAnim* b, const LvlBasicAnim* data, const LvlObject* obj, const AnimSet* set, Scene* s);
++/* Product-only: actual physical constructor/registration BEFORE original
++ * GameObjectLayer.Init. No stock AddMessageLinks, events, Reset or Tick. */
++bool basicAnimPrepareOriginalShell(BasicAnim*,const LvlBasicAnim*,const LvlObject*,const AnimSet*,Scene*);
++typedef bool (*BasicAnimOriginalInitLinks)(void*,BasicAnim*,Scene*,bool changed_rgba);
++/* Original source owner calls only at its actual virtual Init visit, after
++ * exact native source visual/typed animation receiver has been bound. */
++bool basicAnimCompleteOriginalInit(BasicAnim*,Scene*,BasicAnimOriginalInitLinks,void*);
+ // The Active setter (CutsceneTenderizer's): switched off, its dust stops
+ void basicAnimOnSetActive(BasicAnim* b, bool active);
+ 
+--- a/source/fx.c
++++ b/source/fx.c
+@@ -663,6 +663,38 @@
+ 	b->alpha = data->animationColor[3] / 255.0f;
+ }
+ 
++bool basicAnimPrepareOriginalShell(BasicAnim* b,const LvlBasicAnim* data,const LvlObject* obj,const AnimSet* set,Scene* s)
++{
++    if(!b||!data||!obj||!set||!set->hdr||!set->blob||!s||!s->nativeMembership||
++        s->nativeMembership->fault||s->started||s->objectCount>=SCENE_MAX_OBJECTS||
++        s->levelCount>=SCENE_MAX_OBJECTS||obj->kind!=LVL_OBJ_BASICANIM||!data->animSet[0])return false;
++    const int index=s->objectCount,l=s->levelCount;
++    memset(b,0,sizeof *b);b->obj.vt=&basicAnimVT;b->obj.kind=OBJ_BASICANIM;
++    b->obj.name=obj->name;b->obj.startActive=obj->startActive;
++    b->obj.initialPos=b->obj.pos=(Vec3){obj->pos[0],obj->pos[1],obj->pos[2]};
++    b->data=data;b->scene=s;animatorInit(&b->anim,set);
++    b->anim.audible=&b->obj.animAudible;
++    /* Native animator memory/view is only a pre-Init source carrier.
++     * The real original message owner binds before any Reset/Tick. */
++    b->marvelOriginalShell=true;
++    sceneAdd(s,&b->obj);
++    return s->objectCount==index+1&&s->levelCount==l+1&&s->objects[index]==&b->obj&&
++        s->level[l]==&b->obj&&!b->obj.initialized;
++}
++bool basicAnimCompleteOriginalInit(BasicAnim* b,Scene* s,BasicAnimOriginalInitLinks link,void* ctx)
++{
++    uint64_t incarnation=0;
++    if(!b||!s||!link||!ctx||!b->marvelOriginalShell||b->obj.initialized||!b->marvelVisualBound||
++        b->marvelVisualFault||b->scene!=s||!b->data||!b->anim.set||s->started||
++        !s->nativeMembership||!sceneNativeMembershipRead(s->nativeMembership,s,&b->obj,&incarnation))return false;
++    b->fade.own=b->data->animationColor[3];b->fade.triggered=b->data->triggeredColor[3];
++    if(!link(ctx,b,s,memcmp(b->data->animationColor,b->data->triggeredColor,4)!=0))return false;
++    uint64_t current=0;
++    if(!sceneNativeMembershipRead(s->nativeMembership,s,&b->obj,&current)||current!=incarnation)return false;
++    b->alpha=b->fade.own/255.0f;
++    b->obj.initialized=true;return true;
++}
++
+ // ---- TextureGameObject (with a triggered fade) ----
+ 
+ static void textureReset(SceneObject* o, Scene* s)
+--- a/source/game.c
++++ b/source/game.c
+@@ -1461,6 +1461,14 @@
+ 			break;
+ 		}
+ 		case LVL_OBJ_BASICANIM:
++            if(productActors){
++                if(o->data<0||(uint32_t)o->data>=lh->basicAnimCount||
++                    !(set=dataSet(path=basicData[o->data].animSet))||
++                    !basicAnimPrepareOriginalShell(&L->basicAnims[o->data],&basicData[o->data],o,set,s)){
++                    *failed="(original Basic source shell)";return false;
++                }
++                break;
++            }
+ 			if (!basicData[o->data].animSet[0]) { // (no set: an empty animator)
+ 				basicAnimInit(&L->basicAnims[o->data], &basicData[o->data], o, NULL, s);
+ 				set = (const AnimSet*)1;

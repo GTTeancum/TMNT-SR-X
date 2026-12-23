@@ -92,6 +92,8 @@ typedef struct MarvelStage01NativeBodySourceOps {
     bool (*actor_visit)(void *,MarvelStage01DetachedBody *,Scene *,MarvelStage01BodyActorVisit,
                         float,SceneObject *,int,const void *);
     bool (*animation_message)(void *,MarvelStage01DetachedBody *,const Animator *,const char *);
+    bool (*component_visit)(void *,MarvelStage01DetachedBody *,const void *,MarvelStage01CommonComponentPhase,float);
+    bool (*component_pause)(void *,MarvelStage01DetachedBody *,bool);
     /* Native Scene setter: exact source Unregister(false), assign Scene,
      * source Register(actual Id) even if repeated same scene. */
     bool (*unregister_original)(void *,MarvelStage01DetachedBody *,Scene *);
@@ -158,6 +160,7 @@ struct MarvelStage01DetachedBody {
     MarvelStage01NativeBodyOwner *owner;
     const MarvelStage01NativeBodyPlan *plan;
     uint64_t allocation_generation;
+    MarvelCookedGuid source_instance_guid; /* fresh actual original pooled object identity */
     MarvelStage01NativeBodyPhase phase;
     CharacterVT native_character_dispatch;
     MarvelStage01HeroInitialComponents *hero_components;

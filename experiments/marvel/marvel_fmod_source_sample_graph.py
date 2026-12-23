@@ -99,6 +99,60 @@ def timeline_fields(raw):
     return {"guid":g,"triggered":[trigger(x) for x in triggered],"locked":[trigger(x) for x in locked],
         "sustain_raw":[x.hex() for x in sustain],"named_markers":markers,"tempo_markers":tempo}
 
+def _quantization(p):
+    unit=p.u32()
+    return unit,p.u32() if unit<=2 else 0
+
+def transition_fields(data,fields):
+    lists=[x for x in fields if x.tag==b"LIST" and data[x.start:x.start+4]==b"TRNS"]
+    if not lists:return []
+    if len(lists)!=1:raise ValueError("ambiguous source transition list")
+    x=lists[0];rows=tuple(_chunks(data,x.start+4,x.end))
+    if not rows:return []
+    if rows[0].tag!=b"LCNT" or rows[0].end-rows[0].start!=4 or int.from_bytes(data[rows[0].start:rows[0].end],"little")!=len(rows)-1:raise ValueError("source transition list count")
+    out=[]
+    for row in rows[1:]:
+        if row.tag!=b"LIST" or data[row.start:row.start+4]!=b"TRAN":raise ValueError("unsupported transition row")
+        children=tuple(_chunks(data,row.start+4,row.end));head=_one(children,lambda c:c.tag==b"TRNB")
+        p=Read(data[head.start:head.end]);g,dest=p.take(16),p.take(16);start,end=struct.unpack("<II",p.take(8))
+        evaluators=p.take(p.u32());quant=_quantization(p);chance,flags=struct.unpack("<fI",p.take(8));p.end()
+        trtl=_one(children,lambda c:c.tag==b"TRTL")
+        out.append({"guid":_g(g),"destination_guid":_g(dest),"start_raw":start,"end_raw":end,
+            "evaluator_bytes":evaluators.hex(),"quantization_raw":quant,"chance_percent":chance,"flags_raw":flags,
+            "transition_timeline_raw":data[trtl.start:trtl.end].hex()})
+    return out
+
+def property_fields(data,fields):
+    out=[]
+    props=[x for x in fields if x.tag==b"LIST" and data[x.start:x.start+4]==b"PRPS"]
+    if len(props)>1:raise ValueError("ambiguous source property list")
+    if not props:return out
+    rows=tuple(_chunks(data,props[0].start+4,props[0].end))
+    if not rows:return out
+    if rows[0].tag!=b"LCNT" or rows[0].end-rows[0].start!=4 or int.from_bytes(data[rows[0].start:rows[0].end],"little")!=len(rows)-1:raise ValueError("source property list count")
+    for row in rows[1:]:
+        if row.tag!=b"PROP":raise ValueError("unsupported property row")
+        p=Read(data[row.start:row.end]);index,method,typ=struct.unpack("<IHH",p.take(8));mapping=p.take(16)
+        controllers=p.elems(16);modulators=p.elems(16);p.end()
+        out.append({"index":index,"method_raw":method,"type_raw":typ,"mapping_guid":_g(mapping),
+            "controllers":[_g(x) for x in controllers],"modulators":[_g(x) for x in modulators]})
+    return out
+
+def instrument_fields(raw):
+    p=Read(raw);timeline=p.take(16);volume,pitch,loop,flags=struct.unpack("<ffii",p.take(16))
+    offset3d,chance,delay_min,delay_max=struct.unpack("<4f",p.take(16))
+    quant=_quantization(p);control=p.take(16);auto_pitch,initial_seek,max_poly=struct.unpack("<ffi",p.take(12))
+    if p.u16()!=24:raise ValueError("unknown source routable width")
+    route=p.take(16);layout,mask=struct.unpack("<II",p.take(8));poly_limit,trim,seek_pct,pitch_min=struct.unpack("<iIff",p.take(16))
+    evaluators=p.take(p.u32());p.end()
+    return {"volume":volume,"pitch":pitch,"instrument_loop_count_raw":loop,"instrument_flags_raw":flags,
+        "instrument_timeline":_g(timeline),"offset_3d":offset3d,"trigger_chance_percent":chance,
+        "trigger_delay_min":delay_min,"trigger_delay_max":delay_max,"quantization_raw":quant,
+        "control_parameter":_g(control),"auto_pitch_reference":auto_pitch,"initial_seek":initial_seek,
+        "maximum_polyphony":max_poly,"route_guid":_g(route),"output_layout":layout,"channel_mask":mask,
+        "polyphony_limit_raw":poly_limit,"left_trim_raw":trim,"initial_seek_percent":seek_pct,
+        "auto_pitch_at_minimum":pitch_min,"evaluator_bytes":evaluators.hex()}
+
 def fsb_metadata(data):
     top=tuple(_chunks(data,12,len(data)));snd=_one(top,lambda x:x.tag==b'SND ')
     root=_project(data);h=_one(root,lambda x:x.tag==b'SNDH')
@@ -140,7 +194,8 @@ def graph_receipt(data,event):
             t=timeline_fields(raw)
             timelines.append({"guid":_g(guid),"triggered":[{**x,"guid":_g(x["guid"])} for x in t["triggered"]],
                 "locked":[{**x,"guid":_g(x["guid"])} for x in t["locked"]],
-                "sustain_raw":t["sustain_raw"],"named_markers":t["named_markers"],"tempo_markers":t["tempo_markers"]})
+                "sustain_raw":t["sustain_raw"],"named_markers":t["named_markers"],"tempo_markers":t["tempo_markers"],
+                "transitions":transition_fields(data,fields)})
             stack+= [(x["guid"],"timeline trigger") for x in t["triggered"]+t["locked"]]
             continue
         if table not in (b'WAIS',b'MUIS',b'SPIS'):
@@ -148,10 +203,9 @@ def graph_receipt(data,event):
         inst=_one(fields,lambda x:x.tag==b'INST')
         if inst.end-inst.start<32:raise ValueError("short instrument metadata")
         timeline=data[inst.start:inst.start+16]
-        volume,pitch,loop,flags=struct.unpack_from("<ffii",data,inst.start+16)
         stack.append((timeline,"instrument timeline"))
-        details={"instrument_guid":_g(guid),"edge":edge,"volume":volume,"pitch":pitch,"instrument_loop_count_raw":loop,
-            "instrument_flags_raw":flags,"instrument_timeline":_g(timeline),"instrument_metadata_hex":data[inst.start:inst.end].hex()}
+        details={"instrument_guid":_g(guid),"edge":edge,**instrument_fields(data[inst.start:inst.end]),
+            "instrument_metadata_hex":data[inst.start:inst.end].hex(),"properties":property_fields(data,fields)}
         if table==b'WAIS':
             if len(raw)!=32:raise ValueError("unsupported waveform instrument body")
             resource=raw[16:32];item=tables.get(resource)
@@ -169,6 +223,7 @@ def graph_receipt(data,event):
             stack += [(x[:16],"playlist entry") for x in entries]
     return {"event_guid":_g(meta["event"]),"event_path":event.path,"bank":event.bank,"raw_event_flags":meta["flags_raw"],
         "event_triggered_instruments":[_g(x) for x in meta["event_triggered_instruments"]],
-        "timeline_guid":_g(meta["timeline"]),"timelines":timelines,"playlists":playlists,"samples":refs,
+        "timeline_guid":_g(meta["timeline"]),"event_input_bus":_g(meta["input_bus"]),"master_track":_g(meta["master"]),
+        "event_properties":property_fields(data,tuple(_chunks(data,row.start+4,row.end))),"timelines":timelines,"playlists":playlists,"samples":refs,
         "unresolved":unresolved,"fsb":{k:v for k,v in fsb.items() if k!="names"},
         "scope":"Source sample associations; not executable audio/loop parity or runtime index."}

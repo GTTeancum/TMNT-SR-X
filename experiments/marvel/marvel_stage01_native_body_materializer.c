@@ -607,6 +607,9 @@ static bool bind_common(MarvelStage01DetachedBody *b)
         .allocation_generation=b->allocation_generation,.prefix=d->prefix,.animator_key=d->animator_key,
         .anim_data=b->primary_view.native_anim,.enable_messages_on_start=d->animation_messages_on_start,
         .reenable_messages_on_play=b->source_reenable_animation_messages,.face_right_on_start=d->face_right_on_start};
+    static const MarvelCookedGuid empty={0};
+    if(memcmp(b->source_instance_guid.identity,empty.identity,16))a->prefix.id=b->source_instance_guid;
+    a->prefix.name=(MarvelCookedBytes){(const uint8_t*)b->source_name,strlen(b->source_name)};
     bool rgba=false,orientation=false,zone=false;
     for(size_t i=0;i<d->field_count;++i) {
         const MarvelCookedRoleField *f=d->fields+i;

@@ -13,6 +13,7 @@ typedef struct {
 } MarvelNativeResourceObservation;
 typedef struct {
     AnimSet sets[MARVEL_NATIVE_RESOURCE_SET_COUNT];
+    size_t actual_blob_extent[MARVEL_NATIVE_RESOURCE_SET_COUNT];
     MarvelNativeResourceObservation observed[MARVEL_NATIVE_RESOURCE_SET_COUNT];
     unsigned loaded_sets, resident_sheets, failed_set;
     uint32_t texture_bytes;
@@ -24,5 +25,9 @@ typedef struct {
  * preflight view; this does not establish selected HeroInfo palette,
  * Animator handler delivery, actor lifecycle, rendering or room mount. */
 bool marvel_stage01_native_resource_preflight(MarvelStage01NativeResourcePreflightProof *);
+/* Share the native already-resident exact source material backing, after
+ * independent exact canonical raw bytes/extent proof. No duplicate load. */
+const AnimSet *marvel_stage01_native_resource_resolve(const MarvelStage01NativeResourcePreflightProof *,
+    const char *canonical_key,const void *expected_blob,size_t expected_extent);
 void marvel_stage01_native_resource_retire(MarvelStage01NativeResourcePreflightProof *);
 #endif

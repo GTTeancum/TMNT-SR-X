@@ -103,6 +103,7 @@ void marvel_stage01_native_resource_retire(MarvelStage01NativeResourcePreflightP
     for (unsigned i=0;i<MARVEL_NATIVE_RESOURCE_SET_COUNT;++i) {
         if (p->sets[i].blob) animFree(p->sets+i);
         p->observed[i].live=false;
+        p->actual_blob_extent[i]=0;
     }
     p->resident_sheets=0;
     p->texture_bytes=0;
@@ -117,7 +118,7 @@ bool marvel_stage01_native_resource_preflight(MarvelStage01NativeResourcePreflig
         const SourceReceipt *r=receipts+i;
         /* Real native eager set + sheet loader. No fake data-only success,
          * clamped palette, actor/Animator tick, message dispatch or renderer. */
-        if (!animLoad(p->sets+i,r->path,0)) {
+        if (!animLoadWithExtent(p->sets+i,r->path,0,p->actual_blob_extent+i)) {
             p->failed_set=i;
             marvel_stage01_native_resource_retire(p);
             return false;
@@ -134,4 +135,16 @@ bool marvel_stage01_native_resource_preflight(MarvelStage01NativeResourcePreflig
     }
     p->admitted=true;
     return true;
+}
+
+const AnimSet *marvel_stage01_native_resource_resolve(const MarvelStage01NativeResourcePreflightProof *p,
+    const char *key,const void *blob,size_t extent)
+{
+    if(!p||!p->admitted||!key||!blob||!extent)return NULL;
+    for(unsigned i=0;i<p->loaded_sets;++i)if(!strcmp(receipts[i].path,key)){
+        if(!p->observed[i].live||!p->sets[i].blob||p->actual_blob_extent[i]!=extent||
+            memcmp(p->sets[i].blob,blob,extent))return NULL;
+        return p->sets+i;
+    }
+    return NULL;
 }

@@ -16,7 +16,7 @@ typedef struct MarvelStage01CommonRuntimeActor MarvelStage01CommonRuntimeActor;
 typedef struct MarvelCommonContext {
     Scene *active_scene; /* genuine null before source active Scene */
     uint64_t source_generation,room_generation;
-    bool editor,network_connected,scene_is3d,scene_messages_disabled;
+    bool editor,network_connected,scene_is3d,scene_messages_disabled,collision_invalidation_disabled;
 } MarvelCommonContext;
 typedef struct MarvelCommonRuntimeOps {
     void *ctx;

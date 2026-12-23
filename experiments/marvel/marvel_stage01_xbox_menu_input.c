@@ -1,5 +1,6 @@
 #include "marvel_stage01_xbox_menu_input.h"
 #include <string.h>
+#include <math.h>
 static bool same_visit(const MarvelXboxMenuVisit *a,const MarvelXboxMenuVisit *b)
 {
     return a->visit==b->visit&&a->controller==b->controller&&a->source_context==b->source_context&&
@@ -52,7 +53,7 @@ bool marvel_stage01_xbox_menu_input_begin(MarvelXboxMenuInputOwner *o,const Marv
         !source->virtual_buttons||!source->axis_just||!catalog||!catalog->source.data||!c)return false;
     MarvelXboxMenuVisit v={0};TmnxOriginalPadSample r={0};uint32_t prior=0,now=0;
     if(!source->read_live_visit(source->ctx,c,&v)||v.controller!=c||!v.visit||!v.source_context||
-        !v.attachment_generation||!tmnxOriginalPadRead(v.native_seat,&r)||!r.scan_epoch||
+        !v.attachment_generation||v.swap_accept_cancel||!tmnxOriginalPadRead(v.native_seat,&r)||!r.scan_epoch||
         v.attachment_generation!=r.attachment_generation||
         (o->live&&(o->source!=source||o->catalog!=catalog||v.visit<=o->active.visit||r.scan_epoch<=o->raw.scan_epoch))||
         !source->virtual_buttons(source->ctx,&v,&r.previous,r.previous_attached,&prior)||
@@ -70,3 +71,101 @@ bool marvel_stage01_xbox_menu_input_begin(MarvelXboxMenuInputOwner *o,const Marv
     o->live=true;return true;
 }
 void marvel_stage01_xbox_menu_input_retire(MarvelXboxMenuInputOwner *o){if(o)memset(o,0,sizeof *o);}
+
+// Sources: original InputManagerBase GetState overload mode2 and Paris
+// #12052/54/55; FNA public SDL2_FNAPlatform.GetGamePadState,
+// GamePadThumbSticks, GamePadTriggers and GamePadState public contracts.
+typedef struct {float x[2],y[2],trigger[2];} FnaPad;
+static float clamp(float x,float lo,float hi){return x<lo?lo:(x>hi?hi:x);}
+static const float stick_deadzone[2]={7849.f/32768.f,8689.f/32768.f};
+static const float trigger_deadzone=30.f/255.f;
+static FnaPad fna_state(const TmnxOriginalPadRaw *raw,bool connected)
+{
+    FnaPad s={0};if(!raw||!connected)return s;
+    for(unsigned i=0;i<2;++i){
+        float x=(float)raw->axis[2*i]/32767.f,y=(float)raw->axis[2*i+1]/-32767.f;
+        float length=sqrtf(x*x+y*y),dz=stick_deadzone[i];
+        if(length>dz){float scaled=clamp((length-dz)/(1.f-dz),0.f,1.f)/length;s.x[i]=x*scaled;s.y[i]=y*scaled;}
+        float t=(float)raw->axis[4+i]/32767.f;
+        if(t>trigger_deadzone)s.trigger[i]=clamp((t-trigger_deadzone)/(1.f-trigger_deadzone),0.f,1.f);
+    }
+    return s;
+}
+bool marvel_stage01_xbox_fna_virtual_buttons(void *ctx,const MarvelXboxMenuVisit *v,
+    const TmnxOriginalPadRaw *raw,bool connected,uint32_t *out)
+{
+    (void)ctx;if(!v||v->swap_accept_cancel||!raw||!out)return false;
+    const FnaPad s=fna_state(raw,connected);uint32_t mask=0;
+    for(unsigned i=0;i<2;++i){
+        if(s.trigger[i]>trigger_deadzone)mask|=1u<<(15u+i);
+        const unsigned base=17u+4u*i;float dz=stick_deadzone[i];
+        if(s.y[i]>dz)mask|=1u<<base;
+        if(s.y[i]<-dz)mask|=1u<<(base+1u);
+        if(s.x[i]<-dz)mask|=1u<<(base+2u);
+        if(s.x[i]>dz)mask|=1u<<(base+3u);
+    }
+    *out=mask;return true;
+}
+bool marvel_stage01_xbox_fna_axis_just(void *ctx,const MarvelXboxMenuVisit *v,
+    const TmnxOriginalPadSample *raw,int32_t axis,float dz,bool *out)
+{
+    (void)ctx;if(!v||v->swap_accept_cancel||!raw||!out||!isfinite(dz)||dz<0||dz>1)return false;
+    *out=false;
+    const FnaPad now=fna_state(&raw->current,raw->attached),prior=fna_state(&raw->previous,raw->previous_attached);
+    if(axis==8||axis==9){unsigned i=(unsigned)(axis-8);*out=now.trigger[i]>dz&&prior.trigger[i]<dz;return true;}
+    if(axis<13||axis>20)return false;
+    unsigned group=(unsigned)(axis-13)/4,dir=(unsigned)(axis-13)%4;
+    float a=dir<2?now.y[group]:now.x[group],b=dir<2?prior.y[group]:prior.x[group];
+    if(dir==1||dir==2){a=-a;b=-b;}
+    *out=raw->attached&&a>dz&&(b<dz||b==0.f);
+    return true;
+}
+
+static bool axis_value(const MarvelXboxMenuInputOwner *o,int32_t id,float dz,bool just,float *out)
+{
+    if(!out||!isfinite(dz)||dz<0||dz>1)return false;*out=0;
+    const FnaPad now=fna_state(&o->raw.current,o->raw.attached);
+    if(!o->raw.attached)return true;
+    float value=0;
+    if(id==8||id==9)value=now.trigger[id-8];
+    else if(id>=13&&id<=20){
+        unsigned group=(unsigned)(id-13)/4,dir=(unsigned)(id-13)%4;
+        value=dir<2?now.y[group]:now.x[group];if(dir==1||dir==2)value=-value;
+    }else return false;
+    if(value<=dz)return true;
+    bool edge=true;
+    if(just&&!marvel_stage01_xbox_fna_axis_just(NULL,&o->active,&o->raw,id,dz,&edge))return false;
+    if(edge)*out=value;
+    return true;
+}
+bool marvel_stage01_xbox_menu_held_value(void *ctx,const MarvelXboxMenuInputOwner *owner,
+    const MarvelSourceMenuAction *a,bool just,float *out)
+{
+    (void)ctx;MarvelXboxMenuInputOwner *o=(MarvelXboxMenuInputOwner*)owner;
+    if(!o||!a||!out||!live(o,o->active.controller)||
+        !owns_action(o,o->active.controller,o->catalog,a))return false;
+    bool reset=false,priority=false;const MarvelCookedPlayerInputData *inputs=NULL;size_t n=0;
+    if(!read_gate(o,o->active.controller,a,&reset,&priority,&inputs,&n))return false;
+    *out=0;
+    if(reset||priority)return !inputs&&!n;
+    if(inputs!=o->catalog->inputs+a->base.first_input||n!=a->base.input_count)return false;
+    if(!o->sample.connected)return true;
+    bool action_active=false;size_t buttons=0;float axis_sum=0;
+    for(size_t i=0;i<n;++i){
+        const MarvelCookedPlayerInputData *row=inputs+i;
+        if(row->combo_group_index!=-1)return false;
+        if(row->input_source==0){
+            uint32_t mask;if(!button_mask(o,o->active.controller,row->input_id,&mask))return false;
+            ++buttons;
+            bool active=(o->sample.current&mask)!=0&&(!just||!(o->sample.previous&mask));
+            action_active|=active;
+        }else if(row->input_source==1){
+            float value=0;
+            if(!axis_value(o,row->input_id,row->deadzone,just,&value))return false;
+            if(value!=0.f)action_active=true;
+            axis_sum+=fabsf(value);
+        }else if(row->input_source!=2&&row->input_source!=3)return false;
+    }
+    *out=clamp(fabsf(axis_sum+(action_active?(float)buttons:0.f)),0.f,1.f);
+    return true;
+}

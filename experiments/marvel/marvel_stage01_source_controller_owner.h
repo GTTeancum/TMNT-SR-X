@@ -1,0 +1,48 @@
+#ifndef MARVEL_STAGE01_SOURCE_CONTROLLER_OWNER_H
+#define MARVEL_STAGE01_SOURCE_CONTROLLER_OWNER_H
+#include "marvel_stage01_xbox_menu_input.h"
+typedef struct MarvelSourceControllerAction {
+    uint64_t id;
+    const MarvelSourceMenuAction *source;
+    const MarvelSourceMenuAction *prioritized;
+    MarvelSourceMenuRepeat repeat;
+    bool just_reset;
+} MarvelSourceControllerAction;
+typedef struct MarvelSourceControllerOwnerOps {
+    void *ctx;
+    /* Exact original input settings/active global action sets owner,
+     * not assumed default remap. Actual Xbox default list requires
+     * source custom binding list empty for actual family0. */
+    bool (*owns_menu_catalog)(void *,const MarvelSourceMenuCatalog *);
+    bool (*read_custom_input_count)(void *,uint64_t controller,const MarvelSourceMenuAction *,size_t *);
+    /* Actual source current ContextManager registry and retained input visit. */
+    bool (*owns_context_visit)(void *,uint64_t context,uint64_t visit);
+    /* Real original FNA conversions over actual SDL sample owner (Xbox lane). */
+    bool (*virtual_buttons)(void *,const MarvelXboxMenuVisit *,const TmnxOriginalPadRaw *,bool,uint32_t *);
+    bool (*axis_just)(void *,const MarvelXboxMenuVisit *,const TmnxOriginalPadSample *,int32_t,float,bool *);
+    /* Actual source InputAction.IsTriggered (held), same accepted source
+     * input store, including original priority/WasJustReset/GetInputs. */
+    bool (*held_value)(void *,const MarvelXboxMenuInputOwner *,const MarvelSourceMenuAction *,bool just,float *);
+} MarvelSourceControllerOwnerOps;
+typedef struct MarvelSourceControllerOwner {
+    uint64_t id,context,visit,attachment_generation;
+    unsigned native_seat;
+    const MarvelSourceMenuCatalog *catalog;
+    const MarvelSourceControllerOwnerOps *ops;
+    MarvelSourceControllerAction actions[MARVEL_SOURCE_MENU_ACTIONS];
+    MarvelXboxMenuSourceOps source;
+    MarvelXboxMenuInputOwner input;
+    bool live,failed,frame_active;
+} MarvelSourceControllerOwner;
+/* Actual original MenuController.Reset #19937 after source local AddPlayer
+ * accepted device, sets retained MenuActionIDs; no controller guessing. */
+bool marvel_source_controller_create(MarvelSourceControllerOwner *,uint64_t *durable_serial,unsigned native_seat,
+    uint64_t attachment_generation,const MarvelSourceMenuCatalog *,const MarvelSourceControllerOwnerOps *);
+bool marvel_source_controller_begin(MarvelSourceControllerOwner *,uint64_t context,uint64_t visit);
+void marvel_source_controller_end(MarvelSourceControllerOwner *);
+/* Actual source Action.Reset and ActionID.Tick timing; source owner
+ * invokes once per reached actual ActionID tick in original order. */
+bool marvel_source_controller_action_reset(MarvelSourceControllerOwner *,const MarvelSourceMenuAction *);
+bool marvel_source_controller_action_tick(MarvelSourceControllerOwner *,const MarvelSourceMenuAction *,float dt);
+bool marvel_source_controller_menu_move(MarvelSourceControllerOwner *,uint64_t visit,float *x,float *y);
+#endif

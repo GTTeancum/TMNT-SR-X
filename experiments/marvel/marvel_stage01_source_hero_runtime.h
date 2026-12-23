@@ -1,0 +1,72 @@
+#ifndef MARVEL_STAGE01_SOURCE_HERO_RUNTIME_H
+#define MARVEL_STAGE01_SOURCE_HERO_RUNTIME_H
+#include "marvel_stage01_product_common_owner.h"
+#include "marvel_stage01_hero_roster_bridge.h"
+#include "marvel_stage01_hero_initial_components.h"
+#include "marvel_stage01_hero_trail.h"
+#include "marvel_stage01_hero_web_components.h"
+#include "marvel_source_identity_time.h"
+#include "marvel_stage01_source_registry.h"
+typedef struct MarvelSourceHeroRuntime MarvelSourceHeroRuntime;
+typedef struct MarvelSourceHeroRuntimeEntry {
+    MarvelStage01DetachedBody *body;
+    uint64_t allocation,member;
+    MarvelCookedGuid source_guid;
+    MarvelSourceHero *health_source;
+    const MarvelStage01FixedHealth *health_stat;
+    MarvelSourceHeroTrail trail;
+    MarvelSourceWebComponents web;
+    DamageInfo grab_detection;
+    bool allocated,pending,registered,reloadable,ctor_done,subclass_initialized,failed;
+    float team_swap_timer;
+    SceneObject *team_swap_target,*creator;
+    bool special_held,special_was_held,special_released,death_completed,leaving;
+    Vec3 previous_speed;
+} MarvelSourceHeroRuntimeEntry;
+/* External genuine original source owners still needed at real reached
+ * controller, camera, later class/combat visits. This runtime provides
+ * concrete selected roster, source body identity, common physical actor,
+ * original ctor/Init/Reset fields, fixed health stat, Trail and ring. */
+typedef struct MarvelSourceHeroRuntimeHooks {
+    void *ctx;
+    bool (*read_pool_count)(void *,uint64_t template_id,size_t *);
+    bool (*new_guid)(void *,MarvelCookedGuid *);
+    bool (*guid_exists_elsewhere)(void *,MarvelCookedGuid,bool *);
+    bool (*add_camera_target)(void *,MarvelStage01DetachedBody *);
+    bool (*read_camera_horizontal)(void *,MarvelStage01DetachedBody *,int32_t *);
+    bool (*read_stage_prologue)(void *,bool *);
+    bool (*set_just_swapped)(void *,MarvelSourcePlayer *,bool);
+    bool (*input_predicate)(void *,MarvelStage01DetachedBody *,MarvelStage01InputPredicate,bool *);
+    bool (*input_direction)(void *,MarvelStage01DetachedBody *,MarvelSourceDirection *);
+    bool (*locomotion_visit)(void *,MarvelStage01DetachedBody *,MarvelStage01LocomotionVisit,float,bool,MarvelSourceDirection,bool *);
+    bool (*movement_factor)(void *,MarvelStage01DetachedBody *,float *);
+    bool (*flying_movement)(void *,MarvelStage01DetachedBody *,float,bool,float);
+    bool (*source_actor_visit)(void *,MarvelStage01DetachedBody *,Scene *,MarvelStage01BodyActorVisit,float,SceneObject *,int,const void *);
+    bool (*source_subclass_init)(void *,MarvelStage01DetachedBody *);
+    bool (*source_grab_detection)(void *,MarvelStage01DetachedBody *,const AttackStats *,DamageInfo *);
+    bool (*source_late_state)(void *,MarvelStage01DetachedBody *,Scene *,uint8_t,int,float);
+    bool (*owns_late_state)(void *,MarvelStage01BodyClass,unsigned);
+    bool (*source_show_slow)(void *,MarvelStage01DetachedBody *);
+    bool (*safe_uninit)(void *,MarvelStage01DetachedBody *);
+    void (*fault)(void *,MarvelStage01DetachedBody *,const char *);
+} MarvelSourceHeroRuntimeHooks;
+struct MarvelSourceHeroRuntime {
+    MarvelStage01ProductCommonOwner *product;
+    MarvelStage01NativeBodyOwner *bodies;
+    MarvelStage01SourceRegistry *registry;
+    MarvelHeroRosterBridge roster;
+    const MarvelSourceHeroRuntimeHooks *hooks;
+    MarvelSourceNewGuidOwner guid_owner;
+    MarvelStage01NativeBodySourceOps body_ops;
+    MarvelStage01NativeFirstLiveOps first_ops;
+    MarvelHeroInitialOps initial_ops;
+    MarvelStage01FirstLiveSettings first_settings;
+    MarvelSourceHeroRuntimeEntry *entries;size_t capacity;
+    bool prepared,failed;
+};
+bool marvel_source_hero_runtime_prepare(MarvelSourceHeroRuntime *,MarvelStage01ProductCommonOwner *,
+    MarvelStage01NativeBodyOwner *,MarvelStage01SourceRegistry *,MarvelSourcePlayerManager *,
+    const MarvelSourceHeroRuntimeHooks *,MarvelSourceHeroRuntimeEntry *,size_t,uint64_t *guid_serial);
+bool marvel_source_hero_runtime_guid_exists(void *,MarvelCookedGuid,bool *);
+MarvelSourceHeroRuntimeEntry *marvel_source_hero_runtime_entry(MarvelSourceHeroRuntime *,MarvelStage01DetachedBody *);
+#endif

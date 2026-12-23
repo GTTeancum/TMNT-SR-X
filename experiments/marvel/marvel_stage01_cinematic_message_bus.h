@@ -59,6 +59,8 @@ typedef struct MarvelStage01CinematicBus {
 bool marvel_stage01_cinematic_bus_arm(MarvelStage01CinematicBus *);
 bool marvel_stage01_cinematic_link_camera(MarvelStage01CinematicBus *,CameraObject *);
 bool marvel_stage01_cinematic_link_player(MarvelStage01CinematicBus *,Player *);
+/* Exact one original MessageSystem.Link visit for source IDs15/16/30. */
+bool marvel_stage01_cinematic_link_player_message(MarvelStage01CinematicBus *,Player *,int32_t source_message);
 bool marvel_stage01_cinematic_link_hud(MarvelStage01CinematicBus *,MarvelStage01Id,void *);
 bool marvel_stage01_cinematic_unlink_receiver(MarvelStage01CinematicBus *,const void *);
 bool marvel_stage01_cinematic_bus_ready(const MarvelStage01CinematicBus *);

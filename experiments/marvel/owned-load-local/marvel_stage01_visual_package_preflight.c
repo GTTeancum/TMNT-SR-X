@@ -73,6 +73,11 @@ bool marvel_stage01_visual_package_preflight(MarvelStage01VisualPackagePreflight
     proof->accepted=p->accepted&&proof->materials==16&&proof->appends==417&&proof->joins==412&&
         proof->basics==60&&proof->static_sheets==8;
     if(proof->accepted)proof->step=4;
+#ifdef MARVEL_BASIC_SHELL_GATE_BUILD
+    if(proof->accepted&&(!proof->basic_shell||!marvel_stage01_basic_shell_preflight(proof->basic_shell,p,
+        proof->native_resources,level,bytes))){proof->accepted=false;goto retire;}
+    if(proof->accepted)proof->step=5;
+#endif
     ok=proof->accepted;
 retire:
     if(p){marvel_level01_visual_package_retire(p);free(p->materials);free(p->appends);

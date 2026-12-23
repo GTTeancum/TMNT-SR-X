@@ -37,4 +37,18 @@ typedef struct MarvelXboxMenuInputOwner {
 bool marvel_stage01_xbox_menu_input_begin(MarvelXboxMenuInputOwner *,const MarvelXboxMenuSourceOps *,
     const MarvelSourceMenuCatalog *,uint64_t actual_controller);
 void marvel_stage01_xbox_menu_input_retire(MarvelXboxMenuInputOwner *);
+/* Native Xbox family0 FNA state contract: actual original GetState
+ * overload mode2 Circular and Paris source #12052/54/55. The FNA public
+ * implementation is used as dependency reference, not claimed byte-for-
+ * byte original proprietary runtime identity. Hook into sourceOps above. */
+/* Actual #11791 normal source Menu GetValue (whole-action button bool per
+ * source0 row, absolute axis value sum, clamp). Current effective action
+ * list, held timers, current source context and reset/priority owner still
+ * authoritative. Callback for MarvelSourceControllerOps. */
+bool marvel_stage01_xbox_menu_held_value(void *,const MarvelXboxMenuInputOwner *,
+    const MarvelSourceMenuAction *,bool just,float *);
+bool marvel_stage01_xbox_fna_virtual_buttons(void *,const MarvelXboxMenuVisit *,
+    const TmnxOriginalPadRaw *,bool,uint32_t *);
+bool marvel_stage01_xbox_fna_axis_just(void *,const MarvelXboxMenuVisit *,
+    const TmnxOriginalPadSample *,int32_t,float,bool *);
 #endif
