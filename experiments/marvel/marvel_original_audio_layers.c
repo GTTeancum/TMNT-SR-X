@@ -93,16 +93,16 @@ bool marvel_original_layered_close(MarvelOriginalLayeredScope*s)
       marvel_original_pcm_close(&v->stream);if(v->stream.file)return false;s->ops->release_voice(s->ops->ctx,v->row.pcm.source_generation,v->channel);v->claimed=false;}}
     memset(s,0,sizeof *s);return true;
 }
-bool marvel_original_layered_start(MarvelOriginalLayeredScope*s,const MarvelOriginalLayerCatalog*c,const MarvelOriginalAudioScalarMix*m,
-    const MarvelOriginalLayerOps*ops,MarvelCookedBytes name)
+static bool start(MarvelOriginalLayeredScope*s,const MarvelOriginalLayerCatalog*c,const MarvelOriginalAudioScalarMix*m,
+    const MarvelOriginalLayerOps*ops,MarvelCookedBytes name,bool diagnostic)
 {
-    if(!s||s->active||s->count||!c||!c->accepted||!m||!m->accepted||m->catalog!=c->catalog||!ops||!ops->observed_actual_source_play||!ops->read_actual_source_volumes||!ops->claim_voice||!ops->owns_voice||!ops->release_voice)return false;
-    MarvelOriginalLayerPlan p;if(!marvel_original_layer_find(c,name,&p)||!ops->observed_actual_source_play(ops->ctx,&p.event))return false;
+    if(!s||s->active||s->count||!c||!c->accepted||!m||!m->accepted||m->catalog!=c->catalog||!ops||(diagnostic?(!ops->owns_scoped_diagnostic||ops->observed_actual_source_play):(ops->owns_scoped_diagnostic||!ops->observed_actual_source_play))||!ops->read_actual_source_volumes||!ops->claim_voice||!ops->owns_voice||!ops->release_voice)return false;
+    MarvelOriginalLayerPlan p;if(!marvel_original_layer_find(c,name,&p)||!(diagnostic?ops->owns_scoped_diagnostic(ops->ctx,&p):ops->observed_actual_source_play(ops->ctx,&p.event)))return false;
     unsigned chosen=0;MarvelOriginalAudioCurve source_curve={0};
     if(p.alternatives&&(!marvel_original_audio_curve_prepare(&source_curve,p.points)||
        (ops->owns_actual_curve&&!ops->owns_actual_curve(ops->ctx,&p))||!ops->choose_actual_smart_random||
        !ops->choose_actual_smart_random(ops->ctx,&p,&chosen)||chosen>=p.alternatives))return false;
-    memset(s,0,sizeof *s);s->catalog=c;s->scalar=m;s->ops=ops;s->plan=p;s->source_curve=source_curve;s->count=p.direct+(p.alternatives?1:0);int channels[MARVEL_LAYER_MAX_VOICES];
+    memset(s,0,sizeof *s);s->catalog=c;s->scalar=m;s->ops=ops;s->plan=p;s->diagnostic_only=diagnostic;s->source_curve=source_curve;s->count=p.direct+(p.alternatives?1:0);int channels[MARVEL_LAYER_MAX_VOICES];
     for(size_t i=0;i<s->count;i++){MarvelOriginalLayerVoice*v=s->voices+i;v->scope=s;v->curved=i>=p.direct;
       if(!marvel_original_layer_read_row(c,&p,v->curved?p.direct+chosen:i,&v->row))goto fail;
       if(!ops->claim_voice(ops->ctx,c->catalog->generation,&v->channel))goto fail;v->claimed=true;channels[i]=v->channel;
@@ -113,9 +113,13 @@ bool marvel_original_layered_start(MarvelOriginalLayeredScope*s,const MarvelOrig
     if(!tmnxAudioStartPCMGroup(channels,s->count,&s->start_output_frame))goto fail;s->active=true;return true;
 fail:s->failed=true;(void)marvel_original_layered_close(s);return false;
 }
+bool marvel_original_layered_start(MarvelOriginalLayeredScope*s,const MarvelOriginalLayerCatalog*c,const MarvelOriginalAudioScalarMix*m,
+    const MarvelOriginalLayerOps*ops,MarvelCookedBytes name){return start(s,c,m,ops,name,false);}
+bool marvel_original_layered_start_diagnostic(MarvelOriginalLayeredScope*s,const MarvelOriginalLayerCatalog*c,const MarvelOriginalAudioScalarMix*m,
+    const MarvelOriginalLayerOps*ops,MarvelCookedBytes name){return start(s,c,m,ops,name,true);}
 bool marvel_original_layered_tick(MarvelOriginalLayeredScope*s,MarvelOriginalLayeredRecord*r)
 {
-    if(!s||!s->active||s->failed||!r)return false;memset(r,0,sizeof *r);r->voices=s->count;r->scalar_only=true;memcpy(r->event_guid,s->plan.event.guid,16);
+    if(!s||!s->active||s->failed||!r||(s->diagnostic_only&&!s->ops->owns_scoped_diagnostic(s->ops->ctx,&s->plan)))return false;memset(r,0,sizeof *r);r->voices=s->count;r->scalar_only=true;r->diagnostic_only=s->diagnostic_only;memcpy(r->event_guid,s->plan.event.guid,16);
     for(size_t i=0;i<s->count;i++){MarvelOriginalLayerVoice*v=s->voices+i;float g;bool playing;
       if(!owns(v,v->row.pcm.source_generation,v->channel)||!gain(s,v,&g)||!marvel_original_pcm_update(&v->stream)||!marvel_original_pcm_is_playing(&v->stream,&playing))return s->failed=true,false;
       float mix[12]={g,g};ndspChnSetMix(v->channel,mix);uint64_t wraps;uint32_t cursor;

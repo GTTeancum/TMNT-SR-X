@@ -85,6 +85,11 @@ bool marvel_native_paged_font_frame_begin(MarvelNativePagedFont *);
 bool marvel_native_paged_font_frame_end(MarvelNativePagedFont *);
 bool marvel_native_paged_font_acquire_piece(MarvelNativePagedFont *,const MarvelPagedFontPiece *,const C3D_Tex **);
 bool marvel_native_paged_font_acquire_glyph(MarvelNativePagedFont *,int32_t source_code,MarvelOriginalGlyphLayer);
+/* Actual GPU frame must have completed before trimming. Keep complete
+ * original immutable font/page metadata and native backing proof, retire
+ * only unpinned native texture cache slices. Next use verifies and reloads
+ * the exact same source-derived native artifact. */
+bool marvel_native_paged_font_trim_after_frame(MarvelNativePagedFont *,size_t target_resident_bytes);
 bool marvel_native_paged_font_release_unloaded(MarvelNativePagedFont *);
 void marvel_native_paged_font_release(MarvelNativePagedFont *);
 #endif

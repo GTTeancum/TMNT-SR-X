@@ -6,6 +6,7 @@
 #include "marvel_retained_anim_owner.h"
 #include "marvel_attack_fx_runtime.h"
 #include "marvel_particle_runtime_owner.h"
+#include "marvel_source_collision_cache.h"
 
 typedef struct MarvelStage01CommonRuntime MarvelStage01CommonRuntime;
 typedef struct MarvelStage01CommonRuntimeActor MarvelStage01CommonRuntimeActor;
@@ -91,6 +92,7 @@ struct MarvelStage01CommonRuntime {
     MarvelParticleRuntimeOwner *particles;
     MarvelRetainedAnimOwner *animations;
     const MarvelStage01RoomOwner *room;
+    MarvelSourceCollisionCache *collision_cache;
     MarvelCommonRuntimeSettings settings;
     MarvelStage01CommonRuntimeActor *actors;
     size_t capacity;
@@ -111,6 +113,14 @@ bool marvel_stage01_common_runtime_prepare(MarvelStage01CommonRuntime *,const Ma
     MarvelCookedBytes actual_engine,uint64_t actual_source_generation,MarvelStage01CommonRuntimeActor *,size_t,
     uint64_t *allocation_serial);
 bool marvel_stage01_common_runtime_attach_room(MarvelStage01CommonRuntime *,const MarvelStage01RoomOwner *);
+bool marvel_stage01_common_runtime_attach_collision_cache(MarvelStage01CommonRuntime *,MarvelSourceCollisionCache *);
+bool marvel_stage01_common_runtime_invalidate_body(MarvelStage01CommonRuntime *,Character *);
+/* Actual physical common class source state proof for shared ordered source
+ * CollisionManager cache. Composite class owner supplies Pickup/other
+ * Actor2d classes separately. */
+bool marvel_stage01_common_runtime_read_collision_body(void *,const MarvelSourceCollisionBodyRef *,MarvelSourceCollisionBodyState *);
+bool marvel_stage01_common_runtime_cleanup_collision_body(void *,const MarvelSourceCollisionBodyRef *);
+MarvelStage01CommonRuntimeActor *marvel_stage01_common_runtime_collision_actor(MarvelStage01CommonRuntime *,const MarvelSourceCollisionBodyRef *);
 /* Mission.prepare_actual on the actual allocated class. Resource resolver
  * is concrete Asset retained loader, original typed source ordinal and
  * effective CharClass already qualified by real class owner. */

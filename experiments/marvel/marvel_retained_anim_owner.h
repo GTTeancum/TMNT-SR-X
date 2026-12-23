@@ -61,7 +61,16 @@ bool marvel_retained_anim_create_view(const MarvelRetainedAnimOwner *,
     MarvelRetainedAnimView *);
 bool marvel_retained_anim_owns_view(const MarvelRetainedAnimOwner *,const MarvelRetainedAnimView *);
 void marvel_retained_anim_release_view(MarvelRetainedAnimView *);
-/* After all real actor/resource leases/views are retired. */
+/* Actual unique resident master allocation lower-bound accounting. The
+ * original source bytes are borrowed and reported separately, not counted
+ * as native allocations. Shared per-actor draw views must not multiply
+ * master texture bytes. No claim about process heap or global free RAM. */
+typedef struct MarvelRetainedAnimResidency {
+    size_t manifest_assets, live_assets,live_sheets;
+    uint64_t native_blob_bytes,native_texture_bytes,borrowed_source_bytes;
+} MarvelRetainedAnimResidency;
+bool marvel_retained_anim_residency(const MarvelRetainedAnimOwner *,MarvelRetainedAnimResidency *);
+/* Only after all real actor/resource leases/views are retired. */
 void marvel_retained_anim_owner_release(MarvelRetainedAnimOwner *);
 /* Source-only receipt parse tests/preload abort, refuses any loaded native allocation. */
 bool marvel_retained_anim_release_unloaded(MarvelRetainedAnimOwner *);

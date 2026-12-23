@@ -43,6 +43,27 @@ static void release_metadata(MarvelNativePagedFont*o){
  free(o->tiles);free(o->pages);free(o->source_pages);free(o->glyphs);free(o->font_paths);free(o->glyph_index);free(o->font_key);free(o->compact);free(o->owned_texture_prefix);
  memset(o,0,sizeof *o);
 }
+bool marvel_native_paged_font_trim_after_frame(MarvelNativePagedFont*o,size_t target){
+ if(!o||!marvel_native_paged_font_live(o)||o->frame_open)return false;
+ size_t actual=0;
+ for(size_t i=0;i<o->tile_count;i++){
+   MarvelNativeFontTile*t=o->tiles+i;
+   if(t->pinned)return false;
+   if(!t->live)continue;
+   if(!t->texture.data||t->texture.width!=t->width||t->texture.height!=t->height||
+      (uint32_t)t->texture.fmt!=t->format||t->texture.size!=t->decoded_bytes||
+      t->decoded_bytes>SIZE_MAX-actual)return false;
+   actual+=t->decoded_bytes;
+ }
+ if(actual!=o->resident_bytes)return false;
+ while(o->resident_bytes>target){
+   MarvelNativeFontTile*old=NULL;
+   for(size_t i=0;i<o->tile_count;i++)if(o->tiles[i].live&&(!old||o->tiles[i].last_use<old->last_use))old=o->tiles+i;
+   if(!old)return false;
+   release_tile(o,old);
+ }
+ return marvel_native_paged_font_live(o);
+}
 bool marvel_native_paged_font_release_unloaded(MarvelNativePagedFont*o){
  if(!o||o->frame_open||o->resident_bytes)return false;
  if(o->tiles)for(size_t i=0;i<o->tile_count;i++)if(o->tiles[i].live||o->tiles[i].pinned)return false;

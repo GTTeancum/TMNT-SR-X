@@ -174,6 +174,9 @@ struct MarvelStage01DetachedBody {
     Player player;
     MarvelStage01NativeBodyOwner *owner;
     const MarvelStage01NativeBodyPlan *plan;
+    /* Stack-owned only during synchronous original common Actor2d/
+     * Character.Init, actual complete lease begin/end. NULL otherwise. */
+    const MarvelStage01BodyNativeReadBatch *common_init_batch;
     uint64_t allocation_generation;
     MarvelCookedGuid source_instance_guid; /* fresh actual original pooled object identity */
     MarvelStage01NativeBodyPhase phase;
@@ -246,6 +249,7 @@ bool marvel_stage01_native_body_allocation_generation(void *,const Player *,uint
 bool marvel_stage01_native_body_recorded_disposed_time(void *,const Player *,int64_t *);
 bool marvel_stage01_native_body_owns_materialization(void *,const MarvelStage01PoolTemplateRow *,
     const Player *,uint64_t);
+bool marvel_stage01_native_body_resource_scope_live(const MarvelStage01DetachedBody *);
 bool marvel_stage01_native_body_retire(MarvelStage01NativeBodyOwner *,Player *,uint64_t);
 
 /* Actual lifecycle provider entrypoints for High placement. Native

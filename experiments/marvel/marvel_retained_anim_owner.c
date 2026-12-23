@@ -133,6 +133,30 @@ bool marvel_retained_anim_owns(const MarvelRetainedAnimOwner*o,const MarvelRetai
     a->source_data.data&&a->source_data.size&&a->base.blob==a->parsed.blob&&a->clip_resources&&a->palette_resources&&
     marvel_native_anim_backing_live(&a->base,a->backing.blob_bytes,a->native_key,&a->backing,&bytes)&&bytes!=0;
 }
+bool marvel_retained_anim_residency(const MarvelRetainedAnimOwner*o,MarvelRetainedAnimResidency*out){
+ if(!o||!out||!o->accepted_manifest||!o->assets)return false;
+ MarvelRetainedAnimResidency r={.manifest_assets=o->count};
+ for(size_t i=0;i<o->count;i++){
+  const MarvelRetainedAnimAsset*a=o->assets+i;uint32_t bytes=0;
+  if(!a->live){
+   /* A partial native load is not a successful owner census. */
+   if(a->parsed.blob||a->base.sheets||a->clip_resources||a->palette_resources)return false;
+   continue;
+  }
+  if(!marvel_retained_anim_owns(o,a)||
+     !marvel_native_anim_backing_live(&a->base,a->backing.blob_bytes,a->native_key,&a->backing,&bytes)||!bytes)return false;
+  for(size_t j=0;j<i;j++){
+   const MarvelRetainedAnimAsset*b=o->assets+j;
+   /* The master allocations must be independent of other rows. */
+   if(b->live&&(a->parsed.blob==b->parsed.blob||a->base.sheets==b->base.sheets))return false;
+  }
+  if(a->backing.blob_bytes>UINT64_MAX-r.native_blob_bytes||bytes>UINT64_MAX-r.native_texture_bytes||
+     a->source_data.size>UINT64_MAX-r.borrowed_source_bytes||a->sheet_count>SIZE_MAX-r.live_sheets)return false;
+  ++r.live_assets;r.live_sheets+=a->sheet_count;
+  r.native_blob_bytes+=a->backing.blob_bytes;r.native_texture_bytes+=bytes;r.borrowed_source_bytes+=a->source_data.size;
+ }
+ *out=r;return true;
+}
 const MarvelRetainedAnimAsset*marvel_retained_anim_read(MarvelRetainedAnimOwner*o,MarvelCookedBytes key){
  MarvelRetainedAnimAsset*a=row(o,key);return marvel_retained_anim_owns(o,a)?a:NULL;
 }

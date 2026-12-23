@@ -37,6 +37,10 @@ bool marvel_original_layer_read_row(const MarvelOriginalLayerCatalog*,const Marv
 typedef struct {
     void*ctx;
     bool (*observed_actual_source_play)(void*,const MarvelOriginalAudioEvent*);
+    /* Separate native source playback diagnostic authority only. Must be
+     * NULL for normal actual source event occurrence, and cannot qualify
+     * frontend/gameplay state. */
+    bool (*owns_scoped_diagnostic)(void*,const MarvelOriginalLayerPlan*);
     bool (*read_actual_source_volumes)(void*,MarvelOriginalAudioVolumes*);
     bool (*choose_actual_smart_random)(void*,const MarvelOriginalLayerPlan*,unsigned*);
     bool (*owns_actual_curve)(void*,const MarvelOriginalLayerPlan*);
@@ -63,18 +67,22 @@ typedef struct MarvelOriginalLayeredScope {
     MarvelOriginalLayerVoice voices[MARVEL_LAYER_MAX_VOICES];
     size_t count;
     uint64_t start_output_frame;
-    bool active,failed;
+    bool active,failed,diagnostic_only;
 } MarvelOriginalLayeredScope;
 typedef struct {
     uint8_t event_guid[16];
     uint64_t source_complete[MARVEL_LAYER_MAX_VOICES],actual_output_frames;
     size_t voices,finished;
-    bool playing,scalar_only;
+    bool playing,scalar_only,diagnostic_only;
 } MarvelOriginalLayeredRecord;
 /* Actual caller owns initialized shared native DSP backend; no ndspInit/Exit
  * here (music may be playing). Group voice publication atomic to mixer. */
 bool marvel_original_layered_start(MarvelOriginalLayeredScope*,const MarvelOriginalLayerCatalog*,const MarvelOriginalAudioScalarMix*,
     const MarvelOriginalLayerOps*,MarvelCookedBytes exact_source_name);
+/* Isolated explicitly selected source event PCM group diagnostic; no
+ * source gameplay/PlaySound occurrence or source notification claimed. */
+bool marvel_original_layered_start_diagnostic(MarvelOriginalLayeredScope*,const MarvelOriginalLayerCatalog*,
+    const MarvelOriginalAudioScalarMix*,const MarvelOriginalLayerOps*,MarvelCookedBytes exact_source_name);
 bool marvel_original_layered_tick(MarvelOriginalLayeredScope*,MarvelOriginalLayeredRecord*);
 bool marvel_original_layered_close(MarvelOriginalLayeredScope*);
 #endif

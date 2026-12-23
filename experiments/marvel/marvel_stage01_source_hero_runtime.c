@@ -194,7 +194,12 @@ static bool invalidate(void*u,MarvelStage01DetachedBody*b)
     return true;
 }
 static bool invalidate_body(void*u,MarvelStage01DetachedBody*b)
-{if(!body(u,b))return false;b->player.c.colIsStill=false;b->player.c.inBodyTest=false;b->common.body_invalid_quadrant=true;return true;}
+{
+    MarvelSourceHeroRuntime*r=u;
+    if(!body(r,b))return false;
+    if(b->common.bound&&b->common.body_present)return marvel_stage01_common_runtime_invalidate_body(&r->product->common,&b->player.c);
+    return false;
+}
 static bool cleanup(void*u,MarvelStage01DetachedBody*b)
 {
     MarvelSourceHeroRuntime*r=u;MarvelStage01CommonRuntimeActor*a=marvel_stage01_common_runtime_actor(&r->product->common,&b->player.c);

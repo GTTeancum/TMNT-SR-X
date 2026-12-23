@@ -126,12 +126,17 @@ struct MarvelStage01NativeCommonActor {
     int32_t shadow_type;
     int32_t clips[16];
     Vec3 body_position,body_intermediate,overlay_position,equipment_position,shadow_position;
-    float shadow_floor,overlay_priority,quick_hit_timer;
+    float shadow_floor,overlay_priority,quick_hit_timer,floor_height_ignoring_pits;
     int32_t reinforced_max_hp,reinforced_hp,reinforced_repair_threshold,reinforced_repair_count;
     float reinforced_repair_limit,reinforced_repair_timer;
     int32_t attack_alternate_counter;
-    bool body_was_inside_pit,gravity_modified;
+    bool body_was_inside_pit,gravity_modified,body_is_moved_by_tick,body_link_with_collided_objects;
+    bool body_disable_repulse_x,body_disable_repulse_y;
+    const void *body_link_parent; /* actual source RigidBody parent, default null */
     Vec3 previous_gravity_accel_factor,previous_gravity_max_factor;
+    Vec3 camera_follow_position;
+    int32_t body_camera_margin_y;
+    bool camera_follow_position_present;
     bool can_treat_pit_like_floor; /* original RigidBody backing property, ctor default false */
     bool attack_started_in_air; /* source auto-property CLR default; only actual StartAttack writes */
     SceneObject *last_grab_instigator,*stagger_instigator,*slow_fx,*cosmic_hold_fx,*burn_fx;
@@ -161,8 +166,22 @@ bool marvel_stage01_common_actor_set_body_position(MarvelStage01NativeCommonActo
  * Actor2d.PostTick. This never invokes stock charCollide. */
 float marvel_source_displacement_update_speed(float dt,float speed,float acceleration,float deceleration,float maximum);
 bool marvel_stage01_common_actor_tick_body_displacement(MarvelStage01NativeCommonActor *,float dt,bool actual_is_moved_by_tick);
+/* Source GameObject2d nullable CameraFollowPosition backing, actual
+ * original setter only. No synthesized camera target or source pad. */
+bool marvel_stage01_common_actor_set_camera_follow_position(MarvelStage01NativeCommonActor *,const Vec3 *actual_or_null);
+/* Original RigidBody.DoCameraCollision exact source geometry using
+ * actual GameCamera2d.GetCollisionBounds and body/owner positions.
+ * Unlike old native helper, source clamps negative floor to zero. */
+bool marvel_source_camera_collision(BodyBox,Vec3 body,Vec3 owner_follow,float floor_height,Rect camera_bounds,
+    int32_t margin_x,int32_t margin_y,bool boundary_top,bool boundary_bottom,Vec3 *corrected,Vec3 *correction);
+bool marvel_stage01_common_actor_camera_collide(MarvelStage01NativeCommonActor *,Rect actual_camera_bounds);
 bool marvel_stage01_common_actor_set_collision_mask(MarvelStage01NativeCommonActor *,uint16_t);
 bool marvel_stage01_common_actor_set_can_treat_pit_like_floor(MarvelStage01NativeCommonActor *,bool);
+bool marvel_stage01_common_actor_set_body_moved_by_tick(MarvelStage01NativeCommonActor *,bool);
+bool marvel_stage01_common_actor_set_link_with_collided_objects(MarvelStage01NativeCommonActor *,bool);
+bool marvel_stage01_common_actor_set_disable_repulse(MarvelStage01NativeCommonActor *,bool x,bool y);
+bool marvel_stage01_common_actor_body_fallthrough_tick(MarvelStage01NativeCommonActor *);
+bool marvel_stage01_common_actor_body_post_tick(MarvelStage01NativeCommonActor *,const CollisionMap *actual_map);
 bool marvel_stage01_common_actor_stop(MarvelStage01NativeCommonActor *);
 bool marvel_stage01_common_actor_set_position(MarvelStage01NativeCommonActor *,Vec3);
 bool marvel_stage01_common_actor_set_initial_position(MarvelStage01NativeCommonActor *,Vec3);

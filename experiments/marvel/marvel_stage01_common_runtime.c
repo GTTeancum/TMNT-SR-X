@@ -8,6 +8,21 @@
 /* One entered original global product session, not a stock game singleton. */
 static MarvelCookedBytes bytes(const char*s){return(MarvelCookedBytes){(const uint8_t*)s,strlen(s)};}
 static bool keyeq(MarvelCookedBytes a,const char*b){return b&&a.size==strlen(b)&&(!a.size||!memcmp(a.data,b,a.size));}
+/* Native MANB retains canonical slash-only source paths. The exact
+ * original cooked key normally uses backslashes; only separators are
+ * equivalent, not spelling/case. Other original strings stay exact. */
+static bool retained_path_eq(MarvelCookedBytes source,const char*canonical)
+{
+    if(!canonical||source.size!=strlen(canonical)||(source.size&&!source.data))return false;
+    for(size_t i=0;i<source.size;i++)
+        if((source.data[i]=='\\'?'/':source.data[i])!=(uint8_t)canonical[i])return false;
+    return true;
+}
+static void common_diagnostic(const MarvelStage01CommonRuntimeActor*e,uint32_t stage)
+{
+    if(e&&e->hero&&e->hero->owner&&e->hero->owner->diagnostic_progress)
+        e->hero->owner->diagnostic_progress[0]=stage;
+}
 static const MarvelCookedRoleField *field(const MarvelStage01CommonRuntimeActor *e,const char *owner,const char *name)
 {
     const MarvelStage01CommonCharacterFields *s=e->eager?&e->eager->fields:&e->hero->common_fields;
@@ -120,9 +135,7 @@ static bool source_owned(const MarvelStage01CommonRuntimeActor*e)
         if(!marvel_stage01_native_materialized_body(b->owner,&b->player,&actual)||actual!=b||
             e->character!=&b->player.c||e->common!=&b->common||e->allocation_generation!=b->allocation_generation||
             e->source_generation!=b->plan->lease->input->source.content_owner||
-            !marvel_stage01_body_input_lease_matches(b->plan->lease,b->plan->lease->input,
-              b->plan->lease->input->source.template_id,b->plan->lease->template_lease,
-              b->plan->lease->input->source.actor_template_key)||
+            !marvel_stage01_native_body_resource_scope_live(b)||
             b->primary_view.native_anim!=&e->primary->base)return false;
     } else return false;
     return true;
@@ -140,7 +153,7 @@ static bool owns_animated(void*u,const MarvelStage01NativeAnimatedBase*a)
     const MarvelStage01NativeAnimatedInput*i=e->eager?&e->eager->animated:&e->hero->common_animated_input;
     return a->input==i&&i->allocation_generation==e->allocation_generation&&
        i->source_generation==e->source_generation&&i->anim_data==&e->primary->base&&
-       keyeq(i->animator_key,e->primary->source_key);
+       retained_path_eq(i->animator_key,e->primary->source_key);
 }
 static bool src_context(void*u,MarvelCommonContext*c){return context(((MarvelStage01CommonRuntimeActor*)u)->runtime,c);}
 static bool editor(void*u,bool*v){MarvelCommonContext c;if(!src_context(u,&c))return false;*v=c.editor;return true;}
@@ -159,9 +172,15 @@ static bool inv_game(void*u,SceneObject*o)
 static bool inv_body(void*u,MarvelStage01NativeCommonActor*a)
 {
     MarvelStage01CommonRuntimeActor*e=u;
-    if(!owns_actor(u,a))return false;
+    MarvelCommonContext c;
+    if(!owns_actor(u,a)||!src_context(u,&c))return false;
+    if(c.collision_invalidation_disabled)return true; /* actual original source DisableInvalidate */
+    if(c.active_scene&&e->runtime->collision_cache){
+        MarvelSourceCollisionBodyRef ref={a,&e->character->obj,e->allocation_generation};
+        if(!marvel_source_collision_cache_invalidate(e->runtime->collision_cache,ref,false))return false;
+    }
     e->character->colIsStill=false;e->character->inBodyTest=false;
-    return true; /* actual native body cache invalidation; GameObject Invalidate follows separately */
+    return true; /* native physical cache flags + actual source invalidation queue when attached */
 }
 static bool visibility_group(void*u,const MarvelStage01NativeAnimatedBase*a,bool*v)
 {
@@ -205,6 +224,7 @@ static bool name_index(const AnimSet*s)
 static bool anim_visit(void*u,MarvelStage01NativeAnimatedBase*a,MarvelStage01AnimatedVisit v,float dt)
 {
     MarvelStage01CommonRuntimeActor*e=u;Character*c=e->character;
+    common_diagnostic(e,220u+(uint32_t)v);
     if(!owns_animated(u,a))return false;
     switch(v) {
     case MARVEL_ANIM_ADD_MESSAGE_LINKS:{
@@ -293,6 +313,7 @@ static void cfault(void*u,MarvelStage01NativeCommonActor*a,const char*m){(void)a
 static bool read_bool(void*u,const MarvelStage01NativeCommonActor*a,MarvelStage01CommonBool k,bool*out)
 {
     MarvelStage01CommonRuntimeActor*e=u;MarvelCommonContext cx;
+    common_diagnostic(e,260u+(uint32_t)k);
     if(!owns_actor(u,a)||!out)return false;
     if(e->hero){bool handled;if(!marvel_stage01_native_body_common_known_bool(a,k,&handled,out))return false;
         if(handled)return true;}
@@ -385,6 +406,7 @@ static bool pool(void*u,MarvelStage01NativeCommonActor*a,MarvelCookedBytes k,int
 static bool add_states(void*u,MarvelStage01NativeCommonActor*a,unsigned*n)
 {
     MarvelStage01CommonRuntimeActor*e=u;
+    common_diagnostic(e,290);
     if(!owns_actor(u,a))return false;
     if(e->hero)return marvel_stage01_native_body_common_add_states(NULL,a,n);
     return e->class_ops&&e->class_ops->add_states&&e->class_ops->add_states(e->class_ops->ctx,e,n);
@@ -445,6 +467,7 @@ static bool shadow_tick(MarvelCommonRuntimeShadow*s,float dt)
 static bool visit(void*u,MarvelStage01NativeCommonActor*a,MarvelStage01CommonVisit k,float dt,bool flag)
 {
     MarvelStage01CommonRuntimeActor*e=u;Character*c=e->character;
+    common_diagnostic(e,300u+(uint32_t)k);
     if(!owns_actor(u,a))return false;
     switch(k){
     case MARVEL_COMMON_BODY_LINK_CLEANUP:if(!e->linked_body_children_count)return true;break;
@@ -534,6 +557,45 @@ bool marvel_stage01_common_runtime_attach_room(MarvelStage01CommonRuntime*r,cons
     if(!r||!r->prepared||r->failed||r->room||!room||room->failed||!room->room_generation||
         !room->scene||!room->plan||!room->plan->catalog||!room->plan->catalog->accepted_scene.data)return false;
     r->room=room;return true;
+}
+bool marvel_stage01_common_runtime_attach_collision_cache(MarvelStage01CommonRuntime*r,MarvelSourceCollisionCache*cache)
+{
+    if(!r||!r->prepared||r->failed||r->collision_cache||!r->room||!cache||!cache->prepared||cache->failed||
+       cache->active_scene!=r->room->scene||cache->scene_generation!=r->room->room_generation)return false;
+    r->collision_cache=cache;return true;
+}
+bool marvel_stage01_common_runtime_invalidate_body(MarvelStage01CommonRuntime*r,Character*c)
+{
+    MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(r,c);
+    return e&&e->common&&inv_body(e,e->common);
+}
+static MarvelStage01CommonRuntimeActor*cache_body(MarvelStage01CommonRuntime*r,const MarvelSourceCollisionBodyRef*ref)
+{
+    if(!r||!ref)return NULL;
+    MarvelStage01CommonRuntimeActor*found=NULL;
+    for(size_t i=0;i<r->capacity;i++){
+        MarvelStage01CommonRuntimeActor*e=r->actors+i;
+        if(e->registered&&e->common==ref->actual_body&&e->character&&&e->character->obj==ref->object&&e->allocation_generation==ref->allocation){
+            if(found)return NULL;
+            found=e;}
+    }
+    return found&&source_owned(found)&&found->common->body_present?found:NULL;
+}
+MarvelStage01CommonRuntimeActor*marvel_stage01_common_runtime_collision_actor(MarvelStage01CommonRuntime*r,const MarvelSourceCollisionBodyRef*ref)
+{return cache_body(r,ref);}
+bool marvel_stage01_common_runtime_read_collision_body(void*u,const MarvelSourceCollisionBodyRef*ref,MarvelSourceCollisionBodyState*out)
+{
+    MarvelStage01CommonRuntimeActor*e=cache_body(u,ref);
+    if(!e||!out)return false;
+    *out=(MarvelSourceCollisionBodyState){.owner_scene=e->character->scene,.mask=e->character->collisionMask,
+        .type=e->character->collisionType,.enabled=e->character->bodyEnabled,
+        .link_with_collided_objects=e->common->body_link_with_collided_objects};
+    return true;
+}
+bool marvel_stage01_common_runtime_cleanup_collision_body(void*u,const MarvelSourceCollisionBodyRef*ref)
+{
+    MarvelStage01CommonRuntimeActor*e=cache_body(u,ref);
+    return e&&visit(e,e->common,MARVEL_COMMON_BODY_LINK_CLEANUP,0,false);
 }
 static MarvelStage01CommonRuntimeActor*reserve(MarvelStage01CommonRuntime*r,Character*c)
 {

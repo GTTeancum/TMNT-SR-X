@@ -74,10 +74,23 @@ static bool source_lease(const MarvelStage01NativeBodyPlan *p)
             p->lease->input->source.template_id,p->lease->template_lease,
             p->lease->input->source.actor_template_key);
 }
-static bool resource(const MarvelStage01NativeBodyPlan *p,MarvelStage01BodyResourceRole role,
+bool marvel_stage01_native_body_resource_scope_live(const MarvelStage01DetachedBody*b)
+{
+    if(!usable(b))return false;
+    const MarvelStage01BodyNativeReadBatch*q=b->common_init_batch;
+    if(!q)return source_lease(b->plan);
+    /* Complete lease is verified before and after synchronous actual
+     * common Init. Intermediate original body visits authenticate exact
+     * current registry/lease/revision/source identity; separate common
+     * owner checks actual primary/shadow/equipment native backing.
+     * The pointer is never retained into READY or another actor/frame. */
+    return b->phase==MARVEL_NATIVE_BODY_INITIALIZING&&q->registry==b->plan->assets&&
+        q->lease==b->plan->lease&&marvel_stage01_body_native_batch_live(q);
+}
+static bool resource(MarvelStage01BodyNativeReadBatch *batch,MarvelStage01BodyResourceRole role,
     MarvelCookedBytes key,uint64_t parent,MarvelStage01BodyNativeResourceView *out)
 {
-    return marvel_stage01_body_native_resource_view(p->assets,p->lease,role,key,parent,out);
+    return marvel_stage01_body_native_batch_view(batch,role,key,parent,out);
 }
 static bool copy_key(char *out,size_t cap,MarvelCookedBytes key)
 {
@@ -89,53 +102,53 @@ static bool copy_key(char *out,size_t cap,MarvelCookedBytes key)
 
 /* Gather actual mounted resources; no data-only set, no native asset
  * fallback or guessed clip index. Source palette label is not physical row. */
-static bool prepare_resources(MarvelStage01DetachedBody *b)
+static bool prepare_resources_inner(MarvelStage01DetachedBody *b,MarvelStage01BodyNativeReadBatch *batch)
 {
     const MarvelStage01NativeBodyPlan *p=b->plan;
     const MarvelStage01BodyInput *d=p->lease->input;
     MarvelStage01BodyNativeResourceView v;
-    if (!resource(p,MARVEL_BODY_RES_PRIMARY_DATA,d->animator_key,0,&b->primary_view) ||
+    if (!resource(batch,MARVEL_BODY_RES_PRIMARY_DATA,d->animator_key,0,&b->primary_view) ||
         !b->primary_view.native_anim)
         return false;
     uint64_t main=b->primary_view.dependency.resource;
     for (unsigned i=0;i<MARVEL_STAGE01_CHARACTER_INIT_CLIPS;++i) {
         b->character_clip[i]=-1; // actual empty AnimationID
         if (d->character_clips[i].size) {
-            if (!resource(p,MARVEL_BODY_RES_PRIMARY_CLIP,d->character_clips[i],main,&v) ||
+            if (!resource(batch,MARVEL_BODY_RES_PRIMARY_CLIP,d->character_clips[i],main,&v) ||
                 v.native_anim!=b->primary_view.native_anim || v.native_clip_ordinal<0)
                 return false;
             b->character_clip[i]=v.native_clip_ordinal;
         }
     }
-    if (!resource(p,MARVEL_BODY_RES_SILHOUETTE_PALETTE,BYTES("Silhouette"),main,&v) ||
+    if (!resource(batch,MARVEL_BODY_RES_SILHOUETTE_PALETTE,BYTES("Silhouette"),main,&v) ||
         v.dependency.palette_index<0 || v.native_anim!=b->primary_view.native_anim)
         return false;
     b->silhouette_source_label_index=v.dependency.palette_index;
-    if (!resource(p,MARVEL_BODY_RES_SPECIAL_HUD_DATA,p->lease->globals.special_hud_key,
+    if (!resource(batch,MARVEL_BODY_RES_SPECIAL_HUD_DATA,p->lease->globals.special_hud_key,
                   0,&b->special_hud_view) || !b->special_hud_view.native_anim ||
-        !resource(p,MARVEL_BODY_RES_PLAYERS_HUD_DATA,BYTES("Animations\\HUD\\Players\\Players"),
+        !resource(batch,MARVEL_BODY_RES_PLAYERS_HUD_DATA,BYTES("Animations\\HUD\\Players\\Players"),
                   0,&b->spawn_hud_view) || !b->spawn_hud_view.native_anim ||
-        !resource(p,MARVEL_BODY_RES_SWAP_DATA,BYTES("Animations\\FX\\Swap\\Swap"),0,&b->swap_view) ||
+        !resource(batch,MARVEL_BODY_RES_SWAP_DATA,BYTES("Animations\\FX\\Swap\\Swap"),0,&b->swap_view) ||
         !b->swap_view.native_anim)
         return false;
     uint64_t swap=b->swap_view.dependency.resource;
-    if (!resource(p,MARVEL_BODY_RES_SWAP_CLIP,BYTES("SparkSwap"),swap,&v) ||
+    if (!resource(batch,MARVEL_BODY_RES_SWAP_CLIP,BYTES("SparkSwap"),swap,&v) ||
         v.native_anim!=b->swap_view.native_anim || v.native_clip_ordinal<0)
         return false;
     b->swap_out_clip=v.native_clip_ordinal;
-    if (!resource(p,MARVEL_BODY_RES_SWAP_CLIP,BYTES("SparkAssist"),swap,&v) ||
+    if (!resource(batch,MARVEL_BODY_RES_SWAP_CLIP,BYTES("SparkAssist"),swap,&v) ||
         v.native_anim!=b->swap_view.native_anim || v.native_clip_ordinal<0)
         return false;
     b->swap_in_clip=v.native_clip_ordinal;
-    if (!resource(p,MARVEL_BODY_RES_GRAB_MENU,BYTES("Menu\\Project\\GrabReaction"),0,&b->grab_menu_view) ||
+    if (!resource(batch,MARVEL_BODY_RES_GRAB_MENU,BYTES("Menu\\Project\\GrabReaction"),0,&b->grab_menu_view) ||
         !b->grab_menu_view.native_object ||
-        !resource(p,MARVEL_BODY_RES_GRAB_CONTROL,BYTES("ButtonToPress"),
+        !resource(batch,MARVEL_BODY_RES_GRAB_CONTROL,BYTES("ButtonToPress"),
                   b->grab_menu_view.dependency.resource,&b->grab_button_view) ||
         !b->grab_button_view.native_object ||
-        !resource(p,MARVEL_BODY_RES_THROWN_ATTACK,BYTES("PlayerThrownOnOthers"),0,&b->throw_attack_view) ||
+        !resource(batch,MARVEL_BODY_RES_THROWN_ATTACK,BYTES("PlayerThrownOnOthers"),0,&b->throw_attack_view) ||
         !b->throw_attack_view.native_object)
         return false;
-    if (!resource(p,MARVEL_BODY_RES_GRAB_DETECTION_ATTACK,BYTES("PlayerGrabDetection"),0,&b->grab_detection_view))
+    if (!resource(batch,MARVEL_BODY_RES_GRAB_DETECTION_ATTACK,BYTES("PlayerGrabDetection"),0,&b->grab_detection_view))
         return false;
     const AttackStats *thrown=b->throw_attack_view.native_object;
     /* Owner proof precedes pointer read; source casts to PlayerAttackStats. */
@@ -143,20 +156,20 @@ static bool prepare_resources(MarvelStage01DetachedBody *b)
         !memchr(thrown->name,0,sizeof thrown->name) || strcmp(thrown->name,"PlayerThrownOnOthers"))
         return false;
     if (p->lease->globals.effective_shadow_type==2 &&
-        (!resource(p,MARVEL_BODY_RES_SHADOW_DATA,BYTES("Animations\\Shadow\\Shadow"),0,&b->shadow_view) ||
+        (!resource(batch,MARVEL_BODY_RES_SHADOW_DATA,BYTES("Animations\\Shadow\\Shadow"),0,&b->shadow_view) ||
          !b->shadow_view.native_anim))
         return false;
     b->web_idle_clip=b->web_grazed_clip=-1;
     if (d->type==MARVEL_BODY_TEMPLATE_SPIDERMAN) {
-        if (!resource(p,MARVEL_BODY_RES_WEB_ROPE_DATA,d->web_rope_key,0,&b->web_view) ||
+        if (!resource(batch,MARVEL_BODY_RES_WEB_ROPE_DATA,d->web_rope_key,0,&b->web_view) ||
             !b->web_view.native_anim)
             return false;
         uint64_t web=b->web_view.dependency.resource;
         if (d->web_pull_can_activate) {
-            if (!resource(p,MARVEL_BODY_RES_WEB_ROPE_CLIP,d->web_idle_clip,web,&v) ||
+            if (!resource(batch,MARVEL_BODY_RES_WEB_ROPE_CLIP,d->web_idle_clip,web,&v) ||
                 v.native_anim!=b->web_view.native_anim || v.native_clip_ordinal<0) return false;
             b->web_idle_clip=v.native_clip_ordinal;
-            if (!resource(p,MARVEL_BODY_RES_WEB_ROPE_CLIP,d->web_grazed_clip,web,&v) ||
+            if (!resource(batch,MARVEL_BODY_RES_WEB_ROPE_CLIP,d->web_grazed_clip,web,&v) ||
                 v.native_anim!=b->web_view.native_anim || v.native_clip_ordinal<0) return false;
             b->web_grazed_clip=v.native_clip_ordinal;
         }
@@ -164,6 +177,18 @@ static bool prepare_resources(MarvelStage01DetachedBody *b)
     return true;
 }
 
+static bool prepare_resources(MarvelStage01DetachedBody*b)
+{
+    /* Actual synchronous Player.Init resource qualification boundary.
+     * Complete lease proof before and after; each exact demanded row
+     * still independently proves actual current source/native backing.
+     * No batch survives actor/frame or registry revision change. */
+    MarvelStage01BodyNativeReadBatch batch={0};
+    if(!b||!b->plan||!marvel_stage01_body_native_batch_begin(&batch,b->plan->assets,b->plan->lease))return false;
+    bool ok=prepare_resources_inner(b,&batch);
+    bool retained=marvel_stage01_body_native_batch_end(&batch);
+    return ok&&retained;
+}
 static bool init_visit(MarvelStage01DetachedBody *b,MarvelStage01BodyInitVisit step)
 {
     const MarvelStage01NativeBodySourceOps *s=b->plan->source;
@@ -602,7 +627,7 @@ static const MarvelCookedRoleField *read_common_field(const void *ctx,size_t i)
 {
     const MarvelStage01BodyInput *d=ctx;return i<d->field_count?d->fields+i:NULL;
 }
-static bool bind_common(MarvelStage01DetachedBody *b)
+static bool bind_common_inner(MarvelStage01DetachedBody *b)
 {
     const MarvelStage01BodyInput *d=b->plan->lease->input;
     MarvelStage01NativeAnimatedInput *a=&b->common_animated_input;
@@ -630,6 +655,7 @@ static bool bind_common(MarvelStage01DetachedBody *b)
         }
     }
     if(!rgba||!orientation||!zone||d->equipment_key.size)return false; /* actual scoped both empty */
+    if(b->owner->diagnostic_progress)b->owner->diagnostic_progress[0]=201;
     b->common_fields=(MarvelStage01CommonCharacterFields){d,read_common_field,d->field_count};
     b->common_input=(MarvelStage01NativeCommonActorInput){.animated=a,.fields=&b->common_fields,
         .effective_class=b->player.c.cls,.class_owner=b->plan->class_inputs->extras.original_class_owner,
@@ -637,8 +663,25 @@ static bool bind_common(MarvelStage01DetachedBody *b)
     const MarvelStage01NativeCommonActorOps *common=b->plan->common_ops;
     if (b->plan->attach_common_runtime &&
         !b->plan->attach_common_runtime(b->plan->common_runtime_ctx,b,&common))return false;
-    return common&&marvel_stage01_common_actor_bind(&b->common,&b->player.c,&b->common_input,common)&&
-        marvel_stage01_common_actor_init(&b->common)&&b->common.state_count==b->source_state_count;
+    if(b->owner->diagnostic_progress)b->owner->diagnostic_progress[0]=202;
+    if(!common||!marvel_stage01_common_actor_bind(&b->common,&b->player.c,&b->common_input,common))return false;
+    if(b->owner->diagnostic_progress)b->owner->diagnostic_progress[0]=203;
+    if(!marvel_stage01_common_actor_init(&b->common))return false;
+    if(b->owner->diagnostic_progress)b->owner->diagnostic_progress[0]=204;
+    return b->common.state_count==b->source_state_count;
+}
+static bool bind_common(MarvelStage01DetachedBody*b)
+{
+    MarvelStage01BodyNativeReadBatch batch={0};
+    if(!b||b->common_init_batch||b->phase!=MARVEL_NATIVE_BODY_INITIALIZING)return false;
+    if(b->owner->diagnostic_progress)b->owner->diagnostic_progress[0]=199;
+    if(!marvel_stage01_body_native_batch_begin(&batch,b->plan->assets,b->plan->lease))return false;
+    b->common_init_batch=&batch;
+    if(b->owner->diagnostic_progress)b->owner->diagnostic_progress[0]=200;
+    bool ok=bind_common_inner(b);
+    b->common_init_batch=NULL;
+    bool retained=marvel_stage01_body_native_batch_end(&batch);
+    return ok&&retained;
 }
 static void body_diagnostic(MarvelStage01NativeBodyOwner*o,MarvelNativeBodyDiagnosticStage stage,uint64_t allocation)
 {

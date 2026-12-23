@@ -392,6 +392,8 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     record[28]=c->actual_class_lifecycle;record[29]=c->retired;record[31]=0; /* not production mount */
     for(unsigned j=0;j<32;j++)memcpy((void*)(record+32u+j),c->failure+4u*j,4);
     record[64]=c->newspaper_asset_stage;record[65]=c->newspaper_spawn_step;record[66]=c->newspaper_member;
+    record[67]=c->draw.route_viewpoint_index;record[68]=c->draw.route_intersecting_basics;
+    record[69]=float_word(c->draw.route_center_x);record[70]=float_word(c->draw.route_center_y);record[71]=c->draw.drawn&&c->draw.live_changed;
     /* If actual partial class scope cannot legally retire, the candidate
      * visitor's exact TLVL, visual authority, original bytes and resources
      * all must remain live. Stop diagnostic here without any frame/tick;

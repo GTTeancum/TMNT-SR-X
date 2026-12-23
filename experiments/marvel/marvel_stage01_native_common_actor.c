@@ -1,5 +1,6 @@
 #include "marvel_stage01_native_common_actor.h"
 #include <math.h>
+#include <limits.h>
 #include <string.h>
 
 static const Vec3 zero={0,0,0},one={1,1,1};
@@ -121,6 +122,29 @@ bool marvel_stage01_common_actor_set_can_treat_pit_like_floor(MarvelStage01Nativ
     if(!marvel_stage01_common_actor_is_live(a)||!a->body_present)return false;
     a->can_treat_pit_like_floor=value;return true; /* actual plain setter */
 }
+bool marvel_stage01_common_actor_set_body_moved_by_tick(MarvelStage01NativeCommonActor*a,bool v)
+{if(!marvel_stage01_common_actor_is_live(a)||!a->body_present)return false;a->body_is_moved_by_tick=v;return true;}
+bool marvel_stage01_common_actor_set_link_with_collided_objects(MarvelStage01NativeCommonActor*a,bool v)
+{if(!marvel_stage01_common_actor_is_live(a)||!a->body_present)return false;a->body_link_with_collided_objects=v;return true;}
+bool marvel_stage01_common_actor_set_disable_repulse(MarvelStage01NativeCommonActor*a,bool x,bool y)
+{if(!marvel_stage01_common_actor_is_live(a)||!a->body_present)return false;a->body_disable_repulse_x=x;a->body_disable_repulse_y=y;return true;}
+bool marvel_stage01_common_actor_body_fallthrough_tick(MarvelStage01NativeCommonActor*a)
+{if(!marvel_stage01_common_actor_is_live(a)||!a->body_present)return false;a->fall_thru=a->fell_thru=false;return true;}
+bool marvel_stage01_common_actor_body_post_tick(MarvelStage01NativeCommonActor*a,const CollisionMap*m)
+{
+    if(!marvel_stage01_common_actor_is_live(a)||!a->body_present)return false;
+    Character*c=a->character;bool is3d;
+    if(!a->body_is_moved_by_tick){c->previousPos=a->body_position;a->body_intermediate=a->body_position;}
+    if(!read_bool(a,MARVEL_COMMON_IS_3D,&is3d))return false;
+    if(is3d){
+        if(!m||!c->scene||c->scene->map!=m)return false;
+        /* Original collision rectangle Inflate(-1,-1), exact native
+         * point/rectangle floor parity was verified on real Playfield. */
+        BodyBox inner={c->box.x+1,c->box.y+1,c->box.w-2,c->box.h-2};
+        c->floorHeight=fminf(physicsFloorHeight(m,inner,a->body_position.x,a->body_position.y),a->body_position.z);
+        a->floor_height_ignoring_pits=fmaxf(c->floorHeight,0);}
+    return true;
+}
 bool marvel_stage01_common_actor_stop(MarvelStage01NativeCommonActor*a)
 {
     if(!marvel_stage01_common_actor_is_live(a)||!a->initialized)return false;
@@ -181,6 +205,46 @@ bool marvel_stage01_common_actor_tick_body_displacement(MarvelStage01NativeCommo
     if(a->gravity_modified){a->accel_factor=a->previous_gravity_accel_factor;a->max_speed_factor=a->previous_gravity_max_factor;a->gravity_modified=false;}
     c->colIsStill=false;return true;
 }
+bool marvel_stage01_common_actor_set_camera_follow_position(MarvelStage01NativeCommonActor*a,const Vec3*p)
+{
+    if(!marvel_stage01_common_actor_is_live(a)||(p&&!finite3(*p)))return false;
+    a->camera_follow_position_present=p!=NULL;
+    a->camera_follow_position=p?*p:zero;return true;
+}
+bool marvel_source_camera_collision(BodyBox box,Vec3 body,Vec3 follow,float floor_height,Rect bounds,
+    int32_t mx,int32_t my,bool top_enabled,bool bottom_enabled,Vec3*out,Vec3*correction)
+{
+    if(!out||!correction||!finite3(body)||!finite3(follow)||!isfinite(floor_height)||
+       fabsf(body.x)>INT_MAX/8.f||fabsf(body.y)>INT_MAX/8.f||fabsf(body.z)>INT_MAX/8.f||
+       fabsf(follow.z)>INT_MAX/8.f)return false;
+    float floor_z=fmaxf(0,floor_height);
+    if(floor_z>=32767)floor_z=body.z;
+    float y=body.y-floor_z-(follow.z-body.z);
+    if(!isfinite(y)||fabsf(y)>INT_MAX/4.f)return false;
+    int64_t left=(int64_t)bounds.x+mx,right=(int64_t)bounds.x+bounds.w-mx;
+    int64_t top=(int64_t)bounds.y+my,bottom=(int64_t)bounds.y+bounds.h-my;
+    int64_t box_left=(int64_t)(int)body.x+box.x,box_right=box_left+box.w,box_top=(int64_t)(int)y+box.y;
+    if(left<INT_MIN||right>INT_MAX||top<INT_MIN||bottom>INT_MAX||
+       box_left<INT_MIN||box_right>INT_MAX||box_top<INT_MIN||box_top>INT_MAX)return false;
+    Vec3 moved={0,0,0};
+    if(box_left<left){moved.x=(float)(left-box_left);body.x=floorf(body.x+moved.x);}
+    else if(box_right>right){moved.x=(float)(right-box_right);body.x=floorf(body.x+moved.x);}
+    if(box_top<top&&top_enabled){moved.y=(float)(top-box_top);body.y=floorf(body.y+moved.y);}
+    else if(box_top>bottom&&bottom_enabled){moved.y=(float)(bottom-box_top);body.y=floorf(body.y+moved.y);}
+    if(!finite3(body)||!finite3(moved))return false;
+    *out=body;*correction=moved;return true;
+}
+bool marvel_stage01_common_actor_camera_collide(MarvelStage01NativeCommonActor*a,Rect bounds)
+{
+    if(!marvel_stage01_common_actor_is_live(a)||!a->body_present)return false;
+    Character*c=a->character;c->col.camera=zero;
+    if((c->collisionMask&1024u)!=1024u)return true;
+    Vec3 follow=a->camera_follow_position_present?a->camera_follow_position:c->obj.pos,p,delta;
+    int32_t mx=c->cameraMarginOverrideX>=0?c->cameraMarginOverrideX:c->cls->cameraMarginX;
+    if(!marvel_source_camera_collision(c->box,a->body_position,follow,c->floorHeight,bounds,mx,a->body_camera_margin_y,
+        c->collideWithCameraTop,c->collideWithCameraBottom,&p,&delta))return false;
+    c->col.camera=delta;return marvel_stage01_common_actor_set_body_position(a,p);
+}
 static bool body_reset(MarvelStage01NativeCommonActor *a)
 {
     Character *c=a->character;
@@ -188,6 +252,8 @@ static bool body_reset(MarvelStage01NativeCommonActor *a)
     a->body_invalid_quadrant=true;
     c->previousPos=a->body_position;a->body_intermediate=a->body_position;
     a->fall_thru=a->fell_thru=false;c->col=(CollisionResult){0};c->colIsStill=false;
+    a->body_is_moved_by_tick=true;a->body_link_with_collided_objects=false;a->body_link_parent=NULL;
+    a->body_disable_repulse_x=a->body_disable_repulse_y=false;
     if (!visit(a,MARVEL_COMMON_BODY_LINK_CLEANUP,0,false))return false;
     c->accel=c->speed=c->maxSpeed=zero;c->hasOverrideDecel=false;
     a->displacement_factor=1.f;a->accel_factor=a->max_speed_factor=one;a->gravity_modified=false;
@@ -208,7 +274,7 @@ static bool create_body(MarvelStage01NativeCommonActor *a)
     c->collideWithNoTiles=false;
     c->collideWithBoundaryX=c->collideWithBoundaryY=true;
     c->collideWithCameraTop=c->collideWithCameraBottom=true;
-    c->cameraMarginOverrideX=c->cls->cameraMarginX;
+    c->cameraMarginOverrideX=c->cls->cameraMarginX;a->body_camera_margin_y=c->cls->cameraMarginY;
     c->pushedAgainst=NULL;
     a->body_position=zero;
     a->previous_gravity_accel_factor=a->previous_gravity_max_factor=one;
