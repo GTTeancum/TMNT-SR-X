@@ -1,0 +1,230 @@
+# Opt-in product native membership sidecar; apply to copied tree only.
+# No invocation of product placement or actor stubs. Stock scenes leave sidecar NULL.
+--- a/source/scene.h
++++ b/source/scene.h
+@@ -138,6 +138,28 @@
+ #define SCENE_MAX_OBJECTS 1536 // (a survival dimension: ~1100 level objects, its pools' spawned ones)
+ #define SCENE_MAX_PLAYERS 4
+ 
++/* Opt-in product sidecar: native membership incarnations, in exactly the
++ * same order as Scene.objects. The product supplies retained storage and
++ * an independent monotonic serial that survives scene recreation.
++ * No identity is minted from a pointer or an inferred list index. */
++typedef struct {
++    SceneObject* body;
++    uint64_t incarnation;
++} SceneNativeMember;
++
++typedef struct {
++    const Scene* scene;
++    uint64_t* serial;
++    unsigned count;
++    bool fault;
++    /* Synchronous retirement of the exact old membership. Callback may
++     * retire product identity slots, never inspect freed data or mutate
++     * native Scene membership. */
++    bool (*retire)(void*, SceneObject*, uint64_t);
++    void* retireCtx;
++    SceneNativeMember rows[SCENE_MAX_OBJECTS];
++} SceneNativeMembership;
++
+ // Scene.objectInfo: an object's kind in its low bits (above them: scene.c's passes)
+ #define SCENE_INFO_KIND 0x3F
+ _Static_assert(OBJ_SURVIVAL_PORTAL <= SCENE_INFO_KIND, "an object's kind fits in Scene.objectInfo");
+@@ -317,6 +339,7 @@
+ 	uint8_t             faderState;
+ 	float               faderDuration, faderTimer;
+ 	uint8_t             faderColor[4];
++    SceneNativeMembership* nativeMembership; // optional product sidecar, installed before any admission
+ };
+ 
+ // The kind of the object at i in the list (without reading the object)
+@@ -324,6 +347,15 @@
+ 
+ void sceneInit(Scene* s, StageCamera* camera, const CollisionMap* map, const AttackList* attacks);
+ void sceneFree(Scene* s);
++/* Only before the first native room object admission, with a zeroed,
++ * independently retained sidecar. Neither attach nor read admits a body.
++ * Detach happens during sceneFree and before any native room reuse. */
++bool sceneNativeMembershipAttach(Scene*, SceneNativeMembership*, uint64_t*,
++    bool (*retire)(void*, SceneObject*, uint64_t), void*);
++void sceneNativeMembershipDetach(Scene*);
++/* Matches MarvelSceneIdentityOwner.read_lifetime's signature. Caller
++ * serializes this visit against native room/membership removal. */
++bool sceneNativeMembershipRead(void*, const Scene*, const SceneObject*, uint64_t*);
+ void sceneAdd(Scene* s, SceneObject* o);
+ // Scene2d.AddGameObject of an object not saved with the stage (a SelfTriggerHazard's trigger): at the list's end.
+ void sceneAddTransient(Scene* s, SceneObject* o);
+--- a/source/scene.c
++++ b/source/scene.c
+@@ -39,8 +39,142 @@
+ 	s->difficulty = 1;
+ }
+ 
++/* The list itself is the authority; the sidecar can only authenticate
++ * the incarnations of entries admitted through native list operations.
++ * Any bypass or mismatched row closes the product binding, rather than
++ * trusting a surviving address or manufacturing new registration. */
++static bool membershipMatches(const SceneNativeMembership* m, const Scene* s)
++{
++    if (!m || !s || m->scene != s || s->nativeMembership != m ||
++        !m->serial || s->objectCount < 0 || s->objectCount > SCENE_MAX_OBJECTS ||
++        m->count != (unsigned)s->objectCount)
++        return false;
++    for (unsigned i = 0; i < m->count; ++i)
++        if (!m->rows[i].incarnation || !m->rows[i].body ||
++            m->rows[i].body != s->objects[i])
++            return false;
++    return true;
++}
++
++bool sceneNativeMembershipAttach(Scene* s, SceneNativeMembership* m,
++    uint64_t* serial, bool (*retire)(void*, SceneObject*, uint64_t), void* ctx)
++{
++    if (!s || !m || !serial || !retire || m->scene || m->count ||
++        s->nativeMembership || s->objectCount || s->started ||
++        *serial == UINT64_MAX)
++        return false;
++    memset(m, 0, sizeof *m);
++    m->scene = s;
++    m->serial = serial;
++    m->retire = retire;
++    m->retireCtx = ctx;
++    s->nativeMembership = m;
++    return true;
++}
++
++void sceneNativeMembershipDetach(Scene* s)
++{
++    if (!s || !s->nativeMembership)
++        return;
++    SceneNativeMembership* m = s->nativeMembership;
++    s->nativeMembership = NULL;
++    if (m->scene != s)
++        return;
++    /* Invalidate reads before any retirement callback. Rows retain only
++     * opaque addresses and serials, so the callback need not resolve them. */
++    m->scene = NULL;
++    if (m->count <= SCENE_MAX_OBJECTS && m->retire)
++        for (unsigned i = 0; i < m->count; ++i) {
++            SceneNativeMember row = m->rows[i];
++            if (row.body && row.incarnation &&
++                !m->retire(m->retireCtx, row.body, row.incarnation))
++                m->fault = true;
++        }
++    else
++        m->fault = true;
++    memset(m->rows, 0, sizeof m->rows);
++    m->count = 0;
++    m->serial = NULL;
++    m->retire = NULL;
++    m->retireCtx = NULL;
++}
++
++bool sceneNativeMembershipRead(void* ctx, const Scene* s,
++    const SceneObject* body, uint64_t* out)
++{
++    SceneNativeMembership* m = ctx;
++    if (!m || !s || !body || !out || m->fault ||
++        m->scene != s || s->nativeMembership != m)
++        return false;
++    if (!membershipMatches(m, s)) {
++        m->fault = true;
++        return false;
++    }
++    uint64_t found = 0;
++    for (unsigned i = 0; i < m->count; ++i)
++        if (m->rows[i].body == body) {
++            if (found) { // duplicate native admission is ambiguous
++                m->fault = true;
++                return false;
++            }
++            found = m->rows[i].incarnation;
++        }
++    if (!found)
++        return false;
++    *out = found;
++    return true;
++}
++
++/* Called after the one real append, never before the body exists in the
++ * native list. No callback creates/replaces actors. */
++static void membershipAdded(Scene* s, SceneObject* body)
++{
++    SceneNativeMembership* m = s->nativeMembership;
++    if (!m || m->fault)
++        return;
++    if (m->scene != s || !m->serial || *m->serial == UINT64_MAX ||
++        m->count >= SCENE_MAX_OBJECTS ||
++        s->objectCount != (int)m->count + 1 || s->objects[m->count] != body) {
++        m->fault = true;
++        return;
++    }
++    for (unsigned i = 0; i < m->count; ++i)
++        if (!m->rows[i].incarnation || m->rows[i].body != s->objects[i] ||
++            m->rows[i].body == body) {
++            m->fault = true;
++            return;
++        }
++    m->rows[m->count++] = (SceneNativeMember){ body, ++*m->serial };
++}
++
++/* Called after the central native list compaction, with the removed
++ * address captured before memmove. Surviving incarnation rows compact
++ * with their native members; stale pooled addresses cannot resolve. */
++static void membershipRemoved(Scene* s, unsigned index, SceneObject* body)
++{
++    SceneNativeMembership* m = s->nativeMembership;
++    if (!m)
++        return;
++    if (m->scene != s || m->count > SCENE_MAX_OBJECTS ||
++        s->objectCount < 0 || m->count != (unsigned)s->objectCount + 1 ||
++        index >= m->count || m->rows[index].body != body ||
++        !m->rows[index].incarnation) {
++        m->fault = true;
++        return;
++    }
++    const SceneNativeMember removed = m->rows[index];
++    memmove(m->rows + index, m->rows + index + 1,
++        (m->count - index - 1) * sizeof m->rows[0]);
++    m->rows[--m->count] = (SceneNativeMember){0};
++    const bool retired = m->retire &&
++        m->retire(m->retireCtx, removed.body, removed.incarnation);
++    if (!membershipMatches(m, s) || !retired)
++        m->fault = true;
++}
++
+ void sceneFree(Scene* s)
+ {
++    sceneNativeMembershipDetach(s);
+ 	for (int i = 0; i < s->poolCount; i++)
+ 		if (s->pools[i].ownsObjects)
+ 			free(s->pools[i].objects);
+@@ -69,9 +203,11 @@
+ // (the list's object at i gone: the ones after it, and their infos, a place down)
+ static void listRemoveAt(Scene* s, int i)
+ {
++    SceneObject* removed = s->objects[i];
+ 	memmove(&s->objects[i], &s->objects[i + 1], (size_t)(s->objectCount - i - 1) * sizeof(SceneObject*));
+ 	memmove(&s->objectInfo[i], &s->objectInfo[i + 1], (size_t)(s->objectCount - i - 1) * sizeof(uint16_t));
+ 	s->objectCount--;
++    membershipRemoved(s, (unsigned)i, removed);
+ }
+ 
+ void sceneAdd(Scene* s, SceneObject* o)
+@@ -90,6 +226,7 @@
+ 		s->level[s->levelCount++] = o;
+ 	if (o->kind == OBJ_PLAYER && s->playerCount < SCENE_MAX_PLAYERS)
+ 		s->players[s->playerCount++] = (struct Player*)o;
++    membershipAdded(s, o);
+ }
+ 
+ void sceneAddTransient(Scene* s, SceneObject* o)
+@@ -102,6 +239,7 @@
+ 	s->objectInfo[s->objectCount] = infoOf(o);
+ 	s->objects[s->objectCount++] = o;
+ 	o->animAudible = true;
++    membershipAdded(s, o);
+ }
+ 
+ void sceneRemoveObject(Scene* s, SceneObject* o)

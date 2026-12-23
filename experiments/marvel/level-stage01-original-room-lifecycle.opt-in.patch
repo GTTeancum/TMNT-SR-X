@@ -1,0 +1,365 @@
+# Source-only product Stage01 room/factory/ordered Reset seam. Apply after level-admission-prerequisites.rebased.opt-in.patch.
+# No current product caller/provider, no stock fallback, no runtime proof.
+diff --git a/source/game.c b/source/game.c
+--- a/source/game.c
++++ b/source/game.c
+@@ -1092,14 +1092,25 @@
+ 
+ // The level file's settings and classes; with `objects`, also its objects, joining the scene in the game's
+ // order, and its pools. Returns false (with the path that failed) when an animation set can't be read.
+-static bool levelLoad(Level* L, void* blob, bool objects, Scene* scenes, const AttackList* attacks, const char** failed)
+-{
++static bool levelLoad(Level* L, void* blob, bool objects, Scene* scenes, const AttackList* attacks, const char** failed,
++                      const GameRunProductLevelHooks* lifecycle, void* productCtx)
++{
++	const bool productActors = lifecycle && lifecycle->admit_camera_actor;
++	bool productCameraSeen = false;
++	if (productActors && !objects) {
++		*failed = "(product requires actual Level objects)";
++		return false;
++	}
+ 	stageSetAnimSetLender(lendStageSet);
+ 	Scene* s = &scenes[0];
+ 	memset(L, 0, sizeof(*L));
+ 	L->blob = blob;
+ 	const uint8_t* lvl = blob;
+ 	const LvlHeader* lh = L->lh = blob;
++	if (productActors && lh->roomCount != 1) {
++		*failed = "(product lifecycle requires genuine sole room)";
++		return false;
++	}
+ 	L->classes = (const LvlPlayerClass*)(lvl + lh->playerClassesOffset);
+ 	gSettings = *(const LvlSettings*)(lvl + lh->settingsOffset);
+ 	flashBuildSettingsAnims();
+@@ -1303,10 +1314,29 @@
+ 			           (BodyBox){ o->box.x, o->box.y, o->box.w, o->box.h }, o->flags);
+ 			set = (const AnimSet*)1;
+ 			break;
+-		case LVL_OBJ_CAMERA:
++		case LVL_OBJ_CAMERA: {
++			/* A second camera would alias the same per-room allocation. */
++			const int priorCount = s->objectCount;
++			if (productActors && (productCameraSeen || room != 0 || i >= nobj)) {
++				*failed = "(noncanonical product camera row)";
++				return false;
++			}
+ 			cameraObjectInit(&L->camObjs[room], o, s);
++			if (productActors) {
++				CameraObject* c = &L->camObjs[room];
++				if (priorCount < 0 || priorCount >= SCENE_MAX_OBJECTS ||
++				    s->objectCount != priorCount + 1 || c->obj.index != priorCount ||
++				    s->objects[priorCount] != &c->obj || !c->obj.initialized ||
++				    !lifecycle->admit_camera_actor(productCtx, L, (unsigned)room,
++				        (unsigned)i, o, s, c) || !c->productReset) {
++					*failed = "(unqualified product camera actor)";
++					return false;
++				}
++				productCameraSeen = true;
++			}
+ 			set = (const AnimSet*)1;
+ 			break;
++		}
+ 		case LVL_OBJ_ROOM_EXIT:
+ 			roomExitInit(&roomExits[o->data], (const LvlRoomExit*)(lvl + lh->roomExitsOffset) + o->data, o, s);
+ 			set = (const AnimSet*)1;
+@@ -1494,6 +1524,19 @@
+ 			                                                         : &L->enemies[o->data].c.obj;
+ 		}
+ 	}
++	/* The product transaction ends here if any authored actor/pool/cast
++	 * cannot be qualified. Never call the stock Resolve (it resets casts)
++	 * or second Scene.Reset as a stand-in for original Marvel lifecycle.
++	 * Partial effects are retired by the caller's existing revoke path. */
++	if (productActors) {
++		if (L->roomCount != 1 || !productCameraSeen ||
++		    !lifecycle->prepare_level_actors(productCtx, L, scenes, 1) ||
++		    !lifecycle->run_original_room_lifecycle(productCtx, L, &scenes[0]) ||
++		    !cameraObjectProductResetReady(&L->camObjs[0], &scenes[0])) {
++			*failed = "(unqualified product original room lifecycle)";
++			return false;
++		}
++	} else {
+ 	// CameraBlockSequencer.Init: its blocks (all of them in its scene by now)
+ 	for (int rm = 0; rm < L->roomCount; rm++)
+ 		for (int i = L->roomFirst[rm]; i < L->roomFirst[rm] + L->roomObjects[rm]; i++)
+@@ -1527,6 +1570,7 @@
+ 	}
+ 	for (int rm = 0; rm < L->roomCount; rm++)
+ 		cameraObjectCollectBlocks(&L->camObjs[rm], &scenes[rm]);
++	}
+ 	s = &scenes[0]; // (the preloads: every room's pools have the stage's effects and projectiles)
+ 
+ 	// The common effects' sheets, up front (hit sparks, dust, the heavy swing's glow, ninja power and super
+@@ -5346,6 +5390,11 @@
+ 		return false;
+ 	if (lifecycle && lifecycle->prepare_adopted_room &&
+ 	    (!lifecycle->require_stage_room || !lifecycle->admit_stage_room))
++		return false;
++	if (lifecycle && (lifecycle->admit_camera_actor || lifecycle->prepare_level_actors ||
++	    lifecycle->run_original_room_lifecycle) &&
++	    (!lifecycle->prepare_adopted_room || !lifecycle->admit_camera_actor ||
++	     !lifecycle->prepare_level_actors || !lifecycle->run_original_room_lifecycle))
+ 		return false;
+ 	gStory = story != NULL;
+ 	if (story)
+@@ -5625,7 +5674,17 @@
+ 					failed = playerSet ? "local party voice data or memory reserve" : chr->animSet;
+ 				} else {
+ 					enemyResetWanderSpots();
+-					if (levelLoad(&gLevel, blob, hasLevel, gScenes, &attacks, &failed)) {
++					bool levelReady = levelLoad(&gLevel, blob, hasLevel, gScenes, &attacks, &failed,
++					                                lifecycle, admitCtx);
++					/* Separate proof: even a complete product room lifecycle
++					 * does not authorize stock playerInit or gameSpawnPlayer.
++					 * Lift this explicit barrier only with the actual Marvel
++					 * participant/hero owner and authentic Intro spawn path. */
++					if (levelReady && lifecycle && lifecycle->admit_camera_actor) {
++						failed = "(original product participant launch owner not installed)";
++						levelReady = false;
++					}
++					if (levelReady) {
+ 						playerInit(pl, chr, &chars.hdr->settings, playerSet, &attacks, scene, NULL, NULL);
+ 						if (!strcmp(chr->name, "Casey")) // (Player.LoadPlayerInfo)
+ 							achievementUnlock(ACH_BEWARE_LAWBREAKERS);
+@@ -6944,7 +7003,7 @@
+ 						gHtpChars[gHtpCharCount++] = (HtpChar){ .chr = &chars.chars[c] };
+ 			}
+ 		enemyResetWanderSpots();
+-		if (levelLoad(&gLevel, blob, true, gScenes, &attacks, &failed)) {
++		if (levelLoad(&gLevel, blob, true, gScenes, &attacks, &failed, NULL, NULL)) {
+ 			howToPlaySetGroups(&gLevel.groups);
+ 			scene->hudTick = htpSceneHudTick;
+ 			scene->hudTickCtx = &gHtp;
+diff --git a/source/viewers.h b/source/viewers.h
+--- a/source/viewers.h
++++ b/source/viewers.h
+@@ -30,6 +30,7 @@
+ bool gameRunParty(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story,
+                   const TmnxLocalParty* party);
+ struct Scene;
++struct CameraObject;
+ /* Product-only. Publish may refuse a completed Level; revoke is idempotent
+  * and runs before disposal or after refusal, including partial startup. */
+ typedef struct {
+@@ -49,6 +50,23 @@
+     bool (*prepare_adopted_room)(void*, const void* decodedLevel, size_t levelBytes,
+         unsigned room, const char* actualStagePath, const void* nativeStage, size_t actualStageBytes,
+         const struct Scene* roomScene);
++    /* Stage01 only: join the original emitted camera row to its real
++     * initialized native actor. Callback installs the original Reset op
++     * while the owning scene is live, and observes the retained row.
++     * Inputs are the actual Level, object index, exact native LvlObject
++     * pointer, native Scene, and camera. No path/name-only inference. */
++    bool (*admit_camera_actor)(void*, void* nativeLevel, unsigned room,
++        unsigned emittedObjectIndex, const void* nativeRow,
++        struct Scene*, struct CameraObject*);
++    /* Exact native factory/pool completion, before sequencer/cast/reset
++     * consumers; bind the original typed actor identities here. Must
++     * refuse any unsupported real dependency before it can be read. */
++    bool (*prepare_level_actors)(void*, void* nativeLevel, struct Scene*, unsigned roomCount);
++    /* Execute the actual single-room original Story Scene.Init/Reset,
++     * Stage.Reset/focus and associated typed resolutions. No second
++     * stock Scene.Reset, stock Resolve/Reset, or replay on return.
++     * Provider must preserve original lifecycle; not supplied by hook. */
++    bool (*run_original_room_lifecycle)(void*, void* nativeLevel, struct Scene*);
+ } GameRunProductLevelHooks;
+ bool gameRunPartyWithLevelAdmission(C3D_RenderTarget*, const char*, int, int, GameStory*,
+     const TmnxLocalParty*, bool (*)(void*, const char*, const void*, size_t), void*,
+diff --git a/source/camblock.c b/source/camblock.c
+--- a/source/camblock.c
++++ b/source/camblock.c
+@@ -567,8 +567,106 @@
+ 	}
+ }
+ 
++static bool cameraMember(const Scene* s, const SceneObject* o)
++{
++	return s && o && s->objectCount >= 0 && s->objectCount <= SCENE_MAX_OBJECTS &&
++	       o->initialized && o->index >= 0 && o->index < s->objectCount &&
++	       s->objects[o->index] == o;
++}
++
++static bool uniqueCameraMember(const Scene* s, const CameraObject* c)
++{
++	if (!c || c->obj.kind != OBJ_CAMERA || !cameraMember(s, &c->obj))
++		return false;
++	unsigned cameras = 0;
++	for (int i = 0; i < s->objectCount; ++i) {
++		const SceneObject* o = s->objects[i];
++		if (!o || (o->kind == OBJ_CAMERA && o != &c->obj))
++			return false;
++		if (o->kind == OBJ_CAMERA)
++			++cameras;
++	}
++	return cameras == 1;
++}
++
++bool cameraObjectBindProductReset(CameraObject* c, Scene* s, CameraProductReset reset, void* ctx)
++{
++	if (!reset || !ctx || !uniqueCameraMember(s, c) || c->productReset ||
++	    c->productResetFailed || c->productResetCount)
++		return false;
++	c->productReset = reset;
++	c->productResetContext = ctx;
++	return true;
++}
++
++bool cameraObjectResetStage01Queue(CameraObject* c, Scene* s,
++                                CamBlock* const* admitted, size_t count, const CamBlock* intro)
++{
++	/* This is a real initial Reset substep, not a way to authorize
++	 * the legacy late collector or repair an already active camera. */
++	if (!uniqueCameraMember(s, c) || !c->productResetRunning || c->productQueueReady ||
++	    !admitted || count != 16 || !intro || s->currentCameraBlock ||
++	    c->active || c->cutscene || s->cameraInCutscene || !s->camera || s->camera->takenOver)
++		return false;
++
++	CamBlock* ordered[16];
++	size_t n = 0;
++	for (int i = 0; i < s->objectCount; ++i) {
++		SceneObject* o = s->objects[i];
++		if (o->kind != OBJ_CAMBLOCK)
++			continue;
++		/* Equality to the typed/factory receipt must precede a cast.
++		 * The list is independently observed in actual native order. */
++		if (n == count || !admitted[n] || o != &admitted[n]->obj ||
++		    !cameraMember(s, o) || !admitted[n]->data)
++			return false;
++		for (size_t j = 0; j < n; ++j)
++			if (admitted[j] == admitted[n])
++				return false;
++		ordered[n] = admitted[n];
++		++n;
++	}
++	if (n != count)
++		return false;
++	/* Same native .NET-compatible sort used by TMNT/Marvel's shared
++	 * camera path. Unlike the late generic collector, do not clear
++	 * currentCameraBlock, reset stage pose or start the head. */
++	introSort(ordered, 0, (int)n - 1, 10);
++	if (ordered[0] != intro || intro->data->triggerPoint != TRIGGERED_AT_IGNORE_WAYPOINTS)
++		return false;
++
++	memcpy(c->blocks, ordered, sizeof ordered);
++	memcpy(c->productInitialQueue, ordered, sizeof ordered);
++	c->blockCount = (int)n;
++	c->productQueueReady = true;
++	return true;
++}
++
++bool cameraObjectProductResetReady(const CameraObject* c, const Scene* s)
++{
++	if (!uniqueCameraMember(s, c) || !c->productReset ||
++	    c->productResetRunning || c->productResetFailed ||
++	    c->productResetCount != 1 || !c->productQueueReady || c->blockCount != 16 ||
++	    s->currentCameraBlock || c->active || c->cutscene ||
++	    s->cameraInCutscene || !s->camera || s->camera->takenOver)
++		return false;
++	for (size_t i = 0; i < 16; ++i) {
++		const CamBlock* b = c->blocks[i];
++		if (!b || b != c->productInitialQueue[i] ||
++		    b->obj.kind != OBJ_CAMBLOCK || !cameraMember(s, &b->obj))
++			return false;
++	}
++	return true;
++}
++
+ void cameraObjectCollectBlocks(CameraObject* c, Scene* s)
+ {
++	if (c->productReset) {
++		/* A later generic collector must never replace the product
++		 * camera's initial queue or clear its real ownership. */
++		c->productResetFailed = true;
++		return;
++	}
+ 	c->blockCount = 0;
+ 	for (int i = 0; i < s->objectCount && c->blockCount < 32; i++)
+ 		if (s->objects[i]->kind == OBJ_CAMBLOCK)
+@@ -587,6 +685,8 @@
+ {
+ 	(void)dt;
+ 	CameraObject* c = (CameraObject*)o;
++	if (c->productReset && (c->productResetFailed || !c->productQueueReady))
++		return;
+ 	if (s->currentCameraBlock) {
+ 		if (camBlockDone((CamBlock*)s->currentCameraBlock)) {
+ 			cameraClearBlock(s->camera);
+@@ -612,6 +712,26 @@
+ static void cameraReset(SceneObject* o, Scene* s)
+ {
+ 	CameraObject* c = (CameraObject*)o;
++	if (c->productReset) {
++		/* Only the first fresh Stage01 Scene.Reset is admitted by this
++		 * narrow hook. A restart/retry needs the genuine owner path,
++		 * never a silent fallback to the TMNT Reset. */
++		if (c->productResetFailed || c->productResetRunning || c->productResetCount ||
++		    !uniqueCameraMember(s, c)) {
++			c->productResetFailed = true;
++			return;
++		}
++		c->productResetRunning = true;
++		c->productQueueReady = false;
++		const bool ok = c->productReset(c->productResetContext, c, s);
++		c->productResetRunning = false;
++		if (!ok || !c->productQueueReady || c->productResetFailed) {
++			c->productResetFailed = true;
++			return;
++		}
++		++c->productResetCount;
++		return;
++	}
+ 	if (c->cutscene && !c->cutscene->startActive) {
+ 		c->cutscene = NULL;
+ 		s->cameraInCutscene = false;
+diff --git a/source/camblock.h b/source/camblock.h
+--- a/source/camblock.h
++++ b/source/camblock.h
+@@ -3,6 +3,7 @@
+ // BeatEmUpCamera that triggers them. Pure C with no 3DS dependencies.
+ #pragma once
+ #include <stdbool.h>
++#include <stddef.h>
+ 
+ #include "scene.h"
+ #include "../include/level_format.h"
+@@ -56,17 +57,38 @@
+ 
+ // The scene's camera as an object in the scene's list (BeatEmUpCamera): it triggers the camera blocks in
+ // path order as the camera reaches them, and lets go of a block once it's done.
+-typedef struct {
++typedef struct CameraObject CameraObject;
++typedef bool (*CameraProductReset)(void*, CameraObject*, Scene*);
++struct CameraObject {
+ 	SceneObject obj;
+ 	CamBlock*   blocks[32];   // not yet triggered, sorted by path position
+ 	int         blockCount;
+ 	CamBlock*   active;       // BeatEmUpCamera.CameraBlock
+ 	SceneObject* cutscene;    // BeatEmUpCamera._currentCutscene: the cutscene player playing (message 14)
+-} CameraObject;
++	/* Product-only original Reset owner. No stock Reset fallback after
++	 * attachment. Sticky failure prevents this actor ticking on a bad room. */
++	CameraProductReset productReset;
++	void* productResetContext;
++	bool productResetFailed, productResetRunning, productQueueReady;
++	unsigned productResetCount;
++	/* Immutable witness of the actual initial ordered Reset result;
++	 * never a second queue used to drive the camera. */
++	CamBlock* productInitialQueue[16];
++};
+ 
+ void cameraObjectInit(CameraObject* c, const LvlObject* obj, Scene* s);
+ // After every camera block has joined the scene: BeatEmUpCamera.Reset's sorted list.
+ void cameraObjectCollectBlocks(CameraObject* c, Scene* s);
++/* Bind only after actual constructor/scene admission; context retained by
++ * product owner until room revoke, not a temporary decoder borrow. */
++bool cameraObjectBindProductReset(CameraObject*, Scene*, CameraProductReset, void*);
++/* Called by the typed original Reset implementation itself, not post hoc.
++ * Expected pointers are the 16 real authored admitted CameraBlocks in
++ * native forward list order. The intro pointer has the actual authored
++ * identity. This supplies ONLY its Reset queue substep. */
++bool cameraObjectResetStage01Queue(CameraObject*, Scene*,
++                                CamBlock* const*, size_t, const CamBlock*);
++bool cameraObjectProductResetReady(const CameraObject*, const Scene*);
+ 
+ // Wave objects not ported yet (cutscene players, spawners...) whose wave-blocking state comes from
+ // elsewhere (the scene test supplies the game's): ICameraBlockWaveObject.

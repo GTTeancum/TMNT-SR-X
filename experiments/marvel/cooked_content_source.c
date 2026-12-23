@@ -64,7 +64,13 @@ MarvelCookedContentStatus marvel_cooked_open_typed(MarvelCookedBytes name,
     if (!o->open_relative(o->ctx,path,&s.handle)) return MARVEL_COOKED_CONTENT_MISSING;
     const MarvelCookedInflateStatus z=marvel_cooked_inflate(stream,&s,bytes,capacity,staging,staging_room,decoded);
     o->close(o->ctx,s.handle);
-    if (z==MARVEL_COOKED_INFLATE_OK) return MARVEL_COOKED_CONTENT_OK;
+    if (z==MARVEL_COOKED_INFLATE_OK) {
+        if (o->visit_ok && !o->visit_ok(o->ctx)) {
+            *decoded=(MarvelCookedBytes){0};
+            return MARVEL_COOKED_CONTENT_STREAM;
+        }
+        return MARVEL_COOKED_CONTENT_OK;
+    }
     if (z==MARVEL_COOKED_INFLATE_LIMIT) return MARVEL_COOKED_CONTENT_LIMIT;
     if (z==MARVEL_COOKED_INFLATE_BACKEND) return MARVEL_COOKED_CONTENT_BACKEND;
     if (z==MARVEL_COOKED_INFLATE_INVALID) return MARVEL_COOKED_CONTENT_CORRUPT;

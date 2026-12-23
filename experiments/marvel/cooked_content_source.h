@@ -7,6 +7,9 @@ typedef struct MarvelCookedFileOps {
     bool (*open_relative)(void *,const char *terminated_path,void **handle);
     bool (*pull)(void *,void *handle,void *out,size_t capacity,size_t *count);
     void (*close)(void *,void *handle);
+    /* Optional post-close acceptance gate for this completed visit. Null
+     * preserves legacy file owners; false rejects a successful decode. */
+    bool (*visit_ok)(void *);
 } MarvelCookedFileOps;
 
 typedef enum MarvelCookedContentStatus {

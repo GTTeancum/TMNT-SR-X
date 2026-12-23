@@ -7,6 +7,9 @@ typedef struct MarvelCookedFileOps {
     bool (*open_relative)(void *,const char *terminated_path,void **handle);
     bool (*pull)(void *,void *handle,void *out,size_t capacity,size_t *count);
     void (*close)(void *,void *handle);
+    /* Optional post-close acceptance gate for this completed visit. Null
+     * preserves legacy file owners; false rejects a successful decode. */
+    bool (*visit_ok)(void *);
 } MarvelCookedFileOps;
 
 typedef enum MarvelCookedContentStatus {
@@ -31,7 +34,7 @@ typedef struct {
 
 /* Passive diagnostics for this exact ordinary typed-file visit only.
  * No fallback or second open. Storage must not overlap any live input,
- * output, or callbacks' storage. Close remains the existing void call. */
+ * output, or callbacks' storage. The optional visit_ok gate follows close. */
 MarvelCookedContentStatus marvel_cooked_open_typed_observed(MarvelCookedBytes logical_path,
                                                    const MarvelCookedFileOps *,
                                                    char *path_buf,size_t path_room,

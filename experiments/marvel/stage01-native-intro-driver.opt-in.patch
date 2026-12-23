@@ -1,0 +1,149 @@
+--- a/source/cutscene.h
++++ b/source/cutscene.h
+@@ -39,6 +39,21 @@
+ 	Vec3    overrideTarget;
+ } CutsceneActionState;
+ 
++struct CutscenePlayer;
++/* Optional authored driver, installed only on a positively identified native
++ * actor before the original Resolve/Reset/Tick visits. It replaces those
++ * visits, never runs after the stock iterator. The owner retains driver and
++ * ctx until native Free. Failed callbacks are sticky and may have effects. */
++typedef struct CutscenePlayerDriver {
++	bool (*resolve)(void* ctx, struct CutscenePlayer*);
++	bool (*reset)(void* ctx, struct CutscenePlayer*, Scene*);
++	bool (*tick)(void* ctx, struct CutscenePlayer*, Scene*, float);
++	bool (*start)(void* ctx, struct CutscenePlayer*);
++	bool (*isPlaying)(void* ctx, const struct CutscenePlayer*);
++	bool (*isDone)(void* ctx, const struct CutscenePlayer*);
++	void (*retire)(void* ctx, struct CutscenePlayer*);
++} CutscenePlayerDriver;
++
+ typedef struct CutscenePlayer {
+ 	WaveProxy                proxy;     // first: the wave-blocking state camera blocks read
+ 	const LvlCutscenePlayer* data;
+@@ -58,6 +73,9 @@
+ 	bool                     lockOwner;
+ 	int                      loopingSounds[4]; // Cutscene.LoopingSounds: played again every tick
+ 	int                      loopingCount;
++	const CutscenePlayerDriver* authoredDriver;
++	void*                    authoredOwner;
++	bool                     authoredLifecycleStarted, authoredDriverFailed;
+ } CutscenePlayer;
+ 
+ // The level's cutscene data, for the players to look theirs up in.
+@@ -74,6 +92,12 @@
+ void cutscenePlayerInit(CutscenePlayer* cp, const LvlCutscenePlayer* data, const CutsceneLibrary* lib, const LvlObject* obj,
+                         CutsceneSetLoader loadSet, Scene* s);
+ void cutscenePlayerFree(CutscenePlayer* cp);
++/* Call at the same actor's retained source binding, after native admission
++ * and before the reached Resolve. No actor allocations or source load here.
++ * Native callers must gate subsequent product progress on driver failure. */
++bool cutscenePlayerBindAuthoredDriver(CutscenePlayer*, const CutscenePlayerDriver*, void*);
++static inline bool cutscenePlayerAuthoredFailed(const CutscenePlayer* cp)
++{ return cp && cp->authoredDriverFailed; }
+ // Cutscene.Init: every cast finds its object (once the scene has all of them).
+ void cutscenePlayerResolve(CutscenePlayer* cp);
+ bool cutscenePlayerIsPlaying(const CutscenePlayer* cp);
+--- a/source/cutscene.c
++++ b/source/cutscene.c
+@@ -903,6 +903,13 @@
+ static void cpReset(SceneObject* o, Scene* s)
+ {
+ 	CutscenePlayer* cp = (CutscenePlayer*)o;
++	cp->authoredLifecycleStarted = true;
++	if (cp->authoredDriver) {
++		if (!cp->authoredDriverFailed &&
++		    !cp->authoredDriver->reset(cp->authoredOwner, cp, s))
++			cp->authoredDriverFailed = true;
++		return;
++	}
+ 	(void)s;
+ 	o->active = o->startActive;
+ 	sceneInvalidate(s, o);
+@@ -924,6 +931,13 @@
+ static void cpTick(SceneObject* o, Scene* s, float dt)
+ {
+ 	CutscenePlayer* cp = (CutscenePlayer*)o;
++	cp->authoredLifecycleStarted = true;
++	if (cp->authoredDriver) {
++		if (!cp->authoredDriverFailed &&
++		    !cp->authoredDriver->tick(cp->authoredOwner, cp, s, dt))
++			cp->authoredDriverFailed = true;
++		return;
++	}
+ 	(void)s;
+ 	switch (cp->state) {
+ 	case CP_IDLE:
+@@ -983,8 +997,30 @@
+ 	sceneAdd(s, &cp->proxy.obj);
+ }
+ 
++bool cutscenePlayerBindAuthoredDriver(CutscenePlayer* cp, const CutscenePlayerDriver* d, void* ctx)
++{
++	if (!cp || !d || !ctx || !cp->scene || cp->proxy.obj.vt != &cutscenePlayerVT ||
++	    cp->proxy.obj.kind != OBJ_CUTSCENE || !cp->proxy.obj.initialized ||
++	    cp->authoredDriver || cp->authoredLifecycleStarted || cp->authoredDriverFailed ||
++	    !d->resolve || !d->reset || !d->tick || !d->start || !d->isPlaying ||
++	    !d->isDone || !d->retire)
++		return false;
++	cp->authoredOwner = ctx;
++	cp->authoredDriver = d;
++	return true;
++}
++
+ void cutscenePlayerFree(CutscenePlayer* cp)
+ {
++	if (cp->authoredDriver) {
++		const CutscenePlayerDriver* d = cp->authoredDriver;
++		void* ctx = cp->authoredOwner;
++		cp->authoredLifecycleStarted = true;
++		d->retire(ctx, cp); /* release retained typed owner, not a second Stop */
++		cp->authoredDriver = NULL;
++		cp->authoredOwner = NULL;
++	}
++
+ 	for (int i = 0; i < cp->loopingCount && gAudioHooks; i++)
+ 		gAudioHooks->stop(cp->loopingSounds[i], false);
+ 	cp->loopingCount = 0;
+@@ -996,14 +1032,38 @@
+ 
+ void cutscenePlayerResolve(CutscenePlayer* cp)
+ {
++	cp->authoredLifecycleStarted = true;
++	if (cp->authoredDriver) {
++		if (!cp->authoredDriverFailed &&
++		    !cp->authoredDriver->resolve(cp->authoredOwner, cp))
++			cp->authoredDriverFailed = true;
++		return;
++	}
+ 	cutsceneReset(cp); // (Cutscene.Init ends with a Reset)
+ }
+ 
+-bool cutscenePlayerIsPlaying(const CutscenePlayer* cp) { return cp->state == CP_PLAYING && !cutsceneIsDone(cp); }
+-bool cutscenePlayerIsDone(const CutscenePlayer* cp) { return cp->state == CP_FINISHED; }
++bool cutscenePlayerIsPlaying(const CutscenePlayer* cp)
++{
++	if (cp->authoredDriver)
++		return !cp->authoredDriverFailed && cp->authoredDriver->isPlaying(cp->authoredOwner, cp);
++	return cp->state == CP_PLAYING && !cutsceneIsDone(cp);
++}
++bool cutscenePlayerIsDone(const CutscenePlayer* cp)
++{
++	if (cp->authoredDriver)
++		return !cp->authoredDriverFailed && cp->authoredDriver->isDone(cp->authoredOwner, cp);
++	return cp->state == CP_FINISHED;
++}
+ 
+ void cutscenePlayerStart(CutscenePlayer* cp)
+ {
++	cp->authoredLifecycleStarted = true;
++	if (cp->authoredDriver) {
++		if (!cp->authoredDriverFailed &&
++		    !cp->authoredDriver->start(cp->authoredOwner, cp))
++			cp->authoredDriverFailed = true;
++		return;
++	}
+ 	if (cp->cs)
+ 		changeState(cp, CP_PLAYING);
+ }

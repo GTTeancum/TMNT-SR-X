@@ -68,7 +68,13 @@ MarvelCookedContentStatus marvel_cooked_open_typed_observed(MarvelCookedBytes na
     const MarvelCookedInflateStatus z=marvel_cooked_inflate_observed(
         stream,&s,bytes,capacity,staging,staging_room,decoded,observation?&observation->inflate:NULL);
     o->close(o->ctx,s.handle);
-    if (z==MARVEL_COOKED_INFLATE_OK) return MARVEL_COOKED_CONTENT_OK;
+    if (z==MARVEL_COOKED_INFLATE_OK) {
+        if (o->visit_ok && !o->visit_ok(o->ctx)) {
+            *decoded=(MarvelCookedBytes){0};
+            return MARVEL_COOKED_CONTENT_STREAM;
+        }
+        return MARVEL_COOKED_CONTENT_OK;
+    }
     if (z==MARVEL_COOKED_INFLATE_LIMIT) return MARVEL_COOKED_CONTENT_LIMIT;
     if (z==MARVEL_COOKED_INFLATE_BACKEND) return MARVEL_COOKED_CONTENT_BACKEND;
     if (z==MARVEL_COOKED_INFLATE_INVALID) return MARVEL_COOKED_CONTENT_CORRUPT;

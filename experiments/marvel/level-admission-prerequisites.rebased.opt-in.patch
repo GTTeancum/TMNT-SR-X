@@ -1,0 +1,372 @@
+# Source-only rebase of six existing Level/Stage admission patches, on the pinned native source after Xbox engine-platform and local-coop.
+# Apply in place of (not after) the six former patches. No caller, assets, build, or runtime proof.
+diff --git a/source/game.c b/source/game.c
+--- a/source/game.c
++++ b/source/game.c
+@@ -5296,9 +5296,57 @@
+ 	return open;
+ }
+ 
+-bool gameRunParty(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story,
+-                  const TmnxLocalParty* party)
+-{
++/* Product gate borrows exact decoded bytes; it is not an enrollment hook
++ * and cannot retain a rejected allocation. Stock calls pass no validator. */
++typedef struct {
++	const GameRunProductLevelHooks* lifecycle;
++	void* context;
++	const void* level;
++	size_t levelBytes;
++	unsigned room;
++} ProductStageRead;
++
++static bool productRoomTableBounded(const void* blob, size_t size)
++{
++	if (!blob || size < sizeof(LvlHeader) ||
++	    (uintptr_t)blob % _Alignof(LvlHeader))
++		return false;
++	const LvlHeader* h = blob;
++	const size_t offset = h->roomsOffset;
++	const size_t count = h->roomCount;
++	if (h->magic != LVL_MAGIC || h->version != LVL_VERSION ||
++	    !count || count > LEVEL_MAX_ROOMS || offset < sizeof(*h) ||
++	    offset > size || (uintptr_t)blob % _Alignof(LvlRoom) || offset % _Alignof(LvlRoom) ||
++	    count > (size - offset) / sizeof(LvlRoom))
++		return false;
++	const LvlRoom* rooms = (const LvlRoom*)((const uint8_t*)blob + offset);
++	for (size_t i = 0; i < count; ++i)
++		if (!rooms[i].stagePath[0] || !memchr(rooms[i].stagePath, 0, sizeof(rooms[i].stagePath)) ||
++		    !rooms[i].scenePath[0] || !memchr(rooms[i].scenePath, 0, sizeof(rooms[i].scenePath)))
++			return false;
++	return true;
++}
++
++static bool productAdmitStage(void* opaque, const char* path, const uint8_t* data, size_t size)
++{
++	const ProductStageRead* room = opaque;
++	return room->lifecycle->admit_stage_room(
++	    room->context, room->level, room->levelBytes, room->room, path, data, size);
++}
++
++bool gameRunPartyWithLevelAdmission(C3D_RenderTarget* top, const char* animProject,
++                                    int palette, int difficulty, GameStory* story,
++                                    const TmnxLocalParty* party,
++                                    bool (*admitLevel)(void*, const char*, const void*, size_t), void* admitCtx,
++                                    const GameRunProductLevelHooks* lifecycle)
++{
++	if (lifecycle && (!admitLevel || !lifecycle->publish || !lifecycle->revoke))
++		return false;
++	if (lifecycle && lifecycle->require_stage_room && !lifecycle->admit_stage_room)
++		return false;
++	if (lifecycle && lifecycle->prepare_adopted_room &&
++	    (!lifecycle->require_stage_room || !lifecycle->admit_stage_room))
++		return false;
+ 	gStory = story != NULL;
+ 	if (story)
+ 		story->ended = STORY_END_QUIT;
+@@ -5428,6 +5476,7 @@
+ 			memset(gGo, 0, sizeof(gGo)); // (their set is freed with the others: set up again once the level is in)
+ 			completionReset(&completionHUD);
+ 			consoleClear();
++			if (lifecycle) lifecycle->revoke(admitCtx);
+ 			freeRooms(); // (also those of a level that failed to load partway)
+ 			if (loaded || stageLoaded)
+ 				levelFree(&gLevel);
+@@ -5435,6 +5484,7 @@
+ 			// mode: the level's story mode export, Stage_NN_story.lvl; its banks and copies the stage's own)
+ 			char levelPath[96] = "";
+ 			bool levelThere = false;
++			bool rejectedLevel = false;
+ 			void* blob = NULL;
+ 			size_t blobSize = 0;
+ 			if (stageCount) {
+@@ -5444,8 +5494,20 @@
+ 				if (gStory)
+ 					snprintf(storyPath, sizeof(storyPath), "%.*s_story.lvl", (int)(strrchr(levelPath, '.') - levelPath),
+ 					         levelPath);
+-				blob = readLevel(gStory ? storyPath : levelPath, &levelThere);
++				const char* selectedPath = gStory ? storyPath : levelPath;
++				blob = readLevel(selectedPath, &levelThere);
+ 				blobSize = blob ? gReadLevelSize : 0;
++				if (admitLevel && (!blob ||
++				    (lifecycle && lifecycle->admit_stage_room &&
++				     !productRoomTableBounded(blob, blobSize)) ||
++				    !admitLevel(admitCtx, selectedPath, blob, blobSize))) {
++					if (lifecycle) lifecycle->revoke(admitCtx);
++					if (blob)
++						linearFree(blob);
++					blob = NULL;
++					blobSize = 0;
++					rejectedLevel = true;
++				}
+ 			}
+ 			if (loaded || stageLoaded)
+ 				freeSets(blob, blobSize, chars.chars[character].animSet);
+@@ -5480,10 +5542,10 @@
+ 				int pausePreloaded = 0; // (for the log: 1 loaded now, -1 failed, 0 kept from before)
+ 				size_t pauseBytes = 0;
+ 				hasLevel = blob != NULL;
+-				if (!blob && !levelThere) // (a stage without a level of its own: the settings' only)
++				if (!blob && !levelThere && !rejectedLevel) // (stock settings-only fallback)
+ 					blob = readLevel(SETTINGS_LEVEL, NULL);
+ 				const AnimSet* playerSet = dataSet(chr->animSet);
+-				const char* failed = NULL;
++				const char* failed = rejectedLevel ? "(unqualified product Level)" : NULL;
+ 				bool partyAssets = true;
+ 				for (unsigned id = 1; id < gCoop.party.count && partyAssets; id++)
+ 					partyAssets = coopLoadVoice(chars.chars[gCoop.character[id]].animSet);
+@@ -5496,13 +5558,29 @@
+ 					roomCount = LEVEL_MAX_ROOMS;
+ 				// (a level that's there but couldn't be read fails the stage: it won't play without it)
+ 				stageLoaded = blob != NULL;
+-				if (!blob)
++				if (!blob && !rejectedLevel)
+ 					failed = levelThere ? levelPath : SETTINGS_LEVEL;
+ 				for (int r = 0; r < roomCount && stageLoaded; r++) {
+ 					const char* path = hasLevel && blh->roomCount ? rooms[r].stagePath : stagePaths[stageIndex];
+-					stageLoaded = r == 0 ? stageLoad(&gStages[r], path) : stageLoadData(&gStages[r], path);
++					const bool productStage = lifecycle && lifecycle->admit_stage_room;
++					size_t ownedStageBytes = 0;
++					if (productStage) {
++						ProductStageRead room = {lifecycle, admitCtx, blob, blobSize, (unsigned)r};
++						if (lifecycle->prepare_adopted_room)
++							stageLoaded = r == 0
++							    ? stageLoadAdmittedWithExtent(&gStages[r], path, productAdmitStage,
++							          &room, &ownedStageBytes)
++							    : stageLoadDataAdmittedWithExtent(&gStages[r], path, productAdmitStage,
++							          &room, &ownedStageBytes);
++						else stageLoaded = r == 0
++						    ? stageLoadAdmitted(&gStages[r], path, productAdmitStage, &room)
++						    : stageLoadDataAdmitted(&gStages[r], path, productAdmitStage, &room);
++					} else {
++						stageLoaded = r == 0 ? stageLoad(&gStages[r], path) : stageLoadData(&gStages[r], path);
++					}
+ 					if (!stageLoaded) {
+-						failed = path;
++						// Product paths can borrow the unadopted Level allocation.
++						failed = productStage ? "(unqualified product room Stage)" : path;
+ 						break;
+ 					}
+ 					// The game places each room's camera before its first frame: from its stage's camera object.
+@@ -5520,6 +5598,15 @@
+ 					gScenes[r].growPool = growPool;
+ 					gScenes[r].growPoolCtx = &gLevel;
+ 					gRoomsLoaded = r + 1;
++					if (productStage && lifecycle->prepare_adopted_room &&
++					    (!ownedStageBytes || !lifecycle->prepare_adopted_room(
++					        admitCtx, blob, blobSize, (unsigned)r, path,
++					        &gStages[r], ownedStageBytes, &gScenes[r]))) {
++						stageLoaded = false;
++						failed = "(unqualified product room preparation)";
++						lifecycle->revoke(admitCtx);
++						break;
++					}
+ 				}
+ 				// The later rooms' stage sheets, a small room's (two sheets at most: Stage 16's boss room, the middle rooms
+ 				// of Stages 7 and 13, 15-50 KB), read now: its switch then reads them from memory, not the SD card
+@@ -5668,6 +5755,7 @@
+ 							consoleClear();
+ 					}
+ 				}
++				if (!loaded && lifecycle) lifecycle->revoke(admitCtx);
+ 				if (blob && gLevel.blob != blob)
+ 					linearFree(blob);
+ 				dataDecodeEnd();
+@@ -5714,6 +5802,11 @@
+ 					if (coopActive() && !coopReserve(0)) {
+ 						loaded = false;
+ 						failed = "local party's memory reserve after preload";
++						if (lifecycle) lifecycle->revoke(admitCtx);
++					} else if (lifecycle && !lifecycle->publish(admitCtx, &gLevel, scene)) {
++						loaded = false;
++						failed = "(unqualified product Level enrollment)";
++						lifecycle->revoke(admitCtx);
+ 					} else {
+ 						stageContextDoneLoading(scene); // (its music, and its fade-in)
+ 					}
+@@ -6007,6 +6100,7 @@
+ 				playlogNote("stage complete, %.1f s", scene->timeInStage);
+ 				audioStopAll();
+ 				audioStopMusic(0);
++				if (lifecycle) lifecycle->revoke(admitCtx);
+ 				freeRooms();
+ 				pauseFree();
+ 				levelFree(&gLevel);
+@@ -6042,6 +6136,7 @@
+ 				int lives = gSettings.arcadeStartingLifeCount[gDifficulty];
+ 				audioStopAll();
+ 				audioStopMusic(0);
++				if (lifecycle) lifecycle->revoke(admitCtx);
+ 				freeRooms();
+ 				pauseFree(); // (before the game over's menus: the frontend's data and sets are one)
+ 				levelFree(&gLevel);
+@@ -6505,6 +6600,7 @@
+ 	audioSetWakeVoice(NULL); // (the menus: a random character's)
+ 	playlogNote("left the game");
+ 	playlogFlush();
++	if (lifecycle) lifecycle->revoke(admitCtx);
+ 	freeRooms();
+ 	if (loaded || stageLoaded) {
+ 		levelFree(&gLevel);
+@@ -6531,6 +6627,12 @@
+ 	}
+ 	dataUseVideoMemory(false);
+ 	return toTitle;
++}
++
++bool gameRunParty(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story,
++                  const TmnxLocalParty* party)
++{
++	return gameRunPartyWithLevelAdmission(top, animProject, palette, difficulty, story, party, NULL, NULL, NULL);
+ }
+ 
+ bool gameRun(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story)
+diff --git a/source/viewers.h b/source/viewers.h
+--- a/source/viewers.h
++++ b/source/viewers.h
+@@ -29,6 +29,30 @@
+ bool gameRun(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story);
+ bool gameRunParty(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story,
+                   const TmnxLocalParty* party);
++struct Scene;
++/* Product-only. Publish may refuse a completed Level; revoke is idempotent
++ * and runs before disposal or after refusal, including partial startup. */
++typedef struct {
++    bool (*publish)(void*, const void* nativeLevel, const struct Scene* initialScene);
++    void (*revoke)(void*);
++    /* Optional exact room-artifact verifier. The actual decoded Level and
++     * Stage buffers are borrowed for this synchronous preparse visit only.
++     * Verify the unchanged path, admitted room occurrence and exact bytes;
++     * absence must refuse instead of choosing a stock or alternate path. */
++    bool (*admit_stage_room)(void*, const void* decodedLevel, size_t levelBytes,
++        unsigned room, const char* path, const void* stageBytes, size_t stageSize);
++    bool require_stage_room; /* selected product profile must supply its verifier */
++    /* Synchronous product preparation after the real Stage and Scene are
++     * adopted, before levelLoad resolves actor references or runs Reset.
++     * Native Stage and Scene are borrowed on this load attempt; decoded
++     * Level bytes are not a native Level yet. Revoke staged state on failure. */
++    bool (*prepare_adopted_room)(void*, const void* decodedLevel, size_t levelBytes,
++        unsigned room, const char* actualStagePath, const void* nativeStage, size_t actualStageBytes,
++        const struct Scene* roomScene);
++} GameRunProductLevelHooks;
++bool gameRunPartyWithLevelAdmission(C3D_RenderTarget*, const char*, int, int, GameStory*,
++    const TmnxLocalParty*, bool (*)(void*, const char*, const void*, size_t), void*,
++    const GameRunProductLevelHooks*);
+ // The How To Play (GameSettings.GameContextHowToPlay: its scene with its HowToPlay HUD) on that difficulty, story
+ // mode's (every sequence) or the arcade's, until its sequences are over or it's skipped (START held a second), then a
+ // second's black with the music fading out (Exit's switch to the character select). False if the app is closing.
+diff --git a/source/stage.c b/source/stage.c
+--- a/source/stage.c
++++ b/source/stage.c
+@@ -68,13 +68,19 @@
+ 
+ static int findPriority(const Stage* st, const char* name);
+ 
+-bool stageLoadData(Stage* st, const char* path)
++static bool stageLoadDataAdmittedImpl(Stage* st, const char* path, StageByteAdmission admit,
++                                      void* ctx, size_t* decodedSize)
+ {
+ 	memset(st, 0, sizeof(*st));
+ 	size_t size;
+ 	uint8_t* p = dataReadFile(path, &size);
+ 	if (!p)
+ 		return false;
++	if (admit && !admit(ctx, path, p, size)) {
++		// No Stage alias was installed, and parsing never began.
++		free(p);
++		return false;
++	}
+ 	st->blob = p;
+ 	const TstgHeader* h = st->hdr = (const TstgHeader*)p;
+ 	if (size < sizeof(*h) || h->magic != TSTG_MAGIC || h->version != TSTG_VERSION)
+@@ -116,11 +122,29 @@
+ 	st->actorLayer = findPriority(st, "Default");
+ 	st->shadowLayer = findPriority(st, "BG/Overlay02");
+ 	st->pitLayer = findPriority(st, "PitObjects");
++	if (decodedSize)
++		*decodedSize = size;
+ 	return true;
+ 
+ fail:
+ 	stageFree(st);
+ 	return false;
++}
++
++bool stageLoadDataAdmitted(Stage* st, const char* path, StageByteAdmission admit, void* ctx)
++{
++	return stageLoadDataAdmittedImpl(st, path, admit, ctx, NULL);
++}
++
++bool stageLoadDataAdmittedWithExtent(Stage* st, const char* path, StageByteAdmission admit,
++                                    void* ctx, size_t* decodedSize)
++{
++	return admit && decodedSize && stageLoadDataAdmittedImpl(st, path, admit, ctx, decodedSize);
++}
++
++bool stageLoadData(Stage* st, const char* path)
++{
++	return stageLoadDataAdmitted(st, path, NULL, NULL);
+ }
+ 
+ bool stageLoadGraphics(Stage* st)
+@@ -133,15 +157,35 @@
+ 	return true;
+ }
+ 
+-bool stageLoad(Stage* st, const char* path)
+-{
+-	if (!stageLoadData(st, path))
++static bool stageLoadAdmittedImpl(Stage* st, const char* path, StageByteAdmission admit,
++                                  void* ctx, size_t* decodedSize)
++{
++	size_t size;
++	if (!stageLoadDataAdmittedImpl(st, path, admit, ctx, decodedSize ? &size : NULL))
+ 		return false;
+ 	if (!stageLoadGraphics(st)) {
+ 		stageFree(st);
+ 		return false;
+ 	}
++	if (decodedSize)
++		*decodedSize = size;
+ 	return true;
++}
++
++bool stageLoadAdmitted(Stage* st, const char* path, StageByteAdmission admit, void* ctx)
++{
++	return stageLoadAdmittedImpl(st, path, admit, ctx, NULL);
++}
++
++bool stageLoadAdmittedWithExtent(Stage* st, const char* path, StageByteAdmission admit,
++                                void* ctx, size_t* decodedSize)
++{
++	return admit && decodedSize && stageLoadAdmittedImpl(st, path, admit, ctx, decodedSize);
++}
++
++bool stageLoad(Stage* st, const char* path)
++{
++	return stageLoadAdmitted(st, path, NULL, NULL);
+ }
+ 
+ void stageFreeGraphics(Stage* st)
+diff --git a/source/stage.h b/source/stage.h
+--- a/source/stage.h
++++ b/source/stage.h
+@@ -42,6 +42,18 @@
+ // Lists the .stg files on the SD card (paths relative to the data root), sorted. Scans once.
+ int         stageFindAll(char* const** paths);
+ bool        stageLoad(Stage* st, const char* path);
++// Optional product admission: synchronous read-only bytes from the one
++// actual dataReadFile, before any Stage table/header walk. The callback
++// must not take ownership, mutate the bytes, publish a room, or keep the
++// borrowed pointer. Its caller owns the accepted artifact/room context.
++typedef bool (*StageByteAdmission)(void*, const char*, const uint8_t*, size_t);
++bool        stageLoadAdmitted(Stage*, const char*, StageByteAdmission, void*);
++bool        stageLoadDataAdmitted(Stage*, const char*, StageByteAdmission, void*);
++// Product admission and separate output are required. Only a successful load
++// writes the count of the very allocation Stage now owns. Graphics failure
++// never publishes a count. Caller guards the matching Stage's lifetime.
++bool        stageLoadAdmittedWithExtent(Stage*, const char*, StageByteAdmission, void*, size_t*);
++bool        stageLoadDataAdmittedWithExtent(Stage*, const char*, StageByteAdmission, void*, size_t*);
+ // A stage in two parts (a stage of several rooms keeps every room's data, but only the current room's graphics):
+ // its data (layout, collision, camera path), then its sheets; stageFreeGraphics lets go of the sheets and animation
+ // sets, keeping the data. stageLoad does both.

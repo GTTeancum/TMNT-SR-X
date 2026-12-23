@@ -55,7 +55,7 @@ nxdk-cc "${flags[@]}" -O2 -c "$obj/hal_single_scanout.c" -o "$obj/hal_single_sca
 nxdk-cc "${flags[@]}" -O2 -c "$obj/hal_audio_release.c" -o "$obj/hal_audio_release.obj"
 nxdk-cc "${flags[@]}" -O2 -DXBOX -I"$x/sound" -I"$sdl/include" -iquote "$sdl/src/audio/xbox" -c "$obj/sdl_xbox_audio_release.c" -o "$obj/sdl_xbox_audio_release.obj"
 for k in memory runtime render textures ndsp_xbox hal_single_scanout hal_audio_release sdl_xbox_audio_release; do objects+=("$obj/$k.obj"); done
-for k in cooked_content_source cooked_deflate_nxdk cooked_scene_read cooked_stage_list marvel_data_load; do
+for k in cooked_content_source cooked_deflate_nxdk cooked_scene_read cooked_stage_list marvel_owned_files marvel_data_load; do
   src="$exp/$k.c"; case "$k" in cooked_scene_read|cooked_stage_list) src="$exp/../$k.c";; esac
   nxdk-cc "${flags[@]}" -O1 -DZ_SOLO -I"$exp" -I"$exp/.." -I"$lib/zlib/zlib" -Werror=implicit-function-declaration -c "$src" -o "$obj/$k.obj"
   objects+=("$obj/$k.obj")

@@ -1,0 +1,268 @@
+diff --git a/source/stage.c b/source/stage.c
+--- a/source/stage.c
++++ b/source/stage.c
+@@ -210,6 +210,60 @@
+ 		return;
+ 	}
+ 	animLoad(set, stageString(st, st->animSetNames[i]), palette);
++}
++
++/* Establish the exact required Stage-owned draw view without starting the
++ * Stage's animator early. The original writer/loader owner must hold the
++ * genuine retained Stage and backing, and authenticate the set/clip mapping
++ * through the same-room emitted pair. Existing first-use loading remains
++ * responsible for starting the actual animator. This is an opt-in load
++ * boundary, not an alternate Stage draw path. */
++AnimSet* stageLoadRequiredDecorView(Stage* st, uint32_t animIndex,
++                                    const char* expectedSetPath,
++                                    unsigned expectedClip, int expectedRow,
++                                    unsigned expectedVariant)
++{
++	if (!st || !st->blob || !st->hdr || !expectedSetPath || !*expectedSetPath ||
++	    !st->anims || !st->animLive || !st->animSets || !st->animSetNames ||
++	    !st->animSetTried || !st->strings || animIndex >= st->hdr->animCount ||
++	    st->animLive[animIndex] || expectedRow < -1 || expectedRow > UINT8_MAX ||
++	    expectedVariant > UINT8_MAX)
++		return NULL;
++
++	const TstgAnim* a = &st->anims[animIndex];
++	if (a->set >= st->hdr->animSetCount || a->variant != expectedVariant ||
++	    (expectedRow >= 0 && a->palette != expectedRow))
++		return NULL;
++	const uint32_t setOffset = st->animSetNames[a->set];
++	if (setOffset >= st->hdr->stringBytes || a->anim >= st->hdr->stringBytes)
++		return NULL;
++	const char* path = stageString(st, setOffset);
++	const char* clipName = stageString(st, a->anim);
++	if (!memchr(path, 0, st->hdr->stringBytes - setOffset) ||
++	    !memchr(clipName, 0, st->hdr->stringBytes - a->anim) ||
++	    strcmp(path, expectedSetPath))
++		return NULL;
++
++	/* Use the native set owner for this exact Stage row, including when
++	 * START_OFF is authored. That flag is not proof that a row is unused
++	 * during the first cinematic. No retry after a failed native load. */
++	AnimSet* set = &st->animSets[a->set];
++	if (!set->blob && !st->animSetTried[a->set]) {
++		st->animSetTried[a->set] = true;
++		loadAnimSet(st, a->set, a->palette);
++	}
++	if (!set->blob || !set->hdr || !set->anims || !set->strings ||
++	    expectedClip >= set->hdr->animCount ||
++	    expectedVariant >= set->hdr->variantCount)
++		return NULL;
++	if (expectedRow == -1 ? set->hdr->paletteRows != 0 :
++	    (expectedRow >= set->hdr->paletteRows || set->paletteRow != expectedRow))
++		return NULL;
++	/* Reproduce the actual ordinary first-use name selection only on a
++	 * successful match. Empty authored name leaves native initial clip 0;
++	 * a nonempty unresolved name must never silently select another clip. */
++	const int resolved = *clipName ? animFind(set, clipName) : 0;
++	return resolved >= 0 && (unsigned)resolved == expectedClip ? set : NULL;
+ }
+ 
+ // Returns the anim's set, loading it on first use, and starts its animator once loaded.
+diff --git a/source/stage.h b/source/stage.h
+--- a/source/stage.h
++++ b/source/stage.h
+@@ -160,6 +160,11 @@
+ void stageSetFlatHook(void (*hook)(void* ctx, float viewX, float viewY), void* ctx);
+ 
+ void stageLoadAnimSets(Stage* st);
++/* Exact, opt-in first-room decor load; no animator start, no retry or default clip. */
++AnimSet* stageLoadRequiredDecorView(Stage* st, uint32_t animIndex,
++                                    const char* expectedSetPath,
++                                    unsigned expectedClip, int expectedRow,
++                                    unsigned expectedVariant);
+ // Where the stage's animated pieces' sets can come from instead of the stage's own copies (packed with only the
+ // animations its pieces play): borrow(path, palette row, out) fills *out with a view of the same set that someone else
+ // holds (and frees) and returns true, or returns false (then the stage loads its own). NULL: always its own.
+diff --git a/source/anim.c b/source/anim.c
+--- a/source/anim.c
++++ b/source/anim.c
+@@ -217,6 +217,74 @@
+ 	}
+ }
+ 
++/* The product owner has authenticated this exact stable TANM view,
++ * including its real table backing and current actor/set lease.
++ * Select the actual variant; never use frameImage's variant-0 fallback. */
++static bool visitVariantClipSheets(AnimSet* view, const TanmAnim* clip,
++                                  size_t variant_base, unsigned phase)
++{
++    const C3D_Tex* sheets = view->sheets;
++    for (size_t f = 0; f < clip->frameCount; ++f) {
++        const TanmFrameImage* image = &view->frameImages[variant_base + clip->firstFrame + f];
++        if (image->pieceFirst == TANM_NONE) {
++            if (image->pieceCount)
++                return false;
++            continue;
++        }
++        if (image->pieceFirst > view->hdr->pieceCount ||
++            image->pieceCount > view->hdr->pieceCount - image->pieceFirst)
++            return false;
++        for (size_t i = 0; i < image->pieceCount; ++i) {
++            const uint16_t sheet = view->pieces[image->pieceFirst + i].sheet;
++            if (sheet >= view->hdr->sheetCount)
++                return false;
++            if (phase == 1 && !sheetTex(view, sheet))
++                return false;
++            if (phase == 2 &&
++                (!sheets[sheet].data || (view->sheetState && view->sheetState[sheet] != 1)))
++                return false;
++        }
++    }
++    return true;
++}
++
++static bool requiredVariantClip(AnimSet* view, unsigned anim, unsigned variant,
++                                bool load)
++{
++    if (!view || !view->blob || !view->hdr || !view->sheets ||
++        !view->anims || !view->frames || !view->frameImages || !view->pieces ||
++        anim >= view->hdr->animCount || variant >= view->hdr->variantCount ||
++        !view->hdr->frameCount ||
++        view->hdr->variantCount > SIZE_MAX / view->hdr->frameCount)
++        return false;
++    const TanmAnim* clip = &view->anims[anim];
++    if (!clip->frameCount || clip->firstFrame > view->hdr->frameCount ||
++        clip->frameCount > view->hdr->frameCount - clip->firstFrame)
++        return false;
++    const size_t base = (size_t)variant * view->hdr->frameCount;
++    if (!visitVariantClipSheets(view, clip, base, 0))
++        return false;
++    if (load) {
++        const bool requested = visitVariantClipSheets(view, clip, base, 1);
++        dataDecodeFinish(); /* a queued return is not completion */
++        if (!requested)
++            return false;
++    }
++    return visitVariantClipSheets(view, clip, base, 2);
++}
++
++bool animLoadRequiredVariantClip(AnimSet* view, unsigned anim, unsigned variant)
++{
++    return requiredVariantClip(view, anim, variant, true);
++}
++
++/* A later preload can evict an earlier clip's sheets. This read-only
++ * completion check must not repair/reload the earlier view. */
++bool animRequiredVariantClipReady(AnimSet* view, unsigned anim, unsigned variant)
++{
++    return requiredVariantClip(view, anim, variant, false);
++}
++
+ void animFreeSheets(AnimSet* view)
+ {
+ 	if (view->sharesSheets) {
+diff --git a/source/anim.h b/source/anim.h
+--- a/source/anim.h
++++ b/source/anim.h
+@@ -39,6 +39,13 @@
+ int  animRetryFailedSheets(AnimSet* view);
+ // Loads now the sheets an animation's frames use.
+ void animLoadAnimSheets(AnimSet* view, int anim);
++/* Required product clip, after actual retained material/variant resolution.
++ * Run on the native load thread with stable verified backing under native
++ * eviction, decoder completion and later use. False may follow real
++ * loads; fail this publication, don't fall back to another variant. */
++bool animLoadRequiredVariantClip(AnimSet* view, unsigned anim, unsigned variant);
++/* Read-only completion observation after the rest of the room's preload. */
++bool animRequiredVariantClipReady(AnimSet* view, unsigned anim, unsigned variant);
+ void animFreeSheets(AnimSet* view);
+ 
+ // Draws frame `frame` (absolute index into set->frames) with its origin at (x, y).
+diff --git a/experiments/marvel/marvel_level01_required_decor_load.h b/experiments/marvel/marvel_level01_required_decor_load.h
+--- a/experiments/marvel/marvel_level01_required_decor_load.h
++++ b/experiments/marvel/marvel_level01_required_decor_load.h
+@@ -3,6 +3,7 @@
+ 
+ #include <stddef.h>
+ #include <stdint.h>
++#include <string.h>
+ #include "anim.h"
+ #include "stage.h"
+ 
+@@ -10,6 +11,7 @@
+     uint32_t stage_anim;
+     uint32_t basic_anim; /* UINT32_MAX = authenticated Stage-owned draw */
+     uint16_t expected_stage_set;
++    const char *expected_set_path; /* exact accepted writer key */
+     unsigned resolved_native_clip;
+     uint8_t resolved_native_variant;
+     /* -1 = positively no authored palette rows, otherwise actual row. */
+@@ -26,28 +28,38 @@
+ } MarvelLevel01DecorLoadOps;
+ 
+ /* Live load only, after real link ownership and Stage view setup, before
+- * ordinary frame publication. Plan is the authentic complete required
++ * ordinary frame publication. Stage-owned views are established here if
++ * the ordinary native loader has not already tried them. Plan is the authentic complete required
+  * decoration set of this milestone, with explicitly resolved clip,
+  * variant and palette for each actual owner; unsupported/unknown
+  * required rows are never omitted from that independent qualification.
+  * Retain this Stage, whole plan, actual views/backing and scene adoption
+- * across native decode/eviction. This neither chooses clip names nor
++ * across native decode/eviction; current_live_view must be a read-only,
++ * stable observation on each visit. This neither chooses clip names nor
+  * validates that a native view was mapped from the original art. */
+ static inline bool marvel_level01_load_required_decor(
+     Stage *stage, const MarvelLevel01RequiredDecor *plan, size_t count,
+     const MarvelLevel01DecorLoadOps *ops)
+ {
+     if (!stage || !stage->blob || !stage->hdr ||
+-        (count && (!plan || !stage->anims || !stage->animLive || !stage->animSets)))
++        (count && (!plan || !stage->anims || !stage->animLive || !stage->animSets ||
++                   !stage->animSetNames || !stage->strings)))
+         return false;
+ 
+     for (size_t i = 0; i < count; ++i) {
+         const MarvelLevel01RequiredDecor *p = &plan[i];
+         if (p->stage_anim >= stage->hdr->animCount ||
+-            p->expected_stage_set >= stage->hdr->animSetCount || p->native_palette_row < -1)
++            p->expected_stage_set >= stage->hdr->animSetCount || p->native_palette_row < -1 ||
++            p->native_palette_row > UINT8_MAX || !p->expected_set_path || !*p->expected_set_path)
++            return false;
++        const uint32_t offset = stage->animSetNames[p->expected_stage_set];
++        if (offset >= stage->hdr->stringBytes ||
++            !memchr(stage->strings + offset, 0, stage->hdr->stringBytes - offset) ||
++            strcmp(stage->strings + offset, p->expected_set_path))
+             return false;
+         const TstgAnim *a = &stage->anims[p->stage_anim];
+         if (a->set != p->expected_stage_set || a->variant != p->resolved_native_variant ||
++            (p->native_palette_row >= 0 && a->palette != p->native_palette_row) ||
+             stage->animLive[p->stage_anim] != (p->basic_anim != UINT32_MAX) ||
+             (p->basic_anim != UINT32_MAX && (!ops || !ops->current_live_view)))
+             return false;
+@@ -56,7 +68,8 @@
+     for (size_t i = 0; i < count; ++i) {
+         const MarvelLevel01RequiredDecor *p = &plan[i];
+         AnimSet *view = p->basic_anim == UINT32_MAX
+-            ? &stage->animSets[p->expected_stage_set]
++            ? stageLoadRequiredDecorView(stage, p->stage_anim, p->expected_set_path,
++                p->resolved_native_clip, p->native_palette_row, p->resolved_native_variant)
+             : ops->current_live_view(ops->ctx, stage, p->stage_anim, p->basic_anim);
+         if (!view || !view->hdr || p->resolved_native_variant >= view->hdr->variantCount ||
+             p->resolved_native_clip >= view->hdr->animCount)
+@@ -72,6 +85,21 @@
+                                          p->resolved_native_variant))
+             return false; /* actual effects may have occurred; no replay or stock fallback */
+     }
++    /* A real later sheet load may evict an earlier required one. Only
++     * certify all views together now; do not reload an evicted dependency. */
++    for (size_t i = 0; i < count; ++i) {
++        const MarvelLevel01RequiredDecor *p = &plan[i];
++        AnimSet *view = p->basic_anim == UINT32_MAX
++            ? &stage->animSets[p->expected_stage_set]
++            : ops->current_live_view(ops->ctx, stage, p->stage_anim, p->basic_anim);
++        if (!view || !view->hdr ||
++            (p->native_palette_row == -1 ? view->hdr->paletteRows != 0 :
++             p->native_palette_row >= view->hdr->paletteRows ||
++             view->paletteRow != p->native_palette_row) ||
++            !animRequiredVariantClipReady(view, p->resolved_native_clip,
++                                          p->resolved_native_variant))
++            return false;
++    }
+     return true;
+ }
+ 
