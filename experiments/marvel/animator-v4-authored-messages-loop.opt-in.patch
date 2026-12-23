@@ -254,7 +254,7 @@ diff --git a/source/animdata.c b/source/animdata.c
  	memset(set, 0, sizeof(*set));
  	uint8_t* p = blob;
  	set->blob = blob;
-@@ -167,6 +289,87 @@
+@@ -167,6 +289,93 @@
  bool gContextLoading;
  static bool gNoMessages; // (an animator restarting without its messages)
  
@@ -277,9 +277,14 @@ diff --git a/source/animdata.c b/source/animdata.c
 +	const char* data=animString(origin,m->data);
 +	if(!ops||!ops->gate||!ops->canDeliver||
 +	   !ops->canDeliver(ops->ctx,a,origin,m->kind,meta->customType,data))return false;
-+	if(m->kind==TANM_MSG_SOUND)
++	if(m->kind==TANM_MSG_SOUND) {
++		/* Original SoundID.GetIndex("") is -1; concrete IsSoundLooped(-1) false
++		 * and AudioManagerBase.PlaySound(SoundID) rejects the negative ID.
++		 * Still require the actual owner/origin qualification above. */
++		if(!*data)return true;
 +		return gAudioHooks&&gAudioHooks->find&&gAudioHooks->isLooped&&
 +		       gAudioHooks->play&&gAudioHooks->find(data)>=0;
++	}
 +	return ops->deliver!=NULL;
 +}
 +
@@ -329,6 +334,7 @@ diff --git a/source/animdata.c b/source/animdata.c
 +		}
 +		const char* data=animString(origin,m->data);
 +		if(m->kind==TANM_MSG_SOUND){
++			if(!*data)continue; /* exact original absent SoundID, not a missing nonempty asset */
 +			const int sound=gAudioHooks->find(data);
 +			if(sound<0){a->marvelMessageFault=true;return;}
 +			if(gAudioHooks->isLooped(sound))a->marvelLoopingSound=sound;
@@ -342,7 +348,7 @@ diff --git a/source/animdata.c b/source/animdata.c
  // AnimatedObject2d.ProcessAnimationMessages for the current frame: its events, and its sounds (played while the
  // animator is visible, its object audible on screen and the context not loading), in order.
  static void fireEvents(Animator* a)
-@@ -174,6 +377,7 @@
+@@ -174,6 +383,7 @@
  	if (gNoMessages)
  		return;
  	const TanmFrame* f = currentFrame(a);
@@ -350,7 +356,7 @@ diff --git a/source/animdata.c b/source/animdata.c
  	for (int i = 0; i < f->msgCount; i++) {
  		const TanmMsg* m = &a->set->msgs[f->msgFirst + i];
  		if (m->kind == TANM_MSG_EVENT) {
-@@ -190,6 +394,7 @@
+@@ -190,6 +400,7 @@
  {
  	memset(a, 0, sizeof(*a));
  	a->set = set;
@@ -358,7 +364,7 @@ diff --git a/source/animdata.c b/source/animdata.c
  	a->playSpeed = 1;
  	a->visible = true;
  	a->cycleOnLastFrame = set->anims[0].flags & TANM_ANIM_CYCLE_ON_LAST_FRAME;
-@@ -208,6 +413,8 @@
+@@ -208,6 +419,8 @@
  		return;
  	a->anim = anim < a->set->hdr->animCount ? anim : 0;
  	a->reversed = false;
@@ -367,7 +373,7 @@ diff --git a/source/animdata.c b/source/animdata.c
  	a->frame = 0;
  	a->finished = false;
  	a->cycleOnLastFrame = a->set->anims[a->anim].flags & TANM_ANIM_CYCLE_ON_LAST_FRAME;
-@@ -293,6 +500,13 @@
+@@ -293,6 +506,13 @@
  	bool wasFinished = a->finished;
  	a->finished = false;
  	a->delay -= dt * a->playSpeed;
@@ -381,7 +387,7 @@ diff --git a/source/animdata.c b/source/animdata.c
  	if (!(a->delay < DELAY_EPSILON))
  		return;
  	a->delay = 0;
-@@ -301,12 +515,14 @@
+@@ -301,12 +521,14 @@
  		if (a->cycleOnLastFrame) {
  			a->paused = true;
  			a->finished = true;

@@ -333,6 +333,65 @@ static bool screen_is_fading(void *ctx,MarvelStage01Id actor,bool *out)
     *out=marvel_ny_cut_fade_is_fading(&e->fade);return true;
 }
 
+static bool try_animation_name(void *ctx,MarvelStage01Id id,MarvelCookedBytes name,int32_t *found,int32_t *current)
+{
+    MarvelStage01NativeCinematicEffects *e=inner(ctx);
+    Animator *a=animator(e,id);
+    char key[128];
+    if(!a||!found||!current||name.size>=sizeof key||(name.size&&(!name.data||memchr(name.data,0,name.size))))return fail(e);
+    if(name.size)memcpy(key,name.data,name.size);
+    key[name.size]=0;
+    int selected=animFind(a->set,key);
+    if(selected>=a->set->hdr->animCount)return fail(e);
+    *found=selected;*current=a->anim;return true;
+}
+static bool camera_view(void *ctx,MarvelStage01Id id,bool *scene,bool *camera,bool *shake,bool *fade)
+{
+    MarvelStage01NativeCinematicEffects *e=inner(ctx);
+    return (owner(e,id)&&e->product->camera&&marvel_stage01_native_camera_effects_view(
+        e->product->camera,scene,camera,shake,fade))||fail(e);
+}
+static bool camera_shake(void *ctx,MarvelStage01Id id,const float v[2],float duration)
+{
+    MarvelStage01NativeCinematicEffects *e=inner(ctx);
+    return (owner(e,id)&&e->product->camera&&marvel_stage01_native_camera_effects_shake(
+        e->product->camera,v,duration))||fail(e);
+}
+static bool camera_fade(void *ctx,MarvelStage01Id id,bool start,float duration,const uint8_t rgba[4])
+{
+    MarvelStage01NativeCinematicEffects *e=inner(ctx);
+    return (owner(e,id)&&e->product->camera&&marvel_stage01_native_camera_effects_fade(
+        e->product->camera,start,duration,rgba))||fail(e);
+}
+static bool despawn_actor(void *ctx,MarvelStage01Id actor)
+{
+    MarvelStage01NativeCinematicEffects *e=inner(ctx);SceneObject *o=NULL;
+    return (live(e)&&e->product->despawn_actor&&marvel_scene_identity_resolve(e->casts->ids,actor,&o)&&
+        e->product->despawn_actor(e->product->ctx,actor,o))||fail(e);
+}
+static bool stop_music(void *ctx,float seconds)
+{
+    MarvelStage01NativeCinematicEffects *e=inner(ctx);
+    return (live(e)&&e->product->stop_music(e->product->ctx,seconds))||fail(e);
+}
+static bool vo_choose(void *ctx,const MarvelCookedVoice *voices,size_t n,bool alive,int32_t *index)
+{
+    MarvelStage01NativeCinematicEffects *e=inner(ctx);
+    if(!live(e))return fail(e);
+    const MarvelStage01CinematicProductOps *p=e->product;
+    return marvel_stage01_vo_choose(p->vo,voices,n,alive,p->vo_characters,p->vo_character_capacity,
+        p->vo_sound_scratch,p->vo_sound_capacity,index)||fail(e);
+}
+static bool play_sound_index(void *ctx,int32_t index)
+{
+    MarvelStage01NativeCinematicEffects *e=inner(ctx);
+    return (live(e)&&e->product->play_sound_index&&index>=0&&e->product->play_sound_index(e->product->ctx,index,-1))||fail(e);
+}
+static bool sound_index_playing(void *ctx,int32_t index,bool *out)
+{
+    MarvelStage01NativeCinematicEffects *e=inner(ctx);
+    return (live(e)&&e->product->sound_index_playing&&out&&index>=0&&e->product->sound_index_playing(e->product->ctx,index,out))||fail(e);
+}
 bool marvel_stage01_native_cinematic_effects_configure(
     MarvelStage01NativeCinematicEffects *e,MarvelStage01IntroCastOwner *casts,
     const MarvelStage01NativeCinematicSections *source,const MarvelStage01CinematicProductOps *p,
@@ -351,10 +410,18 @@ bool marvel_stage01_native_cinematic_effects_configure(
     CutscenePlayer *cp=casts->controller;
     const MarvelNYCutProgram *prepared=casts->driver?&casts->driver->source->prepared:casts->runtime_program;
     if (!cp||!prepared||source->source.program!=prepared||
-        !marvel_stage01_native_cinematic_matches(source,cp->cs,cp->data,cp->castData,
-            prepared->cast_count,cp->actionData,prepared->action_count))
+        source->first_vo>e->native_vo_total||source->vo_count>e->native_vo_total-source->first_vo||
+        (source->vo_count&&!cp->vos)||
+        !marvel_stage01_native_cinematic_matches_complete(source,cp->cs,cp->data,cp->castData,
+            prepared->cast_count,cp->actionData,prepared->action_count,
+            source->vo_count?cp->vos+source->first_vo:NULL,source->vo_count))
         return false;
-    *e=(MarvelStage01NativeCinematicEffects){.casts=casts,.sections=source,.product=p,.flags=source->flags,
+    /* Camera may not have visited its first original Reset yet, but it
+     * must already be the concrete bound same-room native owner. */
+    if(p->camera&&(!p->camera->bound||p->camera->scene!=casts->scene||
+        p->camera->scene_id!=casts->scene_id||p->camera->ids!=casts->ids))return false;
+    const size_t native_vo_total=e->native_vo_total;
+    *e=(MarvelStage01NativeCinematicEffects){.native_vo_total=native_vo_total,.casts=casts,.sections=source,.product=p,.flags=source->flags,
         .background={0,0,0,255},.previous_phase=MARVEL_NY_CUT_PLAYER_UNINITIALIZED,.bound=true};
     casts->effects_ctx=e;
     /* Actual source FSM constructor #9747 initializes current/next/
@@ -367,7 +434,13 @@ bool marvel_stage01_native_cinematic_effects_configure(
         .animator_select=select_animation,.sound_info=sound_info,.sound_request=sound,
         .loop_sound_request=loop_sound,.sound_playing=sound_playing,.music_request=music,
         .music_playing=music_playing,.screen_fade=screen_fade,.screen_is_fading=screen_is_fading,
-        .start_effects_after_resolve=start_effects,.stop=stop};
+        .start_effects_after_resolve=start_effects,.stop=stop,
+        .camera_view=p->camera?camera_view:NULL,.camera_shake=p->camera?camera_shake:NULL,
+        .camera_fade=p->camera?camera_fade:NULL,.despawn_actor=p->despawn_actor?despawn_actor:NULL,
+        .try_animation_name=try_animation_name,.stop_music=stop_music,
+        .vo_choose=p->vo&&p->vo_characters&&p->vo_sound_scratch?vo_choose:NULL,
+        .play_sound_index=p->play_sound_index?play_sound_index:NULL,
+        .sound_index_playing=p->sound_index_playing?sound_index_playing:NULL};
     if (!marvel_stage01_intro_cast_ops(casts,in)) {e->failed=true;return false;}
     *outer=(MarvelNYCutPlayerOps){.ctx=e,.view=view,.apply_level_start_spawner_lock=apply_level_start_lock,
         .set_failsafe=failsafe,.base_reset=base_reset,.fade_reset=fade_reset,

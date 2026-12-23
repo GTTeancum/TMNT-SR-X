@@ -7,6 +7,15 @@
 #include "marvel_stage01_product_preflight.h"
 #ifdef MARVEL_RESOURCE_GATE_BUILD
 #include "marvel_stage01_native_resource_preflight.h"
+#ifdef MARVEL_ROOM_RESOURCE_GATE_BUILD
+#include "marvel_stage_data_catalog_owner.h"
+#ifdef MARVEL_ATTACK_GATE_BUILD
+#include "marvel_stage01_attack_preflight.h"
+#ifdef MARVEL_STAGE_ART_GATE_BUILD
+#include "marvel_stage01_native_stage_preflight.h"
+#endif
+#endif
+#endif
 #endif
 #endif
 
@@ -51,8 +60,29 @@ static MarvelStage01ProductTerrainProof terrain_proof;
 #ifdef MARVEL_RESOURCE_GATE_BUILD
 #define RESOURCE_BASE (PRODUCT_BASE+15u)
 #define RESOURCE_WORDS 8u
-static MarvelStage01NativeResourceProof resource_proof;
-volatile uint32_t marvel_smoke_record[RESOURCE_BASE+5u+RESOURCE_WORDS*MARVEL_NATIVE_RESOURCE_SET_COUNT];
+static MarvelStage01NativeResourcePreflightProof resource_proof;
+#define RESOURCE_RECORD_WORDS (RESOURCE_BASE+5u+RESOURCE_WORDS*MARVEL_NATIVE_RESOURCE_SET_COUNT)
+#ifdef MARVEL_ROOM_RESOURCE_GATE_BUILD
+static MarvelStageDataCatalogOwner stage_owner;
+static MarvelStageDataObject stage_objects[32];
+static uint64_t stage_serial;
+#ifdef MARVEL_ATTACK_GATE_BUILD
+static uint8_t attack_bytes[1024u*1024u];
+static MarvelStage01AttackPreflight attack_proof;
+#define ATTACK_BASE (RESOURCE_RECORD_WORDS+8u)
+#ifdef MARVEL_STAGE_ART_GATE_BUILD
+static MarvelStage01NativeStagePreflight stage_art;
+#define STAGE_BASE (ATTACK_BASE+14u)
+volatile uint32_t marvel_smoke_record[STAGE_BASE+13u];
+#else
+volatile uint32_t marvel_smoke_record[ATTACK_BASE+14u];
+#endif
+#else
+volatile uint32_t marvel_smoke_record[RESOURCE_RECORD_WORDS+8u];
+#endif
+#else
+volatile uint32_t marvel_smoke_record[RESOURCE_RECORD_WORDS];
+#endif
 #else
 volatile uint32_t marvel_smoke_record[PRODUCT_BASE+15u];
 #endif
@@ -148,7 +178,7 @@ static void record_terrain(const MarvelStage01ProductTerrainProof *p)
     marvel_smoke_record[PRODUCT_BASE+14]=0; /* actual native room mount not attempted */
 }
 #ifdef MARVEL_RESOURCE_GATE_BUILD
-static void record_resources(const MarvelStage01NativeResourceProof *p,bool attempted)
+static void record_resources(const MarvelStage01NativeResourcePreflightProof *p,bool attempted)
 {
     marvel_smoke_record[RESOURCE_BASE]=0x52534331u; /* RSC1 */
     marvel_smoke_record[RESOURCE_BASE+1]=attempted?(p->admitted?1u:2u):0u;
@@ -169,6 +199,37 @@ static void record_resources(const MarvelStage01NativeResourceProof *p,bool atte
     }
 }
 #endif
+#endif
+#ifdef MARVEL_ROOM_RESOURCE_GATE_BUILD
+/* Capture the same actual original StageList into the retained owner. A
+ * valid independent writer origin is not a Story-selected live context. */
+static bool record_stage_catalog(const MarvelStage01SourceAdmission *s)
+{
+    const unsigned n=RESOURCE_RECORD_WORDS;
+    MarvelLevelStageOrigin origin={0}, forbidden={0};
+    MarvelStageDataLiveSelection live={0};
+    const bool captured=marvel_stage_data_catalog_capture(&stage_owner,
+        s->visits[MARVEL_SOURCE_STAGES].decoded,stage_objects,COUNT(stage_objects),&stage_serial);
+    const MarvelStageDataObject *row=marvel_stage_data_catalog_at(&stage_owner,s->stage_ordinal);
+    const MarvelLevelSelectionOwner selection=marvel_stage_data_level_selection_owner(&stage_owner);
+    const bool has_origin=marvel_stage_data_catalog_origin_at(&stage_owner,s->stage_ordinal,&origin);
+    const bool has_live=marvel_stage_data_read_live_selection(&stage_owner,&live);
+    const bool has_live_origin=row && selection.read_live_origin(selection.ctx,row->handle,&forbidden);
+    const bool ok=captured && row && has_origin && !has_live && !has_live_origin &&
+        row->occurrence.row.name.data==s->selection.name.data &&
+        row->occurrence.row.name.size==s->selection.name.size &&
+        row->occurrence.row.index==s->first_stage_index &&
+        stage_owner.count==s->stage_rows && origin.source_ordinal==s->stage_ordinal;
+    marvel_smoke_record[n]=0x43415431u; /* CAT1 */
+    marvel_smoke_record[n+1]=ok?1u:2u;
+    marvel_smoke_record[n+2]=(uint32_t)stage_owner.count;
+    marvel_smoke_record[n+3]=has_origin?(uint32_t)origin.source_ordinal:UINT32_MAX;
+    marvel_smoke_record[n+4]=row?(uint32_t)row->occurrence.row.index:UINT32_MAX;
+    marvel_smoke_record[n+5]=(uint32_t)stage_owner.generation;
+    marvel_smoke_record[n+6]=has_live?1u:0u;
+    marvel_smoke_record[n+7]=has_live_origin?1u:0u;
+    return ok;
+}
 #endif
 int main(void)
 {
@@ -207,7 +268,51 @@ int main(void)
                 (unsigned)terrain_proof.packed_bytes,(unsigned)terrain_proof.compared_points,
                 (int)terrain_proof.marker_height,(unsigned)terrain_proof.marker_flags);
 #ifdef MARVEL_RESOURCE_GATE_BUILD
+            #ifdef MARVEL_ROOM_RESOURCE_GATE_BUILD
+            const bool has_catalog=record_stage_catalog(&admission);
+            debugPrint("StageData retained catalog: %s (not live selected)\n",has_catalog?"yes":"no");
+            #ifdef MARVEL_ATTACK_GATE_BUILD
+            const bool attacks=has_catalog && marvel_stage01_attack_preflight(&attack_proof,&admission,
+                attack_bytes,sizeof attack_bytes,read_window,sizeof read_window,path,sizeof path);
+            marvel_smoke_record[ATTACK_BASE]=0x41544b31u; /* ATK1 */
+            marvel_smoke_record[ATTACK_BASE+1]=attacks?1u:2u;
+            marvel_smoke_record[ATTACK_BASE+2]=(uint32_t)attack_proof.compressed_bytes;
+            marvel_smoke_record[ATTACK_BASE+3]=(uint32_t)attack_proof.decoded_bytes;
+            marvel_smoke_record[ATTACK_BASE+4]=(uint32_t)attack_proof.original.bytes;
+            marvel_smoke_record[ATTACK_BASE+5]=(uint32_t)attack_proof.exact_lineage_rows;
+            for(unsigned i=0;i<5;++i) marvel_smoke_record[ATTACK_BASE+6u+i]=attack_proof.classes[i];
+            marvel_smoke_record[ATTACK_BASE+11]=(uint32_t)attack_proof.blank_names;
+            marvel_smoke_record[ATTACK_BASE+12]=attack_proof.mounted?1u:0u;
+            marvel_smoke_record[ATTACK_BASE+13]=attack_proof.source_init_live?1u:0u;
+            debugPrint("ATTACK SOURCE MOUNT: %u/%u rows (Init not live)\n",
+                (unsigned)attack_proof.exact_lineage_rows,(unsigned)attack_proof.original.catalog.count);
+            #ifdef MARVEL_STAGE_ART_GATE_BUILD
+            const bool stage_ok=attacks && marvel_stage01_native_stage_preflight(&stage_art,&admission);
+            marvel_smoke_record[STAGE_BASE]=0x53544731u; /* STG1 */
+            marvel_smoke_record[STAGE_BASE+1]=stage_ok?1u:2u;
+            marvel_smoke_record[STAGE_BASE+2]=(uint32_t)stage_art.admitted_bytes;
+            marvel_smoke_record[STAGE_BASE+3]=(uint32_t)stage_art.adopted_bytes;
+            marvel_smoke_record[STAGE_BASE+4]=stage_art.static_sheets;
+            marvel_smoke_record[STAGE_BASE+5]=stage_art.static_texture_bytes;
+            marvel_smoke_record[STAGE_BASE+6]=stage_art.anim_sets;
+            marvel_smoke_record[STAGE_BASE+7]=stage_art.anims;
+            marvel_smoke_record[STAGE_BASE+8]=stage_art.sprites;
+            marvel_smoke_record[STAGE_BASE+9]=stage_art.objects;
+            marvel_smoke_record[STAGE_BASE+10]=stage_art.priorities;
+            marvel_smoke_record[STAGE_BASE+11]=stage_art.path_count;
+            marvel_smoke_record[STAGE_BASE+12]=0; /* not native room mount */
+            debugPrint("NATIVE STAGE DATA/STATIC SHEETS: %u bytes / %u sheets\n",
+                (unsigned)stage_art.adopted_bytes,stage_art.static_sheets);
+            const bool loaded=stage_ok && marvel_stage01_native_resource_preflight(&resource_proof);
+#else
+            const bool loaded=attacks && marvel_stage01_native_resource_preflight(&resource_proof);
+#endif
+#else
+            const bool loaded=has_catalog && marvel_stage01_native_resource_preflight(&resource_proof);
+#endif
+#else
             const bool loaded=marvel_stage01_native_resource_preflight(&resource_proof);
+#endif
             record_resources(&resource_proof,true);
             if (loaded) {
                 debugPrint("NATIVE RESOURCES RESIDENT: %u sets / %u sheets\n",

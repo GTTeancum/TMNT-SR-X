@@ -90,11 +90,14 @@ bool marvel_stage01_native_room_cinematic_bind(MarvelStage01NativeRoomCinematic 
     if (!intro)
         for (size_t i=0;i<d->program->action_count;++i)
             if (d->program->actions[i].authored.kind==MARVEL_COOKED_CUT_SPAWN_PLAYER)
-                return false; /* non-spawn Crowd scope */
+                return false; /* actual source census: only Intro contains SpawnPlayer */
     CutscenePlayer *cp=d->controller;
     if (!cutscenePlayerRequiresAuthoredDriver(cp)||
-        !marvel_stage01_native_cinematic_matches(d->sections,cp->cs,cp->data,cp->castData,
-            d->program->cast_count,cp->actionData,d->program->action_count))
+        d->sections->first_vo>d->native_vo_total||d->sections->vo_count>d->native_vo_total-d->sections->first_vo||
+        (d->sections->vo_count&&!cp->vos)||
+        !marvel_stage01_native_cinematic_matches_complete(d->sections,cp->cs,cp->data,cp->castData,
+            d->program->cast_count,cp->actionData,d->program->action_count,
+            d->sections->vo_count?cp->vos+d->sections->first_vo:NULL,d->sections->vo_count))
         return false;
     d->bound=true;
     if (!marvel_stage01_native_room_cinematic_matches(d,cp,d->scene)||

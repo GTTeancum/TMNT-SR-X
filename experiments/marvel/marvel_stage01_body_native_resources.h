@@ -3,6 +3,7 @@
 
 #include "marvel_stage01_body_template_input.h"
 #include "animdata.h"
+#include "marvel_native_anim_backing.h"
 
 /* One actual retained view from original source-to-native preparation and
  * native load/draw owner. resource_id/lease and source/native artifact and
@@ -16,6 +17,8 @@ typedef struct MarvelStage01BodyNativeResourceView {
     uint64_t source_artifact, native_artifact, parse_generation;
     const AnimSet *native_anim; /* real native data/draw view for animator roles */
     size_t native_blob_extent;
+    const char *actual_native_key; /* exact retained loader key */
+    const MarvelNativeAnimBackingExpected *expected_backing; /* actual source-owned receipt */
     int32_t native_clip_ordinal; /* only clip child roles */
     /* Only palette child roles: dependency.palette_index is original
      * PaletteNames.IndexOf, not necessarily a usable physical row.
@@ -48,7 +51,9 @@ typedef struct MarvelStage01NativeResourceProof {
      * generation BEFORE any untrusted native pointer is dereferenced.
      * A file receipt, matching filename or host data parse is insufficient.
      * For animator rows this must prove actual original clip semantics,
-     * full physical material backing and retained native draw lease.
+     * full physical material backing and retained native draw lease. It
+     * authenticates exact actual_native_key and independently retained
+     * expected_backing source receipt before native checker reads them.
      * For clip/palette rows it must prove exact original-to-native
      * association, not derive a row from ordinal/label resemblance.
      * For normal nonanim rows check the actual typed loaded resource;
@@ -65,7 +70,8 @@ typedef struct MarvelStage01NativeResourceProof {
      * native draw view. Do not compare selected roster index to atlas row
      * or fabricate default if the real material mapping is unavailable.
      * Provider authenticates and pins the real returned native view,
-     * including descriptor/backing lifetime, before it returns true. */
+     * including descriptor/backing lifetime, before it returns true.
+     * Draw view must use the same exact authenticated artifact and sheets. */
     bool (*read_selected_draw_view)(void *, const MarvelStage01BodySelectedRequest *,
         const MarvelStage01BodyNativeResourceView *primary,
         MarvelStage01BodySelectedView *);

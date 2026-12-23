@@ -1,7 +1,11 @@
 #ifndef MARVEL_XBOX_STAGE01_NATIVE_RESOURCE_PREFLIGHT_H
 #define MARVEL_XBOX_STAGE01_NATIVE_RESOURCE_PREFLIGHT_H
 #include "anim.h"
+#ifdef MARVEL_ROOM_RESOURCE_GATE_BUILD
+enum { MARVEL_NATIVE_RESOURCE_SET_COUNT=28 };
+#else
 enum { MARVEL_NATIVE_RESOURCE_SET_COUNT=7 };
+#endif
 typedef struct {
     uint16_t version, clips, frames, sheets, rows;
     uint32_t messages, texture_bytes;
@@ -13,12 +17,12 @@ typedef struct {
     unsigned loaded_sets, resident_sheets, failed_set;
     uint32_t texture_bytes;
     bool admitted;
-} MarvelStage01NativeResourceProof;
+} MarvelStage01NativeResourcePreflightProof;
 
 /* Exact original converted body/shared-resource pack diagnostic. Retain
  * actual native animData+drawable texture backing, row 0 only as a valid
  * preflight view; this does not establish selected HeroInfo palette,
  * Animator handler delivery, actor lifecycle, rendering or room mount. */
-bool marvel_stage01_native_resource_preflight(MarvelStage01NativeResourceProof *);
-void marvel_stage01_native_resource_retire(MarvelStage01NativeResourceProof *);
+bool marvel_stage01_native_resource_preflight(MarvelStage01NativeResourcePreflightProof *);
+void marvel_stage01_native_resource_retire(MarvelStage01NativeResourcePreflightProof *);
 #endif

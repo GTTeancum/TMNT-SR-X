@@ -24,14 +24,14 @@ static AnimSet sets[60];
 static char keys[60][96];
 int main(int argc,char **argv)
 {
-    assert(argc==4);
+    assert(argc==6);
     MarvelStage01TypedCatalog c={.objects=actors,.object_capacity=600,.fields=fields,.field_capacity=100000,
         .groups=groups,.group_capacity=300,.members=members,.member_capacity=4000};
-    MarvelCookedBytes source=read_blob(argv[1]);
+    MarvelCookedBytes source=read_blob(argv[1]),playfield=read_blob(argv[4]),priorities=read_blob(argv[5]);
     MarvelCookedSceneData scene;assert(marvel_stage01_typed_catalog_read(&c,source,&scene));
     MarvelStage01PlacedWriter p={.catalog=&c,.conversion=1,.rows=rows,.joins=joins,.capacity=128};
     MarvelStage01BasicWriter w={.catalog=&c,.conversion=1,.records=records,.receipts=receipts,.capacity=60};
-    size_t all=0,refused=0,fresh=0;
+    size_t all=0,fresh=0,flat=0;
     for(size_t i=0;i<c.object_count;++i) {
         const MarvelStage01TypedActor *a=actors+i;
         if(a->is_texture||(a->type!=MARVEL_COOKED_STAGE_BASIC_ANIMATED&&a->type!=MARVEL_COOKED_STAGE_BASIC_SHADOW))continue;
@@ -45,11 +45,15 @@ int main(int argc,char **argv)
         char path[1024];snprintf(path,sizeof path,"%s/%s",argv[2],keys[n]);
         MarvelCookedBytes anm=read_blob(path);
         assert(animDataParse(sets+n,(void *)anm.data,anm.size));
-        MarvelStage01BasicMaterial material={.source_ordinal=i,.set=sets+n,.canonical_native_key=keys[n]};
+        MarvelStage01BasicMaterial material={.source_ordinal=i,.set=sets+n,.canonical_native_key=keys[n],
+            .original_playfield=playfield,.original_priorities=priorities};
         LvlBasicAnim expected;MarvelStage01BasicReceipt proof;
-        if(!marvel_stage01_project_native_basic(&c,i,&material,&expected,&proof)) {
-            fprintf(stderr,"Source Basic row %zu refused\n",i);assert(i==127);++refused;continue;
+        if(i==127) {
+            MarvelStage01BasicMaterial missing=material;missing.original_playfield=(MarvelCookedBytes){0};
+            assert(!marvel_stage01_project_native_basic(&c,i,&missing,&expected,&proof));
         }
+        assert(marvel_stage01_project_native_basic(&c,i,&material,&expected,&proof));
+        if(proof.orientation==1) {assert(i==127&&proof.clip==1&&proof.palette_row==-1);++flat;}
         snprintf(path,sizeof path,"%s/ordinal-%03zu.record",argv[3],i);
         MarvelCookedBytes candidate=read_blob(path);
         assert(candidate.size==sizeof expected);
@@ -62,10 +66,10 @@ int main(int argc,char **argv)
         if(proof.fresh_required)++fresh;
         free((void *)candidate.data);
     }
-    assert(all==60&&refused==1&&w.count==59&&p.count==59&&fresh==6);
+    assert(all==60&&w.count==60&&p.count==60&&fresh==6&&flat==1);
     MarvelStage01NativeSections sections={0};
-    assert(!marvel_stage01_finish_native_basic(&w,&p,&sections)&&!sections.basic_anims.complete);
-    printf("Actual source Basic writer: %zu of %zu exact packed records appended, %zu fresh-only, sole original Taxi row127 refused (orientation!=0). Complete section refused.\n",w.count,all,fresh);
+    assert(marvel_stage01_finish_native_basic(&w,&p,&sections)&&sections.basic_anims.complete);
+    printf("Actual source Basic writer: %zu of %zu exact packed records appended, %zu fresh-only, Taxi row127 accepted only with actual original 3D background layer proof. Complete metadata section passed, runtime draw binding still required.\n",w.count,all,fresh);
     for(size_t i=0;i<all;++i)animDataFree(sets+i);
-    free((void*)source.data);
+    free((void*)source.data);free((void*)playfield.data);free((void*)priorities.data);
 }

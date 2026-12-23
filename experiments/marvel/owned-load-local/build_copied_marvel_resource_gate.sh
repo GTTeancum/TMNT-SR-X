@@ -5,11 +5,27 @@ set -euo pipefail
 exp=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$exp/../../.." && pwd)
 x="$root/xbox"; build="$exp/build-resource-gate"
+if [[ ${MARVEL_ROOM_RESOURCE_GATE:-0} == 1 ]]; then
+  build="$exp/build-room-resource-gate"
+fi
+if [[ ${MARVEL_ORIGINAL_PRODUCT_LAUNCH:-0} == 1 ]]; then
+  [[ ${MARVEL_ROOM_RESOURCE_GATE:-0} == 1 ]] || { echo "Product launch gate requires retained StageData catalog mode" >&2; exit 2; }
+  build="$exp/build-original-product-launch-gate"
+fi
+if [[ ${MARVEL_ATTACK_GATE:-0} == 1 ]]; then
+  [[ ${MARVEL_ROOM_RESOURCE_GATE:-0} == 1 && ${MARVEL_ORIGINAL_PRODUCT_LAUNCH:-0} == 1 ]] || {
+    echo "Attack gate requires original product launch and retained catalog mode" >&2; exit 2; }
+  build="$exp/build-attack-gate"
+fi
 mkdir -p "$build"
 TMPDIR="$build" python3 "$x/tools/prepare.py" --root "$root" --stage "$build/stage" --local-coop
 grep -Fxq 'TMNT-RS-X staged engine local co-op' "$build/stage/.tmnt-xbox-stage"
 # Unified source-only product overlay: exact local-coop stage, no fuzz or retry.
 patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../stage01-native-product-path.unified.opt-in.patch"
+# Explicit original product global/session owner route. No stock fallback.
+if [[ ${MARVEL_ORIGINAL_PRODUCT_LAUNCH:-0} == 1 ]]; then
+  patch --batch --fuzz=0 --forward -p1 -d "$build/stage" < "$exp/../stage01-original-product-session-launch.opt-in.patch"
+fi
 # Product-specific experiment overlay also stays off the source tree.
 product_tree="$build/stage"
 # Keep experiment relative includes (../../include, ../../source) inside
@@ -56,6 +72,12 @@ case "${AUDIO_BACKEND:-analog}" in
   *) echo 'AUDIO_BACKEND must be analog or irq' >&2; exit 2;;
 esac
 flags=(-std=gnu11 -ffunction-sections -fdata-sections -fno-fast-math -Wno-unused-command-line-argument -DTMNX_XBOX -DMARVEL_PRODUCT_GATE_BUILD -DMARVEL_RESOURCE_GATE_BUILD)
+if [[ ${MARVEL_ROOM_RESOURCE_GATE:-0} == 1 ]]; then
+  flags+=(-DMARVEL_ROOM_RESOURCE_GATE_BUILD)
+fi
+if [[ ${MARVEL_ATTACK_GATE:-0} == 1 ]]; then
+  flags+=(-DMARVEL_ATTACK_GATE_BUILD)
+fi
 coop_usb_include=()
 if grep -Fxq 'TMNT-RS-X staged engine local co-op' "$stage/.tmnt-xbox-stage"; then
   flags+=(-DTMNX_LOCAL_COOP)
@@ -98,18 +120,36 @@ prod=(marvel_scene_identity marvel_scene_participants marvel_native_player_pool
       marvel_stage01_native_placement marvel_stage01_native_placement_owner
       marvel_stage01_native_pool_registry marvel_stage01_room_owner
       marvel_stage01_native_level_writer)
+if [[ ${MARVEL_ROOM_RESOURCE_GATE:-0} == 1 ]]; then
+  prod+=(marvel_stage_data_catalog_owner)
+fi
+product_entry=()
+if [[ ${MARVEL_ORIGINAL_PRODUCT_LAUNCH:-0} == 1 ]]; then
+  prod+=(marvel_stage01_product_story_join)
+  product_entry=(-include:_gameRunProductWithLevelAdmission
+      -include:_marvel_stage01_product_story_join
+      -include:_marvel_stage01_product_story_selection
+      -include:_marvel_stage01_product_camera_seed)
+fi
+if [[ ${MARVEL_ATTACK_GATE:-0} == 1 ]]; then
+  prod+=(cooked_attack_list marvel_attack_lineage_verify marvel_stage01_guid_attack_lease marvel_native_attack_owner)
+fi
 for k in "${prod[@]}"; do
   nxdk-cc "${flags[@]}" -O1 -D__3DS__ -DZ_SOLO "${includes[@]}" -I"$exp" -I"$prodroot" -I"$lib/zlib/zlib" -Werror=implicit-function-declaration -c "$prodroot/$k.c" -o "$obj/$k.obj"
   objects+=("$obj/$k.obj")
 done
-for k in marvel_stage01_product_preflight marvel_stage01_native_resource_preflight marvel_data_load; do
+preflight=(marvel_stage01_product_preflight marvel_stage01_native_resource_preflight marvel_data_load)
+if [[ ${MARVEL_ATTACK_GATE:-0} == 1 ]]; then
+  preflight+=(marvel_stage01_attack_preflight)
+fi
+for k in "${preflight[@]}"; do
   nxdk-cc "${flags[@]}" -O1 -D__3DS__ -DZ_SOLO "${includes[@]}" -I"$exp" -I"$prodroot" -I"$lib/zlib/zlib" -Werror=implicit-function-declaration -c "$exp/$k.c" -o "$obj/$k.obj"
   objects+=("$obj/$k.obj")
 done
 printf "COMPILE_OK %s Xbox object files\n" "${#objects[@]}"
 # Force real dormant product integration boundaries into the XBE even though
 # this source/terrain diagnostic does not invoke a nonexistent launch owner.
-nxdk-link -include:_automount_d_drive -include:_tmnx_copied_original_main \
+nxdk-link "${product_entry[@]}" -include:_automount_d_drive -include:_tmnx_copied_original_main \
   -include:_gameRunPartyWithLevelAdmission -include:_marvel_stage01_room_owner_configure \
   -include:_marvel_stage01_room_hooks -include:_marvel_stage01_room_admit_level \
   -include:_marvel_stage01_assemble_paired_native_level -stack:524288 -map:"$build/main.map" -out:"$build/main.exe" "${objects[@]}" "${libs[@]}"

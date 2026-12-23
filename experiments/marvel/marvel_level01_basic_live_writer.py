@@ -26,8 +26,9 @@ CastSource = namedtuple("CastSource", "slot kind cast_id name object_name set_ke
 CastAction = namedtuple("CastAction", "ordinal kind base_cast animation_cast animation fallback extra")
 CastMember = namedtuple("CastMember", "owner_guid owner_ordinal asset_key casts actions")
 ActorCastLink = namedtuple("ActorCastLink", "owner_guid asset_key cast_slot cast_id actor_guid actor_ordinal")
+FlatDrawSource = namedtuple("FlatDrawSource", "guid ordinal layer_ordinal layer_name scene_is_3d")
 Material = namedtuple("Material", "native_set_path native_clip native_variant native_palette_row")
-BasicCandidate = namedtuple("BasicCandidate", "guid ordinal stage_input native_material lvl_record shadow orientation live_cast_links requires_fresh_animator")
+BasicCandidate = namedtuple("BasicCandidate", "guid ordinal stage_input native_material lvl_record shadow orientation live_cast_links requires_fresh_animator draw_route")
 
 # include/level_format.h::LvlBasicAnim; exact stock 400-byte table record.
 LVL_BASIC = struct.Struct("<96s48s6i4ifi48s2i3f4B4Bi48s48s32s")
@@ -184,7 +185,24 @@ def _fixed(value, limit):
         raise ValueError("no truncation of original native field")
     return b
 
-def basic_candidate(receipt, original, native, actor_cast_links, resolved_layer, *, fresh_original_animator=False, canonical_marvel=False):
+def qualify_original_basic_flat_source(receipt, resolved_layer, actual_typed_playfield_is_3d):
+    """Original BasicAnimated.RenderFlat, source Playfield.Is3D and priority.
+    
+    Scope is the positively observed authored flat Basic route: GetRenderFlatPriority
+    returns the exact background priority row, Animator.SetPosition uses (x,y-z),
+    parallax/rotation are original zero, no extra shadow in this concrete class.
+    Actual native owner and source-order receipt remain independently required.
+    """
+    f=receipt.basic
+    if (actual_typed_playfield_is_3d is not True or resolved_layer is None or
+            resolved_layer.background is not True or f.orientation != 1 or
+            receipt.shadow is not None or f.parallax!=(0.0,0.0) or f.rotation!=0 or
+            f.flip_v or f.translucent or receipt.occurrence.priority!=resolved_layer.name):
+        return None
+    return FlatDrawSource(receipt.occurrence.guid,receipt.ordinal,resolved_layer.ordinal,
+                          resolved_layer.name,True)
+
+def basic_candidate(receipt, original, native, actor_cast_links, resolved_layer, *, fresh_original_animator=False, canonical_marvel=False, flat_source=None):
     """Exact source candidate for actual live BasicAnim writer, not appended yet."""
     material = resolve_basic_reset_material(receipt, original, native,
         fresh_original_animator=fresh_original_animator,canonical_marvel=canonical_marvel)
@@ -192,13 +210,17 @@ def basic_candidate(receipt, original, native, actor_cast_links, resolved_layer,
         return None
     winning_layer = resolved_layer.name
     f = receipt.basic
+    exact_flat = (flat_source is not None and type(flat_source) is FlatDrawSource and
+        flat_source == qualify_original_basic_flat_source(receipt,resolved_layer,flat_source.scene_is_3d))
+    if (f.orientation != 0 and not exact_flat) or (flat_source is not None and not exact_flat):
+        return None
     # Original Reset commits actual white tint (and these authored trigger
-    # colors are white), exact upright orientation, zero rotation/parallax.
+    # colors are white), exact upright or separately qualified flat route, zero rotation/parallax.
     # Native live owner still handles subsequent animations/casts/fades.
     stage = project_basic_stage_writer_row(receipt,winning_layer,f.animation_set,
         f.animation,material.native_variant,material.native_palette_row,
         "live", f.animation_color==(255,255,255,255) and f.triggered_color==(255,255,255,255),
-        f.orientation==0 and not f.flip_v, True)
+        (f.orientation==0 or exact_flat) and not f.flip_v, True)
     if stage is None:
         return None
     if receipt.shadow is not None:
@@ -219,7 +241,8 @@ def basic_candidate(receipt, original, native, actor_cast_links, resolved_layer,
     if any(link.actor_ordinal != receipt.ordinal for link in links):
         return None
     return BasicCandidate(receipt.occurrence.guid,receipt.ordinal,stage,material,record,
-                          receipt.shadow,f.orientation,links,not bool(f.animation))
+                          receipt.shadow,f.orientation,links,not bool(f.animation),
+                          "original_flat_3d" if exact_flat else "original_upright")
 
 
 

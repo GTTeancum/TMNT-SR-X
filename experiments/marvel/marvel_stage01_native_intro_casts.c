@@ -293,7 +293,24 @@ static bool reset_cast(void *ctx,MarvelStage01Id cast,const MarvelCookedCutscene
      * authored name. It is not a source ordinal or preview object. */
     SceneObject *body=sceneFindByName(o->scene,c->native->data->objectName);
     MarvelSceneIdentity actor;
-    if (!body||!identity_of(o,body,&actor)||
+    if (!body) {
+        /* Original Scene2d.GetGameObjectDataByName #13222 walks source
+         * GameObject2dList with exact string comparison, returning null
+         * when absent. Basic.Reset #19651 then calls SetupPlaceholderAnimator
+         * #19654, which constructs NOTHING for empty TexturePath AND
+         * AnimationSetPath. Row165 BankHeistBeetleNode2 is this actual
+         * authored case; preserve cached source start Position without
+         * synthesizing a Scene actor. A source-present missing native
+         * actor is NOT this source null case. */
+        if (!o->room_driver||!o->room_driver->sections||
+            c->ordinal>=o->room_driver->program->cast_count||
+            o->room_driver->sections->cast_receipts[c->ordinal].source!=a||
+            o->room_driver->sections->cast_receipts[c->ordinal].named_room_members||
+            c->animation_set.size||c->texture_path.size||
+            marvel_cooked_string_equals(a->game_object_name,"Player0Spawn"))return fail(o);
+        return native_binding(o,c)||fail(o);
+    }
+    if (!identity_of(o,body,&actor)||
         !o->authenticate_gameobject(o->product_ctx,a,o->scene,body,actor)||
         !bind_actor(o,c,actor,body))
         return fail(o);
@@ -321,6 +338,7 @@ static bool cast_view(void *ctx,MarvelStage01Id cast,MarvelNYCutView *out)
             return fail(o);
         result.animator=v.animator_id;
         result.animation_finished=an->finished;
+        result.current_animation=an->anim;
         result.animated_actor_class=v.animated_actor_class;
         memcpy(result.anim_rgba,v.rgba,sizeof result.anim_rgba);
     }
@@ -375,6 +393,34 @@ static bool set_position(void *ctx,MarvelStage01Id cast,const float pos[3])
         !o->reset_body_displacement(o->product_ctx,c->actor,c->native->obj)))
         return fail(o);
     return true;
+}
+static bool set_initial_position(void *ctx,MarvelStage01Id cast,const float pos[3])
+{
+    MarvelStage01IntroCastOwner *o=ctx;
+    MarvelStage01IntroNativeCastRecord *c=record(o,cast);
+    if(!c||!pos||!isfinite(pos[0])||!isfinite(pos[1])||!isfinite(pos[2])||!native_binding(o,c))return fail(o);
+    const Vec3 v={pos[0],pos[1],pos[2]};
+    if(c->native->obj) {
+        SceneObject *body=c->native->obj;
+        if(body->kind==OBJ_MARVEL_CUTSCENE_NODE||body->kind==OBJ_MARVEL_CURVE_OBJECT)body->initialPos=v;
+        else if(!o->set_actor_initial_position||!o->set_actor_initial_position(o->product_ctx,c->actor,body,v))return fail(o);
+    }
+    /* Original BasicGameObjectCutsceneCast.set_InitialPosition #19638
+     * updates the SAME cached field as Position but visits native
+     * GameObject2d.InitialPosition, NOT current physical Position. */
+    c->native->pos=v;return true;
+}
+static bool set_flip(void *ctx,MarvelStage01Id cast,bool value)
+{
+    MarvelStage01IntroCastOwner *o=ctx;
+    MarvelStage01IntroNativeCastRecord *c=record(o,cast);
+    if(!c||!native_binding(o,c))return fail(o);
+    if(c->native->obj) {
+        SceneObject *body=c->native->obj;
+        if(body->kind==OBJ_MARVEL_CUTSCENE_NODE||body->kind==OBJ_MARVEL_CURVE_OBJECT)body->flipped=value;
+        else if(!o->set_actor_horizontal_flip||!o->set_actor_horizontal_flip(o->product_ctx,c->actor,body,value))return fail(o);
+    } else if(c->animator)return fail(o); /* reached actual placeholder animator not supported */
+    c->native->flipped=value;return true;
 }
 static bool set_visible(void *ctx,MarvelStage01Id cast,bool value)
 {
@@ -492,6 +538,8 @@ bool marvel_stage01_intro_cast_ops(MarvelStage01IntroCastOwner *o,MarvelNYCutOps
     ops->cast_tick=cast_tick;
     ops->cast_post=cast_post;
     ops->set_position=set_position;
+    ops->set_initial_position=o->set_actor_initial_position?set_initial_position:NULL;
+    ops->set_horizontal_flip=o->set_actor_horizontal_flip?set_flip:NULL;
     ops->set_visible=set_visible;
     ops->set_alpha=set_alpha;
     ops->resolve_player=resolve_player;

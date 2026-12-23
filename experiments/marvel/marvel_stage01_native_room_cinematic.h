@@ -7,7 +7,7 @@
 #include "marvel_stage01_native_cinematic_sections.h"
 
 /* Same source-native actor scheduler route for the authentic room
- * Intro or non-locking authored Crowd cutscenes. The product's actual
+ * Intro and the other original eager room CutscenePlayers. The product's actual
  * resource selection, native actor factory and source sections must
  * already have completed. No native stock iterator/cast program copy. */
 typedef struct MarvelStage01NativeRoomCinematic {
@@ -16,6 +16,7 @@ typedef struct MarvelStage01NativeRoomCinematic {
     const MarvelSceneIdentityOwner *ids;
     MarvelStage01Id scene_id,controller_id,first_spawn_marker;
     const MarvelStage01NativeCinematicSections *sections;
+    size_t native_vo_total; /* exact actual native Level global VO section count */
     MarvelNYCutProgram *program; /* exact selected prepared runtime object */
     const MarvelNYCutOps *inner;
     const MarvelNYCutPlayerOps *outer;

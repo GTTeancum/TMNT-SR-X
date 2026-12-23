@@ -32,7 +32,7 @@ bool marvel_stage01_body_native_anim_structure(const AnimSet *s,size_t n)
 #endif
     if(h->magic!=TANM_MAGIC||!accepted_version||
        !h->sheetCount||!h->variantCount||!h->animCount||!h->frameCount||!h->stringBytes||
-       !s->sheets||!s->sheetState||!s->sheetUsed||
+       !s->sheets||!!s->sheetState!=!!s->sheetUsed||
        !span(s,n,s->sheetNames,h->sheetCount,sizeof(*s->sheetNames))||
        !span(s,n,s->anims,h->animCount,sizeof(*s->anims))||
        !span(s,n,s->frames,h->frameCount,sizeof(*s->frames))||
@@ -53,7 +53,7 @@ bool marvel_stage01_body_native_anim_structure(const AnimSet *s,size_t n)
     for(size_t i=0;i<h->sheetCount;++i) {
         /* The external real allocation/physical-material proof also
          * verifies backing/generation; sheetState alone can be stale. */
-        if(s->sheetState[i]!=1||!string_offset(s,s->sheetNames[i])||
+        if((s->sheetState&&s->sheetState[i]!=1)||!string_offset(s,s->sheetNames[i])||
            (h->paletteGroups&&s->sheetGroups[i]!=TANM_DIRECT&&
             s->sheetGroups[i]>=h->paletteGroups))return false;
     }
@@ -192,12 +192,18 @@ static bool owns_row(MarvelStage01BodyNativeRegistry *r,const MarvelStage01BodyN
         if(!p||!owns_row(r,p))return false;
         if(!nonanim_role(role)&&(p->native_anim!=x->native_anim||
            p->native_blob_extent!=x->native_blob_extent||
+           p->expected_backing!=x->expected_backing||
+           !p->actual_native_key||!x->actual_native_key||strcmp(p->actual_native_key,x->actual_native_key)||
            p->source_artifact!=x->source_artifact||
            p->native_artifact!=x->native_artifact||
            p->parse_generation!=x->parse_generation))return false;
     } else if(x->dependency.parent_resource)return false;
     if(data_role(role)||clip_role(role)||role==MARVEL_BODY_RES_SILHOUETTE_PALETTE){
-        if(x->native_object||!marvel_stage01_body_native_anim_structure(x->native_anim,x->native_blob_extent))
+        uint32_t texture_bytes=0;
+        if(x->native_object||!x->actual_native_key||!x->expected_backing||
+           !marvel_stage01_body_native_anim_structure(x->native_anim,x->native_blob_extent)||
+           !marvel_native_anim_backing_live(x->native_anim,x->native_blob_extent,
+               x->actual_native_key,x->expected_backing,&texture_bytes)||!texture_bytes)
             return false;
         if(clip_role(role)&&!clip_association(x))return false;
         if(role==MARVEL_BODY_RES_SILHOUETTE_PALETTE){
@@ -214,7 +220,7 @@ static bool owns_row(MarvelStage01BodyNativeRegistry *r,const MarvelStage01BodyN
                 return false;
         }
     } else if(nonanim_role(role)){
-        if(x->native_anim||x->native_blob_extent||
+        if(x->native_anim||x->native_blob_extent||x->actual_native_key||x->expected_backing||
            (!!x->native_object!=!!x->dependency.resource))return false;
     } else return false;
     return true;
@@ -321,6 +327,7 @@ bool marvel_stage01_body_native_selected_view(MarvelStage01BodyNativeRegistry *r
     if(!marvel_stage01_body_native_resource_view(r,l,MARVEL_BODY_RES_PRIMARY_DATA,
         r->input->animator_key,0,&primary))return false;
     MarvelStage01BodySelectedView s={0};
+    uint32_t selected_texture_bytes=0;
     if(!r->proof->read_selected_draw_view(r->proof->ctx,q,&primary,&s)||
        s.selected.participant!=q->participant||s.selected.hero_info!=q->hero_info||
        s.selected.character_info!=q->character_info||s.selected.template_id!=q->template_id||
@@ -330,6 +337,8 @@ bool marvel_stage01_body_native_selected_view(MarvelStage01BodyNativeRegistry *r
        s.native_artifact!=primary.native_artifact||s.parse_generation!=primary.parse_generation||
        !s.native_view||s.native_view->blob!=primary.native_anim->blob||
        !marvel_stage01_body_native_anim_structure(s.native_view,primary.native_blob_extent)||
+       !marvel_native_anim_backing_live(s.native_view,primary.native_blob_extent,primary.actual_native_key,
+           primary.expected_backing,&selected_texture_bytes)||!selected_texture_bytes||
        s.expected_native_variant<0||
        (unsigned)s.expected_native_variant>=s.native_view->hdr->variantCount||
        s.expected_native_palette_row<0||

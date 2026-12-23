@@ -14,11 +14,12 @@ typedef struct MarvelStage01CinematicWriter {
     LvlCutscenePlayer *controllers;
     LvlCutsceneCast *casts;
     LvlCutsceneAction *actions;
+    LvlCutsceneVO *vos;
     MarvelStage01NativeCinematicSections *sections;
     MarvelStage01CinematicCastReceipt *cast_receipts;
     MarvelStage01CinematicActionReceipt *action_receipts;
-    size_t cut_capacity,cast_capacity,action_capacity;
-    size_t count,cast_count,action_count;
+    size_t cut_capacity,cast_capacity,action_capacity,vo_capacity;
+    size_t count,cast_count,action_count,vo_count;
     bool failed;
 } MarvelStage01CinematicWriter;
 bool marvel_stage01_emit_native_cinematic(MarvelStage01CinematicWriter *,MarvelStage01PlacedWriter *,

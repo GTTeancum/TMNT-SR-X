@@ -17,9 +17,9 @@ static bool qualify_cinematic(void *ctx,uint64_t tx,const MarvelStage01TypedActo
     const MarvelStage01PlacedRoleEmission expected={.carrier_type="CutscenePlayer",
         .packed_kind=LVL_OBJ_CUTSCENE_PLAYER,.packed_data=(int32_t)w->count,.native_kind=OBJ_CUTSCENE};
     return s->source.room==w->catalog&&source==w->catalog->objects+s->source.actor_ordinal&&
-        same_role(role,&expected)&&marvel_stage01_native_cinematic_matches(s,w->cuts+w->count,
+        same_role(role,&expected)&&marvel_stage01_native_cinematic_matches_complete(s,w->cuts+w->count,
             w->controllers+w->count,w->casts+w->cast_count,s->cutscene.castCount,
-            w->actions+w->action_count,s->cutscene.actionCount);
+            w->actions+w->action_count,s->cutscene.actionCount,w->vos+w->vo_count,s->vo_count);
 }
 bool marvel_stage01_emit_native_cinematic(MarvelStage01CinematicWriter *w,MarvelStage01PlacedWriter *p,
                                         const MarvelStage01CinematicRoomSource *source)
@@ -27,21 +27,22 @@ bool marvel_stage01_emit_native_cinematic(MarvelStage01CinematicWriter *w,Marvel
     if(!w) return false;
     if(w->failed||!p||!source||!w->catalog||w->catalog!=p->catalog||w->catalog!=source->room||
        !w->conversion||p->conversion!=w->conversion||!w->cuts||!w->controllers||!w->casts||
-       !w->actions||!w->sections||!w->cast_receipts||!w->action_receipts||
+       !w->actions||!w->vos||!w->sections||!w->cast_receipts||!w->action_receipts||
        w->count>=w->cut_capacity||w->cut_capacity>INT32_MAX||
-       w->cast_count>w->cast_capacity||w->action_count>w->action_capacity) goto fail;
+       w->cast_count>w->cast_capacity||w->action_count>w->action_capacity||w->vo_count>w->vo_capacity) goto fail;
     MarvelStage01NativeCinematicSections *s=w->sections+w->count;
     if(s->accepted) goto fail;
     *s=(MarvelStage01NativeCinematicSections){.casts=w->casts+w->cast_count,
-        .actions=w->actions+w->action_count,.cast_receipts=w->cast_receipts+w->cast_count,
+        .actions=w->actions+w->action_count,.vos=w->vos+w->vo_count,.vo_capacity=w->vo_capacity-w->vo_count,.cast_receipts=w->cast_receipts+w->cast_count,
         .action_receipts=w->action_receipts+w->action_count,.cast_capacity=w->cast_capacity-w->cast_count,
         .action_capacity=w->action_capacity-w->action_count};
-    if(!marvel_stage01_project_native_cinematic(source,w->count,w->cast_count,w->action_count,s)) goto fail;
+    if(!marvel_stage01_project_native_cinematic_complete(source,w->count,w->cast_count,w->action_count,w->vo_count,s)) goto fail;
     w->cuts[w->count]=s->cutscene;w->controllers[w->count]=s->controller;
     const MarvelStage01PlacedRoleEmission role={.carrier_type="CutscenePlayer",
         .packed_kind=LVL_OBJ_CUTSCENE_PLAYER,.packed_data=(int32_t)w->count,.native_kind=OBJ_CUTSCENE};
     if(!marvel_stage01_emit_placed_row(p,source->actor_ordinal,&role,qualify_cinematic,w)) goto fail;
     w->cast_count+=(size_t)s->cutscene.castCount;w->action_count+=(size_t)s->cutscene.actionCount;
+    w->vo_count+=s->vo_count;
     ++w->count;return true;
 fail:
     w->failed=true;return false;
@@ -52,8 +53,10 @@ bool marvel_stage01_finish_native_cinematics(const MarvelStage01CinematicWriter 
 {
     if(!w||!p||!out||w->failed||p->failed||w->catalog!=p->catalog||!w->catalog||
        w->conversion!=p->conversion||!w->conversion||!w->count||w->count>w->cut_capacity||
-       w->cast_count>w->cast_capacity||w->action_count>w->action_capacity) return false;
-    size_t cuts=0,casts=0,actions=0;
+       w->cast_count>w->cast_capacity||w->action_count>w->action_capacity||w->vo_count>w->vo_capacity||
+       out->cutscenes.complete||out->cutscene_players.complete||out->cutscene_casts.complete||
+       out->cutscene_actions.complete||out->cutscene_vos.complete) return false;
+    size_t cuts=0,casts=0,actions=0,vos=0;
     for(size_t i=0;i<w->catalog->object_count;++i) {
         const MarvelStage01TypedActor *a=w->catalog->objects+i;
         if(a->is_texture||a->type!=MARVEL_COOKED_STAGE_CUTSCENE_PLAYER) continue;
@@ -62,9 +65,9 @@ bool marvel_stage01_finish_native_cinematics(const MarvelStage01CinematicWriter 
         const LvlCutscene *c=w->cuts+cuts;
         if(s->source.actor_ordinal!=i||c->firstCast!=(int32_t)casts||c->firstAction!=(int32_t)actions||
            c->castCount<0||c->actionCount<0||(size_t)c->castCount>w->cast_count-casts||
-           (size_t)c->actionCount>w->action_count-actions||
-           !marvel_stage01_native_cinematic_matches(s,c,w->controllers+cuts,
-            w->casts+casts,c->castCount,w->actions+actions,c->actionCount)) return false;
+           (size_t)c->actionCount>w->action_count-actions||s->first_vo!=vos||s->vo_count>w->vo_count-vos||
+           !marvel_stage01_native_cinematic_matches_complete(s,c,w->controllers+cuts,
+            w->casts+casts,c->castCount,w->actions+actions,c->actionCount,w->vos+vos,s->vo_count)) return false;
         bool emitted=false;
         for(size_t k=0;k<p->count;++k) if(p->joins[k].source_ordinal==i) {
             if(emitted||p->joins[k].emitted_index!=k||p->rows[k].kind!=LVL_OBJ_CUTSCENE_PLAYER||
@@ -73,13 +76,14 @@ bool marvel_stage01_finish_native_cinematics(const MarvelStage01CinematicWriter 
             emitted=true;
         }
         if(!emitted)return false;
-        ++cuts;casts+=(size_t)c->castCount;actions+=(size_t)c->actionCount;
+        ++cuts;casts+=(size_t)c->castCount;actions+=(size_t)c->actionCount;vos+=s->vo_count;
     }
-    if(cuts!=w->count||casts!=w->cast_count||actions!=w->action_count)return false;
+    if(cuts!=w->count||casts!=w->cast_count||actions!=w->action_count||vos!=w->vo_count)return false;
 #define SECTION(FIELD,PTR,COUNT) out->FIELD=(MarvelStage01LevelSection){ \
     .bytes=w->PTR,.size=w->COUNT*sizeof w->PTR[0],.count=w->COUNT,.conversion=w->conversion,.complete=true}
     SECTION(cutscenes,cuts,count);SECTION(cutscene_players,controllers,count);
     SECTION(cutscene_casts,casts,cast_count);SECTION(cutscene_actions,actions,action_count);
+    SECTION(cutscene_vos,vos,vo_count);
 #undef SECTION
     return true;
 }

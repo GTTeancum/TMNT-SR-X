@@ -5,6 +5,7 @@
 #include "marvel_stage01_body_native_resources.h"
 #include "marvel_stage01_native_player_states.h"
 #include "marvel_stage01_native_pool_registry.h"
+#include "marvel_stage01_native_first_live.h"
 
 typedef struct MarvelStage01DetachedBody MarvelStage01DetachedBody;
 typedef struct MarvelStage01NativeBodyOwner MarvelStage01NativeBodyOwner;
@@ -43,7 +44,8 @@ typedef enum MarvelStage01BodyInitVisit {
 } MarvelStage01BodyInitVisit;
 
 typedef enum MarvelStage01BodyActorVisit {
-    MARVEL_NATIVE_BODY_RESET_BEFORE_PLAYER_ANIMS, /* source Player reset prefix through Character.Reset and GrabDetection */
+    MARVEL_NATIVE_BODY_RESET_BEFORE_PLAYER_ANIMS, /* source Player reset prefix through Character.Reset (before named getter) */
+    MARVEL_NATIVE_BODY_RESET_GRAB_DETECTION, /* actual GenerateDamageInfo from retained named attack; payload exact AttackStats */
     MARVEL_NATIVE_BODY_RESET_AFTER_PLAYER_ANIMS, /* source remainder before SelectStartState(true) */
     MARVEL_NATIVE_BODY_RESET_WEB_SWING,
     MARVEL_NATIVE_BODY_RESET_WEB_ROPE_HIDE,
@@ -135,6 +137,7 @@ typedef struct MarvelStage01NativeBodyPlan {
     const MarvelStage01NativeCharClassInputs *class_inputs;
     const MarvelStage01NativeCharClassProof *class_proof;
     const MarvelStage01NativeBodySourceOps *source;
+    const MarvelStage01NativeFirstLiveOps *first_live;
 } MarvelStage01NativeBodyPlan;
 
 /* Real stable native Player allocation (Player is first). Distinct
@@ -153,14 +156,23 @@ struct MarvelStage01DetachedBody {
     int32_t silhouette_source_label_index, web_idle_clip, web_grazed_clip;
     Animator special_hud,spawn_hud,swap_out,swap_in,web_tip;
     MarvelStage01BodyNativeResourceView primary_view,special_hud_view,spawn_hud_view,swap_view,
-        shadow_view,web_view,throw_attack_view,grab_menu_view,grab_button_view;
+        shadow_view,web_view,throw_attack_view,grab_detection_view,grab_menu_view,grab_button_view;
     int32_t swap_out_clip,swap_in_clip;
     bool has_overlay,has_shadow,has_web,base_scene_object,source_saveable;
     bool source_base_keep,disposed_time_observed,source_force_network_sync;
+    bool source_animation_messages_enabled,source_reenable_animation_messages;
     int64_t disposed_time;
     MarvelSceneIdentity player_info,fixed_hero,alternate_hero,character_info,alternate_character_info;
     MarvelStage01BodySelectedView selected_draw;
     float nova_force_time_remaining,web_pull_unroll_timer,last_show_player_id_time;
+    MarvelStage01FixedHealth fixed_health;
+    MarvelStage01PlayerAttackBank source_attacks;
+    const MarvelStage01CharacterInfo *source_character_info;
+    char effective_idle[128];
+    uint8_t source_state_before_deactivated,source_delay_next_state;
+    bool source_hero_swap_attacked,source_team_swap_active;
+    unsigned source_current_attack_step;
+    float source_time_since_attack,source_hero_swap_cancel_window,source_delay_activation_timer;
     int32_t old_energy,old_ammo;
     uint32_t collide_with_tiles;
     char source_name[128];
@@ -200,6 +212,8 @@ bool marvel_stage01_native_body_post_reset(void *,Player *);
 bool marvel_stage01_native_body_load(void *,Player *);
 bool marvel_stage01_native_body_just_spawned(void *,Player *);
 bool marvel_stage01_native_body_active(void *,Player *,bool);
+/* Source RigidBody.Enabled is distinct from GameObject2d.Active. */
+bool marvel_stage01_native_body_set_enabled(MarvelStage01DetachedBody *,bool);
 bool marvel_stage01_native_body_owns_ordinary_spawn(void *,const Player *,MarvelSceneIdentity);
 bool marvel_stage01_native_body_change_state(MarvelStage01DetachedBody *,uint8_t source_state);
 bool marvel_stage01_native_body_set_player_info(MarvelStage01DetachedBody *,MarvelSceneIdentity);

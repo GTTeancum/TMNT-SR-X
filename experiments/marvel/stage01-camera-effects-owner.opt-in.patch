@@ -1,0 +1,39 @@
+--- a/source/camblock.h
++++ b/source/camblock.h
+@@ -59,6 +59,7 @@
+ // path order as the camera reaches them, and lets go of a block once it's done.
+ typedef struct CameraObject CameraObject;
+ typedef bool (*CameraProductReset)(void*, CameraObject*, Scene*);
++typedef bool (*CameraProductEffectsTick)(void*, CameraObject*, Scene*,float);
+ struct CameraObject {
+ 	SceneObject obj;
+ 	CamBlock*   blocks[32];   // not yet triggered, sorted by path position
+@@ -70,6 +71,9 @@
+ 	CameraProductReset productReset;
+ 	void* productResetContext;
+ 	bool productResetFailed, productResetRunning, productQueueReady;
++	CameraProductEffectsTick productEffectsTick;
++	void* productEffectsContext;
++	bool productEffectsFailed;
+ 	unsigned productResetCount;
+ 	/* Immutable witness of the actual initial ordered Reset result;
+ 	 * never a second queue used to drive the camera. */
+--- a/source/camblock.c
++++ b/source/camblock.c
+@@ -770,7 +770,15 @@
+ // shakes from this frame on; one before it, from the next)
+ static void cameraPostTick(SceneObject* o, Scene* s, float dt)
+ {
+-	(void)o;
++    CameraObject* c = (CameraObject*)o;
++    if (c->productReset || c->productEffectsTick) {
++        if (c->productEffectsFailed || !c->productEffectsTick ||
++            !c->productEffectsTick(c->productEffectsContext,c,s,dt)) {
++            c->productEffectsFailed=true;
++            return;
++        }
++        return; /* original product owner visited shake/fader exactly once */
++    }
+ 	sceneUpdateCameraShake(s, dt);
+ 	sceneFaderTick(s, dt);
+ }

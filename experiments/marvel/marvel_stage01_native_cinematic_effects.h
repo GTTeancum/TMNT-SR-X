@@ -2,6 +2,8 @@
 #define MARVEL_STAGE01_NATIVE_CINEMATIC_EFFECTS_H
 
 #include "marvel_stage01_native_intro_casts.h"
+#include "marvel_stage01_native_camera_effects.h"
+#include "marvel_stage01_native_vo.h"
 
 /* Exact live source controller/context view. Query the actual product
  * mode/authority/audio/player settings, not hardcoded local ready flags. */
@@ -62,6 +64,15 @@ typedef struct MarvelStage01CinematicProductOps {
     bool (*play_music_id)(void *,MarvelCookedBytes,bool loop,bool allow_resume,float volume);
     bool (*music_is_playing)(void *,bool *);
     bool (*stop_music)(void *,float fade_seconds);
+    bool (*despawn_actor)(void *,MarvelStage01Id,SceneObject *);
+    bool (*play_sound_index)(void *,int32_t,int32_t variant);
+    bool (*sound_index_playing)(void *,int32_t,bool *);
+    const MarvelStage01VOOps *vo;
+    MarvelStage01VOCharacter *vo_characters;
+    size_t vo_character_capacity;
+    int32_t *vo_sound_scratch;
+    size_t vo_sound_capacity;
+    MarvelStage01NativeCameraEffects *camera; /* same room-owned selected actual camera */
 } MarvelStage01CinematicProductOps;
 
 typedef struct MarvelStage01NativeCinematicEffects {
@@ -69,6 +80,7 @@ typedef struct MarvelStage01NativeCinematicEffects {
     const MarvelStage01NativeCinematicSections *sections;
     const MarvelStage01CinematicProductOps *product;
     MarvelStage01CinematicControllerSource flags;
+    size_t native_vo_total; /* exact actual Level table count, supplied before configure */
     MarvelNYCutFadeFX fade; /* true selected controller FadeFX, not Scene/global Fader */
     uint8_t background[4];
     float render_offset[2],client_failsafe;

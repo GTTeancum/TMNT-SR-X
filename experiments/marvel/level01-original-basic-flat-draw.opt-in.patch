@@ -1,0 +1,301 @@
+diff --git a/source/scene.h b/source/scene.h
+--- a/source/scene.h
++++ b/source/scene.h
+@@ -116,6 +116,8 @@
+ 	bool            animAudibleSet; // (animAudible given its first value)
+ 	// Added while playing and not saved with the stage (GameObjectData.Saveable false): gone at the next reset
+ 	bool            transient;
++	// Exact original authored occurrence, attached by Marvel room owner before lifecycle. Zero = no authored lease.
++	uint32_t        marvelSourceOrdinalPlusOne;
+ };
+ 
+ // (The 3DS's cache line: a type laid out for it starts on one (a Character, and with it every kind built on one), and
+@@ -194,6 +196,8 @@
+ #define SCENE_MAX_SPAWN_POINTS    8
+ 
+ struct Scene {
++	// Nonzero only after real source+Stage draw transaction. All stock scenes remain zero.
++	uint32_t marvelOriginalSourceCount;
+ 	SceneObject*        objects[SCENE_MAX_OBJECTS]; // the scene's list, in tick order
+ 	int                 objectCount;
+ 	// Each object's kind and passes (scene.c's INFO_*, from its functions; neither changes while it's in the list):
+diff --git a/source/fx.h b/source/fx.h
+--- a/source/fx.h
++++ b/source/fx.h
+@@ -43,6 +43,15 @@
+ 	float               alpha;  // Animator.AnimColor's alpha (cutscene and triggered fades; drawing only)
+ 	float               scale;  // Animator.Scale (a cutscene's zoom; drawing only)
+ 	TriggeredFade       fade;
++	// Opt-in actual original Basic visual owner; not part of stock LvlBasicAnim.
++	bool marvelVisualBound, marvelFlatDraw, marvelShadowCurrent, marvelVisualFault;
++	const char* marvelLayerName;
++	uint8_t marvelPaletteRow, marvelVariant;
++	AnimSet* marvelBodyView;
++	const AnimSet* marvelBlobSet;
++	uint32_t marvelBlobClip, marvelBlobFrame;
++	Vec3 marvelShadowPosition;
++	float marvelShadowFloor;
+ 	// CutsceneTenderizer (data->cutsceneTenderizer): it's been on screen, how long it's been off it since, its dust
+ 	bool                hasAppeared;
+ 	float               timeOutsideScreen;
+diff --git a/source/fx.c b/source/fx.c
+--- a/source/fx.c
++++ b/source/fx.c
+@@ -447,6 +447,9 @@
+ static void basicAnimReset(SceneObject* o, Scene* s)
+ {
+ 	BasicAnim* b = (BasicAnim*)o;
++	// Original ShadowRenderer.Reset resets state and does not recalculate floor until PostTick.
++	if (b->marvelVisualBound)
++		b->marvelShadowCurrent = false;
+ 	// GameObject2d, AnimatedGameObject
+ 	o->active = o->startActive;
+ 	sceneInvalidate(s, o);
+@@ -586,10 +589,32 @@
+ 
+ static void basicAnimAddMessageLinks(SceneObject* o, Scene* s) { fadeRelink(&((BasicAnim*)o)->fade, o, s); }
+ 
++// Actual original BasicShadowAnimatedGameObject.PostTick: floor query is corner/optional-center
++// maximum with strict greater tie, as physicsFindFloor does; use authored override when > -1.
++// ShadowRenderer.PostTick captures current XY; original position setter updates Z immediately.
++static void basicAnimMarvelPostTick(SceneObject* o, Scene* s, float dt)
++{
++	(void)dt;
++	BasicAnim* b=(BasicAnim*)o;
++	if (!b->marvelVisualBound || !b->data->hasShadow) return;
++	b->marvelShadowCurrent=false;
++	if (b->scene!=s || !s->map || !b->marvelBlobSet) return;
++	if (b->data->shadowFloorHeightOverride>-1)
++		b->marvelShadowFloor=b->data->shadowFloorHeightOverride;
++	else {
++		const Rect* z=&b->data->shadowDetectionZone;
++		uint16_t flags;bool empty;
++		b->marvelShadowFloor=physicsFindFloor(s->map,(BodyBox){z->x,z->y,z->w,z->h},o->pos.x,o->pos.y,&flags,&empty);
++	}
++	b->marvelShadowPosition=o->pos;
++	b->marvelShadowCurrent=isfinite(b->marvelShadowFloor)&&isfinite(o->pos.x)&&isfinite(o->pos.y)&&isfinite(o->pos.z);
++}
++
+ static const ObjectVT basicAnimVT = {
+ 	.addMessageLinks = basicAnimAddMessageLinks,
+ 	.reset = basicAnimReset,
+ 	.tick = basicAnimTick,
++	.postTick = basicAnimMarvelPostTick,
+ 	.message = basicAnimMessage,
+ 	.updateVisibility = basicAnimVisibility,
+ };
+diff --git a/source/stage.h b/source/stage.h
+--- a/source/stage.h
++++ b/source/stage.h
+@@ -37,6 +37,11 @@
+ 	// objects in order, the later over the earlier). Each layer: the actors marked beforeStageAnims, then the stage's
+ 	// sprites and anims, then the other actors, each in its own order; never by Y.
+ 	bool                listOrder;
++	// Borrowed immutable real paired writer sprite->source ordinals (+1); lifetime within this admitted room.
++	const uint32_t* marvelSpriteSourceOrdinals;
++	uint32_t marvelOriginalSourceCount;
++	float marvelOriginalShadowAlpha; // original composed effective byte alpha, not stock fallback.
++
+ } Stage;
+ 
+ // Lists the .stg files on the SD card (paths relative to the data root), sorted. Scans once.
+@@ -139,6 +144,10 @@
+ 	bool           boardFlipX;
+ 	bool           clipped;       // only its part within [clipL, clipR) x [clipT, clipB) (world screen space), unflipped
+ 	float          clipL, clipT, clipR, clipB;
++	// Authored source sublayer insertion order, positive source ordinal+1, zero for dynamic actors.
++	uint32_t marvelSourceOrdinalPlusOne;
++	uint16_t marvelSourceDrawSuborder;
++	bool marvelOriginalFlat; // source Basic.RenderFlat only, never normal Render or shadow item.
+ 	bool           beforeStageAnims; // (a listOrder stage's: its scene object comes before the stage's own on its layer)
+ } StageActor;
+ 
+diff --git a/source/stage.c b/source/stage.c
+--- a/source/stage.c
++++ b/source/stage.c
+@@ -263,7 +263,7 @@
+ 
+ typedef struct {
+ 	double   key; // (sortKey's)
+-	uint16_t kind; // 0 sprite, 1 anim, 2 actor, 3 its shadow, 4 color overlay, 5 its board, 6 its overlay animator
++	uint16_t kind; // 0 sprite, 1 anim, 2 actor, 3 its shadow, 4 color overlay, 5 its board, 6 overlay, 8 original flat
+ 	uint16_t priority; // (its layer: its depth in 3D)
+ 	uint32_t index;
+ } DrawItem;
+@@ -319,6 +319,16 @@
+ 	float pr = value + (0.5f - ratio / 2.0f) * step, p0 = value + 0.5f * step;
+ 	double d = floor((double)pr * 16777215.0 + 0.5), d0 = floor((double)p0 * 16777215.0 + 0.5);
+ 	return priority * 100000.0 + (d0 - d) * (2.0 * (double)h * (double)count / 16777215.0);
++}
++
++// Original RenderList: descending float priority, then original sublayer insertion index.
++// Source background priorities have equal depth in both flat and ordinary passes. Preserve authored order
++// rather than stock stage-sprites-first grouping. The original flat insertion immediately precedes normal
++// for the same source object; only the explicitly selected render route produces a draw.
++static double marvelBackgroundKey(const Stage* st,int priority,uint32_t source,uint16_t suborder,uint32_t dynamic)
++{
++	if (!source) source=st->marvelOriginalSourceCount+1+dynamic;
++	return (double)priority*100000.0+(double)source+(double)suborder/65536.0;
+ }
+ 
+ // A listOrder stage's (Stage.listOrder): by priority layer, then its group (0 the actors before the stage's own, 1 the
+@@ -518,6 +528,7 @@
+ // are cut there; then the same shadows again, depth only, put it back)
+ #define SHADOW_LAYER_DEPTH 0.6f
+ static float gShadowDepth = 0.5f;
++static float gShadowOpacity = SHADOW_OPACITY;
+ static bool  gShadowRestore;
+ 
+ // 1: drawing the shadows; 2: putting the depth back where they were drawn; 0: done (citro2d's own state)
+@@ -558,7 +569,7 @@
+ 	h = fmaxf((float)(int)h, 3);
+ 	offY = offY * 0.25f + (float)(int)(4.0f + air * 0.0f);
+ 	animDrawSilhouette(set, 0, frame, flipX, flipY, shadowX - offX - viewX, shadowY - offY - viewY, w, h, gShadowDepth,
+-	                   C2D_Color32f(0, 0, 0, SHADOW_OPACITY));
++	                   C2D_Color32f(0, 0, 0, gShadowOpacity));
+ }
+ 
+ static void drawShadow(const StageActor* ac, float viewX, float viewY)
+@@ -584,7 +595,7 @@
+ 		return;
+ 	if (ac->shadowBlobSet) { // (its blob animator, at the shadow's place: Blob scaled 0.75 from 20 up)
+ 		C2D_ImageTint t;
+-		C2D_PlainImageTint(&t, C2D_Color32f(1, 1, 1, SHADOW_OPACITY), 0);
++		C2D_PlainImageTint(&t, C2D_Color32f(1, 1, 1, gShadowOpacity), 0);
+ 		animDrawFrameScaled(ac->shadowBlobSet, 0, ac->shadowBlobFrame, shadowX - viewX, shadowY - viewY, gShadowDepth,
+ 		                    false, ac->shadowBlobScale > 0 ? ac->shadowBlobScale : 1, &t);
+ 		return;
+@@ -860,6 +871,7 @@
+                int actorCount)
+ {
+ 	const TstgHeader* h = st->hdr;
++	gShadowOpacity=st->marvelOriginalSourceCount?st->marvelOriginalShadowAlpha:SHADOW_OPACITY;
+ 	float viewX = viewX0; // (the eye's, per layer, when drawn)
+ 	float shift[MAX_PRIORITIES] = { 0 };
+ 	int shiftCount = h->priorityCount < MAX_PRIORITIES ? h->priorityCount : MAX_PRIORITIES;
+@@ -887,8 +899,10 @@
+ 		float top = s->y - s->originY + (s->y + s->originY - cy) * s->parallaxY;
+ 		if (left > viewX + SCREEN_W || top > viewY + SCREEN_H || left + img->w < viewX || top + img->h < viewY)
+ 			continue;
+-		items[n++] = (DrawItem){ st->listOrder ? listKey(s->priority, 1, i) : sortKey(st, s->priority, s->y), 0, s->priority,
+-		                         i };
++		double key=st->marvelOriginalSourceCount && st->priorities[s->priority].background ?
++		    marvelBackgroundKey(st,s->priority,st->marvelSpriteSourceOrdinals[i],1,i) :
++		    st->listOrder ? listKey(s->priority,1,i) : sortKey(st,s->priority,s->y);
++		items[n++]=(DrawItem){key,0,s->priority,i};
+ 	}
+ 	for (uint32_t i = 0; i < h->animCount; i++) {
+ 		const TstgAnim* a = &st->anims[i];
+@@ -969,6 +983,18 @@
+ 		double key = st->listOrder ? listKey(priority, actors[i].beforeStageAnims ? 0 : 2, (uint32_t)i)
+ 		          : top           ? (double)h->priorityCount * 100000.0 + actors[i].y // (after the last layer, its overlay too)
+ 		                          : objectSortKey(st, priority, actors[i].y);
++		if (st->marvelOriginalSourceCount && st->priorities[priority].background && !top)
++			key=marvelBackgroundKey(st,priority,actors[i].marvelSourceOrdinalPlusOne,
++			    actors[i].marvelSourceDrawSuborder,i);
++		if (actors[i].marvelOriginalFlat) {
++			// Original Basic.RenderFlat: genuine background priority, flat path one time only, no silhouette or
++			// board substitution. Never draw via ordinary path if an exact source lease wasn't installed.
++			if (!st->marvelOriginalSourceCount || !actors[i].marvelSourceOrdinalPlusOne ||
++			    !st->priorities[priority].background || top || actors[i].shadow || actors[i].repeat>1)
++				continue;
++			items[n++]=(DrawItem){key,8,(uint16_t)priority,i};
++			continue;
++		}
+ 		items[n++] = (DrawItem){ key, 2, (uint16_t)priority, i };
+ 		if (actors[i].charOverlaySet)
+ 			items[n++] = (DrawItem){ st->listOrder ? key + 0.5f : objectSortKey(st, priority, actors[i].y + overlayDY), 6,
+@@ -1024,6 +1050,16 @@
+ 			                    faded ? &fade : NULL);
+ 		} else if (items[k].kind == 2 && actors[items[k].index].repeat > 1) {
+ 			drawRow(&actors[items[k].index], viewX0, viewX, viewY); // (an ExpandableHazard's row: StageActor.repeat)
++		} else if (items[k].kind == 8) {
++			// Original Animator.SetPosition(ParisMath.To2D) = (X,Y-Z); flat selects RenderFlat and its
++			// priority, not a different texture projection. Source owner proves zero parallax/rotation.
++			const StageActor* ac=&actors[items[k].index];
++			C2D_ImageTint fade;bool hidden=false;
++			bool faded=ac->colorFade&&ac->alpha>0&&ac->alpha<1&&fadeTint(ac->alpha,&fade,&hidden);
++			if (hidden||ac->hidden) {fadeEnd();continue;}
++			if (faded) fadeBegin();else fadeEnd();
++			animDrawFrameScaled(ac->set,ac->variant,ac->frame,ac->x-viewX,ac->y-ac->z-viewY,0.5f,
++			    ac->flipX,ac->scale>0?ac->scale:1,faded?&fade:NULL);
+ 		} else if (items[k].kind == 2) {
+ 			const StageActor* ac = &actors[items[k].index];
+ 			// (a BasicAnim's faded color: its frame as Renderer.DrawTexture draws it; its other parts as usual)
+diff --git a/source/game.c b/source/game.c
+--- a/source/game.c
++++ b/source/game.c
+@@ -3444,6 +3444,7 @@
+ 		const SceneObject* o = s->objects[i];
+ 		if (!o->active)
+ 			continue;
++		const int marvelFirst=n;
+ 		StageActor* a = &out[n];
+ 		bool ok = false;
+ 		switch (o->kind) {
+@@ -4079,12 +4080,24 @@
+ 			// A decoration or cutscene puppet: as its object is (where cutscenes move it, shown or not).
+ 			const BasicAnim* b = (const BasicAnim*)o;
+ 			int bi = (int)(b - gLevel.basicAnims);
+-			const char* layer = bi >= 0 && bi < (int)gLevel.lh->basicAnimCount ? gLevel.basicLayers[bi] : NULL;
+-			const AnimSet* set = layer && b->anim.set && b->anim.visible ? sheetSet(b->anim.set, gLevel.basicRows[bi]) : NULL;
++			const char* layer=b->marvelVisualBound?b->marvelLayerName:
++			    (bi>=0&&bi<(int)gLevel.lh->basicAnimCount?gLevel.basicLayers[bi]:NULL);
++			const AnimSet* set=NULL;
++			if (layer&&b->anim.set&&b->anim.visible) {
++				if (!b->marvelVisualBound) set=sheetSet(b->anim.set,gLevel.basicRows[bi]);
++				else if (b->marvelBodyView&&b->marvelBodyView->blob==b->anim.set->blob&&
++				         b->anim.anim>=0&&animLoadRequiredVariantClip(b->marvelBodyView,(unsigned)b->anim.anim,b->marvelVariant))
++					set=b->marvelBodyView;
++				else ((BasicAnim*)b)->marvelVisualFault=true;
++			}
+ 			// BasicShadowAnimatedGameObject.PostTick: its shadow lies on the floor under its detection zone (or the
+ 			// overridden height).
+ 			float floor = 0;
+-			if (set && b->data->hasShadow) {
++			if (s->marvelOriginalSourceCount && !b->marvelVisualBound)
++				set=NULL; // real product owner must supply all Basic visual bindings, never stock fallback.
++			if (set && b->data->hasShadow && b->marvelVisualBound) {
++				if (b->marvelShadowCurrent) floor=b->marvelShadowFloor;
++			} else if (set && b->data->hasShadow) {
+ 				if (b->data->shadowFloorHeightOverride > -1)
+ 					floor = b->data->shadowFloorHeightOverride;
+ 				else if (s->map) {
+@@ -4104,7 +4117,24 @@
+ 				*a = (StageActor){ .set = set, .frame = animatorFrame(&b->anim), .x = o->pos.x, .y = o->pos.y, .z = o->pos.z,
+ 				                   .flipX = o->flipped, .alpha = alpha < 1 ? alpha : 0, .layer = layer,
+ 				                   .shadow = b->data->hasShadow, .floorHeight = floor, .scale = b->scale,
+-				                   .colorFade = true, .variant = gLevel.basicVariants[bi] };
++				                   .colorFade = true, .variant = b->marvelVisualBound?b->marvelVariant:gLevel.basicVariants[bi] };
++			if (ok && b->marvelVisualBound) {
++				a->marvelOriginalFlat=b->marvelFlatDraw;
++				if (b->data->hasShadow) {
++					// No stock silhouette in original Blob room. PostTick state and actual resource lease are required.
++					a->shadow=b->marvelShadowCurrent&&b->marvelBlobSet&&
++					    animLoadRequiredVariantClip((AnimSet*)b->marvelBlobSet,b->marvelBlobClip,0);
++					if (b->marvelShadowCurrent&&!a->shadow) ((BasicAnim*)b)->marvelVisualFault=true;
++					if (a->shadow) {
++						const float air=fmaxf(o->pos.z-fmaxf(floor,0),0);
++						a->shadowDX=b->marvelShadowPosition.x-o->pos.x;
++						a->shadowDY=b->marvelShadowPosition.y-o->pos.y;
++						a->shadowBlobSet=b->marvelBlobSet;
++						a->shadowBlobFrame=b->marvelBlobFrame;
++						a->shadowBlobScale=.75f+.25f*(1.f-fminf(air/80.f,1.f));
++					}
++				}
++			}
+ 			break;
+ 		}
+ 		case OBJ_SURVIVAL_PORTAL: {
+@@ -4288,6 +4318,11 @@
+ 		}
+ 		if (ok)
+ 			n++;
++		if (s->marvelOriginalSourceCount)
++			for (int k=marvelFirst;k<n;++k) {
++				out[k].marvelSourceOrdinalPlusOne=o->marvelSourceOrdinalPlusOne;
++				out[k].marvelSourceDrawSuborder=(uint16_t)(2*(k-marvelFirst)+(out[k].marvelOriginalFlat?0:1));
++			}
+ 	}
+ 	return n;
+ }

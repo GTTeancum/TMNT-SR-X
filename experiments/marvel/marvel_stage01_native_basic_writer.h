@@ -2,6 +2,7 @@
 #define MARVEL_STAGE01_NATIVE_BASIC_WRITER_H
 #include "marvel_stage01_native_level_writer.h"
 #include "animdata.h"
+#include "cooked_playfield_read.h"
 
 /* Genuine canonical native animation result from the actual original
  * Animator writer. The same native bytes/path are consumed by paired
@@ -10,6 +11,10 @@ typedef struct MarvelStage01BasicMaterial {
     size_t source_ordinal;
     const AnimSet *set;
     const char *canonical_native_key;
+    /* Actual retained original Playfield+global RenderPriorities payloads
+     * from the same source conversion. Required for positively verified
+     * original flat 3D background source draw path, not a boolean guess. */
+    MarvelCookedBytes original_playfield,original_priorities;
 } MarvelStage01BasicMaterial;
 typedef struct MarvelStage01BasicReceipt {
     size_t source_ordinal,native_index,emitted_index;
@@ -29,8 +34,8 @@ typedef struct MarvelStage01BasicWriter {
 } MarvelStage01BasicWriter;
 
 /* Source->packed record equivalence with source-authenticated material
- * path + actual native set parse. Requires exact upright supported fields;
- * refuse orientation until real source draw owner is implemented. */
+ * path + actual native set parse. Orientation1 accepted only with exact
+ * original flat 3D background source proof; runtime draw owner still gate. */
 bool marvel_stage01_project_native_basic(const MarvelStage01TypedCatalog *,size_t,
     const MarvelStage01BasicMaterial *,LvlBasicAnim *,MarvelStage01BasicReceipt *);
 /* Actual paired Level writer appends the real native table record and

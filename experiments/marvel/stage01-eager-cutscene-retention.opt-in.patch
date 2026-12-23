@@ -1,0 +1,398 @@
+--- a/experiments/marvel/cooked_cutscene_actions_live.h
++++ b/experiments/marvel/cooked_cutscene_actions_live.h
+@@ -14,15 +14,21 @@
+ typedef struct MarvelNYCutAction {
+     MarvelCookedCutsceneAction authored;
+     MarvelStage01Id caster,path;
++    size_t first_voice; /* local original VO list offset */
+     bool started,loop_sound;
+     float timer,start[3],target[3];
+     uint8_t start_rgba[4];
+     int32_t animation_loops,sound_index;
++    int32_t hop_indices[6]; /* Antic, Jump, Peak, Fall, Land, End */
++    uint8_t hop_phase;
++    float hop_control[3],hop_position[3],hop_progress;
+ } MarvelNYCutAction;
+ typedef struct MarvelNYCutProgram {
+     MarvelNYCutCast *casts;
+     MarvelNYCutChapter *chapters;
+     MarvelNYCutAction *actions;
++    MarvelCookedVoice *voices;
++    size_t voice_count;
+     size_t cast_count,chapter_count,action_count,cursor;
+     MarvelStage01Id owner; /* native CutscenePlayer that owns these concrete actions */
+     bool stored_wait,waiting,can_send_lock,prepared,initialized,begun,exhausted,failed;
+@@ -41,6 +47,7 @@
+ typedef struct MarvelNYCutView {
+     MarvelStage01Id actor,animator;
+     bool active,animation_finished,can_do,animated_actor_class;
++    int32_t current_animation; /* actual Animator2d.CurrentAnimationID */
+     float position[3],alpha;
+     uint8_t anim_rgba[4];
+     /* Affirm only when actor is the actual currently bound room object of
+@@ -103,12 +110,32 @@
+     bool (*start_effects_after_resolve)(void *,MarvelStage01Id);
+     /* Real Cutscene.Stop; external lock/message effects are owned there. */
+     bool (*stop)(void *,MarvelStage01Id,bool send_unlock);
++    /* Additional eager source action leaves. They are checked per program
++     * before actual Init. CurrentCamera must be the actual active Scene
++     * camera; CameraFade is its fader, NOT this controller's FadeFX. */
++    bool (*camera_view)(void *,MarvelStage01Id,bool *scene,bool *camera,bool *shaking,bool *fading);
++    bool (*camera_shake)(void *,MarvelStage01Id,const float[2],float duration);
++    bool (*camera_fade)(void *,MarvelStage01Id,bool start,float duration,const uint8_t[4]);
++    bool (*despawn_actor)(void *,MarvelStage01Id);
++    bool (*set_horizontal_flip)(void *,MarvelStage01Id,bool);
++    bool (*set_initial_position)(void *,MarvelStage01Id,const float[3]);
++    /* The original TryGetAnimationByName sets -1 for genuine not-found,
++     * including empty source names. No replacement clip is permitted. */
++    bool (*try_animation_name)(void *,MarvelStage01Id,MarvelCookedBytes,int32_t *found,int32_t *current);
++    bool (*stop_music)(void *,float);
++    bool (*vo_choose)(void *,const MarvelCookedVoice *,size_t,bool needs_alive,int32_t *index);
++    bool (*play_sound_index)(void *,int32_t index);
++    bool (*sound_index_playing)(void *,int32_t index,bool *);
+ } MarvelNYCutOps;
+ 
+ /* Decode source metadata into original typed program and stage storage. No
+  * content is launched and unsupported variants fail. Caller owns slices. */
+ bool marvel_ny_cut_program_read(MarvelCookedBytes,const MarvelNYCutBuffers *,MarvelNYCutProgram *,
+                                  MarvelCookedActionIssue *);
++/* The caller retains actual decoded CharacterID/SoundID records. The old
++ * reader accepts only programs with no VO items. */
++bool marvel_ny_cut_program_read_complete(MarvelCookedBytes,const MarvelNYCutBuffers *,
++    MarvelCookedVoice *,size_t voice_capacity,MarvelNYCutProgram *,MarvelCookedActionIssue *);
+ /* Opt in only for the actual in-room Stage01 Intro program decoded from that
+  * owner's retained typed action asset, before Cutscene Init. Use the same
+  * existing room_intro/first_cast_target IDs from Stage01 bind_hooks. These
+--- a/experiments/marvel/cooked_cutscene_actions_live.c
++++ b/experiments/marvel/cooked_cutscene_actions_live.c
+@@ -5,7 +5,7 @@
+ typedef struct Decode {
+     MarvelNYCutProgram p;
+     const MarvelNYCutBuffers *b;
+-    size_t remaining;
++    size_t remaining,voice_capacity;
+     bool open,finished;
+ } Decode;
+ 
+@@ -58,6 +58,16 @@
+     case MARVEL_COOKED_CUT_SCREEN_FADE:
+         return isfinite(a->u.fade.duration)&&a->u.fade.duration>=0.f&&
+                (a->u.fade.mode==0||a->u.fade.mode==1);
++    case MARVEL_COOKED_CUT_SHAKE_CAMERA:
++        return isfinite(a->u.camera_shake.duration)&&isfinite(a->u.camera_shake.intensity[0])&&isfinite(a->u.camera_shake.intensity[1]);
++    case MARVEL_COOKED_CUT_HOP:
++        return isfinite(a->u.hop.duration)&&isfinite(a->u.hop.intensity);
++    case MARVEL_COOKED_CUT_CAMERA_FADE:
++        return isfinite(a->u.fade.duration);
++    case MARVEL_COOKED_CUT_DESPAWN: case MARVEL_COOKED_CUT_SET_HORIZONTAL_FLIP:
++    case MARVEL_COOKED_CUT_WAIT_ANIMATION_FINISH: case MARVEL_COOKED_CUT_SET_INITIAL_POSITION:
++    case MARVEL_COOKED_CUT_VO_FROM_LIST:return true;
++    case MARVEL_COOKED_CUT_STOP_MUSIC: return isfinite(a->u.duration);
+     default: return false;
+     }
+ }
+@@ -66,12 +76,26 @@
+     Decode *d=ctx;
+     if(!d->open||!d->remaining||ch+1!=d->p.chapter_count||
+        i!=d->p.chapters[ch].count-d->remaining||!supported(a)) return false;
+-    d->p.actions[d->p.action_count++]=(MarvelNYCutAction){.authored=*a};
++    if(a->kind==MARVEL_COOKED_CUT_VO_FROM_LIST&&
++       (a->u.voices.count>d->voice_capacity-d->p.voice_count||
++        (a->u.voices.count&&!d->p.voices))) return false;
++    d->p.actions[d->p.action_count++]=(MarvelNYCutAction){.authored=*a,.first_voice=d->p.voice_count,
++        .sound_index=-1,.hop_indices={-1,-1,-1,-1,-1,-1}};
+     --d->remaining;
+     return true;
+ }
+ static bool src_voice(void *ctx,size_t ch,size_t i,size_t k,const MarvelCookedVoice *v)
+-{(void)ctx;(void)ch;(void)i;(void)k;(void)v;return false;} /* separate Enviro actor runtime */
++{
++    Decode *d=ctx;
++    if (!d->open||ch+1!=d->p.chapter_count||!d->p.action_count||
++        i+1!=d->p.chapters[ch].count-d->remaining||!d->p.voices||
++        d->p.voice_count>=d->voice_capacity) return false;
++    const MarvelNYCutAction *a=d->p.actions+d->p.action_count-1;
++    if (a->authored.kind!=MARVEL_COOKED_CUT_VO_FROM_LIST||
++        k>=a->authored.u.voices.count||a->first_voice+k!=d->p.voice_count) return false;
++    d->p.voices[d->p.voice_count++]=*v;
++    return true;
++}
+ static bool src_chapter_end(void *ctx,size_t ch,MarvelCookedBytes name)
+ {
+     Decode *d=ctx;
+@@ -88,11 +112,11 @@
+     d->finished=true;
+     return true;
+ }
+-bool marvel_ny_cut_program_read(MarvelCookedBytes data,const MarvelNYCutBuffers *b,MarvelNYCutProgram *out,
++bool marvel_ny_cut_program_read_complete(MarvelCookedBytes data,const MarvelNYCutBuffers *b,MarvelCookedVoice *voices,size_t voice_capacity,MarvelNYCutProgram *out,
+                                 MarvelCookedActionIssue *issue)
+ {
+     if(!b||!out||!b->casts||!b->chapters||!b->actions) return false;
+-    Decode d={.p={.casts=b->casts,.chapters=b->chapters,.actions=b->actions},.b=b};
++    Decode d={.p={.casts=b->casts,.chapters=b->chapters,.actions=b->actions,.voices=voices},.b=b,.voice_capacity=voice_capacity};
+     const MarvelCookedCutsceneOps o={&d,src_cast,src_chapter,src_action,src_voice,src_chapter_end,src_finish};
+     if(marvel_cooked_cutscene_read(data,&o,issue)!=MARVEL_COOKED_ACTION_OK||!d.finished) return false;
+     d.p.prepared=true;
+@@ -100,6 +124,9 @@
+     *out=d.p;
+     return true;
+ }
++bool marvel_ny_cut_program_read(MarvelCookedBytes data,const MarvelNYCutBuffers *b,MarvelNYCutProgram *out,
++                                MarvelCookedActionIssue *issue)
++{return marvel_ny_cut_program_read_complete(data,b,NULL,0,out,issue);}
+ static bool valid_ops(const MarvelNYCutOps *o)
+ {
+     return o&&o->init_cast&&o->reset_prefix&&o->reset_cast&&o->clear_reset_lock_owner&&o->get_cast&&o->cast_tick&&o->cast_post&&o->set_position&&
+@@ -108,6 +135,21 @@
+         o->animator_replay&&o->animator_select&&o->sound_info&&o->sound_request&&o->loop_sound_request&&
+         o->sound_playing&&o->music_request&&o->music_playing&&o->screen_fade&&o->screen_is_fading&&o->stop;
+ }
++static bool valid_extended_ops(const MarvelNYCutProgram *p,const MarvelNYCutOps *o)
++{
++    for (size_t i=0;i<p->action_count;++i) switch(p->actions[i].authored.kind) {
++    case MARVEL_COOKED_CUT_SHAKE_CAMERA: if(!o->camera_view||!o->camera_shake)return false;break;
++    case MARVEL_COOKED_CUT_CAMERA_FADE: if(!o->camera_view||!o->camera_fade)return false;break;
++    case MARVEL_COOKED_CUT_DESPAWN: if(!o->despawn_actor)return false;break;
++    case MARVEL_COOKED_CUT_SET_HORIZONTAL_FLIP: if(!o->set_horizontal_flip)return false;break;
++    case MARVEL_COOKED_CUT_SET_INITIAL_POSITION: if(!o->set_initial_position)return false;break;
++    case MARVEL_COOKED_CUT_HOP: if(!o->try_animation_name)return false;break;
++    case MARVEL_COOKED_CUT_STOP_MUSIC: if(!o->stop_music)return false;break;
++    case MARVEL_COOKED_CUT_VO_FROM_LIST: if(!o->vo_choose||!o->play_sound_index||!o->sound_index_playing)return false;break;
++    default:break;
++    }
++    return true;
++}
+ static bool fail(MarvelNYCutProgram *p) {p->failed=true;return false;}
+ static const MarvelNYCutCast *lookup(const MarvelNYCutProgram *p,MarvelCookedGuid id)
+ {
+@@ -137,7 +179,7 @@
+ }
+ bool marvel_ny_cut_program_init(MarvelNYCutProgram *p,const MarvelNYCutOps *o,MarvelStage01Id owner)
+ {
+-    if(!p||p->failed||!p->prepared||p->initialized||!owner||!valid_ops(o)||
++    if(!p||p->failed||!p->prepared||p->initialized||!owner||!valid_ops(o)||!valid_extended_ops(p,o)||
+        (p->required_spawn_marker&&p->required_spawn_owner!=owner)) return false;
+     p->owner=owner;
+     for(size_t i=0;i<p->cast_count;++i) {
+@@ -203,6 +245,119 @@
+     if(t<1.) return (float)pow(t,(double)power)/2.f;
+     return (float)(((double)sign/2.)*(pow(t-2.,(double)power)+(double)(2*sign)));
+ }
++enum { HOP_ANTIC,HOP_JUMP,HOP_PEAK,HOP_FALL,HOP_LAND,HOP_FINISHED };
++static MarvelCookedBytes hop_name(const MarvelCookedCutsceneAction *a,unsigned clip)
++{
++    switch(clip) {
++    case HOP_ANTIC:return a->u.hop.antic_anim;
++    case HOP_JUMP:return a->u.hop.jump_anim;
++    case HOP_PEAK:return a->u.hop.peak_anim;
++    case HOP_FALL:return a->u.hop.fall_anim;
++    case HOP_LAND:return a->u.hop.land_anim;
++    default:return a->u.hop.end_anim;
++    }
++}
++static bool hop_play(const MarvelNYCutOps *o,const MarvelNYCutAction *q,const MarvelNYCutView *v,unsigned clip)
++{
++    if(!v->animator||q->hop_indices[clip]<0)return true;
++    /* Source #19111: actual virtual AnimatedGameObject.PlayAnimation, or
++     * direct Animator2d.CurrentAnimationID for the cast animator. */
++    return v->actor&&v->animated_actor_class?
++        o->actor_play_animation(o->ctx,v->actor,hop_name(&q->authored,clip)):
++        o->animator_select(o->ctx,v->animator,q->hop_indices[clip]);
++}
++static bool hop_spline_tick(MarvelNYCutAction *q,float dt)
++{
++    q->timer+=dt;
++    float t=q->authored.u.hop.duration==0.f?1.f:q->timer/q->authored.u.hop.duration;
++    if(t<0.f)t=0.f;
++    if(t>1.f)t=1.f;
++    if(!isfinite(t))return false;
++    q->hop_progress=t;
++    /* Source SplinePositionTween.Start #18088 and Tick #18091 call
++     * Vector3.CatmullRom(control,start,end,control,clamped progress).
++     * Control is end with Z lowered by authored intensity; no physics
++     * parabola or replacement target. */
++    const float t2=t*t,t3=t2*t;
++    for(unsigned i=0;i<3;++i) {
++        const float a=q->hop_control[i],b=q->start[i],c=q->target[i],d=a;
++        q->hop_position[i]=0.5f*((2.f*b)+(c-a)*t+
++            (2.f*a-5.f*b+4.f*c-d)*t2+(3.f*b-a-3.f*c+d)*t3);
++        if(!isfinite(q->hop_position[i]))return false;
++    }
++    return true;
++}
++static bool hop_start(MarvelNYCutProgram *p,const MarvelNYCutOps *o,MarvelNYCutAction *q)
++{
++    const MarvelCookedCutsceneAction *a=&q->authored;
++    MarvelNYCutView v;
++    q->hop_phase=HOP_JUMP;
++    if(q->caster) {
++        if(!view(o,q->caster,&v))return false;
++        memcpy(q->start,v.position,sizeof q->start);
++        if(v.can_do&&v.animator) {
++            int32_t current;
++            for(unsigned i=0;i<6;++i)
++                if(!o->try_animation_name(o->ctx,v.animator,hop_name(a,i),q->hop_indices+i,&current))return false;
++            if(q->hop_indices[HOP_ANTIC]>=0)q->hop_phase=HOP_ANTIC;
++            if(!hop_play(o,q,&v,q->hop_phase))return false;
++        }
++        if(!all_zero(a->u.hop.target_cast)) {
++            const MarvelNYCutCast *target=lookup(p,a->u.hop.target_cast);
++            if(target) {
++                MarvelNYCutView tv;
++                if(!view(o,target->instance,&tv))return false;
++                memcpy(q->target,tv.position,sizeof q->target);
++            }
++        } else memcpy(q->target,a->u.hop.target,sizeof q->target);
++    }
++    memcpy(q->hop_control,q->target,sizeof q->target);q->hop_control[2]-=a->u.hop.intensity;
++    q->timer=0.f;return hop_spline_tick(q,0.f);
++}
++static bool hop_tick(const MarvelNYCutOps *o,MarvelNYCutAction *q,float dt,bool *skip_base)
++{
++    MarvelNYCutView v;
++    *skip_base=false;
++    if(!view(o,q->caster,&v))return false;
++    if(!q->caster||!v.can_do) {
++        /* Source #19114 stops tween's Timer if unfinished, sets phase5,
++         * returns BEFORE base Tick; do not synthesize progress/End. */
++        if(q->hop_progress<1.f)q->timer=q->authored.u.hop.duration;
++        q->hop_phase=HOP_FINISHED;*skip_base=true;return true;
++    }
++    const int32_t current=v.animator?v.current_animation:-1;
++    const int32_t *clip=q->hop_indices;
++    switch(q->hop_phase) {
++    case HOP_ANTIC:
++        if(!v.animator||clip[HOP_ANTIC]<0||current!=clip[HOP_ANTIC]||v.animation_finished) {
++            q->hop_phase=HOP_JUMP;if(!hop_play(o,q,&v,HOP_JUMP))return false;
++        }break;
++    case HOP_JUMP:
++        if(!hop_spline_tick(q,dt))return false;
++        if(q->hop_progress>=.5f) {
++            q->hop_phase=v.animator&&clip[HOP_PEAK]>=0?HOP_PEAK:HOP_FALL;
++            if(!hop_play(o,q,&v,q->hop_phase))return false;
++        }break;
++    case HOP_PEAK:
++        if(!hop_spline_tick(q,dt))return false;
++        if(!v.animator||clip[HOP_PEAK]<0||current!=clip[HOP_PEAK]||v.animation_finished) {
++            q->hop_phase=HOP_FALL;if(!hop_play(o,q,&v,HOP_FALL))return false;
++        }break;
++    case HOP_FALL:
++        if(!hop_spline_tick(q,dt))return false;
++        if(q->hop_progress>=1.f) {
++            q->hop_phase=v.animator&&clip[HOP_LAND]>=0?HOP_LAND:HOP_FINISHED;
++            if(!hop_play(o,q,&v,q->hop_phase))return false;
++        }break;
++    case HOP_LAND:
++        if(!v.animator||clip[HOP_LAND]<0||current!=clip[HOP_LAND]||v.animation_finished) {
++            if(!hop_play(o,q,&v,HOP_FINISHED))return false;
++            q->hop_phase=HOP_FINISHED;
++        }break;
++    default:break;
++    }
++    return o->set_position(o->ctx,q->caster,q->hop_position);
++}
+ static bool do_start(MarvelNYCutProgram *p,const MarvelNYCutOps *o,size_t index,bool active_scene)
+ {
+     MarvelNYCutAction *q=p->actions+index;
+@@ -214,6 +369,39 @@
+     q->started=true;
+     switch(a->kind) {
+     case MARVEL_COOKED_CUT_WAIT: q->timer=0.f;return true;
++    case MARVEL_COOKED_CUT_WAIT_ANIMATION_FINISH:return true;
++    case MARVEL_COOKED_CUT_HOP:return o->try_animation_name&&hop_start(p,o,q);
++    case MARVEL_COOKED_CUT_SET_HORIZONTAL_FLIP:
++        return view(o,q->caster,&v)&&(!q->caster||!v.can_do||
++            (o->set_horizontal_flip&&o->set_horizontal_flip(o->ctx,q->caster,a->u.flag)));
++    case MARVEL_COOKED_CUT_SET_INITIAL_POSITION:
++        if(!view(o,q->caster,&v))return false;
++        if(!q->caster||!v.can_do)return true;
++        if(all_zero(a->u.place.target_cast))return o->set_position(o->ctx,q->caster,a->u.place.position);
++        target=lookup(p,a->u.place.target_cast);
++        return !target||(o->set_initial_position&&view(o,target->instance,&position)&&
++            o->set_initial_position(o->ctx,q->caster,position.position));
++    case MARVEL_COOKED_CUT_DESPAWN:
++        return !c||c->authored.kind!=MARVEL_COOKED_CAST_GAME_OBJECT||
++            (view(o,q->caster,&v)&&(!v.actor||(o->despawn_actor&&o->despawn_actor(o->ctx,v.actor))));
++    case MARVEL_COOKED_CUT_SHAKE_CAMERA:
++    case MARVEL_COOKED_CUT_CAMERA_FADE: {
++        bool scene,camera,shaking,fading;
++        if(!o->camera_view||!o->camera_view(o->ctx,p->owner,&scene,&camera,&shaking,&fading))return false;
++        if(!scene)return true;
++        if(a->kind==MARVEL_COOKED_CUT_SHAKE_CAMERA)
++            return !camera||(o->camera_shake&&o->camera_shake(o->ctx,p->owner,a->u.camera_shake.intensity,a->u.camera_shake.duration));
++        if(a->u.fade.mode!=0&&a->u.fade.mode!=1)return true;
++        return camera&&o->camera_fade&&o->camera_fade(o->ctx,p->owner,a->u.fade.mode==1,a->u.fade.duration,a->u.fade.rgba);
++    }
++    case MARVEL_COOKED_CUT_STOP_MUSIC:
++        return o->stop_music&&o->stop_music(o->ctx,a->u.duration>0.f?a->u.duration:.2f);
++    case MARVEL_COOKED_CUT_VO_FROM_LIST:
++        if(!view(o,q->caster,&v))return false;
++        if(q->caster&&!v.can_do)return true;
++        if(!o->vo_choose||!o->vo_choose(o->ctx,a->u.voices.count?p->voices+q->first_voice:NULL,
++            a->u.voices.count,a->u.voices.needs_alive,&q->sound_index))return false;
++        return q->sound_index<0||(o->play_sound_index&&o->play_sound_index(o->ctx,q->sound_index));
+     case MARVEL_COOKED_CUT_SPAWN_PLAYER: {
+         if(!active_scene) return true;
+         const float *point=a->u.place.position;
+@@ -331,6 +519,32 @@
+     *done=true;
+     switch(a->kind) {
+     case MARVEL_COOKED_CUT_WAIT: *done=q->timer>=a->u.duration;return true;
++    case MARVEL_COOKED_CUT_WAIT_ANIMATION_FINISH:
++        if(!view(o,q->caster,&v))return false;
++        *done=!v.animator||v.animation_finished;return true;
++    case MARVEL_COOKED_CUT_HOP:
++        if(!view(o,q->caster,&v))return false;
++        *done=!q->caster||(q->hop_progress>=1.f&&q->hop_phase==HOP_FINISHED)||!v.can_do;return true;
++    case MARVEL_COOKED_CUT_SHAKE_CAMERA:
++    case MARVEL_COOKED_CUT_CAMERA_FADE: {
++        bool scene,camera,shaking,fading;
++        if(!o->camera_view||!o->camera_view(o->ctx,p->owner,&scene,&camera,&shaking,&fading))return false;
++        /* Original #19278 returns IsShaking, NOT its logical negation. */
++        if(a->kind==MARVEL_COOKED_CUT_SHAKE_CAMERA) {
++            if(scene&&!camera)return false;
++            *done=!scene||shaking;return true;
++        }
++        *done=scene&&camera&&!fading;return true;
++    }
++    case MARVEL_COOKED_CUT_VO_FROM_LIST:
++        if(!q->started){*done=false;return true;}
++        if(q->sound_index<0){*done=true;return true;}
++        if(!o->sound_index_playing||!o->sound_index_playing(o->ctx,q->sound_index,&active))return false;
++        *done=!active;return true;
++    case MARVEL_COOKED_CUT_STOP_MUSIC:
++        if(!q->started){*done=false;return true;}
++        if(!o->music_playing(o->ctx,&active))return false;
++        *done=!active;return true;
+     case MARVEL_COOKED_CUT_TRANSLATE: *done=q->timer>=a->u.translation.duration;return true;
+     case MARVEL_COOKED_CUT_FOLLOW_PATH: *done=q->timer>=a->u.path.duration;return true;
+     case MARVEL_COOKED_CUT_ALPHA_FADE:
+@@ -377,6 +591,14 @@
+     MarvelNYCutView v;
+     q->started=false;
+     switch(a->kind) {
++    case MARVEL_COOKED_CUT_HOP:
++        return !q->caster||(view(o,q->caster,&v)&&(!v.can_do||o->set_position(o->ctx,q->caster,q->target)));
++    case MARVEL_COOKED_CUT_CAMERA_FADE: {
++        bool scene,camera,shaking,fading;
++        if(!o->camera_view||!o->camera_view(o->ctx,p->owner,&scene,&camera,&shaking,&fading))return false;
++        if(!scene||(a->u.fade.mode!=0&&a->u.fade.mode!=1))return true;
++        return camera&&o->camera_fade&&o->camera_fade(o->ctx,p->owner,a->u.fade.mode==1,0.f,a->u.fade.rgba);
++    }
+     case MARVEL_COOKED_CUT_TRANSLATE:
+         return !q->caster||(view(o,q->caster,&v)&&(!v.can_do||o->set_position(o->ctx,q->caster,q->target)));
+     case MARVEL_COOKED_CUT_FOLLOW_PATH:
+@@ -406,6 +628,12 @@
+     if(!q->started) return true;
+     switch(a->kind) {
+     case MARVEL_COOKED_CUT_WAIT: q->timer+=dt;break;
++    case MARVEL_COOKED_CUT_HOP: {
++        bool skip_base;
++        if(!hop_tick(o,q,dt,&skip_base))return false;
++        if(skip_base)return true;
++        break;
++    }
+     case MARVEL_COOKED_CUT_TRANSLATE: {
+         q->timer+=dt;
+         if(!view(o,q->caster,&v)) return false;

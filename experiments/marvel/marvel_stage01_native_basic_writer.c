@@ -42,6 +42,33 @@ static bool exact_native_clip(const AnimSet *s,MarvelCookedBytes source,int *cli
     if(found<0)return false;
     *clip=found;return true;
 }
+static bool tile(void *ctx,size_t i,const MarvelCookedTileLayer *l)
+{ (void)ctx;(void)i;(void)l;return true; }
+static bool objects(void *ctx,size_t i,MarvelCookedBytes desc,bool hidden)
+{ (void)ctx;(void)i;(void)desc;(void)hidden;return true; }
+static bool flat_source(const MarvelStage01BasicMaterial *m,const MarvelStage01TypedActor *a)
+{
+    if(!m->original_playfield.data||!m->original_priorities.data||
+       !marvel_cooked_string_equals(a->common.render_priority,"BG/Overlay02"))return false;
+    MarvelCookedPlayfield raw;
+    const MarvelCookedPlayfieldOps ops={.tile_layer=tile,.game_object_layer=objects};
+    if(!marvel_cooked_playfield_read(m->original_playfield,&ops,&raw)||!raw.is_3d||raw.version!=3)return false;
+    MarvelCookedReader r={m->original_priorities,0};
+    MarvelCookedBytes label,description,name;int32_t count;
+    if(!marvel_cooked_string(&r,&label)||!marvel_cooked_string_equals(label,"ParisSerializer.RenderPriorityListReadWriter")||
+       !marvel_cooked_i32(&r,&count)||count!=26)return false;
+    bool exact=false;
+    for(int32_t i=0;i<count;++i) {
+        bool bg=false;
+        if(!marvel_cooked_string(&r,&label)||!marvel_cooked_string_equals(label,"ParisSerializer.RenderPriorityInfoReadWriter")||
+           !marvel_cooked_string(&r,&description)||!marvel_cooked_flag(&r,&bg)||!marvel_cooked_string(&r,&name))return false;
+        if(marvel_cooked_string_equals(name,"BG/Overlay02")) {
+            if(exact||!bg||i!=15)return false;
+            exact=true;
+        }
+    }
+    return exact&&r.at==r.bytes.size;
+}
 bool marvel_stage01_project_native_basic(const MarvelStage01TypedCatalog *c,size_t ord,
     const MarvelStage01BasicMaterial *m,LvlBasicAnim *output,MarvelStage01BasicReceipt *result)
 {
@@ -74,7 +101,8 @@ bool marvel_stage01_project_native_basic(const MarvelStage01TypedCatalog *c,size
 #undef F
     if(!fixed_text(r.currentAnimation,sizeof r.currentAnimation,animation->value.text[0])||
        !native_key(r.animSet,set->value.text[0],m->canonical_native_key)||texture->value.text[0].size||
-       orientation->value.intv[0]||vflip->value.flag||translucent->value.flag||
+       (orientation->value.intv[0]!=0&&(orientation->value.intv[0]!=1||shadow||!flat_source(m,a)))||
+       vflip->value.flag||translucent->value.flag||
        parallax->value.floatv[0]||parallax->value.floatv[1]||rotation->value.floatv[0]||
        frame->value.intv[0]<0||palette->value.intv[0]<0||
        !exact_native_clip(m->set,animation->value.text[0],&proof.clip))return false;

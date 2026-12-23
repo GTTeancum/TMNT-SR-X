@@ -134,6 +134,8 @@ static bool prepare_resources(MarvelStage01DetachedBody *b)
         !resource(p,MARVEL_BODY_RES_THROWN_ATTACK,BYTES("PlayerThrownOnOthers"),0,&b->throw_attack_view) ||
         !b->throw_attack_view.native_object)
         return false;
+    if (!resource(p,MARVEL_BODY_RES_GRAB_DETECTION_ATTACK,BYTES("PlayerGrabDetection"),0,&b->grab_detection_view))
+        return false;
     const AttackStats *thrown=b->throw_attack_view.native_object;
     /* Owner proof precedes pointer read; source casts to PlayerAttackStats. */
     if (thrown->cls!=ATTACK_CLASS_PLAYER ||
@@ -246,6 +248,9 @@ static bool set_active(MarvelStage01DetachedBody *b,bool active)
     b->player.c.obj.active=active; return true;
 }
 
+bool marvel_stage01_native_body_set_enabled(MarvelStage01DetachedBody *b,bool v)
+{ return usable(b) && set_enabled(b,v); }
+
 static bool state_live(void *ctx,const Player *p,const Scene *scene)
 {
     MarvelStage01DetachedBody *b=ctx;
@@ -282,8 +287,9 @@ static bool state_invalidate_rigid(void *ctx,Player *p)
 { MarvelStage01DetachedBody *b=ctx; return p==&b->player && invalidate_rigid(b); }
 static bool state_play_idle(void *ctx,Player *p)
 {
-    MarvelStage01DetachedBody *b=ctx; const MarvelStage01NativeBodySourceOps *s=b->plan->source;
-    return p==&b->player && s->play_original_idle && s->play_original_idle(s->ctx,b);
+    MarvelStage01DetachedBody *b=ctx;
+    const char *key=marvel_stage01_first_live_idle_anim(&b->player.c);
+    return p==&b->player && marvel_stage01_first_live_play_animation(b,key,false,1.f);
 }
 static bool state_force_sync(void *ctx,Player *p,bool v)
 {
@@ -312,6 +318,8 @@ static bool source_run_state(MarvelStage01DetachedBody *b,Scene *scene,uint8_t s
         return marvel_stage01_native_player_wait_state(&b->player,scene,&ops,step,dt);
     if (state==MARVEL_NATIVE_SOURCE_CUTSCENE)
         return marvel_stage01_native_player_cutscene_state(&b->player,scene,&ops,step,dt);
+    if ((state>=3 && state<=7) || state==10)
+        return marvel_stage01_first_live_state(b,scene,state,step,dt);
     return s->implements_source_state && s->run_original_state &&
         s->implements_source_state(s->ctx,b->plan->lease->input->type,state) &&
         s->run_original_state(s->ctx,b,scene,state,step,dt) && usable(b);
@@ -341,6 +349,7 @@ bool marvel_stage01_native_body_change_state(MarvelStage01DetachedBody *b,uint8_
 static void animation_event(void *ctx,const Animator *anim,const char *event)
 {
     MarvelStage01DetachedBody *b=ctx;
+    if (b && anim==&b->player.c.anim && !b->source_animation_messages_enabled) return;
     if (!usable(b) || !b->plan->source->animation_message ||
         !b->plan->source->animation_message(b->plan->source->ctx,b,anim,event))
         fail(b,"original animation message");
@@ -354,6 +363,9 @@ static bool clear_references(MarvelStage01DetachedBody *b)
     b->player_info=b->fixed_hero=b->alternate_hero=b->character_info=b->alternate_character_info=0;
     b->player.c.obj.keepFromPoolRemoval=b->source_base_keep;
     b->selected_draw=(MarvelStage01BodySelectedView){0};
+    b->source_character_info=NULL;
+    b->fixed_health.installed=false;
+    b->source_attacks.complete=false;
     return true;
 }
 bool marvel_stage01_native_body_clear_action_buffers(MarvelStage01DetachedBody *b)
@@ -369,6 +381,15 @@ static bool reset_body(MarvelStage01DetachedBody *b)
     Scene *scene=b->player.c.scene;
     if (!same_room_live(b,scene) || !clear_references(b) ||
         !actor_visit(b,scene,MARVEL_NATIVE_BODY_RESET_BEFORE_PLAYER_ANIMS,0,NULL,0,NULL))
+        return false;
+    /* Original AnimatedGameObject.Reset resets Animator before setting
+     * EnableAnimationMessages from the typed template. The actual Reset
+     * prefix callback owns that exact ordering; assert retained flag. */
+    if (b->source_animation_messages_enabled!=b->plan->lease->input->animation_messages_on_start) return false;
+    const AttackStats *grab=NULL;
+    if (!marvel_stage01_first_live_named_attack(b,BYTES("PlayerGrabDetection"),&grab) ||
+        grab!=b->grab_detection_view.native_object ||
+        (grab&&!actor_visit(b,scene,MARVEL_NATIVE_BODY_RESET_GRAB_DETECTION,0,NULL,0,grab)))
         return false;
     animatorReset(&b->spawn_hud); b->player.hudSpawnIDShowTimer=0.f;
     animatorReset(&b->swap_out); animatorReset(&b->swap_in); b->swap_in.visible=false;
@@ -433,13 +454,18 @@ static const ObjectVT body_vt={
     .message=object_message,.loseFocus=object_lose,.regainFocus=object_regain,
     .postRegainFocus=object_post_regain,.addMessageLinks=object_links
 };
+static void native_play_animation(Character *c,const char *name,bool keep,float speed)
+{
+    MarvelStage01DetachedBody *b=from_native(&c->obj);
+    if (!b || !marvel_stage01_first_live_play_animation(b,name,keep,speed))
+        fail(b,"original class PlayAnimation");
+}
 static bool typed_vtable_complete(const CharacterVT *v)
 {
     /* Native Character carriers call these without NULL fallback. Optional
      * method absence must be qualified by actual source class proof. */
     return v && v->processAttackResult && v->onAttackAnticEnd && v->onAttackRecoveryStart &&
-        v->stopAttack && v->hurt && v->wallSplat && v->idleAnim &&
-        v->isInStateKO && v->isInStateKnockdown && v->isInStateHurt && v->canWallSplat &&
+        v->stopAttack && v->hurt && v->wallSplat && v->canWallSplat &&
         v->canBeFrozen && v->canCurrentlyDoDamage && v->isInSynchronizedAttackAsVictim;
 }
 static bool dispatch_ready(const MarvelStage01NativeBodyPlan *p,unsigned states)
@@ -454,16 +480,16 @@ static bool dispatch_ready(const MarvelStage01NativeBodyPlan *p,unsigned states)
         !s->has_active_collision_manager || !s->invalidate_original_game_object ||
         !s->invalidate_original_rigid_body || !s->cleanup_original_linked_children ||
         !s->reset_original_prediction || !s->read_original_authority || !s->read_original_editor ||
-        !s->detect_original_cutscene_lock || !s->play_original_idle || !s->set_original_force_network_sync ||
+        !s->detect_original_cutscene_lock || !s->set_original_force_network_sync ||
         !s->read_actual_fixed_hero_ref || !s->read_actual_hero_character ||
         !s->read_actual_hero_palette || !s->read_actual_hero_limit || !s->read_original_player_id ||
-        !s->set_original_just_swapped || !s->install_original_fixed_health_stat ||
-        !s->setup_original_attacks || !s->activate_original_player || !s->clear_original_player_references ||
+        !s->set_original_just_swapped || !marvel_stage01_first_live_dispatch_ready(p->first_live) ||
+        !s->clear_original_player_references ||
         !s->owns_safe_uninit || !s->report_product_failure) return false;
     /* Reachable first-path inactive/delay/idle/walk/sprint/jump/fall/land
      * must be actual implementations. State0/1 are directly implemented
      * here. Other missing states fail closed if actually reached. */
-    for (unsigned i=3;i<=10;++i)
+    for (unsigned i=8;i<=9;++i)
         if (!s->implements_source_state(s->ctx,p->lease->input->type,i)) return false;
     return true;
 }
@@ -492,12 +518,28 @@ bool marvel_stage01_native_materialize_detached_player(MarvelStage01NativeBodyOw
     b->action_buffer_count=spider?MARVEL_NATIVE_SOURCE_SPIDERMAN_BUFFER_COUNT:
         MARVEL_NATIVE_SOURCE_NOVA_BUFFER_COUNT;
     b->has_overlay=true; /* actual inherited Character.get_HasOverlay returns true */
+    b->source_animation_messages_enabled=true; /* Animator2d ctor */
+    bool reenable_found=false;
+    for (size_t i=0;i<d->field_count;++i) {
+        const MarvelCookedRoleField *f=&d->fields[i];
+        if (!strcmp(f->owner,"AnimatedGameObject") && !strcmp(f->name,"ReenableAnimationMessagesOnPlayAnimation")) {
+            if (reenable_found || f->depth || f->kind!=MARVEL_ROLE_BOOL) goto failed;
+            reenable_found=true;b->source_reenable_animation_messages=f->value.flag;
+        }
+    }
+    if (!reenable_found) goto failed;
     b->has_shadow=d->has_shadow;b->has_web=spider;
     Player *player=&b->player; Character *c=&player->c;
     c->obj.vt=&body_vt;c->obj.kind=OBJ_PLAYER;c->obj.index=-1;
     player->cls=cls;c->cls=&player->cls;
     b->native_character_dispatch=*p->source->character_dispatch;
-    b->native_character_dispatch.runState=native_run_state;c->cvt=&b->native_character_dispatch;
+    b->native_character_dispatch.runState=native_run_state;
+    b->native_character_dispatch.playAnimation=native_play_animation;
+    b->native_character_dispatch.idleAnim=marvel_stage01_first_live_idle_anim;
+    b->native_character_dispatch.isInStateKO=marvel_stage01_first_live_is_ko;
+    b->native_character_dispatch.isInStateKnockdown=marvel_stage01_first_live_is_knockdown;
+    b->native_character_dispatch.isInStateHurt=marvel_stage01_first_live_is_hurt;
+    c->cvt=&b->native_character_dispatch;
     if (!copy_key(b->source_name,sizeof b->source_name,d->prefix.name) ||
         !prepare_resources(b) || !init_visit(b,MARVEL_NATIVE_BODY_CTOR_TYPED))
         goto failed;
@@ -547,7 +589,10 @@ bool marvel_stage01_native_materialize_detached_player(MarvelStage01NativeBodyOw
     animatorInit(&b->swap_in,b->swap_view.native_anim);
     animatorSetAnim(&b->swap_in,b->swap_in_clip);
     if (!init_visit(b,MARVEL_NATIVE_BODY_PLAYER_BEFORE_THROWN)) goto failed;
-    c->thrownAttack=b->throw_attack_view.native_object;
+    const AttackStats *thrown=NULL;
+    if (!marvel_stage01_first_live_named_attack(b,BYTES("PlayerThrownOnOthers"),&thrown) ||
+        !thrown || thrown!=b->throw_attack_view.native_object || thrown->cls!=ATTACK_CLASS_PLAYER) goto failed;
+    c->thrownAttack=thrown;
     if (!init_visit(b,MARVEL_NATIVE_BODY_PLAYER_AFTER_THROWN) ||
         !init_visit(b,MARVEL_NATIVE_BODY_SUBCLASS_INIT))
         goto failed;
@@ -714,7 +759,7 @@ bool marvel_stage01_native_body_set_player_info(MarvelStage01DetachedBody *b,Mar
     if (ordinal<0) return false;
     animatorSetAnim(&b->spawn_hud,ordinal);
     b->old_energy=b->old_ammo=-1;
-    return usable(b) && s->install_original_fixed_health_stat(s->ctx,b,participant,p->marvelPlayerIndex) &&
-        usable(b) && s->setup_original_attacks(s->ctx,b) && usable(b) &&
-        s->activate_original_player(s->ctx,b) && usable(b);
+    return usable(b) && marvel_stage01_first_live_install_health(b,participant,p->marvelPlayerIndex) &&
+        usable(b) && marvel_stage01_first_live_setup_attacks(b) && usable(b) &&
+        marvel_stage01_first_live_activate(b) && usable(b);
 }

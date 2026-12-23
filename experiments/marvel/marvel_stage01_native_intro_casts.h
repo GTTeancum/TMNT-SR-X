@@ -82,6 +82,8 @@ typedef struct MarvelStage01IntroCastOwner {
     bool (*capture_actor_binding)(void *,MarvelStage01Id,SceneObject *,
         MarvelStage01IntroNativeBindingView *);
     bool (*set_actor_position)(void *,MarvelStage01Id,SceneObject *,Vec3);
+    bool (*set_actor_initial_position)(void *,MarvelStage01Id,SceneObject *,Vec3);
+    bool (*set_actor_horizontal_flip)(void *,MarvelStage01Id,SceneObject *,bool);
     /* Source BasicGameObjectCast visibility/alpha calls the current actual
      * IAnimatedGameObject.Animator property (not the cached Cast.Animator)
      * after updating its Cast field. Alpha must preserve source RGB/color

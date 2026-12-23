@@ -48,7 +48,7 @@ static inline bool marvel_basic_message_qualify(void *ctx,const Animator *a,
     MarvelLevel01BasicMessageOwner *b=ctx;
     if(!data||!marvel_basic_message_origin(b,a,origin))return false;
     if(kind==TANM_MSG_SOUND)
-        return b->qualify_exact_sound&&b->qualify_exact_sound(b->ctx,b->body,origin,data);
+        return !*data || (b->qualify_exact_sound&&b->qualify_exact_sound(b->ctx,b->body,origin,data));
     if(marvel_original_exact_basic_noop(kind,custom))return true;
     if(kind!=TANM_MSG_MARVEL_CUSTOM||!b->qualify_custom||!b->deliver_custom)return false;
     MarvelTypedAnimationValue v;

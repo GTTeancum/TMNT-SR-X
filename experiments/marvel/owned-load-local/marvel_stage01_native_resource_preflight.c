@@ -4,19 +4,42 @@
 typedef struct { unsigned w,h,fmt; } Sheet;
 typedef struct {
     const char *path;
-    unsigned version, clips, frames, sheets, rows, messages;
-    Sheet expected[3];
+    unsigned version, clips, frames, sheets, rows, messages, groups;
+    Sheet expected[5];
 } SourceReceipt;
 /* Independently verified canonical original conversion receipts. These
  * are acceptance guards, not alternate lookup paths or fallback assets. */
 static const SourceReceipt receipts[MARVEL_NATIVE_RESOURCE_SET_COUNT]={
- {"anim/Animations/Players/Nova/Nova.anm",4,49,420,3,9,42,{{1024,1024,7},{1024,1024,7},{1024,256,7}}},
- {"anim/Animations/Players/Spiderman/Spiderman.anm",4,47,312,1,10,65,{{1024,1024,7}}},
- {"anim/Animations/Shadow/Shadow.anm",3,5,5,1,0,0,{{256,32,10}}},
- {"anim/Animations/HUD/Special/Special.anm",3,2,2,1,0,0,{{32,32,10}}},
- {"anim/Animations/HUD/Players/Players.anm",3,40,88,1,0,0,{{1024,32,7}}},
- {"anim/Animations/FX/Swap/Swap.anm",3,2,20,2,0,0,{{1024,64,10},{256,256,10}}},
- {"anim/Animations/Players/Spiderman/WebPull/WebPull.anm",3,3,10,1,0,0,{{64,64,10}}}
+ {"anim/Animations/Players/Nova/Nova.anm",4,49,420,3,9,42,1,{{1024,1024,7},{1024,1024,7},{1024,256,7}}},
+ {"anim/Animations/Players/Spiderman/Spiderman.anm",4,47,312,1,10,65,1,{{1024,1024,7}}},
+ {"anim/Animations/Shadow/Shadow.anm",3,5,5,1,0,0,1,{{256,32,10}}},
+ {"anim/Animations/HUD/Special/Special.anm",3,2,2,1,0,0,1,{{32,32,10}}},
+ {"anim/Animations/HUD/Players/Players.anm",3,40,88,1,0,0,1,{{1024,32,7}}},
+ {"anim/Animations/FX/Swap/Swap.anm",3,2,20,2,0,0,1,{{1024,64,10},{256,256,10}}},
+ {"anim/Animations/Players/Spiderman/WebPull/WebPull.anm",3,3,10,1,0,0,1,{{64,64,10}}},
+#ifdef MARVEL_ROOM_RESOURCE_GATE_BUILD
+ {"anim/Animations/BG/Stage01/Stage01.anm",3,6,125,1,0,0,1,{{1024,1024,7}}},
+ {"anim/Animations/Enemies/Bug/Bug.anm",4,68,785,5,0,50,3,{{1024,1024,7},{1024,1024,7},{256,512,7},{1024,512,7},{1024,32,7}}},
+ {"anim/Animations/Bosses/Beetle/Beetle.anm",4,30,268,2,0,19,1,{{1024,1024,7},{1024,1024,7}}},
+ {"anim/Animations/Cutscene/Stage01Taxi/Stage01Taxi.anm",3,2,2,1,0,0,1,{{512,128,7}}},
+ {"anim/Animations/Cutscene/Stage01BankWindows/Stage01BankWindows.anm",3,3,141,2,0,0,1,{{1024,512,7},{1024,128,7}}},
+ {"anim/Animations/Enemies/BugFlying/BugFlyingRank01.anm",4,33,404,4,0,37,2,{{1024,1024,7},{1024,512,7},{256,32,7},{256,256,10}}},
+ {"anim/Animations/Cutscene/Stage01Swarm/Stage01Swarm.anm",3,2,32,3,0,0,1,{{1024,1024,10},{1024,1024,10},{1024,128,10}}},
+ {"anim/Animations/Spawn/Egg/Egg.anm",4,4,54,2,0,5,1,{{1024,64,10},{1024,128,10}}},
+ {"anim/Animations/Cutscene/Stage01BankDoor/Stage01BankDoor.anm",3,2,100,1,0,0,1,{{128,128,10}}},
+ {"anim/Animations/Cutscene/ParasiteSlug/ParasiteSlug.anm",3,14,128,1,0,0,1,{{1024,64,10}}},
+ {"anim/Animations/Particles/Stage1Newspaper/Stage1Newspaper.anm",4,3,34,1,0,1,1,{{256,64,10}}},
+ {"anim/Animations/BG/Stage01/NPCMan/NPCMan.anm",3,2,12,1,4,0,1,{{512,64,7}}},
+ {"anim/Animations/BG/Stage01/NPCWoman/NPCWoman.anm",3,2,12,1,4,0,1,{{512,64,7}}},
+ {"anim/Animations/BG/Stage01/NPCKid/NPCKid.anm",3,2,12,1,3,0,1,{{512,64,7}}},
+ {"anim/Animations/BG/Stage01/NPCOldMan/NPCOldMan.anm",3,2,12,1,3,0,1,{{512,128,7}}},
+ {"anim/Animations/BG/Stage01/NPCGranny/NPCGranny.anm",3,2,12,1,3,0,1,{{512,64,7}}},
+ {"anim/Animations/Enemies/Bug/BugRank01.anm",4,68,785,5,0,50,3,{{1024,1024,7},{1024,1024,7},{1024,64,7},{256,512,7},{1024,512,7}}},
+ {"anim/Animations/Enemies/BugRanged/BugRangedRank01.anm",4,47,510,4,0,53,3,{{1024,1024,7},{1024,128,7},{512,512,7},{512,512,7}}},
+ {"anim/Animations/Enemies/BugShield/BugShieldRank01.anm",4,19,148,2,0,13,1,{{1024,1024,7},{1024,128,7}}},
+ {"anim/Animations/Enemies/SwarmerBiter/SwarmerBiter.anm",4,8,65,1,0,5,1,{{1024,128,7}}},
+ {"anim/Animations/Enemies/BugCarrier/BugCarrier.anm",4,7,36,1,0,3,1,{{1024,128,7}}},
+#endif
 };
 
 static bool qualify(const AnimSet *set,const SourceReceipt *r,MarvelNativeResourceObservation *out)
@@ -27,7 +50,7 @@ static bool qualify(const AnimSet *set,const SourceReceipt *r,MarvelNativeResour
         set->hdr->version!=r->version || set->hdr->animCount!=r->clips ||
         set->hdr->frameCount!=r->frames || set->hdr->sheetCount!=r->sheets ||
         set->hdr->paletteRows!=r->rows || set->hdr->msgCount!=r->messages ||
-        set->hdr->variantCount!=1 || set->hdr->paletteGroups!=1 || set->paletteRow!=0)
+        set->hdr->variantCount!=1 || set->hdr->paletteGroups!=r->groups || set->paletteRow!=0)
         return false;
     if (r->version==TANM_MARVEL_VERSION && (!set->marvelClipMeta || (r->messages&&!set->marvelMsgMeta)))
         return false;
@@ -43,7 +66,7 @@ static bool qualify(const AnimSet *set,const SourceReceipt *r,MarvelNativeResour
         if (e->fmt==GPU_L4) bytes=(size_t)e->w*e->h/2u;
         if (!tex->data || !bytes || tex->width!=e->w || tex->height!=e->h ||
             (unsigned)tex->fmt!=e->fmt || tex->size!=bytes || !source ||
-            strncmp(source,"anim/Animations/",16)!=0 || set->sheetGroups[i]!=0 ||
+            strncmp(source,"anim/Animations/",16)!=0 || (set->sheetGroups[i]!=TANM_DIRECT && set->sheetGroups[i]>=r->groups) ||
             bytes>UINT32_MAX-v.texture_bytes) return false;
         v.texture_bytes+=(uint32_t)bytes;
     }
@@ -74,7 +97,7 @@ static bool qualify(const AnimSet *set,const SourceReceipt *r,MarvelNativeResour
     return true;
 }
 
-void marvel_stage01_native_resource_retire(MarvelStage01NativeResourceProof *p)
+void marvel_stage01_native_resource_retire(MarvelStage01NativeResourcePreflightProof *p)
 {
     if (!p) return;
     for (unsigned i=0;i<MARVEL_NATIVE_RESOURCE_SET_COUNT;++i) {
@@ -86,7 +109,7 @@ void marvel_stage01_native_resource_retire(MarvelStage01NativeResourceProof *p)
     p->admitted=false;
 }
 
-bool marvel_stage01_native_resource_preflight(MarvelStage01NativeResourceProof *p)
+bool marvel_stage01_native_resource_preflight(MarvelStage01NativeResourcePreflightProof *p)
 {
     if (!p || p->loaded_sets || p->admitted) return false;
     p->failed_set=UINT32_MAX;

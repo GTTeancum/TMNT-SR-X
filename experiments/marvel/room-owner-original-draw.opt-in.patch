@@ -1,0 +1,72 @@
+# Apply after round5 source SoundTrigger owner; real source visual callbacks from Wave retained adapter.
+--- a/experiments/marvel/marvel_stage01_room_owner.h
++++ b/experiments/marvel/marvel_stage01_room_owner.h
+@@ -75,6 +75,13 @@
+      * consume them, including actual source settings/shadow/FX/audio.
+      * No stock fixed path or temporary substitute. */
+     bool (*prepare_original_resources)(void *, MarvelStage01RoomOwner *);
++    /* Actual Wave source-owned draw adapter, after source/lifetime join
++     * receipt is committed and before first original OnInit/Reset. Must
++     * bind canonical Basic view/blob/message/flat path and source ordinal
++     * for all real placed actors; no stock stage matching fallback. */
++    bool (*bind_original_actor_visual)(void *,MarvelStage01RoomOwner *,size_t,const LvlObject *,SceneObject *);
++    bool (*finish_original_draw)(void *,MarvelStage01RoomOwner *);
++
+     /* A reached stock-equivalent native constructor must be a real
+      * implementation of this original role, not just name/kind/position. */
+     bool (*qualify_native_actor)(void *, const MarvelStage01RoomOwner *,
+@@ -195,6 +202,10 @@
+     bool (*original_base_init)(void *,struct MarvelStage01NativeSceneRole *),void *);
+ bool marvel_stage01_room_init_sound_trigger(MarvelStage01RoomOwner *,MarvelSceneIdentity,
+     bool (*original_base_init)(void *,SceneObject *),void *);
++/* Exact reached native receipt for Wave's draw-owner verify_actor_join
++ * callback. Context is real retained RoomOwner; actual row pointer MUST
++ * be the original admitted decoded Level row. */
++bool marvel_stage01_room_verify_actor_join(void *,const Scene *,size_t,const LvlObject *,const SceneObject *);
+ bool marvel_stage01_room_resolve_intro(MarvelStage01RoomOwner *);
+ bool marvel_stage01_room_reset_camera_queue(MarvelStage01RoomOwner *, CameraObject *);
+ 
+--- a/experiments/marvel/marvel_stage01_room_owner.c
++++ b/experiments/marvel/marvel_stage01_room_owner.c
+@@ -373,6 +373,7 @@
+         p->membership.scene || !source_plan(plan) || !ops || !s ||
+         !ops->read_stage_selection || !ops->read_original_launch_ready ||
+         !ops->qualify_native_level || !ops->prepare_original_resources || !ops->qualify_native_actor ||
++        !ops->bind_original_actor_visual || !ops->finish_original_draw ||
+         !ops->read_scene_identity || !ops->read_active_scene ||
+         !ops->prepare_typed_actors || !ops->reset_original_camera ||
+         !ops->run_original_room_lifecycle || !ops->publish_original_room ||
+@@ -620,6 +621,7 @@
+         return reject(p);
+     p->storage.receipts[j->emitted_index]=(MarvelStage01ActorReceipt){id,row};
+     ++p->receipt_count;
++    if(!p->ops->bind_original_actor_visual(p->ops->ctx,p,j->emitted_index,row,actual))return reject(p);
+     if (j->source_ordinal==p->plan->intro_block_source)
+         p->intro_block_id=id;
+     if (j->source_ordinal==p->plan->intro_source) {
+@@ -634,6 +636,17 @@
+     }
+     return true;
+ }
++bool marvel_stage01_room_verify_actor_join(void *opaque,const Scene *scene,size_t emitted,
++    const LvlObject *row,const SceneObject *actor)
++{
++    MarvelStage01RoomOwner *p=opaque;SceneObject *current=NULL;
++    if(!p||p->failed||p->scene!=scene||!scene||!row||!actor||emitted>=p->plan->join_count||
++       emitted>=p->storage.receipt_capacity||
++       p->phase<MARVEL_STAGE01_ROOM_STAGED||p->phase>MARVEL_STAGE01_ROOM_PUBLISHED)return false;
++    const MarvelStage01ActorReceipt *r=p->storage.receipts+emitted;
++    return r->admitted_row==row&&r->actor_id&&native_member(p,r->actor_id,&current)&&
++        current==actor&&actor->kind==p->plan->joins[emitted].native_kind;
++}
+ static bool camera_reset(void *opaque,CameraObject *camera,Scene *scene)
+ {
+     MarvelStage01RoomOwner *p=opaque;
+@@ -691,6 +704,7 @@
+         return reject(p);
+     if(!marvel_stage01_bind_sound_scene(p->storage.sound_scene,scene,&p->identities,p->storage.sound_ops))
+         return reject(p);
++    if(!p->ops->finish_original_draw(p->ops->ctx,p)||!all_live(p))return reject(p);
+     p->phase=MARVEL_STAGE01_ROOM_FACTORY_BOUND;
+     if (!p->ops->prepare_typed_actors(p->ops->ctx,p,&p->intro_driver) ||
+         p->intro_driver.scene!=p->scene || p->intro_driver.controller!=p->intro ||

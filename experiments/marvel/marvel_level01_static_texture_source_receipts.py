@@ -90,12 +90,12 @@ def _ordinary_raw_deflate(path):
         raise ValueError("incomplete or unbounded raw DEFLATE member")
     return data
 
-def _scene(data):
+def _scene(data, *, retain_metadata=False):
     r = Reader(data)
     r.expect(PREFIX + "Scene2dReadWriter")
-    r.take(4)  # scene background RGBA
+    background = tuple(r.take(4))
     base = r.text()
-    r.i32()  # camera type
+    camera_type = r.i32()
     records = []
     for _ in range(r.count()):
         r.expect(WRAPPER)
@@ -118,18 +118,21 @@ def _scene(data):
         members = tuple(r.guid() for _ in range(r.count()))
         name = r.text()
         groups.append(SceneGroup(difficulty, members, name, r.i32()))
-    r.text()  # HUD
-    r.text()  # music
-    r.text()  # music intro
-    r.f32()
-    r.f32()
+    hud = r.text()
+    music = r.text()
+    music_intro = r.text()
+    offset = (r.f32(),r.f32())
     playfield = r.text()
-    r.flag()
+    spawner = r.flag()
     r.end()
     guids = tuple(row.guid for row in records)
     if len(set(guids)) != len(guids) or any(not any(key) for key in guids):
         raise ValueError("ambiguous authored occurrence identity")
-    return base, playfield, tuple(records), tuple(groups)
+    result=(base, playfield, tuple(records), tuple(groups))
+    if retain_metadata:
+        return result+(dict(background=background,camera_type=camera_type,hud=hud,music=music,
+            music_intro=music_intro,offset=offset,spawner=spawner),)
+    return result
 
 def _texture_receipt(row, extent_for_key):
     p = Reader(row.payload)

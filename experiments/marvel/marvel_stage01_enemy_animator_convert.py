@@ -13,7 +13,7 @@ KEYS=("Animations/Enemies/Bug/BugRank01",
       "Animations/Enemies/SwarmerBiter/SwarmerBiter",
       "Animations/Enemies/BugCarrier/BugCarrier")
 
-def convert(root,dest,receipt,host_reader,writer_tools,stock_tools,typed_helpers):
+def convert(root,dest,receipt,host_reader,writer_tools,stock_tools,typed_helpers,*,keys=KEYS):
     for d in (stock_tools,writer_tools,typed_helpers):
         sys.path.insert(0,str(Path(d).resolve()))
     from pack_anims import pack_set
@@ -29,7 +29,7 @@ def convert(root,dest,receipt,host_reader,writer_tools,stock_tools,typed_helpers
             raise ValueError("incomplete exact original texture stream")
         a=load_texture(str(path));return a.shape[1],a.shape[0]
     rows={}
-    for key in KEYS:
+    for key in keys:
         doc=complete_marvel_animator_inputs(root,key,extent)
         native="anim/"+key+".anm"
         (dest/native).parent.mkdir(parents=True,exist_ok=True)

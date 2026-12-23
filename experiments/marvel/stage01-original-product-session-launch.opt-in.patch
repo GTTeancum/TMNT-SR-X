@@ -1,0 +1,221 @@
+--- a/source/viewers.h
++++ b/source/viewers.h
+@@ -2,6 +2,7 @@
+ #pragma once
+ #include <citro2d.h>
+ #include <tmnx-local-party.h>
++#include "combat.h"
+ 
+ void animViewerRun(C3D_RenderTarget* top);
+ void stageViewerRun(C3D_RenderTarget* top);
+@@ -97,6 +98,47 @@
+ bool gameRunPartyWithLevelAdmission(C3D_RenderTarget*, const char*, int, int, GameStory*,
+     const TmnxLocalParty*, bool (*)(void*, const char*, const void*, size_t), void*,
+     const GameRunProductLevelHooks*);
++/* Original Marvel only. Lease from the actual selected StageData/Story
++ * context, controller-selected participant and mounted typed AttackList.
++ * All IDs are from their current owners, not code-generated diagnostics.
++ * Retain the AttackList and original source backing until release. */
++typedef struct {
++    AttackList attacks;
++    uint64_t stage_data, catalog_generation, context, ticket;
++    uint64_t participant, attack_generation;
++    int difficulty, authored_stage_index;
++} GameRunProductLaunchView;
++typedef struct {
++    void* ctx;
++    bool (*acquire_original_launch)(void*, const GameStory*, GameRunProductLaunchView*);
++    bool (*still_owns_launch)(void*, const GameRunProductLaunchView*);
++    /* Join the exact room owner's reached selection receipt to this same
++     * retained StageData handle/generation and original entered context. */
++    bool (*qualify_room_selection)(void*, const void* roomOwner, const GameRunProductLaunchView*);
++    /* Actual product globals, graphics, audio and controller session Init.
++     * Failure unwinds via release_original_launch; no stock paths. */
++    bool (*prepare_original_session)(void*, C3D_RenderTarget*, const GameRunProductLaunchView*);
++    /* Exact authored typed camera row and the adopted native Stage camera
++     * position/identity, not a stock camera lookup/default coordinate. */
++    bool (*read_original_camera_seed)(void*, const GameRunProductLaunchView*,
++        const void* nativeStage, size_t nativeStageBytes, float* x, float* y);
++    /* Actual native typed participant/hero owner already selected by the
++     * original frontend. Bind the real player/session/HUD/input providers,
++     * without stock playerInit or preempting original Intro SpawnIn. */
++    bool (*bind_original_participants)(void*, const GameRunProductLaunchView*,
++        void* nativeLevel, struct Scene*);
++    /* Actual original context tick/render/input loop, only after the room
++     * owner publishes. A true return is the real session's result. */
++    bool (*run_original_session)(void*, C3D_RenderTarget*, const GameRunProductLaunchView*,
++        void* nativeLevel, struct Scene*, GameStory*);
++    /* Always after room revoke and native disposal. Idempotent even if
++     * acquire/prepare refused after partial source-owner setup. */
++    void (*release_original_launch)(void*, GameRunProductLaunchView*);
++} GameRunProductSessionOps;
++bool gameRunProductWithLevelAdmission(C3D_RenderTarget*, GameStory*,
++    bool (*)(void*, const char*, const void*, size_t), void*,
++    const GameRunProductLevelHooks*, const GameRunProductSessionOps*);
++
+ // The How To Play (GameSettings.GameContextHowToPlay: its scene with its HowToPlay HUD) on that difficulty, story
+ // mode's (every sequence) or the arcade's, until its sequences are over or it's skipped (START held a second), then a
+ // second's black with the music fading out (Exit's switch to the character select). False if the app is closing.
+--- a/source/game.c
++++ b/source/game.c
+@@ -5456,6 +5456,149 @@
+ 	    room->context, room->level, room->levelBytes, room->room, path, data, size);
+ }
+ 
++/* The actual product Stage.Load path shares the existing native readers,
++ * extent admission, scene/level constructors and typed lifecycle. Unlike
++ * the legacy game loop, it never consults TMNT CharacterInfo/AttackList
++ * files, default hero, fixed fonts/HUD/audio or story intro. It cannot run
++ * without the original live source session and room owner. */
++bool gameRunProductWithLevelAdmission(C3D_RenderTarget* top, GameStory* story,
++    bool (*admitLevel)(void*, const char*, const void*, size_t), void* admitCtx,
++    const GameRunProductLevelHooks* lifecycle,const GameRunProductSessionOps* session)
++{
++    static bool in_product;
++    if (in_product || gRoomsLoaded || gLevel.blob || !top || !story || story->intro ||
++        !admitLevel || !lifecycle || !lifecycle->revoke ||
++        !lifecycle->require_stage_room || !lifecycle->select_stage_path ||
++        !lifecycle->select_level_keys || !lifecycle->admit_stage_room ||
++        !lifecycle->prepare_adopted_room || !lifecycle->prepare_product_resources ||
++        !lifecycle->admit_camera_actor || !lifecycle->admit_factory_actor ||
++        !lifecycle->construct_original_actor || !lifecycle->prepare_level_actors ||
++        !lifecycle->run_original_room_lifecycle || !lifecycle->publish_adopted ||
++        !session || !session->acquire_original_launch || !session->still_owns_launch ||
++        !session->qualify_room_selection || !session->prepare_original_session || !session->read_original_camera_seed ||
++        !session->bind_original_participants || !session->run_original_session ||
++        !session->release_original_launch)
++        return false;
++    in_product=true;
++    GameRunProductLaunchView launch={0};
++    void* blob=NULL;
++    size_t bytes=0,stageBytes=0;
++    bool decode=false,stageRead=false,success=false,selectionAttempted=false;
++    bool copiesChanged=false,globalsChanged=false;
++    const bool oldStory=gStory,oldLoading=gContextLoading;
++    const int oldDifficulty=gDifficulty;
++    const __typeof__(gContextSkips) oldSkips=gContextSkips;
++    const __typeof__(gPickupStoryFound) oldFound=gPickupStoryFound;
++    const __typeof__(gPickupStoryFind) oldFind=gPickupStoryFind;
++    const char* stagePath=NULL;
++    const char* failure=NULL;
++    char baseKey[96]="",selectedKey[104]="";
++    Stage* stage=&gStages[0];
++    Scene* scene=&gScenes[0];
++    if (!session->acquire_original_launch(session->ctx,story,&launch) ||
++        !launch.stage_data || !launch.catalog_generation || !launch.context || !launch.ticket ||
++        !launch.participant || !launch.attack_generation || !launch.attacks.attacks ||
++        launch.attacks.count<=0 || launch.difficulty<0 || launch.difficulty>2 ||
++        launch.authored_stage_index<=0 || story->stage!=launch.authored_stage_index ||
++        !session->still_owns_launch(session->ctx,&launch))
++        goto retire;
++    selectionAttempted=true;
++    if (!lifecycle->select_stage_path(admitCtx,story,&stagePath) || !stagePath || !stagePath[0] ||
++        !session->qualify_room_selection(session->ctx,admitCtx,&launch) ||
++        !lifecycle->select_level_keys(admitCtx,stagePath,true,baseKey,sizeof baseKey,
++            selectedKey,sizeof selectedKey) ||
++        !baseKey[0] || !memchr(baseKey,0,sizeof baseKey) ||
++        !selectedKey[0] || !memchr(selectedKey,0,sizeof selectedKey) ||
++        !session->still_owns_launch(session->ctx,&launch) ||
++        !session->prepare_original_session(session->ctx,top,&launch) ||
++        !session->still_owns_launch(session->ctx,&launch))
++        goto retire;
++
++    /* Exact source package selection: no directory/name inference and no
++     * settings-only fallback. The genuine package owner verifies both reads. */
++    setLevelCopies("");
++    copiesChanged=true;
++    blob=readLevel(selectedKey,NULL);
++    bytes=blob?gReadLevelSize:0;
++    if (!blob || !productRoomTableBounded(blob,bytes) ||
++        ((const LvlHeader*)blob)->roomCount!=1 ||
++        !admitLevel(admitCtx,selectedKey,blob,bytes))
++        goto retire;
++    const LvlHeader* lh=blob;
++    const LvlRoom* room=(const LvlRoom*)((const uint8_t*)blob+lh->roomsOffset);
++    if (strcmp(room->stagePath,stagePath)!=0 || !session->still_owns_launch(session->ctx,&launch))
++        goto retire;
++    setLevelCopies(baseKey);
++    globalsChanged=true;
++    gStory=true;
++    gDifficulty=launch.difficulty;
++    story->ended=STORY_END_QUIT;
++    gPickupStoryFound=NULL;
++    gPickupStoryFind=NULL;
++    gContextLoading=true;
++    gContextSkips=0;
++    dataDecodeBegin();
++    decode=true;
++    ProductStageRead read={lifecycle,admitCtx,blob,bytes,0};
++    if (!stageLoadAdmittedWithExtent(stage,room->stagePath,productAdmitStage,&read,&stageBytes))
++        goto retire;
++    stageRead=true;
++    float x,y;
++    if (!stageBytes || !session->read_original_camera_seed(session->ctx,&launch,stage,stageBytes,&x,&y) ||
++        !isfinite(x) || !isfinite(y) || !session->still_owns_launch(session->ctx,&launch))
++        goto retire;
++    gMaps[0]=stageCollisionMap(stage);
++    cameraInit(&gCams[0],stage->path,stage->hdr->pathCount,
++        (float)(stage->hdr->hmWidth*stage->hdr->hmTileSize),
++        (float)(stage->hdr->hmHeight*stage->hdr->hmTileSize),x,y);
++    sceneInit(scene,&gCams[0],&gMaps[0],&launch.attacks);
++    gRoomsLoaded=1;
++    scene->difficulty=launch.difficulty;
++    scene->story=true;
++    /* Source owner supplies real room exits/pool binding. Never enable
++     * legacy gameSpawnPlayer or inferred TMNT party membership. */
++    if (!lifecycle->prepare_adopted_room(admitCtx,blob,bytes,0,room->stagePath,stage,stageBytes,scene) ||
++        !session->still_owns_launch(session->ctx,&launch) ||
++        !levelLoad(&gLevel,blob,true,gScenes,&launch.attacks,&failure,lifecycle,admitCtx) ||
++        gLevel.blob!=blob || (const void*)gLevel.lh!=blob || gLevel.roomCount!=1 ||
++        !session->still_owns_launch(session->ctx,&launch) ||
++        !session->bind_original_participants(session->ctx,&launch,&gLevel,scene) ||
++        !session->still_owns_launch(session->ctx,&launch))
++        goto retire;
++    dataDecodeEnd();
++    decode=false;
++    if (!lifecycle->publish_adopted(admitCtx,&gLevel,scene,blob,bytes) ||
++        !session->still_owns_launch(session->ctx,&launch))
++        goto retire;
++    success=session->run_original_session(session->ctx,top,&launch,&gLevel,scene,story);
++
++retire:
++    if (decode) dataDecodeEnd();
++    if (selectionAttempted) lifecycle->revoke(admitCtx);
++    if (gRoomsLoaded) freeRooms();
++    else if (stageRead) stageFree(stage);
++    if (gLevel.blob) {
++        const bool adopted=(gLevel.blob==blob);
++        levelFree(&gLevel);
++        freeSets(NULL,0,NULL);
++        if (adopted) blob=NULL;
++        memset(&gLevel,0,sizeof gLevel);
++    }
++    if (blob) linearFree(blob);
++    if (copiesChanged) setLevelCopies("");
++    if (globalsChanged) {
++        gContextLoading=oldLoading;
++        gContextSkips=oldSkips;
++        gStory=oldStory;
++        gDifficulty=oldDifficulty;
++        gPickupStoryFound=oldFound;
++        gPickupStoryFind=oldFind;
++    }
++    session->release_original_launch(session->ctx,&launch);
++    in_product=false;
++    return success;
++}
++
+ bool gameRunPartyWithLevelAdmission(C3D_RenderTarget* top, const char* animProject,
+                                     int palette, int difficulty, GameStory* story,
+                                     const TmnxLocalParty* party,
+@@ -5477,6 +5620,10 @@
+ 	    lifecycle->prepare_product_resources || lifecycle->admit_factory_actor ||
+ 	    lifecycle->construct_original_actor || lifecycle->prepare_level_actors ||
+ 	    lifecycle->run_original_room_lifecycle);
++	/* Product actors require the separate original source session owner.
++	 * Never allow the legacy caller to read stock characters.bin/attacks.bin. */
++	if (productActors)
++		return false;
+ 	if (productActors && (!lifecycle->prepare_adopted_room || !lifecycle->prepare_product_resources ||
+ 	    !lifecycle->admit_camera_actor ||
+ 	    !lifecycle->admit_factory_actor || !lifecycle->construct_original_actor ||

@@ -13,7 +13,8 @@ static MarvelStage01EnemyRefKind ref(const MarvelCookedRoleField*f)
     if(named(f,"Character","EquipmentAnimationSet"))return MARVEL_ENEMY_REF_EQUIPMENT_ANIMATOR;
     if(wire(f,"ParisSerializer.AnimationIDReadWriter"))return MARVEL_ENEMY_REF_CLIP;
     if(wire(f,"ParisSerializer.SoundIDReadWriter"))return MARVEL_ENEMY_REF_SOUND;
-    if(wire(f,"ParisSerializer.AttackIDReadWriter")||wire(f,"ParisSerializer.EnemyAttackIDReadWriter")||
+    if(wire(f,"ParisSerializer.EnemyAttackIDReadWriter"))return MARVEL_ENEMY_REF_LOCAL_ATTACK;
+    if(wire(f,"ParisSerializer.AttackIDReadWriter")||
        wire(f,"ParisSerializer.DerivedAttackIDReadWriter`1[[Paris.Game.Attacks.MeleeAttackStats, Game, Version=1.0.0.12208, Culture=neutral, PublicKeyToken=null]]")||
        wire(f,"ParisSerializer.DerivedAttackIDReadWriter`1[[Paris.Game.Attacks.EnemyAttackStats, Game, Version=1.0.0.12208, Culture=neutral, PublicKeyToken=null]]"))
         return MARVEL_ENEMY_REF_ATTACK;
@@ -67,4 +68,28 @@ bool marvel_stage01_enemy_input_lease_matches(const MarvelStage01EnemyInput*i,
     return ops->read_live_primary(ops->ctx,i,&q)&&q.resource_id&&q.retained_lease&&
       q.parse_generation&&same(i->animator_key,q.exact_key)&&
       ops->owns_reached_init_dependencies(ops->ctx,i,&q,lease);
+}
+
+MarvelStage01LocalAttackResult marvel_stage01_enemy_local_attack_source(
+    const MarvelStage01EnemyInput*i,const MarvelStage01EnemyField*ref,
+    MarvelStage01LocalAttack*out)
+{
+    if(!i||!ref||!out||!i->fields||!i->field_count||ref->dependency!=MARVEL_ENEMY_REF_LOCAL_ATTACK||
+       !wire(&ref->original,"ParisSerializer.EnemyAttackIDReadWriter")||
+       ref->original.kind!=MARVEL_ROLE_GUID||ref->original.width!=1)return MARVEL_ENEMY_LOCAL_INVALID;
+    bool belongs=false;
+    for(size_t n=0;n<i->field_count;n++)if(&i->fields[n]==ref){belongs=true;break;}
+    if(!belongs)return MARVEL_ENEMY_LOCAL_INVALID;
+    MarvelCookedGuid g=ref->original.value.guid[0],empty={0};
+    if(!memcmp(&g,&empty,sizeof g))return MARVEL_ENEMY_LOCAL_EMPTY;
+    const char*lists[]={"MeleeAttacks","RangedAttacks"};
+    for(size_t a=0;a<2;a++)for(size_t n=0;n<i->field_count;n++){
+        const MarvelCookedRoleField*f=&i->fields[n].original;
+        if(f->depth!=1||strcmp(f->list[0],lists[a])||!named(f,"EnemyAttackSettings","ID")||
+            f->kind!=MARVEL_ROLE_GUID||f->width!=1)continue;
+        if(!memcmp(&g,&f->value.guid[0],sizeof g)){
+            *out=(MarvelStage01LocalAttack){a==0,f->index[0],&i->fields[n]};return MARVEL_ENEMY_LOCAL_FOUND;
+        }
+    }
+    return MARVEL_ENEMY_LOCAL_MISSING;
 }

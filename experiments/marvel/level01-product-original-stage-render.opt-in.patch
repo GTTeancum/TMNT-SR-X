@@ -1,0 +1,113 @@
+diff --git a/source/game.c b/source/game.c
+--- a/source/game.c
++++ b/source/game.c
+@@ -5461,6 +5461,71 @@
+  * the legacy game loop, it never consults TMNT CharacterInfo/AttackList
+  * files, default hero, fixed fonts/HUD/audio or story intro. It cannot run
+  * without the original live source session and room owner. */
++/* Sole current published original product session; source owner retains launch/context.
++ * These pointers exist only for the duration of run_original_session. */
++static const GameRunProductLaunchView* gProductDrawLaunch;
++static const GameRunProductSessionOps* gProductDrawSession;
++static C3D_RenderTarget* gProductDrawTarget;
++
++static bool productOriginalDrawContext(C3D_RenderTarget* top,const GameRunProductLaunchView* launch,
++    void* nativeLevel,Scene* scene)
++{
++    return launch&&launch==gProductDrawLaunch&&gProductDrawSession&&top==gProductDrawTarget&&
++        nativeLevel==&gLevel&&scene==&gScenes[0]&&gRoomsLoaded==1&&gLevel.blob&&
++        scene->camera==&gCams[0]&&scene->map==&gMaps[0]&&
++        gProductDrawSession->still_owns_launch(gProductDrawSession->ctx,launch)&&
++        gStages[0].hdr&&scene->marvelOriginalSourceCount&&
++        scene->marvelOriginalSourceCount==gStages[0].marvelOriginalSourceCount;
++}
++
++bool gameProductSetOriginalContextLoading(C3D_RenderTarget* top,const GameRunProductLaunchView* launch,
++    void* nativeLevel,Scene* scene,bool sourceLoading)
++{
++    if(!productOriginalDrawContext(top,launch,nativeLevel,scene))return false;
++    /* Called only by the real source session at its actual loading transition. */
++    gContextLoading=sourceLoading;
++    return true;
++}
++
++bool gameProductDrawOriginalStageFrame(C3D_RenderTarget* top,const GameRunProductLaunchView* launch,
++    void* nativeLevel,Scene* scene,const GameRunProductOriginalDrawFrame* f)
++{
++    if(!f||!productOriginalDrawContext(top,launch,nativeLevel,scene)||
++       !isfinite(f->viewX)||!isfinite(f->viewY)||!isfinite(f->centerX)||!isfinite(f->centerY)||
++       !isfinite(scene->shakeOffsetX)||!isfinite(scene->shakeOffsetY)||
++       f->centerX!=scene->camera->x+CAMERA_FRAME_W/2.f||
++       f->centerY!=scene->camera->y+CAMERA_FRAME_H/2.f||
++       !f->verify_original_draw_actors||!f->draw_original_overlays)
++        return false;
++    Stage* st=&gStages[0];
++    /* No stock frontend/input/session loop here. Actual source provider has
++     * already ticked, projected the view, and retained original draw owners. */
++    animSetSheetEvictor(evictEffectSheet);
++    animNextFrame();
++    gViewX=f->viewX;
++    gPriorityDY=2.f*(float)st->hdr->playfieldH*(float)st->hdr->priorityCount;
++    int count=sceneActors(scene,gActors,STAGE_MAX_ACTORS);
++    if(count>=STAGE_MAX_ACTORS||!f->verify_original_draw_actors(f->ctx,launch,scene,st,gActors,(size_t)count))
++        return false;
++    for(int i=0;i<scene->objectCount;i++)if(scene->objects[i]->kind==OBJ_BASICANIM){
++        const BasicAnim* b=(const BasicAnim*)scene->objects[i];
++        if(!b->marvelVisualBound||b->marvelVisualFault||animatorMarvelMessageFault(&b->anim))
++            return false;
++    }
++    frameBegin2D();
++    stageSetStereo(0);
++    const uint8_t* bg=st->hdr->bgColor;
++    C2D_TargetClear(top,C2D_Color32(bg[0],bg[1],bg[2],bg[3]));
++    C2D_SceneBegin(top);
++    float drawX=f->viewX-scene->shakeOffsetX,drawY=f->viewY-scene->shakeOffsetY;
++    memcpy(st->backgroundColor,scene->backgroundOverlay.output,4);
++    memcpy(st->foregroundColor,scene->foregroundOverlay.output,4);
++    stageDraw(st,drawX,drawY,f->centerX,f->centerY,gActors,count);
++    bool overlays=f->draw_original_overlays(f->ctx,launch,scene,drawX,drawY);
++    C3D_FrameEnd(0);
++    return overlays&&productOriginalDrawContext(top,launch,nativeLevel,scene);
++}
++
+ bool gameRunProductWithLevelAdmission(C3D_RenderTarget* top, GameStory* story,
+     bool (*admitLevel)(void*, const char*, const void*, size_t), void* admitCtx,
+     const GameRunProductLevelHooks* lifecycle,const GameRunProductSessionOps* session)
+@@ -5570,7 +5635,11 @@
+     if (!lifecycle->publish_adopted(admitCtx,&gLevel,scene,blob,bytes) ||
+         !session->still_owns_launch(session->ctx,&launch))
+         goto retire;
++    gProductDrawLaunch=&launch;
++    gProductDrawSession=session;
++    gProductDrawTarget=top;
+     success=session->run_original_session(session->ctx,top,&launch,&gLevel,scene,story);
++    gProductDrawLaunch=NULL;gProductDrawSession=NULL;gProductDrawTarget=NULL;
+ 
+ retire:
+     if (decode) dataDecodeEnd();
+diff --git a/source/viewers.h b/source/viewers.h
+--- a/source/viewers.h
++++ b/source/viewers.h
+@@ -135,6 +135,22 @@
+      * acquire/prepare refused after partial source-owner setup. */
+     void (*release_original_launch)(void*, GameRunProductLaunchView*);
+ } GameRunProductSessionOps;
++/* Real source session's native stage render primitive. The source owner
++ * provides current source camera/view and verifies every actual gathered
++ * draw (including typed actor ownership) before the native draw. Its real
++ * HUD/cinematic overlay owner runs inside the same actual frame. */
++typedef struct {
++    void* ctx;
++    float viewX,viewY,centerX,centerY;
++    bool (*verify_original_draw_actors)(void*,const GameRunProductLaunchView*,const struct Scene*,
++        const void* nativeStage,const void* nativeStageActors,size_t actorCount);
++    bool (*draw_original_overlays)(void*,const GameRunProductLaunchView*,struct Scene*,float drawX,float drawY);
++} GameRunProductOriginalDrawFrame;
++bool gameProductSetOriginalContextLoading(C3D_RenderTarget*,const GameRunProductLaunchView*,void* nativeLevel,
++    struct Scene*,bool sourceLoading);
++bool gameProductDrawOriginalStageFrame(C3D_RenderTarget*,const GameRunProductLaunchView*,void* nativeLevel,
++    struct Scene*,const GameRunProductOriginalDrawFrame*);
++
+ bool gameRunProductWithLevelAdmission(C3D_RenderTarget*, GameStory*,
+     bool (*)(void*, const char*, const void*, size_t), void*,
+     const GameRunProductLevelHooks*, const GameRunProductSessionOps*);
