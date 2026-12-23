@@ -1,0 +1,99 @@
+--- a/xbox/src/runtime.c
++++ b/xbox/src/runtime.c
+@@ -9,6 +9,7 @@
+ #include <string.h>
+ #ifdef TMNX_LOCAL_COOP
+ #include "tmnx-pad-state.h"
++#include "tmnx-original-pad.h"
+ #endif
+ #ifdef TMNX_XBOX
+ #include <windows.h>
+@@ -57,6 +58,22 @@
+ #ifdef TMNX_LOCAL_COOP
+ static SDL_GameController *pads[TMNX_LOCAL_SEATS];
+ static TmnxPadBank padBank;
++/* Product source InputManager reads the same native scan. Raw previous
++ * and current reports remain associated with one actual XID attachment. */
++static TmnxOriginalPadSample originalPad[TMNX_LOCAL_SEATS];
++static uint64_t originalPadSerial,originalScanEpoch;
++static bool originalPadExhausted;
++static uint64_t originalPadNext(void)
++{
++ if(originalPadSerial==UINT64_MAX){originalPadExhausted=true;return 0;}
++ return ++originalPadSerial;
++}
++bool tmnxOriginalPadRead(unsigned seat,TmnxOriginalPadSample *out)
++{
++ if(!out||seat>=TMNX_LOCAL_SEATS||originalPadExhausted||!originalScanEpoch)return false;
++ *out=originalPad[seat];
++ return out->scan_epoch==originalScanEpoch&&(!out->attached||out->attachment_generation!=0);
++}
+ static aptHookCookie *hook;static u32 buttons,pressed;
+ #else
+ static SDL_GameController *ctl;static aptHookCookie *hook;static u32 buttons,pressed;
+@@ -156,6 +173,7 @@
+   if(SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(c))!=id){SDL_GameControllerClose(c);continue;}
+   pads[seat]=c;
+   tmnxPadAttach(&padBank,(unsigned)seat,id,port);
++  originalPad[seat]=(TmnxOriginalPadSample){.attachment_generation=originalPadNext(),.instance=id,.port=port,.attached=true};
+  }
+  SDL_UnlockJoysticks();
+ }
+@@ -193,10 +211,34 @@
+  return n;
+ }
+ #endif
++static TmnxOriginalPadRaw originalPadRaw(SDL_GameController *ctl)
++{
++ TmnxOriginalPadRaw raw={0};
++ if(!ctl)return raw;
++ /* Explicit native SDL physical reports; no stock key remap or inferred
++  * original game enum. Axes retained at actual native int16 precision. */
++ const SDL_GameControllerButton physical[]={SDL_CONTROLLER_BUTTON_A,SDL_CONTROLLER_BUTTON_B,
++  SDL_CONTROLLER_BUTTON_X,SDL_CONTROLLER_BUTTON_Y,SDL_CONTROLLER_BUTTON_START,SDL_CONTROLLER_BUTTON_BACK,
++  SDL_CONTROLLER_BUTTON_LEFTSHOULDER,SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
++  SDL_CONTROLLER_BUTTON_LEFTSTICK,SDL_CONTROLLER_BUTTON_RIGHTSTICK,SDL_CONTROLLER_BUTTON_GUIDE,
++  SDL_CONTROLLER_BUTTON_DPAD_UP,SDL_CONTROLLER_BUTTON_DPAD_DOWN,SDL_CONTROLLER_BUTTON_DPAD_LEFT,SDL_CONTROLLER_BUTTON_DPAD_RIGHT};
++ for(unsigned k=0;k<sizeof physical/sizeof *physical;k++)
++  if(SDL_GameControllerGetButton(ctl,physical[k]))raw.buttons|=1u<<k;
++ for(unsigned k=0;k<TMNX_ORIGINAL_PAD_AXES;k++)raw.axis[k]=SDL_GameControllerGetAxis(ctl,(SDL_GameControllerAxis)k);
++ return raw;
++}
+ void hidScanInput(void){events();checkpad();SDL_GameControllerUpdate();
++ if(originalScanEpoch==UINT64_MAX)originalPadExhausted=true;
++ else ++originalScanEpoch;
+  for(unsigned i=0;i<TMNX_LOCAL_SEATS;i++){
+-  if(!pads[i])continue;
++  TmnxOriginalPadSample *o=&originalPad[i];
++  o->previous=o->current;o->previous_attached=o->attached&&o->scan_epoch!=0;
++  o->scan_epoch=originalScanEpoch;
++  if(!pads[i]){o->attached=false;o->current=(TmnxOriginalPadRaw){0};continue;}
++  bool waiting=padBank.seat[i].waitNeutral;
+   u32 n;int x,y;readPad(pads[i],&n,&x,&y);tmnxPadUpdate(&padBank,i,n,x,y);
++  o->attached=true;
++  o->current=waiting?(TmnxOriginalPadRaw){0}:originalPadRaw(pads[i]);
+  }
+  const TmnxPadSample p=tmnxPadRead(0);
+  pad=(circlePosition){p.dx,p.dy};
+--- /dev/null
++++ b/xbox/include/tmnx-original-pad.h
+@@ -0,0 +1,19 @@
++#ifndef TMNX_ORIGINAL_PAD_H
++#define TMNX_ORIGINAL_PAD_H
++#include <stdbool.h>
++#include <stdint.h>
++enum { TMNX_ORIGINAL_PAD_AXES=6 };
++typedef struct {
++ uint32_t buttons; /* A B X Y Start Back LB RB LS RS Guide Dpad U D L R */
++ int16_t axis[TMNX_ORIGINAL_PAD_AXES]; /* SDL: LX LY RX RY LT RT */
++} TmnxOriginalPadRaw;
++typedef struct {
++ uint64_t attachment_generation,scan_epoch;
++ int32_t instance;
++ unsigned port;
++ TmnxOriginalPadRaw previous,current;
++ bool previous_attached,attached;
++} TmnxOriginalPadSample;
++/* Read one actual native HID scan. No read re-scans or changes input. */
++bool tmnxOriginalPadRead(unsigned seat,TmnxOriginalPadSample *);
++#endif
