@@ -1,7 +1,5 @@
-# Marvel work: approval before testing
+# Marvel work: source-faithful autonomous verification
 
-Ask the user and wait for explicit approval before running any software test or test build, including automated checks and emulator runs. This applies to the lead and to every delegated helper. Do not trigger a pipeline that runs any such activity without approval.
+As of December 23, 2026 at 12:37 a.m. ET, the project owner explicitly grants full approval for test builds, builds/links, automated checks, emulator runs, and related verification of the Marvel Xbox port. The coordinator and helpers should make executive technical decisions without requesting additional per-run approval. Use the existing Xbox toolchain and genuine original assets; distinguish compile, link, boot, actual file read, successful typed decode, native level mount/render, and movement in reports.
 
-Until approved, stick to static reverse engineering and writing and reviewing code without running it. An instruction to continue work, a scheduled wake, and a chat ping are not approvals. Follow the specific scope of any later approval.
-
-Every helper must read this file at the beginning of each turn, before starting any project task. If the file cannot be read, stop and tell the lead rather than assuming permission. Keep work in the cloud VM; never use the user's PC or Codex.
+Every helper must read this file at the beginning of each turn, before starting any project task. If the file cannot be read, stop and tell the lead. Keep work in the cloud VM; never use the user's PC or Codex. Keep source faithful to the original. Work on `dot-b/marvel-re`, avoid stock/main, keep source-only backups private, and never commit original assets, converted assets, binaries, or secrets. One coordinator makes serial nonforce backups; no DRM/protection work. Report progress and verification accurately at each quarter-hour ET.
