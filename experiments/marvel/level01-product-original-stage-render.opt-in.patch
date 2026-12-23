@@ -1,7 +1,7 @@
 diff --git a/source/game.c b/source/game.c
 --- a/source/game.c
 +++ b/source/game.c
-@@ -252,6 +252,7 @@
+@@ -253,6 +253,7 @@
  typedef struct {
  	char    path[96];
  	char    file[160]; // (where it was read from: setFilePath's)
@@ -9,7 +9,7 @@ diff --git a/source/game.c b/source/game.c
  	AnimSet set;
  	bool    ok;
  } DataSet;
-@@ -263,6 +264,7 @@
+@@ -264,6 +265,7 @@
  	bool           ok;
  } SheetSet;
  
@@ -17,7 +17,7 @@ diff --git a/source/game.c b/source/game.c
  static DataSet  gDataSets[MAX_DATA_SETS];
  static int      gDataSetCount;
  static SheetSet gSheetSets[MAX_SHEET_SETS];
-@@ -363,12 +365,30 @@
+@@ -364,12 +366,30 @@
  	snprintf(out, size, "%s", path);
  }
  
@@ -49,7 +49,7 @@ diff --git a/source/game.c b/source/game.c
  		if (slot < 0 && !gDataSets[i].path[0])
  			slot = i;
  	}
-@@ -377,9 +397,14 @@
+@@ -378,9 +398,14 @@
  	DataSet* d = &gDataSets[slot >= 0 ? slot : gDataSetCount++];
  	snprintf(d->path, sizeof(d->path), "%s", path);
  	setFilePath(path, d->file, sizeof(d->file));
@@ -64,7 +64,7 @@ diff --git a/source/game.c b/source/game.c
  	return d->ok ? &d->set : NULL;
  }
  
-@@ -5499,6 +5524,105 @@
+@@ -5521,6 +5546,170 @@
   * the legacy game loop, it never consults TMNT CharacterInfo/AttackList
   * files, default hero, fixed fonts/HUD/audio or story intro. It cannot run
   * without the original live source session and room owner. */
@@ -128,6 +128,70 @@ diff --git a/source/game.c b/source/game.c
 +    return true;
 +}
 +
++/* Real original Basic draw projection, deliberately separate from stock
++ * sceneActors (whose Enemy/Pickup/Spawner casts are not product-safe). */
++static bool productOriginalBasicDraw(const SceneObject* o,StageActor* a,bool* draw)
++{
++    const BasicAnim* b=(const BasicAnim*)o;
++    if(!b||!a||!draw||!b->marvelVisualBound||b->marvelVisualFault||
++       !b->data||!b->marvelLayerName||!b->anim.set||!b->marvelBodyView||
++       b->marvelBodyView->blob!=b->anim.set->blob||b->anim.anim<0||
++       animatorMarvelMessageFault(&b->anim)||!isfinite(b->alpha))return false;
++    *draw=false;
++    if(!b->anim.visible||(b->alpha<=0&&!b->data->hasShadow))return true;
++    if(!animLoadRequiredVariantClip(b->marvelBodyView,(unsigned)b->anim.anim,b->marvelVariant)||
++       !animRequiredVariantClipReady(b->marvelBodyView,(unsigned)b->anim.anim,b->marvelVariant))return false;
++    const float floor=b->marvelShadowFloor;
++    *a=(StageActor){.set=b->marvelBodyView,.frame=animatorFrame(&b->anim),.x=o->pos.x,.y=o->pos.y,.z=o->pos.z,
++        .flipX=o->flipped,.layer=b->marvelLayerName,.scale=b->scale,.colorFade=true,.variant=b->marvelVariant,
++        .marvelOriginalFlat=b->marvelFlatDraw,.marvelOriginalBasicColor=true,
++        .marvelDrawOffsetX=b->marvelAnimationOffset.x,.marvelDrawOffsetY=b->marvelAnimationOffset.y,
++        .marvelDrawOffsetZ=b->marvelAnimationOffset.z};
++    unsigned srcA=(unsigned)(fminf(fmaxf(b->alpha,0),1)*255.f+.5f);
++    float factor=(float)srcA/255.f;
++    a->marvelComposedColor=C2D_Color32((uint8_t)(b->marvelAnimRGBA[0]*factor),
++        (uint8_t)(b->marvelAnimRGBA[1]*factor),(uint8_t)(b->marvelAnimRGBA[2]*factor),(uint8_t)(srcA*factor));
++    a->hidden=srcA==0;
++    if(b->data->hasShadow){
++        if(!b->marvelShadowCurrent||!b->marvelBlobSet||
++           !animLoadRequiredVariantClip((AnimSet*)b->marvelBlobSet,b->marvelBlobClip,0))return false;
++        a->shadow=true;a->floorHeight=floor;
++        const float air=fmaxf(o->pos.z-fmaxf(floor,0),0);
++        a->shadowDX=b->marvelShadowPosition.x-o->pos.x;a->shadowDY=b->marvelShadowPosition.y-o->pos.y;
++        a->shadowBlobSet=b->marvelBlobSet;a->shadowBlobFrame=b->marvelBlobFrame;
++        a->shadowBlobScale=.75f+.25f*(1.f-fminf(air/80.f,1.f));
++    }
++    *draw=true;return true;
++}
++static bool productOriginalGather(const GameRunProductLaunchView*launch,const Scene*s,
++    const GameRunProductOriginalDrawFrame*f,StageActor*out,size_t max,size_t*count)
++{
++    size_t n=0;
++    for(int i=0;i<s->objectCount;i++){
++        const SceneObject*o=s->objects[i];
++        if(!o||o->index!=i)return false;
++        if(!o->active)continue;
++        if(n>=max)return false;
++        size_t written=0;
++        if(o->kind==OBJ_BASICANIM){
++            bool draw=false;
++            if(!productOriginalBasicDraw(o,out+n,&draw))return false;
++            written=draw?1u:0u;
++        }else if(!f->collect_original_other_actor(f->ctx,launch,s,o,out+n,max-n,&written)||
++            written>max-n||written>32767u)return false;
++        for(size_t k=0;k<written;k++){
++            StageActor*d=out+n+k;
++            if(!d->set||!d->set->hdr||d->frame>=d->set->hdr->frameCount||
++               d->variant>=d->set->hdr->variantCount)return false;
++            d->marvelActualObject=o;
++            d->marvelSourceOrdinalPlusOne=o->marvelSourceOrdinalPlusOne;
++            d->marvelSourceDrawSuborder=(uint16_t)(2*k+(d->marvelOriginalFlat?0:1));
++        }
++        n+=written;
++    }
++    *count=n;return true;
++}
++
 +bool gameProductDrawOriginalStageFrame(C3D_RenderTarget* top,const GameRunProductLaunchView* launch,
 +    void* nativeLevel,Scene* scene,const GameRunProductOriginalDrawFrame* f)
 +{
@@ -136,7 +200,7 @@ diff --git a/source/game.c b/source/game.c
 +       !isfinite(scene->shakeOffsetX)||!isfinite(scene->shakeOffsetY)||
 +       f->centerX!=scene->camera->x+CAMERA_FRAME_W/2.f||
 +       f->centerY!=scene->camera->y+CAMERA_FRAME_H/2.f||
-+       !f->verify_original_draw_actors||!f->draw_original_overlays)
++       !f->collect_original_other_actor||!f->verify_original_draw_actors||!f->draw_original_overlays)
 +        return false;
 +    Stage* st=&gStages[0];
 +    /* No stock frontend/input/session loop here. Actual source provider has
@@ -145,8 +209,9 @@ diff --git a/source/game.c b/source/game.c
 +    animNextFrame();
 +    gViewX=f->viewX;
 +    gPriorityDY=2.f*(float)st->hdr->playfieldH*(float)st->hdr->priorityCount;
-+    int count=sceneActors(scene,gActors,STAGE_MAX_ACTORS);
-+    if(count>=STAGE_MAX_ACTORS||!f->verify_original_draw_actors(f->ctx,launch,scene,st,gActors,(size_t)count))
++    size_t count=0;
++    if(!productOriginalGather(launch,scene,f,gActors,STAGE_MAX_ACTORS,&count)||
++       !f->verify_original_draw_actors(f->ctx,launch,scene,st,gActors,count))
 +        return false;
 +    for(int i=0;i<scene->objectCount;i++)if(scene->objects[i]->kind==OBJ_BASICANIM){
 +        const BasicAnim* b=(const BasicAnim*)scene->objects[i];
@@ -161,7 +226,7 @@ diff --git a/source/game.c b/source/game.c
 +    float drawX=f->viewX-scene->shakeOffsetX,drawY=f->viewY-scene->shakeOffsetY;
 +    memcpy(st->backgroundColor,scene->backgroundOverlay.output,4);
 +    memcpy(st->foregroundColor,scene->foregroundOverlay.output,4);
-+    stageDraw(st,drawX,drawY,f->centerX,f->centerY,gActors,count);
++    stageDraw(st,drawX,drawY,f->centerX,f->centerY,gActors,(int)count);
 +    bool overlays=f->draw_original_overlays(f->ctx,launch,scene,drawX,drawY);
 +    C3D_FrameEnd(0);
 +    return overlays&&productOriginalDrawContext(top,launch,nativeLevel,scene);
@@ -170,16 +235,7 @@ diff --git a/source/game.c b/source/game.c
  bool gameRunProductWithLevelAdmission(C3D_RenderTarget* top, GameStory* story,
      bool (*admitLevel)(void*, const char*, const void*, size_t), void* admitCtx,
      const GameRunProductLevelHooks* lifecycle,const GameRunProductSessionOps* session)
-@@ -5575,7 +5699,7 @@
-     const LvlRoom* room=(const LvlRoom*)((const uint8_t*)blob+lh->roomsOffset);
-     if (strcmp(room->stagePath,stagePath)!=0 || !session->still_owns_launch(session->ctx,&launch))
-         goto retire;
--    setLevelCopies(baseKey);
-+    setLevelCopies(""); /* exact canonical original resources; no stock aliases */
-     globalsChanged=true;
-     gStory=true;
-     gDifficulty=launch.difficulty;
-@@ -5604,6 +5728,8 @@
+@@ -5629,6 +5818,8 @@
      scene->story=true;
      /* Source owner supplies real room exits/pool binding. Never enable
       * legacy gameSpawnPlayer or inferred TMNT party membership. */
@@ -188,7 +244,7 @@ diff --git a/source/game.c b/source/game.c
      if (!lifecycle->prepare_adopted_room(admitCtx,blob,bytes,0,room->stagePath,stage,stageBytes,scene) ||
          !session->still_owns_launch(session->ctx,&launch) ||
          !levelLoadWithSettings(&gLevel,blob,true,gScenes,&launch.attacks,&failure,lifecycle,admitCtx,sourceSettings) ||
-@@ -5617,9 +5743,13 @@
+@@ -5642,9 +5833,13 @@
      if (!lifecycle->publish_adopted(admitCtx,&gLevel,scene,blob,bytes) ||
          !session->still_owns_launch(session->ctx,&launch))
          goto retire;
@@ -205,7 +261,7 @@ diff --git a/source/game.c b/source/game.c
 diff --git a/source/viewers.h b/source/viewers.h
 --- a/source/viewers.h
 +++ b/source/viewers.h
-@@ -142,6 +142,42 @@
+@@ -149,6 +149,47 @@
       * acquire/prepare refused after partial source-owner setup. */
      void (*release_original_launch)(void*, GameRunProductLaunchView*);
  } GameRunProductSessionOps;
@@ -216,6 +272,11 @@ diff --git a/source/viewers.h b/source/viewers.h
 +typedef struct {
 +    void* ctx;
 +    float viewX,viewY,centerX,centerY;
++    /* Mandatory source class collector: explicit zero rows for genuinely
++     * nonvisual active objects, exact native rows for original actor types.
++     * Never call a stock Enemy/Pickup/Spawner cast for source-owned actors. */
++    bool (*collect_original_other_actor)(void*,const GameRunProductLaunchView*,const struct Scene*,
++        const void* actualObject,void* actualStageActors,size_t capacity,size_t*written);
 +    bool (*verify_original_draw_actors)(void*,const GameRunProductLaunchView*,const struct Scene*,
 +        const void* nativeStage,const void* nativeStageActors,size_t actorCount);
 +    bool (*draw_original_overlays)(void*,const GameRunProductLaunchView*,struct Scene*,float drawX,float drawY);
@@ -245,6 +306,6 @@ diff --git a/source/viewers.h b/source/viewers.h
 +bool gameProductAcquireOriginalAnimationView(void* nativeLevel,struct Scene*,
 +    const GameRunProductOriginalAnimationRequest*,GameRunProductOriginalAnimationView*);
 +
- bool gameRunProductWithLevelAdmission(C3D_RenderTarget*, GameStory*,
-     bool (*)(void*, const char*, const void*, size_t), void*,
-     const GameRunProductLevelHooks*, const GameRunProductSessionOps*);
+ /* Native original product TLVL candidate file read for independent
+  * metadata/source qualification. Borrow only for synchronous visit;
+  * file is freed here, no Level/Scene construction or mount. */

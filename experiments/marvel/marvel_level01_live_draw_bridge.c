@@ -242,9 +242,20 @@ bool marvel_level01_bind_live_actor_visual(void*ctx,MarvelStage01RoomOwner*p,siz
 bool marvel_level01_finish_live_draw(void*ctx,MarvelStage01RoomOwner*p)
 {
     MarvelLevel01LiveDrawBridge*b=ctx;
-    if(!b||b->room!=p||!b->prepared||b->finished||!b->services.verify_other_actor_draw||
+    if(!b||b->room!=p||!b->prepared||b->finished||!b->services.collect_other_actor_draw||!b->services.verify_other_actor_draw||
        !marvel_level01_finish_original_draw(&b->owner))return false;
     b->finished=true;return true;
+}
+bool marvel_level01_collect_live_other_actor(void*ctx,const GameRunProductLaunchView*launch,const Scene*scene,
+    const void*object,void*output,size_t capacity,size_t*written)
+{
+    MarvelLevel01LiveDrawBridge*b=ctx;const SceneObject*a=object;
+    if(!b||!b->finished||!launch||!scene||b->room->phase!=MARVEL_STAGE01_ROOM_PUBLISHED||
+       scene!=b->room->scene||!a||!a->active||a->kind==OBJ_BASICANIM||a->index<0||
+       a->index>=scene->objectCount||scene->objects[a->index]!=a||!written||(!output&&capacity))return false;
+    *written=0;
+    return b->services.collect_other_actor_draw(b->services.ctx,b->room,a,output,capacity,written)&&
+        *written<=capacity;
 }
 bool marvel_level01_verify_live_draw_actors(void*ctx,const GameRunProductLaunchView*launch,const Scene*scene,
     const void*stage,const void*array,size_t count)

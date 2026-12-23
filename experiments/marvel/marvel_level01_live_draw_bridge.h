@@ -27,6 +27,7 @@ typedef struct {
     bool (*qualify_original_sound)(void*,const BasicAnim*,const char*);
     bool (*qualify_original_custom)(void*,const BasicAnim*,const AnimSet*,const MarvelTypedAnimationValue*);
     bool (*deliver_original_custom)(void*,BasicAnim*,const AnimSet*,const MarvelTypedAnimationValue*);
+    bool (*collect_other_actor_draw)(void*,const MarvelStage01RoomOwner*,const SceneObject*,StageActor*,size_t,size_t*);
     bool (*verify_other_actor_draw)(void*,const MarvelStage01RoomOwner*,const SceneObject*,const StageActor*);
 } MarvelLevel01LiveDrawServices;
 
@@ -63,6 +64,10 @@ bool marvel_level01_prepare_live_draw_bridge(MarvelLevel01LiveDrawBridge *,Marve
  * adapters; ctx is the real retained bridge (or caller forwards it). */
 bool marvel_level01_bind_live_actor_visual(void *,MarvelStage01RoomOwner *,size_t,const LvlObject *,SceneObject *);
 bool marvel_level01_finish_live_draw(void *,MarvelStage01RoomOwner *);
+/* Actual product frame collection uses source owners exclusively for all
+ * non-Basic classes; no stock sceneActors cast is allowed. */
+bool marvel_level01_collect_live_other_actor(void*,const GameRunProductLaunchView*,const Scene*,
+    const void*,void*,size_t,size_t*);
 /* Product session's actual native gathered draw-array verification. */
 bool marvel_level01_verify_live_draw_actors(void *,const GameRunProductLaunchView *,const Scene *,
     const void *actual_stage,const void *actual_actors,size_t actor_count);
