@@ -44,8 +44,12 @@ typedef struct MarvelParticleFXNative {
  LvlParticleFX data;
  LvlObject object;
  ParticleFX native;
- bool initialized;
+ bool shell_prepared,initialized;
 } MarvelParticleFXNative;
+/* Exact original physical class shell admitted inactive/not Initialized
+ * before source virtual Init. No project load, no native systems. */
+bool marvel_particle_fx_native_prepare_shell(MarvelParticleFXNative *,const MarvelParticleFXSource *,
+    const MarvelParticleFXOwnerOps *,bool pooled,const char *name);
 /* Actual detached native ParticleFX carrier + original two ordered
  * project Init visits, then actual Reset pending with zero emitters.
  * Does not append Scene, spawn particles, render, or claim stock Tick.

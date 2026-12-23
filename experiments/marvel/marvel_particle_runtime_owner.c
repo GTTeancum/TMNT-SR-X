@@ -77,6 +77,9 @@ bool marvel_particle_runtime_load_spawnbin(MarvelParticleRuntimeOwner*o,MarvelCo
    o->spawn_bin.count!=1||!keyeq(o->spawn_bin.defs[0].project_key,"Particles\\SpawnBin"))return false;
  o->has_spawn_bin=true;return true;
 }
+bool marvel_particle_runtime_prepare_direct_shell(MarvelParticleRuntimeOwner*o,const MarvelParticleFXSource*s,const char*name,MarvelParticleFXNative*out){
+ return o&&s&&s!=&o->spawn_bin&&actor_source(o,s)&&marvel_particle_fx_native_prepare_shell(out,s,&o->actor_ops,false,name);
+}
 bool marvel_particle_runtime_init_direct(MarvelParticleRuntimeOwner*o,const MarvelParticleFXSource*s,
  const char*name,Scene*scene,MarvelParticleFXNative*out){
  if(!o||!s||s==&o->spawn_bin||!scene||!actor_source(o,s)||!marvel_particle_fx_native_init(out,s,&o->actor_ops,false,name,scene))return false;

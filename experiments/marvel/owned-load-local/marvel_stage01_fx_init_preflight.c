@@ -29,7 +29,11 @@ bool marvel_stage01_fx_init_preflight(MarvelStage01FXInitPreflight *p,
         return false;
     p->step=1;
     size_t bundle_size=0;
+#ifdef MARVEL_CHARACTER_FX_GATE_BUILD
+    const void *bundle=dataReadFile("manifest/CommonFX.mfxb",&bundle_size);
+#else
     const void *bundle=dataReadFile("manifest/AttackFX.mfxb",&bundle_size);
+#endif
     if(!bundle || !bundle_size) return false;
     p->receipt=(MarvelCookedBytes){bundle,bundle_size};
     for(unsigned i=0;i<3;++i) {
@@ -87,5 +91,49 @@ bool marvel_stage01_fx_init_preflight(MarvelStage01FXInitPreflight *p,
     }
     p->init_live=p->detached_bodies==48;
     if(p->init_live)p->step=11;
+#ifdef MARVEL_CHARACTER_FX_GATE_BUILD
+    /* Exact independent original Character.Init HealthRegen pool leaf.
+     * No selected Character/Player body or gameplay context is created. */
+    static const uint8_t heal_key[]="FX\\HealthRegen";
+    const MarvelCookedBytes key={heal_key,sizeof heal_key-1u};
+    if(!p->init_live)return false;
+    p->character_step=1;
+    if(!original("Actor2d/FX/HealthRegen",p->actor_storage[3],sizeof p->actor_storage[3],stream,window,path,path_capacity,p->actor+3)||
+       !original("Animations/FX/Status/Regen/Regen",p->animator_storage[3],sizeof p->animator_storage[3],stream,window,path,path_capacity,p->animator+3))
+        return false;
+    p->character_step=2;
+    if(!marvel_attack_fx_runtime_load(p->runtime,key,p->actor[3],p->animator[3]))return false;
+    dataDecodeFinish();
+    p->character_step=3;
+    if(!marvel_attack_fx_runtime_add_character_pool(p->runtime,key,5,true))return false;
+    const MarvelStage01AttackFXPool *pool=p->runtime->registered[3];
+    if(!pool||!pool->members||!pool->bodies||!pool->pool_generation||!pool->persistent)return false;
+    const uint64_t before=pool->pool_generation;
+    /* Repeat actual original AddPool semantics, verify identical retained
+     * pool generation and native body addresses. Not a second hero Init. */
+    SceneObject *first=pool->members[0];
+    if(!marvel_attack_fx_runtime_add_character_pool(p->runtime,key,5,true)||
+       !marvel_attack_fx_runtime_owns_character_pool(p->runtime,key,5,true)||
+       p->runtime->registered_count!=4||p->runtime->registered[3]!=pool||
+       pool->pool_generation!=before||pool->members[0]!=first||
+       p->runtime->add_visits!=43||p->runtime->character_add_visits!=2)
+        return false;
+    p->character_registered=(uint32_t)p->runtime->registered_count;
+    p->character_add_visits=(uint32_t)p->runtime->character_add_visits;
+    for(unsigned i=0;i<5;++i) {
+        const SceneObject *obj=pool->members[i];
+        const MarvelAttackFXRuntimeBody *body=&p->runtime->body[3][i];
+        if(!obj||obj!=&pool->bodies[i].obj||!obj->initialized||!obj->pooled||
+           obj->active||!obj->disposed||body->fx!=pool->bodies+i||
+           !body->source_bound||!body->base.initialized) return false;
+        for(unsigned a=0;a<4;++a)for(unsigned b=0;b<(a==3?i:16u);++b)
+            if(p->runtime->registered[a]->members[b]==obj)return false;
+        ++p->character_bodies;
+    }
+    p->character_pool_live=marvel_attack_fx_runtime_still_live(p->runtime)&&p->character_bodies==5;
+    if(p->character_pool_live)p->character_step=4;
+    return p->character_pool_live;
+#else
     return p->init_live;
+#endif
 }

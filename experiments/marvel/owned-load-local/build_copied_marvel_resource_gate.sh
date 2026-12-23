@@ -33,6 +33,11 @@ if [[ ${MARVEL_PRODUCT_LEVEL_METADATA_GATE:-0} == 1 ]]; then
   [[ ${MARVEL_STATIC_ART_DRAW_GATE:-0} == 1 ]] || { echo "Product TLVL metadata gate requires native static art mode" >&2; exit 2; }
   build="$exp/build-tlvl-gate"
 fi
+if [[ ${MARVEL_CHARACTER_FX_GATE:-0} == 1 ]]; then
+  [[ ${MARVEL_PRODUCT_LEVEL_METADATA_GATE:-0} == 1 ]] || {
+    echo "Character FX gate requires retained native paired metadata diagnostic" >&2; exit 2; }
+  build="$exp/build-character-fx-gate"
+fi
 mkdir -p "$build"
 TMPDIR="$build" python3 "$x/tools/prepare.py" --root "$root" --stage "$build/stage" --local-coop
 grep -Fxq 'TMNT-RS-X staged engine local co-op' "$build/stage/.tmnt-xbox-stage"
@@ -116,6 +121,7 @@ fi
 if [[ ${MARVEL_FX_INIT_GATE:-0} == 1 ]]; then flags+=(-DMARVEL_FX_INIT_GATE_BUILD); fi
 if [[ ${MARVEL_STATIC_ART_DRAW_GATE:-0} == 1 ]]; then flags+=(-DMARVEL_STATIC_ART_DRAW_GATE_BUILD); fi
 if [[ ${MARVEL_PRODUCT_LEVEL_METADATA_GATE:-0} == 1 ]]; then flags+=(-DMARVEL_PRODUCT_LEVEL_METADATA_GATE_BUILD); fi
+if [[ ${MARVEL_CHARACTER_FX_GATE:-0} == 1 ]]; then flags+=(-DMARVEL_CHARACTER_FX_GATE_BUILD); fi
 coop_usb_include=()
 if grep -Fxq 'TMNT-RS-X staged engine local co-op' "$stage/.tmnt-xbox-stage"; then
   flags+=(-DTMNX_LOCAL_COOP)

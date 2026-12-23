@@ -99,7 +99,12 @@ static uint8_t render_priorities_bytes[8192];
 #ifdef MARVEL_PRODUCT_LEVEL_METADATA_GATE_BUILD
 static MarvelStage01LevelMetadataPreflight level_metadata;
 #define LEVEL_BASE (ART_BASE+20u)
+#ifdef MARVEL_CHARACTER_FX_GATE_BUILD
+#define CHAR_FX_BASE (LEVEL_BASE+22u)
+volatile uint32_t marvel_smoke_record[CHAR_FX_BASE+8u];
+#else
 volatile uint32_t marvel_smoke_record[LEVEL_BASE+22u];
+#endif
 #else
 volatile uint32_t marvel_smoke_record[ART_BASE+20u];
 #endif
@@ -424,6 +429,16 @@ int main(void)
             marvel_smoke_record[FX_BASE+7]=fx_proof.init_live?1u:0u;
             marvel_smoke_record[FX_BASE+8]=(uint32_t)fx_proof.source_generation;
             marvel_smoke_record[FX_BASE+9]=0; /* no FX playback or Scene attachment */
+#ifdef MARVEL_CHARACTER_FX_GATE_BUILD
+            marvel_smoke_record[CHAR_FX_BASE]=0x43465831u; /* CFX1 */
+            marvel_smoke_record[CHAR_FX_BASE+1]=fx_proof.character_pool_live?1u:2u;
+            marvel_smoke_record[CHAR_FX_BASE+2]=fx_proof.character_step;
+            marvel_smoke_record[CHAR_FX_BASE+3]=fx_proof.character_registered;
+            marvel_smoke_record[CHAR_FX_BASE+4]=fx_proof.character_bodies;
+            marvel_smoke_record[CHAR_FX_BASE+5]=fx_proof.character_add_visits;
+            marvel_smoke_record[CHAR_FX_BASE+6]=fx_proof.add_visits;
+            marvel_smoke_record[CHAR_FX_BASE+7]=0; /* no Character/Player Init, no FX playback */
+#endif
             debugPrint("ORIGINAL GLOBAL FX INIT: %u pools / %u bodies / %u AddPool calls\n",
                 fx_proof.registered_pools,fx_proof.detached_bodies,fx_proof.add_visits);
 #endif

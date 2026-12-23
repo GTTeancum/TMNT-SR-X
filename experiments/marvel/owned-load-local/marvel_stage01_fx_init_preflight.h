@@ -5,11 +5,15 @@
 
 typedef struct {
     MarvelAttackFXRuntime *runtime;
-    MarvelCookedBytes receipt,actor[3],animator[3];
-    uint8_t actor_storage[3][8192],animator_storage[3][8192];
+    MarvelCookedBytes receipt,actor[4],animator[4];
+    uint8_t actor_storage[4][8192],animator_storage[4][8192];
     uint32_t step,loaded_resources,registered_pools,add_visits,detached_bodies;
     uint64_t source_generation;
     bool init_live;
+#ifdef MARVEL_CHARACTER_FX_GATE_BUILD
+    uint32_t character_step,character_registered,character_bodies,character_add_visits;
+    bool character_pool_live;
+#endif
 } MarvelStage01FXInitPreflight;
 
 /* Actual eager original AttackList.Init and global FX class/animator

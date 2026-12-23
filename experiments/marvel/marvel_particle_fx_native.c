@@ -40,14 +40,27 @@ bool marvel_particle_fx_loose_read(MarvelCookedBytes bytes,uint64_t generation,u
  s.complete_source=bytes;*out=s;return true;
 }
 static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){return a.size==b.size&&a.data&&b.data&&!memcmp(a.data,b.data,a.size);}
-bool marvel_particle_fx_native_init(MarvelParticleFXNative*n,const MarvelParticleFXSource*s,
- const MarvelParticleFXOwnerOps*ops,bool pooled,const char*name,Scene*scene){
- if(!n||n->initialized||!s||s->count!=1||!ops||!name||strlen(name)>=sizeof n->object.name||!ops->owns_source||
-   !ops->load_original_project||!ops->owns_original_project||!ops->init_original_project_data||!ops->owns_source(ops->ctx,s))return false;
+bool marvel_particle_fx_native_prepare_shell(MarvelParticleFXNative*n,const MarvelParticleFXSource*s,
+ const MarvelParticleFXOwnerOps*ops,bool pooled,const char*name){
+ if(!n||n->initialized||n->shell_prepared||!s||s->count!=1||!ops||!name||strlen(name)>=sizeof n->object.name||
+    !ops->owns_source||!ops->owns_source(ops->ctx,s))return false;
  memset(n,0,sizeof *n);n->source=s;n->ops=ops;n->data.timeLimit=s->time_limit;
  n->data.startWithAutoScroll=s->start_auto_scroll;
  /* Constructor #15962 actual runtime fields: shouldFinish true, forceShader=-1. */
  n->data.shouldFinishWhenStopped=true;
+ memcpy(n->object.name,name,strlen(name)+1);n->object.flags=pooled?LVL_OBJ_POOLED:0;
+ n->object.startActive=s->prefix.starts_active;n->object.pos[0]=s->prefix.x;
+ n->object.pos[1]=s->prefix.y;n->object.pos[2]=s->prefix.z;
+ if(!particleFXInitOriginalShell(&n->native,&n->data,&n->object))return false;
+ n->shell_prepared=true;return true;
+}
+bool marvel_particle_fx_native_init(MarvelParticleFXNative*n,const MarvelParticleFXSource*s,
+ const MarvelParticleFXOwnerOps*ops,bool pooled,const char*name,Scene*scene){
+ if(!n||n->initialized||!s||s->count!=1||!ops||!name||!ops->owns_source||
+   !ops->load_original_project||!ops->owns_original_project||!ops->init_original_project_data||!ops->owns_source(ops->ctx,s))return false;
+ if(!n->shell_prepared&&!marvel_particle_fx_native_prepare_shell(n,s,ops,pooled,name))return false;
+ if(n->source!=s||n->ops!=ops||n->native.obj.initialized||n->native.systemCount||
+    n->native.obj.pooled!=pooled||strcmp(n->object.name,name))return false;
  const ParticleLibrary*libs[PARTICLEFX_MAX_SYSTEMS]={0};
  int32_t*indices[]={&n->data.project0,&n->data.project1,&n->data.project2,&n->data.project3};
  for(size_t i=0;i<s->count;i++){
@@ -63,10 +76,7 @@ bool marvel_particle_fx_native_init(MarvelParticleFXNative*n,const MarvelParticl
  }
  if(!n->data.definitionCount)return false;
  for(size_t i=(size_t)n->data.definitionCount;i<4;i++)*indices[i]=-1;
- memcpy(n->object.name,name,strlen(name)+1);n->object.flags=pooled?LVL_OBJ_POOLED:0;
- n->object.startActive=s->prefix.starts_active;n->object.pos[0]=s->prefix.x;
- n->object.pos[1]=s->prefix.y;n->object.pos[2]=s->prefix.z;
- if(!particleFXInitOriginalCarrier(&n->native,&n->data,&n->object,libs,scene)||
+ if(!particleFXBindOriginalSystems(&n->native,libs,scene)||
     !particleFXCompleteOriginalEagerInit(&n->native))return false;
  /* The exact reached source objects have one definition. Original instance.Init #16000 calls ParticleSystem.Init once again
   * over same source data, after original initial Reset. */

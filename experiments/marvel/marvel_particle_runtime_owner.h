@@ -32,6 +32,8 @@ bool marvel_particle_runtime_prepare(MarvelParticleRuntimeOwner *,MarvelCookedBy
 bool marvel_particle_runtime_load_animator(MarvelParticleRuntimeOwner *,MarvelCookedBytes original_key,MarvelCookedBytes decoded);
 bool marvel_particle_runtime_load_project(MarvelParticleRuntimeOwner *,MarvelCookedBytes original_key,MarvelCookedBytes decoded);
 bool marvel_particle_runtime_load_spawnbin(MarvelParticleRuntimeOwner *,MarvelCookedBytes actual_actor);
+bool marvel_particle_runtime_prepare_direct_shell(MarvelParticleRuntimeOwner *,const MarvelParticleFXSource *,
+    const char *name,MarvelParticleFXNative *);
 bool marvel_particle_runtime_init_direct(MarvelParticleRuntimeOwner *,const MarvelParticleFXSource *,
     const char*name,Scene *,MarvelParticleFXNative *);
 bool marvel_particle_runtime_add_spawnbin(MarvelParticleRuntimeOwner *,MarvelCookedBytes key,int32_t size,bool persistent);
