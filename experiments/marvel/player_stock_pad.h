@@ -28,6 +28,20 @@ bool marvel_player_stock_pad_actions(MarvelStockPad a,MarvelStockPadActions *out
  * deadzone and not the stock TMNT digital threshold. */
 float marvel_player_fna_sdl_trigger(int16_t sample);
 
+typedef struct MarvelFnaCircularLeftSample {
+    float stick_x, stick_y;
+    float trigger;
+} MarvelFnaCircularLeftSample;
+
+/* Physical FNA Circular left-side subset at the original sample boundary.
+ * Supply this sample's real signed SDL axes, not Xbox's quantized dx/dy,
+ * a digital trigger or already normalized stick values. This shares the
+ * existing left-stick and trigger arithmetic without default movement
+ * bindings, per-action thresholds, presses, a full GamePadState or any
+ * previous/current publication. Missing input is not a zero sample. */
+MarvelFnaCircularLeftSample marvel_player_fna_sdl_circular_left_sample(
+    int16_t left_x,int16_t left_y,int16_t left_trigger);
+
 /* One already-selected trigger binding of the original InputManager.
  * Supply the current normalized accepted sample and the selected binding's
  * deadzone. A press-edge query also needs this controller's prior accepted

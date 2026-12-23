@@ -79,6 +79,15 @@ float marvel_player_fna_sdl_trigger(int16_t sample)
     return v>1.0f ? 1.0f : v;
 }
 
+MarvelFnaCircularLeftSample marvel_player_fna_sdl_circular_left_sample(
+    int16_t left_x,int16_t left_y,int16_t left_trigger)
+{
+    MarvelFnaCircularLeftSample value;
+    sdk_fna_left_stick(left_x,left_y,&value.stick_x,&value.stick_y);
+    value.trigger=marvel_player_fna_sdl_trigger(left_trigger);
+    return value;
+}
+
 float marvel_player_trigger_value(float current,float previous,float deadzone,
                                   bool just_pressed,bool use_magnitude)
 {
