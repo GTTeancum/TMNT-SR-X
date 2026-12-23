@@ -56,6 +56,20 @@ typedef struct {
     bool (*tick_ref)(void *, MarvelGameplayActionRef, int32_t, uint64_t);
 } MarvelGameplayRefTickOps;
 
+/* Exactly the arguments already used by a completed original per-ref
+ * Tick. These are historical identity/input operands, not live references
+ * to dereference later or proof of effective physical bindings. */
+typedef struct {
+    MarvelGameplayActionRef ref;
+    int32_t input_kind;
+    uint64_t input_handle; /* genuine zero is valid */
+} MarvelGameplayRefTickVisit;
+
+typedef struct {
+    MarvelGameplayController controller;
+    MarvelGameplayRefTickVisit move_analog, move_digital, jump, attack;
+} MarvelGameplayBasicTickReceipt;
+
 /* Ordinary typed Marvel gameplay controller only, retained through each
  * visit; this is not physical input, participant creation, or actor
  * activation. A successful callback fills each supplied out parameter.
@@ -65,5 +79,16 @@ MarvelGameplayRefsResult marvel_gameplay_refs_reset(MarvelGameplayController,
                                                     const MarvelGameplayRefResetOps *);
 MarvelGameplayRefsResult marvel_gameplay_refs_tick(MarvelGameplayController,
                                                    const MarvelGameplayRefTickOps *);
+
+/* Same original Tick, not a second pass, and publishes only after the
+ * full genuine visit completes. Failure leaves separate caller-owned
+ * output unchanged; incomplete visits may have effects and cannot replay.
+ * Output must be disjoint from the controller/ref/ops/provider storage.
+ * Historical tokens do not extend lifetime or establish the future route,
+ * actual action-set winner, authored physical binding or input values.
+ * No requirement for booting or loading a level. */
+MarvelGameplayRefsResult marvel_gameplay_refs_tick_observe_basic(
+    MarvelGameplayController, const MarvelGameplayRefTickOps *,
+    MarvelGameplayBasicTickReceipt *out);
 
 #endif
