@@ -19,6 +19,7 @@ static bool visit(void*ctx,MarvelStage01SubtypeActor*s,MarvelStage01SubtypeVisit
     if(!owns(b,s))return false;
     if(enemy(s)){
         bool handled=false;
+        if(v==MARVEL_SUB_ENEMY_RESET_CURRENT_ATTACK_STEP)return marvel_stage01_enemy_reset_current_attack_step(b->reset,s);
         if(v==MARVEL_SUB_ENEMY_SETUP_SPAWN_SEQUENCE)return marvel_stage01_enemy_sequence_setup(b->sequences,s);
         if(v==MARVEL_SUB_ENEMY_RESET_MOVEMENT_AND_FLYING)return marvel_stage01_enemy_reset_movement_flying(b->reset,s);
         if(v==MARVEL_SUB_ENEMY_RESET_ROAM_TIMER)return marvel_stage01_enemy_reset_roam_timer(b->reset,s);

@@ -46,7 +46,8 @@ typedef enum MarvelStage01CommonVisit {
     MARVEL_COMMON_SOURCE_PAUSED_OVERLAYS,
     MARVEL_COMMON_SOURCE_GRAB_TARGET_CLEAR,
     MARVEL_COMMON_SOURCE_SYNC_TARGET_CLEAR,
-    MARVEL_COMMON_SOURCE_HEALTH_STAT_RESET /* only external/actual fixed HeroInfo health */
+    MARVEL_COMMON_SOURCE_HEALTH_STAT_RESET, /* only external/actual fixed HeroInfo health */
+    MARVEL_COMMON_SHADOW_TOGGLE /* original ToggleShadow(visible,false) */
 } MarvelStage01CommonVisit;
 
 typedef enum MarvelStage01CommonComponentPhase {
@@ -129,6 +130,9 @@ struct MarvelStage01NativeCommonActor {
     int32_t reinforced_max_hp,reinforced_hp,reinforced_repair_threshold,reinforced_repair_count;
     float reinforced_repair_limit,reinforced_repair_timer;
     int32_t attack_alternate_counter;
+    bool body_was_inside_pit,gravity_modified;
+    Vec3 previous_gravity_accel_factor,previous_gravity_max_factor;
+    bool can_treat_pit_like_floor; /* original RigidBody backing property, ctor default false */
     bool attack_started_in_air; /* source auto-property CLR default; only actual StartAttack writes */
     SceneObject *last_grab_instigator,*stagger_instigator,*slow_fx,*cosmic_hold_fx,*burn_fx;
     float regen_timer,cosmic_damage_timer;
@@ -148,6 +152,18 @@ bool marvel_stage01_common_actor_tick(MarvelStage01NativeCommonActor *,float);
 bool marvel_stage01_common_actor_post_tick(MarvelStage01NativeCommonActor *,float);
 bool marvel_stage01_common_actor_set_active(MarvelStage01NativeCommonActor *,bool);
 bool marvel_stage01_common_actor_set_body_enabled(MarvelStage01NativeCommonActor *,bool);
+/* Original RigidBody-only SetPosition, not GameObject2d.Position setter.
+ * Holds distinct physical body position until actual Actor2d.PostTick. */
+bool marvel_stage01_common_actor_set_body_position(MarvelStage01NativeCommonActor *,Vec3);
+/* Original Vector3Displacement.UpdateSpeed and local RigidBody.Tick
+ * physical advancement. Actual source CollisionManager must perform its
+ * subsequent ordered camera/playfield/body collision phase before
+ * Actor2d.PostTick. This never invokes stock charCollide. */
+float marvel_source_displacement_update_speed(float dt,float speed,float acceleration,float deceleration,float maximum);
+bool marvel_stage01_common_actor_tick_body_displacement(MarvelStage01NativeCommonActor *,float dt,bool actual_is_moved_by_tick);
+bool marvel_stage01_common_actor_set_collision_mask(MarvelStage01NativeCommonActor *,uint16_t);
+bool marvel_stage01_common_actor_set_can_treat_pit_like_floor(MarvelStage01NativeCommonActor *,bool);
+bool marvel_stage01_common_actor_stop(MarvelStage01NativeCommonActor *);
 bool marvel_stage01_common_actor_set_position(MarvelStage01NativeCommonActor *,Vec3);
 bool marvel_stage01_common_actor_set_initial_position(MarvelStage01NativeCommonActor *,Vec3);
 bool marvel_stage01_common_actor_set_flipped(MarvelStage01NativeCommonActor *,bool);

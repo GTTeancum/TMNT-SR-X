@@ -83,6 +83,7 @@ typedef struct MarvelStage01BodyNativeRegistry {
     const MarvelStage01NativeResourceProof *proof;
     MarvelStage01BodyNativeResourceView *rows;
     size_t count, capacity;
+    uint64_t revision; /* increment on real publish/revoke */
     MarvelStage01BodyResourceOps adapter; /* ctx points to this stable registry */
 } MarvelStage01BodyNativeRegistry;
 
@@ -110,6 +111,20 @@ bool marvel_stage01_body_native_resource_view(MarvelStage01BodyNativeRegistry *,
     const MarvelStage01BodyLease *, MarvelStage01BodyResourceRole,
     MarvelCookedBytes exact_requested_key, uint64_t parent_resource,
     MarvelStage01BodyNativeResourceView *);
+
+/* Synchronous source actor Init resource visits: complete actual lease
+ * validation at start/end, exact per-request current native row and
+ * backing checks on every visit. No stale receipt reuse across publish,
+ * revoke, thread/actor lifecycle or source owner change. */
+typedef struct MarvelStage01BodyNativeReadBatch {
+    MarvelStage01BodyNativeRegistry *registry;
+    const MarvelStage01BodyLease *lease;
+    uint64_t revision;
+    bool open;
+} MarvelStage01BodyNativeReadBatch;
+bool marvel_stage01_body_native_batch_begin(MarvelStage01BodyNativeReadBatch*,MarvelStage01BodyNativeRegistry*,const MarvelStage01BodyLease*);
+bool marvel_stage01_body_native_batch_view(MarvelStage01BodyNativeReadBatch*,MarvelStage01BodyResourceRole,MarvelCookedBytes,uint64_t,MarvelStage01BodyNativeResourceView*);
+bool marvel_stage01_body_native_batch_end(MarvelStage01BodyNativeReadBatch*);
 
 /* Actual post-selection view for hero animator draw mapping, not merely
  * source directory palette availability. No native Player allocation. */

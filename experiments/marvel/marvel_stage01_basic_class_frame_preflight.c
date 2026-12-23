@@ -31,6 +31,8 @@ typedef struct {
     bool proof_ready,local_ready,unexpected_contact,source_preparing,complete;
 } Scope;
 static void progress(Scope*s,uint32_t step){s->record->step=step;if(s->in->progress)s->in->progress[0]=step;}
+static void actor_progress(Scope*s,uint32_t phase,size_t ordinal)
+{if(s&&s->in->progress)s->in->progress[1]=(phase<<16)|(uint32_t)(ordinal+1);}
 static bool trouble(Scope*s,const char*why){if(s&&!s->record->failure[0]&&why)snprintf(s->record->failure,sizeof s->record->failure,"%s",why);return false;}
 static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){return a.data&&a.data==b.data&&a.size&&a.size==b.size;}
 static bool guid_equal(MarvelCookedGuid a,MarvelCookedGuid b){return !memcmp(a.identity,b.identity,16);}
@@ -164,6 +166,7 @@ static bool pending_empty(const MarvelParticleFXNative*p,const Scene*s)
 static bool construct(void*u,MarvelStage01ClassAdmissionProof*p,size_t emitted,const LvlObject*row,SceneObject**out)
 {
     Scope*s=u;if(!s||p!=&s->proof||!row||!out)return false;
+    actor_progress(s,3,p->joins[emitted].source_ordinal);
     if(row->kind==LVL_OBJ_BASICANIM)return marvel_level01_class_basic_construct(&s->basic,p,emitted,row,out)||trouble(s,"source Basic shell");
     for(size_t i=0;i<3;i++)if(s->in->direct->emitted[i]==emitted){
       if(!marvel_particle_runtime_prepare_direct_shell(s->in->particles->owner,s->in->direct->rows+i,row->name,s->direct+i))return trouble(s,"source direct particle shell");
@@ -172,7 +175,7 @@ static bool construct(void*u,MarvelStage01ClassAdmissionProof*p,size_t emitted,c
 }
 static bool shell(void*u,const MarvelStage01ClassAdmissionProof*p,const MarvelStage01ActorJoin*j,const MarvelStage01TypedActor*a,const LvlObject*row,const SceneObject*b)
 {
-    Scope*s=u;if(b->kind==OBJ_BASICANIM)return marvel_level01_class_basic_owns_shell(&s->basic,p,j,a,row,b);
+    Scope*s=u;actor_progress(s,4,j->source_ordinal);if(b->kind==OBJ_BASICANIM)return marvel_level01_class_basic_owns_shell(&s->basic,p,j,a,row,b);
     int i=particle_index(s,b);return i>=0&&p==&s->proof&&j->emitted_index==s->in->direct->emitted[i]&&j->source_ordinal==s->in->direct->ordinal[i]&&
       a==s->in->visual->catalog->objects+j->source_ordinal&&a->type==MARVEL_COOKED_STAGE_PARTICLE_FX&&s->direct[i].source==s->in->direct->rows+i&&
       b->name&&!strcmp(b->name,row->name)&&!b->initialized&&b->index>=0&&b->index<s->scene.objectCount&&s->scene.objects[b->index]==b;
@@ -181,25 +184,26 @@ static bool init_context(void*u,const MarvelStage01ClassAdmissionProof*p,const S
 {Scope*s=u;return b->kind==OBJ_BASICANIM?marvel_level01_class_basic_owns_init_context(&s->basic,p,b):p==&s->proof&&s->local.init_active&&particle_live(s,b);}
 static bool init(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
 {
-    Scope*s=u;if(b->kind==OBJ_BASICANIM)return marvel_level01_class_basic_init(&s->basic,p,b)||trouble(s,"source Basic Init/visual receiver");
+    Scope*s=u;const MarvelStage01SourceRegistryRow*r=NULL;if(marvel_stage01_source_registry_find_body(&s->local.registry,b,&r)&&r&&r->source)actor_progress(s,6,(size_t)(r->source-s->in->visual->catalog->objects));
+    if(b->kind==OBJ_BASICANIM)return marvel_level01_class_basic_init(&s->basic,p,b)||trouble(s,"source Basic Init/visual receiver");
     int i=particle_index(s,b);return (i>=0&&particle_live(s,b)&&marvel_particle_runtime_init_direct(s->in->particles->owner,s->in->direct->rows+i,b->name,&s->scene,s->direct+i))||trouble(s,"source direct ParticleFX.Init");
 }
 static bool verify_init(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
 {Scope*s=u;if(b->kind==OBJ_BASICANIM)return marvel_level01_class_basic_verify_init(&s->basic,p,b);int i=particle_index(s,b);return i>=0&&p==&s->proof&&particle_live(s,b)&&pending_empty(s->direct+i,&s->scene);}
 static bool reset(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
 {
-    Scope*s=u;if(b->kind==OBJ_BASICANIM){if(s->in->progress)s->in->progress[1]=b->marvelSourceOrdinalPlusOne;return marvel_level01_class_basic_reset(&s->basic,p,b)||trouble(s,"source Basic.Reset reached event/visual");}
+    Scope*s=u;if(b->kind==OBJ_BASICANIM){actor_progress(s,8,b->marvelSourceOrdinalPlusOne?b->marvelSourceOrdinalPlusOne-1:0);return marvel_level01_class_basic_reset(&s->basic,p,b)||trouble(s,"source Basic.Reset reached event/visual");}
     if(!particle_live(s,b)||!b->vt||!b->vt->reset)return trouble(s,"source direct ParticleFX.Reset");b->vt->reset(b,&s->scene);return verify_init(u,p,b);
 }
 static bool verify_reset(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
 {Scope*s=u;return b->kind==OBJ_BASICANIM?marvel_level01_class_basic_verify_reset(&s->basic,p,b):verify_init(u,p,b);}
 static bool begin_init(void*u,MarvelStage01ClassAdmissionProof*p)
 {
-    Scope*s=u;progress(s,3);
+    Scope*s=u;progress(s,3);actor_progress(s,5,0);
     return (marvel_stage01_class_local_scope_begin_init(&s->local,p)&&marvel_level01_source_class_rng_prepare(&s->rng,&s->scene,&s->guid,s,owns_rng_scene))||trouble(s,"source class Active/Loading/RNG initial scope");
 }
 static bool begin_reset(void*u,MarvelStage01ClassAdmissionProof*p)
-{Scope*s=u;progress(s,4);return marvel_stage01_class_local_scope_begin_reset(&s->local,p)||trouble(s,"source class reverse Reset scope");}
+{Scope*s=u;progress(s,4);actor_progress(s,7,0);return marvel_stage01_class_local_scope_begin_reset(&s->local,p)||trouble(s,"source class reverse Reset scope");}
 static bool dynamic(void*u,const MarvelStage01ClassAdmissionProof*p,size_t*out)
 {
     Scope*s=u;size_t actual=0,spawned=0;

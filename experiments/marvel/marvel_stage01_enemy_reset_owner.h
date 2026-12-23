@@ -32,6 +32,7 @@ bool marvel_stage01_enemy_reset_owner_prepare(MarvelStage01EnemyResetOwner*,Marv
     const MarvelStage01EnemyResetOps*,MarvelStage01EnemyResetEntry*,size_t);
 /* Exact source reset head after Character+NPC reset and actual SetupSpawner,
  * additional mutable state after source SetupAttacks; helpers preserve order. */
+bool marvel_stage01_enemy_reset_current_attack_step(MarvelStage01EnemyResetOwner*,MarvelStage01SubtypeActor*);
 bool marvel_stage01_enemy_reset_attack_state(MarvelStage01EnemyResetOwner*,MarvelStage01SubtypeActor*);
 bool marvel_stage01_enemy_reset_movement_flying(MarvelStage01EnemyResetOwner*,MarvelStage01SubtypeActor*);
 bool marvel_stage01_enemy_reset_roam_timer(MarvelStage01EnemyResetOwner*,MarvelStage01SubtypeActor*);

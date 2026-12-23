@@ -31,6 +31,8 @@ int main(int argc,char**argv){
  o.list.count,o.bytes,kinds[0],kinds[1],kinds[2],kinds[3],kinds[4]);
  printf("Actual typed GameSettings %zu damage, %zu knockdown; eager Init potential SlowedFX AddPool=%zu CosmicHoldFX=%zu missing nonempty type=%zu unsupported native armor=%zu\n",
  o.damage_count,o.knockdown_count,slowed,hold,missing,wrong);
+ assert(slowed+hold==43&&o.fx_requirement_count==3);
+ printf("Actual immutable live-proof closure deduplicates %zu source AddPool requirements to %zu exact key/size/persistent tuples; original Init still visits every source row.\n",slowed+hold,o.fx_requirement_count);
  assert(!marvel_native_attack_owner_still_live(&o));assert(!marvel_native_attack_owner_init(&o,NULL,0));
  printf("Unrepresentable native fixed names=%zu, exact full names retained in typed catalog; no truncation.\n",longname);
  printf("No actual pool/launch owner, Init/ref access unavailable. Combat fields sentinel; no stock behavior enabled.\n");

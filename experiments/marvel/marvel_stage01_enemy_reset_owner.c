@@ -57,6 +57,12 @@ bool marvel_stage01_enemy_reset_owner_prepare(MarvelStage01EnemyResetOwner*o,Mar
     if(marvel_cooked_game_settings_read(r->common->settings.game,&visit,&globals,NULL)!=MARVEL_GAME_SETTINGS_OK||!floor.seen)return false;
     *o=(MarvelStage01EnemyResetOwner){r,ops,entries,cap,floor.value,true,false};return true;
 }
+bool marvel_stage01_enemy_reset_current_attack_step(MarvelStage01EnemyResetOwner*o,MarvelStage01SubtypeActor*s)
+{
+    MarvelStage01EnemyResetEntry*v=s?entry(o,s->actor,true):NULL;
+    if(!v)return fail(o);
+    v->current_attack_step=0;return true;
+}
 bool marvel_stage01_enemy_reset_attack_state(MarvelStage01EnemyResetOwner*o,MarvelStage01SubtypeActor*s)
 {
     MarvelStage01EnemyResetEntry*v=s?entry(o,s->actor,true):NULL;
@@ -64,7 +70,7 @@ bool marvel_stage01_enemy_reset_attack_state(MarvelStage01EnemyResetOwner*o,Marv
     /* Source initial/current attack step, nullable cooldown overrides, and
      * independent reaction/network/cooldown flags. Do not use unrelated
      * stock EnemySpawn attack-state flags. */
-    v->current_attack_step=v->combat_ring_layer=v->grudge_hits=0;
+    v->combat_ring_layer=v->grudge_hits=0;
     v->move_to_start_action_next_state=7;
     v->cooldown_override_has=v->initial_cooldown_override_has=v->spawn_ignore_replicated_position=false;
     v->acquire_slot_without_claim=v->previous_attack_projectile=v->started_next_attack_delay=v->started_next_attack_hop=

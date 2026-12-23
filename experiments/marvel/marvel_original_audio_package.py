@@ -150,9 +150,11 @@ def _plan(graph,pcm,route):
     if graph["unresolved"] or graph["event_properties"] or len(graph["timelines"])!=1:raise ValueError("unsupported event graph")
     tl=graph["timelines"][0];ss=graph["samples"];pl=graph["playlists"]
     if tl["triggered"] or tl["sustain_raw"]:raise ValueError("unsupported triggered/sustained timeline")
+    direct_single=(len(ss)==1 and not pl and not tl["locked"] and not tl["triggered"] and
+        graph["event_triggered_instruments"]==[ss[0]["instrument_guid"]] and ss[0]["edge"]=="event-triggered instrument")
     if not ss or any(s["instrument_flags_raw"] or s["trigger_chance_percent"]!=100 or s["trigger_delay_min"] or
         s["trigger_delay_max"] or tuple(s["quantization_raw"])!=(0,0) or s["evaluator_bytes"] or s["initial_seek"] or
-        s["initial_seek_percent"] or s["auto_pitch_reference"]!=1 or s["auto_pitch_at_minimum"] for s in ss):
+        (s["initial_seek_percent"] and not direct_single) or s["auto_pitch_reference"]!=1 or s["auto_pitch_at_minimum"] for s in ss):
         raise ValueError("unsupported instrument behavior")
     loop_kind=0;selection=0;loop_first=0;timeline_end=0;automation=0;seek_base=seek_amount=pitch_amount=0
     ordered=ss;weights=[100.]
@@ -171,7 +173,25 @@ def _plan(graph,pcm,route):
         automation=1 if ss[0].get("properties") else 0
     else:
         if tl["transitions"] or tl["named_markers"]:raise ValueError("unresolved action-sheet timeline")
-        if len(pl)==1 and len(ss)==1:
+        if direct_single:
+            # Actual standalone original event-triggered source sample,
+            # e.g. waiting BugM EatingMeat loop. Separate source authored
+            # loop count and original random seek property from waveform.
+            a=ss[0];loop=a["instrument_loop_count_raw"]
+            if loop==-1:loop_kind=1
+            elif loop!=0:raise ValueError("unsupported direct source loop")
+            if a.get("properties"):
+                if not loop_kind or len(a["properties"])!=1:raise ValueError("unqualified direct source automation")
+                prop=a["properties"][0]
+                if (prop["index"],prop["method_raw"],prop["type_raw"])!=(11,1,0) or len(prop["modulators"])!=1 or prop["controllers"]:
+                    raise ValueError("unqualified direct source random seek")
+                mod=prop["modulators"][0];deps={x["guid"]:x for x in route["dependencies"] if x["kind"]=="MODS"};body=bytes.fromhex(next(x["raw"] for x in deps[mod]["typed_chunks"] if x["tag"]=="MODB"))
+                if len(body)!=50 or int.from_bytes(body[:2],"little")!=44 or _g(body[2:18])!=mod or _g(body[18:34])!=a["instrument_guid"] or struct.unpack_from("<iii",body,34)!=(11,1,0):raise ValueError("unqualified source direct random modulator")
+                seek_base=a["initial_seek_percent"];seek_amount=struct.unpack_from("<f",body,46)[0]
+                if seek_base!=50 or not 0<seek_amount<=100:raise ValueError("unsupported authored direct seek")
+                automation|=2
+            elif a["initial_seek_percent"]:raise ValueError("unqualified source direct seek")
+        elif len(pl)==1 and len(ss)==1:
             if pl[0]["play_mode_raw"]!=0 or pl[0]["selection_mode_raw"]!=1 or pl[0]["entries"]!=[{"guid":ss[0]["instrument_guid"],"weight":100.0}]:
                 raise ValueError("unqualified single source playlist")
         elif len(pl)==2 and len(ss)>1:
@@ -204,7 +224,7 @@ def _plan(graph,pcm,route):
                     pitch_amount=amount;automation|=4
                     if not 0<pitch_amount<=100:raise ValueError("source pitch modulation")
         else:raise ValueError("unsupported layered action event")
-        if any(s.get("properties") for s in ss):raise ValueError("unsupported action instrument property")
+        if not direct_single and any(s.get("properties") for s in ss):raise ValueError("unsupported action instrument property")
     if route["source_static_pitch"]!=0:raise ValueError("source bus pitch not yet supported")
     entries=[]
     for s,w in zip(ordered,weights):

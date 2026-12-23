@@ -269,30 +269,30 @@ bool marvel_stage01_body_native_registry_init(MarvelStage01BodyNativeRegistry *r
        !p->owns_native_resource||!p->owns_complete_template_lease||
        !storage||!capacity||!p->owns_original_template(p->ctx,d))return false;
     MarvelStage01BodyNativeRegistry staged={.input=d,.template_lease=lease,.proof=p,
-        .rows=storage,.capacity=capacity,
+        .rows=storage,.capacity=capacity,.revision=1,
         .adapter={r,owns_source,read_globals,read_resource,owns_complete}};
     *r=staged;return true;
 }
 bool marvel_stage01_body_native_resource_publish(MarvelStage01BodyNativeRegistry *r,
     const MarvelStage01BodyNativeResourceView *x)
 {
-    if(!r||!x||r->count>=r->capacity||
+    if(!r||!x||r->count>=r->capacity||r->revision==UINT64_MAX||
        find_row(r,x->dependency.role,x->dependency.requested_key,x->dependency.parent_resource)||
        !owns_row(r,x))return false;
-    r->rows[r->count++]=*x;return true;
+    r->rows[r->count++]=*x;++r->revision;return true;
 }
 bool marvel_stage01_body_native_resource_revoke(MarvelStage01BodyNativeRegistry *r,
     MarvelStage01BodyResourceRole role,MarvelCookedBytes key,uint64_t parent,
     uint64_t resource,uint64_t lease,uint64_t generation)
 {
     MarvelStage01BodyNativeResourceView *x=find_row(r,role,key,parent);
-    if(!x||x->dependency.resource!=resource||x->dependency.retained_lease!=lease||
+    if(!x||r->revision==UINT64_MAX||x->dependency.resource!=resource||x->dependency.retained_lease!=lease||
        x->parse_generation!=generation)return false;
     /* Called by actual owner before physical retirement. Dependents
      * subsequently fail their parent lookup/lease proof, not rebound. */
     const size_t at=(size_t)(x-r->rows);
     if(at+1<r->count)memmove(x,x+1,(r->count-at-1)*sizeof(*x));
-    --r->count;memset(r->rows+r->count,0,sizeof(*x));return true;
+    --r->count;memset(r->rows+r->count,0,sizeof(*x));++r->revision;return true;
 }
 static bool retained_lease(MarvelStage01BodyNativeRegistry *r,const MarvelStage01BodyLease *l)
 {
@@ -314,6 +314,33 @@ bool marvel_stage01_body_native_resource_view(MarvelStage01BodyNativeRegistry *r
         *out=*x;return true;
     }
     return false;
+}
+bool marvel_stage01_body_native_batch_begin(MarvelStage01BodyNativeReadBatch*b,MarvelStage01BodyNativeRegistry*r,const MarvelStage01BodyLease*l)
+{
+    if(!b||b->open||!retained_lease(r,l))return false;
+    *b=(MarvelStage01BodyNativeReadBatch){r,l,r->revision,true};return true;
+}
+static bool batch_current(const MarvelStage01BodyNativeReadBatch*b){
+    return b&&b->open&&b->registry&&b->lease&&b->registry->revision==b->revision&&b->lease->input==b->registry->input&&
+      b->lease->ops==&b->registry->adapter&&b->lease->template_lease==b->registry->template_lease&&owns_source(b->registry,b->registry->input);
+}
+bool marvel_stage01_body_native_batch_view(MarvelStage01BodyNativeReadBatch*b,MarvelStage01BodyResourceRole role,MarvelCookedBytes key,uint64_t parent,MarvelStage01BodyNativeResourceView*out)
+{
+    if(!out||!batch_current(b))return false;
+    MarvelStage01BodyNativeRegistry*r=b->registry;const MarvelStage01BodyLease*l=b->lease;
+    for(size_t i=0;i<l->dependency_count;++i){
+        const MarvelStage01BodyDependency*a=l->dependencies+i;
+        if(a->role!=role||a->parent_resource!=parent||!bytes_equal(key,a->requested_key))continue;
+        MarvelStage01BodyNativeResourceView*x=find_row(r,role,key,parent);
+        if(!x||!owns_row(r,x)||x->dependency.resource!=a->resource||x->dependency.retained_lease!=a->retained_lease||x->dependency.palette_index!=a->palette_index)return false;
+        *out=*x;return true;
+    }
+    return false;
+}
+bool marvel_stage01_body_native_batch_end(MarvelStage01BodyNativeReadBatch*b){
+    if(!b||!b->open)return false;
+ bool ok=batch_current(b)&&retained_lease(b->registry,b->lease);
+    memset(b,0,sizeof*b);return ok;
 }
 bool marvel_stage01_body_native_selected_view(MarvelStage01BodyNativeRegistry *r,
     const MarvelStage01BodyLease *l,const MarvelStage01BodySelectedRequest *q,

@@ -1,6 +1,7 @@
 #include "marvel_stage01_common_runtime.h"
 #include "marvel_stage01_hero_initial_components.h"
 #include <math.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -218,7 +219,8 @@ static bool anim_visit(void*u,MarvelStage01NativeAnimatedBase*a,MarvelStage01Ani
         }
         e->source_messages_linked=true;return true;}
     case MARVEL_ANIM_ANIMATOR_DATA_INIT:return name_index(a->animator->set);
-    case MARVEL_ANIM_CLEAR_RENDER_PRIORITY:c->renderLayer=NULL;return true;
+    case MARVEL_ANIM_CLEAR_RENDER_PRIORITY:
+        e->render_override=(MarvelCookedBytes){0};e->render_override_key[0]=0;c->renderLayer=NULL;return true;
     case MARVEL_ANIM_CLEAR_HITS:c->hitCount=0;return true;
     case MARVEL_ANIM_RESET_HANDOFF:e->handoff_timer=0;e->handoff_reason=0;return true;
     case MARVEL_ANIM_SET_LINK_NULL:
@@ -422,7 +424,7 @@ static bool shadow_init(MarvelStage01CommonRuntimeActor*e,MarvelCommonRuntimeSha
     int32_t type;MarvelCookedBytes blob=bytes("Medium");
     if(!shadow_type(e,e->common,&type))return false;
     if(!equipment&&!text(e,"Character","BlobAnimation",&blob))return false;
-    s->initialized=true;s->type=type;s->state=0;
+    s->initialized=true;s->type=type;s->state=0;s->visible=true; /* original ShadowRenderer ctor */
     if(!has||type!=2)return true;
     s->asset=e->shadow_asset;
     if(!marvel_retained_anim_owns(e->runtime->animations,s->asset)||
@@ -457,8 +459,14 @@ static bool visit(void*u,MarvelStage01NativeCommonActor*a,MarvelStage01CommonVis
     case MARVEL_COMMON_FLASH_TICK:flashTick(&c->flash,dt);return e->flash_initialized;
     case MARVEL_COMMON_SHADOW_INIT:return shadow_init(e,&e->shadow,flag,false);
     case MARVEL_COMMON_EQUIP_SHADOW_INIT:return shadow_init(e,&e->equipment_shadow,flag,true);
-    case MARVEL_COMMON_SHADOW_RESET:e->shadow.state=0;e->shadow.force_from_pit=false;return true;
-    case MARVEL_COMMON_EQUIP_SHADOW_RESET:e->equipment_shadow.state=0;e->equipment_shadow.force_from_pit=false;return true;
+    case MARVEL_COMMON_SHADOW_RESET:{
+        bool has;if(!bool_field(e,"HasShadow",&has))return false;
+        e->shadow.state=0;e->shadow.force_from_pit=false;e->shadow.visible=has;e->shadow_spawn_toggled=false;return true;}
+    case MARVEL_COMMON_EQUIP_SHADOW_RESET:e->equipment_shadow.state=0;e->equipment_shadow.force_from_pit=false;e->equipment_shadow.visible=flag;return true;
+    case MARVEL_COMMON_SHADOW_TOGGLE:
+        e->shadow_spawn_toggled=false;e->shadow.visible=flag;c->shadowVisible=flag;
+        if(e->equipment_shadow.initialized)e->equipment_shadow.visible=flag;
+        return true;
     case MARVEL_COMMON_SHADOW_TICK:return shadow_tick(&e->shadow,dt);
     case MARVEL_COMMON_EQUIP_SHADOW_TICK:return shadow_tick(&e->equipment_shadow,dt);
     case MARVEL_COMMON_SHADOW_POSTTICK:{
@@ -599,6 +607,77 @@ bool marvel_stage01_common_runtime_prepare_eager(MarvelStage01CommonRuntime*r,Ma
     e->vtable=*clsops->subtype_dispatch;c->cvt=&e->vtable;
     if(!source_owned(e))return fail(e,"actual eager original class identity");
     return true;
+}
+bool marvel_stage01_common_runtime_toggle_shadow(MarvelStage01CommonRuntime*r,Character*c,bool visible,bool force)
+{
+    MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(r,c);
+    if(!e||!source_owned(e)||!e->shadow.initialized)return false;
+    e->shadow_spawn_toggled=force;e->shadow.visible=visible;c->shadowVisible=visible;
+    if(e->equipment_shadow.initialized)e->equipment_shadow.visible=visible;
+    return true;
+}
+bool marvel_stage01_common_runtime_set_render_priority(MarvelStage01CommonRuntime*r,Character*c,MarvelCookedBytes key)
+{
+    MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(r,c);
+    if(!e||!source_owned(e)||key.size>=sizeof e->render_override_key||
+       (key.size&&(!key.data||memchr(key.data,0,key.size))))return false;
+    e->render_override=(MarvelCookedBytes){0};e->render_override_key[0]=0;c->renderLayer=NULL;
+    if(key.size){
+        memcpy(e->render_override_key,key.data,key.size);e->render_override_key[key.size]=0;
+        e->render_override=(MarvelCookedBytes){(const uint8_t*)e->render_override_key,key.size};
+        c->renderLayer=e->render_override_key; /* exact source key, renderer must resolve actual priority */
+    }
+    return true;
+}
+bool marvel_stage01_common_runtime_read_render_priority(MarvelStage01CommonRuntime*r,const Character*c,MarvelCookedBytes*out,bool*override)
+{
+    MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(r,c);
+    if(!e||!source_owned(e)||!out||!override||!e->common->animated.input)return false;
+    *override=e->render_override.size!=0;
+    *out=*override?e->render_override:e->common->animated.input->prefix.render_priority;
+    return true;
+}
+static bool common_frame_rect(const Animator*a,Vec3 p,bool flip,float scale,float rotation,Rect*out)
+{
+    if(!a||!a->set||!a->set->hdr||!out||scale!=1||rotation!=0||
+       !isfinite(p.x)||!isfinite(p.y-p.z)||fabsf(p.x)>INT_MAX/4.f||fabsf(p.y-p.z)>INT_MAX/4.f)return false;
+    int x=(int)p.x,y=(int)(p.y-p.z);
+    if(a->anim<0||(unsigned)a->anim>=a->set->hdr->animCount||a->frame<0||
+       (unsigned)a->frame>=a->set->anims[a->anim].frameCount){
+        *out=(Rect){x,y,20,20};return true; /* exact Animator2d.GetFrameRect missing branch */
+    }
+    const TanmFrame*f=&a->set->frames[a->set->anims[a->anim].firstFrame+(unsigned)a->frame];
+    Rect r={f->rectX,f->rectY,f->rectW,f->rectH};
+    if(r.w>0){if(flip)r.x=-r.w-r.x;r.x+=x;r.y+=y;}
+    *out=r;return true;
+}
+bool marvel_stage01_common_runtime_visibility(MarvelStage01CommonRuntime*r,Character*c,void*camera,
+    bool(*visible_rect)(void*,const Scene*,Rect,bool*))
+{
+    MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(r,c);MarvelCommonContext x;
+    if(!e||!source_owned(e)||!src_context(e,&x)||!e->common->initialized)return false;
+    bool visible=true,audible=true;
+    if(x.active_scene){
+        if(!camera||!visible_rect||!c->scene||c->scene!=x.active_scene)return false;
+        if(e->hero&&e->hero->has_web&&c->state==43)return false; /* original WebUsingPlayer collision zone override */
+        Rect v;
+        if(!common_frame_rect(&c->anim,e->common->animated.animator_position,c->obj.flipped,c->scale,c->animRotation,&v))return false;
+        /* Character.GetVisibilityZone source #5559 only equipment overlay.
+         * All supported eager source classes / Nova / Spidey have no
+         * equipment; dynamic visible equipment needs actual source
+         * OverlayComponent transform before this branch can qualify. */
+        if(e->common->equip_present&&c->equip.visible)return false;
+        if(!visible_rect(camera,x.active_scene,v,&visible))return false;
+        const int32_t*z=e->common->animated.input->audibility_zone;
+        if(z[0]||z[1]||z[2]||z[3]){
+            if(!isfinite(c->obj.pos.x)||!isfinite(c->obj.pos.y)||fabsf(c->obj.pos.x)>INT_MAX/4.f||fabsf(c->obj.pos.y)>INT_MAX/4.f)return false;
+            int64_t ax=(int64_t)z[0]+(int)c->obj.pos.x,ay=(int64_t)z[1]+(int)c->obj.pos.y;
+            if(ax<INT_MIN||ax>INT_MAX||ay<INT_MIN||ay>INT_MAX)return false;
+            Rect ar={(int)ax,(int)ay,z[2],z[3]}; /* exact original OffsetExt raw XY */
+            if(!visible_rect(camera,x.active_scene,ar,&audible))return false;
+        }else audible=visible;
+    }
+    c->obj.visibleOnScreen=visible;c->obj.animAudible=audible;return true;
 }
 bool marvel_stage01_common_runtime_attack_flags(MarvelStage01CommonRuntime*r,const Character*c,int32_t*alternate,bool*started_in_air)
 {

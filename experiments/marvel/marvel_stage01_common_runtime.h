@@ -57,7 +57,7 @@ typedef struct MarvelCommonRuntimeShadow {
     Vec3 object_position;
     float x,y,floor;
     int32_t type,state,clip;
-    bool has_blob,initialized,force_from_pit;
+    bool has_blob,initialized,force_from_pit,visible;
 } MarvelCommonRuntimeShadow;
 struct MarvelStage01CommonRuntimeActor {
     MarvelStage01CommonRuntime *runtime;
@@ -81,7 +81,8 @@ struct MarvelStage01CommonRuntimeActor {
     size_t delayed_count,linked_body_children_count,source_message_link_visits;
     float handoff_timer,network_update_timer;
     int32_t handoff_reason;
-    char flying_idle[128];
+    char flying_idle[128],render_override_key[128];
+    MarvelCookedBytes render_override;
     bool source_messages_linked,registered,failed,trail_created,flash_constructed,flash_initialized,shadow_spawn_toggled;
 };
 struct MarvelStage01CommonRuntime {
@@ -124,6 +125,20 @@ MarvelStage01CommonRuntimeActor *marvel_stage01_common_runtime_actor(MarvelStage
  * retained per physical owner. Not inferred from attack-list index/pose.
  * Actor source bind constructs default false; original Reset only clears
  * alternate counter. Later actual StartAttack must store true operand. */
+/* Original Character.GetVisibilityZone = primary current frame rect
+ * plus visible EQUIPMENT overlay (not ordinary Character overlay).
+ * Accepted Stage01 initial Nova/Spider and 224 eager classes have no
+ * equipment. Native initial scale1/rotation0 branch is exact. Source
+ * unresolved visible equipment/other transform remains fail closed. */
+/* Original source Character.ToggleShadow writes separate spawn-toggled
+ * flag and retained primary/equipment ShadowRenderer.Visible. */
+bool marvel_stage01_common_runtime_toggle_shadow(MarvelStage01CommonRuntime *,Character *,bool visible,bool source_force);
+/* Original OverrideRenderPriority action sets exact source ID or clears;
+ * source renderer can independently resolve override/base ID via read. */
+bool marvel_stage01_common_runtime_set_render_priority(MarvelStage01CommonRuntime *,Character *,MarvelCookedBytes exact_override);
+bool marvel_stage01_common_runtime_read_render_priority(MarvelStage01CommonRuntime *,const Character *,MarvelCookedBytes *,bool *overridden);
+bool marvel_stage01_common_runtime_visibility(MarvelStage01CommonRuntime *,Character *,
+    void *camera_owner,bool (*actual_scene_visible_rect)(void *,const Scene *,Rect,bool *));
 bool marvel_stage01_common_runtime_attack_flags(MarvelStage01CommonRuntime *,const Character *,int32_t *,bool *);
 bool marvel_stage01_common_runtime_retire_actor(MarvelStage01CommonRuntime *,Character *);
 #endif

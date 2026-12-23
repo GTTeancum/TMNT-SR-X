@@ -116,6 +116,7 @@ void marvel_native_attack_owner_release(MarvelNativeAttackOwner*o){
  free(o->emitted);free(o->mounted);free(o->append);free(o->rows);free(o->damages);free(o->knockdowns);free(o->fx_requirements);
  memset(o,0,sizeof *o);
 }
+static bool build_requirements(MarvelNativeAttackOwner*o);
 bool marvel_native_attack_owner_prepare(MarvelNativeAttackOwner*o,MarvelCookedBytes a,MarvelCookedBytes g){
  if(!o||o->rows||o->mounted||!a.data||!g.data)return false;
  o->rows=calloc(4096,sizeof *o->rows);o->damages=calloc(4096,sizeof *o->damages);o->knockdowns=calloc(4096,sizeof *o->knockdowns);
@@ -147,6 +148,7 @@ bool marvel_native_attack_owner_prepare(MarvelNativeAttackOwner*o,MarvelCookedBy
   MarvelAttackEmissionObservation edge;
   if(marvel_attack_lineage_verify_occurrence(&o->lineage,i,&o->list.attacks[i],&edge)!=MARVEL_ATTACK_LINEAGE_OK)goto fail;
  }
+ if(!build_requirements(o))goto fail;
  o->mounted_exact=true;return true;
 fail:marvel_native_attack_owner_release(o);return false;
 }
@@ -172,23 +174,26 @@ static bool require_pool(MarvelNativeAttackOwner*o,MarvelCookedBytes key,int32_t
  if(o->fx_requirement_count>=o->fx_requirement_capacity)return false;
  o->fx_requirements[o->fx_requirement_count++]=(MarvelAttackFXRequirement){key,size,true};return true;
 }
-bool marvel_native_attack_owner_init(MarvelNativeAttackOwner*o,const MarvelNativeAttackOwnerOps*ops,uint64_t g){
- if(!o||!o->mounted_exact||o->ops||!g||!ops||!ops->owns_original_globals||
-    !ops->add_original_fx_pool||!ops->owns_registered_fx_pool||
-    !ops->owns_original_globals(ops->ctx,o->catalog.source,o->settings_source,g))return false;
+static bool build_requirements(MarvelNativeAttackOwner*o){
  if(o->damage_count>SIZE_MAX/2||o->damage_count*2>SIZE_MAX/sizeof *o->fx_requirements)return false;
  o->fx_requirement_capacity=o->damage_count*2;
  o->fx_requirements=calloc(o->fx_requirement_capacity?o->fx_requirement_capacity:1,sizeof *o->fx_requirements);
  if(!o->fx_requirements)return false;
- o->ops=ops;o->source_generation=g;
  for(size_t i=0;i<o->catalog.count;i++){
-  /* Every original row Init/ordered AddPool is still executed. Only
-   * subsequent live-provenance visits deduplicate identical requirements
-   * from the immutable source settings/catalog generation. */
-  if(!init_row(o,o->rows+i))return false;
   const MarvelCookedDamageType*d=damage_type(o,o->rows[i].row.damage_type);
   if(d&&(!require_pool(o,d->slowed_fx,d->slowed_fx_pool)||!require_pool(o,d->cosmic_hold_fx,d->cosmic_hold_fx_pool)))return false;
  }
+ return true;
+}
+bool marvel_native_attack_owner_init(MarvelNativeAttackOwner*o,const MarvelNativeAttackOwnerOps*ops,uint64_t g){
+ if(!o||!o->mounted_exact||o->ops||!g||!ops||!ops->owns_original_globals||
+    !ops->add_original_fx_pool||!ops->owns_registered_fx_pool||
+    !ops->owns_original_globals(ops->ctx,o->catalog.source,o->settings_source,g))return false;
+ if(!o->fx_requirements||o->fx_requirement_count>o->fx_requirement_capacity)return false;
+ o->ops=ops;o->source_generation=g;
+ /* Every original source row Init/ordered AddPool still executes. Only
+  * subsequent live-proof visits use unique exact source requirements. */
+ for(size_t i=0;i<o->catalog.count;i++)if(!init_row(o,o->rows+i))return false;
  o->init_complete=true;
  if(!marvel_native_attack_owner_still_live(o)){o->init_complete=false;return false;}
  return true;

@@ -641,48 +641,17 @@ static bool late_state(void*u,MarvelStage01DetachedBody*b,Scene*s,uint8_t st,int
 {MarvelSourceHeroRuntime*r=u;return body(r,b)&&r->hooks->source_late_state&&r->hooks->source_late_state(r->hooks->ctx,b,s,st,step,dt);}
 static bool external_visit(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,Scene*s,MarvelStage01BodyActorVisit visit,float dt,SceneObject*sender,int msg,const void*param)
 {return r->hooks->source_actor_visit&&r->hooks->source_actor_visit(r->hooks->ctx,b,s,visit,dt,sender,msg,param);}
-/* Source TransformBox #12488 exact simple scale1/rotation0 branch.
- * Actual selected first-live player has original scale1 and no rotation.
- * Native frame rect stores original truncation of Frame.Pos. */
-static bool frame_rect(const Animator*a,Vec3 position,bool flip,float scale,Rect*out)
+typedef struct HeroVisibilityCamera {MarvelSourceHeroRuntime*r;MarvelStage01DetachedBody*b;} HeroVisibilityCamera;
+static bool hero_visible_rect(void*u,const Scene*s,Rect rect,bool*out)
 {
-    if(!a||!a->set||!a->set->hdr||!out||scale!=1.f||!isfinite(position.x)||!isfinite(position.y-position.z)||
-       fabsf(position.x)>INT_MAX/4.f||fabsf(position.y-position.z)>INT_MAX/4.f)return false;
-    int x=(int)position.x,y=(int)(position.y-position.z);
-    if(a->anim<0||(unsigned)a->anim>=a->set->hdr->animCount||a->frame<0||
-       (unsigned)a->frame>=a->set->anims[a->anim].frameCount){
-        *out=(Rect){x,y,20,20};return true; /* exact Animator2d.GetFrameRect missing branch */
-    }
-    const TanmFrame*f=&a->set->frames[a->set->anims[a->anim].firstFrame+(unsigned)a->frame];
-    Rect r={f->rectX,f->rectY,f->rectW,f->rectH};
-    if(r.w>0){if(flip)r.x=-r.w-r.x;r.x+=x;r.y+=y;}
-    *out=r;return true;
-}
-static Rect union_rect(Rect a,Rect b)
-{
-    int l=a.x<b.x?a.x:b.x,t=a.y<b.y?a.y:b.y,r=a.x+a.w>b.x+b.w?a.x+a.w:b.x+b.w,
-        bot=a.y+a.h>b.y+b.h?a.y+a.h:b.y+b.h;return(Rect){l,t,r-l,bot-t};
+    HeroVisibilityCamera*c=u;
+    return c&&c->b->player.c.scene==s&&c->r->hooks->scene_visible_rect&&
+        c->r->hooks->scene_visible_rect(c->r->hooks->ctx,c->b,rect,out);
 }
 static bool recompute_visibility(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b)
 {
-    MarvelCommonContext cx;Character*c=&b->player.c;bool visible=true,audible=true;
-    if(!context(r,&cx))return false;
-    if(cx.active_scene){
-        if(!r->hooks->scene_visible_rect||(c->state==43&&b->has_web))return false;
-        Rect v;if(!frame_rect(&c->anim,b->common.animated.animator_position,c->obj.flipped,c->scale,&v))return false;
-        if(b->common.overlay_present&&c->overlay.visible){
-            Rect ov;if(!frame_rect(&c->overlay,b->common.overlay_position,b->common.overlay_flipped,1.f,&ov))return false;
-            v=union_rect(v,ov);
-        }
-        if(!r->hooks->scene_visible_rect(r->hooks->ctx,b,v,&visible))return false;
-        const int32_t*z=b->common_animated_input.audibility_zone;
-        if(z[0]||z[1]||z[2]||z[3]){
-            /* Original OffsetExt(Vector3) uses X,Y integer; no Z projection. */
-            Rect ar={z[0]+(int)c->obj.pos.x,z[1]+(int)c->obj.pos.y,z[2],z[3]};
-            if(!r->hooks->scene_visible_rect(r->hooks->ctx,b,ar,&audible))return false;
-        }else audible=visible;
-    }
-    c->obj.visibleOnScreen=visible;c->obj.animAudible=audible;c->obj.animAudibleSet=true;return true;
+    HeroVisibilityCamera camera={r,b};
+    return marvel_stage01_common_runtime_visibility(&r->product->common,&b->player.c,&camera,hero_visible_rect);
 }
 typedef struct SourceTickSettingsSink {MarvelSourceHeroTickSettings t;unsigned mask;} SourceTickSettingsSink;
 static bool tick_setting(void*u,const MarvelCookedGlobalField*f)

@@ -218,7 +218,19 @@ struct MarvelStage01NativeBodyOwner {
     size_t capacity;
     uint64_t *allocation_serial; /* survives all pool and scene recreation */
     bool failed;
+    /* Optional explicit guest diagnostic words [stage, allocation_low32].
+     * Observation only; no change to allocation/source/lifecycle gates. */
+    volatile uint32_t *diagnostic_progress;
 };
+typedef enum MarvelNativeBodyDiagnosticStage {
+    MARVEL_HERO_DIAG_ENTER=1,MARVEL_HERO_DIAG_LEASE_VALID,
+    MARVEL_HERO_DIAG_DISPATCH_VALID,MARVEL_HERO_DIAG_CLASS_VALID,
+    MARVEL_HERO_DIAG_ALLOCATED,MARVEL_HERO_DIAG_RESOURCES_CTOR,
+    MARVEL_HERO_DIAG_CTOR_VALUES,MARVEL_HERO_DIAG_COMMON_INIT,
+    MARVEL_HERO_DIAG_PLAYER_ANIMATORS,MARVEL_HERO_DIAG_PLAYER_COMPONENTS,
+    MARVEL_HERO_DIAG_THROWN_ATTACK,MARVEL_HERO_DIAG_SUBCLASS_INIT,
+    MARVEL_HERO_DIAG_DISPOSE_INACTIVE,MARVEL_HERO_DIAG_READY
+} MarvelNativeBodyDiagnosticStage;
 
 /* Caller is actual original global pool materializer, with exact
  * authenticated retained input and independently complete native assets.
