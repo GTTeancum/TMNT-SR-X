@@ -8,10 +8,15 @@ typedef struct {
     uint64_t room_generation;
 } MarvelRoomExitIssuer;
 
-/* Stage supplies the active room and its real committed generation. The
- * identity owner must use the native enrollment and storage lifetime;
- * this check does not match a packed room or create a typed door binding.
- * Deactivation on issue and ordinary reset do not disqualify the object. */
+/* Stage supplies the actual current room and its real committed generation.
+ * The caller must keep that room admission current across the synchronous
+ * identity/lifetime visit and subsequent use; a once-current numeric
+ * generation or pinned native object alone does not keep active-room access
+ * valid. A callback capable of a focus commit needs an external owner check
+ * or exclusion, not a second lookup by this helper. The identity owner
+ * must use native enrollment and storage lifetime. No packed room match
+ * or typed binding is created; deactivation/reset do not disqualify a door.
+ * Output must be disjoint from retained owner, Scene and door state. */
 static inline bool marvel_room_exit_resolve_issuer(const MarvelSceneIdentityOwner *owner,
     const Scene *active_scene, uint64_t active_room_generation, MarvelRoomExitIssuer issuer,
     SceneObject **out)

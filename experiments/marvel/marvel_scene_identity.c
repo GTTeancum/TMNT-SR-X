@@ -12,14 +12,22 @@ static bool admitted(const Scene *s,const SceneObject *o)
 bool marvel_scene_identity_bind(MarvelSceneIdentityOwner *v,SceneObject *o,MarvelSceneIdentity *out)
 {
     uint64_t life;
-    if(!v||!out||!v->slots||!v->capacity||v->capacity>UINT32_MAX||!v->serial||!v->read_lifetime||
-       !admitted(v->scene,o)||!v->read_lifetime(v->ctx,v->scene,o,&life)||!life)
+    if(!v||!out||!v->slots||!v->capacity||v->capacity>UINT32_MAX||
+       v->capacity>SIZE_MAX/sizeof *v->slots||!v->serial||!v->read_lifetime)
         return false;
-    size_t open=v->capacity;
-    for(size_t i=0;i<v->capacity;++i){
-        MarvelSceneIdentitySlot *s=v->slots+i;
+    const Scene *const scene=v->scene;
+    MarvelSceneIdentitySlot *const slots=v->slots;
+    uint64_t *const serial=v->serial;
+    const size_t capacity=v->capacity;
+    if(!admitted(scene,o)||!v->read_lifetime(v->ctx,scene,o,&life)||!life||
+       v->scene!=scene||v->slots!=slots||v->capacity!=capacity||v->serial!=serial||
+       !admitted(scene,o))
+        return false;
+    size_t open=capacity;
+    for(size_t i=0;i<capacity;++i){
+        MarvelSceneIdentitySlot *s=slots+i;
         if(!s->id){
-            if(open==v->capacity) open=i;
+            if(open==capacity) open=i;
             continue;
         }
         if(s->body!=o) continue;
@@ -27,10 +35,10 @@ bool marvel_scene_identity_bind(MarvelSceneIdentityOwner *v,SceneObject *o,Marve
         *out=s->id;
         return true;
     }
-    if(open==v->capacity||*v->serial>=UINT32_MAX) return false;
-    ++*v->serial;
-    const MarvelSceneIdentity id=(*v->serial<<32)|((uint64_t)open+1);
-    v->slots[open]=(MarvelSceneIdentitySlot){.body=o,.owner_lifetime=life,.id=id};
+    if(open==capacity||*serial>=UINT32_MAX) return false;
+    ++*serial;
+    const MarvelSceneIdentity id=(*serial<<32)|((uint64_t)open+1);
+    slots[open]=(MarvelSceneIdentitySlot){.body=o,.owner_lifetime=life,.id=id};
     *out=id;
     return true;
 }
@@ -67,7 +75,8 @@ bool marvel_scene_identity_resolve(const MarvelSceneIdentityOwner *v,MarvelScene
 
 bool marvel_scene_identity_retire(MarvelSceneIdentityOwner *v,SceneObject *o,uint64_t life)
 {
-    if(!v||!v->slots||!o||!life) return false;
+    if(!v||!v->slots||!o||!life||v->capacity>SIZE_MAX/sizeof *v->slots)
+        return false;
     for(size_t i=0;i<v->capacity;++i){
         MarvelSceneIdentitySlot *s=v->slots+i;
         if(!s->id||s->body!=o) continue;
