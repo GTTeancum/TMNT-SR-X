@@ -66,11 +66,25 @@ static bool data_matches(const LvlCutsceneCast *d,const MarvelCookedCutsceneCast
 static bool current(MarvelStage01IntroCastOwner *o)
 {
     MarvelStage01Id active=0;
-    if (!o||!o->armed||o->failed||!o->driver||!o->participants||
+    if (!o||!o->armed||o->failed||!o->participants||
         o->participants->count>MARVEL_SCENE_SEATS||
-        !marvel_stage01_native_intro_matches(o->driver,o->driver->controller,o->driver->scene)||
-        !o->active_scene||!o->active_scene(o->product_ctx,&active)||active!=o->driver->scene_id)
+        !o->scene||!o->controller||!o->ids||!o->runtime_program||
+        !o->active_scene||!o->active_scene(o->product_ctx,&active)||active!=o->scene_id)
         return false;
+    bool owns;
+    if (o->driver) {
+        const MarvelStage01NativeIntroDriver *d=o->driver;
+        owns=!o->room_driver&&d->scene==o->scene&&d->controller==o->controller&&d->ids==o->ids&&
+            d->scene_id==o->scene_id&&d->controller_id==o->controller_id&&d->marker_id==o->marker_id&&
+            d->bridge&&o->runtime_program==&d->bridge->program&&
+            marvel_stage01_native_intro_matches(d,o->controller,o->scene);
+    } else {
+        const MarvelStage01NativeRoomCinematic *d=o->room_driver;
+        owns=d&&d->scene==o->scene&&d->controller==o->controller&&d->ids==o->ids&&
+            d->scene_id==o->scene_id&&d->controller_id==o->controller_id&&d->first_spawn_marker==o->marker_id&&
+            o->runtime_program==d->program&&marvel_stage01_native_room_cinematic_matches(d,o->controller,o->scene);
+    }
+    if (!owns) return false;
     for (unsigned i=0;i<o->participants->count;++i)
         if (o->participants->seats[i].count>MARVEL_SCENE_HEROES_PER_SEAT)
             return false;
@@ -84,8 +98,8 @@ static bool fail(MarvelStage01IntroCastOwner *o)
 static MarvelStage01IntroNativeCastRecord *record(MarvelStage01IntroCastOwner *o,MarvelStage01Id id)
 {
     if (!current(o)||!id||o->count>o->capacity) return NULL;
-    CutscenePlayer *cp=o->driver->controller;
-    const MarvelNYCutProgram *p=&o->driver->bridge->program;
+    CutscenePlayer *cp=o->controller;
+    const MarvelNYCutProgram *p=o->runtime_program;
     for (size_t i=0;i<o->count;++i) {
         MarvelStage01IntroNativeCastRecord *c=o->records+i;
         if (c->id!=id) continue;
@@ -103,20 +117,20 @@ static bool native_binding(MarvelStage01IntroCastOwner *o,MarvelStage01IntroNati
     SceneObject *actor=NULL;
     if (!c||!c->native) return false;
     if (!c->actor) return !c->native->obj; /* actual null receiver */
-    if (!marvel_scene_identity_resolve(o->driver->ids,c->actor,&actor)||
+    if (!marvel_scene_identity_resolve(o->ids,c->actor,&actor)||
         actor!=c->native->obj) return false;
     if (c->authored->kind==MARVEL_COOKED_CAST_PLAYER)
-        return actor->kind==OBJ_PLAYER&&((const Player*)actor)->c.scene==o->driver->scene;
+        return actor->kind==OBJ_PLAYER&&((const Player*)actor)->c.scene==o->scene;
     if (marvel_cooked_string_equals(c->authored->game_object_name,"Player0Spawn"))
-        return c->actor==o->driver->marker_id&&
+        return o->player0_marker&&c->actor==o->marker_id&&
             actor==&o->player0_marker->obj&&
-            marvel_stage01_native_cutscene_node_member(o->player0_marker,o->driver->scene,
-                o->driver->ids,c->actor);
+            marvel_stage01_native_cutscene_node_member(o->player0_marker,o->scene,
+                o->ids,c->actor);
     return true;
 }
 static bool identity_of(MarvelStage01IntroCastOwner *o,SceneObject *p,MarvelSceneIdentity *out)
 {
-    const MarvelSceneIdentityOwner *ids=o->driver->ids;
+    const MarvelSceneIdentityOwner *ids=o->ids;
     if (!p||!ids||!ids->slots||!out) return false;
     MarvelSceneIdentity found=0;
     for (size_t i=0;i<ids->capacity;++i) {
@@ -134,11 +148,11 @@ static bool init_cast(void *ctx,MarvelStage01Id controller,const MarvelCookedCut
                       MarvelStage01Id *out)
 {
     MarvelStage01IntroCastOwner *o=ctx;
-    if (!current(o)||!a||!out||controller!=o->driver->controller_id||
+    if (!current(o)||!a||!out||controller!=o->controller_id||
         o->count>=o->capacity||!o->cast_serial||*o->cast_serial==UINT64_MAX)
         return fail(o);
-    CutscenePlayer *cp=o->driver->controller;
-    const MarvelNYCutProgram *p=&o->driver->bridge->program;
+    CutscenePlayer *cp=o->controller;
+    const MarvelNYCutProgram *p=o->runtime_program;
     const size_t i=o->count;
     if (p->owner!=controller||i>=p->cast_count||&p->casts[i].authored!=a||
         !cp->cs||cp->cs->castCount<0||i>=(size_t)cp->cs->castCount||
@@ -180,7 +194,7 @@ static bool bind_actor(MarvelStage01IntroCastOwner *o,MarvelStage01IntroNativeCa
     c->animated_gameobject=false;
     if (!body) return !actor;
     MarvelStage01IntroNativeBindingView v={0};
-    if (body->kind==OBJ_MARVEL_CUTSCENE_NODE) {
+    if (body->kind==OBJ_MARVEL_CUTSCENE_NODE||body->kind==OBJ_MARVEL_CURVE_OBJECT) {
         /* The dedicated CutsceneNode is a true base GameObject2d marker:
          * original IL has no Position override, animator, body or texture. */
         v.position=body->pos;
@@ -245,8 +259,8 @@ static bool resolve_player(void *ctx,MarvelStage01Id cast,uint8_t id,
         if (actor) {
             MarvelSceneBinding actual;
             if (!marvel_scene_actor_binding(o->participants,actor,&actual)||actual.participant!=seat||
-                !marvel_scene_identity_resolve(o->driver->ids,actor,&body)||
-                body->kind!=OBJ_PLAYER||((Player*)body)->c.scene!=o->driver->scene)
+                !marvel_scene_identity_resolve(o->ids,actor,&body)||
+                body->kind!=OBJ_PLAYER||((Player*)body)->c.scene!=o->scene)
                 return fail(o);
         }
     }
@@ -277,10 +291,10 @@ static bool reset_cast(void *ctx,MarvelStage01Id cast,const MarvelCookedCutscene
     }
     /* Real original GameObjectCast.FindGameObject in Scene.Active by
      * authored name. It is not a source ordinal or preview object. */
-    SceneObject *body=sceneFindByName(o->driver->scene,c->native->data->objectName);
+    SceneObject *body=sceneFindByName(o->scene,c->native->data->objectName);
     MarvelSceneIdentity actor;
     if (!body||!identity_of(o,body,&actor)||
-        !o->authenticate_gameobject(o->product_ctx,a,o->driver->scene,body,actor)||
+        !o->authenticate_gameobject(o->product_ctx,a,o->scene,body,actor)||
         !bind_actor(o,c,actor,body))
         return fail(o);
     return native_binding(o,c)||fail(o);
@@ -347,7 +361,7 @@ static bool set_position(void *ctx,MarvelStage01Id cast,const float pos[3])
     const Vec3 value={pos[0],pos[1],pos[2]};
     if (c->native->obj) {
         SceneObject *body=c->native->obj;
-        if (body->kind==OBJ_MARVEL_CUTSCENE_NODE) {
+        if (body->kind==OBJ_MARVEL_CUTSCENE_NODE||body->kind==OBJ_MARVEL_CURVE_OBJECT) {
             /* Actual dedicated marker is plain GameObject2d with no
              * virtual Position override, animator or body component. */
             body->pos=value;
@@ -375,6 +389,32 @@ static bool set_alpha(void *ctx,MarvelStage01Id cast,float alpha)
     return (c&&isfinite(alpha)&&native_binding(o,c)&&
         write_alpha(o,c,alpha))||fail(o);
 }
+static bool get_curve(void *ctx,MarvelStage01Id cast,MarvelStage01Id *out)
+{
+    MarvelStage01IntroCastOwner *o=ctx;
+    MarvelStage01IntroNativeCastRecord *c=record(o,cast);
+    if (!c||!out||!native_binding(o,c)) return fail(o);
+    /* FollowPath.Start #19081 gets BasicGameObjectCast.GameObject and
+     * casts it to actual CurveObject. Genuine null is not a proxy. */
+    if (!c->native->obj) {*out=0;return true;}
+    if (c->native->obj->kind!=OBJ_MARVEL_CURVE_OBJECT||
+        !marvel_stage01_native_curve_member((const MarvelStage01NativeCurve*)c->native->obj,
+            o->scene,o->ids,c->actor))
+        return fail(o);
+    *out=c->actor;
+    return true;
+}
+static bool sample_curve(void *ctx,MarvelStage01Id curve,float ratio,MarvelNYCutCurve *out)
+{
+    MarvelStage01IntroCastOwner *o=ctx;
+    SceneObject *obj=NULL;
+    if (!current(o)||!curve||!out||
+        !marvel_scene_identity_resolve(o->ids,curve,&obj)||
+        obj->kind!=OBJ_MARVEL_CURVE_OBJECT||
+        !marvel_stage01_native_curve_sample((const MarvelStage01NativeCurve*)obj,
+            o->scene,o->ids,curve,ratio,out)) return fail(o);
+    return true;
+}
 static bool spawn_player(void *ctx,MarvelStage01Id seat,const float pos[3],bool at,bool force)
 {
     MarvelStage01IntroCastOwner *o=ctx;
@@ -396,27 +436,45 @@ static bool spawn_player(void *ctx,MarvelStage01Id seat,const float pos[3],bool 
     if (matches!=1) return fail(o);
     const MarvelNYPosition p={pos[0],pos[1],pos[2]};
     const MarvelNYCutSpawnVisit result=o->visit_original_scene_spawn_player(
-        o->product_ctx,o->driver->scene_id,seat,p,at,force);
+        o->product_ctx,o->scene_id,seat,p,at,force);
     if (result!=MARVEL_NY_CUT_SPAWN_ORIGINAL_REFUSED&&
         result!=MARVEL_NY_CUT_SPAWN_ORIGINAL_RETURNED) return fail(o);
     return true; /* original caller re-resolves the same cast after either */
 }
 bool marvel_stage01_intro_casts_arm(MarvelStage01IntroCastOwner *o)
 {
-    if (!o||o->armed||o->failed||o->count||!o->driver||!o->participants||!o->player0_marker||
+    if (!o||o->armed||o->failed||o->count||
+        (o->driver!=NULL)==(o->room_driver!=NULL)||!o->participants||
         !o->records||!o->cast_serial||!o->active_scene||!o->find_player_info||!o->read_player_flag||
         !o->player_can_do||!o->authenticate_gameobject||!o->animator_view||
         !o->capture_actor_binding||!o->set_actor_position||!o->set_actor_visible||!o->set_actor_alpha||
-        !o->reset_body_displacement||!o->visit_original_scene_spawn_player||
-        !o->driver->source||o->driver->source->phase!=MARVEL_NY_INTRO_SOURCE_SELECTED)
+        !o->reset_body_displacement||!o->visit_original_scene_spawn_player)
         return false;
-    const MarvelNYCutProgram *p=&o->driver->source->prepared;
-    CutscenePlayer *cp=o->driver->controller;
-    if (!cp||!cp->cs||!cp->casts||!cp->castData||!p->prepared||p->initialized||p->failed||
-        !p->casts||!p->cast_count||p->cast_count>o->capacity||cp->cs->castCount<0||
+    const MarvelNYCutProgram *prepared;
+    if (o->driver) {
+        MarvelStage01NativeIntroDriver *d=o->driver;
+        if (!d->source||!d->bridge||d->source->phase!=MARVEL_NY_INTRO_SOURCE_SELECTED)
+            return false;
+        prepared=&d->source->prepared;
+        o->scene=d->scene;o->controller=d->controller;o->ids=d->ids;o->scene_id=d->scene_id;
+        o->controller_id=d->controller_id;o->marker_id=d->marker_id;
+        o->runtime_program=&d->bridge->program;
+    } else {
+        MarvelStage01NativeRoomCinematic *d=o->room_driver;
+        if (!d||!d->sections||!d->sections->accepted||d->sections->source.program!=d->program)
+            return false;
+        prepared=d->program;
+        o->scene=d->scene;o->controller=d->controller;o->ids=d->ids;o->scene_id=d->scene_id;
+        o->controller_id=d->controller_id;o->marker_id=d->first_spawn_marker;
+        o->runtime_program=d->program;
+    }
+    CutscenePlayer *cp=o->controller;
+    const MarvelNYCutProgram *p=prepared;
+    if (!cp||!cp->cs||!cp->casts||!cp->castData||!p||!p->prepared||p->initialized||p->failed||
+        !p->casts||(o->marker_id&&!p->cast_count)||p->cast_count>o->capacity||cp->cs->castCount<0||
         p->cast_count!=(size_t)cp->cs->castCount||
-        !marvel_stage01_native_cutscene_node_member(o->player0_marker,o->driver->scene,
-            o->driver->ids,o->driver->marker_id))
+        (o->marker_id&&(!o->player0_marker||
+         !marvel_stage01_native_cutscene_node_member(o->player0_marker,o->scene,o->ids,o->marker_id))))
         return false;
     for (size_t i=0;i<p->cast_count;++i)
         if (cp->casts[i].data!=cp->castData+i||cp->casts[i].obj||
@@ -438,5 +496,7 @@ bool marvel_stage01_intro_cast_ops(MarvelStage01IntroCastOwner *o,MarvelNYCutOps
     ops->set_alpha=set_alpha;
     ops->resolve_player=resolve_player;
     ops->spawn_player=spawn_player;
+    ops->get_curve=get_curve;
+    ops->sample_curve=sample_curve;
     return true;
 }

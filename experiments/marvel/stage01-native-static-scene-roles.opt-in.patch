@@ -1,0 +1,55 @@
+# Apply after round2 unified native overlay; includes Max curve enum (do not also apply that enum patch).
+--- a/source/scene.h
++++ b/source/scene.h
+@@ -72,6 +72,10 @@
+ 	OBJ_HOWTOPLAY_SEQUENCE, // HowToPlaySequence (howtoplay.h)
+ 	OBJ_SURVIVAL_PORTAL, // SurvivalPortal and SurvivalSpawnPortal (survival.h)
+ 	OBJ_MARVEL_CUTSCENE_NODE, // original authored CutsceneNode, not a wave proxy
++	OBJ_MARVEL_CURVE_OBJECT, // original typed CurveObject source
++	OBJ_MARVEL_PLAYER_SPAWN_POINT, // real source PlayerSpawnPoint
++	OBJ_MARVEL_ROOM_ENTRANCE, // real source RoomEntrance
++	OBJ_MARVEL_WAYPOINT_CONTAINER, // original typed route actor
+ } ObjectKind;
+ 
+ typedef struct {
+@@ -163,7 +167,7 @@
+ 
+ // Scene.objectInfo: an object's kind in its low bits (above them: scene.c's passes)
+ #define SCENE_INFO_KIND 0x3F
+-_Static_assert(OBJ_MARVEL_CUTSCENE_NODE <= SCENE_INFO_KIND, "an object's kind fits in Scene.objectInfo");
++_Static_assert(OBJ_MARVEL_WAYPOINT_CONTAINER <= SCENE_INFO_KIND, "an object's kind fits in Scene.objectInfo");
+ 
+ struct Character;
+ struct Player;
+--- a/source/camblock.h
++++ b/source/camblock.h
+@@ -9,7 +9,7 @@
+ #include "../include/level_format.h"
+ 
+ #define CAMBLOCK_MAX_CONTENT 64
+-#define CAMBLOCK_MAX_WAVES   32
++#define CAMBLOCK_MAX_WAVES   64 // genuine Level01 CamBlock_11 has 46 authored normal waves
+ 
+ // CameraBlockTrigger's FSM
+ enum { CAMBLOCK_IDLE, CAMBLOCK_ACTIVATING, CAMBLOCK_ACTIVE, CAMBLOCK_DONE };
+--- a/source/game.c
++++ b/source/game.c
+@@ -1334,6 +1334,18 @@
+ 					}
+ 			}
+ 			const LvlCamBlock* b = &blocks[o->data];
++			if (productActors &&
++			    (b->firstWave < 0 || b->waveCount < 0 ||
++			     b->waveCount > CAMBLOCK_MAX_WAVES ||
++			     (uint32_t)b->firstWave > lh->waveCount ||
++			     (uint32_t)b->waveCount > lh->waveCount - (uint32_t)b->firstWave ||
++			     b->firstEndBlock < 0 || b->endBlockCount < 0 ||
++			     (uint32_t)b->firstEndBlock > lh->endBlockCount ||
++			     (uint32_t)b->endBlockCount > lh->endBlockCount - (uint32_t)b->firstEndBlock ||
++			     b->introWave < -1 || b->introWave >= b->waveCount)) {
++				*failed = "(invalid product CameraBlock wave extent)";
++				return false;
++			}
+ 			camBlockInit(&L->blocks[o->data], b, waves + b->firstWave, endBlocks + b->firstEndBlock, &L->groups, o, s);
+ 			set = (const AnimSet*)1;
+ 			break;

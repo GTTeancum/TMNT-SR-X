@@ -3,6 +3,8 @@
 
 #include "marvel_stage01_native_intro_driver.h"
 #include "marvel_stage01_native_cutscene_node.h"
+#include "marvel_stage01_native_room_cinematic.h"
+#include "marvel_stage01_native_curve.h"
 
 /* Source-derived native cast metadata for the actual in-room Intro's
  * GameObjectCast and PlayerCast only. The program is the full accepted
@@ -40,7 +42,18 @@ typedef struct MarvelStage01IntroNativeBindingView {
 
 typedef struct MarvelStage01IntroCastOwner {
     void *product_ctx;
+    void *effects_ctx; /* configured by the one native cinematic effects owner */
+    /* Either original dedicated Intro route or generic source-owned
+     * native room cinematic route (Crowd and optionally Intro). */
     MarvelStage01NativeIntroDriver *driver;
+    MarvelStage01NativeRoomCinematic *room_driver;
+    /* Captured by arm from the actual selected driver, not configured by
+     * the caller independently. The current visit rechecks that owner. */
+    Scene *scene;
+    CutscenePlayer *controller;
+    const MarvelSceneIdentityOwner *ids;
+    MarvelStage01Id scene_id,controller_id,marker_id;
+    const MarvelNYCutProgram *runtime_program;
     const MarvelSceneParticipants *participants;
     const MarvelStage01NativeCutsceneNode *player0_marker;
     MarvelStage01IntroNativeCastRecord *records;

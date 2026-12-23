@@ -1,7 +1,19 @@
 diff --git a/tools/pack_stages.py b/tools/pack_stages.py
 --- a/tools/pack_stages.py
 +++ b/tools/pack_stages.py
-@@ -34,7 +34,7 @@
+@@ -28,13 +28,18 @@
+ SPEED_MODIFIER_TILES = (11, 12, 19, 20)  # CollisionMaskData.TILE_SPEED_MODIFIERS (physics.c speedModifier)
+ 
+ 
+-def decor_set_path(stage_rel, game_path):
++def decor_set_path(stage_rel, game_path, *, marvel=False):
+     """Game animation set path -> the stage's own trimmed copy of it."""
++    if marvel:
++        key = game_path.replace("\\", "/")
++        if not key.startswith("Animations/") or any(x in ("", ".", "..") for x in key.split("/")):
++            raise ValueError("invalid exact original Animator key")
++        return "anim/" + key + ".anm"
+     rel = game_path.replace("\\", "/").replace("2d/Animations/", "")
      return os.path.splitext(stage_rel)[0] + "_decor/" + rel + ".anm"
  
  
@@ -10,7 +22,7 @@ diff --git a/tools/pack_stages.py b/tools/pack_stages.py
      """Packs each set the stage's decorations use with only the animations they play.
  
      used: {packed path: (game set path, {lowercase animation names})}. The set's first animation is
-@@ -45,7 +45,15 @@
+@@ -45,9 +50,18 @@
          src = os.path.join(anim_json_dir, game_path.replace("\\", "/") + ".json")
          doc = json.load(open(src, encoding="utf8"))
          anims = doc["animations"]
@@ -25,9 +37,13 @@ diff --git a/tools/pack_stages.py b/tools/pack_stages.py
 +        else:
 +            doc["animations"] = [a for i, a in enumerate(anims) if i == 0 or a["name"].lower() in names]
          os.makedirs(os.path.dirname(os.path.join(romfs_dir, out_rel)), exist_ok=True)
-         pack_set(doc, content_dir, romfs_dir, out_rel, tex_cache)
+-        pack_set(doc, content_dir, romfs_dir, out_rel, tex_cache)
++        pack_set(doc, content_dir, romfs_dir, out_rel, tex_cache,
++                 marvel_format=full and doc.get("marvelFormat") == 4)
  
-@@ -67,11 +75,31 @@
+ 
+ def strip_array(values, dtype):
+@@ -67,11 +81,31 @@
      return out + data + bytes(-len(data) % 4)
  
  
@@ -61,7 +77,7 @@ diff --git a/tools/pack_stages.py b/tools/pack_stages.py
  
      atlas = Atlas(palettize=True)
      textures = {}
-@@ -108,15 +136,17 @@
+@@ -108,25 +142,34 @@
          return f
  
      sprites = []
@@ -81,7 +97,8 @@ diff --git a/tools/pack_stages.py b/tools/pack_stages.py
          c = a["common"]
          if not a["set"]:
              continue
-@@ -124,9 +154,16 @@
+-        path = decor_set_path(out_rel, a["set"])
++        path = decor_set_path(out_rel, a["set"], marvel=marvel is not None)
          if path not in anim_sets:
              anim_sets.append(path)
          used.setdefault(path, (a["set"], set()))[1].add(a["anim"].lower())
@@ -100,7 +117,7 @@ diff --git a/tools/pack_stages.py b/tools/pack_stages.py
  
      objects = [(strings.add(o["type"]), strings.add(o["name"]), *o["pos"], prio(o["priority"]),
                  0 if o["startActive"] else START_OFF, 0) for o in doc["objects"]]
-@@ -184,7 +221,10 @@
+@@ -184,7 +227,10 @@
      os.makedirs(os.path.dirname(os.path.join(romfs_dir, out_rel)), exist_ok=True)
      with open(os.path.join(romfs_dir, out_rel), "wb") as f:
          f.write(out)
@@ -112,3 +129,8 @@ diff --git a/tools/pack_stages.py b/tools/pack_stages.py
      return len(sprites), len(anims), len(objects), len(sheet_files), atlas.pixels(), anim_sets
  
  
+@@ -258,3 +304,4 @@
+ 
+ if __name__ == "__main__":
+     main()
++

@@ -1,0 +1,218 @@
+# Apply after the round2 RoomOwner source files; depends on round4 static role classes and Max round3 curve source.
+--- a/experiments/marvel/marvel_stage01_room_owner.h
++++ b/experiments/marvel/marvel_stage01_room_owner.h
+@@ -9,6 +9,8 @@
+ #include "marvel_stage01_native_intro_driver.h"
+ #include "marvel_stage01_native_cutscene_node.h"
+ #include "marvel_stage01_native_placement.h"
++#include "marvel_stage01_native_curve.h"
++struct MarvelStage01NativeSceneRole;
+ 
+ typedef struct MarvelStage01RoomOwner MarvelStage01RoomOwner;
+ typedef enum MarvelStage01RoomPhase {
+@@ -136,6 +138,12 @@
+     size_t receipt_capacity;
+     MarvelStage01NativeCutsceneNode *nodes; /* retained through native free */
+     size_t node_capacity;
++    struct MarvelStage01NativeSceneRole *roles;
++    size_t role_capacity;
++    MarvelStage01NativeCurve *curves;
++    size_t curve_capacity;
++    MarvelNYCutCurveKey *curve_keys; /* stable 4 keys per genuine source curve */
++    size_t curve_key_capacity;
+ } MarvelStage01RoomStorage;
+ 
+ struct MarvelStage01RoomOwner {
+@@ -160,7 +168,7 @@
+     CameraObject *camera;
+     CutscenePlayer *intro;
+     MarvelStage01NativeCutsceneNode *marker;
+-    size_t receipt_count, node_count;
++    size_t receipt_count, node_count, role_count, curve_count;
+     MarvelStage01NativeIntroDriver intro_driver;
+ };
+ 
+@@ -174,6 +182,9 @@
+ const GameRunProductLevelHooks *marvel_stage01_room_hooks(void);
+ bool marvel_stage01_room_admit_level(void *, const char *, const void *, size_t);
+ 
++/* Called by the actual source layer Init visit before Scene Reset. */
++bool marvel_stage01_room_init_static_role(MarvelStage01RoomOwner *,MarvelSceneIdentity,
++    bool (*original_base_init)(void *,struct MarvelStage01NativeSceneRole *),void *);
+ bool marvel_stage01_room_resolve_intro(MarvelStage01RoomOwner *);
+ bool marvel_stage01_room_reset_camera_queue(MarvelStage01RoomOwner *, CameraObject *);
+ 
+--- a/experiments/marvel/marvel_stage01_room_owner.c
++++ b/experiments/marvel/marvel_stage01_room_owner.c
+@@ -1,4 +1,5 @@
+ #include "marvel_stage01_room_owner.h"
++#include "marvel_stage01_native_scene_roles.h"
+ #include "marvel_level01_admitted_camera.h"
+ #include <limits.h>
+ #include <string.h>
+@@ -148,7 +149,7 @@
+     const uint8_t *b=bytes;
+     const LvlRoom *room=(const LvlRoom *)(b+h->roomsOffset);
+     const LvlObject *rows=(const LvlObject *)(b+h->objectsOffset);
+-    size_t placed=0,blocks=0,cameras=0,intro_blocks=0,intros=0,markers=0;
++    size_t placed=0,blocks=0,cameras=0,intro_blocks=0,intros=0,markers=0,spawns=0,paths=0,curves=0,entrances=0;
+     while (placed<h->objectCount && !(rows[placed].flags&LVL_OBJ_POOLED)) ++placed;
+     if (placed!=p->join_count || room->firstObject!=0 ||
+         room->objectCount!=(int32_t)placed ||
+@@ -200,6 +201,22 @@
+                 return false;
+             if (j->source_ordinal==p->marker_source) ++markers;
+         }
++        if (!a->is_texture && (a->type==MARVEL_COOKED_STAGE_PLAYER_SPAWN_POINT ||
++            a->type==MARVEL_COOKED_STAGE_ROOM_ENTRANCE || a->type==MARVEL_COOKED_STAGE_WAYPOINTS)) {
++            MarvelStage01PlacedRoleEmission expected;
++            if (!marvel_stage01_project_native_scene_role(p->catalog,j->source_ordinal,&expected) ||
++                j->native_kind!=expected.native_kind || row->kind!=expected.packed_kind ||
++                row->data!=expected.packed_data || strcmp(row->type,expected.carrier_type))
++                return false;
++            if (a->type==MARVEL_COOKED_STAGE_PLAYER_SPAWN_POINT) ++spawns;
++            else if (a->type==MARVEL_COOKED_STAGE_WAYPOINTS) ++paths;
++            else ++entrances;
++        }
++        if (!a->is_texture && a->type==MARVEL_COOKED_STAGE_CURVE) {
++            if (j->native_kind!=OBJ_MARVEL_CURVE_OBJECT || row->kind!=LVL_OBJ_OTHER ||
++                row->data!=-1 || strcmp(row->type,"CurveObject")) return false;
++            ++curves;
++        }
+         /* A packed role is not itself provenance; don't let an unmatching
+          * authored type become one of these special factory classes. */
+         if ((row->kind==LVL_OBJ_CAMERA) !=
+@@ -215,7 +232,8 @@
+                     return false;
+     }
+     return blocks==16 && h->camBlockCount==16 && cameras==1 &&
+-           intro_blocks==1 && intros==1 && markers==1;
++           intro_blocks==1 && intros==1 && markers==1 && spawns==4 && paths==1 &&
++           entrances==0 && curves==4;
+ }
+ 
+ static bool same_selection(MarvelStage01RoomOwner *p,MarvelStage01SelectionVisit current)
+@@ -290,6 +308,10 @@
+             s->identity_slots[i].owner_lifetime) return false;
+     for (size_t i=0;i<s->node_capacity;++i)
+         if (s->nodes[i].admitted || s->nodes[i].failed || s->nodes[i].scene) return false;
++    for (size_t i=0;i<s->role_capacity;++i)
++        if (s->roles[i].admitted || s->roles[i].failed || s->roles[i].scene) return false;
++    for (size_t i=0;i<s->curve_capacity;++i)
++        if (s->curves[i].admitted || s->curves[i].failed || s->curves[i].scene) return false;
+     return true;
+ }
+ static bool storage_disjoint(MarvelStage01RoomOwner *p,const MarvelStage01RoomPlan *plan,
+@@ -301,7 +323,10 @@
+         {s->native_serial,sizeof *s->native_serial},{s->actor_serial,sizeof *s->actor_serial},
+         {s->receipts,s->receipt_capacity*sizeof s->receipts[0]},
+         {s->identity_slots,s->identity_capacity*sizeof s->identity_slots[0]},
+-        {s->nodes,s->node_capacity*sizeof s->nodes[0]}
++        {s->nodes,s->node_capacity*sizeof s->nodes[0]},
++        {s->roles,s->role_capacity*sizeof s->roles[0]},
++        {s->curves,s->curve_capacity*sizeof s->curves[0]},
++        {s->curve_keys,s->curve_key_capacity*sizeof s->curve_keys[0]}
+     };
+     const Span retained[]={
+         {s,sizeof *s},{plan,sizeof *plan},{ops,sizeof *ops},
+@@ -347,6 +372,10 @@
+         s->identity_capacity>SIZE_MAX/sizeof s->identity_slots[0] ||
+         !s->nodes || !s->node_capacity ||
+         s->node_capacity>SIZE_MAX/sizeof s->nodes[0] ||
++        !s->roles || s->role_capacity<5 || s->role_capacity>SIZE_MAX/sizeof s->roles[0] ||
++        !s->curves || s->curve_capacity<4 || s->curve_capacity>SIZE_MAX/sizeof s->curves[0] ||
++        !s->curve_keys || s->curve_capacity>SIZE_MAX/4 || s->curve_key_capacity<4*s->curve_capacity ||
++        s->curve_key_capacity>SIZE_MAX/sizeof s->curve_keys[0] ||
+         !storage_disjoint(p,plan,ops,s) || !bytes_zero_slots(s))
+         return false;
+     p->plan=plan;
+@@ -498,6 +527,25 @@
+         *out=&node->obj;
+         return true;
+     }
++    if (!a->is_texture && (a->type==MARVEL_COOKED_STAGE_PLAYER_SPAWN_POINT ||
++        a->type==MARVEL_COOKED_STAGE_ROOM_ENTRANCE || a->type==MARVEL_COOKED_STAGE_WAYPOINTS)) {
++        if (p->role_count>=p->storage.role_capacity) return reject(p);
++        MarvelStage01NativeSceneRole *role=p->storage.roles+p->role_count;
++        if (!marvel_stage01_native_scene_role_admit(role,scene,p->plan->catalog,j->source_ordinal,raw))
++            return reject(p);
++        ++p->role_count;
++        *out=&role->obj;
++        return true;
++    }
++    if (!a->is_texture && a->type==MARVEL_COOKED_STAGE_CURVE) {
++        if (p->curve_count>=p->storage.curve_capacity) return reject(p);
++        MarvelStage01NativeCurve *curve=p->storage.curves+p->curve_count;
++        if (!marvel_stage01_native_curve_admit(curve,scene,p->plan->catalog,j->source_ordinal,raw,
++             p->storage.curve_keys+4*p->curve_count,4)) return reject(p);
++        ++p->curve_count;
++        *out=&curve->obj;
++        return true;
++    }
+     if (!p->ops->construct_original_actor ||
+         !p->ops->construct_original_actor(p->ops->ctx,p,j,a,raw,out) || !*out)
+         return reject(p);
+@@ -521,6 +569,19 @@
+             node->native_row!=row ||
+             !marvel_stage01_native_cutscene_node_member(node,p->scene,&p->identities,id))
+             return reject(p);
++    } else if (!a->is_texture && (a->type==MARVEL_COOKED_STAGE_PLAYER_SPAWN_POINT ||
++        a->type==MARVEL_COOKED_STAGE_ROOM_ENTRANCE || a->type==MARVEL_COOKED_STAGE_WAYPOINTS)) {
++        MarvelStage01NativeSceneRole *role=NULL;
++        for(size_t i=0;i<p->role_count;++i)
++            if (&p->storage.roles[i].obj==actual) role=p->storage.roles+i;
++        if (!role || role->source_ordinal!=j->source_ordinal || role->native_row!=row ||
++            !marvel_stage01_native_scene_role_member(role,p->scene,&p->identities,id)) return reject(p);
++    } else if (!a->is_texture && a->type==MARVEL_COOKED_STAGE_CURVE) {
++        MarvelStage01NativeCurve *curve=NULL;
++        for(size_t i=0;i<p->curve_count;++i)
++            if (&p->storage.curves[i].obj==actual) curve=p->storage.curves+i;
++        if (!curve || curve->source_ordinal!=j->source_ordinal || curve->native_row!=row ||
++            !marvel_stage01_native_curve_member(curve,p->scene,&p->identities,id)) return reject(p);
+     } else if (!p->ops->qualify_native_actor(p->ops->ctx,p,j,a,actual)) {
+         return reject(p);
+     }
+@@ -594,7 +655,7 @@
+     MarvelStage01RoomOwner *p=opaque;
+     if (!p || p->phase!=MARVEL_STAGE01_ROOM_STAGED || room_count!=1 ||
+         p->native_level!=level || p->scene!=scene || !all_live(p) || !p->camera_id ||
+-        !p->intro_block_id || !p->intro_id || !p->intro ||
++        !p->intro_block_id || !p->intro_id || !p->intro || p->role_count!=5 || p->curve_count!=4 ||
+         !intro_marker_member(p) || !p->ops->read_scene_identity(p->ops->ctx,p,&p->scene_id) ||
+         !p->scene_id)
+         return reject(p);
+@@ -609,6 +670,23 @@
+         return reject(p);
+     return true;
+ }
++bool marvel_stage01_room_init_static_role(MarvelStage01RoomOwner *p,MarvelSceneIdentity id,
++    bool (*base)(void *,MarvelStage01NativeSceneRole *),void *ctx)
++{
++    SceneObject *actual=NULL;
++    if (!p || p->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED || !source_active(p) ||
++        !native_member(p,id,&actual)) return reject(p);
++    for(size_t i=0;i<p->role_count;++i) {
++        MarvelStage01NativeSceneRole *role=p->storage.roles+i;
++        if (&role->obj!=actual) continue;
++        if (!marvel_stage01_native_scene_role_member(role,p->scene,&p->identities,id) ||
++            !marvel_stage01_native_scene_role_init(role,p->scene,base,ctx)) return reject(p);
++        if (role->role==MARVEL_STAGE01_ROLE_WAYPOINT &&
++            !marvel_stage01_native_waypoint_matches_camera(role,p->scene->camera)) return reject(p);
++        return true;
++    }
++    return reject(p);
++}
+ bool marvel_stage01_room_resolve_intro(MarvelStage01RoomOwner *p)
+ {
+     if (!p || p->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED ||
+@@ -662,6 +740,10 @@
+         p->intro_driver.bridge->phase!=MARVEL_NY_ROOM_INTRO_LIVE ||
+         !p->intro_driver.bridge->player.reset_done || p->intro_driver.bridge->player.failed)
+         return reject(p);
++    for(size_t i=0;i<p->role_count;++i)
++        if (!p->storage.roles[i].original_init_done || p->storage.roles[i].failed) return reject(p);
++    float spawn_average[2];
++    if (!marvel_stage01_average_native_spawn_points(scene,&p->identities,spawn_average)) return reject(p);
+     p->phase=MARVEL_STAGE01_ROOM_READY; /* private room, not mounted gameplay */
+     return true;
+ }

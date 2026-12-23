@@ -1,0 +1,57 @@
+--- a/include/level_format.h
++++ b/include/level_format.h
+@@ -80,6 +80,12 @@
+ 	CS_PLAY_SFX, CS_PLAY_VOICE_OVER, CS_STOP_MUSIC, CS_PLAY_MUSIC, CS_CAMERA_FADE, CS_ZOOM_ANIMATION,
+ 	CS_REFRESH_PLAYER_CASTS, CS_DESPAWN, CS_SET_ACTIVE, CS_SPAWN_GAMEOBJECT, CS_COLOR_FADE, CS_LEVEL_COMPLETE,
+ 	CS_SURVIVAL_SPAWN_IN, CS_SURVIVAL_GENERATE_PORTALS, CS_WAIT_ANIMATION_FINISH,
++	// Source-owned Marvel metadata. Never dispatch through the stock cutscene action iterator.
++	CS_MARVEL_SPAWN_PLAYER, CS_MARVEL_TRANSLATE, CS_MARVEL_FOLLOW_PATH, CS_MARVEL_TELEPORT,
++	CS_MARVEL_WAIT, CS_MARVEL_SET_ACTIVE, CS_MARVEL_SET_VISIBILITY, CS_MARVEL_PLAY_SFX_TYPED,
++	CS_MARVEL_PLAY_ANIMATION_TYPED, CS_MARVEL_VO_FROM_LIST_TYPED, CS_MARVEL_ALPHA_FADE,
++	CS_MARVEL_COLOR_FADE, CS_MARVEL_PLAY_MUSIC_TYPED, CS_MARVEL_SCREEN_FADE,
++	CS_MARVEL_SET_ALPHA, CS_MARVEL_SET_ANIM_COLOR,
+ };
+ enum { EASE_LINEAR, EASE_SINE, EASE_QUADRATIC, EASE_CUBIC, EASE_QUARTIC, EASE_QUINTIC, EASE_ELASTIC, EASE_BOUNCE, EASE_BACK,
+        EASE_STEP };
+--- a/experiments/marvel/cooked_cutscene_actions_live.h
++++ b/experiments/marvel/cooked_cutscene_actions_live.h
+@@ -28,6 +28,9 @@
+     bool stored_wait,waiting,can_send_lock,prepared,initialized,begun,exhausted,failed;
+     size_t required_spawn_action; /* valid only with nonzero marker */
+     MarvelStage01Id required_spawn_owner,required_spawn_marker;
++    /* Exact accepted decoded asset backing. Source metadata projections and
++     * installation receipts retain this identity, not just equal bytes. */
++    MarvelCookedBytes accepted_payload;
+ } MarvelNYCutProgram;
+ typedef struct MarvelNYCutBuffers {
+     MarvelNYCutCast *casts;
+--- a/experiments/marvel/cooked_cutscene_actions_live.c
++++ b/experiments/marvel/cooked_cutscene_actions_live.c
+@@ -96,6 +96,7 @@
+     const MarvelCookedCutsceneOps o={&d,src_cast,src_chapter,src_action,src_voice,src_chapter_end,src_finish};
+     if(marvel_cooked_cutscene_read(data,&o,issue)!=MARVEL_COOKED_ACTION_OK||!d.finished) return false;
+     d.p.prepared=true;
++    d.p.accepted_payload=data;
+     *out=d.p;
+     return true;
+ }
+@@ -490,6 +491,11 @@
+     if(!p||!p->initialized||p->failed||p->begun||!valid_ops(o)||!o->start_effects_after_resolve) return false;
+     p->waiting=wait;
+     p->can_send_lock=lock;
++    /* Cutscene.Start #18804 allocates the original action enumerator
++     * BEFORE PlayerCast.Resolve and synchronous Start lock effects.
++     * A native IsPlaying observer during #15/#30 must see this actual
++     * inner iteration active, even before first action Start. */
++    p->begun=true;
+     for(size_t i=0;i<p->cast_count;++i) {
+         const MarvelNYCutCast *c=p->casts+i;
+         if(c->authored.kind==MARVEL_COOKED_CAST_PLAYER) {
+@@ -498,7 +504,6 @@
+         }
+     }
+     if(!o->start_effects_after_resolve(o->ctx,p->owner)) return fail(p);
+-    p->begun=true;
+     return next(p,o,scene)||fail(p);
+ }
+ 

@@ -128,6 +128,20 @@ static bool check_set(const char *root, const char *key)
             animFind(&s, animString(&s, a->name)) != (int)i)
             goto end;
     }
+#ifdef TANM_MARVEL_VERSION
+    if (h->version == TANM_MARVEL_VERSION) {
+        if (!s.marvelClipMeta || !s.marvelMsgMeta) goto end;
+        unsigned once = 0, loops = 0, typed = 0;
+        for (unsigned i=0;i<h->animCount;i++) loops += s.marvelClipMeta[i].loopFrame != 0;
+        for (uint32_t i=0;i<h->msgCount;i++) {
+            once += (s.marvelMsgMeta[i].flags & TANM_MARVEL_MSG_ONLY_ONCE) != 0;
+            typed += s.msgs[i].kind == TANM_MSG_MARVEL_CUSTOM;
+        }
+        printf("V4 %s clips=%u frames=%u variants=%u paletteRows=%u sheets=%u pieces=%u messages=%u once=%u loops=%u typed=%u\n",
+          key,h->animCount,h->frameCount,h->variantCount,h->paletteRows,h->sheetCount,h->pieceCount,
+          h->msgCount,once,loops,typed);
+    } else
+#endif
     printf("SET %s clips=%u frames=%u variants=%u paletteRows=%u sheets=%u pieces=%u\n",
            key, h->animCount, h->frameCount, h->variantCount, h->paletteRows,
            h->sheetCount, h->pieceCount);

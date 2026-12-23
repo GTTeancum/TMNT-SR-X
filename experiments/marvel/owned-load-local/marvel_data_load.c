@@ -3,6 +3,9 @@
 #include <hal/video.h>
 #include <hal/debug.h>
 #include "marvel_stage01_source_admission.h"
+#ifdef MARVEL_PRODUCT_GATE_BUILD
+#include "marvel_stage01_product_preflight.h"
+#endif
 
 #define COUNT(a) (sizeof(a)/sizeof((a)[0]))
 #define MARVEL_LIMIT (2u*1024u*1024u)
@@ -34,7 +37,18 @@ static MarvelStage01SourceAdmission admission;
 #define VISIT_BASE 33u
 #define VISIT_WORDS 9u
 #define ORIGINAL_BASE (VISIT_BASE+VISIT_WORDS*MARVEL_SOURCE_VISIT_COUNT)
-volatile uint32_t marvel_smoke_record[ORIGINAL_BASE+5u+MARVEL_SOURCE_VISIT_COUNT];
+#define SOURCE_RECORD_WORDS (ORIGINAL_BASE+5u+MARVEL_SOURCE_VISIT_COUNT)
+#ifdef MARVEL_PRODUCT_GATE_BUILD
+/* Same source diagnostic words, then actual native terrain leaf status.
+ * No complete paired Stage/Level or product launch providers are created
+ * by this compile/link gate. Native mount remains explicitly unattempted. */
+#define PRODUCT_BASE SOURCE_RECORD_WORDS
+static uint32_t native_terrain_scratch[64u*1024u];
+static MarvelStage01ProductTerrainProof terrain_proof;
+volatile uint32_t marvel_smoke_record[PRODUCT_BASE+15u];
+#else
+volatile uint32_t marvel_smoke_record[SOURCE_RECORD_WORDS];
+#endif
 enum { SMOKE_TAG=0x4d415256u, SMOKE_BOOT=0x424f4f54u,
        SMOKE_OK=0x4c4f4144u, SMOKE_BAD=0x4641494cu, SMOKE_SOURCE_V3=0x53524333u };
 
@@ -108,6 +122,22 @@ static void record(const MarvelStage01SourceAdmission *s,MarvelStage01SourceStat
         marvel_smoke_record[ORIGINAL_BASE+5u+i]=(uint32_t)s->visits[i].observation.inflate.produced_in_budget;
 }
 #define BUFFER(a) {a,sizeof(a)}
+#ifdef MARVEL_PRODUCT_GATE_BUILD
+static void record_terrain(const MarvelStage01ProductTerrainProof *p)
+{
+    marvel_smoke_record[PRODUCT_BASE]=0x50524431u; /* PRD1 */
+    marvel_smoke_record[PRODUCT_BASE+1]=(uint32_t)p->status;
+    marvel_smoke_record[PRODUCT_BASE+2]=(uint32_t)p->packed_bytes;
+    marvel_smoke_record[PRODUCT_BASE+3]=(uint32_t)p->compared_points;
+    marvel_smoke_record[PRODUCT_BASE+4]=(uint32_t)p->marker_ordinal;
+    marvel_smoke_record[PRODUCT_BASE+5]=(uint32_t)(int32_t)p->marker_height;
+    marvel_smoke_record[PRODUCT_BASE+6]=(uint32_t)(int32_t)p->marker_pit_height;
+    marvel_smoke_record[PRODUCT_BASE+7]=(uint32_t)p->marker_flags;
+    for (unsigned i=0;i<6;++i)
+        marvel_smoke_record[PRODUCT_BASE+8u+i]=p->distinct_strips[i];
+    marvel_smoke_record[PRODUCT_BASE+14]=0; /* actual native room mount not attempted */
+}
+#endif
 int main(void)
 {
     MarvelXboxOwnedFiles owner={.compressed_limit=MARVEL_LIMIT};
@@ -132,12 +162,33 @@ int main(void)
                        (unsigned)v->decoded.size,v->typed?"yes":"no");
     }
     if (status==MARVEL_SOURCE_ADMITTED && admission.admitted) {
-        marvel_smoke_record[1]=SMOKE_OK;
-        debugPrint("MARVEL STAGE01 ORIGINAL SOURCE ADMITTED\n%u typed objects / %u fields / %u groups\n%u playfield layers / %u source height cells\nNative mount NOT attempted\n",
+        debugPrint("MARVEL STAGE01 ORIGINAL SOURCE ADMITTED\n%u typed objects / %u fields / %u groups\n%u playfield layers / %u source height cells\n",
             (unsigned)admission.typed_objects,(unsigned)admission.typed_fields,
             (unsigned)admission.typed_groups,(unsigned)admission.playfield.accepted_layers,
             (unsigned)admission.original.height_count);
+#ifdef MARVEL_PRODUCT_GATE_BUILD
+        const MarvelNativeTerrainStatus native=marvel_stage01_product_terrain_preflight(
+            &admission,&catalog,(uint8_t *)native_terrain_scratch,sizeof native_terrain_scratch,&terrain_proof);
+        record_terrain(&terrain_proof);
+        if (native==MARVEL_NATIVE_TERRAIN_COMPLETE) {
+            debugPrint("NATIVE TERRAIN PREPARED: %u bytes\n%u original/native floor points compared\nPlayer0Spawn source floor %d flags %u\n",
+                (unsigned)terrain_proof.packed_bytes,(unsigned)terrain_proof.compared_points,
+                (int)terrain_proof.marker_height,(unsigned)terrain_proof.marker_flags);
+            marvel_smoke_record[1]=SMOKE_OK;
+        } else {
+            debugPrint("NATIVE TERRAIN PREFLIGHT FAILED: %u\n",(unsigned)native);
+            marvel_smoke_record[1]=SMOKE_BAD;
+        }
+        debugPrint("Paired Level/Stage and providers required.\nNative mount NOT attempted\n");
+#else
+        marvel_smoke_record[1]=SMOKE_OK;
+        debugPrint("Native mount NOT attempted\n");
+#endif
     } else {
+#ifdef MARVEL_PRODUCT_GATE_BUILD
+        terrain_proof.marker_ordinal=SIZE_MAX;
+        record_terrain(&terrain_proof);
+#endif
         marvel_smoke_record[1]=SMOKE_BAD;
         debugPrint("SOURCE NOT ADMITTED: step %u / status %u\n",
             (unsigned)admission.step,(unsigned)status);

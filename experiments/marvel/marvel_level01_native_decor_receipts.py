@@ -86,7 +86,7 @@ def _sheet_info(root, path, indexed):
     return dict(path=path, width=width, height=height, format=fmt,
                 bytes=len(data), decoded_bytes=decoded_size, sha256=_digest(data))
 
-def verify_native_decor_tables(root, set_path, original, actual_authored_palette_extent, *, shared_shadow=False):
+def verify_native_decor_tables(root, set_path, original, actual_authored_palette_extent, *, shared_shadow=False, canonical_marvel=False):
     """Match full writer output to exact complete typed original doc.
 
     Verify table extents, original clip order/frame geometry/duration/anchor/
@@ -97,7 +97,7 @@ def verify_native_decor_tables(root, set_path, original, actual_authored_palette
     """
     if shared_shadow and original["source"] != "Animations/Shadow/Shadow.zpbn":
         raise ValueError("shared shadow key is not the original global shadow asset")
-    prefix = "anim/" if shared_shadow else "stage/Level/Scene2d/Level01/Level01_decor/"
+    prefix = "anim/" if shared_shadow or canonical_marvel else "stage/Level/Scene2d/Level01/Level01_decor/"
     if original["source"][-5:] != ".zpbn" or set_path != prefix + original["source"][:-5] + ".anm":
         raise ValueError("native key is not the accepted exact original decor set")
     data = _path(root, set_path).read_bytes()

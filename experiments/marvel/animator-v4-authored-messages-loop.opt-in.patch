@@ -1,0 +1,565 @@
+diff --git a/include/anim_format.h b/include/anim_format.h
+--- a/include/anim_format.h
++++ b/include/anim_format.h
+@@ -5,6 +5,7 @@
+ 
+ #define TANM_MAGIC   0x4D4E4154u /* "TANM" */
+ #define TANM_VERSION 3
++#define TANM_MARVEL_VERSION 4 /* opt-in original Marvel Animator metadata */
+ #define TANM_NONE    0xFFFFFFFFu
+ 
+ enum {
+@@ -20,6 +21,7 @@
+ enum {
+ 	TANM_MSG_EVENT = 0, // data is an event string such as "EndOfAntic" or "SpawnFX:..."
+ 	TANM_MSG_SOUND = 1, // data is a sound id
++	TANM_MSG_MARVEL_CUSTOM = 2, // v4 only: typed original custom message; data is its exact Value string
+ };
+ 
+ #define TANM_DIRECT 0xFF // (a sheet's palette group: none, it's a direct color sheet)
+@@ -43,6 +45,10 @@
+ 	uint32_t msgCount;      // TanmMsg[]
+ 	uint32_t stringBytes;   // NUL-terminated string blob; offsets index into it
+ 	// After the sheet table (and palettes, if any) comes TanmFrameImage[variantCount * frameCount], indexed [variant * frameCount + frame].
++	// v4 only: after TanmMsg[], before the original string blob, append
++	// TanmMarvelClipMeta[animCount] then TanmMarvelMsgMeta[msgCount].
++	// All preceding table layouts remain unchanged; no metadata inferred
++	// from v3 padding, flags, clip names or custom string aliases.
+ } TanmHeader;
+ 
+ typedef struct {
+@@ -98,6 +104,19 @@
+ 	uint32_t data;          // string offset
+ } TanmMsg;
+ 
++enum { TANM_MARVEL_MSG_ONLY_ONCE = 1u };
++
++typedef struct {
++	int32_t loopFrame;     // exact authored forward wrap frame, not a timer
++} TanmMarvelClipMeta;
++
++typedef struct {
++	uint32_t flags;        // OnlyTriggerOnce (suppress after original first loop)
++	int32_t customType;    // full original CustomMessageTypes numeric value
++} TanmMarvelMsgMeta;
++
++_Static_assert(sizeof(TanmMarvelClipMeta) == 4, "TanmMarvelClipMeta layout");
++_Static_assert(sizeof(TanmMarvelMsgMeta) == 8, "TanmMarvelMsgMeta layout");
+ _Static_assert(sizeof(TanmHeader) == 40, "TanmHeader layout");
+ _Static_assert(sizeof(TanmAnim) == 12, "TanmAnim layout");
+ _Static_assert(sizeof(TanmFrame) == 32, "TanmFrame layout");
+diff --git a/source/animdata.h b/source/animdata.h
+--- a/source/animdata.h
++++ b/source/animdata.h
+@@ -37,6 +37,9 @@
+ 	// Each animation's attack reach (its frames' attack boxes named "", their union: x, y, w, h; character.c's
+ 	// animAttackReach), made with the data like nameIndex; NULL: a set without boxes, or worked out each time
+ 	int32_t*              attackReach;
++	// Non-NULL only for bounded TANM v4. Views borrow the same blob/metadata.
++	const TanmMarvelClipMeta* marvelClipMeta;
++	const TanmMarvelMsgMeta* marvelMsgMeta;
+ } AnimSet;
+ 
+ // Parses an .anm file already in memory; takes ownership of `blob` (freed by animDataFree).
+@@ -50,6 +53,26 @@
+ struct Animator;
+ // Receives a frame's event messages (such as "EndOfAntic") as the animator reaches the frame.
+ typedef void (*AnimEventFn)(void* ctx, const struct Animator* a, const char* event);
++
++/* Actual original typed message owner for a v4 Animator. The gate observes
++ * EnableAnimationMessages, current owning Scene and original scene disable
++ * state (no editor). Return false for unavailable source/owner proof, not
++ * as an alias for an observed disabled state. canDeliver is a read-only
++ * exact source resource/typed handler qualification for this actor/set.
++ * deliver receives actual original string or CustomMessageTypes value.
++ * A positively observed absent original subscriber can be represented by
++ * an explicit owner-approved no-op callback, never an unbound handler.
++ * Audio uses the existing real gAudioHooks provider after source qualification.
++ * Hold originating set, operations and owner live through a whole frame
++ * message visit even if an actual message switches the current animation. */
++typedef struct {
++	void* ctx;
++	bool (*gate)(void*, const struct Animator*, bool* enabled);
++	bool (*canDeliver)(void*, const struct Animator*, const AnimSet* origin, uint32_t kind,
++	                   int32_t customType, const char* exactData);
++	bool (*deliver)(void*, const struct Animator*, const AnimSet* origin, uint32_t kind,
++	                int32_t customType, const char* exactData);
++} AnimMarvelMessageOps;
+ 
+ // The game's animator (AnimatedObject2d): each frame's duration counts down; at the last frame an
+ // animation either holds and pauses (CycleOnLastFrame) or reports finished for one update and then wraps.
+@@ -73,6 +96,10 @@
+ 	AnimEventFn    onEvent;          // optional
+ 	void*          eventCtx;
+ 	const bool*    audible;          // its object's IsAudibleOnScreen (NULL: always, as an animator's own default)
++	// v4 only; stock v3 behavior and preceding member offsets unchanged.
++	const AnimMarvelMessageOps* marvelMessages;
++	int32_t marvelLoopingSound;
++	bool marvelLoopedOnce, marvelMessageFault;
+ } Animator;
+ 
+ // AudioManager.PlaySound for animations' sound messages (and the game's other sounds by name): set by the game
+@@ -100,6 +127,13 @@
+ // Starts on the set's first animation, as a freshly loaded animator does (no events fire). Clears the
+ // event hook; set onEvent/eventCtx afterwards.
+ void        animatorInit(Animator* a, const AnimSet* set);
++/* Bind actual source owner before any reached v4 message. This does not
++ * replay messages or clear a fault from an earlier unowned visit. */
++bool        animatorBindMarvelMessages(Animator* a, const AnimMarvelMessageOps* ops);
++/* Read-only required clip dependency/handler qualification; no message
++ * dispatched. Later actual event faults remain fail-closed for product. */
++bool        animatorRequireMarvelClip(const Animator* a, unsigned clip);
++bool        animatorMarvelMessageFault(const Animator* a);
+ // The game's CurrentAnimationID setter: switching animation restarts it; the same one is left alone;
+ // an invalid index (< 0) quietly selects animation 0 without restarting anything.
+ void        animatorSetAnim(Animator* a, int anim);
+diff --git a/source/animdata.c b/source/animdata.c
+--- a/source/animdata.c
++++ b/source/animdata.c
+@@ -1,6 +1,7 @@
+ #include "animdata.h"
+ 
+ #include <ctype.h>
++#include <math.h>
+ #include <stdlib.h>
+ #include <string.h>
+ 
+@@ -75,8 +76,129 @@
+ 	set->attackReach = out;
+ }
+ 
++/* Bounded opt-in v4 reader. v3 keeps its original decoder below. Every
++ * new table is inside the exact original decoded member before any name/
++ * attack reach visitor dereferences table offsets. */
++static const void* marvelSpan(const uint8_t* blob, size_t size, size_t* at,
++                            size_t count, size_t stride)
++{
++	if (*at > size || (stride && count > (size-*at)/stride))
++		return NULL;
++	const void* span=blob+*at;
++	*at+=count*stride;
++	return span;
++}
++
++static bool marvelStringValid(const AnimSet* set,uint32_t offset)
++{
++	return offset<set->hdr->stringBytes &&
++	       memchr(set->strings+offset,0,set->hdr->stringBytes-offset)!=NULL;
++}
++
++static bool animDataParseMarvel(AnimSet* set, void* ownedBlob,size_t size)
++{
++	memset(set,0,sizeof(*set));
++	const uint8_t* blob=ownedBlob;
++	set->blob=ownedBlob;
++	size_t at=0;
++	const TanmHeader* h=set->hdr=marvelSpan(blob,size,&at,1,sizeof(TanmHeader));
++	if(!h || h->magic!=TANM_MAGIC || h->version!=TANM_MARVEL_VERSION ||
++	   !h->animCount || !h->frameCount || !h->variantCount ||
++	   !h->stringBytes || (h->paletteRows && !h->paletteGroups) ||
++	   h->variantCount>SIZE_MAX/h->frameCount)
++		goto fail;
++#define TAKE(field,count,type) do { \
++	set->field=marvelSpan(blob,size,&at,(size_t)(count),sizeof(type)); \
++	if(!set->field) goto fail; \
++} while(0)
++	TAKE(sheetNames,h->sheetCount,uint32_t);
++	if(h->paletteGroups){
++		const size_t rows=h->paletteRows?h->paletteRows:1;
++		if(rows>SIZE_MAX/h->paletteGroups)goto fail;
++		TAKE(palettes,rows*h->paletteGroups,uint8_t[1024]);
++		TAKE(sheetGroups,((size_t)h->sheetCount+3)&~(size_t)3,uint8_t);
++		for(unsigned i=0;i<h->sheetCount;i++)
++			if(set->sheetGroups[i]!=TANM_DIRECT && set->sheetGroups[i]>=h->paletteGroups)
++				goto fail;
++		for(size_t i=h->sheetCount;i<(((size_t)h->sheetCount+3)&~(size_t)3);i++)
++			if(set->sheetGroups[i])goto fail;
++	}
++	const size_t imageCount=(size_t)h->variantCount*h->frameCount;
++	TAKE(frameImages,imageCount,TanmFrameImage);
++	TAKE(anims,h->animCount,TanmAnim);
++	TAKE(frames,h->frameCount,TanmFrame);
++	TAKE(pieces,h->pieceCount,TanmPiece);
++	TAKE(boxes,h->boxCount,TanmBox);
++	TAKE(anchors,h->anchorCount,TanmAnchor);
++	TAKE(msgs,h->msgCount,TanmMsg);
++	TAKE(marvelClipMeta,h->animCount,TanmMarvelClipMeta);
++	TAKE(marvelMsgMeta,h->msgCount,TanmMarvelMsgMeta);
++	TAKE(strings,h->stringBytes,char);
++#undef TAKE
++	if(at!=size)goto fail;
++
++	for(unsigned i=0;i<h->sheetCount;i++)
++		if(!marvelStringValid(set,set->sheetNames[i]))goto fail;
++	uint32_t frameAt=0,boxAt=0,anchorAt=0,msgAt=0;
++	for(unsigned i=0;i<h->animCount;i++){
++		const TanmAnim* a=&set->anims[i];
++		const int32_t loop=set->marvelClipMeta[i].loopFrame;
++		if(!marvelStringValid(set,a->name)||a->firstFrame!=frameAt||
++		   !a->frameCount||a->frameCount>h->frameCount-frameAt||
++		   loop<0||loop>=a->frameCount||
++		   (a->flags&~(TANM_ANIM_CYCLE_ON_LAST_FRAME|TANM_ANIM_FREEZE_ON_ALLOWED|TANM_ANIM_APART)))
++			goto fail;
++		frameAt+=a->frameCount;
++	}
++	if(frameAt!=h->frameCount)goto fail;
++	for(uint32_t i=0;i<h->frameCount;i++){
++		const TanmFrame* f=&set->frames[i];
++		const unsigned boxN=(unsigned)f->attackCount+f->vulnCount;
++		if(!isfinite(f->duration)||f->duration<0||f->reserved||
++		   (f->flags&~TANM_FRAME_FREEZABLE)||f->rectW<0||f->rectH<0||
++		   f->boxFirst!=boxAt||boxN>h->boxCount-boxAt||
++		   f->anchorFirst!=anchorAt||f->anchorCount>h->anchorCount-anchorAt||
++		   f->msgFirst!=msgAt||f->msgCount>h->msgCount-msgAt)
++			goto fail;
++		boxAt+=boxN;anchorAt+=f->anchorCount;msgAt+=f->msgCount;
++	}
++	if(boxAt!=h->boxCount||anchorAt!=h->anchorCount||msgAt!=h->msgCount)goto fail;
++	for(size_t i=0;i<imageCount;i++){
++		const TanmFrameImage* f=&set->frameImages[i];
++		if(f->reserved||(f->pieceFirst==TANM_NONE?f->pieceCount!=0:
++		   (!f->pieceCount||f->pieceFirst>=h->pieceCount||
++		    f->pieceCount>h->pieceCount-f->pieceFirst)))
++			goto fail;
++	}
++	for(uint32_t i=0;i<h->pieceCount;i++){
++		const TanmPiece* p=&set->pieces[i];
++		if(p->sheet>=h->sheetCount||!p->w||!p->h||p->reserved)goto fail;
++	}
++	for(uint32_t i=0;i<h->boxCount;i++)
++		if(!marvelStringValid(set,set->boxes[i].name))goto fail;
++	for(uint32_t i=0;i<h->anchorCount;i++)
++		if(!marvelStringValid(set,set->anchors[i].name)||
++		   !isfinite(set->anchors[i].x)||!isfinite(set->anchors[i].y))goto fail;
++	for(uint32_t i=0;i<h->msgCount;i++){
++		const TanmMsg* m=&set->msgs[i];
++		const TanmMarvelMsgMeta* v=&set->marvelMsgMeta[i];
++		if(!marvelStringValid(set,m->data)||m->kind>TANM_MSG_MARVEL_CUSTOM||
++		   (v->flags&~TANM_MARVEL_MSG_ONLY_ONCE)||
++		   (m->kind!=TANM_MSG_MARVEL_CUSTOM&&v->customType!=0))goto fail;
++	}
++	buildNameIndex(set);
++	buildAttackReach(set);
++	return true;
++fail:
++	animDataFree(set);
++	return false;
++}
++
+ bool animDataParse(AnimSet* set, void* blob, size_t size)
+ {
++	if(blob&&size>=sizeof(TanmHeader)&&
++	   ((const TanmHeader*)blob)->version==TANM_MARVEL_VERSION)
++		return animDataParseMarvel(set,blob,size);
+ 	memset(set, 0, sizeof(*set));
+ 	uint8_t* p = blob;
+ 	set->blob = blob;
+@@ -167,6 +289,87 @@
+ bool gContextLoading;
+ static bool gNoMessages; // (an animator restarting without its messages)
+ 
++/* v4 actor-owned typed message path. The actual original source checks
++ * scene/animator gate, then OnlyTriggerOnce against _loopedOnce, then
++ * dispatches string, audio or typed CustomMessage. Unknown owner or key
++ * is a product fault, never a generic event rewrite or silent skip. */
++bool animatorBindMarvelMessages(Animator* a,const AnimMarvelMessageOps* ops)
++{
++	if(!a||!a->set||!a->set->marvelClipMeta||!ops||!ops->gate||
++	   !ops->canDeliver||a->marvelMessageFault)return false;
++	a->marvelMessages=ops;
++	return true;
++}
++
++static bool marvelCanDeliver(const Animator* a,const AnimSet* origin,
++                             const TanmMsg* m,const TanmMarvelMsgMeta* meta)
++{
++	const AnimMarvelMessageOps* ops=a->marvelMessages;
++	const char* data=animString(origin,m->data);
++	if(!ops||!ops->gate||!ops->canDeliver||
++	   !ops->canDeliver(ops->ctx,a,origin,m->kind,meta->customType,data))return false;
++	if(m->kind==TANM_MSG_SOUND)
++		return gAudioHooks&&gAudioHooks->find&&gAudioHooks->isLooped&&
++		       gAudioHooks->play&&gAudioHooks->find(data)>=0;
++	return ops->deliver!=NULL;
++}
++
++bool animatorRequireMarvelClip(const Animator* a,unsigned clip)
++{
++	if(!a||!a->set||!a->set->hdr||clip>=a->set->hdr->animCount||
++	   a->marvelMessageFault)return false;
++	if(!a->set->marvelClipMeta)return true; /* unchanged v3 path */
++	const TanmAnim* anim=&a->set->anims[clip];
++	for(uint32_t i=0;i<anim->frameCount;i++){
++		const TanmFrame* f=&a->set->frames[anim->firstFrame+i];
++		for(uint32_t j=0;j<f->msgCount;j++){
++			const uint32_t at=f->msgFirst+j;
++			if(!marvelCanDeliver(a,a->set,&a->set->msgs[at],&a->set->marvelMsgMeta[at]))
++				return false;
++		}
++	}
++	return true;
++}
++
++bool animatorMarvelMessageFault(const Animator* a)
++{
++	return a&&a->marvelMessageFault;
++}
++
++static void fireMarvelEvents(Animator* a,const TanmFrame* f)
++{
++	if(!f->msgCount||a->marvelMessageFault)return;
++	const AnimMarvelMessageOps* ops=a->marvelMessages;
++	const AnimSet* origin=a->set;
++	bool enabled=false;
++	if(!ops||!ops->gate||!ops->gate(ops->ctx,a,&enabled)){
++		a->marvelMessageFault=true;return;
++	}
++	if(!enabled)return;
++	for(unsigned i=0;i<f->msgCount;i++){
++		const uint32_t at=f->msgFirst+i;
++		const TanmMsg* m=&origin->msgs[at];
++		const TanmMarvelMsgMeta* v=&origin->marvelMsgMeta[at];
++		if((v->flags&TANM_MARVEL_MSG_ONLY_ONCE)&&a->marvelLoopedOnce)
++			continue;
++		if(m->kind==TANM_MSG_SOUND && (a->audioOff||!a->visible||
++		   (a->audible&&!*a->audible)||gContextLoading))
++			continue;
++		if(a->marvelMessages!=ops||!marvelCanDeliver(a,origin,m,v)){
++			a->marvelMessageFault=true;return;
++		}
++		const char* data=animString(origin,m->data);
++		if(m->kind==TANM_MSG_SOUND){
++			const int sound=gAudioHooks->find(data);
++			if(sound<0){a->marvelMessageFault=true;return;}
++			if(gAudioHooks->isLooped(sound))a->marvelLoopingSound=sound;
++			gAudioHooks->play(sound);
++		}else if(!ops->deliver(ops->ctx,a,origin,m->kind,v->customType,data)){
++			a->marvelMessageFault=true;return;
++		}
++	}
++}
++
+ // AnimatedObject2d.ProcessAnimationMessages for the current frame: its events, and its sounds (played while the
+ // animator is visible, its object audible on screen and the context not loading), in order.
+ static void fireEvents(Animator* a)
+@@ -174,6 +377,7 @@
+ 	if (gNoMessages)
+ 		return;
+ 	const TanmFrame* f = currentFrame(a);
++	if(a->set->marvelClipMeta){fireMarvelEvents(a,f);return;}
+ 	for (int i = 0; i < f->msgCount; i++) {
+ 		const TanmMsg* m = &a->set->msgs[f->msgFirst + i];
+ 		if (m->kind == TANM_MSG_EVENT) {
+@@ -190,6 +394,7 @@
+ {
+ 	memset(a, 0, sizeof(*a));
+ 	a->set = set;
++	a->marvelLoopingSound = -1;
+ 	a->playSpeed = 1;
+ 	a->visible = true;
+ 	a->cycleOnLastFrame = set->anims[0].flags & TANM_ANIM_CYCLE_ON_LAST_FRAME;
+@@ -208,6 +413,8 @@
+ 		return;
+ 	a->anim = anim < a->set->hdr->animCount ? anim : 0;
+ 	a->reversed = false;
++	a->marvelLoopedOnce = false;
++	a->marvelLoopingSound = -1;
+ 	a->frame = 0;
+ 	a->finished = false;
+ 	a->cycleOnLastFrame = a->set->anims[a->anim].flags & TANM_ANIM_CYCLE_ON_LAST_FRAME;
+@@ -293,6 +500,13 @@
+ 	bool wasFinished = a->finished;
+ 	a->finished = false;
+ 	a->delay -= dt * a->playSpeed;
++	/* Original _loopingSound is refreshed while visible on each eligible
++	 * unpaused tick, before the delay edge. New animation/reset clears it;
++	 * Replay does not. Original refresh does not re-run first trigger gates. */
++	if(a->set->marvelClipMeta&&a->visible&&a->marvelLoopingSound>=0&&!a->marvelMessageFault){
++		if(!gAudioHooks||!gAudioHooks->play)a->marvelMessageFault=true;
++		else gAudioHooks->play(a->marvelLoopingSound);
++	}
+ 	if (!(a->delay < DELAY_EPSILON))
+ 		return;
+ 	a->delay = 0;
+@@ -301,12 +515,14 @@
+ 		if (a->cycleOnLastFrame) {
+ 			a->paused = true;
+ 			a->finished = true;
+-		} else if (wasFinished) {
+-			a->frame = a->reversed ? count - 1 : 0;
+-			a->justChangedFrame = true;
+-			fireEvents(a);
+ 		} else {
+-			a->finished = true;
++			if(a->set->marvelClipMeta)a->marvelLoopedOnce=true;
++			if(wasFinished){
++				a->frame=a->reversed?count-1:(a->set->marvelClipMeta?
++				         a->set->marvelClipMeta[a->anim].loopFrame:0);
++				a->justChangedFrame=true;
++				fireEvents(a);
++			}else a->finished=true;
+ 		}
+ 	} else {
+ 		a->frame += a->reversed ? -1 : 1;
+diff --git a/tools/pack_anims.py b/tools/pack_anims.py
+--- a/tools/pack_anims.py
++++ b/tools/pack_anims.py
+@@ -76,9 +76,16 @@
+     return "anim/" + key.replace("2d/Animations/", "") + "FX.anm"
+ 
+ 
+-def load_palette(src_dir, doc, textures):
++def load_palette(src_dir, doc, textures, content_dir=None):
+     """Returns (palette, index textures) for a paletted set, with index 0 remapped to mean transparent."""
+-    palette = xnb.load_texture(os.path.join(src_dir, doc["palette"] + ".zxnb"))
++    if content_dir is not None:
++        # Original Marvel ShaderPaletteFile is an Animations-root key.
++        palette_path = os.path.join(content_dir, *doc['paletteMember'].split('/'))
++        palette = xnb.load_texture(palette_path)
++        if (palette.shape[1], palette.shape[0]) != tuple(doc['paletteExtent']):
++            raise ValueError('original palette dimensions changed after preflight')
++    else:
++        palette = xnb.load_texture(os.path.join(src_dir, doc["palette"] + ".zxnb"))
+     clear = (palette[..., 3] == 0).all(axis=0)  # indices transparent in every palette row
+     if not clear.any():
+         raise ValueError(f"{doc['source']}: palette has no transparent index")
+@@ -93,21 +100,50 @@
+     return palette, [None if t is None else remap[t[..., 0]] for t in textures]
+ 
+ 
+-def pack_set(doc, content_dir, romfs_dir, out_rel, tex_cache, effects=False, keep=None):
++def pack_set(doc, content_dir, romfs_dir, out_rel, tex_cache, effects=False, keep=None, *, marvel_format=False):
+     """Packs a set to romfs_dir/out_rel and its sheets.
+     keep: the animations (lowercase names) a level's copy of a set is for: the others' frames go on sheets after
+     theirs, flagged TANM_ANIM_APART (loaded only if they're ever drawn)."""
++    if bool(doc.get('marvelFormat')) != bool(marvel_format) or (marvel_format and doc.get('marvelFormat') != 4):
++        raise ValueError('typed Marvel message/loop metadata requires explicit v4 writer')
++    if marvel_format:
++        def exact_rel(name):
++            if type(name) is not str or not name or '\\' in name or ':' in name or any(
++                    not p or p in ('.','..') or p.strip()!=p for p in name.split('/')):
++                raise ValueError('invalid exact relative original key')
++            return name
++        original_source=exact_rel(doc['source'])
++        if not original_source.endswith('.zpbn') or effects or keep is not None:
++            raise ValueError('v4 writer requires full actual original set, no subset')
++        native_key=original_source[:-5]+'.anm'
++        if out_rel not in ('anim/'+native_key,'stage/Level/Scene2d/Level01/Level01_decor/'+native_key):
++            raise ValueError('unexpected native original set key')
++        original_dir=original_source.rsplit('/',1)[0]
++        expected_members=[original_dir+'/'+exact_rel(name.replace('\\','/'))+'.zxnb' for name in doc['textures']]
++        if (doc['textureMembers'] != expected_members or len(doc['textureExtents']) != len(expected_members) or
++                len(set(expected_members)) != len(expected_members) or type(doc['baseTextureCount']) is not int or
++                not 0<doc['baseTextureCount']<=len(expected_members) or len(expected_members)%doc['baseTextureCount']):
++            raise ValueError('unavailable exact original atlas/variant input')
++        if doc['palette']:
++            if doc['paletteMember'] != 'Animations/'+exact_rel(doc['palette'].replace('\\','/'))+'.zxnb':
++                raise ValueError('unavailable exact original palette key')
++        elif doc['paletteMember'] is not None or doc['paletteExtent'] is not None:
++            raise ValueError('unexpected original palette member')
+     src_dir = os.path.dirname(os.path.join(content_dir, doc["source"]))
+     textures = []
+-    for name in doc["textures"]:
+-        path = os.path.join(src_dir, name + ".zxnb")
++    for native_texture_ordinal, name in enumerate(doc["textures"]):
++        path = (os.path.join(content_dir,*doc['textureMembers'][native_texture_ordinal].split('/')) if marvel_format
++                else os.path.join(src_dir, name + ".zxnb"))
+         if path not in tex_cache:
+             tex_cache.clear()  # atlases are big; keep only the current set's
+             tex_cache[path] = xnb.load_texture(path) if os.path.exists(path) else None
+-        textures.append(tex_cache[path])
++        tex=tex_cache[path]
++        if marvel_format and (tex is None or (tex.shape[1],tex.shape[0])!=tuple(doc['textureExtents'][native_texture_ordinal])):
++            raise ValueError('original atlas unavailable or changed after typed preflight')
++        textures.append(tex)
+     palette = None
+     if doc["palette"]:
+-        palette, textures = load_palette(src_dir, doc, textures)
++        palette, textures = load_palette(src_dir, doc, textures, content_dir if marvel_format else None)
+     base = max(1, doc["baseTextureCount"])
+     variants = max(1, len(textures) // base)
+ 
+@@ -121,8 +157,9 @@
+     # unportedPlayerAnim, which leaves them out of the preload): their own sheets, after the others
+     players = "/actor2d/player/" in doc["source"].replace("\\", "/").lower() or out_rel.startswith("anim/Players/")
+     apart = APART_ANIMS.get(out_rel, set())
+-    rare_anim = [(players and bool(UNPORTED_PLAYER_ANIMS.match(anim["name"]))) or anim["name"].lower() in apart
+-                 or (keep is not None and anim["name"].lower() not in keep) for anim in doc["animations"]]
++    rare_anim = ([False]*len(doc['animations']) if marvel_format else
++                 [(players and bool(UNPORTED_PLAYER_ANIMS.match(anim["name"]))) or anim["name"].lower() in apart
++                 or (keep is not None and anim["name"].lower() not in keep) for anim in doc["animations"]])
+     rare = [rare_anim[i] for i, anim in enumerate(doc["animations"]) for _ in anim["frames"]]
+     # (the others' frames added first: a piece they share stays on the others' sheets)
+     order = sorted(range(len(frames)), key=lambda fi: rare[fi])
+@@ -137,7 +174,12 @@
+                 fr = frames[fi]
+                 x, y, w, h = fr["rect"]
+                 ti = v * base + fr["tex"]
++                if marvel_format and (type(fr['tex']) is not int or not 0<=fr['tex']<base or
++                        not 0<=ti<len(textures) or min(x,y,w,h)<0):
++                    raise ValueError('unrepresentable exact original texture/frame')
+                 tex = textures[ti] if ti < len(textures) else textures[0]
++                if marvel_format and (tex is None or x+w>tex.shape[1] or y+h>tex.shape[0]):
++                    raise ValueError('original crop exceeds actual native writer texture')
+                 pieces = []
+                 if w > 0 and h > 0 and tex is not None:
+                     pieces = atlas.add(tex[y:y + h, x:x + w], round(fr["pos"][0]), round(fr["pos"][1]),
+@@ -166,10 +208,16 @@
+         pieces += [atlas.piece(*p) for p in fp]
+ 
+     anims, frame_recs, boxes, anchors, msgs = [], [], [], [], []
++    marvel_clips, marvel_messages = [], []
+     for ai, anim in enumerate(doc["animations"]):
+         flags = (1 if anim["cycleOnLastFrame"] else 0) | (2 if anim["freezeOnAllowedFrames"] else 0)
+         flags |= TANM_ANIM_APART if rare_anim[ai] else 0
+         anims.append((strings.add(anim["name"]), len(frame_recs), len(anim["frames"]), flags))
++        if marvel_format:
++            loop=anim['loopFrame']
++            if type(loop) is not int or not 0<=loop<len(anim['frames']):
++                raise ValueError('unavailable exact authored LoopFrame')
++            marvel_clips.append(loop)
+         for fr in anim["frames"]:
+             # Some frames hold degenerate boxes (e.g. width -2^31); they can never intersect, so drop them.
+             attack = [b for b in fr["attack"] if b["w"] > 0 and b["h"] > 0]
+@@ -182,7 +230,17 @@
+                 anchors.append((strings.add(a["name"]), a["x"], a["y"]))
+             msg_first = len(msgs)
+             for m in fr["messages"]:
+-                msgs.append((1 if m["kind"] == "sound" else 0, strings.add(m["data"])))
++                if marvel_format:
++                    kind={'string':0,'sound':1,'custom':2}.get(m['kind'])
++                    once,custom,data=m['onlyTriggerOnce'],m['customType'],m['data']
++                    if (kind is None or type(once) is not bool or type(custom) is not int or
++                            not -0x80000000<=custom<=0x7fffffff or (kind!=2 and custom!=0) or
++                            type(data) is not str or '\0' in data):
++                        raise ValueError('unavailable exact original typed message')
++                    msgs.append((kind,strings.add(data)))
++                    marvel_messages.append((int(once),custom))
++                else:
++                    msgs.append((1 if m["kind"] == "sound" else 0, strings.add(m["data"])))
+             rx, ry, rw, rh = fr["rect"]
+             frame_recs.append((fr["duration"], box_first, anchor_first, msg_first, len(attack),
+                                len(vulnerable), len(fr["anchors"]), len(fr["messages"]),
+@@ -212,7 +270,7 @@
+         table = None
+     palette_groups = 0 if table is None else table.shape[1]
+     palette_rows = 0 if palette is None else table.shape[0]  # (the set's own colors: the same in every row)
+-    out = bytearray(struct.pack("<IHHHHHHIIIIII", 0x4D4E4154, 3, len(sheet_files), palette_rows, palette_groups,
++    out = bytearray(struct.pack("<IHHHHHHIIIIII", 0x4D4E4154, 4 if marvel_format else 3, len(sheet_files), palette_rows, palette_groups,
+                                 variants, len(anims), len(frame_recs), len(pieces), len(boxes), len(anchors), len(msgs),
+                                 len(strings.blob)))
+     for off in sheet_offs:
+@@ -235,6 +293,13 @@
+         out += struct.pack("<Iff", *a)
+     for m in msgs:
+         out += struct.pack("<II", *m)
++    if marvel_format:
++        if len(marvel_clips)!=len(anims) or len(marvel_messages)!=len(msgs):
++            raise ValueError('incomplete original typed metadata append')
++        for loop in marvel_clips:
++            out += struct.pack('<i',loop)
++        for flags,custom in marvel_messages:
++            out += struct.pack('<Ii',flags,custom)
+     out += strings.blob
+     os.makedirs(os.path.dirname(os.path.join(romfs_dir, out_rel)), exist_ok=True)
+     with open(os.path.join(romfs_dir, out_rel), "wb") as f:

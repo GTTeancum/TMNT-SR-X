@@ -1,0 +1,204 @@
+#ifndef MARVEL_STAGE01_NATIVE_BODY_MATERIALIZER_H
+#define MARVEL_STAGE01_NATIVE_BODY_MATERIALIZER_H
+
+#include "marvel_stage01_native_charclass.h"
+#include "marvel_stage01_body_native_resources.h"
+#include "marvel_stage01_native_player_states.h"
+#include "marvel_stage01_native_pool_registry.h"
+
+typedef struct MarvelStage01DetachedBody MarvelStage01DetachedBody;
+typedef struct MarvelStage01NativeBodyOwner MarvelStage01NativeBodyOwner;
+
+typedef enum MarvelStage01NativeBodyPhase {
+    MARVEL_NATIVE_BODY_EMPTY, MARVEL_NATIVE_BODY_ALLOCATED,
+    MARVEL_NATIVE_BODY_CONSTRUCTED, MARVEL_NATIVE_BODY_INITIALIZING,
+    MARVEL_NATIVE_BODY_READY, MARVEL_NATIVE_BODY_FAULT,
+    MARVEL_NATIVE_BODY_RETIRING
+} MarvelStage01NativeBodyPhase;
+
+/* Actual original constructor/default values carried in native Character.
+ * Typed body fields and native CharClass are separate. No stock HP,
+ * arcade/PF defaults or placeholder component ownership. */
+typedef struct MarvelStage01NativeCtorValues {
+    uint64_t source_constructor_owner;
+    Scene *actual_initial_scene; /* genuine detached context; may be NULL */
+    Vec3 physical_position;
+    float scale;
+    int32_t hp,min_hp,max_hp;
+    bool active,visible,body_enabled,can_be_hurt,can_do_damage;
+    bool can_be_pushed,can_pushback_be_mirrored,displacement_enabled;
+    bool boundary_x,boundary_y,camera_top,camera_bottom;
+    int32_t camera_margin_override_x;
+    bool base_keep_from_pool_removal;
+} MarvelStage01NativeCtorValues;
+
+typedef enum MarvelStage01BodyInitVisit {
+    MARVEL_NATIVE_BODY_CTOR_TYPED, /* source subtype/base construction + all typed field setters */
+    MARVEL_NATIVE_BODY_ACTOR_INIT_BEFORE_ANIMATOR, /* Actor2d body, FSM.Init, AddStates, base */
+    MARVEL_NATIVE_BODY_ACTOR_INIT_AFTER_ANIMATOR, /* actual Animator subscriptions/base tail */
+    MARVEL_NATIVE_BODY_CHARACTER_AFTER_CLIPS, /* real overlay attach, damage/freezable/etc, shadow/flash */
+    MARVEL_NATIVE_BODY_PLAYER_BEFORE_THROWN, /* colors, pulse, replication/ring/trail, actual Grab HUD Init/Reset */
+    MARVEL_NATIVE_BODY_PLAYER_AFTER_THROWN, /* actual AttackList.AddReloadableAssetUser */
+    MARVEL_NATIVE_BODY_SUBCLASS_INIT /* actual WebUsingPlayer/Spiderman init tail; Nova verified base */
+} MarvelStage01BodyInitVisit;
+
+typedef enum MarvelStage01BodyActorVisit {
+    MARVEL_NATIVE_BODY_RESET_BEFORE_PLAYER_ANIMS, /* source Player reset prefix through Character.Reset and GrabDetection */
+    MARVEL_NATIVE_BODY_RESET_AFTER_PLAYER_ANIMS, /* source remainder before SelectStartState(true) */
+    MARVEL_NATIVE_BODY_RESET_WEB_SWING,
+    MARVEL_NATIVE_BODY_RESET_WEB_ROPE_HIDE,
+    MARVEL_NATIVE_BODY_POSTRESET,
+    MARVEL_NATIVE_BODY_LOAD,
+    MARVEL_NATIVE_BODY_JUSTSPAWN_BASE,
+    MARVEL_NATIVE_BODY_PRETICK,
+    MARVEL_NATIVE_BODY_TICK,
+    MARVEL_NATIVE_BODY_POSTTICK,
+    MARVEL_NATIVE_BODY_FREEZE_TICK,
+    MARVEL_NATIVE_BODY_VISIBILITY,
+    MARVEL_NATIVE_BODY_MESSAGE,
+    MARVEL_NATIVE_BODY_LOSE_FOCUS,
+    MARVEL_NATIVE_BODY_REGAIN_FOCUS,
+    MARVEL_NATIVE_BODY_POST_REGAIN_FOCUS,
+    MARVEL_NATIVE_BODY_ADD_MESSAGE_LINKS,
+    MARVEL_NATIVE_BODY_UNINIT
+} MarvelStage01BodyActorVisit;
+
+/* Actual class-specific source implementation. Native body can reuse
+ * native Character operations only with verified equivalent semantics.
+ * State0/1, exact source FSM change, native synchronous animation binding,
+ * common setter ordering are implemented in High. Remaining actual
+ * states/typed component lifecycles must be present in this provider,
+ * not a stock PlayerVT or fabricated default success. */
+typedef struct MarvelStage01NativeBodySourceOps {
+    void *ctx;
+    bool (*owns_original_dispatch)(void *,const MarvelStage01BodyLease *,
+        const CharacterVT *actual_character_dispatch,unsigned source_state_count);
+    const CharacterVT *character_dispatch; /* real source-backed common/combat callbacks */
+    bool (*implements_source_state)(void *,MarvelStage01BodyClass,unsigned state);
+    bool (*run_original_state)(void *,MarvelStage01DetachedBody *,Scene *,uint8_t,int,float);
+    bool (*init_visit)(void *,MarvelStage01DetachedBody *,MarvelStage01BodyInitVisit);
+    bool (*read_ctor_values)(void *,MarvelStage01DetachedBody *,MarvelStage01NativeCtorValues *);
+    bool (*actor_visit)(void *,MarvelStage01DetachedBody *,Scene *,MarvelStage01BodyActorVisit,
+                        float,SceneObject *,int,const void *);
+    bool (*animation_message)(void *,MarvelStage01DetachedBody *,const Animator *,const char *);
+    /* Native Scene setter: exact source Unregister(false), assign Scene,
+     * source Register(actual Id) even if repeated same scene. */
+    bool (*unregister_original)(void *,MarvelStage01DetachedBody *,Scene *);
+    bool (*register_original)(void *,MarvelStage01DetachedBody *,Scene *);
+    bool (*unlink_all_original_messages)(void *,MarvelStage01DetachedBody *);
+    bool (*clear_original_creator)(void *,MarvelStage01DetachedBody *);
+    bool (*read_local_datetime_ticks)(void *,int64_t *); /* actual DateTime.Now equivalent */
+    bool (*has_active_collision_manager)(void *,MarvelStage01DetachedBody *,bool *);
+    bool (*invalidate_original_game_object)(void *,MarvelStage01DetachedBody *);
+    bool (*invalidate_original_rigid_body)(void *,MarvelStage01DetachedBody *);
+    bool (*cleanup_original_linked_children)(void *,MarvelStage01DetachedBody *);
+    bool (*reset_original_prediction)(void *,MarvelStage01DetachedBody *);
+    bool (*read_original_authority)(void *,MarvelStage01DetachedBody *,bool *);
+    bool (*read_original_editor)(void *,bool *);
+    bool (*detect_original_cutscene_lock)(void *,MarvelStage01DetachedBody *);
+    bool (*play_original_idle)(void *,MarvelStage01DetachedBody *);
+    bool (*set_original_force_network_sync)(void *,MarvelStage01DetachedBody *,bool);
+    /* Actual original retained fixed source HeroInfo lookup, no selected
+     * slot fallback. Selected request carries HeroInfo/CharacterInfo
+     * identities, runtime catalog/palette and exact template. */
+    bool (*read_actual_fixed_hero_ref)(void *,MarvelSceneIdentity participant,unsigned,
+                                        MarvelSceneIdentity *hero_info);
+    /* The original CharacterInfo getter is reached only after both
+     * fixed and alternate HeroInfo references have been stored. */
+    bool (*read_actual_hero_character)(void *,MarvelSceneIdentity participant,
+        MarvelSceneIdentity hero_info,MarvelStage01BodySelectedRequest *);
+    bool (*read_actual_hero_palette)(void *,MarvelSceneIdentity hero_info,int32_t *);
+    bool (*read_actual_hero_limit)(void *,MarvelSceneIdentity,unsigned *);
+    bool (*read_original_player_id)(void *,MarvelSceneIdentity,int32_t *);
+    bool (*set_original_just_swapped)(void *,MarvelSceneIdentity,bool);
+    bool (*install_original_fixed_health_stat)(void *,MarvelStage01DetachedBody *,MarvelSceneIdentity,unsigned);
+    bool (*setup_original_attacks)(void *,MarvelStage01DetachedBody *);
+    bool (*activate_original_player)(void *,MarvelStage01DetachedBody *); /* null/null/0 */
+    bool (*play_original_spawn_sound)(void *,MarvelStage01DetachedBody *,MarvelSceneIdentity character_info);
+    /* Actual pool/room/native consumers withdrawn and safe full source
+     * Uninit of this allocation, including any partial original visit. */
+    bool (*owns_safe_uninit)(void *,MarvelStage01DetachedBody *);
+    /* Release previous source references at actual Reset/null attach;
+     * source native stored identities are explicitly cleared. */
+    bool (*clear_original_player_references)(void *,MarvelStage01DetachedBody *);
+    /* Abort actual product scheduler after any reached void-ABI failure;
+     * body backing remains retained. No raw Active/stock recovery. */
+    void (*report_product_failure)(void *,MarvelStage01DetachedBody *,const char *);
+} MarvelStage01NativeBodySourceOps;
+
+typedef struct MarvelStage01NativeBodyPlan {
+    const MarvelStage01BodyLease *lease;
+    MarvelStage01BodyNativeRegistry *assets;
+    const MarvelStage01NativeCharClassInputs *class_inputs;
+    const MarvelStage01NativeCharClassProof *class_proof;
+    const MarvelStage01NativeBodySourceOps *source;
+} MarvelStage01NativeBodyPlan;
+
+/* Real stable native Player allocation (Player is first). Distinct
+ * source animator instances and per-source state are not TMNT Player's
+ * six action buffers, mutant data, overlay UI or fabricated TCHR. */
+struct MarvelStage01DetachedBody {
+    Player player;
+    MarvelStage01NativeBodyOwner *owner;
+    const MarvelStage01NativeBodyPlan *plan;
+    uint64_t allocation_generation;
+    MarvelStage01NativeBodyPhase phase;
+    CharacterVT native_character_dispatch;
+    unsigned source_state_count, action_buffer_count;
+    float action_back_buffers[MARVEL_NATIVE_SOURCE_SPIDERMAN_BUFFER_COUNT];
+    int32_t character_clip[MARVEL_STAGE01_CHARACTER_INIT_CLIPS];
+    int32_t silhouette_source_label_index, web_idle_clip, web_grazed_clip;
+    Animator special_hud,spawn_hud,swap_out,swap_in,web_tip;
+    MarvelStage01BodyNativeResourceView primary_view,special_hud_view,spawn_hud_view,swap_view,
+        shadow_view,web_view,throw_attack_view,grab_menu_view,grab_button_view;
+    int32_t swap_out_clip,swap_in_clip;
+    bool has_overlay,has_shadow,has_web,base_scene_object,source_saveable;
+    bool source_base_keep,disposed_time_observed,source_force_network_sync;
+    int64_t disposed_time;
+    MarvelSceneIdentity player_info,fixed_hero,alternate_hero,character_info,alternate_character_info;
+    MarvelStage01BodySelectedView selected_draw;
+    float nova_force_time_remaining,web_pull_unroll_timer,last_show_player_id_time;
+    int32_t old_energy,old_ammo;
+    uint32_t collide_with_tiles;
+    char source_name[128];
+};
+
+struct MarvelStage01NativeBodyOwner {
+    MarvelStage01DetachedBody **allocations; /* retained zeroed product storage */
+    size_t capacity;
+    uint64_t *allocation_serial; /* survives all pool and scene recreation */
+    bool failed;
+};
+
+/* Caller is actual original global pool materializer, with exact
+ * authenticated retained input and independently complete native assets.
+ * On success real stable, initialized/disposed/inactive/non-saveable
+ * Player allocation returned; caller then appends same actual pool row
+ * and publishes native registry proof. Failure after side effects leaves
+ * allocation retained and owner failed for actual Uninit, never retry. */
+bool marvel_stage01_native_materialize_detached_player(MarvelStage01NativeBodyOwner *,
+    const MarvelStage01NativeBodyPlan *,Player **);
+bool marvel_stage01_native_materialized_body(MarvelStage01NativeBodyOwner *,
+    const Player *,MarvelStage01DetachedBody **);
+bool marvel_stage01_native_body_allocation_generation(void *,const Player *,uint64_t *);
+bool marvel_stage01_native_body_recorded_disposed_time(void *,const Player *,int64_t *);
+bool marvel_stage01_native_body_owns_materialization(void *,const MarvelStage01PoolTemplateRow *,
+    const Player *,uint64_t);
+bool marvel_stage01_native_body_retire(MarvelStage01NativeBodyOwner *,Player *,uint64_t);
+
+/* Actual lifecycle provider entrypoints for High placement. Native
+ * ctx is stable materializer owner, no generic stock PlayerInit. */
+bool marvel_stage01_native_body_attach_scene(void *,Player *,Scene *);
+bool marvel_stage01_native_body_base_scene(void *,Player *,bool);
+bool marvel_stage01_native_body_set_disposed(void *,Player *,bool);
+bool marvel_stage01_native_body_clear_creator(void *,Player *);
+bool marvel_stage01_native_body_reset(void *,Player *);
+bool marvel_stage01_native_body_post_reset(void *,Player *);
+bool marvel_stage01_native_body_load(void *,Player *);
+bool marvel_stage01_native_body_just_spawned(void *,Player *);
+bool marvel_stage01_native_body_active(void *,Player *,bool);
+bool marvel_stage01_native_body_owns_ordinary_spawn(void *,const Player *,MarvelSceneIdentity);
+bool marvel_stage01_native_body_change_state(MarvelStage01DetachedBody *,uint8_t source_state);
+bool marvel_stage01_native_body_set_player_info(MarvelStage01DetachedBody *,MarvelSceneIdentity);
+bool marvel_stage01_native_body_clear_action_buffers(MarvelStage01DetachedBody *);
+#endif

@@ -43,8 +43,13 @@ static void reset(SceneObject *obj,Scene *s)
      * group source object. There is no typed CutsceneNode subclass
      * payload to reset; do not apply any WaveProxy reset or spawn logic. */
     obj->active=obj->startActive;
-    sceneInvalidate(s,obj);
+    /* Source GameObject2d.Reset #9457 clears HorizontalFlipped and
+     * Link before the live InitialPosition write; dedicated base marker
+     * has no animator/body or specialized HitEvent owner. */
+    obj->flipped=false;
+    obj->link=NULL;
     obj->pos=obj->initialPos;
+    sceneInvalidate(s,obj);
 }
 static const ObjectVT node_vt={.reset=reset};
 

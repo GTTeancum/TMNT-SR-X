@@ -27,7 +27,7 @@ CastAction = namedtuple("CastAction", "ordinal kind base_cast animation_cast ani
 CastMember = namedtuple("CastMember", "owner_guid owner_ordinal asset_key casts actions")
 ActorCastLink = namedtuple("ActorCastLink", "owner_guid asset_key cast_slot cast_id actor_guid actor_ordinal")
 Material = namedtuple("Material", "native_set_path native_clip native_variant native_palette_row")
-BasicCandidate = namedtuple("BasicCandidate", "guid ordinal stage_input native_material lvl_record shadow orientation live_cast_links")
+BasicCandidate = namedtuple("BasicCandidate", "guid ordinal stage_input native_material lvl_record shadow orientation live_cast_links requires_fresh_animator")
 
 # include/level_format.h::LvlBasicAnim; exact stock 400-byte table record.
 LVL_BASIC = struct.Struct("<96s48s6i4ifi48s2i3f4B4Bi48s48s32s")
@@ -138,26 +138,29 @@ def link_exact_basic_casts(capture, members):
                                       actor.occurrence.guid,actor.ordinal))
     return tuple(links)
 
-def resolve_basic_reset_material(receipt, original, verified_native):
+def resolve_basic_reset_material(receipt, original, verified_native, *, fresh_original_animator=False, canonical_marvel=False):
     """Use actual original Basic reset semantics and full native table receipt.
 
     Scope: original empty AnimationTextureID, exact nonempty authored clip,
+    or empty clip only on confirmed fresh source-constructed Animator2d (CLR
+    zero current animation ID, Reset preserves it). No empty-ID replay fallback.
     actual original texture/variant 0 at Reset, and no unknown row clamp.
     Future native material changes via actual casting remain separately owned.
     """
     f = receipt.basic
     src = f.animation_set.replace("\\","/") + ".zpbn"
-    if (f.animation_texture or not f.animation or original.get("source") != src or
+    if (f.animation_texture or (not f.animation and fresh_original_animator is not True) or original.get("source") != src or
             verified_native.get("native_animdata_parse_verified") is not True or
             verified_native.get("native_texture_decode_verified") is not True or
             verified_native.get("set_path") !=
-                "stage/Level/Scene2d/Level01/Level01_decor/" + src[:-5] + ".anm" or
+                ("anim/" if canonical_marvel else "stage/Level/Scene2d/Level01/Level01_decor/") + src[:-5] + ".anm" or
             verified_native.get("variants") != len(original["textures"]) // original["baseTextureCount"]):
         return None
     names = tuple(clip["name"] for clip in original["animations"])
     if tuple(verified_native["clip_names"]) != names:
         return None
-    lookup = [i for i,name in enumerate(names) if name == f.animation]
+    lookup = ([i for i,name in enumerate(names) if name == f.animation]
+              if f.animation else ([0] if names else []))
     # Exact equality only. Case alias needs original AnimationID resolution
     # evidence and must not be accepted by native case-insensitive coincidence.
     if len(lookup) != 1:
@@ -181,9 +184,10 @@ def _fixed(value, limit):
         raise ValueError("no truncation of original native field")
     return b
 
-def basic_candidate(receipt, original, native, actor_cast_links, resolved_layer):
+def basic_candidate(receipt, original, native, actor_cast_links, resolved_layer, *, fresh_original_animator=False, canonical_marvel=False):
     """Exact source candidate for actual live BasicAnim writer, not appended yet."""
-    material = resolve_basic_reset_material(receipt, original, native)
+    material = resolve_basic_reset_material(receipt, original, native,
+        fresh_original_animator=fresh_original_animator,canonical_marvel=canonical_marvel)
     if material is None or resolved_layer is None:
         return None
     winning_layer = resolved_layer.name
@@ -215,7 +219,7 @@ def basic_candidate(receipt, original, native, actor_cast_links, resolved_layer)
     if any(link.actor_ordinal != receipt.ordinal for link in links):
         return None
     return BasicCandidate(receipt.occurrence.guid,receipt.ordinal,stage,material,record,
-                          receipt.shadow,f.orientation,links)
+                          receipt.shadow,f.orientation,links,not bool(f.animation))
 
 
 
