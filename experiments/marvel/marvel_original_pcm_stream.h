@@ -29,6 +29,7 @@ typedef struct MarvelOriginalPcmOps {
 typedef struct MarvelOriginalPcmBlock {
     ndspWaveBuf native;
     uint8_t pcm[MARVEL_PCM_BLOCK_FRAMES*4]; /* bounded stereo PCM16 */
+    uint32_t source_first,source_frames;uint64_t submission;
 } MarvelOriginalPcmBlock;
 typedef struct MarvelOriginalPcmStream {
     FILE *file;
@@ -37,6 +38,8 @@ typedef struct MarvelOriginalPcmStream {
     int channel;
     uint32_t data_offset,current,first,end,loop_first;
     bool loop,started,failed,exhausted,submitted;
+    uint64_t submitted_serial,completed_serial,completed_source_frames,completed_wraps;
+    uint32_t completed_cursor;
     MarvelOriginalPcmBlock blocks[MARVEL_PCM_QUEUE_COUNT];
 } MarvelOriginalPcmStream;
 /* Exact bounded read, not a stock audio bank. Source owner supplies exact
@@ -48,5 +51,10 @@ bool marvel_original_pcm_open(MarvelOriginalPcmStream*,const MarvelOriginalPcmPr
     float actual_playback_rate,float actual_left_gain,float actual_right_gain);
 bool marvel_original_pcm_update(MarvelOriginalPcmStream*);
 bool marvel_original_pcm_is_playing(const MarvelOriginalPcmStream*,bool*);
+/* Native callback DONE receipts: actual fully read source buffers and
+ * observed completed loop crossings, not producer-queued position.
+ * Call after update to consume newly DONE receipts. */
+bool marvel_original_pcm_progress(const MarvelOriginalPcmStream*,uint64_t*frames,
+    uint64_t*wraps,uint32_t*source_cursor);
 void marvel_original_pcm_close(MarvelOriginalPcmStream*);
 #endif

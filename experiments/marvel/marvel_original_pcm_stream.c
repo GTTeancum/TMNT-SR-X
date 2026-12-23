@@ -65,7 +65,7 @@ bool marvel_original_pcm_open(MarvelOriginalPcmStream*s,const MarvelOriginalPcmP
     if(!ops->verify_actual_file(ops->ctx,p,f)||
        !marvel_native_artifact_sha256_file(f,p->extent,digest)||memcmp(digest,p->sha256,32)||!exact_wave(f,p,&offset)){fclose(f);return false;}
     memset(s,0,sizeof *s);s->file=f;s->proof=p;s->ops=ops;s->channel=channel;
-    s->data_offset=offset;s->first=s->current=first;s->end=end;s->loop=loop;s->loop_first=loop_first;
+    s->data_offset=offset;s->first=s->current=s->completed_cursor=first;s->end=end;s->loop=loop;s->loop_first=loop_first;
     ndspChnReset(channel);ndspChnSetRate(channel,rate);
     /* Unit-rate source PCM does not need resampling; use existing exact
      * source-compatible FIR when original authored pitch changes rate. */
@@ -75,9 +75,37 @@ bool marvel_original_pcm_open(MarvelOriginalPcmStream*s,const MarvelOriginalPcmP
     if(!marvel_original_pcm_update(s)){marvel_original_pcm_close(s);return false;}
     return true;
 }
+static bool complete_receipts(MarvelOriginalPcmStream*s)
+{
+    /* Backend marks DONE only after read completed. Process in submission
+     * order independent of reusable slot indices. Never count buffers
+     * merely queued or cleared during a source stop. */
+    while(s->completed_serial<s->submitted_serial){
+        MarvelOriginalPcmBlock*b=NULL;
+        for(unsigned i=0;i<MARVEL_PCM_QUEUE_COUNT;i++)
+            if(s->blocks[i].submission==s->completed_serial+1){b=s->blocks+i;break;}
+        if(!b)return false;
+        unsigned status=atomic_load_explicit(&b->native.status,memory_order_acquire);
+        if(status==NDSP_WBUF_PLAYING||status==NDSP_WBUF_QUEUED)break;
+        if(status!=NDSP_WBUF_DONE||!b->source_frames||b->source_first>s->end||
+           b->source_frames>s->end-b->source_first)return false;
+        uint32_t expected=s->completed_cursor;
+        if(expected==s->end&&s->loop){expected=s->loop_first;s->completed_wraps++;}
+        if(b->source_first!=expected)return false;
+        s->completed_cursor=b->source_first+b->source_frames;
+        s->completed_source_frames+=b->source_frames;s->completed_serial++;
+        b->submission=0;
+    }
+    return true;
+}
+bool marvel_original_pcm_progress(const MarvelOriginalPcmStream*s,uint64_t*frames,uint64_t*wraps,uint32_t*cursor)
+{
+    if(!owns(s)||s->failed||!s->started||!frames||!wraps||!cursor)return false;
+    *frames=s->completed_source_frames;*wraps=s->completed_wraps;*cursor=s->completed_cursor;return true;
+}
 bool marvel_original_pcm_update(MarvelOriginalPcmStream*s)
 {
-    if(!owns(s)||s->failed||!s->started)return false;
+    if(!owns(s)||s->failed||!s->started||!complete_receipts(s))return false;
     if(s->submitted&&!s->exhausted&&!ndspChnIsPlaying(s->channel)){s->failed=true;return false;}
     const size_t stride=s->proof->channels*2u;
     /* Native owner marks DONE only after actual callback finished reading.
@@ -85,7 +113,7 @@ bool marvel_original_pcm_update(MarvelOriginalPcmStream*s)
     for(unsigned i=0;i<MARVEL_PCM_QUEUE_COUNT;i++){
         MarvelOriginalPcmBlock*b=s->blocks+i;
         unsigned status=atomic_load_explicit(&b->native.status,memory_order_acquire);
-        if(status==NDSP_WBUF_PLAYING||status==NDSP_WBUF_QUEUED)continue;
+        if(status==NDSP_WBUF_PLAYING||status==NDSP_WBUF_QUEUED||b->submission)continue;
         if(s->current==s->end){if(!s->loop){s->exhausted=true;break;}s->current=s->loop_first;}
         uint32_t frames=s->end-s->current;
         if(frames>MARVEL_PCM_BLOCK_FRAMES)frames=MARVEL_PCM_BLOCK_FRAMES;
@@ -96,6 +124,7 @@ bool marvel_original_pcm_update(MarvelOriginalPcmStream*s)
            !tmnxAudioQueuePCM16(s->channel,&b->native,b->pcm,bytes,frames,s->proof->channels,false)){
             s->failed=true;ndspChnWaveBufClear(s->channel);return false;
         }
+        b->source_first=s->current;b->source_frames=frames;b->submission=++s->submitted_serial;
         s->current+=frames;s->submitted=true;
     }
     if(s->current==s->end&&!s->loop)s->exhausted=true;

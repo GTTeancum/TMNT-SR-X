@@ -1,0 +1,45 @@
+#ifndef MARVEL_STAGE01_HERO_CLASS_PROOF_H
+#define MARVEL_STAGE01_HERO_CLASS_PROOF_H
+#include "marvel_stage01_source_hero_pool.h"
+#include "marvel_stage01_source_admission.h"
+enum {MARVEL_HERO_CLASS_PROOF_CAPACITY=5};
+typedef enum MarvelHeroClassProofPhase {
+    MARVEL_HERO_CLASS_PROOF_EMPTY,MARVEL_HERO_CLASS_PROOF_SOURCE,
+    MARVEL_HERO_CLASS_PROOF_COMMON,MARVEL_HERO_CLASS_PROOF_RUNTIME,
+    MARVEL_HERO_CLASS_PROOF_TEMPLATE,MARVEL_HERO_CLASS_PROOF_POOL,
+    MARVEL_HERO_CLASS_PROOF_COMPLETE,MARVEL_HERO_CLASS_PROOF_FAILED
+} MarvelHeroClassProofPhase;
+/* Actual detached original class execution diagnostic. No active source
+ * Scene, Story, user selection, controls, camera, SpawnIn or EULA.
+ * Retain this owner and all backing until real source Uninit/retirement;
+ * do not invoke production game frame on its detached class bodies. */
+typedef struct MarvelStage01HeroClassProof {
+    const MarvelStage01SourceAdmission *original;
+    MarvelStage01BodyOwner *assets;
+    const MarvelStage01BodyOwnerSlot *source_slot;
+    MarvelStage01ProductCommonOwner product;
+    MarvelSourceHeroRuntime runtime;
+    MarvelSourceHeroPoolOwner pool;
+    MarvelStage01NativeBodyOwner bodies;
+    MarvelStage01DetachedBody *body_storage[MARVEL_HERO_CLASS_PROOF_CAPACITY];
+    MarvelStage01CommonRuntimeActor common_storage[MARVEL_HERO_CLASS_PROOF_CAPACITY];
+    MarvelSourceHeroRuntimeEntry runtime_storage[MARVEL_HERO_CLASS_PROOF_CAPACITY];
+    MarvelStage01PoolBodyRow pool_body_storage[MARVEL_HERO_CLASS_PROOF_CAPACITY];
+    MarvelStage01PoolTemplateRow pool_template_storage[2];
+    MarvelProductCommonLink message_links[256];
+    MarvelProductCommonHooks context_hooks;
+    MarvelSourceHeroRuntimeHooks hero_hooks;
+    uint64_t allocations,guids;
+    MarvelHeroClassProofPhase phase;
+    size_t actual_bodies,actual_initialized,actual_disposed,actual_trails,actual_rings,actual_rope_components;
+    uint64_t actual_menu_init_visits,actual_character_pool_visits;
+    char failure[160];
+    bool running,passed;
+} MarvelStage01HeroClassProof;
+/* actual typed canonical loose source body already retained by Asset BodyOwner
+ * in same real original global resource owner. Use class template ID
+ * from that source owner, never select a user or create a fake PlayerInfo. */
+bool marvel_stage01_hero_class_proof_run(MarvelStage01HeroClassProof *,
+    const MarvelStage01SourceAdmission *,MarvelStage01BodyOwner *,
+    MarvelParticleRuntimeOwner *,uint64_t actual_character,uint64_t actual_template);
+#endif

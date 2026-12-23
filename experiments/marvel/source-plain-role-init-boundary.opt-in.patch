@@ -1,0 +1,437 @@
+--- a/experiments/marvel/marvel_stage01_native_scene_roles.c
++++ b/experiments/marvel/marvel_stage01_native_scene_roles.c
+@@ -63,7 +63,7 @@
+ 
+ static bool member_now(const MarvelStage01NativeSceneRole *a,const Scene *s)
+ {
+-    return a&&s&&a->admitted&&!a->failed&&a->scene==s&&a->obj.initialized&&
++    return a&&s&&a->admitted&&!a->failed&&a->scene==s&&
+         !a->obj.pooled&&!a->obj.transient&&!a->obj.disposed&&
+         a->obj.index>=0&&a->obj.index<s->objectCount&&s->objects[a->obj.index]==&a->obj;
+ }
+@@ -74,11 +74,7 @@
+     /* Original ordinary local GameObject2d.Reset: these concrete classes
+      * have no body, player seat, network role, visibility-activation
+      * group or role-specific Reset override. Native equivalent stores. */
+-    o->active=o->startActive;
+-    o->flipped=false;
+-    o->link=NULL;
+-    o->pos=o->initialPos;
+-    sceneInvalidate(s,o);
++    if(!marvel_stage01_plain_role_base_reset(o,&a->original_base,s))a->failed=true;
+ }
+ static const ObjectVT role_vt={.reset=native_role_reset};
+ 
+@@ -108,7 +104,7 @@
+     const MarvelCookedObjectPrefix *source=&c->objects[i].common;
+     const int index=s->objectCount,level_index=s->levelCount;
+     *a=(MarvelStage01NativeSceneRole){
+-        .obj={.vt=&role_vt,.kind=role.native_kind,.name=r->name,.initialized=true,
++        .obj={.vt=&role_vt,.kind=role.native_kind,.name=r->name,
+               .active=source->starts_active,.startActive=source->starts_active,
+               .pos={source->x,source->y,source->z},.initialPos={source->x,source->y,source->z}},
+         .scene=s,.catalog=c,.native_row=r,.source_ordinal=i,.source_guid=source->id,
+@@ -149,11 +145,16 @@
+     const volatile float xx=x*x,yy=y*y;
+     return (float)sqrt((double)(xx+yy));
+ }
++bool marvel_stage01_native_scene_role_base_init(void *ctx,MarvelStage01NativeSceneRole *a)
++{
++    Scene*s=ctx;
++    return member_now(a,s)&&marvel_stage01_plain_role_base_init(&a->obj,&a->original_base);
++}
+ bool marvel_stage01_native_scene_role_init(MarvelStage01NativeSceneRole *a,
+     Scene *s,bool (*base)(void *,MarvelStage01NativeSceneRole *),void *ctx)
+ {
+-    if(!member_now(a,s)||a->original_init_done||!base||!ctx||
+-       !base(ctx,a)||!member_now(a,s)) {if(a)a->failed=true;return false;}
++    if(!member_now(a,s)||a->obj.initialized||a->original_init_done||!base||!ctx||
++       !base(ctx,a)||!member_now(a,s)||!a->obj.initialized||!a->original_base.has_focus) {if(a)a->failed=true;return false;}
+     if(a->role==MARVEL_STAGE01_ROLE_SPAWN) {
+         if(a->player_index!=-1) {a->failed=true;return false;}
+         bool found=false;
+--- a/experiments/marvel/marvel_stage01_native_scene_roles.h
++++ b/experiments/marvel/marvel_stage01_native_scene_roles.h
+@@ -1,6 +1,7 @@
+ #ifndef MARVEL_STAGE01_NATIVE_SCENE_ROLES_H
+ #define MARVEL_STAGE01_NATIVE_SCENE_ROLES_H
+ 
++#include "marvel_stage01_plain_role_base.h"
+ #include "marvel_stage01_camera_group_writer.h"
+ #include "marvel_stage01_native_membership.h"
+ 
+@@ -13,6 +14,7 @@
+ 
+ typedef struct MarvelStage01NativeSceneRole {
+     SceneObject obj;
++    MarvelStage01PlainRoleBase original_base;
+     Scene *scene;
+     const MarvelStage01TypedCatalog *catalog;
+     const LvlObject *native_row;
+@@ -41,8 +43,7 @@
+ 
+ /* Actual reached placed factory construction; immutable source row and
+  * exact emitted writer receipt must already be qualified by Mode owner.
+- * Native initialized is physical factory readiness, the actual original
+- * class Init must still be dispatched at the source layer Init visit. */
++ * Actual physical shell is uninitialized; source virtual Init is later. */
+ bool marvel_stage01_native_scene_role_admit(MarvelStage01NativeSceneRole *,
+     Scene *,const MarvelStage01TypedCatalog *,size_t,const LvlObject *);
+ bool marvel_stage01_native_scene_role_member(const MarvelStage01NativeSceneRole *,
+@@ -54,6 +55,9 @@
+  * omitted or used as fake proof. The remainder is concrete source
+  * PlayerSpawnPoint/WaypointContainer logic. Source layer calls in
+  * genuine forward order, never extra Init during native construction. */
++/* Concrete original base implementation for these source-proven classes.
++ * ctx is exact active source native Scene; caller proves source Active. */
++bool marvel_stage01_native_scene_role_base_init(void *,MarvelStage01NativeSceneRole *);
+ bool marvel_stage01_native_scene_role_init(MarvelStage01NativeSceneRole *,
+     Scene *,bool (*original_base_init)(void *,MarvelStage01NativeSceneRole *),void *);
+ 
+--- a/experiments/marvel/marvel_stage01_native_cutscene_node.c
++++ b/experiments/marvel/marvel_stage01_native_cutscene_node.c
+@@ -31,20 +31,18 @@
+ static bool member_now(const MarvelStage01NativeCutsceneNode *n,const Scene *s)
+ {
+     return n&&s&&n->admitted&&!n->failed&&n->scene==s&&
+-        n->obj.kind==OBJ_MARVEL_CUTSCENE_NODE&&n->obj.initialized&&!n->obj.pooled&&!n->obj.transient&&
++        n->obj.kind==OBJ_MARVEL_CUTSCENE_NODE&&!n->obj.pooled&&!n->obj.transient&&
+         !n->obj.disposed&&n->obj.index>=0&&n->obj.index<s->objectCount&&
+         s->objects[n->obj.index]==&n->obj;
+ }
+ static void reset(SceneObject *obj,Scene *s)
+ {
+     MarvelStage01NativeCutsceneNode *n=(MarvelStage01NativeCutsceneNode *)obj;
+-    if (!member_now(n,s)) { n->failed=true;return; }
++    if (!member_now(n,s)||!n->original_init_done) { n->failed=true;return; }
+     /* Original common GameObject2d Reset for ordinary non-visibility
+      * group source object. There is no typed CutsceneNode subclass
+      * payload to reset; do not apply any WaveProxy reset or spawn logic. */
+-    obj->active=obj->startActive;
+-    sceneInvalidate(s,obj);
+-    obj->pos=obj->initialPos;
++    if(!marvel_stage01_plain_role_base_reset(obj,&n->original_base,s))n->failed=true;
+ }
+ static const ObjectVT node_vt={.reset=reset};
+ 
+@@ -61,7 +59,7 @@
+     const int index=s->objectCount,level_index=s->levelCount;
+     *n=(MarvelStage01NativeCutsceneNode){
+         .obj={.vt=&node_vt,.kind=OBJ_MARVEL_CUTSCENE_NODE,
+-              .name=r->name,.initialized=true,
++              .name=r->name,
+               .active=a->common.starts_active,.startActive=a->common.starts_active,
+               .pos={a->common.x,a->common.y,a->common.z},
+               .initialPos={a->common.x,a->common.y,a->common.z}},
+@@ -73,6 +71,12 @@
+     n->failed=!n->admitted;
+     return n->admitted;
+ }
++bool marvel_stage01_native_cutscene_node_init(MarvelStage01NativeCutsceneNode*n)
++{
++    if(!n||!member_now(n,n->scene)||n->original_init_done||!source_matches(n->catalog,n->source_ordinal,n->native_row)||
++       !marvel_stage01_plain_role_base_init(&n->obj,&n->original_base))return false;
++    n->original_init_done=true;return true;
++}
+ bool marvel_stage01_native_cutscene_node_member(
+     const MarvelStage01NativeCutsceneNode *n,const Scene *s,
+     const MarvelSceneIdentityOwner *ids,MarvelSceneIdentity id)
+--- a/experiments/marvel/marvel_stage01_native_cutscene_node.h
++++ b/experiments/marvel/marvel_stage01_native_cutscene_node.h
+@@ -1,6 +1,7 @@
+ #ifndef MARVEL_STAGE01_NATIVE_CUTSCENE_NODE_H
+ #define MARVEL_STAGE01_NATIVE_CUTSCENE_NODE_H
+ 
++#include "marvel_stage01_plain_role_base.h"
+ #include "scene.h"
+ #include "cooked_stage01_catalog.h"
+ #include "level_format.h"
+@@ -14,12 +15,13 @@
+  * native Scene teardown. */
+ typedef struct MarvelStage01NativeCutsceneNode {
+     SceneObject obj;
++    MarvelStage01PlainRoleBase original_base;
+     Scene *scene;
+     const MarvelStage01TypedCatalog *catalog;
+     const LvlObject *native_row;
+     size_t source_ordinal;
+     MarvelCookedGuid source_id;
+-    bool admitted,failed;
++    bool admitted,original_init_done,failed;
+ } MarvelStage01NativeCutsceneNode;
+ 
+ /* Call only at this actual nonpooled source row's native construction
+@@ -35,6 +37,8 @@
+ /* Exact class, original source receipt and same live incarnation at a
+  * reached cast position or owner binding. The identity owner retains
+  * the actual member and the source row through use. */
++bool marvel_stage01_native_cutscene_node_init(MarvelStage01NativeCutsceneNode *);
++
+ bool marvel_stage01_native_cutscene_node_member(
+     const MarvelStage01NativeCutsceneNode *,const Scene *,
+     const MarvelSceneIdentityOwner *,MarvelSceneIdentity);
+--- a/experiments/marvel/marvel_stage01_native_curve.c
++++ b/experiments/marvel/marvel_stage01_native_curve.c
+@@ -106,18 +106,16 @@
+ static bool member_now(const MarvelStage01NativeCurve *n,const Scene *s)
+ {
+     return n&&s&&n->admitted&&!n->failed&&n->scene==s&&
+-        n->obj.kind==OBJ_MARVEL_CURVE_OBJECT&&n->obj.initialized&&!n->obj.pooled&&
++        n->obj.kind==OBJ_MARVEL_CURVE_OBJECT&&!n->obj.pooled&&
+         !n->obj.disposed&&!n->obj.transient&&n->obj.index>=0&&n->obj.index<s->objectCount&&
+         s->objects[n->obj.index]==&n->obj;
+ }
+ static void reset(SceneObject *o,Scene *s)
+ {
+     MarvelStage01NativeCurve *n=(MarvelStage01NativeCurve*)o;
+-    if (!member_now(n,s)) {n->failed=true;return;}
++    if (!member_now(n,s)||!n->original_init_done) {n->failed=true;return;}
+     /* CurveObject derives GameObject2d and has no Reset override. */
+-    o->active=o->startActive;
+-    sceneInvalidate(s,o);
+-    o->pos=o->initialPos;
++    if(!marvel_stage01_plain_role_base_reset(o,&n->original_base,s))n->failed=true;
+ }
+ static const ObjectVT curve_vt={.reset=reset};
+ 
+@@ -134,7 +132,7 @@
+         return false;
+     const int index=s->objectCount,level_index=s->levelCount;
+     *n=(MarvelStage01NativeCurve){
+-        .obj={.vt=&curve_vt,.kind=OBJ_MARVEL_CURVE_OBJECT,.name=r->name,.initialized=true,
++        .obj={.vt=&curve_vt,.kind=OBJ_MARVEL_CURVE_OBJECT,.name=r->name,
+               .active=a->common.starts_active,.startActive=a->common.starts_active,
+               .pos={a->common.x,a->common.y,a->common.z},
+               .initialPos={a->common.x,a->common.y,a->common.z}},
+@@ -149,6 +147,12 @@
+     n->failed=!n->admitted;
+     return n->admitted;
+ }
++bool marvel_stage01_native_curve_init(MarvelStage01NativeCurve*n)
++{
++    if(!n||!member_now(n,n->scene)||n->original_init_done||!row_matches(n->catalog,n->source_ordinal,n->native_row)||
++       !marvel_stage01_plain_role_base_init(&n->obj,&n->original_base))return false;
++    n->original_init_done=true;return true;
++}
+ bool marvel_stage01_native_curve_member(const MarvelStage01NativeCurve *n,const Scene *s,
+     const MarvelSceneIdentityOwner *ids,MarvelSceneIdentity id)
+ {
+@@ -167,7 +171,7 @@
+ bool marvel_stage01_native_curve_sample(const MarvelStage01NativeCurve *n,const Scene *s,
+     const MarvelSceneIdentityOwner *ids,MarvelSceneIdentity id,float ratio,MarvelNYCutCurve *out)
+ {
+-    if (!out||!isfinite(ratio)||!marvel_stage01_native_curve_member(n,s,ids,id)) return false;
++    if (!out||!n||!n->original_init_done||!isfinite(ratio)||!marvel_stage01_native_curve_member(n,s,ids,id)) return false;
+     float evaluated;
+     if (!marvel_ny_cut_evaluate_curve(n->keys,n->key_count,n->pre_loop,n->post_loop,ratio,&evaluated))
+         return false;
+--- a/experiments/marvel/marvel_stage01_native_curve.h
++++ b/experiments/marvel/marvel_stage01_native_curve.h
+@@ -1,6 +1,7 @@
+ #ifndef MARVEL_STAGE01_NATIVE_CURVE_H
+ #define MARVEL_STAGE01_NATIVE_CURVE_H
+ 
++#include "marvel_stage01_plain_role_base.h"
+ #include "level_format.h"
+ #include "cooked_stage01_catalog.h"
+ #include "cooked_cutscene_actions_live.h"
+@@ -11,6 +12,7 @@
+  * owned by the one native actor for its lifetime. */
+ typedef struct MarvelStage01NativeCurve {
+     SceneObject obj;
++    MarvelStage01PlainRoleBase original_base;
+     Scene *scene;
+     const MarvelStage01TypedCatalog *catalog;
+     const LvlObject *native_row;
+@@ -19,7 +21,7 @@
+     MarvelNYCutCurveKey *keys;
+     float end_offset,min_y,max_y;
+     int32_t pre_loop,post_loop;
+-    bool path_in_z,admitted,failed;
++    bool path_in_z,admitted,original_init_done,failed;
+ } MarvelStage01NativeCurve;
+ 
+ typedef struct MarvelStage01CurveSourceMetadata {
+@@ -43,6 +45,8 @@
+     const MarvelStage01TypedCatalog *,size_t source_ordinal,const LvlObject *native_row,
+     MarvelNYCutCurveKey *keys,size_t capacity);
+ 
++bool marvel_stage01_native_curve_init(MarvelStage01NativeCurve *);
++
+ bool marvel_stage01_native_curve_member(const MarvelStage01NativeCurve *,const Scene *,
+     const MarvelSceneIdentityOwner *,MarvelSceneIdentity);
+ 
+--- a/experiments/marvel/marvel_stage01_native_sound_trigger.c
++++ b/experiments/marvel/marvel_stage01_native_sound_trigger.c
+@@ -62,7 +62,7 @@
+ }
+ static bool member_now(const MarvelStage01NativeSoundTrigger *t,const Scene *s)
+ {
+-    return t&&s&&t->scene==s&&t->admitted&&!t->failed&&t->obj.initialized&&!t->obj.disposed&&
++    return t&&s&&t->scene==s&&t->admitted&&!t->failed&&!t->obj.disposed&&
+         !t->obj.pooled&&!t->obj.transient&&t->obj.index>=0&&t->obj.index<s->objectCount&&
+         s->objects[t->obj.index]==&t->obj;
+ }
+@@ -73,8 +73,8 @@
+     /* Trigger.Reset exact bits, no solid tile collision; base Reset
+      * invokes overridden Active and Position and updates body enable. */
+     t->body_enabled=true;t->body_type=COL_TRIGGER;t->body_mask=COL_PLAYER;t->collide_with_tiles=0;
+-    o->active=o->startActive;t->body_enabled=o->active;o->flipped=false;o->link=NULL;o->pos=o->initialPos;
+-    sceneInvalidate(s,o);
++    if(!marvel_stage01_plain_role_base_reset(o,&t->original_base,s)){t->failed=true;return;}
++    t->body_enabled=o->active;
+ }
+ static void tick(SceneObject *o,Scene *s,float dt)
+ {
+@@ -92,7 +92,7 @@
+        !row_matches(c,i,row,&source))return false;
+     int index=s->objectCount,level=s->levelCount;
+     *t=(MarvelStage01NativeSoundTrigger){.obj={.vt=&vt,.kind=OBJ_MARVEL_SOUND_TRIGGER,.name=row->name,
+-        .initialized=true,.active=row->startActive,.startActive=row->startActive,
++        .active=row->startActive,.startActive=row->startActive,
+         .pos={row->pos[0],row->pos[1],row->pos[2]},.initialPos={row->pos[0],row->pos[1],row->pos[2]}},
+         .scene=s,.catalog=c,.native_row=row,.source=source,.ops=ops};
+     sceneAdd(s,&t->obj);
+@@ -100,14 +100,20 @@
+         s->level[level]==&t->obj&&t->obj.index==index;
+     t->failed=!t->admitted;return t->admitted;
+ }
++bool marvel_stage01_native_sound_trigger_base_init(void *ctx,SceneObject*o)
++{
++    if(!o||o->kind!=OBJ_MARVEL_SOUND_TRIGGER)return false;
++    MarvelStage01NativeSoundTrigger*t=(MarvelStage01NativeSoundTrigger*)o;
++    return member_now(t,ctx)&&marvel_stage01_plain_role_base_init(o,&t->original_base);
++}
+ bool marvel_stage01_native_sound_trigger_init(MarvelStage01NativeSoundTrigger *t,
+     bool (*base)(void *,SceneObject *),void *ctx)
+ {
+-    if(!t||!member_now(t,t->scene)||t->original_init_done||!base||!ctx)return false;
++    if(!t||!member_now(t,t->scene)||t->obj.initialized||t->original_init_done||!base||!ctx)return false;
+     /* Actual RigidBody constructor before base Init: enabled, default
+      * mask/tile=65535, type0. Empty target cleanup inert. */
+     t->body_enabled=true;t->body_mask=UINT16_MAX;t->collide_with_tiles=UINT16_MAX;t->body_type=0;
+-    if(!base(ctx,&t->obj)||!member_now(t,t->scene)){t->failed=true;return false;}
++    if(!base(ctx,&t->obj)||!member_now(t,t->scene)||!t->obj.initialized||!t->original_base.has_focus){t->failed=true;return false;}
+     t->original_init_done=true;return true;
+ }
+ bool marvel_stage01_native_sound_trigger_member(const MarvelStage01NativeSoundTrigger *t,const Scene *s,
+--- a/experiments/marvel/marvel_stage01_native_sound_trigger.h
++++ b/experiments/marvel/marvel_stage01_native_sound_trigger.h
+@@ -1,5 +1,6 @@
+ #ifndef MARVEL_STAGE01_NATIVE_SOUND_TRIGGER_H
+ #define MARVEL_STAGE01_NATIVE_SOUND_TRIGGER_H
++#include "marvel_stage01_plain_role_base.h"
+ #include "marvel_stage01_native_level_writer.h"
+ 
+ /* Actual source SoundTrigger, not stock Trigger3D. These three Level01
+@@ -18,6 +19,7 @@
+ } MarvelStage01SoundOps;
+ typedef struct MarvelStage01NativeSoundTrigger {
+     SceneObject obj;
++    MarvelStage01PlainRoleBase original_base;
+     Scene *scene;
+     const MarvelStage01TypedCatalog *catalog;
+     const LvlObject *native_row;
+@@ -36,6 +38,7 @@
+     const Scene *,const MarvelSceneIdentityOwner *,MarvelSceneIdentity);
+ /* Exact source layer Init visit, after real context adoption. Base
+  * provider is original GameObject2d.Init, not an unconditional proof. */
++bool marvel_stage01_native_sound_trigger_base_init(void *,SceneObject *);
+ bool marvel_stage01_native_sound_trigger_init(MarvelStage01NativeSoundTrigger *,
+     bool (*base_init)(void *,SceneObject *),void *);
+ bool marvel_stage01_sound_trigger_overlap(const MarvelStage01NativeSoundTrigger *,
+--- a/experiments/marvel/marvel_stage01_room_owner.c
++++ b/experiments/marvel/marvel_stage01_room_owner.c
+@@ -625,8 +625,26 @@
+               a->type==MARVEL_COOKED_STAGE_CUBE_PICKUP ||
+               a->type==MARVEL_COOKED_STAGE_PARTICLE_FX ||
+               a->type==MARVEL_COOKED_STAGE_ANIMATED_SPAWNER);
+-        if (a->is_texture||(!source_basic&&!source_other)||
+-            !p->ops->qualify_native_actor(p->ops->ctx,p,j,a,actual))
++        /* Source-owned plain roles allocated by this exact native owner
++         * are qualified from retained storage before lifetime issuance.
++         * External source class provider is required only for its own role. */
++        bool builtin=false;
++        if(a->type==MARVEL_COOKED_STAGE_CUTSCENE_NODE&&row->kind==LVL_OBJ_OTHER){
++            MarvelStage01NativeCutsceneNode*n=native_node(p,actual);
++            builtin=n&&n->native_row==row&&n->source_ordinal==j->source_ordinal&&n->admitted&&!n->failed;
++        }else if(a->type==MARVEL_COOKED_STAGE_CURVE&&row->kind==LVL_OBJ_OTHER){
++            for(size_t i=0;i<p->curve_count;++i){const MarvelStage01NativeCurve*n=p->storage.curves+i;
++                if(&n->obj==actual&&n->native_row==row&&n->source_ordinal==j->source_ordinal&&n->admitted&&!n->failed)builtin=true;}
++        }else if(a->type==MARVEL_COOKED_STAGE_PLAYER_SPAWN_POINT||a->type==MARVEL_COOKED_STAGE_ROOM_ENTRANCE||
++                 a->type==MARVEL_COOKED_STAGE_WAYPOINTS){
++            for(size_t i=0;i<p->role_count;++i){const MarvelStage01NativeSceneRole*n=p->storage.roles+i;
++                if(&n->obj==actual&&n->native_row==row&&n->source_ordinal==j->source_ordinal&&n->admitted&&!n->failed)builtin=true;}
++        }else if(a->type==MARVEL_COOKED_STAGE_SOUND_TRIGGER&&row->kind==LVL_OBJ_OTHER){
++            for(size_t i=0;i<p->sound_trigger_count;++i){const MarvelStage01NativeSoundTrigger*n=p->storage.sound_triggers+i;
++                if(&n->obj==actual&&n->native_row==row&&n->source.source_ordinal==j->source_ordinal&&n->admitted&&!n->failed)builtin=true;}
++        }
++        if (a->is_texture||(!builtin&&(!source_basic&&!source_other))||
++            (!builtin&&!p->ops->qualify_native_actor(p->ops->ctx,p,j,a,actual)))
+             return reject(p);
+     }
+     if (!marvel_scene_identity_bind(&p->identities,actual,&id))
+@@ -815,6 +833,29 @@
+     }
+     return reject(p);
+ }
++bool marvel_stage01_room_init_plain_actor(MarvelStage01RoomOwner*p,MarvelSceneIdentity id)
++{
++    SceneObject*actual=NULL;
++    if(!p||p->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||!source_active(p)||
++       !native_member(p,id,&actual)||!actual||actual->initialized)return reject(p);
++    if(actual->kind==OBJ_MARVEL_CUTSCENE_NODE){
++        MarvelStage01NativeCutsceneNode*n=native_node(p,actual);
++        return (n&&marvel_stage01_native_cutscene_node_member(n,p->scene,&p->identities,id)&&
++            marvel_stage01_native_cutscene_node_init(n))||reject(p);
++    }
++    if(actual->kind==OBJ_MARVEL_CURVE_OBJECT){
++        for(size_t i=0;i<p->curve_count;++i){MarvelStage01NativeCurve*n=p->storage.curves+i;
++            if(&n->obj==actual)return (marvel_stage01_native_curve_member(n,p->scene,&p->identities,id)&&
++                marvel_stage01_native_curve_init(n))||reject(p);}
++        return reject(p);
++    }
++    if(actual->kind==OBJ_MARVEL_SOUND_TRIGGER)
++        return marvel_stage01_room_init_sound_trigger(p,id,marvel_stage01_native_sound_trigger_base_init,p->scene);
++    if(actual->kind==OBJ_MARVEL_PLAYER_SPAWN_POINT||actual->kind==OBJ_MARVEL_ROOM_ENTRANCE||
++       actual->kind==OBJ_MARVEL_WAYPOINT_CONTAINER)
++        return marvel_stage01_room_init_static_role(p,id,marvel_stage01_native_scene_role_base_init,p->scene);
++    return reject(p);
++}
+ bool marvel_stage01_room_resolve_cinematic(MarvelStage01RoomOwner *p,MarvelSceneIdentity id)
+ {
+     if(!p||p->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||!source_active(p)||!id||p->cinematic_resolved_count>=30)
+@@ -884,6 +925,10 @@
+         return reject(p);
+     for(size_t i=0;i<p->role_count;++i)
+         if (!p->storage.roles[i].original_init_done || p->storage.roles[i].failed) return reject(p);
++    for(size_t i=0;i<p->node_count;++i)
++        if (!p->storage.nodes[i].original_init_done || p->storage.nodes[i].failed) return reject(p);
++    for(size_t i=0;i<p->curve_count;++i)
++        if (!p->storage.curves[i].original_init_done || p->storage.curves[i].failed) return reject(p);
+     if(p->storage.sound_scene->failed||scene->productContactCtx!=p->storage.sound_scene||!scene->productContactPhase)
+         return reject(p);
+     for(size_t i=0;i<p->sound_trigger_count;++i) {
+--- a/experiments/marvel/marvel_stage01_room_owner.h
++++ b/experiments/marvel/marvel_stage01_room_owner.h
+@@ -207,6 +207,7 @@
+ bool marvel_stage01_room_admit_level(void *, const char *, const void *, size_t);
+ 
+ /* Called by the actual source layer Init visit before Scene Reset. */
++bool marvel_stage01_room_init_plain_actor(MarvelStage01RoomOwner *,MarvelSceneIdentity);
+ bool marvel_stage01_room_init_static_role(MarvelStage01RoomOwner *,MarvelSceneIdentity,
+     bool (*original_base_init)(void *,struct MarvelStage01NativeSceneRole *),void *);
+ bool marvel_stage01_room_init_sound_trigger(MarvelStage01RoomOwner *,MarvelSceneIdentity,
+--- a/experiments/marvel/marvel_stage01_original_room_lifecycle.c
++++ b/experiments/marvel/marvel_stage01_original_room_lifecycle.c
+@@ -35,6 +35,10 @@
+          * initialization, not a native flag alone. */
+         if(l->factory->slots[i].cls!=MARVEL_FACTORY_OTHER){
+             if(o->initialized||!marvel_stage01_live_factory_init_actor(l->factory,receipt->actor_id))return fail(l);
++        }else if(o->kind==OBJ_MARVEL_CUTSCENE_NODE||o->kind==OBJ_MARVEL_CURVE_OBJECT||
++                 o->kind==OBJ_MARVEL_PLAYER_SPAWN_POINT||o->kind==OBJ_MARVEL_ROOM_ENTRANCE||
++                 o->kind==OBJ_MARVEL_WAYPOINT_CONTAINER||o->kind==OBJ_MARVEL_SOUND_TRIGGER){
++            if(o->initialized||!marvel_stage01_room_init_plain_actor(r,receipt->actor_id))return fail(l);
+         }else{
+             if(!l->ops->other_init(l->ops->ctx,r,j,o,receipt->actor_id))return fail(l);
+             if(o->kind==OBJ_CUTSCENE&&!marvel_stage01_room_resolve_cinematic(r,receipt->actor_id))return fail(l);

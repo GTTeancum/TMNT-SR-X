@@ -52,6 +52,12 @@ typedef struct MarvelStage01ProductCommonOwner {
     uint64_t source_generation,catalog_generation,link_serial,active_scene_stores;
     Scene *active;
     bool messages_disabled,collision_invalidation_disabled,prepared,failed;
+    /* Explicit non-Story detached class diagnostic. Never enters a
+     * source context or activates a scene, publishes no PlayerInfo. */
+    bool class_only,class_global_content;
+    MarvelCookedBytes class_engine,class_game;
+    const void *class_scope;
+    bool (*owns_class_scope)(const void *,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
 } MarvelStage01ProductCommonOwner;
 
 /* Actual entered product retains original source byte spans from Story
@@ -61,6 +67,12 @@ bool marvel_stage01_product_common_prepare(MarvelStage01ProductCommonOwner *,con
     const MarvelNYNativeContextOwner *,const MarvelProductCommonHooks *,MarvelAttackFXRuntime *,
     MarvelParticleRuntimeOwner *,MarvelRetainedAnimOwner *,MarvelStage01CommonRuntimeActor *,size_t,uint64_t *,
     MarvelProductCommonLink *,size_t);
+bool marvel_stage01_product_common_prepare_class_only(MarvelStage01ProductCommonOwner *,MarvelCookedBytes actual_engine,
+    MarvelCookedBytes actual_game,const void *class_scope,
+    bool (*owns_class_scope)(const void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t),
+    const MarvelProductCommonHooks *,MarvelAttackFXRuntime *,MarvelParticleRuntimeOwner *,MarvelRetainedAnimOwner *,
+    MarvelStage01CommonRuntimeActor *,size_t,uint64_t *,MarvelProductCommonLink *,size_t);
+bool marvel_stage01_product_common_class_only_live(const MarvelStage01ProductCommonOwner *);
 bool marvel_stage01_product_common_attach_room(MarvelStage01ProductCommonOwner *,MarvelStage01RoomOwner *,
     MarvelStage01CinematicBus *);
 bool marvel_stage01_product_common_phase(MarvelStage01ProductCommonOwner *,MarvelStage01RoomOwner *,MarvelStage01RoomSourcePhase);

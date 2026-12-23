@@ -41,7 +41,7 @@ static bool context(MarvelSourceHeroRuntime*r,MarvelCommonContext*c)
 static bool actor_live(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b)
 {
     MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);Scene*s=b?b->player.c.scene:NULL;SceneObject*o=NULL;
-    return e&&e->registered&&e->member&&s&&r->registry->room->scene==s&&
+    return e&&r->registry&&e->registered&&e->member&&s&&r->registry->room->scene==s&&
         marvel_scene_identity_resolve(&r->registry->room->identities,e->member,&o)&&o==&b->player.c.obj;
 }
 /* Class-owned source VT is not stock CharacterVT. Later unimplemented
@@ -206,7 +206,12 @@ static bool safe_uninit(void*u,MarvelStage01DetachedBody*b)
 {MarvelSourceHeroRuntime*r=u;MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);return e&&!e->registered&&!e->pending&&r->hooks->safe_uninit&&r->hooks->safe_uninit(r->hooks->ctx,b);}
 static bool date(void*u,int64_t*t){(void)u;return marvel_source_local_datetime_ticks(NULL,t);}
 static bool read_difficulty(void*u,int32_t*out)
-{MarvelSourceHeroRuntime*r=u;MarvelCommonContext c;if(!context(r,&c)||!r->product->catalog->selected)return false;*out=r->product->catalog->story->story_difficulty;return true;}
+{
+    MarvelSourceHeroRuntime*r=u;MarvelCommonContext c;if(!out||!context(r,&c))return false;
+    if(r->product->class_only){*out=1;return true;} /* exact GameInfoBase ctor difficulty1, no Story selection */
+    if(!r->product->catalog->selected)return false;
+    *out=r->product->catalog->story->story_difficulty;return true;
+}
 static bool active_scene(void*u,Scene**out)
 {MarvelCommonContext c;if(!context(u,&c))return false;*out=c.active_scene;return true;}
 static bool trail_init(void*u,MarvelStage01DetachedBody*b,bool indexed)
@@ -216,7 +221,7 @@ static bool trail_init(void*u,MarvelStage01DetachedBody*b,bool indexed)
     return e&&a&&marvel_source_hero_trail_init(&e->trail,b,r->product->common.animations,a->primary,indexed);
 }
 static bool stage_present(void*u,bool*out)
-{MarvelSourceHeroRuntime*r=u;MarvelCommonContext c;if(!context(r,&c))return false;*out=r->product->catalog->selected!=0;return true;}
+{MarvelSourceHeroRuntime*r=u;MarvelCommonContext c;if(!out||!context(r,&c))return false;*out=!r->product->class_only&&r->product->catalog->selected!=0;return true;}
 static bool stage_prologue(void*u,bool*out)
 {MarvelSourceHeroRuntime*r=u;return r&&r->hooks->read_stage_prologue&&r->hooks->read_stage_prologue(r->hooks->ctx,out);}
 #define ROSTER(name,fn,args,pass) static bool name args{MarvelSourceHeroRuntime*r=u;return r&&fn pass;}
@@ -365,7 +370,7 @@ bool marvel_source_hero_runtime_prepare(MarvelSourceHeroRuntime*r,MarvelStage01P
     MarvelStage01NativeBodyOwner*b,MarvelStage01SourceRegistry*registry,MarvelSourcePlayerManager*players,
     const MarvelSourceHeroRuntimeHooks*h,MarvelSourceHeroRuntimeEntry*entries,size_t capacity,uint64_t*serial)
 {
-    if(!r||r->prepared||!p||!p->prepared||!b||!registry||!players||players->failed||!players->catalog||
+    if(!r||r->prepared||!p||!p->prepared||!b||(!registry&&!marvel_stage01_product_common_class_only_live(p))||!players||players->failed||!players->catalog||
        !players->catalog->sealed||!h||!h->guid_exists_elsewhere||!entries||!capacity||!serial)return false;
     memset(entries,0,capacity*sizeof *entries);
     *r=(MarvelSourceHeroRuntime){.product=p,.bodies=b,.registry=registry,.roster={players},.hooks=h,

@@ -1,0 +1,44 @@
+--- a/xbox/render/render.h
++++ b/xbox/render/render.h
+@@ -8,6 +8,12 @@
+ uint8_t *tmnxRenderFramebuffer(int, int, uint16_t *, uint16_t *);
+ int tmnxRenderFramebufferFormat(int);
+ size_t tmnxRenderAllocated(void);
++/* Source-owned original game viewport; choose only before any stock top
++ * target is created. Full native source logical resolution is rendered
++ * and presented through the existing real Xbox scanout fit. */
++C3D_RenderTarget *tmnxRenderOriginalTop(unsigned width,unsigned height);
++/* Borrow actual completed native target RGBA8, not generated image. */
++bool tmnxRenderOriginalTopPixels(const C3D_RenderTarget *,const uint32_t **rgba,unsigned *width,unsigned *height);
+ 
+ uint32_t tmnxTextureEpoch(void);
+ void tmnxTextureCacheFlush(const void *,size_t);
+--- a/xbox/render/render.c
++++ b/xbox/render/render.c
+@@ -493,6 +493,17 @@
+     (void)color;(void)depth;
+     return targetNew(w,h,w,h);
+ }
++C3D_RenderTarget *tmnxRenderOriginalTop(unsigned width,unsigned height){
++    if(!width||!height||width>1024||height>1024)return NULL;
++    if(top)return top->logicalW==(int)width&&top->logicalH==(int)height?top:NULL;
++    top=targetNew((int)width,(int)height,(int)width,(int)height);
++    return top;
++}
++bool tmnxRenderOriginalTopPixels(const C3D_RenderTarget *t,const uint32_t **rgba,unsigned *width,unsigned *height){
++    if(!t||t!=top||!rgba||!width||!height||!t->frameBuf.colorBuf||active)return false;
++    C2D_Flush();
++    *rgba=(const uint32_t*)t->frameBuf.colorBuf;*width=(unsigned)t->logicalW;*height=(unsigned)t->logicalH;return true;
++}
+ C3D_RenderTarget *C2D_CreateScreenTarget(int screen,int eye){
+     if(eye!=GFX_LEFT)return NULL; /* Xbox has one view, not stereo. */
+     if(screen==GFX_TOP){
+@@ -594,7 +605,7 @@
+         if(height)*height=320;
+         return (uint8_t*)bottomReadback;
+     }
+-    if(screen!=GFX_TOP || !top)return NULL;
++    if(screen!=GFX_TOP || !top || top->logicalW!=400 || top->logicalH!=240)return NULL;
+     if(width)*width=240;
+         if(height)*height=400;
+     C2D_Flush();
