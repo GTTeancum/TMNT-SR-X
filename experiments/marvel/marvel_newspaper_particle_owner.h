@@ -34,6 +34,8 @@ struct MarvelNewspaperParticleOwner {
  SceneObject *members[MARVEL_NEWSPAPER_POOL_SIZE];
  ScenePool native_pool;
  uint64_t generation,project_resource,project_lease,pool_generation,*serial;
+ /* Optional actual guest diagnostic progress word; set after prepare. */
+ volatile uint32_t *guest_progress;
  bool prepared,registered,failed;
 };
 bool marvel_newspaper_particle_prepare(MarvelNewspaperParticleOwner*,MarvelRetainedAnimOwner*,const MarvelNewspaperParticleSourceOps*,MarvelCookedBytes actual_actor,MarvelCookedBytes actual_project,uint64_t generation,uint64_t *durable_serial);

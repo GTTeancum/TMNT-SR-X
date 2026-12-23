@@ -19,6 +19,10 @@ bool marvel_stage01_newspaper_resource_owns(void*ctx,MarvelCookedBytes key,Marve
  MarvelStage01NewspaperResourcePreflight*p=ctx;if(!p||!p->accepted||p->generation!=generation)return false;
  if(marvel_cooked_string_equals(key,"FX\\Newspapers"))return same(p->actor,b);
  if(marvel_cooked_string_equals(key,"Particles\\Newspapers"))return same(p->project,b);
+ /* The actual project references the exact retained original Animator
+  * occurrence, whose independent MANB/source read was qualified before
+  * issuing this source owner. It is a distinct real source span. */
+ if(marvel_cooked_string_equals(key,"Animations\\Particles\\Stage1Newspaper\\Stage1Newspaper"))return same(p->animator,b);
  return false;
 }
 bool marvel_stage01_newspaper_resource_preflight(MarvelStage01NewspaperResourcePreflight*p,uint64_t generation){

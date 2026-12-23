@@ -28,6 +28,7 @@ typedef struct {
     StageActor draw_rows[128];
     MarvelStage01ClassBatchExtra extra;MarvelStage01SoundOps sound;
     uint64_t native_serial,member_serial,thread,source_generation;
+    volatile uint32_t newspaper_asset_stage;
     bool proof_ready,local_ready,unexpected_contact,source_preparing,complete;
 } Scope;
 static void progress(Scope*s,uint32_t step){s->record->step=step;if(s->in->progress)s->in->progress[0]=step;}
@@ -190,9 +191,13 @@ static bool init(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
 }
 static bool verify_init(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
 {Scope*s=u;if(b->kind==OBJ_BASICANIM)return marvel_level01_class_basic_verify_init(&s->basic,p,b);int i=particle_index(s,b);return i>=0&&p==&s->proof&&particle_live(s,b)&&pending_empty(s->direct+i,&s->scene);}
+static void capture_newspaper(Scope*s){s->record->newspaper_asset_stage=s->in->newspaper_progress?*s->in->newspaper_progress:s->newspaper_asset_stage;s->record->newspaper_spawn_step=s->newspapers.spawn.last_step;s->record->newspaper_member=s->newspapers.spawn.last_member;}
 static bool reset(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
 {
-    Scope*s=u;if(b->kind==OBJ_BASICANIM){actor_progress(s,8,b->marvelSourceOrdinalPlusOne?b->marvelSourceOrdinalPlusOne-1:0);return marvel_level01_class_basic_reset(&s->basic,p,b)||trouble(s,"source Basic.Reset reached event/visual");}
+    Scope*s=u;if(b->kind==OBJ_BASICANIM){actor_progress(s,8,b->marvelSourceOrdinalPlusOne?b->marvelSourceOrdinalPlusOne-1:0);bool ok=marvel_level01_class_basic_reset(&s->basic,p,b);capture_newspaper(s);if(ok)return true;
+        for(size_t i=0;i<60;i++){MarvelLevel01ClassBasicEntry*e=s->basic.entries+i;if(&e->body.obj!=b)continue;
+            snprintf(s->record->failure,sizeof s->record->failure,"Basic.Reset %u evt%u spawn%u member%u msg%d visual%d clip%d/%d active%d/%d shown%d",e->reset_stage,e->event_stage,s->newspapers.spawn.last_step,(unsigned)s->newspapers.spawn.last_member,animatorMarvelMessageFault(&e->body.anim),e->body.marvelVisualFault,e->body.anim.anim,e->receipt->clip,b->active,b->startActive,e->body.anim.visible);break;}
+        return trouble(s,"source Basic.Reset reached event/visual");}
     if(!particle_live(s,b)||!b->vt||!b->vt->reset)return trouble(s,"source direct ParticleFX.Reset");b->vt->reset(b,&s->scene);return verify_init(u,p,b);
 }
 static bool verify_reset(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
@@ -272,6 +277,7 @@ static bool prepare(Scope*s)
     if(!marvel_original_global_pool_runtime_prepare(&s->pools,i->attack_fx,i->particles->owner,s->source_generation,s,thread,NULL))return trouble(s,"actual original global pool dictionary");
     s->guid=(MarvelSourceNewGuidOwner){s->local.token,i->durable_serial,s,guid_exists};
     if(!marvel_stage01_newspaper_product_prepare(&s->newspapers,&s->local.registry,&s->common,&s->pools,&s->guid,i->animations,i->newspaper_actor,i->newspaper_project,s->source_generation,i->durable_serial,i->asset_ctx,i->owns_newspaper_asset,&s->local,marvel_stage01_class_local_scope_visible_rect))return trouble(s,"original Newspaper product owner");
+    s->newspapers.spawn.particles.guest_progress=i->newspaper_progress?i->newspaper_progress:&s->newspaper_asset_stage;
     if(!native_materials(s))return trouble(s,"actual native palette/Blob/sheeter resource receipt");
     s->draw_ops=(MarvelLevel01ClassDrawReceiptOps){s,stage_sheet,join};
     s->basic_ops=(MarvelLevel01ClassBasicOps){.ctx=s,.actual_views=actual_views,.owns_actual_views=owns_views,.owns_actual_source_rng=owns_rng,.owns_source_shadow_posttick=shadow_post};

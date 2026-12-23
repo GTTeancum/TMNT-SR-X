@@ -9,7 +9,7 @@ from pathlib import Path
 import hashlib, json, subprocess, wave,struct
 from marvel_fmod_source_sample_graph import fsb_metadata,graph_receipt
 
-def export_pcm_members(bank_bytes,events,vgmstream,private_root):
+def export_pcm_members(bank_bytes,events,vgmstream,private_root,*,pause_layout_source=None):
     root=Path(private_root);root.mkdir(parents=True,exist_ok=True)
     decoder=Path(vgmstream)
     if not decoder.is_file():raise ValueError("missing approved open-source decoder")
@@ -21,8 +21,20 @@ def export_pcm_members(bank_bytes,events,vgmstream,private_root):
     if any(e.bank!=bank for e in events):raise ValueError("mixed source bank")
     fsb_file=root/(bank+".fsb");fsb_file.write_bytes(fsb)
     graphs=[graph_receipt(bank_bytes,e) for e in events]
-    if any(g["unresolved"] or not g["samples"] for g in graphs):
-        raise ValueError("unresolved selected source audio graph")
+    qualified_layouts=[]
+    for e,g in zip(events,graphs):
+        if not g["samples"]:raise ValueError("missing selected source waveform")
+        if g["unresolved"]:
+            if pause_layout_source is None:raise ValueError("unresolved selected source audio graph")
+            banks,paths=pause_layout_source
+            if banks.get(e.bank)!=bank_bytes:raise ValueError("detached selected source parameter layout")
+            from marvel_original_audio_pause_layout import pause_layout_receipt
+            qualified=pause_layout_receipt(banks,paths,e)
+            if qualified["graph"]!=g:raise ValueError("detached selected source layout receipt")
+            qualified_layouts.append(qualified)
+    # For qualified UI Pause layout, only sample export is authorized.
+    # Keep unresolved executable event state explicit in the original graph.
+
     pcm=[]
     requested={s["subsound_index"]:s for g in graphs for s in g["samples"]}
     for sub,s in sorted(requested.items()):
@@ -48,4 +60,4 @@ def export_pcm_members(bank_bytes,events,vgmstream,private_root):
             "bytes":out.stat().st_size,"sha256":hashlib.sha256(out.read_bytes()).hexdigest(),
             "pcm_sha256":hashlib.sha256(payload).hexdigest(),"geometry":info})
     return {"source_bank":bank,"clear_fsb_sha256":hashlib.sha256(fsb).hexdigest(),
-        "source_associations":graphs,"pcm":pcm,"scope":"Actual decoder PCM16; no event/mixer/loop scheduling claim."}
+        "source_associations":graphs,"qualified_parameter_layouts":qualified_layouts,"pcm":pcm,"scope":"Actual decoder PCM16; no event/mixer/loop scheduling claim."}

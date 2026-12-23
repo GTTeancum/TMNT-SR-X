@@ -15,14 +15,15 @@ typedef struct {
 } MarvelLevel01ScopedBasicDrawOps;
 typedef struct {
     uint32_t physical_basics,active_basics,drawn_basics,blob_rows,flat_rows,other_rows;
-    uint32_t source_route_ordinal;
+    uint32_t source_route_ordinal,route_viewpoint_index,route_intersecting_basics;
     float route_center_x,route_center_y;
     uint32_t static_checksum,live_checksum,live_nonclear;
     bool source_class_frame,drawn,live_changed;
 } MarvelLevel01ScopedBasicDrawRecord;
 /* Real native class visual proof using already-bound actual Basic actors
  * from same original Scene after true source lifecycle. Uses exact adopted
- * Stage art and actual authored first route waypoint as scoped diagnostic
+ * Stage art and actual authored route vertex with most genuine current visible upright Basic
+ * piece intersections as scoped diagnostic
  * viewpoint (NOT true current camera/room). Leaves actual native frame.
  * Never sets Scene/Stage production published flags, never creates fake
  * actor/Stage or draws duplicate native Stage animations. */

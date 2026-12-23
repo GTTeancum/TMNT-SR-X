@@ -17,27 +17,27 @@ static bool current(MarvelLevel01ClassBasicOwner*o,MarvelLevel01ClassBasicEntry*
        o->ops->owns_actual_views(o->ops->ctx,o->package,e->receipt,e->native_set,e->body_view,e->blob_view);
 }
 static bool msg_actor(void*u,const Scene*s,const BasicAnim*b,const Animator*a)
-{MarvelLevel01ClassBasicEntry*e=u;return e&&b==&e->body&&s==b->scene&&a==&b->anim&&current(e->owner,e);}
+{MarvelLevel01ClassBasicEntry*e=u;if(!e)return false;e->event_stage=1;bool ok=b==&e->body&&s==b->scene&&a==&b->anim&&current(e->owner,e);if(ok)e->event_stage=2;return ok;}
 static bool msg_origin(void*u,const BasicAnim*b,const AnimSet*set)
-{MarvelLevel01ClassBasicEntry*e=u;return e&&b==&e->body&&set==e->native_set&&set==b->anim.set&&current(e->owner,e);}
+{MarvelLevel01ClassBasicEntry*e=u;if(!e)return false;e->event_stage=10;bool ok=b==&e->body&&set==e->native_set&&set==b->anim.set&&current(e->owner,e);if(ok)e->event_stage=11;return ok;}
 static bool msg_gate(void*u,const Scene*s,const BasicAnim*b,bool*out)
 {
     MarvelLevel01ClassBasicEntry*e=u;MarvelCommonContext ctx;
     if(!out||!b||!msg_actor(u,s,b,&b->anim)||!marvel_stage01_product_common_read_context(e->owner->common,&ctx)||ctx.active_scene!=s)return false;
-    *out=!ctx.scene_messages_disabled;return true;
+    *out=!ctx.scene_messages_disabled;e->event_stage=*out?4:5;return true;
 }
 static bool msg_sound(void*u,const BasicAnim*b,const AnimSet*set,const char*key)
 {MarvelLevel01ClassBasicEntry*e=u;return msg_origin(u,b,set)&&e->owner->ops->qualify_actual_sound&&e->owner->ops->qualify_actual_sound(e->owner->ops->ctx,b,set,key);}
 static bool msg_custom(void*u,const BasicAnim*b,const AnimSet*set,const MarvelTypedAnimationValue*v)
 {
     MarvelLevel01ClassBasicEntry*e=u;if(!v||!msg_origin(u,b,set))return false;MarvelLevel01ClassBasicOwner*o=e->owner;
-    if(v->type==MARVEL_CUSTOM_SPAWN)return o->spawn&&marvel_level01_basic_spawn_qualify(o->spawn,b->scene,b,set,v);
+    if(v->type==MARVEL_CUSTOM_SPAWN){e->event_stage=20;bool ok=o->spawn&&marvel_level01_basic_spawn_qualify(o->spawn,b->scene,b,set,v);if(ok)e->event_stage=21;return ok;}
     return o->ops->qualify_other_custom&&o->ops->qualify_other_custom(o->ops->ctx,b,set,v);
 }
 static bool msg_deliver(void*u,BasicAnim*b,const AnimSet*set,const MarvelTypedAnimationValue*v)
 {
     MarvelLevel01ClassBasicEntry*e=u;if(!msg_custom(u,b,set,v))return false;MarvelLevel01ClassBasicOwner*o=e->owner;
-    if(v->type==MARVEL_CUSTOM_SPAWN){SceneObject*result=NULL;return marvel_level01_basic_spawn_deliver(o->spawn,b->scene,b,set,v,&result)&&result!=NULL;}
+    if(v->type==MARVEL_CUSTOM_SPAWN){e->event_stage=30;SceneObject*result=NULL;bool ok=marvel_level01_basic_spawn_deliver(o->spawn,b->scene,b,set,v,&result)&&result!=NULL;if(ok)e->event_stage=31;return ok;}
     return o->ops->deliver_other_custom&&o->ops->deliver_other_custom(o->ops->ctx,b,set,v);
 }
 static bool class_scope(void*u,const Scene*s,const BasicAnim*b)
@@ -97,13 +97,14 @@ bool marvel_level01_class_basic_verify_init(void*u,const MarvelStage01ClassAdmis
 bool marvel_level01_class_basic_reset(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
 {
     MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=entry(o,b);
+    if(e)e->reset_stage=1;
     if(!marvel_level01_class_basic_verify_init(u,p,b)||e->reset||!o->spawn||!o->common->class_loading||!gContextLoading||o->common->active_scene_stores!=2||
        !o->ops->owns_actual_source_rng(o->ops->ctx,e->body.scene)||!b->vt||!b->vt->reset)return fail(o);
-    b->vt->reset(b,e->body.scene);
+    e->reset_stage=2;e->event_stage=0;b->vt->reset(b,e->body.scene);e->reset_stage=3;
     if(!current(o,e)||!o->ops->owns_actual_source_rng(o->ops->ctx,e->body.scene)||animatorMarvelMessageFault(&e->body.anim)||e->body.marvelVisualFault||e->body.anim.anim!=e->receipt->clip||
        (b->active!=b->startActive)||e->body.anim.visible!=(b->startActive&&e->body.data->startVisible)||
        e->body.obj.pos.x!=e->body.obj.initialPos.x||e->body.obj.pos.y!=e->body.obj.initialPos.y||e->body.obj.pos.z!=e->body.obj.initialPos.z)return fail(o);
-    e->reset=true;o->resets++;return true;
+    e->reset_stage=4;e->reset=true;o->resets++;return true;
 }
 bool marvel_level01_class_basic_verify_reset(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
 {MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=entry(o,b);return marvel_level01_class_basic_verify_init(u,p,b)&&e->reset&&!e->body.marvelVisualFault&&!animatorMarvelMessageFault(&e->body.anim);}

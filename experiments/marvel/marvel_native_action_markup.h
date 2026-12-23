@@ -36,6 +36,11 @@ bool marvel_native_action_markup_measure(const MarvelOriginalActionMarkupOps*,co
  const MarvelControllerOriginalContent*,MarvelNativePagedFont*,MarvelCookedBytes action_id,uint64_t supplied_controller,MarvelOriginalActionCombo*);
 bool marvel_native_action_markup_draw(const MarvelOriginalActionMarkupOps*,const MarvelNativeControllerOwner*,
  const MarvelControllerOriginalContent*,MarvelNativePagedFont*,const MarvelOriginalActionCombo*,float baseline_x,float baseline_y,float depth,uint32_t actual_text_color);
+/* Direct original ButtonControl.Render -> ButtonRender.RenderButtonCombo
+ * (not GameFont markup): no additional text alignment offset or opaque
+ * black markup suppression. Caller supplies actual source baseline origin. */
+bool marvel_native_action_combo_draw_direct(const MarvelOriginalActionMarkupOps*,const MarvelNativeControllerOwner*,
+ const MarvelControllerOriginalContent*,MarvelNativePagedFont*,const MarvelOriginalActionCombo*,float x,float y,float depth,uint32_t color);
 /* Exact actual [action=...] token boundary; other source markup belongs
  * the original complete text walker and is not silently treated as action. */
 bool marvel_native_action_markup_token(MarvelCookedBytes source,size_t offset,MarvelCookedBytes *action_id,size_t *consumed);

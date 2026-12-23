@@ -36,10 +36,12 @@ typedef struct MarvelStage01BasicClassFrameInput {
     C3D_RenderTarget *target;
     /* Optional actual guest diagnostic progress words, stable readback. */
     volatile uint32_t *progress;
+    volatile uint32_t *newspaper_progress; /* optional Asset actual reached trace */
 } MarvelStage01BasicClassFrameInput;
 typedef struct MarvelStage01BasicClassFrameRecord {
     uint32_t step,plain,basics,particles,constructed,initialized,reset,dynamic,source_random_draws,basic_random_draws,
         newspaper_pool_members,source_message18_links,plain_no_draw,pfx_empty_draw,shadow_posttick;
+    uint32_t newspaper_asset_stage,newspaper_spawn_step,newspaper_member;
     MarvelLevel01ScopedBasicDrawRecord draw;
     char failure[128];
     bool actual_class_lifecycle,accepted,retired;

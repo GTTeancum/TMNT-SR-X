@@ -171,11 +171,11 @@ volatile uint32_t marvel_smoke_record[PLAIN_CLASS_BASE+14u];
 #else
 #ifdef MARVEL_HERO_CLASS_GATE_BUILD
 #define HERO_CLASS_BASE PLAIN_CLASS_BASE
-volatile uint32_t marvel_smoke_record[HERO_CLASS_BASE+20u];
+volatile uint32_t marvel_smoke_record[HERO_CLASS_BASE+84u];
 #else
 #ifdef MARVEL_COMBINED_CLASS_GATE_BUILD
 #define COMBINED_CLASS_BASE PLAIN_CLASS_BASE
-volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+64u];
+volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+72u];
 #else
 volatile uint32_t marvel_smoke_record[PLAIN_CLASS_BASE];
 #endif
@@ -377,7 +377,8 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
         .attack_fx=fx_proof.runtime,.particles=&particle_proof,.direct=&direct_particle,.animations=&newspaper_resources->animations,
         .audio=&audio_catalog_proof.catalog,.newspaper_actor=newspaper_resources->actor,.newspaper_project=newspaper_resources->project,
         .asset_ctx=newspaper_resources,.owns_newspaper_asset=marvel_stage01_newspaper_resource_owns,
-        .durable_serial=&combined_serial,.target=art_proof.target,.progress=&marvel_smoke_record[COMBINED_CLASS_BASE+2]};
+        .durable_serial=&combined_serial,.target=art_proof.target,.progress=&marvel_smoke_record[COMBINED_CLASS_BASE+2],
+        .newspaper_progress=&marvel_smoke_record[COMBINED_CLASS_BASE+64]};
     const bool ok=marvel_stage01_basic_class_frame_preflight(&combined_classes,&in);
     const MarvelStage01BasicClassFrameRecord *c=&combined_classes;
     volatile uint32_t *record=marvel_smoke_record+COMBINED_CLASS_BASE;
@@ -390,6 +391,7 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     record[25]=c->draw.static_checksum;record[26]=c->draw.live_checksum;record[27]=c->draw.live_nonclear;
     record[28]=c->actual_class_lifecycle;record[29]=c->retired;record[31]=0; /* not production mount */
     for(unsigned j=0;j<32;j++)memcpy((void*)(record+32u+j),c->failure+4u*j,4);
+    record[64]=c->newspaper_asset_stage;record[65]=c->newspaper_spawn_step;record[66]=c->newspaper_member;
     /* If actual partial class scope cannot legally retire, the candidate
      * visitor's exact TLVL, visual authority, original bytes and resources
      * all must remain live. Stop diagnostic here without any frame/tick;
@@ -542,6 +544,32 @@ static bool draw_art(const MarvelStage01SourceAdmission *s)
 }
 #endif
 #ifdef MARVEL_HERO_CLASS_GATE_BUILD
+/* A separate transparent class diagnostic display of the actual initialized
+ * detached native Animator frame. No source active Scene/placement, hero
+ * selection, Tick or playback mutation. Failure leaves HRO1 class status
+ * independent of this optional native visual observation. */
+static bool draw_hero_class_view(MarvelStage01HeroClassProof*p)
+{
+    MarvelHeroClassDrawView view={0};volatile uint32_t*rec=marvel_smoke_record+HERO_CLASS_BASE;
+    if(!art_proof.target||!marvel_stage01_hero_class_proof_draw_view(p,0,&view))return false;
+    rec[61]=view.actual_frame;rec[62]=(uint32_t)view.allocation_generation;
+    rec[63]=(uint32_t)view.source_palette_row;rec[64]=(uint32_t)view.native_variant;
+    rec[67]=view.source_animator_visible;
+    const size_t n=strlen(view.actual_animation_name);
+    if(n>=64)return false;
+    char name[64]={0};memcpy(name,view.actual_animation_name,n);
+    for(unsigned i=0;i<16;i++)memcpy((void*)(rec+68u+i),name+4u*i,4);
+    if(!C3D_FrameBegin(C3D_FRAME_SYNCDRAW))return false;
+    gfxSet3D(false);C2D_TargetClear(art_proof.target,C2D_Color32(0,0,0,255));C2D_SceneBegin(art_proof.target);
+    animDrawFrame(view.actual_anim_set,view.native_variant,view.actual_frame,200.f,120.f,.5f,view.source_flipped);
+    C3D_FrameEnd(0);u16 w=0,h=0;const uint8_t*b=gfxGetFramebuffer(GFX_TOP,GFX_LEFT,&w,&h);
+    if(!b||w!=240||h!=400||gfxGetScreenFormat(GFX_TOP)!=GSP_BGR8_OES)return false;
+    uint32_t hash=2166136261u,pixels=0;for(size_t i=0;i<(size_t)w*h;i++){
+        const uint8_t*q=b+3*i;if(q[0]||q[1]||q[2])pixels++;
+        for(unsigned j=0;j<3;j++){hash^=q[j];hash*=16777619u;}
+    }
+    rec[65]=pixels;rec[66]=hash;rec[60]=pixels?1u:2u;return pixels!=0;
+}
 static bool run_hero_class_after_prior_scopes(void)
 {
     /* The actual independent 28-set resource proof and all visual/Basic
@@ -576,7 +604,9 @@ static bool run_hero_class_after_prior_scopes(void)
                 marvel_smoke_record[HERO_CLASS_BASE+13]=(uint32_t)h->actual_character_pool_visits;
                 marvel_smoke_record[HERO_CLASS_BASE+14]=0; /* no selected seat */
                 marvel_smoke_record[HERO_CLASS_BASE+15]=0; /* no room or movement */
-                /* Actual class scope result words retained; no diagnostic text over prior static frame. */
+                /* Preserve actual first source failure text without overlaying the native framebuffer. */
+                for(unsigned j=0;j<40;j++)memcpy((void*)&marvel_smoke_record[HERO_CLASS_BASE+20u+j],h->failure+4u*j,4);
+                if(hero&&!draw_hero_class_view(&hero_class->proof))marvel_smoke_record[HERO_CLASS_BASE+60]=2;
             }
     return hero;
 }

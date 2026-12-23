@@ -17,6 +17,7 @@ typedef struct {
     const MarvelStage01BasicReceipt*receipt;
     const LvlObject*row;
     MarvelLevel01BasicMessageOwner messages;
+    uint32_t event_stage,reset_stage; /* diagnostic actual reached boundaries only */
     bool constructed,init,reset,post_tick;
 } MarvelLevel01ClassBasicEntry;
 typedef struct {

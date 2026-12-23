@@ -21,5 +21,8 @@ typedef struct MarvelNativeFontAlignedLine {
  * Source width measured before scale; round source aligned baseline,
  * source safe frame and actual resolved colors, no stock layout. */
 bool marvel_native_font_draw_aligned_line(MarvelNativePagedFont*,MarvelCookedBytes source_line,bool next_char,const MarvelNativeFontAlignedLine*);
+/* Exact mixed source text continuation: previous original UTF16 code unit
+ * matters for translucent outline first column. */
+bool marvel_native_font_draw_line_continued(MarvelNativePagedFont*,MarvelCookedBytes,bool next_char,int32_t previous,bool has_previous,const MarvelNativeFontDrawStyle*,float *advance);
 bool marvel_native_font_draw_line(MarvelNativePagedFont*,MarvelCookedBytes source_line,bool next_char,const MarvelNativeFontDrawStyle*,float *advance);
 #endif

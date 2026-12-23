@@ -320,13 +320,13 @@ bool marvel_stage01_body_native_batch_begin(MarvelStage01BodyNativeReadBatch*b,M
     if(!b||b->open||!retained_lease(r,l))return false;
     *b=(MarvelStage01BodyNativeReadBatch){r,l,r->revision,true};return true;
 }
-static bool batch_current(const MarvelStage01BodyNativeReadBatch*b){
+bool marvel_stage01_body_native_batch_live(const MarvelStage01BodyNativeReadBatch*b){
     return b&&b->open&&b->registry&&b->lease&&b->registry->revision==b->revision&&b->lease->input==b->registry->input&&
       b->lease->ops==&b->registry->adapter&&b->lease->template_lease==b->registry->template_lease&&owns_source(b->registry,b->registry->input);
 }
 bool marvel_stage01_body_native_batch_view(MarvelStage01BodyNativeReadBatch*b,MarvelStage01BodyResourceRole role,MarvelCookedBytes key,uint64_t parent,MarvelStage01BodyNativeResourceView*out)
 {
-    if(!out||!batch_current(b))return false;
+    if(!out||!marvel_stage01_body_native_batch_live(b))return false;
     MarvelStage01BodyNativeRegistry*r=b->registry;const MarvelStage01BodyLease*l=b->lease;
     for(size_t i=0;i<l->dependency_count;++i){
         const MarvelStage01BodyDependency*a=l->dependencies+i;
@@ -339,7 +339,7 @@ bool marvel_stage01_body_native_batch_view(MarvelStage01BodyNativeReadBatch*b,Ma
 }
 bool marvel_stage01_body_native_batch_end(MarvelStage01BodyNativeReadBatch*b){
     if(!b||!b->open)return false;
- bool ok=batch_current(b)&&retained_lease(b->registry,b->lease);
+ bool ok=marvel_stage01_body_native_batch_live(b)&&retained_lease(b->registry,b->lease);
     memset(b,0,sizeof*b);return ok;
 }
 bool marvel_stage01_body_native_selected_view(MarvelStage01BodyNativeRegistry *r,

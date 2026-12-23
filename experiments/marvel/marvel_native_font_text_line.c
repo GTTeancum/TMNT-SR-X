@@ -37,17 +37,19 @@ bool marvel_native_font_measure_line(MarvelNativePagedFont*o,MarvelCookedBytes l
  }
  free(t.chars);if(!ok)return false;*out=m;return true;
 }
-bool marvel_native_font_draw_line(MarvelNativePagedFont*o,MarvelCookedBytes line,bool next,const MarvelNativeFontDrawStyle*style,float*advance){
+bool marvel_native_font_draw_line_continued(MarvelNativePagedFont*o,MarvelCookedBytes line,bool next,int32_t previous,bool has_previous,const MarvelNativeFontDrawStyle*style,float*advance){
  if(!advance||!style||!marvel_native_paged_font_live(o)||!o->frame_open)return false;
  Text t={0};if(!decode(line,&t))return false;
  MarvelNativeFontDrawStyle s=*style;bool ok=true;
  for(size_t i=0;i<t.count;i++){
   float w;
-  if(!marvel_native_paged_font_draw_glyph(o,t.chars[i],i?t.chars[i-1]:0,i!=0,i+1<t.count||next,&s,&w)){ok=false;break;}
+  if(!marvel_native_paged_font_draw_glyph(o,t.chars[i],i?t.chars[i-1]:previous,i!=0||has_previous,i+1<t.count||next,&s,&w)){ok=false;break;}
   s.x+=w;
  }
  free(t.chars);if(!ok)return false;*advance=s.x-style->x;return true;
 }
+
+bool marvel_native_font_draw_line(MarvelNativePagedFont*o,MarvelCookedBytes line,bool next,const MarvelNativeFontDrawStyle*s,float*advance){return marvel_native_font_draw_line_continued(o,line,next,0,false,s,advance);}
 
 static bool aligned(MarvelNativePagedFont*o,MarvelCookedBytes line,bool next,const MarvelNativeFontAlignedLine*a,MarvelNativeFontDrawStyle s){
  if(a->alignment>2||!isfinite(s.x)||!isfinite(s.y)||!isfinite(s.scale)||s.scale<=0)return false;
@@ -59,7 +61,9 @@ static bool aligned(MarvelNativePagedFont*o,MarvelCookedBytes line,bool next,con
   if(!isfinite(a->game_width)||a->game_width<=0)return false;
   float margin=a->game_width*.05f;
   if(s.x<margin)s.x=margin;
-  else if(s.x+m.width*s.scale>a->game_width-margin)s.x=a->game_width-margin-m.width*s.scale;
+  /* Original #15583 safe-frame comparison uses unscaled measured width,
+   * unlike centered/right alignment which multiplies by source scale. */
+  else if(s.x+m.width>a->game_width-margin)s.x=a->game_width-margin-m.width;
  }
  /* Original Renderer.DrawText #15578 Math.Round nearest-even. */
  s.x=nearbyintf(s.x);s.y=nearbyintf(s.y);

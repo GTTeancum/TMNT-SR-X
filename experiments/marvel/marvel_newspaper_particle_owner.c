@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #define K(s) (MarvelCookedBytes){(const uint8_t*)(s),sizeof(s)-1}
+static void news_progress(MarvelNewspaperParticleOwner*o,uint32_t step){if(o&&o->guest_progress)*o->guest_progress=step;}
 static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){return a.size==b.size&&(!a.size||(a.data&&b.data&&!memcmp(a.data,b.data,a.size)));}
 static bool source_project(void*u,const MarvelParticleNativeProject*p){
  MarvelNewspaperParticleOwner*o=u;
@@ -70,46 +71,57 @@ bool marvel_newspaper_particle_owns_pool(const MarvelNewspaperParticleOwner*o){
  return true;
 }
 bool marvel_newspaper_particle_add_pool(MarvelNewspaperParticleOwner*o,MarvelCookedBytes key,int32_t size,bool persistent){
+ news_progress(o,100);
  if(!o||!o->prepared||o->failed||!eq(key,K("FX\\Newspapers"))||size!=MARVEL_NEWSPAPER_POOL_SIZE||!persistent)return false;
- if(o->registered)return marvel_newspaper_particle_owns_pool(o);
+ news_progress(o,101);
+ if(o->registered){bool ok=marvel_newspaper_particle_owns_pool(o);if(ok)news_progress(o,102);return ok;}
  if(*o->serial==UINT64_MAX)return false;
  for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;i++){
+  uint32_t step=200u+(uint32_t)i*16u;news_progress(o,step);
   char name[32];int n=snprintf(name,sizeof name,"POOLED_Newspapers_%03u",(unsigned)i);
-  if(n<0||(size_t)n>=sizeof name||!marvel_particle_fx_native_prepare_shell(o->pool+i,&o->actor,&o->actor_ops,true,name)||
-     !o->source_ops->prepare_member_identity(o->source_ops->ctx,o->pool+i,i)||
-     !marvel_particle_fx_native_init(o->pool+i,&o->actor,&o->actor_ops,true,name,NULL))goto fail;
+  if(n<0||(size_t)n>=sizeof name||!marvel_particle_fx_native_prepare_shell(o->pool+i,&o->actor,&o->actor_ops,true,name))goto fail;
+  news_progress(o,step+1);
+  if(!o->source_ops->prepare_member_identity(o->source_ops->ctx,o->pool+i,i))goto fail;
+  news_progress(o,step+2);
+  if(!marvel_particle_fx_native_init(o->pool+i,&o->actor,&o->actor_ops,true,name,NULL))goto fail;
+  news_progress(o,step+3);
   ParticleFX*p=&o->pool[i].native;
   p->obj.disposed=true;
   if(!o->source_ops->record_disposed_transition(o->source_ops->ctx,&p->obj))goto fail;
+  news_progress(o,step+4);
   p->obj.active=false;
   if(p->systemCount!=1||!p->systems[0].marvelStartPending||p->systems[0].emitterCount||p->systems[0].particleCount)goto fail;
-  o->members[i]=&p->obj;
+  o->members[i]=&p->obj;news_progress(o,step+5);
  }
  o->native_pool=(ScenePool){.key="FX\\Newspapers",.objects=o->members,.count=MARVEL_NEWSPAPER_POOL_SIZE,.sceneObject=-1,.ownsObjects=false};
- o->pool_generation=++*o->serial;
+ o->pool_generation=++*o->serial;news_progress(o,300);
  if(!o->source_ops->register_pool(o->source_ops->ctx,&o->native_pool,o->pool_generation))goto fail;
- o->registered=true;return marvel_newspaper_particle_owns_pool(o);
+ o->registered=true;news_progress(o,301);
+ bool ok=marvel_newspaper_particle_owns_pool(o);if(ok)news_progress(o,302);return ok;
 fail:o->failed=true;return false;
 }
 MarvelParticleFXNative*marvel_newspaper_particle_pick_disposed(MarvelNewspaperParticleOwner*o){
- if(!marvel_newspaper_particle_owns_pool(o))return NULL;
- MarvelParticleFXNative*old=NULL;uint64_t time=0;
+ news_progress(o,400);if(!marvel_newspaper_particle_owns_pool(o))return NULL;
+ news_progress(o,401);MarvelParticleFXNative*old=NULL;uint64_t time=0;
  for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;i++){
   MarvelParticleFXNative*p=o->pool+i;if(!p->native.obj.disposed)continue;
-  uint64_t t;if(p->native.obj.active||!o->source_ops->read_disposed_time(o->source_ops->ctx,&p->native.obj,&t))return NULL;
+  news_progress(o,410u+(uint32_t)i);uint64_t t;if(p->native.obj.active||!o->source_ops->read_disposed_time(o->source_ops->ctx,&p->native.obj,&t))return NULL;
   if(!old||t<time){old=p;time=t;}
  }
+ if(old)news_progress(o,420u+(uint32_t)(old-o->pool));
  return old; /* exhausted dynamic growth is separate; never steal active body */
 }
 bool marvel_newspaper_particle_reset_admitted(MarvelNewspaperParticleOwner*o,MarvelParticleFXNative*p,Scene*s,Vec3 pos){
- if(!s||!marvel_newspaper_particle_owns_pool(o)||!marvel_newspaper_particle_owns_member(o,p))return false;
- SceneObject*n=&p->native.obj;
+ news_progress(o,500);if(!s||!marvel_newspaper_particle_owns_pool(o)||!marvel_newspaper_particle_owns_member(o,p))return false;
+ news_progress(o,501);SceneObject*n=&p->native.obj;
  if(n->disposed||!n->startActive||n->index<0||n->index>=s->objectCount||s->objects[n->index]!=n||
     n->initialPos.x!=pos.x||n->initialPos.y!=pos.y||n->initialPos.z!=pos.z||!n->vt||!n->vt->reset)return false;
- particleFXSetScene(&p->native,s);n->vt->reset(n,s);
- return n->active&&!n->disposed&&n->pos.x==pos.x&&n->pos.y==pos.y&&n->pos.z==pos.z&&
+ news_progress(o,502);particleFXSetScene(&p->native,s);n->vt->reset(n,s);news_progress(o,503);
+ bool ok=n->active&&!n->disposed&&n->pos.x==pos.x&&n->pos.y==pos.y&&n->pos.z==pos.z&&
     p->native.systemCount==1&&p->native.systems[0].scene==s&&p->native.systems[0].marvelStartPending&&
     !p->native.systems[0].emitterCount&&!p->native.systems[0].particleCount;
+ if(ok)news_progress(o,504);
+ return ok;
 }
 bool marvel_newspaper_particle_frame_read(const MarvelNewspaperParticleOwner*o,const MarvelParticleFXNative*p,const Scene*s,MarvelNewspaperParticleFrameObservation*out){
  if(!s||!out||!marvel_newspaper_particle_owns_pool(o)||!marvel_newspaper_particle_owns_member(o,p)||p->native.systemCount!=1)return false;

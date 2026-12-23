@@ -146,6 +146,21 @@ def route_receipt(banks,table,paths,event,allow_distinct_layers=False):
     return {"route":route,"dependencies":list(dep.values()),"source_static_db":sum(x["volume_db"] for x in route),
         "source_static_pitch":sum(x["pitch"] for x in route)}
 
+def _qualify_random_mapping(prop,route):
+    # Source mapping carried by exact reached property; no assumed percent
+    # range. InitialSeek 0..1 -> 0..100, Pitch -1..1 -> -24..24.
+    index=prop["index"]
+    method,points=({11:(1,(0.,0.,1.,100.)),1:(2,(-1.,-24.,1.,24.))})[index]
+    if (prop["method_raw"],prop["type_raw"])!=(method,0):raise ValueError("unqualified source random property method")
+    g=prop["mapping_guid"]
+    nodes=[n for n in route["dependencies"] if n["kind"]=="MPGS" and n["guid"]==g]
+    if len(nodes)!=1:raise ValueError("unqualified source random mapping")
+    chunks=nodes[0]["typed_chunks"]
+    if len(chunks)!=1 or chunks[0]["tag"]!="MAP ":raise ValueError("unqualified source random mapping body")
+    raw=bytes.fromhex(chunks[0]["raw"])
+    if len(raw)!=36 or _g(raw[:16])!=g or struct.unpack_from("<HH4f",raw,16)!=(5,8,*points):
+        raise ValueError("unqualified source random mapping geometry")
+
 def _plan(graph,pcm,route):
     if graph["unresolved"] or graph["event_properties"] or len(graph["timelines"])!=1:raise ValueError("unsupported event graph")
     tl=graph["timelines"][0];ss=graph["samples"];pl=graph["playlists"]
@@ -185,6 +200,7 @@ def _plan(graph,pcm,route):
                 prop=a["properties"][0]
                 if (prop["index"],prop["method_raw"],prop["type_raw"])!=(11,1,0) or len(prop["modulators"])!=1 or prop["controllers"]:
                     raise ValueError("unqualified direct source random seek")
+                _qualify_random_mapping(prop,route)
                 mod=prop["modulators"][0];deps={x["guid"]:x for x in route["dependencies"] if x["kind"]=="MODS"};body=bytes.fromhex(next(x["raw"] for x in deps[mod]["typed_chunks"] if x["tag"]=="MODB"))
                 if len(body)!=50 or int.from_bytes(body[:2],"little")!=44 or _g(body[2:18])!=mod or _g(body[18:34])!=a["instrument_guid"] or struct.unpack_from("<iii",body,34)!=(11,1,0):raise ValueError("unqualified source direct random modulator")
                 seek_base=a["initial_seek_percent"];seek_amount=struct.unpack_from("<f",body,46)[0]
@@ -212,6 +228,7 @@ def _plan(graph,pcm,route):
                 if len(b["properties"])!=1 or b["properties"][0]["index"] not in (1,11) or len(b["properties"][0]["modulators"])!=1 or b["properties"][0]["controllers"]:
                     raise ValueError("unsupported playlist property")
                 prop=b["properties"][0];index=prop["index"];mod=prop["modulators"][0]
+                _qualify_random_mapping(prop,route)
                 deps={x["guid"]:x for x in route["dependencies"] if x["kind"]=="MODS"}
                 node=deps[mod];chunks=node["typed_chunks"];body=bytes.fromhex(next(x["raw"] for x in chunks if x["tag"]=="MODB"))
                 if len(body)!=50 or int.from_bytes(body[:2],"little")!=44 or _g(body[2:18])!=mod or _g(body[18:34])!=b["instrument_guid"] or struct.unpack_from("<iii",body,34)!=(index,1,0):

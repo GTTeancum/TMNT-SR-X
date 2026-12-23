@@ -24,6 +24,42 @@ static bool route(const MarvelLevel01OriginalDrawOwner*o,MarvelLevel01ScopedBasi
     r->route_center_x=o->stage->path[0];r->route_center_y=o->stage->path[1];
     return isfinite(r->route_center_x)&&isfinite(r->route_center_y);
 }
+/* Select only from the exact typed authored route vertices verified above.
+ * A native actual visible upright Basic's current physical trimmed pieces
+ * qualify intersections; neither position nor actor is manufactured. Flat
+ * rows still draw through genuine Stage path but aren't used as viewport
+ * candidates because their source 3D projection is a different transform. */
+static bool authored_viewpoint(const Stage*view,const StageActor*rows,size_t n,MarvelLevel01ScopedBasicDrawRecord*r)
+{
+    size_t best=SIZE_MAX;uint32_t best_score=0;
+    for(size_t k=0;k<view->hdr->pathCount;k++){
+        float cx=view->path[2*k],cy=view->path[2*k+1];
+        if(!isfinite(cx)||!isfinite(cy))return false;
+        float left=roundf(fminf(fmaxf(cx-200.f,0),fmaxf(view->hdr->playfieldW-400.f,0)));
+        float top=roundf(fminf(fmaxf(cy-120.f,0),fmaxf(view->hdr->playfieldH-240.f,0)));
+        uint32_t score=0;
+        for(size_t i=0;i<n;i++){
+            const StageActor*a=rows+i;
+            if(!a->marvelOriginalBasicColor||a->marvelOriginalFlat||a->hidden||!(a->marvelComposedColor>>24))continue;
+            const AnimSet*set=a->set;float scale=a->scale?a->scale:1.f;
+            if(!set||!set->hdr||!set->frameImages||!set->pieces||!isfinite(scale)||scale<=0||
+               a->variant>=set->hdr->variantCount||a->frame>=set->hdr->frameCount)return false;
+            const TanmFrameImage*f=set->frameImages+(size_t)a->variant*set->hdr->frameCount+a->frame;
+            if(!f->pieceCount)continue;
+            if(f->pieceFirst>set->hdr->pieceCount||f->pieceCount>set->hdr->pieceCount-f->pieceFirst)return false;
+            const float ox=a->x+a->marvelDrawOffsetX,oy=a->y+a->marvelDrawOffsetY-a->z-a->marvelDrawOffsetZ;
+            for(unsigned j=0;j<f->pieceCount;j++){
+                const TanmPiece*p=set->pieces+f->pieceFirst+j;
+                float x=ox+(a->flipX?-(p->offX+p->w):p->offX)*scale,y=oy+p->offY*scale;
+                if(x<left+400.f&&x+p->w*scale>left&&y<top+240.f&&y+p->h*scale>top){score++;break;}
+            }
+        }
+        if(score>best_score){best=k;best_score=score;}
+    }
+    if(best==SIZE_MAX||!best_score)return false;
+    r->route_viewpoint_index=(uint32_t)best;r->route_intersecting_basics=best_score;
+    r->route_center_x=view->path[2*best];r->route_center_y=view->path[2*best+1];return true;
+}
 static bool framebuffer(const uint8_t bg[4],uint32_t*sum,uint32_t*nonclear)
 {
     u16 w=0,h=0;const uint8_t*p=gfxGetFramebuffer(GFX_TOP,GFX_LEFT,&w,&h);
@@ -106,6 +142,7 @@ bool marvel_level01_scoped_basic_draw(MarvelLevel01ScopedBasicDrawRecord*r,Marve
     view.marvelOriginalShadowAlpha=(float)(unsigned)((float)alpha*((float)alpha/255.f))/255.f;view.shadowLayer=shadow;
     r->physical_basics=basics;r->active_basics=active;r->drawn_basics=drawn;r->blob_rows=blobs;r->flat_rows=flats;r->other_rows=other;
     r->source_class_frame=true;
+    if(!authored_viewpoint(&view,draw,n,r))return false;
     uint32_t clear=0;
     if(!frame(&view,top,r->route_center_x,r->route_center_y,NULL,0,&r->static_checksum,&clear)||
        !frame(&view,top,r->route_center_x,r->route_center_y,draw,n,&r->live_checksum,&r->live_nonclear))return false;

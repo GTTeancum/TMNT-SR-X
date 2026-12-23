@@ -123,6 +123,9 @@ typedef struct MarvelStage01BodyNativeReadBatch {
     bool open;
 } MarvelStage01BodyNativeReadBatch;
 bool marvel_stage01_body_native_batch_begin(MarvelStage01BodyNativeReadBatch*,MarvelStage01BodyNativeRegistry*,const MarvelStage01BodyLease*);
+/* Source identity/revision only within already fully checked synchronous
+ * batch; each real requested resource still needs its exact live row check. */
+bool marvel_stage01_body_native_batch_live(const MarvelStage01BodyNativeReadBatch*);
 bool marvel_stage01_body_native_batch_view(MarvelStage01BodyNativeReadBatch*,MarvelStage01BodyResourceRole,MarvelCookedBytes,uint64_t,MarvelStage01BodyNativeResourceView*);
 bool marvel_stage01_body_native_batch_end(MarvelStage01BodyNativeReadBatch*);
 

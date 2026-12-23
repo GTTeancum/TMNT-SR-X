@@ -55,8 +55,8 @@ bool marvel_native_action_markup_measure(const MarvelOriginalActionMarkupOps*ops
  }
  *out=combo;return true;
 }
-bool marvel_native_action_markup_draw(const MarvelOriginalActionMarkupOps*ops,const MarvelNativeControllerOwner*o,const MarvelControllerOriginalContent*c,
- MarvelNativePagedFont*f,const MarvelOriginalActionCombo*combo,float x,float y,float depth,uint32_t color){
+static bool combo_draw(const MarvelOriginalActionMarkupOps*ops,const MarvelNativeControllerOwner*o,const MarvelControllerOriginalContent*c,
+ MarvelNativePagedFont*f,const MarvelOriginalActionCombo*combo,float x,float y,float depth,uint32_t color,bool text_markup){
  if(!ops||!ops->owns_effective_action||!combo||!ops->owns_effective_action(ops->ctx,&combo->source)||
     !ops->button_flash||!ops->keep_in_view||!marvel_native_paged_font_live(f)||!f->frame_open||
     !isfinite(x)||!isfinite(y)||!isfinite(depth))return false;
@@ -65,13 +65,15 @@ bool marvel_native_action_markup_draw(const MarvelOriginalActionMarkupOps*ops,co
     memcmp(check.ids,combo->ids,combo->count*sizeof combo->ids[0]))return false;
  /* Source GameFont.Render #16177 suppresses the actual whole button combo
   * for exact opaque black text (drop shadow), yet advances measured width. */
- if(color==0xff000000u||!(color>>24))return true;
+ if(text_markup&&(color==0xff000000u||!(color>>24)))return true;
  if((color>>24)!=255)return false; /* native source premultiplied alpha not yet proved */
- MarvelNativeFontLineMeasure cap;
- if(!marvel_native_font_measure_line(f,K("A"),false,false,&cap))return false;
- /* GameFont.Render action branch subtracts this vertical alignment offset
-  * prior to original ButtonRender.RenderButtonCombo. */
- y-=(float)((int)((cap.height-combo->height)*.5f)-1);
+ if(text_markup){
+  MarvelNativeFontLineMeasure cap;
+  if(!marvel_native_font_measure_line(f,K("A"),false,false,&cap))return false;
+  /* GameFont.Render action branch subtracts this vertical alignment offset
+   * prior to original ButtonRender.RenderButtonCombo. */
+  y-=(float)((int)((cap.height-combo->height)*.5f)-1);
+ }
  bool keep;float gw,gh;if(!ops->keep_in_view(ops->ctx,&keep,&gw,&gh))return false;
  if(keep&&(!isfinite(gw)||!isfinite(gh)||gw<=0||gh<=0))return false;
  for(size_t i=0;i<combo->count;i++){
@@ -104,6 +106,14 @@ bool marvel_native_action_markup_draw(const MarvelOriginalActionMarkupOps*ops,co
   x+=w;
  }
  return true;
+}
+bool marvel_native_action_markup_draw(const MarvelOriginalActionMarkupOps*ops,const MarvelNativeControllerOwner*o,const MarvelControllerOriginalContent*c,
+ MarvelNativePagedFont*f,const MarvelOriginalActionCombo*combo,float x,float y,float depth,uint32_t color){
+ return combo_draw(ops,o,c,f,combo,x,y,depth,color,true);
+}
+bool marvel_native_action_combo_draw_direct(const MarvelOriginalActionMarkupOps*ops,const MarvelNativeControllerOwner*o,const MarvelControllerOriginalContent*c,
+ MarvelNativePagedFont*f,const MarvelOriginalActionCombo*combo,float x,float y,float depth,uint32_t color){
+ return combo_draw(ops,o,c,f,combo,x,y,depth,color,false);
 }
 bool marvel_native_action_markup_token(MarvelCookedBytes source,size_t i,MarvelCookedBytes*out,size_t*n){
  static const char pre[]="[action=";
