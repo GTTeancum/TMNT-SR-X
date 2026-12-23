@@ -70,6 +70,9 @@ static bool deliver(void* ctx,const Animator* a,const AnimSet* origin,uint32_t k
     return true;
 }
 
+static bool empty_sound_ready(void* ctx,const Animator* a,const AnimSet* origin,uint32_t kind,int32_t custom,const char* name){
+    (void)ctx;return a&&origin==a->set&&kind==TANM_MSG_SOUND&&custom==0&&!*name;
+}
 static void parse_one_fixture(unsigned which){
     /* Independent minimal exact extension bytes. Refuse bad metadata,
      * missing extent, wrong kind/attribute and unsupported loop. */
@@ -152,6 +155,19 @@ int main(void){
     muted.audioOff=true;const unsigned audio_before=played;
     animatorSetAnim(&muted,1);animatorTick(&muted,.2f);
     assert(f.first==2&&f.once==3&&f.typed==4&&played==audio_before);
+
+    /* Exact serialized empty SoundFilename is original SoundID -1, not an unavailable nonempty asset. */
+    TanmMsg empty_msgs[4];memcpy(empty_msgs,msgs,sizeof empty_msgs);
+    TanmFrame empty_frames[5];memcpy(empty_frames,frames,sizeof empty_frames);
+    empty_msgs[3].data=sizeof strs-1;empty_frames[2].msgFirst=3;empty_frames[2].msgCount=1;
+    empty_frames[1].msgCount=0;
+    AnimSet empty_set=set;empty_set.msgs=empty_msgs;empty_set.frames=empty_frames;
+    const AnimMarvelMessageOps empty_ops={.ctx=&f,.gate=gate,.canDeliver=empty_sound_ready,.deliver=deliver};
+    Animator empty;animatorInit(&empty,&empty_set);gAudioHooks=NULL;
+    assert(animatorBindMarvelMessages(&empty,&empty_ops)&&animatorRequireMarvelClip(&empty,1));
+    animatorSetAnim(&empty,1);animatorTick(&empty,.2f);
+    assert(empty.frame==1&&!animatorMarvelMessageFault(&empty)&&empty.marvelLoopingSound<0&&played==audio_before);
+    gAudioHooks=&mockAudio;
 
     /* Stock v3 forward-wrap path is unchanged and requires no v4 owner. */
     TanmHeader v3hdr=hdr;v3hdr.version=TANM_VERSION;

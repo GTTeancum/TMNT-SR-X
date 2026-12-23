@@ -33,7 +33,7 @@ bool marvel_stage01_native_stage_preflight(MarvelStage01NativeStagePreflight *p,
         const C3D_Tex *t=st->sheets+i;
         if (!t->data || !t->width || !t->height || !t->size ||
             t->size>UINT32_MAX-p->static_texture_bytes ||
-            strncmp(stageString(st,st->sheetNames[i]),"stage/Level/Scene2d/Level01/",27)!=0)
+            strncmp(stageString(st,st->sheetNames[i]),"stage/Level/Scene2d/Level01/",sizeof("stage/Level/Scene2d/Level01/")-1u)!=0)
             goto fail;
         ++p->static_sheets;p->static_texture_bytes+=t->size;
     }

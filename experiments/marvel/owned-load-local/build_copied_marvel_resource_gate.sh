@@ -17,6 +17,10 @@ if [[ ${MARVEL_ATTACK_GATE:-0} == 1 ]]; then
     echo "Attack gate requires original product launch and retained catalog mode" >&2; exit 2; }
   build="$exp/build-attack-gate"
 fi
+if [[ ${MARVEL_STAGE_ART_GATE:-0} == 1 ]]; then
+  [[ ${MARVEL_ATTACK_GATE:-0} == 1 ]] || { echo "Stage art gate requires attack gate mode" >&2; exit 2; }
+  build="$exp/build-stage-art-gate"
+fi
 mkdir -p "$build"
 TMPDIR="$build" python3 "$x/tools/prepare.py" --root "$root" --stage "$build/stage" --local-coop
 grep -Fxq 'TMNT-RS-X staged engine local co-op' "$build/stage/.tmnt-xbox-stage"
@@ -78,6 +82,9 @@ fi
 if [[ ${MARVEL_ATTACK_GATE:-0} == 1 ]]; then
   flags+=(-DMARVEL_ATTACK_GATE_BUILD)
 fi
+if [[ ${MARVEL_STAGE_ART_GATE:-0} == 1 ]]; then
+  flags+=(-DMARVEL_STAGE_ART_GATE_BUILD)
+fi
 coop_usb_include=()
 if grep -Fxq 'TMNT-RS-X staged engine local co-op' "$stage/.tmnt-xbox-stage"; then
   flags+=(-DTMNX_LOCAL_COOP)
@@ -125,11 +132,12 @@ if [[ ${MARVEL_ROOM_RESOURCE_GATE:-0} == 1 ]]; then
 fi
 product_entry=()
 if [[ ${MARVEL_ORIGINAL_PRODUCT_LAUNCH:-0} == 1 ]]; then
-  prod+=(marvel_stage01_product_story_join)
+  prod+=(marvel_stage01_product_story_join marvel_ny_native_context_owner)
   product_entry=(-include:_gameRunProductWithLevelAdmission
       -include:_marvel_stage01_product_story_join
       -include:_marvel_stage01_product_story_selection
-      -include:_marvel_stage01_product_camera_seed)
+      -include:_marvel_stage01_product_camera_seed
+      -include:_marvel_ny_native_context_tick -include:_marvel_ny_native_context_request)
 fi
 if [[ ${MARVEL_ATTACK_GATE:-0} == 1 ]]; then
   prod+=(cooked_attack_list marvel_attack_lineage_verify marvel_stage01_guid_attack_lease marvel_native_attack_owner)
@@ -141,6 +149,9 @@ done
 preflight=(marvel_stage01_product_preflight marvel_stage01_native_resource_preflight marvel_data_load)
 if [[ ${MARVEL_ATTACK_GATE:-0} == 1 ]]; then
   preflight+=(marvel_stage01_attack_preflight)
+fi
+if [[ ${MARVEL_STAGE_ART_GATE:-0} == 1 ]]; then
+  preflight+=(marvel_stage01_native_stage_preflight)
 fi
 for k in "${preflight[@]}"; do
   nxdk-cc "${flags[@]}" -O1 -D__3DS__ -DZ_SOLO "${includes[@]}" -I"$exp" -I"$prodroot" -I"$lib/zlib/zlib" -Werror=implicit-function-declaration -c "$exp/$k.c" -o "$obj/$k.obj"
