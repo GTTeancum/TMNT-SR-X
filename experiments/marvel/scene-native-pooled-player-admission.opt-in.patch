@@ -1,0 +1,86 @@
+# Apply after scene-native-membership.opt-in.patch; replaces dormant generic body-only seam for true pooled Player.
+# Default sceneAdd keeps the original authored/seat views.
+--- a/source/scene.h
++++ b/source/scene.h
+@@ -357,6 +357,12 @@
+  * serializes this visit against native room/membership removal. */
+ bool sceneNativeMembershipRead(void*, const Scene*, const SceneObject*, uint64_t*);
+ void sceneAdd(Scene* s, SceneObject* o);
++/* Actual already-allocated product pool Player only: physical native
++ * actor membership without an authored level row or a controller seat.
++ * Caller owns typed pool, Init/Reset and other lifecycle operations.
++ * False can follow a real append if native membership fails closed;
++ * never retry or fall through to sceneAdd in that case. */
++bool sceneAddPooledPlayerBody(Scene* s, SceneObject* o);
+ // Scene2d.AddGameObject of an object not saved with the stage (a SelfTriggerHazard's trigger): at the list's end.
+ void sceneAddTransient(Scene* s, SceneObject* o);
+ // Scene2d.RemoveGameObject (uninit: inactive); nothing if it isn't in the list.
+--- a/source/scene.c
++++ b/source/scene.c
+@@ -210,7 +210,8 @@
+     membershipRemoved(s, (unsigned)i, removed);
+ }
+ 
+-void sceneAdd(Scene* s, SceneObject* o)
++static void sceneAddWithViews(Scene* s, SceneObject* o,
++    bool retainLevel, bool publishSeat)
+ {
+ 	if (s->objectCount >= SCENE_MAX_OBJECTS)
+ 		return;
+@@ -222,13 +223,39 @@
+ 		o->animAudible = true;
+ 		o->animAudibleSet = true;
+ 	}
+-	if (!s->started)
++	if (retainLevel && !s->started)
+ 		s->level[s->levelCount++] = o;
+-	if (o->kind == OBJ_PLAYER && s->playerCount < SCENE_MAX_PLAYERS)
++	if (publishSeat && o->kind == OBJ_PLAYER && s->playerCount < SCENE_MAX_PLAYERS)
+ 		s->players[s->playerCount++] = (struct Player*)o;
+     membershipAdded(s, o);
+ }
+ 
++void sceneAdd(Scene* s, SceneObject* o)
++{
++    sceneAddWithViews(s, o, true, true);
++}
++
++bool sceneAddPooledPlayerBody(Scene* s, SceneObject* o)
++{
++    if (!s || !o || o->kind != OBJ_PLAYER || !o->pooled || !o->disposed ||
++        !o->vt || !s->nativeMembership || s->nativeMembership->fault)
++        return false;
++    if (!membershipMatches(s->nativeMembership, s)) {
++        s->nativeMembership->fault = true;
++        return false;
++    }
++    if (s->objectCount >= SCENE_MAX_OBJECTS)
++        return false;
++    for (int i = 0; i < s->objectCount; ++i)
++        if (s->objects[i] == o)
++            return false;
++    // Both selected and reserve heroes are physical bodies in the same
++    // layer, not authored rows or a pair of controlling seats.
++    sceneAddWithViews(s, o, false, false);
++    uint64_t incarnation;
++    return sceneNativeMembershipRead(s->nativeMembership, s, o, &incarnation);
++}
++
+ void sceneAddTransient(Scene* s, SceneObject* o)
+ {
+ 	if (s->objectCount >= SCENE_MAX_OBJECTS)
+--- a/source/player.h
++++ b/source/player.h
+@@ -476,6 +476,12 @@
+ 
+ 	PlayerRandomFn random;
+ 	void*          randomCtx;
++
++    /* Optional Marvel native PlayerIndex belongs to this exact physical
++     * actor incarnation. A zero or mismatched placing identity means
++     * unresolved, never the currently selected hero's index. */
++    uint64_t marvelPlacementIdentity;
++    unsigned marvelPlayerIndex;
+ } Player;
+ 
+ // Sets up a player of character `chr` using animation set `set` (which must outlive the player; so must

@@ -55,6 +55,11 @@ static bool pull_owned(void *ctx, void *stream, void *buf, size_t room, size_t *
         o->bytes_read>o->compressed_limit)
         return false;
     *n=0;
+    /* nxdk's pinned PDCLib marks a new fread/fgetc on an already-EOF
+     * stream as EBADF + ERRORFLAG. A previous clean EOF is authoritative
+     * for this read-only disc visit; return it again without a second
+     * stdio operation. An actual earlier read error still rejects. */
+    if (o->eof) return !o->read_error;
     FILE *f=o->active;
     const size_t remaining=o->compressed_limit-o->bytes_read;
     if (!remaining) {

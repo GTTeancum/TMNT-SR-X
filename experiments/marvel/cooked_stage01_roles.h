@@ -74,6 +74,18 @@ bool marvel_cooked_cosmic_ghost_rider_template_read(MarvelCookedBytes,
                                                     MarvelCookedObjectPrefix *,
                                                     MarvelCookedRoleFieldFn, void *);
 
+/* Complete exact concrete Nova / Spiderman loose object readers.
+ * Only these two authenticated outer types are accepted. Visitor events
+ * include the inherited typed Player fields and every concrete field
+ * (including ordered NovaForceAttacks and WebUsingPlayer fields).
+ * No trailing bytes accepted. Prefix commits only at exact EOF; discard
+ * staged sink updates on any failure. Input ownership, actual selected
+ * CharacterInfo, content resolver and native pool admission remain caller work. */
+bool marvel_cooked_nova_template_read(MarvelCookedBytes, MarvelCookedObjectPrefix *,
+                                      MarvelCookedRoleFieldFn, void *);
+bool marvel_cooked_spiderman_template_read(MarvelCookedBytes, MarvelCookedObjectPrefix *,
+                                           MarvelCookedRoleFieldFn, void *);
+
 typedef struct {
     int32_t x, y, width, height; /* authored local Trigger.Zone, not ZoneAtWorldPos */
     bool trigger_once;

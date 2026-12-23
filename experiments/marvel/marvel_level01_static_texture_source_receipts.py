@@ -22,6 +22,8 @@ PREFIX = "ParisSerializer."
 Occurrence = namedtuple("Occurrence", "guid kind name position priority starts_active payload")
 TextureReceipt = namedtuple("TextureReceipt", "occurrence original triggered_rgba image_extent effective_crop")
 RoomCapture = namedtuple("RoomCapture", "main_order base_guids rows textures")
+SceneGroup = namedtuple("SceneGroup", "difficulty members name group_type")
+SourcePair = namedtuple("SourcePair", "main_order base_guids rows groups")
 
 class Reader:
     def __init__(self, data):
@@ -110,12 +112,12 @@ def _scene(data):
         if r.text() != "":  # outer serialized GameObjectData template key
             raise ValueError("unsupported cooked template")
         records.append(Occurrence(guid, kind, name, pos, priority, active, payload))
+    groups = []
     for _ in range(r.count()):
-        r.i32()  # difficulty
-        for _ in range(r.count()):
-            r.guid()
-        r.text()  # group name
-        r.i32()  # group type
+        difficulty = r.i32()
+        members = tuple(r.guid() for _ in range(r.count()))
+        name = r.text()
+        groups.append(SceneGroup(difficulty, members, name, r.i32()))
     r.text()  # HUD
     r.text()  # music
     r.text()  # music intro
@@ -127,7 +129,7 @@ def _scene(data):
     guids = tuple(row.guid for row in records)
     if len(set(guids)) != len(guids) or any(not any(key) for key in guids):
         raise ValueError("ambiguous authored occurrence identity")
-    return base, playfield, tuple(records)
+    return base, playfield, tuple(records), tuple(groups)
 
 def _texture_receipt(row, extent_for_key):
     p = Reader(row.payload)
@@ -164,16 +166,14 @@ def _texture_receipt(row, extent_for_key):
                   vertical_flip=flip_y, translucent=translucent, start_active=row.starts_active)
     return TextureReceipt(row, fields, triggered, extent, (x,y,w,h))
 
-def capture_level01_static_textures(content_root, extent_for_key):
-    """Decode actual cooked source, yielding all rows and known typed texture fields.
+def capture_level01_source_pair(content_root):
+    """Capture the genuine main source plus companion membership and groups.
 
-    Caller owns extent_for_key: resolve exact original key to actual decoded
-    supported image dimensions, never an alias or inventory-only observation.
-    No companion flattening, field projection or native file production.
+    No companion flattening, runtime activation or ownership classification.
     """
     root = Path(content_root)
-    base, playfield, main = _scene(_ordinary_raw_deflate(root / (MAIN + ".zpbn")))
-    base_base, _, companion = _scene(_ordinary_raw_deflate(root / (COMPANION + ".zpbn")))
+    base, playfield, main, groups = _scene(_ordinary_raw_deflate(root / (MAIN + ".zpbn")))
+    base_base, _, companion, _ = _scene(_ordinary_raw_deflate(root / (COMPANION + ".zpbn")))
     main_by_id = {row.guid: row for row in main}
     if (base != COMPANION.replace("/", "\\") or base_base != "" or
             playfield != "Level\\Playfield\\Level01\\Level01" or
@@ -181,9 +181,19 @@ def capture_level01_static_textures(content_root, extent_for_key):
             not all(row.guid in main_by_id and row.kind == main_by_id[row.guid].kind
                     for row in companion)):
         raise ValueError("not the authentic already-flattened New York pair")
+    return SourcePair(tuple(main_by_id), tuple(row.guid for row in companion), main, groups)
+
+def capture_level01_static_textures(content_root, extent_for_key):
+    """Decode actual cooked source, yielding all rows and known typed texture fields.
+
+    Caller owns extent_for_key: resolve exact original key to actual decoded
+    supported image dimensions, never an alias or inventory-only observation.
+    No companion flattening, field projection or native file production.
+    """
+    source = capture_level01_source_pair(content_root)
     textures = tuple(_texture_receipt(row, extent_for_key)
-                     for row in main if row.kind == TEXTURE)
-    return RoomCapture(tuple(main_by_id), tuple(row.guid for row in companion), main, textures)
+                     for row in source.rows if row.kind == TEXTURE)
+    return RoomCapture(source.main_order, source.base_guids, source.rows, textures)
 
 def project_static_writer_row(receipt, authored_winning_layer, authored_winning_texture,
                               actual_start_visible, observed_neutral_tint):

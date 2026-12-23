@@ -70,6 +70,78 @@ static const Field player[] = {
     FLD(PassiveAbilityExpiredSound,SOUND), FLD(PassiveAbilityStartSound,SOUND),
     FLD(UsePassiveOnFirstMeleeAttack,FLAG), END
 };
+/* NovaReadWriter #89, WebUsingPlayerReadWriter #683 and
+ * SpidermanReadWriter #695 call the shared Player reader inline. The
+ * concrete tails below preserve the original typed Read/setter order.
+ * Nova's list contains CharacterAttackInfo with nested AttackID.
+ * WebSwingKickAmountLimit is BinaryReader.ReadSingle here (do not
+ * substitute the differently typed root GameSettings property). */
+static const Field nova[] = {
+    FLD(NovaForceAttacks,ATTACK_REF_LIST), FLD(NovaForceDuration,F1), END
+};
+static const Field web_using_player[] = {
+    FLD(WebPullCanActivate,FLAG),
+    FLD(WebPullCapturedAttack,ATTACK),
+    FLD(WebPullGrazedAttack,ATTACK),
+    FLD(WebPullRopeAnchor,STR),
+    FLD(WebPullRopeAnimationSetPath,STR),
+    FLD(WebPullRopeTipGrazedAnimation,ANIM),
+    FLD(WebPullRopeTipIdleAnimation,ANIM),
+    FLD(WebSwingAnchorOffset,F3),
+    FLD(WebSwingAnchorOffsetVisual,F3),
+    FLD(WebSwingAngleAccelDegrees,F1),
+    FLD(WebSwingAngleMaxSpeedDegrees,F1),
+    FLD(WebSwingAngleStartSpeedDegrees,F1),
+    FLD(WebSwingAutoInputEnabled,FLAG),
+    FLD(WebSwingAutoInputMinimumFallTime,F1),
+    FLD(WebSwingCanLeanWithController,FLAG),
+    FLD(WebSwingDeceleration,F1),
+    FLD(WebSwingDistanceAccel,F1),
+    FLD(WebSwingDistanceMaxSpeed,F1),
+    FLD(WebSwingDistanceStartSpeed,F1),
+    FLD(WebSwingDoubleTapFallTimeLimit,F1),
+    FLD(WebSwingEndDistanceFromAnchor,F1),
+    FLD(WebSwingHitWallAutoInputCoooldown,F1),
+    FLD(WebSwingHitWallSpeedX,F1),
+    FLD(WebSwingInputBackInputBackBufferDuration,F1),
+    FLD(WebSwingInterruptStateCooldown,F1),
+    FLD(WebSwingKeepSpeedZWhenMovingTowardStart,FLAG),
+    FLD(WebSwingKickAmountLimit,F1),
+    FLD(WebSwingKickAnchorOffsetVisual,F3),
+    FLD(WebSwingKickAngleAccelDegrees,F1),
+    FLD(WebSwingKickAngleMaxSpeedDegrees,F1),
+    FLD(WebSwingKickAngleStartSpeedDegrees,F1),
+    FLD(WebSwingKickEndDistanceFromAnchor,F1),
+    FLD(WebSwingKickFlyingStartHeightFromGround,I1),
+    FLD(WebSwingKickFlyingThresholdFalling,I1),
+    FLD(WebSwingKickFlyingThresholdRising,I1),
+    FLD(WebSwingKickGroundStartHeightFromGround,I1),
+    FLD(WebSwingKickReleaseSpeedZ,F1),
+    FLD(WebSwingKickRepeatCooldown,F1),
+    FLD(WebSwingLeanSpeedMultiplier,F1),
+    FLD(WebSwingMaxHeightFromGroundToStart,F1),
+    FLD(WebSwingMaximumFallSpeedZToStart,F1),
+    FLD(WebSwingMinimumDistanceFromTopToStart,F1),
+    FLD(WebSwingPostStateCooldown,F1),
+    FLD(WebSwingPreSwingAdjustTime,F1),
+    FLD(WebSwingPreventAutoInputAfterSwingEnded,FLAG),
+    FLD(WebSwingReleaseSpeedZ,F1),
+    FLD(WebSwingRenderDebug,FLAG),
+    FLD(WebSwingReverseHeight,F1),
+    FLD(WebSwingSpeedFactor,F1),
+    FLD(WebSwingSpeedRatioMax,F1),
+    FLD(WebSwingSpeedRatioMin,F1),
+    FLD(WebSwingStartHeightFromGround,F1),
+    FLD(WebSwingTimeWindowToSwingAgain,F1),
+    FLD(WebSwingTurnAroundThresholdAngleDegrees,F1),
+    FLD(WebSwingTurnAroundThresholdX,F1),
+    END
+};
+static const Field spiderman[] = {
+    FLD(AchievementComboRequirement,I1),
+    FLD(ConvertDodgedProjectilesToPassive,FLAG),
+    FLD(WebPullDeliveredAttack,ATTACK), END
+};
 /* Verified plain AttackID tags for this supported cooked subtype shape.
  * Other dynamic tag variants are not silently skipped or coerced. */
 static const Field cosmic_ghost_rider[] = {
@@ -541,6 +613,44 @@ bool marvel_cooked_cosmic_ghost_rider_template_read(MarvelCookedBytes bytes,
         return false;
     *prefix=p;
     return true;
+}
+
+/* Complete source-decoded loose template only; visitors are staging
+ * sinks and must discard all events on failure. Neither API resolves
+ * a player slot, selects a template, or admits a live native body. */
+static bool hero_template_read(MarvelCookedBytes bytes, const char *type,
+                               const char *owner, const Field *derived,
+                               bool uses_web, MarvelCookedObjectPrefix *prefix,
+                               MarvelCookedRoleFieldFn emit, void *ctx)
+{
+    if (!prefix || !emit)
+        return false;
+    MarvelCookedReader root={.bytes=bytes}, tail={0};
+    MarvelCookedObjectPrefix p={0};
+    Sink s={.fun=emit,.ctx=ctx};
+    if (!marvel_cooked_flat_object_open(&root,&p,&tail) || root.at!=root.bytes.size ||
+        !marvel_cooked_string_equals(p.reader_name,type) ||
+        !marvel_cooked_player_base_read(&tail,emit,ctx) ||
+        (uses_web && !fields(&tail,&s,"WebUsingPlayer",web_using_player)) ||
+        !fields(&tail,&s,owner,derived) || tail.at!=tail.bytes.size)
+        return false;
+    *prefix=p;
+    return true;
+}
+
+bool marvel_cooked_nova_template_read(MarvelCookedBytes bytes,
+                                      MarvelCookedObjectPrefix *prefix,
+                                      MarvelCookedRoleFieldFn emit, void *ctx)
+{
+    return hero_template_read(bytes,"ParisSerializer.NovaReadWriter",
+                              "Nova",nova,false,prefix,emit,ctx);
+}
+bool marvel_cooked_spiderman_template_read(MarvelCookedBytes bytes,
+                                           MarvelCookedObjectPrefix *prefix,
+                                           MarvelCookedRoleFieldFn emit, void *ctx)
+{
+    return hero_template_read(bytes,"ParisSerializer.SpidermanReadWriter",
+                              "Spiderman",spiderman,true,prefix,emit,ctx);
 }
 
 bool marvel_cooked_stage01_role_read(MarvelCookedReader *reader, MarvelCookedStageType type,

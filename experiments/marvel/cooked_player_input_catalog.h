@@ -4,24 +4,29 @@
 #include "cooked_scene_read.h"
 
 typedef struct MarvelCookedPlayerInputData {
-    /* Exact InputDataReadWriter body. This narrow reader accepts the
-     * observed 34-byte body layout and retains uninterpreted fields;
-     * field names/types beyond these observations require source proof. */
+    /* Exact original ParisSerializers.InputDataReadWriter.Read (MethodDef
+     * #2383) operands in source order. Retain raw enum values: do not
+     * pass these directly to native SDL/Xbox enums. */
     MarvelCookedBytes body;
-    float deadzone; /* observed f32 at byte 4 in each authored record */
+    int32_t combo_group_index;
+    float deadzone;
+    int32_t default_axis_left_joycon,default_axis_right_joycon;
+    int32_t default_button_left_joycon,default_button_right_joycon;
+    int32_t input_id,input_source;
+    bool smooth,swap_a_and_b;
 } MarvelCookedPlayerInputData;
 
 typedef struct MarvelCookedPlayerInputAction {
     MarvelCookedBytes name;
     int32_t type_value; /* authored type, not stock native enums */
-    bool flag_value; /* retained header flag; semantics not assumed */
+    MarvelCookedBytes alternate_action_name; /* original BaseInputAction property */
     size_t first_input,input_count;
 } MarvelCookedPlayerInputAction;
 
 typedef struct MarvelCookedPlayerInputDirection {
     MarvelCookedBytes name;
     int32_t type_value;
-    bool flag_value;
+    MarvelCookedBytes alternate_action_name;
     size_t action[4]; /* actual serialized references, in authored order */
 } MarvelCookedPlayerInputDirection;
 

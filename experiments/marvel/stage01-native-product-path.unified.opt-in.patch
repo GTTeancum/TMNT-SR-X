@@ -1,0 +1,1577 @@
+# One ordered isolated Marvel Stage01 product-path source overlay, replacing the listed native admission/lifecycle/member/Intro/node/leaf overlays.
+# Exact base verified from snapshot 4e01a58c4143d570cfe413b396f78f0634f154c7 + xbox/tools/prepare.py --local-coop.
+# No product caller or missing role/provider synthesis; do not apply to stock source checkout.
+diff --git a/source/camblock.c b/source/camblock.c
+--- a/source/camblock.c
++++ b/source/camblock.c
+@@ -567,8 +567,106 @@
+ 	}
+ }
+ 
++static bool cameraMember(const Scene* s, const SceneObject* o)
++{
++	return s && o && s->objectCount >= 0 && s->objectCount <= SCENE_MAX_OBJECTS &&
++	       o->initialized && o->index >= 0 && o->index < s->objectCount &&
++	       s->objects[o->index] == o;
++}
++
++static bool uniqueCameraMember(const Scene* s, const CameraObject* c)
++{
++	if (!c || c->obj.kind != OBJ_CAMERA || !cameraMember(s, &c->obj))
++		return false;
++	unsigned cameras = 0;
++	for (int i = 0; i < s->objectCount; ++i) {
++		const SceneObject* o = s->objects[i];
++		if (!o || (o->kind == OBJ_CAMERA && o != &c->obj))
++			return false;
++		if (o->kind == OBJ_CAMERA)
++			++cameras;
++	}
++	return cameras == 1;
++}
++
++bool cameraObjectBindProductReset(CameraObject* c, Scene* s, CameraProductReset reset, void* ctx)
++{
++	if (!reset || !ctx || !uniqueCameraMember(s, c) || c->productReset ||
++	    c->productResetFailed || c->productResetCount)
++		return false;
++	c->productReset = reset;
++	c->productResetContext = ctx;
++	return true;
++}
++
++bool cameraObjectResetStage01Queue(CameraObject* c, Scene* s,
++                                CamBlock* const* admitted, size_t count, const CamBlock* intro)
++{
++	/* This is a real initial Reset substep, not a way to authorize
++	 * the legacy late collector or repair an already active camera. */
++	if (!uniqueCameraMember(s, c) || !c->productResetRunning || c->productQueueReady ||
++	    !admitted || count != 16 || !intro || s->currentCameraBlock ||
++	    c->active || c->cutscene || s->cameraInCutscene || !s->camera || s->camera->takenOver)
++		return false;
++
++	CamBlock* ordered[16];
++	size_t n = 0;
++	for (int i = 0; i < s->objectCount; ++i) {
++		SceneObject* o = s->objects[i];
++		if (o->kind != OBJ_CAMBLOCK)
++			continue;
++		/* Equality to the typed/factory receipt must precede a cast.
++		 * The list is independently observed in actual native order. */
++		if (n == count || !admitted[n] || o != &admitted[n]->obj ||
++		    !cameraMember(s, o) || !admitted[n]->data)
++			return false;
++		for (size_t j = 0; j < n; ++j)
++			if (admitted[j] == admitted[n])
++				return false;
++		ordered[n] = admitted[n];
++		++n;
++	}
++	if (n != count)
++		return false;
++	/* Same native .NET-compatible sort used by TMNT/Marvel's shared
++	 * camera path. Unlike the late generic collector, do not clear
++	 * currentCameraBlock, reset stage pose or start the head. */
++	introSort(ordered, 0, (int)n - 1, 10);
++	if (ordered[0] != intro || intro->data->triggerPoint != TRIGGERED_AT_IGNORE_WAYPOINTS)
++		return false;
++
++	memcpy(c->blocks, ordered, sizeof ordered);
++	memcpy(c->productInitialQueue, ordered, sizeof ordered);
++	c->blockCount = (int)n;
++	c->productQueueReady = true;
++	return true;
++}
++
++bool cameraObjectProductResetReady(const CameraObject* c, const Scene* s)
++{
++	if (!uniqueCameraMember(s, c) || !c->productReset ||
++	    c->productResetRunning || c->productResetFailed ||
++	    c->productResetCount != 1 || !c->productQueueReady || c->blockCount != 16 ||
++	    s->currentCameraBlock || c->active || c->cutscene ||
++	    s->cameraInCutscene || !s->camera || s->camera->takenOver)
++		return false;
++	for (size_t i = 0; i < 16; ++i) {
++		const CamBlock* b = c->blocks[i];
++		if (!b || b != c->productInitialQueue[i] ||
++		    b->obj.kind != OBJ_CAMBLOCK || !cameraMember(s, &b->obj))
++			return false;
++	}
++	return true;
++}
++
+ void cameraObjectCollectBlocks(CameraObject* c, Scene* s)
+ {
++	if (c->productReset) {
++		/* A later generic collector must never replace the product
++		 * camera's initial queue or clear its real ownership. */
++		c->productResetFailed = true;
++		return;
++	}
+ 	c->blockCount = 0;
+ 	for (int i = 0; i < s->objectCount && c->blockCount < 32; i++)
+ 		if (s->objects[i]->kind == OBJ_CAMBLOCK)
+@@ -587,6 +685,8 @@
+ {
+ 	(void)dt;
+ 	CameraObject* c = (CameraObject*)o;
++	if (c->productReset && (c->productResetFailed || !c->productQueueReady))
++		return;
+ 	if (s->currentCameraBlock) {
+ 		if (camBlockDone((CamBlock*)s->currentCameraBlock)) {
+ 			cameraClearBlock(s->camera);
+@@ -612,6 +712,26 @@
+ static void cameraReset(SceneObject* o, Scene* s)
+ {
+ 	CameraObject* c = (CameraObject*)o;
++	if (c->productReset) {
++		/* Only the first fresh Stage01 Scene.Reset is admitted by this
++		 * narrow hook. A restart/retry needs the genuine owner path,
++		 * never a silent fallback to the TMNT Reset. */
++		if (c->productResetFailed || c->productResetRunning || c->productResetCount ||
++		    !uniqueCameraMember(s, c)) {
++			c->productResetFailed = true;
++			return;
++		}
++		c->productResetRunning = true;
++		c->productQueueReady = false;
++		const bool ok = c->productReset(c->productResetContext, c, s);
++		c->productResetRunning = false;
++		if (!ok || !c->productQueueReady || c->productResetFailed) {
++			c->productResetFailed = true;
++			return;
++		}
++		++c->productResetCount;
++		return;
++	}
+ 	if (c->cutscene && !c->cutscene->startActive) {
+ 		c->cutscene = NULL;
+ 		s->cameraInCutscene = false;
+diff --git a/source/camblock.h b/source/camblock.h
+--- a/source/camblock.h
++++ b/source/camblock.h
+@@ -3,6 +3,7 @@
+ // BeatEmUpCamera that triggers them. Pure C with no 3DS dependencies.
+ #pragma once
+ #include <stdbool.h>
++#include <stddef.h>
+ 
+ #include "scene.h"
+ #include "../include/level_format.h"
+@@ -56,17 +57,38 @@
+ 
+ // The scene's camera as an object in the scene's list (BeatEmUpCamera): it triggers the camera blocks in
+ // path order as the camera reaches them, and lets go of a block once it's done.
+-typedef struct {
++typedef struct CameraObject CameraObject;
++typedef bool (*CameraProductReset)(void*, CameraObject*, Scene*);
++struct CameraObject {
+ 	SceneObject obj;
+ 	CamBlock*   blocks[32];   // not yet triggered, sorted by path position
+ 	int         blockCount;
+ 	CamBlock*   active;       // BeatEmUpCamera.CameraBlock
+ 	SceneObject* cutscene;    // BeatEmUpCamera._currentCutscene: the cutscene player playing (message 14)
+-} CameraObject;
++	/* Product-only original Reset owner. No stock Reset fallback after
++	 * attachment. Sticky failure prevents this actor ticking on a bad room. */
++	CameraProductReset productReset;
++	void* productResetContext;
++	bool productResetFailed, productResetRunning, productQueueReady;
++	unsigned productResetCount;
++	/* Immutable witness of the actual initial ordered Reset result;
++	 * never a second queue used to drive the camera. */
++	CamBlock* productInitialQueue[16];
++};
+ 
+ void cameraObjectInit(CameraObject* c, const LvlObject* obj, Scene* s);
+ // After every camera block has joined the scene: BeatEmUpCamera.Reset's sorted list.
+ void cameraObjectCollectBlocks(CameraObject* c, Scene* s);
++/* Bind only after actual constructor/scene admission; context retained by
++ * product owner until room revoke, not a temporary decoder borrow. */
++bool cameraObjectBindProductReset(CameraObject*, Scene*, CameraProductReset, void*);
++/* Called by the typed original Reset implementation itself, not post hoc.
++ * Expected pointers are the 16 real authored admitted CameraBlocks in
++ * native forward list order. The intro pointer has the actual authored
++ * identity. This supplies ONLY its Reset queue substep. */
++bool cameraObjectResetStage01Queue(CameraObject*, Scene*,
++                                CamBlock* const*, size_t, const CamBlock*);
++bool cameraObjectProductResetReady(const CameraObject*, const Scene*);
+ 
+ // Wave objects not ported yet (cutscene players, spawners...) whose wave-blocking state comes from
+ // elsewhere (the scene test supplies the game's): ICameraBlockWaveObject.
+diff --git a/source/cutscene.c b/source/cutscene.c
+--- a/source/cutscene.c
++++ b/source/cutscene.c
+@@ -266,6 +266,55 @@
+ 		c->alpha = 1;
+ 		break;
+ 	}
++}
++
++/* The caller has authenticated this live native backing in its actual room.
++ * Use an exact member comparison rather than accepting a lookalike Cast. */
++static bool nativeCastBelongs(const CutscenePlayer* cp,const CutsceneCast* cast)
++{
++	if (!cp || !cast || !cp->scene || !cp->cs || !cp->castData || !cp->casts ||
++	    cp->cs->castCount < 0) return false;
++	for (int i = 0; i < cp->cs->castCount; ++i)
++		if (cast == &cp->casts[i])
++			return cast->data == &cp->castData[i];
++	return false;
++}
++
++bool cutsceneNativeGameObjectCastReset(CutscenePlayer* cp,CutsceneCast* cast)
++{
++	if (!nativeCastBelongs(cp,cast) || cast->data->kind != CS_CAST_GAMEOBJECT) return false;
++	resetCast(cp,cast); /* GameObjectCase only: no stock PlayerCast resolution */
++	return true;
++}
++bool cutsceneNativeCastPosition(const CutscenePlayer* cp,const CutsceneCast* cast,Vec3* out)
++{
++	if (!out || !nativeCastBelongs(cp,cast)) return false;
++	*out=castPosition(cp,cast);
++	return true;
++}
++bool cutsceneNativeCastSetPosition(const CutscenePlayer* cp,CutsceneCast* cast,Vec3 p)
++{
++	if (!nativeCastBelongs(cp,cast)) return false;
++	setCastPosition(cp,cast,p);
++	return true;
++}
++bool cutsceneNativeCastSetVisible(const CutscenePlayer* cp,CutsceneCast* cast,bool visible)
++{
++	if (!nativeCastBelongs(cp,cast)) return false;
++	setCastVisible(cast,visible);
++	return true;
++}
++bool cutsceneNativeCastSetAlpha(const CutscenePlayer* cp,CutsceneCast* cast,float alpha)
++{
++	if (!nativeCastBelongs(cp,cast)) return false;
++	setCastAlpha(cast,alpha);
++	return true;
++}
++bool cutsceneNativeCastAnimator(const CutscenePlayer* cp,CutsceneCast* cast,Animator** out)
++{
++	if (!out || !nativeCastBelongs(cp,cast)) return false;
++	*out=castAnimator(cast);
++	return true;
+ }
+ 
+ // ---- Actions ----
+@@ -904,6 +953,17 @@
+ static void cpReset(SceneObject* o, Scene* s)
+ {
+ 	CutscenePlayer* cp = (CutscenePlayer*)o;
++	cp->authoredLifecycleStarted = true;
++	if (cp->authoredDriver) {
++		if (!cp->authoredDriverFailed) {
++			if (cp->authoredResetCount == (unsigned)-1 ||
++			    !cp->authoredDriver->reset(cp->authoredOwner, cp, s))
++				cp->authoredDriverFailed = true;
++			else
++				++cp->authoredResetCount;
++		}
++		return;
++	}
+ 	(void)s;
+ 	o->active = o->startActive;
+ 	sceneInvalidate(s, o);
+@@ -925,6 +985,13 @@
+ static void cpTick(SceneObject* o, Scene* s, float dt)
+ {
+ 	CutscenePlayer* cp = (CutscenePlayer*)o;
++	cp->authoredLifecycleStarted = true;
++	if (cp->authoredDriver) {
++		if (!cp->authoredDriverFailed &&
++		    !cp->authoredDriver->tick(cp->authoredOwner, cp, s, dt))
++			cp->authoredDriverFailed = true;
++		return;
++	}
+ 	(void)s;
+ 	switch (cp->state) {
+ 	case CP_IDLE:
+@@ -984,8 +1051,30 @@
+ 	sceneAdd(s, &cp->proxy.obj);
+ }
+ 
++bool cutscenePlayerBindAuthoredDriver(CutscenePlayer* cp, const CutscenePlayerDriver* d, void* ctx)
++{
++	if (!cp || !d || !ctx || !cp->scene || cp->proxy.obj.vt != &cutscenePlayerVT ||
++	    cp->proxy.obj.kind != OBJ_CUTSCENE || !cp->proxy.obj.initialized ||
++	    cp->authoredDriver || cp->authoredLifecycleStarted || cp->authoredDriverFailed ||
++	    !d->resolve || !d->reset || !d->tick || !d->start || !d->isPlaying ||
++	    !d->isDone || !d->retire)
++		return false;
++	cp->authoredOwner = ctx;
++	cp->authoredDriver = d;
++	return true;
++}
++
+ void cutscenePlayerFree(CutscenePlayer* cp)
+ {
++	if (cp->authoredDriver) {
++		const CutscenePlayerDriver* d = cp->authoredDriver;
++		void* ctx = cp->authoredOwner;
++		cp->authoredLifecycleStarted = true;
++		d->retire(ctx, cp); /* release retained typed owner, not a second Stop */
++		cp->authoredDriver = NULL;
++		cp->authoredOwner = NULL;
++	}
++
+ 	for (int i = 0; i < cp->loopingCount && gAudioHooks; i++)
+ 		gAudioHooks->stop(cp->loopingSounds[i], false);
+ 	cp->loopingCount = 0;
+@@ -997,14 +1086,42 @@
+ 
+ void cutscenePlayerResolve(CutscenePlayer* cp)
+ {
++	cp->authoredLifecycleStarted = true;
++	if (cp->authoredDriver) {
++		if (!cp->authoredDriverFailed) {
++			if (cp->authoredResolveCount == (unsigned)-1 ||
++			    !cp->authoredDriver->resolve(cp->authoredOwner, cp))
++				cp->authoredDriverFailed = true;
++			else
++				++cp->authoredResolveCount;
++		}
++		return;
++	}
+ 	cutsceneReset(cp); // (Cutscene.Init ends with a Reset)
+ }
+ 
+-bool cutscenePlayerIsPlaying(const CutscenePlayer* cp) { return cp->state == CP_PLAYING && !cutsceneIsDone(cp); }
+-bool cutscenePlayerIsDone(const CutscenePlayer* cp) { return cp->state == CP_FINISHED; }
++bool cutscenePlayerIsPlaying(const CutscenePlayer* cp)
++{
++	if (cp->authoredDriver)
++		return !cp->authoredDriverFailed && cp->authoredDriver->isPlaying(cp->authoredOwner, cp);
++	return cp->state == CP_PLAYING && !cutsceneIsDone(cp);
++}
++bool cutscenePlayerIsDone(const CutscenePlayer* cp)
++{
++	if (cp->authoredDriver)
++		return !cp->authoredDriverFailed && cp->authoredDriver->isDone(cp->authoredOwner, cp);
++	return cp->state == CP_FINISHED;
++}
+ 
+ void cutscenePlayerStart(CutscenePlayer* cp)
+ {
++	cp->authoredLifecycleStarted = true;
++	if (cp->authoredDriver) {
++		if (!cp->authoredDriverFailed &&
++		    !cp->authoredDriver->start(cp->authoredOwner, cp))
++			cp->authoredDriverFailed = true;
++		return;
++	}
+ 	if (cp->cs)
+ 		changeState(cp, CP_PLAYING);
+ }
+diff --git a/source/cutscene.h b/source/cutscene.h
+--- a/source/cutscene.h
++++ b/source/cutscene.h
+@@ -39,6 +39,21 @@
+ 	Vec3    overrideTarget;
+ } CutsceneActionState;
+ 
++struct CutscenePlayer;
++/* Optional authored driver, installed only on a positively identified native
++ * actor before the original Resolve/Reset/Tick visits. It replaces those
++ * visits, never runs after the stock iterator. The owner retains driver and
++ * ctx until native Free. Failed callbacks are sticky and may have effects. */
++typedef struct CutscenePlayerDriver {
++	bool (*resolve)(void* ctx, struct CutscenePlayer*);
++	bool (*reset)(void* ctx, struct CutscenePlayer*, Scene*);
++	bool (*tick)(void* ctx, struct CutscenePlayer*, Scene*, float);
++	bool (*start)(void* ctx, struct CutscenePlayer*);
++	bool (*isPlaying)(void* ctx, const struct CutscenePlayer*);
++	bool (*isDone)(void* ctx, const struct CutscenePlayer*);
++	void (*retire)(void* ctx, struct CutscenePlayer*);
++} CutscenePlayerDriver;
++
+ typedef struct CutscenePlayer {
+ 	WaveProxy                proxy;     // first: the wave-blocking state camera blocks read
+ 	const LvlCutscenePlayer* data;
+@@ -58,6 +73,10 @@
+ 	bool                     lockOwner;
+ 	int                      loopingSounds[4]; // Cutscene.LoopingSounds: played again every tick
+ 	int                      loopingCount;
++	const CutscenePlayerDriver* authoredDriver;
++	void*                    authoredOwner;
++	bool                     authoredLifecycleStarted, authoredDriverFailed;
++	unsigned                 authoredResolveCount, authoredResetCount;
+ } CutscenePlayer;
+ 
+ // The level's cutscene data, for the players to look theirs up in.
+@@ -74,6 +93,12 @@
+ void cutscenePlayerInit(CutscenePlayer* cp, const LvlCutscenePlayer* data, const CutsceneLibrary* lib, const LvlObject* obj,
+                         CutsceneSetLoader loadSet, Scene* s);
+ void cutscenePlayerFree(CutscenePlayer* cp);
++/* Call at the same actor's retained source binding, after native admission
++ * and before the reached Resolve. No actor allocations or source load here.
++ * Native callers must gate subsequent product progress on driver failure. */
++bool cutscenePlayerBindAuthoredDriver(CutscenePlayer*, const CutscenePlayerDriver*, void*);
++static inline bool cutscenePlayerAuthoredFailed(const CutscenePlayer* cp)
++{ return cp && cp->authoredDriverFailed; }
+ // Cutscene.Init: every cast finds its object (once the scene has all of them).
+ void cutscenePlayerResolve(CutscenePlayer* cp);
+ bool cutscenePlayerIsPlaying(const CutscenePlayer* cp);
+@@ -89,5 +114,16 @@
+ // (tools/level_format.py).
+ float cutsceneEase(float from, float to, double step, int type, int dir);
+ 
++/* Narrow native leaf visits for an authored driver whose separate owner
++ * already authenticated the concrete cast and its current actor. They
++ * share the existing native Cast Position/visibility/animator services
++ * without visiting the stock PlayerCast resolver or action iterator. */
++bool cutsceneNativeGameObjectCastReset(CutscenePlayer*,CutsceneCast*);
++bool cutsceneNativeCastPosition(const CutscenePlayer*,const CutsceneCast*,Vec3*);
++bool cutsceneNativeCastSetPosition(const CutscenePlayer*,CutsceneCast*,Vec3);
++bool cutsceneNativeCastSetVisible(const CutscenePlayer*,CutsceneCast*,bool);
++bool cutsceneNativeCastSetAlpha(const CutscenePlayer*,CutsceneCast*,float);
++bool cutsceneNativeCastAnimator(const CutscenePlayer*,CutsceneCast*,Animator**);
++
+ // Scene2d.GetGameObject2dByName: the first object in the scene's list with that name.
+ SceneObject* sceneFindByName(Scene* s, const char* name);
+diff --git a/source/game.c b/source/game.c
+--- a/source/game.c
++++ b/source/game.c
+@@ -1092,17 +1092,29 @@
+ 
+ // The level file's settings and classes; with `objects`, also its objects, joining the scene in the game's
+ // order, and its pools. Returns false (with the path that failed) when an animation set can't be read.
+-static bool levelLoad(Level* L, void* blob, bool objects, Scene* scenes, const AttackList* attacks, const char** failed)
+-{
++static bool levelLoad(Level* L, void* blob, bool objects, Scene* scenes, const AttackList* attacks, const char** failed,
++                      const GameRunProductLevelHooks* lifecycle, void* productCtx)
++{
++	const bool productActors = lifecycle && lifecycle->admit_camera_actor;
++	bool productCameraSeen = false;
++	if (productActors && !objects) {
++		*failed = "(product requires actual Level objects)";
++		return false;
++	}
+ 	stageSetAnimSetLender(lendStageSet);
+ 	Scene* s = &scenes[0];
+ 	memset(L, 0, sizeof(*L));
+ 	L->blob = blob;
+ 	const uint8_t* lvl = blob;
+ 	const LvlHeader* lh = L->lh = blob;
++	if (productActors && lh->roomCount != 1) {
++		*failed = "(product lifecycle requires genuine sole room)";
++		return false;
++	}
+ 	L->classes = (const LvlPlayerClass*)(lvl + lh->playerClassesOffset);
+ 	gSettings = *(const LvlSettings*)(lvl + lh->settingsOffset);
+-	flashBuildSettingsAnims();
++	if (!productActors)
++		flashBuildSettingsAnims();
+ 	if (!objects)
+ 		return true;
+ 
+@@ -1121,6 +1133,7 @@
+ 	const LvlParticleFX* pfxData = (const LvlParticleFX*)(lvl + lh->particleFXOffset);
+ 	const LvlBasicAnim* basicData = (const LvlBasicAnim*)(lvl + lh->basicAnimsOffset);
+ 	enemySetBossGroups(&L->groups);
++	if (!productActors) {
+ 	enemySetDizzySet(dataSet("anim/FX/Dizzy/Dizzy.anm"));
+ 	enemySetWarningSet(gWarningData = dataSet("anim/HUD/Warning/Warning.anm"));
+ 	hazardSetWarningSet(gWarningData);
+@@ -1133,8 +1146,20 @@
+ 		preloadAllSheets(gReticleData, FX_PALETTE);
+ 	if (gBlobData)
+ 		preloadAllSheets(gBlobData, FX_PALETTE);
++	} else {
++		/* Do not retain legacy effect/shadow data from an old scene. */
++		gWarningData = gReticleData = gBlobData = NULL;
++		enemySetDizzySet(NULL);
++		enemySetWarningSet(NULL);
++		hazardSetWarningSet(NULL);
++		projectileSetWarningSet(NULL);
++	}
+ 	L->groups = (LevelGroups){ (const LvlGroup*)(lvl + lh->groupsOffset), (const int32_t*)(lvl + lh->groupMembersOffset),
+ 	                           (int)lh->groupCount };
++	if (productActors && !lifecycle->prepare_product_resources(productCtx,L,s)) {
++		*failed = "(unqualified original product resources)";
++		return false;
++	}
+ 	int nall = (int)lh->objectCount, nobj = 0; // all objects (pooled ones last); the scene's own
+ 	while (nobj < nall && !(objs[nobj].flags & LVL_OBJ_POOLED))
+ 		nobj++;
+@@ -1260,7 +1285,10 @@
+ 			if (i >= L->roomFirst[rm] && i < L->roomFirst[rm] + L->roomObjects[rm])
+ 				room = rm;
+ 		s = &scenes[room];
+-		if (o->kind == LVL_OBJ_PLAYER_SPAWN)
++		const int productPreviousCount = s->objectCount;
++		/* Physical setup for the real Marvel PlayerSpawnPoint belongs
++		 * to its original registered actor, not the legacy setup row. */
++		if (!productActors && o->kind == LVL_OBJ_PLAYER_SPAWN)
+ 			sceneAddSpawnPoint(s, o->data, (Vec3){ o->pos[0], o->pos[1], o->pos[2] });
+ 		switch (o->kind) {
+ 		case LVL_OBJ_ENEMY: {
+@@ -1293,6 +1321,18 @@
+ 			break;
+ 		}
+ 		case LVL_OBJ_CAMBLOCK: {
++			if (productActors) {
++				if (room || i >= nobj || o->data < 0 ||
++				    (uint32_t)o->data >= lh->camBlockCount) {
++					*failed = "(unqualified product CameraBlock row)";
++					return false;
++				}
++				for (int j = 0; j < i; ++j)
++					if (objs[j].kind == LVL_OBJ_CAMBLOCK && objs[j].data == o->data) {
++						*failed = "(aliased product CameraBlock)";
++						return false;
++					}
++			}
+ 			const LvlCamBlock* b = &blocks[o->data];
+ 			camBlockInit(&L->blocks[o->data], b, waves + b->firstWave, endBlocks + b->firstEndBlock, &L->groups, o, s);
+ 			set = (const AnimSet*)1;
+@@ -1303,10 +1343,29 @@
+ 			           (BodyBox){ o->box.x, o->box.y, o->box.w, o->box.h }, o->flags);
+ 			set = (const AnimSet*)1;
+ 			break;
+-		case LVL_OBJ_CAMERA:
++		case LVL_OBJ_CAMERA: {
++			/* A second camera would alias the same per-room allocation. */
++			const int priorCount = s->objectCount;
++			if (productActors && (productCameraSeen || room != 0 || i >= nobj)) {
++				*failed = "(noncanonical product camera row)";
++				return false;
++			}
+ 			cameraObjectInit(&L->camObjs[room], o, s);
++			if (productActors) {
++				CameraObject* c = &L->camObjs[room];
++				if (priorCount < 0 || priorCount >= SCENE_MAX_OBJECTS ||
++				    s->objectCount != priorCount + 1 || c->obj.index != priorCount ||
++				    s->objects[priorCount] != &c->obj || !c->obj.initialized ||
++				    !lifecycle->admit_camera_actor(productCtx, L, (unsigned)room,
++				        (unsigned)i, o, s, c) || !c->productReset) {
++					*failed = "(unqualified product camera actor)";
++					return false;
++				}
++				productCameraSeen = true;
++			}
+ 			set = (const AnimSet*)1;
+ 			break;
++		}
+ 		case LVL_OBJ_ROOM_EXIT:
+ 			roomExitInit(&roomExits[o->data], (const LvlRoomExit*)(lvl + lh->roomExitsOffset) + o->data, o, s);
+ 			set = (const AnimSet*)1;
+@@ -1432,6 +1491,18 @@
+ 			set = (const AnimSet*)1;
+ 			break;
+ 		case LVL_OBJ_CUTSCENE_PLAYER:
++			if (productActors) {
++				if (room || i >= nobj || o->data < 0 ||
++				    (uint32_t)o->data >= lh->cutscenePlayerCount) {
++					*failed = "(unqualified product CutscenePlayer row)";
++					return false;
++				}
++				for (int j = 0; j < i; ++j)
++					if (objs[j].kind == LVL_OBJ_CUTSCENE_PLAYER && objs[j].data == o->data) {
++						*failed = "(aliased product CutscenePlayer)";
++						return false;
++					}
++			}
+ 			cutscenePlayerInit(&L->cutscenePlayers[o->data],
+ 			                   (const LvlCutscenePlayer*)(lvl + lh->cutscenePlayersOffset) + o->data, &L->cutsceneLib, o,
+ 			                   dataSet, s);
+@@ -1458,7 +1529,18 @@
+ 			break;
+ 		}
+ 		default:
+-			if (i < nobj) // (only the rooms' own objects; pools hold enemies and projectiles)
++			if (productActors) {
++				SceneObject* actual = NULL;
++				if (room || i >= nobj ||
++				    !lifecycle->construct_original_actor(productCtx, L, (unsigned)room,
++				        (unsigned)i, o, s, &actual) ||
++				    productPreviousCount < 0 || productPreviousCount >= SCENE_MAX_OBJECTS ||
++				    s->objectCount != productPreviousCount + 1 ||
++				    s->objects[productPreviousCount] != actual) {
++					*failed = "(unmaterialized original product actor)";
++					return false;
++				}
++			} else if (i < nobj) // (only the rooms' own objects; pools hold enemies and projectiles)
+ 				waveProxyInit(&L->proxies[i], o, isWaveObjectType(o->type), s);
+ 			set = (const AnimSet*)1;
+ 			break;
+@@ -1466,6 +1548,24 @@
+ 		if (!set) {
+ 			*failed = path;
+ 			return false;
++		}
++		if (productActors && i < nobj && o->kind != LVL_OBJ_CAMERA) {
++			/* Native count alone does not identify the source actor. The
++			 * actual factory has just appended it; the product must
++			 * prove exact emitted/source type and live member receipt. */
++			if (room || productPreviousCount < 0 || productPreviousCount >= SCENE_MAX_OBJECTS ||
++			    s->objectCount != productPreviousCount + 1) {
++				*failed = "(unqualified product actor append)";
++				return false;
++			}
++			SceneObject* actual = s->objects[productPreviousCount];
++			if (!actual || !actual->initialized || actual->index != productPreviousCount ||
++			    actual->pooled || actual->transient ||
++			    !lifecycle->admit_factory_actor(productCtx, L, (unsigned)room,
++			        (unsigned)i, o, s, actual)) {
++				*failed = "(unqualified original product actor)";
++				return false;
++			}
+ 		}
+ 	}
+ 	// The pools, in every room's scene (one's copies of a room's object only in that room's: elsewhere it's empty,
+@@ -1494,6 +1594,27 @@
+ 			                                                         : &L->enemies[o->data].c.obj;
+ 		}
+ 	}
++	/* The product transaction ends here if any authored actor/pool/cast
++	 * cannot be qualified. Never call the stock Resolve (it resets casts)
++	 * or second Scene.Reset as a stand-in for original Marvel lifecycle.
++	 * Partial effects are retired by the caller's existing revoke path. */
++	if (productActors) {
++		if (L->roomCount != 1 || !productCameraSeen ||
++		    !lifecycle->prepare_level_actors(productCtx, L, scenes, 1) ||
++		    !lifecycle->run_original_room_lifecycle(productCtx, L, &scenes[0]) ||
++		    !cameraObjectProductResetReady(&L->camObjs[0], &scenes[0])) {
++			*failed = "(unqualified product original room lifecycle)";
++			return false;
++		}
++		for (uint32_t i = 0; i < lh->cutscenePlayerCount; ++i)
++			if (cutscenePlayerAuthoredFailed(&L->cutscenePlayers[i])) {
++				*failed = "(original typed cutscene lifecycle failed)";
++				return false;
++			}
++		/* The original provider owns required resource closure. Do not
++		 * run the generic stock post-Reset TMNT preload path. */
++		return true;
++	} else {
+ 	// CameraBlockSequencer.Init: its blocks (all of them in its scene by now)
+ 	for (int rm = 0; rm < L->roomCount; rm++)
+ 		for (int i = L->roomFirst[rm]; i < L->roomFirst[rm] + L->roomObjects[rm]; i++)
+@@ -1527,6 +1648,7 @@
+ 	}
+ 	for (int rm = 0; rm < L->roomCount; rm++)
+ 		cameraObjectCollectBlocks(&L->camObjs[rm], &scenes[rm]);
++	}
+ 	s = &scenes[0]; // (the preloads: every room's pools have the stage's effects and projectiles)
+ 
+ 	// The common effects' sheets, up front (hit sparks, dust, the heavy swing's glow, ninja power and super
+@@ -5296,15 +5418,98 @@
+ 	return open;
+ }
+ 
+-bool gameRunParty(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story,
+-                  const TmnxLocalParty* party)
+-{
++/* Product gate borrows exact decoded bytes; it is not an enrollment hook
++ * and cannot retain a rejected allocation. Stock calls pass no validator. */
++typedef struct {
++	const GameRunProductLevelHooks* lifecycle;
++	void* context;
++	const void* level;
++	size_t levelBytes;
++	unsigned room;
++} ProductStageRead;
++
++static bool productRoomTableBounded(const void* blob, size_t size)
++{
++	if (!blob || size < sizeof(LvlHeader) ||
++	    (uintptr_t)blob % _Alignof(LvlHeader))
++		return false;
++	const LvlHeader* h = blob;
++	const size_t offset = h->roomsOffset;
++	const size_t count = h->roomCount;
++	if (h->magic != LVL_MAGIC || h->version != LVL_VERSION ||
++	    !count || count > LEVEL_MAX_ROOMS || offset < sizeof(*h) ||
++	    offset > size || (uintptr_t)blob % _Alignof(LvlRoom) || offset % _Alignof(LvlRoom) ||
++	    count > (size - offset) / sizeof(LvlRoom))
++		return false;
++	const LvlRoom* rooms = (const LvlRoom*)((const uint8_t*)blob + offset);
++	for (size_t i = 0; i < count; ++i)
++		if (!rooms[i].stagePath[0] || !memchr(rooms[i].stagePath, 0, sizeof(rooms[i].stagePath)) ||
++		    !rooms[i].scenePath[0] || !memchr(rooms[i].scenePath, 0, sizeof(rooms[i].scenePath)))
++			return false;
++	return true;
++}
++
++static bool productAdmitStage(void* opaque, const char* path, const uint8_t* data, size_t size)
++{
++	const ProductStageRead* room = opaque;
++	return room->lifecycle->admit_stage_room(
++	    room->context, room->level, room->levelBytes, room->room, path, data, size);
++}
++
++bool gameRunPartyWithLevelAdmission(C3D_RenderTarget* top, const char* animProject,
++                                    int palette, int difficulty, GameStory* story,
++                                    const TmnxLocalParty* party,
++                                    bool (*admitLevel)(void*, const char*, const void*, size_t), void* admitCtx,
++                                    const GameRunProductLevelHooks* lifecycle)
++{
++	if (lifecycle && (!admitLevel || (!lifecycle->publish && !lifecycle->publish_adopted) ||
++	                  !lifecycle->revoke))
++		return false;
++	if (lifecycle && lifecycle->require_stage_room && !lifecycle->admit_stage_room)
++		return false;
++	if (lifecycle && lifecycle->require_stage_room &&
++	    (!lifecycle->select_level_keys || !lifecycle->publish_adopted))
++		return false;
++	if (lifecycle && lifecycle->prepare_adopted_room &&
++	    (!lifecycle->require_stage_room || !lifecycle->admit_stage_room))
++		return false;
++	const bool productActors = lifecycle && (lifecycle->admit_camera_actor ||
++	    lifecycle->prepare_product_resources || lifecycle->admit_factory_actor ||
++	    lifecycle->construct_original_actor || lifecycle->prepare_level_actors ||
++	    lifecycle->run_original_room_lifecycle);
++	if (productActors && (!lifecycle->prepare_adopted_room || !lifecycle->prepare_product_resources ||
++	    !lifecycle->admit_camera_actor ||
++	    !lifecycle->admit_factory_actor || !lifecycle->construct_original_actor ||
++	    !lifecycle->prepare_level_actors || !lifecycle->run_original_room_lifecycle ||
++	    !lifecycle->select_stage_path))
++		return false;
++	/* The original typed StageData/intro transition is already reached
++	 * by the product. This branch never picks Stage_01 or plays the
++	 * legacy TMNT Story intro to make the desired path fit. */
++	char* const* productStagePaths = NULL;
++	int productStageCount = 0, productStageIndex = -1;
++	if (productActors) {
++		const char* selectedStagePath = NULL;
++		if (!story || story->intro ||
++		    !lifecycle->select_stage_path(admitCtx, story, &selectedStagePath) ||
++		    !selectedStagePath || !selectedStagePath[0])
++			return false;
++		productStageCount = stageFindAll(&productStagePaths);
++		for (int i = 0; i < productStageCount; ++i)
++			if (!strcmp(productStagePaths[i], selectedStagePath)) {
++				if (productStageIndex >= 0)
++					return false;
++				productStageIndex = i;
++			}
++		if (productStageIndex < 0)
++			return false;
++	}
+ 	gStory = story != NULL;
+ 	if (story)
+ 		story->ended = STORY_END_QUIT;
+-	gPickupStoryFound = story ? storyPickupFound : NULL; // (the save's cameos and collectibles)
+-	gPickupStoryFind = story ? storyPickupFind : NULL;
+-	if (story)
++	gPickupStoryFound = story && !productActors ? storyPickupFound : NULL;
++	gPickupStoryFind = story && !productActors ? storyPickupFind : NULL;
++	if (story && !productActors)
+ 		worldMapReadPickups(); // (now, not at the first pickup: no SD card read during play)
+ 	consoleClear();
+ 	if (STEREO_3D_ON) // (else none: never in 3D)
+@@ -5331,14 +5536,17 @@
+ 	gPlaySoundHook = playSoundHook;
+ 	gPlayerSetLoader = dataSet; // (radical mode's flash)
+ 	gAudioHooks = &kAudioHooks;
+-	char* const* stagePaths;
+-	int stageCount = stageFindAll(&stagePaths);
++	char* const* stagePaths = productActors ? productStagePaths : NULL;
++	int stageCount = productActors ? productStageCount : stageFindAll(&stagePaths);
++	int stageIndex;
++	if (productActors) {
++		stageIndex = productStageIndex;
++	} else {
+ #ifdef BOSS_TEST
+ 	char bossTestStage[16];
+ 	snprintf(bossTestStage, sizeof(bossTestStage), "Stage_%02d/", BOSS_TEST);
+-	int stageIndex = findStageIndex(stagePaths, stageCount, bossTestStage);
++	stageIndex = findStageIndex(stagePaths, stageCount, bossTestStage);
+ #else
+-	int stageIndex;
+ 	if (story) { // (the world map's stage; a new story's first one after the story intro, CharacterSelect.StartLevel)
+ 		char want[16];
+ 		snprintf(want, sizeof(want), "Stage_%02d/", story->stage);
+@@ -5350,6 +5558,7 @@
+ 		playStoryIntro(top); // (a new arcade game: the story intro first)
+ 	}
+ #endif
++	}
+ 	// The character picked (its animation folder, anim/Players/<animProject>/), in its palette
+ 	int character = 0;
+ 	char folder[40];
+@@ -5428,6 +5637,7 @@
+ 			memset(gGo, 0, sizeof(gGo)); // (their set is freed with the others: set up again once the level is in)
+ 			completionReset(&completionHUD);
+ 			consoleClear();
++			if (lifecycle) lifecycle->revoke(admitCtx);
+ 			freeRooms(); // (also those of a level that failed to load partway)
+ 			if (loaded || stageLoaded)
+ 				levelFree(&gLevel);
+@@ -5435,17 +5645,45 @@
+ 			// mode: the level's story mode export, Stage_NN_story.lvl; its banks and copies the stage's own)
+ 			char levelPath[96] = "";
+ 			bool levelThere = false;
++			bool rejectedLevel = false;
+ 			void* blob = NULL;
+ 			size_t blobSize = 0;
+ 			if (stageCount) {
+-				levelPathFor(stagePaths[stageIndex], levelPath, sizeof(levelPath));
+-				setLevelCopies(levelPath); // (before any of its sets is read)
+-				char storyPath[104];
+-				if (gStory)
+-					snprintf(storyPath, sizeof(storyPath), "%.*s_story.lvl", (int)(strrchr(levelPath, '.') - levelPath),
+-					         levelPath);
+-				blob = readLevel(gStory ? storyPath : levelPath, &levelThere);
++				char storyPath[104] = "";
++				const char* selectedPath = gStory ? storyPath : levelPath;
++				const bool productChoice = lifecycle && lifecycle->select_level_keys;
++				if (productChoice) {
++					setLevelCopies(""); // clear old mappings, no file read
++					rejectedLevel = !lifecycle->select_level_keys(admitCtx,
++					    stagePaths[stageIndex], gStory, levelPath, sizeof(levelPath),
++					    storyPath, sizeof(storyPath)) ||
++					    !levelPath[0] || !memchr(levelPath, 0, sizeof(levelPath)) ||
++					    !storyPath[0] || !memchr(storyPath, 0, sizeof(storyPath)) ||
++					    (!gStory && strcmp(storyPath, levelPath));
++					selectedPath = storyPath;
++				} else {
++					levelPathFor(stagePaths[stageIndex], levelPath, sizeof(levelPath));
++					setLevelCopies(levelPath); // (before any of its sets is read)
++					if (gStory)
++						snprintf(storyPath, sizeof(storyPath), "%.*s_story.lvl",
++						    (int)(strrchr(levelPath, '.') - levelPath), levelPath);
++				}
++				if (!rejectedLevel)
++					blob = readLevel(selectedPath, &levelThere);
+ 				blobSize = blob ? gReadLevelSize : 0;
++				if (admitLevel && (!blob ||
++				    (lifecycle && lifecycle->admit_stage_room &&
++				     !productRoomTableBounded(blob, blobSize)) ||
++				    !admitLevel(admitCtx, selectedPath, blob, blobSize))) {
++					if (lifecycle) lifecycle->revoke(admitCtx);
++					if (blob)
++						linearFree(blob);
++					blob = NULL;
++					blobSize = 0;
++					rejectedLevel = true;
++				}
++				if (productChoice && !rejectedLevel && blob)
++					setLevelCopies(levelPath); // readLevel does not need copy mappings
+ 			}
+ 			if (loaded || stageLoaded)
+ 				freeSets(blob, blobSize, chars.chars[character].animSet);
+@@ -5467,10 +5705,11 @@
+ 				printf("Loading...\n");
+ 				dataDecodeBegin(); // (its textures decoded as the next ones are read; all done before the card's in)
+ 				audioFreePreloadedMusic(); // (the menus' and the story intro's songs: not the stage's)
+-				loadLevelBanks(levelPath, chr->animSet);
+-				// The stage's title card's pictures first (StageData.Index: the stage's number), played once it's all in
+-				TitleCard* card;
+-				{
++				if (!rejectedLevel && !productActors)
++					loadLevelBanks(levelPath, chr->animSet);
++				// The stock title card is not a product illustration/context.
++				TitleCard* card = NULL;
++				if (!rejectedLevel && !productActors) {
+ 					const char* n = strstr(stagePaths[stageIndex], "Stage_");
+ 					dataUseVideoMemory(false); // (the card's pictures go when it does)
+ 					card = titleCardCreate(n ? atoi(n + 6) : 0, fontNamed);
+@@ -5480,12 +5719,12 @@
+ 				int pausePreloaded = 0; // (for the log: 1 loaded now, -1 failed, 0 kept from before)
+ 				size_t pauseBytes = 0;
+ 				hasLevel = blob != NULL;
+-				if (!blob && !levelThere) // (a stage without a level of its own: the settings' only)
++				if (!blob && !levelThere && !rejectedLevel) // (stock settings-only fallback)
+ 					blob = readLevel(SETTINGS_LEVEL, NULL);
+-				const AnimSet* playerSet = dataSet(chr->animSet);
+-				const char* failed = NULL;
++				const AnimSet* playerSet = rejectedLevel || productActors ? NULL : dataSet(chr->animSet);
++				const char* failed = rejectedLevel ? "(unqualified product Level)" : NULL;
+ 				bool partyAssets = true;
+-				for (unsigned id = 1; id < gCoop.party.count && partyAssets; id++)
++				for (unsigned id = 1; !rejectedLevel && !productActors && id < gCoop.party.count && partyAssets; id++)
+ 					partyAssets = coopLoadVoice(chars.chars[gCoop.character[id]].animSet);
+ 				// The level's rooms' stages (most levels have one: the stage picked): the first room's whole, the
+ 				// others' data until they're the current room
+@@ -5496,13 +5735,29 @@
+ 					roomCount = LEVEL_MAX_ROOMS;
+ 				// (a level that's there but couldn't be read fails the stage: it won't play without it)
+ 				stageLoaded = blob != NULL;
+-				if (!blob)
++				if (!blob && !rejectedLevel)
+ 					failed = levelThere ? levelPath : SETTINGS_LEVEL;
+ 				for (int r = 0; r < roomCount && stageLoaded; r++) {
+ 					const char* path = hasLevel && blh->roomCount ? rooms[r].stagePath : stagePaths[stageIndex];
+-					stageLoaded = r == 0 ? stageLoad(&gStages[r], path) : stageLoadData(&gStages[r], path);
++					const bool productStage = lifecycle && lifecycle->admit_stage_room;
++					size_t ownedStageBytes = 0;
++					if (productStage) {
++						ProductStageRead room = {lifecycle, admitCtx, blob, blobSize, (unsigned)r};
++						if (lifecycle->prepare_adopted_room)
++							stageLoaded = r == 0
++							    ? stageLoadAdmittedWithExtent(&gStages[r], path, productAdmitStage,
++							          &room, &ownedStageBytes)
++							    : stageLoadDataAdmittedWithExtent(&gStages[r], path, productAdmitStage,
++							          &room, &ownedStageBytes);
++						else stageLoaded = r == 0
++						    ? stageLoadAdmitted(&gStages[r], path, productAdmitStage, &room)
++						    : stageLoadDataAdmitted(&gStages[r], path, productAdmitStage, &room);
++					} else {
++						stageLoaded = r == 0 ? stageLoad(&gStages[r], path) : stageLoadData(&gStages[r], path);
++					}
+ 					if (!stageLoaded) {
+-						failed = path;
++						// Product paths can borrow the unadopted Level allocation.
++						failed = productStage ? "(unqualified product room Stage)" : path;
+ 						break;
+ 					}
+ 					// The game places each room's camera before its first frame: from its stage's camera object.
+@@ -5520,6 +5775,15 @@
+ 					gScenes[r].growPool = growPool;
+ 					gScenes[r].growPoolCtx = &gLevel;
+ 					gRoomsLoaded = r + 1;
++					if (productStage && lifecycle->prepare_adopted_room &&
++					    (!ownedStageBytes || !lifecycle->prepare_adopted_room(
++					        admitCtx, blob, blobSize, (unsigned)r, path,
++					        &gStages[r], ownedStageBytes, &gScenes[r]))) {
++						stageLoaded = false;
++						failed = "(unqualified product room preparation)";
++						lifecycle->revoke(admitCtx);
++						break;
++					}
+ 				}
+ 				// The later rooms' stage sheets, a small room's (two sheets at most: Stage 16's boss room, the middle rooms
+ 				// of Stages 7 and 13, 15-50 KB), read now: its switch then reads them from memory, not the SD card
+@@ -5534,11 +5798,22 @@
+ 				gContextSkips = 0;
+ 				if (!stageLoaded) {
+ 					// (failed: the level, or the room's stage, that didn't load)
+-				} else if (!playerSet || !partyAssets) {
++				} else if (!productActors && (!playerSet || !partyAssets)) {
+ 					failed = playerSet ? "local party voice data or memory reserve" : chr->animSet;
+ 				} else {
+-					enemyResetWanderSpots();
+-					if (levelLoad(&gLevel, blob, hasLevel, gScenes, &attacks, &failed)) {
++					if (!productActors)
++						enemyResetWanderSpots();
++					bool levelReady = levelLoad(&gLevel, blob, hasLevel, gScenes, &attacks, &failed,
++					                                lifecycle, admitCtx);
++					/* Separate proof: even a complete product room lifecycle
++					 * does not authorize stock playerInit or gameSpawnPlayer.
++					 * Lift this explicit barrier only with the actual Marvel
++					 * participant/hero owner and authentic Intro spawn path. */
++					if (levelReady && lifecycle && lifecycle->admit_camera_actor) {
++						failed = "(original product participant launch owner not installed)";
++						levelReady = false;
++					}
++					if (levelReady) {
+ 						playerInit(pl, chr, &chars.hdr->settings, playerSet, &attacks, scene, NULL, NULL);
+ 						if (!strcmp(chr->name, "Casey")) // (Player.LoadPlayerInfo)
+ 							achievementUnlock(ACH_BEWARE_LAWBREAKERS);
+@@ -5668,6 +5943,22 @@
+ 							consoleClear();
+ 					}
+ 				}
++				const void* adoptedProductBytes = NULL;
++				size_t adoptedProductSize = 0;
++				if (loaded && lifecycle && lifecycle->publish_adopted) {
++					if (!hasLevel || !blob || blobSize < sizeof(LvlHeader) ||
++					    gLevel.blob != blob || (const void*)gLevel.lh != blob ||
++					    scene != &gScenes[0] || gLevel.roomCount <= 0 ||
++					    gLevel.roomCount != gRoomsLoaded ||
++					    (uint32_t)gLevel.roomCount != gLevel.lh->roomCount) {
++						loaded = false;
++						failed = "(unqualified native Level adoption)";
++					} else {
++						adoptedProductBytes = blob;
++						adoptedProductSize = blobSize;
++					}
++				}
++				if (!loaded && lifecycle) lifecycle->revoke(admitCtx);
+ 				if (blob && gLevel.blob != blob)
+ 					linearFree(blob);
+ 				dataDecodeEnd();
+@@ -5714,17 +6005,34 @@
+ 					if (coopActive() && !coopReserve(0)) {
+ 						loaded = false;
+ 						failed = "local party's memory reserve after preload";
++						if (lifecycle) lifecycle->revoke(admitCtx);
++					} else if (lifecycle && !(lifecycle->publish_adopted
++					           ? lifecycle->publish_adopted(admitCtx, &gLevel, scene,
++					                 adoptedProductBytes, adoptedProductSize)
++					           : lifecycle->publish(admitCtx, &gLevel, scene))) {
++						loaded = false;
++						failed = "(unqualified product Level enrollment)";
++						lifecycle->revoke(admitCtx);
+ 					} else {
+ 						stageContextDoneLoading(scene); // (its music, and its fade-in)
+ 					}
+ 					if (!titleCardBottomShown()) // (the bottom screen's picture stays)
+ 						consoleClear();
+ 				}
+-				if (!loaded && sweep >= 0) { // (the sweep: noted, on to the next)
+-					titleCardDestroy(card);
++				if (!loaded && productActors) {
++					if (card)
++						titleCardDestroy(card);
++					playlogNote("original product room refused: %s", failed ? failed : "stage load failed");
++					printf("\x1b[31mOriginal product room refused: %s.\x1b[0m\n", failed ? failed : "stage load failed");
++					quit = toTitle = true;
++					if (story) story->ended = STORY_END_MAIN_MENU;
++				} else if (!loaded && sweep >= 0) { // (the sweep: noted, on to the next)
++					if (card)
++						titleCardDestroy(card);
+ 					sweepRecord(&sweepRows[sweep], stagePaths[stageIndex], false);
+ 				} else if (!loaded) {
+-					titleCardDestroy(card);
++					if (card)
++						titleCardDestroy(card);
+ 					if (coopActive()) {
+ 						playlogNote("local party refused: %s; returning without substituting a solo run", failed ? failed : "stage load failed");
+ 						quit = toTitle = true;
+@@ -6007,6 +6315,7 @@
+ 				playlogNote("stage complete, %.1f s", scene->timeInStage);
+ 				audioStopAll();
+ 				audioStopMusic(0);
++				if (lifecycle) lifecycle->revoke(admitCtx);
+ 				freeRooms();
+ 				pauseFree();
+ 				levelFree(&gLevel);
+@@ -6042,6 +6351,7 @@
+ 				int lives = gSettings.arcadeStartingLifeCount[gDifficulty];
+ 				audioStopAll();
+ 				audioStopMusic(0);
++				if (lifecycle) lifecycle->revoke(admitCtx);
+ 				freeRooms();
+ 				pauseFree(); // (before the game over's menus: the frontend's data and sets are one)
+ 				levelFree(&gLevel);
+@@ -6505,6 +6815,7 @@
+ 	audioSetWakeVoice(NULL); // (the menus: a random character's)
+ 	playlogNote("left the game");
+ 	playlogFlush();
++	if (lifecycle) lifecycle->revoke(admitCtx);
+ 	freeRooms();
+ 	if (loaded || stageLoaded) {
+ 		levelFree(&gLevel);
+@@ -6531,6 +6842,12 @@
+ 	}
+ 	dataUseVideoMemory(false);
+ 	return toTitle;
++}
++
++bool gameRunParty(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story,
++                  const TmnxLocalParty* party)
++{
++	return gameRunPartyWithLevelAdmission(top, animProject, palette, difficulty, story, party, NULL, NULL, NULL);
+ }
+ 
+ bool gameRun(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story)
+@@ -6842,7 +7159,7 @@
+ 						gHtpChars[gHtpCharCount++] = (HtpChar){ .chr = &chars.chars[c] };
+ 			}
+ 		enemyResetWanderSpots();
+-		if (levelLoad(&gLevel, blob, true, gScenes, &attacks, &failed)) {
++		if (levelLoad(&gLevel, blob, true, gScenes, &attacks, &failed, NULL, NULL)) {
+ 			howToPlaySetGroups(&gLevel.groups);
+ 			scene->hudTick = htpSceneHudTick;
+ 			scene->hudTickCtx = &gHtp;
+diff --git a/source/game_survival.inl b/source/game_survival.inl
+--- a/source/game_survival.inl
++++ b/source/game_survival.inl
+@@ -456,7 +456,7 @@
+ 	gSurvPlayerAdded = false;
+ 	gPlayerIn = false;
+ 	enemyResetWanderSpots();
+-	if (!levelLoad(&gLevel, blob, true, gScenes, gSurvAttacks, failed)) {
++	if (!levelLoad(&gLevel, blob, true, gScenes, gSurvAttacks, failed, NULL, NULL)) {
+ 		if (gLevel.blob != blob)
+ 			linearFree(blob);
+ 		gSurvival = NULL;
+diff --git a/source/player.h b/source/player.h
+--- a/source/player.h
++++ b/source/player.h
+@@ -476,6 +476,12 @@
+ 
+ 	PlayerRandomFn random;
+ 	void*          randomCtx;
++
++    /* Optional Marvel native PlayerIndex belongs to this exact physical
++     * actor incarnation. A zero or mismatched placing identity means
++     * unresolved, never the currently selected hero's index. */
++    uint64_t marvelPlacementIdentity;
++    unsigned marvelPlayerIndex;
+ } Player;
+ 
+ // Sets up a player of character `chr` using animation set `set` (which must outlive the player; so must
+diff --git a/source/scene.c b/source/scene.c
+--- a/source/scene.c
++++ b/source/scene.c
+@@ -40,8 +40,142 @@
+ 	s->difficulty = 1;
+ }
+ 
++/* The list itself is the authority; the sidecar can only authenticate
++ * the incarnations of entries admitted through native list operations.
++ * Any bypass or mismatched row closes the product binding, rather than
++ * trusting a surviving address or manufacturing new registration. */
++static bool membershipMatches(const SceneNativeMembership* m, const Scene* s)
++{
++    if (!m || !s || m->scene != s || s->nativeMembership != m ||
++        !m->serial || s->objectCount < 0 || s->objectCount > SCENE_MAX_OBJECTS ||
++        m->count != (unsigned)s->objectCount)
++        return false;
++    for (unsigned i = 0; i < m->count; ++i)
++        if (!m->rows[i].incarnation || !m->rows[i].body ||
++            m->rows[i].body != s->objects[i])
++            return false;
++    return true;
++}
++
++bool sceneNativeMembershipAttach(Scene* s, SceneNativeMembership* m,
++    uint64_t* serial, bool (*retire)(void*, SceneObject*, uint64_t), void* ctx)
++{
++    if (!s || !m || !serial || !retire || m->scene || m->count ||
++        s->nativeMembership || s->objectCount || s->started ||
++        *serial == UINT64_MAX)
++        return false;
++    memset(m, 0, sizeof *m);
++    m->scene = s;
++    m->serial = serial;
++    m->retire = retire;
++    m->retireCtx = ctx;
++    s->nativeMembership = m;
++    return true;
++}
++
++void sceneNativeMembershipDetach(Scene* s)
++{
++    if (!s || !s->nativeMembership)
++        return;
++    SceneNativeMembership* m = s->nativeMembership;
++    s->nativeMembership = NULL;
++    if (m->scene != s)
++        return;
++    /* Invalidate reads before any retirement callback. Rows retain only
++     * opaque addresses and serials, so the callback need not resolve them. */
++    m->scene = NULL;
++    if (m->count <= SCENE_MAX_OBJECTS && m->retire)
++        for (unsigned i = 0; i < m->count; ++i) {
++            SceneNativeMember row = m->rows[i];
++            if (row.body && row.incarnation &&
++                !m->retire(m->retireCtx, row.body, row.incarnation))
++                m->fault = true;
++        }
++    else
++        m->fault = true;
++    memset(m->rows, 0, sizeof m->rows);
++    m->count = 0;
++    m->serial = NULL;
++    m->retire = NULL;
++    m->retireCtx = NULL;
++}
++
++bool sceneNativeMembershipRead(void* ctx, const Scene* s,
++    const SceneObject* body, uint64_t* out)
++{
++    SceneNativeMembership* m = ctx;
++    if (!m || !s || !body || !out || m->fault ||
++        m->scene != s || s->nativeMembership != m)
++        return false;
++    if (!membershipMatches(m, s)) {
++        m->fault = true;
++        return false;
++    }
++    uint64_t found = 0;
++    for (unsigned i = 0; i < m->count; ++i)
++        if (m->rows[i].body == body) {
++            if (found) { // duplicate native admission is ambiguous
++                m->fault = true;
++                return false;
++            }
++            found = m->rows[i].incarnation;
++        }
++    if (!found)
++        return false;
++    *out = found;
++    return true;
++}
++
++/* Called after the one real append, never before the body exists in the
++ * native list. No callback creates/replaces actors. */
++static void membershipAdded(Scene* s, SceneObject* body)
++{
++    SceneNativeMembership* m = s->nativeMembership;
++    if (!m || m->fault)
++        return;
++    if (m->scene != s || !m->serial || *m->serial == UINT64_MAX ||
++        m->count >= SCENE_MAX_OBJECTS ||
++        s->objectCount != (int)m->count + 1 || s->objects[m->count] != body) {
++        m->fault = true;
++        return;
++    }
++    for (unsigned i = 0; i < m->count; ++i)
++        if (!m->rows[i].incarnation || m->rows[i].body != s->objects[i] ||
++            m->rows[i].body == body) {
++            m->fault = true;
++            return;
++        }
++    m->rows[m->count++] = (SceneNativeMember){ body, ++*m->serial };
++}
++
++/* Called after the central native list compaction, with the removed
++ * address captured before memmove. Surviving incarnation rows compact
++ * with their native members; stale pooled addresses cannot resolve. */
++static void membershipRemoved(Scene* s, unsigned index, SceneObject* body)
++{
++    SceneNativeMembership* m = s->nativeMembership;
++    if (!m)
++        return;
++    if (m->scene != s || m->count > SCENE_MAX_OBJECTS ||
++        s->objectCount < 0 || m->count != (unsigned)s->objectCount + 1 ||
++        index >= m->count || m->rows[index].body != body ||
++        !m->rows[index].incarnation) {
++        m->fault = true;
++        return;
++    }
++    const SceneNativeMember removed = m->rows[index];
++    memmove(m->rows + index, m->rows + index + 1,
++        (m->count - index - 1) * sizeof m->rows[0]);
++    m->rows[--m->count] = (SceneNativeMember){0};
++    const bool retired = m->retire &&
++        m->retire(m->retireCtx, removed.body, removed.incarnation);
++    if (!membershipMatches(m, s) || !retired)
++        m->fault = true;
++}
++
+ void sceneFree(Scene* s)
+ {
++    sceneNativeMembershipDetach(s);
+ 	for (int i = 0; i < s->poolCount; i++)
+ 		if (s->pools[i].ownsObjects)
+ 			free(s->pools[i].objects);
+@@ -70,12 +204,15 @@
+ // (the list's object at i gone: the ones after it, and their infos, a place down)
+ static void listRemoveAt(Scene* s, int i)
+ {
++    SceneObject* removed = s->objects[i];
+ 	memmove(&s->objects[i], &s->objects[i + 1], (size_t)(s->objectCount - i - 1) * sizeof(SceneObject*));
+ 	memmove(&s->objectInfo[i], &s->objectInfo[i + 1], (size_t)(s->objectCount - i - 1) * sizeof(uint16_t));
+ 	s->objectCount--;
+-}
+-
+-void sceneAdd(Scene* s, SceneObject* o)
++    membershipRemoved(s, (unsigned)i, removed);
++}
++
++static void sceneAddWithViews(Scene* s, SceneObject* o,
++    bool retainLevel, bool publishSeat)
+ {
+ 	if (s->objectCount >= SCENE_MAX_OBJECTS)
+ 		return;
+@@ -87,10 +224,33 @@
+ 		o->animAudible = true;
+ 		o->animAudibleSet = true;
+ 	}
+-	if (!s->started)
++	if (retainLevel && !s->started)
+ 		s->level[s->levelCount++] = o;
+-	if (o->kind == OBJ_PLAYER && s->playerCount < SCENE_MAX_PLAYERS)
++	if (publishSeat && o->kind == OBJ_PLAYER && s->playerCount < SCENE_MAX_PLAYERS)
+ 		s->players[s->playerCount++] = (struct Player*)o;
++    membershipAdded(s, o);
++}
++
++void sceneAdd(Scene* s, SceneObject* o)
++{
++    sceneAddWithViews(s, o, true, true);
++}
++
++bool sceneAddPooledPlayerBody(Scene* s, SceneObject* o)
++{
++    if (!s || !o || o->kind != OBJ_PLAYER || !o->pooled || !o->disposed ||
++        !o->vt || !s->nativeMembership || s->nativeMembership->fault ||
++        !membershipMatches(s->nativeMembership, s) ||
++        s->objectCount >= SCENE_MAX_OBJECTS)
++        return false;
++    for (int i = 0; i < s->objectCount; ++i)
++        if (s->objects[i] == o)
++            return false;
++    // Both selected and reserve heroes are physical bodies in the same
++    // layer, not authored rows or a pair of controlling seats.
++    sceneAddWithViews(s, o, false, false);
++    uint64_t incarnation;
++    return sceneNativeMembershipRead(s->nativeMembership, s, o, &incarnation);
+ }
+ 
+ void sceneAddTransient(Scene* s, SceneObject* o)
+@@ -103,6 +263,7 @@
+ 	s->objectInfo[s->objectCount] = infoOf(o);
+ 	s->objects[s->objectCount++] = o;
+ 	o->animAudible = true;
++    membershipAdded(s, o);
+ }
+ 
+ void sceneRemoveObject(Scene* s, SceneObject* o)
+diff --git a/source/scene.h b/source/scene.h
+--- a/source/scene.h
++++ b/source/scene.h
+@@ -71,6 +71,7 @@
+ 	OBJ_TEXTURE,      // TextureGameObject with a triggered fade (fx.h)
+ 	OBJ_HOWTOPLAY_SEQUENCE, // HowToPlaySequence (howtoplay.h)
+ 	OBJ_SURVIVAL_PORTAL, // SurvivalPortal and SurvivalSpawnPortal (survival.h)
++	OBJ_MARVEL_CUTSCENE_NODE, // original authored CutsceneNode, not a wave proxy
+ } ObjectKind;
+ 
+ typedef struct {
+@@ -138,9 +139,31 @@
+ #define SCENE_MAX_OBJECTS 1536 // (a survival dimension: ~1100 level objects, its pools' spawned ones)
+ #define SCENE_MAX_PLAYERS 4
+ 
++/* Opt-in product sidecar: native membership incarnations, in exactly the
++ * same order as Scene.objects. The product supplies retained storage and
++ * an independent monotonic serial that survives scene recreation.
++ * No identity is minted from a pointer or an inferred list index. */
++typedef struct {
++    SceneObject* body;
++    uint64_t incarnation;
++} SceneNativeMember;
++
++typedef struct {
++    const Scene* scene;
++    uint64_t* serial;
++    unsigned count;
++    bool fault;
++    /* Synchronous retirement of the exact old membership. Callback may
++     * retire product identity slots, never inspect freed data or mutate
++     * native Scene membership. */
++    bool (*retire)(void*, SceneObject*, uint64_t);
++    void* retireCtx;
++    SceneNativeMember rows[SCENE_MAX_OBJECTS];
++} SceneNativeMembership;
++
+ // Scene.objectInfo: an object's kind in its low bits (above them: scene.c's passes)
+ #define SCENE_INFO_KIND 0x3F
+-_Static_assert(OBJ_SURVIVAL_PORTAL <= SCENE_INFO_KIND, "an object's kind fits in Scene.objectInfo");
++_Static_assert(OBJ_MARVEL_CUTSCENE_NODE <= SCENE_INFO_KIND, "an object's kind fits in Scene.objectInfo");
+ 
+ struct Character;
+ struct Player;
+@@ -320,6 +343,7 @@
+ 	uint8_t             faderState;
+ 	float               faderDuration, faderTimer;
+ 	uint8_t             faderColor[4];
++    SceneNativeMembership* nativeMembership; // optional product sidecar, installed before any admission
+ };
+ 
+ // The kind of the object at i in the list (without reading the object)
+@@ -327,7 +351,22 @@
+ 
+ void sceneInit(Scene* s, StageCamera* camera, const CollisionMap* map, const AttackList* attacks);
+ void sceneFree(Scene* s);
++/* Only before the first native room object admission, with a zeroed,
++ * independently retained sidecar. Neither attach nor read admits a body.
++ * Detach happens during sceneFree and before any native room reuse. */
++bool sceneNativeMembershipAttach(Scene*, SceneNativeMembership*, uint64_t*,
++    bool (*retire)(void*, SceneObject*, uint64_t), void*);
++void sceneNativeMembershipDetach(Scene*);
++/* Matches MarvelSceneIdentityOwner.read_lifetime's signature. Caller
++ * serializes this visit against native room/membership removal. */
++bool sceneNativeMembershipRead(void*, const Scene*, const SceneObject*, uint64_t*);
+ void sceneAdd(Scene* s, SceneObject* o);
++/* Actual already-allocated product pool Player only: physical native
++ * actor membership without an authored level row or a controller seat.
++ * Caller owns typed pool, Init/Reset and other lifecycle operations.
++ * False can follow a real append if native membership fails closed;
++ * never retry or fall through to sceneAdd in that case. */
++bool sceneAddPooledPlayerBody(Scene* s, SceneObject* o);
+ // Scene2d.AddGameObject of an object not saved with the stage (a SelfTriggerHazard's trigger): at the list's end.
+ void sceneAddTransient(Scene* s, SceneObject* o);
+ // Scene2d.RemoveGameObject (uninit: inactive); nothing if it isn't in the list.
+diff --git a/source/stage.c b/source/stage.c
+--- a/source/stage.c
++++ b/source/stage.c
+@@ -68,13 +68,19 @@
+ 
+ static int findPriority(const Stage* st, const char* name);
+ 
+-bool stageLoadData(Stage* st, const char* path)
++static bool stageLoadDataAdmittedImpl(Stage* st, const char* path, StageByteAdmission admit,
++                                      void* ctx, size_t* decodedSize)
+ {
+ 	memset(st, 0, sizeof(*st));
+ 	size_t size;
+ 	uint8_t* p = dataReadFile(path, &size);
+ 	if (!p)
+ 		return false;
++	if (admit && !admit(ctx, path, p, size)) {
++		// No Stage alias was installed, and parsing never began.
++		free(p);
++		return false;
++	}
+ 	st->blob = p;
+ 	const TstgHeader* h = st->hdr = (const TstgHeader*)p;
+ 	if (size < sizeof(*h) || h->magic != TSTG_MAGIC || h->version != TSTG_VERSION)
+@@ -116,11 +122,29 @@
+ 	st->actorLayer = findPriority(st, "Default");
+ 	st->shadowLayer = findPriority(st, "BG/Overlay02");
+ 	st->pitLayer = findPriority(st, "PitObjects");
++	if (decodedSize)
++		*decodedSize = size;
+ 	return true;
+ 
+ fail:
+ 	stageFree(st);
+ 	return false;
++}
++
++bool stageLoadDataAdmitted(Stage* st, const char* path, StageByteAdmission admit, void* ctx)
++{
++	return stageLoadDataAdmittedImpl(st, path, admit, ctx, NULL);
++}
++
++bool stageLoadDataAdmittedWithExtent(Stage* st, const char* path, StageByteAdmission admit,
++                                    void* ctx, size_t* decodedSize)
++{
++	return admit && decodedSize && stageLoadDataAdmittedImpl(st, path, admit, ctx, decodedSize);
++}
++
++bool stageLoadData(Stage* st, const char* path)
++{
++	return stageLoadDataAdmitted(st, path, NULL, NULL);
+ }
+ 
+ bool stageLoadGraphics(Stage* st)
+@@ -133,15 +157,35 @@
+ 	return true;
+ }
+ 
+-bool stageLoad(Stage* st, const char* path)
+-{
+-	if (!stageLoadData(st, path))
++static bool stageLoadAdmittedImpl(Stage* st, const char* path, StageByteAdmission admit,
++                                  void* ctx, size_t* decodedSize)
++{
++	size_t size;
++	if (!stageLoadDataAdmittedImpl(st, path, admit, ctx, decodedSize ? &size : NULL))
+ 		return false;
+ 	if (!stageLoadGraphics(st)) {
+ 		stageFree(st);
+ 		return false;
+ 	}
++	if (decodedSize)
++		*decodedSize = size;
+ 	return true;
++}
++
++bool stageLoadAdmitted(Stage* st, const char* path, StageByteAdmission admit, void* ctx)
++{
++	return stageLoadAdmittedImpl(st, path, admit, ctx, NULL);
++}
++
++bool stageLoadAdmittedWithExtent(Stage* st, const char* path, StageByteAdmission admit,
++                                void* ctx, size_t* decodedSize)
++{
++	return admit && decodedSize && stageLoadAdmittedImpl(st, path, admit, ctx, decodedSize);
++}
++
++bool stageLoad(Stage* st, const char* path)
++{
++	return stageLoadAdmitted(st, path, NULL, NULL);
+ }
+ 
+ void stageFreeGraphics(Stage* st)
+diff --git a/source/stage.h b/source/stage.h
+--- a/source/stage.h
++++ b/source/stage.h
+@@ -42,6 +42,18 @@
+ // Lists the .stg files on the SD card (paths relative to the data root), sorted. Scans once.
+ int         stageFindAll(char* const** paths);
+ bool        stageLoad(Stage* st, const char* path);
++// Optional product admission: synchronous read-only bytes from the one
++// actual dataReadFile, before any Stage table/header walk. The callback
++// must not take ownership, mutate the bytes, publish a room, or keep the
++// borrowed pointer. Its caller owns the accepted artifact/room context.
++typedef bool (*StageByteAdmission)(void*, const char*, const uint8_t*, size_t);
++bool        stageLoadAdmitted(Stage*, const char*, StageByteAdmission, void*);
++bool        stageLoadDataAdmitted(Stage*, const char*, StageByteAdmission, void*);
++// Product admission and separate output are required. Only a successful load
++// writes the count of the very allocation Stage now owns. Graphics failure
++// never publishes a count. Caller guards the matching Stage's lifetime.
++bool        stageLoadAdmittedWithExtent(Stage*, const char*, StageByteAdmission, void*, size_t*);
++bool        stageLoadDataAdmittedWithExtent(Stage*, const char*, StageByteAdmission, void*, size_t*);
+ // A stage in two parts (a stage of several rooms keeps every room's data, but only the current room's graphics):
+ // its data (layout, collision, camera path), then its sheets; stageFreeGraphics lets go of the sheets and animation
+ // sets, keeping the data. stageLoad does both.
+diff --git a/source/viewers.h b/source/viewers.h
+--- a/source/viewers.h
++++ b/source/viewers.h
+@@ -29,6 +29,74 @@
+ bool gameRun(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story);
+ bool gameRunParty(C3D_RenderTarget* top, const char* animProject, int palette, int difficulty, GameStory* story,
+                   const TmnxLocalParty* party);
++struct Scene;
++struct SceneObject;
++struct CameraObject;
++/* Product-only. Publish may refuse a completed Level; revoke is idempotent
++ * and runs before disposal or after refusal, including partial startup. */
++typedef struct {
++    bool (*publish)(void*, const void* nativeLevel, const struct Scene* initialScene);
++    void (*revoke)(void*);
++    /* Optional exact room-artifact verifier. The actual decoded Level and
++     * Stage buffers are borrowed for this synchronous preparse visit only.
++     * Verify the unchanged path, admitted room occurrence and exact bytes;
++     * absence must refuse instead of choosing a stock or alternate path. */
++    bool (*admit_stage_room)(void*, const void* decodedLevel, size_t levelBytes,
++        unsigned room, const char* path, const void* stageBytes, size_t stageSize);
++    bool require_stage_room; /* selected product profile must supply its verifier */
++    /* Product choice is from actual committed typed StageData after its
++     * illustration/context handoff, not the stock Stage_01 directory scan.
++     * Return retained exact Stage key; native confirms one exact entry. */
++    bool (*select_stage_path)(void*, const GameStory*, const char**);
++    bool (*select_level_keys)(void*, const char* chosenStage, bool story,
++        char* baseKey, size_t baseCapacity, char* selectedKey, size_t selectedCapacity);
++    bool (*publish_adopted)(void*, const void* nativeLevel, const struct Scene*,
++        const void* adoptedBytes, size_t adoptedSize);
++    /* Synchronous product preparation after the real Stage and Scene are
++     * adopted, before levelLoad resolves actor references or runs Reset.
++     * Native Stage and Scene are borrowed on this load attempt; decoded
++     * Level bytes are not a native Level yet. Revoke staged state on failure. */
++    bool (*prepare_adopted_room)(void*, const void* decodedLevel, size_t levelBytes,
++        unsigned room, const char* actualStagePath, const void* nativeStage, size_t actualStageBytes,
++        struct Scene* roomScene);
++    /* Genuine native product settings/data/resource owners before the
++     * first factory. Missing original art/audio/typed services refuse;
++     * never preload fixed legacy TMNT paths to make this pass. */
++    bool (*prepare_product_resources)(void*, void* nativeLevel, struct Scene*);
++    /* Stage01 only: join the original emitted camera row to its real
++     * initialized native actor. Callback installs the original Reset op
++     * while the owning scene is live, and observes the retained row.
++     * Inputs are the actual Level, object index, exact native LvlObject
++     * pointer, native Scene, and camera. No path/name-only inference. */
++    bool (*admit_camera_actor)(void*, void* nativeLevel, unsigned room,
++        unsigned emittedObjectIndex, const void* nativeRow,
++        struct Scene*, struct CameraObject*);
++    /* Receipt from the existing exact factory append, for every concrete
++     * placed actor except the separately admitted camera. The actual
++     * native actor must already be attached to its real Scene once.
++     * The provider joins exact authored type and emitted row, not name. */
++    bool (*admit_factory_actor)(void*, void* nativeLevel, unsigned room,
++        unsigned emittedObjectIndex, const void* nativeRow,
++        struct Scene*, struct SceneObject*);
++    /* Reached unsupported native row only: true means the real
++     * product typed actor was constructed and appended once at this
++     * original position. No native WaveProxy fallback on product rows. */
++    bool (*construct_original_actor)(void*, void* nativeLevel, unsigned room,
++        unsigned emittedObjectIndex, const void* nativeRow,
++        struct Scene*, struct SceneObject** actual);
++    /* Exact native factory/pool completion, before sequencer/cast/reset
++     * consumers; bind the original typed actor identities here. Must
++     * refuse any unsupported real dependency before it can be read. */
++    bool (*prepare_level_actors)(void*, void* nativeLevel, struct Scene*, unsigned roomCount);
++    /* Execute the actual single-room original Story Scene.Init/Reset,
++     * Stage.Reset/focus and associated typed resolutions. No second
++     * stock Scene.Reset, stock Resolve/Reset, or replay on return.
++     * Provider must preserve original lifecycle; not supplied by hook. */
++    bool (*run_original_room_lifecycle)(void*, void* nativeLevel, struct Scene*);
++} GameRunProductLevelHooks;
++bool gameRunPartyWithLevelAdmission(C3D_RenderTarget*, const char*, int, int, GameStory*,
++    const TmnxLocalParty*, bool (*)(void*, const char*, const void*, size_t), void*,
++    const GameRunProductLevelHooks*);
+ // The How To Play (GameSettings.GameContextHowToPlay: its scene with its HowToPlay HUD) on that difficulty, story
+ // mode's (every sequence) or the arcade's, until its sequences are over or it's skipped (START held a second), then a
+ // second's black with the music fading out (Exit's switch to the character select). False if the app is closing.

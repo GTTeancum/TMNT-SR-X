@@ -20,21 +20,33 @@ static bool count(MarvelCookedReader *r,size_t max,size_t *n)
     *n=(size_t)value;
     return true;
 }
-static bool header(MarvelCookedReader *r,int32_t *type,bool *flag,MarvelCookedBytes *name)
+/* Original BaseInputActionReadWriter.Read (MethodDef #2317):
+ * ActionType i32, AlternateActionName string, Name string. The empty
+ * alternate name happens to be a zero byte in the retail Player set, but
+ * it is NOT a Boolean and valid nonempty names must be retained. */
+static bool header(MarvelCookedReader *r,int32_t *type,MarvelCookedBytes *alternate,MarvelCookedBytes *name)
 {
-    return marvel_cooked_i32(r,type)&&(*type==0||*type==1)&&
-        marvel_cooked_flag(r,flag)&&marvel_cooked_string(r,name)&&name->size;
+    return marvel_cooked_i32(r,type)&&
+        marvel_cooked_string(r,alternate)&&marvel_cooked_string(r,name)&&name->size;
 }
 static bool data(MarvelCookedReader *r,MarvelCookedPlayerInputData *out)
 {
     if (!tag(r,TAG("InputData"))) return false;
     MarvelCookedReader body={0};
     if (!marvel_cooked_read_bytes(r,34,&body.bytes)) return false;
-    body.at=4;
-    float threshold;
-    if (!marvel_cooked_f32(&body,&threshold)||!isfinite(threshold)||
-        threshold<0.f||threshold>1.f) return false;
-    *out=(MarvelCookedPlayerInputData){.body=body.bytes,.deadzone=threshold};
+    MarvelCookedPlayerInputData d={.body=body.bytes};
+    if (!marvel_cooked_i32(&body,&d.combo_group_index)||
+        !marvel_cooked_f32(&body,&d.deadzone)||!isfinite(d.deadzone)||
+        !marvel_cooked_i32(&body,&d.default_axis_left_joycon)||
+        !marvel_cooked_i32(&body,&d.default_axis_right_joycon)||
+        !marvel_cooked_i32(&body,&d.default_button_left_joycon)||
+        !marvel_cooked_i32(&body,&d.default_button_right_joycon)||
+        !marvel_cooked_i32(&body,&d.input_id)||
+        !marvel_cooked_flag(&body,&d.smooth)||
+        !marvel_cooked_i32(&body,&d.input_source)||
+        !marvel_cooked_flag(&body,&d.swap_a_and_b)||body.at!=body.bytes.size)
+        return false;
+    *out=d;
     return true;
 }
 static bool action_index(const MarvelCookedPlayerInputCatalog *c,MarvelCookedBytes name,size_t *out)
@@ -53,7 +65,7 @@ static bool parse(MarvelCookedReader *r,MarvelCookedPlayerInputCatalog *c)
     for (size_t i=0;i<actions;++i) {
         MarvelCookedPlayerInputAction a={0};
         size_t duplicate;
-        if (!tag(r,TAG("InputAction"))||!header(r,&a.type_value,&a.flag_value,&a.name)||
+        if (!tag(r,TAG("InputAction"))||!header(r,&a.type_value,&a.alternate_action_name,&a.name)||
             action_index(c,a.name,&duplicate)||
             !count(r,c->input_capacity-c->input_count,&a.input_count)) return false;
         a.first_input=c->input_count;
@@ -66,7 +78,7 @@ static bool parse(MarvelCookedReader *r,MarvelCookedPlayerInputCatalog *c)
         MarvelCookedPlayerInputDirection d={0};
         size_t n,unused;
         if (!tag(r,TAG("InputDirectionAction"))||
-            !header(r,&d.type_value,&d.flag_value,&d.name)||
+            !header(r,&d.type_value,&d.alternate_action_name,&d.name)||
             action_index(c,d.name,&unused)||!count(r,4,&n)||n!=4) return false;
         for (size_t j=0;j<c->direction_count;++j)
             if (same(c->directions[j].name,d.name)) return false;
