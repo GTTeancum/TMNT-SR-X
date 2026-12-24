@@ -119,7 +119,7 @@ bool marvel_original_audio_init_owns(void*u)
 {
     MarvelOriginalAudioInitOwner*o=u;
     return endpoint(o)&&o->initialized&&!o->initializing&&o->created==2790&&o->sfx==2746&&o->music==44&&o->callbacks==2746&&
-      o->settings_rows==2709&&o->bank_visits==3&&o->global_count==8&&o->parameter_rows==180&&o->initial_volume_writes==3;
+      o->settings_rows==2709&&o->settings_writes==2700&&o->bank_visits==3&&o->global_count==8&&o->parameter_rows==180&&o->initial_volume_writes==3;
 }
 bool marvel_original_audio_init_read_volumes(void*u,MarvelOriginalAudioVolumes*out)
 {

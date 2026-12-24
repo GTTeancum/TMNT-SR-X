@@ -55,6 +55,10 @@ def budget(a):
     p=geometry(primary);q=geometry(aux);r=geometry(strict)
     minimum=owner_bytes+master+p[0]+p[2]+p[3]+q[0]+q[2]+q[3]+r[0]+r[1]+r[2]+r[3]+rocket+hit+96*(pfx+ptr)
     print('Logical source owner/native metadata+small strict global art/96 expected physical ParticleFX storage',minimum,'B (excludes 60 Player class bodies, global font/Loc/other allocations)')
+    names=[k.split('/')[2] for k in primary]
+    body_source=sum(len(zlib.decompress((a.original/'Actor2d/Player'/(name+'.zpbn')).read_bytes(),-15)) for name in names)
+    ci_source=sum(len(zlib.decompress((a.original/'Characters'/(name+'.zpbn')).read_bytes(),-15)) for name in names)
+    print('Actual retained original body payload',body_source,'B; independent CharacterInfo source',ci_source,'B')
     print('Never eager all primary hero textures',p[1],'B; authentic source pool min4×15 physical bodies independently required.')
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
