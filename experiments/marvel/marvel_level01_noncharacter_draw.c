@@ -49,7 +49,7 @@ static const char*priority(const Stage*s,MarvelCookedBytes k)
     for(size_t i=0;i<s->hdr->priorityCount;i++){
         const char*n=marvel_draw_native_string(s,s->priorities[i].name);
         if(!n)return NULL;
-        if(marvel_cooked_string_equals(k,n)){if(found||s->priorities[i].background)return NULL;found=n;}
+        if(marvel_cooked_string_equals(k,n)){if(found)return NULL;found=n;}
     }
     return found;
 }

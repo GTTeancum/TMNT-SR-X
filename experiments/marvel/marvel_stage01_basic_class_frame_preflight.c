@@ -486,7 +486,16 @@ static bool other_draw(void*u,const Scene*scene,const SceneObject*b,StageActor*o
           bool draw=false;if(!cap||!marvel_level01_class_hero_draw_row(&s->hero.spawn,&s->in->stage->stage,scene,b,&s->hero_draw,out,&draw,&s->record->joint_hero_draw))return false;*written=draw?1:0;return true;
       }
 #endif
-      if(r->external_owner!=&s->newspapers.spawn)return false;
+      if(r->external_owner!=&s->newspapers.spawn){
+#if defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD) && defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD)
+          const MarvelLevel01JointHeroClassInput*j=s->in->joint;const MarvelParticleFXNative*p=NULL;
+          if(j&&j->prepare_actual_full_draw&&s->record->original_layer_visibility.completed&&b->kind==OBJ_PARTICLEFX&&
+             j->read_actual_dynamic_particle&&j->read_actual_dynamic_particle(j->ctx,b,&p)&&p&&&p->native.obj==b&&pending_empty(p,scene)){
+             s->record->pfx_empty_draw++;return true;
+          }
+#endif
+          return false;
+      }
       for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;i++){const MarvelStage01NewspaperMember*m=s->newspapers.spawn.members+i;
         if(m->particle&&b==&m->particle->native.obj&&m->spawn_complete&&m->member_id==r->member_id&&pending_empty(m->particle,scene)){s->record->pfx_empty_draw++;return true;}}
       return false;
@@ -542,7 +551,8 @@ static bool prepare(Scope*s)
            (!!x->include_emitted!=!!x->included_count)||!j->prepare_actual_classes||!j->finish_actual_classes||
            (!j->lifecycle_only&&!j->collect_actual_extra_draw)||
            (!!j->animation_can!=!!j->animation_deliver)||
-           (j->prepare_actual_dynamic&&(!j->verify_actual_dynamic||!j->read_actual_dynamic_guid||!j->lifecycle_only))||
+           (j->prepare_actual_dynamic&&(!j->verify_actual_dynamic||!j->read_actual_dynamic_guid||(!j->lifecycle_only&&!j->prepare_actual_full_draw)))||
+           (j->prepare_actual_full_draw&&(j->lifecycle_only||!j->run_original_layer_visibility||!j->draw_actual_camera_world||!j->collect_actual_extra_draw))||
            (!j->prepare_actual_dynamic&&(j->verify_actual_dynamic||j->read_actual_dynamic_guid||j->animation_can))||
            (j->run_original_layer_visibility&&(!j->post_reset_actual_classes||!j->owns_original_full_post_reset||!j->read_actual_dynamic_particle))||
 #if !defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) || !defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD) || !defined(MARVEL_AUTHORED_TEXTURE_INIT_BUILD)
@@ -580,6 +590,12 @@ static bool prepare(Scope*s)
          * Bounded one-row per actual selected class projection. Future
          * multi-pass source renderer must explicitly satisfy capacity. */
         size_t actor_rows=s->expected_classes+(j->attach_hero?2u:1u);
+        if(j->prepare_actual_full_draw){
+            /* Source full bounded physical identity count, plus actual
+             * nine Pickup flash source passes, no synthetic actors. */
+            if(s->expected_classes!=412)return trouble(s,"full draw source authored count");
+            actor_rows=432u+9u;
+        }
         if(!j->lifecycle_only&&actor_rows>s->draw_capacity){
             s->extra_draw_rows=calloc(actor_rows,sizeof *s->extra_draw_rows);
             if(!s->extra_draw_rows)return trouble(s,"actual selected source render row storage");
@@ -690,6 +706,14 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
         const MarvelLevel01JointHeroClassInput*j=i->joint;
         out->selected_extra=s->batch.selected_extra+s->batch.cameras+s->batch.camblocks;
         if(!j->finish_actual_classes(j->ctx,&s->local))goto fail;
+#if defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD)
+        if(j->prepare_actual_full_draw&&(!out->original_layer_visibility.completed||
+           !j->prepare_actual_full_draw(j->ctx,&s->local,&out->original_layer_visibility))){
+            trouble(s,"full source draw actual visibility/material owner");goto fail;
+        }
+#else
+        if(j->prepare_actual_full_draw)goto fail;
+#endif
         out->detached_source_clone_capacity=s->detached_source_clone_capacity;
         if(j->attach_hero){
             MarvelLevel01JointHeroAttachReceipt receipt={j->hero_assets,j->canonical_character,j->actual_template,

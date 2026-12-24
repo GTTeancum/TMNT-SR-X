@@ -60,7 +60,7 @@ typedef struct {
     Rect source_zone;
     bool visible,audible,computed;
 } MarvelLevel01SourceTextureVisibility;
-typedef struct {
+typedef struct MarvelLevel01FullVisibilityRecord {
     size_t authored_physical,authored_textures,dynamic,visited,updated,
         skipped_inactive,skipped_source_virtual,visible,audible;
     size_t last_source_ordinal,last_physical_index;

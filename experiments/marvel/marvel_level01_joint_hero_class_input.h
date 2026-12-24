@@ -9,6 +9,7 @@
 #include "marvel_level01_class_renderer_lease.h"
 #include "marvel_source_identity_time.h"
 typedef struct MarvelClassHeroPeerGuidOps MarvelClassHeroPeerGuidOps;
+typedef struct MarvelLevel01FullVisibilityRecord MarvelLevel01FullVisibilityRecord;
 typedef struct MarvelLevel01JointHeroAttachReceipt {
     MarvelStage01BodyOwner *assets;
     uint64_t canonical_character,actual_template;
@@ -55,6 +56,9 @@ typedef struct {
     bool (*owns_original_full_post_reset)(void*,const MarvelStage01ClassLocalScope*);
     bool (*read_actual_dynamic_particle)(void*,const SceneObject*,const MarvelParticleFXNative**);
     bool (*finish_actual_classes)(void*,MarvelStage01ClassLocalScope*); /* actual source owner reached proof; no omitted PostReset fallback */
+    /* Actual full source render owner only after complete original class
+     * scope + visibility receipt, retained until physical GPU frame ends. */
+    bool (*prepare_actual_full_draw)(void*,MarvelStage01ClassLocalScope*,const MarvelLevel01FullVisibilityRecord*);
     bool (*collect_actual_extra_draw)(void*,const MarvelStage01ClassLocalScope*,const SceneObject*,StageActor*,size_t,size_t*);
     /* Actual late source camera/peer/PlayerManager lease after original
      * Camera.Reset and complete same source selected class lifecycle.
