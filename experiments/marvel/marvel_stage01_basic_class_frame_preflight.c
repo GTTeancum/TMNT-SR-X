@@ -369,9 +369,13 @@ static bool before_original_reset(void*u,const MarvelStage01ClassAdmissionProof*
 {
     Scope*s=u;
 #if defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD)
-    if(s&&s->in->joint&&s->in->joint->run_original_layer_visibility)
-        return marvel_level01_texture_reset_before_physical(&s->texture_reset,&s->local,s->in->visual,p,b)||
-           trouble(s,"actual reverse source Texture/physical set_Scene and Reset");
+    if(s&&s->in->joint&&s->in->joint->run_original_layer_visibility){
+        bool ok=marvel_level01_texture_reset_before_physical(&s->texture_reset,&s->local,s->in->visual,p,b);
+        s->record->original_physical_refreshes=s->texture_reset.physical_refreshes;
+        s->record->original_static_texture_resets=s->texture_reset.count;
+        s->record->original_static_texture_invalidations=s->texture_reset.invalidated_count;
+        return ok||trouble(s,"actual reverse source Texture/physical set_Scene and Reset");
+    }
 #endif
     return (s&&marvel_stage01_class_local_scope_refresh_before_reset(&s->local,p,b))||
        trouble(s,"actual source authored set_Scene before reverse Reset");
@@ -380,9 +384,13 @@ static bool after_original_reset(void*u,const MarvelStage01ClassAdmissionProof*p
 {
 #if defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD)
     Scope*s=u;
-    if(s&&s->in->joint&&s->in->joint->run_original_layer_visibility)
-        return marvel_level01_texture_reset_finish(&s->texture_reset,&s->local,s->in->visual,p)||
-           trouble(s,"actual trailing reverse source Texture.Reset");
+    if(s&&s->in->joint&&s->in->joint->run_original_layer_visibility){
+        bool ok=marvel_level01_texture_reset_finish(&s->texture_reset,&s->local,s->in->visual,p);
+        s->record->original_physical_refreshes=s->texture_reset.physical_refreshes;
+        s->record->original_static_texture_resets=s->texture_reset.count;
+        s->record->original_static_texture_invalidations=s->texture_reset.invalidated_count;
+        return ok||trouble(s,"actual trailing reverse source Texture.Reset");
+    }
 #else
     (void)u;(void)p;
 #endif

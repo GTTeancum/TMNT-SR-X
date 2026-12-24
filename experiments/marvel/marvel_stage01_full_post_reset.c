@@ -61,6 +61,17 @@ static bool authority(void*u,const SceneObject*b,bool*out)
      * disconnected source scope. */
     *out=true;return true;
 }
+/* Source PostReset is reverse saveable order, not a topological wave
+ * order. Some real CameraBlockTrigger groups contain authored Enemy/
+ * Shield members at EARLIER source ordinals whose own PostReset has
+ * not yet been called. All physical virtual Reset visits completed
+ * before the reverse source PostReset pass begins. Require that exact
+ * current source order, not premature subtype PostReset. */
+static bool character_wave_visit(const MarvelStage01FullPostResetOwner*o,const MarvelStage01LiveCharacter*a)
+{
+    return o&&a&&a->join&&a->reset_done&&a->join->source_ordinal!=o->receipt.source_ordinal&&
+        a->post_reset_done==(a->join->source_ordinal>o->receipt.source_ordinal);
+}
 static bool active(void*u,SceneObject*b,bool v)
 {
     MarvelStage01FullPostResetOwner*o=u;const MarvelStage01SourceRegistryRow*r=NULL;
@@ -69,7 +80,7 @@ static bool active(void*u,SceneObject*b,bool v)
       if(!marvel_stage01_class_cinematic_set_active(&o->room->camera.cinematics,b,v))return false;
     }else{
       MarvelStage01LiveCharacter*a=character(o,b);
-      if(!a||!a->post_reset_done||!marvel_stage01_common_actor_set_active(&a->base,v))return false;
+      if(!character_wave_visit(o,a)||!marvel_stage01_common_actor_set_active(&a->base,v))return false;
     }
     if(b->active!=v)return false;++o->receipt.active_writes;return true;
 }
@@ -83,12 +94,12 @@ static bool message(void*u,SceneObject*from,SceneObject*to,int32_t id)
       if(!marvel_stage01_class_cinematic_message35(&o->room->camera.cinematics,to,id))return false;
       ++o->receipt.cinematic_messages;break;
     case MARVEL_COOKED_STAGE_ENEMY:case MARVEL_COOKED_STAGE_ENEMY_RUSHER:case MARVEL_COOKED_STAGE_TROOPER_SHIELD:case MARVEL_COOKED_STAGE_BEETLE:{
-      MarvelStage01LiveCharacter*a=character(o,to);if(!a||!a->post_reset_done)return false;
+      MarvelStage01LiveCharacter*a=character(o,to);if(!character_wave_visit(o,a))return false;
       /* Exact source Enemy/Character/Rusher/Shield/Boss/Beetle chain
        * has no message35 handler; direct initialized receiver no-op. */
       ++o->receipt.enemy_messages;break;}
     case MARVEL_COOKED_STAGE_BREAKABLE:case MARVEL_COOKED_STAGE_CUBE_BREAKABLE:{
-      MarvelStage01LiveCharacter*a=character(o,to);if(!a||!a->post_reset_done)return false;
+      MarvelStage01LiveCharacter*a=character(o,to);if(!character_wave_visit(o,a))return false;
       /* Exact Breakable.ProcessMessage # source only 11/36 after base
        * Character; CubeBreakable inherits. Message35 is actual no-op. */
       ++o->receipt.breakable_messages;break;}

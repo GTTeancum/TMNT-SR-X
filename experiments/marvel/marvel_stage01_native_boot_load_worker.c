@@ -5,19 +5,21 @@ static bool fail(MarvelStage01NativeBootLoadWorker*w){if(w)w->failed=true;return
 static int load(void*ctx){
     MarvelStage01NativeBootLoadWorker*w=ctx;
     uint64_t id=0;const MarvelStage01NativeBootLoadOps*o=w->ops;
-    bool ok=o&&w->worker&&w->request.ticket&&o->owns_actual_request(o->ctx,&w->request)&&
+    bool ok=o&&w->worker_tls&&!SDL_TLSSet(w->worker_tls,w,NULL)&&w->worker&&w->request.ticket&&o->owns_actual_request(o->ctx,&w->request)&&
         o->load_original_context(o->ctx,&w->request,w->worker,&id)&&id&&id!=w->request.source_context&&
         o->owns_actual_registered(o->ctx,w->request.target,id,w->request.ticket);
     /* Single publication from actual native worker. SDL atomic barrier +
      * SDL_WaitThread on main before reading actual ContextInfo identity. */
     w->actual_context=ok?id:0;
+    if(w->worker_tls)SDL_TLSSet(w->worker_tls,NULL,NULL);
     SDL_AtomicSet(&w->status,ok?2:3);return ok?0:1;
 }
 bool marvel_stage01_native_boot_load_prepare(MarvelStage01NativeBootLoadWorker*w,
     const MarvelStage01NativeBootLoadOps*o,uint64_t*serial){
     if(!w||w->prepared||w->failed||!o||!serial||!o->owns_actual_request||
        !o->load_original_context||!o->owns_actual_registered||!o->tick_cutscene_finished)return false;
-    *w=(MarvelStage01NativeBootLoadWorker){.ops=o,.serial=serial,.prepared=true};
+    SDL_TLSID tls=SDL_TLSCreate();if(!tls)return false;
+    *w=(MarvelStage01NativeBootLoadWorker){.ops=o,.serial=serial,.worker_tls=tls,.prepared=true};
     SDL_AtomicSet(&w->status,0);return true;
 }
 bool marvel_stage01_native_boot_load_begin(void*ctx,const MarvelBootContextRequest*q,uint64_t*out){
@@ -55,6 +57,14 @@ bool marvel_stage01_native_boot_load_observe(void*ctx,uint64_t id,MarvelBootCont
     }
     *out=(MarvelBootContextLoadObservation){.worker=id,.actual_context=w->actual_context,.stopped=true,
         .source_tick_cutscene_finished=w->finished};return true;
+}
+bool marvel_stage01_native_boot_load_on_worker(void*u,uint64_t id,const MarvelBootContextRequest*q){
+    MarvelStage01NativeBootLoadWorker*w=u;
+    /* TLS comparison first: main thread cannot read concurrent worker
+     * mutable source state or impersonate actual worker execution. */
+    return w&&w->worker_tls&&SDL_TLSGet(w->worker_tls)==w&&SDL_AtomicGet(&w->status)==1&&
+        w->prepared&&!w->failed&&id&&id==w->worker&&q&&q->ticket==w->request.ticket&&
+        q->target==w->request.target&&q->source_context==w->request.source_context;
 }
 bool marvel_stage01_native_boot_load_release(MarvelStage01NativeBootLoadWorker*w){
     if(!w||!w->prepared||w->thread||(w->worker&&!w->joined))return false;

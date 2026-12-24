@@ -12,13 +12,17 @@ static MarvelAttackFXRuntimeBody *body_from_base(MarvelAttackFXRuntime*o,const M
  for(size_t i=0;i<MARVEL_ATTACK_FX_ASSET_COUNT;i++)for(size_t j=0;j<16;j++)if(&o->body[i][j].base==b)return &o->body[i][j];
  return NULL;
 }
+/* Pure local physical/source-sidecar join. Actual shared immutable
+ * resource live proof is an additional obligation, not replaced here. */
+static bool owns_base_subject(const MarvelAttackFXRuntime*o,const MarvelAttackFXRuntimeBody*x,const MarvelStage01NativeAnimatedBase*b){
+ return o&&o->prepared&&!o->failed&&x&&b==&x->base&&x->fx&&x->source_bound&&x->resource&&
+   b->object==&x->fx->obj&&b->animator==&x->fx->anim&&b->input==&x->input&&b->ops==&o->animated_ops&&
+   x->input.source_descriptor==x->resource->input&&x->input.anim_data==x->resource->native_anim&&
+   x->input.source_generation==x->resource->source_owner&&x->input.source_lease==x->resource->retained_lease;
+}
 static bool owns_base(void*u,const MarvelStage01NativeAnimatedBase*b){
  MarvelAttackFXRuntime*o=u;MarvelAttackFXRuntimeBody*x=body_from_base(o,b);
- return o->prepared&&!o->failed&&x&&x->fx&&x->source_bound&&x->resource&&
-   b->object==&x->fx->obj&&b->animator==&x->fx->anim&&b->input==&x->input&&
-   x->input.source_descriptor==x->resource->input&&x->input.anim_data==x->resource->native_anim&&
-   x->input.source_generation==x->resource->source_owner&&x->input.source_lease==x->resource->retained_lease&&
-   marvel_attack_fx_assets_owns_resource(&o->assets,x->resource);
+ return owns_base_subject(o,x,b)&&marvel_attack_fx_assets_owns_resource(&o->assets,x->resource);
 }
 static bool name_index(const AnimSet*s){
  if(!s||!s->hdr||!s->anims)return false;
@@ -120,14 +124,31 @@ static bool register_pool(void*u,const MarvelStage01AttackFXPool*p,uint64_t*g){
 }
 static bool registered(void*u,const MarvelStage01AttackFXPool*p){
  MarvelAttackFXRuntime*o=u;
- if(!p||o->failed)return false;
+ if(!p||!o||o->failed||!o->prepared||!p->bodies||!p->members||
+    p->allocated_count<1||p->allocated_count>16||p->native_pool.count!=p->allocated_count||
+    p->native_pool.objects!=p->members)return false;
  for(size_t i=0;i<o->registered_count;i++)if(o->registered[i]==p&&o->registered_generation[i]==p->pool_generation){
-  for(size_t j=0;j<(size_t)p->allocated_count;j++){
-    MarvelAttackFXRuntimeBody*b=&o->body[i][j];
-    if(!b->base.initialized||!marvel_stage01_native_animated_is_live(&b->base)||
-      b->fx!=p->bodies+j||b->fx->anim.marvelMessages!=&b->base.typed_messages)return false;
+  const uint64_t generation=p->pool_generation;
+  const int32_t count=p->allocated_count;
+  const FX*bodies=p->bodies;SceneObject**members=p->members;
+  const MarvelStage01AttackFXPoolResource*r=&p->resource;
+  /* One actual synchronous same-resource proof visit. Every body still
+   * gets its independently exact physical Init/sidecar/allocation proof;
+   * the SAME actual shared source/native backing is proved before and
+   * after the visit, not repeatedly hashed/decoded 16 times. Public
+   * individual owns_base above retains its original full live proof. */
+  if(!marvel_attack_fx_assets_owns_resource(&o->assets,r))return false;
+  for(size_t j=0;j<(size_t)count;j++){
+    const MarvelAttackFXRuntimeBody*b=&o->body[i][j];const FX*x=bodies+j;
+    if(b->resource!=r||b->fx!=x||members[j]!=&x->obj||!x->obj.initialized||!x->obj.pooled||
+       x->obj.kind!=OBJ_FX||x->anim.set!=r->native_anim||!b->base.bound||!b->base.initialized||b->base.failed||
+       !b->input.allocation_generation||!b->input.source_descriptor||!b->input.source_generation||!b->input.source_lease||
+       !b->input.anim_data||!owns_base_subject(o,b,&b->base)||x->anim.marvelMessages!=&b->base.typed_messages)return false;
+    for(size_t k=0;k<j;k++)if(o->body[i][k].input.allocation_generation==b->input.allocation_generation)return false;
   }
-  return true;
+  return marvel_attack_fx_assets_owns_resource(&o->assets,r)&&
+    !o->failed&&o->registered[i]==p&&o->registered_generation[i]==generation&&p->pool_generation==generation&&
+    p->allocated_count==count&&p->native_pool.count==count&&p->bodies==bodies&&p->members==members&&p->native_pool.objects==members;
  }
  return false;
 }

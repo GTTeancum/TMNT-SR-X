@@ -100,12 +100,13 @@ static bool native_proof(void*u,const MarvelStage01BodyNativeResourceView*v){
 }
 static bool complete(void*u,const MarvelStage01BodyInput*d,const MarvelStage01BodyGlobals*g,const MarvelStage01BodyDependency*deps,size_t count,uint64_t lease){
  MarvelStage01BodyOwnerSlot*s=u;MarvelStage01BodyGlobals current;
- if(!owns_original(s,d)||!get_globals_subject(s,d,&current)||!g||!deps||!count||lease!=s->lease_id||
-    g->game_settings_owner!=current.game_settings_owner||g->effective_shadow_type!=current.effective_shadow_type||
-    !eq(g->special_hud_key,current.special_hud_key))return false;
+ if(!s||!s->owner)return false;
  const size_t rows=s->registry.count;
  const uint64_t revision=s->registry.revision;
  const MarvelSourcePlayerManager*players=s->owner->players;
+ if(!owns_original(s,d)||!get_globals_subject(s,d,&current)||!g||!deps||!count||lease!=s->lease_id||
+    g->game_settings_owner!=current.game_settings_owner||g->effective_shadow_type!=current.effective_shadow_type||
+    !eq(g->special_hud_key,current.special_hud_key))return false;
  for(size_t i=0;i<rows;i++){
   const MarvelStage01BodyNativeResourceView*v=s->rows+i;if(!native_proof_subject(s,v))return false;
   bool present=false;

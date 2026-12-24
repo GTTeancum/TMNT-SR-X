@@ -27,6 +27,36 @@ static MarvelStage01SourceRegistryRow *find(const MarvelStage01SourceRegistry*r,
     for(size_t i=0;i<r->count;++i)if(eq(r->rows[i].id,id))return r->rows+i;
     return NULL;
 }
+/* Source-authenticated native row ordinal: exact retained TLVL allocation,
+ * non-interior aligned native record, no inferred actor index. */
+static bool class_row_index(const MarvelStage01SourceRegistry*r,const MarvelStage01SourceRegistryRow*v,size_t*out)
+{
+    if(!r||!r->class_proof||!r->class_proof->profile.header||!v||!v->native_row||!out)return false;
+    const LvlObject*base=(const LvlObject*)((const uint8_t*)r->class_proof->profile.header+r->class_proof->profile.header->objectsOffset);
+    const uintptr_t lo=(uintptr_t)base,x=(uintptr_t)v->native_row;
+    if(x<lo||x-lo>=412u*sizeof(*base)||(x-lo)%sizeof(*base))return false;
+    *out=(size_t)((x-lo)/sizeof(*base));return true;
+}
+static bool class_member_at(const MarvelStage01SourceRegistry*r,const MarvelStage01SourceRegistryRow*v,
+    const SceneObject*actual,size_t i)
+{
+    if(!r||!r->class_proof||!v||!actual||i>=412||v->body!=actual||
+       !v->registration_generation||v->registration_generation!=r->generation||
+       v->texture||v->pending||v->external||v->pooled||!v->member_id)return false;
+    const MarvelStage01ActorJoin*j=r->room->plan->joins+i;
+    const LvlObject*exact=(const LvlObject*)((const uint8_t*)r->class_proof->profile.header+r->class_proof->profile.header->objectsOffset)+i;
+    if(j->source_ordinal>=r->room->plan->catalog->object_count||
+       v->source!=r->room->plan->catalog->objects+j->source_ordinal||!eq(j->source_guid,v->id)||
+       r->room->storage.receipts[i].actor_id!=v->member_id)return false;
+    return v->native_row==exact&&r->class_proof->receipts[i].admitted_row==exact&&
+       r->class_proof->receipts[i].actor_id==v->member_id&&
+       actual->kind==j->native_kind&&!actual->pooled&&!actual->transient&&actual->name&&
+       marvel_cooked_string_equals(v->source->common.name,actual->name)&&exact->startActive==v->source->common.starts_active&&
+       exact->pos[0]==v->source->common.x&&exact->pos[1]==v->source->common.y&&exact->pos[2]==v->source->common.z&&
+       actual->startActive==v->source_start_active&&
+       actual->initialPos.x==v->source_initial_position.x&&actual->initialPos.y==v->source_initial_position.y&&
+       actual->initialPos.z==v->source_initial_position.z;
+}
 static bool member(const MarvelStage01SourceRegistry*r,const MarvelStage01SourceRegistryRow*v)
 {
     if(!v||!v->registration_generation||v->registration_generation!=r->generation||v->texture||v->pending||!v->body||!v->member_id)return false;
@@ -34,20 +64,10 @@ static bool member(const MarvelStage01SourceRegistry*r,const MarvelStage01Source
     if(!marvel_scene_identity_resolve(&r->room->identities,v->member_id,&actual)||actual!=v->body)return false;
     if(v->external)return v->external_owner&&v->owns_external&&v->owns_external(v->external_owner,actual,v->id,v->member_id);
     if(v->pooled)return actual->pooled&&actual->transient;
-    size_t count=r->class_proof?412:r->room->receipt_count;
-    for(size_t i=0;i<count;++i)if(r->room->storage.receipts[i].actor_id==v->member_id){
+    if(r->class_proof){size_t i;return class_row_index(r,v,&i)&&class_member_at(r,v,actual,i);}
+    for(size_t i=0;i<r->room->receipt_count;++i)if(r->room->storage.receipts[i].actor_id==v->member_id){
         const MarvelStage01ActorJoin*j=r->room->plan->joins+i;
         if(v->source!=r->room->plan->catalog->objects+j->source_ordinal||!eq(j->source_guid,v->id))return false;
-        if(r->class_proof){
-            const LvlObject*exact=(const LvlObject*)((const uint8_t*)r->class_proof->profile.header+r->class_proof->profile.header->objectsOffset)+i;
-            return v->native_row==exact&&r->class_proof->receipts[i].admitted_row==exact&&
-               actual->kind==j->native_kind&&!actual->pooled&&!actual->transient&&actual->name&&
-               marvel_cooked_string_equals(v->source->common.name,actual->name)&&exact->startActive==v->source->common.starts_active&&
-               exact->pos[0]==v->source->common.x&&exact->pos[1]==v->source->common.y&&exact->pos[2]==v->source->common.z&&
-               actual->startActive==v->source_start_active&&
-               actual->initialPos.x==v->source_initial_position.x&&actual->initialPos.y==v->source_initial_position.y&&
-               actual->initialPos.z==v->source_initial_position.z;
-        }
         return marvel_stage01_room_verify_actor_join(r->room,r->room->scene,i,v->native_row,actual);
     }
     return false;
@@ -223,27 +243,77 @@ bool marvel_stage01_source_registry_ready(const MarvelStage01SourceRegistry*r)
     return true;
 }
 
+/* Validate one exact native membership snapshot, then each authored slot
+ * against that same native authority in one synchronous read. No retained
+ * positive cache; dynamic/external owner callbacks keep complete individual
+ * proof; full native membership is checked again after those callbacks. */
+static bool class_native_slot(const MarvelStage01SourceRegistry*r,const MarvelStage01SourceRegistryRow*v,
+    size_t native_index,size_t emitted)
+{
+    const Scene*s=r->room->scene;const SceneNativeMembership*m=s->nativeMembership;
+    const MarvelSceneIdentityOwner*o=&r->room->identities;
+    const uint32_t slot=(uint32_t)v->member_id;
+    if(!m||m->fault||m->scene!=s||o->scene!=s||o->ctx!=m||o->read_lifetime!=sceneNativeMembershipRead||
+       !slot||!o->slots||slot>o->capacity||native_index>=m->count||
+       native_index>=(size_t)s->objectCount||s->objects[native_index]!=v->body||m->rows[native_index].body!=v->body)
+        return false;
+    const MarvelSceneIdentitySlot*x=o->slots+slot-1;
+    return x->id==v->member_id&&x->body==v->body&&x->owner_lifetime&&
+        x->owner_lifetime==m->rows[native_index].incarnation&&v->body->index==(int)native_index&&
+        class_member_at(r,v,v->body,emitted);
+}
 bool marvel_stage01_source_registry_class_ready(const MarvelStage01SourceRegistry*r)
 {
-    if(!live(r)||!r->class_proof||!r->generation)return false;
+    if(!live(r)||!r->class_proof||!r->generation||r->count>r->capacity)return false;
     const MarvelStage01ClassAdmissionProof*p=r->class_proof;
-    size_t actual=0,texture=0;
-    for(size_t i=0;i<412;++i)if(p->receipts[i].actor_id){
-        const MarvelStage01ActorJoin*j=p->joins+i;const MarvelStage01SourceRegistryRow*v=find(r,j->source_guid);
-        if(!v||v->texture||v->pooled||v->external||v->member_id!=p->receipts[i].actor_id||!member(r,v))return false;
+    const Scene*s=r->room->scene;SceneNativeMembership*m=s->nativeMembership;
+    const MarvelStage01TypedCatalog*c=p->plan.catalog;
+    if(!c||c->object_count!=417||!m||!m->serial||m->count!=(unsigned)s->objectCount||
+       s->objectCount<=0||s->objectCount>SCENE_MAX_OBJECTS)return false;
+    /* Exact actual native membership check (includes every live native
+     * member) before any direct native slot read. First row is real. */
+    SceneObject*first=s->objects[0];uint64_t first_life=0;
+    if(!first||!sceneNativeMembershipRead(m,s,first,&first_life)||!first_life)return false;
+    const unsigned count=m->count;const uint64_t serial=*m->serial;
+    const uint64_t generation=r->generation;const size_t registry_count=r->count;
+    const MarvelStage01SourceRegistryRow*by_emitted[412]={0};
+    bool texture_seen[417]={0};size_t dynamic=0,texture_count=0;
+    for(size_t k=0;k<registry_count;++k){
+        const MarvelStage01SourceRegistryRow*v=r->rows+k;
+        if(v->registration_generation!=generation||zero(v->id))return false;
+        if(v->external||v->pooled){++dynamic;continue;}
+        if(v->texture){
+            const uintptr_t base=(uintptr_t)c->objects,x=(uintptr_t)v->source;
+            if(!v->source||x<base||x-base>=c->object_count*sizeof(*c->objects)||(x-base)%sizeof(*c->objects))return false;
+            const size_t i=(size_t)((x-base)/sizeof(*c->objects));
+            if(texture_seen[i]||!v->source->is_texture||v->body||v->member_id||v->pending||
+               !eq(v->id,v->source->common.id)||!r->owns_static_texture(r->texture_ctx,r->room,i,v->source))return false;
+            texture_seen[i]=true;++texture_count;continue;
+        }
+        size_t i;
+        if(!class_row_index(r,v,&i)||by_emitted[i])return false;
+        by_emitted[i]=v;
+    }
+    size_t actual=0;
+    for(size_t i=0;i<412;++i){
+        const MarvelStage01SourceRegistryRow*v=by_emitted[i];
+        if(!p->receipts[i].actor_id){if(v)return false;continue;}
+        if(!v||v->member_id!=p->receipts[i].actor_id)return false;
+        /* Local authored list is native source construction order.
+         * If authentic native ordering differs, use ordinary full
+         * lifetime resolution, not an inferred or guessed index. */
+        if(!(class_native_slot(r,v,actual,i)||member(r,v)))return false;
         ++actual;
     }
-    for(size_t i=0;i<p->plan.catalog->object_count;++i)if(p->plan.catalog->objects[i].is_texture){
-        const MarvelStage01TypedActor*a=p->plan.catalog->objects+i;const MarvelStage01SourceRegistryRow*v=find(r,a->common.id);
-        if(!v||!v->texture||v->source!=a||v->body||v->member_id||!r->owns_static_texture(r->texture_ctx,r->room,i,a))return false;
-        ++texture;
-    }
-    size_t dynamic=0;
-    for(size_t i=0;i<r->count;++i)if(r->rows[i].external||r->rows[i].pooled){
+    for(size_t i=0;i<c->object_count;++i)
+        if(c->objects[i].is_texture!=texture_seen[i])return false;
+    for(size_t i=0;i<registry_count;++i)if(r->rows[i].external||r->rows[i].pooled)
         if(!member(r,r->rows+i))return false;
-        ++dynamic;
-    }
-    return actual==p->constructed&&texture==5&&r->count==actual+texture+dynamic;
+    uint64_t final_life=0;
+    return actual==p->constructed&&texture_count==5&&r->count==actual+texture_count+dynamic&&
+       r->generation==generation&&r->count==registry_count&&s->nativeMembership==m&&
+       m->count==count&&m->serial&&*m->serial==serial&&
+       sceneNativeMembershipRead(m,s,first,&final_life)&&final_life==first_life;
 }
 
 static MarvelStage01SourceRegistryRow*mutable_authored(MarvelStage01SourceRegistry*r,SceneObject*b)
