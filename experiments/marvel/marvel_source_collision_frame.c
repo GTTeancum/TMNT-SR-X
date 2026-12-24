@@ -41,6 +41,33 @@ static bool visit(MarvelStage01CommonRuntime*r,Scene*s,const MarvelSourceCollisi
     }
     return true;
 }
+typedef struct ActualCollisionFrame {MarvelStage01CommonRuntime *runtime;const Scene *scene;const MarvelSourceCollisionFrameOps *ops;} ActualCollisionFrame;
+static bool actual_pose(void*u,const MarvelSourceCollisionBodyRef*ref,MarvelSourceBodyCollisionPose*out)
+{
+    ActualCollisionFrame*f=u;MarvelStage01CommonRuntimeActor*actor=marvel_stage01_common_runtime_collision_actor(f->runtime,ref);
+    if(!actor)return f->ops->external_body_pose&&f->ops->external_body_pose(f->ops->ctx,f->scene,ref,out);
+    MarvelStage01NativeCommonActor*a=actor->common;
+    if(a->body_invalid_quadrant){
+        if(!marvel_source_body_collision_quadrant(a->character->box,a->body_position,&a->body_quadrant_x,&a->body_quadrant_y))return false;
+        a->body_invalid_quadrant=false;
+    }
+    *out=(MarvelSourceBodyCollisionPose){a->character->box,a->body_position,a->character->previousPos,a->body_quadrant_x,a->body_quadrant_y};return true;
+}
+static bool actual_commit(void*u,const MarvelSourceCollisionBodyRef*ref,Vec3 p)
+{
+    ActualCollisionFrame*f=u;MarvelStage01CommonRuntimeActor*actor=marvel_stage01_common_runtime_collision_actor(f->runtime,ref);
+    if(!actor)return f->ops->external_body_commit&&f->ops->external_body_commit(f->ops->ctx,f->scene,ref,p);
+    return marvel_stage01_common_actor_set_body_position(actor->common,p)&&marvel_stage01_common_actor_set_position(actor->common,p);
+}
+static bool actual_contact(void*u,const MarvelSourceCollisionBodyRef*a,const MarvelSourceCollisionBodyRef*b,bool*out)
+{
+    ActualCollisionFrame*f=u;return f->ops->source_on_collision&&f->ops->source_on_collision(f->ops->ctx,f->scene,a,b,out);
+}
+static bool actual_solve(void*u,const MarvelSourceCollisionBodyRef*a,const MarvelSourceCollisionBodyRef*b,Vec3*prior,
+    Vec3 delta,bool y,bool*solved,Vec3*correction,uint32_t*contacts)
+{
+    ActualCollisionFrame*f=u;return f->ops->source_solve_collision&&f->ops->source_solve_collision(f->ops->ctx,f->scene,a,b,prior,delta,y,solved,correction,contacts);
+}
 bool marvel_source_collision_frame_tick(MarvelStage01CommonRuntime*r,Scene*s,uint64_t gen,float dt,const MarvelSourceCollisionFrameOps*ops)
 {
     MarvelSourceCollisionCache*c=r?r->collision_cache:NULL;
@@ -57,7 +84,12 @@ bool marvel_source_collision_frame_tick(MarvelStage01CommonRuntime*r,Scene*s,uin
     /* Original TestBodyCollisions also runs with no objects; direct
      * genuine empty cache has no interaction, otherwise exact live source
      * contact solver and original ordered cache are mandatory. */
-    if(c->need_test.count&&(!ops->body_collisions||!ops->body_collisions(ops->ctx,s,c,dt)))return false;
+    if(ops->body_collisions){if(!ops->body_collisions(ops->ctx,s,c,dt))return false;}
+    else{
+        ActualCollisionFrame f={r,s,ops};MarvelSourceBodyCollisionStats local;
+        const MarvelSourceBodyCollisionOps actual={&f,actual_pose,actual_commit,actual_contact,actual_solve};
+        if(!marvel_source_body_collisions(c,&actual,ops->body_stats?ops->body_stats:&local))return false;
+    }
     return visit(r,s,ops,MARVEL_SOURCE_BODY_PLAYFIELD,dt,NULL)&&
         visit(r,s,ops,MARVEL_SOURCE_BODY_FALLTHRU,dt,NULL)&&
         visit(r,s,ops,MARVEL_SOURCE_BODY_LINK_OWNER_POSITION,dt,NULL)&&

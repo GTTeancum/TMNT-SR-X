@@ -48,6 +48,7 @@ typedef struct {
     bool (*claim_voice)(void*,uint64_t,int*);
     bool (*owns_voice)(void*,uint64_t,int);
     void (*release_voice)(void*,uint64_t,int);
+    volatile uint32_t *diagnostic_stage,*diagnostic_pcm_stage,*diagnostic_row,*diagnostic_channel;
 } MarvelOriginalLayerOps;
 struct MarvelOriginalLayeredScope;
 typedef struct {

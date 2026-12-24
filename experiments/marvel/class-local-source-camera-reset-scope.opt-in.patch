@@ -1,0 +1,48 @@
+--- a/experiments/marvel/marvel_stage01_class_local_scope.h
++++ b/experiments/marvel/marvel_stage01_class_local_scope.h
+@@ -10,6 +10,12 @@
+     MarvelStage01ProductCommonOwner *common;
+     MarvelStage01SourceRegistry registry;
+     StageCamera *camera;
++    /* Optional actual source camera Reset owner, installed only during
++     * reached native Camera Reset. Before that the source seed proof
++     * stays unchanged. No production source Scene ID is minted. */
++    const void *camera_runtime;
++    bool (*owns_camera_runtime)(const void*,const struct MarvelStage01ClassLocalScope*);
++    bool (*camera_runtime_visibility)(void*,const Scene*,Rect,bool*);
+     const MarvelStage01TypedActor *camera_source;
+     uint64_t token;
+     size_t expected_class_count;
+--- a/experiments/marvel/marvel_stage01_class_local_scope.c
++++ b/experiments/marvel/marvel_stage01_class_local_scope.c
+@@ -5,18 +5,18 @@
+ {
+     if(!s||!s->proof||!s->proof->prepared||!s->proof->stage||!s->proof->stage->hdr||
+        !s->proof->stage->path||!s->proof->room.scene||!s->camera||s->proof->room.scene->camera!=s->camera||
+-       !s->camera_source||!s->camera->forceReset||s->camera->blocked||s->camera->takenOver||
++       !s->camera_source||
+        s->camera_source!=s->proof->plan.catalog->objects+15||s->camera_source->type!=MARVEL_COOKED_STAGE_BEATEMUP_CAMERA||
+        s->camera_source->common.x!=0||s->camera_source->common.y!=0||s->camera_source->common.z!=0||
+-       !s->camera_source->common.starts_active||!marvel_cooked_string_equals(s->camera_source->common.name,"BeatEmUpCamera")||
+-       s->camera->x!=s->camera_source->common.x||s->camera->y!=s->camera_source->common.y)return false;
++       !s->camera_source->common.starts_active||!marvel_cooked_string_equals(s->camera_source->common.name,"BeatEmUpCamera"))return false;
+     const Stage*stage=s->proof->stage;const StageCamera*c=s->camera;
+     if(c->waypointCount!=stage->hdr->pathCount||c->waypointCount!=2||
+        c->mapW!=(float)(stage->hdr->hmWidth*stage->hdr->hmTileSize)||
+        c->mapH!=(float)(stage->hdr->hmHeight*stage->hdr->hmTileSize))return false;
+     for(int i=0;i<c->waypointCount;++i)
+         if(c->waypoints[i][0]!=stage->path[i*2]||c->waypoints[i][1]!=stage->path[i*2+1])return false;
+-    return true;
++    if(s->camera_runtime)return s->owns_camera_runtime&&s->owns_camera_runtime(s->camera_runtime,s);
++    return c->forceReset&&!c->blocked&&!c->takenOver&&c->x==s->camera_source->common.x&&c->y==s->camera_source->common.y;
+ }
+ static bool owns_scope(const void*ctx,const MarvelStage01RoomOwner*r,uint64_t token,bool entering)
+ {
+@@ -105,6 +105,7 @@
+      * camera state was initialized from source and no frame or source camera
+      * Reset entered; original IsVisibleOnScreen skips ForceReset camera.
+      * This is not proof of later native camera actor Init/Reset/queue. */
++    if(s->camera_runtime)return s->camera_runtime_visibility&&s->camera_runtime_visibility((void*)s->camera_runtime,scene,zone,visible);
+     *visible=false;return true;
+ }
+ bool marvel_stage01_class_local_scope_verify_dynamic(void*ctx,const MarvelStage01ClassAdmissionProof*p,size_t*out)

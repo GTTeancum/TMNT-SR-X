@@ -130,6 +130,7 @@ struct MarvelStage01NativeCommonActor {
     int32_t reinforced_max_hp,reinforced_hp,reinforced_repair_threshold,reinforced_repair_count;
     float reinforced_repair_limit,reinforced_repair_timer;
     int32_t attack_alternate_counter;
+    int32_t body_quadrant_x,body_quadrant_y; /* original lazy source Quadrant backing */
     bool body_was_inside_pit,gravity_modified,body_is_moved_by_tick,body_link_with_collided_objects;
     bool body_disable_repulse_x,body_disable_repulse_y;
     const void *body_link_parent; /* actual source RigidBody parent, default null */

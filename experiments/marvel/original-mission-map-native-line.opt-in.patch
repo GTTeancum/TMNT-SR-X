@@ -1,0 +1,46 @@
+--- a/xbox/render/render.h
++++ b/xbox/render/render.h
+@@ -11,3 +11,6 @@
+ 
+ uint32_t tmnxTextureEpoch(void);
+ void tmnxTextureCacheFlush(const void *,size_t);
++
++/* Original Paris Renderer.DrawLine #15568 endpoints after source Offset. */
++bool tmnxRenderOriginalSolidLine(float,float,float,float,unsigned,uint32_t,float);
+--- a/xbox/render/render.c
++++ b/xbox/render/render.c
+@@ -478,6 +478,34 @@
+     return true;
+ }
+ 
++/* Original Paris Renderer.DrawLine #15568: round both screen endpoints
++ * using .NET Math.Round midpoint-to-even, cast Distance to int, angle
++ * from double Atan2, opaque original 1x1 pixel at source origin (0,.5).
++ * Submit the same colored native rotated quad through ordinary renderer. */
++static float originalLineRound(float x)
++{
++    float f=floorf(x),delta=x-f;
++    if(delta<.5f)return f;
++    if(delta>.5f)return f+1.f;
++    return ((int)f&1)?f+1.f:f;
++}
++bool tmnxRenderOriginalSolidLine(float ax,float ay,float bx,float by,unsigned thickness,uint32_t color,float depth)
++{
++    if(!active||!target||!isfinite(ax)||!isfinite(ay)||!isfinite(bx)||!isfinite(by)||
++       !isfinite(depth)||fabsf(ax)>32768.f||fabsf(ay)>32768.f||fabsf(bx)>32768.f||
++       fabsf(by)>32768.f||!thickness||thickness>1024)return false;
++    ax=originalLineRound(ax);ay=originalLineRound(ay);bx=originalLineRound(bx);by=originalLineRound(by);
++    const float dx=bx-ax,dy=by-ay;
++    const float width=(float)(int)(float)sqrt((double)(dx*dx+dy*dy));
++    if(width<=0)return true; /* zero-width original rectangle draws no pixels */
++    const float angle=(float)atan2((double)dy,(double)dx);
++    const float h=(float)thickness;
++    palEnd();
++    Draw d={.left=ax,.top=ay-h*.5f,.w=width,.h=h,.angle=angle,.cx=0.f,.cy=h*.5f,.z=depth,.color=color};
++    C2D_PlainImageTint(&d.tint,color,0.f);
++    submit(&d);return true;
++}
++
+ static C3D_RenderTarget *targetNew(int physicalW,int physicalH,int logicalW,int logicalH){
+     if(logicalW<=0||logicalW>1024||logicalH<=0||logicalH>1024)return NULL;
+     C3D_RenderTarget *t=malloc(sizeof(*t));

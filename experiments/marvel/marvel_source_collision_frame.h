@@ -2,6 +2,7 @@
 #define MARVEL_SOURCE_COLLISION_FRAME_H
 #include "marvel_stage01_common_runtime.h"
 #include "marvel_source_flat_playfield.h"
+#include "marvel_source_body_collisions.h"
 typedef enum MarvelSourceBodyFramePhase {
     MARVEL_SOURCE_BODY_DISPLACE,MARVEL_SOURCE_BODY_CAMERA,MARVEL_SOURCE_BODY_PLAYFIELD,
     MARVEL_SOURCE_BODY_LINKS,MARVEL_SOURCE_BODY_FALLTHRU,MARVEL_SOURCE_BODY_LINK_OWNER_POSITION,
@@ -22,6 +23,12 @@ typedef struct MarvelSourceCollisionFrameOps {
     /* Actual original source BodyCollisions, ordered need_test/type lists.
      * Required for actual nonempty potentially colliding body cache. */
     bool (*body_collisions)(void *,const Scene *,MarvelSourceCollisionCache *,float);
+    bool (*external_body_pose)(void *,const Scene *,const MarvelSourceCollisionBodyRef *,MarvelSourceBodyCollisionPose *);
+    bool (*external_body_commit)(void *,const Scene *,const MarvelSourceCollisionBodyRef *,Vec3);
+    bool (*source_on_collision)(void *,const Scene *,const MarvelSourceCollisionBodyRef *,const MarvelSourceCollisionBodyRef *,bool *);
+    bool (*source_solve_collision)(void *,const Scene *,const MarvelSourceCollisionBodyRef *,const MarvelSourceCollisionBodyRef *,
+        Vec3 *,Vec3,bool,bool *,Vec3 *,uint32_t *);
+    MarvelSourceBodyCollisionStats *body_stats;
 } MarvelSourceCollisionFrameOps;
 bool marvel_source_collision_frame_tick(MarvelStage01CommonRuntime *,Scene *,uint64_t,float,
     const MarvelSourceCollisionFrameOps *);

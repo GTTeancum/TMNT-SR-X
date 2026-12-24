@@ -3,7 +3,7 @@
 #include <string.h>
 static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){return a.size==b.size&&(!a.size||(a.data&&b.data&&!memcmp(a.data,b.data,a.size)));}
 static bool actual_source(MarvelFrontendRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a){
- if(!o||!o->ready||!a||!marvel_retained_anim_owns(o->source,a))return false;
+ if(!o||!o->ready||!a||(a->paged?!marvel_retained_anim_owns_paged(o->source,a):!marvel_retained_anim_owns(o->source,a)))return false;
  MarvelCookedBytes key={(const uint8_t*)a->source_key,strlen(a->source_key)};
  return o->owns_original_asset(o->content_ctx,key,a->source_data,a->source_generation);
 }
@@ -24,24 +24,34 @@ static MarvelFrontendRetainedAnimEntry*entry(MarvelFrontendRetainedAnimOwner*o,c
 }
 bool marvel_frontend_retained_anim_owns(void*u,MarvelCookedBytes key,const MarvelFrontendAnimLease*l){
  MarvelFrontendRetainedAnimOwner*o=u;MarvelFrontendRetainedAnimEntry*e=entry(o,l);
- return e&&eq(e->source_key,key)&&actual_source(o,e->view.asset)&&marvel_retained_anim_owns_view(o->source,&e->view);
+ return e&&eq(e->source_key,key)&&actual_source(o,e->view.asset)&&(e->view.asset->paged?marvel_retained_anim_owns_paged_view(o->source,&e->view):marvel_retained_anim_owns_view(o->source,&e->view));
 }
 bool marvel_frontend_retained_anim_acquire(void*u,MarvelCookedBytes key,MarvelCookedBytes texture,int32_t palette,MarvelFrontendAnimLease*out){
  MarvelFrontendRetainedAnimOwner*o=u;
- if(!o||!o->ready||!out||!key.data||!key.size)return false;
+ if(!o||!o->ready||!out||!key.data||!key.size||o->source->next_identity==UINT64_MAX)return false;
  /* All current actual typed frontend AnimationTextureIDs are empty;
   * original GetTextureID #16802 returns 0 explicitly. A non-empty reached
   * source suffix/exact filename needs its complete source name→native group
   * association, not a guessed or substituted native texture. */
  if(texture.size)return false;
  const MarvelRetainedAnimAsset*a=marvel_retained_anim_read(o->source,key);
+ if(!a)a=marvel_retained_anim_read_paged(o->source,key);
  if(!actual_source(o,a))return false;
  MarvelFrontendRetainedAnimEntry*e=NULL;
  for(size_t i=0;i<o->capacity;i++)if(!o->entries[i].used){e=o->entries+i;break;}
- if(!e||!marvel_retained_anim_create_view(o->source,a,palette,0,&e->view))return false;
- e->source_key=key;e->texture_id=texture;e->lease=(MarvelFrontendAnimLease){.resource=a->resource,.lease=a->lease,
+ if(!e||(a->paged?!marvel_retained_anim_create_paged_view(o->source,a,palette,0,&e->view):!marvel_retained_anim_create_view(o->source,a,palette,0,&e->view)))return false;
+ e->source_key=key;e->texture_id=texture;e->lease=(MarvelFrontendAnimLease){.resource=a->resource,.lease=++o->source->next_identity,
    .source_generation=a->source_generation,.view=&e->view.native_view,.texture_variant=0,.palette=(unsigned)e->view.effective_source_palette};
- e->used=true;*out=e->lease;return marvel_frontend_retained_anim_owns(o,key,out);
+ e->used=true;
+ if(!marvel_frontend_retained_anim_owns(o,key,&e->lease)){marvel_retained_anim_release_view(&e->view);memset(e,0,sizeof *e);return false;}
+ *out=e->lease;return true;
+}
+bool marvel_frontend_retained_anim_prepare_clip(void*u,const MarvelFrontendAnimLease*l,unsigned clip){
+ MarvelFrontendRetainedAnimOwner*o=u;MarvelFrontendRetainedAnimEntry*e=entry(o,l);
+ if(!e||!marvel_frontend_retained_anim_owns(o,e->source_key,l))return false;
+ bool ok=e->view.asset->paged?marvel_retained_anim_prepare_paged_clip(o->source,&e->view,clip):
+    (animLoadRequiredVariantClip(l->view,clip,l->texture_variant)&&animRequiredVariantClipReady(l->view,clip,l->texture_variant));
+ return ok&&marvel_frontend_retained_anim_owns(o,e->source_key,l);
 }
 bool marvel_frontend_retained_anim_release(void*u,const MarvelFrontendAnimLease*l){
  MarvelFrontendRetainedAnimOwner*o=u;MarvelFrontendRetainedAnimEntry*e=entry(o,l);

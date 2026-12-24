@@ -22,6 +22,9 @@ bool marvel_frontend_retained_anim_prepare(MarvelFrontendRetainedAnimOwner*,Marv
  bool (*owns_original_asset)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t),size_t capacity);
 bool marvel_frontend_retained_anim_acquire(void*,MarvelCookedBytes key,MarvelCookedBytes texture_id,int32_t palette,MarvelFrontendAnimLease*);
 bool marvel_frontend_retained_anim_owns(void*,MarvelCookedBytes key,const MarvelFrontendAnimLease*);
+/* Before real draw: actual current clip/variant backing, not merely
+ * source-owned metadata. Both paged and strict owner modes supported. */
+bool marvel_frontend_retained_anim_prepare_clip(void*,const MarvelFrontendAnimLease*,unsigned);
 bool marvel_frontend_retained_anim_release(void*,const MarvelFrontendAnimLease*);
 bool marvel_frontend_retained_anim_finish(MarvelFrontendRetainedAnimOwner*);
 #endif

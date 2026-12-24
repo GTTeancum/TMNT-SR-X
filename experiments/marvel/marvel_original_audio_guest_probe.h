@@ -12,9 +12,10 @@ typedef struct {
     bool (*read_source_diagnostic_volumes)(void*,MarvelOriginalAudioVolumes*);
     bool (*wait_actual_guest)(void*);
     volatile uint32_t *progress;
+    volatile uint32_t *detail_progress; /* optional six actual reached substage words */
 } MarvelOriginalAudioGuestProbeOps;
 typedef struct {
-    uint32_t step,polls,voices,finished,chosen_laugh,music_stage,pcm_stage;
+    uint32_t step,polls,voices,finished,chosen_laugh,music_stage,pcm_stage,layer_stage,layer_pcm_stage,layer_row,layer_channel;
     uint64_t source_music_frames,source_music_wraps,source_layer_frames[4],actual_output_frames,actual_audible_frames;
     uint32_t callbacks,physical_opens,peak_voices;
     bool diagnostic_only,actual_native_playback,scalar_only,retired;

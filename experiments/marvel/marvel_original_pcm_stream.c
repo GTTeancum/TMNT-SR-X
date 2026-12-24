@@ -90,6 +90,10 @@ bool marvel_original_pcm_open_timeline(MarvelOriginalPcmStream*s,const MarvelOri
     const MarvelOriginalPcmOps*ops,int ch,uint32_t first,uint32_t physical_end,uint32_t event_end,bool loop,uint32_t loop_first,
     float rate,float left,float right)
 {return open_native(s,p,ops,ch,first,physical_end,event_end,loop,loop_first,rate,left,right,false);}
+bool marvel_original_pcm_open_timeline_paused(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
+    const MarvelOriginalPcmOps*ops,int ch,uint32_t first,uint32_t physical_end,uint32_t event_end,bool loop,uint32_t loop_first,
+    float rate,float left,float right)
+{return open_native(s,p,ops,ch,first,physical_end,event_end,loop,loop_first,rate,left,right,true);}
 bool marvel_original_pcm_open_paused(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
     const MarvelOriginalPcmOps*ops,int ch,uint32_t first,uint32_t end,float rate,float left,float right)
 {return open_native(s,p,ops,ch,first,end,end,false,0,rate,left,right,true);}

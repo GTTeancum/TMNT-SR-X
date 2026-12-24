@@ -25,14 +25,33 @@ bool marvel_stage01_newspaper_resource_owns(void*ctx,MarvelCookedBytes key,Marve
  if(marvel_cooked_string_equals(key,"Animations\\Particles\\Stage1Newspaper\\Stage1Newspaper"))return same(p->animator,b);
  return false;
 }
-bool marvel_stage01_newspaper_resource_preflight(MarvelStage01NewspaperResourcePreflight*p,uint64_t generation){
+static bool prepare(MarvelStage01NewspaperResourcePreflight*p,uint64_t generation,bool joint){
  if(!p||p->step||!generation)return false;p->generation=generation;p->step=1;
  if(!load(p,K("Actor2d/FX/Newspapers"),65536,&p->actor)||p->actor.size!=259||!digest(p->actor.data,p->actor.size,"efee30bba7f1167b5b0eefca38c0c08e816e0bdeadb706518f1002cd03249c0a"))return false;
  p->step=2;if(!load(p,K("Particles/Newspapers"),65536,&p->project)||p->project.size!=2834||!digest(p->project.data,p->project.size,"821ec3b36f57624b6270b44526e7a26f201c922df7e922d78456c4de5804be4d"))return false;
  p->step=3;size_t n=0;void*m=dataReadFile("manifest/RoomActors.manb",&n);
- if(!m||!digest(m,n,"08e7adf1bcfdb71d071568173f8d804786f556b260f783589093ab068742035e")){free(m);return false;}
+ if(!m||!digest(m,n,joint?"f7c7fee012ebbebfee5b30c8610262d7cebad7b1a9a4a84c084b6f3fb04f85da":"08e7adf1bcfdb71d071568173f8d804786f556b260f783589093ab068742035e")){free(m);return false;}
  bool ok=marvel_retained_anim_manifest_read(&p->animations,(MarvelCookedBytes){m,n});free(m);if(!ok)return false;
  p->step=4;MarvelCookedBytes key=K("Animations/Particles/Stage1Newspaper/Stage1Newspaper");
  if(!load(p,key,512*1024,&p->animator)||!marvel_retained_anim_load(&p->animations,key,p->animator,generation))return false;
- p->step=5;p->accepted=true;return true;
+ p->step=5;
+ if(joint){
+   /* Same exact retained manifest and current original source generation.
+    * Only load the two reached source Enemy resources. Unreached hero
+    * resources belong to a later independently qualified class-owner manifest. */
+   const MarvelCookedBytes original[]={K("Animations/Enemies/Bug/BugRank01"),K("Animations/Shadow/Shadow")};
+   for(unsigned i=0;i<2;i++){
+      if(!load(p,original[i],512*1024,p->eager_animators+i)||
+         !marvel_retained_anim_load(&p->animations,original[i],p->eager_animators[i],generation))return false;
+   }
+   p->step=6;p->joint=true;
+ }
+ p->accepted=true;return true;
+}
+
+bool marvel_stage01_newspaper_resource_preflight(MarvelStage01NewspaperResourcePreflight*p,uint64_t generation){
+ return prepare(p,generation,false);
+}
+bool marvel_stage01_joint_enemy_newspaper_resource_preflight(MarvelStage01NewspaperResourcePreflight*p,uint64_t generation){
+ return prepare(p,generation,true);
 }

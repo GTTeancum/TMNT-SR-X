@@ -4,13 +4,14 @@
 #include "marvel_retained_anim_owner.h"
 typedef struct {
  MarvelRetainedAnimOwner animations;
- MarvelCookedBytes actor,project,animator;
+ MarvelCookedBytes actor,project,animator,eager_animators[2];
  uint64_t generation;
  uint8_t window[4096];
  char path[512];
  uint32_t step;
- bool accepted;
+ bool accepted,joint;
 } MarvelStage01NewspaperResourcePreflight;
 bool marvel_stage01_newspaper_resource_preflight(MarvelStage01NewspaperResourcePreflight*,uint64_t actual_original_generation);
 bool marvel_stage01_newspaper_resource_owns(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
+bool marvel_stage01_joint_enemy_newspaper_resource_preflight(MarvelStage01NewspaperResourcePreflight*,uint64_t actual_original_generation);
 #endif

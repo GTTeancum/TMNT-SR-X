@@ -39,7 +39,7 @@ def export_pcm_members(bank_bytes,events,vgmstream,private_root,*,pause_layout_s
     requested={s["subsound_index"]:s for g in graphs for s in g["samples"]}
     for sub,s in sorted(requested.items()):
         # vgmstream's subsong API is 1-based; original FSB source index is 0-based.
-        args=[str(decoder),"-I","-s",str(sub+1),str(fsb_file)]
+        args=[str(decoder),"-m","-I","-s",str(sub+1),str(fsb_file)]
         info=json.loads(subprocess.check_output(args))
         stream=info["streamInfo"]
         if stream["index"]!=sub+1 or stream["total"]!=metadata["count"] or stream["name"]!=s["sample_name"] or info["encoding"]!="Custom Vorbis":

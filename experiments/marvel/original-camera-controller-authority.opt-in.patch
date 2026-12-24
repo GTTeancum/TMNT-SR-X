@@ -1,0 +1,60 @@
+--- a/source/cutscene.h
++++ b/source/cutscene.h
+@@ -76,6 +76,7 @@
+ 	const CutscenePlayerDriver* authoredDriver;
+ 	void*                    authoredOwner;
+ 	bool                     authoredLifecycleStarted, authoredDriverFailed;
++	bool                     sourceCanStartWithoutAuthority; /* original runtime field default false */
+ 	unsigned                 authoredResolveCount, authoredResetCount;
+ } CutscenePlayer;
+ 
+@@ -97,6 +98,11 @@
+  * and before the reached Resolve. No actor allocations or source load here.
+  * Native callers must gate subsequent product progress on driver failure. */
+ bool cutscenePlayerBindAuthoredDriver(CutscenePlayer*, const CutscenePlayerDriver*, void*);
++/* Source BeatEmUpCamera.SetupStartingCutscene exact reached member setter.
++ * The caller has already verified the actual source group member and
++ * exact current controller membership; native owner identity must match.
++ * Setting this field never starts or activates the controller. */
++bool cutscenePlayerSourceAllowStartWithoutAuthority(CutscenePlayer*, Scene*, const void* authoredOwner);
+ static inline bool cutscenePlayerAuthoredFailed(const CutscenePlayer* cp)
+ { return cp && cp->authoredDriverFailed; }
+ // Cutscene.Init: every cast finds its object (once the scene has all of them).
+--- a/source/cutscene.c
++++ b/source/cutscene.c
+@@ -1064,6 +1064,23 @@
+ 	return true;
+ }
+ 
++bool cutscenePlayerSourceAllowStartWithoutAuthority(CutscenePlayer* cp, Scene* scene,
++                                                   const void* authoredOwner)
++{
++	if (!cp || !scene || !authoredOwner || cp->scene != scene ||
++	    cp->proxy.obj.kind != OBJ_CUTSCENE || cp->proxy.obj.vt != &cutscenePlayerVT ||
++	    !cp->authoredDriver || cp->authoredOwner != authoredOwner ||
++	    cp->authoredDriverFailed || !cp->proxy.obj.initialized ||
++	    cp->authoredResolveCount != 1)
++		return false;
++	unsigned count = 0;
++	for (int i=0; i<scene->objectCount; ++i)
++		if (scene->objects[i] == &cp->proxy.obj) ++count;
++	if (count != 1) return false;
++	cp->sourceCanStartWithoutAuthority = true;
++	return true;
++}
++
+ void cutscenePlayerFree(CutscenePlayer* cp)
+ {
+ 	if (cp->authoredDriver) {
+--- a/experiments/marvel/marvel_stage01_product_cinematic_owner.c
++++ b/experiments/marvel/marvel_stage01_product_cinematic_owner.c
+@@ -23,6 +23,9 @@
+         m->active_scene!=active||!o->source->owns_audio_manager(o->source->ctx)||
+         !o->source->read_audio_initialized(o->source->ctx,&m->audio_initialized))return fail(o);
+     m->step_playing=a->step_playing;
++    /* Original actual per-controller runtime field, set by source camera
++     * starting wave membership, not the global authority/context provider. */
++    m->can_start_without_authority=a->driver.controller->sourceCanStartWithoutAuthority;
+     m->can_send_lock=a->driver.sections->flags.can_send_lock; /* exact source serialized actor getter */
+     return true;
+ }

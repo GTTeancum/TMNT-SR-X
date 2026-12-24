@@ -1,0 +1,85 @@
+--- a/source/cutscene.h
++++ b/source/cutscene.h
+@@ -97,6 +97,8 @@
+  * and before the reached Resolve. No actor allocations or source load here.
+  * Native callers must gate subsequent product progress on driver failure. */
+ bool cutscenePlayerBindAuthoredDriver(CutscenePlayer*, const CutscenePlayerDriver*, void*);
++/* Dedicated original Marvel typed native metadata is not a stock action. */
++bool cutscenePlayerRequiresAuthoredDriver(const CutscenePlayer*);
+ static inline bool cutscenePlayerAuthoredFailed(const CutscenePlayer* cp)
+ { return cp && cp->authoredDriverFailed; }
+ // Cutscene.Init: every cast finds its object (once the scene has all of them).
+--- a/source/cutscene.c
++++ b/source/cutscene.c
+@@ -940,6 +940,24 @@
+ 
+ // ---- CutscenePlayer ----
+ 
++bool cutscenePlayerRequiresAuthoredDriver(const CutscenePlayer* cp)
++{
++	if (!cp || !cp->cs || !cp->actionData) return false;
++	for (int i=0;i<cp->cs->actionCount;++i) {
++		const int kind=cp->actionData[i].kind;
++		if (kind>=CS_MARVEL_SPAWN_PLAYER && kind<=CS_MARVEL_SET_INITIAL_POSITION) return true;
++	}
++	return false;
++}
++static bool refuseMissingAuthoredDriver(CutscenePlayer* cp)
++{
++	if (!cp->authoredDriver && cutscenePlayerRequiresAuthoredDriver(cp)) {
++		cp->authoredDriverFailed=true;
++		return true;
++	}
++	return false;
++}
++
+ static void changeState(CutscenePlayer* cp, int state)
+ {
+ 	cp->state = state;
+@@ -954,6 +972,7 @@
+ {
+ 	CutscenePlayer* cp = (CutscenePlayer*)o;
+ 	cp->authoredLifecycleStarted = true;
++	if (refuseMissingAuthoredDriver(cp)) return;
+ 	if (cp->authoredDriver) {
+ 		if (!cp->authoredDriverFailed) {
+ 			if (cp->authoredResetCount == (unsigned)-1 ||
+@@ -986,6 +1005,7 @@
+ {
+ 	CutscenePlayer* cp = (CutscenePlayer*)o;
+ 	cp->authoredLifecycleStarted = true;
++	if (refuseMissingAuthoredDriver(cp)) return;
+ 	if (cp->authoredDriver) {
+ 		if (!cp->authoredDriverFailed &&
+ 		    !cp->authoredDriver->tick(cp->authoredOwner, cp, s, dt))
+@@ -1087,6 +1107,7 @@
+ void cutscenePlayerResolve(CutscenePlayer* cp)
+ {
+ 	cp->authoredLifecycleStarted = true;
++	if (refuseMissingAuthoredDriver(cp)) return;
+ 	if (cp->authoredDriver) {
+ 		if (!cp->authoredDriverFailed) {
+ 			if (cp->authoredResolveCount == (unsigned)-1 ||
+@@ -1102,12 +1123,14 @@
+ 
+ bool cutscenePlayerIsPlaying(const CutscenePlayer* cp)
+ {
++	if (!cp->authoredDriver && cutscenePlayerRequiresAuthoredDriver(cp)) return false;
+ 	if (cp->authoredDriver)
+ 		return !cp->authoredDriverFailed && cp->authoredDriver->isPlaying(cp->authoredOwner, cp);
+ 	return cp->state == CP_PLAYING && !cutsceneIsDone(cp);
+ }
+ bool cutscenePlayerIsDone(const CutscenePlayer* cp)
+ {
++	if (!cp->authoredDriver && cutscenePlayerRequiresAuthoredDriver(cp)) return false;
+ 	if (cp->authoredDriver)
+ 		return !cp->authoredDriverFailed && cp->authoredDriver->isDone(cp->authoredOwner, cp);
+ 	return cp->state == CP_FINISHED;
+@@ -1116,6 +1139,7 @@
+ void cutscenePlayerStart(CutscenePlayer* cp)
+ {
+ 	cp->authoredLifecycleStarted = true;
++	if (refuseMissingAuthoredDriver(cp)) return;
+ 	if (cp->authoredDriver) {
+ 		if (!cp->authoredDriverFailed &&
+ 		    !cp->authoredDriver->start(cp->authoredOwner, cp))

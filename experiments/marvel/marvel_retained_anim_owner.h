@@ -9,6 +9,7 @@ typedef struct MarvelRetainedAnimSheet {
     size_t file_bytes;
     char *key;
 } MarvelRetainedAnimSheet;
+typedef struct MarvelRetainedAnimView MarvelRetainedAnimView;
 typedef struct MarvelRetainedAnimAsset {
     char *source_key,*native_key;
     char **source_palette_names;
@@ -22,7 +23,8 @@ typedef struct MarvelRetainedAnimAsset {
     uint64_t source_generation,source_artifact,native_artifact,resource,lease,parse_generation;
     AnimSet parsed,base;
     uint64_t *clip_resources,*palette_resources;
-    bool live;
+    MarvelRetainedAnimView *active_views;
+    bool live,paged;
 } MarvelRetainedAnimAsset;
 typedef struct MarvelRetainedAnimOwner {
     MarvelRetainedAnimAsset *assets;
@@ -30,19 +32,33 @@ typedef struct MarvelRetainedAnimOwner {
     uint64_t next_identity;
     bool accepted_manifest;
 } MarvelRetainedAnimOwner;
-typedef struct MarvelRetainedAnimView {
+struct MarvelRetainedAnimView {
     const MarvelRetainedAnimAsset *asset;
     AnimSet native_view; /* caller-owned stable shared palette draw view */
     int32_t requested_source_palette,effective_source_palette,variant;
     uint64_t resource,lease,parse_generation;
     bool live;
-} MarvelRetainedAnimView;
+    MarvelRetainedAnimAsset *registered_master;
+    MarvelRetainedAnimView *next_active;
+};
 /* Exact private generated source-to-native owner receipt. Source bytes
  * come from user original resolver; no stock name alias. Actual native
  * source and physical artifact bytes are checked before parse/load. */
 bool marvel_retained_anim_manifest_read(MarvelRetainedAnimOwner *,MarvelCookedBytes);
 bool marvel_retained_anim_load(MarvelRetainedAnimOwner *,MarvelCookedBytes original_key,
     MarvelCookedBytes actual_decoded_animator,uint64_t actual_source_generation);
+/* Frontend-only source metadata owner; verified exact native artifact
+ * files but genuine texture residency deferred until reached drawing.
+ * Strict gameplay owner APIs continue to require all physical sheets. */
+bool marvel_retained_anim_load_paged(MarvelRetainedAnimOwner *,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
+const MarvelRetainedAnimAsset *marvel_retained_anim_read_paged(MarvelRetainedAnimOwner *,MarvelCookedBytes);
+bool marvel_retained_anim_owns_paged(const MarvelRetainedAnimOwner *,const MarvelRetainedAnimAsset *);
+bool marvel_retained_anim_create_paged_view(const MarvelRetainedAnimOwner *,const MarvelRetainedAnimAsset *,int32_t,int32_t,MarvelRetainedAnimView *);
+bool marvel_retained_anim_owns_paged_view(const MarvelRetainedAnimOwner *,const MarvelRetainedAnimView *);
+bool marvel_retained_anim_prepare_paged_clip(const MarvelRetainedAnimOwner *,MarvelRetainedAnimView *,unsigned);
+/* Actual renderer independently proves completed GPU frame before
+ * trimming only paged texture cache; shared views remain valid. */
+bool marvel_retained_anim_trim_paged_after_frame(MarvelRetainedAnimOwner *,uint64_t,void *,uint64_t,bool (*)(void *,uint64_t));
 const MarvelRetainedAnimAsset *marvel_retained_anim_read(MarvelRetainedAnimOwner *,MarvelCookedBytes original_key);
 bool marvel_retained_anim_owns(const MarvelRetainedAnimOwner *,const MarvelRetainedAnimAsset *);
 /* Exact original PaletteNames.IndexOf returns raw label index, possibly
@@ -70,6 +86,11 @@ typedef struct MarvelRetainedAnimResidency {
     uint64_t native_blob_bytes,native_texture_bytes,borrowed_source_bytes;
 } MarvelRetainedAnimResidency;
 bool marvel_retained_anim_residency(const MarvelRetainedAnimOwner *,MarvelRetainedAnimResidency *);
+/* Actual source ContextManager-exclusive retirement, not a raw path
+ * claim: independently prove context Uninit/Dispose and no other global,
+ * shared or raw master users. Stable tracked views must be absent. */
+bool marvel_retained_anim_unload_retired(MarvelRetainedAnimOwner *,MarvelCookedBytes,void *,bool (*)(void *,const MarvelRetainedAnimAsset *));
+bool marvel_retained_anim_owner_release_checked(MarvelRetainedAnimOwner *);
 /* Only after all real actor/resource leases/views are retired. */
 void marvel_retained_anim_owner_release(MarvelRetainedAnimOwner *);
 /* Source-only receipt parse tests/preload abort, refuses any loaded native allocation. */

@@ -4,6 +4,10 @@
 #include <hal/video.h>
 #include <hal/debug.h>
 #include "marvel_stage01_source_admission.h"
+#ifdef MARVEL_SOURCE_AUDIO_GATE_BUILD
+#include "marvel_stage01_audio_catalog_preflight.h"
+#include "marvel_stage01_source_audio_guest_preflight.h"
+#endif
 #ifdef MARVEL_PRODUCT_GATE_BUILD
 #include "marvel_stage01_product_preflight.h"
 #ifdef MARVEL_RESOURCE_GATE_BUILD
@@ -222,7 +226,12 @@ volatile uint32_t marvel_smoke_record[RESOURCE_RECORD_WORDS];
 volatile uint32_t marvel_smoke_record[PRODUCT_BASE+15u];
 #endif
 #else
+#ifdef MARVEL_SOURCE_AUDIO_GATE_BUILD
+#define AUDIO_BASE SOURCE_RECORD_WORDS
+volatile uint32_t marvel_smoke_record[AUDIO_BASE+36u];
+#else
 volatile uint32_t marvel_smoke_record[SOURCE_RECORD_WORDS];
+#endif
 #endif
 enum { SMOKE_TAG=0x4d415256u, SMOKE_BOOT=0x424f4f54u,
        SMOKE_OK=0x4c4f4144u, SMOKE_BAD=0x4641494cu, SMOKE_SOURCE_V3=0x53524333u };
@@ -677,6 +686,42 @@ static bool run_hero_class_after_prior_scopes(void)
     return hero;
 }
 #endif
+#ifdef MARVEL_SOURCE_AUDIO_GATE_BUILD
+static MarvelStage01AudioCatalogPreflight boot_audio_catalog;
+static MarvelStage01SourceAudioGuestRecord boot_audio;
+static uint64_t boot_audio_serial;
+static bool boot_audio_scope;
+static bool owns_boot_audio(void*ctx,const MarvelStage01SourceAdmission*s,const MarvelOriginalAudioCatalog*c)
+{
+    return boot_audio_scope&&ctx==&boot_audio_catalog&&s==&admission&&s->admitted&&
+       c==&boot_audio_catalog.catalog&&boot_audio_catalog.accepted&&c->accepted;
+}
+static bool wait_audio(void*ctx){if(ctx!=&boot_audio_catalog||!boot_audio_scope)return false;Sleep(10);return true;}
+static bool source_audio(void)
+{
+    volatile uint32_t*w=marvel_smoke_record+AUDIO_BASE;w[0]=0x41554431u;
+    if(!marvel_stage01_audio_catalog_preflight(&boot_audio_catalog,&boot_audio_serial,
+       read_window,sizeof read_window,path,sizeof path,"1902148a2cf93f38573901e2718d0e658a7202774170d9e2dcd287d7f5a8ebc7")){
+       w[1]=2;return false;
+    }
+    w[3]=boot_audio_catalog.catalog.event_count;
+    boot_audio_scope=true;
+    static MarvelStage01SourceAudioGuestOps ops;
+    ops=(MarvelStage01SourceAudioGuestOps){.ctx=&boot_audio_catalog,.owns_exclusive_boot_audio_scope=owns_boot_audio,.wait_actual_guest=wait_audio,.progress=&w[2]};
+    bool ok=marvel_stage01_source_audio_guest_preflight(&boot_audio,&admission,&boot_audio_catalog.catalog,&ops,
+      "2a26f245b4a8a48f6de9f57ff9e61b20cdd2a58173e0be4c5dac70c002dd4122",
+      "993a7ff8c4476137c9f3d3965fed226120dd85105de7ae940c532c86968fe803",1000);
+    const MarvelOriginalAudioGuestProbeRecord*p=&boot_audio.playback;
+    w[1]=ok?1u:2u;w[2]=boot_audio.step;w[4]=boot_audio.source_qualified;w[5]=p->step;w[6]=p->polls;
+    w[7]=p->voices;w[8]=p->finished;w[9]=p->chosen_laugh;w[10]=(uint32_t)p->source_music_frames;w[11]=(uint32_t)p->source_music_wraps;
+    for(unsigned i=0;i<4;i++)w[12+i]=(uint32_t)p->source_layer_frames[i];
+    w[16]=(uint32_t)p->actual_output_frames;w[17]=(uint32_t)p->actual_audible_frames;w[18]=p->callbacks;w[19]=p->physical_opens;
+    w[20]=p->peak_voices;w[21]=p->diagnostic_only;w[22]=p->actual_native_playback;w[23]=p->scalar_only;w[24]=p->retired;
+    w[32]=p->music_stage;w[33]=p->pcm_stage;
+    if(p->retired||p->step<2)boot_audio_scope=false;
+    return ok;
+}
+#endif
 int main(void)
 {
 #ifdef MARVEL_STATIC_ART_DRAW_GATE_BUILD
@@ -846,7 +891,11 @@ int main(void)
         }
         debugPrint("Paired Level/Stage and providers required.\nNative mount NOT attempted\n");
 #else
+#ifdef MARVEL_SOURCE_AUDIO_GATE_BUILD
+        marvel_smoke_record[1]=source_audio()?SMOKE_OK:SMOKE_BAD;
+#else
         marvel_smoke_record[1]=SMOKE_OK;
+#endif
         debugPrint("Native mount NOT attempted\n");
 #endif
     } else {

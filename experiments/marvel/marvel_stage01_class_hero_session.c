@@ -1,6 +1,7 @@
 #include "marvel_stage01_class_hero_session.h"
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 static bool scope(const MarvelStage01ClassHeroSession*s)
 {
     const MarvelStage01ClassLocalScope*q=s?s->scope:NULL;
@@ -76,4 +77,30 @@ bool marvel_stage01_class_hero_session_run(MarvelStage01ClassHeroSession*s,Marve
     if(!marvel_stage01_class_hero_spawn(&s->spawn,&s->pool,&q->registry,templ,marker,marker_id)||
        !s->query.queried||!marvel_stage01_source_registry_class_ready(&q->registry))return fail(s,"actual local original SpawnObject/Reset");
     mark(s,5);s->passed=true;s->running=false;return true;
+}
+
+
+bool marvel_stage01_class_hero_session_posttick(MarvelStage01ClassHeroSession*s,Scene*scene,float dt)
+{
+    if(!s||!s->passed||s->failed||!s->spawn.complete||s->spawn.failed||
+       !scope(s)||!scene||scene!=s->scope->proof->room.scene||!isfinite(dt)||dt<0||
+       s->actual_hero_posttick_visits==UINT64_MAX)return false;
+    MarvelStage01DetachedBody*b=s->spawn.body,*actual=NULL;
+    if(!b||!marvel_stage01_native_materialized_body(&s->bodies,&b->player,&actual)||actual!=b||
+       b->phase!=MARVEL_NATIVE_BODY_READY||b->player.c.scene!=scene||b->player_info||
+       b->player.c.state!=MARVEL_NATIVE_SOURCE_WAIT_PLAYER_INFO||b->player.c.bodyEnabled||
+       !b->player.c.obj.vt||!b->player.c.obj.vt->postTick)return false;
+    SceneObject*o=&b->player.c.obj;uint64_t life;
+    if(!sceneNativeMembershipRead(scene->nativeMembership,scene,o,&life)||life!=s->spawn.incarnation||
+       !marvel_stage01_source_registry_class_ready(&s->scope->registry))return false;
+    MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(&s->scope->common->common,&b->player.c);
+    if(!e||e->hero!=b||e->source_shadow_posttick_visits==UINT64_MAX)return false;
+    uint64_t before=e->source_shadow_posttick_visits;
+    o->vt->postTick(o,scene,dt); /* actual original common + Player source PostTick */
+    if(s->bodies.failed||s->runtime.failed||s->scope->common->failed||b->phase!=MARVEL_NATIVE_BODY_READY||
+       s->scope->common->common.failed||e->source_shadow_posttick_visits!=before+1||
+       !sceneNativeMembershipRead(scene->nativeMembership,scene,o,&life)||life!=s->spawn.incarnation||
+       b->player_info||b->player.c.state!=MARVEL_NATIVE_SOURCE_WAIT_PLAYER_INFO||b->player.c.bodyEnabled)
+        return fail(s,"actual source Player.PostTick");
+    ++s->actual_hero_posttick_visits;return true;
 }

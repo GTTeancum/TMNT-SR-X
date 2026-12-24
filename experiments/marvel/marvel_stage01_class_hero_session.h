@@ -28,10 +28,15 @@ typedef struct MarvelStage01ClassHeroSession {
     volatile uint32_t *progress;
     char failure[160];
     size_t actual_initialized;
+    uint64_t actual_hero_posttick_visits;
     bool running,prepared,passed,failed;
 } MarvelStage01ClassHeroSession;
 bool marvel_stage01_class_hero_session_run(MarvelStage01ClassHeroSession *,MarvelStage01ClassLocalScope *,
     MarvelStage01BodyOwner *,uint64_t canonical_character,uint64_t actual_template,
     MarvelOriginalDamageCounter *,uint64_t process_generation,const MarvelClassHeroActualCameraOps *,
     uint64_t *durable_allocation,uint64_t *durable_guid);
+/* Execute the actual native source virtual Player.PostTick in caller's
+ * actual scoped source frame PostTick phase. No shadow-only callback,
+ * fake player selection or stock body tick. */
+bool marvel_stage01_class_hero_session_posttick(MarvelStage01ClassHeroSession*,Scene*,float actual_scaled_dt);
 #endif

@@ -53,7 +53,7 @@ bool marvel_stage01_source_audio_guest_preflight(MarvelStage01SourceAudioGuestRe
     r->step=2;n=0;b=dataReadFile("manifest/OriginalAudioLayers.mly",&n);p->layer_bytes=(MarvelCookedBytes){b,n};
     if(!b||!n||!marvel_original_layer_catalog_admit(&p->layer,c,p->layer_bytes,layer_auth,p))goto fail;
     r->step=3;r->source_qualified=true;
-    p->probe_ops=(MarvelOriginalAudioGuestProbeOps){.ctx=p,.owns_exclusive_diagnostic_audio=owns,.read_source_diagnostic_volumes=volumes,.wait_actual_guest=wait,.progress=o->progress};
+    p->probe_ops=(MarvelOriginalAudioGuestProbeOps){.ctx=p,.owns_exclusive_diagnostic_audio=owns,.read_source_diagnostic_volumes=volumes,.wait_actual_guest=wait,.progress=o->progress,.detail_progress=o->detail_progress};
     r->accepted=marvel_original_audio_guest_probe(&r->playback,c,&p->scalar,&p->layer,&p->probe_ops,max);
     if(!r->playback.retired&&r->playback.step>=2)return false; /* actual still-live lease may be pinned */
     if(r->accepted)r->step=4;

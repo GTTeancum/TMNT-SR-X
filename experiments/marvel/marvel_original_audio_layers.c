@@ -93,24 +93,28 @@ bool marvel_original_layered_close(MarvelOriginalLayeredScope*s)
       marvel_original_pcm_close(&v->stream);if(v->stream.file)return false;s->ops->release_voice(s->ops->ctx,v->row.pcm.source_generation,v->channel);v->claimed=false;}}
     memset(s,0,sizeof *s);return true;
 }
+static void layer_stage(const MarvelOriginalLayerOps*o,uint32_t v){if(o&&o->diagnostic_stage)*o->diagnostic_stage=v;}
 static bool start(MarvelOriginalLayeredScope*s,const MarvelOriginalLayerCatalog*c,const MarvelOriginalAudioScalarMix*m,
     const MarvelOriginalLayerOps*ops,MarvelCookedBytes name,bool diagnostic)
 {
+    layer_stage(ops,1);
     if(!s||s->active||s->count||!c||!c->accepted||!m||!m->accepted||m->catalog!=c->catalog||!ops||(diagnostic?(!ops->owns_scoped_diagnostic||ops->observed_actual_source_play):(ops->owns_scoped_diagnostic||!ops->observed_actual_source_play))||!ops->read_actual_source_volumes||!ops->claim_voice||!ops->owns_voice||!ops->release_voice)return false;
     MarvelOriginalLayerPlan p;if(!marvel_original_layer_find(c,name,&p)||!(diagnostic?ops->owns_scoped_diagnostic(ops->ctx,&p):ops->observed_actual_source_play(ops->ctx,&p.event)))return false;
-    unsigned chosen=0;MarvelOriginalAudioCurve source_curve={0};
+    layer_stage(ops,2);unsigned chosen=0;MarvelOriginalAudioCurve source_curve={0};
     if(p.alternatives&&(!marvel_original_audio_curve_prepare(&source_curve,p.points)||
        (ops->owns_actual_curve&&!ops->owns_actual_curve(ops->ctx,&p))||!ops->choose_actual_smart_random||
        !ops->choose_actual_smart_random(ops->ctx,&p,&chosen)||chosen>=p.alternatives))return false;
-    memset(s,0,sizeof *s);s->catalog=c;s->scalar=m;s->ops=ops;s->plan=p;s->diagnostic_only=diagnostic;s->source_curve=source_curve;s->count=p.direct+(p.alternatives?1:0);int channels[MARVEL_LAYER_MAX_VOICES];
+    layer_stage(ops,3);memset(s,0,sizeof *s);s->catalog=c;s->scalar=m;s->ops=ops;s->plan=p;s->diagnostic_only=diagnostic;s->source_curve=source_curve;s->count=p.direct+(p.alternatives?1:0);int channels[MARVEL_LAYER_MAX_VOICES];
     for(size_t i=0;i<s->count;i++){MarvelOriginalLayerVoice*v=s->voices+i;v->scope=s;v->curved=i>=p.direct;
+      if(ops->diagnostic_row)*ops->diagnostic_row=(uint32_t)i;if(ops->diagnostic_channel)*ops->diagnostic_channel=UINT32_MAX;
+      if(ops->diagnostic_pcm_stage)*ops->diagnostic_pcm_stage=0;layer_stage(ops,4);
       if(!marvel_original_layer_read_row(c,&p,v->curved?p.direct+chosen:i,&v->row))goto fail;
-      if(!ops->claim_voice(ops->ctx,c->catalog->generation,&v->channel))goto fail;v->claimed=true;channels[i]=v->channel;
+      layer_stage(ops,5);if(!ops->claim_voice(ops->ctx,c->catalog->generation,&v->channel))goto fail;v->claimed=true;channels[i]=v->channel;if(ops->diagnostic_channel)*ops->diagnostic_channel=(uint32_t)v->channel;
       if(!owns(v,v->row.pcm.source_generation,v->channel)||v->channel<2||v->channel>=24)goto fail;
       for(size_t j=0;j<i;j++)if(channels[j]==v->channel)goto fail;
-      v->ops=(MarvelOriginalPcmOps){.ctx=v,.verify_actual_file=file,.owns_channel=owns,.transform_pcm=v->curved?transform:NULL};float g;
-      if((v->curved&&v->row.pitch!=0)||!gain(s,v,&g)||!marvel_original_pcm_open_paused(&v->stream,&v->row.pcm,&v->ops,v->channel,v->row.first,v->row.end,48000.f*powf(2.f,v->row.pitch/12.f),g,g))goto fail;}
-    if(!tmnxAudioStartPCMGroup(channels,s->count,&s->start_output_frame))goto fail;s->active=true;return true;
+      v->ops=(MarvelOriginalPcmOps){.ctx=v,.verify_actual_file=file,.owns_channel=owns,.transform_pcm=v->curved?transform:NULL,.diagnostic_stage=ops->diagnostic_pcm_stage};float g;layer_stage(ops,6);
+      if((v->curved&&v->row.pitch!=0)||!gain(s,v,&g)||!marvel_original_pcm_open_paused(&v->stream,&v->row.pcm,&v->ops,v->channel,v->row.first,v->row.end,48000.f*powf(2.f,v->row.pitch/12.f),g,g))goto fail;layer_stage(ops,7);}
+    layer_stage(ops,8);if(!tmnxAudioStartPCMGroup(channels,s->count,&s->start_output_frame))goto fail;s->active=true;layer_stage(ops,9);return true;
 fail:s->failed=true;(void)marvel_original_layered_close(s);return false;
 }
 bool marvel_original_layered_start(MarvelOriginalLayeredScope*s,const MarvelOriginalLayerCatalog*c,const MarvelOriginalAudioScalarMix*m,

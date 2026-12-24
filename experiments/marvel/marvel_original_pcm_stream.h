@@ -57,6 +57,11 @@ bool marvel_original_pcm_open(MarvelOriginalPcmStream*,const MarvelOriginalPcmPr
 bool marvel_original_pcm_open_timeline(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,
     const MarvelOriginalPcmOps*,int channel,uint32_t first,uint32_t physical_end,uint32_t event_end,
     bool loop,uint32_t loop_first,float actual_playback_rate,float actual_left_gain,float actual_right_gain);
+/* Stage genuine authored timeline loop in a paused native channel. This
+ * only defers actual mixer publication while other source files verify. */
+bool marvel_original_pcm_open_timeline_paused(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,
+    const MarvelOriginalPcmOps*,int channel,uint32_t first,uint32_t physical_end,uint32_t event_end,
+    bool loop,uint32_t loop_first,float actual_playback_rate,float actual_left_gain,float actual_right_gain);
 /* Stage real finite PCM voice paused. Atomic product group publication
  * is separately performed by tmnxAudioStartPCMGroup. */
 bool marvel_original_pcm_open_paused(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,const MarvelOriginalPcmOps*,

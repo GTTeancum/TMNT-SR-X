@@ -1,0 +1,38 @@
+# Recovered Eager native scoped class test
+Use exact independently Git-blob-verified branch snapshot. Make a private copy, not a source branch edit. Restore the official SDK as in toolchain-recovery.md. The existing owned-load-local/build_copied_marvel_resource_gate.sh supplies exact base engine/platform stage and native objects. Run all prerequisite gates (ROOM_RESOURCE, ORIGINAL_PRODUCT_LAUNCH, ATTACK, STAGE_ART, FX_INIT, STATIC_ART_DRAW, PRODUCT_LEVEL_METADATA, CHARACTER_FX, PARTICLE_POOL, VISUAL_PACKAGE, DIRECT_PARTICLE, BASIC_SHELL). Provide actual independently verified converter MVIS and MART SHA256. The old script is not the full later Eager build. It may stop compiling the later source objects against unpatched headers; its platform native object stage remains valid.
+
+Apply these exact backed-up patches using patch --batch --fuzz=0 --forward, no fuzz, on the same isolated copied staged root. The archived base script has already applied unified membership/placement, source reader row-tail, metadata native enum-only hunks, and original native stage/render/particle/Basic shell patches; do not stack duplicate patches.
+
+- stage01-native-static-scene-roles.opt-in.patch
+- stage01-eager-cutscene-retention.opt-in.patch
+- room-owner-native-scene-roles.opt-in.patch
+- live-character-before-reset.opt-in.patch
+- live-character-original-pool-clone.opt-in.patch
+- isolated-live-class-proof.opt-in.patch
+- enemy-eager-local-settings.opt-in.patch
+- stage01-native-sound-trigger-contact.opt-in.patch
+- room-owner-native-sound-trigger.opt-in.patch
+- source-registry-local-class-scope.opt-in.patch
+- native-class-batch-local-scope.opt-in.patch
+- newspaper-physical-allocation.opt-in.patch
+- enemy-reset-original-visit-order.opt-in.patch
+- enemy-spawn-fsm-states.opt-in.patch
+- newspaper-loose-authored-guid.opt-in.patch
+- scoped-native-character-factory-capacity.opt-in.patch
+- eager-source-paused-components.opt-in.patch
+- native-class-batch-reached-progress.opt-in.patch
+- newspaper-reached-spawn-progress.opt-in.patch
+- stage01-eager-cutscene-reader.opt-in.patch
+- stage01-native-enemy-spawner-kind.opt-in.patch
+- stage01-camera-effects-owner.opt-in.patch
+- room-owner-original-draw.opt-in.patch
+- stage01-native-explicit-start.opt-in.patch
+- stage01-native-cinematic-metadata.opt-in.patch **experiment C/H hunks only**, since the native enum hunks already exist in the base.
+- Max native-cinematic-no-stock-fallback.rebased.opt-in.patch (exact source guard against missing authored driver).
+
+For the source catalog check the actual header contains accepted_tail and the source sets the original exact bounded row-tail receipt; the base applied typed-catalog-retained-row-tail.opt-in.patch. Never remove or duplicate it.
+
+Apply public original-pcm-xbox-mixer.opt-in.patch against the private xbox platform source and recompile its actual ndsp_xbox object; source runtime audio owner links actual PCM stream functions, even when not used by this class scope.
+Overlay Mission's recovered complete eager_session and eager_one_preflight C/H (with actual original 56 row mask, no fabricated rows); use recovered owned-load-local Eager visitor/record header, exact independent Eager manifest digest. Compile/link using build_recovered_eager_gate.py with the staged root and base platform object directory copied into its own private output dir. No generated or stock fallback source implementation. Check actual compile/link/XBE then pack only authenticated source/native assets. Independent XISO extraction exact hashes before any native verification.
+
+Actual Xemu QMP record: use virtual symbol from native link map and query actual gva2gpa (virtual-to-physical mapping can differ after boot); do not assume low virtual identity. The runner checks actual source marker via physical/virtual documented HMP reads, actual terminal LOAD/FAIL, and optionally verified native real scanout. Keep logs/records/ISO/native screenshot/firmware private. The 56 source Enemy diagnostic completes actual native class Construct/Init/reverse Reset, not CamBlock PostReset/active wave/selected room/hero movement.

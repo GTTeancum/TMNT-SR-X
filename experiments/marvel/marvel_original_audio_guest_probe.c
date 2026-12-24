@@ -41,11 +41,14 @@ bool marvel_original_audio_guest_probe(MarvelOriginalAudioGuestProbeRecord*r,con
     progress(o,r,1);r->diagnostic_only=true;r->scalar_only=true;
     if(!marvel_original_audio_smart_random_prepare(&p->random,l,KEY("SFX/UI/PressAnyButton"))||ndspInit()!=0){free(p);return false;}
     p->backend=true;p->mask=1u<<2;p->armed=true;
-    p->music_ops=(MarvelOriginalScopedMusicOps){.ctx=p,.read_actual_source_volumes=volumes,.owns_shared_native_audio=music_owns,.diagnostic_stage=&r->music_stage,.pcm_diagnostic_stage=&r->pcm_stage};
-    p->layer_ops=(MarvelOriginalLayerOps){.ctx=p,.owns_scoped_diagnostic=diag_group,.read_actual_source_volumes=volumes,.choose_actual_smart_random=choose,.claim_voice=claim,.owns_voice=owns,.release_voice=release};
+    volatile uint32_t *detail=o->detail_progress;
+    if(detail)for(unsigned i=0;i<6;i++)detail[i]=0;
+    p->music_ops=(MarvelOriginalScopedMusicOps){.ctx=p,.read_actual_source_volumes=volumes,.owns_shared_native_audio=music_owns,.diagnostic_stage=detail?detail+0:&r->music_stage,.pcm_diagnostic_stage=detail?detail+1:&r->pcm_stage};
+    p->layer_ops=(MarvelOriginalLayerOps){.ctx=p,.owns_scoped_diagnostic=diag_group,.read_actual_source_volumes=volumes,.choose_actual_smart_random=choose,.claim_voice=claim,.owns_voice=owns,.release_voice=release,.diagnostic_stage=detail?detail+2:&r->layer_stage,.diagnostic_pcm_stage=detail?detail+3:&r->layer_pcm_stage,.diagnostic_row=detail?detail+4:&r->layer_row,.diagnostic_channel=detail?detail+5:&r->layer_channel};
     TmnxAudioStats before={0},after={0};tmnxAudioSnapshot(&before);
-    bool ok=marvel_original_scoped_music_boundary(&p->music,c,s,&p->music_ops,KEY("MUS/Menus/MainMenu"));
+    bool ok=marvel_original_scoped_music_boundary_paused(&p->music,c,s,&p->music_ops,KEY("MUS/Menus/MainMenu"));
     if(ok){progress(o,r,2);ok=marvel_original_layered_start_diagnostic(&p->group,l,s,&p->layer_ops,KEY("SFX/UI/PressAnyButton"));}
+    if(ok)ok=marvel_original_scoped_music_resume_diagnostic(&p->music);
     if(ok)progress(o,r,3);
     MarvelOriginalScopedMusicRecord m={0};MarvelOriginalLayeredRecord group={0};
     for(uint32_t i=0;ok&&i<max;i++){
@@ -56,6 +59,7 @@ bool marvel_original_audio_guest_probe(MarvelOriginalAudioGuestProbeRecord*r,con
         for(unsigned j=0;j<4;j++)r->source_layer_frames[j]=group.source_complete[j];
         if(!group.playing&&m.completed_wraps)break;
     }
+    if(detail){r->music_stage=detail[0];r->pcm_stage=detail[1];r->layer_stage=detail[2];r->layer_pcm_stage=detail[3];r->layer_row=detail[4];r->layer_channel=detail[5];}
     tmnxAudioSnapshot(&after);
     r->actual_output_frames=after.frames-before.frames;r->actual_audible_frames=after.audible_frames-before.audible_frames;
     r->callbacks=after.callbacks-before.callbacks;r->physical_opens=after.physical_opens;r->peak_voices=after.peak_voices;r->chosen_laugh=(uint32_t)p->random.last;

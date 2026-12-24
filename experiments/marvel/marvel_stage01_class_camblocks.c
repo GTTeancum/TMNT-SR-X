@@ -73,8 +73,11 @@ static bool geometry(MarvelStage01ClassCamBlocks*o,MarvelStage01ClassCamBlock*b)
     const MarvelStage01NativeSceneRole*w=(const MarvelStage01NativeSceneRole*)body;
     if(!marvel_stage01_native_scene_role_member(w,o->proof->room.scene,&o->proof->room.identities,r->member_id)||w->waypoint_count!=2)return false;
     int width,height;if(!o->ops->read_engine_geometry(o->ops->ctx,&width,&height)||width<=0||height<=0)return false;
-    MarvelCameraPath path={source->common.x+w->waypoints[0].xy[0],source->common.x+w->waypoints[1].xy[0],source->common.y+w->waypoints[0].xy[1],width,height};
-    if(source->common.y+w->waypoints[1].xy[1]!=path.path_y)return false;
+    /* Original WaypointContainer.GetClosestPos consumes the authored
+     * WaypointInfo.Position as world coordinates, no container addition. */
+    if(!marvel_stage01_native_waypoint_matches_camera(w,o->proof->room.scene->camera))return false;
+    MarvelCameraPath path={w->waypoints[0].xy[0],w->waypoints[1].xy[0],w->waypoints[0].xy[1],width,height};
+    if(w->waypoints[1].xy[1]!=path.path_y)return false;
     const LvlCamBlock*d=b->body.data;MarvelCameraBlockGeometry g;const Vec3 at=b->body.obj.pos;
     if(!marvel_camera_geometry(path,(int)at.x,(int)at.y,d->zone.x,d->zone.y,d->zone.w,d->zone.h,d->triggerPoint,&g)||
        g.trigger_ratio!=d->pathPosRatio||g.path_min!=d->pathMin||g.path_max!=d->pathMax)return false;
@@ -129,8 +132,12 @@ static bool group_visit(MarvelStage01ClassCamBlocks*o,MarvelStage01ClassCamBlock
       if(!body)continue;
       if(!marvel_stage01_source_registry_find_body(o->registry,body,&r)||!r||!r->source)return false;
       bool state=!end&&body->kind==OBJ_BREAKABLE?body->startActive:active;
-      if(!o->ops->set_original_active(o->ops->ctx,body,state))return false;
-      if(!end)body->startActive=state;
+      /* Exact ResetWave only writes Active and StartActive when the
+       * effective flag is false. A true wave does not reactivate an
+       * already disabled source actor. EndOfBlock always writes Active,
+       * does not change StartActive, and sends only when now active. */
+      if(end){if(!o->ops->set_original_active(o->ops->ctx,body,state))return false;}
+      else if(!state){if(!o->ops->set_original_active(o->ops->ctx,body,false))return false;body->startActive=false;}
       if((!end||body->active)&&!o->ops->send_original_message(o->ops->ctx,&b->body.obj,body,35))return false;
     }
     return true;

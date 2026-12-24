@@ -1,0 +1,134 @@
+--- a/source/cutscene.h
++++ b/source/cutscene.h
+@@ -76,6 +76,7 @@
+ 	const CutscenePlayerDriver* authoredDriver;
+ 	void*                    authoredOwner;
+ 	bool                     authoredLifecycleStarted, authoredDriverFailed;
++	bool                     sourceClassShell, sourceClassInitAttempted;
+ 	bool                     sourceCanStartWithoutAuthority; /* original runtime field default false */
+ 	unsigned                 authoredResolveCount, authoredResetCount;
+ } CutscenePlayer;
+@@ -93,6 +94,13 @@
+ 
+ void cutscenePlayerInit(CutscenePlayer* cp, const LvlCutscenePlayer* data, const CutsceneLibrary* lib, const LvlObject* obj,
+                         CutsceneSetLoader loadSet, Scene* s);
++/* Source-only placed class allocation, distinct from stock Init. Caller
++ * has validated complete native sections/extent against original typed data.
++ * The constructor does not load a stock animation, resolve a cast or run
++ * Reset. Source Init is reached separately through a real typed owner. */
++bool cutscenePlayerSourceShell(CutscenePlayer*, const LvlCutscenePlayer*,
++    const CutsceneLibrary*, const LvlObject*, Scene*);
++bool cutscenePlayerSourceInit(CutscenePlayer*, const CutscenePlayerDriver*, void*);
+ void cutscenePlayerFree(CutscenePlayer* cp);
+ /* Call at the same actor's retained source binding, after native admission
+  * and before the reached Resolve. No actor allocations or source load here.
+--- a/source/cutscene.c
++++ b/source/cutscene.c
+@@ -954,6 +954,7 @@
+ {
+ 	CutscenePlayer* cp = (CutscenePlayer*)o;
+ 	cp->authoredLifecycleStarted = true;
++	if (cp->sourceClassShell && !cp->authoredDriver) { cp->authoredDriverFailed=true; return; }
+ 	if (cp->authoredDriver) {
+ 		if (!cp->authoredDriverFailed) {
+ 			if (cp->authoredResetCount == (unsigned)-1 ||
+@@ -986,6 +987,7 @@
+ {
+ 	CutscenePlayer* cp = (CutscenePlayer*)o;
+ 	cp->authoredLifecycleStarted = true;
++	if (cp->sourceClassShell && !cp->authoredDriver) { cp->authoredDriverFailed=true; return; }
+ 	if (cp->authoredDriver) {
+ 		if (!cp->authoredDriverFailed &&
+ 		    !cp->authoredDriver->tick(cp->authoredOwner, cp, s, dt))
+@@ -1051,6 +1053,75 @@
+ 	sceneAdd(s, &cp->proxy.obj);
+ }
+ 
++bool cutscenePlayerSourceShell(CutscenePlayer* cp, const LvlCutscenePlayer* data,
++    const CutsceneLibrary* lib, const LvlObject* row, Scene* scene)
++{
++	if (!cp || !data || !lib || !row || !scene || cp->proxy.obj.vt || cp->sourceClassShell ||
++	    !scene->nativeMembership || scene->nativeMembership->fault || scene->started ||
++	    scene->objectCount < 0 || scene->objectCount >= SCENE_MAX_OBJECTS ||
++	    scene->levelCount < 0 || scene->levelCount >= SCENE_MAX_OBJECTS ||
++	    row->kind != LVL_OBJ_CUTSCENE_PLAYER || (row->flags & LVL_OBJ_POOLED) ||
++	    !lib->cutscenes || !lib->casts || !lib->actions || data->cutscene < 0)
++		return false;
++	const LvlCutscene* cs = lib->cutscenes + data->cutscene;
++	if (cs->firstCast < 0 || cs->firstAction < 0 || cs->castCount < 0 || cs->actionCount < 0)
++		return false;
++	CutsceneCast* casts = calloc(cs->castCount ? cs->castCount : 1, sizeof(*casts));
++	CutsceneActionState* actions = calloc(cs->actionCount ? cs->actionCount : 1, sizeof(*actions));
++	if (!casts || !actions) { free(casts); free(actions); return false; }
++	*cp = (CutscenePlayer){0};
++	cp->sourceClassShell = true;
++	cp->proxy.obj.vt = &cutscenePlayerVT;
++	cp->proxy.obj.kind = OBJ_CUTSCENE;
++	cp->proxy.obj.name = row->name;
++	cp->proxy.obj.startActive = cp->proxy.obj.active = !!row->startActive;
++	cp->proxy.obj.initialPos = cp->proxy.obj.pos = (Vec3){row->pos[0],row->pos[1],row->pos[2]};
++	cp->proxy.isWaveObject = true;
++	cp->data = data;
++	cp->cs = cs;
++	cp->castData = lib->casts + cs->firstCast;
++	cp->actionData = lib->actions + cs->firstAction;
++	cp->vos = lib->vos;
++	cp->scene = scene;
++	cp->state = 255; /* original pre-reset/uninitialized source state */
++	cp->current = -1;
++	cp->casts = casts;
++	cp->actions = actions;
++	for (int i=0;i<cs->castCount;++i) {
++		casts[i].data = cp->castData+i;
++		casts[i].alpha = 1.f;
++	}
++	const int object_index = scene->objectCount, level_index = scene->levelCount;
++	sceneAdd(scene,&cp->proxy.obj);
++	if (scene->nativeMembership->fault || scene->objectCount != object_index+1 ||
++	    scene->levelCount != level_index+1 || scene->objects[object_index] != &cp->proxy.obj ||
++	    scene->level[level_index] != &cp->proxy.obj) {
++		cp->authoredDriverFailed = true;
++		return false; /* retained partial allocation; no stock factory fallback */
++	}
++	return true;
++}
++
++bool cutscenePlayerSourceInit(CutscenePlayer* cp, const CutscenePlayerDriver* driver, void* owner)
++{
++	if (!cp || !cp->sourceClassShell || cp->sourceClassInitAttempted ||
++	    cp->proxy.obj.initialized || cp->authoredDriverFailed || !cp->scene ||
++	    cp->proxy.obj.vt != &cutscenePlayerVT || !driver || !owner ||
++	    cp->proxy.obj.pooled || cp->proxy.obj.transient)
++		return false;
++	cp->sourceClassInitAttempted = true;
++	/* Source base ParisObject Init on placed class: no pooled #18 link,
++	 * source component owner supplies its retained HasFocus/virtual state
++	 * before entering this call. CutscenePlayer.Init then reaches Resolve. */
++	cp->proxy.obj.initialized = true;
++	cp->proxy.obj.disposed = false;
++	if (!cutscenePlayerBindAuthoredDriver(cp,driver,owner)) {
++		cp->authoredDriverFailed = true; return false;
++	}
++	cutscenePlayerResolve(cp);
++	return !cp->authoredDriverFailed && cp->authoredResolveCount == 1;
++}
++
+ bool cutscenePlayerBindAuthoredDriver(CutscenePlayer* cp, const CutscenePlayerDriver* d, void* ctx)
+ {
+ 	if (!cp || !d || !ctx || !cp->scene || cp->proxy.obj.vt != &cutscenePlayerVT ||
+@@ -1104,6 +1175,7 @@
+ void cutscenePlayerResolve(CutscenePlayer* cp)
+ {
+ 	cp->authoredLifecycleStarted = true;
++	if (cp->sourceClassShell && !cp->authoredDriver) { cp->authoredDriverFailed=true; return; }
+ 	if (cp->authoredDriver) {
+ 		if (!cp->authoredDriverFailed) {
+ 			if (cp->authoredResolveCount == (unsigned)-1 ||
+@@ -1133,6 +1205,7 @@
+ void cutscenePlayerStart(CutscenePlayer* cp)
+ {
+ 	cp->authoredLifecycleStarted = true;
++	if (cp->sourceClassShell && !cp->authoredDriver) { cp->authoredDriverFailed=true; return; }
+ 	if (cp->authoredDriver) {
+ 		if (!cp->authoredDriverFailed &&
+ 		    !cp->authoredDriver->start(cp->authoredOwner, cp))

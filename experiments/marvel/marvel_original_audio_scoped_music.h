@@ -28,7 +28,7 @@ typedef struct {
     MarvelOriginalPcmStream stream;
     MarvelOriginalAudioScalarProjection projection;
     TmnxAudioStats before;
-    bool active,diagnostic_boundary,shared_backend;
+    bool active,diagnostic_boundary,shared_backend,diagnostic_paused;
 } MarvelOriginalScopedMusic;
 typedef struct {
     uint8_t event_guid[16];
@@ -53,6 +53,11 @@ bool marvel_original_scoped_music_start(MarvelOriginalScopedMusic*,const MarvelO
  * Never report it as normal original frontend event start. */
 bool marvel_original_scoped_music_boundary(MarvelOriginalScopedMusic*,const MarvelOriginalAudioCatalog*,
     const MarvelOriginalAudioScalarMix*,const MarvelOriginalScopedMusicOps*,MarvelCookedBytes exact_music);
+/* Guest diagnostic only: stage actual authored loop before expensive
+ * blocking source file integrity checks, then publish native voice. */
+bool marvel_original_scoped_music_boundary_paused(MarvelOriginalScopedMusic*,const MarvelOriginalAudioCatalog*,
+    const MarvelOriginalAudioScalarMix*,const MarvelOriginalScopedMusicOps*,MarvelCookedBytes exact_music);
+bool marvel_original_scoped_music_resume_diagnostic(MarvelOriginalScopedMusic*);
 bool marvel_original_scoped_music_tick(MarvelOriginalScopedMusic*);
 bool marvel_original_scoped_music_query(MarvelOriginalScopedMusic*,MarvelOriginalScopedMusicRecord*);
 bool marvel_original_scoped_music_close(MarvelOriginalScopedMusic*);

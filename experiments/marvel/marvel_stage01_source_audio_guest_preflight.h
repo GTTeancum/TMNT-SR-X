@@ -7,6 +7,7 @@ typedef struct {
     bool (*owns_exclusive_boot_audio_scope)(void*,const MarvelStage01SourceAdmission*,const MarvelOriginalAudioCatalog*);
     bool (*wait_actual_guest)(void*);
     volatile uint32_t*progress;
+    volatile uint32_t*detail_progress; /* optional six words */
 } MarvelStage01SourceAudioGuestOps;
 typedef struct {
     uint32_t step;

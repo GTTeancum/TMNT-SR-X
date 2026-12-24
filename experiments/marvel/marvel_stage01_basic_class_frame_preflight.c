@@ -15,8 +15,8 @@ typedef struct {
     MarvelStage01ClassLocalScope local;
     MarvelStage01ProductCommonOwner common;
     MarvelProductCommonHooks common_hooks;
-    MarvelStage01CommonRuntimeActor common_storage[8];
-    MarvelProductCommonLink links[128];
+    MarvelStage01CommonRuntimeActor common_storage[64];
+    MarvelProductCommonLink links[4096];
     MarvelStage01SourceRegistryRow registry_rows[432];
     MarvelOriginalGlobalPoolRuntime pools;MarvelStage01NewspaperProductOwner newspapers;
     MarvelSourceNewGuidOwner guid;MarvelLevel01SourceClassRng rng;
@@ -32,6 +32,7 @@ typedef struct {
     size_t expected_classes;
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
     MarvelStage01ClassHeroSession hero;
+    MarvelLevel01ClassHeroDrawOps hero_draw;
 #endif
     bool proof_ready,local_ready,unexpected_contact,source_preparing,complete;
 } Scope;
@@ -276,7 +277,7 @@ static bool other_draw(void*u,const Scene*scene,const SceneObject*b,StageActor*o
     if(r->external){
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
       if(s->in->joint&&s->hero.passed&&s->hero.spawn.body&&b==&s->hero.spawn.body->player.c.obj){
-          bool draw=false;if(!cap||!marvel_level01_class_hero_draw_row(&s->hero.spawn,&s->in->stage->stage,scene,b,s->in->joint->hero_draw,out,&draw,&s->record->joint_hero_draw))return false;*written=draw?1:0;return true;
+          bool draw=false;if(!cap||!marvel_level01_class_hero_draw_row(&s->hero.spawn,&s->in->stage->stage,scene,b,&s->hero_draw,out,&draw,&s->record->joint_hero_draw))return false;*written=draw?1:0;return true;
       }
 #endif
       if(r->external_owner!=&s->newspapers.spawn)return false;
@@ -326,16 +327,19 @@ static bool prepare(Scope*s)
     if(i->joint){
         const MarvelLevel01JointHeroClassInput*j=i->joint;const MarvelStage01ClassBatchExtra*x=j->extra;
         if(!j->ctx||!x||!x->construct||!x->owns_shell||!x->owns_init_context||!x->original_init||!x->verify_init||!x->original_reset||!x->verify_reset||
-           x->include_basic||x->include_particle||!x->include_camera||!x->include_emitted||!x->included_count||
-           !j->prepare_actual_classes||!j->collect_actual_extra_draw||!j->hero_assets||j->hero_assets->animations!=i->animations||
-           !j->canonical_character||!j->actual_template||!j->damage||!j->process_generation||!j->durable_allocation||!j->durable_guid||!j->camera||!j->hero_draw)return trouble(s,"joint actual source provider");
-        s->expected_classes+=1+x->included_count;
+           x->include_basic||x->include_particle||(!x->include_camera&&!x->include_camblocks&&!x->included_count)||
+           (!!x->include_emitted!=!!x->included_count)||!j->prepare_actual_classes||!j->finish_actual_classes||
+           (!j->lifecycle_only&&!j->collect_actual_extra_draw)||
+           (j->attach_hero&&(j->lifecycle_only||!x->include_camera||!x->included_count||
+            !j->hero_assets||j->hero_assets->animations!=i->animations||!j->canonical_character||!j->actual_template||
+            !j->damage||!j->process_generation||!j->durable_allocation||!j->durable_guid||!j->camera)))return trouble(s,"joint actual source provider");
+        s->expected_classes+=(x->include_camera?1:0)+x->included_count;
         if(x->include_camblocks)for(size_t k=0;k<c->object_count;k++)if(c->objects[k].type==MARVEL_COOKED_STAGE_CAMERA_BLOCK)s->expected_classes++;
         if(s->expected_classes>412)return false;
     }
 #endif
     s->common_hooks=(MarvelProductCommonHooks){.ctx=s,.fault=common_fault};
-    if(!marvel_stage01_product_common_prepare_class_only(&s->common,i->stage->source->visits[MARVEL_SOURCE_ENGINE].decoded,i->stage->source->visits[MARVEL_SOURCE_GAME].decoded,s,class_globals,&s->common_hooks,i->attack_fx,i->particles->owner,i->animations,s->common_storage,8,i->durable_serial,s->links,128))return trouble(s,"actual common source class owner");
+    if(!marvel_stage01_product_common_prepare_class_only(&s->common,i->stage->source->visits[MARVEL_SOURCE_ENGINE].decoded,i->stage->source->visits[MARVEL_SOURCE_GAME].decoded,s,class_globals,&s->common_hooks,i->attack_fx,i->particles->owner,i->animations,s->common_storage,64,i->durable_serial,s->links,4096))return trouble(s,"actual common source class owner");
     if(!marvel_stage01_class_local_scope_prepare(&s->local,&s->proof,&s->common,s->registry_rows,432,s->expected_classes,i->durable_serial,s,static_texture))return trouble(s,"actual local Scene scope");
     s->local_ready=true;
     if(!marvel_original_global_pool_runtime_prepare(&s->pools,i->attack_fx,i->particles->owner,s->source_generation,s,thread,NULL))return trouble(s,"actual original global pool dictionary");
@@ -384,19 +388,29 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
     out->actual_class_lifecycle=true;s->complete=true;progress(s,5);
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
     if(i->joint){
-        const MarvelLevel01JointHeroClassInput*j=i->joint;s->hero.progress=j->hero_progress;
+        const MarvelLevel01JointHeroClassInput*j=i->joint;
         out->selected_extra=s->batch.selected_extra+s->batch.cameras+s->batch.camblocks;
+        if(!j->finish_actual_classes(j->ctx,&s->local))goto fail;
+        if(j->lifecycle_only){out->retained_joint=s;out->accepted=true;progress(s,8);return true;}
+        if(j->attach_hero){
+        s->hero.progress=j->hero_progress;
         if(!marvel_stage01_class_hero_session_run(&s->hero,&s->local,j->hero_assets,j->canonical_character,j->actual_template,
              j->damage,j->process_generation,j->camera,j->durable_allocation,j->durable_guid)||
            s->scene.objectCount!=(int)s->expected_classes+2){trouble(s,s->hero.failure[0]?s->hero.failure:"actual joint source hero SpawnObject");goto fail;}
         out->hero_initialized=s->hero.actual_initialized;out->joint_hero_attached=s->hero.spawn.complete;
+        /* Explicit zero-time source class observation after actual Reset;
+         * genuine Player.PostTick, not direct shadow-only callback or a
+         * fabricated normal gameplay frame. */
+        if(!marvel_stage01_class_hero_session_posttick(&s->hero,&s->scene,0.f))goto fail;
+        s->hero_draw=(MarvelLevel01ClassHeroDrawOps){.ctx=&s->hero,.read_actual_source_render_state=marvel_stage01_class_hero_render_state};
+        }
     }
 #endif
     for(size_t j=0;j<60;j++){BasicAnim*b=&s->basic.entries[j].body;if(b->obj.active&&b->data->hasShadow){
         if(!marvel_level01_class_basic_shadow_posttick(&s->basic,b))goto fail;out->shadow_posttick++;}}
     MarvelLevel01ScopedBasicDrawOps draw={.ctx=s,.owns_initialized_source_basic=owns_draw,.collect_actual_other=other_draw};
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
-    if(i->joint)draw.required_actual_hero=&s->hero.spawn.body->player.c.obj;
+    if(i->joint&&i->joint->attach_hero)draw.required_actual_hero=&s->hero.spawn.body->player.c.obj;
 #endif
     if(!marvel_level01_scoped_basic_draw(&out->draw,&s->draw.draw,(const LvlObject*)((const uint8_t*)s->proof.profile.header+s->proof.profile.header->objectsOffset),412,&draw,i->target,s->draw_rows,128))goto fail;
     progress(s,6);
