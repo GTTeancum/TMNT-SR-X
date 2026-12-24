@@ -27,6 +27,23 @@ typedef struct MarvelOriginalPcmResident {
 bool marvel_original_pcm_resident_load(MarvelOriginalPcmResident*,const MarvelOriginalPcmProof*,size_t remaining_byte_budget);
 bool marvel_original_pcm_resident_matches(const MarvelOriginalPcmResident*,const MarvelOriginalPcmProof*);
 void marvel_original_pcm_resident_release(MarvelOriginalPcmResident*); /* only after actual stream owners retire */
+/* Preverified same actual opened immutable native-disc music file.
+ * Retain its handle across source transitions; no repeated full-file
+ * integrity scan while old source audio still plays. Up to two actual
+ * unit source streams may borrow the same handle on the source thread,
+ * each independently seeks its actual source position. No PCM preload. */
+struct MarvelOriginalPcmStream;
+typedef struct MarvelOriginalPcmFileLease {
+    MarvelOriginalPcmProof proof;
+    char key[96];
+    FILE *file;
+    uint32_t offset;
+    const struct MarvelOriginalPcmStream *borrower[2];
+    bool accepted;
+} MarvelOriginalPcmFileLease;
+bool marvel_original_pcm_file_lease_load(MarvelOriginalPcmFileLease*,const MarvelOriginalPcmProof*);
+bool marvel_original_pcm_file_lease_matches(const MarvelOriginalPcmFileLease*,const MarvelOriginalPcmProof*);
+bool marvel_original_pcm_file_lease_release(MarvelOriginalPcmFileLease*);
 typedef struct MarvelOriginalPcmOps {
     void*ctx;
     /* Actual retained original event->waveform->PCM source receipt AND
@@ -43,6 +60,8 @@ typedef struct MarvelOriginalPcmOps {
      * during an already active source music/event frame. */
     const MarvelOriginalPcmResident* (*borrow_resident)(void*,const MarvelOriginalPcmProof*);
     bool (*owns_resident)(void*,const MarvelOriginalPcmResident*,const MarvelOriginalPcmProof*);
+    MarvelOriginalPcmFileLease* (*borrow_file_lease)(void*,const MarvelOriginalPcmProof*);
+    bool (*owns_file_lease)(void*,const MarvelOriginalPcmFileLease*,const MarvelOriginalPcmProof*);
 } MarvelOriginalPcmOps;
 typedef struct MarvelOriginalPcmBlock {
     ndspWaveBuf native;
@@ -52,6 +71,7 @@ typedef struct MarvelOriginalPcmBlock {
 typedef struct MarvelOriginalPcmStream {
     FILE *file;
     const MarvelOriginalPcmResident *resident;
+    MarvelOriginalPcmFileLease *file_lease;
     const MarvelOriginalPcmProof *proof;
     const MarvelOriginalPcmOps *ops;
     int channel;

@@ -51,11 +51,12 @@ int main(int argc,char**argv)
     MarvelOriginalAudioEvent ev;
     assert(marvel_original_audio_find_event(&c,key,false,&hnd)&&hnd>0&&marvel_original_audio_event_by_handle(&c,hnd,&ev));
     if(ev.plan){
-        assert(ndspInit()==0&&marvel_original_preview_audio_prepare(&o,&c,&m,&ops,states,32));
+        static MarvelOriginalAudioState preview_state;
+        assert(ndspInit()==0&&marvel_original_preview_audio_prepare(&o,&c,&m,&ops,&preview_state,1)&&o.manager.count==1&&o.manager.single_source_handle==hnd);
         unsigned mask=0;int prior=-1;unsigned before_count=(unsigned)h.before;
         for(unsigned i=0;i<5;i++){
             h.allowed=true;assert(marvel_original_encounter_audio_play(&o,&h,key,-1));
-            MarvelOriginalAudioState*state=states+ev.plan-1;assert(state->last_variant>=0&&state->last_variant<4&&state->last_variant!=prior);
+            MarvelOriginalAudioState*state=&preview_state;assert(state->last_variant>=0&&state->last_variant<4&&state->last_variant!=prior);
             if(i<4){assert(!(mask&(1u<<state->last_variant)));mask|=1u<<state->last_variant;}
             prior=state->last_variant;render_stereo(pcm,512);assert(marvel_original_encounter_audio_tick(&o,512.f/48000.f,false));
         }

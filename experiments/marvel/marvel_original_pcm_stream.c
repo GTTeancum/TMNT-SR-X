@@ -79,13 +79,54 @@ bool marvel_original_pcm_resident_load(MarvelOriginalPcmResident*r,const MarvelO
 }
 void marvel_original_pcm_resident_release(MarvelOriginalPcmResident*r)
 {if(r){free(r->bytes);memset(r,0,sizeof *r);}}
+bool marvel_original_pcm_file_lease_matches(const MarvelOriginalPcmFileLease*r,const MarvelOriginalPcmProof*p)
+{
+    return r&&r->accepted&&r->file&&r->offset==44&&p&&p->key&&r->proof.key==r->key&&!strcmp(p->key,r->key)&&
+      r->proof.source_generation==p->source_generation&&r->proof.frames==p->frames&&r->proof.sample_rate==p->sample_rate&&
+      r->proof.channels==p->channels&&r->proof.extent==p->extent&&!memcmp(r->proof.sha256,p->sha256,32);
+}
+bool marvel_original_pcm_file_lease_load(MarvelOriginalPcmFileLease*r,const MarvelOriginalPcmProof*p)
+{
+    static const char music[]="audio/Original/FSB/MUS/";
+    if(!r||r->accepted||r->file||!p||!canonical(p->key)||strncmp(p->key,music,sizeof music-1)||
+       strlen(p->key)>=sizeof r->key||!p->source_generation||p->sample_rate!=48000u||(p->channels!=1&&p->channels!=2)||
+       !p->frames||p->frames>(SIZE_MAX-44)/(2u*p->channels)||p->extent!=44+(size_t)p->frames*2u*p->channels||p->extent>LONG_MAX)return false;
+    char path[256];dataPath(p->key,path,sizeof path);FILE*f=fopen(path,"rb");if(!f)return false;
+    uint8_t digest[32];uint32_t offset;
+    if(!marvel_native_artifact_sha256_file(f,p->extent,digest)||memcmp(digest,p->sha256,32)||!exact_wave(f,p,&offset)||offset!=44){
+        fclose(f);return false;
+    }
+    memset(r,0,sizeof *r);r->file=f;r->offset=offset;r->proof=*p;strcpy(r->key,p->key);r->proof.key=r->key;r->accepted=true;return true;
+}
+bool marvel_original_pcm_file_lease_release(MarvelOriginalPcmFileLease*r)
+{
+    if(!r||r->borrower[0]||r->borrower[1])return false;
+    if(r->file&&fclose(r->file))return false;
+    memset(r,0,sizeof *r);return true;
+}
+static bool file_member(const MarvelOriginalPcmFileLease*r,const MarvelOriginalPcmStream*s)
+{return r&&s&&((r->borrower[0]==s)!=(r->borrower[1]==s))&&s->file==r->file;}
+static bool file_borrow(MarvelOriginalPcmFileLease*r,const MarvelOriginalPcmStream*s)
+{
+    if(!r||!s||r->borrower[0]==s||r->borrower[1]==s)return false;
+    for(unsigned i=0;i<2;i++)if(!r->borrower[i]){r->borrower[i]=s;return true;}
+    return false;
+}
+static bool file_return(MarvelOriginalPcmFileLease*r,const MarvelOriginalPcmStream*s)
+{
+    if(!file_member(r,s))return false;
+    for(unsigned i=0;i<2;i++)if(r->borrower[i]==s){r->borrower[i]=NULL;return true;}
+    return false;
+}
 bool marvel_original_pcm_source_live(const MarvelOriginalPcmStream*s)
 {return s&&(s->file||s->resident);}
 static bool owns(const MarvelOriginalPcmStream*s)
 {return marvel_original_pcm_source_live(s)&&s->proof&&s->ops&&s->ops->owns_channel&&
     s->ops->owns_channel(s->ops->ctx,s->proof->source_generation,s->channel)&&
     (!s->resident||(s->ops->owns_resident&&marvel_original_pcm_resident_matches(s->resident,s->proof)&&
-      s->ops->owns_resident(s->ops->ctx,s->resident,s->proof)));}
+      s->ops->owns_resident(s->ops->ctx,s->resident,s->proof)))&&
+    (!s->file_lease||(s->ops->owns_file_lease&&file_member(s->file_lease,s)&&marvel_original_pcm_file_lease_matches(s->file_lease,s->proof)&&
+      s->ops->owns_file_lease(s->ops->ctx,s->file_lease,s->proof)));}
 static void stage(const MarvelOriginalPcmOps*ops,uint32_t v){if(ops&&ops->diagnostic_stage)*ops->diagnostic_stage=v;}
 static bool open_native(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
     const MarvelOriginalPcmOps*ops,int channel,uint32_t first,uint32_t physical_end,uint32_t end,bool loop,uint32_t loop_first,
@@ -93,9 +134,10 @@ static bool open_native(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p
 {
     stage(ops,1);
     if(!s||marvel_original_pcm_source_live(s)||s->started||!p||!ops||!ops->verify_actual_file||!ops->owns_channel||
-       (!!ops->borrow_resident!=!!ops->owns_resident)||
+       (!!ops->borrow_resident!=!!ops->owns_resident)||(!!ops->borrow_file_lease!=!!ops->owns_file_lease)||
+       (ops->borrow_resident&&ops->borrow_file_lease)||
        channel<2||channel>=24||!p->source_generation||
-       (video?(!p->key||strcmp(p->key,"video/MCI_IntroAnimation.wav")||p->channels!=2||loop||first||physical_end!=p->frames||rate!=48000.f||ops->borrow_resident||ops->transform_pcm):!canonical(p->key))||
+       (video?(!p->key||strcmp(p->key,"video/MCI_IntroAnimation.wav")||p->channels!=2||loop||first||physical_end!=p->frames||rate!=48000.f||ops->borrow_resident||ops->borrow_file_lease||ops->transform_pcm):!canonical(p->key))||
        (p->channels!=1&&p->channels!=2)||p->sample_rate!=48000||!p->frames||
        first>=physical_end||physical_end>p->frames||end<physical_end||
        (end!=physical_end&&(!loop||rate!=48000.f||physical_end!=p->frames||physical_end==UINT32_MAX||end!=physical_end+1))||
@@ -104,11 +146,16 @@ static bool open_native(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p
        left<0||left>8||right<0||right>8||
        !ops->owns_channel(ops->ctx,p->source_generation,channel))return false;
     stage(ops,2);
-    FILE*f=NULL;const MarvelOriginalPcmResident*r=NULL;uint32_t offset=0;
+    FILE*f=NULL;const MarvelOriginalPcmResident*r=NULL;MarvelOriginalPcmFileLease*l=NULL;uint32_t offset=0;
     if(ops->borrow_resident){
         r=ops->borrow_resident(ops->ctx,p);stage(ops,3);
         if(!marvel_original_pcm_resident_matches(r,p)||!ops->owns_resident(ops->ctx,r,p))return false;
         offset=r->offset;stage(ops,7); /* actual resident integrity/geometry receipt */
+    }else if(ops->borrow_file_lease){
+        l=ops->borrow_file_lease(ops->ctx,p);stage(ops,3);
+        if(!marvel_original_pcm_file_lease_matches(l,p)||!ops->owns_file_lease(ops->ctx,l,p)||
+           !ops->verify_actual_file(ops->ctx,p,l->file)||!file_borrow(l,s))return false;
+        f=l->file;offset=l->offset;stage(ops,7); /* actual same opened authenticated native-disc handle */
     }else{
         char path[256];dataPath(p->key,path,sizeof path);f=fopen(path,"rb");if(!f)return false;stage(ops,3);
         uint8_t digest[32];
@@ -117,7 +164,7 @@ static bool open_native(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p
         if(memcmp(digest,p->sha256,32)){fclose(f);return false;}stage(ops,6);
         if(!exact_wave(f,p,&offset)){fclose(f);return false;}stage(ops,7);
     }
-    memset(s,0,sizeof *s);s->file=f;s->resident=r;s->proof=p;s->ops=ops;s->channel=channel;
+    memset(s,0,sizeof *s);s->file=f;s->resident=r;s->file_lease=l;s->proof=p;s->ops=ops;s->channel=channel;
     s->data_offset=offset;s->first=s->current=s->completed_cursor=first;s->end=end;s->physical_end=physical_end;s->loop=loop;s->loop_first=loop_first;
     ndspChnReset(channel);if(paused)ndspChnSetPaused(channel,true);ndspChnSetRate(channel,rate);
     /* Unit-rate source PCM does not need resampling; use existing exact
@@ -227,7 +274,8 @@ void marvel_original_pcm_close(MarvelOriginalPcmStream*s)
     if(marvel_original_pcm_source_live(s)){
         if(owns(s))ndspChnWaveBufClear(s->channel);
         else return; /* actual stream remains pinned until real lease resolved */
-        if(s->file)fclose(s->file);
+        if(s->file_lease){if(!file_return(s->file_lease,s))return;}
+        else if(s->file)fclose(s->file);
     }
     memset(s,0,sizeof *s);
 }

@@ -8,7 +8,7 @@ import argparse,concurrent.futures,os,subprocess
 def main():
  a=argparse.ArgumentParser()
  a.add_argument('--source-root',required=True);a.add_argument('--stage',required=True);a.add_argument('--objects',required=True);a.add_argument('--output',required=True)
- a.add_argument('--mvis-sha',required=True);a.add_argument('--mart-sha',required=True);a.add_argument('--joint',action='store_true');a.add_argument('--audio-catalog-sha');a.add_argument('--joint-draw',action='store_true');a.add_argument('--joint-expanded',choices=['102','187']);a.add_argument('--wave17',action='store_true');a.add_argument('--wave17-enemy-postreset',action='store_true');a.add_argument('--shared-master',action='store_true');a.add_argument('--boss',action='store_true');a.add_argument('--camera',action='store_true');a.add_argument('--camera-hero',action='store_true');a.add_argument('--remaining',action='store_true');a.add_argument('--dumpster',action='store_true');a.add_argument('--full-room',action='store_true');a.add_argument('--full-postreset',action='store_true');a.add_argument('--full-visibility',action='store_true');a.add_argument('--full-hero',action='store_true');a.add_argument('--full-collision-reset',action='store_true');a.add_argument('--camera-draw',action='store_true');a.add_argument('--all-enemy-postreset',action='store_true')
+ a.add_argument('--mvis-sha',required=True);a.add_argument('--mart-sha',required=True);a.add_argument('--joint',action='store_true');a.add_argument('--audio-catalog-sha');a.add_argument('--joint-draw',action='store_true');a.add_argument('--joint-expanded',choices=['102','187']);a.add_argument('--wave17',action='store_true');a.add_argument('--wave17-enemy-postreset',action='store_true');a.add_argument('--shared-master',action='store_true');a.add_argument('--boss',action='store_true');a.add_argument('--camera',action='store_true');a.add_argument('--camera-hero',action='store_true');a.add_argument('--remaining',action='store_true');a.add_argument('--dumpster',action='store_true');a.add_argument('--full-room',action='store_true');a.add_argument('--full-postreset',action='store_true');a.add_argument('--full-visibility',action='store_true');a.add_argument('--full-hero',action='store_true');a.add_argument('--full-collision-reset',action='store_true');a.add_argument('--full-room-draw',action='store_true');a.add_argument('--camera-draw',action='store_true');a.add_argument('--all-enemy-postreset',action='store_true')
  p=a.parse_args()
  root=Path(p.source_root);s=Path(p.stage);obj=Path(p.objects);out=Path(p.output);x=root/'xbox';n=Path(os.environ['NXDK_DIR']);exp=root/'experiments/marvel/owned-load-local';prod=s/'experiments/marvel'
  flags=['-std=gnu11','-ffunction-sections','-fdata-sections','-fno-fast-math','-O1','-D__3DS__','-DTMNX_XBOX','-DTMNX_LOCAL_COOP','-DZ_SOLO','-Werror=implicit-function-declaration'] 
@@ -59,6 +59,9 @@ def main():
  if p.full_collision_reset:
   if not p.full_visibility or p.full_hero:raise ValueError('full original collision reset requires independent full source visibility/no selected hero')
   flags+=['-DMARVEL_JOINT_FULL_COLLISION_BUILD']
+ if p.full_room_draw:
+  if not p.full_hero:raise ValueError('full raw native draw requires actual full room and source Hero attachment')
+  flags+=['-DMARVEL_JOINT_FULL_DRAW_BUILD','-DMARVEL_JOINT_BOSS_DRAW_BUILD','-DMARVEL_JOINT_FULL_CHARACTER_DRAW_BUILD']
  if p.camera_draw:
   if not p.camera_hero:raise ValueError('actual camera draw requires source attached Hero scope')
   flags+=['-DMARVEL_JOINT_BOSS_DRAW_BUILD','-DMARVEL_JOINT_CAMERA_DRAW_BUILD']
@@ -125,6 +128,7 @@ def main():
  if p.dumpster:extra_names.update(('marvel_stage01_joint_dumpster_scope','marvel_stage01_dumpster_scene_owner','marvel_stage01_loose_scene_attachment','marvel_loose_particle_pool_owner','marvel_original_actor_spawn','marvel_level01_actual_camera_frame'))
  if p.full_room:extra_names.update(('marvel_stage01_joint_room_scope','marvel_stage01_actor_particle_sources','marvel_stage01_particle_child_links','marvel_stage01_joint_boss_scope','marvel_stage01_boss_eager_runtime','marvel_stage01_instanced_pool_runtime','marvel_stage01_boss_audio_parameter_bridge','marvel_original_audio_parameter_owner','marvel_stage01_joint_camera_cinematic_scope','marvel_stage01_class_camera','marvel_stage01_class_camera_base','marvel_stage01_class_camera_messages','marvel_stage01_class_camera_targets','marvel_stage01_class_camera_runtime','marvel_stage01_camera_source_bounds','marvel_level01_class_renderer_lease'))
  if p.camera_draw:extra_names.update(('marvel_level01_joint_camera_draw','marvel_level01_joint_eager_draw','marvel_stage01_class_enemy_render'))
+ if p.full_room_draw:extra_names.update(('marvel_level01_joint_full_room_draw','marvel_level01_joint_camera_draw','marvel_level01_joint_eager_draw','marvel_stage01_class_enemy_render','marvel_level01_noncharacter_draw','marvel_cooked_animator_palette_source'))
  if p.full_postreset:extra_names.add('marvel_stage01_full_post_reset')
  if p.full_visibility:extra_names.update(('marvel_level01_full_visibility','marvel_original_animated_visibility','marvel_stage01_source_reset_registry','marvel_stage01_authored_scene_refresh'))
  if p.full_collision_reset:extra_names.update(('marvel_stage01_class_collision_session','marvel_stage01_collision_domain','marvel_source_body_contact_solver','marvel_source_axis_playfield','marvel_source_stationary_playfield','marvel_source_gameobject_collision_cache','marvel_stage01_logical_invalidation_owner','marvel_stage01_sound_trigger_body_owner'))
@@ -134,7 +138,7 @@ def main():
   f=prod/(k+'.c')
   if (exp/(k+'.c')).exists():f=exp/(k+'.c')
   if f.exists():work[k]=(f,['-include',str(x/'compat/fs-wrap.h')] if k=='marvel_original_pcm_stream' else [])
- if p.camera_hero:subprocess.run(['nxdk-cc',*flags,'-DXBOX','-DTMNX_TD_TARGET','-DTMNX_A8_DEPTH_EXPERIMENT','-DTMNX_RASTER_LANES','-DTMNX_SHADER_TABLE','-DTMNX_DEPTH_LANES','-c',str(x/'render/render.c'),'-o',str(obj/'render.obj')],check=True)
+ if p.camera_hero or p.full_room_draw:subprocess.run(['nxdk-cc',*flags,'-DXBOX','-DTMNX_TD_TARGET','-DTMNX_A8_DEPTH_EXPERIMENT','-DTMNX_RASTER_LANES','-DTMNX_SHADER_TABLE','-DTMNX_DEPTH_LANES','-c',str(x/'render/render.c'),'-o',str(obj/'render.obj')],check=True)
  obj.mkdir(parents=True,exist_ok=True)
  def compile(item):
   k,(f,extra)=item

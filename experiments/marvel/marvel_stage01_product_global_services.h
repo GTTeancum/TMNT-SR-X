@@ -45,6 +45,9 @@ typedef struct MarvelProductGlobalServicesOps {
      * This callback qualifies actual native manager identity, not a
      * class diagnostic. Native manager/catalog content is a single owner. */
     bool (*character_singleton)(void*,uint64_t *actual);
+    /* Actual PlayerManager.GetSingleton source instance, not a new
+     * title-specific participant manager. */
+    bool (*player_singleton)(void*,uint64_t *actual);
     bool (*character_noneditor_init)(void*,uint64_t actual,uint64_t*);
     bool (*owns_character_init)(void*,uint64_t actual,uint64_t receipt);
     bool (*read_boot_branches)(void*,bool*,size_t*);
@@ -75,6 +78,12 @@ bool marvel_product_global_services_prepare(MarvelProductGlobalServices*,const M
     uint64_t generation,uint64_t storage,uint64_t*);
 bool marvel_product_global_services_construct(MarvelProductGlobalServices*);
 bool marvel_product_global_services_character_singleton(MarvelProductGlobalServices*);
+bool marvel_product_global_services_player_singleton(MarvelProductGlobalServices*);
+/* Source actual global identity serial allocations from concurrent
+ * worker leaves also acquire this same native lock. Never hold across a
+ * source wait for another worker or singleton. */
+bool marvel_product_global_services_identity_begin(MarvelProductGlobalServices*);
+bool marvel_product_global_services_identity_end(MarvelProductGlobalServices*);
 bool marvel_product_global_services_ctor_current(const MarvelProductGlobalServices*,MarvelProductCtorStep);
 bool marvel_product_global_services_step_current(const MarvelProductGlobalServices*,MarvelSourceGlobalBootStep);
 bool marvel_product_global_services_resource_current(void*,MarvelProductResourceStep);

@@ -470,6 +470,10 @@ static bool prepare_room(void *opaque,const void *level,size_t level_size,unsign
             p->storage.native_serial,p->storage.actor_serial))
         return reject(p);
     p->phase=MARVEL_STAGE01_ROOM_STAGED;
+    /* Original Scene instance identity exists before source class
+       construction and before Scene2d.Init stores Active. A genuine
+       selected Stage owner must provide this same actual native Scene. */
+    if(!p->ops->read_scene_identity(p->ops->ctx,p,&p->scene_id)||!p->scene_id)return reject(p);
     return true;
 }
 
@@ -693,12 +697,12 @@ static bool all_live(MarvelStage01RoomOwner *p)
 }
 static bool prepare_actors(void *opaque,void *level,Scene *scene,unsigned room_count)
 {
-    MarvelStage01RoomOwner *p=opaque;
+    MarvelStage01RoomOwner *p=opaque;MarvelStage01Id retained_scene_id=0;
     if (!p || p->phase!=MARVEL_STAGE01_ROOM_STAGED || room_count!=1 ||
         p->native_level!=level || p->scene!=scene || !all_live(p) || !p->camera_id ||
         !p->intro_block_id || !p->intro_id || !p->intro || p->role_count!=5 || p->curve_count!=4 || p->sound_trigger_count!=3 ||
-        !intro_marker_member(p) || !p->ops->read_scene_identity(p->ops->ctx,p,&p->scene_id) ||
-        !p->scene_id)
+        !intro_marker_member(p) || !p->scene_id||!p->ops->read_scene_identity(p->ops->ctx,p,&retained_scene_id) ||
+        retained_scene_id!=p->scene_id)
         return reject(p);
     /* Real original SoundTrigger body owner provides source CollisionManager
        contact; never install the older extra productContactPhase shortcut. */

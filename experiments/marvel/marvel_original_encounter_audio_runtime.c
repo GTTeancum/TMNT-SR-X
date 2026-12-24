@@ -49,7 +49,7 @@ static void release(void*u,uint64_t gen,int ch){MarvelOriginalEncounterAudioRunt
 static bool prepare(MarvelOriginalEncounterAudioRuntime*o,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
     const MarvelOriginalEncounterAudioOps*ops,MarvelOriginalAudioState*states,size_t capacity,bool preview)
 {
-    if(!o||o->prepared||!c||!c->accepted||!m||!m->accepted||m->catalog!=c||!ops||!states||capacity<c->plan_count||
+    if(!o||o->prepared||!c||!c->accepted||!m||!m->accepted||m->catalog!=c||!ops||!states||capacity<(preview?1u:c->plan_count)||
        !ops->owns_live_audio_session||!ops->owns_live_native_endpoint||!ops->reached_source_event||!ops->reached_source_tick||
        !ops->read_volumes||!ops->owns_actual_event_mix||!ops->audio_random_index||!ops->audio_random_unit||!ops->source_game_random_unit||
        !ops->before_sound||!ops->after_sound||!ops->qualify_stop||!ops->claim_voice||!ops->owns_voice||!ops->release_voice)return false;
@@ -59,7 +59,15 @@ static bool prepare(MarvelOriginalEncounterAudioRuntime*o,const MarvelOriginalAu
       .random_index=random_index,.game_random_unit=game_unit,.resolve_source_modulation=modulation,
       .read_live_mix=mix,.begin_stop=stop,.before_start=before,.after_start=after,.claim_voice=claim,.owns_voice=owns,.release_voice=release};
     o->prepared=true;
-    if(!marvel_original_audio_manager_init_shared(&o->manager,c,&o->manager_ops,states,capacity)){o->failed=true;return false;}
+    bool ok=false;
+    if(preview){
+        const char*name="SFX/Players/Spiderman/SelectIdle";int32_t id;MarvelOriginalAudioEvent ev;MarvelOriginalAudioPlan plan;
+        ok=marvel_original_audio_find_event(c,(MarvelCookedBytes){(const uint8_t*)name,strlen(name)},false,&id)&&id>0&&
+           marvel_original_audio_event_by_handle(c,id,&ev)&&marvel_original_audio_read_plan(c,&ev,&plan)&&
+           marvel_original_preview_projection_route(&o->projection,&ev,&plan)&&
+           marvel_original_audio_manager_init_shared_event(&o->manager,c,&o->manager_ops,states,capacity,id);
+    }else ok=marvel_original_audio_manager_init_shared(&o->manager,c,&o->manager_ops,states,capacity);
+    if(!ok){o->failed=true;return false;}
     return true;
 }
 bool marvel_original_encounter_audio_prepare(MarvelOriginalEncounterAudioRuntime*o,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,

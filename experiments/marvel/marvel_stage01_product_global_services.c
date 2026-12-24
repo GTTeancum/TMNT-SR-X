@@ -50,6 +50,10 @@ bool marvel_product_global_services_construct(MarvelProductGlobalServices*s)
     }
     s->constructor_live=false;s->constructed=true;return true;
 }
+bool marvel_product_global_services_identity_begin(MarvelProductGlobalServices*s)
+{return live(s)&&s->character_lock&&!SDL_LockMutex(s->character_lock);}
+bool marvel_product_global_services_identity_end(MarvelProductGlobalServices*s)
+{return s&&s->character_lock&&!SDL_UnlockMutex(s->character_lock);}
 bool marvel_product_global_services_character_singleton(MarvelProductGlobalServices*s)
 {
     if(!live(s)||!s->constructed||SDL_LockMutex(s->character_lock))return false;
@@ -61,6 +65,15 @@ bool marvel_product_global_services_character_singleton(MarvelProductGlobalServi
         if(ok)s->character_singleton=actual;
     }else if(ok)ok=actual==s->character_singleton;
     if(SDL_UnlockMutex(s->character_lock))ok=false;return ok||fail(s);
+}
+bool marvel_product_global_services_player_singleton(MarvelProductGlobalServices*s)
+{
+    if(!live(s)||!s->constructed||!s->data->characters_loaded||
+       !marvel_product_global_services_identity_begin(s))return fail(s);
+    uint64_t actual=0;bool ok=s->ops->player_singleton(s->ops->ctx,&actual)&&actual;
+    if(ok&&!s->data->players_ready)ok=marvel_stage01_product_global_players_prepare(s->data,actual);
+    else if(ok)ok=actual==s->data->players.id&&!s->data->players.class_empty_only;
+    if(!marvel_product_global_services_identity_end(s))ok=false;return ok||fail(s);
 }
 static bool settings(void*u,MarvelCookedBytes e,MarvelCookedBytes g,uint64_t gen){
     MarvelProductGlobalServices*s=u;
@@ -98,8 +111,14 @@ static bool visit(void*u,MarvelSourceGlobalBootStep v,uint64_t*out){
         actual=s->renderer_tail;break;
     case MARVEL_GLOBAL_LOC_INIT:ok=marvel_product_frontend_loc_init(s->frontend,&actual);break;
     case MARVEL_GLOBAL_FONTS:ok=marvel_product_frontend_fonts_init(s->frontend,s->font_specs,s->font_count,s->font_cache,&actual);break;
-    case MARVEL_GLOBAL_PRELOAD_START:ok=marvel_source_preload_start(s->preload);if(ok)actual=s->preload->workers[0].id;break;
-    case MARVEL_GLOBAL_STAGE_LIST:ok=marvel_stage01_product_global_stage_list(s->data);if(ok)actual=s->data->stage_catalog.generation;break;
+    case MARVEL_GLOBAL_PRELOAD_START:
+        ok=s->preload->prepared&&s->preload->generation==s->generation&&marvel_source_preload_start(s->preload);
+        if(ok)actual=s->preload->workers[0].id;break;
+    case MARVEL_GLOBAL_STAGE_LIST:
+        if(!marvel_product_global_services_identity_begin(s))return fail(s);
+        ok=marvel_stage01_product_global_stage_list(s->data);
+        if(!marvel_product_global_services_identity_end(s))ok=false;
+        if(ok)actual=s->data->stage_catalog.generation;break;
     case MARVEL_GLOBAL_CHARACTER_MANAGER:
         ok=marvel_product_global_services_character_singleton(s)&&
             s->ops->character_noneditor_init(s->ops->ctx,s->character_singleton,&s->character_init);
@@ -112,7 +131,12 @@ static bool visit(void*u,MarvelSourceGlobalBootStep v,uint64_t*out){
     s->receipt[v]=actual;if(!step(s,v,actual))return fail(s);
     *out=actual;return true;
 }
-static bool branches(void*u,bool*v,size_t*n){MarvelProductGlobalServices*s=u;return live(s)&&s->ops->read_boot_branches(s->ops->ctx,v,n);}
+static bool branches(void*u,bool*v,size_t*n){
+    MarvelProductGlobalServices*s=u;bool actual,typed;MarvelCookedBytes raw={0};
+    if(!live(s)||!v||!n||!marvel_cooked_boot_engine_has_online_multiplayer(s->engine,&typed,&raw)||
+       raw.size!=1||!s->ops->read_boot_branches(s->ops->ctx,&actual,n)||actual!=typed)return false;
+    *v=typed;return true;
+}
 static bool packs(void*u,bool*v){MarvelProductGlobalServices*s=u;return live(s)&&s->ops->read_asset_pack_enabled(s->ops->ctx,v);}
 static bool preload(void*u,unsigned*v){MarvelProductGlobalServices*s=u;return live(s)&&marvel_source_preload_read(s->preload,v);}
 static bool epoch(void*u,uint64_t g){MarvelProductGlobalServices*s=u;return live(s)&&s->generation==g;}
@@ -124,9 +148,9 @@ bool marvel_product_global_services_prepare(MarvelProductGlobalServices*s,const 
     if(!s||s->prepared||s->failed||!p||!d||!data_ops||!c||!f||!pre||!fonts||n!=8||!cache||!gen||!storage||!serial||
        !p->owns_epoch||!p->ctor_visit||!p->owns_ctor||!p->read_settings_identity||!p->visit_external||!p->owns_external||
        !p->renderer_init_prefix||!p->renderer_init_tail||!p->owns_renderer_init||
-       !p->character_singleton||!p->character_noneditor_init||!p->owns_character_init||!p->read_boot_branches||
+       !p->character_singleton||!p->player_singleton||!p->character_noneditor_init||!p->owns_character_init||!p->read_boot_branches||
        !p->read_asset_pack_enabled||!p->owns_epoch(p->ctx,gen)||!c->prepared||c->generation!=gen||!f->prepared||f->generation!=gen||
-       !pre->prepared||pre->generation!=gen)return false;
+       (pre->prepared&&pre->generation!=gen))return false;
     s->ops=p;s->data=d;s->data_ops=data_ops;s->content=c;s->frontend=f;s->preload=pre;s->font_specs=fonts;s->font_count=n;
     s->font_cache=cache;s->generation=gen;s->storage=storage;s->serial=serial;s->character_lock=SDL_CreateMutex();
     if(!s->character_lock)return fail(s);

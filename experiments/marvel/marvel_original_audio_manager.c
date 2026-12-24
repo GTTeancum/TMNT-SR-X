@@ -10,8 +10,9 @@ bool marvel_original_audio_manager_ready(void*m){return live(m);}
 static MarvelOriginalAudioState*state(MarvelOriginalAudioManager*m,int32_t h)
 {
     MarvelOriginalAudioEvent e;
-    if(!live(m)||!marvel_original_audio_event_by_handle(m->catalog,h,&e)||!e.plan||e.plan>m->count)return NULL;
-    MarvelOriginalAudioState*s=m->states+e.plan-1;
+    if(!live(m)||!marvel_original_audio_event_by_handle(m->catalog,h,&e)||!e.plan||
+       (m->single_source_handle?h!=m->single_source_handle:e.plan>m->count))return NULL;
+    MarvelOriginalAudioState*s=m->states+(m->single_source_handle?0:e.plan-1);
     return s->configured&&s->event.handle==h&&!memcmp(e.guid,s->event.guid,16)?s:NULL;
 }
 static bool route(MarvelOriginalAudioManager*m,MarvelOriginalAudioState*s)
@@ -42,17 +43,22 @@ static bool gain(MarvelOriginalAudioManager*m,MarvelOriginalAudioState*s,float*l
     return isfinite(*l)&&isfinite(*r)&&*l<=8&&*r<=8;
 }
 static bool init_manager(MarvelOriginalAudioManager*m,const MarvelOriginalAudioCatalog*c,
-    const MarvelOriginalAudioManagerOps*ops,MarvelOriginalAudioState*states,size_t cap,bool shared)
+    const MarvelOriginalAudioManagerOps*ops,MarvelOriginalAudioState*states,size_t cap,bool shared,int32_t single)
 {
-    if(!m||m->started||!c||!c->accepted||!ops||!states||cap<c->plan_count||!ops->owns_manager||
+    if(!m||m->started||!c||!c->accepted||!ops||!states||single<0||
+       cap<(single?1u:c->plan_count)||!ops->owns_manager||
        !ops->owns_event_route||!ops->random_index||!ops->game_random_unit||!ops->resolve_source_modulation||
        !ops->read_live_mix||!ops->begin_stop||!ops->before_start||!ops->after_start||
        !ops->claim_voice||!ops->owns_voice||!ops->release_voice||(shared&&(!ops->owns_shared_endpoint||!ops->owns_shared_endpoint(ops->ctx,c->generation))))return false;
-    memset(states,0,c->plan_count*sizeof*states);*m=(MarvelOriginalAudioManager){.catalog=c,.ops=ops,.states=states,.capacity=cap,
-        .count=c->plan_count,.current_music=-1,.shared_endpoint=shared};
+    if(single){
+        MarvelOriginalAudioEvent e;if(!shared||!marvel_original_audio_event_by_handle(c,single,&e)||!e.plan||(e.kind&1))return false;
+    }
+    size_t count=single?1u:c->plan_count;
+    memset(states,0,count*sizeof*states);*m=(MarvelOriginalAudioManager){.catalog=c,.ops=ops,.states=states,.capacity=cap,
+        .count=count,.current_music=-1,.single_source_handle=single,.shared_endpoint=shared};
     for(size_t i=0;i<c->event_count;i++){MarvelOriginalAudioEvent e;
         if(!marvel_original_audio_event_by_handle(c,(int32_t)i+1,&e))return fail(m);
-        if(e.plan){MarvelOriginalAudioState*s=states+e.plan-1;
+        if(e.plan&&(!single||e.handle==single)){MarvelOriginalAudioState*s=states+(single?0:e.plan-1);
             if(s->configured||!marvel_original_audio_read_plan(c,&e,&s->plan))return fail(m);
             s->event=e;s->manager=m;s->configured=true;s->channel=s->last_variant=-1;
             s->pcm_ops=(MarvelOriginalPcmOps){.ctx=s,.verify_actual_file=verify_file,.owns_channel=owns_channel,.transform_pcm=transform};}
@@ -64,10 +70,13 @@ static bool init_manager(MarvelOriginalAudioManager*m,const MarvelOriginalAudioC
 }
 bool marvel_original_audio_manager_init(MarvelOriginalAudioManager*m,const MarvelOriginalAudioCatalog*c,
     const MarvelOriginalAudioManagerOps*ops,MarvelOriginalAudioState*s,size_t n)
-{return init_manager(m,c,ops,s,n,false);}
+{return init_manager(m,c,ops,s,n,false,0);}
 bool marvel_original_audio_manager_init_shared(MarvelOriginalAudioManager*m,const MarvelOriginalAudioCatalog*c,
     const MarvelOriginalAudioManagerOps*ops,MarvelOriginalAudioState*s,size_t n)
-{return init_manager(m,c,ops,s,n,true);}
+{return init_manager(m,c,ops,s,n,true,0);}
+bool marvel_original_audio_manager_init_shared_event(MarvelOriginalAudioManager*m,const MarvelOriginalAudioCatalog*c,
+    const MarvelOriginalAudioManagerOps*ops,MarvelOriginalAudioState*s,size_t n,int32_t handle)
+{return handle>0&&init_manager(m,c,ops,s,n,true,handle);}
 bool marvel_original_audio_sound_index(void*ctx,MarvelCookedBytes name,int32_t*out)
 {
     MarvelOriginalAudioManager*m=ctx;

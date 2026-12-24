@@ -28,6 +28,7 @@ static bool reg(void*u,MarvelLooseParticlePoolOwner*p,ScenePool*n,uint64_t g,boo
 static bool owns(void*u,const MarvelLooseParticlePoolOwner*p,const ScenePool*n,uint64_t g,bool persistent){MarvelGameInfoHitOwner*o=u;return live(o)&&owner_index(o,p)>=0&&persistent&&n==&p->native_pool&&marvel_gameinfo_hit_owner_class(o,n,g)&&marvel_original_global_pool_runtime_owns(o->global,n,g);}
 static bool time_read(void*u,const MarvelLooseParticlePoolOwner*p,const SceneObject*b,uint64_t*t){MarvelGameInfoHitOwner*o=u;MarvelGameInfoHitMember*m=member(o,p,b);if(!live(o)||!m||!t||!m->disposed_recorded||!b->disposed)return false;*t=m->disposed_time;return true;}
 static bool admitted(void*u,const MarvelLooseParticlePoolOwner*p,const MarvelParticleFXNative*b,const Scene*s){MarvelGameInfoHitOwner*o=u;return live(o)&&o->owns_admitted&&o->owns_admitted(o->source_ctx,p,b,s);}
+static bool unallocated(void*u,const MarvelLooseParticlePoolOwner*p){MarvelGameInfoHitOwner*o=u;return owner_index(o,p)>=0&&!p->registered&&!p->pool&&!p->members&&!p->pool_generation;}
 bool marvel_gameinfo_hit_owner_prepare(MarvelGameInfoHitOwner*o,const MarvelGameInfoPreloadPlan*p,MarvelOriginalGlobalPoolRuntime*g,MarvelSourceNewGuidOwner*guid,uint64_t*serial,MarvelRetainedAnimOwner*a,const MarvelGameInfoHitInput in[4],void*u,bool(*owns_asset)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t),bool(*owns_admitted)(void*,const MarvelLooseParticlePoolOwner*,const MarvelParticleFXNative*,const Scene*)){
  if(!o||o->prepared||o->failed||!p||!p->prepared||!g||!g->prepared||p->generation!=g->dictionary.source_generation||!guid||!serial||!a||!in||!owns_asset)return false;
  o->global=g;o->guid=guid;o->serial=serial;o->generation=p->generation;o->plan=p;o->source_ctx=u;o->owns_asset=owns_asset;o->owns_admitted=owns_admitted;
@@ -40,9 +41,17 @@ bool marvel_gameinfo_hit_owner_prepare(MarvelGameInfoHitOwner*o,const MarvelGame
   if(!found||!marvel_cooked_string_equals(in[i].actor_key,keys[i])||!marvel_loose_particle_pool_prepare_sized(o->pool+i,NULL,a,&o->source_ops,in[i].actor_key,in[i].actor,in[i].project_key,in[i].project,p->generation,serial,MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE))goto fail;
  }
  o->prepared=true;return true;
-fail:o->failed=true;return false;
+fail:
+ for(size_t i=0;i<4;i++)if(o->pool[i].prepared&&!marvel_loose_particle_pool_retire(o->pool+i,o,unallocated)){o->failed=true;return false;}
+ o->failed=true;return false;
 }
 static int visit(const MarvelGameInfoHitOwner*o,const MarvelGameInfoPreloadVisit*v){if(!live(o)||!v||v->kind<MARVEL_PRELOAD_HIT_LIGHT||v->kind>MARVEL_PRELOAD_HIT_FIRE)return -1;for(size_t i=0;i<o->plan->count;i++)if(v==o->plan->visits+i){int j=(int)(v->kind-MARVEL_PRELOAD_HIT_LIGHT);return v->persistent&&v->count==MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE&&marvel_cooked_string_equals(v->key,keys[j])?j:-1;}return -1;}
-bool marvel_gameinfo_hit_owner_add(MarvelGameInfoHitOwner*o,const MarvelGameInfoPreloadVisit*v){int i=visit(o,v);return i>=0&&marvel_loose_particle_pool_add(o->pool+i,v->key,v->count,v->persistent);}
+bool marvel_gameinfo_hit_owner_add(MarvelGameInfoHitOwner*o,const MarvelGameInfoPreloadVisit*v){
+ int i=visit(o,v);if(i<0)return false;
+ const MarvelOriginalGlobalPoolOwner*d=&o->global->dictionary;uint64_t tid=0;
+ if(!d->initialized||d->failed||!d->scope_depth||!d->ops||!d->ops->read_current_game_thread||
+   !d->ops->read_current_game_thread(d->ops->ctx,&tid)||!tid||tid!=d->scope_thread)return false;
+ return marvel_loose_particle_pool_add(o->pool+i,v->key,v->count,v->persistent);
+}
 bool marvel_gameinfo_hit_owner_owns(MarvelGameInfoHitOwner*o,const MarvelGameInfoPreloadVisit*v){int i=visit(o,v);return i>=0&&marvel_loose_particle_pool_owns(o->pool+i);}
 bool marvel_gameinfo_hit_owner_guid_exists(void*u,MarvelCookedGuid g,bool*out){MarvelGameInfoHitOwner*o=u;if(!live(o)||!out)return false;*out=false;for(size_t i=0;i<4;i++)for(size_t j=0;j<MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE;j++){const MarvelGameInfoHitMember*m=o->member[i]+j;if(!m->prepared)continue;if(!o->pool[i].pool||m->particle!=o->pool[i].pool+j||!m->allocation)return false;if(eq(m->authored_guid,g))*out=true;}return true;}

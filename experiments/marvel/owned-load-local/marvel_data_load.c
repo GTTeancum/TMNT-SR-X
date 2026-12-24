@@ -59,6 +59,9 @@ static MarvelStage01HeroClassLoadPreflight *hero_class;
 #include "marvel_stage01_joint_dumpster_scope.h"
 #ifdef MARVEL_JOINT_FULLROOM_GATE_BUILD
 #include "marvel_stage01_joint_room_scope.h"
+#ifdef MARVEL_JOINT_FULL_DRAW_BUILD
+#include "marvel_level01_joint_full_room_draw.h"
+#endif
 #ifdef MARVEL_JOINT_FULL_POSTRESET_BUILD
 #include "marvel_stage01_full_post_reset.h"
 #ifdef MARVEL_JOINT_FULL_COLLISION_BUILD
@@ -223,6 +226,9 @@ static MarvelStage01JointRemainingScope *joint_remaining;
 static MarvelStage01JointDumpsterScope *joint_dumpster;
 #ifdef MARVEL_JOINT_FULLROOM_GATE_BUILD
 static MarvelStage01JointRoomScope *joint_room;
+#ifdef MARVEL_JOINT_FULL_DRAW_BUILD
+static MarvelLevel01JointFullRoomDraw full_room_draw;
+#endif
 #ifdef MARVEL_JOINT_FULL_POSTRESET_BUILD
 static MarvelStage01FullPostResetOwner full_post;
 #ifdef MARVEL_JOINT_FULL_COLLISION_BUILD
@@ -290,6 +296,8 @@ volatile uint32_t marvel_smoke_record[HERO_CLASS_BASE+84u];
 #ifdef MARVEL_FULL_LAYER_VISIBILITY_BUILD
 #ifdef MARVEL_JOINT_FULL_COLLISION_BUILD
 volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+196u];
+#elif defined(MARVEL_JOINT_FULL_DRAW_BUILD)
+volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+188u];
 #elif defined(MARVEL_JOINT_FULL_HERO_BUILD)
 volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+168u];
 #else
@@ -730,6 +738,10 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     if(!marvel_stage01_joint_room_enable_post_reset(joint_room,&full_post)){detail[1]=2;return false;}
 #ifdef MARVEL_FULL_LAYER_VISIBILITY_BUILD
     if(!marvel_stage01_joint_room_enable_visibility(joint_room)){detail[1]=2;return false;}
+#ifdef MARVEL_JOINT_FULL_DRAW_BUILD
+    if(!marvel_level01_joint_full_room_draw_enable(&full_room_draw,joint_room,true)){detail[1]=2;return false;}
+    joint_camera->joint.extra_draw_progress=&detail[187];
+#endif
 #ifdef MARVEL_JOINT_FULL_COLLISION_BUILD
     collision_session.progress=&detail[188];
     if(!marvel_stage01_class_collision_configure(&collision_session,joint_room,&combined_serial)){detail[1]=2;return false;}
@@ -921,6 +933,15 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
 #endif
 #ifdef MARVEL_JOINT_FULL_HERO_BUILD
     record[165]=c->joint_hero_attached;record[166]=c->hero_initialized;record[167]=c->hero_posttick_visits;
+#ifdef MARVEL_JOINT_FULL_DRAW_BUILD
+    const MarvelLevel01ActualCameraFrame*f=&c->draw.actual_camera;
+    record[168]=f->source_camera;record[169]=f->raw_changed;record[170]=f->hero_compared;record[171]=f->hero_pixels_changed;
+    record[172]=f->raw_presented;record[173]=f->black_fader_composited;record[174]=f->static_checksum;
+    record[175]=f->raw_checksum;record[176]=f->without_hero_checksum;record[177]=f->final_checksum;
+    record[178]=f->raw_nonbackground;record[179]=f->final_nonblack;record[180]=float_word(f->x);
+    record[181]=float_word(f->y);record[182]=float_word(f->width);record[183]=float_word(f->height);record[184]=float_word(f->zoom);
+    record[185]=full_room_draw.character_visits;record[186]=full_room_draw.camera_control_visits;
+#endif
 #endif
 #endif
 #endif
@@ -1044,6 +1065,10 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
 #endif
 #ifdef MARVEL_JOINT_FULL_HERO_BUILD
             c->joint_hero_attached&&c->hero_initialized==5&&c->hero_posttick_visits==1&&
+#ifdef MARVEL_JOINT_FULL_DRAW_BUILD
+            c->draw.actual_camera.source_camera&&c->draw.actual_camera.raw_presented&&c->draw.actual_camera.black_fader_composited&&
+            !c->draw.actual_camera.final_nonblack&&
+#endif
 #endif
 #endif
 #endif

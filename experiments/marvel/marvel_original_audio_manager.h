@@ -60,7 +60,7 @@ struct MarvelOriginalAudioManager {
     const MarvelOriginalAudioManagerOps*ops;
     MarvelOriginalAudioState *states;
     size_t capacity,count;
-    int32_t current_music;
+    int32_t current_music,single_source_handle; /* optional independently qualified scoped event */
     char current_music_name[128];
     bool started,failed,hooks_bound,requested_music_loop,shared_endpoint;
 };
@@ -68,6 +68,10 @@ bool marvel_original_audio_manager_init(MarvelOriginalAudioManager*,const Marvel
     const MarvelOriginalAudioManagerOps*,MarvelOriginalAudioState*,size_t);
 bool marvel_original_audio_manager_init_shared(MarvelOriginalAudioManager*,const MarvelOriginalAudioCatalog*,
     const MarvelOriginalAudioManagerOps*,MarvelOriginalAudioState*,size_t);
+/* A separately retained actual single event source owner can avoid
+ * allocating a native stream per unrelated catalog plan. Full manager
+ * and source global catalog remain unchanged. */
+bool marvel_original_audio_manager_init_shared_event(MarvelOriginalAudioManager*,const MarvelOriginalAudioCatalog*,const MarvelOriginalAudioManagerOps*,MarvelOriginalAudioState*,size_t,int32_t exact_handle);
 /* Install actual same manager for original v4 animation sound events.
  * Source controller operations below use the exact same native handles. */
 bool marvel_original_audio_bind_hooks(MarvelOriginalAudioManager*);
