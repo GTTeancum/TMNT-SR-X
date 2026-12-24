@@ -1,0 +1,84 @@
+diff -ur a/experiments/marvel/marvel_stage01_product_common_owner.c b/experiments/marvel/marvel_stage01_product_common_owner.c
+--- a/experiments/marvel/marvel_stage01_product_common_owner.c	2026-12-23 23:23:37.121677194 -0500
++++ b/experiments/marvel/marvel_stage01_product_common_owner.c	2026-12-23 23:23:37.161773579 -0500
+@@ -46,14 +46,24 @@
+         current_context->actual_context==v.stage_context&&
+         marvel_ny_native_context_owns(o->contexts,MARVEL_NY_STORY_STAGE,v.stage_ticket,v.stage_context);
+ }
++static bool precontext_flags(const MarvelProductCommonHooks*h,MarvelProductEngineFlags*f)
++{
++    return h&&f&&h->owns_precontext_worker&&h->owns_precontext_worker(h->ctx)&&h->read_engine_flags&&
++        h->read_engine_flags(h->ctx,f)&&(!f->context||(h->owns_precontext_frontend&&h->owns_precontext_frontend(h->ctx,f->context)))&&
++        !f->editor&&!f->network_connected&&gContextLoading==f->loading;
++}
++bool marvel_stage01_product_common_precontext_engine_flags(const MarvelStage01ProductCommonOwner*o,MarvelProductEngineFlags*f)
++{
++    return o&&o->prepared&&!o->failed&&o->pre_context&&!o->class_only&&!o->contexts&&!o->catalog&&!o->room&&!o->active&&
++        precontext_flags(o->hooks,f);
++}
+ bool marvel_stage01_product_common_read_context(void*u,MarvelCommonContext*out)
+ {
+     MarvelStage01ProductCommonOwner*o=u;MarvelNYNativeCurrentContext c;
+     MarvelProductEngineFlags f;
+     if(o&&o->pre_context){
+         if(!out||!o->prepared||o->failed||o->class_only||o->catalog||o->contexts||o->room||o->active||!o->hooks||
+-           !o->hooks->owns_precontext_worker||!o->hooks->owns_precontext_worker(o->hooks->ctx)||!o->hooks->read_engine_flags||
+-           !o->hooks->read_engine_flags(o->hooks->ctx,&f)||f.context||f.editor||f.network_connected||gContextLoading!=f.loading||
++           !marvel_stage01_product_common_precontext_engine_flags(o,&f)||
+            !marvel_stage01_product_common_owns_globals(o,o->pre_engine,o->pre_game,o->source_generation))return false;
+         *out=(MarvelCommonContext){.source_generation=o->source_generation,.scene_is3d=o->common.settings.engine_typed.default_3d_scenes,
+           .scene_messages_disabled=o->messages_disabled,.collision_invalidation_disabled=o->collision_invalidation_disabled};return true;
+@@ -231,8 +241,7 @@
+     MarvelStage01CommonRuntimeActor*actors,size_t cap,uint64_t*serial,MarvelProductCommonLink*links,size_t link_cap)
+ {
+  const MarvelNativeAttackOwner*a=marvel_attack_fx_runtime_attack_owner(fx);MarvelProductEngineFlags flags;
+- if(!o||o->prepared||!h||!h->owns_precontext_globals||!h->owns_precontext_worker||!h->owns_precontext_worker(h->ctx)||
+-    !h->read_engine_flags||!h->read_engine_flags(h->ctx,&flags)||flags.context||flags.editor||flags.network_connected||
++ if(!o||o->prepared||!h||!h->owns_precontext_globals||!precontext_flags(h,&flags)||
+     !a||!span(a->settings_source,game)||!engine.data||!engine.size||!links||!link_cap)return false;
+  *o=(MarvelStage01ProductCommonOwner){.hooks=h,.links=links,.link_capacity=link_cap,.source_generation=a->source_generation,
+     .pre_context=true,.pre_engine=engine,.pre_game=game};
+@@ -342,7 +351,7 @@
+     MarvelNYNativeCurrentContext c;MarvelProductEngineFlags f;
+     if(o&&o->pre_context){
+         MarvelCommonContext cx;if(!s||s->entered||!marvel_stage01_product_common_read_context(o,&cx)||cx.active_scene||
+-           !o->hooks->set_use_global_content||!o->hooks->read_engine_flags(o->hooks->ctx,&f)||f.context)return false;
++           !o->hooks->set_use_global_content||!marvel_stage01_product_common_precontext_engine_flags(o,&f))return false;
+         *s=(MarvelProductPoolScope){o->collision_invalidation_disabled,f.use_global_content,true};
+         o->collision_invalidation_disabled=true;return o->hooks->set_use_global_content(o->hooks->ctx,global);
+     }
+diff -ur a/experiments/marvel/marvel_stage01_product_common_owner.h b/experiments/marvel/marvel_stage01_product_common_owner.h
+--- a/experiments/marvel/marvel_stage01_product_common_owner.h	2026-12-23 23:23:37.121985981 -0500
++++ b/experiments/marvel/marvel_stage01_product_common_owner.h	2026-12-23 23:23:37.161385134 -0500
+@@ -20,6 +20,11 @@
+      * No class diagnostic, current Context/Scene null authentically. */
+     bool (*owns_precontext_globals)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
+     bool (*owns_precontext_worker)(void*);
++    /* Original global CharacterManager worker can overlap an actual
++     * Logo/Opening/MainMenu frontend Context. ActiveScene must be null;
++     * independent real current frontend registry must own this nonzero
++     * context. Never translate an active frontend Context to null. */
++    bool (*owns_precontext_frontend)(void*,uint64_t actual_context);
+     /* Exact source custom/string handler already associated with actual
+      * source class and animation event registry. No generic stock message.
+      * Source character classes share the common registration below; only
+@@ -129,6 +134,7 @@
+ bool marvel_stage01_product_common_disable_anim_messages(MarvelStage01ProductCommonOwner *,Scene *,bool);
+ bool marvel_stage01_product_common_read_active(void *,MarvelStage01Id *);
+ bool marvel_stage01_product_common_read_context(void *,MarvelCommonContext *);
++bool marvel_stage01_product_common_precontext_engine_flags(const MarvelStage01ProductCommonOwner*,MarvelProductEngineFlags*);
+ bool marvel_stage01_product_common_owns_globals(void *,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
+ /* Original Link/UnlinkAll from a concrete non-Character object's
+  * source lifecycle with real current scene membership. Repeated source
+diff -ur a/experiments/marvel/marvel_stage01_product_hero_preload_session.c b/experiments/marvel/marvel_stage01_product_hero_preload_session.c
+--- a/experiments/marvel/marvel_stage01_product_hero_preload_session.c	2026-12-23 23:23:37.122343560 -0500
++++ b/experiments/marvel/marvel_stage01_product_hero_preload_session.c	2026-12-23 23:23:37.161887878 -0500
+@@ -51,7 +51,7 @@
+ {
+  MarvelProductHeroPreloadSession*s=u;MarvelProductEngineFlags f;
+  if(!worker(s)||s->content_scope||!s->common->hooks||!s->common->hooks->read_engine_flags||!s->common->hooks->set_use_global_content||
+-   !s->common->hooks->read_engine_flags(s->common->hooks->ctx,&f)||f.context)return false;
++   !marvel_stage01_product_common_precontext_engine_flags(s->common,&f))return false;
+  s->old_global=f.use_global_content;if(!s->common->hooks->set_use_global_content(s->common->hooks->ctx,true))return false;s->content_scope=true;return true;
+ }
+ static bool end_global(void*u)

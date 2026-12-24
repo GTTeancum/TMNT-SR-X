@@ -149,3 +149,31 @@ R26 Boot V4 source: actual r26 renderer C/H and native state patch, Asset MBTX o
 R26 Boot V5 source: additionally High R25 class/materializer/common/rocket and R26 product_hero_preload_session + actual source_hero_plan; Asset all15 typed template/body owner/native resource/retained bridge/paged owner/frontend/rocket & loose particle; exact all-player-template and original-particle-start-emitter-parent patches. Actual GrabMenu suppression C/H from combined V5, latest High plan source proof. Max R24 CharacterPoolBridge and R23 CharacterSetup; actual original-global-pool-threaded-source-ctor, original-attackfx-source-pool-singleton-order, original-spawn-sequence-load-setup no-fuzz patches. Wave actual AudioManager product preload worker modules; Asset latest MBTX v2 and boot raw source content; Mission repeat source registry module. 407/407 native source compile and XBE link PASS SHA40cbfaaa3facd134c16ca6d5b5a59a8e9bd7d99319caefe53896fa0a6143032e, actual map retains all15 product_hero_preload_prepare/run/finish_actual_setup and raw texture provider. Genuine physical 60-body worker not executed; source global/worker actual registration required. Asset current private v6 source master96 and MBTX v2 exact source original assets, no eager all-art.
 
 R26 V5 ACTUAL combined native terminal LOAD: full412/PP417/visibility422 and original CollisionManager.Reset 236 source refs,20 active/20 need-test,422 logical/417 physical,32 ordered tests/0 contacts. Actual Nova5 original pool, real same-scene source SpawnObject state0 disabled and no selected participant, actual collision bind1 logical423. Genuine source CollisionManager.Tick at explicit diagnostic 1/60 second completed stage192, tick visits1,20 active/20 need-test,0 pending body refs,423 logical pending, actual Hero ref1 (disabled/unselected and same source position), actual Player.PostTick1. Native original method only; not whole world clock, selected gameplay or player movement. Actual native terminal record SHA4fef25c4e9d5e99b57f8f942fa6bf400799d2a84fd4197ac8d82e2d2284d89b7. Prior exact class Camera owner fix is proven, no source fallback.
+
+### R27 source-only scoped service integration
+
+Actual AIN1 isolated original AudioManager.Init SDL worker LOAD verified actual
+2790 source instances, 2746 callbacks, 2700 settings writes, 3 globals and
+real native endpoint. No actual played voice, no normal preload bit or Logo
+occurrence. Exact source record SHA
+221fe5ac9840191b224a0e3a414c664d18de859af915cec208abf8fac51fdc82.
+Standalone main r27/marvel_audio_init_scope_main.c, native source Wave R26
+Init owner/guest probe and actual original MAIO/MADP; stage exact original
+Global/EngineSettings, Global/MenuSettings, Audio/SoundsSettings and private
+six manifest/43 approved source PCM assets.
+
+Product Boot V6 native linked 423 units (source only registration, not an
+executed normal game boot), XBE SHA c69b7d47cbbc747f95f18004d8ef5c9e995e6d93127bad543eb2bf9fa59a1d73.
+Actual Max R26 source BootSource/Worker/Overlays/Main, Mission R26 AppOwner,
+and earlier BootRenderer source owners are linked. Actual global callbacks,
+source startup sequencing, MainMenu and user navigation remain gated.
+
+Standalone r27/marvel_all_hero_worker_scope_main.c uses High R27 actual
+all-player source worker driver and exact v6 disk (master96), with revised
+Asset original pooled ParticleFX dispose/recreate source patch. It is an
+isolated zero-player pre-context diagnostic, NOT normal BootRuntime or original
+global preload order. Guest receipt pending at source freeze.
+Source r27/marvel_product_effect_disc_owner.[ch] requires Wave R27 original
+EffectOwner/Program and exact original nine raw FXB+MSFX (private v7 package).
+Source authentic per-visit read/hash and actual renderer/global ownership
+only; not a claim of native GPU CRT use or normal boot.

@@ -21,7 +21,7 @@ static bool source_actor_live(const MarvelStage01DetachedBody *b,const Scene *sc
 }
 bool marvel_stage01_first_live_dispatch_ready(const MarvelStage01NativeFirstLiveOps *o)
 {
-    return o && o->character_owner && o->read_character_info && o->read_attack_owner &&
+    return o && (o->character_owner||(o->owns_detached_catalog&&o->owns_detached_catalog(o->ctx))) && o->read_character_info && o->read_attack_owner &&
         o->read_fixed_hero && o->read_hero_hp && o->read_hero_max_hp &&
         o->write_hero_hp && o->write_hero_max_hp && o->read_stage_present && o->read_stage_prologue &&
         o->install_damage_taker_health && o->owns_damage_taker_health &&
@@ -34,7 +34,7 @@ static bool current_character(MarvelStage01DetachedBody *b,const MarvelStage01Ch
 {
     const MarvelStage01NativeFirstLiveOps *o=ops(b);
     const MarvelStage01CharacterInfo *c;
-    if (!usable(b) || !o || !o->read_character_info(o->ctx,b,&c) || !c ||
+    if (!usable(b) || !o || !o->character_owner || !o->read_character_info(o->ctx,b,&c) || !c ||
         c->character_info!=b->character_info ||
         !marvel_stage01_character_info_matches_body(c,o->character_owner,b->player_info,b->fixed_hero,
             b->plan->lease)) return false;

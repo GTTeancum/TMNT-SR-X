@@ -1,4 +1,5 @@
 #include "marvel_product_effect_disc_owner.h"
+#include "marvel_product_boot_overlays.h"
 #include "marvel_source_sha256.h"
 #include "data.h"
 #include <stdlib.h>

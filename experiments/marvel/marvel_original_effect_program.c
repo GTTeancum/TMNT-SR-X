@@ -140,9 +140,9 @@ static bool read(const MarvelSourceShaderInvocation*x,const Reg*r,uint32_t t,uns
 {
     unsigned i=index(t),m=(t>>24)&15,k=(t>>(16+c*2))&3;const MarvelShaderVec*v;unsigned valid;
     switch(type(t)){
-    case 0:v=r->r+i;valid=r->rm[i];break;
-    case 1:v=x->input+i;valid=x->input_mask[i];break;
-    case 2:v=r->c+i;valid=r->cm[i];break;
+    case 0:if(i>=32)return false;v=r->r+i;valid=r->rm[i];break;
+    case 1:if(i>=MARVEL_SOURCE_SHADER_INPUT)return false;v=x->input+i;valid=x->input_mask[i];break;
+    case 2:if(i>=MARVEL_SOURCE_SHADER_CONST)return false;v=r->c+i;valid=r->cm[i];break;
     default:return false;
     }
     if(!(valid&(1u<<k)))return false;float f=v->c[k];
@@ -152,8 +152,8 @@ static bool read(const MarvelSourceShaderInvocation*x,const Reg*r,uint32_t t,uns
 static bool write(Reg*r,MarvelSourceShaderResult*out,uint32_t t,const MarvelShaderVec*v)
 {
     unsigned i=index(t),m=mask(t);MarvelShaderVec*d;uint8_t*valid;
-    if(type(t)==0){d=r->r+i;valid=r->rm+i;}
-    else if(type(t)==6||type(t)==8){d=out->output+i;valid=out->mask+i;}
+    if(type(t)==0){if(i>=32)return false;d=r->r+i;valid=r->rm+i;}
+    else if(type(t)==6||type(t)==8){if(i>=MARVEL_SOURCE_SHADER_OUTPUT)return false;d=out->output+i;valid=out->mask+i;}
     else return false;
     for(unsigned c=0;c<4;c++)if(m&(1u<<c)){
         float f=v->c[c];if((t>>20)&1)f=fminf(fmaxf(f,0),1);
@@ -180,16 +180,16 @@ bool marvel_source_shader_execute(const MarvelSourceShaderProgram*p,const Marvel
         if(count>5||count!=nargs(op))return false;
         uint32_t a[5];for(unsigned i=0;i<count;i++)a[i]=u32(b+at+4*i);
         at+=count*4;
-        if(op==81){unsigned k=index(a[0]);for(unsigned c=0;c<4;c++)r.c[k].c[c]=f32(a[c+1]);r.cm[k]=15;continue;}
+        if(op==81){unsigned k=index(a[0]);if(k>=MARVEL_SOURCE_SHADER_CONST||type(a[0])!=2)return false;for(unsigned c=0;c<4;c++)r.c[k].c[c]=f32(a[c+1]);r.cm[k]=15;continue;}
         if(op==65){
-            unsigned i=index(a[0]);if(r.rm[i]!=15)return false;
+            unsigned i=index(a[0]);if(i>=32||r.rm[i]!=15)return false;
             for(unsigned k=0;k<4;k++)if(r.r[i].c[k]<0){out->discarded=true;return true;}
             continue;
         }
         MarvelShaderVec v={0};unsigned dm=mask(a[0]);
         if(op==66){
             float u,wv;if(!read(x,&r,a[1],0,&u)||!read(x,&r,a[1],1,&wv)||!isfinite(u)||!isfinite(wv)||
-              !x->sample(x->sample_ctx,index(a[2]),u,wv,&v))return false;
+              index(a[2])>=8||!(x->samplers&(1u<<index(a[2])))||!x->sample(x->sample_ctx,index(a[2]),u,wv,&v))return false;
         }else if(op==9){
             float dot=0,s,t;for(unsigned k=0;k<4;k++){if(!read(x,&r,a[1],k,&s)||!read(x,&r,a[2],k,&t))return false;dot+=s*t;}
             for(unsigned k=0;k<4;k++)v.c[k]=dot;
@@ -215,7 +215,7 @@ bool marvel_source_shader_execute(const MarvelSourceShaderProgram*p,const Marvel
 }
 bool marvel_source_shader_point_clamp(const MarvelSourceShaderSurface*s,float u,float v,MarvelShaderVec*out)
 {
-    if(!s||!s->rgba||!s->width||!s->height||s->stride<s->width||s->height>SIZE_MAX/s->stride||!out||!isfinite(u)||!isfinite(v))return false;
+    if(!s||!s->rgba||!s->width||!s->height||s->width>16384||s->height>16384||s->stride<s->width||s->height>SIZE_MAX/s->stride||!out||!isfinite(u)||!isfinite(v))return false;
     size_t x=u<=0?0:u>=1?s->width-1:(size_t)(u*s->width),y=v<=0?0:v>=1?s->height-1:(size_t)(v*s->height);
     if(x>=s->width||y>=s->height)return false;uint32_t rgba=s->rgba[y*s->stride+x];
     for(unsigned i=0;i<4;i++)out->c[i]=(float)((rgba>>(i*8))&255)/255.f;return true;

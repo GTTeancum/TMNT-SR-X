@@ -51,7 +51,7 @@ static bool begin_global(void*u)
 {
  MarvelProductHeroPreloadSession*s=u;MarvelProductEngineFlags f;
  if(!worker(s)||s->content_scope||!s->common->hooks||!s->common->hooks->read_engine_flags||!s->common->hooks->set_use_global_content||
-   !s->common->hooks->read_engine_flags(s->common->hooks->ctx,&f)||f.context)return false;
+   !marvel_stage01_product_common_precontext_engine_flags(s->common,&f))return false;
  s->old_global=f.use_global_content;if(!s->common->hooks->set_use_global_content(s->common->hooks->ctx,true))return false;s->content_scope=true;return true;
 }
 static bool end_global(void*u)

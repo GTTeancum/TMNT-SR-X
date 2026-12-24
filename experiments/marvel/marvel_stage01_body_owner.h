@@ -24,6 +24,12 @@ typedef struct MarvelStage01BodyOwnerSourceOps {
  /* Actual reached source renderer clip/variant boundary, not preloading all
   * global original hero art. */
  bool (*owns_reached_draw)(void*,const MarvelStage01BodyInput*,const AnimSet*,unsigned variant,unsigned clip);
+ /* Original CharacterManager.Setup is a global worker before the later
+  * PlayerManager singleton constructor. Canonical catalog/CharacterInfo
+  * source owners, independent of any selected HeroInfo or PlayerManager. */
+ bool (*owns_catalog)(void*,const MarvelSourceCharacterCatalog*);
+ bool (*owns_character)(void*,const MarvelSourceCharacterCatalog*,const MarvelStage01CharacterInfo*);
+
 } MarvelStage01BodyOwnerSourceOps;
 typedef struct MarvelStage01BodyOwnerDraw {
  MarvelStage01BodySelectedRequest request;
@@ -47,7 +53,9 @@ typedef struct MarvelStage01BodyOwnerSlot {
  bool source_ready,live;
 } MarvelStage01BodyOwnerSlot;
 struct MarvelStage01BodyOwner {
- MarvelSourcePlayerManager *players;
+ MarvelSourcePlayerManager *players; /* absent during actual CharacterManager.Setup */
+ const MarvelSourceCharacterCatalog *catalog;
+ uint64_t catalog_manager;
  MarvelRetainedAnimOwner *animations;
  MarvelAttackFXRuntime *attack_fx;
  MarvelGrabMenuRuntime *grab_menu;
@@ -61,13 +69,25 @@ struct MarvelStage01BodyOwner {
  int32_t globals_shadow;
  bool globals_ready;
  MarvelStage01BodyOwnerSlot *slots; /* stable actual 15 source slots on heap */
- bool prepared,source_metadata;
+ bool prepared,source_metadata,catalog_only_origin;
 };
 bool marvel_stage01_body_owner_prepare(MarvelStage01BodyOwner*,MarvelSourcePlayerManager*,MarvelRetainedAnimOwner*,MarvelAttackFXRuntime*,MarvelGrabMenuRuntime*,const MarvelStage01BodyOwnerSourceOps*,uint64_t *durable_serial);
 /* Actual product CharacterManager original detached source pool metadata
  * mode, not the isolated full-resident Nova/Spider diagnostic. Requires
  * independent source global asset and later draw authority. */
 bool marvel_stage01_body_owner_prepare_paged(MarvelStage01BodyOwner*,MarvelSourcePlayerManager*,MarvelRetainedAnimOwner*,MarvelAttackFXRuntime*,MarvelGrabMenuRuntime*,const MarvelStage01BodyOwnerSourceOps*,uint64_t *durable_serial);
+/* Real original product CharacterManager.Setup (all15 canonical retained
+ * source rows; no PlayerManager/GetSingleton visit). Source template/native
+ * leases remain actual independently owned by canonical catalog. */
+bool marvel_stage01_body_owner_prepare_catalog_paged(MarvelStage01BodyOwner*,const MarvelSourceCharacterCatalog*,MarvelRetainedAnimOwner*,MarvelAttackFXRuntime*,MarvelGrabMenuRuntime*,const MarvelStage01BodyOwnerSourceOps*,uint64_t *durable_serial);
+/* One-time actual original later PlayerManager constructor. Requires actual
+ * complete same canonical catalog and retained source worker/pool lifetime,
+ * empty normal source Manager (not class-only diagnostic), no open source
+ * batch or selected views, no body/resource reinitialization/adoption.
+ * Actual source constructor owner callback proves the reached join boundary. */
+bool marvel_stage01_body_owner_attach_player_manager(MarvelStage01BodyOwner*,MarvelSourcePlayerManager*,void*,
+ bool(*owns_actual_constructor)(void*,const MarvelStage01BodyOwner*,const MarvelSourcePlayerManager*));
+
 /* Real source reached native animator draw: exact same source master or
  * actual retained selected-body view, exact clip/variant. No blanket art
  * promotion. Call before renderer samples actual native texture sheets. */

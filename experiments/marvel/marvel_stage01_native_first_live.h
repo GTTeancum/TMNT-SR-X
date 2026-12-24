@@ -58,6 +58,10 @@ typedef enum MarvelStage01LocomotionVisit {
 typedef struct MarvelStage01NativeFirstLiveOps {
     void *ctx;
     const MarvelStage01CharacterInfoOwner *character_owner;
+    /* Actual original detached class Init precedes PlayerManager ctor.
+     * A canonical source CharacterManager/BodyOwner lease may qualify only
+     * detached dispatch; selected CharacterInfo remains unavailable. */
+    bool (*owns_detached_catalog)(void*);
     /* Actual current globally retained CharacterInfo of exact fixed HeroInfo. */
     bool (*read_character_info)(void *,MarvelStage01DetachedBody *,const MarvelStage01CharacterInfo **);
     /* Exact retained native emitter mount and global source catalog. Attack

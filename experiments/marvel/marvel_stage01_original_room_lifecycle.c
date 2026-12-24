@@ -102,6 +102,30 @@ static bool dynamic_visibility(MarvelStage01OriginalRoomLifecycle*l)
     }
     return live(l);
 }
+static bool source_reset_tail(MarvelStage01OriginalRoomLifecycle*l)
+{
+    MarvelStage01RoomOwner*r=l->room;MarvelStage01LiveFactoryOwner*f=l->factory;
+#define P(x) if(!phase(l,MARVEL_ROOM_##x))return fail(l)
+    P(RESET_SCENE_FLAGS_AND_CACHE);P(RESET_PLAYER_INFO);P(RESET_SPAWNER_POLICY);
+    P(RESET_BASE_CONTEXT_AND_PLAYERS);P(RESET_ACTIVE_SCENE_AND_REGISTRY);P(RESET_BIND_ALL_SOURCE_SCENE);
+    P(RESET_GROUP_INFO_AND_HUD);P(RESET_START_GAME_IF_REQUIRED);P(RESET_PLAYFIELD_PRE_GO_LAYER);
+    P(RESET_GO_LAYER_BASE_AND_REMOVE_TRANSIENTS);
+    /* Source inserted overlays at indices 0/1; their virtual Reset and
+     * PostReset must be visited by their base/layer owner at the original
+     * tail of each reverse pass, not as stock authored source rows. */
+    if(!rows(l,MARVEL_SOURCE_ACTOR_RESET,&l->reset_count)||l->reset_scene_count!=417)return fail(l);
+    P(RESET_GO_LAYER_RESET_OVERLAYS);
+    if(!rows(l,MARVEL_SOURCE_ACTOR_POSTRESET,&l->postreset_count))return fail(l);
+    P(RESET_GO_LAYER_POSTRESET_OVERLAYS);P(RESET_GO_LAYER_VISIBILITY_OVERLAYS);
+    if(!rows(l,MARVEL_SOURCE_ACTOR_VISIBILITY,&l->visibility_count)||!dynamic_visibility(l))return fail(l);
+    P(RESET_PLAYFIELD_POST_GO_LAYER);P(RESET_DAMAGE_DISPLAY_AND_COLLISIONS);P(RESET_SOUND_AND_SPEED);
+    P(RESET_SHADER_AMBIENT_AND_AUDIO);P(RESET_SCENE_INFO_AND_GAME_INFO);P(RESET_SPAWN_PLAYERS);
+    P(RESET_FORCE_CAMERA_POSITION);P(RESET_UPDATE_CAMERAS_AND_STARTED);P(RESET_HUD_POSTRESET);
+#undef P
+    if(!r->scene->started||!live(l)||!marvel_stage01_live_factory_ready(f))return fail(l);
+    ++l->original_reset_visits;l->done=true;return true;
+}
+
 bool marvel_stage01_original_room_lifecycle_run(MarvelStage01OriginalRoomLifecycle *l,MarvelStage01RoomOwner *r,
     MarvelStage01LiveFactoryOwner *f,const MarvelStage01OriginalRoomLifecycleOps *o)
 {
@@ -122,22 +146,20 @@ bool marvel_stage01_original_room_lifecycle_run(MarvelStage01OriginalRoomLifecyc
     for(size_t i=0;i<r->plan->catalog->group_count;++i)
         if(r->plan->catalog->groups[i].type==2||r->plan->catalog->groups[i].type==4)return fail(l);
     P(INIT_DIFFICULTY_MODE_FILTER);
-    P(RESET_SCENE_FLAGS_AND_CACHE);P(RESET_PLAYER_INFO);P(RESET_SPAWNER_POLICY);
-    P(RESET_BASE_CONTEXT_AND_PLAYERS);P(RESET_ACTIVE_SCENE_AND_REGISTRY);P(RESET_BIND_ALL_SOURCE_SCENE);
-    P(RESET_GROUP_INFO_AND_HUD);P(RESET_START_GAME_IF_REQUIRED);P(RESET_PLAYFIELD_PRE_GO_LAYER);
-    P(RESET_GO_LAYER_BASE_AND_REMOVE_TRANSIENTS);
-    /* Source inserted overlays at indices 0/1; their virtual Reset and
-     * PostReset must be visited by their base/layer owner at the original
-     * tail of each reverse pass, not as stock authored source rows. */
-    if(!rows(l,MARVEL_SOURCE_ACTOR_RESET,&l->reset_count)||l->reset_scene_count!=417)return fail(l);
-    P(RESET_GO_LAYER_RESET_OVERLAYS);
-    if(!rows(l,MARVEL_SOURCE_ACTOR_POSTRESET,&l->postreset_count))return fail(l);
-    P(RESET_GO_LAYER_POSTRESET_OVERLAYS);P(RESET_GO_LAYER_VISIBILITY_OVERLAYS);
-    if(!rows(l,MARVEL_SOURCE_ACTOR_VISIBILITY,&l->visibility_count)||!dynamic_visibility(l))return fail(l);
-    P(RESET_PLAYFIELD_POST_GO_LAYER);P(RESET_DAMAGE_DISPLAY_AND_COLLISIONS);P(RESET_SOUND_AND_SPEED);
-    P(RESET_SHADER_AMBIENT_AND_AUDIO);P(RESET_SCENE_INFO_AND_GAME_INFO);P(RESET_SPAWN_PLAYERS);
-    P(RESET_FORCE_CAMERA_POSITION);P(RESET_UPDATE_CAMERAS_AND_STARTED);P(RESET_HUD_POSTRESET);
 #undef P
-    if(!r->scene->started||!live(l)||!marvel_stage01_live_factory_ready(f))return fail(l);
-    l->done=true;return true;
+    return source_reset_tail(l);
+}
+bool marvel_stage01_original_room_lifecycle_repeat(MarvelStage01OriginalRoomLifecycle*l,void*ctx,
+    bool(*owns_repeat_source)(void*,const MarvelStage01RoomOwner*,size_t))
+{
+    if(!l||!l->done||!l->begun||l->failed||!ctx||!owns_repeat_source||l->original_reset_visits!=1||
+       l->source_phase_count!=MARVEL_ROOM_RESET_HUD_POSTRESET+1||l->init_count!=417||l->reset_count!=417||
+       l->reset_scene_count!=417||l->postreset_count!=417||l->visibility_count!=417||
+       !live(l)||!owns_repeat_source(ctx,l->room,2))return false;
+    l->repeat_ctx=ctx;l->owns_repeat_source=owns_repeat_source;
+    l->first_dynamic_visibility_count=l->dynamic_visibility_count;
+    l->source_phase_count=MARVEL_ROOM_RESET_SCENE_FLAGS_AND_CACHE;
+    l->reset_count=l->reset_scene_count=l->postreset_count=l->visibility_count=l->dynamic_visibility_count=0;
+    l->done=false;
+    return (source_reset_tail(l)&&l->original_reset_visits==2&&owns_repeat_source(ctx,l->room,2))||fail(l);
 }

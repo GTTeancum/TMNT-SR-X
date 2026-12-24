@@ -825,14 +825,35 @@ static bool run_lifecycle(void *opaque,void *level,Scene *scene)
     }
     float spawn_average[2];
     if (!marvel_stage01_average_native_spawn_points(scene,&p->identities,spawn_average)) return reject(p);
+    p->original_scene_reset_visits=1;
     p->phase=MARVEL_STAGE01_ROOM_READY; /* private room, not mounted gameplay */
+    return true;
+}
+bool marvel_stage01_room_run_original_second_reset(MarvelStage01RoomOwner*p,void*ctx,
+    bool(*owns_outer_visit)(void*,const MarvelStage01RoomOwner*,unsigned),
+    bool(*run_reset_only)(void*,MarvelStage01RoomOwner*))
+{
+    if(!p||p->failed||p->phase!=MARVEL_STAGE01_ROOM_READY||p->original_scene_reset_visits!=1||
+       p->repeated_reset_running||!p->selection_observed||!p->selection.original_story_handoff||
+       !p->scene||!p->scene->started||!p->native_level||!source_active(p)||!all_live(p)||
+       !ctx||!owns_outer_visit||!run_reset_only||!owns_outer_visit(ctx,p,2))return false;
+    p->repeated_reset_running=true;
+    p->phase=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED;
+    if(!run_reset_only(ctx,p)||p->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||p->failed||
+       !source_active(p)||!all_live(p)||!intro_marker_member(p)||!p->scene->started||
+       !cameraObjectProductResetReady(p->camera,p->scene)||p->camera->productResetCount!=2||
+       cutscenePlayerAuthoredFailed(p->intro)||p->intro->authoredResolveCount!=1||
+       p->intro->authoredResetCount!=2||!p->ops->verify_original_cinematics(p->ops->ctx,p,true)||
+       !owns_outer_visit(ctx,p,2))return reject(p);
+    p->original_scene_reset_visits=2;
+    p->repeated_reset_running=false;p->phase=MARVEL_STAGE01_ROOM_READY;
     return true;
 }
 static bool publish_adopted(void *opaque,const void *native_level,const Scene *scene,
                             const void *actual,size_t size)
 {
     MarvelStage01RoomOwner *p=opaque;
-    if (!p || !marvel_product_level_publish(&p->launch,native_level,scene,actual,size))
+    if (!p || p->original_scene_reset_visits!=2 || p->repeated_reset_running || !marvel_product_level_publish(&p->launch,native_level,scene,actual,size))
         return reject(p);
     return p->phase==MARVEL_STAGE01_ROOM_PUBLISHED;
 }

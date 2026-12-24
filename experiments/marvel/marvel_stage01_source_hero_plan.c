@@ -32,7 +32,7 @@ static bool proof(void*u,const MarvelStage01BodyLease*l,const MarvelStage01Nativ
     MarvelStage01SourceHeroPlan*p=u;
     if(!p||!p->configured||!p->slot||!p->assets||!p->assets->prepared||!p->slot->live||
        p->slot->owner!=p->assets||l!=&p->slot->lease||l->input!=&p->slot->input||i!=&p->inputs||
-       !stock_inaccessible(p->runtime)||p->assets->players!=p->runtime->roster.players)return false;
+       !stock_inaccessible(p->runtime)||p->assets->players!=p->runtime->roster.players||p->assets->catalog!=p->runtime->canonical_catalog)return false;
     /* NativeCharClass.from_live_source independently checks the full
      * actual body lease immediately before and after this source
      * effective-class callback. Retain exact canonical slot identity
@@ -74,7 +74,7 @@ bool marvel_stage01_source_hero_plan_prepare(MarvelStage01SourceHeroPlan*p,Marve
     MarvelStage01BodyOwner*a,uint64_t character,uint64_t id)
 {
     if(p&&p->diagnostic_stage)*p->diagnostic_stage=103;
-    if(!p||p->configured||!r||!r->prepared||!a||a->players!=r->roster.players||
+    if(!p||p->configured||!r||!r->prepared||!a||a->players!=r->roster.players||a->catalog!=r->canonical_catalog||
        a->animations!=r->product->common.animations||a->attack_fx!=r->product->common.fx||!stock_inaccessible(r))return false;
     if(p->diagnostic_stage)*p->diagnostic_stage=104;
     const MarvelStage01BodyOwnerSlot*slot=marvel_stage01_body_owner_find(a,character,id);

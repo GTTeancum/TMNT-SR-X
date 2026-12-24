@@ -185,6 +185,8 @@ struct MarvelStage01RoomOwner {
     CutscenePlayer *intro;
     MarvelStage01NativeCutsceneNode *marker;
     size_t receipt_count, node_count, role_count, curve_count, sound_trigger_count;
+    unsigned original_scene_reset_visits;
+    bool repeated_reset_running;
     /* Generic exact all30 typed cinematic owner is retained by RoomOps. */
 };
 
@@ -209,6 +211,11 @@ bool marvel_stage01_room_init_sound_trigger(MarvelStage01RoomOwner *,MarvelScene
 bool marvel_stage01_room_verify_actor_join(void *,const Scene *,size_t,const LvlObject *,const SceneObject *);
 bool marvel_stage01_room_resolve_intro(MarvelStage01RoomOwner *);
 bool marvel_stage01_room_resolve_cinematic(MarvelStage01RoomOwner *,MarvelSceneIdentity);
+/* Caller owns the actual outer Stage.Context.Reset source visit, not a
+ * diagnostic promotion. Existing private native allocation is retained. */
+bool marvel_stage01_room_run_original_second_reset(MarvelStage01RoomOwner*,void*,
+    bool(*)(void*,const MarvelStage01RoomOwner*,unsigned),
+    bool(*)(void*,MarvelStage01RoomOwner*));
 bool marvel_stage01_room_bind_original_camera_reset(MarvelStage01RoomOwner *,CameraObject *);
 bool marvel_stage01_room_reset_camera_queue(MarvelStage01RoomOwner *, CameraObject *);
 

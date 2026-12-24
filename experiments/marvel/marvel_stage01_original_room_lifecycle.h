@@ -94,7 +94,16 @@ typedef struct MarvelStage01OriginalRoomLifecycle {
     const MarvelStage01OriginalRoomLifecycleOps *ops;
     size_t source_phase_count,init_count,reset_count,postreset_count,visibility_count,reset_scene_count,dynamic_visibility_count;
     bool begun,done,failed;
+    size_t original_reset_visits;
+    size_t first_dynamic_visibility_count;
+    void *repeat_ctx;
+    bool (*owns_repeat_source)(void*,const MarvelStage01RoomOwner*,size_t);
 } MarvelStage01OriginalRoomLifecycle;
 bool marvel_stage01_original_room_lifecycle_run(MarvelStage01OriginalRoomLifecycle *,MarvelStage01RoomOwner *,
     MarvelStage01LiveFactoryOwner *,const MarvelStage01OriginalRoomLifecycleOps *);
+/* Actual outer Stage.Reset virtual Scene.Context.Reset, never an Init replay.
+ * Room lifecycle must have been reopened by the native retained RoomOwner
+ * at the actual source phase; concrete phase owner must arm its services. */
+bool marvel_stage01_original_room_lifecycle_repeat(MarvelStage01OriginalRoomLifecycle*,void*,
+    bool(*)(void*,const MarvelStage01RoomOwner*,size_t));
 #endif

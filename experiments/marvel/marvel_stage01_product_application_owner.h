@@ -22,6 +22,12 @@ typedef struct MarvelStage01ProductApplicationSourceOps {
        and tail owner. At reached source current context dispatch call
        ...dispatch_current below; do not tick a second time. */
     bool(*tick_postboot_manager)(void*,MarvelNYNativeContextOwner*,uint64_t,float);
+    /* Bind actual original local platform and source extras BEFORE the
+       source global ctor leaves; construct once. The actual AudioInit
+       owner/catalog is available only AFTER source global construction. */
+    bool(*prepare_global_source_bindings)(void*,MarvelProductGlobalServices*);
+    bool(*prepare_boot_after_constructor)(void*,const MarvelProductGlobalServices*,
+       const MarvelStage01NativeBootRuntimeConfig*,MarvelStage01NativeBootRuntimeConfig*);
 } MarvelStage01ProductApplicationSourceOps;
 typedef struct MarvelStage01ProductApplicationOwner {
     MarvelProductGlobalServices*globals;
@@ -35,6 +41,7 @@ typedef struct MarvelStage01ProductApplicationOwner {
     MarvelStage01ProductStageFrame*stage_frame;
     const MarvelStage01ProductApplicationSourceOps*source;
     MarvelStage01NativeBootRuntimeOps boot_ops;
+    MarvelStage01NativeBootRuntimeConfig boot_config;
     MarvelNYNativeContextOps context_ops;
     uint64_t generation,*serial,last_context,last_dispatch;
     bool prepared,handed_off,in_context_visit,failed;

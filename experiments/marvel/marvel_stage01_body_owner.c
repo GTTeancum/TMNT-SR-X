@@ -4,10 +4,25 @@
 #include <string.h>
 #define KEY(s) (MarvelCookedBytes){(const uint8_t*)(s),sizeof(s)-1}
 static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){return a.size==b.size&&(!a.size||(a.data&&b.data&&!memcmp(a.data,b.data,a.size)));}
+static bool catalog_membership(const MarvelStage01BodyOwner*o,const MarvelStage01CharacterInfo*c){
+ const MarvelSourceCharacterCatalog*k=o?o->catalog:NULL;
+ if(!k||!k->sealed||k->failed||k->manager!=o->catalog_manager||!k->manager||k->content_owner!=o->generation||
+    k->count!=MARVEL_BODY_OWNER_SLOTS||!c||!c->character_info||c->content_owner!=o->generation||!c->source.data||!c->source.size)return false;
+ size_t found=0;
+ for(size_t i=0;i<k->count;i++)if(k->rows[i]==c)++found;
+ return found==1;
+}
+static bool owns_character(const MarvelStage01BodyOwner*o,const MarvelStage01CharacterInfo*c){
+ if(!o||!o->prepared||!c)return false;
+ if(o->catalog_only_origin)return catalog_membership(o,c)&&o->source&&o->source->owns_character&&
+    o->source->owns_character(o->source->ctx,o->catalog,c);
+ return o->players&&o->players->characters.owns_loaded_character_info&&
+   o->players->characters.owns_loaded_character_info(o->players->characters.ctx,c);
+}
 static bool owns_original(void*u,const MarvelStage01BodyInput*d){
  MarvelStage01BodyOwnerSlot*s=u;MarvelStage01BodyOwner*o=s?s->owner:NULL;
  return o&&o->prepared&&s->source_ready&&s->character&&d==&s->input&&d->decoded&&d->fields==s->fields&&
-    o->players->characters.owns_loaded_character_info(o->players->characters.ctx,s->character)&&
+    owns_character(o,s->character)&&
     d->source.character_info==s->character->character_info&&d->source.content_owner==s->character->content_owner&&
     eq(d->source.actor_template_key,s->character->actor_template)&&eq(d->source.character_animator_key,s->character->animator)&&
     o->source->owns_template(o->source->ctx,d->source.character_info,d->source.template_id,d->source.actor_template_key,d->source.payload,d->source.content_owner);
@@ -106,6 +121,7 @@ static bool complete(void*u,const MarvelStage01BodyInput*d,const MarvelStage01Bo
  const size_t rows=s->registry.count;
  const uint64_t revision=s->registry.revision;
  const MarvelSourcePlayerManager*players=s->owner->players;
+ const MarvelSourceCharacterCatalog*catalog=s->owner->catalog;
  if(!owns_original(s,d)||!get_globals_subject(s,d,&current)||!g||!deps||!count||lease!=s->lease_id||
     g->game_settings_owner!=current.game_settings_owner||g->effective_shadow_type!=current.effective_shadow_type||
     !eq(g->special_hud_key,current.special_hud_key))return false;
@@ -130,7 +146,7 @@ static bool complete(void*u,const MarvelStage01BodyInput*d,const MarvelStage01Bo
   * resource row was independently checked live; bracket the single
   * canonical source visit and reject owner/revision mutation. */
  return s->registry.count==rows&&s->registry.revision==revision&&
-    s->owner->players==players&&s->lease_id==lease&&owns_original(s,d);
+    s->owner->players==players&&s->owner->catalog==catalog&&s->lease_id==lease&&owns_original(s,d);
 }
 static bool request_eq(const MarvelStage01BodySelectedRequest*a,const MarvelStage01BodySelectedRequest*b){
  return a->participant==b->participant&&a->hero_info==b->hero_info&&a->character_info==b->character_info&&
@@ -139,6 +155,7 @@ static bool request_eq(const MarvelStage01BodySelectedRequest*a,const MarvelStag
 static bool selected(void*u,const MarvelStage01BodySelectedRequest*q,const MarvelStage01BodyNativeResourceView*primary,MarvelStage01BodySelectedView*out){
  MarvelStage01BodyOwnerSlot*s=u;if(!q||!out||!s->live||!owns_original(s,&s->input))return false;
  MarvelStage01BodyOwner*o=s->owner;
+ if(!o->players||(o->catalog_only_origin&&(o->players->catalog!=o->catalog||o->players->class_empty_only)))return false;
  MarvelSourcePlayer*p=marvel_source_player(o->players,q->participant);
  if(!p||!p->live||p->hero_limit>MARVEL_SOURCE_HERO_LIMIT||q->template_id!=s->input.source.template_id||q->character_info!=s->character->character_info)return false;
  bool found=false;
@@ -171,21 +188,42 @@ static bool selected(void*u,const MarvelStage01BodySelectedRequest*q,const Marve
  if(!free_slot||!marvel_body_retained_anim_selected(o->animations,q,primary,0,&free_slot->view,out))return false;
  free_slot->request=*q;free_slot->used=true;return true;
 }
-bool marvel_stage01_body_owner_prepare(MarvelStage01BodyOwner*o,MarvelSourcePlayerManager*p,MarvelRetainedAnimOwner*a,MarvelAttackFXRuntime*f,MarvelGrabMenuRuntime*m,const MarvelStage01BodyOwnerSourceOps*s,uint64_t*serial){
+static bool prepare_owner(MarvelStage01BodyOwner*o,MarvelSourcePlayerManager*p,const MarvelSourceCharacterCatalog*catalog,
+ MarvelRetainedAnimOwner*a,MarvelAttackFXRuntime*f,MarvelGrabMenuRuntime*m,const MarvelStage01BodyOwnerSourceOps*s,uint64_t*serial,bool catalog_only){
  const MarvelNativeAttackOwner*attack=f?marvel_attack_fx_runtime_attack_owner(f):NULL;
- if(!o||o->prepared||!p||!p->characters.owns_loaded_character_info||!p->characters.owns_selected_character_info||!a||!a->accepted_manifest||
-    !f||!attack||!attack->source_generation||
+ if(!o||o->prepared||!a||!a->accepted_manifest||!f||!attack||!attack->source_generation||
     !m||!marvel_grab_menu_runtime_live(m,false)||!s||!s->owns_template||!s->owns_asset||!serial)return false;
+ if(catalog_only){
+  if(p||!catalog||!catalog->sealed||catalog->failed||!catalog->manager||catalog->manager>*serial||
+     catalog->content_owner!=attack->source_generation||catalog->count!=MARVEL_BODY_OWNER_SLOTS||
+     !s->owns_catalog||!s->owns_character||!s->owns_paged_body_asset||!s->owns_reached_draw||!s->owns_class_resources||
+     !s->owns_catalog(s->ctx,catalog))return false;
+  for(size_t i=0;i<catalog->count;i++){
+   const MarvelStage01CharacterInfo*c=catalog->rows[i];
+   if(!c||!c->character_info||c->content_owner!=catalog->content_owner||!c->source.data||!c->source.size||
+      !s->owns_character(s->ctx,catalog,c))return false;
+   for(size_t j=0;j<i;j++)if(catalog->rows[j]==c||catalog->rows[j]->character_info==c->character_info)return false;
+  }
+  if(!s->owns_catalog(s->ctx,catalog))return false;
+ }else if(!p||!p->characters.owns_loaded_character_info||!p->characters.owns_selected_character_info)return false;
  BodyGlobalsRead g={0};MarvelCookedGameSettingsOps ops={.ctx=&g,.field=body_global};
- if(marvel_cooked_game_settings_read(attack->settings_source,&ops,NULL,NULL)!=MARVEL_GAME_SETTINGS_OK||!g.got_hud||!g.got_shadow||!g.hud.size)return false;
+ if(marvel_cooked_game_settings_read(attack->settings_source,&ops,NULL,NULL)!=MARVEL_GAME_SETTINGS_OK||
+    !g.got_hud||!g.got_shadow||!g.hud.size)return false;
  o->slots=calloc(MARVEL_BODY_OWNER_SLOTS,sizeof *o->slots);if(!o->slots)return false;
- o->players=p;o->animations=a;o->attack_fx=f;o->grab_menu=m;o->source=s;o->serial=serial;o->generation=attack->source_generation;
+ o->players=p;o->catalog=catalog;o->catalog_manager=catalog?catalog->manager:0;o->animations=a;o->attack_fx=f;o->grab_menu=m;o->source=s;o->serial=serial;o->generation=attack->source_generation;
  o->globals_attack_owner=attack;o->globals_attack_source=attack->catalog.source;o->globals_settings_source=attack->settings_source;
- o->globals_special_hud=g.hud;o->globals_shadow=g.shadow;o->globals_ready=true;o->prepared=true;return true;
+ o->globals_special_hud=g.hud;o->globals_shadow=g.shadow;o->globals_ready=true;o->catalog_only_origin=catalog_only;
+ o->source_metadata=catalog_only;o->prepared=true;return true;
+}
+bool marvel_stage01_body_owner_prepare(MarvelStage01BodyOwner*o,MarvelSourcePlayerManager*p,MarvelRetainedAnimOwner*a,MarvelAttackFXRuntime*f,MarvelGrabMenuRuntime*m,const MarvelStage01BodyOwnerSourceOps*s,uint64_t*serial){
+ return prepare_owner(o,p,p?p->catalog:NULL,a,f,m,s,serial,false);
 }
 bool marvel_stage01_body_owner_prepare_paged(MarvelStage01BodyOwner*o,MarvelSourcePlayerManager*p,MarvelRetainedAnimOwner*a,MarvelAttackFXRuntime*f,MarvelGrabMenuRuntime*m,const MarvelStage01BodyOwnerSourceOps*s,uint64_t*serial){
  if(!s||!s->owns_paged_body_asset||!s->owns_reached_draw||!s->owns_class_resources||!marvel_stage01_body_owner_prepare(o,p,a,f,m,s,serial))return false;
  o->source_metadata=true;return true;
+}
+bool marvel_stage01_body_owner_prepare_catalog_paged(MarvelStage01BodyOwner*o,const MarvelSourceCharacterCatalog*catalog,MarvelRetainedAnimOwner*a,MarvelAttackFXRuntime*f,MarvelGrabMenuRuntime*m,const MarvelStage01BodyOwnerSourceOps*s,uint64_t*serial){
+ return prepare_owner(o,NULL,catalog,a,f,m,s,serial,true);
 }
 static bool empty_manager(const MarvelSourcePlayerManager*p,const MarvelStage01BodyOwner*o){
  if(!p||!o||p->failed||!p->id||p->serial!=o->serial||!o->serial||p->id>*o->serial||
@@ -208,7 +246,7 @@ static bool empty_manager(const MarvelSourcePlayerManager*p,const MarvelStage01B
 }
 bool marvel_stage01_body_owner_rebind_empty_manager(MarvelStage01BodyOwner*o,MarvelSourcePlayerManager*replacement,
  void*ctx,bool(*owns_transition)(void*,const MarvelStage01BodyOwner*,const MarvelSourcePlayerManager*,const MarvelSourcePlayerManager*)){
- if(!o||!o->prepared||!o->players||!replacement||replacement==o->players||!owns_transition)return false;
+ if(!o||!o->prepared||o->catalog_only_origin||!o->players||!replacement||replacement==o->players||!owns_transition)return false;
  MarvelSourcePlayerManager*old=o->players;
  if(old->id==replacement->id||old->catalog!=replacement->catalog||!empty_manager(old,o)||!empty_manager(replacement,o)||
     !owns_transition(ctx,o,old,replacement))return false;
@@ -237,13 +275,39 @@ bool marvel_stage01_body_owner_rebind_empty_manager(MarvelStage01BodyOwner*o,Mar
  for(size_t i=0;i<MARVEL_BODY_OWNER_SLOTS;i++)if(o->slots[i].live)++o->slots[i].registry.revision;
  return true;
 }
+bool marvel_stage01_body_owner_attach_player_manager(MarvelStage01BodyOwner*o,MarvelSourcePlayerManager*p,void*ctx,
+ bool(*owns_ctor)(void*,const MarvelStage01BodyOwner*,const MarvelSourcePlayerManager*)){
+ if(!o||!o->prepared||!o->catalog_only_origin||!o->source_metadata||!o->slots||o->players||!p||
+    p->class_empty_only||p->catalog!=o->catalog||!owns_ctor||!o->source||!o->source->owns_catalog||
+    !o->source->owns_catalog(o->source->ctx,o->catalog)||!empty_manager(p,o)||!owns_ctor(ctx,o,p))return false;
+ /* Global source worker's actual template leases must all pre-exist and
+  * still independently own the exact catalog rows. No body, pool, native
+  * metadata, source CharacterInfo, or template resource is recreated. */
+ size_t count=0;
+ for(size_t i=0;i<MARVEL_BODY_OWNER_SLOTS;i++){
+  const MarvelStage01BodyOwnerSlot*s=o->slots+i;
+  if(!s->source_ready||!s->live||!s->registry.revision||s->registry.revision==UINT64_MAX||
+     !catalog_membership(o,s->character)||!p->characters.owns_loaded_character_info(p->characters.ctx,s->character)||
+     !marvel_stage01_body_owner_owns(o,s))return false;
+  for(size_t j=0;s->draws&&j<MARVEL_BODY_OWNER_DRAW_VIEWS;j++)if(s->draws[j].used||s->draws[j].view.live)return false;
+  ++count;
+ }
+ if(count!=o->catalog->count||!o->source->owns_catalog(o->source->ctx,o->catalog)||
+    !empty_manager(p,o)||!owns_ctor(ctx,o,p))return false;
+ o->players=p; /* only selection authority changes; detached canonical source ownership remains independent */
+ for(size_t i=0;i<MARVEL_BODY_OWNER_SLOTS;i++)if(!marvel_stage01_body_owner_owns(o,o->slots+i)){
+  o->players=NULL;return false;
+ }
+ for(size_t i=0;i<MARVEL_BODY_OWNER_SLOTS;i++)++o->slots[i].registry.revision; /* no stale read batches span constructor */
+ return true;
+}
 static void release_slot(MarvelStage01BodyOwnerSlot*s){
  for(size_t i=0;s->draws&&i<MARVEL_BODY_OWNER_DRAW_VIEWS;i++)if(s->draws[i].used)marvel_retained_anim_release_view(&s->draws[i].view);
  free(s->draws);free(s->fields);memset(s,0,sizeof *s);
 }
 bool marvel_stage01_body_owner_load(MarvelStage01BodyOwner*o,const MarvelStage01CharacterInfo*c,uint64_t id,MarvelCookedBytes payload){
  if(!o||!o->prepared||!o->slots||!c||!id||!payload.data||!payload.size||*o->serial>UINT64_MAX-5u)return false;
- if(!o->players->characters.owns_loaded_character_info(o->players->characters.ctx,c))return false;
+ if(!owns_character(o,c))return false;
  MarvelStage01BodyOwnerSlot*s=NULL;
  for(size_t i=0;i<MARVEL_BODY_OWNER_SLOTS;i++){
   if(!o->slots[i].source_ready){if(!s)s=o->slots+i;continue;}
@@ -292,7 +356,7 @@ bool marvel_stage01_body_owner_owns(const MarvelStage01BodyOwner*o,const MarvelS
  return member&&marvel_stage01_body_input_lease_matches(&s->lease,&s->input,s->input.source.template_id,s->lease_id,s->input.source.actor_template_key);
 }
 bool marvel_stage01_body_owner_selected(MarvelStage01BodyOwner*o,const MarvelStage01BodySelectedRequest*q,MarvelStage01BodySelectedView*out){
- if(!q)return false;
+ if(!o||!o->players||!q)return false;
  MarvelStage01BodyOwnerSlot*s=(MarvelStage01BodyOwnerSlot*)marvel_stage01_body_owner_find(o,q->character_info,q->template_id);
  return s&&marvel_stage01_body_native_selected_view(&s->registry,&s->lease,q,out);
 }

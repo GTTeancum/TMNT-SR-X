@@ -6,6 +6,7 @@ static bool room(MarvelLevel01ProductOverlayOwner*o,const MarvelStage01RoomOwner
     (o->class_scope?(p->phase==MARVEL_STAGE01_ROOM_CLASS_PROOF&&!p->scene_id&&o->class_scope->proof&&
         &o->class_scope->proof->room==p&&o->class_scope->common&&o->class_scope->common->class_local_scene):
        (p->phase>=MARVEL_STAGE01_ROOM_STAGED&&p->phase<=MARVEL_STAGE01_ROOM_PUBLISHED&&p->phase!=MARVEL_STAGE01_ROOM_CLASS_PROOF));}
+static bool guid_eq(MarvelCookedGuid a,MarvelCookedGuid b){return !memcmp(a.identity,b.identity,16);}
 static bool priority(const Stage*s,const char*name)
 {
     if(!s||!s->hdr||!s->priorities||!name)return false;
@@ -20,13 +21,15 @@ static bool actual(MarvelLevel01ProductOverlayOwner*o,const MarvelStage01RoomOwn
     bool background=x==o->items;
     if((!background&&x!=o->items+1)||x->native!=(background?&p->scene->backgroundOverlay:&p->scene->foregroundOverlay)||
        !priority(p->stage,x->priority))return false;
-    return o->ops.owns_actual_insert(o->ops.ctx,p,x->native,x->source_name,x->priority,x->allocation,background);
+    MarvelCookedGuid id;
+    return o->ops.read_actual_overlay_guid(o->ops.ctx,p,x->native,x->allocation,&id)&&guid_eq(id,x->source_guid)&&
+       !guid_eq(id,(MarvelCookedGuid){0})&&o->ops.owns_actual_insert(o->ops.ctx,p,x->native,x->source_name,x->priority,x->allocation,background);
 }
 bool marvel_level01_product_overlay_prepare(MarvelLevel01ProductOverlayOwner*o,MarvelStage01RoomOwner*p,MarvelLevel01ProductOverlayOps ops)
 {
     if(!o||o->prepared||!p||p->phase!=MARVEL_STAGE01_ROOM_STAGED||!p->scene||!p->stage||
-       !ops.owns_actual_insert||!ops.owns_actual_lifecycle||!ops.read_original_initial_ambient||
-       !ops.record_original_overlay_invalidation||!ops.owns_actual_overlay_registry_clear||!ops.owns_actual_overlay_set_scene||!ops.owns_actual_focus)return false;
+       !ops.read_actual_overlay_guid||!ops.owns_actual_insert||!ops.owns_actual_lifecycle||!ops.read_original_initial_ambient||
+       !ops.record_original_overlay_invalidation||!ops.owns_actual_overlay_registry_clear||!ops.owns_actual_overlay_set_scene||!ops.read_actual_overlay_active||!ops.read_actual_visible_rect||!ops.owns_actual_focus)return false;
     *o=(MarvelLevel01ProductOverlayOwner){.room=p,.ops=ops,.items={
         {.native=&p->scene->backgroundOverlay,.source_name="OVERLAY_BackgroundColorOverlay",.priority="BackgroundFlash"},
         {.native=&p->scene->foregroundOverlay,.source_name="OVERLAY_ForegroundColorOverlay",.priority="AboveForegroundVFX"}},.prepared=true};
@@ -36,8 +39,8 @@ bool marvel_level01_class_overlay_prepare(MarvelLevel01ProductOverlayOwner*o,con
 {
     if(!o||o->prepared||!s||!s->proof||s->proof->room.phase!=MARVEL_STAGE01_ROOM_CLASS_PROOF||
        s->proof->room.scene_id||!s->proof->room.scene||!s->proof->room.stage||!s->common||!s->common->class_local_scene||
-       !ops.owns_actual_insert||!ops.owns_actual_lifecycle||!ops.read_original_initial_ambient||!ops.record_original_overlay_invalidation||
-       !ops.owns_actual_overlay_registry_clear||!ops.owns_actual_overlay_set_scene||!ops.owns_actual_focus)return false;
+       !ops.read_actual_overlay_guid||!ops.owns_actual_insert||!ops.owns_actual_lifecycle||!ops.read_original_initial_ambient||!ops.record_original_overlay_invalidation||
+       !ops.owns_actual_overlay_registry_clear||!ops.owns_actual_overlay_set_scene||!ops.read_actual_overlay_active||!ops.read_actual_visible_rect||!ops.owns_actual_focus)return false;
     MarvelStage01RoomOwner*p=&s->proof->room;
     *o=(MarvelLevel01ProductOverlayOwner){.room=p,.class_scope=s,.ops=ops,.items={
         {.native=&p->scene->backgroundOverlay,.source_name="OVERLAY_BackgroundColorOverlay",.priority="BackgroundFlash"},
@@ -49,21 +52,23 @@ bool marvel_level01_product_overlay_insert(MarvelLevel01ProductOverlayOwner*o,bo
     if(!o||!room(o,o->room)||(o->class_scope?(!o->class_scope->init_active||o->class_scope->reset_active||!gContextLoading):o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED)||!id||o->inserted>=2||
        background!=(o->inserted==0)||(!background&&o->items[0].allocation==id))return false;
     MarvelLevel01ProductOverlay*x=o->items+(background?0:1);
-    if(x->inserted||!o->ops.owns_actual_insert(o->ops.ctx,o->room,x->native,x->source_name,x->priority,id,background))return false;
+    MarvelCookedGuid guid;
+    if(x->inserted||!o->ops.read_actual_overlay_guid(o->ops.ctx,o->room,x->native,id,&guid)||
+       guid_eq(guid,(MarvelCookedGuid){0})||(!background&&guid_eq(guid,o->items[0].source_guid))||!o->ops.owns_actual_insert(o->ops.ctx,o->room,x->native,x->source_name,x->priority,id,background))return false;
     /* Actual source Playfield.Init insert-at-zero sequence: background
      * first, then foreground. Native ColorOverlay storage is embedded
      * in actual Scene; no SceneObject or physical object is fabricated. */
-    x->allocation=id;x->inserted=true;o->inserted++;return true;
+    x->allocation=id;x->source_guid=guid;x->inserted=true;o->inserted++;return true;
 }
 bool marvel_level01_product_overlay_bind_registry(MarvelLevel01ProductOverlayOwner*o,MarvelStage01SourceRegistry*r)
 {
-    if(!o||!o->prepared||o->registry||!r||!r->prepared||r->failed||(r->class_proof!=(o->class_scope!=NULL))||r->room!=o->room||!r->generation||o->inserted!=2)return false;
+    if(!o||!o->prepared||o->registry||!r||!r->prepared||r->failed||(r->class_proof!=(o->class_scope?o->class_scope->proof:NULL))||r->room!=o->room||!r->generation||o->inserted!=2)return false;
     o->registry=r;o->registry_generation=r->generation;o->registry_visits=0;return true;
 }
 bool marvel_level01_product_overlay_clear_registry(void*u,const MarvelStage01SourceRegistry*r,uint64_t generation)
 {
     MarvelLevel01ProductOverlayOwner*o=u;
-    if(!o||!r||o->registry!=r||r->failed||(r->class_proof!=(o->class_scope!=NULL))||r->room!=o->room||
+    if(!o||!r||o->registry!=r||r->failed||(r->class_proof!=(o->class_scope?o->class_scope->proof:NULL))||r->room!=o->room||
        generation!=r->generation||generation<=o->registry_generation||o->registry_visits!=2||r->count||
        !o->ops.owns_actual_overlay_registry_clear(o->ops.ctx,r,o->registry_generation,generation))return false;
     for(size_t i=0;i<2;i++){
@@ -74,15 +79,15 @@ bool marvel_level01_product_overlay_clear_registry(void*u,const MarvelStage01Sou
 bool marvel_level01_product_overlay_set_scene(void*u,const MarvelStage01SourceRegistry*r,size_t order,uint64_t generation)
 {
     MarvelLevel01ProductOverlayOwner*o=u;
-    if(!o||!r||o->registry!=r||r->failed||(r->class_proof!=(o->class_scope!=NULL))||r->room!=o->room||
+    if(!o||!r||o->registry!=r||r->failed||(r->class_proof!=(o->class_scope?o->class_scope->proof:NULL))||r->room!=o->room||
        generation!=r->generation||generation!=o->registry_generation||order>=2||order!=o->registry_visits)return false;
     MarvelLevel01ProductOverlay*x=o->items+(1-order);
     if(!actual(o,o->room,x)||x->registration_generation||
-       !o->ops.owns_actual_overlay_set_scene(o->ops.ctx,r,x->native,x->allocation,generation))return false;
+       !o->ops.owns_actual_overlay_set_scene(o->ops.ctx,r,x->native,x->allocation,x->source_guid,generation))return false;
     x->registration_generation=generation;o->registry_visits++;return true;
 }
 static bool registered(MarvelLevel01ProductOverlayOwner*o,const MarvelLevel01ProductOverlay*x)
-{return o&&o->registry&&o->registry->room==o->room&&!o->registry->failed&&(o->registry->class_proof==(o->class_scope!=NULL))&&
+{return o&&o->registry&&o->registry->room==o->room&&!o->registry->failed&&(o->registry->class_proof==(o->class_scope?o->class_scope->proof:NULL))&&
     o->registry->generation==o->registry_generation&&o->registry_visits==2&&x->registration_generation==o->registry_generation;}
 static MarvelLevel01ProductOverlay*by_id(MarvelLevel01ProductOverlayOwner*o,uint64_t id)
 {if(!o||!id)return NULL;for(size_t i=0;i<2;i++)if(o->items[i].allocation==id)return o->items+i;return NULL;}
@@ -96,13 +101,13 @@ bool marvel_level01_product_overlay_visit(MarvelLevel01ProductOverlayOwner*o,uin
     }
     if(v==MARVEL_BASIC_SOURCE_RESET){
       uint8_t rgba[4];if(!x->initialized||x->init_generation>=o->registry_generation||x->reset_generation>=o->registry_generation||x->reset_visits!=x->postreset_visits||!o->ops.read_original_initial_ambient(o->ops.ctx,p,id,rgba)||
-         !o->ops.record_original_overlay_invalidation(o->ops.ctx,p,id,x->native))return false;
+         !o->ops.record_original_overlay_invalidation(o->ops.ctx,p,id,x->native)||!o->ops.read_actual_overlay_active(o->ops.ctx,p,id,&x->active))return false;
       /* Original ResetFlash: both timers/BlendDuration/Opacity/Duration
        * zero, both blend colors transparent. Source AmbientColor =
        * actual InitialAmbientColor; original output transparent. */
       memset(x->native,0,sizeof *x->native);
       memcpy(x==o->items?p->scene->backgroundAmbient:p->scene->foregroundAmbient,rgba,4);
-      x->has_focus=x->reset=true;x->reset_generation=o->registry_generation;x->reset_visits++;return true;
+      x->has_focus=x->reset=true;x->visibility_updated=false;x->reset_generation=o->registry_generation;x->reset_visits++;return true;
     }
     if(v==MARVEL_BASIC_SOURCE_POSTRESET){
         /* Inherited actual empty PostReset; distinct original visit. */
@@ -110,9 +115,18 @@ bool marvel_level01_product_overlay_visit(MarvelLevel01ProductOverlayOwner*o,uin
         x->postreset_generation=o->registry_generation;x->postreset_visits++;return true;
     }
     if(v==MARVEL_BASIC_SOURCE_VISIBILITY){
-        /* Caller must prove actual ColorOverlay virtual source eligibility
-         * and invocation; no synthetic native source actor Boolean. */
+        /* Source ColorOverlayGameObject inherits NeedsVisibilityCheck
+         * exactly Active, GetVisibilityZone Rectangle.Empty, nullable
+         * GetAudibilityZone absent. Actual current active logical source
+         * member and source current camera decide visibility. Base
+         * OnScreenVisibilityChanged first branch sees Active true and
+         * returns; inactive source member skips Update entirely. */
         if(!x->reset||x->postreset_generation!=o->registry_generation||x->postreset_visits!=x->reset_visits||x->visibility_visits>=x->reset_visits)return false;
+                bool active;if(!o->ops.read_actual_overlay_active(o->ops.ctx,p,id,&active)||active!=x->active)return false;
+        if(active){
+            bool visible;if(!o->ops.read_actual_visible_rect(o->ops.ctx,p->scene,(Rect){0,0,0,0},&visible))return false;
+            x->visible=x->audible=visible;x->visibility_updated=true;
+        }else x->visibility_updated=false;
         x->visibility_generation=o->registry_generation;x->visibility_visits++;return true;
     }
     return false;

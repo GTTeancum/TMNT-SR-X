@@ -41,6 +41,7 @@ typedef struct MarvelProductDebugOwner {
 } MarvelProductDebugOwner;
 bool marvel_product_debug_prepare(MarvelProductDebugOwner*,const MarvelProductDebugOwnerOps*);
 bool marvel_product_debug_visit(MarvelProductDebugOwner*,MarvelSourceGlobalBootStep);
+bool marvel_product_debug_owns_step(const MarvelProductDebugOwner*,MarvelSourceGlobalBootStep,uint64_t*);
 bool marvel_product_debug_owns(const MarvelProductDebugOwner*);
 bool marvel_product_debug_value(const MarvelProductDebugOwner*,unsigned,int32_t*);
 bool marvel_product_debug_active(const MarvelProductDebugOwner*,unsigned,bool*);

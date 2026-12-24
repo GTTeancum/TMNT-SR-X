@@ -95,6 +95,10 @@ struct MarvelSourceHeroRuntime {
     MarvelStage01NativeBodyOwner *bodies;
     MarvelStage01SourceRegistry *registry;
     MarvelHeroRosterBridge roster;
+    const MarvelSourceCharacterCatalog *canonical_catalog;
+    void *catalog_ctx;
+    bool (*owns_canonical_catalog)(void*,const MarvelSourceCharacterCatalog*);
+    bool catalog_only_origin;
     const MarvelSourceHeroRuntimeHooks *hooks;
     MarvelSourceNewGuidOwner guid_owner;
     MarvelStage01NativeBodySourceOps body_ops;
@@ -111,6 +115,15 @@ bool marvel_source_hero_runtime_bind_product_room(MarvelSourceHeroRuntime*,Marve
 bool marvel_source_hero_runtime_prepare(MarvelSourceHeroRuntime *,MarvelStage01ProductCommonOwner *,
     MarvelStage01NativeBodyOwner *,MarvelStage01SourceRegistry *,MarvelSourcePlayerManager *,
     const MarvelSourceHeroRuntimeHooks *,MarvelSourceHeroRuntimeEntry *,size_t,uint64_t *guid_serial);
+/* Original actual CharacterManager.Setup before original PlayerManager
+ * ctor; only actual detached allocations enabled. */
+bool marvel_source_hero_runtime_prepare_catalog(MarvelSourceHeroRuntime*,MarvelStage01ProductCommonOwner*,
+ MarvelStage01NativeBodyOwner*,const MarvelSourceCharacterCatalog*,void*,bool(*)(void*,const MarvelSourceCharacterCatalog*),
+ const MarvelSourceHeroRuntimeHooks*,MarvelSourceHeroRuntimeEntry*,size_t,uint64_t*);
+/* Original actual later PlayerManager constructor, same canonical catalog
+ * and all retained detached body allocations; no replay of Init or Reset. */
+bool marvel_source_hero_runtime_accepts_player_manager(const MarvelSourceHeroRuntime*,const MarvelSourcePlayerManager*);
+bool marvel_source_hero_runtime_attach_player_manager(MarvelSourceHeroRuntime*,MarvelSourcePlayerManager*);
 /* Actual shared source process counter initialized once outside the
  * room/hero lifetime. No per-actor or per-scene counter reset. */
 /* Invoke at original Player.Tick offset 056c or TickFreezeFrame offset

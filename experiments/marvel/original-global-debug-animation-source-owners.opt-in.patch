@@ -1,0 +1,69 @@
+diff -ruN a/experiments/marvel/marvel_stage01_product_global_services.c b/experiments/marvel/marvel_stage01_product_global_services.c
+--- a/experiments/marvel/marvel_stage01_product_global_services.c	2026-12-23 23:25:19.801379479 -0500
++++ b/experiments/marvel/marvel_stage01_product_global_services.c	2026-12-23 23:25:19.842210877 -0500
+@@ -1,5 +1,7 @@
+ #include "marvel_stage01_product_global_services.h"
+ #include "marvel_product_boot_overlays.h"
++#include "marvel_product_debug_owner.h"
++#include "marvel_product_animation_message_owner.h"
+ #include "marvel_product_achievement_owner.h"
+ #include <string.h>
+ static MarvelCookedBytes key(const char*s){return (MarvelCookedBytes){(const uint8_t*)s,strlen(s)};}
+@@ -93,6 +95,10 @@
+     case MARVEL_GLOBAL_CONTEXT_MANAGER_INIT:if(s->overlays)return s->ops->owns_context_manager_init_render_targets(s->ops->ctx,s->context_targets)&&marvel_product_boot_overlays_context_owns(s->overlays,receipt)&&s->ops->owns_game_context_init(s->ops->ctx,s->context_audio_class,s->context_tail);break;
+     case MARVEL_GLOBAL_DLC_INIT:if(s->overlays)return marvel_product_boot_overlays_dlc_owns(s->overlays,receipt);break;
+     case MARVEL_GLOBAL_VALIDATE_ACHIEVEMENTS:case MARVEL_GLOBAL_ADD_ACHIEVEMENT_ROWS:case MARVEL_GLOBAL_ACHIEVEMENTS_INIT:if(s->achievements)return marvel_product_achievement_owns(s->achievements,v,receipt);break;
++    case MARVEL_GLOBAL_DEBUG_LEVEL_MENU:case MARVEL_GLOBAL_DEBUG_SAVE_MENU:case MARVEL_GLOBAL_DEBUG_NETWORK_MENU:
++    case MARVEL_GLOBAL_CHEAT_MENU:case MARVEL_GLOBAL_PARIS_CHEATS:case MARVEL_GLOBAL_DEBUG_STATS:
++        if(s->debug){uint64_t actual=0;return marvel_product_debug_owns_step(s->debug,v,&actual)&&actual==receipt;}break;
++    case MARVEL_GLOBAL_ANIMATION_MESSAGE_INIT:if(s->animation_message)return marvel_product_animation_message_owns(s->animation_message)&&s->animation_message->singleton==receipt;break;
+     case MARVEL_GLOBAL_LOC_INIT:return marvel_product_frontend_loc_owns(s->frontend,receipt);
+     case MARVEL_GLOBAL_FONTS:return marvel_product_frontend_fonts_owns(s->frontend,receipt);
+     case MARVEL_GLOBAL_PRELOAD_START:return marvel_source_preload_owns_start(s->preload,receipt);
+@@ -120,6 +126,12 @@
+     case MARVEL_GLOBAL_DLC_INIT:ok=s->overlays?marvel_product_boot_overlays_dlc_init(s->overlays,&actual):s->ops->visit_external(s->ops->ctx,v,&actual);break;
+     case MARVEL_GLOBAL_VALIDATE_ACHIEVEMENTS:case MARVEL_GLOBAL_ADD_ACHIEVEMENT_ROWS:case MARVEL_GLOBAL_ACHIEVEMENTS_INIT:
+         ok=s->achievements?marvel_product_achievement_visit(s->achievements,v,&actual):s->ops->visit_external(s->ops->ctx,v,&actual);break;
++    case MARVEL_GLOBAL_DEBUG_LEVEL_MENU:case MARVEL_GLOBAL_DEBUG_SAVE_MENU:case MARVEL_GLOBAL_DEBUG_NETWORK_MENU:
++    case MARVEL_GLOBAL_CHEAT_MENU:case MARVEL_GLOBAL_PARIS_CHEATS:case MARVEL_GLOBAL_DEBUG_STATS:
++        ok=s->debug?(marvel_product_debug_visit(s->debug,v)&&marvel_product_debug_owns_step(s->debug,v,&actual)):s->ops->visit_external(s->ops->ctx,v,&actual);break;
++    case MARVEL_GLOBAL_ANIMATION_MESSAGE_INIT:
++        ok=s->animation_message?(s->read_actual_animation_message_singleton(s->ops->ctx,&actual)&&actual&&
++            marvel_product_animation_message_init(s->animation_message,s->animation_message_ops,actual)):s->ops->visit_external(s->ops->ctx,v,&actual);break;
+     case MARVEL_GLOBAL_LOC_INIT:ok=marvel_product_frontend_loc_init(s->frontend,&actual);break;
+     case MARVEL_GLOBAL_FONTS:ok=marvel_product_frontend_fonts_init(s->frontend,s->font_specs,s->font_count,s->font_cache,&actual);break;
+     case MARVEL_GLOBAL_PRELOAD_START:
+@@ -184,3 +196,10 @@
+     for(size_t i=0;i<MARVEL_GLOBAL_BOOT_COUNT;i++)if(s->receipt[i])return false;
+     s->overlays=b;s->achievements=a;return true;
+ }
++
++bool marvel_product_global_services_bind_debug_animation(MarvelProductGlobalServices*s,MarvelProductDebugOwner*d,
++ MarvelProductAnimationMessageOwner*m,const MarvelProductAnimationMessageOwnerOps*o,bool(*read)(void*,uint64_t*)){
++ if(!live(s)||s->step_live||s->debug||s->animation_message||!d||!d->prepared||d->failed||d->count||
++ !m||m->initialized||m->failed||!o||!read)return false;
++ s->debug=d;s->animation_message=m;s->animation_message_ops=o;s->read_actual_animation_message_singleton=read;return true;
++}
+diff -ruN a/experiments/marvel/marvel_stage01_product_global_services.h b/experiments/marvel/marvel_stage01_product_global_services.h
+--- a/experiments/marvel/marvel_stage01_product_global_services.h	2026-12-23 23:25:19.801654626 -0500
++++ b/experiments/marvel/marvel_stage01_product_global_services.h	2026-12-23 23:25:19.842108716 -0500
+@@ -76,6 +76,10 @@
+     MarvelProductLocalServices *local;
+     struct MarvelProductBootOverlays *overlays;
+     struct MarvelProductAchievementOwner *achievements;
++    struct MarvelProductDebugOwner *debug;
++    struct MarvelProductAnimationMessageOwner *animation_message;
++    const struct MarvelProductAnimationMessageOwnerOps *animation_message_ops;
++    bool (*read_actual_animation_message_singleton)(void*,uint64_t*);
+     const MarvelFrontendFontManifestSpec *font_specs;
+     size_t font_count,font_cache;
+     MarvelSourceGlobalBootOps boot_ops;
+@@ -97,6 +101,8 @@
+  * StartInit begins. Remaining external desktop services stay guarded. */
+ bool marvel_product_global_services_bind_local(MarvelProductGlobalServices*,MarvelProductLocalServices*);
+ bool marvel_product_global_services_bind_source_extras(MarvelProductGlobalServices*,struct MarvelProductBootOverlays*,struct MarvelProductAchievementOwner*);
++bool marvel_product_global_services_bind_debug_animation(MarvelProductGlobalServices*,struct MarvelProductDebugOwner*,
++    struct MarvelProductAnimationMessageOwner*,const struct MarvelProductAnimationMessageOwnerOps*,bool(*)(void*,uint64_t*));
+ bool marvel_product_global_services_character_singleton(MarvelProductGlobalServices*);
+ bool marvel_product_global_services_player_singleton(MarvelProductGlobalServices*);
+ /* Source actual global identity serial allocations from concurrent
