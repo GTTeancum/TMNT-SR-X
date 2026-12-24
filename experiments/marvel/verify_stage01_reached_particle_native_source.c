@@ -1,0 +1,17 @@
+/* Actual original reached ParticleProject typed native projection only.
+ * No fake native asset owner, no playback or original actor pool readiness. */
+#include "marvel_particle_project_native.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+int main(int argc,char**argv){
+ assert(argc>=2);
+ for(int i=1;i<argc;i++){
+  FILE*f=fopen(argv[i],"rb");assert(f&&!fseek(f,0,SEEK_END));long n=ftell(f);assert(n>0);rewind(f);
+  uint8_t*b=malloc((size_t)n);assert(b&&fread(b,1,(size_t)n,f)==(size_t)n);fclose(f);MarvelCookedBytes source={b,(size_t)n};
+  MarvelParticleNativeProject p={0};assert(marvel_particle_native_project_read(source,&p));
+  printf("%s native typed source %zu bytes, patterns=%d fields=%zu neutral=%d resources_bound=%d\n",argv[i],source.size,p.project.particlePatternCount,p.field_count,p.omitted_behavior_neutral,p.resources_bound);
+  assert(p.exact_decoded&&!p.resources_bound);
+  marvel_particle_native_project_free(&p);assert(!marvel_particle_native_project_read((MarvelCookedBytes){b,(size_t)n-1},&p));free(b);
+ }
+}

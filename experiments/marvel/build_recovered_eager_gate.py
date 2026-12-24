@@ -8,7 +8,7 @@ import argparse,concurrent.futures,os,subprocess
 def main():
  a=argparse.ArgumentParser()
  a.add_argument('--source-root',required=True);a.add_argument('--stage',required=True);a.add_argument('--objects',required=True);a.add_argument('--output',required=True)
- a.add_argument('--mvis-sha',required=True);a.add_argument('--mart-sha',required=True);a.add_argument('--joint',action='store_true');a.add_argument('--audio-catalog-sha');a.add_argument('--joint-draw',action='store_true');a.add_argument('--joint-expanded',choices=['102','187']);a.add_argument('--wave17',action='store_true');a.add_argument('--wave17-enemy-postreset',action='store_true');a.add_argument('--shared-master',action='store_true');a.add_argument('--boss',action='store_true');a.add_argument('--camera',action='store_true');a.add_argument('--all-enemy-postreset',action='store_true')
+ a.add_argument('--mvis-sha',required=True);a.add_argument('--mart-sha',required=True);a.add_argument('--joint',action='store_true');a.add_argument('--audio-catalog-sha');a.add_argument('--joint-draw',action='store_true');a.add_argument('--joint-expanded',choices=['102','187']);a.add_argument('--wave17',action='store_true');a.add_argument('--wave17-enemy-postreset',action='store_true');a.add_argument('--shared-master',action='store_true');a.add_argument('--boss',action='store_true');a.add_argument('--camera',action='store_true');a.add_argument('--camera-hero',action='store_true');a.add_argument('--remaining',action='store_true');a.add_argument('--dumpster',action='store_true');a.add_argument('--all-enemy-postreset',action='store_true')
  p=a.parse_args()
  root=Path(p.source_root);s=Path(p.stage);obj=Path(p.objects);out=Path(p.output);x=root/'xbox';n=Path(os.environ['NXDK_DIR']);exp=root/'experiments/marvel/owned-load-local';prod=s/'experiments/marvel'
  flags=['-std=gnu11','-ffunction-sections','-fdata-sections','-fno-fast-math','-O1','-D__3DS__','-DTMNX_XBOX','-DTMNX_LOCAL_COOP','-DZ_SOLO','-Werror=implicit-function-declaration'] 
@@ -27,7 +27,7 @@ def main():
   if not p.joint:raise ValueError('expanded scope requires joint source class lifecycle')
   flags+=['-DMARVEL_JOINT_EAGER_EXPANDED_BUILD']+(['-DMARVEL_JOINT_EAGER_ALL_BUILD'] if p.joint_expanded=='187' else [])
  if p.shared_master:
-  if p.joint_expanded!='187' and not p.boss:raise ValueError('shared21 requires actual all187 or Boss scope')
+  if p.joint_expanded!='187' and not p.boss and not p.remaining:raise ValueError('shared master requires actual scoped source')
   flags+=['-DMARVEL_JOINT_SHARED_MASTER_BUILD']
  if p.boss:
   if not p.joint or not p.shared_master:raise ValueError('Boss scope requires joint and shared master')
@@ -35,6 +35,15 @@ def main():
  if p.camera:
   if not p.boss:raise ValueError('Camera175 requires genuine Boss/class owner')
   flags+=['-DMARVEL_JOINT_CAMERA_GATE_BUILD']
+ if p.camera_hero:
+  if not p.camera:raise ValueError('same-source hero requires completed camera/CP30 scope')
+  flags+=['-DMARVEL_JOINT_CAMERA_HERO_BUILD','-DMARVEL_JOINT_HERO_PEER_BUILD']
+ if p.remaining:
+  if not p.joint or not p.shared_master or p.boss:raise ValueError('remaining scope is independent of Boss')
+  flags+=['-DMARVEL_JOINT_REMAINING_GATE_BUILD','-DMARVEL_JOINT_EAGER_EXPANDED_BUILD']
+ if p.dumpster:
+  if not p.remaining:raise ValueError('actual four source dumpster events require Remaining scope')
+  flags+=['-DMARVEL_JOINT_DUMPSTER_GATE_BUILD']
  if p.all_enemy_postreset:
   if p.joint_expanded!='187' or not p.shared_master:raise ValueError('requires actual shared187 Enemy source scope')
   flags+=['-DMARVEL_JOINT_ALL_ENEMY_POSTRESET_BUILD']
@@ -88,17 +97,21 @@ def main():
  '''.split())
  if p.joint:
   extra_names.update('''marvel_stage01_joint_eager_scope marvel_stage01_eager_batch_adapter marvel_stage01_class_camblocks marvel_stage01_class_marker marvel_stage01_native_class_batch marvel_stage01_basic_class_frame_preflight marvel_stage01_newspaper_resource_preflight marvel_stage01_audio_catalog_preflight marvel_level01_class_basic_owner marvel_level01_class_draw_receipts marvel_level01_class_hero_draw marvel_level01_scoped_basic_draw marvel_level01_basic_spawn_receiver marvel_level01_newspaper_receiver_bridge marvel_stage01_class_hero_session marvel_stage01_class_hero_spawn marvel_stage01_class_hero_render marvel_stage01_class_scope_cutscene_query marvel_stage01_newspaper_product_owner marvel_stage01_newspaper_spawn_owner marvel_newspaper_particle_owner marvel_original_global_pool_runtime marvel_original_global_pool_owner marvel_source_body_collisions marvel_level01_original_draw_owner marvel_level01_basic_typed_message_owner'''.split())
- if p.joint_expanded or p.wave17 or p.boss:extra_names.add('marvel_native_memory_snapshot')
+ if p.joint_expanded or p.wave17 or p.boss or p.remaining:extra_names.add('marvel_native_memory_snapshot')
  if p.joint:extra_names.update(('marvel_level01_shared_material_owner','marvel_retained_visual_view','marvel_level01_class_renderer_lease'))
  if p.wave17:extra_names.update(('marvel_stage01_joint_wave17_scope','marvel_stage01_class_wave17_owner','marvel_stage01_class_cinematic_assets','marvel_stage01_class_cinematic_runtime','marvel_stage01_class_cinematic_batch','marvel_stage01_native_cinematic_writer','marvel_stage01_hero_class_load_preflight','marvel_stage01_hero_class_inputs','marvel_stage01_hero_class_proof'))
  if p.boss:extra_names.update(('marvel_stage01_joint_boss_scope','marvel_stage01_boss_eager_runtime','marvel_stage01_instanced_pool_runtime','marvel_stage01_class_cinematic_actual_owners','marvel_stage01_boss_audio_parameter_bridge','marvel_original_audio_parameter_owner','marvel_stage01_hero_class_load_preflight','marvel_stage01_hero_class_inputs','marvel_stage01_hero_class_proof'))
  if p.camera:extra_names.update(('marvel_stage01_joint_camera_cinematic_scope','marvel_stage01_class_camera','marvel_stage01_class_camera_base','marvel_stage01_class_camera_messages','marvel_stage01_class_camera_targets','marvel_stage01_class_camera_runtime','marvel_stage01_camera_source_bounds','marvel_level01_class_renderer_lease'))
+ if p.camera_hero:extra_names.update(('marvel_stage01_joint_camera_hero_attach','marvel_level01_actual_camera_frame'))
+ if p.remaining:extra_names.update(('marvel_stage01_joint_remaining_scope','marvel_stage01_breakable_eager_runtime','marvel_stage01_pickup_eager_runtime','marvel_stage01_spawner_eager_runtime','marvel_stage01_noncharacter_animated_owner','marvel_stage01_class_cinematic_actual_owners','marvel_stage01_hero_class_load_preflight','marvel_stage01_hero_class_inputs','marvel_stage01_hero_class_proof'))
+ if p.dumpster:extra_names.update(('marvel_stage01_joint_dumpster_scope','marvel_stage01_dumpster_scene_owner','marvel_stage01_loose_scene_attachment','marvel_loose_particle_pool_owner','marvel_original_actor_spawn','marvel_level01_actual_camera_frame'))
  if p.joint_draw:extra_names.update(('marvel_level01_joint_eager_draw','marvel_stage01_class_enemy_render'))
  for k in sorted(extra_names|names):
   if k in work:continue
   f=prod/(k+'.c')
   if (exp/(k+'.c')).exists():f=exp/(k+'.c')
   if f.exists():work[k]=(f,['-include',str(x/'compat/fs-wrap.h')] if k=='marvel_original_pcm_stream' else [])
+ if p.camera_hero:subprocess.run(['nxdk-cc',*flags,'-DXBOX','-DTMNX_TD_TARGET','-DTMNX_A8_DEPTH_EXPERIMENT','-DTMNX_RASTER_LANES','-DTMNX_SHADER_TABLE','-DTMNX_DEPTH_LANES','-c',str(x/'render/render.c'),'-o',str(obj/'render.obj')],check=True)
  obj.mkdir(parents=True,exist_ok=True)
  def compile(item):
   k,(f,extra)=item

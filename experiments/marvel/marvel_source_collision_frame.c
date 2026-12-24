@@ -1,4 +1,5 @@
 #include "marvel_source_collision_frame.h"
+#include "marvel_source_stationary_playfield.h"
 #include <math.h>
 static bool visit(MarvelStage01CommonRuntime*r,Scene*s,const MarvelSourceCollisionFrameOps*o,
     MarvelSourceBodyFramePhase phase,float dt,const Rect*camera)
@@ -21,7 +22,7 @@ static bool visit(MarvelStage01CommonRuntime*r,Scene*s,const MarvelSourceCollisi
             if(!camera||!marvel_stage01_common_actor_camera_collide(a,*camera))return false;
             break;
         case MARVEL_SOURCE_BODY_PLAYFIELD:
-            if((state.mask&1u)&&!marvel_stage01_common_actor_flat_playfield(a,s->map)){
+            if((state.mask&1u)&&!marvel_stage01_common_actor_stationary_playfield(a,&r->room->prepared.floor)&&!marvel_stage01_common_actor_flat_playfield(a,s->map)){
                 if(!o->full_playfield||!o->full_playfield(o->ctx,s,actor,dt))return false;}
             break;
         case MARVEL_SOURCE_BODY_LINKS:

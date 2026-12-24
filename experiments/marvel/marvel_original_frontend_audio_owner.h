@@ -5,6 +5,7 @@
 #include "marvel_original_audio_layers.h"
 #include "marvel_original_audio_smart_random.h"
 #include "marvel_original_audio_scoped_sfx.h"
+#include "marvel_original_logo_order.h"
 /* Shared native scoped SOURCE audio owner for actual frontend/cinematic
  * occurrence. Real native endpoint, source event lookup, actual source
  * volume and callback owners. No stock sound fallback or full FMOD DSP
@@ -21,6 +22,13 @@ typedef struct {
     bool (*reached_menu_request)(void*,const char*setting,bool music,MarvelCookedBytes exact_event);
     /* Actual current typed cinematic/Scene sound/music occurrence. */
     bool (*reached_cinematic_request)(void*,MarvelCookedBytes name,bool music,bool loop,bool resume,int32_t player);
+    /* Actual source LogoScreen current context/fade/timer/skip occurrence.
+     * source_index is original Master order, never an opaque native handle. */
+    bool (*reached_logo_request)(void*,uint64_t,const char*,bool stop,int32_t player,bool fade,int32_t source_index);
+    /* Actual source allow-fadeout release owner for a still-playing event.
+     * Must prove/perform original release, not immediate clear or no-op.
+     * Absent callback guards early/active original logo stop. */
+    bool (*begin_logo_release)(void*,uint64_t,const MarvelOriginalAudioEvent*,int32_t source_index,MarvelOriginalScopedSfx*);
     /* Real original source SoundEventInstance callbacks/MessageSystem
      * type25 and source OnPlay including VO loc/speech. */
     bool (*before_source_sound)(void*,const MarvelOriginalAudioEvent*,int32_t);
@@ -74,6 +82,8 @@ bool marvel_original_frontend_audio_menu_music(void*,const char*exact_source_set
 bool marvel_original_frontend_audio_menu_sound(void*,const char*exact_source_setting);
 bool marvel_original_frontend_audio_cinematic_music(MarvelOriginalFrontendAudio*,MarvelCookedBytes exact_source_name,bool loop,bool resume);
 bool marvel_original_frontend_audio_cinematic_sound(MarvelOriginalFrontendAudio*,MarvelCookedBytes exact_source_name,int32_t player);
+bool marvel_original_frontend_audio_logo_play(MarvelOriginalFrontendAudio*,const MarvelOriginalLogoOrder*,uint64_t actual_context,const char*,int32_t player);
+bool marvel_original_frontend_audio_logo_stop(MarvelOriginalFrontendAudio*,const MarvelOriginalLogoOrder*,uint64_t actual_context,const char*,bool fade);
 bool marvel_original_frontend_audio_sound_index(MarvelOriginalFrontendAudio*,MarvelCookedBytes,int32_t*);
 bool marvel_original_frontend_audio_index_playing(MarvelOriginalFrontendAudio*,int32_t,bool*);
 bool marvel_original_frontend_audio_tick(MarvelOriginalFrontendAudio*,MarvelOriginalFrontendAudioRecord*);

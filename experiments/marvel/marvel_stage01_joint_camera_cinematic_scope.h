@@ -37,4 +37,6 @@ typedef struct {
 bool marvel_stage01_joint_camera_cinematic_scope_prepare(MarvelStage01JointCameraCinematicScope*,
     const MarvelLevel01VisualPackage*,const MarvelStage01SpawnSequencePreflight*,const MarvelSourceCharacterCatalog*,
     const MarvelSourcePlayerOps*,const MarvelStage01JointBossAudio*,const MarvelCookedFileOps*,const MarvelStage01JointCameraRenderer*,uint64_t*);
+/* Exact expanded class ownership, one retained Eager factory, before source Construct. */
+bool marvel_stage01_joint_camera_expand_eager(MarvelStage01JointCameraCinematicScope*,const bool[412],size_t,const MarvelStage01JointBossAdditional*);
 #endif

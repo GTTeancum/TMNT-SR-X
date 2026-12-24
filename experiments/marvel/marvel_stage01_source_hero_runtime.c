@@ -810,9 +810,11 @@ static bool source_climb(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,f
     /* Native map point query was verified against every actual source
      * Stage01 cell. Scope only finite supported physical map coords. */
     if(!isfinite(v.x)||!isfinite(v.y))return false;
-    uint16_t flags=0;int16_t z=physicsHeightAt(m,v.x,v.y,&flags);
-    if(flags==256){
-        v.z=z>0?z:0;p->climbOutPos=v;
+    const MarvelTstgFloorView*floor=&r->registry->room->prepared.floor;
+    MarvelTstgFloorSample sample;
+    if(floor->map!=m||!marvel_tstg_world_floor(floor,v.x,v.y,&sample))return false;
+    if(sample.flags==256){
+        v.z=sample.height>0?sample.height:0;p->climbOutPos=v;
         MarvelStage01DetachedBody*other;
         if(!source_secondary(r,b,&other))return false;
         if(other)other->player.climbOutPos=v;}

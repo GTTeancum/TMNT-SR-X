@@ -15,6 +15,12 @@ typedef struct {
     bool (*set_original_audio_parameter)(void*,const MarvelStage01BossEagerRuntime*,const char*,float);
 } MarvelStage01JointBossAudio;
 typedef struct {
+    void*ctx;
+    bool (*prepare)(void*,MarvelStage01ClassLocalScope*,const MarvelStage01ClassEmptyPlayers*,uint64_t*,
+       const MarvelStage01LiveSpawnerOps**,const MarvelStage01LivePickupOps**,const MarvelStage01EagerRemainingServices**);
+    bool (*bind)(void*,MarvelStage01EagerSession*);
+} MarvelStage01JointBossAdditional;
+typedef struct {
     const MarvelLevel01VisualPackage*visual;
     const MarvelStage01SpawnSequencePreflight*sequence;
     const MarvelSourceCharacterCatalog*characters;
@@ -35,7 +41,9 @@ typedef struct {
     MarvelStage01ClassBatchExtra extra;
     MarvelLevel01JointHeroClassInput joint;
     bool mask[412];
-    size_t authored_verified,clone_verified,additional_classes;
+    size_t authored_verified,clone_verified,additional_classes,authored_count;
+    const MarvelStage01JointBossAdditional*extension;
+    const MarvelStage01EagerRemainingServices*extension_services;
     volatile uint32_t *progress;
     bool prepared,finished,failed;
 } MarvelStage01JointBossScope;

@@ -141,7 +141,20 @@ bool marvel_stage01_common_actor_body_post_tick(MarvelStage01NativeCommonActor*a
         /* Original collision rectangle Inflate(-1,-1), exact native
          * point/rectangle floor parity was verified on real Playfield. */
         BodyBox inner={c->box.x+1,c->box.y+1,c->box.w-2,c->box.h-2};
-        c->floorHeight=fminf(physicsFloorHeight(m,inner,a->body_position.x,a->body_position.y),a->body_position.z);
+        if(inner.w<=0||inner.h<=0||!a->ops->read_active_point_floor)return false;
+        float best=0.f,point;Vec3 p=a->body_position;
+        if(inner.w>m->tileSize||inner.h>m->tileSize){
+            Vec3 center={p.x+(float)(inner.x+inner.w/2),p.y+(float)(inner.y+inner.h/2),p.z};
+            if(!a->ops->read_active_point_floor(a->ops->ctx,a,center,&best)||!isfinite(best))return false;
+        }
+        const float dx[]={(float)inner.x,(float)((int64_t)inner.x+inner.w-1),(float)inner.x,(float)((int64_t)inner.x+inner.w-1)};
+        const float dy[]={(float)inner.y,(float)inner.y,(float)((int64_t)inner.y+inner.h-1),(float)((int64_t)inner.y+inner.h-1)};
+        for(int i=0;i<4;i++){
+            Vec3 corner={p.x+dx[i],p.y+dy[i],p.z};
+            if(!a->ops->read_active_point_floor(a->ops->ctx,a,corner,&point)||!isfinite(point))return false;
+            if(point>best)best=point;
+        }
+        c->floorHeight=fminf(best,p.z);
         a->floor_height_ignoring_pits=fmaxf(c->floorHeight,0);}
     return true;
 }

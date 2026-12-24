@@ -36,7 +36,7 @@ def main():
   if not p.joint:raise ValueError('joint draw requires joint source class lifecycle')
   flags+=['-DMARVEL_JOINT_EAGER_DRAW_BUILD']
  flags+=['-DMARVEL_FRONTEND_SCOPE_ART_SHA="'+('beb54e6b5d6c0d072e4b6bf4af597eeee01f284a9d0189e1f944b4d3ca9544c8' if p.character else 'd91773d5e1e8102473f1c0f390610839726099a7974ffd7ce1bb3e48d2283999')+'"']
- if p.character:flags+=['-DMARVEL_FRONTEND_SCOPE_CHARACTER_BUILD=1']
+ if p.character:flags+=['-DMARVEL_FRONTEND_SCOPE_CHARACTER_BUILD=1','-DMARVEL_FRONTEND_SCOPE_PREPARE_TRACE=1']
  flags+=['-DMARVEL_VISUAL_MVIS_SHA256_HEX="'+p.mvis_sha+'"','-DMARVEL_VISUAL_MART_SHA256_HEX="'+p.mart_sha+'"']
  flags+=['-I'+str(v) for v in [x/'compat',s/'marvel-paths',x/'include',s/'include',s/'source',exp,prod,n/'lib/zlib/zlib',x/'sound',x/'render',n/'lib/sdl/SDL2/include']]
  names={z.stem for z in obj.glob('*.obj')}

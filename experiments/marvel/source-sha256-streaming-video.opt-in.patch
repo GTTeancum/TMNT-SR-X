@@ -1,0 +1,56 @@
+--- a/experiments/marvel/marvel_source_sha256.h
++++ b/experiments/marvel/marvel_source_sha256.h
+@@ -2,5 +2,19 @@
+ #define MARVEL_SOURCE_SHA256_H
+ #include <stddef.h>
+ #include <stdint.h>
++#include <stdbool.h>
+ void marvel_source_sha256(const void *data,size_t n,uint8_t out[32]);
++/* Bounded streaming source/native artifact verification: retains a
++ * single SHA block, never materializes an entire original video. Existing
++ * one-shot caller ABI and source digest unchanged. */
++typedef struct MarvelSourceSHA256 {
++    uint32_t words[8];
++    uint8_t pending[64];
++    uint64_t bytes;
++    size_t used;
++    bool live,finished,failed;
++} MarvelSourceSHA256;
++bool marvel_source_sha256_begin(MarvelSourceSHA256 *);
++bool marvel_source_sha256_append(MarvelSourceSHA256 *,const void *,size_t);
++bool marvel_source_sha256_end(MarvelSourceSHA256 *,uint8_t out[32]);
+ #endif
+--- a/experiments/marvel/marvel_source_sha256.c
++++ b/experiments/marvel/marvel_source_sha256.c
+@@ -36,3 +36,31 @@
+  block(h,end);if(len==128)block(h,end+64);
+  for(unsigned i=0;i<8;i++)for(unsigned j=0;j<4;j++)out[4*i+j]=(uint8_t)(h[i]>>(24-8*j));
+ }
++
++bool marvel_source_sha256_begin(MarvelSourceSHA256*s){
++ if(!s||s->live||s->finished||s->failed)return false;
++ *s=(MarvelSourceSHA256){.words={0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19},.live=true};
++ return true;
++}
++bool marvel_source_sha256_append(MarvelSourceSHA256*s,const void*data,size_t n){
++ if(!s||!s->live||s->finished||s->failed||(!data&&n)||s->used>=64||s->bytes>UINT64_MAX/8||
++    (uint64_t)n>UINT64_MAX/8-s->bytes){if(s)s->failed=true;return false;}
++ const uint8_t*p=data;s->bytes+=n;
++ if(!n)return true;
++ if(s->used){size_t take=64-s->used;if(take>n)take=n;
++  memcpy(s->pending+s->used,p,take);s->used+=take;p+=take;n-=take;
++  if(s->used==64){block(s->words,s->pending);s->used=0;}
++ }
++ while(n>=64){block(s->words,p);p+=64;n-=64;}
++ if(n){memcpy(s->pending,p,n);s->used=n;}
++ return true;
++}
++bool marvel_source_sha256_end(MarvelSourceSHA256*s,uint8_t out[32]){
++ if(!s||!out||!s->live||s->finished||s->failed||s->used>=64||s->bytes>UINT64_MAX/8||s->bytes%64!=s->used)return false;
++ uint8_t end[128]={0};if(s->used)memcpy(end,s->pending,s->used);end[s->used]=0x80;
++ unsigned len=s->used<56?64:128;const uint64_t bits=s->bytes*8u;
++ for(unsigned i=0;i<8;i++)end[len-1-i]=(uint8_t)(bits>>(8*i));
++ block(s->words,end);if(len==128)block(s->words,end+64);
++ for(unsigned i=0;i<8;i++)for(unsigned j=0;j<4;j++)out[4*i+j]=(uint8_t)(s->words[i]>>(24-8*j));
++ s->live=false;s->finished=true;return true;
++}

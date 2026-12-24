@@ -78,7 +78,14 @@ bool marvel_stage01_enemy_initial_state_live(const MarvelStage01SourceRegistry*r
         if(v.spawner_resolves){
             if(!sp||sp->kind!=OBJ_MARVEL_ENEMY_SPAWNER)return false;
             for(size_t i=0;i<f->spawner_count;++i)if(&f->spawners[i].obj==sp){owner=f->spawners+i;break;}
-            if(!owner||!marvel_stage01_live_spawner_matches(owner,sp)||owner->enemy!=a)return false;
+            /* Original Enemy stores its own spawner reference; multiple
+             * authored enemies can reference one same spawner. Spawner.Setup
+             * changes its source owner on each actual reverse Reset. Initial
+             * state must use the retained actual Spawner reference, not
+             * require this Enemy to remain the spawner current owner. */
+            if(!owner||!marvel_stage01_live_spawner_matches(owner,sp)||!owner->enemy||
+               !marvel_stage01_live_character_matches(owner->enemy,&owner->enemy->native.common.obj)||
+               !marvel_stage01_enemy_spawner_source_owner(a->room->plan->catalog,owner->enemy->join->source_ordinal,&owner->source))return false;
         }else if(sp&&sp->kind==OBJ_MARVEL_ENEMY_SPAWNER)return false;
     }
     if(v.camblock_source){

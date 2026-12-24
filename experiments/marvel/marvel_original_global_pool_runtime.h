@@ -20,6 +20,13 @@ typedef struct MarvelOriginalGlobalPoolRuntime {
  bool (*owns_instance_source_pool)(void*,const ScenePool*,uint64_t);
  void *hero_ctx;
  bool (*owns_hero_source_pool)(void*,const ScenePool*,uint64_t);
+ /* Actual additional loose original ParticleFX owner (e.g. reached
+  * SpawnDumpster). Independent physical class proof must not invoke
+  * this dictionary recursively. GUID scan is separate exact source
+  * member/typed owner proof, not a native array-index guess. */
+ void *loose_particle_ctx;
+ bool (*owns_loose_particle_source_pool)(void*,const ScenePool*,uint64_t);
+ bool (*read_loose_particle_guid)(void*,MarvelCookedGuid,bool*);
  bool prepared;
 } MarvelOriginalGlobalPoolRuntime;
 bool marvel_original_global_pool_runtime_prepare(MarvelOriginalGlobalPoolRuntime*,MarvelAttackFXRuntime*,MarvelParticleRuntimeOwner*,uint64_t generation,void *source_ctx,
@@ -31,6 +38,8 @@ bool marvel_original_global_pool_runtime_attach_newspapers(MarvelOriginalGlobalP
  * owner and must provide nonrecursive class proof. */
 bool marvel_original_global_pool_runtime_attach_instances(MarvelOriginalGlobalPoolRuntime*,void*,bool(*)(void*,const ScenePool*,uint64_t));
 bool marvel_original_global_pool_runtime_attach_heroes(MarvelOriginalGlobalPoolRuntime*,void*,bool(*)(void*,const ScenePool*,uint64_t));
+bool marvel_original_global_pool_runtime_attach_loose_particles(MarvelOriginalGlobalPoolRuntime*,void*,
+ bool(*)(void*,const ScenePool*,uint64_t),bool(*)(void*,MarvelCookedGuid,bool*));
 bool marvel_original_global_pool_runtime_register_mode(void*,ScenePool*,uint64_t,bool persistent);
 bool marvel_original_global_pool_runtime_adopt_current(MarvelOriginalGlobalPoolRuntime*);
 bool marvel_original_global_pool_runtime_begin(void*);

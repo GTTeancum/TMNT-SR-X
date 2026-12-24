@@ -1,4 +1,5 @@
 #include "marvel_level01_live_draw_bridge.h"
+#include "marvel_level01_original_basic_shadow_floor.h"
 #include <stdlib.h>
 #include <string.h>
 #include "data.h"
@@ -84,6 +85,13 @@ static bool live_message_actor(void*ctx,const Scene*scene,const BasicAnim*body,c
     MarvelLevel01LiveBasicBinding*x=ctx;
     return x&&x->body==body&&a==&body->anim&&actor_join(x->bridge,scene,x->emitted,x->exact_native_row,&body->obj);
 }
+#ifdef TMNX_MARVEL_ORIGINAL_BASIC_SHADOW_FLOOR
+static bool live_shadow_floor(void*ctx,const Scene*scene,const BasicAnim*body,float*out)
+{
+    MarvelLevel01LiveBasicBinding*x=ctx;return x&&live_message_actor(ctx,scene,body,&body->anim)&&
+      marvel_level01_original_basic_shadow_floor(x->bridge->room,scene,body,out);
+}
+#endif
 static bool live_action_actor(void*ctx,const Scene*scene,const BasicAnim*body)
 {return live_message_actor(ctx,scene,body,&body->anim);}
 static bool message_origin(void*ctx,const BasicAnim*body,const AnimSet*origin)
@@ -236,6 +244,9 @@ bool marvel_level01_bind_live_actor_visual(void*ctx,MarvelStage01RoomOwner*p,siz
     }
     if(!marvel_level01_bind_original_basic_draw(&b->owner,emitted,row,body,x->body_view.native_view,
         x->blob_view.native_view,messages))return false;
+#ifdef TMNX_MARVEL_ORIGINAL_BASIC_SHADOW_FLOOR
+    if(body->data->hasShadow){body->marvelShadowFloorOwner=x;body->marvelReadOriginalShadowFloor=live_shadow_floor;}
+#endif
     x->actions=(MarvelLevel01BasicLiveActionOwner){x,p->scene,body,r->material.canonical_native_key,live_action_actor};
     return true;
 }

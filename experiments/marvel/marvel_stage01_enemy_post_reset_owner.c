@@ -121,7 +121,8 @@ bool marvel_stage01_enemy_initial_state_entry(MarvelStage01EnemyPostResetOwner*o
 bool marvel_stage01_enemy_post_reset(MarvelStage01EnemyPostResetOwner*o,MarvelStage01SubtypeActor*s)
 {
     MarvelStage01LiveCharacter*a=s?s->actor:NULL;MarvelStage01EnemyPostResetEntry*v=entry(o,a,true);
-    if(!v||v->set_state_complete||!s->init_complete||!marvel_stage01_enemy_initial_state_live(o->registry,o->factory,a,&v->source,&v->spawner,&v->camblock))return fail(o);
+    if(!v||v->set_state_complete||!s->init_complete||!marvel_stage01_enemy_initial_state_live(o->registry,o->factory,a,&v->source,&v->spawner,&v->camblock)||
+       v->spawner!=s->source_spawner)return fail(o);
     MarvelStage01EagerEnemyEntry*runtime=NULL;
     for(size_t i=0;i<o->enemies->capacity;++i)if(o->enemies->entries[i].actor==a){runtime=o->enemies->entries+i;break;}
     if(!runtime||!runtime->spawn_initialized||runtime->spawn_count!=6||

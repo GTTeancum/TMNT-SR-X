@@ -89,12 +89,13 @@ static bool owns(const MarvelOriginalPcmStream*s)
 static void stage(const MarvelOriginalPcmOps*ops,uint32_t v){if(ops&&ops->diagnostic_stage)*ops->diagnostic_stage=v;}
 static bool open_native(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
     const MarvelOriginalPcmOps*ops,int channel,uint32_t first,uint32_t physical_end,uint32_t end,bool loop,uint32_t loop_first,
-    float rate,float left,float right,bool paused)
+    float rate,float left,float right,bool paused,bool video)
 {
     stage(ops,1);
     if(!s||marvel_original_pcm_source_live(s)||s->started||!p||!ops||!ops->verify_actual_file||!ops->owns_channel||
        (!!ops->borrow_resident!=!!ops->owns_resident)||
-       channel<2||channel>=24||!p->source_generation||!canonical(p->key)||
+       channel<2||channel>=24||!p->source_generation||
+       (video?(!p->key||strcmp(p->key,"video/MCI_IntroAnimation.wav")||p->channels!=2||loop||first||physical_end!=p->frames||rate!=48000.f||ops->borrow_resident||ops->transform_pcm):!canonical(p->key))||
        (p->channels!=1&&p->channels!=2)||p->sample_rate!=48000||!p->frames||
        first>=physical_end||physical_end>p->frames||end<physical_end||
        (end!=physical_end&&(!loop||rate!=48000.f||physical_end!=p->frames||physical_end==UINT32_MAX||end!=physical_end+1))||
@@ -130,14 +131,19 @@ static bool open_native(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p
 bool marvel_original_pcm_open_timeline(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
     const MarvelOriginalPcmOps*ops,int ch,uint32_t first,uint32_t physical_end,uint32_t event_end,bool loop,uint32_t loop_first,
     float rate,float left,float right)
-{return open_native(s,p,ops,ch,first,physical_end,event_end,loop,loop_first,rate,left,right,false);}
+{return open_native(s,p,ops,ch,first,physical_end,event_end,loop,loop_first,rate,left,right,false,false);}
 bool marvel_original_pcm_open_timeline_paused(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
     const MarvelOriginalPcmOps*ops,int ch,uint32_t first,uint32_t physical_end,uint32_t event_end,bool loop,uint32_t loop_first,
     float rate,float left,float right)
-{return open_native(s,p,ops,ch,first,physical_end,event_end,loop,loop_first,rate,left,right,true);}
+{return open_native(s,p,ops,ch,first,physical_end,event_end,loop,loop_first,rate,left,right,true,false);}
 bool marvel_original_pcm_open_paused(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
     const MarvelOriginalPcmOps*ops,int ch,uint32_t first,uint32_t end,float rate,float left,float right)
-{return open_native(s,p,ops,ch,first,end,end,false,0,rate,left,right,true);}
+{return open_native(s,p,ops,ch,first,end,end,false,0,rate,left,right,true,false);}
+bool marvel_original_pcm_open_video_paused(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,const MarvelOriginalPcmOps*ops,
+    int ch,float left,float right)
+{
+    return p&&open_native(s,p,ops,ch,0,p->frames,p->frames,false,0,48000.f,left,right,true,true);
+}
 bool marvel_original_pcm_open(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
     const MarvelOriginalPcmOps*ops,int channel,uint32_t first,uint32_t end,bool loop,uint32_t loop_first,
     float rate,float left,float right)

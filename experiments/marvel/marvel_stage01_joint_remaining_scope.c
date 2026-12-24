@@ -29,7 +29,7 @@ static bool body_position(void*u,MarvelStage01LivePickup*p,Vec3 pos)
 {
     MarvelStage01JointRemainingScope*o=u;MarvelStage01PickupEagerEntry*v=pickup_entry(o,p);
     if(!v||!v->body_constructed||!isfinite(pos.x)||!isfinite(pos.y)||!isfinite(pos.z))return false;
-    if(fabsf(pos.x-p->body_position.x)>FLT_TRUE_MIN||fabsf(pos.y-p->body_position.y)>FLT_TRUE_MIN)v->body_invalid=true;
+    if(fabsf(pos.x-p->body_position.x)>0x1p-149f||fabsf(pos.y-p->body_position.y)>0x1p-149f)v->body_invalid=true;
     p->body_position=pos;return true;
 }
 static bool prediction(void*u,MarvelStage01LivePickup*p)
@@ -52,8 +52,8 @@ static bool owns_spawner(void*u,const MarvelStage01LiveSpawner*p)
 static bool empty_players(void*u,bool*out)
 {
     MarvelStage01JointRemainingScope*o=u;
-    if(!o||!out||!o->players.prepared||!marvel_source_players_class_empty(&o->players.manager,o->scope->token,&o->players))return false;
-    *out=o->players.manager.count==0;return *out;
+    if(!o||!out||!o->actual_players||!o->actual_players->prepared||!marvel_source_players_class_empty(&o->actual_players->manager,o->scope->token,o->actual_players))return false;
+    *out=o->actual_players->manager.count==0;return *out;
 }
 static void animation_fault(void*u,const SceneObject*b,const char*reason)
 {(void)b;(void)reason;fail(u);}
@@ -87,25 +87,39 @@ static bool registry_message(void*u,MarvelStage01SubtypeActor*s,SceneObject*b,in
        these concrete targets. Proof requires exact actual receiver. */
     return b->kind==OBJ_ENEMY&&r->source->type==MARVEL_COOKED_STAGE_ENEMY;
 }
-static bool prepare_actual(void*u,MarvelStage01ClassLocalScope*s,MarvelOriginalGlobalPoolRuntime*p)
+bool marvel_stage01_remaining_services_prepare(MarvelStage01JointRemainingScope*o,MarvelStage01ClassLocalScope*s,
+    const MarvelStage01ClassEmptyPlayers*players,uint64_t*serial)
 {
-    MarvelStage01JointRemainingScope*o=u;
-    if(!o||!o->prepared||o->scope||!s||!s->prepared||s->expected_class_count!=121+o->count||s->proof->plan.catalog!=o->visual->catalog||
-       !p||!o->serial||*o->serial==UINT64_MAX)return fail(o);
-    o->scope=s;MarvelStage01CommonRuntime*c=&s->common->common;
-    if(!c->fx||!c->particles||!marvel_stage01_class_empty_players_prepare(&o->players,s,o->characters,o->player_ops,o->serial))return fail(o);
-    MarvelNativeAttackOwner*a=&c->fx->attack;
+    if(!o||o->scope||o->failed||!s||!s->prepared||!players||!players->prepared||players->scope!=s||!serial||*serial==UINT64_MAX)return fail(o);
+    o->scope=s;o->actual_players=players;o->serial=serial;
+    MarvelStage01CommonRuntime*c=&s->common->common;
+    if(!c->fx||!c->particles)return fail(o);
     o->animation_hooks=(MarvelStage01NonCharacterAnimatedHooks){o,body_position,prediction,shadow_position,reject_link,reject_can,reject_deliver,reject_sound,animation_fault};
     o->pickup_hooks=(MarvelStage01PickupEagerHooks){o,bind_pickup,owns_pickup,invalidate,empty_players};
     o->spawner_hooks=(MarvelStage01SpawnerEagerHooks){o,bind_spawner,owns_spawner};
     if(!marvel_stage01_noncharacter_animated_prepare(&o->animation,s->common,&s->registry,c->animations,o->animation_rows,20,o->serial,&o->animation_hooks)||
        !marvel_stage01_pickup_eager_prepare(&o->pickup,s,&o->pickup_hooks,o->serial)||
        !marvel_stage01_spawner_eager_prepare(&o->spawner,s,&o->spawner_hooks,o->serial))return fail(o);
-    o->reset_ops=(MarvelStage01EnemyResetOps){o,rng,authority,pit};
     o->remaining=(MarvelStage01EagerRemainingServices){.ctx=o,.visit=remaining_visit,.read_class_bool=remaining_bool,.special=remaining_special,.send_registry_message=registry_message};
-    if(!marvel_stage01_eager_session_prepare(&o->eager,s->common,&s->registry,a,c->particles,a->source_generation,++*o->serial,
+    return true;
+}
+bool marvel_stage01_remaining_services_bind(MarvelStage01JointRemainingScope*o,MarvelStage01EagerSession*e)
+{
+    return o&&o->scope&&!o->failed&&e&&e->prepared&&e->registry==&o->scope->registry&&
+      marvel_stage01_breakable_eager_prepare(&o->breakable,e);
+}
+static bool prepare_actual(void*u,MarvelStage01ClassLocalScope*s,MarvelOriginalGlobalPoolRuntime*p)
+{
+    MarvelStage01JointRemainingScope*o=u;
+    if(!o||!o->prepared||o->scope||!s||!s->prepared||s->expected_class_count!=121+o->count||s->proof->plan.catalog!=o->visual->catalog||
+       !p||!o->serial||*o->serial==UINT64_MAX||
+       !marvel_stage01_class_empty_players_prepare(&o->players,s,o->characters,o->player_ops,o->serial)||
+       !marvel_stage01_remaining_services_prepare(o,s,&o->players,o->serial))return fail(o);
+    MarvelNativeAttackOwner*a=&s->common->common.fx->attack;
+    o->reset_ops=(MarvelStage01EnemyResetOps){o,rng,authority,pit};
+    if(!marvel_stage01_eager_session_prepare(&o->eager,s->common,&s->registry,a,s->common->common.particles,a->source_generation,++*o->serial,
        o->sequence->decoded,o,source_sequence,&o->reset_ops,NULL,&o->spawner.ops,&o->pickup.ops,NULL,&o->remaining,o->mask,o->count,o->serial)||
-       !marvel_stage01_breakable_eager_prepare(&o->breakable,&o->eager))return fail(o);
+       !marvel_stage01_remaining_services_bind(o,&o->eager))return fail(o);
     return true;
 }
 static bool construct(void*u,MarvelStage01ClassAdmissionProof*p,size_t i,const LvlObject*r,SceneObject**out)
@@ -125,7 +139,7 @@ CHECK(verify_reset,marvel_stage01_eager_batch_verify_reset)
 static bool finish(void*u,MarvelStage01ClassLocalScope*s)
 {
     MarvelStage01JointRemainingScope*o=u;
-    if(!o||o->failed||o->finished||o->scope!=s||o->breakable.count!=(o->without_custom_breakable?8u:13u)||o->pickup.count!=9||o->spawner.count!=11||o->animation.count!=20||
+    if(!o||o->failed||o->finished||o->scope!=s||o->breakable.count!=(o->without_custom_breakable?8u:(o->without_cube_breakable?12u:13u))||o->pickup.count!=9||o->spawner.count!=11||o->animation.count!=20||
        !marvel_stage01_source_registry_class_ready(&s->registry))return fail(o);
     for(size_t i=0;i<412;++i)if(o->mask[i]){
        SceneObject*b=NULL;
@@ -141,13 +155,13 @@ static bool nonzero_guid(const MarvelCookedRoleField*f,bool*out)
     *out=memcmp(f->value.guid[0].identity,(MarvelCookedGuid){0}.identity,16)!=0;return true;
 }
 static bool scope_prepare(MarvelStage01JointRemainingScope*o,const MarvelLevel01VisualPackage*v,
-    const MarvelStage01SpawnSequencePreflight*p,const MarvelSourceCharacterCatalog*c,const MarvelSourcePlayerOps*ops,uint64_t*serial,bool bounded)
+    const MarvelStage01SpawnSequencePreflight*p,const MarvelSourceCharacterCatalog*c,const MarvelSourcePlayerOps*ops,uint64_t*serial,bool bounded,bool no_cube)
 {
     if(!o||o->prepared||!v||!v->accepted||!p||!p->accepted||!c||!ops||!serial)return false;
     const MarvelStage01TypedCatalog*catalog=v->catalog;
     if(!catalog||catalog->object_count!=417)return false;
     size_t e=0,b=0,pick=0,spawn=0;
-    o->without_custom_breakable=bounded;
+    o->without_custom_breakable=bounded;o->without_cube_breakable=no_cube;
     for(size_t i=0;i<412;++i){
       size_t ordinal=v->receipts.profile.joins[i].source_ordinal;
       if(ordinal>=catalog->object_count)return fail(o);
@@ -163,14 +177,14 @@ static bool scope_prepare(MarvelStage01JointRemainingScope*o,const MarvelLevel01
         if(bounded&&(ordinal==29||ordinal==280||ordinal==189||ordinal==269))selected=false;
         if(selected)++e;break;}
       case MARVEL_COOKED_STAGE_BREAKABLE:case MARVEL_COOKED_STAGE_CUBE_BREAKABLE:
-        selected=!bounded||(ordinal!=188&&ordinal!=240&&ordinal!=242&&ordinal!=260&&ordinal!=357);
+        selected=(!bounded||(ordinal!=188&&ordinal!=240&&ordinal!=242&&ordinal!=260&&ordinal!=357))&&(!no_cube||ordinal!=357);
         if(selected)++b;break;
       case MARVEL_COOKED_STAGE_HEALTH_PICKUP:case MARVEL_COOKED_STAGE_ENERGY_PICKUP:case MARVEL_COOKED_STAGE_CUBE_PICKUP:selected=true;++pick;break;
       case MARVEL_COOKED_STAGE_ANIMATED_SPAWNER:selected=true;++spawn;break;
       default:break;}
       if(selected){o->mask[i]=true;++o->count;}
     }
-    if(e!=(bounded?21u:25u)||b!=(bounded?8u:13u)||pick!=9||spawn!=11||o->count!=(bounded?49u:58u))return fail(o);
+    if(e!=(bounded?21u:25u)||b!=(bounded?8u:(no_cube?12u:13u))||pick!=9||spawn!=11||o->count!=(bounded?49u:(no_cube?57u:58u)))return fail(o);
     o->visual=v;o->sequence=p;o->characters=c;o->player_ops=ops;o->serial=serial;
     o->extra=(MarvelStage01ClassBatchExtra){.ctx=o,.include_emitted=o->mask,.included_count=o->count,
       .construct=construct,.owns_shell=shell,.owns_init_context=owns_init,.original_init=init,.verify_init=verify_init,
@@ -181,7 +195,11 @@ static bool scope_prepare(MarvelStage01JointRemainingScope*o,const MarvelLevel01
 
 bool marvel_stage01_joint_remaining_scope_prepare(MarvelStage01JointRemainingScope*o,const MarvelLevel01VisualPackage*v,
     const MarvelStage01SpawnSequencePreflight*p,const MarvelSourceCharacterCatalog*c,const MarvelSourcePlayerOps*ops,uint64_t*serial)
-{return scope_prepare(o,v,p,c,ops,serial,false);}
+{return scope_prepare(o,v,p,c,ops,serial,false,false);}
 bool marvel_stage01_joint_remaining_no_custom_scope_prepare(MarvelStage01JointRemainingScope*o,const MarvelLevel01VisualPackage*v,
     const MarvelStage01SpawnSequencePreflight*p,const MarvelSourceCharacterCatalog*c,const MarvelSourcePlayerOps*ops,uint64_t*serial)
-{return scope_prepare(o,v,p,c,ops,serial,true);}
+{return scope_prepare(o,v,p,c,ops,serial,true,false);}
+
+bool marvel_stage01_joint_remaining_dumpster_scope_prepare(MarvelStage01JointRemainingScope*o,const MarvelLevel01VisualPackage*v,
+    const MarvelStage01SpawnSequencePreflight*p,const MarvelSourceCharacterCatalog*c,const MarvelSourcePlayerOps*ops,uint64_t*serial)
+{return scope_prepare(o,v,p,c,ops,serial,false,true);}

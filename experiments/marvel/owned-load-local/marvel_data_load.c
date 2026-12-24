@@ -53,10 +53,21 @@ static MarvelStage01HeroClassLoadPreflight *hero_class;
 #include "marvel_stage01_newspaper_resource_preflight.h"
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
 #include "marvel_stage01_joint_eager_scope.h"
+#ifdef MARVEL_JOINT_REMAINING_GATE_BUILD
+#include "marvel_stage01_joint_remaining_scope.h"
+#ifdef MARVEL_JOINT_DUMPSTER_GATE_BUILD
+#include "marvel_stage01_joint_dumpster_scope.h"
+#include "marvel_source_sha256.h"
+#endif
+#include "marvel_stage01_hero_class_load_preflight.h"
+#endif
 #ifdef MARVEL_JOINT_BOSS_GATE_BUILD
 #include "marvel_stage01_joint_boss_scope.h"
 #ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
 #include "marvel_stage01_joint_camera_cinematic_scope.h"
+#ifdef MARVEL_JOINT_CAMERA_HERO_BUILD
+#include "marvel_stage01_joint_camera_hero_attach.h"
+#endif
 #endif
 #include "marvel_stage01_boss_audio_parameter_bridge.h"
 #include "marvel_stage01_hero_class_load_preflight.h"
@@ -194,10 +205,25 @@ static uint64_t combined_serial;
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
 static MarvelStage01JointEagerScope *joint_eager;
 static MarvelStage01SpawnSequencePreflight joint_spawn;
+#ifdef MARVEL_JOINT_REMAINING_GATE_BUILD
+static MarvelStage01JointRemainingScope *joint_remaining;
+#ifdef MARVEL_JOINT_DUMPSTER_GATE_BUILD
+static MarvelStage01JointDumpsterScope *joint_dumpster;
+static uint8_t dumpster_actor_storage[4096],dumpster_project_storage[32768];
+static MarvelCookedBytes dumpster_actor,dumpster_project;
+static uint64_t dumpster_source_generation;
+#endif
+static MarvelStage01HeroClassLoadPreflight *remaining_characters;
+#endif
 #ifdef MARVEL_JOINT_BOSS_GATE_BUILD
 static MarvelStage01JointBossScope *joint_boss;
 #ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
 static MarvelStage01JointCameraCinematicScope *joint_camera;
+#ifdef MARVEL_JOINT_CAMERA_HERO_BUILD
+static MarvelStage01JointCameraHeroAttach *camera_hero;
+static MarvelOriginalDamageCounter hero_damage;
+static uint64_t hero_allocation_serial,hero_guid_serial;
+#endif
 static MarvelXboxOwnedFiles camera_files;
 static MarvelCookedFileOps camera_file_ops;
 #endif
@@ -452,6 +478,15 @@ static bool boss_current_voices(void*ctx,size_t*out)
     size_t n=0;for(int ch=0;ch<24;ch++)if(ndspChnIsPlaying(ch))n++;
     *out=n;return true;
 }
+#ifdef MARVEL_JOINT_CAMERA_HERO_BUILD
+static bool owns_unused_hero_prerequisites(const void*ctx,const MarvelHeroClassInputs*h)
+{
+ const MarvelStage01HeroClassLoadPreflight*p=ctx;
+ return p&&p==boss_characters&&p->prepared&&!p->passed&&h==&p->inputs&&h->prepared&&!h->failed&&
+        h->players.count==0&&!h->players.last_join&&!p->proof.running&&!p->proof.passed&&
+        p->proof.phase==MARVEL_HERO_CLASS_PROOF_EMPTY&&!p->proof.actual_bodies&&h->assets.animations==&newspaper_resources->animations;
+}
+#endif
 static bool prepare_boss_audio(void)
 {
     size_t n=0;void*m=dataReadFile("manifest/OriginalAudioParameters.mpar",&n);
@@ -462,6 +497,42 @@ static bool prepare_boss_audio(void)
        boss_parameter_package,&boss_audio,&boss_audio_ops))return false;
     boss_audio_bridge=(MarvelStage01JointBossAudio){.ctx=&boss_audio,.set_original_audio_parameter=marvel_stage01_boss_audio_parameter_set};
     return true;
+}
+#endif
+#ifdef MARVEL_JOINT_DUMPSTER_GATE_BUILD
+static bool dumpster_digest(MarvelCookedBytes b,const char*hex,size_t expected)
+{
+ if(!b.data||b.size!=expected||!hex||strlen(hex)!=64)return false;
+ uint8_t want[32],actual[32];for(size_t i=0;i<32;i++){unsigned v=0;for(unsigned j=0;j<2;j++){
+  const char c=hex[2*i+j];if(c>='0'&&c<='9')v=v*16+(unsigned)(c-'0');else if(c>='a'&&c<='f')v=v*16+(unsigned)(c-'a'+10);else return false;}want[i]=(uint8_t)v;}
+ marvel_source_sha256(b.data,b.size,actual);return !memcmp(want,actual,32);
+}
+static bool dumpster_owned_source(void*ctx,MarvelCookedBytes key,MarvelCookedBytes bytes,uint64_t gen)
+{
+ if(ctx!=&particle_proof||!bytes.data)return false;
+ if(marvel_cooked_string_equals(key,"FX\\SpawnDumpster"))return gen==dumpster_source_generation&&
+     bytes.data==dumpster_actor.data&&bytes.size==dumpster_actor.size;
+ if(marvel_cooked_string_equals(key,"Particles\\SpawnDumpster"))return gen==dumpster_source_generation&&
+     bytes.data==dumpster_project.data&&bytes.size==dumpster_project.size;
+ if(marvel_cooked_string_equals(key,"Animations\\Particles\\Garbage\\Garbage")){
+    MarvelParticleRuntimeOwner*o=particle_proof.owner;MarvelParticleNativeResource resource={0};
+    return o&&gen==o->source_generation&&bytes.data==particle_proof.animators[1].data&&bytes.size==particle_proof.animators[1].size&&
+       o->assets.rows[1].live&&o->assets.rows[1].actual_source.data==bytes.data&&o->assets.rows[1].actual_source.size==bytes.size&&
+       marvel_particle_assets_read(&o->assets,key,&resource)&&marvel_particle_assets_owns(&o->assets,key,&resource);
+ }
+ return false;
+}
+static bool prepare_dumpster_source(uint64_t gen)
+{
+ static const uint8_t a[]="Actor2d/FX/SpawnDumpster",p[]="Particles/SpawnDumpster";
+ MarvelXboxOwnedFiles f={.compressed_limit=65536};MarvelCookedFileOps ops=marvel_xbox_owned_file_ops(&f);
+ if(!gen||dumpster_source_generation||marvel_cooked_open_typed((MarvelCookedBytes){a,sizeof a-1},&ops,path,sizeof path,
+      dumpster_actor_storage,sizeof dumpster_actor_storage,read_window,sizeof read_window,&dumpster_actor)!=MARVEL_COOKED_CONTENT_OK||
+    marvel_cooked_open_typed((MarvelCookedBytes){p,sizeof p-1},&ops,path,sizeof path,
+      dumpster_project_storage,sizeof dumpster_project_storage,read_window,sizeof read_window,&dumpster_project)!=MARVEL_COOKED_CONTENT_OK||
+    !dumpster_digest(dumpster_actor,"b8910460e9bab43902e2adf19afa053e10495d392f9878e20dc730eab1bf6e37",256)||
+    !dumpster_digest(dumpster_project,"c05a94cd806cb64c9952bb6921a78c1151d7227798e3c5813f082fbe007d8656",10827))return false;
+ dumpster_source_generation=gen;return true;
 }
 #endif
 static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*visual,const void*level,size_t extent)
@@ -496,7 +567,13 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
 #if defined(MARVEL_JOINT_SHARED_MASTER_BUILD)
      !marvel_stage01_shared_master_resource_preflight(newspaper_resources,attack->source_generation,
+#ifdef MARVEL_JOINT_REMAINING_GATE_BUILD
+         "159acf798d405e71be639723ff0d8ea9dc4745efd9e55144bdb04ca88503fe49",33)
+#elif defined(MARVEL_JOINT_CAMERA_HERO_BUILD)
+         "7007211e8526bf9071ceab482abe497fce9577770ea49c87a2341a4fa4ba85fa",25)
+#else
          "d6aa17dcec3fbe863d8fb96c7eef711f52289759833a98c551d9c1df2dfe7b26",21)
+#endif
 #elif defined(MARVEL_WAVE17_POSTRESET_GATE_BUILD)
      !marvel_stage01_wave17_enemy_newspaper_resource_preflight(newspaper_resources,attack->source_generation)
 #elif defined(MARVEL_JOINT_EAGER_EXPANDED_BUILD)
@@ -520,9 +597,38 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     }
     marvel_smoke_record[COMBINED_CLASS_BASE+30]=newspaper_resources->step;
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
-#ifdef MARVEL_JOINT_BOSS_GATE_BUILD
+#ifdef MARVEL_JOINT_REMAINING_GATE_BUILD
+#ifdef MARVEL_JOINT_DUMPSTER_GATE_BUILD
+    joint_dumpster=calloc(1,sizeof *joint_dumpster);joint_remaining=joint_dumpster?&joint_dumpster->remaining:NULL;
+#else
+    joint_remaining=calloc(1,sizeof *joint_remaining);
+#endif
+    remaining_characters=calloc(1,sizeof *remaining_characters);
+    volatile uint32_t *detail=marvel_smoke_record+COMBINED_CLASS_BASE;
+    if(remaining_characters)remaining_characters->guest_progress=&detail[116];
+    if(!joint_remaining||!remaining_characters||
+       !marvel_stage01_class_character_catalog_only(remaining_characters,attack->source_generation)||
+       !marvel_stage01_spawn_sequence_preflight(&joint_spawn,&catalog,attack->source_generation)||
+#ifdef MARVEL_JOINT_DUMPSTER_GATE_BUILD
+       !prepare_dumpster_source(attack->source_generation)||
+       !marvel_stage01_joint_dumpster_scope_prepare(joint_dumpster,visual,&joint_spawn,&remaining_characters->inputs.catalog,
+         &remaining_characters->inputs.player_ops,&combined_serial,dumpster_actor,dumpster_project,&particle_proof,dumpster_owned_source)){
+#else
+       !marvel_stage01_joint_remaining_no_custom_scope_prepare(joint_remaining,visual,&joint_spawn,
+        &remaining_characters->inputs.catalog,&remaining_characters->inputs.player_ops,&combined_serial)){
+#endif
+       detail[1]=2;return false;}
+#ifdef MARVEL_JOINT_DUMPSTER_GATE_BUILD
+    joint_dumpster->progress=&detail[80];
+#endif
+#elif defined(MARVEL_JOINT_BOSS_GATE_BUILD)
 #ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
-    joint_camera=calloc(1,sizeof *joint_camera);joint_boss=joint_camera?&joint_camera->boss:NULL;
+#ifdef MARVEL_JOINT_CAMERA_HERO_BUILD
+    camera_hero=calloc(1,sizeof *camera_hero);joint_camera=camera_hero?&camera_hero->scope:NULL;
+#else
+    joint_camera=calloc(1,sizeof *joint_camera);
+#endif
+    joint_boss=joint_camera?&joint_camera->boss:NULL;
     camera_files.compressed_limit=MARVEL_LIMIT;camera_file_ops=marvel_xbox_owned_file_ops(&camera_files);
 #else
     joint_boss=calloc(1,sizeof *joint_boss);
@@ -531,17 +637,33 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     volatile uint32_t *detail=marvel_smoke_record+COMBINED_CLASS_BASE;
     if(boss_characters)boss_characters->guest_progress=&detail[116];
     if(!joint_boss||!boss_characters||
+#ifdef MARVEL_JOINT_CAMERA_HERO_BUILD
+       !marvel_stage01_hero_class_prepare_inputs(boss_characters,&admission,fx_proof.runtime,&newspaper_resources->animations)||
+#else
        !marvel_stage01_class_character_catalog_only(boss_characters,attack->source_generation)||
+#endif
        !prepare_boss_audio()||!marvel_stage01_spawn_sequence_preflight(&joint_spawn,&catalog,attack->source_generation)||
 #ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
        !marvel_stage01_joint_camera_cinematic_scope_prepare(joint_camera,visual,&joint_spawn,
-          &boss_characters->inputs.catalog,&boss_characters->inputs.player_ops,&boss_audio_bridge,&camera_file_ops,NULL,&combined_serial)){
+          &boss_characters->inputs.catalog,&boss_characters->inputs.player_ops,&boss_audio_bridge,&camera_file_ops,NULL,
+#ifdef MARVEL_JOINT_CAMERA_HERO_BUILD
+          boss_characters->inputs.serial)){
+#else
+          &combined_serial)){
+#endif
 #else
        !marvel_stage01_joint_boss_scope_prepare(joint_boss,visual,&joint_spawn,
           &boss_characters->inputs.catalog,&boss_characters->inputs.player_ops,&boss_audio_bridge,&combined_serial)){
 #endif
         detail[1]=2;return false;}
     joint_boss->progress=&detail[80];
+#ifdef MARVEL_JOINT_CAMERA_HERO_BUILD
+    if(!marvel_original_damage_counter_init(&hero_damage,attack->source_generation)||
+       !marvel_stage01_joint_camera_hero_attach_enable(camera_hero,&boss_characters->inputs,boss_characters,owns_unused_hero_prerequisites,
+          &hero_damage,attack->source_generation,&hero_allocation_serial,&hero_guid_serial)){
+        detail[1]=2;return false;}
+    joint_camera->joint.hero_progress=&detail[81];
+#endif
 #elif defined(MARVEL_WAVE17_POSTRESET_GATE_BUILD)
     wave17=calloc(1,sizeof *wave17);wave17_hero=calloc(1,sizeof *wave17_hero);
     wave17_files.compressed_limit=MARVEL_LIMIT;wave17_ops=marvel_xbox_owned_file_ops(&wave17_files);
@@ -580,7 +702,7 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     if(!marvel_level01_joint_eager_draw_enable(joint_eager))return false;
 #endif
 #endif
-#ifndef MARVEL_JOINT_BOSS_GATE_BUILD
+#if !defined(MARVEL_JOINT_BOSS_GATE_BUILD)&&!defined(MARVEL_JOINT_REMAINING_GATE_BUILD)
     joint_eager->blocks.progress=&marvel_smoke_record[COMBINED_CLASS_BASE+80u];
 #endif
 #endif
@@ -594,10 +716,17 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
         .attack_fx=fx_proof.runtime,.particles=&particle_proof,.direct=&direct_particle,.animations=&newspaper_resources->animations,
         .audio=&audio_catalog_proof.catalog,.newspaper_actor=newspaper_resources->actor,.newspaper_project=newspaper_resources->project,
         .asset_ctx=newspaper_resources,.owns_newspaper_asset=marvel_stage01_newspaper_resource_owns,
-        .durable_serial=&combined_serial,.target=art_proof.target,.progress=&marvel_smoke_record[COMBINED_CLASS_BASE+2],
+        #ifdef MARVEL_JOINT_CAMERA_HERO_BUILD
+        .durable_serial=boss_characters->inputs.serial,
+#else
+        .durable_serial=&combined_serial,
+#endif
+        .target=art_proof.target,.progress=&marvel_smoke_record[COMBINED_CLASS_BASE+2],
         .newspaper_progress=&marvel_smoke_record[COMBINED_CLASS_BASE+64]
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
-#ifdef MARVEL_JOINT_BOSS_GATE_BUILD
+#ifdef MARVEL_JOINT_REMAINING_GATE_BUILD
+        ,.joint=&joint_remaining->joint
+#elif defined(MARVEL_JOINT_BOSS_GATE_BUILD)
 #ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
         ,.joint=&joint_camera->joint
 #else
@@ -627,7 +756,16 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     record[69]=float_word(c->draw.route_center_x);record[70]=float_word(c->draw.route_center_y);record[71]=c->draw.drawn&&c->draw.live_changed;
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
     record[72]=0x4a4e5431u; /* JNT1 */
-#ifdef MARVEL_JOINT_BOSS_GATE_BUILD
+#ifdef MARVEL_JOINT_REMAINING_GATE_BUILD
+    record[73]=joint_remaining->verified;record[74]=joint_remaining->count;record[75]=c->selected_extra;
+    record[76]=joint_remaining->finished;record[77]=c->retained_joint!=NULL;record[78]=c->actual_class_lifecycle;
+    record[118]=joint_remaining->breakable.count;record[119]=joint_remaining->pickup.count;
+    record[120]=joint_remaining->spawner.count;record[121]=joint_remaining->animation.count;
+    record[122]=joint_remaining->eager.factory.character_count;
+#ifdef MARVEL_JOINT_DUMPSTER_GATE_BUILD
+    record[123]=joint_dumpster->dynamic_members;record[124]=joint_dumpster->dynamic_links;record[125]=joint_dumpster->dumpsters.collisions;
+#endif
+#elif defined(MARVEL_JOINT_BOSS_GATE_BUILD)
     record[73]=joint_boss->authored_verified;record[74]=joint_boss->clone_verified;
     record[75]=c->selected_extra;record[76]=joint_boss->finished;
     record[77]=c->retained_joint!=NULL;record[78]=c->actual_class_lifecycle;
@@ -639,6 +777,10 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     record[123]=joint_camera->controllers_verified;record[124]=joint_camera->blocks_verified;
     record[125]=joint_camera->camera.starting_permission_visits;
     record[105]=joint_camera->camera.initialized;record[106]=joint_camera->camera.reset;record[107]=joint_camera->finish_step;
+#ifdef MARVEL_JOINT_CAMERA_HERO_BUILD
+    record[108]=c->joint_hero_attached;record[109]=c->hero_initialized;
+    record[111]=c->hero_posttick_visits;
+#endif
 #endif
 #else
     record[73]=joint_eager->enemies_verified;record[74]=joint_eager->blocks_verified;
@@ -665,13 +807,20 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     record[89]=c->draw.raw_world_before_fader;record[90]=c->draw.fader_unchanged;
     record[91]=c->draw.original_fader_state;record[92]=float_word(c->draw.original_fader_intensity);
     record[93]=c->draw.route_derived_segment;
+#ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
+    const MarvelStage01ClassCinematicCompleteReceipt *cr=&joint_camera->cast_receipt;
+    record[82]=cr->failed_check;record[83]=(uint32_t)cr->controller_index;record[84]=(uint32_t)cr->source_controller;
+    record[85]=(uint32_t)cr->local_cast;record[86]=cr->cast_kind;record[87]=cr->cast_named_occurrences;
+    record[88]=cr->program_flags;record[89]=cr->program_cursor;record[90]=cr->native_state;
+    record[91]=cr->native_current;record[92]=cr->native_flags;record[93]=cr->exact_source_complete;
+#endif
 #ifdef MARVEL_JOINT_EAGER_EXPANDED_BUILD
     MarvelNativeMemorySnapshot memory={0};
     if(marvel_native_memory_snapshot(&memory)){
       record[94]=memory.total_pages;record[95]=memory.available_pages;record[96]=memory.virtual_committed;record[97]=memory.virtual_reserved;
       record[98]=memory.texture_allocated;record[99]=memory.texture_peak;record[100]=memory.render_allocated;
       record[101]=memory.texture_oom;record[102]=memory.texture_invalid;record[103]=memory.td_logical;record[104]=memory.td_resident;
-      #ifndef MARVEL_JOINT_BOSS_GATE_BUILD
+      #if !defined(MARVEL_JOINT_BOSS_GATE_BUILD)&&!defined(MARVEL_JOINT_REMAINING_GATE_BUILD)
       for(unsigned i=0;i<5;i++)record[105+i]=(uint32_t)joint_eager->enemy_type_count[i];
 #endif
     }
@@ -680,7 +829,13 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
         /* Its actual source/visual/candidate authority is borrowed from
          * this synchronous visit. Retain the real native Scene and all
          * accepted source buffers in place. No stock teardown or mount. */
-        #if defined(MARVEL_JOINT_BOSS_GATE_BUILD)
+        #if defined(MARVEL_JOINT_REMAINING_GATE_BUILD)
+#ifdef MARVEL_JOINT_DUMPSTER_GATE_BUILD
+        const size_t expected=178;
+#else
+        const size_t expected=170;
+#endif
+#elif defined(MARVEL_JOINT_BOSS_GATE_BUILD)
 #ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
         const size_t expected=175;
 #else
@@ -694,10 +849,27 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
         const size_t expected=193;
 #endif
         const bool scoped=
-#ifdef MARVEL_JOINT_BOSS_GATE_BUILD
+#ifdef MARVEL_JOINT_REMAINING_GATE_BUILD
+#ifdef MARVEL_JOINT_DUMPSTER_GATE_BUILD
+            joint_remaining->finished&&joint_remaining->verified==57&&joint_remaining->breakable.count==12&&
+                joint_dumpster->dynamic_members==4&&joint_dumpster->dynamic_links==4&&
+                joint_dumpster->dumpsters.collisions==3&&
+#else
+            joint_remaining->finished&&joint_remaining->verified==49&&joint_remaining->breakable.count==8&&
+#endif
+                joint_remaining->pickup.count==9&&joint_remaining->spawner.count==11&&joint_remaining->animation.count==20&&
+                #ifdef MARVEL_JOINT_DUMPSTER_GATE_BUILD
+                joint_remaining->eager.factory.character_count==37&&
+#else
+                joint_remaining->eager.factory.character_count==29&&
+#endif
+#elif defined(MARVEL_JOINT_BOSS_GATE_BUILD)
 #ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
             joint_camera->finished&&joint_camera->controllers_verified==30&&joint_camera->blocks_verified==16&&
                 joint_camera->camera.starting_permission_visits==1&&
+#ifdef MARVEL_JOINT_CAMERA_HERO_BUILD
+                c->joint_hero_attached&&c->hero_initialized==5&&c->hero_posttick_visits==1&&
+#endif
 #endif
             joint_boss->finished&&joint_boss->authored_verified==7&&joint_boss->clone_verified==100&&boss_audio.serial==1&&
 #elif defined(MARVEL_WAVE17_POSTRESET_GATE_BUILD)
@@ -705,7 +877,12 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
 #else
             joint_eager->finished&&
 #endif
-            c->constructed==expected&&c->initialized==expected&&c->reset==expected&&c->dynamic==1;
+            c->constructed==expected&&c->initialized==expected&&c->reset==expected&&
+#ifdef MARVEL_JOINT_DUMPSTER_GATE_BUILD
+            c->dynamic==5;
+#else
+            c->dynamic==1;
+#endif
         marvel_smoke_record[1]=scoped?SMOKE_OK:SMOKE_BAD;
         for(;;)Sleep(250);
     }

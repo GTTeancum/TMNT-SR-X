@@ -1,0 +1,127 @@
+#include "marvel_original_actor_spawn.h"
+#include <math.h>
+#include <string.h>
+static bool same(const MarvelOriginalActorSpawnSubject*s)
+{
+    const MarvelStage01SourceRegistryRow*r=NULL;
+    const MarvelStage01ClassLocalScope*q=s?s->scope:NULL;
+    return q&&q->proof&&q->common&&s->creator&&s->animated&&s->source&&s->member&&s->allocation&&
+        marvel_stage01_product_common_class_scene_live(q->common)&&
+        marvel_stage01_source_registry_class_ready(&q->registry)&&
+        marvel_stage01_source_registry_find_body(&q->registry,s->creator,&r)&&r&&r->source==s->source&&
+        !r->pooled&&!r->external&&!r->pending&&r->native_row&&r->member_id==s->member&&
+        s->creator->initialized&&!s->creator->disposed&&
+        s->animated->object==s->creator&&s->animated->input&&s->animated->input->allocation_generation==s->allocation&&
+        s->animated->input->source_generation==s->source_generation&&s->source_generation==q->common->source_generation&&
+        marvel_stage01_native_animated_is_live(s->animated);
+}
+bool marvel_original_actor_spawn_character_subject(const MarvelStage01ClassLocalScope*q,const MarvelStage01CommonRuntimeActor*e,MarvelOriginalActorSpawnSubject*out)
+{
+    const MarvelStage01SourceRegistryRow*r=NULL;
+    if(!q||!q->common||!e||!out||!e->eager||e->hero||!e->common||!e->character||e->failed||!e->registered||
+        e->runtime!=&q->common->common||e->common!=&e->eager->base||
+        &e->character->obj!=e->common->animated.object||
+        !marvel_stage01_live_character_matches(e->eager,&e->character->obj)||
+        !marvel_stage01_source_registry_find_body(&q->registry,&e->character->obj,&r)||!r||r->source!=e->eager->source||
+        (r->source->type!=MARVEL_COOKED_STAGE_BREAKABLE&&r->source->type!=MARVEL_COOKED_STAGE_CUBE_BREAKABLE))return false;
+    MarvelOriginalActorSpawnSubject v={q,&e->character->obj,&e->common->animated,r->source,r->member_id,e->allocation_generation,e->source_generation};
+    if(!same(&v))return false;*out=v;return true;
+}
+bool marvel_original_actor_spawn_pickup_subject(const MarvelStage01ClassLocalScope*q,const MarvelStage01LivePickup*p,uint64_t allocation,MarvelOriginalActorSpawnSubject*out)
+{
+    const MarvelStage01SourceRegistryRow*r=NULL;
+    if(!q||!q->common||!q->proof||!p||!out||!allocation||p->room!=&q->proof->room||
+       p->source.type!=MARVEL_COOKED_STAGE_CUBE_PICKUP||!p->join||p->join->source_ordinal>=417||
+       !marvel_stage01_live_pickup_matches(p,&p->native.obj)||!marvel_stage01_source_registry_find_body(&q->registry,&p->native.obj,&r)||
+       !r||r->source!=q->proof->plan.catalog->objects+p->join->source_ordinal||r->native_row!=p->native_row)return false;
+    MarvelOriginalActorSpawnSubject v={q,(SceneObject*)&p->native.obj,&p->base,r->source,r->member_id,allocation,p->animated.source_generation};
+    if(!same(&v))return false;*out=v;return true;
+}
+static bool exact_event(const AnimSet*s,uint32_t kind,int32_t custom,const char*text,size_t first,size_t count)
+{
+    if(!s||!s->hdr||!s->strings||!s->msgs||!s->marvelMsgMeta||!text||
+       first>s->hdr->msgCount||count>s->hdr->msgCount-first)return false;
+    for(size_t i=first;i<first+count;i++){
+        const TanmMsg*m=&s->msgs[i];if(m->kind!=kind||s->marvelMsgMeta[i].customType!=custom||m->data>=s->hdr->stringBytes)continue;
+        const char*n=s->strings+m->data,*end=memchr(n,0,s->hdr->stringBytes-m->data);
+        if(!end)return false;if(!strcmp(text,n))return true;
+    }return false;
+}
+static bool actual_route(const MarvelOriginalActorSpawnSubject*s,const MarvelTypedAnimationValue*v)
+{
+    if(!v||!v->decoded||v->type!=MARVEL_CUSTOM_SPAWN||v->value.spawn.flip!=MARVEL_SPAWN_PARENT)return false;
+    const MarvelCookedStageType t=s->source->type;
+    /* Exact reached source encodings independently admitted for each
+     * concrete class. Unknown future events still require source proof. */
+    if(t==MARVEL_COOKED_STAGE_BREAKABLE)return !strcmp(v->original_value,"FX\\SpawnDumpster::Parent:Spawn:False");
+    if(t==MARVEL_COOKED_STAGE_CUBE_BREAKABLE)return !strcmp(v->original_value,"FX\\CosmicCubeSparks::Parent:Sparks:True");
+    if(t==MARVEL_COOKED_STAGE_CUBE_PICKUP)return !strcmp(v->original_value,"FX\\CosmicCubePickupSparks:Active:Parent:Sparks:False");
+    return false;
+}
+static bool can(const MarvelOriginalActorSpawnOps*ops,const MarvelOriginalActorSpawnSubject*s,const Animator*a,const AnimSet*origin,
+    uint32_t kind,int32_t custom,const char*text,MarvelTypedAnimationValue*v)
+{
+    return ops&&same(s)&&a==s->animated->animator&&origin&&a->set==origin&&origin->hdr&&origin->marvelClipMeta&&
+        kind==TANM_MSG_MARVEL_CUSTOM&&custom==MARVEL_CUSTOM_SPAWN&&
+        exact_event(origin,kind,custom,text,0,origin->hdr->msgCount)&&
+        marvel_decode_typed_animation_value(custom,text,v)&&actual_route(s,v)&&
+        ops->owns_subject&&ops->owns_subject(ops->ctx,s,a,origin)&&ops->qualify_source_pool&&
+        ops->qualify_source_pool(ops->ctx,s,v->value.spawn.path)&&ops->spawn_actual&&ops->owns_spawned&&ops->set_creator&&
+        ops->set_flip&&ops->on_spawned&&(!v->value.spawn.animation.size||(ops->is_animated&&ops->set_animation))&&
+        (!v->value.spawn.linked||(ops->set_link_type&&ops->set_link_offset&&ops->set_link));
+}
+bool marvel_original_actor_spawn_qualify(const MarvelOriginalActorSpawnOps*ops,const MarvelOriginalActorSpawnSubject*s,
+    const Animator*a,const AnimSet*origin,uint32_t kind,int32_t custom,const char*text)
+{MarvelTypedAnimationValue v;return can(ops,s,a,origin,kind,custom,text,&v);}
+static bool anchor(const AnimSet*s,const TanmFrame*f,MarvelAnimationText name,float*x,float*y,bool*found)
+{
+    if(!name.data||f->anchorFirst>s->hdr->anchorCount||f->anchorCount>s->hdr->anchorCount-f->anchorFirst||
+       (f->anchorCount&&!s->anchors))return false;
+    *found=false;for(unsigned i=0;i<f->anchorCount;i++){
+        const TanmAnchor*a=s->anchors+f->anchorFirst+i;if(a->name>=s->hdr->stringBytes)return false;
+        const char*n=s->strings+a->name,*end=memchr(n,0,s->hdr->stringBytes-a->name);
+        if(!end)return false;if((size_t)(end-n)==name.size&&!memcmp(n,name.data,name.size)){
+            if(*found)return false;*found=true;*x=a->x;*y=a->y;
+        }
+    }return true;
+}
+bool marvel_original_actor_spawn_project(const MarvelOriginalActorSpawnOps*ops,const MarvelOriginalActorSpawnSubject*s,
+    const Animator*a,const AnimSet*origin,uint32_t kind,int32_t custom,const char*text,MarvelOriginalActorSpawnRequest*out)
+{
+    MarvelTypedAnimationValue v;
+    if(!out||!can(ops,s,a,origin,kind,custom,text,&v)||a->anim<0||(unsigned)a->anim>=origin->hdr->animCount||
+       a->frame<0||a->frame>=origin->anims[a->anim].frameCount)return false;
+    uint32_t frame=animatorFrame(a);if(frame>=origin->hdr->frameCount)return false;
+    const TanmFrame*f=origin->frames+frame;
+    if(!exact_event(origin,kind,custom,text,f->msgFirst,f->msgCount))return false;
+    float x=0,y=0;bool found=false;
+    if(v.value.spawn.anchor.size&&!anchor(origin,f,v.value.spawn.anchor,&x,&y,&found))return false;
+    if(!found&&!anchor(origin,f,(MarvelAnimationText){"FX",2},&x,&y,&found))return false;
+    /* Complete original inheritance scan: these three concrete classes
+     * inherit AnimatedGameObject.GetAnimatorSpawnMessagePosition =
+     * virtual object Position, LinkType = 0. OnSpawnedObject inherits
+     * GameObject2d.Ret; native source AnimatedBase writes source Animator
+     * flip and GameObject2d flip into one physical carrier field. */
+    Vec3 offset={found?(s->creator->flipped?-x:x):0,.1f,found?-y:0};
+    Vec3 pos={s->creator->pos.x+offset.x,s->creator->pos.y+offset.y,s->creator->pos.z+offset.z};
+    if(!isfinite(pos.x)||!isfinite(pos.y)||!isfinite(pos.z))return false;
+    *out=(MarvelOriginalActorSpawnRequest){.scene=s->scope->proof->room.scene,.creator=s->creator,.animator=a,.origin=origin,
+        .source=s->source,.creator_member=s->member,.creator_allocation=s->allocation,.source_generation=s->source_generation,
+        .current_frame=frame,.path=v.value.spawn.path,.animation=v.value.spawn.animation,.requested_anchor=v.value.spawn.anchor,
+        .offset=offset,.position=pos,.flip_setting=v.value.spawn.flip,.link_type=0,.linked=v.value.spawn.linked,
+        .flipped=s->creator->flipped,.used_anchor=found,.send_network=false,.reliable=false,.persistent=true,.player_partition=-1};
+    return true;
+}
+bool marvel_original_actor_spawn_deliver(const MarvelOriginalActorSpawnOps*ops,const MarvelOriginalActorSpawnSubject*s,
+    const Animator*a,const AnimSet*origin,uint32_t kind,int32_t custom,const char*text,SceneObject**out)
+{
+    MarvelOriginalActorSpawnRequest r;SceneObject*n=NULL;
+    if(!out||!marvel_original_actor_spawn_project(ops,s,a,origin,kind,custom,text,&r)||
+       !ops->spawn_actual(ops->ctx,&r,&n)||!n||!ops->owns_spawned(ops->ctx,&r,n)||!ops->set_creator(ops->ctx,&r,n))return false;
+    if(r.animation.size){bool animated=false;if(!ops->is_animated(ops->ctx,n,&animated)||
+        (animated&&!ops->set_animation(ops->ctx,n,r.animation)))return false;}
+    if(r.linked&&(!ops->set_link_type(ops->ctx,n,r.link_type)||!ops->set_link_offset(ops->ctx,n,r.offset)||
+       !ops->set_link(ops->ctx,n,r.creator)))return false;
+    if(!ops->set_flip(ops->ctx,n,r.flipped)||!ops->on_spawned(ops->ctx,&r,n)||!ops->owns_spawned(ops->ctx,&r,n)||!same(s))return false;
+    *out=n;return true;
+}

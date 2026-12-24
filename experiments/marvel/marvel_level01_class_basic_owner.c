@@ -1,4 +1,5 @@
 #include "marvel_level01_class_basic_owner.h"
+#include "marvel_level01_original_basic_shadow_floor.h"
 #include <string.h>
 static bool fail(MarvelLevel01ClassBasicOwner*o){if(o)o->failed=true;return false;}
 static bool scope(const MarvelLevel01ClassBasicOwner*o,const MarvelStage01ClassAdmissionProof*p)
@@ -80,6 +81,13 @@ static bool init_links(void*u,BasicAnim*b,Scene*s,bool changed)
      * Original AddMessageLinks therefore adds neither message21 nor22. */
     return current(o,e)&&s==b->scene&&!b->obj.pooled&&!changed&&!memcmp(b->data->animationColor,b->data->triggeredColor,4);
 }
+#ifdef TMNX_MARVEL_ORIGINAL_BASIC_SHADOW_FLOOR
+static bool actual_shadow_floor(void*u,const Scene*s,const BasicAnim*b,float*out)
+{
+    MarvelLevel01ClassBasicEntry*e=u;return e&&b==&e->body&&e->init&&e->reset&&current(e->owner,e)&&
+        marvel_level01_original_basic_shadow_floor(&e->owner->proof->room,s,b,out);
+}
+#endif
 bool marvel_level01_class_basic_init(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
 {
     MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=entry(o,b);
@@ -90,6 +98,9 @@ bool marvel_level01_class_basic_init(void*u,const MarvelStage01ClassAdmissionPro
        .original_message_gate=msg_gate,.qualify_exact_sound=msg_sound,.qualify_custom=msg_custom,.deliver_custom=msg_deliver};msg=&e->messages;}
     if(!marvel_level01_bind_original_basic_class_draw(o->draw,e->receipt->emitted_index,e->row,&e->body,e->body_view,e->blob_view,msg,o,class_scope)||
        !basicAnimCompleteOriginalInit(&e->body,e->body.scene,init_links,o))return fail(o);
+#ifdef TMNX_MARVEL_ORIGINAL_BASIC_SHADOW_FLOOR
+    if(e->body.data->hasShadow){e->body.marvelShadowFloorOwner=e;e->body.marvelReadOriginalShadowFloor=actual_shadow_floor;}
+#endif
     e->init=true;o->inits++;return true;
 }
 bool marvel_level01_class_basic_verify_init(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)

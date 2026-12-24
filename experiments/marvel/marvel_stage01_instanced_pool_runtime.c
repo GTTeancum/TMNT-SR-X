@@ -64,6 +64,10 @@ static bool global_guid(MarvelStage01InstancePoolRuntime*r,MarvelCookedGuid id,b
    found|=eq(id,n->pool[i].source->prefix.id);
   }
  }
+ if(r->global->loose_particle_ctx){bool loose=false;
+  if(!r->global->read_loose_particle_guid||!r->global->read_loose_particle_guid(r->global->loose_particle_ctx,id,&loose))return false;
+  found|=loose;
+ }
  *out=found;return true;
 }
 static bool external_guid(void*u,MarvelCookedGuid id,bool*out){
@@ -89,6 +93,7 @@ static bool known_class_dictionary(MarvelStage01InstancePoolRuntime*r)
    * but peer GUID scan does not recurse into it. */
   if(g->hero_ctx&&g->owns_hero_source_pool&&p->key&&(!strncmp(p->key,"Player\\",7)||!strncmp(p->key,"Player/",7))&&
       g->owns_hero_source_pool(g->hero_ctx,p,v->generation))known=true;
+  if(g->loose_particle_ctx&&g->owns_loose_particle_source_pool&&g->owns_loose_particle_source_pool(g->loose_particle_ctx,p,v->generation))known=true;
   if(!known||!marvel_original_global_pool_runtime_owns(r->global,p,v->generation))return false;
  }
  return true;

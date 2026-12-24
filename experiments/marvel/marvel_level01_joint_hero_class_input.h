@@ -7,6 +7,7 @@
 #include "marvel_original_global_pool_runtime.h"
 #include "marvel_level01_class_basic_owner.h"
 #include "marvel_level01_class_renderer_lease.h"
+#include "marvel_source_identity_time.h"
 typedef struct MarvelClassHeroPeerGuidOps MarvelClassHeroPeerGuidOps;
 typedef struct MarvelLevel01JointHeroAttachReceipt {
     MarvelStage01BodyOwner *assets;
@@ -29,6 +30,14 @@ typedef struct {
     const MarvelStage01ClassBatchExtra *extra;
     bool (*prepare_actual_renderer)(void*,MarvelStage01ClassLocalScope*,MarvelLevel01ClassRendererLease*);
     bool (*prepare_actual_classes)(void*,MarvelStage01ClassLocalScope*,MarvelOriginalGlobalPoolRuntime*);
+    /* Additional actual source custom animation receiver and loose global
+     * pools. The same scoped GUID owner is used for all source births;
+     * callbacks must verify actual native members and source identity. */
+    bool (*prepare_actual_dynamic)(void*,MarvelStage01ClassLocalScope*,MarvelOriginalGlobalPoolRuntime*,MarvelSourceNewGuidOwner*);
+    bool (*verify_actual_dynamic)(void*,const MarvelStage01ClassLocalScope*,size_t *additional_members,size_t *additional_message18_links);
+    bool (*read_actual_dynamic_guid)(void*,MarvelCookedGuid,bool*);
+    bool (*animation_can)(void*,const MarvelStage01CommonRuntimeActor*,const Animator*,const AnimSet*,uint32_t,int32_t,const char*);
+    bool (*animation_deliver)(void*,MarvelStage01CommonRuntimeActor*,const Animator*,const AnimSet*,uint32_t,int32_t,const char*);
     /* Real physical Basic owner prepared by the same source transaction.
      * Optional actual CP cast provider, before any selected Construct. */
     bool (*prepare_actual_cinematics)(void*,MarvelStage01ClassLocalScope*,MarvelLevel01ClassBasicOwner*);

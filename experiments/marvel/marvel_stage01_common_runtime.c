@@ -372,10 +372,16 @@ static bool blink(void*u,float*v){MarvelStage01CommonRuntimeActor*e=u;*v=e->runt
 static bool hop(void*u,float*v){MarvelStage01CommonRuntimeActor*e=u;*v=e->runtime->settings.hop_max;return true;}
 static bool floor_at(void*u,const MarvelStage01NativeCommonActor*a,Vec3 p,float*v)
 {
-    MarvelCommonContext cx;
-    if(!owns_actor(u,a)||!src_context(u,&cx)||!cx.active_scene||!cx.active_scene->map)return false;
-    uint16_t flags;*v=(float)physicsHeightAt(cx.active_scene->map,p.x,p.y,&flags);
-    return true;
+    MarvelStage01CommonRuntimeActor*e=u;MarvelCommonContext cx;
+    if(!v||!owns_actor(u,a)||!src_context(u,&cx)||!cx.active_scene||!cx.active_scene->map||!e->runtime->room)return false;
+    /* Original Playfield.GetHeightAtPos exact source coordinate rule;
+     * stock physicsHeightAt differs by one logical Y row. Use same
+     * actual admitted Stage/Scene terrain receipt verified against all
+     * original source cells, not the stock map projection. */
+    const MarvelTstgFloorView*floor=&e->runtime->room->prepared.floor;
+    MarvelTstgFloorSample sample;
+    if(e->runtime->room->prepared.native_scene!=cx.active_scene||floor->map!=cx.active_scene->map||!marvel_tstg_world_floor(floor,p.x,p.y,&sample))return false;
+    *v=(float)sample.height;return true;
 }
 static bool add_component(void*u,MarvelStage01NativeCommonActor*a,Animator*n)
 {

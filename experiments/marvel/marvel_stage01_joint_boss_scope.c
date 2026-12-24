@@ -47,10 +47,22 @@ static bool set_audio(void*u,const char*key,float value)
     return o&&o->audio&&o->audio->set_original_audio_parameter&&key&&
        !strcmp(key,"BossEnraged")&&value==0.f&&o->boss.audio_write_in_flight&&o->audio->set_original_audio_parameter(o->audio->ctx,&o->boss,key,value);
 }
+static bool visit(void*u,MarvelStage01SubtypeActor*s,MarvelStage01SubtypeVisit v,float dt)
+{
+    MarvelStage01JointBossScope*o=u;
+    if(s&&s->type==MARVEL_COOKED_STAGE_BEETLE)return marvel_stage01_boss_eager_visit(&o->boss,s,v,dt);
+    return o&&o->extension_services&&o->extension_services->visit&&o->extension_services->visit(o->extension_services->ctx,s,v,dt);
+}
+static bool class_bool(void*u,const MarvelStage01SubtypeActor*s,MarvelStage01CommonBool k,bool*out)
+{MarvelStage01JointBossScope*o=u;return o&&o->extension_services&&o->extension_services->read_class_bool&&o->extension_services->read_class_bool(o->extension_services->ctx,s,k,out);}
+static bool special(void*u,MarvelStage01SubtypeActor*s,MarvelStage01CommonVisit v,float dt,bool flag)
+{MarvelStage01JointBossScope*o=u;return o&&o->extension_services&&o->extension_services->special&&o->extension_services->special(o->extension_services->ctx,s,v,dt,flag);}
+static bool send_registry(void*u,MarvelStage01SubtypeActor*s,SceneObject*b,int32_t id)
+{MarvelStage01JointBossScope*o=u;return o&&o->extension_services&&o->extension_services->send_registry_message&&o->extension_services->send_registry_message(o->extension_services->ctx,s,b,id);}
 static bool prepare_actual(void*u,MarvelStage01ClassLocalScope*s,MarvelOriginalGlobalPoolRuntime*p)
 {
     MarvelStage01JointBossScope*o=u;
-    if(!o||!o->prepared||o->scope||!s||!s->prepared||s->expected_class_count!=128+o->additional_classes||
+    if(!o||!o->prepared||o->scope||!s||!s->prepared||s->expected_class_count!=121+o->authored_count+o->additional_classes||
        s->proof->plan.catalog!=o->visual->catalog||!p||!o->serial||*o->serial==UINT64_MAX)return fail(o);
     o->scope=s;o->pools=p;
     if(!marvel_stage01_class_empty_players_prepare(&o->players,s,o->characters,o->player_ops,o->serial))return fail(o);
@@ -59,14 +71,19 @@ static bool prepare_actual(void*u,MarvelStage01ClassLocalScope*s,MarvelOriginalG
     o->reset_ops=(MarvelStage01EnemyResetOps){o,rng,authority,pit};
     o->boss_ops=(MarvelStage01BossEagerOps){o,rng,authority,player_count,active,set_audio};
     o->instance_hooks=(MarvelStage01InstancePoolRuntimeHooks){.ctx=o,.external_guid_exists=external_guid,.fault=fault};
-    o->remaining=(MarvelStage01EagerRemainingServices){.ctx=&o->boss,.visit=marvel_stage01_boss_eager_visit};
+    const MarvelStage01LiveSpawnerOps*spawners=NULL;const MarvelStage01LivePickupOps*pickups=NULL;
+    if(o->extension&&(!o->extension->prepare||!o->extension->bind||
+       !o->extension->prepare(o->extension->ctx,s,&o->players,o->serial,&spawners,&pickups,&o->extension_services)||
+       !o->extension_services||!spawners||!pickups))return fail(o);
+    o->remaining=(MarvelStage01EagerRemainingServices){.ctx=o,.visit=visit,.read_class_bool=class_bool,.special=special,.send_registry_message=send_registry};
     if(!marvel_stage01_instance_pool_runtime_prepare_services(&o->instances,p,s->common,&s->registry,&o->eager.instances,
           o->instance_bindings,6,&o->instance_hooks,o->serial))return fail(o);
     const uint64_t generation=a->source_generation,owner=++*o->serial;
     if(!marvel_stage01_eager_session_prepare(&o->eager,s->common,&s->registry,a,c->particles,generation,owner,
-       o->sequence->decoded,o,source_sequence,&o->reset_ops,NULL,NULL,NULL,&o->instances.services,&o->remaining,o->mask,7,o->serial)||
+       o->sequence->decoded,o,source_sequence,&o->reset_ops,NULL,spawners,pickups,&o->instances.services,&o->remaining,o->mask,o->authored_count,o->serial)||
        !marvel_stage01_instance_pool_runtime_bind_prepared(&o->instances,&o->eager.instance_registry)||
-       !marvel_stage01_boss_eager_prepare(&o->boss,&o->eager,&o->boss_ops))return fail(o);
+       !marvel_stage01_boss_eager_prepare(&o->boss,&o->eager,&o->boss_ops)||
+       (o->extension&&!o->extension->bind(o->extension->ctx,&o->eager)))return fail(o);
     o->eager.instances.progress=o->progress;
     return true;
 }
@@ -100,7 +117,7 @@ static bool finish(void*u,MarvelStage01ClassLocalScope*s)
              !marvel_stage01_live_character_pool_matches(b->actor))return fail(o);
           ++o->clone_verified;
        }}
-    o->finished=o->authored_verified==7&&o->clone_verified==100;
+    o->finished=o->authored_verified==o->authored_count&&o->clone_verified==100;
     return o->finished;
 }
 bool marvel_stage01_joint_boss_scope_prepare(MarvelStage01JointBossScope*o,const MarvelLevel01VisualPackage*v,
@@ -116,7 +133,7 @@ bool marvel_stage01_joint_boss_scope_prepare(MarvelStage01JointBossScope*o,const
        if(ordinal==28){o->mask[i]=true;++n;continue;}
        for(size_t j=0;j<6;++j)if(ordinal==plan[j].source_ordinal){o->mask[i]=true;++n;break;}}
     if(n!=7)return fail(o);
-    o->visual=v;o->sequence=p;o->characters=characters;o->player_ops=player_ops;o->audio=audio;o->serial=serial;
+    o->authored_count=n;o->visual=v;o->sequence=p;o->characters=characters;o->player_ops=player_ops;o->audio=audio;o->serial=serial;
     o->extra=(MarvelStage01ClassBatchExtra){.ctx=o,.include_emitted=o->mask,.included_count=7,
       .construct=construct,.owns_shell=shell,.owns_init_context=owns_init,.original_init=init,.verify_init=verify_init,
       .original_reset=reset,.verify_reset=verify_reset};

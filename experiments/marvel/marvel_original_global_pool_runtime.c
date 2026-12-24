@@ -27,6 +27,7 @@ static bool class_pool(void*u,const ScenePool*p,uint64_t gen){
  if(p->key&&!strncmp(p->key,"SceneInstance:",14))return r->owns_instance_source_pool&&r->owns_instance_source_pool(r->instance_ctx,p,gen);
  if(p->key&&(!strncmp(p->key,"Player\\",7)||!strncmp(p->key,"Player/",7))&&r->hero_ctx)
   return r->owns_hero_source_pool&&r->owns_hero_source_pool(r->hero_ctx,p,gen);
+ if(r->loose_particle_ctx&&r->owns_loose_particle_source_pool&&r->owns_loose_particle_source_pool(r->loose_particle_ctx,p,gen))return true;
  return r->owns_other_source_pool&&r->owns_other_source_pool(r->source_ctx,p,gen);
 }
 bool marvel_original_global_pool_runtime_prepare(MarvelOriginalGlobalPoolRuntime*r,MarvelAttackFXRuntime*a,MarvelParticleRuntimeOwner*b,uint64_t gen,void*u,bool(*current)(void*,uint64_t*),bool(*other)(void*,const ScenePool*,uint64_t)){
@@ -47,6 +48,11 @@ bool marvel_original_global_pool_runtime_attach_instances(MarvelOriginalGlobalPo
 bool marvel_original_global_pool_runtime_attach_heroes(MarvelOriginalGlobalPoolRuntime*r,void*u,bool(*owns)(void*,const ScenePool*,uint64_t)){
  if(!r||!r->prepared||r->hero_ctx||!u||!owns)return false;
  r->hero_ctx=u;r->owns_hero_source_pool=owns;return true;
+}
+bool marvel_original_global_pool_runtime_attach_loose_particles(MarvelOriginalGlobalPoolRuntime*r,void*u,
+ bool(*owns)(void*,const ScenePool*,uint64_t),bool(*guid)(void*,MarvelCookedGuid,bool*)){
+ if(!r||!r->prepared||r->loose_particle_ctx||!u||!owns||!guid)return false;
+ r->loose_particle_ctx=u;r->owns_loose_particle_source_pool=owns;r->read_loose_particle_guid=guid;return true;
 }
 bool marvel_original_global_pool_runtime_register_mode(void*u,ScenePool*p,uint64_t gen,bool persistent){MarvelOriginalGlobalPoolRuntime*r=u;return r&&marvel_original_global_pool_register_mode(&r->dictionary,p,gen,persistent);}
 bool marvel_original_global_pool_runtime_begin(void*u){MarvelOriginalGlobalPoolRuntime*r=u;return r&&marvel_original_global_pool_begin(&r->dictionary);}

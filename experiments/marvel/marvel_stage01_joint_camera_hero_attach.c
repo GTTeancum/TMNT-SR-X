@@ -2,6 +2,7 @@
 #include "marvel_stage01_class_scope_cutscene_query.h"
 #include <stddef.h>
 _Static_assert(offsetof(MarvelStage01JointCameraHeroAttach,scope)==0,"same actual Mission source callback receiver");
+static void stage(MarvelStage01JointCameraHeroAttach*o,uint32_t v){if(o&&o->scope.joint.hero_progress)*o->scope.joint.hero_progress=v;}
 static bool fail(MarvelStage01JointCameraHeroAttach*o){if(o)o->failed=true;return false;}
 static bool actual_empty(void*u,const MarvelStage01ClassLocalScope*s,const MarvelSourcePlayerManager*m)
 {
@@ -22,24 +23,24 @@ static bool actual_global_pools(void*u,const MarvelStage01ClassLocalScope*s,cons
 }
 static bool actual_cinematic_scope(void*u,const MarvelStage01ClassLocalScope*s)
 {
-    MarvelStage01JointCameraHeroAttach*o=u;
+    MarvelStage01JointCameraHeroAttach*o=u;stage(o,0xa060);
     if(!o||!o->rebound||!o->scope.finished||o->scope.boss.scope!=s||o->scope.controllers_verified!=30||
        o->scope.cinematics.scope!=s||o->scope.runtime.scope!=s||o->scope.cinematics.explicit_subset||
        o->scope.cinematics.expected!=30||!marvel_stage01_class_cinematics_verify(&o->scope.cinematics))return false;
     size_t casts=0;
     for(size_t i=0;i<30;i++){
-        const MarvelStage01ClassCinematicEntry*e=o->scope.cinematics.entries+i;
+        stage(o,0xa100+(uint32_t)i);const MarvelStage01ClassCinematicEntry*e=o->scope.cinematics.entries+i;
         const MarvelStage01ClassCinematicRunState*r=o->scope.runtime.states+i;
         if(!e->initialized||!e->reset||!e->bridge.reset_done||e->bridge.failed||e->controller.state!=MARVEL_NY_CUT_PLAYER_IDLE||
-           !e->program||!e->program->initialized||e->program->begun||!e->program->exhausted||e->program->owner!=e->member||
+           !e->program||!e->program->initialized||e->program->begun||e->program->exhausted||e->program->owner!=e->member||
            e->controller.running||e->controller.authoredDriverFailed||r->entry!=e||r->failed||!r->bound||
            r->cast_count!=e->program->cast_count||r->fade.state||r->fade.force_intensity||
            r->fade.timer||r->fade.duration||casts>SIZE_MAX-r->cast_count)return false;
         casts+=r->cast_count;
     }
-    if(casts!=140)return false;
+    stage(o,0xa061);if(casts!=140)return false;
 #ifdef TMNX_MARVEL_CLASS_COMPLETE_CUTSCENE_QUERY
-    MarvelStage01ClassCinematicCompleteReceipt receipt={0};
+    stage(o,0xa062);MarvelStage01ClassCinematicCompleteReceipt receipt={0};
     return marvel_stage01_class_cinematic_runtime_verify_complete(&o->scope.runtime,&o->scope.cinematics,&receipt)&&
       receipt.exact_source_complete&&receipt.controllers==30&&receipt.casts==140&&receipt.player_empty==12&&
       receipt.game_object_resolved==127&&receipt.source_absent==1;
@@ -55,7 +56,7 @@ static bool peer(void*u,MarvelCookedGuid id,bool*out)
 }
 static bool owns_transition(void*u,const MarvelStage01BodyOwner*a,const MarvelSourcePlayerManager*old,const MarvelSourcePlayerManager*replacement)
 {
-    MarvelStage01JointCameraHeroAttach*o=u;MarvelStage01ClassLocalScope*s=o?o->scope.boss.scope:NULL;
+    MarvelStage01JointCameraHeroAttach*o=u;stage(o,0xa021);MarvelStage01ClassLocalScope*s=o?o->scope.boss.scope:NULL;
     if(!o||!s||!o->enabled||o->resolved||o->rebound||a!=o->prerequisite_owner||a!=&o->hero_inputs->assets||
        a->players!=old||old!=o->old_manager||old!=&o->hero_inputs->players||
        old->count||old->last_join||!actual_empty(o,s,replacement)||
@@ -64,20 +65,21 @@ static bool owns_transition(void*u,const MarvelStage01BodyOwner*a,const MarvelSo
     /* Actual same CommonRuntime source storage has no previously
      * materialized Hero, and old prerequisite source owner independently
      * proves no other native body/pool/batch/draw consumer. */
-    for(size_t i=0;i<s->common->common.capacity;i++)if(s->common->common.actors[i].hero)return false;
+    stage(o,0xa022);for(size_t i=0;i<s->common->common.capacity;i++)if(s->common->common.actors[i].hero)return false;
     return true;
 }
 static bool resolve(void*u,MarvelStage01ClassLocalScope*s,MarvelLevel01JointHeroAttachReceipt*out)
 {
-    MarvelStage01JointCameraHeroAttach*o=u;
+    MarvelStage01JointCameraHeroAttach*o=u;stage(o,0xa001);
     if(!o||!o->enabled||o->failed||o->resolved||!s||!out||!o->scope.finished||o->scope.boss.scope!=s||
        o->scope.boss.clone_verified!=100||o->scope.controllers_verified!=30||o->scope.blocks_verified!=16||
        !o->scope.camera.reset||!o->scope.boss.pools||!o->scope.boss.pools->prepared)return fail(o);
     MarvelStage01BodyOwner*a=&o->hero_inputs->assets;MarvelSourcePlayerManager*m=&o->scope.boss.players.manager;
-    if(!actual_empty(o,s,m)||!marvel_stage01_body_owner_rebind_empty_manager(a,m,o,owns_transition))return fail(o);
-    o->rebound=true;
+    stage(o,0xa010);if(!actual_empty(o,s,m))return fail(o);
+    stage(o,0xa020);if(!marvel_stage01_body_owner_rebind_empty_manager(a,m,o,owns_transition))return fail(o);
+    o->rebound=true;stage(o,0xa030);
     const MarvelStage01BodyOwnerSlot*slot=marvel_stage01_body_owner_find(a,o->hero_inputs->character_id,o->hero_inputs->template_id);
-    const MarvelClassHeroActualCameraOps*cam=marvel_stage01_class_camera_runtime_hero_ops(&o->scope.camera);
+    stage(o,0xa040);const MarvelClassHeroActualCameraOps*cam=marvel_stage01_class_camera_runtime_hero_ops(&o->scope.camera);
     if(!slot||!marvel_stage01_body_owner_owns(a,slot)||!cam||o->scope.cast_owners.players!=m||o->scope.cast_owners.body_assets)return fail(o);
     /* Bind same actual source BodyOwner to the already admitted CP30
      * original empty Manager. No CP source player selected by this. */
@@ -92,8 +94,8 @@ static bool resolve(void*u,MarvelStage01ClassLocalScope*s,MarvelLevel01JointHero
     *out=(MarvelLevel01JointHeroAttachReceipt){.assets=a,.canonical_character=o->hero_inputs->character_id,.actual_template=o->hero_inputs->template_id,
         .damage=o->damage,.process_generation=o->process_generation,.durable_allocation=o->allocation_serial,.durable_guid=o->guid_serial,
         .camera=cam,.peer_guids=&o->peers};
-    if(!actual_global_pools(o,s,o->peers.global_pools)||!actual_cinematic_scope(o,s))return fail(o);
-    o->resolved=true;return true;
+    stage(o,0xa050);if(!actual_global_pools(o,s,o->peers.global_pools)||!actual_cinematic_scope(o,s))return fail(o);
+    stage(o,0xa070);o->resolved=true;return true;
 }
 bool marvel_stage01_joint_camera_hero_attach_enable(MarvelStage01JointCameraHeroAttach*o,MarvelHeroClassInputs*h,
     const void*ctx,bool(*owns)(const void*,const MarvelHeroClassInputs*),MarvelOriginalDamageCounter*damage,uint64_t process,

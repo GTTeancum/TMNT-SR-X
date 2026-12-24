@@ -84,6 +84,10 @@ bool marvel_original_pcm_open_timeline_paused(MarvelOriginalPcmStream*,const Mar
  * is separately performed by tmnxAudioStartPCMGroup. */
 bool marvel_original_pcm_open_paused(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,const MarvelOriginalPcmOps*,
     int channel,uint32_t first,uint32_t end,float rate,float left,float right);
+/* Sole separate original loose user-owned video soundtrack route.
+ * Source event FSB APIs keep their strict canonical namespace. */
+bool marvel_original_pcm_open_video_paused(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,const MarvelOriginalPcmOps*,
+    int channel,float left,float right);
 bool marvel_original_pcm_update(MarvelOriginalPcmStream*);
 bool marvel_original_pcm_is_playing(const MarvelOriginalPcmStream*,bool*);
 /* Native callback DONE receipts: actual fully read source buffers and

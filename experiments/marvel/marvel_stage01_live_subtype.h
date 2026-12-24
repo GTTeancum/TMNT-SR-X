@@ -55,6 +55,7 @@ struct MarvelStage01SubtypeActor {
     float debug_text_offset_y,block_timer,next_attack_delay,switch_flying_timer,flying_recover_timer;
     float burn_recovery,burn_detonation,proximity_timer,seek_failure_timer,movement_cooldown_timer;
     SceneObject *npc_death_fx;
+    MarvelStage01LiveSpawner *source_spawner;
     bool npc_fall_in_hole_sound_played;
     bool grudge_reaction_active,burn_detonated,death_blink_started,
          rusher_first_attack,rusher_flipped,beam_starting,beam_recovering;

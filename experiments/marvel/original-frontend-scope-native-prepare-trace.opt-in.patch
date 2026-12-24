@@ -1,0 +1,329 @@
+--- a/experiments/marvel/marvel_stage01_frontend_scope_native_frame.c
++++ b/experiments/marvel/marvel_stage01_frontend_scope_native_frame.c
+@@ -1,4 +1,10 @@
+ #include "marvel_stage01_frontend_scope_native_frame.h"
++#ifdef MARVEL_FRONTEND_SCOPE_PREPARE_TRACE
++volatile uint32_t gMarvelFrontendScopePrepareTrace[8];
++#define TRACE(i,v) (gMarvelFrontendScopePrepareTrace[(i)]=(uint32_t)(v))
++#else
++#define TRACE(i,v) ((void)0)
++#endif
+ #include "render.h"
+ #include <math.h>
+ static bool fail(MarvelFrontendScopeNativeFrame*f){if(f)f->failed=true;return false;}
+@@ -36,32 +42,36 @@
+     MarvelFrontendScopeDiscOwner*d,MarvelFrontendScopeDataOwner*s,MarvelFrontendFontStreamOwner*fonts,
+     MarvelFrontendRawContentOwner*raw,MarvelNativeMenuTextureOwner*menu,const MarvelNativeControllerOwner*controller,uint64_t*serial){
+     if(!f||f->phase||f->ready||f->failed||!d||!s||!fonts||!serial)return fail(f);
+-    f->disc=d;f->source=s;f->fonts=fonts;f->phase=1;
++    f->disc=d;f->source=s;f->fonts=fonts;f->phase=1;TRACE(0,1);
+     if(!actual(f)||s->engine.logical_resolution[0]!=480.f||s->engine.logical_resolution[1]!=270.f)return fail(f);
++    TRACE(0,2);
+     f->content_ops=(MarvelFrontendDisplayContentOps){.ctx=f,.owns_cooked=owns,.read_scope_language=lang,.read_original_alpha_blend=alpha,
+         .read_button_keep_in_view=keep,.draw_actual_source_line=line};
+     if(!marvel_frontend_display_content_prepare(&f->content,&s->scope,&f->content_ops,d->generation,
+         s->engine_bytes,s->priorities,&d->locale,fonts,&d->animations,raw,menu,controller))return fail(f);
++    TRACE(0,3);
+     const MarvelFrontendScopeDisplayResources*r=marvel_frontend_display_content_resources(&f->content);
+-    if(!r||!marvel_frontend_scope_display_prepare(&f->display,r,&s->scope,s->character?s->panel_ptrs:NULL,
++    if(!r)return fail(f);TRACE(0,4);
++    if(!marvel_frontend_scope_display_prepare(&f->display,r,&s->scope,s->character?s->panel_ptrs:NULL,
+         s->character?&s->display_controller:NULL,s->character?&s->hero_grid:NULL,serial))return fail(f);
+-    f->phase=2;
++    TRACE(0,5);f->phase=2;
+     f->target=tmnxRenderOriginalTop((unsigned)s->engine.logical_resolution[0],(unsigned)s->engine.logical_resolution[1]);
+-    if(!f->target)return fail(f);f->phase=3;f->ready=true;return true;
++    if(!f->target)return fail(f);TRACE(0,6);f->phase=3;f->ready=true;return true;
+ }
+ bool marvel_frontend_scope_native_frame_draw(MarvelFrontendScopeNativeFrame*f,float dt){
+     if(!actual(f)||!f->ready||f->in_frame||!f->target||!isfinite(dt)||dt<0)return fail(f);
++    TRACE(0,7);
+     if(!marvel_frontend_scope_display_tick(&f->display,dt)||
+         !marvel_native_font_manager_frame_begin(&f->fonts->manager))return fail(f);
+     if(!C3D_FrameBegin(C3D_FRAME_SYNCDRAW)){
+         (void)marvel_native_font_manager_frame_end(&f->fonts->manager);return fail(f);
+     }
+-    f->in_frame=true;
++    TRACE(0,8);f->in_frame=true;
+     C2D_TargetClear(f->target,C2D_Color32(0,0,0,255));C2D_SceneBegin(f->target);
+     bool drawn=marvel_frontend_scope_display_draw(&f->display);
+     C3D_FrameEnd(0);f->in_frame=false;
+     if(!marvel_native_font_manager_frame_end(&f->fonts->manager)||!drawn)return fail(f);
+-    f->phase=4;
++    TRACE(0,9);f->phase=4;
+     const uint32_t*p=NULL;unsigned w=0,h=0;
+     if(!tmnxRenderOriginalTopPixels(f->target,&p,&w,&h)||!p||w!=480||h!=270)return fail(f);
+     uint32_t changed=0,hash=2166136261u;
+--- a/experiments/marvel/marvel_frontend_display_content_owner.c
++++ b/experiments/marvel/marvel_frontend_display_content_owner.c
+@@ -1,4 +1,10 @@
+ #include "marvel_frontend_display_content_owner.h"
++#ifdef MARVEL_FRONTEND_SCOPE_PREPARE_TRACE
++extern volatile uint32_t gMarvelFrontendScopePrepareTrace[8];
++#define TRACE(i,v) (gMarvelFrontendScopePrepareTrace[(i)]=(uint32_t)(v))
++#else
++#define TRACE(i,v) ((void)0)
++#endif
+ #include <string.h>
+ #include <math.h>
+ static bool equal(MarvelCookedBytes a,MarvelCookedBytes b){return a.data&&a.data==b.data&&a.size&&a.size==b.size;}
+@@ -62,28 +68,36 @@
+  const MarvelFrontendDisplayContentOps*ops,uint64_t gen,MarvelCookedBytes engine_bytes,MarvelCookedBytes pri,
+  const MarvelOriginalLocOwner*loc,MarvelFrontendFontStreamOwner*fonts,MarvelFrontendRetainedAnimOwner*anim,
+  MarvelFrontendRawContentOwner*raw,MarvelNativeMenuTextureOwner*menu,const MarvelNativeControllerOwner*controllers){
++ TRACE(1,1);
+  if(!o||o->ready||o->failed||!source_scope(s)||!ops||!ops->owns_cooked||!ops->read_original_alpha_blend||
+     !gen||!loc||!fonts||fonts->generation!=gen||!marvel_frontend_font_stream_live(fonts)||
+     !anim||!anim->ready||!anim->source||!anim->source->accepted_manifest||!pri.data||!pri.size||
+     !ops->owns_cooked(ops->ctx,"Global\\EngineSettings",engine_bytes,gen)||
+     !ops->owns_cooked(ops->ctx,"Global\\RenderPriorities",pri,gen))return false;
++ TRACE(1,2);
+  const bool character=marvel_cooked_string_equals(s->tree.typed->key,"Menu\\Project\\CharacterSelect");
+  if(!character&&!marvel_cooked_string_equals(s->tree.typed->key,"Menu\\Project\\MissionSelect"))return false;
++ TRACE(1,3);
+  if(character&&(!raw||!raw->ready||raw->failed||raw->generation!=gen||!menu||!menu->prepared||menu->generation!=gen||
+     !controllers||raw->controller!=controllers||raw->menu!=menu||!marvel_native_controller_live(controllers,&raw->content)||
+     !ops->read_button_keep_in_view))return false;
++ TRACE(1,4);
+  if(!character&&!ops->draw_actual_source_line)return false;
+  o->ops=ops;o->scope=s;o->font_stream=fonts;o->raw=raw;o->loc=loc;o->engine=engine_bytes;o->priorities=pri;o->generation=gen;o->character=character;
+  bool blend=false;
+- if(!marvel_cooked_boot_engine_ui_settings(engine_bytes,o->colors,64,&o->engine_ui)||
+-    !language(o,&o->language)||!ops->read_original_alpha_blend(ops->ctx,&blend)){o->failed=true;return false;}
++ if(!marvel_cooked_boot_engine_ui_settings(engine_bytes,o->colors,64,&o->engine_ui)){o->failed=true;return false;}
++ TRACE(1,5);
++ if(!language(o,&o->language)){o->failed=true;return false;}
++ TRACE(1,6);
++ if(!ops->read_original_alpha_blend(ops->ctx,&blend)){o->failed=true;return false;}
++ TRACE(1,7);
+  o->resources=(MarvelFrontendScopeDisplayResources){.ctx=o,.animations=anim,.original_priorities=pri,.owns_original_priorities=priorities,
+    .read_font=font,.read_localized=localized,.resolve_color=color,.menu_textures=menu,.texture_source=raw?&raw->content:NULL,
+    .controller=controllers,.controller_source=raw?&raw->content:NULL,.keep_source_button_in_view=keep,
+    .game_width=o->engine_ui.resolution[0],.game_height=o->engine_ui.resolution[1],
+    .button_text_offset={o->engine_ui.button_text_offset[0],o->engine_ui.button_text_offset[1]},.button_offset_y=o->engine_ui.button_offset[1],
+    .button_vertical_center=o->engine_ui.vertical_center,.source_button_settings_ready=true,.source_original_alpha_blend=blend,.draw_source_line=line};
+- o->ready=true;return true;
++ TRACE(1,8);o->ready=true;return true;
+ }
+ const MarvelFrontendScopeDisplayResources*marvel_frontend_display_content_resources(MarvelFrontendDisplayContentOwner*o){
+  int selected;
+--- a/experiments/marvel/marvel_stage01_frontend_scope_display.c
++++ b/experiments/marvel/marvel_stage01_frontend_scope_display.c
+@@ -1,4 +1,10 @@
+ #include "marvel_stage01_frontend_scope_display.h"
++#ifdef MARVEL_FRONTEND_SCOPE_PREPARE_TRACE
++extern volatile uint32_t gMarvelFrontendScopePrepareTrace[8];
++#define TRACE(i,v) (gMarvelFrontendScopePrepareTrace[(i)]=(uint32_t)(v))
++#else
++#define TRACE(i,v) ((void)0)
++#endif
+ #include <math.h>
+ #include <string.h>
+ #define T(x) "ParisSerializer." #x "ReadWriter"
+@@ -210,7 +216,9 @@
+ {(void)ctx;(void)n;(void)x;(void)y;return false;}
+ static bool slot(MarvelFrontendScopeDisplay*d,MarvelFrontendScopeDisplaySlot*s,MarvelFrontendRenderScope*v)
+ {
++    TRACE(4,1);
+     if(!source_scope(v))return false;
++    TRACE(4,2);
+     const MarvelFrontendScopeDisplayResources*r=d->resources;
+     s->owner=d;s->scope=v;
+     s->text_ops=(MarvelNativeFrontendTextOps){.ctx=s,.owns_control=owns_node,.read_font=font,.read_localized=localized,
+@@ -223,40 +231,50 @@
+        .prepare_clip=prepare_clip,.resolve_depth=depth,.draw_text=draw_text,.draw_ninepatch=absent_control,
+        .draw_selection=absent_control,.draw_submenu=draw_submenu,.tick_submenu=tick_submenu,.read_box_rgba=box,
+        .draw_render_step=render_step,.render_children_scope=children};
+-    if(!marvel_frontend_presenter_bind(&s->presenter,&v->tree,&s->presenter_ops)||
+-       !marvel_frontend_render_scope_apply(v,&s->presenter))return false;
+-    s->ready=true;return true;
++    TRACE(4,3);
++    if(!marvel_frontend_presenter_bind(&s->presenter,&v->tree,&s->presenter_ops))return false;
++    TRACE(4,4);
++    if(!marvel_frontend_render_scope_apply(v,&s->presenter))return false;
++    TRACE(4,5);s->ready=true;return true;
+ }
+ bool marvel_frontend_scope_display_prepare(MarvelFrontendScopeDisplay*d,const MarvelFrontendScopeDisplayResources*r,
+     MarvelFrontendRenderScope*root,MarvelFrontendRenderScope*const panels[4],MarvelSourceDefaultMenuVisual*v,
+     MarvelSourceHeroGridScope*g,uint64_t*serial)
+ {
++    TRACE(2,1);
+     if(!d||d->ready||d->failed||!r||!r->animations||!r->owns_original_priorities||!r->read_font||
+        !r->read_localized||r->game_width!=480.f||r->game_height!=270.f||!source_scope(root)||!serial)return fail(d);
+-    d->resources=r;d->default_visual=v;d->grid_scope=g;
++    TRACE(2,2);d->resources=r;d->default_visual=v;d->grid_scope=g;
+     const bool character=textis(root->tree.typed->key,"Menu\\Project\\CharacterSelect");
+     if(!character&&!textis(root->tree.typed->key,"Menu\\Project\\MissionSelect"))return fail(d);
+     if(character){
+         if(!panels||!v||!v->ready||v->failed||!g||!g->ready||g->failed||g->view!=root||!r->controller||
+            !r->controller_source||!r->menu_textures||!r->texture_source||!r->keep_source_button_in_view||
+            !r->source_button_settings_ready||root->source_max_players!=4)return fail(d);
+-        d->panel_count=4;
++        TRACE(2,3);d->panel_count=4;
+         d->markup=(MarvelOriginalActionMarkupOps){.ctx=d,.effective_action=effective,.owns_effective_action=owns_effective,
+             .button_flash=flash,.keep_in_view=keep};
+         for(unsigned i=0;i<4;++i){
+-            if(!panels[i]||panels[i]->panel_index!=i||!source_scope(panels[i])||
+-               !marvel_source_default_menu_visual_panel(v,panels[i])||!slot(d,d->panels+i,panels[i]))return fail(d);
++            TRACE(3,i);TRACE(2,4);
++            if(!panels[i]||panels[i]->panel_index!=i||!source_scope(panels[i]))return fail(d);
++            TRACE(2,5);
++            if(!marvel_source_default_menu_visual_panel(v,panels[i]))return fail(d);
++            TRACE(2,6);
++            if(!slot(d,d->panels+i,panels[i]))return fail(d);
+         }
+     }else if(panels||v||g||!r->draw_source_line)return fail(d);
++    TRACE(3,4);TRACE(2,7);
+     if(!slot(d,&d->root,root))return fail(d);
+     if(character){
++        TRACE(2,8);
+         if(!marvel_native_hero_grid_art_prepare(&d->grid_art,&d->root.presenter_ops,r->menu_textures,r->texture_source,d,grid_occurrence))return fail(d);
+         d->grid_ops=(MarvelNativeMenuArtOps){.ctx=d,.read_locked=locked,.read_recommended=recommended,
+             .create_grid_item=create_grid,.owns_grid_item=owns_grid,.set_control_position=not_position,.base_pressed=not_pressed};
++        TRACE(2,9);
+         if(!marvel_native_hero_grid_init(&d->grid,&root->tree,g->catalog,g->fresh_visual_save?g->fresh_visual_save->save.id:0,
+             serial,&d->grid_ops)||d->grid.count!=15)return fail(d);
+     }
+-    d->ready=true;return true;
++    TRACE(2,10);d->ready=true;return true;
+ }
+ bool marvel_frontend_scope_display_tick(MarvelFrontendScopeDisplay*d,float dt)
+ {
+--- a/experiments/marvel/marvel_stage01_native_frontend_presenter.c
++++ b/experiments/marvel/marvel_stage01_native_frontend_presenter.c
+@@ -1,4 +1,10 @@
+ #include "marvel_stage01_native_frontend_presenter.h"
++#ifdef MARVEL_FRONTEND_SCOPE_PREPARE_TRACE
++extern volatile uint32_t gMarvelFrontendScopePrepareTrace[8];
++#define TRACE(i,v) (gMarvelFrontendScopePrepareTrace[(i)]=(uint32_t)(v))
++#else
++#define TRACE(i,v) ((void)0)
++#endif
+ #include <math.h>
+ #include <string.h>
+ static bool fail(MarvelFrontendPresenter *p){if(p)p->failed=true;return false;}
+@@ -15,10 +21,14 @@
+ }
+ static bool select_clip(MarvelFrontendPresenter *p,MarvelFrontendPresentedControl *c,MarvelCookedBytes clip)
+ {
++    TRACE(6,30);
+     char name[128];
+     if(!cstring(clip,name,sizeof name)||!p->ops->owns_animation(p->ops->ctx,c->source_anim,&c->animation))return false;
+-    int i=animFind(c->animation.view,name);
+-    if(i<0||!animatorRequireMarvelClip(&c->animator,(unsigned)i))return false;
++    TRACE(6,31);int i=animFind(c->animation.view,name);
++    if(i<0)return false;
++    TRACE(6,32);
++    if(!animatorRequireMarvelClip(&c->animator,(unsigned)i))return false;
++    TRACE(6,33);
+     /* AnimatedObjectControl.PlayAnimation = CurrentAnimationName (not
+      * forced replay). Existing native source-correct index setter. */
+     animatorSetAnim(&c->animator,i);return !animatorMarvelMessageFault(&c->animator);
+@@ -26,16 +36,20 @@
+ static bool acquire(MarvelFrontendPresenter*p,MarvelFrontendPresentedControl*c,MarvelCookedBytes key,
+     MarvelCookedBytes texture,int32_t palette,MarvelCookedBytes clip)
+ {
+-    MarvelFrontendAnimLease lease={0};
+-    if(!key.size||!p->ops->acquire_animation(p->ops->ctx,key,texture,palette,&lease)||!lease.view||!lease.view->hdr||
+-        !lease.resource||!lease.lease||!lease.source_generation||
++    TRACE(6,20);MarvelFrontendAnimLease lease={0};
++    if(!key.size)return false;
++    TRACE(6,21);
++    if(!p->ops->acquire_animation(p->ops->ctx,key,texture,palette,&lease))return false;
++    TRACE(6,22);
++    if(!lease.view||!lease.view->hdr||!lease.resource||!lease.lease||!lease.source_generation||
+         !p->ops->owns_animation(p->ops->ctx,key,&lease))return false;
++    TRACE(6,23);
+     c->source_anim=key;c->animation=lease;c->animated=true;
+-    animatorInit(&c->animator,lease.view);
++    animatorInit(&c->animator,lease.view);TRACE(6,24);
+     if(p->ops->bind_animator&&!p->ops->bind_animator(p->ops->ctx,&lease,&c->animator))return false;
+     /* This scoped menu asset conversion is complete no-message v4 source
+      * (actual message-bearing bodies need real message owner). */
+-    if(clip.size)return select_clip(p,c,clip);
++    TRACE(6,25);if(clip.size)return select_clip(p,c,clip);
+     return c->animator.anim>=0&&animatorRequireMarvelClip(&c->animator,(unsigned)c->animator.anim);
+ }
+ bool marvel_frontend_presenter_bind(MarvelFrontendPresenter *p,MarvelNativeMenuTree *t,const MarvelFrontendPresenterOps *ops)
+@@ -45,7 +59,7 @@
+         !ops->draw_submenu||!ops->tick_submenu||!ops->read_box_rgba||!ops->draw_render_step||!ops->render_children_scope)return fail(p);
+     *p=(MarvelFrontendPresenter){.ops=ops,.tree=t};
+     for(size_t i=0;i<t->count;++i){
+-        const MarvelNativeMenuControl *n=t->node+i;
++        TRACE(5,i);TRACE(6,10);const MarvelNativeMenuControl *n=t->node+i;
+         MarvelFrontendPresentedControl *c=p->nodes+i;
+         c->node=n;c->ready=true;
+         if(!type(n,T(AnimatedObjectControl)))continue;
+@@ -54,12 +68,12 @@
+         if(!exact(a,MARVEL_FRONTEND_STRING)||!exact(v,MARVEL_FRONTEND_ANIMATION_TEXTURE)||!exact(palette,MARVEL_FRONTEND_I32)||
+             !exact(clip,MARVEL_FRONTEND_ANIMATION)||!exact(scale,MARVEL_FRONTEND_F32)||!exact(color,MARVEL_FRONTEND_RGBA)||
+             !exact(flip,MARVEL_FRONTEND_FLAG)||!isfinite(scale->value.f[0])||scale->value.f[0]<=0)return fail(p);
+-        c->scale=scale->value.f[0];c->color=rgba(color);c->flip=flip->value.flag;
++        TRACE(6,11);c->scale=scale->value.f[0];c->color=rgba(color);c->flip=flip->value.flag;
+         /* Source Reset #15146 applies StartAnim/texture/palette/color/flip.
+          * StartAnimFrame authored retained but not set in source Reset. */
+         if(!acquire(p,c,a->value.text,v->value.text,palette->value.i[0],clip->value.text))return fail(p);
+     }
+-    p->ready=true;return true;
++    TRACE(6,40);p->ready=true;return true;
+ }
+ static MarvelFrontendPresentedControl *control(MarvelFrontendPresenter*p,uint64_t id)
+ {
+@@ -72,7 +86,7 @@
+ bool marvel_frontend_presenter_change_animation(MarvelFrontendPresenter*p,uint64_t id,MarvelCookedBytes key,
+     MarvelCookedBytes texture,int32_t palette,MarvelCookedBytes clip)
+ {
+-    MarvelFrontendPresentedControl*c=control(p,id);if(!c)return fail(p);
++    MarvelFrontendPresentedControl*c=control(p,id);if(!c)return fail(p);TRACE(5,c->node->ordinal);
+     MarvelFrontendAnimLease old=c->animation;
+     if(!acquire(p,c,key,texture,palette,clip)||!p->ops->release_animation(p->ops->ctx,&old))return fail(p);
+     return true;
+--- a/experiments/marvel/marvel_stage01_native_hero_grid_art.c
++++ b/experiments/marvel/marvel_stage01_native_hero_grid_art.c
+@@ -1,4 +1,10 @@
+ #include "marvel_stage01_native_hero_grid_art.h"
++#ifdef MARVEL_FRONTEND_SCOPE_PREPARE_TRACE
++extern volatile uint32_t gMarvelFrontendScopePrepareTrace[8];
++#define TRACE(i,v) (gMarvelFrontendScopePrepareTrace[(i)]=(uint32_t)(v))
++#else
++#define TRACE(i,v) ((void)0)
++#endif
+ #include <math.h>
+ #include <string.h>
+ static MarvelCookedBytes key(const char*s){return(MarvelCookedBytes){(const uint8_t*)s,strlen(s)};}
+@@ -33,24 +39,31 @@
+ bool marvel_native_hero_grid_art_create(void*ctx,uint64_t zone,const MarvelNativeHeroGridItem*i,const char*a,const char*bg,const char*lock)
+ {
+     MarvelNativeHeroGridArtOwner*o=ctx;
++    TRACE(7,o?o->count*100+1:1);
+     if(!live(o)||!zone||!i||!i->item||!i->bg||!i->hero||!i->character||!a||strcmp(a,grid_key)||
+         !bg||strcmp(bg,i->recommended?"RecommendedShadow":"DropShadow")||i->locked!=(i->lock!=0)||
+         (i->locked?(!lock||strcmp(lock,"Menu\\Icons\\Locked")):lock!=NULL)||
+         !o->owns_actual_grid_occurrence(o->ctx,zone,i)||o->count>=MARVEL_SOURCE_MAX_CHARACTERS)return fail(o);
++    TRACE(7,o->count*100+2);
+     for(size_t j=0;j<o->count;++j)if(o->entries[j].item->item==i->item)return fail(o);
+     MarvelNativeHeroGridArtEntry*e=o->entries+o->count;
+     e->item=i;e->zone=zone;
+     /* Original ctor names BG clip DropShadow/RecommendedShadow, then
+      * animated hero named InternalName. On actual locked branch original
+      * changes hero animation to Locked, never chooses another hero clip. */
+-    if(!acquire(o,&e->bg,&e->bg_animator,key(bg))||
+-        !acquire(o,&e->hero,&e->hero_animator,i->character->internal_name))return fail(o);
++    TRACE(7,o->count*100+3);
++    if(!acquire(o,&e->bg,&e->bg_animator,key(bg)))return fail(o);
++    TRACE(7,o->count*100+4);
++    if(!acquire(o,&e->hero,&e->hero_animator,i->character->internal_name))return fail(o);
+     if(i->locked){
+-        if(!select_clip(o,&e->hero,&e->hero_animator,key("Locked"))||!marvel_native_menu_texture_load(o->textures,o->texture_source,key(lock),&e->lock)||
++        TRACE(7,o->count*100+5);
++        if(!select_clip(o,&e->hero,&e->hero_animator,key("Locked")))return fail(o);
++        TRACE(7,o->count*100+6);
++        if(!marvel_native_menu_texture_load(o->textures,o->texture_source,key(lock),&e->lock)||
+             !marvel_native_menu_texture_owns(o->textures,o->texture_source,e->lock))return fail(o);
+         e->lock_visible=false; /* source actual #2090 after MenuTextureControl.Init */
+     }
+-    e->ready=true;++o->count;return true;
++    TRACE(7,o->count*100+7);e->ready=true;++o->count;return true;
+ }
+ bool marvel_native_hero_grid_art_owns(void*ctx,const MarvelNativeHeroGridItem*i)
+ {

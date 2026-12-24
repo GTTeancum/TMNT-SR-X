@@ -186,6 +186,7 @@ static bool npc_recipient(MarvelStage01SubtypeActor *s,const char *name,bool pic
 }
 static bool setup_enemy_spawner(MarvelStage01SubtypeActor*s)
 {
+    s->source_spawner=NULL;
     const MarvelCookedRoleField*f=field(s,"Enemy","SpawnerHandle",MARVEL_ROLE_GUID,1);
     if(!f)return false;
     const MarvelCookedGuid id=f->value.guid[0];if(!memcmp(id.identity,(MarvelCookedGuid){0}.identity,16))return true;
@@ -200,7 +201,13 @@ static bool setup_enemy_spawner(MarvelStage01SubtypeActor*s)
     if(!actual)return false;
     if(a->type!=MARVEL_COOKED_STAGE_ANIMATED_SPAWNER)return actual->kind!=OBJ_MARVEL_ENEMY_SPAWNER;
     if(actual->kind!=OBJ_MARVEL_ENEMY_SPAWNER)return false;
-    return marvel_stage01_live_factory_setup_enemy_spawner(s->runtime->factory,s->actor);
+    if(!marvel_stage01_live_factory_setup_enemy_spawner(s->runtime->factory,s->actor))return false;
+    MarvelStage01LiveFactoryOwner*factory=s->runtime->factory;
+    for(size_t i=0;i<factory->spawner_count;++i)if(&factory->spawners[i].obj==actual){
+      MarvelStage01LiveSpawner*v=factory->spawners+i;
+      if(v->enemy!=s->actor||!marvel_stage01_live_spawner_matches(v,actual))return false;
+      s->source_spawner=v;return true;}
+    return false;
 }
 static bool after_reset(void *opaque,MarvelStage01LiveCharacter *a)
 {

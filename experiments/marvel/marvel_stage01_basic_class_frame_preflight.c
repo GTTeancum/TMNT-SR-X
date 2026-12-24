@@ -34,7 +34,7 @@ typedef struct {
     MarvelStage01ClassBatchExtra extra;MarvelStage01SoundOps sound;
     uint64_t native_serial,member_serial,thread,source_generation;
     volatile uint32_t newspaper_asset_stage;
-    size_t expected_classes,detached_source_clone_capacity;
+    size_t expected_classes,detached_source_clone_capacity,extra_dynamic,extra_dynamic_links;
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
     MarvelLevel01ClassRendererLease source_renderer;
     MarvelStage01ClassHeroSession hero;
@@ -71,6 +71,12 @@ static bool guid_exists(void*u,MarvelCookedGuid id,bool*out)
     Scope*s=u;if(!s||!out||!marvel_stage01_source_registry_guid_exists(&s->local.registry,id,out))return false;
     if(*out)return true;
     for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;i++)if(s->newspapers.spawn.members[i].identity&&guid_equal(id,s->newspapers.spawn.members[i].guid)){*out=true;return true;}
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(s->in->joint&&s->in->joint->read_actual_dynamic_guid){
+        if(!s->in->joint->read_actual_dynamic_guid(s->in->joint->ctx,id,out))return false;
+        if(*out)return true;
+    }
+#endif
     return !s->in->read_other_source_guid||s->in->read_other_source_guid(s->in->asset_ctx,id,out);
 }
 static bool sheet_file(void*u,const MarvelNativeArtifactManifest*m,const char*key)
@@ -333,10 +339,30 @@ static bool begin_reset(void*u,MarvelStage01ClassAdmissionProof*p)
     if(extra(s)&&extra(s)->begin_reset&&!extra(s)->begin_reset(extra(s)->ctx,p))return trouble(s,"actual extra source begin Reset");
 #endif
     return true;}
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+static bool common_animation_can(void*u,const MarvelStage01CommonRuntimeActor*e,const Animator*a,const AnimSet*origin,uint32_t kind,int32_t custom,const char*text)
+{
+    Scope*s=u;const MarvelLevel01JointHeroClassInput*j=s?s->in->joint:NULL;
+    return j&&j->animation_can&&j->animation_deliver&&e&&e->runtime==&s->common.common&&
+        j->animation_can(j->ctx,e,a,origin,kind,custom,text);
+}
+static bool common_animation_deliver(void*u,MarvelStage01CommonRuntimeActor*e,const Animator*a,const AnimSet*origin,uint32_t kind,int32_t custom,const char*text)
+{
+    Scope*s=u;const MarvelLevel01JointHeroClassInput*j=s?s->in->joint:NULL;
+    return common_animation_can(u,e,a,origin,kind,custom,text)&&j->animation_deliver(j->ctx,e,a,origin,kind,custom,text);
+}
+#endif
 static bool dynamic(void*u,const MarvelStage01ClassAdmissionProof*p,size_t*out)
 {
     Scope*s=u;size_t actual=0,spawned=0;
-    if(!marvel_stage01_class_local_scope_verify_dynamic(&s->local,p,&actual)||!marvel_stage01_newspaper_product_verify_spawn(&s->newspapers,&spawned)||actual!=1||spawned!=1)return trouble(s,"source dynamic Newspaper Spawn");
+    if(!marvel_stage01_class_local_scope_verify_dynamic(&s->local,p,&actual)||!marvel_stage01_newspaper_product_verify_spawn(&s->newspapers,&spawned)||spawned!=1)return trouble(s,"source dynamic Newspaper Spawn");
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(s->in->joint&&s->in->joint->verify_actual_dynamic&&
+       !s->in->joint->verify_actual_dynamic(s->in->joint->ctx,&s->local,&s->extra_dynamic,&s->extra_dynamic_links))
+        return trouble(s,"actual extra source dynamic Spawn");
+#endif
+    if(s->extra_dynamic>432u-s->expected_classes-1u||s->extra_dynamic_links>4095u||
+       actual!=spawned+s->extra_dynamic)return trouble(s,"actual dynamic native membership census");
     *out=actual;return true;
 }
 static bool sound_play(void*u,const MarvelStage01SoundTriggerSource*a,int channel)
@@ -408,6 +434,9 @@ static bool prepare(Scope*s)
            x->include_basic||x->include_particle||(!x->include_camera&&!x->include_camblocks&&!x->included_count)||
            (!!x->include_emitted!=!!x->included_count)||!j->prepare_actual_classes||!j->finish_actual_classes||
            (!j->lifecycle_only&&!j->collect_actual_extra_draw)||
+           (!!j->animation_can!=!!j->animation_deliver)||
+           (j->prepare_actual_dynamic&&(!j->verify_actual_dynamic||!j->read_actual_dynamic_guid||!j->lifecycle_only))||
+           (!j->prepare_actual_dynamic&&(j->verify_actual_dynamic||j->read_actual_dynamic_guid||j->animation_can))||
            (j->draw_actual_camera_world&&(j->lifecycle_only||!x->include_camera))||
            (j->present_actual_camera_raw&&!j->draw_actual_camera_world)||
            (j->require_hero_pixels&&(!j->attach_hero||j->lifecycle_only))||
@@ -451,6 +480,10 @@ static bool prepare(Scope*s)
 #ifdef TMNX_MARVEL_STATIC_SOUND_ID
         ,.animation_sound_qualify=common_sound_id
 #endif
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+        ,.animation_can=i->joint&&i->joint->animation_can?common_animation_can:NULL
+        ,.animation_deliver=i->joint&&i->joint->animation_deliver?common_animation_deliver:NULL
+#endif
     };
     if(!marvel_stage01_product_common_prepare_class_only(&s->common,i->stage->source->visits[MARVEL_SOURCE_ENGINE].decoded,i->stage->source->visits[MARVEL_SOURCE_GAME].decoded,s,class_globals,&s->common_hooks,i->attack_fx,i->particles->owner,i->animations,s->extra_common_storage?s->extra_common_storage:s->common_storage,s->common_capacity,i->durable_serial,s->links,4096))return trouble(s,"actual common source class owner");
     if(!marvel_stage01_class_local_scope_prepare(&s->local,&s->proof,&s->common,s->registry_rows,432,s->expected_classes,i->durable_serial,s,static_texture))return trouble(s,"actual local Scene scope");
@@ -471,6 +504,11 @@ static bool prepare(Scope*s)
     s->guid=(MarvelSourceNewGuidOwner){s->local.token,i->durable_serial,s,guid_exists};
     if(!marvel_stage01_newspaper_product_prepare(&s->newspapers,&s->local.registry,&s->common,&s->pools,&s->guid,i->animations,i->newspaper_actor,i->newspaper_project,s->source_generation,i->durable_serial,i->asset_ctx,i->owns_newspaper_asset,&s->local,marvel_stage01_class_local_scope_visible_rect))return trouble(s,"original Newspaper product owner");
     s->newspapers.spawn.particles.guest_progress=i->newspaper_progress?i->newspaper_progress:&s->newspaper_asset_stage;
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(i->joint&&i->joint->prepare_actual_dynamic&&
+       !i->joint->prepare_actual_dynamic(i->joint->ctx,&s->local,&s->pools,&s->guid))
+        return trouble(s,"actual extra original dynamic source owner");
+#endif
     if(!native_materials(s))return trouble(s,"actual native palette/Blob/sheeter resource receipt");
     s->draw_ops=(MarvelLevel01ClassDrawReceiptOps){s,stage_sheet,join};
     s->basic_ops=(MarvelLevel01ClassBasicOps){.ctx=s,.actual_views=actual_views,.owns_actual_views=owns_views,.owns_actual_source_rng=owns_rng,.qualify_actual_sound=basic_sound_id,.owns_source_shadow_posttick=shadow_post};
@@ -507,10 +545,10 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
     out->initialized=s->batch.initialized;out->reset=s->batch.reset;out->dynamic=s->batch.dynamic;
     out->source_random_draws=(uint32_t)s->rng.draws;out->basic_random_draws=(uint32_t)s->rng.basic_reset_draws;
     if(!complete||s->unexpected_contact||s->batch.basics!=60||s->basic.inits!=60||s->basic.resets!=60||s->rng.basic_reset_draws!=59||
-       s->batch.constructed!=s->expected_classes||s->batch.initialized!=s->expected_classes||s->batch.reset!=s->expected_classes||s->batch.dynamic!=1||s->scene.objectCount!=(int)s->expected_classes+1||s->rng.failed)goto fail;
+       s->batch.constructed!=s->expected_classes||s->batch.initialized!=s->expected_classes||s->batch.reset!=s->expected_classes||s->batch.dynamic!=1+s->extra_dynamic||s->scene.objectCount!=(int)(s->expected_classes+1+s->extra_dynamic)||s->rng.failed)goto fail;
     for(size_t j=0;j<MARVEL_NEWSPAPER_POOL_SIZE;j++)if(s->newspapers.spawn.members[j].identity)out->newspaper_pool_members++;
     for(size_t j=0;j<s->common.link_count;j++)if(s->common.links[j].message==18&&!s->common.links[j].actor)out->source_message18_links++;
-    if(out->newspaper_pool_members!=5||out->source_message18_links!=1)goto fail;
+    if(out->newspaper_pool_members!=5||out->source_message18_links!=1+s->extra_dynamic_links)goto fail;
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
     if(i->joint&&i->joint->post_reset_actual_classes&&
        !i->joint->post_reset_actual_classes(i->joint->ctx,&s->local)){
@@ -546,7 +584,7 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
             if(!receipt.peer_guids)
                 attached=marvel_stage01_class_hero_session_run(&s->hero,&s->local,receipt.assets,receipt.canonical_character,receipt.actual_template,
                     receipt.damage,receipt.process_generation,receipt.camera,receipt.durable_allocation,receipt.durable_guid);
-            if(!attached||s->scene.objectCount!=(int)s->expected_classes+2){
+            if(!attached||s->scene.objectCount!=(int)(s->expected_classes+2+s->extra_dynamic)){
                 trouble(s,s->hero.failure[0]?s->hero.failure:"actual joint source hero SpawnObject");goto fail;
             }
             out->hero_initialized=s->hero.actual_initialized;out->joint_hero_attached=s->hero.spawn.complete;

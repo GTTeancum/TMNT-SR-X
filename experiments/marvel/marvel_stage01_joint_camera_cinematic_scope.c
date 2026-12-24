@@ -146,3 +146,28 @@ bool marvel_stage01_joint_camera_cinematic_scope_prepare(MarvelStage01JointCamer
        .prepare_actual_cinematics=prepare_cinematics,.prepare_actual_renderer=prepare_renderer,.post_reset_actual_classes=verify_before_loading_exit,.finish_actual_classes=finish};
     o->prepared=true;return true;
 }
+
+bool marvel_stage01_joint_camera_expand_eager(MarvelStage01JointCameraCinematicScope*o,const bool mask[412],size_t count,const MarvelStage01JointBossAdditional*x)
+{
+    if(!o||!o->prepared||o->failed||o->boss.scope||!mask||!x||!x->prepare||!x->bind||count<7||count>244)return false;
+    const MarvelStage01TypedCatalog*c=o->boss.visual->catalog;
+    size_t n=0,cp=0;
+    for(size_t i=0;i<412;++i){
+      const MarvelStage01TypedActor*a=c->objects+o->boss.visual->receipts.profile.joins[i].source_ordinal;
+      if(o->boss.mask[i]&&!mask[i])return fail(o);
+      if(mask[i]){
+        switch(a->type){
+        case MARVEL_COOKED_STAGE_ENEMY:case MARVEL_COOKED_STAGE_ENEMY_RUSHER:case MARVEL_COOKED_STAGE_TROOPER_SHIELD:case MARVEL_COOKED_STAGE_BEETLE:
+        case MARVEL_COOKED_STAGE_BREAKABLE:case MARVEL_COOKED_STAGE_CUBE_BREAKABLE:
+        case MARVEL_COOKED_STAGE_HEALTH_PICKUP:case MARVEL_COOKED_STAGE_ENERGY_PICKUP:case MARVEL_COOKED_STAGE_CUBE_PICKUP:
+        case MARVEL_COOKED_STAGE_ANIMATED_SPAWNER:break;
+        default:return fail(o);}
+        ++n;
+      }else if(a->type==MARVEL_COOKED_STAGE_CUTSCENE_PLAYER)++cp;
+    }
+    if(n!=count||cp!=30)return fail(o);
+    memcpy(o->boss.mask,mask,sizeof o->boss.mask);o->boss.authored_count=count;o->boss.extension=x;
+    o->boss.extra.included_count=count;
+    for(size_t i=0;i<412;++i)o->mask[i]=mask[i]||c->objects[o->boss.visual->receipts.profile.joins[i].source_ordinal].type==MARVEL_COOKED_STAGE_CUTSCENE_PLAYER;
+    o->extra.included_count=count+30;return true;
+}

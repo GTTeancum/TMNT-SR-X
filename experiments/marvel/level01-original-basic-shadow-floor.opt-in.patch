@@ -1,0 +1,47 @@
+--- a/source/fx.h
++++ b/source/fx.h
+@@ -38,6 +38,7 @@
+ 
+ // BasicAnimatedGameObject: a stage decoration or cutscene puppet playing its animation in place. The stage draws
+ // it; this keeps its animation running in the scene for its animation events (SpawnFX) and random start frame.
++#define TMNX_MARVEL_ORIGINAL_BASIC_SHADOW_FLOOR 1
+ typedef struct BasicAnim {
+ 	SceneObject         obj;
+ 	const LvlBasicAnim* data;
+@@ -57,6 +58,8 @@
+ 	uint32_t marvelBlobClip, marvelBlobFrame;
+ 	Vec3 marvelShadowPosition;
+ 	float marvelShadowFloor;
++	void* marvelShadowFloorOwner;
++	bool (*marvelReadOriginalShadowFloor)(void*,const Scene*,const struct BasicAnim*,float*);
+ 	// CutsceneTenderizer (data->cutsceneTenderizer): it's been on screen, how long it's been off it since, its dust
+ 	bool                hasAppeared;
+ 	float               timeOutsideScreen;
+--- a/source/fx.c
++++ b/source/fx.c
+@@ -613,7 +613,7 @@
+ static void basicAnimAddMessageLinks(SceneObject* o, Scene* s) { fadeRelink(&((BasicAnim*)o)->fade, o, s); }
+ 
+ // Actual original BasicShadowAnimatedGameObject.PostTick: floor query is corner/optional-center
+-// maximum with strict greater tie, as physicsFindFloor does; use authored override when > -1.
++// maximum with strict source terrain indexing; use authored override when > -1.
+ // ShadowRenderer.PostTick captures current XY; original position setter updates Z immediately.
+ static void basicAnimMarvelPostTick(SceneObject* o, Scene* s, float dt)
+ {
+@@ -625,9 +625,13 @@
+ 	if (b->data->shadowFloorHeightOverride>-1)
+ 		b->marvelShadowFloor=b->data->shadowFloorHeightOverride;
+ 	else {
+-		const Rect* z=&b->data->shadowDetectionZone;
+-		uint16_t flags;bool empty;
+-		b->marvelShadowFloor=physicsFindFloor(s->map,(BodyBox){z->x,z->y,z->w,z->h},o->pos.x,o->pos.y,&flags,&empty);
++		/* Original room-specific world-to-height tile conversion is NOT
++		 * stock physicsFindFloor. Only the actual retained source floor
++		 * owner may qualify this reached original rectangle query. */
++		if(!b->marvelReadOriginalShadowFloor||
++		   !b->marvelReadOriginalShadowFloor(b->marvelShadowFloorOwner,s,b,&b->marvelShadowFloor)){
++			b->marvelVisualFault=true;return;
++		}
+ 	}
+ 	b->marvelShadowPosition=o->pos;
+ 	b->marvelShadowCurrent=isfinite(b->marvelShadowFloor)&&isfinite(o->pos.x)&&isfinite(o->pos.y)&&isfinite(o->pos.z);

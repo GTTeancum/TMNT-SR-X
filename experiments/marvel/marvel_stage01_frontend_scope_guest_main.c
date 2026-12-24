@@ -43,6 +43,9 @@ static MarvelNativeMenuTextureOwner *menu;
 static MarvelNativeControllerOwner *controller;
 static MarvelFrontendScopeNativeFrame *frame;
 static uint64_t serial;
+#ifdef MARVEL_FRONTEND_SCOPE_PREPARE_TRACE
+extern volatile uint32_t gMarvelFrontendScopePrepareTrace[8];
+#endif
 static bool manifest(const char*path,const char*sha,MarvelCookedBytes*out){
     if(!path||!sha||strlen(sha)!=64||!out)return false;
     uint8_t expected[32],actual[32];
@@ -65,6 +68,9 @@ static bool ui(uint64_t generation){
     free((void*)c.data);free((void*)m.data);return ok;
 }
 static void report(void){
+#ifdef MARVEL_FRONTEND_SCOPE_PREPARE_TRACE
+    for(unsigned i=0;i<8;++i)marvel_smoke_record[64+i]=gMarvelFrontendScopePrepareTrace[i];
+#endif
     if(disc){
         marvel_smoke_record[4]=disc->phase;marvel_smoke_record[5]=(uint32_t)disc->count;
         marvel_smoke_record[6]=(uint32_t)disc->loaded_animations;marvel_smoke_record[7]=(uint32_t)disc->loaded_localizations;

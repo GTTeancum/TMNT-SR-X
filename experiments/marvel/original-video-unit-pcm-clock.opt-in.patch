@@ -1,0 +1,49 @@
+--- a/xbox/sound/ndsp_xbox.h
++++ b/xbox/sound/ndsp_xbox.h
+@@ -27,3 +27,8 @@
+ 
+ /* Actual simultaneous source PCM group, all voices prequeued paused. */
+ bool tmnxAudioStartPCMGroup(const int *channels,size_t count,uint64_t *output_start_frame);
++
++#define TMNX_MARVEL_UNIT_PCM_OUTPUT_CLOCK 1
++/* Number of actual unit-rate non-polyphase PCM source frames rendered
++ * into native output since channel reset; not queued or decoder reads. */
++bool tmnxAudioReadUnitPCMProgress(int channel,uint64_t *frames,bool *playing);
+--- a/xbox/sound/ndsp_xbox.c
++++ b/xbox/sound/ndsp_xbox.c
+@@ -37,6 +37,7 @@
+     uint8_t tail, next, filter;
+     bool began, paused, poly, primed;
+     int mix_l, mix_r;
++    uint64_t unit_pcm_output_frames;
+ } Voice;
+ 
+ static Voice voice[CHANNELS];
+@@ -209,7 +210,12 @@
+         int l = 0, r = 0;
+         for (unsigned a = 0; a < used; a++) {
+             Voice *v = &voice[active[a]];
++            /* Unit-rate nonpoly PCM emits exactly one source sample per
++             * render_voice when available. A callback active-list can
++             * outlive its final buffer; never count subsequent silence. */
++            bool unit_pcm = v->pcm_channels && v->step==ONE && !v->poly && available(v);
+             int sr;int s = render_voice(v,&sr);
++            if(unit_pcm && v->unit_pcm_output_frames!=UINT64_MAX)++v->unit_pcm_output_frames;
+             l += (s * v->mix_l) >> 12;
+             r += (sr * v->mix_r) >> 12;
+         }
+@@ -396,6 +402,14 @@
+     if(ok){*output_start_frame=stats.frames;for(size_t i=0;i<count;i++)voice[channels[i]].paused=false;}
+     audio_unlock();return ok;
+ }
++bool tmnxAudioReadUnitPCMProgress(int ch,uint64_t *frames,bool *playing)
++{
++    if(ch<2||ch>=CHANNELS||!frames||!playing)return false;
++    audio_lock();Voice*v=&voice[ch];
++    bool ok=logical_live&&!v->paused&&v->pcm_channels>=1&&v->pcm_channels<=2&&v->step==ONE&&!v->poly;
++    if(ok){*frames=v->unit_pcm_output_frames;*playing=available(v);}
++    audio_unlock();return ok;
++}
+ bool ndspChnIsPlaying(int ch)
+ {
+     if (!good(ch)) return false;

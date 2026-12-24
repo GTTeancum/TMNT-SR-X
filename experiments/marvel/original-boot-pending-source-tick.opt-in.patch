@@ -1,0 +1,35 @@
+--- a/experiments/marvel/marvel_stage01_source_boot_frontend.c
++++ b/experiments/marvel/marvel_stage01_source_boot_frontend.c
+@@ -49,10 +49,16 @@
+     return (o->context_init(o->ctx,id)&&o->display_shader(o->ctx,id,false)&&load(v)&&o->fade_in(o->ctx,id,1.f))||lfail(v);
+ }
+ bool marvel_source_logo_tick(MarvelSourceLogoOwner*v,float dt){
+-    if(!logo_live(v)||v->transition_requested||!isfinite(dt)||dt<0)return lfail(v);
++    if(!logo_live(v)||!isfinite(dt)||dt<0)return lfail(v);
+     const MarvelSourceBootFrontendOps*o=v->ops;const MarvelSourceLogoInfo*l=marvel_source_original_logos+v->logo;
+     unsigned fade;
+     if(!o->context_tick(o->ctx,v->context,dt)||!o->read_context_fade(o->ctx,v->context,&fade))return lfail(v);
++    /* ContextManager still owns the current Logo during the original
++     * inter-context fading-out visits. The actual source Logo Tick only
++     * invokes base while FadeState is neither fully in nor fully out.
++     * At opaque transition the old source context must retire before its
++     * next subtype Tick. Never submit a second VideoContext request. */
++    if(v->transition_requested)return (fade!=0&&fade!=1)||lfail(v);
+     if(fade==0){
+         if(!v->started_sfx){
+             /* Even empty source SoundID is original call: actual audio
+@@ -119,9 +125,13 @@
+        (!state||o->video_stop(o->ctx,id))&&change(v,MARVEL_VIDEO_IDLE))||vfail(v);
+ }
+ bool marvel_source_opening_video_tick(MarvelSourceOpeningVideoOwner*v,float dt){
+-    if(!video_live(v)||v->transition_requested||!isfinite(dt)||dt<0)return vfail(v);
++    if(!video_live(v)||!isfinite(dt)||dt<0)return vfail(v);
+     const MarvelSourceBootFrontendOps*o=v->ops;
+     if(!o->context_tick(o->ctx,v->context,dt)||!o->video_fade_tick(o->ctx,v->context,dt))return vfail(v);
++    /* Original StateDone Tick is empty; if the registered old Video
++     * still owns this visit before immediate MainMenu entry, no repeat
++     * stop or repeated native transition. */
++    if(v->transition_requested)return v->phase==MARVEL_VIDEO_DONE||vfail(v);
+     switch(v->phase){
+     case MARVEL_VIDEO_IDLE:return change(v,MARVEL_VIDEO_PLAYING)||vfail(v);
+     case MARVEL_VIDEO_PLAYING:{
