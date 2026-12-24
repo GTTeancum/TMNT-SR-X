@@ -18,6 +18,11 @@ bool marvel_stage01_opening_video_proof_read(MarvelStage01OpeningVideoProofOwner
 bool marvel_stage01_opening_video_proof_verify_disc(MarvelStage01OpeningVideoProofOwner *);
 bool marvel_stage01_opening_video_proof_prepare_disc(MarvelStage01OpeningVideoProofOwner *,
     const char *manifest_key,const uint8_t expected_manifest_sha[32],uint64_t source_generation);
+/* Authentic original native PCM file lease, called only at original
+ * VideoPlayer reached play via the actual source context. Wave stores a
+ * value copy of the proof; compare every source field and exact hash. */
+bool marvel_stage01_opening_video_proof_owns_audio(const MarvelStage01OpeningVideoProofOwner *,const MarvelOriginalPcmProof *);
+bool marvel_stage01_opening_video_proof_verify_audio(const MarvelStage01OpeningVideoProofOwner *,const MarvelOriginalPcmProof *,FILE *);
 /* Actual video source and decoder owner retired, no live context reference. */
 bool marvel_stage01_opening_video_proof_release(MarvelStage01OpeningVideoProofOwner *,
     void *authority,bool (*owns_retired)(void*,const MarvelStage01OpeningVideoProofOwner*));

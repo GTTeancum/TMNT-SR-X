@@ -31,12 +31,18 @@ static bool global_owner_live(const MarvelStage01BodyOwner*o,const MarvelNativeA
  /* All callers just acquired a through marvel_attack_fx_runtime_attack_owner,
   * which already performs actual live global/pool backing check. */
 }
-static bool get_globals(void*u,const MarvelStage01BodyInput*d,MarvelStage01BodyGlobals*out){
- MarvelStage01BodyOwnerSlot*s=u;if(!out||!owns_original(u,d))return false;
+/* Internal helpers are used only within one synchronous, bracketed
+ * complete-source ownership visit. The public callbacks still independently
+ * requalify the actual CharacterInfo/ActorTemplate source each time. */
+static bool get_globals_subject(MarvelStage01BodyOwnerSlot*s,const MarvelStage01BodyInput*d,MarvelStage01BodyGlobals*out){
+ if(!s||!out||d!=&s->input)return false;
  MarvelStage01BodyOwner*o=s->owner;const MarvelNativeAttackOwner*a=marvel_attack_fx_runtime_attack_owner(o->attack_fx);
  if(!global_owner_live(o,a))return false;
  *out=(MarvelStage01BodyGlobals){.game_settings_owner=o->generation,.special_hud_key=o->globals_special_hud,.effective_shadow_type=d->shadow_type?d->shadow_type:o->globals_shadow,.ordinary_non_editor=true};
  return true;
+}
+static bool get_globals(void*u,const MarvelStage01BodyInput*d,MarvelStage01BodyGlobals*out){
+ return owns_original(u,d)&&get_globals_subject(u,d,out);
 }
 static bool anim_proof(MarvelStage01BodyOwner*o,const MarvelStage01BodyNativeResourceView*v){
  if(!marvel_body_retained_anim_owns(o->animations,v))return false;
@@ -74,8 +80,8 @@ static bool named_live(MarvelStage01BodyOwnerSlot*s,size_t i){
     e.source_ordinal==n->source->source_ordinal&&e.source.authored_class==n->source->row.kind&&
     !memcmp(e.source.final_id.identity,n->source->row.id.identity,sizeof e.source.final_id.identity);
 }
-static bool native_proof(void*u,const MarvelStage01BodyNativeResourceView*v){
- MarvelStage01BodyOwnerSlot*s=u;if(!v||!owns_original(s,v->typed_input))return false;
+static bool native_proof_subject(MarvelStage01BodyOwnerSlot*s,const MarvelStage01BodyNativeResourceView*v){
+ if(!s||!v||v->typed_input!=&s->input)return false;
  MarvelStage01BodyOwner*o=s->owner;
  if(v->dependency.role==MARVEL_BODY_RES_GRAB_MENU||v->dependency.role==MARVEL_BODY_RES_GRAB_CONTROL){
   return marvel_grab_menu_runtime_owns_body_view(o->grab_menu,v)&&
@@ -89,13 +95,19 @@ static bool native_proof(void*u,const MarvelStage01BodyNativeResourceView*v){
  }
  return anim_proof(o,v);
 }
+static bool native_proof(void*u,const MarvelStage01BodyNativeResourceView*v){
+ return v&&owns_original(u,v->typed_input)&&native_proof_subject(u,v);
+}
 static bool complete(void*u,const MarvelStage01BodyInput*d,const MarvelStage01BodyGlobals*g,const MarvelStage01BodyDependency*deps,size_t count,uint64_t lease){
  MarvelStage01BodyOwnerSlot*s=u;MarvelStage01BodyGlobals current;
- if(!owns_original(s,d)||!get_globals(s,d,&current)||!g||!deps||!count||lease!=s->lease_id||
+ if(!owns_original(s,d)||!get_globals_subject(s,d,&current)||!g||!deps||!count||lease!=s->lease_id||
     g->game_settings_owner!=current.game_settings_owner||g->effective_shadow_type!=current.effective_shadow_type||
     !eq(g->special_hud_key,current.special_hud_key))return false;
- for(size_t i=0;i<s->registry.count;i++){
-  const MarvelStage01BodyNativeResourceView*v=s->rows+i;if(!native_proof(s,v))return false;
+ const size_t rows=s->registry.count;
+ const uint64_t revision=s->registry.revision;
+ const MarvelSourcePlayerManager*players=s->owner->players;
+ for(size_t i=0;i<rows;i++){
+  const MarvelStage01BodyNativeResourceView*v=s->rows+i;if(!native_proof_subject(s,v))return false;
   bool present=false;
   for(size_t j=0;j<count;j++)if(v->dependency.role==deps[j].role&&v->dependency.resource==deps[j].resource&&
      v->dependency.retained_lease==deps[j].retained_lease&&v->dependency.parent_resource==deps[j].parent_resource&&
@@ -109,7 +121,11 @@ static bool complete(void*u,const MarvelStage01BodyInput*d,const MarvelStage01Bo
   if(!marvel_attack_fx_assets_read_resource(&s->owner->attack_fx->assets,d->regen_fx,&fx)||
      !marvel_attack_fx_assets_owns_resource(&s->owner->attack_fx->assets,&fx))return false;
  }
- return true;
+ /* No source/registry ownership memoization crosses this call. Every
+  * resource row was independently checked live; bracket the single
+  * canonical source visit and reject owner/revision mutation. */
+ return s->registry.count==rows&&s->registry.revision==revision&&
+    s->owner->players==players&&s->lease_id==lease&&owns_original(s,d);
 }
 static bool request_eq(const MarvelStage01BodySelectedRequest*a,const MarvelStage01BodySelectedRequest*b){
  return a->participant==b->participant&&a->hero_info==b->hero_info&&a->character_info==b->character_info&&

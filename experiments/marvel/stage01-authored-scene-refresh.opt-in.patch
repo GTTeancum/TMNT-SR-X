@@ -1,0 +1,37 @@
+--- a/experiments/marvel/marvel_stage01_class_local_scope.h
++++ b/experiments/marvel/marvel_stage01_class_local_scope.h
+@@ -19,6 +19,7 @@
+     const MarvelStage01TypedActor *camera_source;
+     uint64_t token;
+     size_t expected_class_count;
++    size_t authored_scene_refreshes,last_scene_refresh_ordinal,texture_scene_refreshes,last_texture_refresh_ordinal;
+     bool old_loading,entered_loading,init_active,reset_active,prepared,failed;
+ } MarvelStage01ClassLocalScope;
+ bool marvel_stage01_class_local_scope_prepare(MarvelStage01ClassLocalScope*,MarvelStage01ClassAdmissionProof*,
+--- a/experiments/marvel/marvel_stage01_native_class_batch.h
++++ b/experiments/marvel/marvel_stage01_native_class_batch.h
+@@ -39,6 +39,8 @@
+      * after all scoped shells, then before the reverse source Reset. */
+     bool (*begin_init)(void*,MarvelStage01ClassAdmissionProof*);
+     bool (*begin_reset)(void*,MarvelStage01ClassAdmissionProof*);
++    bool (*before_original_reset)(void*,const MarvelStage01ClassAdmissionProof*,SceneObject*);
++    bool (*after_original_reset)(void*,const MarvelStage01ClassAdmissionProof*);
+     /* Verify every actual dynamic source identity after Reset (e.g.
+      * Newspaper original custom Spawn), exactly count additional members. */
+     bool (*verify_dynamic)(void*,const MarvelStage01ClassAdmissionProof*,size_t*);
+--- a/experiments/marvel/marvel_stage01_native_class_batch.c
++++ b/experiments/marvel/marvel_stage01_native_class_batch.c
+@@ -175,11 +175,13 @@
+     for(size_t i=412;i>0;--i)if(b->actors[i-1]){
+         progress(b,MARVEL_CLASS_BATCH_RESET,i-1,false);
+         SceneObject*m=b->actors[i-1];
++        if(x&&x->before_original_reset&&!x->before_original_reset(x->ctx,p,m))return fail(b);
+         if(plain(b,m)){if(!m->vt||!m->vt->reset)return fail(b);m->vt->reset(m,p->room.scene);if(!verify_reset_plain(b,m))return fail(b);}
+         else if(!x->original_reset(x->ctx,p,m)||!x->verify_reset(x->ctx,p,m))return fail(b);
+         ++b->reset;
+         progress(b,MARVEL_CLASS_BATCH_RESET,i-1,true);
+     }
++    if(x&&x->after_original_reset&&!x->after_original_reset(x->ctx,p))return fail(b);
+     progress(b,MARVEL_CLASS_BATCH_VERIFY_DYNAMIC,SIZE_MAX,false);
+     if(x&&x->verify_dynamic&&!x->verify_dynamic(x->ctx,p,&b->dynamic))return fail(b);
+     progress(b,MARVEL_CLASS_BATCH_VERIFY_DYNAMIC,SIZE_MAX,true);

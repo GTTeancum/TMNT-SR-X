@@ -2,6 +2,9 @@
 #include "data.h"
 #include "marvel_level01_shared_material_owner.h"
 #include "marvel_stage01_instanced_group_pool.h"
+#ifdef MARVEL_AUTHORED_SCENE_REFRESH_BUILD
+#include "marvel_stage01_authored_scene_refresh.h"
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -352,9 +355,19 @@ static bool common_animation_deliver(void*u,MarvelStage01CommonRuntimeActor*e,co
     return common_animation_can(u,e,a,origin,kind,custom,text)&&j->animation_deliver(j->ctx,e,a,origin,kind,custom,text);
 }
 #endif
+#ifdef MARVEL_AUTHORED_SCENE_REFRESH_BUILD
+static bool before_original_reset(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
+{
+    Scope*s=u;return s&&marvel_stage01_class_local_scope_refresh_before_reset(&s->local,p,b)||
+       trouble(s,"actual source authored set_Scene before reverse Reset");
+}
+#endif
 static bool dynamic(void*u,const MarvelStage01ClassAdmissionProof*p,size_t*out)
 {
     Scope*s=u;size_t actual=0,spawned=0;
+#ifdef MARVEL_AUTHORED_SCENE_REFRESH_BUILD
+    if(s->local.authored_scene_refreshes!=s->expected_classes)return trouble(s,"actual authored source set_Scene refresh census");
+#endif
     if(!marvel_stage01_class_local_scope_verify_dynamic(&s->local,p,&actual)||!marvel_stage01_newspaper_product_verify_spawn(&s->newspapers,&spawned)||spawned!=1)return trouble(s,"source dynamic Newspaper Spawn");
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
     if(s->in->joint&&s->in->joint->verify_actual_dynamic&&
@@ -554,7 +567,11 @@ static bool prepare(Scope*s)
     for(size_t j=0;j<c->object_count;j++)if(c->objects[j].type==MARVEL_COOKED_STAGE_SOUND_TRIGGER){MarvelStage01SoundTriggerSource sound={0};int32_t handle=-1;if(!marvel_stage01_sound_trigger_source(c,j,&sound)||!marvel_original_audio_find_event(i->audio,sound.sound,false,&handle)||handle<0)return trouble(s,"original SoundID class source");}
     s->sound=(MarvelStage01SoundOps){.ctx=s,.play_original_sound=sound_play};
     s->extra=(MarvelStage01ClassBatchExtra){.ctx=s,.include_basic=true,.include_particle=true,.construct=construct,.owns_shell=shell,.owns_init_context=init_context,
-       .original_init=init,.verify_init=verify_init,.original_reset=reset,.verify_reset=verify_reset,.begin_init=begin_init,.begin_reset=begin_reset,.verify_dynamic=dynamic,.progress=batch_progress};
+       .original_init=init,.verify_init=verify_init,.original_reset=reset,.verify_reset=verify_reset,.begin_init=begin_init,.begin_reset=begin_reset,
+#ifdef MARVEL_AUTHORED_SCENE_REFRESH_BUILD
+       .before_original_reset=before_original_reset,
+#endif
+       .verify_dynamic=dynamic,.progress=batch_progress};
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
     if(extra(s)){s->extra.include_camera=extra(s)->include_camera;s->extra.include_camblocks=extra(s)->include_camblocks;
         s->extra.include_emitted=extra(s)->include_emitted;s->extra.included_count=extra(s)->included_count;}

@@ -77,6 +77,26 @@ bool marvel_stage01_opening_video_proof_prepare_disc(MarvelStage01OpeningVideoPr
     bool ok=b&&n&&marvel_stage01_opening_video_proof_read(o,(MarvelCookedBytes){b,n},sha,g);
     free(b);return ok&&marvel_stage01_opening_video_proof_verify_disc(o);
 }
+bool marvel_stage01_opening_video_proof_owns_audio(const MarvelStage01OpeningVideoProofOwner*o,const MarvelOriginalPcmProof*p){
+    if(!o||!o->prepared||o->failed||!o->source.verified||o->source.failed||o->source.proof!=&o->proof||!p||!p->key)return false;
+    const MarvelOriginalPcmProof*e=&o->proof.audio;
+    return !strcmp(p->key,e->key)&&p->source_generation==e->source_generation&&p->frames==e->frames&&
+        p->sample_rate==e->sample_rate&&p->channels==e->channels&&p->extent==e->extent&&!memcmp(p->sha256,e->sha256,32);
+}
+bool marvel_stage01_opening_video_proof_verify_audio(const MarvelStage01OpeningVideoProofOwner*o,const MarvelOriginalPcmProof*p,FILE*f){
+    if(!marvel_stage01_opening_video_proof_owns_audio(o,p)||!f)return false;
+    uint8_t*b=malloc(65536),h[32];MarvelSourceSHA256 s={0};
+    bool ok=b&&!fseek(f,0,SEEK_SET)&&marvel_source_sha256_begin(&s);
+    size_t at=0;
+    while(ok&&at<p->extent){
+        size_t n=p->extent-at<65536?p->extent-at:65536;
+        ok=fread(b,1,n,f)==n&&!ferror(f)&&marvel_source_sha256_append(&s,b,n);
+        at+=n;
+    }
+    if(ok)ok=fgetc(f)==EOF&&feof(f)&&!ferror(f)&&marvel_source_sha256_end(&s,h)&&!memcmp(h,p->sha256,32);
+    if(fseek(f,0,SEEK_SET))ok=false;
+    free(b);return ok;
+}
 bool marvel_stage01_opening_video_proof_release(MarvelStage01OpeningVideoProofOwner*o,
     void*a,bool(*retired)(void*,const MarvelStage01OpeningVideoProofOwner*)){
     if(!o||!o->prepared||!retired||!retired(a,o))return false;
