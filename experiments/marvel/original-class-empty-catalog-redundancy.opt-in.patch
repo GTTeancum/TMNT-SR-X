@@ -1,0 +1,54 @@
+--- a/experiments/marvel/marvel_stage01_class_cinematic_actual_owners.c
++++ b/experiments/marvel/marvel_stage01_class_cinematic_actual_owners.c
+@@ -10,9 +10,20 @@
+ static bool owns_empty_scope(const void*ctx,uint64_t token)
+ {
+     const MarvelStage01ClassEmptyPlayers*p=ctx;
+-    return p&&p->scope&&p->catalog&&p->source_ops&&scope_current(p->scope)&&p->scope->token==token&&
+-       p->catalog->sealed&&!p->catalog->failed&&p->source_ops->owns_catalog&&
+-       p->source_ops->owns_catalog(p->source_ops->ctx,p->catalog);
++    if(!p||!p->scope||!p->catalog||!p->source_ops||!scope_current(p->scope)||
++       p->scope->token!=token||!p->catalog->sealed||p->catalog->failed||
++       !p->source_ops->owns_catalog)return false;
++    /* This private callback is invoked only by the source class-empty
++     * constructor or catalog_current(), both of which first synchronously
++     * prove the exact same catalog through owns_catalog. Repeating that
++     * proof here rewalks every retained native body asset. Check identity
++     * of the bound source owner, not the expensive proof twice. There is
++     * no cached success, and each public query still proves the actual
++     * catalog before this independent actual scope proof. */
++    if(p->manager.id)return p->manager.catalog==p->catalog&&p->manager.ops==p->source_ops&&
++        p->manager.class_empty_only&&p->manager.class_scope==token&&
++        p->manager.class_scope_owner==p&&p->manager.owns_class_scope==owns_empty_scope;
++    return !p->prepared&&!p->manager.catalog&&!p->manager.ops;
+ }
+ bool marvel_stage01_class_empty_players_prepare(MarvelStage01ClassEmptyPlayers*p,
+     MarvelStage01ClassLocalScope*s,const MarvelSourceCharacterCatalog*c,const MarvelSourcePlayerOps*ops,uint64_t*serial)
+@@ -26,13 +37,21 @@
+ static bool empty(void*ctx,const MarvelSourcePlayerManager*p)
+ {
+     MarvelStage01ClassCinematicActualOwners*o=ctx;
+-    if(!o||!o->prepared||!scope_current(o->scope)||!p||p!=o->players||p->failed||!p->id||p->count||p->last_join||
+-       !p->catalog||!p->catalog->sealed||p->catalog->failed||!p->ops||!p->ops->owns_catalog||
+-       !p->ops->owns_catalog(p->ops->ctx,p->catalog))return false;
++    if(!o||!o->prepared||!scope_current(o->scope)||!p||p!=o->players||p->failed||!p->id||
++       !p->catalog||!p->catalog->sealed||p->catalog->failed||!p->ops||!p->ops->owns_catalog)return false;
++    if(o->empty){
++        /* Public source class-empty predicate independently proves the
++         * exact actual catalog and then scope, source count, no join and
++         * all empty source rows. Do not repeat the same catalog proof
++         * immediately before it. Alternate BodyOwner branch below still
++         * performs its own full proof. */
++        return o->empty->prepared&&p==&o->empty->manager&&o->empty->scope==o->scope&&
++            p->catalog==o->empty->catalog&&p->ops==o->empty->source_ops&&
++            marvel_source_players_class_empty(p,o->scope->token,o->empty)&&
++            (!o->body_assets||o->body_assets->players==p);
++    }
++    if(p->count||p->last_join||!p->ops->owns_catalog(p->ops->ctx,p->catalog))return false;
+     for(size_t i=0;i<MARVEL_SOURCE_MAX_PLAYERS;++i)if(p->rows[i].live||p->rows[i].id||p->rows[i].controller||p->rows[i].save)return false;
+-    if(o->empty)return o->empty->prepared&&p==&o->empty->manager&&
+-       marvel_source_players_class_empty(p,o->scope->token,o->empty)&&
+-       (!o->body_assets||o->body_assets->players==p);
+     /* Independent actual retained BodyOwner's already prepared source
+      * PlayerManager and actual catalog, no synthetic empty replacement. */
+     return o->body_assets&&o->body_assets->prepared&&o->body_assets->players==p&&

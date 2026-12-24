@@ -55,6 +55,11 @@ typedef struct MarvelStage01OriginalRoomLifecycleOps {
     /* Exact source TextureGameObject row is represented by its Stage
      * actual static owner, not silently skipped at Layer.Init/Reset. */
     bool (*texture_visit)(void *,MarvelStage01RoomOwner *,size_t,const MarvelStage01TypedActor *,MarvelStage01SourceActorVisit);
+    /* Original GameObjectLayer.Reset reassigns actual source Scene to
+     * every Saveable authored object immediately before virtual Reset.
+     * Actual source registry unregister/register is mandatory for both
+     * real native actor and source-owned texture carrier. */
+    bool (*set_original_reset_scene)(void*,MarvelStage01RoomOwner*,size_t,const MarvelStage01TypedActor*,SceneObject*,MarvelSceneIdentity);
     /* Actual source class base/subclass Init for non-dispatch classes,
      * including native constructor state and real CutscenePlayer source
      * setter; generic driver resolve is separately invoked at that visit. */
@@ -66,12 +71,20 @@ typedef struct MarvelStage01OriginalRoomLifecycleOps {
         MarvelStage01SourceActorVisit,bool *native_vt_reached);
     bool (*verify_actor_visit)(void *,MarvelStage01RoomOwner *,const MarvelStage01ActorJoin *,const SceneObject *,
         MarvelStage01SourceActorVisit);
+    /* Source virtual no-op must be proved independently of the native
+     * stock VT table. Source visibility gate may also be false. */
+    bool (*prove_original_empty_visit)(void*,MarvelStage01RoomOwner*,const MarvelStage01ActorJoin*,const SceneObject*,MarvelStage01SourceActorVisit);
+    /* Original final forward visibility includes non-Saveable members
+     * appended by actual source Reset custom Spawn. Physical native
+     * source membership present; provider independently owns source
+     * dynamic GUID/physical class and exact NeedsVisibilityCheck. */
+    bool (*visit_dynamic_visibility)(void*,MarvelStage01RoomOwner*,SceneObject*,uint64_t native_incarnation);
 } MarvelStage01OriginalRoomLifecycleOps;
 typedef struct MarvelStage01OriginalRoomLifecycle {
     MarvelStage01RoomOwner *room;
     MarvelStage01LiveFactoryOwner *factory;
     const MarvelStage01OriginalRoomLifecycleOps *ops;
-    size_t source_phase_count,init_count,reset_count,postreset_count,visibility_count;
+    size_t source_phase_count,init_count,reset_count,postreset_count,visibility_count,reset_scene_count,dynamic_visibility_count;
     bool begun,done,failed;
 } MarvelStage01OriginalRoomLifecycle;
 bool marvel_stage01_original_room_lifecycle_run(MarvelStage01OriginalRoomLifecycle *,MarvelStage01RoomOwner *,

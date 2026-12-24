@@ -8,6 +8,7 @@ static bool copy(char*out,size_t n,MarvelCookedBytes b){
  if(b.size>=n||(b.size&&(!b.data||memchr(b.data,0,b.size))))return false;
  memset(out,0,n);if(b.size)memcpy(out,b.data,b.size);return true;
 }
+static const ObjectVT original_fx_vt;
 static bool resource(const MarvelLooseFXPoolOwner*o){
  return o&&o->prepared&&!o->failed&&o->asset&&
   o->source_ops->owns_asset(o->source_ops->ctx,key(o->key),o->source.source,o->generation)&&
@@ -47,7 +48,7 @@ bool marvel_loose_fx_pool_owns_subject(const MarvelLooseFXPoolOwner*o,const Marv
  for(size_t i=0;i<MARVEL_LOOSE_FX_POOL_SIZE;i++){
   const MarvelLooseFXBody*b=o->body+i;
   if(base!=&b->base)continue;
-  return b->native.data==&o->carrier&&b->native.obj.pooled&&base->input==&b->input&&
+  return b->owner==o&&b->native.obj.vt==&original_fx_vt&&b->native.data==&o->carrier&&b->native.obj.pooled&&base->input==&b->input&&
    base->object==&b->native.obj&&base->animator==&b->native.anim&&base->ops==o->animated_ops&&
    b->input.source_descriptor==&o->source&&b->input.source_generation==o->generation&&
    b->input.source_lease==b->view.lease&&b->input.allocation_generation&&
@@ -59,7 +60,7 @@ bool marvel_loose_fx_pool_owns_subject(const MarvelLooseFXPoolOwner*o,const Marv
 bool marvel_loose_fx_pool_owns_member(const MarvelLooseFXPoolOwner*o,const MarvelLooseFXBody*b){
  if(!resource(o)||!b)return false;
  for(size_t i=0;i<MARVEL_LOOSE_FX_POOL_SIZE;i++)if(b==o->body+i)
-  return o->members[i]==&b->native.obj&&b->native.obj.initialized&&b->native.obj.pooled&&
+  return b->owner==o&&b->native.obj.vt==&original_fx_vt&&o->members[i]==&b->native.obj&&b->native.obj.initialized&&b->native.obj.pooled&&
    b->native.data==&o->carrier&&b->base.input==&b->input&&b->base.object==&b->native.obj&&b->base.animator==&b->native.anim&&
    b->input.source_descriptor==&o->source&&b->input.anim_data==&b->view.native_view&&
    b->view.asset==o->asset&&marvel_retained_anim_owns_view(o->animations,&b->view)&&
@@ -84,8 +85,9 @@ bool marvel_loose_fx_pool_add(MarvelLooseFXPoolOwner*o,MarvelCookedBytes k,int32
   if(n<0||(size_t)n>=sizeof r->name)goto fail;
   r->flags=LVL_OBJ_POOLED;r->startActive=f->prefix.starts_active;
   r->pos[0]=f->prefix.x;r->pos[1]=f->prefix.y;r->pos[2]=f->prefix.z;
-  if(!fxInitOriginalCarrier(&b->native,&o->carrier,r)||
-     !o->source_ops->prepare_member_identity(o->source_ops->ctx,o,b,i)||
+  if(!fxInitOriginalCarrier(&b->native,&o->carrier,r))goto fail;
+  b->owner=o;b->native.obj.vt=&original_fx_vt; /* never execute stock FX.Reset/Tick */
+  if(!o->source_ops->prepare_member_identity(o->source_ops->ctx,o,b,i)||
      !marvel_retained_anim_create_view(o->animations,o->asset,0,0,&b->view))goto fail;
   b->input=(MarvelStage01NativeAnimatedInput){.source_descriptor=f,.source_generation=o->generation,
     .source_lease=b->view.lease,.allocation_generation=++*o->serial,.prefix=f->prefix,.animator_key=f->animator_key,
@@ -131,12 +133,89 @@ bool marvel_loose_fx_pool_reset_admitted(MarvelLooseFXPoolOwner*o,MarvelLooseFXB
  if(!animatorRequireMarvelClip(&x->anim,id))return false;
  animatorSetAnim(&x->anim,(int)id);animatorSetFrame(&x->anim,0);x->anim.paused=false;
  if(animatorMarvelMessageFault(&x->anim))return false;
- b->render_priority_override=-1;x->timer=0;x->dead=false;b->has_die_override=false;
+ b->render_priority_override=-1.0f;x->timer=0;x->dead=false;b->has_die_override=false;b->die_override=false;
  x->dieOnAnimationFinish=o->source.die_animation;
  if(!o->source_ops->random_range(o->source_ops->ctx,o->source.time_min,o->source.time_max,&x->timeLimit)||
     !isfinite(x->timeLimit)||x->timeLimit<o->source.time_min||x->timeLimit>o->source.time_max)return false;
  return o->source_ops->owns_admitted(o->source_ops->ctx,o,b,s)&&marvel_loose_fx_pool_owns_member(o,b)&&!n->disposed;
 }
+static bool admitted(MarvelLooseFXPoolOwner*o,MarvelLooseFXBody*b,Scene*s){
+ if(!s||!marvel_loose_fx_pool_owns_member(o,b)||
+    !o->source_ops->owns_admitted(o->source_ops->ctx,o,b,s))return false;
+ SceneObject*n=&b->native.obj;
+ return !n->disposed&&n->index>=0&&n->index<s->objectCount&&s->objects[n->index]==n;
+}
+static bool stop_original(MarvelLooseFXPoolOwner*o,MarvelLooseFXBody*b){
+ b->native.dead=true;
+ /* Original FX.Stop only deactivates nonpersistent source actor, not
+  * Disposed. The actual Scene pool cleanup records that later transition. */
+ return o->source.persistent||(o->animated_ops->set_active&&
+    o->animated_ops->set_active(o->animated_ops->ctx,&b->base,false)&&!b->native.obj.active);
+}
+bool marvel_loose_fx_pool_tick_admitted(MarvelLooseFXPoolOwner*o,MarvelLooseFXBody*b,Scene*s,float dt){
+ if(!admitted(o,b,s)||!isfinite(dt)||dt<0||!o->source_ops->validate_player_active)return false;
+ FX*x=&b->native;
+ if(!marvel_stage01_native_animated_tick(&b->base,dt)||
+    !o->source_ops->validate_player_active(o->source_ops->ctx,o,b,s)||!admitted(o,b,s))return false;
+ if(x->dead)return true;
+ x->timer+=dt;if(!isfinite(x->timer))return false;
+ /* Exact source CurrentDieOnAnimationFinish nullable override; original
+  * FX.get_ShouldStop tests Animator.Finished or the timer boundary. */
+ bool die=b->has_die_override?b->die_override:o->source.die_animation;
+ if((x->anim.finished&&die)||(x->timer>=x->timeLimit&&o->source.die_timer)){
+  if(b->end_clip<0){if(!stop_original(o,b))return false;}
+  else if(x->anim.anim!=b->end_clip){
+   const char*name=animString(x->anim.set,x->anim.set->anims[b->end_clip].name);
+   if(!marvel_stage01_native_animated_play(&b->base,name,false,1.0f))return false;
+  }else if(x->anim.finished&&!stop_original(o,b))return false;
+ }
+ if(b->die_on_player_null&&!x->obj.link&&!stop_original(o,b))return false;
+ return admitted(o,b,s);
+}
+static MarvelLooseFXBody*subject(SceneObject*n){
+ if(!n||n->vt!=&original_fx_vt)return NULL;
+ MarvelLooseFXBody*b=(MarvelLooseFXBody*)n;
+ return b->owner&&&b->native.obj==n&&b->native.obj.kind==OBJ_FX?b:NULL;
+}
+static void fault(MarvelLooseFXBody*b,const char*why){
+ if(!b||!b->owner)return;
+ b->owner->failed=true;b->base.failed=true;
+ if(b->owner->animated_ops&&b->owner->animated_ops->fault)b->owner->animated_ops->fault(b->owner->animated_ops->ctx,&b->base,why);
+}
+static void original_reset(SceneObject*n,Scene*s){
+ MarvelLooseFXBody*b=subject(n);if(!b||!marvel_loose_fx_pool_reset_admitted(b->owner,b,s))fault(b,"original FX.Reset");
+}
+static void original_tick(SceneObject*n,Scene*s,float dt){
+ MarvelLooseFXBody*b=subject(n);if(!b||!marvel_loose_fx_pool_tick_admitted(b->owner,b,s,dt))fault(b,"original FX.Tick");
+}
+static void original_post_tick(SceneObject*n,Scene*s,float dt){
+ (void)dt;MarvelLooseFXBody*b=subject(n);
+ if(!b||!admitted(b->owner,b,s)||!marvel_stage01_native_animated_post_tick(&b->base))fault(b,"original FX.PostTick");
+}
+static void original_visibility(SceneObject*n,Scene*s){
+ MarvelLooseFXBody*b=subject(n);
+ if(!b||!admitted(b->owner,b,s)||!b->owner->source_ops->update_visibility||
+    !b->owner->source_ops->update_visibility(b->owner->source_ops->ctx,b->owner,b,s))fault(b,"original FX.UpdateVisibility");
+}
+static void original_message(SceneObject*n,Scene*s,SceneObject*sender,int message,const void*param){
+ MarvelLooseFXBody*b=subject(n);
+ if(!b||!admitted(b->owner,b,s)||!b->owner->source_ops->process_message||
+    !b->owner->source_ops->process_message(b->owner->source_ops->ctx,b->owner,b,s,sender,message,param))fault(b,"original FX.ProcessMessage");
+}
+static void original_lose_focus(SceneObject*n,Scene*s){
+ MarvelLooseFXBody*b=subject(n);
+ if(!b||!admitted(b->owner,b,s)){fault(b,"original FX.LoseFocus");return;}
+ /* ParisObject.LoseFocus literal source field store. */
+ b->base.has_focus=false;
+}
+static void original_regain_focus(SceneObject*n,Scene*s){
+ MarvelLooseFXBody*b=subject(n);
+ if(!b||!admitted(b->owner,b,s)){fault(b,"original FX.RegainFocus");return;}
+ /* GameObject2d.RegainFocus calls ParisObject then sets this flag. */
+ b->base.has_focus=true;b->base.just_regained_focus=true;
+}
+static const ObjectVT original_fx_vt={.reset=original_reset,.tick=original_tick,.postTick=original_post_tick,
+ .updateVisibility=original_visibility,.message=original_message,.loseFocus=original_lose_focus,.regainFocus=original_regain_focus};
 bool marvel_loose_fx_pool_retire(MarvelLooseFXPoolOwner*o,void*ctx,bool(*retired)(void*,const MarvelLooseFXPoolOwner*)){
  if(!o||!o->prepared||!retired||!retired(ctx,o))return false;
  for(size_t i=0;i<MARVEL_LOOSE_FX_POOL_SIZE;i++)if(o->body[i].native.obj.initialized&&

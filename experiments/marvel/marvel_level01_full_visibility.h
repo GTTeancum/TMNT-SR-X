@@ -8,6 +8,31 @@
  * UpdateScreenVisibility phase. Only full 412 authored physical rows,
  * five actual static Texture carriers and actual appended dynamics.
  * This does not run or pretend original PostReset itself. */
+/* Actual source static carrier mutable Reset state. The native static
+ * sprite is its rendering representation, not a synthetic SceneObject. */
+typedef struct {
+    const MarvelStage01TypedActor *source;
+    size_t source_ordinal,stage_sprite;
+    uint64_t registry_generation;
+    Vec3 position;
+    uint8_t color[4];
+    float fade_duration,handoff_timer;
+    int fade_state,handoff_reason,link_type;
+    bool active,has_focus,activate_by_screen_visibility,visibility_group,
+        horizontal_flipped,force_network_sync,linked,override_priority,
+        hits_processed,override_texture_color,collision_invalidated,reset;
+} MarvelLevel01TextureResetRow;
+typedef struct {
+    MarvelLevel01TextureResetRow rows[5];
+    size_t count,remaining_original_rows,physical_refreshes;
+    bool begun,completed;
+} MarvelLevel01TextureResetOwner;
+/* Exact original reverse source list including actual native static
+ * Texture carriers between physical source actor virtual Reset calls. */
+bool marvel_level01_texture_reset_begin(MarvelLevel01TextureResetOwner*,const MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*);
+bool marvel_level01_texture_reset_before_physical(MarvelLevel01TextureResetOwner*,MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,const MarvelStage01ClassAdmissionProof*,SceneObject*);
+bool marvel_level01_texture_reset_finish(MarvelLevel01TextureResetOwner*,MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,const MarvelStage01ClassAdmissionProof*);
+bool marvel_level01_texture_reset_owns(const MarvelLevel01TextureResetOwner*,const MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,size_t);
 typedef struct {
     size_t source_ordinal,stage_sprite;
     Rect source_zone;
@@ -28,5 +53,5 @@ typedef struct {
     bool (*read_actual_particle)(void*,const SceneObject*,const MarvelParticleFXNative**);
 } MarvelLevel01FullVisibilityOps;
 bool marvel_level01_full_visibility(MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,
-    const MarvelStage01NativeClassBatch*,MarvelLevel01ClassBasicOwner*,const MarvelLevel01FullVisibilityOps*,MarvelLevel01FullVisibilityRecord*);
+    const MarvelStage01NativeClassBatch*,const MarvelLevel01TextureResetOwner*,MarvelLevel01ClassBasicOwner*,const MarvelLevel01FullVisibilityOps*,MarvelLevel01FullVisibilityRecord*);
 #endif

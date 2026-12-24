@@ -4,7 +4,7 @@ static bool fail(MarvelStage01SourceRegistry*r){if(r)r->failed=true;return false
 bool marvel_stage01_source_registry_refresh_authored(MarvelStage01SourceRegistry*r,SceneObject*b,size_t*out)
 {
     const MarvelStage01SourceRegistryRow*found=NULL;
-    if(!r||!out||!b||!r->class_proof||!b->initialized||b->disposed||b->pooled||b->transient||
+    if(!r||!out||!b||(!r->class_proof&&(!r->room||r->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED))||!b->initialized||b->disposed||b->pooled||b->transient||
        !marvel_stage01_source_registry_active_scene(r,r->room->scene)||
        !marvel_stage01_source_registry_find_body(r,b,&found)||!found||found->texture||found->external||found->pooled||found->pending||!found->source)return fail(r);
     const MarvelStage01TypedCatalog*c=r->room->plan->catalog;
@@ -35,7 +35,7 @@ bool marvel_stage01_class_local_scope_refresh_before_reset(void*u,const MarvelSt
 
 bool marvel_stage01_source_registry_refresh_texture(MarvelStage01SourceRegistry*r,size_t i)
 {
-    if(!r||!r->class_proof||!marvel_stage01_source_registry_active_scene(r,r->room->scene)||i>=r->room->plan->catalog->object_count)return fail(r);
+    if(!r||(!r->class_proof&&(!r->room||r->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED))||!marvel_stage01_source_registry_active_scene(r,r->room->scene)||i>=r->room->plan->catalog->object_count)return fail(r);
     const MarvelStage01TypedActor*a=r->room->plan->catalog->objects+i;
     if(!a->is_texture||!r->owns_static_texture(r->texture_ctx,r->room,i,a))return fail(r);
     size_t found=SIZE_MAX;

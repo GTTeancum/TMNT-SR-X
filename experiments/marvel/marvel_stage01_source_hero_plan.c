@@ -23,10 +23,20 @@ static bool stock_inaccessible(const MarvelSourceHeroRuntime*r)
 static bool proof(void*u,const MarvelStage01BodyLease*l,const MarvelStage01NativeCharClassInputs*i)
 {
     MarvelStage01SourceHeroPlan*p=u;
-    return p&&p->configured&&l==&p->slot->lease&&i==&p->inputs&&stock_inaccessible(p->runtime)&&
-        marvel_stage01_body_owner_owns(p->assets,p->slot)&&
-        i->globals==&p->runtime->product->common.settings.common&&
-        i->game_settings_owner==l->globals.game_settings_owner&&i->extras.original_class_owner==l->input->source.template_id;
+    if(!p||!p->configured||!p->slot||!p->assets||!p->assets->prepared||!p->slot->live||
+       p->slot->owner!=p->assets||l!=&p->slot->lease||l->input!=&p->slot->input||i!=&p->inputs||
+       !stock_inaccessible(p->runtime)||p->assets->players!=p->runtime->roster.players)return false;
+    /* NativeCharClass.from_live_source independently checks the full
+     * actual body lease immediately before and after this source
+     * effective-class callback. Retain exact canonical slot identity
+     * and actual original GameSettings owner here, not two nested full
+     * copies of the identical BodyOwner resource graph. */
+    bool owned=false;for(size_t j=0;j<MARVEL_BODY_OWNER_SLOTS;j++)if(p->assets->slots+j==p->slot)owned=true;
+    const MarvelCommonRuntimeSettings*s=&p->runtime->product->common.settings;
+    return owned&&l->template_lease==p->slot->lease_id&&
+        i->globals==&s->common&&i->game_settings_owner==s->source_generation&&
+        i->game_settings_owner==l->globals.game_settings_owner&&i->extras.original_class_owner==l->input->source.template_id&&
+        marvel_stage01_product_common_owns_globals(p->runtime->product,s->engine,s->game,s->source_generation);
 }
 static bool active_menu(void*u,const Scene*s)
 {
@@ -57,7 +67,8 @@ bool marvel_stage01_source_hero_plan_prepare(MarvelStage01SourceHeroPlan*p,Marve
     const MarvelStage01BodyOwnerSlot*slot=marvel_stage01_body_owner_find(a,character,id);
     if(!slot)return false;
     if(p->diagnostic_stage)*p->diagnostic_stage=105;
-    if(!marvel_stage01_body_owner_owns(a,slot))return false;
+    /* body_owner_find already independently verifies the exact full
+     * retained source lease. Recheck after the actual plan is bound. */
     if(p->diagnostic_stage)*p->diagnostic_stage=106;
     if(!marvel_stage01_original_initial_class_inputs(&r->product->common.settings,id,true,true,&p->inputs))return false;
     p->runtime=r;p->assets=a;p->slot=slot;
@@ -69,7 +80,7 @@ bool marvel_stage01_source_hero_plan_prepare(MarvelStage01SourceHeroPlan*p,Marve
         .class_inputs=&p->inputs,.class_proof=&p->proof,.source=&r->body_ops,.first_live=&r->first_ops,
         .hero_initial=&p->initial,.common_runtime_ctx=&r->product->common,.attach_common_runtime=marvel_stage01_common_runtime_attach_hero};
     p->configured=true;if(p->diagnostic_stage)*p->diagnostic_stage=107;
-    bool ok=proof(p,&slot->lease,&p->inputs);
+    bool ok=proof(p,&slot->lease,&p->inputs)&&marvel_stage01_body_owner_owns(a,slot);
     if(ok&&p->diagnostic_stage)*p->diagnostic_stage=108;
     return ok;
 }

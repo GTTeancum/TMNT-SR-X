@@ -18,7 +18,13 @@ static bool row_visit(MarvelStage01OriginalRoomLifecycle *l,size_t ordinal,Marve
     if(!live(l)||ordinal>=l->room->plan->catalog->object_count)return fail(l);
     MarvelStage01RoomOwner *r=l->room;
     const MarvelStage01TypedActor *a=r->plan->catalog->objects+ordinal;
-    if(a->is_texture)return l->ops->texture_visit(l->ops->ctx,r,ordinal,a,visit)||fail(l);
+    if(a->is_texture){
+        if(visit==MARVEL_SOURCE_ACTOR_RESET){
+            if(!l->ops->set_original_reset_scene(l->ops->ctx,r,ordinal,a,NULL,0))return fail(l);
+            ++l->reset_scene_count;
+        }
+        return l->ops->texture_visit(l->ops->ctx,r,ordinal,a,visit)||fail(l);
+    }
     size_t i=0;
     while(i<r->plan->join_count&&r->plan->joins[i].source_ordinal!=ordinal)++i;
     if(i==r->plan->join_count)return fail(l);
@@ -27,6 +33,10 @@ static bool row_visit(MarvelStage01OriginalRoomLifecycle *l,size_t ordinal,Marve
     SceneObject *o=NULL;
     if(!receipt->actor_id||!marvel_scene_identity_resolve(&r->identities,receipt->actor_id,&o)||!o||
        !marvel_stage01_room_verify_actor_join(r,r->scene,i,receipt->admitted_row,o))return fail(l);
+    if(visit==MARVEL_SOURCE_ACTOR_RESET){
+        if(!l->ops->set_original_reset_scene(l->ops->ctx,r,ordinal,a,o,receipt->actor_id)||!live(l))return fail(l);
+        ++l->reset_scene_count;
+    }
     bool native_vt_reached=false;
     if(!l->ops->qualify_actor_visit(l->ops->ctx,r,j,o,visit,&native_vt_reached))return fail(l);
     if(visit==MARVEL_SOURCE_ACTOR_INIT){
@@ -46,9 +56,10 @@ static bool row_visit(MarvelStage01OriginalRoomLifecycle *l,size_t ordinal,Marve
         else if(visit==MARVEL_SOURCE_ACTOR_POSTRESET){if(!o->vt->postReset)return fail(l);o->vt->postReset(o,r->scene);}
         else if(visit==MARVEL_SOURCE_ACTOR_VISIBILITY){if(!o->vt->updateVisibility)return fail(l);o->vt->updateVisibility(o,r->scene);}
         else return fail(l);
-    }else if((visit==MARVEL_SOURCE_ACTOR_RESET&&o->vt&&o->vt->reset)||
-             (visit==MARVEL_SOURCE_ACTOR_POSTRESET&&o->vt&&o->vt->postReset)){
-        /* A reached actual source implementation cannot be skipped. */
+    }else if(!l->ops->prove_original_empty_visit(l->ops->ctx,r,j,o,visit)){
+        /* The actual source method body or source NeedsVisibilityCheck
+         * must independently prove this no-op. Native stock VT members
+         * never authorize or force another game's behavior. */
         return fail(l);
     }
     return (live(l)&&l->ops->verify_actor_visit(l->ops->ctx,r,j,o,visit))||fail(l);
@@ -61,11 +72,31 @@ static bool rows(MarvelStage01OriginalRoomLifecycle *l,MarvelStage01SourceActorV
     for(size_t i=0;i<n;++i){if(!row_visit(l,reverse?n-1-i:i,visit))return fail(l);++*count;}
     return true;
 }
+static bool dynamic_visibility(MarvelStage01OriginalRoomLifecycle*l)
+{
+    if(!live(l)||l->dynamic_visibility_count)return false;
+    MarvelStage01RoomOwner*r=l->room;Scene*s=r->scene;
+    const int count=s->objectCount;
+    /* Source layer actual appended non-Saveable actor data is represented
+     * by native transient membership. Source SpawnObject already reached
+     * its own Reset/PostReset/Load/JustSpawned; final visibility visits
+     * each appended actual source object once, after authored source order. */
+    for(int i=0;i<count;++i){
+      if(!live(l)||s->objectCount!=count)return fail(l);
+      SceneObject*b=s->objects[i];if(!b)return fail(l);if(!b->transient)continue;
+      uint64_t native=0;
+      if(!b->initialized||!sceneNativeMembershipRead(s->nativeMembership,s,b,&native)||!native||
+         !l->ops->visit_dynamic_visibility(l->ops->ctx,r,b,native)||s->objectCount!=count||s->objects[i]!=b)return fail(l);
+      ++l->dynamic_visibility_count;
+    }
+    return live(l);
+}
 bool marvel_stage01_original_room_lifecycle_run(MarvelStage01OriginalRoomLifecycle *l,MarvelStage01RoomOwner *r,
     MarvelStage01LiveFactoryOwner *f,const MarvelStage01OriginalRoomLifecycleOps *o)
 {
     if(!l||l->begun||l->failed||!r||!f||!f->configured||f->room!=r||!o||!o->ctx||!o->owns_context||
-       !o->phase||!o->texture_visit||!o->other_init||!o->qualify_actor_visit||!o->verify_actor_visit)return false;
+       !o->phase||!o->texture_visit||!o->other_init||!o->qualify_actor_visit||!o->verify_actor_visit||
+       !o->set_original_reset_scene||!o->prove_original_empty_visit||!o->visit_dynamic_visibility)return false;
     l->room=r;l->factory=f;l->ops=o;l->begun=true;
 #define P(x) if(!phase(l,MARVEL_ROOM_##x))return fail(l)
     P(INIT_OPEN_ACTIVE_CONTEXT);P(INIT_FLATTEN_OWNED_ALREADY_COOKED);P(INIT_HUD_RENDER_TARGETS);
@@ -87,11 +118,11 @@ bool marvel_stage01_original_room_lifecycle_run(MarvelStage01OriginalRoomLifecyc
     /* Source inserted overlays at indices 0/1; their virtual Reset and
      * PostReset must be visited by their base/layer owner at the original
      * tail of each reverse pass, not as stock authored source rows. */
-    if(!rows(l,MARVEL_SOURCE_ACTOR_RESET,&l->reset_count))return fail(l);
+    if(!rows(l,MARVEL_SOURCE_ACTOR_RESET,&l->reset_count)||l->reset_scene_count!=417)return fail(l);
     P(RESET_GO_LAYER_RESET_OVERLAYS);
     if(!rows(l,MARVEL_SOURCE_ACTOR_POSTRESET,&l->postreset_count))return fail(l);
     P(RESET_GO_LAYER_POSTRESET_OVERLAYS);P(RESET_GO_LAYER_VISIBILITY_OVERLAYS);
-    if(!rows(l,MARVEL_SOURCE_ACTOR_VISIBILITY,&l->visibility_count))return fail(l);
+    if(!rows(l,MARVEL_SOURCE_ACTOR_VISIBILITY,&l->visibility_count)||!dynamic_visibility(l))return fail(l);
     P(RESET_PLAYFIELD_POST_GO_LAYER);P(RESET_DAMAGE_DISPLAY_AND_COLLISIONS);P(RESET_SOUND_AND_SPEED);
     P(RESET_SHADER_AMBIENT_AND_AUDIO);P(RESET_SCENE_INFO_AND_GAME_INFO);P(RESET_SPAWN_PLAYERS);
     P(RESET_FORCE_CAMERA_POSITION);P(RESET_UPDATE_CAMERAS_AND_STARTED);P(RESET_HUD_POSTRESET);
