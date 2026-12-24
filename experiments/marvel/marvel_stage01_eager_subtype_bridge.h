@@ -17,6 +17,7 @@ typedef struct {
     bool (*message)(void*,MarvelStage01SubtypeActor*,SceneObject*,int,const void*);
     const char*(*idle_anim)(void*,const MarvelStage01SubtypeActor*);
     void (*fault)(void*,MarvelStage01SubtypeActor*);
+    bool (*send_registry_message)(void*,MarvelStage01SubtypeActor*,SceneObject*,int32_t);
 } MarvelStage01EagerRemainingServices;
 typedef struct {
     MarvelStage01EagerClassEffectivity *effectivity;

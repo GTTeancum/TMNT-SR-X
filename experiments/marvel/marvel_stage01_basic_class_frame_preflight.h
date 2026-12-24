@@ -56,7 +56,7 @@ typedef struct MarvelStage01BasicClassFrameRecord {
     bool actual_class_lifecycle,accepted,retired;
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
     MarvelLevel01ClassHeroDrawRecord joint_hero_draw;
-    size_t selected_extra,hero_initialized;
+    size_t selected_extra,hero_initialized,hero_posttick_visits,detached_source_clone_capacity;
     bool joint_hero_attached;
     void *retained_joint;
 #endif

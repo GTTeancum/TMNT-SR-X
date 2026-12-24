@@ -37,6 +37,19 @@ int main(int argc,char**argv){
    if(is_enemy){++enemy;if(linked)++linked_enemy;}else{++br;if(linked)++linked_breakable;}
    for(size_t j=0;j<3;j++){if(results[j]==1)++resolved;if(results[j]==2)++dangling;}
    if(is_breakable||a->type==MARVEL_COOKED_STAGE_BEETLE)printf("NPC %zu TYPE %d NAME %.*s HANDLE_COUNT %zu\n",i,a->type,(int)a->common.name.size,a->common.name.data,(size_t)(!!results[0]+!!results[1]+!!results[2]));
+   if(is_breakable){
+    const MarvelCookedRoleField*ani=marvel_stage01_typed_scalar(&c,a,"AnimatedGameObject","AnimationSet");
+    assert(ani&&ani->kind==MARVEL_ROLE_STRING&&ani->width==1);
+    MarvelCookedBytes k=ani->value.text[0];printf("BREAKANIM %zu TYPE %d NAME %.*s KEY %.*s",i,a->type,(int)a->common.name.size,a->common.name.data,(int)k.size,k.data);
+    clip(&c,a,"Character","IdleAnim");puts("");
+   }
+  }
+  if(a->type==MARVEL_COOKED_STAGE_ENEMY_RUSHER){
+   const MarvelCookedRoleField*path=marvel_stage01_typed_scalar(&c,a,"EnemyRusher","RiderPath");
+   const MarvelCookedRoleField*drop=marvel_stage01_typed_scalar(&c,a,"EnemyRusher","RiderDropMaxCount");
+   const MarvelCookedRoleField*moving=marvel_stage01_typed_scalar(&c,a,"EnemyRusher","RiderDropsWhileMoving");
+   assert(path&&path->kind==MARVEL_ROLE_STRING&&path->width==1&&drop&&drop->kind==MARVEL_ROLE_I32&&drop->width==1&&moving&&moving->kind==MARVEL_ROLE_BOOL);
+   MarvelCookedBytes k=path->value.text[0];printf("RIDER %zu NAME %.*s PATH %.*s DROP_MAX %d MOVING %d\n",i,(int)a->common.name.size,a->common.name.data,(int)k.size,k.data,drop->value.intv[0],moving->value.flag);
   }
   bool pickup=a->type==MARVEL_COOKED_STAGE_HEALTH_PICKUP||a->type==MARVEL_COOKED_STAGE_ENERGY_PICKUP||a->type==MARVEL_COOKED_STAGE_CUBE_PICKUP;
   bool spawner=a->type==MARVEL_COOKED_STAGE_ANIMATED_SPAWNER;

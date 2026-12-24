@@ -6,7 +6,7 @@ static bool actual(const MarvelStage01BreakableEagerRuntime*o,const MarvelStage0
 {
     const MarvelStage01LiveCharacter*a=s?s->actor:NULL;const MarvelStage01SourceRegistryRow*r=NULL;
     return o&&!o->failed&&o->session&&o->session->prepared&&!o->session->failed&&s&&a&&s->runtime==&o->session->subtypes&&
-       s->type==MARVEL_COOKED_STAGE_BREAKABLE&&a->source->type==s->type&&a->join->native_kind==OBJ_BREAKABLE&&!a->pool_allocated&&
+       (s->type==MARVEL_COOKED_STAGE_BREAKABLE||s->type==MARVEL_COOKED_STAGE_CUBE_BREAKABLE)&&a->source->type==s->type&&a->join->native_kind==OBJ_BREAKABLE&&!a->pool_allocated&&
        a->admitted&&a->base.initialized&&!a->failed&&marvel_stage01_source_registry_find_body(o->session->registry,&a->native.common.obj,&r)&&
        r&&r->source==a->source&&r->member_id&&!r->pooled&&!r->external;
 }
@@ -81,6 +81,14 @@ bool marvel_stage01_breakable_eager_visit(void*u,MarvelStage01SubtypeActor*s,Mar
     switch(v){
     case MARVEL_SUB_BREAKABLE_HURT_FLASH:return init(o,s)||fail(o);
     case MARVEL_SUB_BREAKABLE_RESET_SPAWNER_AND_STATE:return reset(o,s)||fail(o);
+    case MARVEL_SUB_BREAKABLE_RESET_CUBE_SAVE:{
+        MarvelStage01BreakableEagerEntry*x=entry(o,s,false);
+        const MarvelCookedRoleField*f=field(s,"NonPlayerCharacter","PickupToDropHandle",MARVEL_ROLE_GUID,1);
+        /* Actual sole CosmicCubeBreakable has a TriggerHandle to actual
+         * CubePickup but empty PickupToDropHandle; derived Reset's
+         * get_PickupToDrop returns null. No save query is reached. */
+        return (x&&x->reset&&s->type==MARVEL_COOKED_STAGE_CUBE_BREAKABLE&&f&&
+          !memcmp(f->value.guid[0].identity,(MarvelCookedGuid){0}.identity,16))||fail(o);}
     case MARVEL_SUB_POST_RESET:{
         MarvelStage01BreakableEagerEntry*x=entry(o,s,false);
         /* No Breakable override of PostReset in source. Shared Character

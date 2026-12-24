@@ -52,6 +52,17 @@ static bool auto_scroll(void*ctx,const MarvelStage01SubtypeActor*s,bool*out)
 {MarvelStage01EagerSubtypeBridge*b=ctx;return owns(b,s)&&marvel_source_class_read_autoscroll_level(b->context,s,out);}
 static bool registry_read(void*ctx,const MarvelStage01SubtypeActor*s,MarvelCookedGuid id,SceneObject**out)
 {MarvelStage01EagerSubtypeBridge*b=ctx;return owns(b,s)&&marvel_stage01_source_registry_read(b->registry,id,out);}
+static bool send_registry(void*ctx,MarvelStage01SubtypeActor*s,SceneObject*receiver,int32_t id)
+{
+    MarvelStage01EagerSubtypeBridge*b=ctx;const MarvelStage01SourceRegistryRow*r=NULL;
+    if(!owns(b,s)||!receiver||!receiver->initialized||
+       !marvel_stage01_source_registry_find_body(b->registry,receiver,&r)||!r||!r->source)return false;
+    if(b->remaining&&b->remaining->send_registry_message)return b->remaining->send_registry_message(b->remaining->ctx,s,receiver,id);
+    /* Production actual original typed source dispatch is installed on
+     * its real Scene. Isolated class must supply reached concrete owner. */
+    const SceneOriginalWaveOps*ops=b->registry->room->membership.originalWaveOps;
+    return ops&&ops->send_message&&ops->send_message(ops->ctx,b->registry->room->scene,&s->actor->native.common.obj,receiver,id);
+}
 static bool add_group(void*ctx,MarvelStage01SubtypeActor*s,const MarvelStage01TypedGroup*g,int n)
 {MarvelStage01EagerSubtypeBridge*b=ctx;return owns(b,s)&&b->instances&&marvel_stage01_instanced_pool_add_group(b->instances,g,n);}
 static bool owns_group(void*ctx,const MarvelStage01SubtypeActor*s,const MarvelStage01TypedGroup*g,int n)
@@ -91,7 +102,26 @@ static bool component(void*ctx,MarvelStage01SubtypeActor*s,const void*p,MarvelSt
     return b->remaining&&b->remaining->component&&b->remaining->component(b->remaining->ctx,s,p,phase,dt);
 }
 static bool special(void*ctx,MarvelStage01SubtypeActor*s,MarvelStage01CommonVisit v,float dt,bool flag)
-{MarvelStage01EagerSubtypeBridge*b=ctx;return owns(b,s)&&b->remaining&&b->remaining->special&&b->remaining->special(b->remaining->ctx,s,v,dt,flag);}
+{
+    MarvelStage01EagerSubtypeBridge*b=ctx;
+    if(!owns(b,s))return false;
+    if(enemy(s)&&v==MARVEL_COMMON_SOURCE_PAUSED_OVERLAYS){
+        MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(b->enemy->common,&s->actor->native.common);
+        MarvelStage01EagerEnemyEntry*m=NULL;
+        for(size_t i=0;i<b->enemy->capacity;++i)if(b->enemy->entries[i].actor==s->actor){m=b->enemy->entries+i;break;}
+        if(!e||!m||!m->movement.constructed||!m->movement.initialized)return false;
+        /* Original Character.set_Paused loops CharacterComponents and
+         * invokes additional handlers only on OverlayComponent subclass.
+         * High already performed the actual ordinary primary overlay
+         * setter. The exact EnemyMovementComponent is not an overlay;
+         * no further source action for this exact reached component list. */
+        for(size_t i=0;i<e->component_count;++i)
+            if(e->components[i]!=&m->movement&&e->components[i]!=&e->character->overlay)
+                return b->remaining&&b->remaining->special&&b->remaining->special(b->remaining->ctx,s,v,dt,flag);
+        return true;
+    }
+    return b->remaining&&b->remaining->special&&b->remaining->special(b->remaining->ctx,s,v,dt,flag);
+}
 static const char*idle(void*ctx,const MarvelStage01SubtypeActor*s)
 {
     MarvelStage01EagerSubtypeBridge*b=ctx;if(!owns(b,s))return NULL;
@@ -118,7 +148,7 @@ bool marvel_stage01_eager_subtype_bridge_prepare(MarvelStage01EagerSubtypeBridge
        !reset||!reset->prepared||reset->enemies!=r||!post||!post->prepared||post->enemies!=r||!c||
        !registry||!registry->prepared||e->room!=registry->room)return false;
     b->effectivity=e;b->enemy=r;b->sequences=q;b->reset=reset;b->post_reset=post;b->context=c;b->registry=registry;b->instances=instances;b->remaining=remain;
-    b->subtype_ops=(MarvelStage01SubtypeOps){b,inputs,owns,visit,tougher,passive,auto_scroll,registry_read,add_group,owns_group,message,fault};
+    b->subtype_ops=(MarvelStage01SubtypeOps){b,inputs,owns,visit,tougher,passive,auto_scroll,registry_read,add_group,owns_group,message,fault,send_registry};
     b->class_services=(MarvelStage01SourceClassServices){b,owns,state_register,state,read_bool,component,special,idle,fault};
     b->prepared=true;return true;
 }

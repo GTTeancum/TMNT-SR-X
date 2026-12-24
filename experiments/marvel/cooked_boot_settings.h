@@ -20,6 +20,28 @@ typedef struct MarvelCookedBootMenuSettings {
     MarvelCookedBytes player_join[4], player_swap;
 } MarvelCookedBootMenuSettings;
 
+/* Exact original EngineSettings fields with independent source ordinal
+ * and raw serialized occurrence. The same strict reader below consumes
+ * the entire EngineSettings object; visitor output is provisional until
+ * exact EOF and must be discarded on failure. */
+typedef enum MarvelCookedEngineSharedKind {
+    MARVEL_ENGINE_SHARED_F32,MARVEL_ENGINE_SHARED_VEC2,MARVEL_ENGINE_SHARED_BOOL,
+    MARVEL_ENGINE_SHARED_TEXT
+} MarvelCookedEngineSharedKind;
+typedef struct MarvelCookedEngineSharedField {
+    const char *name;
+    size_t source_ordinal;
+    MarvelCookedBytes raw;
+    MarvelCookedEngineSharedKind kind;
+    union { float vector[2]; bool flag; MarvelCookedBytes text; } value;
+} MarvelCookedEngineSharedField;
+typedef struct MarvelCookedEngineSharedOps {
+    void *ctx;
+    bool (*field)(void *,const MarvelCookedEngineSharedField *);
+} MarvelCookedEngineSharedOps;
+bool marvel_cooked_boot_engine_settings_visit(MarvelCookedBytes,
+    const MarvelCookedEngineSharedOps *,MarvelCookedBootEngineSettings *);
+
 /* Additional exact source UI field projection from the same full
  * original EngineSettings schema. Color rows borrow retained source ID
  * strings. Keep runtime ButtonRender.KeepInView separate from settings. */

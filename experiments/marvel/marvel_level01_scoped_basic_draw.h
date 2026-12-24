@@ -2,6 +2,7 @@
 #define MARVEL_LEVEL01_SCOPED_BASIC_DRAW_H
 #include "marvel_level01_original_draw_owner.h"
 #include "viewers.h"
+#include "marvel_level01_actual_camera_frame.h"
 typedef struct {
     void*ctx;
     /* Actual source class Init/Reset/PostReset and genuine reached
@@ -18,6 +19,9 @@ typedef struct {
     /* Choose a proved authored route viewpoint where actual eligible
      * source Enemy rows can be seen; compare with those rows excluded. */
     bool compare_actual_enemies;
+    const MarvelLevel01ClassRendererLease*source_camera_renderer;
+    const SceneObject*actual_attached_hero;
+    bool present_source_camera_raw;
 } MarvelLevel01ScopedBasicDrawOps;
 typedef struct {
     uint32_t physical_basics,active_basics,drawn_basics,blob_rows,flat_rows,other_rows;
@@ -33,6 +37,7 @@ typedef struct {
     uint8_t original_fader_state,original_fader_color[4];
     float original_fader_intensity;
     bool raw_world_before_fader,fader_unchanged;
+    MarvelLevel01ActualCameraFrame actual_camera;
 } MarvelLevel01ScopedBasicDrawRecord;
 /* Real native class visual proof using already-bound actual Basic actors
  * from same original Scene after true source lifecycle. Uses exact adopted

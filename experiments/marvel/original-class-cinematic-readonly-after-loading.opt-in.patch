@@ -1,0 +1,109 @@
+--- a/experiments/marvel/marvel_stage01_class_cinematic_runtime.c
++++ b/experiments/marvel/marvel_stage01_class_cinematic_runtime.c
+@@ -5,7 +5,7 @@
+ static bool fail(MarvelStage01ClassCinematicRunState*s){if(s){s->failed=true;s->runtime->failed=true;}return false;}
+ static bool same(MarvelCookedBytes a,MarvelCookedBytes b){return a.size==b.size&&(!a.size||(a.data&&b.data&&!memcmp(a.data,b.data,a.size)));}
+ static MarvelCookedBytes text(const char*s){return(MarvelCookedBytes){(const uint8_t*)s,s?strlen(s):0};}
+-static bool context(MarvelStage01ClassCinematicRuntime*r,MarvelCommonContext*out)
++static bool context_owned(MarvelStage01ClassCinematicRuntime*r,MarvelCommonContext*out)
+ {
+     return r&&r->prepared&&!r->failed&&r->scope&&r->scope->prepared&&!r->scope->failed&&r->scope->proof&&
+        r->scope->proof->prepared&&!r->scope->proof->failed&&r->scope->proof->room.phase==MARVEL_STAGE01_ROOM_CLASS_PROOF&&
+@@ -13,29 +13,43 @@
+        marvel_stage01_product_common_read_context(r->scope->common,out)&&
+        !out->editor&&!out->network_connected&&out->active_scene==r->scope->proof->room.scene&&
+        out->room_generation==r->scope->proof->room.room_generation&&
+-       r->scope->common->class_loading&&gContextLoading&&
++       gContextLoading==r->scope->common->class_loading&&
++       (r->scope->entered_loading?gContextLoading:
++         (r->scope->init_active&&r->scope->reset_active&&gContextLoading==r->scope->old_loading&&
++          r->scope->proof->initialized==r->scope->expected_class_count))&&
+        marvel_stage01_source_registry_class_ready(&r->scope->registry);
+ }
++/* Only actual reached class lifecycle callbacks may mutate source. The
++ * later source context restores Loading before final owner verification;
++ * the readonly lifetime and exact native source joins remain valid. */
++static bool context(MarvelStage01ClassCinematicRuntime*r,MarvelCommonContext*out)
++{return context_owned(r,out)&&r->scope->entered_loading&&gContextLoading;}
+ static bool selected_program(void*ctx,const MarvelStage01ClassCinematicBatch*b,const MarvelStage01ClassCinematicEntry*e)
+ {
+     MarvelStage01ClassCinematicRuntime*r=ctx;
+     return r&&r->prepared&&!r->failed&&r->scope==b->scope&&marvel_stage01_class_cinematic_assets_owns(r->assets,b,e);
+ }
+-static bool live(MarvelStage01ClassCinematicRunState*s)
++static bool live_owned(MarvelStage01ClassCinematicRunState*s)
+ {
+     MarvelCommonContext c;MarvelStage01ClassCinematicEntry*e=s?s->entry:NULL;SceneObject*actual=NULL;
+     return s&&s->bound&&!s->retired&&!s->failed&&e&&e->owner&&e->member&&
+-       context(s->runtime,&c)&&selected_program(s->runtime,e->owner,e)&&
++       context_owned(s->runtime,&c)&&
++       (s->runtime->scope->entered_loading||(e->initialized&&e->reset&&e->bridge.reset_done))&&
++       selected_program(s->runtime,e->owner,e)&&
+        marvel_scene_identity_resolve(&s->runtime->scope->proof->room.identities,e->member,&actual)&&
+        actual==&e->controller.proxy.obj&&marvel_stage01_class_local_scope_verify_actor_join(s->runtime->scope,c.active_scene,e->emitted,e->native_row,actual);
+ }
++static bool live(MarvelStage01ClassCinematicRunState*s)
++{return live_owned(s)&&s->runtime->scope->entered_loading&&gContextLoading;}
+ static bool current(MarvelStage01ClassCinematicRunState*s,MarvelStage01Id id)
+ {return live(s)&&s->entry->member==id;}
+-static bool subject(MarvelStage01ClassCinematicRunState*s,SceneObject*m,const MarvelStage01SourceRegistryRow**out)
++static bool subject_owned(MarvelStage01ClassCinematicRunState*s,SceneObject*m,const MarvelStage01SourceRegistryRow**out)
+ {
+-    return live(s)&&m&&out&&marvel_stage01_source_registry_find_body(&s->runtime->scope->registry,m,out)&&
++    return live_owned(s)&&m&&out&&marvel_stage01_source_registry_find_body(&s->runtime->scope->registry,m,out)&&
+        *out&&(*out)->source&&(*out)->native_row&&(*out)->member_id&&!(*out)->pending&&!(*out)->pooled&&!(*out)->external;
+ }
++static bool subject(MarvelStage01ClassCinematicRunState*s,SceneObject*m,const MarvelStage01SourceRegistryRow**out)
++{return live(s)&&subject_owned(s,m,out);}
+ static MarvelLevel01ClassBasicEntry*basic(MarvelStage01ClassCinematicRunState*s,SceneObject*m,
+     const MarvelStage01SourceRegistryRow*v)
+ {
+@@ -114,7 +128,7 @@
+     if(!c->actor)return !c->native->obj&&!c->animator;
+     SceneObject*m=NULL;const MarvelStage01SourceRegistryRow*v=NULL;
+     return marvel_scene_identity_resolve(&s->runtime->scope->proof->room.identities,c->actor,&m)&&
+-       m==c->native->obj&&subject(s,m,&v)&&v->member_id==c->actor;
++       m==c->native->obj&&subject_owned(s,m,&v)&&v->member_id==c->actor;
+ }
+ static bool actual_basic(void*ctx,const Scene*scene,const BasicAnim*body)
+ {
+@@ -303,7 +317,7 @@
+     MarvelStage01ClassCinematicRuntime*r=ctx;
+     if(!r||!e||!e->native_row||e->native_row->data<0||e->native_row->data>=30)return false;
+     MarvelStage01ClassCinematicRunState*s=r->states+e->native_row->data;
+-    return s->entry==e&&e->inner.ctx==s&&e->outer.ctx==s&&live(s);
++    return s->entry==e&&e->inner.ctx==s&&e->outer.ctx==s&&live_owned(s);
+ }
+ static void retire_ops(void*ctx,MarvelStage01ClassCinematicEntry*e)
+ {
+--- a/experiments/marvel/marvel_stage01_class_cinematic_batch.c
++++ b/experiments/marvel/marvel_stage01_class_cinematic_batch.c
+@@ -243,7 +243,7 @@
+ bool marvel_stage01_class_cinematic_set_active(MarvelStage01ClassCinematicBatch*b,SceneObject*m,bool value)
+ {
+     MarvelStage01ClassCinematicEntry*e=entry(b,m);MarvelCommonContext context={0};
+-    if(!e||!operations(e,&e->controller)||
++    if(!e||!b->scope->entered_loading||!b->scope->common->class_loading||!gContextLoading||!operations(e,&e->controller)||
+        !marvel_stage01_product_common_read_context(b->scope->common,&context)||context.editor||
+        context.active_scene!=e->controller.scene||context.collision_invalidation_disabled)return fail(b);
+     sceneInvalidate(context.active_scene,m); /* original #9421 first */
+@@ -254,7 +254,8 @@
+     MarvelStage01ClassCinematicEntry*e=entry(b,m);
+     /* Source #19780 -> #9453 -> #9715; only #11 activates and #18
+      * remote pooled despawn, neither reached here. */
+-    return (e&&source_message==35&&operations(e,&e->controller)&&e->initialized)||fail(b);
++    return (e&&b->scope->entered_loading&&b->scope->common->class_loading&&gContextLoading&&
++       source_message==35&&operations(e,&e->controller)&&e->initialized)||fail(b);
+ }
+ 
+ bool marvel_stage01_class_cinematic_allow_start_without_authority(void*ctx,SceneObject*m,MarvelSceneIdentity id)
+@@ -264,7 +265,8 @@
+     /* Source camera has selected the actual wave-group native member
+      * already. Resolve complete, independent actual typed source batch
+      * and same-room lifetime join, no requirement to be currently playing. */
+-    if(!e||!id||id!=e->member||!operations(e,&e->controller)||!e->initialized||
++    if(!e||!id||id!=e->member||!b->scope->entered_loading||!b->scope->common->class_loading||!gContextLoading||
++       !operations(e,&e->controller)||!e->initialized||
+        !marvel_stage01_class_cinematic_verify_init(b,b->scope->proof,m))return fail(b);
+     return cutscenePlayerSourceAllowStartWithoutAuthority(&e->controller,b->scope->proof->room.scene,e)||efail(e);
+ }

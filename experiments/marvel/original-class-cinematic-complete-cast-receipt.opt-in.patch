@@ -1,0 +1,103 @@
+--- a/experiments/marvel/marvel_stage01_class_cinematic_runtime.h
++++ b/experiments/marvel/marvel_stage01_class_cinematic_runtime.h
+@@ -47,4 +47,18 @@
+ bool marvel_stage01_class_cinematic_runtime_prepare(MarvelStage01ClassCinematicRuntime *,
+     MarvelStage01ClassLocalScope *,MarvelStage01ClassCinematicAssets *,MarvelLevel01ClassBasicOwner *,
+     MarvelSourcePlayerManager *,const MarvelStage01ClassCinematicRuntimeHooks *,uint64_t *serial);
++
++/* Independent all30 live native cast receipt before class Loading retires.
++ * Source actual 140 casts, 12 PlayerCast absent in genuine empty source
++ * PlayerManager, 127 same-room named members, one source-absent named row.
++ * This neither starts the Intro nor turns class proof into gameplay. */
++typedef struct MarvelStage01ClassCinematicCompleteReceipt {
++    size_t controllers,casts,player_empty,game_object_resolved,source_absent,beetle_casts,camera_casts,allowed_start;
++    MarvelSceneIdentity intro,marker,beetle,camera;
++    size_t first_spawn_action;
++    Vec3 marker_position;
++    bool exact_source_complete;
++} MarvelStage01ClassCinematicCompleteReceipt;
++bool marvel_stage01_class_cinematic_runtime_verify_complete(MarvelStage01ClassCinematicRuntime *,
++    const MarvelStage01ClassCinematicBatch *,MarvelStage01ClassCinematicCompleteReceipt *);
+ #endif
+--- a/experiments/marvel/marvel_stage01_class_cinematic_runtime.c
++++ b/experiments/marvel/marvel_stage01_class_cinematic_runtime.c
+@@ -326,3 +326,79 @@
+        .owns_original_operations=owns_ops,.retire_original_operations=retire_ops};
+     r->prepared=true;return true;
+ }
++
++bool marvel_stage01_class_cinematic_runtime_verify_complete(MarvelStage01ClassCinematicRuntime*r,
++    const MarvelStage01ClassCinematicBatch*b,MarvelStage01ClassCinematicCompleteReceipt*out)
++{
++    MarvelCommonContext actual;
++    if(!r||!b||!out||b->explicit_subset||b->expected!=30||b->count!=30||b->scope!=r->scope||
++       b->writer!=&r->assets->writer||b->programs!=r->assets->programs||b->ops!=&r->ops||
++       !context(r,&actual)||!marvel_stage01_class_cinematics_verify(b)||
++       !r->hooks||!r->players||!r->hooks->owns_actual_empty_players||
++       !r->hooks->owns_actual_empty_players(r->hooks->ctx,r->players))return false;
++    MarvelStage01ClassCinematicCompleteReceipt v={0};
++    for(size_t i=0;i<30;++i){
++        const MarvelStage01ClassCinematicEntry*e=b->entries+i;
++        MarvelStage01ClassCinematicRunState*s=r->states+i;
++        const MarvelNYCutProgram*p=e->program;
++        if(!e->source||!p||!live(s)||s->entry!=e||!e->reset||!e->bridge.reset_done||
++           e->controller.state!=MARVEL_NY_CUT_PLAYER_IDLE||p->begun||!p->exhausted||
++           !p->initialized||p->owner!=e->member||s->cast_count!=p->cast_count||
++           s->cast_capacity!=p->cast_count||s->casts!=r->casts+e->source->cutscene.firstCast||
++           e->controller.authoredResolveCount!=1||e->controller.authoredResetCount!=1)return false;
++        ++v.controllers;
++        if(e->controller.sourceCanStartWithoutAuthority)++v.allowed_start;
++        const MarvelStage01TypedActor*controller=r->assets->catalog->objects+e->source->source.actor_ordinal;
++        if(marvel_cooked_string_equals(controller->common.name,"IntroCutscene")){
++            if(v.intro||e->source->source.actor_ordinal!=74||!e->marker||
++               p->required_spawn_owner!=e->member||p->required_spawn_marker!=e->marker||
++               p->required_spawn_action>=p->action_count||
++               p->actions[p->required_spawn_action].authored.kind!=MARVEL_COOKED_CUT_SPAWN_PLAYER||
++               !e->controller.sourceCanStartWithoutAuthority)return false;
++            SceneObject*m=NULL;const MarvelStage01SourceRegistryRow*row=NULL;
++            if(!marvel_scene_identity_resolve(&r->scope->proof->room.identities,e->marker,&m)||
++               !subject(s,m,&row)||row->member_id!=e->marker||m->kind!=OBJ_MARVEL_CUTSCENE_NODE||
++               row->source->type!=MARVEL_COOKED_STAGE_CUTSCENE_NODE||
++               !marvel_cooked_string_equals(row->source->common.name,"Player0Spawn")||
++               !isfinite(m->pos.x)||!isfinite(m->pos.y)||!isfinite(m->pos.z))return false;
++            v.intro=e->member;v.marker=e->marker;v.marker_position=m->pos;v.first_spawn_action=p->required_spawn_action;
++        }else if(e->marker||p->required_spawn_marker||e->controller.sourceCanStartWithoutAuthority)return false;
++        for(size_t j=0;j<p->cast_count;++j){
++            const MarvelCookedCutsceneCast*a=&p->casts[j].authored;
++            const MarvelStage01CinematicCastReceipt*q=e->source->cast_receipts+j;
++            MarvelStage01IntroNativeCastRecord*c=s->casts+j;
++            if(q->local_ordinal!=j||q->source!=a||c->ordinal!=j||c->authored!=a||
++               c->id!=p->casts[j].instance||!c->id||c->native!=e->controller.casts+j||
++               c->native->data!=e->controller.castData+j||c->follow||!native_binding(s,c))return false;
++            ++v.casts;
++            if(a->kind==MARVEL_COOKED_CAST_PLAYER){
++                if(c->participant||c->actor||c->native->obj||c->animator||c->animation_set.size||c->texture_path.size||
++                   !r->hooks->owns_actual_empty_players(r->hooks->ctx,r->players))return false;
++                ++v.player_empty;continue;
++            }
++            if(a->kind!=MARVEL_COOKED_CAST_GAME_OBJECT||c->participant)return false;
++            if(!q->named_room_members){
++                if(c->actor||c->native->obj||c->animator||c->animation_set.size||c->texture_path.size||
++                   !marvel_cooked_string_equals(a->game_object_name,"BankHeistBeetleNode2"))return false;
++                ++v.source_absent;continue;
++            }
++            const MarvelStage01SourceRegistryRow*row=NULL;
++            SceneObject*m=c->native->obj;
++            if(q->named_room_members!=1||!c->actor||!m||!subject(s,m,&row)||row->member_id!=c->actor||
++               !same(row->source->common.name,a->game_object_name))return false;
++            ++v.game_object_resolved;
++            if(row->source->type==MARVEL_COOKED_STAGE_BEETLE){
++                MarvelStage01LiveCharacter*ch=beetle(s,m,row);
++                if(!ch||c->animator!=ch->base.animated.animator||!c->animated_gameobject||
++                   (v.beetle&&v.beetle!=c->actor))return false;
++                v.beetle=c->actor;++v.beetle_casts;
++            }else if(row->source->type==MARVEL_COOKED_STAGE_BEATEMUP_CAMERA){
++                if(m->kind!=OBJ_CAMERA||(v.camera&&v.camera!=c->actor)||row->source!=r->scope->camera_source)return false;
++                v.camera=c->actor;++v.camera_casts;
++            }
++        }
++    }
++    if(v.controllers!=30||v.casts!=140||v.player_empty!=12||v.game_object_resolved!=127||v.source_absent!=1||
++       v.beetle_casts!=2||!v.beetle||!v.camera||!v.camera_casts||!v.intro||!v.marker||v.allowed_start!=1)return false;
++    v.exact_source_complete=true;*out=v;return true;
++}

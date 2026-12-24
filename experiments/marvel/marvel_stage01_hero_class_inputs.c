@@ -46,9 +46,8 @@ bool marvel_hero_class_inputs_prepare(MarvelHeroClassInputs*i,const MarvelHeroCl
  i->character_manager=++*serial;i->player_manager=++*serial;
  for(size_t j=0;j<n;j++){
   if(!owned(i,i->files+j))goto fail;
-  i->character_fields[j]=calloc(1024,sizeof *i->character_fields[j]);if(!i->character_fields[j])goto fail;
-  if(!marvel_stage01_character_info_decode(i->files[j].decoded,++*serial,i->source_generation,
-     i->character_fields[j],1024,i->characters+j))goto fail;
+  if(!marvel_stage01_character_info_decode_owned(i->files[j].decoded,++*serial,i->source_generation,
+     1024,&i->character_fields[j],i->characters+j))goto fail;
   i->rows[j]=i->characters+j;
  }
  if(!marvel_source_character_catalog_load(&i->catalog,i->character_manager,i->source_generation,i->rows,n,folder,i))goto fail;

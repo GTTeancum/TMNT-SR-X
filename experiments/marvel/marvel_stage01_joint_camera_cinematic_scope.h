@@ -25,6 +25,9 @@ typedef struct {
     MarvelLevel01ClassRendererLease*renderer_lease;
     bool mask[412];
     size_t controllers_verified,blocks_verified;
+    MarvelStage01ClassCinematicCompleteReceipt cast_receipt;
+    uint32_t finish_step;
+    bool verified_while_loading;
     bool prepared,finished,failed;
 } MarvelStage01JointCameraCinematicScope;
 /* Actual original 121 existing source classes +7 Boss/templates +

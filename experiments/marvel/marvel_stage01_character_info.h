@@ -14,6 +14,13 @@ typedef struct MarvelStage01CharacterInfo {
 
 bool marvel_stage01_character_info_decode(MarvelCookedBytes,uint64_t actual_character_info,
     uint64_t content_owner,MarvelCookedRoleField *staging,size_t capacity,MarvelStage01CharacterInfo *);
+/* Two complete typed passes over the same actual retained immutable source.
+ * Allocate exactly its genuine visited field count (bounded by caller limit),
+ * no capacity-size retained array. Caller owns returned storage; output
+ * and storage pointer unchanged on parse/allocation failure. */
+bool marvel_stage01_character_info_decode_owned(MarvelCookedBytes,uint64_t actual_character_info,
+    uint64_t content_owner,size_t field_limit,MarvelCookedRoleField **storage,MarvelStage01CharacterInfo *);
+
 const MarvelCookedRoleField *marvel_stage01_character_info_field(const MarvelStage01CharacterInfo *,
     const char *field);
 const MarvelCookedRoleField *marvel_stage01_character_info_attack_item(

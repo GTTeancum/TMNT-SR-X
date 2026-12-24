@@ -83,20 +83,49 @@ PHASE(verify_init,verify_init,marvel_stage01_class_camblocks_verify_init,marvel_
 PHASE(reset,original_reset,marvel_stage01_class_camblocks_reset,marvel_stage01_class_camera_runtime_reset,marvel_stage01_class_cinematic_reset,)
 PHASE(verify_reset,verify_reset,marvel_stage01_class_camblocks_verify_reset,marvel_stage01_class_camera_runtime_verify_reset,marvel_stage01_class_cinematic_verify_reset,const)
 #undef PHASE
-static bool finish(void*u,MarvelStage01ClassLocalScope*s)
+/* Source CP runtime is deliberately scoped to original loading
+ * Init/Reset. Capture exact source live evidence before retiring the
+ * Loading flag, never weaken that runtime gate for verification. */
+static bool verify_before_loading_exit(void*u,MarvelStage01ClassLocalScope*s)
 {
     MarvelStage01JointCameraCinematicScope*o=u;
-    if(!o||o->failed||o->finished||s!=o->boss.scope||!o->boss.joint.finish_actual_classes(&o->boss,s)||
-       !marvel_stage01_class_cinematics_verify(&o->cinematics)||!o->camera.reset||o->camera.starting_permission_visits!=1||
-       o->blocks.count!=16||!marvel_stage01_class_camera_runtime_hero_ops(&o->camera))return fail(o);
+    if(!o||o->failed||o->verified_while_loading||s!=o->boss.scope||!s->entered_loading||!gContextLoading)return fail(o);
+    o->finish_step=1;
+    if(!o->boss.joint.finish_actual_classes(&o->boss,s))return fail(o);
+    o->finish_step=2;
+    if(!marvel_stage01_class_cinematic_runtime_verify_complete(&o->runtime,&o->cinematics,&o->cast_receipt)||
+       !o->cast_receipt.exact_source_complete||o->cast_receipt.controllers!=30||o->cast_receipt.casts!=140)return fail(o);
+    o->finish_step=3;
+    if(!o->camera.reset||o->camera.starting_permission_visits!=1||o->blocks.count!=16||
+       !marvel_stage01_class_camera_runtime_hero_ops(&o->camera))return fail(o);
+    o->finish_step=4;
     for(size_t i=0;i<16;++i){if(!marvel_stage01_class_camblocks_verify_reset(&o->blocks,s->proof,&o->blocks.blocks[i].body.obj))return fail(o);
        ++o->blocks_verified;}
+    o->finish_step=5;
     for(size_t i=0;i<412;++i)if(o->cinematics.include_emitted[i]){SceneObject*b=NULL;
        if(!marvel_scene_identity_resolve(&s->proof->room.identities,s->proof->receipts[i].actor_id,&b)||
           !marvel_stage01_class_cinematic_verify_reset(&o->cinematics,s->proof,b))return fail(o);
        ++o->controllers_verified;}
-    o->finished=o->controllers_verified==30&&o->blocks_verified==16;
-    return o->finished;
+    o->verified_while_loading=o->controllers_verified==30&&o->blocks_verified==16;
+    return o->verified_while_loading;
+}
+static bool finish(void*u,MarvelStage01ClassLocalScope*s)
+{
+    MarvelStage01JointCameraCinematicScope*o=u;
+    if(!o||o->failed||o->finished||s!=o->boss.scope||s->entered_loading||gContextLoading||
+       !o->verified_while_loading||!o->boss.finished||!o->cast_receipt.exact_source_complete||
+       !marvel_stage01_source_registry_class_ready(&s->registry))return fail(o);
+    o->finish_step=6;
+    /* Revalidate the actual member incarnation after leaving Loading,
+     * without re-running the explicit Reset-only CP provider. */
+    for(size_t i=0;i<412;++i)if(o->cinematics.include_emitted[i]){
+       SceneObject*b=NULL;const MarvelStage01SourceRegistryRow*r=NULL;
+       if(!marvel_scene_identity_resolve(&s->proof->room.identities,s->proof->receipts[i].actor_id,&b)||!b||
+          !marvel_stage01_source_registry_find_body(&s->registry,b,&r)||!r||r->source!=s->proof->plan.catalog->objects+s->proof->joins[i].source_ordinal||
+           r->member_id!=s->proof->receipts[i].actor_id||!b->initialized)return fail(o);}
+    o->finish_step=7;
+    if(!marvel_stage01_class_camera_runtime_hero_ops(&o->camera))return fail(o);
+    o->finished=true;return true;
 }
 bool marvel_stage01_joint_camera_cinematic_scope_prepare(MarvelStage01JointCameraCinematicScope*o,
     const MarvelLevel01VisualPackage*v,const MarvelStage01SpawnSequencePreflight*p,const MarvelSourceCharacterCatalog*characters,
@@ -114,6 +143,6 @@ bool marvel_stage01_joint_camera_cinematic_scope_prepare(MarvelStage01JointCamer
     o->extra=(MarvelStage01ClassBatchExtra){.ctx=o,.include_camera=true,.include_camblocks=true,.include_emitted=o->mask,.included_count=37,
        .construct=construct,.owns_shell=shell,.owns_init_context=owns_init,.original_init=init,.verify_init=verify_init,.original_reset=reset,.verify_reset=verify_reset};
     o->joint=(MarvelLevel01JointHeroClassInput){.ctx=o,.lifecycle_only=true,.extra=&o->extra,.prepare_actual_classes=prepare_actual,
-       .prepare_actual_cinematics=prepare_cinematics,.prepare_actual_renderer=prepare_renderer,.finish_actual_classes=finish};
+       .prepare_actual_cinematics=prepare_cinematics,.prepare_actual_renderer=prepare_renderer,.post_reset_actual_classes=verify_before_loading_exit,.finish_actual_classes=finish};
     o->prepared=true;return true;
 }

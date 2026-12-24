@@ -1,6 +1,7 @@
 #ifndef MARVEL_STAGE01_CLASS_HERO_SESSION_H
 #define MARVEL_STAGE01_CLASS_HERO_SESSION_H
 #include "marvel_stage01_class_hero_spawn.h"
+#include "marvel_original_global_pool_runtime.h"
 #include "marvel_stage01_class_marker.h"
 #include "marvel_stage01_class_scope_cutscene_query.h"
 /* Real shared class-local Scene/common owner, not independent HRO/Story. */
@@ -10,6 +11,8 @@ typedef struct MarvelClassHeroActualCameraOps {
     bool (*add_actual_target)(void *,const MarvelStage01ClassLocalScope *,MarvelStage01DetachedBody *);
     bool (*actual_visible_rect)(void *,const Scene *,Rect,bool *);
 } MarvelClassHeroActualCameraOps;
+struct MarvelStage01ClassCinematicRuntime;
+struct MarvelStage01ClassCinematicBatch;
 typedef struct MarvelClassHeroPeerGuidOps {
     void *ctx;
     /* Actual existing other source detached pools, e.g. original
@@ -20,7 +23,14 @@ typedef struct MarvelClassHeroPeerGuidOps {
      * source owners, not a second detached diagnostic empty manager. */
     const MarvelSourcePlayerManager *actual_players;
     MarvelOriginalGlobalPoolRuntime *global_pools;
+    bool (*owns_actual_global_pools)(void*,const MarvelStage01ClassLocalScope*,const MarvelOriginalGlobalPoolRuntime*);
     bool (*owns_actual_empty_players)(void*,const MarvelStage01ClassLocalScope*,const MarvelSourcePlayerManager*);
+    /* Complete actual Max controller registry + read-only live source
+     * Reset receipt (including post-Loading read). Needed before native
+     * Bool IsPlaying queries, so unavailable is not treated as false. */
+    bool (*verify_actual_cutscene_scope)(void*,const MarvelStage01ClassLocalScope*);
+    struct MarvelStage01ClassCinematicRuntime *cinematic_runtime;
+    const struct MarvelStage01ClassCinematicBatch *cinematic_batch;
 } MarvelClassHeroPeerGuidOps;
 typedef struct MarvelStage01ClassHeroSession {
     MarvelStage01ClassLocalScope *scope;

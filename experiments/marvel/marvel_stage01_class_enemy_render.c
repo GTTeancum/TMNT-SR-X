@@ -4,14 +4,14 @@
 #include <string.h>
 static bool same3(Vec3 a,Vec3 b){return a.x==b.x&&a.y==b.y&&a.z==b.z;}
 static bool valid_int(float x){return isfinite(x)&&(double)x>=INT_MIN&&(double)x<=INT_MAX;}
-bool marvel_stage01_class_enemy_render_state_owned(void*u,const MarvelStage01EagerEnemyRuntime*enemy,const MarvelStage01LiveCharacter*a,
+static bool render_state(void*u,const MarvelStage01EagerEnemyRuntime*enemy,const MarvelStage01BossEagerRuntime*boss,const MarvelStage01LiveCharacter*a,
     const MarvelStage01CommonRuntimeActor*e,const Stage*stage,MarvelLevel01ClassHeroRenderState*out)
 {
     MarvelStage01ClassLocalScope*q=u;const MarvelStage01ClassAdmissionProof*p=q?q->proof:NULL;
     MarvelCommonContext cx;const MarvelStage01SourceRegistryRow*row=NULL;
     if(!q||!p||!out||!stage||stage!=p->stage||!a||!e||!a->admitted||!a->initialized||!a->reset_done||
        a->failed||a->pool_allocated||a->room!=&p->room||a->scene!=p->room.scene||
-       !a->source||a->source->type!=MARVEL_COOKED_STAGE_ENEMY||!a->join||
+       !a->source||a->source->type!=(boss?MARVEL_COOKED_STAGE_BEETLE:MARVEL_COOKED_STAGE_ENEMY)||!a->join||
        a->join->source_ordinal>=p->plan.catalog->object_count||
        a->source!=p->plan.catalog->objects+a->join->source_ordinal||
        !q->reset_active||!marvel_stage01_product_common_class_scene_live(q->common)||
@@ -25,6 +25,16 @@ bool marvel_stage01_class_enemy_render_state_owned(void*u,const MarvelStage01Eag
        row->native_row!=a->native_row||row->external||row->pooled||!row->member_id||
        e!=marvel_stage01_common_runtime_actor(&q->common->common,c)||e->eager!=a||e->hero||
        e->common!=base||!base->initialized||!n->initialized||n->object!=o||n->animator!=&c->anim)return false;
+    if(boss){
+        /* Actual source Boss/Beetle class inventory: no Render or
+         * RenderCustomOverlay override. The initialized separate Beam
+         * Animator is not an extra draw pass of Character.Render. */
+        if(!boss->session||&boss->session->enemies!=enemy||boss->session->common!=q->common||
+           boss->failed||!boss->beam_init||!boss->reset||!boss->source||boss->source->actor!=a||
+           boss->member!=row->member_id||a->join->source_ordinal!=28||!marvel_cooked_string_equals(a->source->common.name,"Beetle")||
+           boss->beam_asset!=e->primary||boss->beam_view.asset!=e->primary||boss->beam.set!=&boss->beam_view.native_view||
+           !marvel_retained_anim_owns_view(q->common->common.animations,&boss->beam_view))return false;
+    }
     /* Exact actual source GameObjectLayer.get_SubLayers MoveNext:
      * Active && Initialized && ShouldRenderGameObject. In noneditor
      * source scope no editor filters; source Scene2d.ShouldProcessGameObject
@@ -32,7 +42,10 @@ bool marvel_stage01_class_enemy_render_state_owned(void*u,const MarvelStage01Eag
      * Source inactive objects have no reached secondary render passes. */
     bool layer=o->active&&!n->source_editor_hidden;
     bool empty=!base->trail_present&&!base->equip_present&&!c->hasEquip&&
-        !c->overlay.visible&&!c->flash.active&&base->reinforced_max_hp<=0;
+        !c->overlay.visible&&!c->flash.active&&(boss||base->reinforced_max_hp<=0);
+    /* Boss.get_ShouldRenderArmoredHP exact original ldc.i4.0/ret,
+     * despite actual authored active reinforced HP 200. Do not apply
+     * this source class override to ordinary Enemy. */
     const MarvelStage01NativeEnemyMovement*movement=NULL;
     if(enemy){
         if(!enemy->prepared||enemy->failed||enemy->common!=&q->common->common)return false;
@@ -81,6 +94,14 @@ bool marvel_stage01_class_enemy_render_state_owned(void*u,const MarvelStage01Eag
       .effective_priority=priority};
     return true;
 }
+
+
+bool marvel_stage01_class_enemy_render_state_owned(void*u,const MarvelStage01EagerEnemyRuntime*enemy,const MarvelStage01LiveCharacter*a,
+    const MarvelStage01CommonRuntimeActor*e,const Stage*s,MarvelLevel01ClassHeroRenderState*out)
+{return render_state(u,enemy,NULL,a,e,s,out);}
+bool marvel_stage01_class_boss_render_state_owned(void*u,const MarvelStage01BossEagerRuntime*boss,const MarvelStage01LiveCharacter*a,
+    const MarvelStage01CommonRuntimeActor*e,const Stage*s,MarvelLevel01ClassHeroRenderState*out)
+{return boss&&boss->session&&render_state(u,&boss->session->enemies,boss,a,e,s,out);}
 
 
 bool marvel_stage01_class_enemy_render_state(void*u,const MarvelStage01LiveCharacter*a,

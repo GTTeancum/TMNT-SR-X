@@ -225,6 +225,12 @@ bool marvel_stage01_body_owner_load(MarvelStage01BodyOwner*o,const MarvelStage01
  s->owner=o;s->character=c;s->fields=calloc(512,sizeof *s->fields);if(!s->fields)goto fail;
  MarvelStage01BodySource source={c->character_info,id,c->content_owner,c->actor_template,c->animator,payload};
  if(!marvel_stage01_body_input_decode(&source,s->fields,512,&s->input))goto fail;
+ /* Actual complete typed source fields borrow raw original payload bytes,
+  * not their own row storage. Before publication, retain exact count. */
+ if(s->input.field_count&&s->input.field_count<=512){
+  void*exact=realloc(s->fields,s->input.field_count*sizeof *s->fields);
+  if(exact){s->fields=exact;s->input.fields=exact;}
+ }
  s->source_ready=true;s->lease_id=++*o->serial;
  if(!owns_original(s,&s->input)||!get_globals(s,&s->input,&s->globals))goto fail;
  s->proof=(MarvelStage01NativeResourceProof){s,owns_original,get_globals,native_proof,complete,selected};

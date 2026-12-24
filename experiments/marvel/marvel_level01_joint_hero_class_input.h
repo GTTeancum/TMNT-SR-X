@@ -7,10 +7,23 @@
 #include "marvel_original_global_pool_runtime.h"
 #include "marvel_level01_class_basic_owner.h"
 #include "marvel_level01_class_renderer_lease.h"
+typedef struct MarvelClassHeroPeerGuidOps MarvelClassHeroPeerGuidOps;
+typedef struct MarvelLevel01JointHeroAttachReceipt {
+    MarvelStage01BodyOwner *assets;
+    uint64_t canonical_character,actual_template;
+    MarvelOriginalDamageCounter *damage;
+    uint64_t process_generation;
+    uint64_t *durable_allocation,*durable_guid;
+    const MarvelClassHeroActualCameraOps *camera;
+    const MarvelClassHeroPeerGuidOps *peer_guids;
+} MarvelLevel01JointHeroAttachReceipt;
 /* Additional actual source classes share the same Scene and source owner. */
 typedef struct {
     void*ctx;
     bool attach_hero;
+    bool draw_actual_camera_world; /* genuine current source Camera.Reset projection */
+    bool present_actual_camera_raw; /* explicitly labelled raw world diagnostic */
+    bool require_hero_pixels; /* only explicit raw visual diagnostic, not normal camera visibility */
     bool compare_actual_enemies; /* actual eligible Enemy incremental world pixel proof */
     bool lifecycle_only; /* explicit scoped actual admitted classes, no framebuffer claim */
     const MarvelStage01ClassBatchExtra *extra;
@@ -25,6 +38,10 @@ typedef struct {
     bool (*post_reset_actual_classes)(void*,MarvelStage01ClassLocalScope*);
     bool (*finish_actual_classes)(void*,MarvelStage01ClassLocalScope*); /* actual source owner reached proof; no omitted PostReset fallback */
     bool (*collect_actual_extra_draw)(void*,const MarvelStage01ClassLocalScope*,const SceneObject*,StageActor*,size_t,size_t*);
+    /* Actual late source camera/peer/PlayerManager lease after original
+     * Camera.Reset and complete same source selected class lifecycle.
+     * Never return the independent detached hero fixture manager. */
+    bool (*resolve_actual_hero)(void*,MarvelStage01ClassLocalScope*,MarvelLevel01JointHeroAttachReceipt*);
     MarvelStage01BodyOwner *hero_assets;
     uint64_t canonical_character,actual_template;
     MarvelOriginalDamageCounter *damage;

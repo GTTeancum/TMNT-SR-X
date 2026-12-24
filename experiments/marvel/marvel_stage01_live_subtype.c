@@ -168,17 +168,39 @@ static bool npc_recipient(MarvelStage01SubtypeActor *s,const char *name,bool pic
     if(!source)return actual==NULL; /* original real dangling source handles */
     if(source->is_texture)return false;
     size_t source_ordinal=(size_t)(source-r->plan->catalog->objects);
-    for(size_t i=0;i<r->receipt_count;++i){
+    for(size_t i=0;i<(r->phase==MARVEL_STAGE01_ROOM_CLASS_PROOF?r->plan->join_count:r->receipt_count);++i){
         const MarvelStage01ActorJoin*j=r->plan->joins+i;
         if(j->source_ordinal!=source_ordinal)continue;
         SceneObject *member=NULL;const MarvelStage01ActorReceipt *row=r->storage.receipts+i;
-        if(!row->actor_id||!marvel_scene_identity_resolve(&r->identities,row->actor_id,&member)||
-           !member||member!=actual||!marvel_stage01_room_verify_actor_join(r,r->scene,i,row->admitted_row,member)||
-           (pickup&&member->kind!=OBJ_PICKUP))return false;
-        const SceneOriginalWaveOps *ops=r->membership.originalWaveOps;
-        return ops&&ops->send_message&&ops->send_message(ops->ctx,r->scene,&s->actor->native.common.obj,member,10);
+        if(!row->actor_id||!row->admitted_row||!marvel_scene_identity_resolve(&r->identities,row->actor_id,&member)||
+           !member||member!=actual||member->kind!=j->native_kind)return false;
+        if(r->phase!=MARVEL_STAGE01_ROOM_CLASS_PROOF&&
+           !marvel_stage01_room_verify_actor_join(r,r->scene,i,row->admitted_row,member))return false;
+        /* Original generic GetObject<Pickup> returns null for
+         * genuinely wrong typed actual source body. TriggerHandle
+         * reads GameObject2d directly. */
+        if(pickup&&member->kind!=OBJ_PICKUP)return true;
+        return s->runtime->ops->send_registry_message&&s->runtime->ops->send_registry_message(s->runtime->ops->ctx,s,member,10);
     }
     return false;
+}
+static bool setup_enemy_spawner(MarvelStage01SubtypeActor*s)
+{
+    const MarvelCookedRoleField*f=field(s,"Enemy","SpawnerHandle",MARVEL_ROLE_GUID,1);
+    if(!f)return false;
+    const MarvelCookedGuid id=f->value.guid[0];if(!memcmp(id.identity,(MarvelCookedGuid){0}.identity,16))return true;
+    SceneObject*actual=NULL;
+    if(!s->runtime->ops->read_registry_handle(s->runtime->ops->ctx,s,id,&actual))return false;
+    const MarvelStage01TypedActor*a=marvel_stage01_typed_actor(s->actor->room->plan->catalog,id);
+    /* Original Enemy.SetupSpawner nulls field then tests actual
+     * source object is AnimatedEnemySpawner. Five positively absent
+     * handles and two actual Breakable targets exist in original.
+     * Actual missing scoped row is refused by registry reader above. */
+    if(!a)return !actual;
+    if(!actual)return false;
+    if(a->type!=MARVEL_COOKED_STAGE_ANIMATED_SPAWNER)return actual->kind!=OBJ_MARVEL_ENEMY_SPAWNER;
+    if(actual->kind!=OBJ_MARVEL_ENEMY_SPAWNER)return false;
+    return marvel_stage01_live_factory_setup_enemy_spawner(s->runtime->factory,s->actor);
 }
 static bool after_reset(void *opaque,MarvelStage01LiveCharacter *a)
 {
@@ -188,7 +210,8 @@ static bool after_reset(void *opaque,MarvelStage01LiveCharacter *a)
     Character*c=&a->native.common;
     if(enemy(s)){
         Enemy *e=&a->native.enemy;s->debug_text_offset_y=-96;e->koInstigator=NULL;
-        if(!marvel_stage01_live_factory_setup_enemy_spawner(s->runtime->factory,a))return fail(s);
+        if(!setup_enemy_spawner(s)||
+           !visit(s,MARVEL_SUB_ENEMY_RESET_CURRENT_ATTACK_STEP,0))return fail(s);
         e->hasEnteredCombat=false;
         if(a->base.body_present){
             c->collisionType=4;c->collisionMask=1;
@@ -216,7 +239,8 @@ static bool after_reset(void *opaque,MarvelStage01LiveCharacter *a)
             if(!f||!scalar(s,"EnemyRusher","ExtraAttackSpeedStart",&first)||!scalar(s,"EnemyRusher","ExtraAttackSpeedMax",&maximum))return fail(s);
             s->rusher_first_attack=true;s->rusher_flipped=c->obj.flipped;s->rusher_extra_speed=fminf(first,maximum);
             s->rusher_cooldown_factor=f->value.floatv[0];s->rusher_spawn_delay=0;s->rusher_current_drop_count=0;
-            animatorStop(&c->anim);
+            /* Actual source Character.StopAnimation (primary+overlay)
+             * belongs to ResetShadow visit, not an extra native stop. */
             if(!visit(s,MARVEL_SUB_RUSHER_RESET_SHADOW,0)||!marvel_stage01_common_actor_set_body_enabled(&a->base,false))return fail(s);
             c->collideWithBoundaryX=c->collideWithBoundaryY=false;
         }else if(s->type==MARVEL_COOKED_STAGE_BEETLE){
@@ -262,7 +286,9 @@ bool marvel_stage01_subtype_runtime_configure(MarvelStage01SubtypeRuntime *r,Mar
     if(!r||r->configured||!common||!co||!factory||!att||!ops||!ops->ctx||
        !ops->effective_inputs||!ops->owns_effective_source_class||!ops->visit||!ops->read_tougher_enemies||
        !ops->read_enemy_passive_speed||!ops->read_autoscroll_level||!ops->read_registry_handle||!ops->add_group_pool||!ops->owns_group_pool||
-       !ops->message||!ops->fault||!actors||n<224||!marvel_native_attack_owner_still_live(att))return false;
+       !ops->message||!ops->fault||!ops->send_registry_message||!actors||!factory->room||
+       (factory->room->phase==MARVEL_STAGE01_ROOM_CLASS_PROOF?n<factory->character_count:n<224)||
+       !marvel_native_attack_owner_still_live(att))return false;
     for(size_t i=0;i<n;++i)if(actors[i].actor)return false;
     r->common=common;r->common_class_ops=co;r->factory=factory;r->attacks=att;r->ops=ops;r->actors=actors;r->capacity=n;
     r->live_ops=(MarvelStage01LiveCharacterOps){.ctx=r,.prepare_actual=prepare_actual,.owns_actual=owns_actual,

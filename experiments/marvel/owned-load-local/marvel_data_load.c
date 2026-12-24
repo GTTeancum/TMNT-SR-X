@@ -55,6 +55,9 @@ static MarvelStage01HeroClassLoadPreflight *hero_class;
 #include "marvel_stage01_joint_eager_scope.h"
 #ifdef MARVEL_JOINT_BOSS_GATE_BUILD
 #include "marvel_stage01_joint_boss_scope.h"
+#ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
+#include "marvel_stage01_joint_camera_cinematic_scope.h"
+#endif
 #include "marvel_stage01_boss_audio_parameter_bridge.h"
 #include "marvel_stage01_hero_class_load_preflight.h"
 #include "marvel_original_audio_parameter_owner.h"
@@ -193,6 +196,11 @@ static MarvelStage01JointEagerScope *joint_eager;
 static MarvelStage01SpawnSequencePreflight joint_spawn;
 #ifdef MARVEL_JOINT_BOSS_GATE_BUILD
 static MarvelStage01JointBossScope *joint_boss;
+#ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
+static MarvelStage01JointCameraCinematicScope *joint_camera;
+static MarvelXboxOwnedFiles camera_files;
+static MarvelCookedFileOps camera_file_ops;
+#endif
 static MarvelStage01HeroClassLoadPreflight *boss_characters;
 static MarvelOriginalAudioParameterOwner boss_audio;
 static MarvelCookedBytes boss_parameter_bytes;
@@ -513,14 +521,25 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     marvel_smoke_record[COMBINED_CLASS_BASE+30]=newspaper_resources->step;
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
 #ifdef MARVEL_JOINT_BOSS_GATE_BUILD
-    joint_boss=calloc(1,sizeof *joint_boss);boss_characters=calloc(1,sizeof *boss_characters);
+#ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
+    joint_camera=calloc(1,sizeof *joint_camera);joint_boss=joint_camera?&joint_camera->boss:NULL;
+    camera_files.compressed_limit=MARVEL_LIMIT;camera_file_ops=marvel_xbox_owned_file_ops(&camera_files);
+#else
+    joint_boss=calloc(1,sizeof *joint_boss);
+#endif
+    boss_characters=calloc(1,sizeof *boss_characters);
     volatile uint32_t *detail=marvel_smoke_record+COMBINED_CLASS_BASE;
     if(boss_characters)boss_characters->guest_progress=&detail[116];
     if(!joint_boss||!boss_characters||
        !marvel_stage01_class_character_catalog_only(boss_characters,attack->source_generation)||
        !prepare_boss_audio()||!marvel_stage01_spawn_sequence_preflight(&joint_spawn,&catalog,attack->source_generation)||
+#ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
+       !marvel_stage01_joint_camera_cinematic_scope_prepare(joint_camera,visual,&joint_spawn,
+          &boss_characters->inputs.catalog,&boss_characters->inputs.player_ops,&boss_audio_bridge,&camera_file_ops,NULL,&combined_serial)){
+#else
        !marvel_stage01_joint_boss_scope_prepare(joint_boss,visual,&joint_spawn,
           &boss_characters->inputs.catalog,&boss_characters->inputs.player_ops,&boss_audio_bridge,&combined_serial)){
+#endif
         detail[1]=2;return false;}
     joint_boss->progress=&detail[80];
 #elif defined(MARVEL_WAVE17_POSTRESET_GATE_BUILD)
@@ -554,6 +573,9 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
 #endif
         marvel_smoke_record[COMBINED_CLASS_BASE+1]=2;return false;
     }
+#ifdef MARVEL_JOINT_ALL_ENEMY_POSTRESET_BUILD
+    joint_eager->request_enemy_post_reset=true;
+#endif
 #ifdef MARVEL_JOINT_EAGER_DRAW_BUILD
     if(!marvel_level01_joint_eager_draw_enable(joint_eager))return false;
 #endif
@@ -576,7 +598,11 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
         .newspaper_progress=&marvel_smoke_record[COMBINED_CLASS_BASE+64]
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
 #ifdef MARVEL_JOINT_BOSS_GATE_BUILD
+#ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
+        ,.joint=&joint_camera->joint
+#else
         ,.joint=&joint_boss->joint
+#endif
 #elif defined(MARVEL_WAVE17_POSTRESET_GATE_BUILD)
         ,.joint=&wave17->joint
 #else
@@ -609,6 +635,11 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     record[118]=joint_boss->boss.beam_init;record[119]=joint_boss->boss.enraged_init;
     record[120]=joint_boss->boss.outro_init;record[121]=(uint32_t)boss_audio.serial;
     record[122]=joint_boss->boss.reset;
+#ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
+    record[123]=joint_camera->controllers_verified;record[124]=joint_camera->blocks_verified;
+    record[125]=joint_camera->camera.starting_permission_visits;
+    record[105]=joint_camera->camera.initialized;record[106]=joint_camera->camera.reset;record[107]=joint_camera->finish_step;
+#endif
 #else
     record[73]=joint_eager->enemies_verified;record[74]=joint_eager->blocks_verified;
     record[75]=c->selected_extra;record[76]=joint_eager->finished;
@@ -620,7 +651,8 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     record[121]=wave17->wave.enemy_messages;record[122]=wave17->wave.cinematic_messages;
     record[123]=wave17->wave.done;record[124]=wave17->finished;record[125]=wave17->enemy_post_reset_visits;
 #else
-    record[79]=0;/* no PostReset or gameplay */
+    record[79]=0;/* no CamBlock group PostReset or gameplay */
+    record[125]=joint_eager->enemy_post_reset_visits;
 #endif
     #endif
     #ifdef MARVEL_JOINT_SHARED_MASTER_BUILD
@@ -649,7 +681,11 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
          * this synchronous visit. Retain the real native Scene and all
          * accepted source buffers in place. No stock teardown or mount. */
         #if defined(MARVEL_JOINT_BOSS_GATE_BUILD)
+#ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
+        const size_t expected=175;
+#else
         const size_t expected=128;
+#endif
 #elif defined(MARVEL_WAVE17_POSTRESET_GATE_BUILD)
         const size_t expected=196;
 #elif defined(MARVEL_JOINT_EAGER_EXPANDED_BUILD)
@@ -659,6 +695,10 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
 #endif
         const bool scoped=
 #ifdef MARVEL_JOINT_BOSS_GATE_BUILD
+#ifdef MARVEL_JOINT_CAMERA_GATE_BUILD
+            joint_camera->finished&&joint_camera->controllers_verified==30&&joint_camera->blocks_verified==16&&
+                joint_camera->camera.starting_permission_visits==1&&
+#endif
             joint_boss->finished&&joint_boss->authored_verified==7&&joint_boss->clone_verified==100&&boss_audio.serial==1&&
 #elif defined(MARVEL_WAVE17_POSTRESET_GATE_BUILD)
             wave17->finished&&wave17->post_reset_done&&wave17->wave.done&&wave17->cp_verified==3&&

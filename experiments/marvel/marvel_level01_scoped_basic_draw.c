@@ -208,6 +208,20 @@ bool marvel_level01_scoped_basic_draw(MarvelLevel01ScopedBasicDrawRecord*r,Marve
     StageActor*hero=hero_index==SIZE_MAX?NULL:draw+hero_index;
     r->raw_world_before_fader=true;r->original_fader_state=o->room->faderState;
     memcpy(r->original_fader_color,o->room->faderColor,4);r->original_fader_intensity=sceneFaderIntensity(o->room);
+    if(ops->source_camera_renderer){
+        if(!marvel_level01_actual_camera_frame(&r->actual_camera,&view,ops->source_camera_renderer,o->room,draw,n,
+               ops->actual_attached_hero,ops->present_source_camera_raw))return false;
+        r->static_checksum=r->actual_camera.static_checksum;r->live_checksum=r->actual_camera.raw_checksum;
+        r->live_nonclear=r->actual_camera.raw_nonbackground;r->without_hero_checksum=r->actual_camera.without_hero_checksum;
+        r->drawn=true;r->live_changed=r->actual_camera.raw_changed;
+        r->joint_hero_changed=r->actual_camera.hero_pixels_changed;
+        r->fader_unchanged=r->original_fader_state==o->room->faderState&&!memcmp(r->original_fader_color,o->room->faderColor,4)&&r->original_fader_intensity==sceneFaderIntensity(o->room);
+        /* Original initial camera may legitimately hide a real attached
+         * Hero or all selected extra classes. Do not move them or invent
+         * required changed pixels unless explicit diagnostic requested. */
+        return r->fader_unchanged&&r->actual_camera.black_fader_composited&&
+          (!r->joint_hero_requested||r->joint_hero_changed);
+    }
     if(!authored_viewpoint(&view,draw,n,hero,ops->compare_actual_enemies,r))return false;
     uint32_t clear=0;
     if(!frame(&view,top,r->route_center_x,r->route_center_y,NULL,0,&r->static_checksum,&clear))return false;

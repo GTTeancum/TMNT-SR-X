@@ -3,6 +3,7 @@
 #include "marvel_frontend_font_stream_owner.h"
 #include "marvel_source_sha256.h"
 #include "marvel_owned_files.h"
+#include "marvel_native_font_frame_pin.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,9 +77,28 @@ int main(int argc,char**argv){
    MarvelOriginalFontGlyph got;bool found=marvel_native_paged_font_glyph_read(f,code,&got);
    assert(found==(j>=0));if(found)assert(!memcmp(&got,rows+j,sizeof got));++lookup_count;
   }
-  printf("FONT %s: exact %zu glyph rows, packed stride %zu, bytes %zu\n",f->font_key,n,f->packed_stride,f->packed_bytes);
+  static const size_t ascii_tiles[]={5,1,6,6,3,3,8,6},upper_tiles[]={3,1,2,4,2,2,5,4};
+  size_t scratch_bytes=marvel_native_font_pin_plan_scratch(f);assert(scratch_bytes);
+  uint8_t*scratch=calloc(scratch_bytes,1);assert(scratch);
+  MarvelNativeFontPinPlan plan={0};MarvelNativeFontPinRequirement requirement;
+  assert(marvel_native_font_pin_plan_begin(&plan,f,scratch,scratch_bytes));
+  for(int32_t code=33;code<127;code++){
+   MarvelOriginalFontGlyph g;if(marvel_native_paged_font_glyph_read(f,code,&g))assert(marvel_native_font_pin_plan_glyph(&plan,code,7u));
+  }
+  assert(marvel_native_font_pin_plan_result(&plan,&requirement)&&requirement.tile_count==ascii_tiles[i]&&
+    requirement.logical_bytes==ascii_tiles[i]*512u*512u*4u&&!requirement.already_resident_tiles&&requirement.missing_tiles==ascii_tiles[i]);
+  assert(requirement.fits_logical_budget==(ascii_tiles[i]<=2));
+  plan=(MarvelNativeFontPinPlan){0};assert(marvel_native_font_pin_plan_begin(&plan,f,scratch,scratch_bytes));
+  for(int32_t code=48;code<=90;code++)if(code<=57||code>=65){
+   MarvelOriginalFontGlyph g;if(marvel_native_paged_font_glyph_read(f,code,&g))assert(marvel_native_font_pin_plan_glyph(&plan,code,7u));
+  }
+  assert(marvel_native_font_pin_plan_result(&plan,&requirement)&&requirement.tile_count==upper_tiles[i]);
+  printf("FONT %s: exact %zu glyph rows, packed stride %zu, bytes %zu; ASCII pin tiles %zu, uppercase+digits %zu\n",f->font_key,n,f->packed_stride,f->packed_bytes,ascii_tiles[i],upper_tiles[i]);
+  free(scratch);
   free(index);free(rows);free(b);
  }
+ MarvelNativeFontFramePinSnapshot actual;assert(marvel_native_font_manager_frame_pin_snapshot(&o.manager,&actual)&&actual.fonts==8&&
+    !actual.resident_bytes&&!actual.resident_tiles&&!actual.pinned_bytes&&!actual.pinned_tiles&&!actual.frame_open);
  assert(o.verified_fonts==8&&o.verified_pages==14&&glyphs==229778&&tiles==585&&lookup_count==524288);
  printf("Actual full stream owner font metadata Init 8, source pages 14, glyphs %zu, exact source lookup comparisons %zu, actual verified native file slices %zu, zero GPU residency; packed %zu + index %zu vs old %zu, reduction %zu bytes\n",glyphs,lookup_count,tiles,packed,index_bytes,old_bytes,old_bytes-packed-index_bytes);
  assert(marvel_frontend_font_stream_release(&o));return 0;

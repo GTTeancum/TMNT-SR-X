@@ -13,6 +13,7 @@ typedef enum MarvelStage01SubtypeVisit {
     MARVEL_SUB_BOSS_INIT_OUTRO,MARVEL_SUB_BEETLE_INIT_BEAM,
     MARVEL_SUB_BREAKABLE_HURT_FLASH,MARVEL_SUB_NPC_RESET_RECIPIENTS,
     MARVEL_SUB_ENEMY_SETUP_ATTACKS_AND_RESET_INSTANCES,
+    MARVEL_SUB_ENEMY_RESET_CURRENT_ATTACK_STEP,
     MARVEL_SUB_ENEMY_RESET_MOVEMENT_AND_FLYING,
     MARVEL_SUB_ENEMY_RESET_ROAM_TIMER,MARVEL_SUB_RUSHER_RESET_SHADOW,
     MARVEL_SUB_BOSS_RESET_SUMMONS_AND_AUDIO,MARVEL_SUB_BREAKABLE_RESET_SPAWNER_AND_STATE,
@@ -36,6 +37,10 @@ typedef struct MarvelStage01SubtypeOps {
     bool (*owns_group_pool)(void *,const MarvelStage01SubtypeActor *,const MarvelStage01TypedGroup *,int);
     bool (*message)(void *,MarvelStage01SubtypeActor *,SceneObject *,int,const void *);
     void (*fault)(void *,MarvelStage01SubtypeActor *);
+    /* Actual original NonPlayerCharacter.Reset direct message to
+     * authentic source Pickup/Trigger receiver. Scoped class cannot
+     * route through absent production wave owner. */
+    bool (*send_registry_message)(void*,MarvelStage01SubtypeActor*,SceneObject*,int32_t);
 } MarvelStage01SubtypeOps;
 struct MarvelStage01SubtypeActor {
     MarvelStage01SubtypeRuntime *runtime;

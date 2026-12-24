@@ -94,7 +94,7 @@ static void post(SceneObject *o,Scene *scene,float dt)
     MarvelStage01LivePickup *p=(MarvelStage01LivePickup *)o;Pickup *n=&p->native;
     if(!live(p)||scene!=n->scene||!p->reset_done||
        !marvel_stage01_native_animated_post_tick(&p->base)||!p->ops->fsm_post_tick(p->ops->ctx,p,dt)||
-       (p->body_present&&n->bodyEnabled&&!marvel_stage01_native_animated_set_position(&p->base,p->body_position))){
+       (p->body_present&&n->bodyEnabled&&(!p->base.ops->set_position||!p->base.ops->set_position(p->base.ops->ctx,&p->base,p->body_position)))){
         fail(p);return;
     }
     if(p->body_present&&n->col.correction.z<0&&n->speed.z<0)n->speed.z=0;

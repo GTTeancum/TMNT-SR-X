@@ -17,54 +17,48 @@ static int exact_priority(const Stage*s,MarvelCookedBytes key,const char**native
         if(marvel_cooked_string_equals(key,n)){if(selected>=0)return -1;selected=(int)i;*native=n;}
     }return selected;
 }
-static void progress(MarvelStage01JointEagerScope*o,uint32_t v)
-{if(o&&o->joint.extra_draw_progress)*o->joint.extra_draw_progress=v;}
-static bool collect(void*u,const MarvelStage01ClassLocalScope*scope,const SceneObject*obj,
-    StageActor*out,size_t cap,size_t*written)
+static void mark(volatile uint32_t*progress,uint32_t v){if(progress)*progress=v;}
+bool marvel_level01_class_character_draw_row(const MarvelStage01ClassLocalScope*scope,const MarvelStage01EagerSession*eager,
+    const MarvelStage01BossEagerRuntime*boss,const SceneObject*obj,StageActor*out,size_t cap,size_t*written,volatile uint32_t*progress)
 {
-    MarvelStage01JointEagerScope*o=u;const MarvelStage01SourceRegistryRow*reg=NULL;progress(o,1);
-    if(!o||!o->finished||o->failed||!scope||scope!=o->scope||!scope->proof||!obj||!out||!cap||!written||
-       !marvel_stage01_source_registry_class_ready(&scope->registry)||
+    const MarvelStage01SourceRegistryRow*reg=NULL;mark(progress,1);
+    if(!scope||!scope->proof||!eager||!eager->prepared||eager->failed||eager->common!=scope->common||eager->registry!=&scope->registry||
+       !obj||!out||!cap||!written||!marvel_stage01_source_registry_class_ready(&scope->registry)||
        !marvel_stage01_product_common_class_scene_live(scope->common)||
        !marvel_stage01_source_registry_find_body(&scope->registry,obj,&reg)||!reg||!reg->source||
        reg->external||reg->pooled||reg->pending||!reg->native_row||!reg->member_id||
        !obj->initialized||!obj->active||obj->disposed)return false;
-    *written=0;progress(o,2);
-    const MarvelStage01ClassAdmissionProof*p=scope->proof;
-    if(obj->kind==OBJ_CAMBLOCK){
-       /* Original CamBlock renderer has no retail art pass: actual
-        * source inheritance no-op proof, and actual completed Reset
-        * member (not generic suppression of unknown class). */
-       return reg->source->type==MARVEL_COOKED_STAGE_CAMERA_BLOCK&&
-          marvel_stage01_class_camblocks_verify_reset(&o->blocks,p,obj);
-    }
-    progress(o,3);if(obj->kind!=OBJ_ENEMY||reg->source->type!=MARVEL_COOKED_STAGE_ENEMY||
-       !marvel_stage01_eager_batch_verify_reset(&o->eager,p,obj))return false;
+    *written=0;mark(progress,2);const MarvelStage01ClassAdmissionProof*p=scope->proof;
+#ifndef MARVEL_JOINT_BOSS_DRAW_BUILD
+    (void)boss;
+#endif
+    mark(progress,3);if(obj->kind!=OBJ_ENEMY||(reg->source->type!=MARVEL_COOKED_STAGE_ENEMY&&reg->source->type!=MARVEL_COOKED_STAGE_BEETLE)||
+       !marvel_stage01_eager_batch_verify_reset((void*)eager,p,obj))return false;
     size_t emitted=SIZE_MAX;
-    for(size_t i=0;i<412;i++)if(o->mask[i]&&o->eager.factory.slots[i].actor==obj){
+    for(size_t i=0;i<412;i++)if(eager->included[i]&&eager->factory.slots[i].actor==obj){
         if(emitted!=SIZE_MAX)return false;emitted=i;}
-    if(emitted==SIZE_MAX)return false;progress(o,4);
+    if(emitted==SIZE_MAX)return false;mark(progress,4);
     const MarvelStage01ActorJoin*j=p->joins+emitted;
-    const MarvelStage01LiveFactorySlot*slot=o->eager.factory.slots+emitted;
-    if(slot->cls!=MARVEL_FACTORY_CHARACTER||slot->index>=o->eager.factory.character_count||
+    const MarvelStage01LiveFactorySlot*slot=eager->factory.slots+emitted;
+    if(slot->cls!=MARVEL_FACTORY_CHARACTER||slot->index>=eager->factory.character_count||
        !slot->source_init||reg->source!=p->plan.catalog->objects+j->source_ordinal||
        reg->native_row!=p->receipts[emitted].admitted_row||reg->member_id!=p->receipts[emitted].actor_id||
        obj->marvelSourceOrdinalPlusOne!=j->source_ordinal+1||obj->pooled)return false;
-    const MarvelStage01LiveCharacter*b=o->eager.factory.characters+slot->index;
+    const MarvelStage01LiveCharacter*b=eager->factory.characters+slot->index;
     Character*c=(Character*)&b->native.common;
     MarvelStage01CommonRuntime*r=&scope->common->common;
     MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(r,c);
     const MarvelStage01NativeAnimatedBase*a=&b->base.animated;const Animator*n=&c->anim;
-    progress(o,5);if(&c->obj!=obj||!b->reset_done||b->post_reset_done||b->failed||b->scene!=p->room.scene||
+    mark(progress,5);if(&c->obj!=obj||!b->reset_done||b->post_reset_done||b->failed||b->scene!=p->room.scene||
        !marvel_stage01_live_character_matches(b,obj)||!e||e->eager!=b||e->character!=c||e->common!=&b->base||
        !e->primary||!marvel_retained_anim_owns(r->animations,e->primary))return false;
-    progress(o,6);if(!marvel_stage01_native_animated_is_live(a)||a->object!=obj||a->animator!=n||a->orientation!=0||
+    mark(progress,6);if(!marvel_stage01_native_animated_is_live(a)||a->object!=obj||a->animator!=n||a->orientation!=0||
        !n->set||!n->set->hdr||n->anim<0||(unsigned)n->anim>=n->set->hdr->animCount||n->frame<0||
        (unsigned)n->frame>=n->set->anims[n->anim].frameCount||animatorMarvelMessageFault(n)||!finite3(obj->pos)||
        !finite3(a->animation_offset)||!finite3(a->animator_position)||
        !same3(a->animator_position,(Vec3){obj->pos.x+a->animation_offset.x,obj->pos.y+a->animation_offset.y,obj->pos.z+a->animation_offset.z})||
        !isfinite(c->scale)||c->scale<=0||c->animRotation!=0)return false;
-    progress(o,7);int variant=0;
+    mark(progress,7);int variant=0;
     if(e->palette.live){
         if(n->set!=&e->palette.native_view||!marvel_retained_anim_owns_view(r->animations,&e->palette))return false;
         variant=e->palette.variant;
@@ -72,17 +66,23 @@ static bool collect(void*u,const MarvelStage01ClassLocalScope*scope,const SceneO
     if(variant<0||(unsigned)variant>=n->set->hdr->variantCount)return false;
     MarvelLevel01ClassHeroRenderState state={0};MarvelCookedBytes priority={0};bool overridden=false;
     const Stage*stage=p->stage;
-    progress(o,8);if(!marvel_stage01_class_enemy_render_state_owned((void*)scope,&o->eager.enemies,b,e,stage,&state)||
+    mark(progress,8);if(!(reg->source->type==MARVEL_COOKED_STAGE_BEETLE?
+#ifdef MARVEL_JOINT_BOSS_DRAW_BUILD
+         (boss&&marvel_stage01_class_boss_render_state_owned((void*)scope,boss,b,e,stage,&state)):
+#else
+         false:
+#endif
+         marvel_stage01_class_enemy_render_state_owned((void*)scope,&eager->enemies,b,e,stage,&state))||
        !marvel_stage01_common_runtime_read_render_priority(r,c,&priority,&overridden)||
        (priority.size&&!eq(priority,state.effective_priority))||(state.animator_visible_rendered&&!n->visible))return false;
-    progress(o,9);const char*layer=NULL;int i=exact_priority(stage,state.effective_priority,&layer);
+    mark(progress,9);const char*layer=NULL;int i=exact_priority(stage,state.effective_priority,&layer);
     if(i<0||stage->priorities[i].background)return false;
-    progress(o,10);if(!state.layer_eligible)return true;
+    mark(progress,10);if(!state.layer_eligible)return true;
     if(!state.other_passes_empty||c->hasEquip||c->overlay.visible)return false;
     bool primary=a->master_visibility&&!a->invisible_from_blinking&&state.animator_visible_rendered;
     bool shadow=state.shadow_draw;
     if(!primary&&!shadow)return true;
-    progress(o,11);uint32_t frame=animatorFrame(n);
+    mark(progress,11);uint32_t frame=animatorFrame(n);
     if(frame>=n->set->hdr->frameCount||!animLoadRequiredVariantClip((AnimSet*)n->set,(unsigned)n->anim,(unsigned)variant)||
        !animRequiredVariantClipReady((AnimSet*)n->set,(unsigned)n->anim,(unsigned)variant))return false;
     *out=(StageActor){.set=n->set,.frame=frame,.x=obj->pos.x,.y=obj->pos.y,.z=obj->pos.z,.flipX=obj->flipped,
@@ -93,7 +93,7 @@ static bool collect(void*u,const MarvelStage01ClassLocalScope*scope,const SceneO
     float alpha=(float)a->current_rgba[3]/255.f;
     out->marvelComposedColor=C2D_Color32((uint8_t)(a->current_rgba[0]*alpha),(uint8_t)(a->current_rgba[1]*alpha),
        (uint8_t)(a->current_rgba[2]*alpha),(uint8_t)(a->current_rgba[3]*alpha));
-    if(shadow){progress(o,12);
+    if(shadow){mark(progress,12);
         /* Scope is before source PostReset/Tick. The original
          * ShadowRenderer's _shadowPosition remains its actual CLR
          * constructor zero until original UpdateShadowPosition/PostTick;
@@ -105,7 +105,7 @@ static bool collect(void*u,const MarvelStage01ClassLocalScope*scope,const SceneO
            blob->anim<0||(unsigned)blob->anim>=blob->set->hdr->animCount||blob->frame<0||
            (unsigned)blob->frame>=blob->set->anims[blob->anim].frameCount||!isfinite(h->floor)||!isfinite(h->x)||!isfinite(h->y)||
            !animLoadRequiredVariantClip((AnimSet*)blob->set,(unsigned)blob->anim,0))return false;
-        progress(o,13);float floor=state.shadow_ctor_pose?b->base.shadow_floor:h->floor;
+        mark(progress,13);float floor=state.shadow_ctor_pose?b->base.shadow_floor:h->floor;
         const Vec3 object_position=state.shadow_ctor_pose?b->base.shadow_position:h->object_position;
         if(!isfinite(floor)||!finite3(object_position)||(state.shadow_ctor_pose&&(h->x!=0||h->y!=0)))return false;
         out->shadow=true;out->floorHeight=floor;out->shadowDX=h->x-obj->pos.x;
@@ -115,7 +115,21 @@ static bool collect(void*u,const MarvelStage01ClassLocalScope*scope,const SceneO
         out->shadowBlobSet=blob->set;out->shadowBlobFrame=animatorFrame(blob);
         const float air=fmaxf(object_position.z-fmaxf(floor,0),0);out->shadowBlobScale=.75f+.25f*(1.f-fminf(air/80.f,1.f));
     }
-    progress(o,14);*written=1;return true;
+    mark(progress,14);*written=1;return true;
+}
+static bool collect(void*u,const MarvelStage01ClassLocalScope*scope,const SceneObject*obj,
+    StageActor*out,size_t cap,size_t*written)
+{
+    MarvelStage01JointEagerScope*o=u;
+    if(!o||!o->finished||o->failed||!scope||scope!=o->scope||!obj||!written)return false;
+    if(obj->kind==OBJ_CAMBLOCK){
+        const MarvelStage01SourceRegistryRow*reg=NULL;
+        *written=0;mark(o->joint.extra_draw_progress,2);
+        return marvel_stage01_source_registry_class_ready(&scope->registry)&&
+          marvel_stage01_source_registry_find_body(&scope->registry,obj,&reg)&&reg&&reg->source&&
+          reg->source->type==MARVEL_COOKED_STAGE_CAMERA_BLOCK&&marvel_stage01_class_camblocks_verify_reset(&o->blocks,scope->proof,obj);
+    }
+    return marvel_level01_class_character_draw_row(scope,&o->eager,NULL,obj,out,cap,written,o->joint.extra_draw_progress);
 }
 bool marvel_level01_joint_eager_draw_enable(MarvelStage01JointEagerScope*o)
 {

@@ -1,5 +1,6 @@
 #include "marvel_stage01_character_info.h"
 #include <string.h>
+#include <stdlib.h>
 typedef struct Collect {
     MarvelCookedRoleField *rows;
     size_t count,cap;
@@ -55,6 +56,21 @@ bool marvel_stage01_character_info_decode(MarvelCookedBytes bytes,uint64_t chara
         !text(&c,"AnimationSetPath",&c.animator) || !c.internal_name.size ||
         !c.actor_template.size || !c.animator.size) return false;
     *out=c; return true;
+}
+static bool count_field(void*ctx,const MarvelCookedRoleField*f){
+ Collect*c=ctx;return f&&c->count<c->cap&&++c->count!=0;
+}
+bool marvel_stage01_character_info_decode_owned(MarvelCookedBytes bytes,uint64_t id,uint64_t owner,
+ size_t limit,MarvelCookedRoleField**storage,MarvelStage01CharacterInfo*out){
+ if(!id||!owner||!limit||!storage||*storage||!out)return false;
+ Collect count={.cap=limit};
+ if(!marvel_cooked_character_info_read(bytes,count_field,&count)||!count.count||count.count>SIZE_MAX/sizeof(MarvelCookedRoleField))return false;
+ MarvelCookedRoleField*rows=calloc(count.count,sizeof *rows);if(!rows)return false;
+ MarvelStage01CharacterInfo value;
+ if(!marvel_stage01_character_info_decode(bytes,id,owner,rows,count.count,&value)||value.count!=count.count){
+  free(rows);return false;
+ }
+ *storage=rows;*out=value;return true;
 }
 static bool equal(MarvelCookedBytes a,MarvelCookedBytes b)
 { return a.size==b.size && a.data && b.data && !memcmp(a.data,b.data,a.size); }

@@ -1,0 +1,45 @@
+--- a/source/stage.h
++++ b/source/stage.h
+@@ -203,6 +203,9 @@
+ // relative to (centerX, centerY), the center of the game camera's 480x270 frame.
+ void stageDraw(Stage* st, float viewX, float viewY, float centerX, float centerY, const StageActor* actors,
+                int actorCount);
++/* Source-only current camera logical viewport; normal stageDraw unchanged. */
++bool stageDrawOriginalViewport(Stage*,float x,float y,unsigned width,unsigned height,const StageActor*,int count);
++#define TMNX_MARVEL_SOURCE_VIEWPORT 1
+ // How far a frame reaches from its origin along X, either way (flipped or not), or in any direction (turned): its
+ // pieces are all within its rectangle (every set's are, pack_anims.py's trimming)
+ float stageFrameReach(const AnimSet* set, uint32_t frame, bool turned);
+--- a/source/stage.c
++++ b/source/stage.c
+@@ -8,8 +8,13 @@
+ 
+ #include "data.h"
+ 
+-#define SCREEN_W 400
+-#define SCREEN_H 240
++/* Default stock screen geometry is unchanged. The separately qualified
++ * original source camera wrapper below owns the source render viewport
++ * only during its synchronous native draw. */
++static int screenW=400,screenH=240;
++static bool sourceViewport;
++#define SCREEN_W screenW
++#define SCREEN_H screenH
+ // Decorative anims don't know their size until their set is loaded; treat anything this close to the
+ // view as possibly visible (and worth loading).
+ #define ANIM_MARGIN 320
+@@ -1370,3 +1375,14 @@
+ 	}
+ 	fadeEnd();
+ }
++
++/* Exact actual source Stage draw at source logical viewport; does not
++ * mutate camera, source fader, original placement or stock default. */
++bool stageDrawOriginalViewport(Stage*st,float x,float y,unsigned w,unsigned h,const StageActor*actors,int count)
++{
++    if(!st||!st->hdr||!st->marvelOriginalSourceCount||sourceViewport||w!=480||h!=270||
++       !isfinite(x)||!isfinite(y)||count<0||(count&&!actors))return false;
++    sourceViewport=true;screenW=(int)w;screenH=(int)h;
++    stageDraw(st,x,y,x+(float)w*.5f,y+(float)h*.5f,actors,count);
++    screenW=400;screenH=240;sourceViewport=false;return true;
++}

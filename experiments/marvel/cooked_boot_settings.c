@@ -5,11 +5,13 @@
 
 typedef enum Kind {W_TEXT,W_FLOAT,W_INT,W_I64_OMIT,W_BOOL,W_RGBA,W_VEC2,W_OPTIONAL_COLOR,
                    W_COLORS,W_STRINGS,W_MUSIC,W_SOUND} Kind;
-typedef struct Field { Kind kind; size_t offset; } Field;
+typedef struct Field { Kind kind; size_t offset; const char *shared; } Field;
 #define OMIT ((size_t)-1)
-#define WIRE(kind) {W_##kind,OMIT}
-#define ENGINE(kind,member) {W_##kind,offsetof(MarvelCookedBootEngineSettings,member)}
-#define MENU(kind,member) {W_##kind,offsetof(MarvelCookedBootMenuSettings,member)}
+#define WIRE(kind) {W_##kind,OMIT,NULL}
+#define SHARED(kind,name) {W_##kind,OMIT,#name}
+#define ENGINE(kind,member) {W_##kind,offsetof(MarvelCookedBootEngineSettings,member),NULL}
+#define ENGINE_SHARED(kind,member,name) {W_##kind,offsetof(MarvelCookedBootEngineSettings,member),#name}
+#define MENU(kind,member) {W_##kind,offsetof(MarvelCookedBootMenuSettings,member),NULL}
 
 /* Unselected fields still have their exact source wire layouts. Platform-only
  * fields are discarded locally rather than exposing them in the port. */
@@ -17,32 +19,32 @@ static const Field engine[]={
     ENGINE(TEXT,action_sets), /* ActionSets */
     ENGINE(BOOL,allows_controller_hotswap_on_pc), /* AllowHotswappingInputsOnPC */
     WIRE(BOOL), /* AssertOnPlayfieldCollisionStepTooSmall */
-    ENGINE(FLOAT,default_attack_freeze_duration), /* AttackFreezeDuration */
-    WIRE(FLOAT), /* AutoScrollActiveCharacterSpeedFactor */
-    WIRE(FLOAT), /* AutoScrollAirHazardSpeedFactor */
-    WIRE(FLOAT), /* AutoScrollDeadCharacterSpeedFactor */
-    WIRE(FLOAT), /* AutoScrollDespawnBorder */
-    WIRE(FLOAT), /* AutoScrollEdgeSpawnOffset */
-    WIRE(FLOAT), /* AutoScrollGroundHazardSpeedFactor */
-    WIRE(FLOAT), /* AutoScrollHazardWarningTimeThreshold */
-    WIRE(FLOAT), /* AutoScrollParticleSpeedFactor */
-    WIRE(FLOAT), /* AutoScrollPickupScrollSpeedFactor */
+    ENGINE_SHARED(FLOAT,default_attack_freeze_duration,AttackFreezeDuration), /* AttackFreezeDuration */
+    SHARED(FLOAT,AutoScrollActiveCharacterSpeedFactor), /* AutoScrollActiveCharacterSpeedFactor */
+    SHARED(FLOAT,AutoScrollAirHazardSpeedFactor), /* AutoScrollAirHazardSpeedFactor */
+    SHARED(FLOAT,AutoScrollDeadCharacterSpeedFactor), /* AutoScrollDeadCharacterSpeedFactor */
+    SHARED(FLOAT,AutoScrollDespawnBorder), /* AutoScrollDespawnBorder */
+    SHARED(FLOAT,AutoScrollEdgeSpawnOffset), /* AutoScrollEdgeSpawnOffset */
+    SHARED(FLOAT,AutoScrollGroundHazardSpeedFactor), /* AutoScrollGroundHazardSpeedFactor */
+    SHARED(FLOAT,AutoScrollHazardWarningTimeThreshold), /* AutoScrollHazardWarningTimeThreshold */
+    SHARED(FLOAT,AutoScrollParticleSpeedFactor), /* AutoScrollParticleSpeedFactor */
+    SHARED(FLOAT,AutoScrollPickupScrollSpeedFactor), /* AutoScrollPickupScrollSpeedFactor */
     WIRE(FLOAT), /* BigRumble */
-    WIRE(VEC2), /* ButtonDisplayButtonOffset */
-    WIRE(BOOL), /* ButtonDisplayButtonVerticalCenter */
+    SHARED(VEC2,ButtonDisplayButtonOffset), /* ButtonDisplayButtonOffset */
+    SHARED(BOOL,ButtonDisplayButtonVerticalCenter), /* ButtonDisplayButtonVerticalCenter */
     WIRE(OPTIONAL_COLOR), /* ButtonDisplayDropShadowColor */
-    WIRE(VEC2), /* ButtonDisplayIconOffset */
+    SHARED(VEC2,ButtonDisplayIconOffset), /* ButtonDisplayIconOffset */
     WIRE(BOOL), /* ButtonDisplayIgnoreButtonSize */
     WIRE(OPTIONAL_COLOR), /* ButtonDisplayOutlineColor */
     WIRE(INT), /* ButtonDisplayTextCase */
     WIRE(OPTIONAL_COLOR), /* ButtonDisplayTextColor */
     WIRE(OPTIONAL_COLOR), /* ButtonDisplayTextGradientColor */
-    WIRE(VEC2), /* ButtonDisplayTextOffset */
-    ENGINE(VEC2,camera_deadzone_horizontal), /* CameraDeadzoneHorizontal */
-    ENGINE(VEC2,camera_deadzone_vertical), /* CameraDeadzoneVertical */
+    SHARED(VEC2,ButtonDisplayTextOffset), /* ButtonDisplayTextOffset */
+    ENGINE_SHARED(VEC2,camera_deadzone_horizontal,CameraDeadzoneHorizontal), /* CameraDeadzoneHorizontal */
+    ENGINE_SHARED(VEC2,camera_deadzone_vertical,CameraDeadzoneVertical), /* CameraDeadzoneVertical */
     WIRE(INT), /* CircleDegreeIncrement */
-    WIRE(FLOAT), /* DamageTakerInvulnerabilityBlinkFrequency */
-    WIRE(FLOAT), /* DamageTakerInvulnerabilityHurtDuration */
+    SHARED(FLOAT,DamageTakerInvulnerabilityBlinkFrequency), /* DamageTakerInvulnerabilityBlinkFrequency */
+    SHARED(FLOAT,DamageTakerInvulnerabilityHurtDuration), /* DamageTakerInvulnerabilityHurtDuration */
     ENGINE(BOOL,default_3d_scenes), /* Default3DScenes */
     ENGINE(TEXT,default_camera_template), /* DefaultCameraTemplate */
     WIRE(RGBA), /* DefaultFontGradientColor */
@@ -55,7 +57,7 @@ static const Field engine[]={
     WIRE(COLORS), /* DefinedColors */
     WIRE(I64_OMIT), /* platform-only field */
     WIRE(FLOAT), /* DLCMissingPopupOverlayFadeDuration */
-    ENGINE(FLOAT,input_double_tap_time), /* DoubleTapTime */
+    ENGINE_SHARED(FLOAT,input_double_tap_time,DoubleTapTime), /* DoubleTapTime */
     WIRE(TEXT), /* platform-only field */
     WIRE(TEXT), /* platform-only field */
     WIRE(TEXT), /* EpicDevIDDev */
@@ -69,7 +71,7 @@ static const Field engine[]={
     WIRE(TEXT), /* platform-only field */
     WIRE(TEXT), /* GameCursor */
     ENGINE(TEXT,font_list), /* GameFontList */
-    ENGINE(VEC2,logical_resolution), /* GameResolution */
+    ENGINE_SHARED(VEC2,logical_resolution,GameResolution), /* GameResolution */
     WIRE(TEXT), /* platform-only field */
     WIRE(BOOL), /* HasOnlineMultiplayer */
     WIRE(BOOL), /* HasUGC */
@@ -82,14 +84,14 @@ static const Field engine[]={
     ENGINE(INT,save_slots), /* SaveSlots */
     ENGINE(TEXT,save_filename), /* SaveSystemFilename */
     WIRE(INT), /* SceneSectorReach */
-    WIRE(VEC2), /* SceneSectorSize */
-    WIRE(FLOAT), /* ShadowOpacity */
-    WIRE(TEXT), /* ShadowPriority */
+    SHARED(VEC2,SceneSectorSize), /* SceneSectorSize */
+    SHARED(FLOAT,ShadowOpacity), /* ShadowOpacity */
+    SHARED(TEXT,ShadowPriority), /* ShadowPriority */
     ENGINE(BOOL,share_save_per_account), /* ShareSavePerAccount */
     WIRE(BOOL), /* ShouldSpawnDropFromCeiling */
     WIRE(TEXT), /* SoundsSettings */
-    WIRE(FLOAT), /* StartTriggeredFadeDuration */
-    WIRE(FLOAT), /* StopTriggeredFadeDuration */
+    SHARED(FLOAT,StartTriggeredFadeDuration), /* StartTriggeredFadeDuration */
+    SHARED(FLOAT,StopTriggeredFadeDuration), /* StopTriggeredFadeDuration */
     WIRE(BOOL), /* ToastSetAchievementName */
     WIRE(FLOAT), /* ToastShowDuration */
     WIRE(FLOAT), /* ToastSlideInDuration */
@@ -177,8 +179,10 @@ static bool string_array(MarvelCookedReader *r,bool colors)
     }
     return true;
 }
-static bool consume(MarvelCookedReader *r,const Field *d,uint8_t *out)
+static bool consume(MarvelCookedReader *r,const Field *d,uint8_t *out,
+    size_t ordinal,const MarvelCookedEngineSharedOps *visit)
 {
+    const size_t at=r->at;
     MarvelCookedBytes b;
     float f[2];
     int32_t i;
@@ -217,25 +221,42 @@ static bool consume(MarvelCookedReader *r,const Field *d,uint8_t *out)
     default: return false;
     }
     if(d->offset!=OMIT) memcpy(out+d->offset,p,n);
+    if(visit && visit->field && d->shared) {
+        MarvelCookedEngineSharedField x={.name=d->shared,.source_ordinal=ordinal,
+            .raw={r->bytes.data+at,r->at-at}};
+        switch(d->kind) {
+        case W_TEXT: x.kind=MARVEL_ENGINE_SHARED_TEXT;x.value.text=b;break;
+        case W_FLOAT: x.kind=MARVEL_ENGINE_SHARED_F32;x.value.vector[0]=f[0];break;
+        case W_VEC2: x.kind=MARVEL_ENGINE_SHARED_VEC2;x.value.vector[0]=f[0];x.value.vector[1]=f[1];break;
+        case W_BOOL: x.kind=MARVEL_ENGINE_SHARED_BOOL;x.value.flag=v;break;
+        default: return false;
+        }
+        if (!visit->field(visit->ctx,&x)) return false;
+    }
     return true;
 }
-static bool read(MarvelCookedBytes b,const char *type,const Field *f,size_t n,uint8_t *out)
+static bool read(MarvelCookedBytes b,const char *type,const Field *f,size_t n,uint8_t *out,const MarvelCookedEngineSharedOps *visit)
 {
     MarvelCookedReader r={b,0};
     if(!b.data||!tag(&r,type)) return false;
-    for(size_t i=0;i<n;++i) if(!consume(&r,f+i,out)) return false;
+    for(size_t i=0;i<n;++i) if(!consume(&r,f+i,out,i,visit)) return false;
     return r.at==b.size;
+}
+bool marvel_cooked_boot_engine_settings_visit(MarvelCookedBytes b,
+    const MarvelCookedEngineSharedOps *visit,MarvelCookedBootEngineSettings *out)
+{
+    MarvelCookedBootEngineSettings s={0};
+    if(!out||!read(b,PS "EngineSettingsReadWriter",engine,sizeof engine/sizeof engine[0],(uint8_t *)&s,visit)) return false;
+    *out=s;return true;
 }
 bool marvel_cooked_boot_engine_settings(MarvelCookedBytes b,MarvelCookedBootEngineSettings *out)
 {
-    MarvelCookedBootEngineSettings s={0};
-    if(!out||!read(b,PS "EngineSettingsReadWriter",engine,sizeof engine/sizeof engine[0],(uint8_t *)&s)) return false;
-    *out=s;return true;
+    return marvel_cooked_boot_engine_settings_visit(b,NULL,out);
 }
 bool marvel_cooked_boot_menu_settings(MarvelCookedBytes b,MarvelCookedBootMenuSettings *out)
 {
     MarvelCookedBootMenuSettings s={0};
-    if(!out||!read(b,PS "MenuSettingsReadWriter",menu,sizeof menu/sizeof menu[0],(uint8_t *)&s)) return false;
+    if(!out||!read(b,PS "MenuSettingsReadWriter",menu,sizeof menu/sizeof menu[0],(uint8_t *)&s,NULL)) return false;
     *out=s;return true;
 }
 
@@ -270,7 +291,7 @@ bool marvel_cooked_boot_engine_ui_settings(MarvelCookedBytes b,MarvelCookedEngin
   case UI_TEXT_OFFSET:ok=f->kind==W_VEC2&&ui_vec(&r,s.button_text_offset);break;
   case UI_COLORS:ok=f->kind==W_COLORS&&ui_colors(&r,colors,capacity,&s.color_count);break;
   case UI_RESOLUTION:ok=f->kind==W_VEC2&&ui_vec(&r,s.resolution);break;
-  default:ok=consume(&r,f,(uint8_t*)&scratch);break;
+  default:ok=consume(&r,f,(uint8_t*)&scratch,i,NULL);break;
   }
   if(!ok)return false;
  }

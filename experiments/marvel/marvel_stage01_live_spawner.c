@@ -15,13 +15,22 @@ static bool live(const MarvelStage01LiveSpawner *s)
 }
 bool marvel_stage01_live_spawner_matches(const MarvelStage01LiveSpawner *s,const SceneObject *o)
 { return live(s)&&o==&s->obj&&s->base.bound&&s->base.object==o&&s->base.animator==&s->animator; }
+static bool actual_owner_receipt(const MarvelStage01LiveSpawner*s,const MarvelStage01LiveCharacter*enemy,const MarvelStage01ActorReceipt*r)
+{
+    SceneObject*b=NULL;
+    if(!s||!enemy||!r||!r->actor_id||!r->admitted_row||
+       !marvel_scene_identity_resolve(&s->room->identities,r->actor_id,&b)||b!=&enemy->native.common.obj||
+       r->admitted_row!=enemy->native_row)return false;
+    if(s->room->phase==MARVEL_STAGE01_ROOM_CLASS_PROOF)return enemy->join->emitted_index<s->room->plan->join_count&&
+       enemy->join==s->room->plan->joins+enemy->join->emitted_index&&enemy->source==s->room->plan->catalog->objects+enemy->join->source_ordinal;
+    return marvel_stage01_room_verify_actor_join(s->room,s->room->scene,enemy->join->emitted_index,r->admitted_row,b);
+}
 static bool owned_enemy(const MarvelStage01LiveSpawner *s)
 {
     return s->enemy&&s->enemy_data&&s->enemy_id&&s->enemy_data->actor_id==s->enemy_id&&
         s->enemy->room==s->room&&s->enemy_data==s->room->storage.receipts+s->enemy->join->emitted_index&&
         marvel_stage01_live_character_matches(s->enemy,&s->enemy->native.common.obj)&&
-        marvel_stage01_room_verify_actor_join(s->room,s->room->scene,s->enemy->join->emitted_index,
-            s->enemy_data->admitted_row,&s->enemy->native.common.obj);
+        actual_owner_receipt(s,s->enemy,s->enemy_data);
 }
 static bool clip_name(const AnimSet *set,MarvelCookedBytes source,int *out)
 {
@@ -158,6 +167,9 @@ bool marvel_stage01_live_spawner_init(MarvelStage01LiveSpawner *s)
     if(!live(s)||s->initialized||s->obj.initialized||!s->ops->add_states(s->ops->ctx,s)||
        !marvel_stage01_native_animated_init(&s->base)||!s->ops->overlay_init(s->ops->ctx,s))return fail(s);
     animatorInit(&s->overlay_animator,s->animated.anim_data);
+    /* Source SetAnimationData marks frame change before Animator.Init
+     * restores AudioMessageEnabled; no event dispatch on assignment. */
+    s->overlay_animator.justChangedFrame=true;
     if(s->animated.anim_data->marvelClipMeta&&!animatorBindMarvelMessages(&s->overlay_animator,s->overlay_messages))return fail(s);
     MarvelCookedBytes names[]={s->source.idle,s->source.spawn,s->source.post_spawn,s->source.overlay};
     for(int i=0;i<4;++i)if(!clip_name(s->animated.anim_data,names[i],s->clip+i))return fail(s);
@@ -171,8 +183,7 @@ bool marvel_stage01_live_spawner_setup(MarvelStage01LiveSpawner *s,MarvelStage01
        !marvel_stage01_live_character_matches(enemy,&enemy->native.common.obj)||
        !marvel_stage01_enemy_spawner_source_owner(s->room->plan->catalog,enemy->join->source_ordinal,&s->source))return fail(s);
     const MarvelStage01ActorReceipt *r=s->room->storage.receipts+enemy->join->emitted_index;
-    if(!r->actor_id||!marvel_stage01_room_verify_actor_join(s->room,s->room->scene,enemy->join->emitted_index,
-       r->admitted_row,&enemy->native.common.obj))return fail(s);
+    if(!actual_owner_receipt(s,enemy,r))return fail(s);
     s->enemy=enemy;s->enemy_data=r;s->enemy_id=r->actor_id;
     Vec3 p;
     if(!s->ops->owner_position(s->ops->ctx,enemy,&p))return fail(s);

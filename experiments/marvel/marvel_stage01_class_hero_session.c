@@ -11,7 +11,8 @@ static bool scope(const MarvelStage01ClassHeroSession*s)
         s->assets&&s->assets->prepared&&s->assets->players&&!s->assets->players->count&&
         s->assets->animations==q->common->common.animations&&s->assets->attack_fx==q->common->common.fx&&
         (!s->peer_guids||(s->peer_guids->actual_players==s->assets->players&&s->peer_guids->global_pools&&
-           s->peer_guids->global_pools->prepared&&s->peer_guids->global_pools->dictionary.source_generation==q->common->source_generation&&s->peer_guids->owns_actual_empty_players&&
+           s->peer_guids->global_pools->prepared&&s->peer_guids->global_pools->dictionary.source_generation==q->common->source_generation&&
+           s->peer_guids->owns_actual_global_pools&&s->peer_guids->owns_actual_global_pools(s->peer_guids->ctx,q,s->peer_guids->global_pools)&&s->peer_guids->owns_actual_empty_players&&
            s->peer_guids->owns_actual_empty_players(s->peer_guids->ctx,q,s->assets->players)));
 }
 static bool thread(void*u){MarvelStage01ClassHeroSession*s=u;return s&&s->running&&!s->failed&&scope(s);}
@@ -27,7 +28,9 @@ static bool guid(void*u,MarvelCookedGuid id,bool*out)
     return true;
 }
 static bool query(void*u,MarvelStage01DetachedBody*b)
-{MarvelStage01ClassHeroSession*s=u;return scope(s)&&!s->failed&&marvel_stage01_class_scope_cutscene_query(&s->query,b);}
+{MarvelStage01ClassHeroSession*s=u;return scope(s)&&!s->failed&&
+  (!s->peer_guids||(s->peer_guids->verify_actual_cutscene_scope&&s->peer_guids->verify_actual_cutscene_scope(s->peer_guids->ctx,s->scope)))&&
+  marvel_stage01_class_scope_cutscene_query(&s->query,b);}
 static bool add_target(void*u,MarvelStage01DetachedBody*b)
 {MarvelStage01ClassHeroSession*s=u;return thread(s)&&s->camera->add_actual_target(s->camera->ctx,s->scope,b);}
 static bool visible(void*u,MarvelStage01DetachedBody*b,Rect box,bool*out)
@@ -81,8 +84,13 @@ bool marvel_stage01_class_hero_session_run_with_peers(MarvelStage01ClassHeroSess
 {
     if(!s||s->prepared||s->running||s->failed||!q||!a||!character||!templ||!damage||!process||
        !camera||!camera->ctx||!camera->add_actual_target||!camera->actual_visible_rect||!alloc||!guids||
-       (peers&&(!peers->ctx||!peers->guid_exists||!peers->actual_players||!peers->global_pools||!peers->owns_actual_empty_players||
-         peers->actual_players!=a->players||!peers->owns_actual_empty_players(peers->ctx,q,a->players))))return false;
+       (peers&&(!peers->ctx||!peers->guid_exists||!peers->actual_players||!peers->global_pools||!peers->owns_actual_global_pools||!peers->owns_actual_empty_players||!peers->verify_actual_cutscene_scope||!peers->cinematic_runtime||!peers->cinematic_batch||
+         !peers->owns_actual_global_pools(peers->ctx,q,peers->global_pools)||peers->actual_players!=a->players||!peers->owns_actual_empty_players(peers->ctx,q,a->players))))return false;
+#ifndef TMNX_MARVEL_CLASS_COMPLETE_CUTSCENE_QUERY
+    /* Old isolated compile has no explicit readonly source controller
+     * owner. Any combined scope waits for actual Max full query patch. */
+    if(peers)return false;
+#endif
     s->scope=q;s->assets=a;s->camera=camera;s->peer_guids=peers;s->allocations=alloc;s->guids=guids;s->running=true;
     MarvelStage01NativeCutsceneNode*marker=NULL;MarvelSceneIdentity marker_id=0;
     if(!scope(s)||!marvel_stage01_source_registry_class_ready(&q->registry)||
@@ -94,6 +102,9 @@ bool marvel_stage01_class_hero_session_run_with_peers(MarvelStage01ClassHeroSess
     s->bodies=(MarvelStage01NativeBodyOwner){.allocations=s->body_rows,.capacity=MARVEL_CLASS_HERO_POOL_COUNT,
         .allocation_serial=alloc,.diagnostic_progress=s->progress?s->progress+1:NULL};
     s->query=(MarvelStage01ClassScopeCutsceneQuery){.scope=q,.bodies=&s->bodies};
+#ifdef TMNX_MARVEL_CLASS_COMPLETE_CUTSCENE_QUERY
+    if(peers){s->query.cinematic_runtime=peers->cinematic_runtime;s->query.cinematic_batch=peers->cinematic_batch;s->query.require_complete_room_controllers=true;}
+#endif
     s->hooks=(MarvelSourceHeroRuntimeHooks){.ctx=s,.read_pool_count=count,.guid_exists_elsewhere=guid,
         .add_camera_target=add_target,.detect_local_cutscene_lock=query,.scene_visible_rect=visible,
         .cheat_value=cheat_value,.cheat_active=cheat_active,.source_actor_visit=source_message,.fault=fault};
@@ -129,6 +140,7 @@ bool marvel_stage01_class_hero_session_run(MarvelStage01ClassHeroSession*s,Marve
     if(!q||!q->proof||!q->proof->room.scene)return false;
     const Scene*scene=q->proof->room.scene;
     for(int i=0;i<scene->poolCount;i++)if(scene->pools[i].key&&!strncmp(scene->pools[i].key,"SceneInstance:",14))return false;
+    for(int i=0;i<scene->objectCount;i++)if(scene->objects[i]&&scene->objects[i]->kind==OBJ_CUTSCENE)return false;
     return marvel_stage01_class_hero_session_run_with_peers(s,q,a,character,templ,damage,process,camera,NULL,alloc,guids);
 }
 bool marvel_stage01_class_hero_session_posttick(MarvelStage01ClassHeroSession*s,Scene*scene,float dt)

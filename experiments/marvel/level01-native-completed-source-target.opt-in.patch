@@ -1,0 +1,82 @@
+--- a/xbox/render/render.h
++++ b/xbox/render/render.h
+@@ -8,6 +8,12 @@
+ uint8_t *tmnxRenderFramebuffer(int, int, uint16_t *, uint16_t *);
+ int tmnxRenderFramebufferFormat(int);
+ size_t tmnxRenderAllocated(void);
++/* Explicit original 480x270 offscreen completed source world target.
++ * Physical presentation uses the existing real native scanout callback;
++ * no replacement stock top target or fabricated pixels. */
++bool tmnxRenderCompletedOriginalTargetPixels(const C3D_RenderTarget*,const uint32_t**,unsigned*,unsigned*);
++bool tmnxRenderPresentCompletedOriginalTarget(const C3D_RenderTarget*);
++#define TMNX_MARVEL_COMPLETED_SOURCE_TARGET 1
+ 
+ uint32_t tmnxTextureEpoch(void);
+ void tmnxTextureCacheFlush(const void *,size_t);
+--- a/xbox/render/render.c
++++ b/xbox/render/render.c
+@@ -52,6 +52,10 @@
+ unsigned tmnxTestETCDecodes(void){return etcDecodeCount;}
+ #endif
+ static bool topDirty,active;
++/* Actual offscreen frame completion proof, independent from normal stock
++ * top buffering. No presentation until an actual completed render. */
++static C3D_RenderTarget *frameTarget,*completedTarget;
++static bool frameOpen;
+ static uint8_t topReadback[MAX_SCREEN_W*MAX_SCREEN_H*3];
+ static uint16_t bottomReadback[320*240];
+ static uint64_t frameStart,rasterTicks;
+@@ -507,6 +511,8 @@
+ }
+ void C3D_RenderTargetDelete(C3D_RenderTarget *t){
+     if(!t)return;
++    if(frameTarget==t)frameTarget=NULL;
++    if(completedTarget==t)completedTarget=NULL;
+     if(target==t){C2D_Flush();target=NULL;}
+     boundInvalidate(t);
+     if(top==t)top=NULL;
+@@ -514,7 +520,7 @@
+     framebufferBytes-=sizeof(*t)+(size_t)t->logicalW*t->logicalH*8;
+     free(t->frameBuf.colorBuf);free(t->depth);free(t);
+ }
+-void C2D_SceneBegin(C3D_RenderTarget *t){C2D_Flush();target=t;}
++void C2D_SceneBegin(C3D_RenderTarget *t){C2D_Flush();target=t;if(frameOpen)frameTarget=t;}
+ void C2D_SceneSize(float w,float h,bool tilted){
+     if(!target) return;
+     if((int)(w*h)!=(int)(target->frameBuf.width*target->frameBuf.height))return;
+@@ -541,14 +547,15 @@
+         .srcRgb=GPU_SRC_ALPHA,.dstRgb=GPU_ONE_MINUS_SRC_ALPHA,.srcA=GPU_SRC_ALPHA,.dstA=GPU_ONE_MINUS_SRC_ALPHA,
+         .tint=C2D_TintSolid};
+ }
+-void C2D_Fini(void){C2D_Flush();active=false;}
++void C2D_Fini(void){C2D_Flush();active=false;frameOpen=false;frameTarget=completedTarget=NULL;}
+ bool C3D_Init(size_t size){return size!=0;}
+ void C3D_Fini(void){
+     C2D_Flush();C3D_RenderTargetDelete(top);C3D_RenderTargetDelete(bottom);
+     free(etc);etc=NULL;etcCapacity=0;etcKey=NULL;
+ }
+ bool C3D_FrameBegin(int flags){
+-    (void)flags;C2D_Flush();rasterTicks=0;frameStart=svcGetSystemTick();return active;
++    (void)flags;C2D_Flush();rasterTicks=0;frameStart=svcGetSystemTick();
++    frameOpen=active;frameTarget=completedTarget=NULL;return active;
+ }
+ void C3D_FrameEnd(int flags){__wrap_C3D_FrameEnd((uint8_t)flags);}
+ static unsigned rgb565(uint32_t rgba){return ((rgba&0xf8)<<8)|((rgba&0xfc00)>>5)|((rgba&0xf80000)>>19);}
+@@ -559,6 +566,17 @@
+     processMs=(float)((double)(svcGetSystemTick()-frameStart-rasterTicks)/CPU_TICKS_PER_MSEC);
+     if(topDirty&&top&&present)present(top->frameBuf.colorBuf,top->logicalW,top->logicalH,top->logicalW,presentUser);
+     topDirty=false;
++    completedTarget=frameOpen?frameTarget:NULL;frameOpen=false;frameTarget=NULL;
++}
++bool tmnxRenderCompletedOriginalTargetPixels(const C3D_RenderTarget*t,const uint32_t**rgba,unsigned*w,unsigned*h){
++    if(!active||frameOpen||topDirty||queued||!t||t!=completedTarget||t==top||!t->frameBuf.colorBuf||
++       t->frameBuf.width!=480||t->frameBuf.height!=270||t->logicalW!=480||t->logicalH!=270||!rgba||!w||!h)return false;
++    *rgba=(const uint32_t*)t->frameBuf.colorBuf;*w=(unsigned)t->logicalW;*h=(unsigned)t->logicalH;return true;
++}
++bool tmnxRenderPresentCompletedOriginalTarget(const C3D_RenderTarget*t){
++    const uint32_t*p=NULL;unsigned w=0,h=0;
++    if(!present||!tmnxRenderCompletedOriginalTargetPixels(t,&p,&w,&h))return false;
++    present(p,w,h,w,presentUser);return true;
+ }
+ void C3D_FrameSync(void){C2D_Flush();}
+ float C3D_GetProcessingTime(void){return processMs;}

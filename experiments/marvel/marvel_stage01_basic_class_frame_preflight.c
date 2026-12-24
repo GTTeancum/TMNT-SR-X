@@ -34,7 +34,7 @@ typedef struct {
     MarvelStage01ClassBatchExtra extra;MarvelStage01SoundOps sound;
     uint64_t native_serial,member_serial,thread,source_generation;
     volatile uint32_t newspaper_asset_stage;
-    size_t expected_classes;
+    size_t expected_classes,detached_source_clone_capacity;
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
     MarvelLevel01ClassRendererLease source_renderer;
     MarvelStage01ClassHeroSession hero;
@@ -408,9 +408,13 @@ static bool prepare(Scope*s)
            x->include_basic||x->include_particle||(!x->include_camera&&!x->include_camblocks&&!x->included_count)||
            (!!x->include_emitted!=!!x->included_count)||!j->prepare_actual_classes||!j->finish_actual_classes||
            (!j->lifecycle_only&&!j->collect_actual_extra_draw)||
-           (j->attach_hero&&(j->lifecycle_only||!x->include_camera||!x->included_count||
-            !j->hero_assets||j->hero_assets->animations!=i->animations||!j->canonical_character||!j->actual_template||
-            !j->damage||!j->process_generation||!j->durable_allocation||!j->durable_guid||!j->camera)))return trouble(s,"joint actual source provider");
+           (j->draw_actual_camera_world&&(j->lifecycle_only||!x->include_camera))||
+           (j->present_actual_camera_raw&&!j->draw_actual_camera_world)||
+           (j->require_hero_pixels&&(!j->attach_hero||j->lifecycle_only))||
+           (j->attach_hero&&(!x->include_camera||!x->included_count||
+            (!j->resolve_actual_hero&&(!j->hero_assets||j->hero_assets->animations!=i->animations||!j->canonical_character||!j->actual_template||
+             !j->damage||!j->process_generation||!j->durable_allocation||!j->durable_guid||!j->camera)))))
+            return trouble(s,"joint actual source provider");
         s->expected_classes+=(x->include_camera?1:0)+x->included_count;
         if(x->include_camblocks)for(size_t k=0;k<c->object_count;k++)if(c->objects[k].type==MARVEL_COOKED_STAGE_CAMERA_BLOCK)s->expected_classes++;
         if(s->expected_classes>412)return false;
@@ -425,7 +429,7 @@ static bool prepare(Scope*s)
             MarvelStage01BossPoolPlanRow plan[6];size_t clones=0;
             if(++bosses!=1||!marvel_stage01_boss_pool_plan(c,s->proof.joins[k].source_ordinal,plan,&clones)||clones!=100||
                required>SIZE_MAX-clones)return trouble(s,"actual typed Boss detached pool capacity");
-            required+=clones;
+            required+=clones;s->detached_source_clone_capacity+=clones;
         }
         if(required>s->common_capacity){
             s->extra_common_storage=calloc(required,sizeof *s->extra_common_storage);
@@ -519,27 +523,53 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
         const MarvelLevel01JointHeroClassInput*j=i->joint;
         out->selected_extra=s->batch.selected_extra+s->batch.cameras+s->batch.camblocks;
         if(!j->finish_actual_classes(j->ctx,&s->local))goto fail;
-        if(j->lifecycle_only){out->retained_joint=s;out->accepted=true;progress(s,8);return true;}
+        out->detached_source_clone_capacity=s->detached_source_clone_capacity;
         if(j->attach_hero){
-        s->hero.progress=j->hero_progress;
-        if(!marvel_stage01_class_hero_session_run(&s->hero,&s->local,j->hero_assets,j->canonical_character,j->actual_template,
-             j->damage,j->process_generation,j->camera,j->durable_allocation,j->durable_guid)||
-           s->scene.objectCount!=(int)s->expected_classes+2){trouble(s,s->hero.failure[0]?s->hero.failure:"actual joint source hero SpawnObject");goto fail;}
-        out->hero_initialized=s->hero.actual_initialized;out->joint_hero_attached=s->hero.spawn.complete;
-        /* Explicit zero-time source class observation after actual Reset;
-         * genuine Player.PostTick, not direct shadow-only callback or a
-         * fabricated normal gameplay frame. */
-        if(!marvel_stage01_class_hero_session_posttick(&s->hero,&s->scene,0.f))goto fail;
-        s->hero_draw=(MarvelLevel01ClassHeroDrawOps){.ctx=&s->hero,.read_actual_source_render_state=marvel_stage01_class_hero_render_state};
+            MarvelLevel01JointHeroAttachReceipt receipt={j->hero_assets,j->canonical_character,j->actual_template,
+                 j->damage,j->process_generation,j->durable_allocation,j->durable_guid,j->camera,NULL};
+            if(j->resolve_actual_hero&&!j->resolve_actual_hero(j->ctx,&s->local,&receipt)){
+                trouble(s,"actual late source camera/hero/peer lease");goto fail;
+            }
+            if(!receipt.assets||receipt.assets->animations!=i->animations||!receipt.canonical_character||!receipt.actual_template||
+               !receipt.damage||!receipt.process_generation||!receipt.durable_allocation||!receipt.durable_guid||!receipt.camera||
+               (s->detached_source_clone_capacity&&!receipt.peer_guids)){
+                trouble(s,"actual same original hero material/peer owner");goto fail;
+            }
+            s->hero.progress=j->hero_progress;
+            bool attached=false;
+#ifdef MARVEL_JOINT_HERO_PEER_BUILD
+            if(receipt.peer_guids)
+                attached=marvel_stage01_class_hero_session_run_with_peers(&s->hero,&s->local,receipt.assets,receipt.canonical_character,receipt.actual_template,
+                    receipt.damage,receipt.process_generation,receipt.camera,receipt.peer_guids,receipt.durable_allocation,receipt.durable_guid);
+            else
+#endif
+            if(!receipt.peer_guids)
+                attached=marvel_stage01_class_hero_session_run(&s->hero,&s->local,receipt.assets,receipt.canonical_character,receipt.actual_template,
+                    receipt.damage,receipt.process_generation,receipt.camera,receipt.durable_allocation,receipt.durable_guid);
+            if(!attached||s->scene.objectCount!=(int)s->expected_classes+2){
+                trouble(s,s->hero.failure[0]?s->hero.failure:"actual joint source hero SpawnObject");goto fail;
+            }
+            out->hero_initialized=s->hero.actual_initialized;out->joint_hero_attached=s->hero.spawn.complete;
+            /* Explicit zero-time source class observation after actual Reset;
+             * genuine Player.PostTick, not direct shadow-only callback. */
+            if(!marvel_stage01_class_hero_session_posttick(&s->hero,&s->scene,0.f))goto fail;
+            out->hero_posttick_visits=s->hero.actual_hero_posttick_visits;
+            s->hero_draw=(MarvelLevel01ClassHeroDrawOps){.ctx=&s->hero,.read_actual_source_render_state=marvel_stage01_class_hero_render_state};
         }
+        if(j->lifecycle_only){out->retained_joint=s;out->accepted=true;progress(s,8);return true;}
     }
 #endif
     for(size_t j=0;j<60;j++){BasicAnim*b=&s->basic.entries[j].body;if(b->obj.active&&b->data->hasShadow){
         if(!marvel_level01_class_basic_shadow_posttick(&s->basic,b))goto fail;out->shadow_posttick++;}}
     MarvelLevel01ScopedBasicDrawOps draw={.ctx=s,.owns_initialized_source_basic=owns_draw,.collect_actual_other=other_draw};
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
-    if(i->joint){draw.compare_actual_enemies=i->joint->compare_actual_enemies;
-      if(i->joint->attach_hero)draw.required_actual_hero=&s->hero.spawn.body->player.c.obj;}
+    if(i->joint){
+      draw.compare_actual_enemies=i->joint->compare_actual_enemies;
+      if(i->joint->attach_hero)draw.actual_attached_hero=&s->hero.spawn.body->player.c.obj;
+      if(i->joint->attach_hero&&(i->joint->require_hero_pixels||(!i->joint->resolve_actual_hero&&!i->joint->draw_actual_camera_world)))
+          draw.required_actual_hero=draw.actual_attached_hero;
+      if(i->joint->draw_actual_camera_world){draw.source_camera_renderer=&s->source_renderer;draw.present_source_camera_raw=i->joint->present_actual_camera_raw;}
+    }
 #endif
     if(!marvel_level01_scoped_basic_draw(&out->draw,&s->draw.draw,(const LvlObject*)((const uint8_t*)s->proof.profile.header+s->proof.profile.header->objectsOffset),412,&draw,i->target,s->extra_draw_rows?s->extra_draw_rows:s->draw_rows,s->draw_capacity))goto fail;
     progress(s,6);
