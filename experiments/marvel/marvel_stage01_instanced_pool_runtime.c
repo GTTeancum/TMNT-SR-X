@@ -2,7 +2,7 @@
 #include <string.h>
 static bool eq(MarvelCookedGuid a,MarvelCookedGuid b){return !memcmp(a.identity,b.identity,16);}
 static bool live(const MarvelStage01InstancePoolRuntime*r){
- return r&&r->prepared&&!r->failed&&!r->unregistered&&r->global&&r->global->prepared&&r->common&&r->common->prepared&&
+ return r&&r->prepared&&r->bound&&!r->failed&&!r->unregistered&&r->global&&r->global->prepared&&r->common&&r->common->prepared&&
   !r->common->failed&&r->registry&&r->pools&&r->pools->prepared&&!r->pools->failed&&r->pools->room==r->registry->room&&
   r->common->room==r->pools->room&&r->bindings&&r->count<=r->capacity;
 }
@@ -148,21 +148,34 @@ static bool retire(void*u,MarvelStage01InstancedBody*v){
  Character*c=&v->actor->native.common;
  return r->hooks->retire_original_enemy(r->hooks->ctx,v)&&marvel_stage01_common_runtime_retire_actor(&r->common->common,c);
 }
-bool marvel_stage01_instance_pool_runtime_prepare(MarvelStage01InstancePoolRuntime*r,MarvelOriginalGlobalPoolRuntime*g,
+bool marvel_stage01_instance_pool_runtime_prepare_services(MarvelStage01InstancePoolRuntime*r,MarvelOriginalGlobalPoolRuntime*g,
  MarvelStage01ProductCommonOwner*c,MarvelStage01SourceRegistry*registry,MarvelStage01InstancedPoolOwner*p,
- MarvelStage01LiveFactoryOwner*f,MarvelStage01InstancedPoolEntry*rows,size_t rowcap,MarvelStage01InstancePoolBinding*bindings,size_t cap,
- const MarvelStage01InstancePoolRuntimeHooks*h,uint64_t*serial,uint64_t*allocation,uint64_t*guids){
+ MarvelStage01InstancePoolBinding*bindings,size_t cap,const MarvelStage01InstancePoolRuntimeHooks*h,uint64_t*serial){
  if(!r||r->prepared||!g||!g->prepared||!c||!c->prepared||!c->room||g->dictionary.source_generation!=c->source_generation||
-  !registry||registry->room!=c->room||!p||p->prepared||!f||!f->configured||f->room!=c->room||!rows||rowcap<6||!bindings||cap<rowcap||
-  !h||!h->ctx||!h->external_guid_exists||!h->fault||!serial||!allocation||!guids||g->instance_ctx)return false;
+  !registry||!registry->prepared||registry->room!=c->room||!p||p->prepared||!bindings||cap<6||
+  !h||!h->ctx||!h->external_guid_exists||!h->fault||!serial||g->instance_ctx)return false;
  for(size_t i=0;i<cap;i++)if(bindings[i].entry||bindings[i].native||bindings[i].generation||bindings[i].registered)return false;
  r->global=g;r->common=c;r->registry=registry;r->pools=p;r->hooks=h;r->bindings=bindings;r->capacity=cap;r->serial=serial;
  r->services=(MarvelStage01InstancedPoolServices){.ctx=r,.external_guid_exists=external_guid,.begin_source_add_pool=begin_pool,
   .finish_source_add_pool=finish_pool,.owns_source_pool=owns_pool,.load_and_just_spawned=spawned,.retire_source_clone=retire,.fault=fault};
- if(!marvel_stage01_instanced_pool_registry_bridge_prepare(&r->bridge,registry,p,&r->services,c->source_generation,guids)||
-  !marvel_stage01_instanced_pool_prepare(p,c->room,f,&r->bridge.ops,rows,rowcap,allocation)||
-  !marvel_original_global_pool_runtime_attach_instances(g,r,marvel_stage01_instance_pool_runtime_owns_class))return false;
- r->prepared=true;return live(r);
+ r->prepared=true;return true;
+}
+bool marvel_stage01_instance_pool_runtime_bind_prepared(MarvelStage01InstancePoolRuntime*r,MarvelStage01InstancedPoolRegistryBridge*b){
+ if(!r||!r->prepared||r->bound||r->failed||r->count||r->global->instance_ctx||!b||!b->configured||b->failed||
+  b->services!=&r->services||b->registry!=r->registry||b->pools!=r->pools||!r->pools->prepared||r->pools->ops!=&b->ops||
+  r->pools->room!=r->common->room||r->pools->capacity>r->capacity||r->pools->count)return false;
+ if(!marvel_original_global_pool_runtime_attach_instances(r->global,r,marvel_stage01_instance_pool_runtime_owns_class))return false;
+ r->bound=true;return live(r);
+}
+bool marvel_stage01_instance_pool_runtime_prepare(MarvelStage01InstancePoolRuntime*r,MarvelOriginalGlobalPoolRuntime*g,
+ MarvelStage01ProductCommonOwner*c,MarvelStage01SourceRegistry*registry,MarvelStage01InstancedPoolOwner*p,
+ MarvelStage01LiveFactoryOwner*f,MarvelStage01InstancedPoolEntry*rows,size_t rowcap,MarvelStage01InstancePoolBinding*bindings,size_t cap,
+ const MarvelStage01InstancePoolRuntimeHooks*h,uint64_t*serial,uint64_t*allocation,uint64_t*guids){
+ if(!r||!f||!f->configured||!c||f->room!=c->room||!rows||rowcap<6||cap<rowcap||!allocation||!guids||
+  !marvel_stage01_instance_pool_runtime_prepare_services(r,g,c,registry,p,bindings,cap,h,serial))return false;
+ return marvel_stage01_instanced_pool_registry_bridge_prepare(&r->bridge,registry,p,&r->services,c->source_generation,guids)&&
+  marvel_stage01_instanced_pool_prepare(p,c->room,f,&r->bridge.ops,rows,rowcap,allocation)&&
+  marvel_stage01_instance_pool_runtime_bind_prepared(r,&r->bridge);
 }
 bool marvel_stage01_instance_pool_runtime_unregister(MarvelStage01InstancePoolRuntime*r){
  if(!live(r)||r->pending||r->content_scope.entered||!marvel_original_global_pool_runtime_begin(r->global))return false;

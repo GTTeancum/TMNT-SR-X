@@ -117,7 +117,9 @@ static bool source_reset(void*u,CameraObject*a,Scene*s)
     cameraSetPosition(k,wx-half_x,wy-half_y);
     /* Original stores actual Position as InitialPosition and destination,
      * while initial pathRatio/lineDragRatio stay the original Reset values. */
-    a->obj.pos=a->obj.initialPos=(Vec3){k->x,k->y,0};k->destX=k->x;k->destY=k->y;
+    a->obj.pos=(Vec3){k->x,k->y,0};
+    if(!marvel_stage01_source_registry_set_initial_position(&c->scope->registry,&a->obj,a->obj.pos))return fail(c);
+    k->destX=k->x;k->destY=k->y;
     c->reset_complete=true;return true;
 }
 bool marvel_stage01_class_camera_init(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)

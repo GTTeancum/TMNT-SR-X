@@ -198,7 +198,7 @@ static bool group_visit(MarvelStage01ClassCamBlocks*o,MarvelStage01ClassCamBlock
        * already disabled source actor. EndOfBlock always writes Active,
        * does not change StartActive, and sends only when now active. */
       if(end){if(!o->ops->set_original_active(o->ops->ctx,body,state))return false;}
-      else if(!state){if(!o->ops->set_original_active(o->ops->ctx,body,false))return false;body->startActive=false;}
+      else if(!state){if(!o->ops->set_original_active(o->ops->ctx,body,false)||!marvel_stage01_source_registry_set_start_active(o->registry,body,false))return false;}
       if((!end||body->active)&&!o->ops->send_original_message(o->ops->ctx,&b->body.obj,body,35))return false;
     }
     return true;

@@ -1,5 +1,6 @@
 #include "marvel_stage01_basic_class_frame_preflight.h"
 #include "data.h"
+#include "marvel_level01_shared_material_owner.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -23,6 +24,7 @@ typedef struct {
     MarvelLevel01ClassBasicOwner basic;MarvelLevel01ClassBasicOps basic_ops;
     MarvelLevel01ClassDrawReceipts draw;MarvelLevel01ClassDrawReceiptOps draw_ops;
     MarvelParticleFXNative direct[3];
+    MarvelLevel01SharedMaterialOwner shared_materials;
     const AnimSet*materials[16],*shadow;
     AnimSet body_views[60],shadow_view;
     StageActor draw_rows[128];
@@ -92,7 +94,13 @@ static bool join(void*u,const Scene*scene,size_t i,const LvlObject*r,const Scene
 static bool native_materials(Scope*s)
 {
     const MarvelLevel01VisualPackage*k=s->in->visual;
-    if(k->material_count!=16||!s->in->resources->admitted)return false;
+    if(s->in->shared_material_owner){
+        if(s->in->resources||!marvel_level01_shared_material_prepare(&s->shared_materials,k,s->in->animations,s->source_generation,sheet_file,s))
+            return trouble(s,"actual unique retained source material master");
+        s->record->shared_materials=(uint32_t)s->shared_materials.material_count+1; /* original Shadow */
+        return true;
+    }
+    if(k->material_count!=16||!s->in->resources||!s->in->resources->admitted)return false;
     for(size_t i=0;i<16;i++){if(s->in->progress)s->in->progress[1]=(uint32_t)(0x100u+i);const MarvelLevel01RetainedMaterial*m=k->materials+i;
         const AnimSet*set=marvel_stage01_native_resource_resolve(s->in->resources,m->key,m->metadata.blob,m->bytes);
         if(!set)return trouble(s,m->key);if(!marvel_native_artifact_verify_anim(&k->artifacts,m->key,set->blob,m->bytes,set,sheet_file,s))return trouble(s,m->key);s->materials[i]=set;}
@@ -125,7 +133,14 @@ static int shadow_clip(const AnimSet*a,MarvelCookedBytes n)
 }
 static bool actual_views(void*u,const MarvelLevel01VisualPackage*k,const MarvelStage01BasicReceipt*r,const AnimSet**base,AnimSet**body,AnimSet**blob)
 {
-    Scope*s=u;int i=material_index(s,k,r);if(i<0||!base||!body||!blob||!s->materials[i]||r->clip<0||r->variant<0)return false;
+    Scope*s=u;int i=material_index(s,k,r);
+    if(i<0||!base||!body||!blob||r->clip<0||r->variant<0)return false;
+    if(s->in->shared_material_owner){
+        bool ok=marvel_level01_shared_material_bind(&s->shared_materials,r,&s->basic.entries[r->native_index].body,base,body,blob);
+        s->record->shared_actor_views=(uint32_t)s->shared_materials.view_count;
+        return ok;
+    }
+    if(!s->materials[i])return false;
     const AnimSet*a=s->materials[i];AnimSet*v=s->body_views+r->native_index;
     if(v->blob||r->clip>=a->hdr->animCount||r->variant>=a->hdr->variantCount||
        (r->palette_row<0?a->hdr->paletteRows!=0:r->palette_row>=a->hdr->paletteRows))return false;
@@ -137,7 +152,10 @@ static bool actual_views(void*u,const MarvelLevel01VisualPackage*k,const MarvelS
 }
 static bool owns_views(void*u,const MarvelLevel01VisualPackage*k,const MarvelStage01BasicReceipt*r,const AnimSet*base,const AnimSet*body,const AnimSet*blob)
 {
-    Scope*s=u;int i=material_index(s,k,r);if(i<0||!base||base!=s->materials[i]||!body||body!=s->body_views+r->native_index||
+    Scope*s=u;int i=material_index(s,k,r);if(i<0)return false;
+    if(s->in->shared_material_owner)
+        return marvel_level01_shared_material_owns(&s->shared_materials,r,&s->basic.entries[r->native_index].body,base,body,blob);
+    if(!base||base!=s->materials[i]||!body||body!=s->body_views+r->native_index||
        body->blob!=base->blob||body->sheets!=base->sheets||!body->sharesSheets||body->paletteRow!=(r->palette_row<0?0:r->palette_row)||
        !animRequiredVariantClipReady((AnimSet*)body,r->clip,r->variant))return false;
     if(k->receipts.basics.records[r->native_index].hasShadow){int c=shadow_clip(blob,r->blob_animation);return blob==&s->shadow_view&&blob->blob==s->shadow->blob&&blob->sheets==s->shadow->sheets&&c>=0&&animRequiredVariantClipReady((AnimSet*)blob,c,0);}
@@ -393,7 +411,7 @@ static bool prepare(Scope*s)
 bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameRecord*out,const MarvelStage01BasicClassFrameInput*i)
 {
     if(!out||out->step||!i||!i->stage||!i->stage->loaded||!i->stage->source||!i->visual||!i->visual->accepted||i->visual->source!=i->stage->source||
-       !i->actual_level_extent||!i->resources||!i->resources->admitted||!i->attack_fx||!i->particles||!i->particles->pool_live||!i->direct||!i->direct->accepted||i->direct->qualifies||
+       !i->actual_level_extent||(i->shared_material_owner?i->resources!=NULL:(!i->resources||!i->resources->admitted))||!i->attack_fx||!i->particles||!i->particles->pool_live||!i->direct||!i->direct->accepted||i->direct->qualifies||
        !i->animations||!i->audio||!i->audio->accepted||!i->newspaper_actor.data||!i->newspaper_project.data||!i->asset_ctx||!i->owns_newspaper_asset||!i->durable_serial||!i->target)return false;
     Scope*s=calloc(1,sizeof *s);if(!s)return false;s->in=i;s->record=out;progress(s,1);
     if(!prepare(s))goto fail;progress(s,2);
@@ -451,6 +469,7 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
     while(s->scene.objectCount>0)sceneRemoveObject(&s->scene,s->scene.objects[s->scene.objectCount-1]);
     for(size_t j=0;j<3;j++)if(s->direct[j].initialized&&!marvel_particle_runtime_release_direct_detached(i->particles->owner,s->direct+j))goto fail;
     if(!marvel_stage01_class_proof_revoke(&s->proof)||i->particles->owner->direct_count)goto fail;
+    if(i->shared_material_owner&&(!out->draw.drawn||!marvel_level01_shared_material_retire(&s->shared_materials,&s->scene,&s->proof,true)))goto fail;
     for(size_t j=0;j<60;j++)i->stage->stage.animLive[j]=false;
     i->direct->qualifies=false;i->direct->profile=NULL;s->source_preparing=false;out->retired=true;out->accepted=true;progress(s,7);free(s);return true;
 fail:

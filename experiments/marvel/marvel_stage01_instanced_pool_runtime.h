@@ -42,8 +42,15 @@ typedef struct MarvelStage01InstancePoolRuntime {
     uint64_t *serial;
     const MarvelStage01InstancedPoolEntry *pending;
     MarvelProductPoolScope content_scope;
-    bool prepared,failed,unregistered;
+    bool prepared,bound,failed,unregistered;
 } MarvelStage01InstancePoolRuntime;
+/* EagerSession owns its actual instance registry bridge and group owner.
+ * Prepare stable services first, pass &runtime.services to EagerSession,
+ * then bind the same actual prepared bridge before the first original Init. */
+bool marvel_stage01_instance_pool_runtime_prepare_services(MarvelStage01InstancePoolRuntime*,
+    MarvelOriginalGlobalPoolRuntime*,MarvelStage01ProductCommonOwner*,MarvelStage01SourceRegistry*,
+    MarvelStage01InstancedPoolOwner*,MarvelStage01InstancePoolBinding*,size_t,const MarvelStage01InstancePoolRuntimeHooks*,uint64_t*);
+bool marvel_stage01_instance_pool_runtime_bind_prepared(MarvelStage01InstancePoolRuntime*,MarvelStage01InstancedPoolRegistryBridge*);
 /* Prebind before room's actual forward Init; registry generation and
  * class source context become live only when original Scene.Init entered. */
 bool marvel_stage01_instance_pool_runtime_prepare(MarvelStage01InstancePoolRuntime*,

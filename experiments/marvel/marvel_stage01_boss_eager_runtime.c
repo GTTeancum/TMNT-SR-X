@@ -122,7 +122,7 @@ static bool reset(MarvelStage01BossEagerRuntime*o,MarvelStage01SubtypeActor*s)
     const MarvelStage01TypedCatalog*c=s->actor->room->plan->catalog;const MarvelStage01TypedGroup*g=o->current_summons;
     for(size_t i=0;i<g->member_count;++i){SceneObject*b=NULL;
       if(!marvel_stage01_source_registry_read(o->session->registry,c->members[g->first_member+i],&b)||!b)return false;
-      b->startActive=false;if(!o->ops->set_original_active(o->ops->ctx,b,false)||b->active)return false;}
+      if(!marvel_stage01_source_registry_set_start_active(o->session->registry,b,false)||!o->ops->set_original_active(o->ops->ctx,b,false)||b->active)return false;}
     o->sent_completion_request=false;
     if(!o->ops->set_original_audio_parameter(o->ops->ctx,"BossEnraged",0.f))return false;
     o->beam.audioOff=false;o->reset=true;return true;

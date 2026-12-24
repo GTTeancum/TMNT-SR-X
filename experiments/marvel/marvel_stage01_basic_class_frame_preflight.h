@@ -25,7 +25,8 @@ typedef struct MarvelStage01BasicClassFrameInput {
     MarvelAttackFXRuntime *attack_fx;
     MarvelStage01ParticlePoolPreflight *particles;
     MarvelStage01DirectParticlePreflight *direct;
-    MarvelRetainedAnimOwner *animations; /* actual Newspaper animator source hash/native resource owner */
+    MarvelRetainedAnimOwner *animations; /* actual source retained native Animator owner */
+    bool shared_material_owner; /* explicit master-only: resources must be NULL */
     const MarvelOriginalAudioCatalog *audio;
     MarvelCookedBytes newspaper_actor,newspaper_project;
     void *asset_ctx;
@@ -48,6 +49,7 @@ typedef struct MarvelStage01BasicClassFrameRecord {
     uint32_t step,plain,basics,particles,constructed,initialized,reset,dynamic,source_random_draws,basic_random_draws,
         newspaper_pool_members,source_message18_links,plain_no_draw,pfx_empty_draw,shadow_posttick;
     uint32_t newspaper_asset_stage,newspaper_spawn_step,newspaper_member;
+    uint32_t shared_materials,shared_actor_views; /* same retained master, no diagnostic sets */
     MarvelLevel01ScopedBasicDrawRecord draw;
     char failure[128];
     bool actual_class_lifecycle,accepted,retired;

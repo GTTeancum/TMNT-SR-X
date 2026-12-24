@@ -1,17 +1,27 @@
 #include "marvel_stage01_source_registry.h"
 #include <string.h>
+#include <math.h>
 static bool eq(MarvelCookedGuid a,MarvelCookedGuid b){return !memcmp(a.identity,b.identity,16);}
 static bool zero(MarvelCookedGuid a){return eq(a,(MarvelCookedGuid){0});}
 static bool fail(MarvelStage01SourceRegistry *r){if(r)r->failed=true;return false;}
 static bool live(const MarvelStage01SourceRegistry*r)
 {
-    if(!r||!r->prepared||r->failed||!r->room||r->room->failed||!r->room->scene||!r->room->scene_id||
-       r->room->phase<MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||r->room->phase>MARVEL_STAGE01_ROOM_PUBLISHED||
-       r->room->scene->nativeMembership!=&r->room->membership||r->room->membership.fault||
-       !r->room->ops||!r->room->ops->read_active_scene)return false;
+    if(!r||!r->prepared||r->failed||!r->room||r->room->failed||!r->room->scene||
+       r->room->scene->nativeMembership!=&r->room->membership||r->room->membership.fault)return false;
+    if(r->class_proof){
+        const MarvelStage01ClassAdmissionProof*p=r->class_proof;const Scene*scene=NULL;uint64_t generation=0;
+        return p->prepared&&!p->failed&&r->room==&p->room&&r->room->phase==MARVEL_STAGE01_ROOM_CLASS_PROOF&&
+           !r->room->scene_id&&!r->room->scene->started&&r->room->scene->attacks==&p->attacks->list&&
+           marvel_native_attack_owner_still_live(p->attacks)&&r->read_class_active_scene&&
+           r->read_class_active_scene(r->class_ctx,p,&scene,&generation)&&scene==r->room->scene&&generation==r->room->room_generation;
+    }
+    if(!r->room->scene_id||r->room->phase<MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||
+       r->room->phase>MARVEL_STAGE01_ROOM_PUBLISHED||!r->room->ops||!r->room->ops->read_active_scene)return false;
     MarvelStage01Id id=0;
     return r->room->ops->read_active_scene(r->room->ops->ctx,&id)&&id==r->room->scene_id;
 }
+bool marvel_stage01_source_registry_active_scene(const MarvelStage01SourceRegistry*r,const Scene*s)
+{return live(r)&&s==r->room->scene;}
 static MarvelStage01SourceRegistryRow *find(const MarvelStage01SourceRegistry*r,MarvelCookedGuid id)
 {
     for(size_t i=0;i<r->count;++i)if(eq(r->rows[i].id,id))return r->rows+i;
@@ -24,10 +34,21 @@ static bool member(const MarvelStage01SourceRegistry*r,const MarvelStage01Source
     if(!marvel_scene_identity_resolve(&r->room->identities,v->member_id,&actual)||actual!=v->body)return false;
     if(v->external)return v->external_owner&&v->owns_external&&v->owns_external(v->external_owner,actual,v->id,v->member_id);
     if(v->pooled)return actual->pooled&&actual->transient;
-    for(size_t i=0;i<r->room->receipt_count;++i)if(r->room->storage.receipts[i].actor_id==v->member_id){
+    size_t count=r->class_proof?412:r->room->receipt_count;
+    for(size_t i=0;i<count;++i)if(r->room->storage.receipts[i].actor_id==v->member_id){
         const MarvelStage01ActorJoin*j=r->room->plan->joins+i;
-        return v->source==r->room->plan->catalog->objects+j->source_ordinal&&eq(j->source_guid,v->id)&&
-            marvel_stage01_room_verify_actor_join(r->room,r->room->scene,i,v->native_row,actual);
+        if(v->source!=r->room->plan->catalog->objects+j->source_ordinal||!eq(j->source_guid,v->id))return false;
+        if(r->class_proof){
+            const LvlObject*exact=(const LvlObject*)((const uint8_t*)r->class_proof->profile.header+r->class_proof->profile.header->objectsOffset)+i;
+            return v->native_row==exact&&r->class_proof->receipts[i].admitted_row==exact&&
+               actual->kind==j->native_kind&&!actual->pooled&&!actual->transient&&actual->name&&
+               marvel_cooked_string_equals(v->source->common.name,actual->name)&&exact->startActive==v->source->common.starts_active&&
+               exact->pos[0]==v->source->common.x&&exact->pos[1]==v->source->common.y&&exact->pos[2]==v->source->common.z&&
+               actual->startActive==v->source_start_active&&
+               actual->initialPos.x==v->source_initial_position.x&&actual->initialPos.y==v->source_initial_position.y&&
+               actual->initialPos.z==v->source_initial_position.z;
+        }
+        return marvel_stage01_room_verify_actor_join(r->room,r->room->scene,i,v->native_row,actual);
     }
     return false;
 }
@@ -40,9 +61,18 @@ bool marvel_stage01_source_registry_prepare(MarvelStage01SourceRegistry*r,Marvel
     r->room=room;r->rows=rows;r->capacity=cap;r->serial=serial;r->texture_ctx=ctx;r->owns_static_texture=owns_texture;
     r->prepared=true;return true;
 }
+bool marvel_stage01_source_registry_prepare_class(MarvelStage01SourceRegistry*r,MarvelStage01ClassAdmissionProof*p,
+    MarvelStage01SourceRegistryRow*rows,size_t cap,uint64_t*serial,void*tex,
+    bool(*owns_texture)(void*,const MarvelStage01RoomOwner*,size_t,const MarvelStage01TypedActor*),
+    void*ctx,bool(*active)(void*,const MarvelStage01ClassAdmissionProof*,const Scene**,uint64_t*))
+{
+    if(!p||!p->prepared||p->failed||p->room.phase!=MARVEL_STAGE01_ROOM_CLASS_PROOF||p->room.scene_id||!ctx||!active||
+       !marvel_stage01_source_registry_prepare(r,&p->room,rows,cap,serial,tex,owns_texture))return false;
+    r->class_proof=p;r->class_ctx=ctx;r->read_class_active_scene=active;return true;
+}
 bool marvel_stage01_source_registry_rebuild_authored(MarvelStage01SourceRegistry*r)
 {
-    if(!live(r)||!r->room->plan||!r->room->plan->catalog||r->room->receipt_count!=412||
+    if(!live(r)||!r->room->plan||!r->room->plan->catalog||(!r->class_proof&&r->room->receipt_count!=412)||
        *r->serial==UINT64_MAX)return fail(r);
     /* First-room source reset only; subsequent gameplay reset must first
      * process genuine surviving transient/member registry entries. */
@@ -53,25 +83,28 @@ bool marvel_stage01_source_registry_rebuild_authored(MarvelStage01SourceRegistry
     for(size_t i=0;i<c->object_count;++i){
         const MarvelStage01TypedActor*a=c->objects+i;
         if(zero(a->common.id)||find(r,a->common.id))return fail(r);
-        MarvelStage01SourceRegistryRow v={.id=a->common.id,.source=a,.texture=a->is_texture,.registration_generation=r->generation};
+        MarvelStage01SourceRegistryRow v={.id=a->common.id,.source=a,.texture=a->is_texture,.registration_generation=r->generation,
+           .source_start_active=a->common.starts_active,.source_initial_position={a->common.x,a->common.y,a->common.z}};
         if(a->is_texture){
             if(!r->owns_static_texture(r->texture_ctx,r->room,i,a))return fail(r);
         }else{
             bool found=false;
-            for(size_t j=0;j<r->room->receipt_count;++j){
+            size_t count=r->class_proof?412:r->room->receipt_count;
+            for(size_t j=0;j<count;++j){
                 const MarvelStage01ActorJoin*k=r->room->plan->joins+j;
                 if(k->source_ordinal!=i)continue;
                 if(found||!eq(k->source_guid,v.id))return fail(r);
                 const MarvelStage01ActorReceipt*receipt=r->room->storage.receipts+j;
+                if(r->class_proof&&!receipt->actor_id){if(receipt->admitted_row)return fail(r);break;}
                 v.native_row=receipt->admitted_row;v.member_id=receipt->actor_id;
                 if(!v.member_id||!marvel_scene_identity_resolve(&r->room->identities,v.member_id,&v.body)||!member(r,&v))return fail(r);
                 found=true;
             }
-            if(!found)return fail(r);
+            if(!found){if(r->class_proof)continue;return fail(r);}
         }
         r->rows[r->count++]=v;
     }
-    return marvel_stage01_source_registry_ready(r)||fail(r);
+    return (r->class_proof?marvel_stage01_source_registry_class_ready(r):marvel_stage01_source_registry_ready(r))||fail(r);
 }
 bool marvel_stage01_source_registry_read(const MarvelStage01SourceRegistry*r,MarvelCookedGuid id,SceneObject**out)
 {
@@ -179,7 +212,7 @@ bool marvel_stage01_source_registry_guid_exists(const MarvelStage01SourceRegistr
 }
 bool marvel_stage01_source_registry_ready(const MarvelStage01SourceRegistry*r)
 {
-    if(!live(r)||r->count<417||!r->generation)return false;
+    if(!live(r)||r->class_proof||r->count<417||!r->generation)return false;
     const MarvelStage01TypedCatalog*c=r->room->plan->catalog;
     for(size_t i=0;i<c->object_count;++i){
         const MarvelStage01TypedActor*a=c->objects+i;const MarvelStage01SourceRegistryRow*v=find(r,a->common.id);
@@ -188,4 +221,48 @@ bool marvel_stage01_source_registry_ready(const MarvelStage01SourceRegistry*r)
         else if(!member(r,v))return false;
     }
     return true;
+}
+
+bool marvel_stage01_source_registry_class_ready(const MarvelStage01SourceRegistry*r)
+{
+    if(!live(r)||!r->class_proof||!r->generation)return false;
+    const MarvelStage01ClassAdmissionProof*p=r->class_proof;
+    size_t actual=0,texture=0;
+    for(size_t i=0;i<412;++i)if(p->receipts[i].actor_id){
+        const MarvelStage01ActorJoin*j=p->joins+i;const MarvelStage01SourceRegistryRow*v=find(r,j->source_guid);
+        if(!v||v->texture||v->pooled||v->external||v->member_id!=p->receipts[i].actor_id||!member(r,v))return false;
+        ++actual;
+    }
+    for(size_t i=0;i<p->plan.catalog->object_count;++i)if(p->plan.catalog->objects[i].is_texture){
+        const MarvelStage01TypedActor*a=p->plan.catalog->objects+i;const MarvelStage01SourceRegistryRow*v=find(r,a->common.id);
+        if(!v||!v->texture||v->source!=a||v->body||v->member_id||!r->owns_static_texture(r->texture_ctx,r->room,i,a))return false;
+        ++texture;
+    }
+    size_t dynamic=0;
+    for(size_t i=0;i<r->count;++i)if(r->rows[i].external||r->rows[i].pooled){
+        if(!member(r,r->rows+i))return false;
+        ++dynamic;
+    }
+    return actual==p->constructed&&texture==5&&r->count==actual+texture+dynamic;
+}
+
+static MarvelStage01SourceRegistryRow*mutable_authored(MarvelStage01SourceRegistry*r,SceneObject*b)
+{
+    const MarvelStage01SourceRegistryRow*v=NULL;
+    if(!marvel_stage01_source_registry_find_body(r,b,&v)||!v||v->external||v->pooled||v->texture||v->pending||!v->source)return NULL;
+    return (MarvelStage01SourceRegistryRow*)v;
+}
+bool marvel_stage01_source_registry_set_start_active(MarvelStage01SourceRegistry*r,SceneObject*b,bool flag)
+{
+    MarvelStage01SourceRegistryRow*v=mutable_authored(r,b);
+    if(!v||!b->initialized)return false;
+    b->startActive=flag;v->source_start_active=flag;
+    return member(r,v);
+}
+bool marvel_stage01_source_registry_set_initial_position(MarvelStage01SourceRegistry*r,SceneObject*b,Vec3 pos)
+{
+    MarvelStage01SourceRegistryRow*v=mutable_authored(r,b);
+    if(!v||!b->initialized||!isfinite(pos.x)||!isfinite(pos.y)||!isfinite(pos.z))return false;
+    b->initialPos=pos;v->source_initial_position=pos;
+    return member(r,v);
 }
