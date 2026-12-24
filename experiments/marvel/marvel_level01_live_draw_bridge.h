@@ -12,7 +12,9 @@ typedef struct MarvelLevel01LiveDrawBridge MarvelLevel01LiveDrawBridge;
 typedef struct {
     MarvelLevel01LiveDrawBridge *bridge;
     BasicAnim *body;
-    bool shell_constructed,source_init,source_reset,source_postreset,source_visibility;
+    bool shell_constructed,source_init,source_reset,source_postreset,source_visibility,source_reset_inflight;
+    uint64_t init_registry_generation,reset_registry_generation,postreset_registry_generation,visibility_registry_generation;
+    size_t source_reset_visits,source_postreset_visits,source_visibility_visits;
     bool source_has_focus,source_just_regained_focus;
     size_t source_lose_focus,source_regain_focus,source_post_regain_focus;
     size_t emitted;

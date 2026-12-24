@@ -24,6 +24,8 @@ typedef struct MarvelProductBootOverlayOps {
   * (layout/active shader/AddStates), GameMenu.Init occurs in between. */
  bool (*menu_context_prefix)(void*,MarvelBootOverlayKind,uint64_t);
  bool (*menu_context_tail)(void*,MarvelBootOverlayKind,uint64_t);
+ /* Actual derived Popup/DLC repeat ButtonDisplay.SetupStyle at source. */
+ bool (*setup_button_display_style)(void*,MarvelBootOverlayKind,uint64_t);
  const MarvelNativeMenuArtOps *(*art)(void*,MarvelBootOverlayKind);
  bool (*reset_original_menu)(void*,MarvelBootOverlayKind,MarvelNativeMenuTree*);
  bool (*reset_context_prefix)(void*,MarvelBootOverlayKind,uint64_t);

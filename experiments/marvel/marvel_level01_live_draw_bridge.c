@@ -335,6 +335,7 @@ bool marvel_level01_verify_live_draw_actors(void*ctx,const GameRunProductLaunchV
     for(size_t i=0;i<b->basics->count;i++){
         const BasicAnim*a=b->bindings[i].body;
         if(!a||!b->bindings[i].source_init||!b->bindings[i].source_reset||!b->bindings[i].source_postreset||
+           !b->source_registry||b->bindings[i].postreset_registry_generation!=b->source_registry->generation||
            !a->marvelVisualBound||a->marvelVisualFault||animatorMarvelMessageFault(&a->anim))return false;
         if(a->obj.active&&a->anim.visible&&(a->alpha>0||a->data->hasShadow)){
             bool drawn=false;for(size_t k=0;k<count;k++)if(draw[k].marvelActualObject==&a->obj)drawn=true;
@@ -366,7 +367,7 @@ static bool product_member(MarvelLevel01LiveBasicBinding*x,const MarvelStage01Ro
        !animatorMarvelMessageFault(&body->anim);
 }
 static bool product_current(MarvelLevel01LiveBasicBinding*x,MarvelStage01RoomOwner*p,const BasicAnim*body)
-{return p&&p->phase==MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED&&gContextLoading&&product_member(x,p,body);}
+{return p&&p->phase>=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED&&p->phase<=MARVEL_STAGE01_ROOM_PUBLISHED&&gContextLoading&&product_member(x,p,body);}
 static bool product_init_links(void*u,BasicAnim*b,Scene*s,bool changed)
 {
     MarvelLevel01LiveBasicBinding*x=u;
@@ -377,7 +378,7 @@ static bool product_init_links(void*u,BasicAnim*b,Scene*s,bool changed)
 static bool product_invalidate(void*u,Scene*s,BasicAnim*b)
 {
     MarvelLevel01LiveBasicBinding*x=u;
-    return x&&x->source_init&&!x->source_reset&&s==b->scene&&product_current(x,x->bridge->room,b)&&
+    return x&&x->source_init&&x->source_reset_inflight&&s==b->scene&&product_current(x,x->bridge->room,b)&&
        b->obj.pos.x==b->obj.initialPos.x&&b->obj.pos.y==b->obj.initialPos.y&&b->obj.pos.z==b->obj.initialPos.z&&
        marvel_stage01_common_runtime_invalidate_game_object(&x->bridge->source_common->common,&b->obj);
 }
@@ -390,34 +391,39 @@ bool marvel_level01_live_basic_visit(void*u,MarvelStage01RoomOwner*p,SceneObject
        !b->services.owns_actual_basic_visit(b->services.ctx,p,body,v))return false;
     switch(v){
     case MARVEL_BASIC_SOURCE_INIT:
-        if(x->source_init||a->initialized||!basicAnimCompleteOriginalInit(body,p->scene,product_init_links,x))return false;
+        if(p->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||x->source_init||a->initialized||!basicAnimCompleteOriginalInit(body,p->scene,product_init_links,x))return false;
 #ifdef TMNX_MARVEL_BASIC_SOURCE_INVALIDATION
         body->marvelSourceInvalidationOwner=x;body->marvelInvalidateOriginalGameObject=product_invalidate;
 #else
         return false; /* production needs the original source logical invalidation route */
 #endif
-        x->source_init=true;x->source_has_focus=true;break;
+        x->source_init=true;x->source_has_focus=true;x->init_registry_generation=b->source_registry->generation;break;
     case MARVEL_BASIC_SOURCE_RESET:
-        if(!x->source_init||x->source_reset||!a->initialized||!a->vt||!a->vt->reset||
+        if(!x->source_init||x->source_reset_inflight||x->source_reset_visits!=x->source_postreset_visits||
+           x->init_registry_generation>=b->source_registry->generation||
+           x->reset_registry_generation>=b->source_registry->generation||!a->initialized||!a->vt||!a->vt->reset||
            !b->services.owns_actual_source_rng||!b->services.owns_actual_source_rng(b->services.ctx,p->scene))return false;
+        x->source_reset_inflight=true;
         a->vt->reset(a,p->scene);
+        x->source_reset_inflight=false;
         if(!b->services.owns_actual_source_rng(b->services.ctx,p->scene)||body->anim.anim!=x->source->clip||
            a->active!=a->startActive||body->anim.visible!=(a->startActive&&body->data->startVisible)||
            a->pos.x!=a->initialPos.x||a->pos.y!=a->initialPos.y||a->pos.z!=a->initialPos.z)return false;
-        x->source_reset=true;x->source_has_focus=true;break;
+        x->source_reset=true;x->source_has_focus=true;x->source_postreset=x->source_visibility=false;
+        x->reset_registry_generation=b->source_registry->generation;x->source_reset_visits++;break;
     case MARVEL_BASIC_SOURCE_POSTRESET:
-        if(!x->source_reset||x->source_postreset)return false;
+        if(!x->source_reset||x->source_postreset||x->source_postreset_visits+1!=x->source_reset_visits||x->reset_registry_generation!=b->source_registry->generation)return false;
         /* Concrete source Basic/BasicShadow inherit literal empty PostReset. */
-        x->source_postreset=true;break;
+        x->source_postreset=true;x->postreset_registry_generation=b->source_registry->generation;x->source_postreset_visits++;break;
     case MARVEL_BASIC_SOURCE_VISIBILITY:
-        if(!x->source_postreset||x->source_visibility||!b->services.read_actual_visible_rect)return false;
+        if(!x->source_postreset||x->source_visibility||x->postreset_registry_generation!=b->source_registry->generation||!b->services.read_actual_visible_rect)return false;
         if(a->active){bool visible=false;Rect z;
             if(!marvel_original_visibility_frame_rect(&body->anim,(Vec3){a->pos.x+body->marvelAnimationOffset.x,
                 a->pos.y+body->marvelAnimationOffset.y,a->pos.z+body->marvelAnimationOffset.z},
                 a->flipped,false,body->scale,0,&z)||!b->services.read_actual_visible_rect(b->services.ctx,p->scene,z,&visible))return false;
             a->visibleOnScreen=visible;a->animAudible=visible;
         }
-        x->source_visibility=true;break;
+        x->source_visibility=true;x->visibility_registry_generation=b->source_registry->generation;x->source_visibility_visits++;break;
     default:return false;
     }
     return product_current(x,p,body);
@@ -429,9 +435,9 @@ bool marvel_level01_live_basic_verify_visit(void*u,const MarvelStage01RoomOwner*
     if(!product_current(x,(MarvelStage01RoomOwner*)p,body))return false;
     switch(v){
     case MARVEL_BASIC_SOURCE_INIT:return x->source_init&&a->initialized;
-    case MARVEL_BASIC_SOURCE_RESET:return x->source_reset;
-    case MARVEL_BASIC_SOURCE_POSTRESET:return x->source_postreset;
-    case MARVEL_BASIC_SOURCE_VISIBILITY:return x->source_visibility;
+    case MARVEL_BASIC_SOURCE_RESET:return x->source_reset&&x->reset_registry_generation==b->source_registry->generation;
+    case MARVEL_BASIC_SOURCE_POSTRESET:return x->source_postreset&&x->postreset_registry_generation==b->source_registry->generation;
+    case MARVEL_BASIC_SOURCE_VISIBILITY:return x->source_visibility&&x->visibility_registry_generation==b->source_registry->generation;
     default:return false;
     }
 }
@@ -440,7 +446,7 @@ bool marvel_level01_live_basic_focus(void*u,MarvelStage01RoomOwner*p,SceneObject
 {
     MarvelLevel01LiveDrawBridge*b=u;BasicAnim*body=a&&a->kind==OBJ_BASICANIM?(BasicAnim*)a:NULL;
     MarvelLevel01LiveBasicBinding*x=b&&body?by_body(b,body):NULL;
-    if(!product_member(x,p,body)||!x->source_postreset||!b->services.owns_actual_basic_focus||
+    if(!product_member(x,p,body)||!x->source_postreset||x->postreset_registry_generation!=b->source_registry->generation||!b->services.owns_actual_basic_focus||
        !b->services.owns_actual_basic_focus(b->services.ctx,p,body,v))return false;
     /* Original Basic concrete classes inherit ParisObject.LoseFocus,
      * GameObject2d.RegainFocus, ParisObject.PostRegainFocus literal ret. */
@@ -456,7 +462,7 @@ bool marvel_level01_live_basic_verify_focus(void*u,const MarvelStage01RoomOwner*
 {
     MarvelLevel01LiveDrawBridge*b=u;const BasicAnim*body=a&&a->kind==OBJ_BASICANIM?(const BasicAnim*)a:NULL;
     MarvelLevel01LiveBasicBinding*x=b&&body?by_body(b,body):NULL;
-    if(!product_member(x,p,body)||!x->source_postreset)return false;
+    if(!product_member(x,p,body)||!x->source_postreset||x->postreset_registry_generation!=b->source_registry->generation)return false;
     switch(v){
     case MARVEL_SOURCE_FOCUS_LOSE:return !x->source_has_focus&&x->source_lose_focus;
     case MARVEL_SOURCE_FOCUS_REGAIN:return x->source_has_focus&&x->source_just_regained_focus&&x->source_regain_focus;

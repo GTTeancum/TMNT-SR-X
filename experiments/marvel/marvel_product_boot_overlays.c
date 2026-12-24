@@ -8,7 +8,7 @@ static bool live(const MarvelProductBootOverlays*b){return b&&b->prepared&&!b->f
  b->globals->generation==b->generation&&b->ops->owns_context_manager(b->ops->ctx,b->manager,b->generation);}
 bool marvel_product_boot_overlays_prepare(MarvelProductBootOverlays*b,const MarvelProductBootOverlayOps*o,MarvelProductGlobalServices*g,uint64_t id,uint64_t gen,uint64_t*serial){
  if(!b||b->prepared||b->failed||!o||!g||!id||!gen||!serial||!o->owns_context_manager||!o->owns_render_targets||!o->read_actual_menu||
-    !o->owns_actual_menu||!o->alloc_actual_menu_context||!o->owns_actual_menu_context||!o->menu_context_prefix||!o->menu_context_tail||!o->art||
+    !o->owns_actual_menu||!o->alloc_actual_menu_context||!o->owns_actual_menu_context||!o->menu_context_prefix||!o->menu_context_tail||!o->setup_button_display_style||!o->art||
     !o->reset_original_menu||!o->reset_context_prefix||!o->reset_context_tail||!o->setup_popup_dialog_clear||!o->setup_loading_animator_empty||
     !o->owns_loading_animator_empty||!o->read_actual_steam_initialized||!o->owns_original_dlc_empty_app_ids||!o->owns_original_dlc_load_visit)return false;
  *b=(MarvelProductBootOverlays){.ops=o,.globals=g,.manager=id,.generation=gen,.serial=serial,.loading_state=5,.prepared=true};
@@ -61,7 +61,7 @@ bool marvel_product_boot_overlays_context_init(MarvelProductBootOverlays*b,uint6
  b->loading_visible=false;b->loading_type=0;b->should_render_loading=false;
  if(!context_prefix(b,MARVEL_BOOT_OVERLAY_POPUP)||!menu(b,MARVEL_BOOT_OVERLAY_POPUP)||
     !b->ops->menu_context_tail(b->ops->ctx,MARVEL_BOOT_OVERLAY_POPUP,b->rows[MARVEL_BOOT_OVERLAY_POPUP].context)||
-    !popup_fields(b)||!reset_context(b,MARVEL_BOOT_OVERLAY_POPUP))return fail(b);
+    !b->ops->setup_button_display_style(b->ops->ctx,MARVEL_BOOT_OVERLAY_POPUP,b->rows[MARVEL_BOOT_OVERLAY_POPUP].context)||!popup_fields(b)||!reset_context(b,MARVEL_BOOT_OVERLAY_POPUP))return fail(b);
  b->context_initialized=true;*out=b->manager;return true;
 }
 bool marvel_product_boot_overlays_dlc_init(MarvelProductBootOverlays*b,uint64_t*out){
@@ -71,7 +71,7 @@ bool marvel_product_boot_overlays_dlc_init(MarvelProductBootOverlays*b,uint64_t*
   * first checks Steam. Actual native unavailable means no DLCInfo calls. */
  MarvelBootOverlayTree*r=b->rows+MARVEL_BOOT_OVERLAY_DLC;bool steam;
  if(!b->ops->menu_context_tail(b->ops->ctx,MARVEL_BOOT_OVERLAY_DLC,r->context)||!b->ops->read_actual_steam_initialized(b->ops->ctx,&steam)||steam||
-    !menu(b,MARVEL_BOOT_OVERLAY_DLC)||!reset_context(b,MARVEL_BOOT_OVERLAY_DLC)||!reset_menu(b,MARVEL_BOOT_OVERLAY_DLC))return fail(b);
+    !b->ops->setup_button_display_style(b->ops->ctx,MARVEL_BOOT_OVERLAY_DLC,r->context)||!menu(b,MARVEL_BOOT_OVERLAY_DLC)||!reset_context(b,MARVEL_BOOT_OVERLAY_DLC)||!reset_menu(b,MARVEL_BOOT_OVERLAY_DLC))return fail(b);
  b->dlc_fade_timer=0;b->dlc_state=0;b->dlc_initialized=true;*out=r->context;return true;
 }
 bool marvel_product_boot_overlays_context_owns(const MarvelProductBootOverlays*b,uint64_t id){

@@ -14,7 +14,8 @@ typedef struct {
     MarvelLevel01TextureResetRow reset;
     MarvelLevel01SourceTextureVisibility visibility;
     bool postreset,source_has_focus,source_just_regained_focus;
-    size_t source_lose_focus,source_regain_focus,source_post_regain_focus;
+    uint64_t postreset_registry_generation,visibility_registry_generation;
+    size_t reset_visits,postreset_visits,visibility_visits,source_lose_focus,source_regain_focus,source_post_regain_focus;
 } MarvelLevel01ProductTextureEntry;
 typedef struct {
     MarvelLevel01LiveDrawBridge *draw;

@@ -87,7 +87,7 @@ static MarvelLevel01ProductTextureEntry* member(MarvelLevel01ProductTextureOwner
     return found==1?x:NULL;
 }
 static MarvelLevel01ProductTextureEntry* current(MarvelLevel01ProductTextureOwner*o,const MarvelStage01RoomOwner*p,size_t i,MarvelCommonContext*c)
-{return p&&p->phase==MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED&&gContextLoading?member(o,p,i,c):NULL;}
+{return p&&p->phase>=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED&&p->phase<=MARVEL_STAGE01_ROOM_PUBLISHED&&gContextLoading?member(o,p,i,c):NULL;}
 bool marvel_level01_product_texture_visit(void*u,MarvelStage01RoomOwner*p,size_t i,MarvelLevel01BasicSourceVisit v)
 {
     MarvelLevel01ProductTextureOwner*o=u;MarvelCommonContext c;
@@ -97,11 +97,12 @@ bool marvel_level01_product_texture_visit(void*u,MarvelStage01RoomOwner*p,size_t
     const MarvelStage01TypedActor*a=x->init.source;
     switch(v){
     case MARVEL_BASIC_SOURCE_INIT:
-        if(x->init.complete||st->spriteOff[n]||st->spriteAlpha[n])return false;
+        if(p->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||x->init.complete||st->spriteOff[n]||st->spriteAlpha[n])return false;
         x->init.init_registry_generation=o->draw->source_registry->generation;
         x->init.has_focus=x->init.initialized=x->init.default_property_call=x->init.complete=true;x->source_has_focus=true;o->inits++;break;
     case MARVEL_BASIC_SOURCE_RESET: {
-        if(!x->init.complete||x->reset.reset||c.collision_invalidation_disabled||
+        if(!x->init.complete||x->reset_visits!=x->postreset_visits||
+           x->reset.registry_generation>=o->draw->source_registry->generation||c.collision_invalidation_disabled||
            x->init.init_registry_generation>=o->draw->source_registry->generation)return false;
         /* Actual source SetScene registry refresh is a prior required
          * source router operation, verified by current() and visit owner.
@@ -121,17 +122,18 @@ bool marvel_level01_product_texture_visit(void*u,MarvelStage01RoomOwner*p,size_t
 #else
         return false;
 #endif
-        x->reset.collision_invalidated=true;
-        memcpy(x->reset.color,a->texture.rgba,4);st->spriteAlpha[n]=NULL;x->reset.reset=true;x->source_has_focus=true;o->resets++;break;
+        x->reset.collision_invalidated=true; x->postreset=false;memset(&x->visibility,0,sizeof x->visibility);
+        memcpy(x->reset.color,a->texture.rgba,4);st->spriteAlpha[n]=NULL;x->reset.reset=true;x->source_has_focus=true;x->reset_visits++;o->resets++;break;
     }
     case MARVEL_BASIC_SOURCE_POSTRESET:
-        if(!x->reset.reset||x->postreset)return false;x->postreset=true;o->postresets++;break; /* original inherited empty */
+        if(!x->reset.reset||x->postreset||x->reset.registry_generation!=o->draw->source_registry->generation||x->postreset_visits+1!=x->reset_visits)return false;
+        x->postreset=true;x->postreset_registry_generation=o->draw->source_registry->generation;x->postreset_visits++;o->postresets++;break; /* original inherited empty */
     case MARVEL_BASIC_SOURCE_VISIBILITY: {
-        if(!x->postreset||x->visibility.computed||!x->reset.active)return false;
+        if(!x->postreset||x->postreset_registry_generation!=o->draw->source_registry->generation||x->visibility.computed||!x->reset.active)return false;
         const TstgSprite*sp=st->sprites+n;const TstgImage*im=st->images+sp->image;
         Rect z={(int)(sp->x-sp->originX),(int)(sp->y-sp->originY),im->w,im->h};bool visible=false;
         if(!o->ops.read_actual_visible_rect(o->ops.ctx,p->scene,z,&visible))return false;
-        x->visibility=(MarvelLevel01SourceTextureVisibility){i,n,z,visible,visible,true};o->visibility_visits++;break;
+        x->visibility=(MarvelLevel01SourceTextureVisibility){i,n,z,visible,visible,true};x->visibility_registry_generation=o->draw->source_registry->generation;x->visibility_visits++;o->visibility_visits++;break;
     }
     default:return false;
     }
@@ -143,9 +145,9 @@ bool marvel_level01_product_texture_verify(void*u,const MarvelStage01RoomOwner*p
     if(!x)return false;
     switch(v){
     case MARVEL_BASIC_SOURCE_INIT:return x->init.complete&&x->init.initialized;
-    case MARVEL_BASIC_SOURCE_RESET:return x->reset.reset&&x->reset.collision_invalidated;
-    case MARVEL_BASIC_SOURCE_POSTRESET:return x->postreset;
-    case MARVEL_BASIC_SOURCE_VISIBILITY:return x->visibility.computed;
+    case MARVEL_BASIC_SOURCE_RESET:return x->reset.reset&&x->reset.collision_invalidated&&x->reset.registry_generation==o->draw->source_registry->generation;
+    case MARVEL_BASIC_SOURCE_POSTRESET:return x->postreset&&x->postreset_registry_generation==o->draw->source_registry->generation;
+    case MARVEL_BASIC_SOURCE_VISIBILITY:return x->visibility.computed&&x->visibility_registry_generation==o->draw->source_registry->generation;
     default:return false;
     }
 }
@@ -153,7 +155,7 @@ bool marvel_level01_product_texture_verify(void*u,const MarvelStage01RoomOwner*p
 bool marvel_level01_product_texture_focus(void*u,MarvelStage01RoomOwner*p,size_t i,MarvelLevel01SourceFocusVisit v)
 {
     MarvelLevel01ProductTextureOwner*o=u;MarvelCommonContext c;MarvelLevel01ProductTextureEntry*x=member(o,p,i,&c);
-    if(!x||!x->postreset||!o->ops.owns_actual_texture_focus||!o->ops.owns_actual_texture_focus(o->ops.ctx,p,i,v))return false;
+    if(!x||!x->postreset||x->postreset_registry_generation!=o->draw->source_registry->generation||!o->ops.owns_actual_texture_focus||!o->ops.owns_actual_texture_focus(o->ops.ctx,p,i,v))return false;
     switch(v){
     case MARVEL_SOURCE_FOCUS_LOSE:x->source_has_focus=false;x->source_lose_focus++;break;
     case MARVEL_SOURCE_FOCUS_REGAIN:x->source_has_focus=true;x->source_just_regained_focus=true;x->source_regain_focus++;break;
@@ -165,7 +167,7 @@ bool marvel_level01_product_texture_focus(void*u,MarvelStage01RoomOwner*p,size_t
 bool marvel_level01_product_texture_verify_focus(void*u,const MarvelStage01RoomOwner*p,size_t i,MarvelLevel01SourceFocusVisit v)
 {
     MarvelLevel01ProductTextureOwner*o=u;MarvelCommonContext c;MarvelLevel01ProductTextureEntry*x=member(o,p,i,&c);
-    if(!x||!x->postreset)return false;
+    if(!x||!x->postreset||x->postreset_registry_generation!=o->draw->source_registry->generation)return false;
     switch(v){
     case MARVEL_SOURCE_FOCUS_LOSE:return !x->source_has_focus&&x->source_lose_focus;
     case MARVEL_SOURCE_FOCUS_REGAIN:return x->source_has_focus&&x->source_just_regained_focus&&x->source_regain_focus;

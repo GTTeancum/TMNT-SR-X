@@ -5,7 +5,7 @@
 typedef struct {
     ColorOverlay *native;
     const char *source_name,*priority;
-    uint64_t allocation;
+    uint64_t allocation,registration_generation,init_generation,reset_generation,postreset_generation,visibility_generation;
     bool inserted,initialized,reset,has_focus,just_regained_focus;
     size_t reset_visits,postreset_visits,visibility_visits,lose_visits,regain_visits,post_regain_visits;
 } MarvelLevel01ProductOverlay;
@@ -17,10 +17,16 @@ typedef struct {
     bool (*owns_actual_lifecycle)(void*,const MarvelStage01RoomOwner*,uint64_t,MarvelLevel01BasicSourceVisit);
     bool (*read_original_initial_ambient)(void*,const MarvelStage01RoomOwner*,uint64_t,uint8_t[4]);
     bool (*record_original_overlay_invalidation)(void*,const MarvelStage01RoomOwner*,uint64_t,const ColorOverlay*);
+    /* Actual source Registry.ClearAll and same source logical overlay
+     * GameObject2d.set_Scene; no fake physical identity. */
+    bool (*owns_actual_overlay_registry_clear)(void*,const MarvelStage01SourceRegistry*,uint64_t,uint64_t);
+    bool (*owns_actual_overlay_set_scene)(void*,const MarvelStage01SourceRegistry*,const ColorOverlay*,uint64_t,uint64_t);
     bool (*owns_actual_focus)(void*,const MarvelStage01RoomOwner*,uint64_t,MarvelLevel01SourceFocusVisit);
 } MarvelLevel01ProductOverlayOps;
 typedef struct {
     MarvelStage01RoomOwner *room;
+    MarvelStage01SourceRegistry *registry;
+    uint64_t registry_generation;size_t registry_visits;
     MarvelLevel01ProductOverlayOps ops;
     MarvelLevel01ProductOverlay items[2]; /* native background,foreground; source inserted order inverse */
     size_t inserted;
@@ -28,6 +34,9 @@ typedef struct {
 } MarvelLevel01ProductOverlayOwner;
 bool marvel_level01_product_overlay_prepare(MarvelLevel01ProductOverlayOwner*,MarvelStage01RoomOwner*,MarvelLevel01ProductOverlayOps);
 bool marvel_level01_product_overlay_insert(MarvelLevel01ProductOverlayOwner*,bool background,uint64_t actual_source_allocation);
+bool marvel_level01_product_overlay_bind_registry(MarvelLevel01ProductOverlayOwner*,MarvelStage01SourceRegistry*);
+bool marvel_level01_product_overlay_clear_registry(void*,const MarvelStage01SourceRegistry*,uint64_t);
+bool marvel_level01_product_overlay_set_scene(void*,const MarvelStage01SourceRegistry*,size_t,uint64_t);
 bool marvel_level01_product_overlay_visit(MarvelLevel01ProductOverlayOwner*,uint64_t,MarvelLevel01BasicSourceVisit);
 bool marvel_level01_product_overlay_read(void*,const MarvelStage01RoomOwner*,MarvelStage01ProductFocusRef[2]);
 bool marvel_level01_product_overlay_owns(void*,const MarvelStage01RoomOwner*,const MarvelStage01ProductFocusRef*);

@@ -1,0 +1,48 @@
+--- a/xbox/render/render.h
++++ b/xbox/render/render.h
+@@ -14,6 +14,9 @@
+ bool tmnxRenderCompletedOriginalTargetPixels(const C3D_RenderTarget*,const uint32_t**,unsigned*,unsigned*);
+ bool tmnxRenderPresentCompletedOriginalTarget(const C3D_RenderTarget*);
+ #define TMNX_MARVEL_COMPLETED_SOURCE_TARGET 1
++/* Actual native backend resource/frame and physical scanout owner query. */
++bool tmnxRenderOriginalFrameState(bool*,const C3D_RenderTarget**,const C3D_RenderTarget**);
++bool tmnxOriginalScanoutGeometry(unsigned,unsigned,unsigned*,unsigned*,unsigned*,unsigned*);
+ 
+ uint32_t tmnxTextureEpoch(void);
+ void tmnxTextureCacheFlush(const void *,size_t);
+--- a/xbox/render/render.c
++++ b/xbox/render/render.c
+@@ -568,6 +568,11 @@
+     topDirty=false;
+     completedTarget=frameOpen?frameTarget:NULL;frameOpen=false;frameTarget=NULL;
+ }
++bool tmnxRenderOriginalFrameState(bool*open,const C3D_RenderTarget**current,const C3D_RenderTarget**completed){
++    if(!open||!current||!completed||!active||!present)return false;
++    *open=frameOpen;*current=frameOpen?frameTarget:NULL;*completed=completedTarget;
++    return true;
++}
+ bool tmnxRenderCompletedOriginalTargetPixels(const C3D_RenderTarget*t,const uint32_t**rgba,unsigned*w,unsigned*h){
+     if(!active||frameOpen||topDirty||queued||!t||t!=completedTarget||t==top||!t->frameBuf.colorBuf||
+        t->frameBuf.width!=480||t->frameBuf.height!=270||t->logicalW!=480||t->logicalH!=270||!rgba||!w||!h)return false;
+--- a/xbox/src/runtime.c
++++ b/xbox/src/runtime.c
+@@ -400,6 +400,19 @@
+  if(now>end+freq/8){paceStart=now;paceTimes=0;return;}
+  while((now=SDL_GetPerformanceCounter())<end){Uint64 ms=(end-now)*1000/freq;if(ms>2)SDL_Delay((Uint32)(ms-1));else SDL_Delay(0);}
+ }
++bool tmnxOriginalScanoutGeometry(unsigned sourceW,unsigned sourceH,unsigned*deviceW,unsigned*deviceH,
++                                  unsigned*viewportW,unsigned*viewportH){
++#if defined(TMNX_XBOX) && TMNX_CRTC_SCANOUT
++ if(!init||!alive||!scanoutFB||!deviceW||!deviceH||!viewportW||!viewportH)return false;
++ const VIDEO_MODE mode=XVideoGetMode();TmnxScanout fit={0};
++ if(mode.width!=TMNX_OUT_W||mode.height!=TMNX_OUT_H||mode.bpp!=32||
++    !tmnxScanoutFit(&fit,sourceW,sourceH))return false;
++ *deviceW=mode.width;*deviceH=mode.height;*viewportW=fit.w;*viewportH=fit.h;return true;
++#else
++ (void)sourceW;(void)sourceH;(void)deviceW;(void)deviceH;(void)viewportW;(void)viewportH;
++ return false;
++#endif
++}
+ void gfxInitDefault(void){
+ #ifdef TMNX_XBOX
+  trace("boot","before XVideoSetMode");if(!setVideoScanout()){trace("presentation error","no attached 640x480x32 nxdk scanout");alive=false;return;}trace("boot","after XVideoSetMode");
