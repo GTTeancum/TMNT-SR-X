@@ -192,7 +192,7 @@ bool marvel_stage01_common_actor_tick_body_displacement(MarvelStage01NativeCommo
     if(!finite3(a->body_position)||!finite3(c->speed)||!finite3(c->accel)||!finite3(c->maxSpeed)||
        !finite3(a->accel_factor)||!finite3(a->max_speed_factor)||!isfinite(a->displacement_factor))return false;
     if(moved_by_tick){c->previousPos=a->body_position;a->body_intermediate=a->body_position;}
-    c->col.type=0;c->col.correction=zero;c->pushedAgainst=NULL;
+    c->col.type=0;c->col.correction=zero;c->pushedAgainst=NULL;a->body_pushed_against=(MarvelSourceCollisionBodyRef){0};
     a->body_was_inside_pit=c->col.insidePit;c->col.insidePit=false;
     if(c->displacementEnabled){
         Vec3 acc=multiply3(c->accel,a->accel_factor,a->displacement_factor);
@@ -267,12 +267,13 @@ static bool body_reset(MarvelStage01NativeCommonActor *a)
     a->fall_thru=a->fell_thru=false;c->col=(CollisionResult){0};c->colIsStill=false;
     a->body_is_moved_by_tick=true;a->body_link_with_collided_objects=false;a->body_link_parent=NULL;
     a->body_disable_repulse_x=a->body_disable_repulse_y=false;
+    a->body_link_ignore=a->body_fallthrough_link=false;a->body_link_displacement=zero;
     if (!visit(a,MARVEL_COMMON_BODY_LINK_CLEANUP,0,false))return false;
     c->accel=c->speed=c->maxSpeed=zero;c->hasOverrideDecel=false;
     a->displacement_factor=1.f;a->accel_factor=a->max_speed_factor=one;a->gravity_modified=false;
     c->collideWithBoundaryX=c->collideWithBoundaryY=true;
     c->collideWithCameraTop=c->collideWithCameraBottom=true;
-    c->pushedAgainst=NULL;c->affectedByPassiveSpeed=true;c->ignoreWalls=false;c->passiveSpeed=zero;
+    c->pushedAgainst=NULL;a->body_pushed_against=(MarvelSourceCollisionBodyRef){0};c->affectedByPassiveSpeed=true;c->ignoreWalls=false;c->passiveSpeed=zero;
     return visit(a,MARVEL_COMMON_BODY_RESET_PREDICTION,0,false);
 }
 static bool create_body(MarvelStage01NativeCommonActor *a)
@@ -284,15 +285,21 @@ static bool create_body(MarvelStage01NativeCommonActor *a)
     if (!(box.x||box.y||box.w||box.h) || a->body_present)return true;
     a->body_present=true;c->box=box;c->bodyEnabled=true;
     c->collisionMask=65535u;c->collisionType=0;a->collide_with_tiles=65535u;
+    a->body_playfield_type=0;a->body_can_go_up_through_fallthrough=true;
     c->collideWithNoTiles=false;
     c->collideWithBoundaryX=c->collideWithBoundaryY=true;
     c->collideWithCameraTop=c->collideWithCameraBottom=true;
     c->cameraMarginOverrideX=c->cls->cameraMarginX;a->body_camera_margin_y=c->cls->cameraMarginY;
-    c->pushedAgainst=NULL;
+    c->pushedAgainst=NULL;a->body_pushed_against=(MarvelSourceCollisionBodyRef){0};
     a->body_position=zero;
     a->previous_gravity_accel_factor=a->previous_gravity_max_factor=one;
     /* Actor2d.CreateBody passes actual current Position then Reset. */
     return body_set_position(a,c->obj.pos)&&body_reset(a);
+}
+bool marvel_stage01_common_actor_set_body_playfield_type(MarvelStage01NativeCommonActor*a,uint16_t value)
+{
+    if(!marvel_stage01_common_actor_is_live(a)||!a->body_present)return false;
+    a->body_playfield_type=value;return true; /* source setter simple field store */
 }
 bool marvel_stage01_common_actor_set_body_enabled(MarvelStage01NativeCommonActor *a,bool enabled)
 {

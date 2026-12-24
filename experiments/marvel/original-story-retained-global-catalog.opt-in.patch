@@ -1,0 +1,97 @@
+--- a/experiments/marvel/cooked_story_stage01.c
++++ b/experiments/marvel/cooked_story_stage01.c
+@@ -115,6 +115,40 @@
+     return true;
+ }
+ 
++static bool retained_span(MarvelNYStoryBuffer storage,MarvelCookedBytes actual)
++{
++    return actual.data&&actual.size&&storage.data==actual.data&&storage.size==actual.size;
++}
++bool marvel_ny_story_prepare_retained(MarvelNYStoryStartup*s,const MarvelNYStoryOps*o,const MarvelNYStoryBuffers*b,
++    const MarvelNYStoryGlobals*actual,void*authority,bool(*owns)(void*,const MarvelNYStoryGlobals*))
++{
++    if(!s||s->phase!=MARVEL_NY_STORY_EMPTY)return false;
++    if(!ops_ok(o)||!buffers_ok(b)||!actual||!owns||!owns(authority,actual)||
++       !retained_span(b->engine,actual->engine_source)||!retained_span(b->menu,actual->menu_source)||
++       !retained_span(b->game,actual->game_source)||!retained_span(b->stages,actual->stages))
++        return failed(s,MARVEL_NY_STORY_SOURCE_INPUT);
++    s->ops=o;s->buffers=b;
++    /* Actual already admitted original global source spans; no new file
++     * reader or source service Init callbacks. Full typed read-only
++     * verification for the immutable source bytes. */
++    s->globals.engine_source=actual->engine_source;s->globals.menu_source=actual->menu_source;
++    s->globals.game_source=actual->game_source;s->globals.stages=actual->stages;
++    if(!marvel_cooked_boot_engine_settings(s->globals.engine_source,&s->globals.engine))
++        return failed(s,MARVEL_NY_STORY_ENGINE_DATA);
++    if(!marvel_cooked_boot_menu_settings(s->globals.menu_source,&s->globals.menu))
++        return failed(s,MARVEL_NY_STORY_MENU_DATA);
++    s->global_status=marvel_cooked_game_settings_read(s->globals.game_source,NULL,&s->globals.game,&s->global_issue);
++    if(s->global_status!=MARVEL_GAME_SETTINGS_OK)return failed(s,MARVEL_NY_STORY_GLOBAL_DATA);
++    s->stage_status=marvel_cooked_stage_list_read(s->globals.stages,NULL,&s->stage_issue);
++    if(s->stage_status!=MARVEL_STAGE_LIST_OK)return failed(s,MARVEL_NY_STORY_STAGE_DATA);
++    s->file_status=MARVEL_COOKED_CONTENT_OK; /* independently owned original source file read */
++    bool prepared=false;
++    if(s->globals.engine.max_players<=0||!accepted(s,o->adopt_globals(o->ctx,&s->globals))||
++       !o->catalog_prepared(o->ctx,&prepared)||!prepared)
++        return failed(s,MARVEL_NY_STORY_SOURCE_INPUT); /* real global CharacterManager already initialized */
++    s->phase=MARVEL_NY_STORY_READY;return true;
++}
++
+ static bool transition(MarvelNYStoryStartup *s,MarvelNYStoryContext context,bool fade_music)
+ {
+     const MarvelNYStorySwitch request={context,1.f,{0,0,0,255},false,fade_music};
+--- a/experiments/marvel/cooked_story_stage01.h
++++ b/experiments/marvel/cooked_story_stage01.h
+@@ -158,6 +158,13 @@
+  * Start zeroed. Reentrant lifecycle callbacks are unsupported. No gameplay,
+  * I/O outputs, animation playback, synthetic observations or external actions. */
+ bool marvel_ny_story_prepare(MarvelNYStoryStartup *,const MarvelNYStoryOps *,const MarvelNYStoryBuffers *);
++/* Product actual global service owners already loaded the original four
++ * immutable source assets (StageList.Load before MainMenu). Read-only
++ * revalidate exact borrowed spans; never replay source global Init or
++ * mint another StageData identity. Buffers' first four fields are the
++ * same actual retained spans; later illustration/room scratch disjoint. */
++bool marvel_ny_story_prepare_retained(MarvelNYStoryStartup *,const MarvelNYStoryOps *,const MarvelNYStoryBuffers *,
++    const MarvelNYStoryGlobals *actual,void *authority,bool(*owns_actual)(void*,const MarvelNYStoryGlobals*));
+ bool marvel_ny_story_confirmed(MarvelNYStoryStartup *,MarvelStage01Id selected_seat);
+ bool marvel_ny_story_illustration_init(MarvelNYStoryStartup *,MarvelStage01Id context);
+ bool marvel_ny_story_illustration_reset(MarvelNYStoryStartup *,MarvelStage01Id context);
+--- a/experiments/marvel/marvel_stage_data_catalog_owner.c
++++ b/experiments/marvel/marvel_stage_data_catalog_owner.c
+@@ -83,6 +83,21 @@
+     return true;
+ }
+ 
++bool marvel_stage_data_catalog_bind_existing_story(MarvelStageDataCatalogOwner*o,
++    MarvelNYStoryStartup*s,const MarvelNYStoryGlobals*g)
++{
++    if(!o||!o->live||o->story||o->pending||o->selected||o->entered_context||!s||
++       g!=&s->globals||s->phase!=MARVEL_NY_STORY_EMPTY||!s->ops||!s->ops->adopt_globals||
++       !s->buffers||s->native_stage||s->seat||s->ticket||s->context||
++       s->file_status!=MARVEL_COOKED_CONTENT_OK||s->global_status!=MARVEL_GAME_SETTINGS_OK||
++       s->stage_status!=MARVEL_STAGE_LIST_OK||!same_span(o->source,g->stages)||
++       g->stages.data!=s->buffers->stages.data||g->stages.size!=s->buffers->stages.size||!o->count)return false;
++    /* Actual original StageList identity ordering and all retained rows
++     * independently verified, no second global StageList.Load. */
++    for(size_t i=0;i<o->count;i++)if(!marvel_stage_data_catalog_at(o,i))return false;
++    o->story=s;return true;
++}
++
+ const MarvelStageDataObject *marvel_stage_data_catalog_at(const MarvelStageDataCatalogOwner *o,size_t raw)
+ {
+     if (!o || !o->live || !o->artifact || !o->generation || !o->source.data ||
+--- a/experiments/marvel/marvel_stage_data_catalog_owner.h
++++ b/experiments/marvel/marvel_stage_data_catalog_owner.h
+@@ -45,6 +45,11 @@
+ bool marvel_stage_data_catalog_adopt_story(MarvelStageDataCatalogOwner *,
+     MarvelNYStoryStartup *,const MarvelNYStoryGlobals *,MarvelStageDataObject *,
+     size_t capacity,uint64_t *durable_serial);
++/* Actual global StageList.Load owner already captured all typed native
++ * StageData objects. Join the same immutable source and identities to
++ * the retained Story startup; never recapture or mint new StageData IDs. */
++bool marvel_stage_data_catalog_bind_existing_story(MarvelStageDataCatalogOwner *,
++    MarvelNYStoryStartup *,const MarvelNYStoryGlobals *);
+ 
+ /* Independent package writer can obtain an exact retained source origin
+  * from this catalog, by RAW authored ordinal (never StageData.Index). */

@@ -2,6 +2,7 @@
 #define MARVEL_STAGE01_NATIVE_COMMON_ACTOR_H
 #include "marvel_stage01_native_animated_base.h"
 #include "marvel_stage01_native_common_character.h"
+#include "marvel_source_collision_cache.h"
 
 typedef struct MarvelStage01NativeCommonActor MarvelStage01NativeCommonActor;
 typedef enum MarvelStage01CommonBool {
@@ -134,6 +135,10 @@ struct MarvelStage01NativeCommonActor {
     int32_t body_quadrant_x,body_quadrant_y; /* original lazy source Quadrant backing */
     bool body_was_inside_pit,gravity_modified,body_is_moved_by_tick,body_link_with_collided_objects;
     bool body_disable_repulse_x,body_disable_repulse_y;
+    bool body_link_ignore,body_fallthrough_link,body_can_go_up_through_fallthrough;
+    uint16_t body_playfield_type;
+    Vec3 body_link_displacement;
+    MarvelSourceCollisionBodyRef body_pushed_against; /* actual source body reference + allocation */
     const void *body_link_parent; /* actual source RigidBody parent, default null */
     Vec3 previous_gravity_accel_factor,previous_gravity_max_factor;
     Vec3 camera_follow_position;
@@ -158,6 +163,7 @@ bool marvel_stage01_common_actor_pre_tick(MarvelStage01NativeCommonActor *);
 bool marvel_stage01_common_actor_tick(MarvelStage01NativeCommonActor *,float);
 bool marvel_stage01_common_actor_post_tick(MarvelStage01NativeCommonActor *,float);
 bool marvel_stage01_common_actor_set_active(MarvelStage01NativeCommonActor *,bool);
+bool marvel_stage01_common_actor_set_body_playfield_type(MarvelStage01NativeCommonActor*,uint16_t);
 bool marvel_stage01_common_actor_set_body_enabled(MarvelStage01NativeCommonActor *,bool);
 /* Original RigidBody-only SetPosition, not GameObject2d.Position setter.
  * Holds distinct physical body position until actual Actor2d.PostTick. */

@@ -4,7 +4,7 @@
 #include "marvel_retained_anim_owner.h"
 typedef struct {
  MarvelRetainedAnimOwner animations;
- MarvelCookedBytes actor,project,animator,eager_animators[7],shared_source[33];
+ MarvelCookedBytes actor,project,animator,eager_animators[7],shared_source[40];
  uint64_t generation;
  uint8_t window[4096];
  char path[512];

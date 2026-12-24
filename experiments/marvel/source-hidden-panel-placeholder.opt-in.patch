@@ -1,0 +1,179 @@
+diff -ur a/experiments/marvel/marvel_stage01_frontend_scope_display.c b/experiments/marvel/marvel_stage01_frontend_scope_display.c
+--- a/experiments/marvel/marvel_stage01_frontend_scope_display.c	2026-12-23 22:07:49.221568467 -0500
++++ b/experiments/marvel/marvel_stage01_frontend_scope_display.c	2026-12-23 22:08:07.817449121 -0500
+@@ -214,6 +214,34 @@
+ {(void)ctx;(void)n;(void)x;(void)y;return false;}
+ static bool not_pressed(void*ctx,uint64_t n,float x,float y)
+ {(void)ctx;(void)n;(void)x;(void)y;return false;}
++/* Original disconnected source panel hides CharacterSelectGroup before
++ * this scoped presenter is bound. The source placeholder's later cue is
++ * not reached here; only its actual message-free first frame may be set.
++ * This is not a generic sound bypass or a normal selected panel owner. */
++static bool defer_hidden_initial_clip(void*ctx,const MarvelNativeMenuControl*n,
++    MarvelCookedBytes clip,const MarvelFrontendAnimLease*l,unsigned index)
++{
++    MarvelFrontendScopeDisplaySlot*s=ctx;
++    if(!owns_node(ctx,n)||!s->scope->ready||!s->owner->default_visual||
++       !s->owner->default_visual->ready||s->owner->default_visual->failed||
++       s->scope->panel_index>=4||s->owner->default_visual->panel[s->scope->panel_index]!=s->scope||
++       !s->owner->grid_scope||!s->owner->grid_scope->fresh_visual_save||
++       !s->scope->ops->owns_source_save||
++       !s->scope->ops->owns_source_save(s->scope->ops->ctx,s->owner->grid_scope->fresh_visual_save)||
++       s->owner->grid_scope->fresh_visual_save->save.accepted_eula||
++       !s->owner->grid_scope->fresh_visual_save->save.save_disabled||
++       !textis(s->scope->tree.typed->key,"Menu\\Project\\CharacterSelectPanel")||
++       s->scope->panel_index>=s->scope->source_max_players||n->ordinal!=2||
++       !textis(n->source->base.name,"Test")||!textis(clip,"Selectscreenstart"))return false;
++    const MarvelNativeMenuTree*t=&s->scope->tree;
++    if(t->count<3||!textis(t->node[0].source->base.name,"CharacterSelectGroup")||
++       !textis(t->node[1].source->base.name,"HeroIcon")||t->node[0].visible||
++       t->node[1].parent!=t->node[0].id||n->parent!=t->node[1].id)return false;
++    const MarvelFrontendField*a=field(n,"AnimationPath");
++    return a&&a->kind==MARVEL_FRONTEND_STRING&&
++       textis(a->value.text,"Animations\\Players\\Spiderman\\Spiderman")&&
++       owns(ctx,a->value.text,l)&&l->view&&l->view->hdr&&index<l->view->hdr->animCount;
++}
+ static bool slot(MarvelFrontendScopeDisplay*d,MarvelFrontendScopeDisplaySlot*s,MarvelFrontendRenderScope*v)
+ {
+     TRACE(4,1);
+@@ -228,7 +256,7 @@
+        .button_vertical_center=r->button_vertical_center,.source_button_settings_ready=r->source_button_settings_ready,
+        .source_original_alpha_blend=r->source_original_alpha_blend};
+     s->presenter_ops=(MarvelFrontendPresenterOps){.ctx=s,.acquire_animation=acquire,.owns_animation=owns,.release_animation=release,
+-       .prepare_clip=prepare_clip,.resolve_depth=depth,.draw_text=draw_text,.draw_ninepatch=absent_control,
++       .prepare_clip=prepare_clip,.defer_hidden_initial_clip=defer_hidden_initial_clip,.resolve_depth=depth,.draw_text=draw_text,.draw_ninepatch=absent_control,
+        .draw_selection=absent_control,.draw_submenu=draw_submenu,.tick_submenu=tick_submenu,.read_box_rgba=box,
+        .draw_render_step=render_step,.render_children_scope=children};
+     TRACE(4,3);
+diff -ur a/experiments/marvel/marvel_stage01_native_frontend_presenter.c b/experiments/marvel/marvel_stage01_native_frontend_presenter.c
+--- a/experiments/marvel/marvel_stage01_native_frontend_presenter.c	2026-12-23 22:07:49.210675608 -0500
++++ b/experiments/marvel/marvel_stage01_native_frontend_presenter.c	2026-12-23 22:07:49.261004257 -0500
+@@ -19,7 +19,8 @@
+     if(!b.data||b.size>=extent||memchr(b.data,0,b.size))return false;
+     memcpy(out,b.data,b.size);out[b.size]=0;return true;
+ }
+-static bool select_clip(MarvelFrontendPresenter *p,MarvelFrontendPresentedControl *c,MarvelCookedBytes clip)
++static bool visible(const MarvelNativeMenuTree*,size_t);
++static bool select_clip(MarvelFrontendPresenter *p,MarvelFrontendPresentedControl *c,MarvelCookedBytes clip,bool initial)
+ {
+     TRACE(6,30);
+     char name[128];
+@@ -27,14 +28,23 @@
+     TRACE(6,31);int i=animFind(c->animation.view,name);
+     if(i<0)return false;
+     TRACE(6,32);
+-    if(!animatorRequireMarvelClip(&c->animator,(unsigned)i))return false;
++    c->deferred_hidden_clip=false;
++    if(!animatorRequireMarvelClip(&c->animator,(unsigned)i)){
++        const AnimSet *set=c->animation.view;
++        const TanmAnim *a=&set->anims[i];
++        if(!initial||!p->ops->defer_hidden_initial_clip||visible(p->tree,c->node->ordinal)||
++           !set->marvelClipMeta||!a->frameCount||a->firstFrame>=set->hdr->frameCount||
++           set->frames[a->firstFrame].msgCount||
++           !p->ops->defer_hidden_initial_clip(p->ops->ctx,c->node,clip,&c->animation,(unsigned)i))return false;
++        c->deferred_hidden_clip=true;
++    }
+     TRACE(6,33);
+     /* AnimatedObjectControl.PlayAnimation = CurrentAnimationName (not
+      * forced replay). Existing native source-correct index setter. */
+     animatorSetAnim(&c->animator,i);return !animatorMarvelMessageFault(&c->animator);
+ }
+ static bool acquire(MarvelFrontendPresenter*p,MarvelFrontendPresentedControl*c,MarvelCookedBytes key,
+-    MarvelCookedBytes texture,int32_t palette,MarvelCookedBytes clip)
++    MarvelCookedBytes texture,int32_t palette,MarvelCookedBytes clip,bool initial)
+ {
+     TRACE(6,20);MarvelFrontendAnimLease lease={0};
+     if(!key.size)return false;
+@@ -44,12 +54,12 @@
+     if(!lease.view||!lease.view->hdr||!lease.resource||!lease.lease||!lease.source_generation||
+         !p->ops->owns_animation(p->ops->ctx,key,&lease))return false;
+     TRACE(6,23);
+-    c->source_anim=key;c->animation=lease;c->animated=true;
++    c->source_anim=key;c->animation=lease;c->animated=true;c->deferred_hidden_clip=false;
+     animatorInit(&c->animator,lease.view);TRACE(6,24);
+     if(p->ops->bind_animator&&!p->ops->bind_animator(p->ops->ctx,&lease,&c->animator))return false;
+     /* This scoped menu asset conversion is complete no-message v4 source
+      * (actual message-bearing bodies need real message owner). */
+-    TRACE(6,25);if(clip.size)return select_clip(p,c,clip);
++    TRACE(6,25);if(clip.size)return select_clip(p,c,clip,initial);
+     return c->animator.anim>=0&&animatorRequireMarvelClip(&c->animator,(unsigned)c->animator.anim);
+ }
+ bool marvel_frontend_presenter_bind(MarvelFrontendPresenter *p,MarvelNativeMenuTree *t,const MarvelFrontendPresenterOps *ops)
+@@ -71,7 +81,7 @@
+         TRACE(6,11);c->scale=scale->value.f[0];c->color=rgba(color);c->flip=flip->value.flag;
+         /* Source Reset #15146 applies StartAnim/texture/palette/color/flip.
+          * StartAnimFrame authored retained but not set in source Reset. */
+-        if(!acquire(p,c,a->value.text,v->value.text,palette->value.i[0],clip->value.text))return fail(p);
++        if(!acquire(p,c,a->value.text,v->value.text,palette->value.i[0],clip->value.text,true))return fail(p);
+     }
+     TRACE(6,40);p->ready=true;return true;
+ }
+@@ -82,13 +92,13 @@
+     return NULL;
+ }
+ bool marvel_frontend_presenter_play(MarvelFrontendPresenter*p,uint64_t id,MarvelCookedBytes clip)
+-{MarvelFrontendPresentedControl*c=control(p,id);return (c&&select_clip(p,c,clip))||fail(p);}
++{MarvelFrontendPresentedControl*c=control(p,id);return (c&&select_clip(p,c,clip,false))||fail(p);}
+ bool marvel_frontend_presenter_change_animation(MarvelFrontendPresenter*p,uint64_t id,MarvelCookedBytes key,
+     MarvelCookedBytes texture,int32_t palette,MarvelCookedBytes clip)
+ {
+     MarvelFrontendPresentedControl*c=control(p,id);if(!c)return fail(p);TRACE(5,c->node->ordinal);
+     MarvelFrontendAnimLease old=c->animation;
+-    if(!acquire(p,c,key,texture,palette,clip)||!p->ops->release_animation(p->ops->ctx,&old))return fail(p);
++    if(!acquire(p,c,key,texture,palette,clip,false)||!p->ops->release_animation(p->ops->ctx,&old))return fail(p);
+     return true;
+ }
+ static bool visible(const MarvelNativeMenuTree*t,size_t i)
+@@ -103,6 +113,12 @@
+     }
+     return false;
+ }
++static bool require_visible_clip(MarvelFrontendPresentedControl*c)
++{
++    if(!c->deferred_hidden_clip)return true;
++    if(c->animator.anim<0||!animatorRequireMarvelClip(&c->animator,(unsigned)c->animator.anim))return false;
++    c->deferred_hidden_clip=false;return true;
++}
+ static bool tick_node(MarvelFrontendPresenter*p,size_t i,float dt)
+ {
+     MarvelFrontendPresentedControl*c=p->nodes+i;
+@@ -111,6 +127,7 @@
+         if(p->tree->node[k].parent==c->node->id&&!tick_node(p,k,dt))return false;
+     if(!c->animated)return !type(c->node,T(SubMenuControl))||p->ops->tick_submenu(p->ops->ctx,c->node,dt);
+     if(!p->ops->owns_animation(p->ops->ctx,c->source_anim,&c->animation))return false;
++    if(!require_visible_clip(c))return false;
+     animatorTick(&c->animator,dt);return !animatorMarvelMessageFault(&c->animator);
+ }
+ bool marvel_frontend_presenter_tick(MarvelFrontendPresenter*p,float dt)
+@@ -129,6 +146,7 @@
+     float x=n->x+ox,y=n->y+oy;
+     if(c->animated){
+         if(!p->ops->owns_animation(p->ops->ctx,c->source_anim,&c->animation))return false;
++        if(!require_visible_clip(c))return false;
+         if(c->animator.visible){
+             if(c->animator.anim<0||!p->ops->prepare_clip(p->ops->ctx,&c->animation,(unsigned)c->animator.anim))return false;
+             uint32_t frame=animatorFrame(&c->animator);
+diff -ur a/experiments/marvel/marvel_stage01_native_frontend_presenter.h b/experiments/marvel/marvel_stage01_native_frontend_presenter.h
+--- a/experiments/marvel/marvel_stage01_native_frontend_presenter.h	2026-12-23 22:07:49.215891642 -0500
++++ b/experiments/marvel/marvel_stage01_native_frontend_presenter.h	2026-12-23 22:07:49.260889367 -0500
+@@ -19,6 +19,11 @@
+     bool (*prepare_clip)(void *,const MarvelFrontendAnimLease *,unsigned);
+     /* Actual message owner when source clip requires messages. */
+     bool (*bind_animator)(void *,const MarvelFrontendAnimLease *,Animator *);
++    /* Read-only disconnected source panel: first frame must have no messages,
++     * future source messages remain attached, and no visible visit may proceed
++     * until the real message owner qualifies the complete clip. */
++    bool (*defer_hidden_initial_clip)(void *,const MarvelNativeMenuControl *,MarvelCookedBytes,
++        const MarvelFrontendAnimLease *,unsigned);
+     bool (*uninit_control_base)(void *,const MarvelNativeMenuControl *);
+     bool (*uninit_submenu)(void *,const MarvelNativeMenuControl *);
+     bool (*resolve_depth)(void *,MarvelCookedBytes source_render_priority,float *);
+@@ -45,7 +50,7 @@
+     Animator animator;
+     float scale;
+     uint32_t color;
+-    bool flip,animated,ready;
++    bool flip,animated,ready,deferred_hidden_clip;
+ } MarvelFrontendPresentedControl;
+ typedef struct MarvelFrontendPresenter {
+     const MarvelFrontendPresenterOps *ops;

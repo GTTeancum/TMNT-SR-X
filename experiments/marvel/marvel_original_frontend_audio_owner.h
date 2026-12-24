@@ -28,6 +28,9 @@ typedef struct {
     /* Actual source allow-fadeout release owner for a still-playing event.
      * Must prove/perform original release, not immediate clear or no-op.
      * Absent callback guards early/active original logo stop. */
+    /* Source AudioManager.Update reached after Stop state4; proves actual
+     * scalar mixer clock and original unmodulated release completion. */
+    bool (*reached_logo_release_update)(void*,uint64_t actual_context,uint64_t source_update_clock);
     bool (*begin_logo_release)(void*,uint64_t,const MarvelOriginalAudioEvent*,int32_t source_index,MarvelOriginalScopedSfx*);
     /* Real original source SoundEventInstance callbacks/MessageSystem
      * type25 and source OnPlay including VO loc/speech. */
@@ -84,6 +87,9 @@ bool marvel_original_frontend_audio_cinematic_music(MarvelOriginalFrontendAudio*
 bool marvel_original_frontend_audio_cinematic_sound(MarvelOriginalFrontendAudio*,MarvelCookedBytes exact_source_name,int32_t player);
 bool marvel_original_frontend_audio_logo_play(MarvelOriginalFrontendAudio*,const MarvelOriginalLogoOrder*,uint64_t actual_context,const char*,int32_t player);
 bool marvel_original_frontend_audio_logo_stop(MarvelOriginalFrontendAudio*,const MarvelOriginalLogoOrder*,uint64_t actual_context,const char*,bool fade);
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+bool marvel_original_frontend_audio_logo_release_update(MarvelOriginalFrontendAudio*,uint64_t actual_context,uint64_t actual_clock);
+#endif
 bool marvel_original_frontend_audio_sound_index(MarvelOriginalFrontendAudio*,MarvelCookedBytes,int32_t*);
 bool marvel_original_frontend_audio_index_playing(MarvelOriginalFrontendAudio*,int32_t,bool*);
 bool marvel_original_frontend_audio_tick(MarvelOriginalFrontendAudio*,MarvelOriginalFrontendAudioRecord*);

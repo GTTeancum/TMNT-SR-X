@@ -72,7 +72,7 @@ bool marvel_stage01_wave17_enemy_newspaper_resource_preflight(MarvelStage01Newsp
 bool marvel_stage01_shared_master_resource_preflight(MarvelStage01NewspaperResourcePreflight*p,
     uint64_t generation,const char*approved,size_t count)
 {
- if(!p||p->step||!generation||!approved||!count||count>33)return false;
+ if(!p||p->step||!generation||!approved||!count||count>sizeof p->shared_source/sizeof *p->shared_source)return false;
  p->generation=generation;p->step=1;
  if(!load(p,K("Actor2d/FX/Newspapers"),65536,&p->actor)||p->actor.size!=259||
     !digest(p->actor.data,p->actor.size,"efee30bba7f1167b5b0eefca38c0c08e816e0bdeadb706518f1002cd03249c0a"))return false;

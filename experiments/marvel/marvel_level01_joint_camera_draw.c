@@ -1,7 +1,7 @@
 #include "marvel_level01_joint_camera_draw.h"
 #include "marvel_level01_joint_eager_draw.h"
 #include "marvel_stage01_class_scope_cutscene_query.h"
-static bool collect(void*u,const MarvelStage01ClassLocalScope*s,const SceneObject*m,StageActor*out,size_t cap,size_t*written)
+bool marvel_level01_joint_camera_collect(void*u,const MarvelStage01ClassLocalScope*s,const SceneObject*m,StageActor*out,size_t cap,size_t*written)
 {
     MarvelStage01JointCameraCinematicScope*o=u;const MarvelStage01SourceRegistryRow*r=NULL;
     if(!o||!o->finished||o->failed||s!=o->boss.scope||!m||!written||!m->initialized||!m->active||m->disposed||
@@ -32,6 +32,6 @@ bool marvel_level01_joint_camera_draw_enable(MarvelStage01JointCameraCinematicSc
 {
     if(!o||!o->prepared||o->failed||o->finished||o->boss.scope||o->joint.ctx!=o||
        !o->joint.lifecycle_only||o->joint.collect_actual_extra_draw||!o->joint.prepare_actual_renderer)return false;
-    o->joint.collect_actual_extra_draw=collect;o->joint.lifecycle_only=false;
+    o->joint.collect_actual_extra_draw=marvel_level01_joint_camera_collect;o->joint.lifecycle_only=false;
     o->joint.draw_actual_camera_world=true;o->joint.present_actual_camera_raw=present_raw;return true;
 }

@@ -19,9 +19,25 @@ static bool phase(MarvelStage01OriginalFrameOwner*o,Scene*s,MarvelStage01FrameVi
 static bool visit_actor(MarvelStage01OriginalFrameOwner*o,Scene*s,SceneObject*m,uint64_t incarnation,
     MarvelStage01ActorFrameVisit v,float dt)
 {
-    if(!actual(o,s,m,incarnation)||!o->source->actor_visit(o->source->ctx,s,m,v,dt)||
-       !o->source->actor_verify(o->source->ctx,s,m,v))return fail(o);
-    return true;
+    if(!actual(o,s,m,incarnation)||o->actor_visit_in_progress)return fail(o);
+    o->active_actor_visit=m;o->active_actor_incarnation=incarnation;o->active_actor_phase=v;o->actor_visit_in_progress=true;
+    bool accepted=o->source->actor_visit(o->source->ctx,s,m,v,dt)&&o->source->actor_verify(o->source->ctx,s,m,v);
+    o->actor_visit_in_progress=false;o->active_actor_visit=NULL;o->active_actor_incarnation=0;
+    return accepted||fail(o);
+}
+bool marvel_stage01_original_frame_actor_current(const MarvelStage01OriginalFrameOwner*o,const Scene*s,
+    const SceneObject*m,MarvelStage01ActorFrameVisit v)
+{
+    uint64_t current=0;
+    /* sceneVisitOriginalFrameMembers is also used on original deferred
+     * Playfield.PostTick pause recovery. The authoritative native frame
+     * callback scope is active in both cases, no synthetic direct call. */
+    return o&&o->configured&&!o->failed&&o->room&&o->room->phase==MARVEL_STAGE01_ROOM_PUBLISHED&&
+       s&&s==o->room->scene&&s->started&&s->nativeMembership==&o->room->membership&&
+       s->nativeMembership->inOriginalFrame&&!s->nativeMembership->fault&&
+       s->nativeMembership->originalFrameOps==&o->native&&o->actor_visit_in_progress&&
+       o->active_actor_visit==m&&m&&o->active_actor_phase==v&&o->active_actor_incarnation&&
+       sceneNativeMembershipRead(s->nativeMembership,s,m,&current)&&current==o->active_actor_incarnation;
 }
 typedef struct Visit {MarvelStage01OriginalFrameOwner*owner;float dt;bool ready;} Visit;
 static bool init_load(void*ctx,Scene*s,SceneObject*m,uint64_t incarnation)

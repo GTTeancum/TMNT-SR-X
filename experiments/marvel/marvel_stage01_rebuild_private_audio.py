@@ -20,12 +20,13 @@ SCALAR=frozenset({
 'VO/Bosses/Beetle/01_PerfectCover','VO/NPCs/Watcher/01_MightyEvil','VO/NPCs/Watcher/01_AnnihilusHasEmerged',
 'VO/Bosses/Annihilus/01_Laughs','VO/NPCs/Watcher/01_ChaosAndDestruction','VO/NPCs/Watcher/01_NowHisSightsFall',
 'IGC/Lvl01/Intro','IGC/Lvl01/PanelIntro_AnnihilusRising','IGC/Lvl01/PanelIntro_Chaos'})
+CHARACTER_PREVIEW=frozenset({"SFX/Players/Spiderman/SelectIdle"})
 BOOT_LOGOS=frozenset({'LogoScreen/TributeLogoSFX','LogoScreen/DotemuLogoSFX'})
 LAYER=frozenset({'SFX/UI/PressAnyButton','SFX/UI/CursorMove_CharSelect','SFX/UI/PaletteChange','SFX/UI/Confirm_CharSelect'})
-def rebuild(content,output,decoder,include_boot_logos=False):
+def rebuild(content,output,decoder,include_boot_logos=False,include_character_preview=False):
     r=Path(content).resolve();src=r/'Audio/Desktop';v=Path(output).resolve();v.mkdir(parents=True,exist_ok=False);out=v/'PCM';out.mkdir()
     _,events,_=read_original_event_catalog(src)
-    scalar=SCALAR|(BOOT_LOGOS if include_boot_logos else frozenset())
+    scalar=SCALAR|(BOOT_LOGOS if include_boot_logos else frozenset())|(CHARACTER_PREVIEW if include_character_preview else frozenset())
     selected=scalar|LAYER;es=[e for e in events if e.path and e.path.removeprefix('event:/') in selected]
     if {e.path.removeprefix('event:/') for e in es}!=selected:raise ValueError('missing exact original event names')
     closures=[]
@@ -57,4 +58,5 @@ def rebuild(content,output,decoder,include_boot_logos=False):
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('content',type=Path);p.add_argument('output',type=Path);p.add_argument('decoder',type=Path)
     p.add_argument('--include-boot-logos',action='store_true',help='also export exact two original LogoScreen one-shot plans; separate private output')
-    a=p.parse_args();rebuild(a.content,a.output,a.decoder,a.include_boot_logos)
+    p.add_argument("--include-character-preview",action="store_true",help="also qualify exact reached Spiderman SelectIdle source graph")
+    a=p.parse_args();rebuild(a.content,a.output,a.decoder,a.include_boot_logos,a.include_character_preview)

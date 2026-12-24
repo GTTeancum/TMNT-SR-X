@@ -213,9 +213,25 @@ bool marvel_original_frontend_audio_logo_stop(MarvelOriginalFrontendAudio*a,cons
         if(!fade)return retire_slot(x)||fail(a);
         /* Actual ALLOWFADEOUT mode on source Stop(true), even if the
          * event uses a simple playlist. No fabricated release duration. */
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+        if(a->ops->reached_logo_release_update)
+            return marvel_original_scoped_sfx_logo_release_request(x->simple,source)||fail(a);
+#endif
         return (a->ops->begin_logo_release&&a->ops->begin_logo_release(a->ops->ctx,ctx,&x->simple->event,source,x->simple))||fail(a);
     }return fail(a);
 }
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+bool marvel_original_frontend_audio_logo_release_update(MarvelOriginalFrontendAudio*a,uint64_t ctx,uint64_t clock)
+{
+    if(!live(a)||!ctx||!a->ops->reached_logo_release_update||
+       !a->ops->reached_logo_release_update(a->ops->ctx,ctx,clock))return fail(a);
+    for(size_t i=0;i<MARVEL_FRONTEND_AUDIO_SLOTS;i++){
+        MarvelOriginalScopedSfx*s=a->sounds[i].simple;
+        if(s&&s->logo_release_pending&&!marvel_original_scoped_sfx_logo_release_update(s,clock))return fail(a);
+    }
+    return true;
+}
+#endif
 bool marvel_original_frontend_audio_sound_index(MarvelOriginalFrontendAudio*a,MarvelCookedBytes n,int32_t*out)
 {return live(a)&&marvel_original_audio_find_event(a->catalog,n,false,out);}
 bool marvel_original_frontend_audio_index_playing(MarvelOriginalFrontendAudio*a,int32_t h,bool*out)

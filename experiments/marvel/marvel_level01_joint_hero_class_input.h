@@ -58,11 +58,13 @@ typedef struct {
     bool (*finish_actual_classes)(void*,MarvelStage01ClassLocalScope*); /* actual source owner reached proof; no omitted PostReset fallback */
     /* Actual full source render owner only after complete original class
      * scope + visibility receipt, retained until physical GPU frame ends. */
+    void *full_draw_ctx; /* separately retained actual full visual owner */
     bool (*prepare_actual_full_draw)(void*,MarvelStage01ClassLocalScope*,const MarvelLevel01FullVisibilityRecord*);
     bool (*collect_actual_extra_draw)(void*,const MarvelStage01ClassLocalScope*,const SceneObject*,StageActor*,size_t,size_t*);
     /* Actual late source camera/peer/PlayerManager lease after original
      * Camera.Reset and complete same source selected class lifecycle.
      * Never return the independent detached hero fixture manager. */
+    void *hero_attach_ctx; /* separately retained actual peer resolver */
     bool (*resolve_actual_hero)(void*,MarvelStage01ClassLocalScope*,MarvelLevel01JointHeroAttachReceipt*);
     MarvelStage01BodyOwner *hero_assets;
     uint64_t canonical_character,actual_template;

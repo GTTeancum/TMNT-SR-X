@@ -6,6 +6,7 @@
  * frontend control; no forced character art or resource alias. */
 typedef struct MarvelFrontendRetainedAnimEntry {
  MarvelCookedBytes source_key,texture_id;
+ uint8_t *owned_source_key; /* actual dynamic menu path remains stable through view lifetime */
  MarvelRetainedAnimView view;
  MarvelFrontendAnimLease lease;
  bool used;

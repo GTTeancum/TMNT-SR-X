@@ -30,16 +30,24 @@ typedef struct {
     int channel;
     int32_t player;
     bool claimed,active,failed;
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+    bool logo_release_pending,logo_release_scheduled;
+    TmnxSourcePCMRelease release;
+#endif
 } MarvelOriginalScopedSfx;
 typedef struct {
     int32_t opaque_event;
     uint8_t event_guid[16];
     uint32_t physical_first,physical_end,actual_cursor,source_duration_frames;
     uint64_t completed_source_frames;
-    bool playing,curve_applied,scalar_only;
+    bool playing,curve_applied,scalar_only,source_release_scheduled,source_release_completed;
 } MarvelOriginalScopedSfxRecord;
 bool marvel_original_scoped_sfx_start(MarvelOriginalScopedSfx*,const MarvelOriginalAudioCatalog*,const MarvelOriginalAudioScalarMix*,const MarvelOriginalVoiceCurves*,
     const MarvelOriginalScopedSfxOps*,MarvelCookedBytes exact_source_name,int32_t player);
 bool marvel_original_scoped_sfx_tick(MarvelOriginalScopedSfx*,MarvelOriginalScopedSfxRecord*);
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+bool marvel_original_scoped_sfx_logo_release_request(MarvelOriginalScopedSfx*,int32_t original_source_index);
+bool marvel_original_scoped_sfx_logo_release_update(MarvelOriginalScopedSfx*,uint64_t actual_source_dsp_update_clock);
+#endif
 bool marvel_original_scoped_sfx_close(MarvelOriginalScopedSfx*);
 #endif

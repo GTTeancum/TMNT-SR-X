@@ -516,7 +516,7 @@ static bool other_draw(void*u,const Scene*scene,const SceneObject*b,StageActor*o
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
         if(s->in->joint){
           if(s->in->progress)s->in->progress[1]=0x90000u+(uint32_t)b->marvelSourceOrdinalPlusOne;
-          if(s->in->joint->collect_actual_extra_draw(s->in->joint->ctx,&s->local,b,out,cap,written))return true;
+          if(s->in->joint->collect_actual_extra_draw(s->in->joint->full_draw_ctx?s->in->joint->full_draw_ctx:s->in->joint->ctx,&s->local,b,out,cap,written))return true;
           snprintf(s->record->failure,sizeof s->record->failure,"actual extra source render ordinal %u kind %u step %u",b->marvelSourceOrdinalPlusOne?b->marvelSourceOrdinalPlusOne-1:UINT32_MAX,(unsigned)b->kind,s->in->joint->extra_draw_progress?*s->in->joint->extra_draw_progress:0);
           return false;
         }
@@ -708,7 +708,7 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
         if(!j->finish_actual_classes(j->ctx,&s->local))goto fail;
 #if defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD)
         if(j->prepare_actual_full_draw&&(!out->original_layer_visibility.completed||
-           !j->prepare_actual_full_draw(j->ctx,&s->local,&out->original_layer_visibility))){
+           !j->prepare_actual_full_draw(j->full_draw_ctx?j->full_draw_ctx:j->ctx,&s->local,&out->original_layer_visibility))){
             trouble(s,"full source draw actual visibility/material owner");goto fail;
         }
 #else
@@ -718,7 +718,7 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
         if(j->attach_hero){
             MarvelLevel01JointHeroAttachReceipt receipt={j->hero_assets,j->canonical_character,j->actual_template,
                  j->damage,j->process_generation,j->durable_allocation,j->durable_guid,j->camera,NULL};
-            if(j->resolve_actual_hero&&!j->resolve_actual_hero(j->ctx,&s->local,&receipt)){
+            if(j->resolve_actual_hero&&!j->resolve_actual_hero(j->hero_attach_ctx?j->hero_attach_ctx:j->ctx,&s->local,&receipt)){
                 trouble(s,"actual late source camera/hero/peer lease");goto fail;
             }
             if(!receipt.assets||receipt.assets->animations!=i->animations||!receipt.canonical_character||!receipt.actual_template||

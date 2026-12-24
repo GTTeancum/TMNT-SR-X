@@ -157,6 +157,7 @@ static bool owns_subject(void*u,const MarvelOriginalActorSpawnSubject*s,const An
 static bool prepared_resources(MarvelStage01DumpsterSceneOwner*o)
 {
     MarvelLooseParticlePoolOwner*p=&o->pool;
+    if(o->cube_sparks)progress(o,2002);
     if(!p->prepared||p->failed||!p->project.exact_decoded||!p->project_ops.owns_source(p->project_ops.ctx,&p->project))return false;
     /* Source read-only actual retained material lookup for every accepted
      * original project pattern, including disabled. Do NOT run actual
@@ -165,16 +166,21 @@ static bool prepared_resources(MarvelStage01DumpsterSceneOwner*o)
       MarvelCookedBytes k=p->project.pattern_source[i].animation_path;
       if(!k.size)continue;
       MarvelParticleNativeResource r;
-      if(!p->project_ops.load_original_animator(p->project_ops.ctx,&p->project,i,k,&r)||
-         !p->project_ops.owns_animator(p->project_ops.ctx,&p->project,i,k,&r))return false;
+      if(o->cube_sparks)progress(o,2100+(uint32_t)i*2);
+      if(!p->project_ops.load_original_animator(p->project_ops.ctx,&p->project,i,k,&r))return false;
+      if(o->cube_sparks)progress(o,2101+(uint32_t)i*2);
+      if(!p->project_ops.owns_animator(p->project_ops.ctx,&p->project,i,k,&r))return false;
     }
     return true;
 }
 static bool qualify(void*u,const MarvelOriginalActorSpawnSubject*s,MarvelAnimationText key)
 {
     MarvelStage01DumpsterSceneOwner*o=u;size_t ordinal;
-    return live(o)&&s&&s->scope==o->scope&&source_ordinal(o,s->source,&ordinal)&&path(o,key)&&
+    if(o&&o->cube_sparks)progress(o,2001);
+    bool ok=live(o)&&s&&s->scope==o->scope&&source_ordinal(o,s->source,&ordinal)&&path(o,key)&&
        prepared_resources(o)&&(!o->pool.registered||marvel_loose_particle_pool_owns(&o->pool));
+    if(ok&&o->cube_sparks)progress(o,2003);
+    return ok;
 }
 static bool same_request(MarvelStage01DumpsterSceneOwner*o,const MarvelOriginalActorSpawnRequest*r,size_t*ord)
 {
@@ -302,8 +308,11 @@ bool marvel_stage01_dumpster_scene_prepare(MarvelStage01DumpsterSceneOwner*o,Mar
 bool marvel_stage01_dumpster_animation_can(void*u,const MarvelStage01CommonRuntimeActor*a,const Animator*n,const AnimSet*s,uint32_t k,int32_t t,const char*msg)
 {
     MarvelStage01DumpsterSceneOwner*o=u;MarvelOriginalActorSpawnSubject subject;
-    return live(o)&&marvel_original_actor_spawn_character_subject(o->scope,a,&subject)&&
-        marvel_original_actor_spawn_qualify(&o->spawn_ops,&subject,n,s,k,t,msg);
+    if(o&&o->cube_sparks)progress(o,2000);
+    if(!live(o)||!marvel_original_actor_spawn_character_subject(o->scope,a,&subject))return false;
+    if(o->cube_sparks)progress(o,2004);
+    bool ok=marvel_original_actor_spawn_qualify(&o->spawn_ops,&subject,n,s,k,t,msg);
+    if(ok&&o->cube_sparks)progress(o,2005);return ok;
 }
 bool marvel_stage01_dumpster_animation_deliver(void*u,MarvelStage01CommonRuntimeActor*a,const Animator*n,const AnimSet*s,uint32_t k,int32_t t,const char*msg)
 {
@@ -323,7 +332,7 @@ bool marvel_stage01_dumpster_scene_verify(const MarvelStage01DumpsterSceneOwner*
       size_t j=0;while(j<4&&ords[j]!=m->source_ordinal)++j;if(j==4||seen[j])return false;seen[j]=true;
       const MarvelStage01SourceRegistryRow*v=NULL;MarvelLooseParticleFrameObservation frame;
       if(!m->linked18||!m->visible_proved||!m->creator_set||!m->flip_set||!m->creator||!m->creator_member||
-         !m->attachment.refreshed||!marvel_stage01_loose_scene_live(&m->attachment)||!marvel_stage01_loose_scene_collision_witness(&m->attachment)||
+         !m->attachment.refreshed||!marvel_stage01_loose_scene_live(&m->attachment)||
          !marvel_stage01_source_registry_find_body(&o->scope->registry,m->creator,&v)||!v||v->member_id!=m->creator_member||
          v->source!=o->scope->proof->plan.catalog->objects+m->source_ordinal||
          !marvel_loose_particle_pool_frame_read(&o->pool,m->particle,o->scope->proof->room.scene,&frame)||

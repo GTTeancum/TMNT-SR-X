@@ -12,10 +12,26 @@ typedef struct MarvelStage01SoundTriggerSource {
     Rect zone;
     MarvelCookedBytes sound;
 } MarvelStage01SoundTriggerSource;
+struct MarvelStage01NativeSoundTrigger;
+typedef struct MarvelStage01SoundBodyLifecycleOps {
+    void *ctx;
+    bool (*construct_actual)(void*,struct MarvelStage01NativeSoundTrigger*);
+    bool (*invalidate_actual)(void*,struct MarvelStage01NativeSoundTrigger*);
+    bool (*cleanup_actual_links)(void*,struct MarvelStage01NativeSoundTrigger*);
+} MarvelStage01SoundBodyLifecycleOps;
+typedef struct MarvelStage01SoundRigidState {
+    Vec3 position,previous,intermediate,correction,link_displacement,camera_correction,speed,accel,passive;
+    float floor_height,floor_ignoring_pits;
+    int32_t quadrant_x,quadrant_y;
+    uint64_t allocation;
+    bool constructed,invalid_quadrant,dirty,can_go_up,linked_parent,link_with_collided_objects,fall_thru,fell_thru,inside_pit,was_inside_pit;
+    size_t linked_children;
+} MarvelStage01SoundRigidState;
 typedef struct MarvelStage01SoundOps {
     void *ctx;
     /* Real original audio context owns exact typed SoundID routing. */
     bool (*play_original_sound)(void *,const MarvelStage01SoundTriggerSource *,int source_channel);
+    const MarvelStage01SoundBodyLifecycleOps *body_lifecycle; /* actual source collision domain, optional scoped class proof */
 } MarvelStage01SoundOps;
 typedef struct MarvelStage01NativeSoundTrigger {
     SceneObject obj;
@@ -28,12 +44,14 @@ typedef struct MarvelStage01NativeSoundTrigger {
     bool admitted,original_init_done,body_enabled,failed;
     uint16_t body_type,body_mask,collide_with_tiles;
     float cooldown;
+    MarvelStage01SoundRigidState rigid;
 } MarvelStage01NativeSoundTrigger;
 bool marvel_stage01_sound_trigger_source(const MarvelStage01TypedCatalog *,size_t,
     MarvelStage01SoundTriggerSource *);
 bool marvel_stage01_emit_native_sound_trigger(MarvelStage01PlacedWriter *,size_t);
 bool marvel_stage01_native_sound_trigger_admit(MarvelStage01NativeSoundTrigger *,Scene *,
     const MarvelStage01TypedCatalog *,size_t,const LvlObject *,const MarvelStage01SoundOps *);
+bool marvel_stage01_native_sound_trigger_set_position(MarvelStage01NativeSoundTrigger*,Vec3);
 bool marvel_stage01_native_sound_trigger_member(const MarvelStage01NativeSoundTrigger *,
     const Scene *,const MarvelSceneIdentityOwner *,MarvelSceneIdentity);
 /* Exact source layer Init visit, after real context adoption. Base

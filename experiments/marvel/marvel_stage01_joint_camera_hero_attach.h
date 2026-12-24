@@ -7,7 +7,7 @@
  * Allocate this whole wrapper before preparing .scope. Existing no-hero
  * Mission scope is unchanged; do NOT cast smaller storage to this type. */
 typedef struct {
-    MarvelStage01JointCameraCinematicScope scope;
+    MarvelStage01JointCameraCinematicScope *actual_camera_scope;
     MarvelHeroClassInputs *hero_inputs;
     const MarvelStage01BodyOwner*prerequisite_owner;
     MarvelSourcePlayerManager*old_manager;
@@ -17,8 +17,17 @@ typedef struct {
     const void*prerequisite_ctx;
     bool (*owns_unused_prerequisites)(const void*,const MarvelHeroClassInputs*);
     bool enabled,rebound,resolved,failed;
+} MarvelStage01JointHeroResolver;
+typedef struct {
+    MarvelStage01JointCameraCinematicScope scope;
+    MarvelStage01JointHeroResolver resolver;
 } MarvelStage01JointCameraHeroAttach;
 bool marvel_stage01_joint_camera_hero_attach_enable(MarvelStage01JointCameraHeroAttach*,MarvelHeroClassInputs*,
     const void*,bool(*owns_unused_prerequisites)(const void*,const MarvelHeroClassInputs*),
+    MarvelOriginalDamageCounter*,uint64_t,uint64_t*,uint64_t*);
+/* External actual full room camera owner, no second source scene. The
+ * legacy embedded .scope is unused in this path. */
+bool marvel_stage01_joint_camera_hero_attach_external(MarvelStage01JointHeroResolver*,MarvelStage01JointCameraCinematicScope*,
+    MarvelHeroClassInputs*,const void*,bool(*)(const void*,const MarvelHeroClassInputs*),
     MarvelOriginalDamageCounter*,uint64_t,uint64_t*,uint64_t*);
 #endif

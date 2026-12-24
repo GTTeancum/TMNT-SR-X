@@ -57,8 +57,9 @@ static bool authority(void*u,const SceneObject*b,bool*out)
 {
     MarvelStage01FullPostResetOwner*o=u;const MarvelStage01SourceRegistryRow*r=NULL;
     if(!out||b!=o->current_block||b->kind!=OBJ_CAMBLOCK||!actual_actor(o,b,&r)||r->source->type!=MARVEL_COOKED_STAGE_CAMERA_BLOCK)return false;
-    /* Original CameraBlockTrigger inherits literal Role0, actual
-     * disconnected source scope. */
+    /* Original CameraBlockTrigger.Role returns host1 (even offline);
+     * actual disconnected source PacketManager.IsHost true, so source
+     * HasAuthority true. No network send in this PostReset phase. */
     *out=true;return true;
 }
 /* Source PostReset is reverse saveable order, not a topological wave
@@ -236,10 +237,24 @@ static bool owns_full_post(void*u,const MarvelStage01ClassLocalScope*s)
     MarvelStage01JointRoomScope*r=u;MarvelStage01FullPostResetOwner*o=r?r->post_reset_owner:NULL;MarvelCommonContext c;
     return o&&o->room==r&&o->receipt.complete&&!o->running&&live(o,&c)&&r->camera.boss.scope==s&&marvel_stage01_source_registry_class_ready(&s->registry);
 }
+/* Read-only source body lease after original Loading restore. This
+ * cannot authorize source PostReset/visibility mutation (owns_full_post
+ * remains the Loading-gated actual source visit). Actual same native
+ * source identity and full reverse PostReset receipt remain required. */
+static bool owns_full_post_readonly(const MarvelStage01JointRoomScope*r,const MarvelStage01ClassLocalScope*s)
+{
+    const MarvelStage01FullPostResetOwner*o=r?r->post_reset_owner:NULL;MarvelCommonContext c;
+    return o&&o->prepared&&!o->failed&&!o->running&&o->room==r&&o->receipt.complete&&
+       r->prepared&&r->complete_authored&&s&&s==r->camera.boss.scope&&s->prepared&&!s->failed&&s->reset_active&&
+       s->proof&&s->proof->constructed==412&&s->proof->initialized==412&&s->proof->room.phase==MARVEL_STAGE01_ROOM_CLASS_PROOF&&
+       marvel_stage01_product_common_read_context(s->common,&c)&&!c.editor&&!c.network_connected&&
+       c.active_scene==s->proof->room.scene&&c.room_generation==s->proof->room.room_generation&&
+       marvel_stage01_source_registry_class_ready(&s->registry);
+}
 static bool read_dynamic_pfx(void*u,const SceneObject*b,const MarvelParticleFXNative**out)
 {
     MarvelStage01JointRoomScope*r=u;const MarvelStage01ClassLocalScope*s=r?r->camera.boss.scope:NULL;
-    if(!out||!s||!owns_full_post(u,s)||!b||b->kind!=OBJ_PARTICLEFX)return false;
+    if(!out||!s||!owns_full_post_readonly(r,s)||!b||b->kind!=OBJ_PARTICLEFX)return false;
     const MarvelStage01DumpsterSceneOwner*owners[]={&r->dumpsters,&r->cube_sparks};
     for(size_t k=0;k<2;++k)for(size_t i=0;i<MARVEL_LOOSE_PARTICLE_POOL_SIZE;++i){
       const MarvelStage01DumpsterMember*m=owners[k]->members+i;

@@ -1,0 +1,120 @@
+--- a/xbox/sound/ndsp_xbox.h
++++ b/xbox/sound/ndsp_xbox.h
+@@ -32,3 +32,14 @@
+ /* Number of actual unit-rate non-polyphase PCM source frames rendered
+  * into native output since channel reset; not queued or decoder reads. */
+ bool tmnxAudioReadUnitPCMProgress(int channel,uint64_t *frames,bool *playing);
++
++#define TMNX_MARVEL_SOURCE_DSP_RELEASE 1
++/* Original scalar group fade at absolute native mixer frame clock.
++ * Caller supplies actual source update target; native voice is unit
++ * PCM only. Hold unread source buffers until explicit owner clear. */
++typedef struct {
++    uint64_t begin,target,rendered_source_frames;
++    bool scheduled,released,playing;
++} TmnxSourcePCMRelease;
++bool tmnxAudioScheduleSourcePCMRelease(int channel,uint64_t source_update_clock,uint64_t natural_source_frames,TmnxSourcePCMRelease*);
++bool tmnxAudioReadSourcePCMRelease(int channel,TmnxSourcePCMRelease*);
+--- a/xbox/sound/ndsp_xbox.c
++++ b/xbox/sound/ndsp_xbox.c
+@@ -38,6 +38,7 @@
+     bool began, paused, poly, primed;
+     int mix_l, mix_r;
+     uint64_t unit_pcm_output_frames;
++    TmnxSourcePCMRelease source_release;
+ } Voice;
+ 
+ static Voice voice[CHANNELS];
+@@ -191,7 +192,7 @@
+     return sample;
+ }
+ 
+-static bool available(const Voice *v) { return v->count || v->primed; }
++static bool available(const Voice *v) { return !v->source_release.released && (v->count || v->primed); }
+ 
+ static void render_stereo(int16_t *samples, unsigned frames)
+ {
+@@ -210,14 +211,31 @@
+         int l = 0, r = 0;
+         for (unsigned a = 0; a < used; a++) {
+             Voice *v = &voice[active[a]];
++            uint64_t clock=stats.frames+i;
++            TmnxSourcePCMRelease *release=&v->source_release;
++            if(release->scheduled && clock>=release->target){
++                release->released=true;
++                release->rendered_source_frames=v->unit_pcm_output_frames;
++                continue; /* unread buffers remain owned, never report false DONE */
++            }
++            if(release->released)continue;
+             /* Unit-rate nonpoly PCM emits exactly one source sample per
+              * render_voice when available. A callback active-list can
+              * outlive its final buffer; never count subsequent silence. */
+             bool unit_pcm = v->pcm_channels && v->step==ONE && !v->poly && available(v);
+             int sr;int s = render_voice(v,&sr);
+             if(unit_pcm && v->unit_pcm_output_frames!=UINT64_MAX)++v->unit_pcm_output_frames;
+-            l += (s * v->mix_l) >> 12;
+-            r += (sr * v->mix_r) >> 12;
++            if(release->scheduled && clock>=release->begin){
++                /* Source group unity to zero, exact 64 sample power-of-two
++                 * interpolation from original ChannelControl::setFadePointRamp.
++                 * Keep the existing native mixer fixed-point final quantization. */
++                uint64_t remain=release->target-clock;
++                l += (int)(((int64_t)s*v->mix_l*(int64_t)remain)>>18);
++                r += (int)(((int64_t)sr*v->mix_r*(int64_t)remain)>>18);
++            }else{
++                l += (s * v->mix_l) >> 12;
++                r += (sr * v->mix_r) >> 12;
++            }
+         }
+         /* The master setting is mute/unmute in TMN3DS and can be applied after
+          * the sum; use a wide intermediate for arbitrary gain. */
+@@ -410,6 +428,39 @@
+     if(ok){*frames=v->unit_pcm_output_frames;*playing=available(v);}
+     audio_unlock();return ok;
+ }
++bool tmnxAudioScheduleSourcePCMRelease(int ch,uint64_t update,uint64_t natural,TmnxSourcePCMRelease*out)
++{
++    if(ch<2||ch>=CHANNELS||!out||update>UINT64_MAX-1024u)return false;
++    audio_lock();Voice*v=&voice[ch];
++    /* Source update must own the actual native DSP output clock. Refuse
++     * delayed/forged target and partial ramp already behind the callback. */
++    bool ok=logical_live&&!v->paused&&available(v)&&!v->source_release.scheduled&&
++        v->pcm_channels>=1&&v->pcm_channels<=2&&v->step==ONE&&!v->poly&&
++        update<=stats.frames&&stats.frames<=update+960u&&natural>=v->unit_pcm_output_frames;
++    if(ok){
++        uint64_t queued=v->primed?1u:0u;
++        for(int i=0;i<v->count;i++){
++            const Buffer*b=&v->queue[(v->read+i)%QSIZE];
++            if(b->loop||b->pcm_channels!=v->pcm_channels||(i==0&&v->pos>b->samples)){ok=false;break;}
++            queued+=b->samples-(i==0?v->pos:0u);
++        }
++        uint64_t need=update+1024u-stats.frames,remaining=natural-v->unit_pcm_output_frames;
++        if(remaining<need)need=remaining;
++        if(queued<need)ok=false; /* no underrun during scheduled release */
++    }
++    if(ok){
++        v->source_release=(TmnxSourcePCMRelease){.begin=update+960u,.target=update+1024u,.scheduled=true,.playing=true};
++        *out=v->source_release;
++    }
++    audio_unlock();return ok;
++}
++bool tmnxAudioReadSourcePCMRelease(int ch,TmnxSourcePCMRelease*out)
++{
++    if(ch<2||ch>=CHANNELS||!out)return false;
++    audio_lock();Voice*v=&voice[ch];bool ok=logical_live&&v->source_release.scheduled;
++    if(ok){*out=v->source_release;out->rendered_source_frames=v->unit_pcm_output_frames;out->playing=available(v);}
++    audio_unlock();return ok;
++}
+ bool ndspChnIsPlaying(int ch)
+ {
+     if (!good(ch)) return false;
+@@ -436,6 +487,9 @@
+         return false;
+     }
+     Voice *v = &voice[ch];
++    if(v->source_release.scheduled){
++        ++stats.rejected_buffers;audio_unlock();return false;
++    }
+     if((available(v)||(ch<2&&music_pending[ch].owner))&&v->pcm_channels!=pcm_channels){
+         ++stats.rejected_buffers;audio_unlock();return false;
+     }

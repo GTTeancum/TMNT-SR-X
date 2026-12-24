@@ -40,7 +40,7 @@ static void release_tile(MarvelNativePagedFont*o,MarvelNativeFontTile*t){
 static void release_metadata(MarvelNativePagedFont*o){
  if(o->tiles)for(size_t i=0;i<o->tile_count;i++)free(o->tiles[i].key);
  if(o->pages)for(size_t i=0;i<o->page_count;i++)free(o->pages[i].source_key);
- free(o->tiles);free(o->pages);free(o->source_pages);free(o->glyphs);free(o->font_paths);free(o->glyph_index);free(o->font_key);free(o->compact);free(o->packed_glyphs);free(o->packed_index);free(o->owned_texture_prefix);
+ free(o->tiles);free(o->pages);free(o->source_pages);free(o->glyphs);free(o->font_paths);free(o->glyph_index);free(o->font_key);free(o->compact);free(o->packed_glyphs);free(o->packed_index);free(o->glyph_run_starts);free(o->owned_texture_prefix);
  memset(o,0,sizeof *o);
 }
 bool marvel_native_paged_font_trim_after_frame(MarvelNativePagedFont*o,size_t target){
@@ -233,8 +233,20 @@ bool marvel_native_paged_font_compact_source(MarvelNativePagedFont*o){
  if(o->source.glyph_count>SIZE_MAX/stride)return false;
  size_t extent=o->source.glyph_count*stride;
  uint8_t*packed=calloc(extent,1);if(!packed)return false;
- uint16_t*index=NULL;
- if(o->source.glyph_count<=UINT16_MAX){
+ uint16_t*index=NULL;uint32_t*runs=NULL;
+ /* Retain original row order exactly. Actual authored font codepoints
+  * have a small number of ascending runs, not a sorted replacement row
+  * array. For compact fonts with few runs, direct binary search in each
+  * packed source run removes the dense 65,536-entry ordinal map. */
+ size_t run_count=1;
+ for(size_t i=1;i<o->source.glyph_count;i++)if(o->glyphs[i-1].code>o->glyphs[i].code)++run_count;
+ if(run_count<=64&&o->source.glyph_count<=UINT32_MAX){
+  runs=malloc((run_count+1u)*sizeof *runs);if(!runs){free(packed);return false;}
+  size_t r=0;runs[r++]=0;
+  for(size_t i=1;i<o->source.glyph_count;i++)if(o->glyphs[i-1].code>o->glyphs[i].code)runs[r++]=(uint32_t)i;
+  if(r!=run_count){free(runs);free(packed);return false;}
+  runs[r]=(uint32_t)o->source.glyph_count;
+ }else if(o->source.glyph_count<=UINT16_MAX){
   index=malloc(65536u*sizeof *index);if(!index){free(packed);return false;}
   for(size_t j=0;j<65536u;j++){
    int32_t n=o->glyph_index[j];
@@ -256,10 +268,25 @@ bool marvel_native_paged_font_compact_source(MarvelNativePagedFont*o){
  for(size_t i=0;i<o->source.glyph_count;i++){
   MarvelOriginalFontGlyph rebuilt;
   if(!packed_decode(o,i,&rebuilt)||memcmp(&rebuilt,o->glyphs+i,sizeof rebuilt)){
-   free(index);free(o->packed_glyphs);o->packed_glyphs=NULL;o->packed_bytes=o->packed_stride=0;return false;
+   free(index);free(runs);free(o->packed_glyphs);o->packed_glyphs=NULL;o->packed_bytes=o->packed_stride=0;return false;
   }
  }
- if(index){o->packed_index=index;free(o->glyph_index);o->glyph_index=NULL;}
+ if(runs){
+  /* Verify all exact run boundaries and source rows before freeing the
+   * dense original ordinal map. The original parser already rejects
+   * duplicate codepoints; each ascending run can be searched losslessly. */
+  for(size_t r=0;r<run_count;r++){
+   size_t begin=runs[r],end=runs[r+1];
+   if(begin>=end||end>o->source.glyph_count){free(runs);free(index);free(o->packed_glyphs);o->packed_glyphs=NULL;o->packed_bytes=o->packed_stride=0;return false;}
+   for(size_t i=begin;i<end;i++){
+    int32_t code=o->glyphs[i].code;
+    if((i>begin&&o->glyphs[i-1].code>=code)||o->glyph_index[code]!=(int32_t)i){
+     free(runs);free(index);free(o->packed_glyphs);o->packed_glyphs=NULL;o->packed_bytes=o->packed_stride=0;return false;
+    }
+   }
+  }
+  o->glyph_run_starts=runs;o->glyph_run_count=run_count;free(o->glyph_index);o->glyph_index=NULL;
+ }else if(index){o->packed_index=index;free(o->glyph_index);o->glyph_index=NULL;}
  free(o->glyphs);o->glyphs=NULL;o->source.glyphs=NULL;
  /* Retain exactly actual ordered font-list paths rather than capacity.
   * Failure to shrink leaves the valid original allocation in place. */
@@ -277,7 +304,12 @@ bool marvel_native_paged_font_init(MarvelNativePagedFont*o){
 bool marvel_native_paged_font_live(const MarvelNativePagedFont*o){
  if(!o||!o->prepared||!o->source_init_complete||!o->resource||!o->lease||!o->source_generation||
     !o->source_geometry_qualified||!o->source.glyph_count||
-    (!o->glyph_index&&!o->packed_index)||(!o->glyphs&&!o->compact&&!o->packed_glyphs))return false;
+    (!o->glyph_index&&!o->packed_index&&!o->glyph_run_starts)||(!o->glyphs&&!o->compact&&!o->packed_glyphs))return false;
+ if(o->glyph_run_starts){
+  if(!o->packed_glyphs||o->packed_index||o->glyph_index||!o->glyph_run_count||o->glyph_run_count>64||
+     o->glyph_run_starts[0]||o->glyph_run_starts[o->glyph_run_count]!=o->source.glyph_count)return false;
+  for(size_t i=0;i<o->glyph_run_count;i++)if(o->glyph_run_starts[i]>=o->glyph_run_starts[i+1])return false;
+ }else if(o->glyph_run_count)return false;
  if(o->packed_glyphs&&(!o->packed_stride||o->packed_stride>18u*sizeof(int32_t)||
     o->source.glyph_count>SIZE_MAX/o->packed_stride||o->packed_bytes!=o->source.glyph_count*o->packed_stride||
     (o->packed_index&&o->source.glyph_count>UINT16_MAX)))return false;
@@ -285,7 +317,29 @@ bool marvel_native_paged_font_live(const MarvelNativePagedFont*o){
      !o->source_pages[i].source_resource||!o->source_pages[i].retained_lease)return false;
  return streamed_pages(o);
 }
+static bool packed_code(const MarvelNativePagedFont*o,size_t i,int32_t*out){
+ if(!o||!out||!o->packed_glyphs||!o->packed_stride||i>=o->source.glyph_count)return false;
+ unsigned width=o->packed_width[0];if(width>16||width>o->packed_stride*8u)return false;
+ const uint8_t*row=o->packed_glyphs+i*o->packed_stride;
+ uint32_t value=0;if(width){value=row[0];if(width>8)value|=(uint32_t)row[1]<<8;value&=(1u<<width)-1u;}
+ int64_t answer=(int64_t)o->packed_min[0]+value;if(answer<0||answer>65535)return false;
+ *out=(int32_t)answer;return true;
+}
 static int32_t raw_glyph_index(const MarvelNativePagedFont*o,int32_t code){
+ if(o->glyph_run_starts){
+  for(size_t r=0;r<o->glyph_run_count;r++){
+   size_t lo=o->glyph_run_starts[r],hi=o->glyph_run_starts[r+1];
+   int32_t first,last;if(!packed_code(o,lo,&first)||!packed_code(o,hi-1,&last))return -1;
+   if(code<first||code>last)continue;
+   while(lo<hi){
+    size_t mid=lo+(hi-lo)/2;int32_t at;
+    if(!packed_code(o,mid,&at))return -1;
+    if(at==code)return (int32_t)mid;
+    if(at<code)lo=mid+1;else hi=mid;
+   }
+  }
+  return -1;
+ }
  if(o->packed_index)return o->packed_index[code]==UINT16_MAX?-1:(int32_t)o->packed_index[code];
  return o->glyph_index?o->glyph_index[code]:-1;
 }

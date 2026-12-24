@@ -99,13 +99,17 @@ bool marvel_source_collision_frame_reset(MarvelStage01CommonRuntime*r,Scene*s,ui
        !s||!s->map||!ops||!c||!g||g->bodies!=c||g->scene!=s||g->room_generation!=gen||
        !r->ops||!r->ops->read_context||!r->ops->read_context(r->ops->ctx,&source)||
        source.active_scene!=s||source.room_generation!=gen)return false;
-    if(!marvel_source_collision_cache_reset_body_lists(c,s,gen)||
-       !marvel_source_gameobject_collision_reset_lists(g)||
-       !marvel_source_collision_cache_reset_timing(c,s,gen))return false;
+    if(c->reset_visits==UINT64_MAX||g->reset_visits==UINT64_MAX)return false;
+    bool ok=marvel_source_collision_cache_reset_body_lists(c,s,gen)&&
+       marvel_source_gameobject_collision_reset_lists(g)&&marvel_source_collision_cache_reset_timing(c,s,gen);
     /* Exact source CollisionManager.Reset IL: only outside Editor calls
      * UpdateBodiesCache followed by TestBodyCollisions. No source
      * Camera, Playfield, Physics.Tick or attack cache update here. */
-    return source.editor||(marvel_source_collision_cache_update(c,s,gen)&&test_real_bodies(r,s,ops,0.f));
+    if(ok&&!source.editor)ok=marvel_source_collision_cache_update(c,s,gen)&&test_real_bodies(r,s,ops,0.f);
+    /* A rejected partial original Reset may not be replayed as a fresh
+     * proof. Retire the real source scope or fix the owner and rebuild. */
+    if(!ok){c->failed=true;g->failed=true;r->failed=true;}
+    return ok;
 }
 bool marvel_source_collision_frame_tick(MarvelStage01CommonRuntime*r,Scene*s,uint64_t gen,float dt,const MarvelSourceCollisionFrameOps*ops)
 {

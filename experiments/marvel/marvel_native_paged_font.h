@@ -51,7 +51,9 @@ typedef struct MarvelNativePagedFont {
   * represented by exact source-derived minimum + unsigned delta bits.
   * Packed source access never subsets or substitutes glyph geometry. */
  uint8_t *packed_glyphs;
- uint16_t *packed_index;
+ uint16_t *packed_index; /* exact dense fallback for highly unsorted source */
+ uint32_t *glyph_run_starts; /* source-order monotonic runs, terminal glyph_count */
+ size_t glyph_run_count;
  int32_t packed_min[18];
  uint8_t packed_width[18];
  size_t packed_stride,packed_bytes;

@@ -96,8 +96,12 @@ bool marvel_level01_noncharacter_draw_collect(MarvelLevel01NonCharacterDraw*d,co
         const MarvelStage01LivePickup*p=e->pickup;const MarvelStage01PickupEagerEntry*x=NULL;size_t ix=SIZE_MAX;
         for(size_t i=0;i<d->pickups->count;i++)if(d->pickups->entries[i].pickup==p){if(x)return fail(d);x=d->pickups->entries+i;ix=i;}
         if(!x||o!=&p->native.obj||o->kind!=OBJ_PICKUP||!p->reset_done||p->failed||!x->allocation||x->member!=r->member_id||
-           x->source!=e->source||!x->fsm_initialized||x->fsm_count!=3||p->native.state!=0||p->native.flashIdleTimer!=0||
+           x->source!=e->source||!x->fsm_initialized||x->fsm_count!=3||p->native.state!=0||p->native.flashIdleTimer!=0||p->native.col.insidePit||
            !marvel_stage01_noncharacter_owns_pickup(d->animation,p)||!marvel_stage01_live_pickup_matches(p,o))return fail(d);
+        /* The original RigidBody.Reset explicitly writes IsInsidePit=false.
+         * No RigidBody.Tick has been reached in this source scope; guard any
+         * changed native pit flag before using the original base priority.
+         * Original Actor2d.IsInsidePit reads the actual body getter. */
         /* Actual initial Pickup.StateIdle phase3 Render is literal no
          * draw. Source ShouldRenderFlash: Idle timer mod4=0 < .016,
          * actual CanFlashDuringIdle true reaches exact explicit variant0,

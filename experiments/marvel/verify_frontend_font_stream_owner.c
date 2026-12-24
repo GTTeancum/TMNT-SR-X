@@ -54,9 +54,9 @@ int main(int argc,char**argv){
  size_t glyphs=0,tiles=0,packed=0,index_bytes=0,old_bytes=0,lookup_count=0;
  for(size_t i=0;i<o.manager.capacity;i++){
   MarvelNativePagedFont*f=o.manager.fonts+i;
-  assert(f->packed_glyphs&&f->packed_index&&!f->compact&&!f->glyphs&&!f->glyph_index&&!f->resident_bytes&&marvel_native_paged_font_live(f));
+  assert(f->packed_glyphs&&f->glyph_run_starts&&!f->packed_index&&!f->compact&&!f->glyphs&&!f->glyph_index&&!f->resident_bytes&&marvel_native_paged_font_live(f));
   glyphs+=f->source.glyph_count;tiles+=f->tile_count;packed+=f->packed_bytes;
-  index_bytes+=65536u*sizeof *f->packed_index;
+  index_bytes+=(f->glyph_run_count+1u)*sizeof *f->glyph_run_starts;
   old_bytes+=f->source.glyph_count*sizeof(MarvelCompactFontGlyph)+65536u*sizeof(int32_t);
   /* Independently reopen actual original source bytes, parse full typed rows,
    * and compare every exact declared ordinal and all 65,536 glyph lookups,
@@ -68,10 +68,14 @@ int main(int argc,char**argv){
   size_t n=f->source.glyph_count;MarvelOriginalFontGlyph*rows=calloc(n,sizeof *rows);int32_t*index=malloc(65536u*sizeof *index);
   uint8_t seen[8192];MarvelOriginalGameFont decoded;assert(rows&&index&&marvel_original_game_font_read(source,rows,n,seen,&decoded)&&decoded.glyph_count==n);
   for(size_t j=0;j<65536u;j++)index[j]=-1;
+  size_t runs=1;
   for(size_t j=0;j<n;j++){
+   if(j&&rows[j-1].code>rows[j].code)++runs;
    MarvelOriginalFontGlyph got;assert(marvel_native_paged_font_source_glyph_at(f,j,&got)&&!memcmp(&got,rows+j,sizeof got));
    index[rows[j].code]=(int32_t)j;
   }
+  static const size_t source_runs[]={3,1,4,2,2,2,2,2};
+  assert(runs==source_runs[i]&&f->glyph_run_count==runs&&f->glyph_run_starts[runs]==n);
   for(int32_t code=0;code<65536;code++){
    int32_t j=index[code];if(j<0&&code==179)j=index[12539];if(j<0&&(code==8211||code==12540))j=index['-'];if(j<0)j=index['?'];
    MarvelOriginalFontGlyph got;bool found=marvel_native_paged_font_glyph_read(f,code,&got);
@@ -93,7 +97,7 @@ int main(int argc,char**argv){
    MarvelOriginalFontGlyph g;if(marvel_native_paged_font_glyph_read(f,code,&g))assert(marvel_native_font_pin_plan_glyph(&plan,code,7u));
   }
   assert(marvel_native_font_pin_plan_result(&plan,&requirement)&&requirement.tile_count==upper_tiles[i]);
-  printf("FONT %s: exact %zu glyph rows, packed stride %zu, bytes %zu; ASCII pin tiles %zu, uppercase+digits %zu\n",f->font_key,n,f->packed_stride,f->packed_bytes,ascii_tiles[i],upper_tiles[i]);
+  printf("FONT %s: exact %zu glyph rows, packed stride %zu, bytes %zu; source runs %zu, ASCII pin tiles %zu, uppercase+digits %zu\n",f->font_key,n,f->packed_stride,f->packed_bytes,runs,ascii_tiles[i],upper_tiles[i]);
   free(scratch);
   free(index);free(rows);free(b);
  }

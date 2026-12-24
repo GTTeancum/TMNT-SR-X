@@ -35,10 +35,21 @@ static MarvelStage01PickupCollisionEntry*from_ref(MarvelStage01CollisionDomain*d
  return NULL;
 }
 static MarvelSourceCollisionBodyRef ref_of(const MarvelStage01PickupCollisionEntry*v){return(MarvelSourceCollisionBodyRef){v->body,&v->pickup->native.obj,v->allocation};}
+static bool trigger_ref(const MarvelStage01CollisionDomain*d,const MarvelSourceCollisionBodyRef*r)
+{
+ /* Stage01 actual source native trigger body owner is a separate
+  * non-Actor2d class; do not cast to Character, fake a stock Trigger3D
+  * body or infer a source identity from a native pointer. */
+ return live(d)&&r&&r->actual_body&&r->object&&r->object->kind==OBJ_MARVEL_SOUND_TRIGGER&&r->allocation&&d->triggers&&
+  d->triggers->current_scene(d->triggers->ctx,d->cache.active_scene,d->cache.scene_generation)&&
+  d->triggers->owns_ref(d->triggers->ctx,r);
+}
 static bool read(void*u,const MarvelSourceCollisionBodyRef*r,MarvelSourceCollisionBodyState*out){
  MarvelStage01CollisionDomain*d=u;if(!live(d)||!r||!out)return false;
  if(marvel_stage01_common_runtime_collision_actor(d->common,r))return marvel_stage01_common_runtime_read_collision_body(d->common,r,out);
- MarvelStage01PickupCollisionEntry*v=from_ref(d,r);if(!v)return false;
+ MarvelStage01PickupCollisionEntry*v=from_ref(d,r);if(!v){
+  return trigger_ref(d,r)&&d->triggers->read_state(d->triggers->ctx,r,out);
+ }
  const MarvelStage01LivePickup*p=v->pickup;
  if(p->collision_type>UINT16_MAX||p->collision_mask>UINT16_MAX)return false;
  *out=(MarvelSourceCollisionBodyState){.owner_scene=p->native.scene,.mask=(uint16_t)p->collision_mask,
@@ -52,7 +63,8 @@ static bool cleanup_pickup(MarvelStage01CollisionDomain*d,MarvelStage01PickupCol
 static bool cleanup(void*u,const MarvelSourceCollisionBodyRef*r){
  MarvelStage01CollisionDomain*d=u;if(!live(d)||!r)return false;
  if(marvel_stage01_common_runtime_collision_actor(d->common,r))return marvel_stage01_common_runtime_cleanup_collision_body(d->common,r);
- return cleanup_pickup(d,from_ref(d,r));
+ MarvelStage01PickupCollisionEntry*v=from_ref(d,r);
+ return v?cleanup_pickup(d,v):trigger_ref(d,r)&&d->triggers->cleanup_links(d->triggers->ctx,r);
 }
 bool marvel_stage01_collision_domain_prepare(MarvelStage01CollisionDomain*d,MarvelStage01CommonRuntime*c,
  MarvelStage01PickupEagerRuntime*p,size_t cap,const MarvelStage01CollisionDomainHooks*h){
@@ -63,19 +75,39 @@ bool marvel_stage01_collision_domain_prepare(MarvelStage01CollisionDomain*d,Marv
   !marvel_stage01_common_runtime_attach_collision_cache(c,&d->cache))return fail(d);
  d->prepared=true;return live(d);
 }
+bool marvel_stage01_collision_domain_attach_triggers(MarvelStage01CollisionDomain*d,const MarvelStage01TriggerBodyOps*o)
+{
+ if(!live(d)||d->triggers||d->cache.update_visits||d->cache.reset_visits||d->common->capacity>SIZE_MAX-12||d->cache.capacity<d->common->capacity+12||!o||!o->ctx||!o->current_scene||!o->owns_ref||
+   !o->read_state||!o->read_contact||!o->cleanup_links||!o->commit_position||!o->phase||!o->on_collision)return false;
+ /* Scoped source scene becomes Active at original Init. Source owner
+  * authenticates current active Scene for every actual body callback. */
+ d->triggers=o;return true;
+}
+bool marvel_stage01_collision_domain_invalidate_trigger(MarvelStage01CollisionDomain*d,MarvelSourceCollisionBodyRef r)
+{
+ MarvelCommonContext c;
+ if(!context(d,&c)||!trigger_ref(d,&r))return fail(d);
+ if(c.collision_invalidation_disabled)return true;
+ if(!marvel_source_collision_cache_invalidate(&d->cache,r,false))return fail(d);
+ return marvel_stage01_common_runtime_invalidate_game_object(d->common,r.object);
+}
 bool marvel_stage01_collision_domain_pickup_reset(MarvelStage01CollisionDomain*d,MarvelStage01LivePickup*p){
  MarvelCommonContext c;if(!context(d,&c))return fail(d);
  MarvelStage01PickupEagerEntry*body=physical(d,p);if(!body||!body->body_reset||!body->body_invalid||!body->body_moved_by_tick||
   body->fall_thru||body->fell_thru||body->override_decel||!body->body_affected_by_passive||!finite3(p->body_position))return fail(d);
  MarvelStage01PickupCollisionEntry*v=entry(d,p);
  if(!v){if(d->pickup_count>=9)return fail(d);v=d->pickup+d->pickup_count++;
-  *v=(MarvelStage01PickupCollisionEntry){.body=body,.pickup=p,.allocation=body->allocation,.room_generation=c.room_generation,.prepared=true};
+  *v=(MarvelStage01PickupCollisionEntry){.body=body,.pickup=p,.allocation=body->allocation,.room_generation=c.room_generation,.can_go_up=true,.prepared=true};
  }else if(!cleanup_pickup(d,v))return fail(d);
  /* Actual source RigidBody.Reset clears LinkWithCollidedObjects,
   * LinkParent/flags, hit/fallthrough and displacement prediction. No
   * InvalidateRigidBody call here: only original set_Enabled below. */
  v->link_with_collided_objects=false;v->linked_parent=(MarvelSourceCollisionBodyRef){0};v->linked_children_count=0;
  v->gravity_modified=false;v->was_inside_pit=false;v->displacement_enabled=true;
+ v->pushed_against=(MarvelSourceCollisionBodyRef){0};v->link_displacement=zero;v->link_ignore=v->fallthrough_link=false;
+ /* Original RigidBody constructor initializes PlayfieldType=0 and
+  * CanGoUpThroughFallThrough=true. Pickup source Init/Reset does not
+  * overwrite these values. Repeated Reset retains both. */
  v->ignore_walls=false; /* original Reset; CanTreatPitLikeFloor retains ctor/source writes */
  return true;
 }
@@ -104,7 +136,9 @@ static bool set_owner(MarvelStage01PickupCollisionEntry*v,Vec3 p){
 }
 bool marvel_stage01_collision_domain_pickup_pose(void*u,const Scene*s,const MarvelSourceCollisionBodyRef*r,MarvelSourceBodyCollisionPose*out){
  MarvelStage01CollisionDomain*d=u;MarvelStage01PickupCollisionEntry*v=from_ref(d,r);
- if(!out||!v||s!=d->cache.active_scene||v->pickup->native.scene!=s)return false;
+ if(!out||!live(d)||s!=d->cache.active_scene)return false;
+ if(!v){MarvelSourceBodyContactState a;if(!trigger_ref(d,r)||!d->triggers->read_contact(d->triggers->ctx,r,&a))return false;*out=a.pose;return true;}
+ if(v->pickup->native.scene!=s)return false;
  BodyBox b=box(v);if(v->body->body_invalid){
   if(!marvel_source_body_collision_quadrant(b,v->pickup->body_position,&v->quadrant_x,&v->quadrant_y))return false;
   v->body->body_invalid=false;
@@ -113,7 +147,105 @@ bool marvel_stage01_collision_domain_pickup_pose(void*u,const Scene*s,const Marv
 }
 bool marvel_stage01_collision_domain_pickup_commit(void*u,const Scene*s,const MarvelSourceCollisionBodyRef*r,Vec3 p){
  MarvelStage01CollisionDomain*d=u;MarvelStage01PickupCollisionEntry*v=from_ref(d,r);
- return v&&s==d->cache.active_scene&&set_body(v,p)&&set_owner(v,p);
+ if(!live(d)||s!=d->cache.active_scene||!finite3(p))return false;
+ return v?set_body(v,p)&&set_owner(v,p):trigger_ref(d,r)&&d->triggers->commit_position(d->triggers->ctx,r,p);
+}
+/* Exact source actual body contact state. Native sidecars are retained by
+ * the same physical source Character/Pickup owner; pointer identity alone
+ * never proves a source body. */
+static bool contact_read(void*u,const MarvelSourceCollisionBodyRef*r,MarvelSourceBodyContactState*out)
+{
+ MarvelStage01CollisionDomain*d=u;MarvelCommonContext x;
+ if(!out||!r||!context(d,&x))return false;
+ MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_collision_actor(d->common,r);
+ if(e){
+  MarvelStage01NativeCommonActor*a=e->common;Character*c=e->character;
+  if(!a||!c||!a->body_present||c->scene!=x.active_scene||a->collide_with_tiles>UINT16_MAX)return false;
+  if(a->body_invalid_quadrant){if(!marvel_source_body_collision_quadrant(c->box,a->body_position,&a->body_quadrant_x,&a->body_quadrant_y))return false;a->body_invalid_quadrant=false;}
+  *out=(MarvelSourceBodyContactState){.pose={c->box,a->body_position,c->previousPos,a->body_quadrant_x,a->body_quadrant_y},
+   .correction=c->col.correction,.link_displacement=a->body_link_displacement,.type=c->collisionType,
+   .playfield_type=a->body_playfield_type,.collide_with_tiles=(uint16_t)a->collide_with_tiles,
+   .fell_thru=a->fell_thru,.fall_thru=a->fall_thru,.fallthrough_link=a->body_fallthrough_link,
+   .can_go_up=a->body_can_go_up_through_fallthrough,.disable_x=a->body_disable_repulse_x,.disable_y=a->body_disable_repulse_y,
+   .link_parent=a->body_link_parent!=NULL,.link_ignore=a->body_link_ignore,.link_with_collided_objects=a->body_link_with_collided_objects};
+  return true;
+ }
+ MarvelStage01PickupCollisionEntry*v=from_ref(d,r);
+ if(!v)return trigger_ref(d,r)&&d->triggers->read_contact(d->triggers->ctx,r,out);
+ MarvelStage01LivePickup*p=v->pickup;MarvelSourceBodyCollisionPose pose;
+ if(p->collision_type>UINT16_MAX||p->collide_with_tiles>UINT16_MAX||!marvel_stage01_collision_domain_pickup_pose(d,x.active_scene,r,&pose))return false;
+ *out=(MarvelSourceBodyContactState){.pose=pose,.correction=p->native.col.correction,.link_displacement=v->link_displacement,
+    .type=(uint16_t)p->collision_type,.playfield_type=v->playfield_type,.collide_with_tiles=(uint16_t)p->collide_with_tiles,
+    .fell_thru=v->body->fell_thru,.fall_thru=v->body->fall_thru,.fallthrough_link=v->fallthrough_link,.can_go_up=v->can_go_up,
+    .disable_x=v->body->disable_repulse_x,.disable_y=v->body->disable_repulse_y,.link_parent=v->linked_parent.actual_body!=NULL,
+    .link_ignore=v->link_ignore,.link_with_collided_objects=v->link_with_collided_objects};
+ return true;
+}
+static bool contact_correction(void*u,const MarvelSourceCollisionBodyRef*r,Vec3 p)
+{
+ MarvelStage01CollisionDomain*d=u;if(!live(d)||!finite3(p))return false;
+ MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_collision_actor(d->common,r);
+ if(e){e->character->col.correction=p;e->character->colIsStill=false;return true;}
+ MarvelStage01PickupCollisionEntry*v=from_ref(d,r);if(!v)return false;
+ v->pickup->native.col.correction=p;return true;
+}
+static bool contact_fell(void*u,const MarvelSourceCollisionBodyRef*r)
+{
+ MarvelStage01CollisionDomain*d=u;if(!live(d))return false;
+ MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_collision_actor(d->common,r);
+ if(e){e->common->fell_thru=true;return true;}
+ MarvelStage01PickupCollisionEntry*v=from_ref(d,r);if(!v)return false;v->body->fell_thru=true;return true;
+}
+static bool contact_push(void*u,const MarvelSourceCollisionBodyRef*r,const MarvelSourceCollisionBodyRef*t)
+{
+ MarvelStage01CollisionDomain*d=u;MarvelSourceBodyContactState other;
+ if(!contact_read(u,t,&other))return false;
+ /* Actual original all Character/Pickup classes inherit GameObject2d
+  * HasCollidedWith empty method. Only source PushedAgainst setter writes. */
+ MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_collision_actor(d->common,r);
+ if(e){e->common->body_pushed_against=*t;e->character->pushedAgainst=t->object;return true;}
+ MarvelStage01PickupCollisionEntry*v=from_ref(d,r);if(!v)return false;v->pushed_against=*t;return true;
+}
+static bool contact_contains(void*u,const MarvelSourceCollisionBodyRef*parent,const MarvelSourceCollisionBodyRef*child,bool*out)
+{
+ MarvelStage01CollisionDomain*d=u;MarvelSourceBodyContactState other;
+ if(!out||!contact_read(u,child,&other))return false;
+ MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_collision_actor(d->common,parent);
+ MarvelStage01PickupCollisionEntry*v=e?NULL:from_ref(d,parent);
+ if(!e&&!v)return false;
+ if(!(e?e->linked_body_children_count:v->linked_children_count)){*out=false;return true;}
+ return d->hooks&&d->hooks->body_contains_link&&d->hooks->body_contains_link(d->hooks->ctx,parent,child,out);
+}
+static bool contact_attach(void*u,const MarvelSourceCollisionBodyRef*parent,const MarvelSourceCollisionBodyRef*child)
+{
+ MarvelStage01CollisionDomain*d=u;MarvelSourceBodyContactState p,c;
+ return contact_read(u,parent,&p)&&contact_read(u,child,&c)&&!c.link_parent&&
+    d->hooks&&d->hooks->body_attach_link&&d->hooks->body_attach_link(d->hooks->ctx,parent,child);
+}
+static bool contact_fallthrough(void*u,const MarvelSourceCollisionBodyRef*r)
+{
+ MarvelStage01CollisionDomain*d=u;if(!live(d))return false;
+ MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_collision_actor(d->common,r);
+ if(e){e->common->body_fallthrough_link=true;return true;}
+ MarvelStage01PickupCollisionEntry*v=from_ref(d,r);if(!v)return false;v->fallthrough_link=true;return true;
+}
+bool marvel_stage01_collision_domain_on_collision(void*u,const Scene*s,const MarvelSourceCollisionBodyRef*a,const MarvelSourceCollisionBodyRef*b,bool*out)
+{
+ MarvelStage01CollisionDomain*d=u;MarvelSourceBodyContactState x,y;
+ if(!out||!live(d)||s!=d->cache.active_scene||!contact_read(u,a,&x)||!contact_read(u,b,&y))return false;
+ /* Original Trigger override performs virtual DoTrigger and returns
+  * false. Character/Pickup inherit true; Projectile has its own later
+  * unsupported original source body domain, never admitted here. */
+ if(trigger_ref(d,a)){if(!d->triggers->on_collision(d->triggers->ctx,a,b))return false;*out=false;return true;}
+ *out=true;return true;
+}
+bool marvel_stage01_collision_domain_solve_collision(void*u,const Scene*s,const MarvelSourceCollisionBodyRef*a,const MarvelSourceCollisionBodyRef*b,
+    Vec3*prior,Vec3 delta,bool y,bool*solved,Vec3*correction,uint32_t*contacts)
+{
+ MarvelStage01CollisionDomain*d=u;
+ if(!live(d)||s!=d->cache.active_scene)return false;
+ const MarvelSourceBodyContactOps o={d,contact_read,contact_correction,contact_fell,contact_push,contact_contains,contact_attach,contact_fallthrough};
+ return marvel_source_body_contact_solve(&o,a,b,prior,delta,y,solved,correction,contacts);
 }
 static Vec3 multiply(Vec3 a,Vec3 b,float f){return(Vec3){a.x*f*b.x,a.y*f*b.y,a.z*f*b.z};}
 static bool displace(MarvelStage01PickupCollisionEntry*v,float dt){
@@ -121,7 +253,7 @@ static bool displace(MarvelStage01PickupCollisionEntry*v,float dt){
  if(!finite3(a->body_position)||!finite3(p->speed)||!finite3(p->accel)||!finite3(p->maxSpeed)||
   !finite3(b->accel_factor)||!finite3(b->max_factor)||!isfinite(b->displacement_factor)||b->override_decel||v->gravity_modified)return false;
  if(b->body_moved_by_tick){b->previous=b->intermediate=a->body_position;p->previousPos=a->body_position;}
- p->col.type=0;p->col.correction=zero;v->was_inside_pit=p->col.insidePit;p->col.insidePit=false;
+ p->col.type=0;p->col.correction=zero;v->pushed_against=(MarvelSourceCollisionBodyRef){0};v->was_inside_pit=p->col.insidePit;p->col.insidePit=false;
  if(v->displacement_enabled){
   Vec3 acc=multiply(p->accel,b->accel_factor,b->displacement_factor);
   p->speed=(Vec3){marvel_source_displacement_update_speed(dt,p->speed.x,acc.x,acc.x,p->maxSpeed.x),
@@ -138,16 +270,21 @@ static bool displace(MarvelStage01PickupCollisionEntry*v,float dt){
 }
 bool marvel_stage01_collision_domain_pickup_phase(void*u,const Scene*s,const MarvelSourceCollisionBodyRef*r,MarvelSourceBodyFramePhase phase,float dt,const Rect*camera){
  MarvelStage01CollisionDomain*d=u;MarvelStage01PickupCollisionEntry*v=from_ref(d,r);MarvelCommonContext c;
- if(!v||!context(d,&c)||s!=c.active_scene||!isfinite(dt)||dt<0||!v->pickup->reset_done)return false;
+ if(!context(d,&c)||s!=c.active_scene||!isfinite(dt)||dt<0)return false;
+ if(!v)return trigger_ref(d,r)&&d->triggers->phase(d->triggers->ctx,r,phase,dt,camera);
+ if(!v->pickup->reset_done)return false;
  MarvelStage01LivePickup*a=v->pickup;MarvelStage01PickupEagerEntry*b=v->body;Pickup*p=&a->native;
  if(!p->bodyEnabled)return false; /* active cache must have real enabled source body */
  switch(phase){
  case MARVEL_SOURCE_BODY_DISPLACE:return displace(v,dt);
  case MARVEL_SOURCE_BODY_CAMERA:{
    if(!camera)return false;Vec3 pos,correction;
+   p->col.camera=zero; /* original DoCameraCollision always clears */
+   if((a->collision_mask&1024u)!=1024u)return true; /* original guard, Pickup.Reset removes camera bit */
    /* Actual initial Pickup source inherits Actor2d body camera bounds,
-    * no independent camera-follow target has been assigned. */
-   if(!marvel_source_camera_collision(box(v),a->body_position,a->body_position,p->floorHeight,*camera,a->camera_x,a->camera_y,b->camera_top,b->camera_bottom,&pos,&correction))return false;
+    * source null CameraFollowPosition uses actual GameObject.Position,
+    * not predicted RigidBody position. */
+   if(!marvel_source_camera_collision(box(v),a->body_position,p->obj.pos,p->floorHeight,*camera,a->camera_x,a->camera_y,b->camera_top,b->camera_bottom,&pos,&correction))return false;
    p->col.camera=correction;return set_body(v,pos);}
  case MARVEL_SOURCE_BODY_PLAYFIELD:{
    if(!(a->collision_mask&1u))return true;
@@ -176,7 +313,7 @@ bool marvel_stage01_collision_domain_pickup_phase(void*u,const Scene*s,const Mar
  }
 }
 bool marvel_stage01_collision_domain_release_retired(MarvelStage01CollisionDomain*d){
- if(!d||!d->prepared||!d->common||d->common->collision_cache!=&d->cache||!d->common->room||
+ if(!d||!d->prepared||!d->common||d->common->collision_cache!=&d->cache||d->common->gameobject_collision_cache||!d->common->room||
   d->common->room->phase!=MARVEL_STAGE01_ROOM_RETIRED||d->common->room->scene)return false;
  d->common->collision_cache=NULL;marvel_source_collision_cache_release(&d->cache);d->prepared=false;return true;
 }
