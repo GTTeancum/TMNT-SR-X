@@ -111,6 +111,7 @@ static bool publish(void*u,MarvelStage01RoomOwner*r)
 {
     MarvelStage01ProductRoomSession*o=u;
     if(!live(o,r)||!o->lifecycle_done||o->published||r->phase!=MARVEL_STAGE01_ROOM_READY||
+       !o->services->finish_original_stage(o->services->ctx,r)||
        !marvel_stage01_product_actor_frame_router_ready(o->frame_router,&o->actors->camera->blocks,o->actors->cinematics,o->wave,o->starting_wave)||
        !o->services->publish_original_context(o->services->ctx,r))return fail(o);
     o->published=true;return true;
@@ -126,7 +127,7 @@ bool marvel_stage01_product_room_session_configure(MarvelStage01ProductRoomSessi
 {
     if(!o||o->configured||!p||!s||!l||l->room!=&o->room||!c||!a||!w||!f||!router||!inv||!start||!ph||!h||
        !h->read_scene_identity||!h->prepare_original_resources||!h->bind_visual||!h->finish_draw||
-       !h->prepare_cinematic_backing||!h->publish_original_context||!h->revoke_original_context||!targets||!cap)return false;
+       !h->prepare_cinematic_backing||!h->finish_original_stage||!h->publish_original_context||!h->revoke_original_context||!targets||!cap)return false;
     o->launch=l;o->common=c;o->actors=a;o->wave=w;o->frame=f;o->frame_router=router;o->invalidation=inv;o->starting_wave=start;
     o->phase_source=ph;o->services=h;o->target_rows=targets;o->target_capacity=cap;
     o->room_ops=(MarvelStage01RoomOps){.ctx=o,.read_stage_selection=source_selection,.read_original_launch_ready=launch_ready,

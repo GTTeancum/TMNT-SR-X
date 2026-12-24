@@ -13,6 +13,8 @@ typedef struct {
     MarvelLevel01LiveDrawBridge *bridge;
     BasicAnim *body;
     bool shell_constructed,source_init,source_reset,source_postreset,source_visibility;
+    bool source_has_focus,source_just_regained_focus;
+    size_t source_lose_focus,source_regain_focus,source_post_regain_focus;
     size_t emitted;
     const LvlObject *exact_native_row;
     const MarvelStage01BasicReceipt *source;
@@ -26,9 +28,11 @@ typedef struct {
  * projections (enemy/player/particle/spawner), not stock substitutes. */
 typedef enum {MARVEL_BASIC_SOURCE_INIT=1,MARVEL_BASIC_SOURCE_RESET,MARVEL_BASIC_SOURCE_POSTRESET,
     MARVEL_BASIC_SOURCE_VISIBILITY} MarvelLevel01BasicSourceVisit;
+typedef enum {MARVEL_SOURCE_FOCUS_LOSE,MARVEL_SOURCE_FOCUS_REGAIN,MARVEL_SOURCE_FOCUS_POST_REGAIN} MarvelLevel01SourceFocusVisit;
 typedef struct {
     void *ctx;
     bool (*owns_actual_basic_visit)(void*,const MarvelStage01RoomOwner*,const BasicAnim*,MarvelLevel01BasicSourceVisit);
+    bool (*owns_actual_basic_focus)(void*,const MarvelStage01RoomOwner*,const BasicAnim*,MarvelLevel01SourceFocusVisit);
     bool (*owns_actual_source_rng)(void*,const Scene*);
     bool (*read_actual_visible_rect)(void*,const Scene*,Rect,bool*);
     bool (*original_message_gate)(void*,const MarvelStage01RoomOwner*,const BasicAnim*,bool*);
@@ -75,6 +79,8 @@ bool marvel_level01_prepare_live_draw_bridge(MarvelLevel01LiveDrawBridge *,Marve
 bool marvel_level01_owns_live_basic_shell(void*,const MarvelStage01RoomOwner*,const MarvelStage01ActorJoin*,const SceneObject*);
 bool marvel_level01_live_basic_visit(void*,MarvelStage01RoomOwner*,SceneObject*,MarvelLevel01BasicSourceVisit);
 bool marvel_level01_live_basic_verify_visit(void*,const MarvelStage01RoomOwner*,const SceneObject*,MarvelLevel01BasicSourceVisit);
+bool marvel_level01_live_basic_focus(void*,MarvelStage01RoomOwner*,SceneObject*,MarvelLevel01SourceFocusVisit);
+bool marvel_level01_live_basic_verify_focus(void*,const MarvelStage01RoomOwner*,const SceneObject*,MarvelLevel01SourceFocusVisit);
 /* Direct RoomOps.bind_original_actor_visual and finish_original_draw
  * adapters; ctx is the real retained bridge (or caller forwards it). */
 bool marvel_level01_bind_live_actor_visual(void *,MarvelStage01RoomOwner *,size_t,const LvlObject *,SceneObject *);

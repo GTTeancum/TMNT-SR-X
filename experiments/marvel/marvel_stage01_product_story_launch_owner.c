@@ -213,7 +213,8 @@ bool marvel_stage01_product_story_launch_mount(MarvelStage01ProductStoryLaunchOw
     if(!ok)return fail(o);
     o->mounted=true;
     GameRunProductMountedView m;
-    return marvel_stage01_product_story_launch_read_mount(o,&m)||fail(o);
+    if(!marvel_stage01_product_story_launch_read_mount(o,&m)){gameProductRetireOriginalMount(&o->ops);o->mounted=false;return fail(o);}
+    return true;
 }
 bool marvel_stage01_product_story_launch_read_mount(MarvelStage01ProductStoryLaunchOwner*o,GameRunProductMountedView*out)
 {

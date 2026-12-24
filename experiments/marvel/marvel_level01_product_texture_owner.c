@@ -62,13 +62,13 @@ bool marvel_level01_product_texture_prepare(MarvelLevel01ProductTextureOwner*o,M
     if(count!=5)return false;
     o->count=count;o->draw=b;o->ops=ops;o->prepared=true;return true;
 }
-static MarvelLevel01ProductTextureEntry* current(MarvelLevel01ProductTextureOwner*o,const MarvelStage01RoomOwner*p,size_t i,MarvelCommonContext*c)
+static MarvelLevel01ProductTextureEntry* member(MarvelLevel01ProductTextureOwner*o,const MarvelStage01RoomOwner*p,size_t i,MarvelCommonContext*c)
 {
-    if(!o||!o->prepared||!o->draw||p!=o->draw->room||p->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||p->failed||
+    if(!o||!o->prepared||!o->draw||p!=o->draw->room||(p->phase<MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||p->phase>MARVEL_STAGE01_ROOM_PUBLISHED)||p->failed||
        !o->draw->source_registry||o->draw->source_registry->room!=p||o->draw->source_registry->class_proof||
        !o->draw->source_common||o->draw->source_common->room!=p||o->draw->source_common->class_only||
        !marvel_stage01_product_common_read_context(o->draw->source_common,c)||c->active_scene!=p->scene||
-       c->room_generation!=p->room_generation||!gContextLoading)return NULL;
+       c->room_generation!=p->room_generation)return NULL;
     const MarvelStage01SourceRegistry*r=o->draw->source_registry;
     if(!r->prepared||r->failed||r->texture_ctx!=o||r->owns_static_texture!=marvel_level01_product_texture_owns||
        !marvel_stage01_source_registry_active_scene(r,p->scene))return NULL;
@@ -86,6 +86,8 @@ static MarvelLevel01ProductTextureEntry* current(MarvelLevel01ProductTextureOwne
     }
     return found==1?x:NULL;
 }
+static MarvelLevel01ProductTextureEntry* current(MarvelLevel01ProductTextureOwner*o,const MarvelStage01RoomOwner*p,size_t i,MarvelCommonContext*c)
+{return p&&p->phase==MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED&&gContextLoading?member(o,p,i,c):NULL;}
 bool marvel_level01_product_texture_visit(void*u,MarvelStage01RoomOwner*p,size_t i,MarvelLevel01BasicSourceVisit v)
 {
     MarvelLevel01ProductTextureOwner*o=u;MarvelCommonContext c;
@@ -97,7 +99,7 @@ bool marvel_level01_product_texture_visit(void*u,MarvelStage01RoomOwner*p,size_t
     case MARVEL_BASIC_SOURCE_INIT:
         if(x->init.complete||st->spriteOff[n]||st->spriteAlpha[n])return false;
         x->init.init_registry_generation=o->draw->source_registry->generation;
-        x->init.has_focus=x->init.initialized=x->init.default_property_call=x->init.complete=true;o->inits++;break;
+        x->init.has_focus=x->init.initialized=x->init.default_property_call=x->init.complete=true;x->source_has_focus=true;o->inits++;break;
     case MARVEL_BASIC_SOURCE_RESET: {
         if(!x->init.complete||x->reset.reset||c.collision_invalidation_disabled||
            x->init.init_registry_generation>=o->draw->source_registry->generation)return false;
@@ -120,7 +122,7 @@ bool marvel_level01_product_texture_visit(void*u,MarvelStage01RoomOwner*p,size_t
         return false;
 #endif
         x->reset.collision_invalidated=true;
-        memcpy(x->reset.color,a->texture.rgba,4);st->spriteAlpha[n]=NULL;x->reset.reset=true;o->resets++;break;
+        memcpy(x->reset.color,a->texture.rgba,4);st->spriteAlpha[n]=NULL;x->reset.reset=true;x->source_has_focus=true;o->resets++;break;
     }
     case MARVEL_BASIC_SOURCE_POSTRESET:
         if(!x->reset.reset||x->postreset)return false;x->postreset=true;o->postresets++;break; /* original inherited empty */
@@ -144,6 +146,30 @@ bool marvel_level01_product_texture_verify(void*u,const MarvelStage01RoomOwner*p
     case MARVEL_BASIC_SOURCE_RESET:return x->reset.reset&&x->reset.collision_invalidated;
     case MARVEL_BASIC_SOURCE_POSTRESET:return x->postreset;
     case MARVEL_BASIC_SOURCE_VISIBILITY:return x->visibility.computed;
+    default:return false;
+    }
+}
+
+bool marvel_level01_product_texture_focus(void*u,MarvelStage01RoomOwner*p,size_t i,MarvelLevel01SourceFocusVisit v)
+{
+    MarvelLevel01ProductTextureOwner*o=u;MarvelCommonContext c;MarvelLevel01ProductTextureEntry*x=member(o,p,i,&c);
+    if(!x||!x->postreset||!o->ops.owns_actual_texture_focus||!o->ops.owns_actual_texture_focus(o->ops.ctx,p,i,v))return false;
+    switch(v){
+    case MARVEL_SOURCE_FOCUS_LOSE:x->source_has_focus=false;x->source_lose_focus++;break;
+    case MARVEL_SOURCE_FOCUS_REGAIN:x->source_has_focus=true;x->source_just_regained_focus=true;x->source_regain_focus++;break;
+    case MARVEL_SOURCE_FOCUS_POST_REGAIN:if(!x->source_has_focus||!x->source_just_regained_focus||x->source_post_regain_focus>=x->source_regain_focus)return false;x->source_post_regain_focus++;break;
+    default:return false;
+    }
+    return member(o,p,i,&c)==x;
+}
+bool marvel_level01_product_texture_verify_focus(void*u,const MarvelStage01RoomOwner*p,size_t i,MarvelLevel01SourceFocusVisit v)
+{
+    MarvelLevel01ProductTextureOwner*o=u;MarvelCommonContext c;MarvelLevel01ProductTextureEntry*x=member(o,p,i,&c);
+    if(!x||!x->postreset)return false;
+    switch(v){
+    case MARVEL_SOURCE_FOCUS_LOSE:return !x->source_has_focus&&x->source_lose_focus;
+    case MARVEL_SOURCE_FOCUS_REGAIN:return x->source_has_focus&&x->source_just_regained_focus&&x->source_regain_focus;
+    case MARVEL_SOURCE_FOCUS_POST_REGAIN:return x->source_has_focus&&x->source_just_regained_focus&&x->source_post_regain_focus==x->source_regain_focus;
     default:return false;
     }
 }

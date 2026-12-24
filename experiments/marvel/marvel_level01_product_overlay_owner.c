@@ -1,0 +1,114 @@
+#include "marvel_level01_product_overlay_owner.h"
+#include <string.h>
+static bool room(MarvelLevel01ProductOverlayOwner*o,const MarvelStage01RoomOwner*p)
+{return o&&o->prepared&&p&&p==o->room&&!p->failed&&p->scene&&
+    (p->phase>=MARVEL_STAGE01_ROOM_STAGED&&p->phase<=MARVEL_STAGE01_ROOM_PUBLISHED)&&p->phase!=MARVEL_STAGE01_ROOM_CLASS_PROOF;}
+static bool priority(const Stage*s,const char*name)
+{
+    if(!s||!s->hdr||!s->priorities||!name)return false;
+    size_t count=0;for(size_t i=0;i<s->hdr->priorityCount;i++){
+        const char*n=marvel_draw_native_string(s,s->priorities[i].name);if(!n)return false;
+        if(!strcmp(n,name))count++;
+    }return count==1;
+}
+static bool actual(MarvelLevel01ProductOverlayOwner*o,const MarvelStage01RoomOwner*p,const MarvelLevel01ProductOverlay*x)
+{
+    if(!room(o,p)||!x||!x->inserted||!x->allocation||!x->native)return false;
+    bool background=x==o->items;
+    if((!background&&x!=o->items+1)||x->native!=(background?&p->scene->backgroundOverlay:&p->scene->foregroundOverlay)||
+       !priority(p->stage,x->priority))return false;
+    return o->ops.owns_actual_insert(o->ops.ctx,p,x->native,x->source_name,x->priority,x->allocation,background);
+}
+bool marvel_level01_product_overlay_prepare(MarvelLevel01ProductOverlayOwner*o,MarvelStage01RoomOwner*p,MarvelLevel01ProductOverlayOps ops)
+{
+    if(!o||o->prepared||!p||p->phase!=MARVEL_STAGE01_ROOM_STAGED||!p->scene||!p->stage||
+       !ops.owns_actual_insert||!ops.owns_actual_lifecycle||!ops.read_original_initial_ambient||
+       !ops.record_original_overlay_invalidation||!ops.owns_actual_focus)return false;
+    *o=(MarvelLevel01ProductOverlayOwner){.room=p,.ops=ops,.items={
+        {.native=&p->scene->backgroundOverlay,.source_name="OVERLAY_BackgroundColorOverlay",.priority="BackgroundFlash"},
+        {.native=&p->scene->foregroundOverlay,.source_name="OVERLAY_ForegroundColorOverlay",.priority="AboveForegroundVFX"}},.prepared=true};
+    return priority(p->stage,o->items[0].priority)&&priority(p->stage,o->items[1].priority);
+}
+bool marvel_level01_product_overlay_insert(MarvelLevel01ProductOverlayOwner*o,bool background,uint64_t id)
+{
+    if(!o||!room(o,o->room)||o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||!id||o->inserted>=2||
+       background!=(o->inserted==0)||(!background&&o->items[0].allocation==id))return false;
+    MarvelLevel01ProductOverlay*x=o->items+(background?0:1);
+    if(x->inserted||!o->ops.owns_actual_insert(o->ops.ctx,o->room,x->native,x->source_name,x->priority,id,background))return false;
+    /* Actual source Playfield.Init insert-at-zero sequence: background
+     * first, then foreground. Native ColorOverlay storage is embedded
+     * in actual Scene; no SceneObject or physical object is fabricated. */
+    x->allocation=id;x->inserted=true;o->inserted++;return true;
+}
+static MarvelLevel01ProductOverlay*by_id(MarvelLevel01ProductOverlayOwner*o,uint64_t id)
+{if(!o||!id)return NULL;for(size_t i=0;i<2;i++)if(o->items[i].allocation==id)return o->items+i;return NULL;}
+bool marvel_level01_product_overlay_visit(MarvelLevel01ProductOverlayOwner*o,uint64_t id,MarvelLevel01BasicSourceVisit v)
+{
+    MarvelLevel01ProductOverlay*x=by_id(o,id);MarvelStage01RoomOwner*p=o?o->room:NULL;
+    if(!actual(o,p,x)||o->inserted!=2||p->phase<MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||
+       !o->ops.owns_actual_lifecycle(o->ops.ctx,p,id,v))return false;
+    if(v==MARVEL_BASIC_SOURCE_INIT){
+      if(x->initialized||p->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED)return false;x->initialized=x->has_focus=true;return true;
+    }
+    if(v==MARVEL_BASIC_SOURCE_RESET){
+      uint8_t rgba[4];if(!x->initialized||x->reset_visits!=x->postreset_visits||!o->ops.read_original_initial_ambient(o->ops.ctx,p,id,rgba)||
+         !o->ops.record_original_overlay_invalidation(o->ops.ctx,p,id,x->native))return false;
+      /* Original ResetFlash: both timers/BlendDuration/Opacity/Duration
+       * zero, both blend colors transparent. Source AmbientColor =
+       * actual InitialAmbientColor; original output transparent. */
+      memset(x->native,0,sizeof *x->native);
+      memcpy(x==o->items?p->scene->backgroundAmbient:p->scene->foregroundAmbient,rgba,4);
+      x->has_focus=x->reset=true;x->reset_visits++;return true;
+    }
+    if(v==MARVEL_BASIC_SOURCE_POSTRESET){
+        /* Inherited actual empty PostReset; distinct original visit. */
+        if(!x->initialized||!x->reset||x->postreset_visits+1!=x->reset_visits)return false;
+        x->postreset_visits++;return true;
+    }
+    if(v==MARVEL_BASIC_SOURCE_VISIBILITY){
+        /* Caller must prove actual ColorOverlay virtual source eligibility
+         * and invocation; no synthetic native source actor Boolean. */
+        if(!x->reset||x->postreset_visits!=x->reset_visits||x->visibility_visits>=x->reset_visits)return false;
+        x->visibility_visits++;return true;
+    }
+    return false;
+}
+bool marvel_level01_product_overlay_read(void*u,const MarvelStage01RoomOwner*p,MarvelStage01ProductFocusRef out[2])
+{
+    MarvelLevel01ProductOverlayOwner*o=u;if(!out||!room(o,p)||o->inserted!=2)return false;
+    for(size_t i=0;i<2;i++){
+        MarvelLevel01ProductOverlay*x=o->items+(1-i);
+        if(!actual(o,p,x)||!x->initialized||!x->reset||x->reset_visits!=x->postreset_visits)return false;
+        out[i]=(MarvelStage01ProductFocusRef){.room_generation=p->room_generation,.source_ordinal=SIZE_MAX,
+            .native_overlay=x->native,.overlay_allocation=x->allocation,.overlay=true};
+    }return true;
+}
+bool marvel_level01_product_overlay_owns(void*u,const MarvelStage01RoomOwner*p,const MarvelStage01ProductFocusRef*r)
+{
+    MarvelLevel01ProductOverlayOwner*o=u;MarvelLevel01ProductOverlay*x=r?by_id(o,r->overlay_allocation):NULL;
+    return r&&actual(o,p,x)&&x->initialized&&x->reset&&x->reset_visits==x->postreset_visits&&r->overlay&&!r->texture&&!r->dynamic&&!r->body&&!r->source&&!r->member&&!r->incarnation&&
+       r->source_ordinal==SIZE_MAX&&r->room_generation==p->room_generation&&r->native_overlay==x->native;
+}
+bool marvel_level01_product_overlay_focus(void*u,MarvelStage01RoomOwner*p,const MarvelStage01ProductFocusRef*r,MarvelLevel01SourceFocusVisit v)
+{
+    MarvelLevel01ProductOverlayOwner*o=u;MarvelLevel01ProductOverlay*x=r?by_id(o,r->overlay_allocation):NULL;
+    if(!marvel_level01_product_overlay_owns(o,p,r)||!o->ops.owns_actual_focus(o->ops.ctx,p,x->allocation,v))return false;
+    switch(v){
+    case MARVEL_SOURCE_FOCUS_LOSE:x->has_focus=false;x->lose_visits++;break;
+    case MARVEL_SOURCE_FOCUS_REGAIN:x->has_focus=x->just_regained_focus=true;x->regain_visits++;break;
+    case MARVEL_SOURCE_FOCUS_POST_REGAIN:if(!x->has_focus||!x->just_regained_focus||x->post_regain_visits>=x->regain_visits)return false;x->post_regain_visits++;break;
+    default:return false;
+    }
+    return marvel_level01_product_overlay_owns(o,p,r);
+}
+bool marvel_level01_product_overlay_verify_focus(void*u,const MarvelStage01RoomOwner*p,const MarvelStage01ProductFocusRef*r,MarvelLevel01SourceFocusVisit v)
+{
+    MarvelLevel01ProductOverlayOwner*o=u;MarvelLevel01ProductOverlay*x=r?by_id(o,r->overlay_allocation):NULL;
+    if(!marvel_level01_product_overlay_owns(o,p,r))return false;
+    switch(v){
+    case MARVEL_SOURCE_FOCUS_LOSE:return !x->has_focus&&x->lose_visits;
+    case MARVEL_SOURCE_FOCUS_REGAIN:return x->has_focus&&x->just_regained_focus&&x->regain_visits;
+    case MARVEL_SOURCE_FOCUS_POST_REGAIN:return x->has_focus&&x->just_regained_focus&&x->regain_visits==x->post_regain_visits;
+    default:return false;
+    }
+}

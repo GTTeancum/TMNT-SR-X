@@ -18,6 +18,9 @@ typedef struct MarvelStage01ProductRoomSessionServices {
     /* Actual Max cast/effects/bus, original programs and their source
        dependencies after genuine physical shells exist, before Init. */
     bool(*prepare_cinematic_backing)(void*,MarvelStage01ProductCinematicOwner*,MarvelStage01RoomOwner*);
+    /* Stage.Init tail and Stage.Reset focus, after actual Scene lifecycle
+       and before any real frame authority/publication. */
+    bool(*finish_original_stage)(void*,MarvelStage01RoomOwner*);
     bool(*publish_original_context)(void*,MarvelStage01RoomOwner*);
     void(*revoke_original_context)(void*,MarvelStage01RoomOwner*);
 } MarvelStage01ProductRoomSessionServices;

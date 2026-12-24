@@ -5,6 +5,7 @@
 typedef struct {
     void *ctx;
     bool (*owns_actual_texture_visit)(void*,const MarvelStage01RoomOwner*,size_t,MarvelLevel01BasicSourceVisit);
+    bool (*owns_actual_texture_focus)(void*,const MarvelStage01RoomOwner*,size_t,MarvelLevel01SourceFocusVisit);
     bool (*record_actual_texture_invalidation)(void*,const MarvelStage01RoomOwner*,size_t);
     bool (*read_actual_visible_rect)(void*,const Scene*,Rect,bool*);
 } MarvelLevel01ProductTextureOps;
@@ -12,7 +13,8 @@ typedef struct {
     MarvelLevel01TextureInitRow init;
     MarvelLevel01TextureResetRow reset;
     MarvelLevel01SourceTextureVisibility visibility;
-    bool postreset;
+    bool postreset,source_has_focus,source_just_regained_focus;
+    size_t source_lose_focus,source_regain_focus,source_post_regain_focus;
 } MarvelLevel01ProductTextureEntry;
 typedef struct {
     MarvelLevel01LiveDrawBridge *draw;
@@ -28,4 +30,6 @@ bool marvel_level01_product_texture_prepare(MarvelLevel01ProductTextureOwner*,Ma
 bool marvel_level01_product_texture_owns(void*,const MarvelStage01RoomOwner*,size_t,const MarvelStage01TypedActor*);
 bool marvel_level01_product_texture_visit(void*,MarvelStage01RoomOwner*,size_t,MarvelLevel01BasicSourceVisit);
 bool marvel_level01_product_texture_verify(void*,const MarvelStage01RoomOwner*,size_t,MarvelLevel01BasicSourceVisit);
+bool marvel_level01_product_texture_focus(void*,MarvelStage01RoomOwner*,size_t,MarvelLevel01SourceFocusVisit);
+bool marvel_level01_product_texture_verify_focus(void*,const MarvelStage01RoomOwner*,size_t,MarvelLevel01SourceFocusVisit);
 #endif

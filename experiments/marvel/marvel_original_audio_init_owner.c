@@ -24,7 +24,7 @@ bool marvel_original_audio_init_prepare(MarvelOriginalAudioInitOwner*o,const Mar
     o->instances=instances;o->capacity=capacity;
     o->volumes=(MarvelOriginalAudioVolumes){1,music,sound,voice,true};
     atomic_init(&o->published_events,0);atomic_init(&o->published_sfx,0);atomic_init(&o->published_music,0);
-    atomic_init(&o->endpoint_ready,0);atomic_init(&o->manager_ready,0);atomic_init(&o->failed_ready,0);o->prepared=true;
+    atomic_init(&o->endpoint_ready,0);atomic_init(&o->source_initialized,0);atomic_init(&o->manager_ready,0);atomic_init(&o->failed_ready,0);atomic_init(&o->game_active,1);o->prepared=true;
     return source(o)||fail(o);
 }
 static bool create(MarvelOriginalAudioInitOwner*o,size_t j,unsigned bank)
@@ -121,7 +121,7 @@ bool marvel_original_audio_init_worker(void*u)
      * UpdateMasterVolume, UpdateMusicVolume, UpdateSFXVolume, UpdateVO.
      * Current song is null at this sole initialization: Music update
      * genuinely performs no global write. Source volume backing exists. */
-    o->initialized=true;
+    o->initialized=true;atomic_store_explicit(&o->source_initialized,1,memory_order_release);
     if(o->frontend->current_music||!global_write(o,KEY("Vol_Master"),o->volumes.master,true)||
        !global_write(o,KEY("Vol_SFX"),o->volumes.sfx,true)||!global_write(o,KEY("Vol_VO"),o->volumes.vo,true))return fail(o);
     o->initializing=false;atomic_store_explicit(&o->manager_ready,1,memory_order_release);
@@ -136,7 +136,7 @@ bool marvel_original_audio_init_owns(void*u)
 bool marvel_original_audio_init_read_volumes(void*u,MarvelOriginalAudioVolumes*out)
 {
     MarvelOriginalAudioInitOwner*o=u;
-    if(!out||!source(o))return false;*out=o->volumes;return true;
+    if(!out||!source(o))return false;*out=o->volumes;out->game_active=atomic_load_explicit(&o->game_active,memory_order_acquire)!=0;return true;
 }
 bool marvel_original_audio_init_owns_prepared(MarvelOriginalAudioInitOwner*o)
 {return source(o);}
@@ -197,5 +197,102 @@ bool marvel_original_audio_init_mark_actual_playback(MarvelOriginalAudioInitOwne
     if(!x->initialized||x->ordinal!=ordinal||x->native_handle!=h||
        !marvel_original_audio_description_source_event(o->descriptions,ordinal,&d)||d.identity.opaque_handle!=h||
        !o->ops->read_actual_playback_state(o->ops->ctx,o,x,&state)||(state!=MARVEL_SOURCE_AUDIO_PLAYING&&state!=3u))return false;
-    x->physical_requested=true;x->state=state;return true;
+    float chance,cooldown;
+    if(!marvel_original_audio_init_read_play_settings(o,x,&chance,&cooldown))return false;
+    x->physical_requested=true;x->state=state;x->cooldown_timer=cooldown;x->play_called_this_update=true;return true;
+}
+
+bool marvel_original_audio_init_read_manager(void*u,bool*initialized,bool*active)
+{
+    MarvelOriginalAudioInitOwner*o=u;
+    if(!initialized||!active||!source(o))return false;
+    *initialized=atomic_load_explicit(&o->source_initialized,memory_order_acquire)!=0;
+    *active=atomic_load_explicit(&o->game_active,memory_order_acquire)!=0;
+    return true;
+}
+bool marvel_original_audio_init_write_game_active(void*u,bool active)
+{
+    MarvelOriginalAudioInitOwner*o=u;if(!source(o))return false;
+    atomic_store_explicit(&o->game_active,active,memory_order_release);return true;
+}
+bool marvel_original_audio_init_note_loop_play(MarvelOriginalAudioInitOwner*o,size_t ordinal)
+{
+    if(!source(o)||ordinal>=atomic_load_explicit(&o->published_events,memory_order_acquire))return false;
+    MarvelOriginalAudioSourceInstance*x=o->instances+ordinal;uint32_t state;
+    if(!x->is_loop||!x->physical_requested||!o->ops->read_actual_playback_state(o->ops->ctx,o,x,&state)||state!=MARVEL_SOURCE_AUDIO_PLAYING)return false;
+    x->play_called_this_update=true;return true;
+}
+bool marvel_original_audio_init_tick_instances(MarvelOriginalAudioInitOwner*o,float dt,bool frame_changed,void*ctx,bool(*stop)(void*,const MarvelOriginalAudioSourceInstance*))
+{
+    if(!source(o)||!isfinite(dt)||dt<0||!stop)return false;
+    unsigned count=atomic_load_explicit(&o->published_events,memory_order_acquire);
+    for(unsigned j=0;j<count;j++){
+        MarvelOriginalAudioSourceInstance*x=o->instances+j;
+        if(!x->initialized||x->ordinal!=j||!isfinite(x->cooldown_timer))return false;
+        if(x->cooldown_timer>0)x->cooldown_timer-=dt;
+        if(frame_changed){
+            if(x->is_loop&&!x->is_music&&!x->play_called_this_update&&x->physical_requested){
+                uint32_t state;if(!o->ops->read_actual_playback_state(o->ops->ctx,o,x,&state)||state>4)return false;
+                if(state==MARVEL_SOURCE_AUDIO_PLAYING&&!stop(ctx,x))return false;
+            }
+            x->play_called_this_update=false;
+        }
+    }
+    return true;
+}
+
+bool marvel_original_audio_init_read_frontend_playback(void*u,const MarvelOriginalAudioInitOwner*owner,const MarvelOriginalAudioSourceInstance*x,uint32_t*out)
+{
+    MarvelOriginalAudioInitOwner*o=u;
+    if(o!=owner||!x||!out||!marvel_original_audio_init_endpoint_ready(o)||
+       x->ordinal>=atomic_load_explicit(&o->published_events,memory_order_acquire)||x!=o->instances+x->ordinal||x->native_handle<=0)return false;
+    MarvelOriginalFrontendAudio*a=o->frontend;
+    if(x->is_music){
+        MarvelOriginalScopedMusic*items[]={&a->music,&a->music_alt};
+        for(unsigned i=0;i<2;i++){
+            MarvelOriginalScopedMusic*s=items[i];
+            if(!s->active||!eq(s->event.name,x->source_name))continue;
+            MarvelOriginalScopedMusicRecord r;
+            if(!marvel_original_scoped_music_query(s,&r))return false;
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+            if((s->source_release_pending||s->source_release_scheduled)&&!r.source_release_completed){*out=4;return true;}
+#endif
+            *out=r.actual_native_playing?0:2;return true;
+        }
+    }else{
+        for(unsigned i=0;i<MARVEL_FRONTEND_AUDIO_SLOTS;i++){
+            MarvelOriginalFrontendSoundSlot*s=a->sounds+i;
+            if(s->handle!=x->native_handle)continue;
+            if(s->simple){
+                MarvelOriginalScopedSfxRecord r;
+                if(!s->simple->active||!eq(s->simple->event.name,x->source_name)||!marvel_original_scoped_sfx_tick(s->simple,&r))return false;
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+                if((s->simple->logo_release_pending||s->simple->logo_release_scheduled)&&!r.source_release_completed){*out=4;return true;}
+#endif
+                *out=r.playing?0:2;return true;
+            }
+            if(s->layer){
+                MarvelOriginalLayeredRecord r;
+                if(!s->layer->active||!marvel_original_layered_tick(s->layer,&r))return false;
+                *out=r.playing?0:2;return true;
+            }
+            return false;
+        }
+    }
+    /* Current actual shared frontend endpoint has retired that physical
+     * source event. Other encounter owners must provide their own
+     * state reader; this function never qualifies those voices. */
+    if(!x->physical_requested)return false;*out=2;return true;
+}
+bool marvel_original_audio_init_mark_frontend_event(MarvelOriginalAudioInitOwner*o,const MarvelOriginalAudioEvent*e)
+{
+    if(!e||!marvel_original_audio_init_endpoint_ready(o)||!o->frontend->pending_live||
+       !eq(o->frontend->pending,e->name)||e->handle<=0)return false;
+    unsigned count=atomic_load_explicit(&o->published_events,memory_order_acquire);
+    for(unsigned i=0;i<count;i++){
+        const MarvelOriginalAudioSourceInstance*x=o->instances+i;
+        if(x->native_handle==e->handle&&eq(x->source_name,e->name))
+            return marvel_original_audio_init_mark_actual_playback(o,i,e->handle);
+    }
+    return false;
 }

@@ -51,8 +51,19 @@ int main(int argc,char**argv)
        .before_source_music=music_before,.after_source_music=music_after};
     MarvelOriginalAudioInitOps ops={.ctx=&f,.owns_actual_source_manager=actual_manager,.owns_actual_init_visit=actual_init,.prepare_actual_endpoint=actual_prepare,
        .owns_actual_endpoint=actual_endpoint,.owns_actual_global_write=global,.read_actual_playback_state=state};
-    assert(marvel_original_audio_init_prepare(&owner,&descriptions,&frontend,f.engine,instances,2790,&ops)&&marvel_original_audio_init_worker(&owner)&&
+    assert(marvel_original_audio_init_prepare(&owner,&descriptions,&frontend,f.engine,instances,2790,&ops));
+    int32_t logo=-2;bool initialized=true,active=false;
+    assert(marvel_original_audio_init_read_manager(&owner,&initialized,&active)&&!initialized&&active&&
+       marvel_original_audio_init_find_current_sfx(&owner,"LogoScreen/DotemuLogoSFX",&logo)&&logo==-1&&
+       !marvel_original_audio_init_prefix_endpoint(&owner));
+    assert(marvel_original_audio_init_worker(&owner)&&
        marvel_original_audio_init_owns(&owner)&&marvel_original_audio_init_worker(&owner));
+    assert(marvel_original_audio_init_read_manager(&owner,&initialized,&active)&&initialized&&active&&
+       marvel_original_audio_init_find_current_sfx(&owner,"LogoScreen/DotemuLogoSFX",&logo)&&logo==2&&
+       marvel_original_audio_init_prefix_endpoint(&owner));
+    assert(marvel_original_audio_init_write_game_active(&owner,false)&&
+       marvel_original_audio_init_read_manager(&owner,&initialized,&active)&&initialized&&!active&&
+       marvel_original_audio_init_write_game_active(&owner,true));
     const MarvelOriginalAudioSourceInstance*x;bool playing=true;
     assert(marvel_original_audio_init_sfx(&owner,2,&x)&&x->ordinal==2&&x->duration==0&&!x->is_loop&&x->callback_mask==2080&&
        marvel_original_audio_init_is_playing(&owner,2,&playing)&&!playing);

@@ -1,0 +1,53 @@
+diff -ur a/experiments/marvel/marvel_product_preload_leaves.c b/experiments/marvel/marvel_product_preload_leaves.c
+--- a/experiments/marvel/marvel_product_preload_leaves.c	2026-12-23 23:08:43.046232470 -0500
++++ b/experiments/marvel/marvel_product_preload_leaves.c	2026-12-23 23:08:43.061469629 -0500
+@@ -60,6 +60,7 @@
+     !o->owns_worker||!o->owns_globals||!o->bind_json_cache||!o->owns_json_cache||!o->owns_empty_global_names||
+     !o->visit_dlc_load||!o->owns_dlc_load||!o->audio_init||!o->owns_audio_init||!o->ensure_gameinfo_dependencies||
+     !o->begin_add_scope||!o->end_add_scope||!o->read_singleton||!o->prepare_character_setup||
++    (!!o->complete_character_setup!=!!o->owns_character_setup_completion)||
+     !g->prepared||!g->source_product_mode||!marvel_gameinfo_preload_plan_read(engine,game,gen,&p->plan))return false;
+  p->ops=o;p->workers=w;p->global=g;p->ordinary=a;p->hits=h;p->fallen=f;p->characters=c;p->spawn=s;p->reflection=r;
+  p->gameinfo_ops=(MarvelGameInfoPreloadOps){p,gameinfo_worker,settings,pool_add,pool_owns};p->ready=true;return live(p);
+@@ -94,6 +95,8 @@
+        marvel_attack_fx_runtime_init(p->ordinary);id=p->ordinary->source_generation;break;
+  case MARVEL_PRELOAD_CHARACTER_MANAGER:
+     ok=p->ops->prepare_character_setup(p->ops->ctx,p->characters)&&marvel_product_character_setup_run(p->characters);
++    if(ok&&p->ops->complete_character_setup)ok=p->ops->complete_character_setup(p->ops->ctx,p->characters,&p->character_completion)&&p->character_completion&&
++        p->ops->owns_character_setup_completion(p->ops->ctx,p->characters,p->character_completion);
+     id=ok?p->characters->catalog->manager:0;break;
+  case MARVEL_PRELOAD_SPAWN_SEQUENCE_LIST:
+     ok=marvel_native_spawn_sequence_setup_source(p->spawn);id=p->spawn->lease;break;
+@@ -113,7 +116,8 @@
+  case MARVEL_PRELOAD_GLOBAL_CONTENT:{uint64_t names=0;return p->ops->owns_empty_global_names(p->ops->ctx,&names)&&names==p->names_receipt&&p->ops->owns_dlc_load(p->ops->ctx,id);}
+  case MARVEL_PRELOAD_GAME_INFO:return id==w->id&&marvel_gameinfo_preload_still_live(&p->gameinfo);
+  case MARVEL_PRELOAD_ATTACK_LIST:return id==p->ordinary->source_generation&&marvel_attack_fx_runtime_still_live(p->ordinary);
+- case MARVEL_PRELOAD_CHARACTER_MANAGER:return p->characters->catalog&&id==p->characters->catalog->manager&&marvel_product_character_setup_still_live(p->characters);
++ case MARVEL_PRELOAD_CHARACTER_MANAGER:return p->characters->catalog&&id==p->characters->catalog->manager&&marvel_product_character_setup_still_live(p->characters)&&
++    (!p->ops->owns_character_setup_completion||(p->character_completion&&p->ops->owns_character_setup_completion(p->ops->ctx,p->characters,p->character_completion)));
+  case MARVEL_PRELOAD_SPAWN_SEQUENCE_LIST:return id==p->spawn->lease&&marvel_native_spawn_sequence_live(p->spawn);
+  default:return false;
+  }
+diff -ur a/experiments/marvel/marvel_product_preload_leaves.h b/experiments/marvel/marvel_product_preload_leaves.h
+--- a/experiments/marvel/marvel_product_preload_leaves.h	2026-12-23 23:08:43.046590530 -0500
++++ b/experiments/marvel/marvel_product_preload_leaves.h	2026-12-23 23:08:43.061408559 -0500
+@@ -31,6 +31,10 @@
+  /* Actual source CharacterManager.Setup owns complete global singleton
+   * before creating its actual source palette/body class owner. */
+  bool (*prepare_character_setup)(void*,MarvelProductCharacterSetup*);
++ /* Concrete actual 60 source body receipt, after Setup.run exactly once.
++  * Both callbacks supplied together by actual product HeroPreloadSession. */
++ bool (*complete_character_setup)(void*,MarvelProductCharacterSetup*,uint64_t*);
++ bool (*owns_character_setup_completion)(void*,const MarvelProductCharacterSetup*,uint64_t);
+ } MarvelProductPreloadLeavesOps;
+ typedef struct MarvelProductPreloadLeaves {
+  const MarvelProductPreloadLeavesOps *ops;
+@@ -47,7 +51,7 @@
+  MarvelGameInfoPreloadOps gameinfo_ops;
+  const MarvelSourcePreloadWorker *gameinfo_worker;
+  struct {size_t count;uint64_t identity;} json_dictionary;
+- uint64_t completion[MARVEL_PRELOAD_ROLE_COUNT],names_receipt;
++ uint64_t completion[MARVEL_PRELOAD_ROLE_COUNT],names_receipt,character_completion;
+  bool ready,failed;
+ } MarvelProductPreloadLeaves;
+ /* Concrete actual SDL recursive source dictionary lock. Caller owns real

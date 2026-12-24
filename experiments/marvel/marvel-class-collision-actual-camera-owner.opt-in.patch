@@ -1,0 +1,36 @@
+--- a/experiments/marvel/marvel_stage01_class_collision_session.c
++++ b/experiments/marvel/marvel_stage01_class_collision_session.c
+@@ -207,8 +207,10 @@
+ /* Exact current native source camera, not route endpoint or guessed viewport. */
+ static bool class_size(void*u,const CameraObject*camera,float*w,float*h,float*z)
+ {
+-    MarvelStage01ClassCameraRuntime*r=u;MarvelStage01ClassCameraState v;
+-    if(!r||!r->reset||r->failed||r->retired||!marvel_stage01_class_camera_read(&r->camera,camera,&v))return false;
++    /* ClassLocalScope.camera_runtime is the actual inner class camera
++     * owner (class_camera.c), NOT its outer runtime wrapper. */
++    MarvelStage01ClassCamera*r=u;MarvelStage01ClassCameraState v;
++    if(!r||!r->reset_complete||r->failed||!marvel_stage01_class_camera_read(r,camera,&v))return false;
+     *w=v.width;*h=v.height;*z=v.zoom;return true;
+ }
+ static void observe_tick_phase(void*u,MarvelSourceBodyFramePhase phase,const MarvelSourceCollisionBodyRef*ref)
+@@ -229,15 +231,17 @@
+     MarvelStage01ClassCollisionSession*o=d?(void*)((char*)d - offsetof(MarvelStage01ClassCollisionSession,bodies)):NULL;
+     if(!o||!scope_live(o)||!o->hero_bound||!enabled||!out||s!=o->scope->proof->room.scene||
+        !o->scope->camera_runtime||!o->scope->owns_camera_runtime||!o->scope->owns_camera_runtime(o->scope->camera_runtime,o->scope))return false;
+-    MarvelStage01ClassCameraRuntime*r=(void*)o->scope->camera_runtime;MarvelStage01ClassCameraState state;
+-    if(!marvel_stage01_class_camera_read(&r->camera,&r->camera.camera,&state))return false;
++    progress(o,260,NULL,NULL);
++    MarvelStage01ClassCamera*r=(void*)o->scope->camera_runtime;MarvelStage01ClassCameraState state;
++    if(r->scope!=o->scope||!marvel_stage01_class_camera_read(r,&r->camera,&state))return false;
++    progress(o,261,&r->camera.obj,r->source);
+     MarvelStage01CameraBoundsOwner b={.registry=&o->scope->registry,.ctx=r,.read_current_size_zoom=class_size};
+     Rect screen;bool permit,force;
+     if(!marvel_stage01_camera_source_bounds(&b,s,&screen,out,&permit,&force))return false;
+     /* GameCamera2d.get_CameraCollisionsEnabled returns true. Exact
+      * BeatEmUpCamera override returns !CameraMovementTakenOver &&
+      * PermitCameraBoundCollisions. ForceReset is NOT a gate here. */
+-    (void)force;*enabled=!state.movement_taken_over&&permit;return true;
++    (void)force;*enabled=!state.movement_taken_over&&permit;progress(o,262,&r->camera.obj,r->source);return true;
+ }
+ static bool actual_hero(MarvelStage01ClassCollisionSession*o,MarvelStage01ClassLocalScope*s,MarvelStage01ClassHeroSession*h,MarvelSourceCollisionBodyRef*out)
+ {

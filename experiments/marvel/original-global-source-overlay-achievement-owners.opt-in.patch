@@ -1,0 +1,103 @@
+diff -ur a/experiments/marvel/marvel_stage01_product_global_services.c b/experiments/marvel/marvel_stage01_product_global_services.c
+--- a/experiments/marvel/marvel_stage01_product_global_services.c	2026-12-23 23:08:57.782215499 -0500
++++ b/experiments/marvel/marvel_stage01_product_global_services.c	2026-12-23 23:08:57.803965441 -0500
+@@ -1,4 +1,6 @@
+ #include "marvel_stage01_product_global_services.h"
++#include "marvel_product_boot_overlays.h"
++#include "marvel_product_achievement_owner.h"
+ #include <string.h>
+ static MarvelCookedBytes key(const char*s){return (MarvelCookedBytes){(const uint8_t*)s,strlen(s)};}
+ static bool fail(MarvelProductGlobalServices*s){if(s)s->failed=true;return false;}
+@@ -88,6 +90,9 @@
+     case MARVEL_GLOBAL_RENDERER_INIT:
+         return marvel_product_frontend_buttons_owns(s->frontend,s->buttons)&&
+             s->ops->owns_renderer_init(s->ops->ctx,s->renderer_prefix,s->renderer_tail,s->buttons);
++    case MARVEL_GLOBAL_CONTEXT_MANAGER_INIT:if(s->overlays)return s->ops->owns_context_manager_init_render_targets(s->ops->ctx,s->context_targets)&&marvel_product_boot_overlays_context_owns(s->overlays,receipt);break;
++    case MARVEL_GLOBAL_DLC_INIT:if(s->overlays)return marvel_product_boot_overlays_dlc_owns(s->overlays,receipt);break;
++    case MARVEL_GLOBAL_VALIDATE_ACHIEVEMENTS:case MARVEL_GLOBAL_ADD_ACHIEVEMENT_ROWS:case MARVEL_GLOBAL_ACHIEVEMENTS_INIT:if(s->achievements)return marvel_product_achievement_owns(s->achievements,v,receipt);break;
+     case MARVEL_GLOBAL_LOC_INIT:return marvel_product_frontend_loc_owns(s->frontend,receipt);
+     case MARVEL_GLOBAL_FONTS:return marvel_product_frontend_fonts_owns(s->frontend,receipt);
+     case MARVEL_GLOBAL_PRELOAD_START:return marvel_source_preload_owns_start(s->preload,receipt);
+@@ -95,8 +100,9 @@
+     case MARVEL_GLOBAL_CHARACTER_MANAGER:return s->data->characters_loaded&&s->character_singleton&&
+         s->ops->owns_character_init(s->ops->ctx,s->character_singleton,s->character_init);
+     case MARVEL_GLOBAL_LOAD_ALL_SAVES:return s->data->save_requested&&s->data->save.live&&receipt==s->data->save.save.id;
+-    default:return s->local&&marvel_product_local_services_supports(v)?marvel_product_local_services_owns(s->local,v,receipt):s->ops->owns_external(s->ops->ctx,v,receipt);
++    default:break;
+     }
++    return s->local&&marvel_product_local_services_supports(v)?marvel_product_local_services_owns(s->local,v,receipt):s->ops->owns_external(s->ops->ctx,v,receipt);
+ }
+ static bool visit(void*u,MarvelSourceGlobalBootStep v,uint64_t*out){
+     MarvelProductGlobalServices*s=u;
+@@ -109,6 +115,11 @@
+            s->ops->renderer_init_tail(s->ops->ctx,&s->renderer_tail)&&s->renderer_tail&&
+            s->ops->owns_renderer_init(s->ops->ctx,s->renderer_prefix,s->renderer_tail,s->buttons);
+         actual=s->renderer_tail;break;
++    case MARVEL_GLOBAL_CONTEXT_MANAGER_INIT:
++        ok=s->overlays?s->ops->context_manager_init_render_targets(s->ops->ctx,&s->context_targets)&&s->context_targets&&marvel_product_boot_overlays_context_init(s->overlays,&actual):s->ops->visit_external(s->ops->ctx,v,&actual);break;
++    case MARVEL_GLOBAL_DLC_INIT:ok=s->overlays?marvel_product_boot_overlays_dlc_init(s->overlays,&actual):s->ops->visit_external(s->ops->ctx,v,&actual);break;
++    case MARVEL_GLOBAL_VALIDATE_ACHIEVEMENTS:case MARVEL_GLOBAL_ADD_ACHIEVEMENT_ROWS:case MARVEL_GLOBAL_ACHIEVEMENTS_INIT:
++        ok=s->achievements?marvel_product_achievement_visit(s->achievements,v,&actual):s->ops->visit_external(s->ops->ctx,v,&actual);break;
+     case MARVEL_GLOBAL_LOC_INIT:ok=marvel_product_frontend_loc_init(s->frontend,&actual);break;
+     case MARVEL_GLOBAL_FONTS:ok=marvel_product_frontend_fonts_init(s->frontend,s->font_specs,s->font_count,s->font_cache,&actual);break;
+     case MARVEL_GLOBAL_PRELOAD_START:
+@@ -165,3 +176,11 @@
+     for(size_t i=0;i<MARVEL_GLOBAL_BOOT_COUNT;i++)if(s->receipt[i])return false;
+     s->local=l;return true;
+ }
++
++bool marvel_product_global_services_bind_source_extras(MarvelProductGlobalServices*s,MarvelProductBootOverlays*b,MarvelProductAchievementOwner*a){
++    if(!live(s)||s->overlays||s->achievements||s->step_live||!s->local||!b||!b->prepared||b->failed||b->globals!=s||b->generation!=s->generation||
++       !a||!a->prepared||a->failed||a->globals!=s||a->local!=s->local||a->epoch!=s->generation||
++       !s->ops->context_manager_init_render_targets||!s->ops->owns_context_manager_init_render_targets)return false;
++    for(size_t i=0;i<MARVEL_GLOBAL_BOOT_COUNT;i++)if(s->receipt[i])return false;
++    s->overlays=b;s->achievements=a;return true;
++}
+diff -ur a/experiments/marvel/marvel_stage01_product_global_services.h b/experiments/marvel/marvel_stage01_product_global_services.h
+--- a/experiments/marvel/marvel_stage01_product_global_services.h	2026-12-23 23:08:57.782323088 -0500
++++ b/experiments/marvel/marvel_stage01_product_global_services.h	2026-12-23 23:08:57.803825184 -0500
+@@ -20,6 +20,8 @@
+     MARVEL_CTOR_RENDERER_CREATE,MARVEL_CTOR_RENDERER_FLAGS,
+     MARVEL_CTOR_PLAYER_TYPES,MARVEL_CTOR_SCENE_TYPES,MARVEL_CTOR_COUNT
+ } MarvelProductCtorStep;
++struct MarvelProductBootOverlays;
++struct MarvelProductAchievementOwner;
+ typedef struct MarvelProductGlobalServicesOps {
+     void *ctx;
+     bool (*owns_epoch)(void*,uint64_t);
+@@ -53,6 +55,10 @@
+     bool (*owns_character_init)(void*,uint64_t actual,uint64_t receipt);
+     bool (*read_boot_branches)(void*,bool*,size_t*);
+     bool (*read_asset_pack_enabled)(void*,bool*);
++    /* Actual native ContextManager.Init prefix two real render targets
++     * and logical viewport. Overlay source owner then does typed menus. */
++    bool (*context_manager_init_render_targets)(void*,uint64_t*);
++    bool (*owns_context_manager_init_render_targets)(void*,uint64_t);
+ } MarvelProductGlobalServicesOps;
+ typedef struct MarvelProductGlobalServices {
+     const MarvelProductGlobalServicesOps *ops;
+@@ -62,13 +68,15 @@
+     MarvelProductFrontendContentOwner *frontend;
+     MarvelSourcePreloadOwner *preload;
+     MarvelProductLocalServices *local;
++    struct MarvelProductBootOverlays *overlays;
++    struct MarvelProductAchievementOwner *achievements;
+     const MarvelFrontendFontManifestSpec *font_specs;
+     size_t font_count,font_cache;
+     MarvelSourceGlobalBootOps boot_ops;
+     MarvelCookedBytes engine,game;
+     uint64_t generation,storage,*serial;
+     uint64_t ctor[MARVEL_CTOR_COUNT],receipt[MARVEL_GLOBAL_BOOT_COUNT],renderer_prefix,renderer_tail,buttons;
+-    uint64_t character_singleton,character_init;
++    uint64_t character_singleton,character_init,context_targets;
+     MarvelProductCtorStep ctor_current;
+     MarvelSourceGlobalBootStep current;
+     SDL_mutex *character_lock;
+@@ -82,6 +90,7 @@
+ /* Actual local source platform owner must be bound before source global
+  * StartInit begins. Remaining external desktop services stay guarded. */
+ bool marvel_product_global_services_bind_local(MarvelProductGlobalServices*,MarvelProductLocalServices*);
++bool marvel_product_global_services_bind_source_extras(MarvelProductGlobalServices*,struct MarvelProductBootOverlays*,struct MarvelProductAchievementOwner*);
+ bool marvel_product_global_services_character_singleton(MarvelProductGlobalServices*);
+ bool marvel_product_global_services_player_singleton(MarvelProductGlobalServices*);
+ /* Source actual global identity serial allocations from concurrent

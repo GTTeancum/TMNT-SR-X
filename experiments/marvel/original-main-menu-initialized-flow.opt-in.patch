@@ -1,0 +1,75 @@
+diff -ur a/experiments/marvel/marvel_stage01_source_frontend_flow.c b/experiments/marvel/marvel_stage01_source_frontend_flow.c
+--- a/experiments/marvel/marvel_stage01_source_frontend_flow.c	2026-12-23 23:08:34.379636887 -0500
++++ b/experiments/marvel/marvel_stage01_source_frontend_flow.c	2026-12-23 23:08:34.405823152 -0500
+@@ -91,6 +91,18 @@
+         !visibility(f,"PressAnyButton",true)||!source_audio(f,"PressAnyButtonMusic",true))return fail(f);
+     return true;
+ }
++bool marvel_frontend_flow_main_bind_initialized(MarvelFrontendFlow*f,MarvelProductMainMenuInit*m)
++{
++    if(!f||f->failed||f->main_items_initialized||f->original_main||!f->ops||!f->players||!f->contexts||
++       !m||!marvel_product_main_menu_init_owns(m)||!f->ops->ensure_menu_music)return fail(f);
++    f->original_main=m;f->current=(MarvelNYNativeCurrentContext){MARVEL_NY_NATIVE_MAIN_MENU,m->context};f->tree=m->tree;
++    f->main_selection=m->main_selection->id;f->story_selection=m->story_selection->id;f->main_state=MARVEL_MAIN_TITLE;
++    f->main_items_initialized=true;
++    /* Real source MainMenu.StateTitleScreen entry (source Reset already
++     * positioned title and alpha); source provider owns exact CurrentMusicName
++     * comparison. Source occurrence proof mandatory for live product. */
++    return (f->audio_source_occurrence_required&&current(f,MARVEL_NY_NATIVE_MAIN_MENU)&&source_audio(f,"PressAnyButtonMusic",true))||fail(f);
++}
+ static bool go_main(MarvelFrontendFlow *f)
+ {
+     if(!f->ops->request_main_fade||!f->ops->read_main_fade_state||
+@@ -157,6 +169,7 @@
+     }
+     if(f->main_state==MARVEL_MAIN_FADE_TO_SECTION)return fade_main(f,dt)||fail(f);
+     if(f->main_state!=MARVEL_MAIN_TITLE)return fail(f);
++    if(f->original_main){bool allow=false;if(!marvel_product_main_menu_title_visual_tick(f->original_main,dt,&allow))return fail(f);if(!allow)return true;}
+     MarvelFrontendTitlePress r={0};
+     if(!f->ops->read_title_press(f->ops->ctx,f->current.actual_context,visit,&r)||r.visit!=visit)return fail(f);
+     if(!r.pressed)return true;
+@@ -168,6 +181,7 @@
+         !f->ops->add_actual_title_player||!f->ops->set_title_controller||
+         !f->ops->add_actual_title_player(f->ops->ctx,visit,player_id,controller,save,&p)||!p||
+         !f->ops->set_title_controller(f->ops->ctx,f->current.actual_context,p))return fail(f);
++    if(f->original_main&&!marvel_product_main_menu_title_press_visual(f->original_main))return fail(f);
+     f->participant=p->id;f->controller=controller;f->save=save;f->main_state=MARVEL_MAIN_WAIT_SAVE;
+     if(!source_audio(f,"PressAnyButtonSound",false))return fail(f);
+     return true;
+@@ -180,6 +194,7 @@
+     if(story&&(!f->ops->read_host_save(f->ops->ctx,f->save,&progress,&last)))return false;
+     unsigned next=y>0?(*i+max-1)%max:(*i+1)%max;
+     if(story&&!progress&&next==0)next=1;
++    if(!story&&f->original_main&&next==4)next=y>0?3:5;
+     if(next==*i)return true;
+     *i=next;
+     return f->ops->set_selection(f->ops->ctx,story?f->story_selection:f->main_selection,next)&&
+diff -ur a/experiments/marvel/marvel_stage01_source_frontend_flow.h b/experiments/marvel/marvel_stage01_source_frontend_flow.h
+--- a/experiments/marvel/marvel_stage01_source_frontend_flow.h	2026-12-23 23:08:34.380985172 -0500
++++ b/experiments/marvel/marvel_stage01_source_frontend_flow.h	2026-12-23 23:08:34.405685308 -0500
+@@ -1,6 +1,7 @@
+ #ifndef MARVEL_STAGE01_SOURCE_FRONTEND_FLOW_H
+ #define MARVEL_STAGE01_SOURCE_FRONTEND_FLOW_H
+ #include "marvel_stage01_native_menu_owner.h"
++#include "marvel_product_main_menu_init.h"
+ #include "marvel_stage01_source_menu.h"
+ #include "marvel_ny_native_context_owner.h"
+ #include "marvel_stage_data_catalog_owner.h"
+@@ -85,6 +86,7 @@
+     const MarvelSourceMenuCatalog *menu;
+     const MarvelSourceMenuInputOps *input;
+     MarvelNativeMenuTree *tree;
++    MarvelProductMainMenuInit *original_main;
+     MarvelNYNativeCurrentContext current;
+     MarvelFrontendMainState main_state;
+     uint64_t participant,controller,save,visit,popup;
+@@ -107,6 +109,9 @@
+ /* Registers one actual entered source MainMenu tree. The context registry
+  * and source tree lifetimes are owned by product, not fabricated here. */
+ bool marvel_frontend_flow_main_enter(MarvelFrontendFlow *,uint64_t context,MarvelNativeMenuTree *);
++/* Production original Init/Reset already created all dynamic items.
++ * Source title entry owns actual music occurrence and no duplicate Add. */
++bool marvel_frontend_flow_main_bind_initialized(MarvelFrontendFlow*,MarvelProductMainMenuInit*);
+ bool marvel_frontend_flow_title_tick(MarvelFrontendFlow *,uint64_t visit,float dt);
+ bool marvel_frontend_flow_main_tick(MarvelFrontendFlow *,uint64_t visit,float dt);
+ /* Actual native black-frame source MissionSelect Init/Reset + dynamic map

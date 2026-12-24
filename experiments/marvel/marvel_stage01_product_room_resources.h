@@ -7,11 +7,13 @@
 #include "marvel_stage01_instanced_pool_runtime.h"
 #include "marvel_stage01_actor_particle_sources.h"
 #include "marvel_stage01_newspaper_product_owner.h"
+#include "marvel_stage01_product_stage_context.h"
 /* All pointers are stable lifetime-owned production source providers.
  * Resource services are actually installed before native source shells.
  * This does NOT initialize a second CLASS_PROOF Scene or select players. */
 typedef struct MarvelStage01ProductRoomResources {
     MarvelStage01ProductRoomSession *session;
+    MarvelStage01ProductStageContextOwner *stage_context;
     MarvelStage01ProductRuntimeAuthority *authority;
     MarvelStage01SourceRegistry *registry;
     MarvelStage01SourceRegistryRow *registry_rows;size_t registry_capacity;

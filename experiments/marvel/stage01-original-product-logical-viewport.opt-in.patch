@@ -1,0 +1,85 @@
+--- a/source/game.c
++++ b/source/game.c
+@@ -5785,10 +5785,20 @@
+     if(!f||!productOriginalDrawContext(top,launch,nativeLevel,scene)||
+        !isfinite(f->viewX)||!isfinite(f->viewY)||!isfinite(f->centerX)||!isfinite(f->centerY)||
+        !isfinite(scene->shakeOffsetX)||!isfinite(scene->shakeOffsetY)||
+-       f->centerX!=scene->camera->x+CAMERA_FRAME_W/2.f||
+-       f->centerY!=scene->camera->y+CAMERA_FRAME_H/2.f||
++       f->source_width!=480||f->source_height!=270||f->source_zoom!=1.f||
++       f->viewX!=scene->camera->x||f->viewY!=scene->camera->y||
++       f->centerX!=scene->camera->x+240.f||f->centerY!=scene->camera->y+135.f||
++       !f->verify_original_camera_frame||
++       !f->verify_original_camera_frame(f->ctx,launch,scene,top,f->viewX,f->viewY,f->centerX,f->centerY,
++          f->source_width,f->source_height,f->source_zoom)||
+        !f->collect_original_other_actor||!f->verify_original_draw_actors||!f->draw_original_overlays)
+         return false;
++#ifdef TMNX_XBOX
++    if(!top->frameBuf.colorBuf||!top->depth||top->frameBuf.width!=480||top->frameBuf.height!=270||
++       top->logicalW!=480||top->logicalH!=270)return false;
++#else
++    return false; /* no stock viewport or unverified target substitution */
++#endif
+     Stage* st=&gStages[0];
+     /* No stock frontend/input/session loop here. Actual source provider has
+      * already ticked, projected the view, and retained original draw owners. */
+@@ -5813,8 +5823,9 @@
+     float drawX=f->viewX-scene->shakeOffsetX,drawY=f->viewY-scene->shakeOffsetY;
+     memcpy(st->backgroundColor,scene->backgroundOverlay.output,4);
+     memcpy(st->foregroundColor,scene->foregroundOverlay.output,4);
+-    stageDraw(st,drawX,drawY,f->centerX,f->centerY,gActors,(int)count);
+-    bool overlays=f->draw_original_overlays(f->ctx,launch,scene,drawX,drawY);
++    bool world=stageDrawOriginalViewportCentered(st,drawX,drawY,f->centerX,f->centerY,
++        f->source_width,f->source_height,gActors,(int)count);
++    bool overlays=world&&f->draw_original_overlays(f->ctx,launch,scene,drawX,drawY);
+     C3D_FrameEnd(0);
+     return overlays&&productOriginalDrawContext(top,launch,nativeLevel,scene);
+ }
+--- a/source/viewers.h
++++ b/source/viewers.h
+@@ -156,6 +156,12 @@
+ typedef struct {
+     void* ctx;
+     float viewX,viewY,centerX,centerY;
++    /* Actual original logical source camera viewport and current source
++     * renderer witness. The product cannot use stock 400x240 geometry. */
++    unsigned source_width,source_height;
++    float source_zoom;
++    bool (*verify_original_camera_frame)(void*,const GameRunProductLaunchView*,const struct Scene*,const C3D_RenderTarget*,
++        float viewX,float viewY,float centerX,float centerY,unsigned width,unsigned height,float zoom);
+     /* Mandatory source class collector: explicit zero rows for genuinely
+      * nonvisual active objects, exact native rows for original actor types.
+      * Never call a stock Enemy/Pickup/Spawner cast for source-owned actors. */
+--- a/source/stage.c
++++ b/source/stage.c
+@@ -1378,11 +1378,16 @@
+ 
+ /* Exact actual source Stage draw at source logical viewport; does not
+  * mutate camera, source fader, original placement or stock default. */
+-bool stageDrawOriginalViewport(Stage*st,float x,float y,unsigned w,unsigned h,const StageActor*actors,int count)
++bool stageDrawOriginalViewportCentered(Stage*st,float x,float y,float centerX,float centerY,unsigned w,unsigned h,const StageActor*actors,int count)
+ {
+     if(!st||!st->hdr||!st->marvelOriginalSourceCount||sourceViewport||w!=480||h!=270||
+-       !isfinite(x)||!isfinite(y)||count<0||(count&&!actors))return false;
++       !isfinite(x)||!isfinite(y)||!isfinite(centerX)||!isfinite(centerY)||count<0||(count&&!actors))return false;
++    /* Preserve preexisting native viewport rather than modifying stock
++     * mode; actual source camera shake changes draw origin only. */
++    const int oldW=screenW,oldH=screenH;
+     sourceViewport=true;screenW=(int)w;screenH=(int)h;
+-    stageDraw(st,x,y,x+(float)w*.5f,y+(float)h*.5f,actors,count);
+-    screenW=400;screenH=240;sourceViewport=false;return true;
++    stageDraw(st,x,y,centerX,centerY,actors,count);
++    screenW=oldW;screenH=oldH;sourceViewport=false;return true;
+ }
++bool stageDrawOriginalViewport(Stage*st,float x,float y,unsigned w,unsigned h,const StageActor*actors,int count)
++{return stageDrawOriginalViewportCentered(st,x,y,x+(float)w*.5f,y+(float)h*.5f,w,h,actors,count);}
+--- a/source/stage.h
++++ b/source/stage.h
+@@ -205,6 +205,7 @@
+                int actorCount);
+ /* Source-only current camera logical viewport; normal stageDraw unchanged. */
+ bool stageDrawOriginalViewport(Stage*,float x,float y,unsigned width,unsigned height,const StageActor*,int count);
++bool stageDrawOriginalViewportCentered(Stage*,float drawX,float drawY,float centerX,float centerY,unsigned width,unsigned height,const StageActor*,int count);
+ #define TMNX_MARVEL_SOURCE_VIEWPORT 1
+ // How far a frame reaches from its origin along X, either way (flipped or not), or in any direction (turned): its
+ // pieces are all within its rectangle (every set's are, pack_anims.py's trimming)

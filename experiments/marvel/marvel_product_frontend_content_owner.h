@@ -61,6 +61,10 @@ typedef struct MarvelProductAnimatorRecord {
  const MarvelRetainedAnimAsset *asset;
  MarvelProductAnimatorSource source;
  uint8_t *owned_key;
+ /* Established only by the complete original Animator2dData.Init name
+  * table verification. Exact native parse incarnation is immutable. */
+ uint64_t metadata_parse,metadata_artifact,metadata_lease;
+ const void *metadata_hdr,*metadata_anims;
  bool live;
 } MarvelProductAnimatorRecord;
 typedef struct MarvelProductFrontendLeaseRecord {
@@ -113,6 +117,10 @@ bool marvel_product_frontend_anim_release(void*,const MarvelFrontendAnimLease*);
  * source global/content manager route; no source class/pool readiness. */
 const MarvelRetainedAnimAsset *marvel_product_frontend_anim_require_paged_metadata(MarvelProductFrontendContentOwner*,MarvelCookedBytes);
 bool marvel_product_frontend_anim_owns_metadata(MarvelProductFrontendContentOwner*,MarvelCookedBytes,const MarvelRetainedAnimAsset*);
+/* Same qualified metadata incarnation for repeated original body property
+ * reads. Still verifies actual source ownership and every actual native
+ * present sheet; not an alternative initial name-index qualification. */
+bool marvel_product_frontend_anim_owns_metadata_identity(MarvelProductFrontendContentOwner*,MarvelCookedBytes,const MarvelRetainedAnimAsset*);
 const MarvelRetainedAnimAsset *marvel_product_frontend_anim_require_strict(MarvelProductFrontendContentOwner*,MarvelCookedBytes,uint64_t completed_frame);
 bool marvel_product_frontend_retire_context(MarvelProductFrontendContentOwner*,const MarvelProductContentContext*,uint64_t completed_frame);
 bool marvel_product_frontend_trim_completed(MarvelProductFrontendContentOwner*,uint64_t completed_frame);

@@ -334,7 +334,8 @@ bool marvel_level01_verify_live_draw_actors(void*ctx,const GameRunProductLaunchV
     }
     for(size_t i=0;i<b->basics->count;i++){
         const BasicAnim*a=b->bindings[i].body;
-        if(!a||!a->marvelVisualBound||a->marvelVisualFault||animatorMarvelMessageFault(&a->anim))return false;
+        if(!a||!b->bindings[i].source_init||!b->bindings[i].source_reset||!b->bindings[i].source_postreset||
+           !a->marvelVisualBound||a->marvelVisualFault||animatorMarvelMessageFault(&a->anim))return false;
         if(a->obj.active&&a->anim.visible&&(a->alpha>0||a->data->hasShadow)){
             bool drawn=false;for(size_t k=0;k<count;k++)if(draw[k].marvelActualObject==&a->obj)drawn=true;
             if(!drawn)return false;
@@ -349,21 +350,23 @@ void marvel_level01_retire_live_draw_bridge(MarvelLevel01LiveDrawBridge*b)
     b->finished=false;b->prepared=false;b->room=NULL;
 }
 
-static bool product_current(MarvelLevel01LiveBasicBinding*x,MarvelStage01RoomOwner*p,const BasicAnim*body)
+static bool product_member(MarvelLevel01LiveBasicBinding*x,const MarvelStage01RoomOwner*p,const BasicAnim*body)
 {
     MarvelLevel01LiveDrawBridge*b=x?x->bridge:NULL;
     const MarvelStage01SourceRegistryRow*r=NULL;MarvelCommonContext c;
-    return b&&p==b->room&&p->phase==MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED&&!p->failed&&b->finished&&
+    return b&&p==b->room&&p->phase>=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED&&p->phase<=MARVEL_STAGE01_ROOM_PUBLISHED&&!p->failed&&b->finished&&
        x->shell_constructed&&body==x->body&&b->source_registry&&b->source_registry->room==p&&
        !b->source_registry->class_proof&&b->source_common&&b->source_common->room==p&&!b->source_common->class_local_scene&&
        !b->source_common->class_only&&marvel_stage01_product_common_read_context(b->source_common,&c)&&
-       c.active_scene==p->scene&&c.room_generation==p->room_generation&&gContextLoading&&
+       c.active_scene==p->scene&&c.room_generation==p->room_generation&&
        marvel_stage01_source_registry_find_body(b->source_registry,&body->obj,&r)&&r&&!r->texture&&!r->external&&!r->pooled&&!r->pending&&
        r->native_row==x->exact_native_row&&r->source==b->placed->catalog->objects+x->source->source_ordinal&&
        r->member_id==p->storage.receipts[x->emitted].actor_id&&live_message_actor(x,p->scene,body,&body->anim)&&
        verify_body(b,body,x->source,x->body_view.native_view)&&body->marvelVisualBound&&!body->marvelVisualFault&&
        !animatorMarvelMessageFault(&body->anim);
 }
+static bool product_current(MarvelLevel01LiveBasicBinding*x,MarvelStage01RoomOwner*p,const BasicAnim*body)
+{return p&&p->phase==MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED&&gContextLoading&&product_member(x,p,body);}
 static bool product_init_links(void*u,BasicAnim*b,Scene*s,bool changed)
 {
     MarvelLevel01LiveBasicBinding*x=u;
@@ -393,7 +396,7 @@ bool marvel_level01_live_basic_visit(void*u,MarvelStage01RoomOwner*p,SceneObject
 #else
         return false; /* production needs the original source logical invalidation route */
 #endif
-        x->source_init=true;break;
+        x->source_init=true;x->source_has_focus=true;break;
     case MARVEL_BASIC_SOURCE_RESET:
         if(!x->source_init||x->source_reset||!a->initialized||!a->vt||!a->vt->reset||
            !b->services.owns_actual_source_rng||!b->services.owns_actual_source_rng(b->services.ctx,p->scene))return false;
@@ -401,7 +404,7 @@ bool marvel_level01_live_basic_visit(void*u,MarvelStage01RoomOwner*p,SceneObject
         if(!b->services.owns_actual_source_rng(b->services.ctx,p->scene)||body->anim.anim!=x->source->clip||
            a->active!=a->startActive||body->anim.visible!=(a->startActive&&body->data->startVisible)||
            a->pos.x!=a->initialPos.x||a->pos.y!=a->initialPos.y||a->pos.z!=a->initialPos.z)return false;
-        x->source_reset=true;break;
+        x->source_reset=true;x->source_has_focus=true;break;
     case MARVEL_BASIC_SOURCE_POSTRESET:
         if(!x->source_reset||x->source_postreset)return false;
         /* Concrete source Basic/BasicShadow inherit literal empty PostReset. */
@@ -429,6 +432,35 @@ bool marvel_level01_live_basic_verify_visit(void*u,const MarvelStage01RoomOwner*
     case MARVEL_BASIC_SOURCE_RESET:return x->source_reset;
     case MARVEL_BASIC_SOURCE_POSTRESET:return x->source_postreset;
     case MARVEL_BASIC_SOURCE_VISIBILITY:return x->source_visibility;
+    default:return false;
+    }
+}
+
+bool marvel_level01_live_basic_focus(void*u,MarvelStage01RoomOwner*p,SceneObject*a,MarvelLevel01SourceFocusVisit v)
+{
+    MarvelLevel01LiveDrawBridge*b=u;BasicAnim*body=a&&a->kind==OBJ_BASICANIM?(BasicAnim*)a:NULL;
+    MarvelLevel01LiveBasicBinding*x=b&&body?by_body(b,body):NULL;
+    if(!product_member(x,p,body)||!x->source_postreset||!b->services.owns_actual_basic_focus||
+       !b->services.owns_actual_basic_focus(b->services.ctx,p,body,v))return false;
+    /* Original Basic concrete classes inherit ParisObject.LoseFocus,
+     * GameObject2d.RegainFocus, ParisObject.PostRegainFocus literal ret. */
+    switch(v){
+    case MARVEL_SOURCE_FOCUS_LOSE:x->source_has_focus=false;x->source_lose_focus++;break;
+    case MARVEL_SOURCE_FOCUS_REGAIN:x->source_has_focus=true;x->source_just_regained_focus=true;x->source_regain_focus++;break;
+    case MARVEL_SOURCE_FOCUS_POST_REGAIN:if(!x->source_has_focus||!x->source_just_regained_focus||x->source_post_regain_focus>=x->source_regain_focus)return false;x->source_post_regain_focus++;break;
+    default:return false;
+    }
+    return product_member(x,p,body);
+}
+bool marvel_level01_live_basic_verify_focus(void*u,const MarvelStage01RoomOwner*p,const SceneObject*a,MarvelLevel01SourceFocusVisit v)
+{
+    MarvelLevel01LiveDrawBridge*b=u;const BasicAnim*body=a&&a->kind==OBJ_BASICANIM?(const BasicAnim*)a:NULL;
+    MarvelLevel01LiveBasicBinding*x=b&&body?by_body(b,body):NULL;
+    if(!product_member(x,p,body)||!x->source_postreset)return false;
+    switch(v){
+    case MARVEL_SOURCE_FOCUS_LOSE:return !x->source_has_focus&&x->source_lose_focus;
+    case MARVEL_SOURCE_FOCUS_REGAIN:return x->source_has_focus&&x->source_just_regained_focus&&x->source_regain_focus;
+    case MARVEL_SOURCE_FOCUS_POST_REGAIN:return x->source_has_focus&&x->source_just_regained_focus&&x->source_post_regain_focus==x->source_regain_focus;
     default:return false;
     }
 }

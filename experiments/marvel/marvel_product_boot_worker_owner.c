@@ -19,7 +19,7 @@ static bool enter(void*u,const MarvelSourcePreloadWorker*q,bool type2){
  if(ok){
     /* Original on actual single CPU source SetThreadType(2) returns
      * at IL0140 without changing affinity. Retain the true visit count. */
-    for(size_t j=0;j<MARVEL_PRELOAD_ROLE_COUNT;j++)if(w->row[j].registered&&w->row[j].thread==q->native_thread)ok=false;
+    for(size_t j=0;j<MARVEL_PRELOAD_ROLE_COUNT;j++)if(w->row[j].registered&&w->row[j].thread==q->native_thread&&!SDL_AtomicGet((SDL_atomic_t*)&w->row[j].worker->finished))ok=false;
     if(ok)*r=(MarvelProductBootWorkerRow){q,q->id,q->native_thread,type2,true};
  }
  return SDL_UnlockMutex(w->registry)==0&&ok;

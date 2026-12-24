@@ -14,7 +14,8 @@ typedef struct {
     atomic_uint chance_bits,cooldown_bits; /* audio worker settings publication */
     int32_t parameter_slot;
     uint32_t state; /* actual native logical source instance state */
-    bool initialized,settings_written,is_music,is_vo,is_loop,physical_requested;
+    float cooldown_timer;
+    bool initialized,settings_written,is_music,is_vo,is_loop,physical_requested,play_called_this_update;
 } MarvelOriginalAudioSourceInstance;
 typedef struct {
     MarvelOriginalAudioSourceParameter source;
@@ -54,7 +55,7 @@ struct MarvelOriginalAudioInitOwner {
      * read the currently appended SFX prefix. Publish only completed
      * individual native logical source instances, not whole-catalog
      * presence, and keep the shared physical endpoint distinct. */
-    atomic_uint published_events,published_sfx,published_music,endpoint_ready,manager_ready,failed_ready;
+    atomic_uint published_events,published_sfx,published_music,endpoint_ready,source_initialized,manager_ready,failed_ready,game_active;
     bool prepared,initializing,initialized,failed;
 };
 /* Source AudioManagerBase ctor. Caller allocates stable actual native
@@ -79,5 +80,17 @@ bool marvel_original_audio_init_is_playing(MarvelOriginalAudioInitOwner*,int32_t
 /* Actual source playback occurrence after a real native event start.
  * Must be called by source Play/OnPlay owner, not a metadata preflight. */
 bool marvel_original_audio_init_mark_actual_playback(MarvelOriginalAudioInitOwner*,size_t source_ordinal,int32_t native_handle);
+/* Original AudioManagerBase.Tick before the manager is initialized may
+ * visit the currently published source list. Stop callback must perform
+ * actual source allowfadeout, not clear the carrier. Main thread only. */
+bool marvel_original_audio_init_read_manager(void*,bool*,bool*);
+bool marvel_original_audio_init_write_game_active(void*,bool);
+bool marvel_original_audio_init_tick_instances(MarvelOriginalAudioInitOwner*,float,bool,void*,bool(*)(void*,const MarvelOriginalAudioSourceInstance*));
+bool marvel_original_audio_init_note_loop_play(MarvelOriginalAudioInitOwner*,size_t);
+/* Direct same-endpoint native state reader for the source playback
+ * callback. It uses physical voice/queue state, not source duration.
+ * Scope caller must own actual event/Message25/OnPlay occurrence. */
+bool marvel_original_audio_init_read_frontend_playback(void*,const MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioSourceInstance*,uint32_t*);
+bool marvel_original_audio_init_mark_frontend_event(MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioEvent*);
 bool marvel_original_audio_init_global(MarvelOriginalAudioInitOwner*,MarvelCookedBytes,float);
 #endif

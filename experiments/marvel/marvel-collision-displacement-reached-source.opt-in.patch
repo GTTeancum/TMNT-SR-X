@@ -1,0 +1,122 @@
+--- a/experiments/marvel/marvel_stage01_native_common_actor.c
++++ b/experiments/marvel/marvel_stage01_native_common_actor.c
+@@ -182,19 +182,27 @@
+ }
+ static Vec3 multiply3(Vec3 a,Vec3 b,float factor)
+ {return (Vec3){(a.x*factor)*b.x,(a.y*factor)*b.y,(a.z*factor)*b.z};}
+-bool marvel_stage01_common_actor_tick_body_displacement(MarvelStage01NativeCommonActor*a,float dt,bool moved_by_tick)
++bool marvel_stage01_common_actor_tick_body_displacement_diagnostic(MarvelStage01NativeCommonActor*a,float dt,bool moved_by_tick,unsigned*stage)
+ {
++    if(stage)*stage=1;
+     if(!marvel_stage01_common_actor_is_live(a)||!a->body_present||!isfinite(dt)||dt<0)return false;
+     Character*c=a->character;
+-    if(!c->bodyEnabled)return true;
++    if(!c->bodyEnabled){if(stage)*stage=8;return true;}
++    if(stage)*stage=2;
+     bool replicate;
+     if(!read_bool(a,MARVEL_COMMON_CAN_REPLICATE,&replicate)||replicate)return false; /* exact local source scope */
+-    if(!finite3(a->body_position)||!finite3(c->speed)||!finite3(c->accel)||!finite3(c->maxSpeed)||
+-       !finite3(a->accel_factor)||!finite3(a->max_speed_factor)||!isfinite(a->displacement_factor))return false;
++    if(stage)*stage=3;
++    if(!finite3(a->body_position))return false;
+     if(moved_by_tick){c->previousPos=a->body_position;a->body_intermediate=a->body_position;}
+     c->col.type=0;c->col.correction=zero;c->pushedAgainst=NULL;a->body_pushed_against=(MarvelSourceCollisionBodyRef){0};
+     a->body_was_inside_pit=c->col.insidePit;c->col.insidePit=false;
+     if(c->displacementEnabled){
++        if(stage)*stage=4;
++        /* Original Vector3Displacement.Tick immediately returns when
++         * Enabled=false, before reading velocity/acceleration/max/factors.
++         * Require actual finite reached operands, not unread disabled state. */
++        if(!finite3(c->speed)||!finite3(c->accel)||!finite3(c->maxSpeed)||!finite3(a->accel_factor)||
++           !finite3(a->max_speed_factor)||!isfinite(a->displacement_factor))return false;
+         Vec3 acc=multiply3(c->accel,a->accel_factor,a->displacement_factor);
+         Vec3 dec=multiply3(c->hasOverrideDecel?c->overrideDecel:c->accel,a->accel_factor,a->displacement_factor);
+         c->speed=(Vec3){
+@@ -205,19 +213,25 @@
+             Vec3 step={c->speed.x*dt,c->speed.y*dt,c->speed.z*dt};
+             Vec3 d=multiply3(step,a->max_speed_factor,a->displacement_factor);
+             Vec3 p={a->body_position.x+d.x,a->body_position.y+d.y,a->body_position.z+d.z};
++            if(stage)*stage=5;
+             if(!marvel_stage01_common_actor_set_body_position(a,p))return false;
+             a->body_invalid_quadrant=true;
+         }
+     }
++    if(stage)*stage=6;
+     if(c->affectedByPassiveSpeed&&(c->passiveSpeed.x||c->passiveSpeed.y||c->passiveSpeed.z)){
+         Vec3 p={a->body_position.x+c->passiveSpeed.x*dt,a->body_position.y+c->passiveSpeed.y*dt,
+             a->body_position.z+c->passiveSpeed.z*dt};
+         if(!marvel_stage01_common_actor_set_body_position(a,p))return false;
+         a->body_invalid_quadrant=true;c->passiveSpeed=zero;
+     }
++    if(stage)*stage=7;
+     if(a->gravity_modified){a->accel_factor=a->previous_gravity_accel_factor;a->max_speed_factor=a->previous_gravity_max_factor;a->gravity_modified=false;}
+-    c->colIsStill=false;return true;
++    c->colIsStill=false;if(stage)*stage=8;return true;
+ }
++bool marvel_stage01_common_actor_tick_body_displacement(MarvelStage01NativeCommonActor*a,float dt,bool moved_by_tick)
++{return marvel_stage01_common_actor_tick_body_displacement_diagnostic(a,dt,moved_by_tick,NULL);}
++
+ bool marvel_stage01_common_actor_set_camera_follow_position(MarvelStage01NativeCommonActor*a,const Vec3*p)
+ {
+     if(!marvel_stage01_common_actor_is_live(a)||(p&&!finite3(*p)))return false;
+--- a/experiments/marvel/marvel_stage01_native_common_actor.h
++++ b/experiments/marvel/marvel_stage01_native_common_actor.h
+@@ -173,6 +173,8 @@
+  * subsequent ordered camera/playfield/body collision phase before
+  * Actor2d.PostTick. This never invokes stock charCollide. */
+ float marvel_source_displacement_update_speed(float dt,float speed,float acceleration,float deceleration,float maximum);
++/* Readback-only reached source subphase; original behavior identical. */
++bool marvel_stage01_common_actor_tick_body_displacement_diagnostic(MarvelStage01NativeCommonActor*,float,bool,unsigned*);
+ bool marvel_stage01_common_actor_tick_body_displacement(MarvelStage01NativeCommonActor *,float dt,bool actual_is_moved_by_tick);
+ /* Source GameObject2d nullable CameraFollowPosition backing, actual
+  * original setter only. No synthesized camera target or source pad. */
+--- a/experiments/marvel/marvel_source_collision_frame.c
++++ b/experiments/marvel/marvel_source_collision_frame.c
+@@ -17,9 +17,10 @@
+         }
+         MarvelStage01NativeCommonActor*a=actor->common;
+         switch(phase){
+-        case MARVEL_SOURCE_BODY_DISPLACE:
+-            if(!marvel_stage01_common_actor_tick_body_displacement(a,dt,a->body_is_moved_by_tick))return false;
+-            break;
++        case MARVEL_SOURCE_BODY_DISPLACE:{
++            unsigned sub=0;bool ok=marvel_stage01_common_actor_tick_body_displacement_diagnostic(a,dt,a->body_is_moved_by_tick,&sub);
++            if(o->observe_body_subphase)o->observe_body_subphase(o->ctx,phase,&ref,sub,ok);
++            if(!ok)return false;break;}
+         case MARVEL_SOURCE_BODY_CAMERA:
+             if(!camera||!marvel_stage01_common_actor_camera_collide(a,*camera))return false;
+             break;
+--- a/experiments/marvel/marvel_source_collision_frame.h
++++ b/experiments/marvel/marvel_source_collision_frame.h
+@@ -31,6 +31,7 @@
+     MarvelSourceBodyCollisionStats *body_stats;
+     /* Readback-only reached original body phase; never gate/mutate. */
+     void (*observe_body_phase)(void*,MarvelSourceBodyFramePhase,const MarvelSourceCollisionBodyRef*);
++    void (*observe_body_subphase)(void*,MarvelSourceBodyFramePhase,const MarvelSourceCollisionBodyRef*,unsigned,bool);
+ } MarvelSourceCollisionFrameOps;
+ /* Original CollisionManager.Reset, after actual Playfield.Reset and
+  * DamageDisplay.Reset. Clears source body/list/timing state and, outside
+--- a/experiments/marvel/marvel_stage01_class_collision_session.c
++++ b/experiments/marvel/marvel_stage01_class_collision_session.c
+@@ -217,6 +217,12 @@
+     MarvelStage01ClassCollisionSession*o=d?(void*)((char*)d - offsetof(MarvelStage01ClassCollisionSession,bodies)):NULL;
+     if(o&&ref)progress(o,200u+(uint32_t)phase,ref->object,NULL);
+ }
++static void observe_subphase(void*u,MarvelSourceBodyFramePhase phase,const MarvelSourceCollisionBodyRef*ref,unsigned sub,bool ok)
++{
++    MarvelStage01CollisionDomain*d=u;
++    MarvelStage01ClassCollisionSession*o=d?(void*)((char*)d - offsetof(MarvelStage01ClassCollisionSession,bodies)):NULL;
++    if(o&&ref&&phase==MARVEL_SOURCE_BODY_DISPLACE)progress(o,(ok?240u:220u)+sub,ref->object,NULL);
++}
+ static bool tick_camera(void*u,const Scene*s,bool*enabled,Rect*out)
+ {
+     MarvelStage01CollisionDomain*d=u;
+@@ -262,7 +268,7 @@
+     for(size_t i=0;i<l->count;i++)if(l->rows[i].physical==ref.object&&l->rows[i].lifetime==ref.allocation&&!l->rows[i].texture&&l->rows[i].room_generation==s->proof->room.room_generation)++logical;
+     if(logical!=1||l->count!=o->logical_pending+1u)return fail(o);
+     o->attached_hero=h;o->attached_ref=ref;o->hero_bound=true;
+-    o->frame.current_camera_bounds=tick_camera;o->frame.observe_body_phase=observe_tick_phase;
++    o->frame.current_camera_bounds=tick_camera;o->frame.observe_body_phase=observe_tick_phase;o->frame.observe_body_subphase=observe_subphase;
+     /* Explicit diagnostic positive dt operand for single original method
+      * call; not claim original Context clock/whole source world Tick. */
+     o->scoped_tick_dt=1.0f/60.0f;

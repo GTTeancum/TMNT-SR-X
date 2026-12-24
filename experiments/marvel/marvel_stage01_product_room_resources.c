@@ -74,21 +74,23 @@ static bool visual(void*u,MarvelStage01RoomOwner*r,size_t i,const LvlObject*row,
 static bool draw(void*u,MarvelStage01RoomOwner*r)
 {MarvelStage01ProductRoomResources*o=u;return actual(o,r)&&o->prepared&&marvel_level01_finish_live_draw(o->draw,r);}
 static bool cinematic(void*u,MarvelStage01ProductCinematicOwner*c,MarvelStage01RoomOwner*r)
-{MarvelStage01ProductRoomResources*o=u;return actual(o,r)&&o->prepared&&c==o->cinematics&&o->prepare_cinematic_backing(o->context_ctx,c,r);}
+{MarvelStage01ProductRoomResources*o=u;return actual(o,r)&&o->prepared&&c==o->cinematics&&marvel_stage01_product_stage_attach_room(o->stage_context,r)&&o->prepare_cinematic_backing(o->context_ctx,c,r);}
+static bool finish_stage(void*u,MarvelStage01RoomOwner*r)
+{MarvelStage01ProductRoomResources*o=u;return actual(o,r)&&o->prepared&&marvel_stage01_product_stage_finish_scene(o->stage_context,r);}
 static bool publish(void*u,MarvelStage01RoomOwner*r)
-{MarvelStage01ProductRoomResources*o=u;return actual(o,r)&&o->prepared&&o->publish_context(o->context_ctx,r);}
+{MarvelStage01ProductRoomResources*o=u;return actual(o,r)&&o->prepared&&o->stage_context->focused&&o->publish_context(o->context_ctx,r);}
 static void revoke(void*u,MarvelStage01RoomOwner*r)
 {MarvelStage01ProductRoomResources*o=u;if(o&&o->session&&r==&o->session->room)o->revoke_context(o->context_ctx,r);}
 bool marvel_stage01_product_room_resources_configure(MarvelStage01ProductRoomResources*o)
 {
-    if(!o||o->configured||!o->session||!o->authority||!o->registry||!o->registry_rows||o->registry_capacity<432||
+    if(!o||o->configured||!o->session||!o->stage_context||!o->stage_context->prepared||o->stage_context->session!=o->session||!o->authority||!o->registry||!o->registry_rows||o->registry_capacity<432||
        !o->eager||!o->remaining||!o->camera||!o->cinematics||!o->cinematic_bus||!o->visuals||!o->draw||!o->textures||
        !o->actor_particles||!o->dumpster||!o->cube||!o->newspaper||!o->guid||!o->instances||!o->instance_rows||!o->frame_rows||
        o->frame_capacity<432||!o->remaining_hooks||!o->enemy_reset||!o->class_context||!o->instance_hooks||!o->camera_base||!o->camera_hooks||
        !o->collision_source||!o->collision_hooks||!o->wave_source||!o->frame_source||!o->asset_ctx||!o->owns_asset||!o->overlay_ctx||!o->owns_overlay||
        !o->context_ctx||!o->read_scene_identity||!o->attach_actual_source_rng||!o->prepare_cinematic_backing||!o->publish_context||!o->revoke_context||!o->serial)return false;
     o->services=(MarvelStage01ProductRoomSessionServices){.ctx=o,.read_scene_identity=identity,.prepare_original_resources=prepare,
-       .bind_visual=visual,.finish_draw=draw,.prepare_cinematic_backing=cinematic,.publish_original_context=publish,.revoke_original_context=revoke};
+       .bind_visual=visual,.finish_draw=draw,.prepare_cinematic_backing=cinematic,.finish_original_stage=finish_stage,.publish_original_context=publish,.revoke_original_context=revoke};
     o->configured=true;return true;
 }
 

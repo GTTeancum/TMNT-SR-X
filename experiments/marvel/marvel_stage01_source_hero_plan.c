@@ -18,6 +18,11 @@ static bool stock_inaccessible(const MarvelSourceHeroRuntime*r)
     if(r&&(marvel_stage01_product_common_class_only_live(r->product)||marvel_stage01_product_common_class_scene_live(r->product)))return true;
     const MarvelStage01RoomOwner*room=r&&r->product?r->product->room:NULL;
     MarvelCommonContext c;
+    /* Read-only actual retained pool authority survives original worker
+     * completion; actual new Init still requires current worker/contexts.
+     * This is genuine product global source, never class proof promotion. */
+    if(r&&r->product&&r->product->pre_context&&!r->product->class_only&&!room&&!r->product->active&&
+       marvel_stage01_product_common_owns_globals(r->product,r->product->pre_engine,r->product->pre_game,r->product->source_generation))return true;
     if(r&&r->product&&!r->product->class_only&&!room&&marvel_stage01_product_common_read_context(r->product,&c)&&!c.active_scene)return true;
     return room&&room->scene&&room->scene->nativeMembership&&
         room->scene->nativeMembership->originalFrameOps&&!room->scene->nativeMembership->fault;

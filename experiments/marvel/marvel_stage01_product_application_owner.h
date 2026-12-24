@@ -1,0 +1,55 @@
+#ifndef MARVEL_STAGE01_PRODUCT_APPLICATION_OWNER_H
+#define MARVEL_STAGE01_PRODUCT_APPLICATION_OWNER_H
+#include "marvel_stage01_native_boot_runtime.h"
+#include "marvel_stage01_product_global_services.h"
+#include "marvel_stage01_product_stage_frame.h"
+#include "marvel_stage01_source_story_frontend.h"
+/* Real backend registration seam for outer original Paris.Tick. Native
+ * BootRuntime/GlobalServices are the actual same process; after the real
+ * Main fade completion it hands off the same native current Context.
+ * No test input, EULA acceptance or participant mutation is here. */
+typedef struct MarvelStage01ProductApplicationSourceOps {
+    void*ctx;
+    bool(*owns_actual_application)(void*,uint64_t);
+    /* Actual process source NativeContext registry and current source
+       context lifecycle leaves, not a fabricated pointer or typed ID. */
+    MarvelNYNativeContextOps context;
+    bool(*enter_actual_frontend)(void*,MarvelNYNativeContextKind,MarvelStage01Id,MarvelStage01Id);
+    bool(*owns_actual_fixed_context_visit)(void*,const MarvelNYNativeCurrentContext*,uint64_t,float);
+    bool(*tick_actual_frontend)(void*,const MarvelNYNativeCurrentContext*,uint64_t,float);
+    bool(*tick_actual_illustration_prefix)(void*,const MarvelNYNativeCurrentContext*,uint64_t,float);
+    /* Actual post-boot ContextManager source prefix/loader/fade/popup/gate
+       and tail owner. At reached source current context dispatch call
+       ...dispatch_current below; do not tick a second time. */
+    bool(*tick_postboot_manager)(void*,MarvelNYNativeContextOwner*,uint64_t,float);
+} MarvelStage01ProductApplicationSourceOps;
+typedef struct MarvelStage01ProductApplicationOwner {
+    MarvelProductGlobalServices*globals;
+    MarvelStage01NativeBootRuntime*boot;
+    MarvelNYNativeContextOwner*contexts;
+    MarvelNYStoryStartup*story;
+    MarvelNYStoryOps*story_ops;
+    MarvelNYStoryBuffers*story_buffers;
+    MarvelSourceStoryFrontend*frontend;
+    MarvelStage01ProductStageContextOwner*stage;
+    MarvelStage01ProductStageFrame*stage_frame;
+    const MarvelStage01ProductApplicationSourceOps*source;
+    MarvelStage01NativeBootRuntimeOps boot_ops;
+    MarvelNYNativeContextOps context_ops;
+    uint64_t generation,*serial,last_context,last_dispatch;
+    bool prepared,handed_off,in_context_visit,failed;
+} MarvelStage01ProductApplicationOwner;
+/* Configure at actual Paris startup, before original constructor leaves. */
+bool marvel_stage01_product_application_prepare(MarvelStage01ProductApplicationOwner*,MarvelProductGlobalServices*,MarvelStage01NativeBootRuntime*,
+    const MarvelStage01NativeBootRuntimeOps*,const MarvelStage01NativeBootRuntimeConfig*,MarvelNYNativeContextOwner*,MarvelNYStoryStartup*,
+    MarvelNYStoryOps*,MarvelNYStoryBuffers*,MarvelSourceStoryFrontend*,MarvelStage01ProductStageContextOwner*,MarvelStage01ProductStageFrame*,
+    const MarvelStage01ProductApplicationSourceOps*,uint64_t*);
+bool marvel_stage01_product_application_read_init(void*,bool*,bool*);
+bool marvel_stage01_product_application_start_init(void*);
+bool marvel_stage01_product_application_finish_init(void*);
+bool marvel_stage01_product_application_context_tick(MarvelStage01ProductApplicationOwner*,uint64_t,float);
+bool marvel_stage01_product_application_dispatch_current(MarvelStage01ProductApplicationOwner*,uint64_t,float);
+bool marvel_stage01_product_application_request_story(MarvelStage01ProductApplicationOwner*,const MarvelNYStorySwitch*,MarvelStage01Id*);
+bool marvel_stage01_product_application_owns_entered(MarvelStage01ProductApplicationOwner*,MarvelNYStoryContext,MarvelStage01Id,MarvelStage01Id);
+bool marvel_stage01_product_application_stage_loading_done(MarvelStage01ProductApplicationOwner*);
+#endif

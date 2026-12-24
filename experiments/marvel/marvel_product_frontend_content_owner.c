@@ -191,13 +191,29 @@ static bool promotion(void*u,const MarvelRetainedAnimAsset*a,MarvelCookedBytes b
  return r&&r->live&&r->asset==a&&same(r->source.decoded,b)&&r->source.source_generation==g&&
    o->ops->owns_animator(o->ops->ctx,&r->source)&&o->ops->owns_promotion(o->ops->ctx,&r->source,a);
 }
-bool marvel_product_frontend_anim_owns_metadata(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key,const MarvelRetainedAnimAsset*a){
+static MarvelProductAnimatorRecord*owned_metadata(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key,const MarvelRetainedAnimAsset*a){
  MarvelProductAnimatorRecord*r=live(o)?record(o,key):NULL;
- if(!r||!r->live||r->asset!=a||!a||!a->base.hdr||!a->base.anims||!owns_asset(o,key,a->source_data,a->source_generation)||
-    !(a->paged?marvel_retained_anim_owns_paged(o->master,a):marvel_retained_anim_owns(o->master,a)))return false;
+ if(!r||!r->live||r->asset!=a||!a||!a->base.hdr||!a->base.anims||!a->parse_generation||!a->native_artifact||!a->lease||
+   !owns_asset(o,key,a->source_data,a->source_generation)||
+   !(a->paged?marvel_retained_anim_owns_paged(o->master,a):marvel_retained_anim_owns(o->master,a)))return NULL;
+ return r;
+}
+bool marvel_product_frontend_anim_owns_metadata_identity(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key,const MarvelRetainedAnimAsset*a){
+ MarvelProductAnimatorRecord*r=owned_metadata(o,key,a);
+ return r&&r->metadata_parse==a->parse_generation&&r->metadata_artifact==a->native_artifact&&r->metadata_lease==a->lease&&
+   r->metadata_hdr==a->base.hdr&&r->metadata_anims==a->base.anims;
+}
+bool marvel_product_frontend_anim_owns_metadata(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key,const MarvelRetainedAnimAsset*a){
+ MarvelProductAnimatorRecord*r=owned_metadata(o,key,a);if(!r)return false;
  /* Original Animator2dData.Init builds complete case-insensitive name
-  * index in authored Animation.Init order, not texture residency. */
+  * index in authored Animation.Init order, not texture residency. The
+  * same strictly retained immutable parse can subsequently prove live
+  * body resource identity without repeating linear name lookups. */
+ r->metadata_parse=r->metadata_artifact=r->metadata_lease=0;r->metadata_hdr=r->metadata_anims=NULL;
  for(size_t i=0;i<a->base.hdr->animCount;i++)if(animFind(&a->base,animString(&a->base,a->base.anims[i].name))!=(int)i)return false;
+ if(owned_metadata(o,key,a)!=r)return false;
+ r->metadata_parse=a->parse_generation;r->metadata_artifact=a->native_artifact;r->metadata_lease=a->lease;
+ r->metadata_hdr=a->base.hdr;r->metadata_anims=a->base.anims;
  return true;
 }
 const MarvelRetainedAnimAsset*marvel_product_frontend_anim_require_paged_metadata(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key){
