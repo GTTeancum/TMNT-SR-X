@@ -30,6 +30,12 @@ typedef struct MarvelSourceCollisionFrameOps {
         Vec3 *,Vec3,bool,bool *,Vec3 *,uint32_t *);
     MarvelSourceBodyCollisionStats *body_stats;
 } MarvelSourceCollisionFrameOps;
+/* Original CollisionManager.Reset, after actual Playfield.Reset and
+ * DamageDisplay.Reset. Clears source body/list/timing state and, outside
+ * original Editor mode, performs UpdateBodiesCache and actual contact
+ * TestBodyCollisions. Never a displacement/body Tick. */
+bool marvel_source_collision_frame_reset(MarvelStage01CommonRuntime*,Scene*,uint64_t,
+    const MarvelSourceCollisionFrameOps*);
 bool marvel_source_collision_frame_tick(MarvelStage01CommonRuntime *,Scene *,uint64_t,float,
     const MarvelSourceCollisionFrameOps *);
 #endif

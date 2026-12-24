@@ -27,7 +27,12 @@ typedef struct MarvelSourceCollisionList {
 } MarvelSourceCollisionList;
 typedef struct MarvelSourceCollisionCache {
     const Scene *active_scene;
-    uint64_t scene_generation,update_visits;
+    uint64_t scene_generation,update_visits,reset_visits;
+    /* Original CollisionManager.Reset timing and TestBodyCollisions
+     * counters. Reset is distinct from Tick and pending invalidations. */
+    double collision_peak_time,total_collision_time;
+    int32_t total_collision_count;
+    uint32_t body_collision_tests,body_collision_count;
     const MarvelSourceCollisionCacheOps *ops;
     MarvelSourceCollisionList invalidated,active,need_test,type[MARVEL_SOURCE_COLLISION_TYPE_BITS];
     MarvelSourceCollisionBodyRef *storage;
@@ -40,6 +45,11 @@ typedef struct MarvelSourceCollisionCache {
 bool marvel_source_collision_cache_prepare(MarvelSourceCollisionCache *,const Scene *,uint64_t,
     const MarvelSourceCollisionCacheOps *,size_t capacity);
 bool marvel_source_collision_cache_invalidate(MarvelSourceCollisionCache *,MarvelSourceCollisionBodyRef,bool source_disable_invalidate);
+/* Original first two list clears, then separate timing reset after
+ * source attack/defender/enemy/friendly list reset. Pending invalidations
+ * and _cacheNeedTest are deliberately retained. */
+bool marvel_source_collision_cache_reset_body_lists(MarvelSourceCollisionCache*,const Scene*,uint64_t);
+bool marvel_source_collision_cache_reset_timing(MarvelSourceCollisionCache*,const Scene*,uint64_t);
 bool marvel_source_collision_cache_update(MarvelSourceCollisionCache *,const Scene *,uint64_t);
 bool marvel_source_collision_cache_read(MarvelSourceCollisionCache *,const MarvelSourceCollisionBodyRef *,MarvelSourceCollisionBodyState *);
 void marvel_source_collision_cache_release(MarvelSourceCollisionCache *);

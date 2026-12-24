@@ -1,5 +1,6 @@
 #include "marvel_source_collision_frame.h"
 #include "marvel_source_axis_playfield.h"
+#include "marvel_source_gameobject_collision_cache.h"
 #include <math.h>
 static bool visit(MarvelStage01CommonRuntime*r,Scene*s,const MarvelSourceCollisionFrameOps*o,
     MarvelSourceBodyFramePhase phase,float dt,const Rect*camera)
@@ -72,6 +73,40 @@ static bool actual_solve(void*u,const MarvelSourceCollisionBodyRef*a,const Marve
 {
     ActualCollisionFrame*f=u;return f->ops->source_solve_collision&&f->ops->source_solve_collision(f->ops->ctx,f->scene,a,b,prior,delta,y,solved,correction,contacts);
 }
+static bool test_real_bodies(MarvelStage01CommonRuntime*r,Scene*s,const MarvelSourceCollisionFrameOps*ops,float dt)
+{
+    MarvelSourceCollisionCache*c=r->collision_cache;
+    c->body_collision_tests=c->body_collision_count=0;
+    MarvelSourceBodyCollisionStats local={0},*stats=ops->body_stats?ops->body_stats:&local;
+    *stats=(MarvelSourceBodyCollisionStats){0};
+    if(ops->body_collisions){
+        /* Override must return actual original TestBodyCollisions counts,
+         * not make a nonempty reached contact disappear. */
+        if(!ops->body_stats||!ops->body_collisions(ops->ctx,s,c,dt))return false;
+    }else{
+        ActualCollisionFrame f={r,s,ops};
+        const MarvelSourceBodyCollisionOps actual={&f,actual_pose,actual_commit,actual_contact,actual_solve};
+        if(!marvel_source_body_collisions(c,&actual,stats))return false;
+    }
+    c->body_collision_tests=stats->tests;c->body_collision_count=stats->contacts;return true;
+}
+bool marvel_source_collision_frame_reset(MarvelStage01CommonRuntime*r,Scene*s,uint64_t gen,const MarvelSourceCollisionFrameOps*ops)
+{
+    MarvelSourceCollisionCache*c=r?r->collision_cache:NULL;
+    MarvelSourceGameObjectCollisionCache*g=r?r->gameobject_collision_cache:NULL;
+    MarvelCommonContext source;
+    if(!r||!r->prepared||r->failed||!r->room||r->room->scene!=s||r->room->room_generation!=gen||
+       !s||!s->map||!ops||!c||!g||g->bodies!=c||g->scene!=s||g->room_generation!=gen||
+       !r->ops||!r->ops->read_context||!r->ops->read_context(r->ops->ctx,&source)||
+       source.active_scene!=s||source.room_generation!=gen)return false;
+    if(!marvel_source_collision_cache_reset_body_lists(c,s,gen)||
+       !marvel_source_gameobject_collision_reset_lists(g)||
+       !marvel_source_collision_cache_reset_timing(c,s,gen))return false;
+    /* Exact source CollisionManager.Reset IL: only outside Editor calls
+     * UpdateBodiesCache followed by TestBodyCollisions. No source
+     * Camera, Playfield, Physics.Tick or attack cache update here. */
+    return source.editor||(marvel_source_collision_cache_update(c,s,gen)&&test_real_bodies(r,s,ops,0.f));
+}
 bool marvel_source_collision_frame_tick(MarvelStage01CommonRuntime*r,Scene*s,uint64_t gen,float dt,const MarvelSourceCollisionFrameOps*ops)
 {
     MarvelSourceCollisionCache*c=r?r->collision_cache:NULL;
@@ -88,12 +123,7 @@ bool marvel_source_collision_frame_tick(MarvelStage01CommonRuntime*r,Scene*s,uin
     /* Original TestBodyCollisions also runs with no objects; direct
      * genuine empty cache has no interaction, otherwise exact live source
      * contact solver and original ordered cache are mandatory. */
-    if(ops->body_collisions){if(!ops->body_collisions(ops->ctx,s,c,dt))return false;}
-    else{
-        ActualCollisionFrame f={r,s,ops};MarvelSourceBodyCollisionStats local;
-        const MarvelSourceBodyCollisionOps actual={&f,actual_pose,actual_commit,actual_contact,actual_solve};
-        if(!marvel_source_body_collisions(c,&actual,ops->body_stats?ops->body_stats:&local))return false;
-    }
+    if(!test_real_bodies(r,s,ops,dt))return false;
     return visit(r,s,ops,MARVEL_SOURCE_BODY_PLAYFIELD,dt,NULL)&&
         visit(r,s,ops,MARVEL_SOURCE_BODY_FALLTHRU,dt,NULL)&&
         visit(r,s,ops,MARVEL_SOURCE_BODY_LINK_OWNER_POSITION,dt,NULL)&&

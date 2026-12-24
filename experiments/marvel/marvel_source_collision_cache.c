@@ -48,6 +48,24 @@ bool marvel_source_collision_cache_invalidate(MarvelSourceCollisionCache*c,Marve
      * order here, repeated invalidation doesn't move the entry. */
     return add_ref(&c->invalidated,r,false)||fail(c);
 }
+static bool reset_current(const MarvelSourceCollisionCache*c,const Scene*s,uint64_t gen)
+{return c&&c->prepared&&!c->failed&&!c->updating&&s==c->active_scene&&gen==c->scene_generation;}
+bool marvel_source_collision_cache_reset_body_lists(MarvelSourceCollisionCache*c,const Scene*s,uint64_t gen)
+{
+    if(!reset_current(c,s,gen))return false;
+    c->active.count=0;
+    for(unsigned k=0;k<MARVEL_SOURCE_COLLISION_TYPE_BITS;k++)c->type[k].count=0;
+    /* Original Reset clears precisely _activeRigidBodies and Values of
+     * _cacheCollisionType. It does not clear _cacheNeedTest or either
+     * pending invalidated queue. */
+    return true;
+}
+bool marvel_source_collision_cache_reset_timing(MarvelSourceCollisionCache*c,const Scene*s,uint64_t gen)
+{
+    if(!reset_current(c,s,gen)||c->reset_visits==UINT64_MAX)return false;
+    c->collision_peak_time=0.0;c->total_collision_time=0.0;c->total_collision_count=0;
+    ++c->reset_visits;return true;
+}
 bool marvel_source_collision_cache_update(MarvelSourceCollisionCache*c,const Scene*s,uint64_t gen)
 {
     if(!c||!c->prepared||c->failed||c->updating||s!=c->active_scene||gen!=c->scene_generation||
