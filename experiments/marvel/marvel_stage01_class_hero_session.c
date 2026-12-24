@@ -18,6 +18,7 @@ static bool guid(void*u,MarvelCookedGuid id,bool*out)
 {
     MarvelStage01ClassHeroSession*s=u;
     if(!thread(s)||!marvel_stage01_source_registry_guid_exists(&s->scope->registry,id,out))return false;
+    if(s->peer_guids){bool peer=false;if(!s->peer_guids->ctx||!s->peer_guids->guid_exists||!s->peer_guids->guid_exists(s->peer_guids->ctx,id,&peer))return false;*out|=peer;}
     for(size_t i=0;i<MARVEL_BODY_OWNER_SLOTS;++i)if(s->assets->slots[i].live&&
        !memcmp(s->assets->slots[i].input.prefix.id.identity,id.identity,16))*out=true;
     return true;
@@ -71,13 +72,14 @@ static void fault(void*u,MarvelStage01DetachedBody*b,const char*why)
 {(void)b;MarvelStage01ClassHeroSession*s=u;if(s&&why&&!s->failure[0])snprintf(s->failure,sizeof s->failure,"%s",why);}
 static bool fail(MarvelStage01ClassHeroSession*s,const char*why){fault(s,NULL,why);s->failed=true;s->running=false;return false;}
 static void mark(MarvelStage01ClassHeroSession*s,uint32_t value){if(s->progress)s->progress[0]=value;}
-bool marvel_stage01_class_hero_session_run(MarvelStage01ClassHeroSession*s,MarvelStage01ClassLocalScope*q,
+bool marvel_stage01_class_hero_session_run_with_peers(MarvelStage01ClassHeroSession*s,MarvelStage01ClassLocalScope*q,
     MarvelStage01BodyOwner*a,uint64_t character,uint64_t templ,MarvelOriginalDamageCounter*damage,uint64_t process,
-    const MarvelClassHeroActualCameraOps*camera,uint64_t*alloc,uint64_t*guids)
+    const MarvelClassHeroActualCameraOps*camera,const MarvelClassHeroPeerGuidOps*peers,uint64_t*alloc,uint64_t*guids)
 {
     if(!s||s->prepared||s->running||s->failed||!q||!a||!character||!templ||!damage||!process||
-       !camera||!camera->ctx||!camera->add_actual_target||!camera->actual_visible_rect||!alloc||!guids)return false;
-    s->scope=q;s->assets=a;s->camera=camera;s->allocations=alloc;s->guids=guids;s->running=true;
+       !camera||!camera->ctx||!camera->add_actual_target||!camera->actual_visible_rect||!alloc||!guids||
+       (peers&&(!peers->ctx||!peers->guid_exists)))return false;
+    s->scope=q;s->assets=a;s->camera=camera;s->peer_guids=peers;s->allocations=alloc;s->guids=guids;s->running=true;
     MarvelStage01NativeCutsceneNode*marker=NULL;MarvelSceneIdentity marker_id=0;
     if(!scope(s)||!marvel_stage01_source_registry_class_ready(&q->registry)||
        !marvel_stage01_class_player0spawn(q,&marker,&marker_id)||
@@ -113,6 +115,17 @@ bool marvel_stage01_class_hero_session_run(MarvelStage01ClassHeroSession*s,Marve
 }
 
 
+bool marvel_stage01_class_hero_session_run(MarvelStage01ClassHeroSession*s,MarvelStage01ClassLocalScope*q,
+    MarvelStage01BodyOwner*a,uint64_t character,uint64_t templ,MarvelOriginalDamageCounter*damage,uint64_t process,
+    const MarvelClassHeroActualCameraOps*camera,uint64_t*alloc,uint64_t*guids)
+{
+    /* Earlier isolated diagnostic API only with no actual SceneInstance
+     * pool present. Never infer its detached GUID domain from Scene members. */
+    if(!q||!q->proof||!q->proof->room.scene)return false;
+    const Scene*scene=q->proof->room.scene;
+    for(int i=0;i<scene->poolCount;i++)if(scene->pools[i].key&&!strncmp(scene->pools[i].key,"SceneInstance:",14))return false;
+    return marvel_stage01_class_hero_session_run_with_peers(s,q,a,character,templ,damage,process,camera,NULL,alloc,guids);
+}
 bool marvel_stage01_class_hero_session_posttick(MarvelStage01ClassHeroSession*s,Scene*scene,float dt)
 {
     if(!s||!s->passed||s->failed||!s->spawn.complete||s->spawn.failed||

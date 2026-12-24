@@ -52,6 +52,19 @@ bool marvel_retained_anim_load(MarvelRetainedAnimOwner *,MarvelCookedBytes origi
  * Strict gameplay owner APIs continue to require all physical sheets. */
 bool marvel_retained_anim_load_paged(MarvelRetainedAnimOwner *,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
 const MarvelRetainedAnimAsset *marvel_retained_anim_read_paged(MarvelRetainedAnimOwner *,MarvelCookedBytes);
+/* Promote an existing exact paged source master to all-sheet residency
+ * without duplicating its native blob or changing source/resource/parse IDs.
+ * The actual content/context owner proves the SAME retained source lifetime,
+ * and exclusive promotion boundary (old context renderer retired, no raw
+ * master users or tracked views, actual completed GPU frame). Never use this
+ * when ContextManager retired/replaced the original source buffer.
+ * Failed native admission rolls back only new allocation attempts; prior
+ * paged content remains unchanged. No claim of actor/source Init. */
+bool marvel_retained_anim_promote_paged(MarvelRetainedAnimOwner *,MarvelCookedBytes,
+    MarvelCookedBytes actual_source,uint64_t actual_source_generation,
+    void *content_authority,bool (*owns_transition)(void *,const MarvelRetainedAnimAsset *,MarvelCookedBytes,uint64_t),
+    void *renderer,uint64_t completed_frame,bool (*owns_completed_frame)(void *,uint64_t));
+
 bool marvel_retained_anim_owns_paged(const MarvelRetainedAnimOwner *,const MarvelRetainedAnimAsset *);
 bool marvel_retained_anim_create_paged_view(const MarvelRetainedAnimOwner *,const MarvelRetainedAnimAsset *,int32_t,int32_t,MarvelRetainedAnimView *);
 bool marvel_retained_anim_owns_paged_view(const MarvelRetainedAnimOwner *,const MarvelRetainedAnimView *);

@@ -1,0 +1,94 @@
+--- a/experiments/marvel/marvel_stage01_source_save_owner.c
++++ b/experiments/marvel/marvel_stage01_source_save_owner.c
+@@ -28,16 +28,16 @@
+ }
+ static bool live(MarvelSourceSaveOwner *o,uint64_t id)
+ {return o&&o->live&&!o->failed&&o->save.id==id&&o->ops&&o->ops->owns_catalog(o->ops->ctx,o->save.catalog,o->save.stages,o->save.settings);}
+-bool marvel_source_save_create_new(MarvelSourceSaveOwner *o,const MarvelSourceSaveOps *ops,uint64_t *serial,uint64_t storage,
++static bool create(MarvelSourceSaveOwner *o,const MarvelSourceSaveOps *ops,uint64_t *serial,uint64_t storage,
+     uint64_t gen,unsigned player,unsigned slot,const MarvelSourceCharacterCatalog *c,const MarvelStageDataCatalogOwner *stages,
+-    const MarvelSourceSaveSettings *settings)
++    const MarvelSourceSaveSettings *settings,bool visual)
+ {
+-    if(!o||o->live||o->failed||!ops||!ops->owns_missing_native_slot||!ops->owns_catalog||!ops->send_original_done_loading9||
++    if(!o||o->live||o->failed||!ops||!ops->owns_missing_native_slot||!ops->owns_catalog||(!visual&&!ops->send_original_done_loading9)||
+         !ops->read_cheat_active||!ops->read_original_dlc_unlocked||!serial||!storage||!gen||!c||!c->sealed||c->failed||
+         c->count>MARVEL_SOURCE_MAX_CHARACTERS||!stages||!stages->live||stages->count>64||!settings||!settings->ready||
+         *serial>UINT64_MAX-c->count-1||!ops->owns_catalog(ops->ctx,c,stages,settings)||
+         !ops->owns_missing_native_slot(ops->ctx,storage,gen,player,slot))return false;
+-    *o=(MarvelSourceSaveOwner){.ops=ops};
++    *o=(MarvelSourceSaveOwner){.ops=ops,.visual_readonly=visual};
+     MarvelSourceSaveGame *s=&o->save;
+     *s=(MarvelSourceSaveGame){.id=++*serial,.generation=gen,.storage=storage,.player_index=player,.save_slot=slot,
+         .catalog=c,.settings=settings,.stages=stages,.hero_count=c->count,.stage_count=stages->count,
+@@ -55,26 +55,33 @@
+         s->stage[i].stage=marvel_stage_data_catalog_at(stages,i);
+         if(!s->stage[i].stage){o->failed=true;return false;}
+     }
+-    s->loaded=true;s->ready=true;o->live=true;
++    s->loaded=true;s->ready=!visual;o->live=true;
++    if(visual)return true; /* scoped source data, no actual global DoneLoading visit */
+     /* Source SaveBase.DoneLoading #13409 global MessageSystem type9. */
+     if(!ops->send_original_done_loading9(ops->ctx,s->id)){o->failed=true;return false;}
+     return true;
+ }
++bool marvel_source_save_create_new(MarvelSourceSaveOwner*o,const MarvelSourceSaveOps*ops,uint64_t*serial,uint64_t storage,
++ uint64_t gen,unsigned player,unsigned slot,const MarvelSourceCharacterCatalog*c,const MarvelStageDataCatalogOwner*stages,const MarvelSourceSaveSettings*settings)
++{return create(o,ops,serial,storage,gen,player,slot,c,stages,settings,false);}
++bool marvel_source_save_create_new_visual(MarvelSourceSaveOwner*o,const MarvelSourceSaveOps*ops,uint64_t*serial,uint64_t storage,
++ uint64_t gen,unsigned player,unsigned slot,const MarvelSourceCharacterCatalog*c,const MarvelStageDataCatalogOwner*stages,const MarvelSourceSaveSettings*settings)
++{return create(o,ops,serial,storage,gen,player,slot,c,stages,settings,true);}
+ bool marvel_source_save_mark_used(MarvelSourceSaveOwner *o,uint64_t id,uint64_t participant)
+ {
+-    if(!live(o,id)||!participant||o->save.used)return false;
++    if(!live(o,id)||o->visual_readonly||!participant||o->save.used)return false;
+     o->save.used=true;o->save.owner=participant;o->save.save_disabled=false;return true;
+ }
+ bool marvel_source_save_read_ready(MarvelSourceSaveOwner *o,uint64_t id,bool *ready,bool *accepted)
+ {
+-    if(!live(o,id)||!ready||!accepted)return false;
++    if(!live(o,id)||o->visual_readonly||!ready||!accepted)return false;
+     const MarvelSourceSaveGame*s=&o->save;
+     *ready=s->loaded&&!s->request_load&&!s->request_save&&!s->request_merge&&!s->request_delete;
+     *accepted=s->accepted_eula;return true;
+ }
+ bool marvel_source_save_read_story(MarvelSourceSaveOwner *o,uint64_t id,bool *progress,MarvelCookedBytes *last)
+ {
+-    if(!live(o,id)||!progress||!last)return false;
++    if(!live(o,id)||o->visual_readonly||!progress||!last)return false;
+     *last=o->save.last_story_stage;*progress=last->size!=0;return true;
+ }
+ bool marvel_source_save_hero_locked(MarvelSourceSaveOwner *o,uint64_t id,const MarvelStage01CharacterInfo *c,bool *out)
+@@ -134,7 +141,7 @@
+ }
+ bool marvel_source_save_rank_rewards(MarvelSourceSaveOwner *o,uint64_t id,int32_t ci,int32_t *hp,int32_t *energy)
+ {
+-    if(!live(o,id)||!hp||!energy)return false;
++    if(!live(o,id)||o->visual_readonly||!hp||!energy)return false;
+     *hp=*energy=0;
+     if(ci<0||(size_t)ci>=o->save.hero_count)return true; /* original StartGame rank lookup guard */
+     const MarvelSourceSaveSettings*s=o->save.settings;
+--- a/experiments/marvel/marvel_stage01_source_save_owner.h
++++ b/experiments/marvel/marvel_stage01_source_save_owner.h
+@@ -50,7 +50,7 @@
+ typedef struct MarvelSourceSaveOwner {
+     const MarvelSourceSaveOps *ops;
+     MarvelSourceSaveGame save;
+-    bool live,failed;
++    bool live,failed,visual_readonly;
+ } MarvelSourceSaveOwner;
+ /* Native absent slot only, actual source constructor/reset/default
+  * progression. Does NOT write legal acceptance or a file. Existing
+@@ -58,6 +58,12 @@
+ bool marvel_source_save_create_new(MarvelSourceSaveOwner *,const MarvelSourceSaveOps *,uint64_t *serial,uint64_t storage,
+     uint64_t generation,unsigned player_index,unsigned save_slot,
+     const MarvelSourceCharacterCatalog *,const MarvelStageDataCatalogOwner *,const MarvelSourceSaveSettings *);
++/* Actual native diagnostic slot absent, original fresh constructor state
++ * for independent source visual view only. No MessageSystem DoneLoading,
++ * no source gameplay Save.Ready, no MarkUsed, acceptance or save writes. */
++bool marvel_source_save_create_new_visual(MarvelSourceSaveOwner *,const MarvelSourceSaveOps *,uint64_t *serial,uint64_t storage,
++    uint64_t generation,unsigned player_index,unsigned save_slot,
++    const MarvelSourceCharacterCatalog *,const MarvelStageDataCatalogOwner *,const MarvelSourceSaveSettings *);
+ bool marvel_source_save_mark_used(MarvelSourceSaveOwner *,uint64_t actual_save,uint64_t participant);
+ bool marvel_source_save_read_ready(MarvelSourceSaveOwner *,uint64_t actual_save,bool *ready,bool *accepted_eula);
+ bool marvel_source_save_read_story(MarvelSourceSaveOwner *,uint64_t actual_save,bool *progress,MarvelCookedBytes *last);

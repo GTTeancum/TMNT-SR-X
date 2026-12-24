@@ -184,6 +184,12 @@ static bool msg_deliver(void*u,MarvelStage01CommonRuntimeActor*a,const Animator*
     MarvelStage01ProductCommonOwner*o=u;
     return msg_can(u,a,n,s,k,t,d)&&o->hooks->animation_deliver(o->hooks->ctx,a,n,s,k,t,d);
 }
+static bool sound_qualify(void*u,const MarvelStage01CommonRuntimeActor*a,const Animator*n,const AnimSet*s,const char*d)
+{
+    MarvelStage01ProductCommonOwner*o=u;MarvelCommonContext c;
+    return actor(o,a)&&n&&s&&n->set==s&&d&&*d&&marvel_stage01_product_common_read_context(o,&c)&&
+        !c.editor&&gContextLoading&&o->hooks->animation_sound_qualify&&o->hooks->animation_sound_qualify(o->hooks->ctx,a,n,s,d);
+}
 static bool anim_finished(void*u,MarvelStage01CommonRuntimeActor*a,const Animator*n)
 {
     /* ParisEngine AnimatedGameObject.AnimationFinished #17800 is ret;
@@ -204,7 +210,7 @@ bool marvel_stage01_product_common_prepare(MarvelStage01ProductCommonOwner*o,con
         .source_generation=attack->source_generation,.catalog_generation=c->generation};
     o->common_ops=(MarvelCommonRuntimeOps){.ctx=o,.owns_global_source=marvel_stage01_product_common_owns_globals,
         .read_context=marvel_stage01_product_common_read_context,.link_original_message=link,.clear_original_link=clear_link,
-        .source_message_can=msg_can,.source_message_deliver=msg_deliver,.source_animation_finished=anim_finished,.fault=fault};
+        .source_message_can=msg_can,.source_message_deliver=msg_deliver,.source_sound_qualify=sound_qualify,.source_animation_finished=anim_finished,.fault=fault};
     if(!marvel_stage01_common_runtime_prepare(&o->common,&o->common_ops,fx,p,anim,
           c->story->globals.engine_source,o->source_generation,actors,capacity,serial))return fail(o,NULL,"original common global owner");
     o->prepared=true;return true;
@@ -265,7 +271,7 @@ bool marvel_stage01_product_common_prepare_class_only(MarvelStage01ProductCommon
         .class_only=true,.class_engine=engine,.class_game=game,.class_scope=scope,.owns_class_scope=owns};
     o->common_ops=(MarvelCommonRuntimeOps){.ctx=o,.owns_global_source=marvel_stage01_product_common_owns_globals,
         .read_context=marvel_stage01_product_common_read_context,.link_original_message=link,.clear_original_link=clear_link,
-        .source_message_can=msg_can,.source_message_deliver=msg_deliver,.source_animation_finished=anim_finished,.fault=fault};
+        .source_message_can=msg_can,.source_message_deliver=msg_deliver,.source_sound_qualify=sound_qualify,.source_animation_finished=anim_finished,.fault=fault};
     if(!marvel_stage01_common_runtime_prepare(&o->common,&o->common_ops,fx,p,anim,engine,o->source_generation,actors,capacity,serial))
         return fail(o,NULL,"actual detached class source globals");
     o->prepared=true;return marvel_stage01_product_common_class_only_live(o);

@@ -61,29 +61,36 @@ static bool digest(const char*s,uint8_t out[32])
         if(c>='0'&&c<='9')n=n*16u+(unsigned)(c-'0');else if(c>='a'&&c<='f')n=n*16u+(unsigned)(c-'a'+10);else return false;}out[i]=(uint8_t)n;}
     return true;
 }
-bool marvel_stage01_hero_class_load_preflight(MarvelStage01HeroClassLoadPreflight*p,
-    const MarvelStage01SourceAdmission*source,MarvelAttackFXRuntime*fx,MarvelParticleRuntimeOwner*particle,const char*sha)
+static bool prepare_class_inputs(MarvelStage01HeroClassLoadPreflight*p,
+    const MarvelStage01SourceAdmission*source,MarvelAttackFXRuntime*fx,MarvelRetainedAnimOwner*external,const char*sha)
 {
     const MarvelNativeAttackOwner*attack=marvel_attack_fx_runtime_attack_owner(fx);
     if(!p||p->step||!source||!source->admitted||!attack||!marvel_native_attack_owner_still_live(attack)||
-       !attack->source_generation||!particle)return false;
+       !attack->source_generation||(!external&&!sha))return false;
     p->generation=attack->source_generation;progress(p,1);
     if(!enumerate(p,true))return false;
     progress(p,2);MarvelHeroClassOwnedFile body={0},menu={0};
     if(!open_owned(p,"Player\\Nova","Actor2d/Player/Nova",65536,&body)||
         !open_owned(p,"Menu\\Project\\GrabReaction","Menu/Project/GrabReaction",65536,&menu))return false;
+    MarvelRetainedAnimOwner*animations=external?external:&p->animations;
+    if(external&&!external->accepted_manifest)return false;
+    if(!external){
     size_t n=0;void*m=dataReadFile("manifest/RoomActors.manb",&n);uint8_t actual[32],wanted[32];
     if(!m||!n||!digest(sha,wanted))return false;marvel_source_sha256(m,n,actual);
     if(memcmp(actual,wanted,32)||!marvel_retained_anim_manifest_read(&p->animations,(MarvelCookedBytes){m,n}))return false;
-    free(m);progress(p,3);
+    free(m);
+    }
+    progress(p,3);
     /* Exact independently decoded Nova class primary+source fixed base
      * Character.Init resource IDs; no selected user, no unrelated enemy
      * resident sheets duplicating memory within the isolated class scope. */
     const char*keys[]={"Animations/Players/Nova/Nova","Animations/HUD/Special/Special",
         "Animations/HUD/Players/Players","Animations/FX/Swap/Swap","Animations/Shadow/Shadow"};
     for(unsigned i=0;i<sizeof keys/sizeof keys[0];++i){
+        const MarvelRetainedAnimAsset *already=marvel_retained_anim_read(animations,key(keys[i]));
+        if(already){if(!external||already->source_generation!=p->generation||!marvel_retained_anim_owns(animations,already))return false;continue;}
         MarvelHeroClassOwnedFile a={0};if(!open_owned(p,keys[i],keys[i],512*1024,&a)||
-            !marvel_retained_anim_load(&p->animations,a.key,a.decoded,p->generation))return false;
+            !marvel_retained_anim_load(animations,a.key,a.decoded,p->generation))return false;
     }
     progress(p,4);
     /* Actual read-only D:/Marvel/Characters XISO directory is enumerated a
@@ -95,8 +102,18 @@ bool marvel_stage01_hero_class_load_preflight(MarvelStage01HeroClassLoadPrefligh
     p->folder_verified=true;p->verified_folder_generation=p->generation;
     p->source_ops=(MarvelHeroClassSourceOps){p,owns_file,owns_folder};
     if(!marvel_hero_class_inputs_prepare(&p->inputs,&p->source_ops,p->folder,p->folder_count,body,menu,
-        &p->animations,fx,&p->serial))return false;
-    p->prepared=true;progress(p,5);
+        animations,fx,&p->serial))return false;
+    p->prepared=true;progress(p,5);return true;
+}
+bool marvel_stage01_hero_class_prepare_inputs(MarvelStage01HeroClassLoadPreflight*p,
+    const MarvelStage01SourceAdmission*source,MarvelAttackFXRuntime*fx,MarvelRetainedAnimOwner*same_retained_owner)
+{
+    return same_retained_owner&&prepare_class_inputs(p,source,fx,same_retained_owner,NULL);
+}
+bool marvel_stage01_hero_class_load_preflight(MarvelStage01HeroClassLoadPreflight*p,
+    const MarvelStage01SourceAdmission*source,MarvelAttackFXRuntime*fx,MarvelParticleRuntimeOwner*particle,const char*sha)
+{
+    if(!particle||!prepare_class_inputs(p,source,fx,NULL,sha))return false;
     p->passed=marvel_stage01_hero_class_proof_run(&p->proof,source,&p->inputs.assets,particle,
         p->inputs.character_id,p->inputs.template_id);
     if(p->passed)progress(p,6);

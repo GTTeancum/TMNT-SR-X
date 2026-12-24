@@ -102,7 +102,15 @@ static bool template_actor(const MarvelStage01InstancedPoolOwner *o,MarvelCooked
         const MarvelStage01ActorReceipt*r=o->room->storage.receipts+i;
         if(!eq(j->source_guid,key))continue;
         if(j->native_kind!=OBJ_ENEMY||s->cls!=MARVEL_FACTORY_CHARACTER||s->actor!=actual||!r->admitted_row||
-           !marvel_stage01_room_verify_actor_join(o->room,o->room->scene,i,r->admitted_row,actual))return false;
+           s->index>=o->factory->character_count)return false;
+        /* Original Boss.Init precedes the six later source template
+         * virtual Init visits. The physical source shells, exact native
+         * row and actual source registry identity already exist. */
+        if(o->room->phase==MARVEL_STAGE01_ROOM_CLASS_PROOF){
+            SceneObject*current=NULL;
+            if(!r->actor_id||!marvel_scene_identity_resolve(&o->room->identities,r->actor_id,&current)||current!=actual||
+               actual->kind!=OBJ_ENEMY||actual->pooled||actual->transient)return false;
+        }else if(!marvel_stage01_room_verify_actor_join(o->room,o->room->scene,i,r->admitted_row,actual))return false;
         MarvelStage01LiveCharacter *a=o->factory->characters+s->index;
         if(!marvel_stage01_live_character_matches(a,actual))return false;
         *join=j;*row=r->admitted_row;*actor=a;return true;
@@ -151,6 +159,7 @@ static bool grow(MarvelStage01InstancedPoolOwner*o,MarvelStage01InstancedPoolEnt
 {
     if(!live(o)||!p||!requested||requested>INT_MAX-p->count||requested>SIZE_MAX-o->body_count||
        !o->ops->begin_add_pool(o->ops->ctx,p->key,false))return fail(o);
+    if(o->progress)*o->progress=(uint32_t)(o->body_count*16+1);
     const size_t first=p->count,end=first+requested;
     if(end>p->capacity){
         if(end>SIZE_MAX/sizeof *p->bodies||end>SIZE_MAX/sizeof *p->objects)return fail(o);
@@ -173,12 +182,17 @@ static bool grow(MarvelStage01InstancedPoolOwner*o,MarvelStage01InstancedPoolEnt
             free(b->actor);free(b);return fail(o);}
         b->prepared=true;p->bodies[i]=b;p->objects[i]=&b->actor->native.common.obj;p->count=i+1;++o->body_count;
         MarvelStage01LiveCharacter*a=b->actor;
+        if(o->progress)*o->progress=(uint32_t)(o->body_count*16+2);
         if(!marvel_stage01_live_character_construct_pool(a,o->room,p->join,p->row,o->factory->character_ops,
-            &o->clone_proof,b->id,b->name)||!marvel_stage01_live_character_init(a)||
-           !marvel_stage01_live_character_pool_matches(a)||a->admitted||a->native.common.obj.initialized==false||
-           !o->ops->set_disposed(o->ops->ctx,b,true)||!a->native.common.obj.disposed||
+            &o->clone_proof,b->id,b->name))return fail(o);
+        if(o->progress)*o->progress=(uint32_t)(o->body_count*16+3);
+        if(!marvel_stage01_live_character_init(a)||!marvel_stage01_live_character_pool_matches(a)||a->admitted||
+           !a->native.common.obj.initialized)return fail(o);
+        if(o->progress)*o->progress=(uint32_t)(o->body_count*16+4);
+        if(!o->ops->set_disposed(o->ops->ctx,b,true)||!a->native.common.obj.disposed||
            !marvel_stage01_common_actor_set_active(&a->base,false)||a->native.common.obj.active||
            !o->ops->read_disposed_transition_time(o->ops->ctx,&a->native.common.obj,&b->disposed_time))return fail(o);
+        if(o->progress)*o->progress=(uint32_t)(o->body_count*16+5);
         b->initialized=true;b->disposed_recorded=true;
     }
     if(!p->native){
@@ -189,9 +203,10 @@ static bool grow(MarvelStage01InstancedPoolOwner*o,MarvelStage01InstancedPoolEnt
             .sceneObject=(int)p->join->emitted_index,.ownsObjects=false};
     }else p->native->count=(int)p->count;
     p->max_count=p->count;
+    if(o->progress)*o->progress=(uint32_t)(o->body_count*16+6);
     if(!o->ops->finish_add_pool(o->ops->ctx,p->key,p->native)||
        !o->ops->owns_registered_pool(o->ops->ctx,p->key,p->native,false))return fail(o);
-    p->registered=true;return true;
+    p->registered=true;if(o->progress)*o->progress=(uint32_t)(o->body_count*16+7);return true;
 }
 static bool member_add(MarvelStage01InstancedPoolOwner *o,MarvelCookedGuid key,int requested)
 {
@@ -263,7 +278,7 @@ bool marvel_stage01_instanced_pool_spawn(MarvelStage01InstancedPoolOwner*o,Marve
     }
     MarvelStage01LiveCharacter*a=b->actor;SceneObject*m=&a->native.common.obj;Scene*s=o->room->scene;
     if(s->objectCount>=SCENE_MAX_OBJECTS||a->admitted||m->index!=-1||!m->disposed)return fail(o);
-    a->native.common.scene=s;
+    a->scene=s;a->native.common.scene=s;
     if(!o->ops->register_pending(o->ops->ctx,b,s))return fail(o);
     sceneAddTransient(s,m);
     if(!marvel_scene_identity_bind(&o->room->identities,m,&b->live_id)||!b->live_id)return fail(o);

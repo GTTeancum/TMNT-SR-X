@@ -34,9 +34,8 @@ static const MarvelStage01InstancedPoolEntry*entry_by_key(const MarvelStage01Ins
  * authored IDs in detached loose members remain source data, not a new
  * per-body synthetic GUID. Registry bridge handles authored Scene IDs,
  * actual native spawned rows and all SceneInstance clone IDs separately. */
-static bool external_guid(void*u,MarvelCookedGuid id,bool*out){
- MarvelStage01InstancePoolRuntime*r=u;bool found=false;
- if(!context(r)||!out||!r->hooks->external_guid_exists(r->hooks->ctx,id,&found))return false;
+static bool global_guid(MarvelStage01InstancePoolRuntime*r,MarvelCookedGuid id,bool*out){
+ bool found=false;if(!context(r)||!out)return false;
  MarvelAttackFXRuntime*a=r->global->ordinary;
  MarvelParticleRuntimeOwner*p=r->global->particle;
  MarvelNewspaperParticleOwner*n=r->global->newspapers;
@@ -67,6 +66,41 @@ static bool external_guid(void*u,MarvelCookedGuid id,bool*out){
  }
  *out=found;return true;
 }
+static bool external_guid(void*u,MarvelCookedGuid id,bool*out){
+ MarvelStage01InstancePoolRuntime*r=u;bool extra=false,global=false;
+ if(!context(r)||!out||!r->hooks->external_guid_exists(r->hooks->ctx,id,&extra)||!global_guid(r,id,&global))return false;
+ *out=extra||global;return true;
+}
+static bool known_class_dictionary(MarvelStage01InstancePoolRuntime*r)
+{
+ if(!context(r)||!r->common->class_only||!r->common->class_local_scene||!r->registry->class_proof||
+   !marvel_stage01_source_registry_class_ready(r->registry)||!r->global->dictionary.initialized||r->global->dictionary.failed)return false;
+ const MarvelOriginalGlobalPoolRuntime*g=r->global;
+ for(size_t i=0;i<g->dictionary.count;i++){
+  const MarvelOriginalGlobalPoolEntry*v=g->dictionary.entries+i;
+  const ScenePool*p=v->actual_pool;bool known=false;
+  if(!p||!v->generation)return false;
+  for(size_t j=0;j<g->ordinary->registered_count;j++)if(g->ordinary->registered[j]&&p==&g->ordinary->registered[j]->native_pool)known=true;
+  if(p==&g->particle->registered_pool&&g->particle->pool_generation)known=true;
+  if(g->newspapers&&g->newspapers->registered&&p==&g->newspapers->native_pool)known=true;
+  for(size_t j=0;j<r->count;j++)if(r->bindings[j].registered&&p==r->bindings[j].native)known=true;
+  if(!known||!marvel_original_global_pool_runtime_owns(r->global,p,v->generation))return false;
+ }
+ return true;
+}
+bool marvel_stage01_instance_pool_runtime_class_no_extra_guids(void*u,MarvelCookedGuid id,bool*out){
+ MarvelStage01InstancePoolRuntime*r=u;(void)id;
+ if(!out||!known_class_dictionary(r))return false;
+ /* This actual class runtime never constructed a Hero. Check its entire
+  * retained CommonRuntimeActor allocation table, not PlayerManager count. */
+ for(size_t i=0;i<r->common->common.capacity;i++)if(r->common->common.actors[i].hero)return false;
+ *out=false;return true;
+}
+bool marvel_stage01_instance_pool_runtime_peer_guid_exists(void*u,MarvelCookedGuid id,bool*out){
+ MarvelStage01InstancePoolRuntime*r=u;bool instance=false,global=false;
+ if(!out||!known_class_dictionary(r)||!marvel_stage01_instanced_pool_guid_exists(r->pools,id,&instance)||!global_guid(r,id,&global))return false;
+ *out=instance||global;return true;
+}
 bool marvel_stage01_instance_pool_runtime_owns_class(void*u,const ScenePool*p,uint64_t gen){
  MarvelStage01InstancePoolRuntime*r=u;
  if(!live(r)||!p||!p->key||!gen)return false;
@@ -74,11 +108,21 @@ bool marvel_stage01_instance_pool_runtime_owns_class(void*u,const ScenePool*p,ui
  const MarvelStage01InstancePoolBinding*b=binding(r,e);
  const Scene*s=r->pools->room->scene;
  if(!e||!b||b->native!=p||b->generation!=gen||(!b->registered&&r->pending!=e)||
-   e->owner!=r->pools||e->native!=p||!e->open||!e->count||e->max_count!=e->count||p->count!=(int)e->count||p->objects!=e->objects||p->ownsObjects||
+   e->owner!=r->pools||e->native!=p||!e->open||!e->count||e->count>e->capacity||p->objects!=e->objects||p->ownsObjects||
    p->sceneObject!=(int)e->join->emitted_index||!s||s->poolCount<1||s->poolCount>SCENE_MAX_POOLS)return false;
+ /* Original existing pool keeps its already-registered prefix during
+  * AddPoolInternal growth (source list append one body after each Init).
+  * Our detached allocation table records in-flight shells separately;
+  * validate only the previously committed native prefix while growing,
+  * never assert newly allocated shell registered before virtual Init. */
+ size_t verified=e->count;
+ if(r->pending==e&&b->registered&&e->max_count==b->committed_count&&e->count>=b->committed_count&&p->count==(int)b->committed_count)
+  verified=b->committed_count;
+ else if(e->max_count!=e->count||p->count!=(int)e->count||(r->pending!=e&&b->committed_count!=e->count))return false;
+ if(!verified)return false;
  size_t matches=0;for(int i=0;i<s->poolCount;i++)if(s->pools+i==p)matches++;
  if(matches!=1)return false;
- for(size_t i=0;i<e->count;i++){
+ for(size_t i=0;i<verified;i++){
   const MarvelStage01InstancedBody*v=e->bodies[i];
   if(!v||v->pool!=e||!v->prepared||!v->initialized||!v->allocation_generation||!v->actor||
    p->objects[i]!=&v->actor->native.common.obj||!p->objects[i]->pooled||!p->objects[i]->initialized||
@@ -96,7 +140,10 @@ static bool begin_pool(void*u,const char*key,bool persistent){
  MarvelStage01InstancePoolBinding*b=binding(r,e);
  if(!marvel_original_global_pool_runtime_begin(r->global))return false;
  const MarvelOriginalGlobalPoolEntry*g=marvel_original_global_pool_find(&r->global->dictionary,(MarvelCookedBytes){(const uint8_t*)key,strlen(key)});
- bool ok=b?b->registered&&g&&g->actual_pool==b->native&&g->generation==b->generation&&!g->persistent:!e->native&&!g&&r->count<r->capacity;
+ size_t raw_matches=0;
+ for(size_t i=0;i<r->global->dictionary.count;i++)if(r->global->dictionary.entries[i].exact_key&&!strcmp(r->global->dictionary.entries[i].exact_key,key))raw_matches++;
+ bool ok=b?raw_matches==1&&b->registered&&g&&g->actual_pool==b->native&&g->generation==b->generation&&!g->persistent:
+  !raw_matches&&!e->native&&!g&&r->count<r->capacity;
  if(ok)ok=marvel_stage01_product_common_pool_begin(r->common,false,&r->content_scope);
  /* Source AddPoolInternal marks poolStack, changes content flags and
   * releases its inner dictionary acquisition while allocating/Init.
@@ -111,10 +158,10 @@ static bool finish_pool(void*u,const char*key,const ScenePool*p){
    !marvel_original_global_pool_runtime_begin(r->global))return false;
  const MarvelStage01InstancedPoolEntry*e=r->pending;MarvelStage01InstancePoolBinding*b=binding(r,e);
  if(!b&&r->count<r->capacity&&*r->serial!=UINT64_MAX){
-  b=r->bindings+r->count++;*b=(MarvelStage01InstancePoolBinding){e,p,++*r->serial,false};
+  b=r->bindings+r->count++;*b=(MarvelStage01InstancePoolBinding){.entry=e,.native=p,.generation=++*r->serial};
  }
  bool ok=b&&b->native==p&&marvel_original_global_pool_runtime_register_mode(r->global,(ScenePool*)p,b->generation,false);
- if(ok)b->registered=true;
+ if(ok){b->registered=true;b->committed_count=e->count;}
  /* Source restores UseGlobalContentManager and DisableInvalidate inside
   * its final lock scope before releasing. Actual pool max is retained
   * by the group owner from its real count. */
@@ -144,9 +191,12 @@ static bool spawned(void*u,MarvelStage01InstancedBody*v){
 static bool retire(void*u,MarvelStage01InstancedBody*v){
  MarvelStage01InstancePoolRuntime*r=u;
  if(!r||!r->prepared||!r->unregistered||!v||!v->actor||v->admission_registered||v->actor->admitted||
-  v->actor->native.common.scene||!v->actor->native.common.obj.disposed||!r->hooks->retire_original_enemy)return false;
+  v->actor->native.common.scene||!v->actor->native.common.obj.disposed)return false;
  Character*c=&v->actor->native.common;
- return r->hooks->retire_original_enemy(r->hooks->ctx,v)&&marvel_stage01_common_runtime_retire_actor(&r->common->common,c);
+ if(r->common->class_only){
+  if(!r->hooks->retire_class_enemy||!r->hooks->retire_class_enemy(r->hooks->ctx,v))return false;
+ }else if(!r->original_uninit_done||c->obj.initialized)return false;
+ return marvel_stage01_common_runtime_retire_actor(&r->common->common,c);
 }
 bool marvel_stage01_instance_pool_runtime_prepare_services(MarvelStage01InstancePoolRuntime*r,MarvelOriginalGlobalPoolRuntime*g,
  MarvelStage01ProductCommonOwner*c,MarvelStage01SourceRegistry*registry,MarvelStage01InstancedPoolOwner*p,
@@ -154,7 +204,7 @@ bool marvel_stage01_instance_pool_runtime_prepare_services(MarvelStage01Instance
  if(!r||r->prepared||!g||!g->prepared||!c||!c->prepared||!c->room||g->dictionary.source_generation!=c->source_generation||
   !registry||!registry->prepared||registry->room!=c->room||!p||p->prepared||!bindings||cap<6||
   !h||!h->ctx||!h->external_guid_exists||!h->fault||!serial||g->instance_ctx)return false;
- for(size_t i=0;i<cap;i++)if(bindings[i].entry||bindings[i].native||bindings[i].generation||bindings[i].registered)return false;
+ for(size_t i=0;i<cap;i++)if(bindings[i].entry||bindings[i].native||bindings[i].generation||bindings[i].committed_count||bindings[i].registered)return false;
  r->global=g;r->common=c;r->registry=registry;r->pools=p;r->hooks=h;r->bindings=bindings;r->capacity=cap;r->serial=serial;
  r->services=(MarvelStage01InstancedPoolServices){.ctx=r,.external_guid_exists=external_guid,.begin_source_add_pool=begin_pool,
   .finish_source_add_pool=finish_pool,.owns_source_pool=owns_pool,.load_and_just_spawned=spawned,.retire_source_clone=retire,.fault=fault};
@@ -178,7 +228,7 @@ bool marvel_stage01_instance_pool_runtime_prepare(MarvelStage01InstancePoolRunti
   marvel_stage01_instance_pool_runtime_bind_prepared(r,&r->bridge);
 }
 bool marvel_stage01_instance_pool_runtime_unregister(MarvelStage01InstancePoolRuntime*r){
- if(!live(r)||r->pending||r->content_scope.entered||!marvel_original_global_pool_runtime_begin(r->global))return false;
+ if(!live(r)||!r->common->class_only||!r->common->class_local_scene||r->pending||r->content_scope.entered||!marvel_original_global_pool_runtime_begin(r->global))return false;
  bool ok=true;
  for(size_t i=0;i<r->count&&ok;i++){
   MarvelStage01InstancePoolBinding*b=r->bindings+i;
@@ -188,4 +238,28 @@ bool marvel_stage01_instance_pool_runtime_unregister(MarvelStage01InstancePoolRu
  bool ended=marvel_original_global_pool_runtime_end(r->global);
  if(!ok||!ended)return false;
  r->global->instance_ctx=NULL;r->global->owns_instance_source_pool=NULL;r->unregistered=true;return true;
+}
+
+static bool uninit_actual(void*u,const ScenePool*p,size_t i,SceneObject*m){
+ MarvelStage01InstancePoolRuntime*r=u;
+ if(!r||!r->prepared||r->common->class_only||!r->hooks->retire_original_enemy||!p||!p->key)return false;
+ const MarvelStage01InstancedPoolEntry*e=entry_by_key(r,p->key);
+ if(!e||e->native!=p||i>=e->count||e->objects[i]!=m)return false;
+ MarvelStage01InstancedBody*v=e->bodies[i];
+ if(!v||!v->initialized||!v->actor||v->admission_registered||v->actor->admitted||v->actor->native.common.scene||
+  m!=&v->actor->native.common.obj||!m->initialized||!m->disposed||m->active)return false;
+ return r->hooks->retire_original_enemy(r->hooks->ctx,v)&&!m->initialized&&m->disposed;
+}
+bool marvel_stage01_instance_pool_runtime_uninit_original(MarvelStage01InstancePoolRuntime*r){
+ if(!live(r)||r->common->class_only||!r->hooks->retire_original_enemy||r->pending||r->content_scope.entered||
+  !marvel_original_global_pool_runtime_begin(r->global))return false;
+ bool ok=true;
+ for(size_t i=0;i<r->count&&ok;i++){
+  MarvelStage01InstancePoolBinding*b=r->bindings+i;
+  ok=b->registered&&marvel_original_global_pool_remove_original_instance(&r->global->dictionary,b->native,b->generation,r,uninit_actual);
+  if(ok)b->registered=false;
+ }
+ bool ended=marvel_original_global_pool_runtime_end(r->global);
+ if(!ok||!ended)return false;
+ r->global->instance_ctx=NULL;r->global->owns_instance_source_pool=NULL;r->original_uninit_done=true;r->unregistered=true;return true;
 }

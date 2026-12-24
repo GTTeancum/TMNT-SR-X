@@ -106,6 +106,7 @@ typedef struct MarvelStage01NativeCommonActorOps {
     bool (*overlay_gate)(void *,const MarvelStage01NativeCommonActor *,const Animator *,bool *);
     bool (*overlay_can_deliver)(void *,const MarvelStage01NativeCommonActor *,const Animator *,
         const AnimSet *,uint32_t,int32_t,const char *);
+    bool (*overlay_qualify_sound)(void *,const MarvelStage01NativeCommonActor *,const Animator *,const AnimSet *,const char *);
     bool (*overlay_deliver)(void *,MarvelStage01NativeCommonActor *,const Animator *,
         const AnimSet *,uint32_t,int32_t,const char *);
     void (*fault)(void *,MarvelStage01NativeCommonActor *,const char *);

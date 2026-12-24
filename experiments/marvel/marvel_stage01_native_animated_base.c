@@ -50,6 +50,16 @@ static bool can_deliver(void *ctx,const Animator *native,const AnimSet *origin,u
         exact && a->ops->animation_can_deliver &&
         a->ops->animation_can_deliver(a->ops->ctx,a,native,origin,kind,custom,exact);
 }
+#ifdef TMNX_MARVEL_STATIC_SOUND_ID
+static bool qualify_sound(void *ctx,const Animator *native,const AnimSet *origin,const char *exact)
+{
+    MarvelStage01NativeAnimatedBase *a=ctx;
+    return marvel_stage01_native_animated_is_live(a)&&native==a->animator&&origin&&exact&&*exact&&
+        origin->anims==a->input->anim_data->anims&&origin->frames==a->input->anim_data->frames&&
+        origin->marvelClipMeta==a->input->anim_data->marvelClipMeta&&origin->marvelMsgMeta==a->input->anim_data->marvelMsgMeta&&
+        a->ops->animation_qualify_sound&&a->ops->animation_qualify_sound(a->ops->ctx,a,native,origin,exact);
+}
+#endif
 static bool deliver(void *ctx,const Animator *native,const AnimSet *origin,uint32_t kind,
     int32_t custom,const char *exact)
 {
@@ -122,7 +132,11 @@ bool marvel_stage01_native_animated_init(MarvelStage01NativeAnimatedBase *a)
     a->animator->audible=&a->object->animAudible;
     a->animator->visible=true;a->animator->reversed=false;a->animator->audioOff=false;
     if (!visit(a,MARVEL_ANIM_ANIMATOR_DATA_INIT,0)) return fail(a,"original Animator2dData.Init");
-    a->typed_messages=(AnimMarvelMessageOps){.ctx=a,.gate=gate,.canDeliver=can_deliver,.deliver=deliver};
+    a->typed_messages=(AnimMarvelMessageOps){.ctx=a,.gate=gate,.canDeliver=can_deliver,.deliver=deliver
+#ifdef TMNX_MARVEL_STATIC_SOUND_ID
+        ,.qualifySoundId=a->ops->animation_qualify_sound?qualify_sound:NULL
+#endif
+    };
     if (a->animator->set->marvelClipMeta) {
         if (!animatorBindMarvelMessages(a->animator,&a->typed_messages))
             return fail(a,"original v4 typed animator owner");

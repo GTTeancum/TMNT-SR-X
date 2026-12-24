@@ -17,7 +17,9 @@ typedef struct {
     MarvelNativeResourceObservation observed[MARVEL_NATIVE_RESOURCE_SET_COUNT];
     unsigned loaded_sets, resident_sheets, failed_set;
     uint32_t texture_bytes;
-    bool admitted;
+    bool admitted; /* full original preflight accepted, historical after scoped retirement */
+    bool all_resident;
+    unsigned partial_retired;
 } MarvelStage01NativeResourcePreflightProof;
 
 /* Exact original converted body/shared-resource pack diagnostic. Retain
@@ -29,5 +31,10 @@ bool marvel_stage01_native_resource_preflight(MarvelStage01NativeResourcePreflig
  * independent exact canonical raw bytes/extent proof. No duplicate load. */
 const AnimSet *marvel_stage01_native_resource_resolve(const MarvelStage01NativeResourcePreflightProof *,
     const char *canonical_key,const void *expected_blob,size_t expected_extent);
+/* After actual Basic shell owner and all other preflight consumers are
+ * retired, retain only the exact current canonical live material keys
+ * independently qualified by the next retained source VisualPackage.
+ * Historical admitted proof remains, individual resolve requires live row. */
+bool marvel_stage01_native_resource_retain_exact_keys(MarvelStage01NativeResourcePreflightProof*,const char*const*,size_t);
 void marvel_stage01_native_resource_retire(MarvelStage01NativeResourcePreflightProof *);
 #endif

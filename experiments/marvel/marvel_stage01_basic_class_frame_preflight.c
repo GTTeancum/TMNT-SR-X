@@ -1,6 +1,7 @@
 #include "marvel_stage01_basic_class_frame_preflight.h"
 #include "data.h"
 #include "marvel_level01_shared_material_owner.h"
+#include "marvel_stage01_instanced_group_pool.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -16,7 +17,8 @@ typedef struct {
     MarvelStage01ClassLocalScope local;
     MarvelStage01ProductCommonOwner common;
     MarvelProductCommonHooks common_hooks;
-    MarvelStage01CommonRuntimeActor common_storage[64];
+    MarvelStage01CommonRuntimeActor common_storage[64],*extra_common_storage;
+    size_t common_capacity;
     MarvelProductCommonLink links[4096];
     MarvelStage01SourceRegistryRow registry_rows[432];
     MarvelOriginalGlobalPoolRuntime pools;MarvelStage01NewspaperProductOwner newspapers;
@@ -27,7 +29,8 @@ typedef struct {
     MarvelLevel01SharedMaterialOwner shared_materials;
     const AnimSet*materials[16],*shadow;
     AnimSet body_views[60],shadow_view;
-    StageActor draw_rows[128];
+    StageActor draw_rows[128],*extra_draw_rows;
+    size_t draw_capacity;
     MarvelStage01ClassBatchExtra extra;MarvelStage01SoundOps sound;
     uint64_t native_serial,member_serial,thread,source_generation;
     volatile uint32_t newspaper_asset_stage;
@@ -95,8 +98,10 @@ static bool native_materials(Scope*s)
 {
     const MarvelLevel01VisualPackage*k=s->in->visual;
     if(s->in->shared_material_owner){
-        if(s->in->resources||!marvel_level01_shared_material_prepare(&s->shared_materials,k,s->in->animations,s->source_generation,sheet_file,s))
-            return trouble(s,"actual unique retained source material master");
+        if(s->in->resources||!marvel_level01_shared_material_prepare(&s->shared_materials,k,s->in->animations,s->source_generation,sheet_file,s)){
+            snprintf(s->record->failure,sizeof s->record->failure,"actual shared material master stage %u index %u",s->shared_materials.stage,s->shared_materials.index);
+            return false;
+        }
         s->record->shared_materials=(uint32_t)s->shared_materials.material_count+1; /* original Shadow */
         return true;
     }
@@ -138,6 +143,7 @@ static bool actual_views(void*u,const MarvelLevel01VisualPackage*k,const MarvelS
     if(s->in->shared_material_owner){
         bool ok=marvel_level01_shared_material_bind(&s->shared_materials,r,&s->basic.entries[r->native_index].body,base,body,blob);
         s->record->shared_actor_views=(uint32_t)s->shared_materials.view_count;
+        if(!ok)snprintf(s->record->failure,sizeof s->record->failure,"actual shared Basic view stage %u index %u",s->shared_materials.stage,s->shared_materials.index);
         return ok;
     }
     if(!s->materials[i])return false;
@@ -160,6 +166,42 @@ static bool owns_views(void*u,const MarvelLevel01VisualPackage*k,const MarvelSta
        !animRequiredVariantClipReady((AnimSet*)body,r->clip,r->variant))return false;
     if(k->receipts.basics.records[r->native_index].hasShadow){int c=shadow_clip(blob,r->blob_animation);return blob==&s->shadow_view&&blob->blob==s->shadow->blob&&blob->sheets==s->shadow->sheets&&c>=0&&animRequiredVariantClipReady((AnimSet*)blob,c,0);}
     return !blob;
+}
+/* Static source sound-ID qualification belongs to the actual accepted
+ * original audio catalog, not a fake silent AudioHooks provider. Runtime
+ * playback remains native AudioManager-owned and never qualified here. */
+static bool source_sound_id(Scope*s,const char*key)
+{
+    if(!s||!key||!*key||!s->in->audio||!s->in->audio->accepted||
+       s->in->audio->generation!=s->source_generation)return false;
+    MarvelCookedBytes name={(const uint8_t*)key,strlen(key)};int32_t handle=-1;MarvelOriginalAudioEvent e;
+    if(!marvel_original_audio_find_event(s->in->audio,name,false,&handle)||handle<=0||
+       !marvel_original_audio_event_by_handle(s->in->audio,handle,&e)||!marvel_cooked_string_equals(e.name,key)||e.kind&1)return false;
+    if(gContextLoading&&s->common.class_loading){
+        s->record->source_static_sound_id_checks++;
+        if(e.plan)s->record->source_static_sound_id_converted++;
+    }
+    return true;
+}
+#ifdef TMNX_MARVEL_STATIC_SOUND_ID
+static bool common_sound_id(void*u,const MarvelStage01CommonRuntimeActor*e,const Animator*a,const AnimSet*origin,const char*key)
+{
+    Scope*s=u;const MarvelStage01SourceRegistryRow*row=NULL;
+    if(!s||!e||!e->character||!a||!origin||a->set!=origin||!gContextLoading||!s->common.class_loading||
+       !marvel_stage01_product_common_class_scene_live(&s->common)||
+       e!=marvel_stage01_common_runtime_actor(&s->common.common,e->character)||
+       !marvel_stage01_source_registry_find_body(&s->local.registry,&e->character->obj,&row)||!row||!row->source||row->pending)
+        return false;
+    return source_sound_id(s,key);
+}
+#endif
+static bool basic_sound_id(void*u,const BasicAnim*b,const AnimSet*origin,const char*key)
+{
+    Scope*s=u;if(!s||!b||!origin||b->scene!=&s->scene||b->anim.set!=origin||
+       !marvel_stage01_product_common_class_scene_live(&s->common))return false;
+    const MarvelStage01SourceRegistryRow*row=NULL;
+    return marvel_stage01_source_registry_find_body(&s->local.registry,&b->obj,&row)&&row&&row->source&&!row->pending&&
+       (row->source->type==MARVEL_COOKED_STAGE_BASIC_ANIMATED||row->source->type==MARVEL_COOKED_STAGE_BASIC_SHADOW)&&source_sound_id(s,key);
 }
 static bool owns_rng_scene(void*u,const Scene*scene)
 {
@@ -357,7 +399,7 @@ static bool prepare(Scope*s)
     const MarvelProductLevelView*v=&i->visual->receipts.profile;
     if(!marvel_stage01_class_proof_prepare(&s->proof,c,&i->stage->source->original,v->header,i->actual_level_extent,stage,i->stage->adopted_bytes,i->stage->static_sheets,&s->scene,attack,i->durable_serial,&s->native_serial,&s->member_serial))return trouble(s,"source native class proof");
     s->proof_ready=true;
-    s->expected_classes=121;
+    s->expected_classes=121;s->common_capacity=64;s->draw_capacity=128;
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
     if(i->joint){
         const MarvelLevel01JointHeroClassInput*j=i->joint;const MarvelStage01ClassBatchExtra*x=j->extra;
@@ -371,10 +413,41 @@ static bool prepare(Scope*s)
         s->expected_classes+=(x->include_camera?1:0)+x->included_count;
         if(x->include_camblocks)for(size_t k=0;k<c->object_count;k++)if(c->objects[k].type==MARVEL_COOKED_STAGE_CAMERA_BLOCK)s->expected_classes++;
         if(s->expected_classes>412)return false;
+        /* Source selected authored masks and actual detached constructor
+         * clones have different lifetimes/counts. Boss authored plan
+         * supplies the exact 100 real detached templates, not fake Scene
+         * members. Optional hero owner adds exactly five source bodies. */
+        size_t required=x->included_count+(j->attach_hero?5u:0u),bosses=0;
+        for(size_t k=0;k<412;k++)if(x->include_emitted&&x->include_emitted[k]){
+            const MarvelStage01TypedActor*a=c->objects+s->proof.joins[k].source_ordinal;
+            if(a->type!=MARVEL_COOKED_STAGE_BEETLE)continue;
+            MarvelStage01BossPoolPlanRow plan[6];size_t clones=0;
+            if(++bosses!=1||!marvel_stage01_boss_pool_plan(c,s->proof.joins[k].source_ordinal,plan,&clones)||clones!=100||
+               required>SIZE_MAX-clones)return trouble(s,"actual typed Boss detached pool capacity");
+            required+=clones;
+        }
+        if(required>s->common_capacity){
+            s->extra_common_storage=calloc(required,sizeof *s->extra_common_storage);
+            if(!s->extra_common_storage)return trouble(s,"actual selected source Character storage");
+            s->common_capacity=required;
+        }
+        /* No physical Scene membership reserved for detached instances.
+         * Bounded one-row per actual selected class projection. Future
+         * multi-pass source renderer must explicitly satisfy capacity. */
+        size_t actor_rows=s->expected_classes+(j->attach_hero?2u:1u);
+        if(!j->lifecycle_only&&actor_rows>s->draw_capacity){
+            s->extra_draw_rows=calloc(actor_rows,sizeof *s->extra_draw_rows);
+            if(!s->extra_draw_rows)return trouble(s,"actual selected source render row storage");
+            s->draw_capacity=actor_rows;
+        }
     }
 #endif
-    s->common_hooks=(MarvelProductCommonHooks){.ctx=s,.fault=common_fault};
-    if(!marvel_stage01_product_common_prepare_class_only(&s->common,i->stage->source->visits[MARVEL_SOURCE_ENGINE].decoded,i->stage->source->visits[MARVEL_SOURCE_GAME].decoded,s,class_globals,&s->common_hooks,i->attack_fx,i->particles->owner,i->animations,s->common_storage,64,i->durable_serial,s->links,4096))return trouble(s,"actual common source class owner");
+    s->common_hooks=(MarvelProductCommonHooks){.ctx=s,.fault=common_fault
+#ifdef TMNX_MARVEL_STATIC_SOUND_ID
+        ,.animation_sound_qualify=common_sound_id
+#endif
+    };
+    if(!marvel_stage01_product_common_prepare_class_only(&s->common,i->stage->source->visits[MARVEL_SOURCE_ENGINE].decoded,i->stage->source->visits[MARVEL_SOURCE_GAME].decoded,s,class_globals,&s->common_hooks,i->attack_fx,i->particles->owner,i->animations,s->extra_common_storage?s->extra_common_storage:s->common_storage,s->common_capacity,i->durable_serial,s->links,4096))return trouble(s,"actual common source class owner");
     if(!marvel_stage01_class_local_scope_prepare(&s->local,&s->proof,&s->common,s->registry_rows,432,s->expected_classes,i->durable_serial,s,static_texture))return trouble(s,"actual local Scene scope");
     s->local_ready=true;
     if(!marvel_original_global_pool_runtime_prepare(&s->pools,i->attack_fx,i->particles->owner,s->source_generation,s,thread,NULL))return trouble(s,"actual original global pool dictionary");
@@ -386,7 +459,7 @@ static bool prepare(Scope*s)
     s->newspapers.spawn.particles.guest_progress=i->newspaper_progress?i->newspaper_progress:&s->newspaper_asset_stage;
     if(!native_materials(s))return trouble(s,"actual native palette/Blob/sheeter resource receipt");
     s->draw_ops=(MarvelLevel01ClassDrawReceiptOps){s,stage_sheet,join};
-    s->basic_ops=(MarvelLevel01ClassBasicOps){.ctx=s,.actual_views=actual_views,.owns_actual_views=owns_views,.owns_actual_source_rng=owns_rng,.owns_source_shadow_posttick=shadow_post};
+    s->basic_ops=(MarvelLevel01ClassBasicOps){.ctx=s,.actual_views=actual_views,.owns_actual_views=owns_views,.owns_actual_source_rng=owns_rng,.qualify_actual_sound=basic_sound_id,.owns_source_shadow_posttick=shadow_post};
     if(!marvel_level01_class_draw_receipts_prepare(&s->draw,&s->proof,i->visual,&s->basic,&s->draw_ops)||
        !marvel_level01_class_basic_prepare(&s->basic,&s->proof,i->visual,&s->local.registry,&s->common,&s->draw.draw,&s->basic_ops)||
        !marvel_level01_class_basic_bind_spawn(&s->basic,marvel_stage01_newspaper_product_spawn_ops(&s->newspapers)))return trouble(s,"actual Basic class visual+typed spawn receiver");
@@ -458,7 +531,7 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
     if(i->joint){draw.compare_actual_enemies=i->joint->compare_actual_enemies;
       if(i->joint->attach_hero)draw.required_actual_hero=&s->hero.spawn.body->player.c.obj;}
 #endif
-    if(!marvel_level01_scoped_basic_draw(&out->draw,&s->draw.draw,(const LvlObject*)((const uint8_t*)s->proof.profile.header+s->proof.profile.header->objectsOffset),412,&draw,i->target,s->draw_rows,128))goto fail;
+    if(!marvel_level01_scoped_basic_draw(&out->draw,&s->draw.draw,(const LvlObject*)((const uint8_t*)s->proof.profile.header+s->proof.profile.header->objectsOffset),412,&draw,i->target,s->extra_draw_rows?s->extra_draw_rows:s->draw_rows,s->draw_capacity))goto fail;
     progress(s,6);
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
     if(i->joint){out->retained_joint=s;out->accepted=true;progress(s,8);return true;}
@@ -471,7 +544,7 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
     if(!marvel_stage01_class_proof_revoke(&s->proof)||i->particles->owner->direct_count)goto fail;
     if(i->shared_material_owner&&(!out->draw.drawn||!marvel_level01_shared_material_retire(&s->shared_materials,&s->scene,&s->proof,true)))goto fail;
     for(size_t j=0;j<60;j++)i->stage->stage.animLive[j]=false;
-    i->direct->qualifies=false;i->direct->profile=NULL;s->source_preparing=false;out->retired=true;out->accepted=true;progress(s,7);free(s);return true;
+    i->direct->qualifies=false;i->direct->profile=NULL;s->source_preparing=false;out->retired=true;out->accepted=true;progress(s,7);free(s->extra_draw_rows);free(s->extra_common_storage);free(s);return true;
 fail:
     /* A partial real source allocation is not silently reset or freed
      * under still-registered native callbacks; leave inspected diagnostic

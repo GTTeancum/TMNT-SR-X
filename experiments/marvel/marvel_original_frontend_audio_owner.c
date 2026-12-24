@@ -209,6 +209,16 @@ bool marvel_original_frontend_audio_tick(MarvelOriginalFrontendAudio*a,MarvelOri
       else if(!retire_slot(x))return fail(a);}
     return true;
 }
+bool marvel_original_frontend_audio_shared_endpoint(void*u,uint64_t generation)
+{
+    MarvelOriginalFrontendAudio*a=u;return live(a)&&generation==a->catalog->generation;
+}
+bool marvel_original_frontend_audio_shared_claim(void*u,uint64_t generation,int*out)
+{return marvel_original_frontend_audio_shared_endpoint(u,generation)&&claim(u,generation,out);}
+bool marvel_original_frontend_audio_shared_voice(void*u,uint64_t generation,int ch)
+{return ch>=3&&marvel_original_frontend_audio_shared_endpoint(u,generation)&&backend(u,generation,ch);}
+void marvel_original_frontend_audio_shared_release(void*u,uint64_t generation,int ch)
+{if(marvel_original_frontend_audio_shared_voice(u,generation,ch))release(u,generation,ch);else fail(u);}
 bool marvel_original_frontend_audio_retire(MarvelOriginalFrontendAudio*a)
 {
     if(!a||!a->backend||a->pending_live||!a->catalog||!a->ops->owns_native_endpoint(a->ops->ctx,a->catalog->generation))return false;

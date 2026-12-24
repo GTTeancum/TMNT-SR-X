@@ -10,10 +10,18 @@ typedef struct MarvelClassHeroActualCameraOps {
     bool (*add_actual_target)(void *,const MarvelStage01ClassLocalScope *,MarvelStage01DetachedBody *);
     bool (*actual_visible_rect)(void *,const Scene *,Rect,bool *);
 } MarvelClassHeroActualCameraOps;
+typedef struct MarvelClassHeroPeerGuidOps {
+    void *ctx;
+    /* Actual existing other source detached pools, e.g. original
+     * SceneInstance Boss groups and already-initialized global FX.
+     * No recursion into this source HeroRuntime's own GUID table. */
+    bool (*guid_exists)(void*,MarvelCookedGuid,bool*);
+} MarvelClassHeroPeerGuidOps;
 typedef struct MarvelStage01ClassHeroSession {
     MarvelStage01ClassLocalScope *scope;
     MarvelStage01BodyOwner *assets;
     const MarvelClassHeroActualCameraOps *camera;
+    const MarvelClassHeroPeerGuidOps *peer_guids;
     MarvelStage01NativeBodyOwner bodies;
     MarvelSourceHeroRuntime runtime;
     MarvelSourceHeroPoolOwner pool;
@@ -35,6 +43,11 @@ bool marvel_stage01_class_hero_session_run(MarvelStage01ClassHeroSession *,Marve
     MarvelStage01BodyOwner *,uint64_t canonical_character,uint64_t actual_template,
     MarvelOriginalDamageCounter *,uint64_t process_generation,const MarvelClassHeroActualCameraOps *,
     uint64_t *durable_allocation,uint64_t *durable_guid);
+/* Same original shared class scene flow with independent existing
+ * detached-peer source GUID domain (required for Boss pool scope). */
+bool marvel_stage01_class_hero_session_run_with_peers(MarvelStage01ClassHeroSession *,MarvelStage01ClassLocalScope *,
+    MarvelStage01BodyOwner *,uint64_t,uint64_t,MarvelOriginalDamageCounter *,uint64_t,const MarvelClassHeroActualCameraOps *,
+    const MarvelClassHeroPeerGuidOps *,uint64_t *,uint64_t *);
 /* Execute the actual native source virtual Player.PostTick in caller's
  * actual scoped source frame PostTick phase. No shadow-only callback,
  * fake player selection or stock body tick. */

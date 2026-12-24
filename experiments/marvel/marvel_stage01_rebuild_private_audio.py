@@ -12,6 +12,7 @@ from marvel_original_audio_package import produce
 from marvel_original_audio_scalar_mix import produce_master_scalar_mix
 from marvel_original_audio_layers import produce_layers
 from marvel_original_audio_voice_curve import produce_voice_curves
+from marvel_original_audio_global_parameters import produce as produce_global_parameters
 SCALAR=frozenset({
 'MUS/Menus/MainMenu','MUS/Menus/HeroMapSelection','MUS/Menus/Cutscenes','MUS/Levels/01_NYC',
 'SFX/Enemies/BugsFlying/BugF_Attack01','SFX/Enemies/BugsFlying/BugF_Idle_Lp',
@@ -41,10 +42,11 @@ def rebuild(content,output,decoder):
     mix,mixd=produce_master_scalar_mix(src,maud,details)
     mly,layerd=produce_layers(src,out,settings,maud,mixd,only(closures,LAYER))
     mcv,voiced=produce_voice_curves(maud,details)
+    mpar,paramd=produce_global_parameters(src,maud)
     manifest=out/'manifest';manifest.mkdir()
-    for n,b in [('OriginalAudio.maud',maud),('OriginalAudioMix.mvca',mix),('OriginalAudioLayers.mly',mly),('OriginalAudioVoiceCurves.mcv',mcv)]:
+    for n,b in [('OriginalAudio.maud',maud),('OriginalAudioMix.mvca',mix),('OriginalAudioLayers.mly',mly),('OriginalAudioVoiceCurves.mcv',mcv),('OriginalAudioParameters.mpar',mpar)]:
         (manifest/n).write_bytes(b);print(n,len(b),hashlib.sha256(b).hexdigest(),flush=True)
-    for n,d in [('source-plans-private.json',details),('scalar-mix-private.json',mixd),('layered-private.json',layerd),('voice-curve-private.json',voiced)]:
+    for n,d in [('source-plans-private.json',details),('scalar-mix-private.json',mixd),('layered-private.json',layerd),('voice-curve-private.json',voiced),('global-parameters-private.json',paramd)]:
         (v/n).write_text(json.dumps(d,indent=2))
     expected={r['key'] for c in closures for r in c['pcm']}
     actual={str(f.relative_to(out)) for f in out.rglob('*.wav')}

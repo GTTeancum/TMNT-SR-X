@@ -32,6 +32,7 @@ typedef struct MarvelCommonRuntimeOps {
                                const AnimSet *,uint32_t,int32_t,const char *);
     bool (*source_message_deliver)(void *,MarvelStage01CommonRuntimeActor *,const Animator *,
                                    const AnimSet *,uint32_t,int32_t,const char *);
+    bool (*source_sound_qualify)(void *,const MarvelStage01CommonRuntimeActor *,const Animator *,const AnimSet *,const char *);
     bool (*source_animation_finished)(void *,MarvelStage01CommonRuntimeActor *,const Animator *);
     void (*fault)(void *,const SceneObject *,const char *);
 } MarvelCommonRuntimeOps;

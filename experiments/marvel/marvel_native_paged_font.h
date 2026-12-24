@@ -47,6 +47,14 @@ typedef struct MarvelNativePagedFont {
  size_t font_index,page_count,tile_count,resident_bytes,cache_budget;
  uint64_t source_generation,resource,lease,clock;
  bool prepared,source_init_complete,frame_open,source_geometry_qualified,streamed;
+ /* Lossless, ordinal-preserving packed source glyphs. Every field is
+  * represented by exact source-derived minimum + unsigned delta bits.
+  * Packed source access never subsets or substitutes glyph geometry. */
+ uint8_t *packed_glyphs;
+ uint16_t *packed_index;
+ int32_t packed_min[18];
+ uint8_t packed_width[18];
+ size_t packed_stride,packed_bytes;
 } MarvelNativePagedFont;
 /* Exact original source FontList row and actual full typed font
  * glyphs. Generated private manifest binds original page hashes and all

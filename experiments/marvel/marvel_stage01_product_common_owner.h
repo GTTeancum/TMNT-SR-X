@@ -22,6 +22,9 @@ typedef struct MarvelProductCommonHooks {
      * reached class handler behavior remains class-owned. */
     bool (*animation_can)(void *,const MarvelStage01CommonRuntimeActor*,const Animator*,const AnimSet*,uint32_t,int32_t,const char*);
     bool (*animation_deliver)(void *,MarvelStage01CommonRuntimeActor*,const Animator*,const AnimSet*,uint32_t,int32_t,const char*);
+    /* Actual accepted source SoundID catalog lookup in Loading, no
+     * playback or fake sound handler. */
+    bool (*animation_sound_qualify)(void *,const MarvelStage01CommonRuntimeActor *,const Animator *,const AnimSet *,const char *);
     bool (*clear_source_parent_child)(void *,MarvelStage01CommonRuntimeActor *,SceneObject*);
     bool (*sender_scene)(void *,const SceneObject *,const Scene **);
     bool (*class_message)(void *,MarvelStage01CommonRuntimeActor *,SceneObject *,int32_t,const void *);

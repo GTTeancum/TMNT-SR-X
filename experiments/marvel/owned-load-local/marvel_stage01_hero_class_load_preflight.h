@@ -28,4 +28,5 @@ typedef struct {
 bool marvel_stage01_hero_class_load_preflight(MarvelStage01HeroClassLoadPreflight *,
     const MarvelStage01SourceAdmission *,MarvelAttackFXRuntime *,MarvelParticleRuntimeOwner *,
     const char *approved_room_anim_manifest_sha);
+bool marvel_stage01_hero_class_prepare_inputs(MarvelStage01HeroClassLoadPreflight *,const MarvelStage01SourceAdmission*,MarvelAttackFXRuntime*,MarvelRetainedAnimOwner*);
 #endif

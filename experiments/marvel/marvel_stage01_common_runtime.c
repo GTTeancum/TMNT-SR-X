@@ -298,6 +298,22 @@ static bool deliver_message(MarvelStage01CommonRuntimeActor*e,const Animator*a,c
     return k!=TANM_MSG_SOUND&&can_message(e,a,s,k,t,d)&&
         e->runtime->ops->source_message_deliver(e->runtime->ops->ctx,e,a,s,k,t,d);
 }
+static bool static_sound(MarvelStage01CommonRuntimeActor*e,const Animator*a,const AnimSet*s,const char*d)
+{
+    MarvelCommonContext c;
+    if(!source_owned(e)||!a||!s||!s->hdr||!s->msgs||!s->marvelMsgMeta||a->set!=s||!d||!*d||!context(e->runtime,&c)||c.editor||!gContextLoading||
+        !e->runtime->ops->source_sound_qualify)return false;
+    /* Static original SoundID association only; the native caller has
+     * already proved the exact typed TANM event. Check the same source
+     * key exists in the actual originating set, never arbitrary catalog. */
+    bool found=false;
+    for(size_t i=0;i<s->hdr->msgCount;++i)if(s->msgs[i].kind==TANM_MSG_SOUND&&!strcmp(animString(s,s->msgs[i].data),d))found=true;
+    return found&&e->runtime->ops->source_sound_qualify(e->runtime->ops->ctx,e,a,s,d);
+}
+static bool main_sound(void*u,const MarvelStage01NativeAnimatedBase*a,const Animator*n,const AnimSet*s,const char*d)
+{return owns_animated(u,a)&&static_sound(u,n,s,d);}
+static bool overlay_sound(void*u,const MarvelStage01NativeCommonActor*a,const Animator*n,const AnimSet*s,const char*d)
+{return owns_actor(u,a)&&static_sound(u,n,s,d);}
 static bool main_can(void*u,const MarvelStage01NativeAnimatedBase*a,const Animator*n,const AnimSet*s,uint32_t k,int32_t t,const char*d)
 {return owns_animated(u,a)&&can_message(u,n,s,k,t,d);}
 static bool main_deliver(void*u,MarvelStage01NativeAnimatedBase*a,const Animator*n,const AnimSet*s,uint32_t k,int32_t t,const char*d)
@@ -527,7 +543,7 @@ static void setup_ops(MarvelStage01CommonRuntimeActor*e)
         .ctx=e,.owns_subject=owns_animated,.set_active=active,.set_position=position,.set_flipped=flipped,
         .set_force_sync=force_sync,.read_editor=editor,.read_visibility_group=visibility_group,
         .active_collision_manager=active_manager,.invalidate_game_object=inv_game,.visit=anim_visit,
-        .animation_gate=main_gate,.animation_can_deliver=main_can,.animation_deliver=main_deliver,
+        .animation_gate=main_gate,.animation_can_deliver=main_can,.animation_deliver=main_deliver,.animation_qualify_sound=main_sound,
         .read_network_frequency=network_frequency,.read_network_connected=network,.read_sector_size=sector,.fault=afault};
     e->common_ops=(MarvelStage01NativeCommonActorOps){
         .ctx=e,.animated=&e->animated_ops,.owns_actual_actor=owns_actor,.read_bool=read_bool,
@@ -536,7 +552,7 @@ static void setup_ops(MarvelStage01CommonRuntimeActor*e)
         .run_state=run_state,.add_overlay_component=add_component,.read_component_count=component_count,
         .read_component=component_read,.component_visit=component_visit,.equipment_visit=equipment_visit,
         .equipment_play=equipment_play,.apply_palette=palette,.add_original_pool=pool,.has_external_health_stat=external_health,
-        .overlay_gate=overlay_gate,.overlay_can_deliver=overlay_can,.overlay_deliver=overlay_deliver,.fault=cfault};
+        .overlay_gate=overlay_gate,.overlay_can_deliver=overlay_can,.overlay_qualify_sound=overlay_sound,.overlay_deliver=overlay_deliver,.fault=cfault};
 }
 bool marvel_stage01_common_runtime_prepare(MarvelStage01CommonRuntime*r,const MarvelCommonRuntimeOps*ops,
     MarvelAttackFXRuntime*fx,MarvelParticleRuntimeOwner*p,MarvelRetainedAnimOwner*anim,

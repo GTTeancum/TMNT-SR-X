@@ -49,6 +49,7 @@ typedef struct MarvelStage01BasicClassFrameRecord {
     uint32_t step,plain,basics,particles,constructed,initialized,reset,dynamic,source_random_draws,basic_random_draws,
         newspaper_pool_members,source_message18_links,plain_no_draw,pfx_empty_draw,shadow_posttick;
     uint32_t newspaper_asset_stage,newspaper_spawn_step,newspaper_member;
+    uint32_t source_static_sound_id_checks,source_static_sound_id_converted;
     uint32_t shared_materials,shared_actor_views; /* same retained master, no diagnostic sets */
     MarvelLevel01ScopedBasicDrawRecord draw;
     char failure[128];

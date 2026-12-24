@@ -107,7 +107,7 @@ void marvel_stage01_native_resource_retire(MarvelStage01NativeResourcePreflightP
     }
     p->resident_sheets=0;
     p->texture_bytes=0;
-    p->admitted=false;
+    p->admitted=false;p->all_resident=false;
 }
 
 bool marvel_stage01_native_resource_preflight(MarvelStage01NativeResourcePreflightProof *p)
@@ -133,7 +133,7 @@ bool marvel_stage01_native_resource_preflight(MarvelStage01NativeResourcePreflig
         p->resident_sheets+=p->observed[i].sheets;
         p->texture_bytes+=p->observed[i].texture_bytes;
     }
-    p->admitted=true;
+    p->admitted=true;p->all_resident=true;
     return true;
 }
 
@@ -147,4 +147,26 @@ const AnimSet *marvel_stage01_native_resource_resolve(const MarvelStage01NativeR
         return p->sets+i;
     }
     return NULL;
+}
+
+bool marvel_stage01_native_resource_retain_exact_keys(MarvelStage01NativeResourcePreflightProof*p,const char*const*keys,size_t n)
+{
+    if(!p||!p->admitted||!p->all_resident||p->partial_retired||!keys||!n||n>=p->loaded_sets)return false;
+    bool keep[MARVEL_NATIVE_RESOURCE_SET_COUNT]={0};
+    for(size_t j=0;j<n;j++){
+        if(!keys[j])return false;
+        unsigned i=0;for(;i<p->loaded_sets;i++)if(!strcmp(receipts[i].path,keys[j]))break;
+        if(i==p->loaded_sets||keep[i]||!p->observed[i].live||!p->sets[i].blob||!p->actual_blob_extent[i])return false;
+        keep[i]=true;
+    }
+    unsigned sheets=0;uint32_t texture=0;
+    for(unsigned i=0;i<p->loaded_sets;i++){
+        if(keep[i]){sheets+=p->observed[i].sheets;texture+=p->observed[i].texture_bytes;continue;}
+        if(!p->observed[i].live||!p->sets[i].blob)return false;
+    }
+    for(unsigned i=0;i<p->loaded_sets;i++)if(!keep[i]){
+        animFree(p->sets+i);p->observed[i].live=false;p->actual_blob_extent[i]=0;++p->partial_retired;
+    }
+    p->resident_sheets=sheets;p->texture_bytes=texture;p->all_resident=false;
+    return p->partial_retired==p->loaded_sets-n;
 }

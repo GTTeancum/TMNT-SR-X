@@ -55,6 +55,9 @@ typedef struct MarvelStage01NativeAnimatedOps {
         const AnimSet *origin,uint32_t kind,int32_t custom,const char *exact);
     bool (*animation_deliver)(void *,MarvelStage01NativeAnimatedBase *,const Animator *,
         const AnimSet *origin,uint32_t kind,int32_t custom,const char *exact);
+    /* Optional static source SoundID lookup in an authentic Loading
+     * context only. Never a runtime playback success. */
+    bool (*animation_qualify_sound)(void *,const MarvelStage01NativeAnimatedBase *,const Animator *,const AnimSet *,const char *);
     bool (*read_network_frequency)(void *,const MarvelStage01NativeAnimatedBase *,float *);
     bool (*read_network_connected)(void *,bool *);
     bool (*read_sector_size)(void *,float *,float *);

@@ -59,6 +59,7 @@ struct MarvelStage01InstancedPoolOwner {
     size_t count,capacity,body_count;
     uint64_t *allocation_serial;
     bool prepared,failed;
+    volatile uint32_t *progress;
 };
 typedef struct MarvelStage01BossPoolPlanRow {
     size_t source_ordinal;

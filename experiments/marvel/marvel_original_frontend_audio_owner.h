@@ -77,5 +77,12 @@ bool marvel_original_frontend_audio_cinematic_sound(MarvelOriginalFrontendAudio*
 bool marvel_original_frontend_audio_sound_index(MarvelOriginalFrontendAudio*,MarvelCookedBytes,int32_t*);
 bool marvel_original_frontend_audio_index_playing(MarvelOriginalFrontendAudio*,int32_t,bool*);
 bool marvel_original_frontend_audio_tick(MarvelOriginalFrontendAudio*,MarvelOriginalFrontendAudioRecord*);
+/* Actual same source endpoint and native voice leases for later context
+ * event runtime. No ownership of frontend music channel2 transferred,
+ * no second ndspInit/Exit. Source frontend owner must outlive borrower. */
+bool marvel_original_frontend_audio_shared_endpoint(void*,uint64_t);
+bool marvel_original_frontend_audio_shared_claim(void*,uint64_t,int*);
+bool marvel_original_frontend_audio_shared_voice(void*,uint64_t,int);
+void marvel_original_frontend_audio_shared_release(void*,uint64_t,int);
 bool marvel_original_frontend_audio_retire(MarvelOriginalFrontendAudio*);
 #endif

@@ -21,12 +21,16 @@ typedef struct MarvelStage01InstancePoolRuntimeHooks {
      * reload users, attack/state references, movement and all messages.
      * Invoked before CommonRuntimeActor storage is retired. */
     bool (*retire_original_enemy)(void*,MarvelStage01InstancedBody*);
+    /* Explicit class-only diagnostic cleanup after source pool proof;
+     * does not represent original virtual Enemy.Uninit. */
+    bool (*retire_class_enemy)(void*,MarvelStage01InstancedBody*);
     void (*fault)(void*);
 } MarvelStage01InstancePoolRuntimeHooks;
 typedef struct MarvelStage01InstancePoolBinding {
     const MarvelStage01InstancedPoolEntry *entry;
     const ScenePool *native;
     uint64_t generation;
+    size_t committed_count;
     bool registered;
 } MarvelStage01InstancePoolBinding;
 typedef struct MarvelStage01InstancePoolRuntime {
@@ -42,7 +46,7 @@ typedef struct MarvelStage01InstancePoolRuntime {
     uint64_t *serial;
     const MarvelStage01InstancedPoolEntry *pending;
     MarvelProductPoolScope content_scope;
-    bool prepared,bound,failed,unregistered;
+    bool prepared,bound,failed,unregistered,original_uninit_done;
 } MarvelStage01InstancePoolRuntime;
 /* EagerSession owns its actual instance registry bridge and group owner.
  * Prepare stable services first, pass &runtime.services to EagerSession,
@@ -58,10 +62,24 @@ bool marvel_stage01_instance_pool_runtime_prepare(MarvelStage01InstancePoolRunti
     MarvelStage01InstancedPoolOwner*,MarvelStage01LiveFactoryOwner*,MarvelStage01InstancedPoolEntry*,size_t,
     MarvelStage01InstancePoolBinding*,size_t,const MarvelStage01InstancePoolRuntimeHooks*,
     uint64_t *durable_pool_serial,uint64_t *allocation_serial,uint64_t *guid_serial);
+/* Explicit no-extra-GUID proof only in the actual authenticated isolated
+ * class diagnostic with no allocated hero records and complete dictionary
+ * consisting exclusively of recognized actual ordinary/particle/newspaper/
+ * instance owners. A genuine attached/detached Hero owner must instead
+ * provide its own source GUID query. Not a product shortcut. */
+bool marvel_stage01_instance_pool_runtime_class_no_extra_guids(void*,MarvelCookedGuid,bool*);
+/* Nonrecursive peer GUID domain for actual class-local HeroPoolOwner
+ * allocating after the Boss original SceneInstance groups. Includes
+ * all actual SceneInstance detached GUIDs and known real global pools,
+ * not the caller's own HeroRuntime GUID table. */
+bool marvel_stage01_instance_pool_runtime_peer_guid_exists(void*,MarvelCookedGuid,bool*);
 /* Actual global manager's native class proof (no recursive dictionary ownership). */
 bool marvel_stage01_instance_pool_runtime_owns_class(void*,const ScenePool*,uint64_t);
-/* Source Uninit removes exactly SceneInstance entries; must happen before
- * Scene native pool array teardown. Actual clone original uninit separate
- * from this dictionary withdrawal and native memory disposal. */
+/* Explicit class-only diagnostic withdrawal, never original Uninit.
+ * Must run while physical Scene and pool list pointers are still live. */
 bool marvel_stage01_instance_pool_runtime_unregister(MarvelStage01InstancePoolRuntime*);
+/* Product original GameObjectPoolManager.Uninit enumerates SceneInstance
+ * keys and dispatches every source virtual Uninit before removing each
+ * pool/max. Native storage release remains a separate later operation. */
+bool marvel_stage01_instance_pool_runtime_uninit_original(MarvelStage01InstancePoolRuntime*);
 #endif

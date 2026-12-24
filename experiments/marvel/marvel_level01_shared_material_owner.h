@@ -16,6 +16,7 @@ typedef struct {
     const BasicAnim*consumers[60];
     uint64_t source_generation;
     size_t material_count,view_count,shadow_extent;
+    uint32_t stage,index; /* actual reached material/actor qualification */
     bool prepared,failed;
 } MarvelLevel01SharedMaterialOwner;
 bool marvel_level01_shared_material_prepare(MarvelLevel01SharedMaterialOwner*,const MarvelLevel01VisualPackage*,MarvelRetainedAnimOwner*,uint64_t,

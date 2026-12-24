@@ -385,6 +385,15 @@ static bool overlay_can_deliver(void *ctx,const Animator *n,const AnimSet *origi
         (n==&a->character->overlay||n==&a->character->equip)&&
         a->ops->overlay_can_deliver(a->ops->ctx,a,n,origin,kind,type,exact);
 }
+#ifdef TMNX_MARVEL_STATIC_SOUND_ID
+static bool overlay_qualify_sound(void *ctx,const Animator *n,const AnimSet *origin,const char *exact)
+{
+    MarvelStage01NativeCommonActor *a=ctx;
+    return marvel_stage01_common_actor_is_live(a)&&a->ops->overlay_qualify_sound&&n&&origin&&exact&&*exact&&
+        (n==&a->character->overlay||n==&a->character->equip)&&n->set==origin&&
+        a->ops->overlay_qualify_sound(a->ops->ctx,a,n,origin,exact);
+}
+#endif
 static bool overlay_deliver(void *ctx,const Animator *n,const AnimSet *origin,uint32_t kind,int32_t type,const char *exact)
 {
     MarvelStage01NativeCommonActor *a=ctx;
@@ -475,7 +484,11 @@ bool marvel_stage01_common_actor_init(MarvelStage01NativeCommonActor *a)
         !visit(a,MARVEL_COMMON_FLASH_PULSE_REGEN,0,false)||
         !visit(a,MARVEL_COMMON_FLASH_PULSE_STAGGER,0,false)||!typed_clips(a))return fail(a,"original Character.Init flash and clip binding");
     if (a->overlay_present||a->equip_present) {
-        a->overlay_messages=(AnimMarvelMessageOps){.ctx=a,.gate=overlay_gate,.canDeliver=overlay_can_deliver,.deliver=overlay_deliver};
+        a->overlay_messages=(AnimMarvelMessageOps){.ctx=a,.gate=overlay_gate,.canDeliver=overlay_can_deliver,.deliver=overlay_deliver
+#ifdef TMNX_MARVEL_STATIC_SOUND_ID
+            ,.qualifySoundId=a->ops->overlay_qualify_sound?overlay_qualify_sound:NULL
+#endif
+        };
         /* Same actual source typed receiver on the real primary overlay and
          * equipment Animator. v3 is accepted only for actual source-proven
          * type with no custom messages; source owner still owns data. */

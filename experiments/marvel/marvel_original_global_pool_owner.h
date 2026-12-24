@@ -40,4 +40,10 @@ bool marvel_original_global_pool_register_mode(void*,ScenePool*,uint64_t,bool pe
 bool marvel_original_global_pool_owns(void*,const ScenePool*,uint64_t);
 const MarvelOriginalGlobalPoolEntry *marvel_original_global_pool_find(MarvelOriginalGlobalPoolOwner*,MarvelCookedBytes exact_key);
 bool marvel_original_global_pool_remove(MarvelOriginalGlobalPoolOwner*,const ScenePool*,uint64_t);
+/* Original RemovePoolInner visits every stored GameObject.Uninit in list
+ * order before removing dictionary/max entries. Initial class proof is
+ * checked before the first visit; source Uninit legitimately invalidates
+ * each member and the post-visit native live validator must not be used. */
+bool marvel_original_global_pool_remove_original_instance(MarvelOriginalGlobalPoolOwner*,const ScenePool*,uint64_t,
+    void*,bool(*)(void*,const ScenePool*,size_t,SceneObject*));
 #endif

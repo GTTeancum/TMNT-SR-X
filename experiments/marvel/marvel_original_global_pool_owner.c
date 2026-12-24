@@ -19,7 +19,12 @@ bool marvel_original_global_pool_begin(void*u){
  o->scope_thread=current;o->scope_depth++;return true;
 }
 bool marvel_original_global_pool_end(void*u){
- MarvelOriginalGlobalPoolOwner*o=u;if(!scope(o))return false;
+ MarvelOriginalGlobalPoolOwner*o=u;uint64_t current=0;
+ /* Always allow actual owning game-thread finally-release after a
+  * partially failed original virtual Uninit; no new read/register is
+  * allowed by the failed owner's scope gate. */
+ if(!o||!o->initialized||!o->ops||!o->ops->read_current_game_thread||!o->scope_depth||
+    !o->ops->read_current_game_thread(o->ops->ctx,&current)||!current||current!=o->scope_thread)return false;
  if(!--o->scope_depth)o->scope_thread=0;
  return true;
 }
@@ -79,4 +84,25 @@ bool marvel_original_global_pool_remove(MarvelOriginalGlobalPoolOwner*o,const Sc
   memset(o->entries+o->count,0,sizeof *o->entries);return true;
  }
  return false;
+}
+
+bool marvel_original_global_pool_remove_original_instance(MarvelOriginalGlobalPoolOwner*o,const ScenePool*p,uint64_t g,
+    void*u,bool(*uninit)(void*,const ScenePool*,size_t,SceneObject*)){
+ if(!scope(o)||!p||!g||!uninit)return false;
+ size_t index=0;while(index<o->count&&o->entries[index].actual_pool!=p)index++;
+ if(index==o->count)return false;
+ const MarvelOriginalGlobalPoolEntry e=o->entries[index];
+ if(e.persistent||e.generation!=g||!live(o,&e))return false;
+ /* Exact current detached class list only; active source Scene must
+  * retire native memberships before this product cleanup owner. */
+ SceneObject**members=p->objects;const int count=p->count;
+ for(int i=0;i<count;i++)if(members[i]->index!=-1||!members[i]->disposed||members[i]->active)return false;
+ for(int i=0;i<count;i++){
+  SceneObject*m=members[i];
+  if(!scope(o)||index>=o->count||o->entries[index].actual_pool!=p||o->entries[index].generation!=g||
+    p->objects!=members||p->count!=count||!uninit(u,p,(size_t)i,m)||members[i]!=m||m->initialized||!m->disposed){o->failed=true;return false;}
+ }
+ if(!scope(o)||index>=o->count||o->entries[index].actual_pool!=p||o->entries[index].generation!=g||p->objects!=members||p->count!=count){o->failed=true;return false;}
+ memmove(o->entries+index,o->entries+index+1,(o->count-index-1)*sizeof *o->entries);--o->count;
+ memset(o->entries+o->count,0,sizeof *o->entries);return true;
 }

@@ -24,6 +24,7 @@ typedef struct {
     size_t active_summons,proximity_players,summon_options,temp_objects,summon_index;
     int32_t summons_max_count;
     float proximity_activate,proximity_clear,summon_hp_ratio,summon_cooldown;
+    bool audio_write_in_flight,audio_written;
     bool found_proximity_action,proximity_reaction_ready,reposition_hop,summon_once_completed,
        send_update_boss_hp,should_trigger_enraged,replicate_max_hp,replicate_hop,force_update_network,
        should_play_ko_vo,sent_completion_request,enraged_init,outro_init,beam_init,reset,failed;

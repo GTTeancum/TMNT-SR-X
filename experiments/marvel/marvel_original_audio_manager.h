@@ -6,6 +6,7 @@ typedef struct MarvelOriginalAudioManager MarvelOriginalAudioManager;
 typedef struct {
     void*ctx;
     bool (*owns_manager)(void*,const MarvelOriginalAudioManager*);
+    bool (*owns_shared_endpoint)(void*,uint64_t); /* actual other source AudioManager owns endpoint */
     /* Actual same source bus/VCA/DSP + property controller graph and
      * actual retained native resource. For unsupported effects/automation
      * return false: a static dB gain is NOT whole FMOD mixer parity. */
@@ -61,9 +62,11 @@ struct MarvelOriginalAudioManager {
     size_t capacity,count;
     int32_t current_music;
     char current_music_name[128];
-    bool started,failed,hooks_bound,requested_music_loop;
+    bool started,failed,hooks_bound,requested_music_loop,shared_endpoint;
 };
 bool marvel_original_audio_manager_init(MarvelOriginalAudioManager*,const MarvelOriginalAudioCatalog*,
+    const MarvelOriginalAudioManagerOps*,MarvelOriginalAudioState*,size_t);
+bool marvel_original_audio_manager_init_shared(MarvelOriginalAudioManager*,const MarvelOriginalAudioCatalog*,
     const MarvelOriginalAudioManagerOps*,MarvelOriginalAudioState*,size_t);
 /* Install actual same manager for original v4 animation sound events.
  * Source controller operations below use the exact same native handles. */

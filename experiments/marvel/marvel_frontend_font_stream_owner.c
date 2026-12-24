@@ -46,6 +46,9 @@ static bool cooked(MarvelFrontendFontStreamOwner*o,MarvelCookedBytes k,size_t ca
  MarvelCookedFileOps ops=marvel_xbox_owned_file_ops(&file);MarvelCookedBytes actual={0};
  if(marvel_cooked_open_typed(k,&ops,o->path,sizeof o->path,b,cap,o->window,sizeof o->window,&actual)!=MARVEL_COOKED_CONTENT_OK||
     !actual.size||actual.data!=b||!remember(o,k,actual,true)){free(b);return false;}
+ /* No source consumer has observed this decoded storage yet. Retain
+  * only its exact accepted extent, without invalidating any borrowed row. */
+ void*exact=realloc(b,actual.size);if(exact)actual.data=exact;
  *out=actual;return true;
 }
 static bool raw_page(MarvelFrontendFontStreamOwner*o,const char*k,MarvelCookedBytes*out){
@@ -113,6 +116,12 @@ bool marvel_frontend_font_stream_prepare(MarvelFrontendFontStreamOwner*o,MarvelC
   ++o->verified_fonts;
  }
  if(!marvel_native_font_manager_init(&o->manager))goto fail;
+ /* All receipt users query by owner/key/hash; no borrowed entry pointer.
+  * Shrink generic preparation capacity to actual immutable source census. */
+ if(o->count&&o->count<=SIZE_MAX/sizeof *o->receipts){
+  void*exact=realloc(o->receipts,o->count*sizeof *o->receipts);
+  if(exact){o->receipts=exact;o->capacity=o->count;}
+ }
  o->ready=true;o->preparing=false;return marvel_frontend_font_stream_live(o);
 fail:cleanup(o);o->failed=true;return false;
 }

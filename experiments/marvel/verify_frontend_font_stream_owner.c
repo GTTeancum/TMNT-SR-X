@@ -2,6 +2,7 @@
  * FontManager metadata Init, no fake GPU textures, no frontend context. */
 #include "marvel_frontend_font_stream_owner.h"
 #include "marvel_source_sha256.h"
+#include "marvel_owned_files.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,12 +50,36 @@ int main(int argc,char**argv){
  }
  MarvelFrontendFontStreamOwner o={0};
  assert(marvel_frontend_font_stream_prepare(&o,(MarvelCookedBytes){(const uint8_t*)"Global\\Fonts",12},1,spec,8,16u*1024u*1024u));
- size_t glyphs=0,tiles=0;
+ size_t glyphs=0,tiles=0,packed=0,index_bytes=0,old_bytes=0,lookup_count=0;
  for(size_t i=0;i<o.manager.capacity;i++){
-  MarvelNativePagedFont*f=o.manager.fonts+i;assert(f->compact&&!f->glyphs&&!f->resident_bytes&&marvel_native_paged_font_live(f));
-  glyphs+=f->source.glyph_count;tiles+=f->tile_count;
+  MarvelNativePagedFont*f=o.manager.fonts+i;
+  assert(f->packed_glyphs&&f->packed_index&&!f->compact&&!f->glyphs&&!f->glyph_index&&!f->resident_bytes&&marvel_native_paged_font_live(f));
+  glyphs+=f->source.glyph_count;tiles+=f->tile_count;packed+=f->packed_bytes;
+  index_bytes+=65536u*sizeof *f->packed_index;
+  old_bytes+=f->source.glyph_count*sizeof(MarvelCompactFontGlyph)+65536u*sizeof(int32_t);
+  /* Independently reopen actual original source bytes, parse full typed rows,
+   * and compare every exact declared ordinal and all 65,536 glyph lookups,
+   * including original fallback behavior, against retained compact owner. */
+  size_t cap=4u*1024u*1024u;uint8_t*b=malloc(cap);assert(b);
+  MarvelXboxOwnedFiles file={.compressed_limit=cap};MarvelCookedFileOps ops=marvel_xbox_owned_file_ops(&file);
+  MarvelCookedBytes source;MarvelCookedBytes key={(const uint8_t*)f->font_key,strlen(f->font_key)};
+  assert(marvel_cooked_open_typed(key,&ops,o.path,sizeof o.path,b,cap,o.window,sizeof o.window,&source)==MARVEL_COOKED_CONTENT_OK);
+  size_t n=f->source.glyph_count;MarvelOriginalFontGlyph*rows=calloc(n,sizeof *rows);int32_t*index=malloc(65536u*sizeof *index);
+  uint8_t seen[8192];MarvelOriginalGameFont decoded;assert(rows&&index&&marvel_original_game_font_read(source,rows,n,seen,&decoded)&&decoded.glyph_count==n);
+  for(size_t j=0;j<65536u;j++)index[j]=-1;
+  for(size_t j=0;j<n;j++){
+   MarvelOriginalFontGlyph got;assert(marvel_native_paged_font_source_glyph_at(f,j,&got)&&!memcmp(&got,rows+j,sizeof got));
+   index[rows[j].code]=(int32_t)j;
+  }
+  for(int32_t code=0;code<65536;code++){
+   int32_t j=index[code];if(j<0&&code==179)j=index[12539];if(j<0&&(code==8211||code==12540))j=index['-'];if(j<0)j=index['?'];
+   MarvelOriginalFontGlyph got;bool found=marvel_native_paged_font_glyph_read(f,code,&got);
+   assert(found==(j>=0));if(found)assert(!memcmp(&got,rows+j,sizeof got));++lookup_count;
+  }
+  printf("FONT %s: exact %zu glyph rows, packed stride %zu, bytes %zu\n",f->font_key,n,f->packed_stride,f->packed_bytes);
+  free(index);free(rows);free(b);
  }
- assert(o.verified_fonts==8&&o.verified_pages==14&&glyphs==229778&&tiles==585);
- printf("Actual full stream owner font metadata Init 8, source pages 14, glyphs %zu, actual verified native file slices %zu, zero GPU residency\n",glyphs,tiles);
+ assert(o.verified_fonts==8&&o.verified_pages==14&&glyphs==229778&&tiles==585&&lookup_count==524288);
+ printf("Actual full stream owner font metadata Init 8, source pages 14, glyphs %zu, exact source lookup comparisons %zu, actual verified native file slices %zu, zero GPU residency; packed %zu + index %zu vs old %zu, reduction %zu bytes\n",glyphs,lookup_count,tiles,packed,index_bytes,old_bytes,old_bytes-packed-index_bytes);
  assert(marvel_frontend_font_stream_release(&o));return 0;
 }

@@ -81,7 +81,12 @@ bool marvel_retained_anim_manifest_read(MarvelRetainedAnimOwner*o,MarvelCookedBy
    for(size_t j=0;j<sheets;j++){
       MarvelRetainedAnimSheet*s=a->sheet+j;uint32_t file,w,h,f,decoded;
       s->key=txt(&r,false);
-      if(!path_safe(s->key)||strncmp(s->key,a->native_key,nk-4)||!bytes(&r,s->file_sha,32)||
+      /* Original native packer emits exact ordinary stem + ordered _N.t3x.
+       * A mere prefix admits overlapping or duplicated sheet identities. */
+      char suffix[24];int suffix_len=snprintf(suffix,sizeof suffix,"_%u.t3x",(unsigned)j);
+      if(!path_safe(s->key)||suffix_len<0||(size_t)suffix_len>=sizeof suffix||
+         strlen(s->key)!=nk-4+(size_t)suffix_len||strncmp(s->key,a->native_key,nk-4)||
+         strcmp(s->key+nk-4,suffix)||!bytes(&r,s->file_sha,32)||
          !number(&r,&file)||!file||!number(&r,&w)||!w||!number(&r,&h)||!h||
          !number(&r,&f)||!number(&r,&decoded)||!decoded)goto fail;
       s->file_bytes=file;s->expected=(MarvelNativeAnimSheetExpected){s->key,w,h,f,decoded};a->expected_sheets[j]=s->expected;
@@ -181,6 +186,60 @@ bool marvel_retained_anim_owns_paged(const MarvelRetainedAnimOwner*o,const Marve
 }
 const MarvelRetainedAnimAsset*marvel_retained_anim_read_paged(MarvelRetainedAnimOwner*o,MarvelCookedBytes key){
  MarvelRetainedAnimAsset*a=row(o,key);return marvel_retained_anim_owns_paged(o,a)?a:NULL;
+}
+bool marvel_retained_anim_promote_paged(MarvelRetainedAnimOwner*o,MarvelCookedBytes key,
+ MarvelCookedBytes source,uint64_t generation,void*ctx,
+ bool(*owns)(void*,const MarvelRetainedAnimAsset*,MarvelCookedBytes,uint64_t),
+ void*renderer,uint64_t frame,bool(*completed)(void*,uint64_t)){
+ MarvelRetainedAnimAsset*a=row(o,key);
+ if(!a||!owns||!completed||!frame||!generation||a->active_views||
+    !marvel_retained_anim_owns_paged(o,a)||a->sheet_count>256||
+    source.data!=a->source_data.data||source.size!=a->source_data.size||
+    generation!=a->source_generation||!owns(ctx,a,source,generation)||
+    !completed(renderer,frame)||!hash(source,a->source_sha))return false;
+ /* Full exact original/native artifact was verified at first paged load.
+  * Reauthenticate missing files immediately before real native loading. */
+ uint8_t prior[256],top[256];uint32_t used[256];
+ if(!a->base.sheetState||!a->base.sheetUsed)return false;
+ for(size_t i=0;i<a->sheet_count;i++){
+  prior[i]=a->base.sheetState[i];top[i]=a->base.sheetTop?a->base.sheetTop[i]:0;
+  used[i]=a->base.sheetUsed[i];
+  if(prior[i]==0){
+   void*blob=NULL;const MarvelRetainedAnimSheet*r=a->sheet+i;
+   if(!read_native(r->key,r->file_bytes,r->file_sha,&blob))return false;
+   free(blob);
+  }else if(prior[i]!=1)return false;
+ }
+ if(a->active_views||!owns(ctx,a,source,generation)||!completed(renderer,frame))return false;
+ /* Use the same actual native sheet decoder as anim.c::loadSheet,
+  * but don't invoke the stock global eviction callback: another source
+  * lifetime's pages are not ours to evict during this promotion. */
+ bool loaded=true;
+ for(size_t i=0;i<a->sheet_count&&loaded;i++)if(prior[i]==0){
+  C3D_Tex*t=(C3D_Tex*)a->base.sheets+i;
+  loaded=dataLoadTextureTop(a->sheet[i].key,t,a->base.sheetTop?&a->base.sheetTop[i]:NULL);
+  a->base.sheetState[i]=loaded?1:2;
+  a->base.sheetUsed[i]=animFrameStamp();
+ }
+ dataDecodeFinish();
+ uint32_t bytes=0;
+ if(loaded&&!a->active_views&&owns(ctx,a,source,generation)&&completed(renderer,frame)&&
+    marvel_native_anim_backing_live(&a->base,a->backing.blob_bytes,a->native_key,&a->backing,&bytes)&&bytes){
+  a->paged=false;return marvel_retained_anim_owns(o,a);
+ }
+ /* No consumer has seen the new strict view. Retire only previously
+  * nonresident attempts; preserve previously resident backing and stamps.
+  * A changed concurrent owner/frame is not safe rollback authority. */
+ if(a->active_views||!owns(ctx,a,source,generation)||!completed(renderer,frame))return false;
+ for(size_t i=0;i<a->sheet_count;i++){
+  if(prior[i]==0){
+   C3D_Tex*t=(C3D_Tex*)a->base.sheets+i;
+   if(t->data)C3D_TexDelete(t);
+   memset(t,0,sizeof *t);a->base.sheetState[i]=0;
+  }
+  a->base.sheetUsed[i]=used[i];if(a->base.sheetTop)a->base.sheetTop[i]=top[i];
+ }
+ return false;
 }
 bool marvel_retained_anim_residency(const MarvelRetainedAnimOwner*o,MarvelRetainedAnimResidency*out){
  if(!o||!out||!o->accepted_manifest||!o->assets)return false;

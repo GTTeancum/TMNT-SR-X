@@ -69,13 +69,25 @@ static inline bool marvel_basic_message_deliver(void *ctx,const Animator *a,
     return marvel_decode_typed_animation_value(custom,data,&v)&&
         b->deliver_custom(b->ctx,b->body,origin,&v);
 }
+#ifdef TMNX_MARVEL_STATIC_SOUND_ID
+static inline bool marvel_basic_message_static_sound_id(void*ctx,const Animator*a,const AnimSet*origin,const char*data)
+{
+    MarvelLevel01BasicMessageOwner*b=ctx;
+    return data&&*data&&marvel_basic_message_origin(b,a,origin)&&b->qualify_exact_sound&&
+        b->qualify_exact_sound(b->ctx,b->body,origin,data);
+}
+#endif
 static inline bool marvel_level01_bind_basic_typed_messages(MarvelLevel01BasicMessageOwner *owner)
 {
     if(!owner||!owner->body||!marvel_basic_message_same_actor(owner,&owner->body->anim)||
         !owner->original_message_gate||!owner->owns_original_origin)
         return false;
-    owner->native=(AnimMarvelMessageOps){owner,marvel_basic_message_gate,
-        marvel_basic_message_qualify,marvel_basic_message_deliver};
+    owner->native=(AnimMarvelMessageOps){.ctx=owner,.gate=marvel_basic_message_gate,
+        .canDeliver=marvel_basic_message_qualify,.deliver=marvel_basic_message_deliver
+#ifdef TMNX_MARVEL_STATIC_SOUND_ID
+        ,.qualifySoundId=marvel_basic_message_static_sound_id
+#endif
+    };
     return animatorBindMarvelMessages(&owner->body->anim,&owner->native);
 }
 

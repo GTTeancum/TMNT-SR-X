@@ -1,0 +1,53 @@
+--- a/source/animdata.h
++++ b/source/animdata.h
+@@ -72,7 +72,13 @@
+ 	                   int32_t customType, const char* exactData);
+ 	bool (*deliver)(void*, const struct Animator*, const AnimSet* origin, uint32_t kind,
+ 	                int32_t customType, const char* exactData);
++	/* Independent exact original SoundID lookup for source clip dependency
++	 * admission only. No implication of playback or a native mixer. If
++	 * the actual source frame reaches sound dispatch it STILL requires
++	 * live gAudioHooks, regardless of this static qualification. */
++	bool (*qualifySoundId)(void*, const struct Animator*,const AnimSet* origin,const char* exactData);
+ } AnimMarvelMessageOps;
++#define TMNX_MARVEL_STATIC_SOUND_ID 1
+ 
+ // The game's animator (AnimatedObject2d): each frame's duration counts down; at the last frame an
+ // animation either holds and pauses (CycleOnLastFrame) or reports finished for one update and then wraps.
+--- a/source/animdata.c
++++ b/source/animdata.c
+@@ -302,7 +302,7 @@
+ }
+ 
+ static bool marvelCanDeliver(const Animator* a,const AnimSet* origin,
+-                             const TanmMsg* m,const TanmMarvelMsgMeta* meta)
++                             const TanmMsg* m,const TanmMarvelMsgMeta* meta,bool runtime)
+ {
+ 	const AnimMarvelMessageOps* ops=a->marvelMessages;
+ 	const char* data=animString(origin,m->data);
+@@ -313,6 +313,7 @@
+ 		 * and AudioManagerBase.PlaySound(SoundID) rejects the negative ID.
+ 		 * Still require the actual owner/origin qualification above. */
+ 		if(!*data)return true;
++		if(!runtime&&gContextLoading&&ops->qualifySoundId&&ops->qualifySoundId(ops->ctx,a,origin,data))return true;
+ 		return gAudioHooks&&gAudioHooks->find&&gAudioHooks->isLooped&&
+ 		       gAudioHooks->play&&gAudioHooks->find(data)>=0;
+ 	}
+@@ -329,7 +330,7 @@
+ 		const TanmFrame* f=&a->set->frames[anim->firstFrame+i];
+ 		for(uint32_t j=0;j<f->msgCount;j++){
+ 			const uint32_t at=f->msgFirst+j;
+-			if(!marvelCanDeliver(a,a->set,&a->set->msgs[at],&a->set->marvelMsgMeta[at]))
++			if(!marvelCanDeliver(a,a->set,&a->set->msgs[at],&a->set->marvelMsgMeta[at],false))
+ 				return false;
+ 		}
+ 	}
+@@ -360,7 +361,7 @@
+ 		if(m->kind==TANM_MSG_SOUND && (a->audioOff||!a->visible||
+ 		   (a->audible&&!*a->audible)||gContextLoading))
+ 			continue;
+-		if(a->marvelMessages!=ops||!marvelCanDeliver(a,origin,m,v)){
++		if(a->marvelMessages!=ops||!marvelCanDeliver(a,origin,m,v,true)){
+ 			a->marvelMessageFault=true;return;
+ 		}
+ 		const char* data=animString(origin,m->data);
