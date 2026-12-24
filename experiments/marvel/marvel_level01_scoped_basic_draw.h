@@ -12,13 +12,17 @@ typedef struct {
      * newly spawned Newspaper particle actor with no emitter/particles
      * has genuine zero rows. Never hide an active source actor by default. */
     bool (*collect_actual_other)(void*,const Scene*,const SceneObject*,StageActor*,size_t,size_t*);
+    /* Optional actual source Hero SpawnObject membership. Only its real
+     * qualified current source draw row can pass the joint frame test. */
+    const SceneObject *required_actual_hero;
 } MarvelLevel01ScopedBasicDrawOps;
 typedef struct {
     uint32_t physical_basics,active_basics,drawn_basics,blob_rows,flat_rows,other_rows;
-    uint32_t source_route_ordinal,route_viewpoint_index,route_intersecting_basics;
+    uint32_t source_route_ordinal,route_viewpoint_index,route_intersecting_basics,route_segment_index;
+    float route_segment_t;
     float route_center_x,route_center_y;
-    uint32_t static_checksum,live_checksum,live_nonclear;
-    bool source_class_frame,drawn,live_changed;
+    uint32_t static_checksum,live_checksum,live_nonclear,without_hero_checksum;
+    bool source_class_frame,drawn,live_changed,joint_hero_requested,joint_hero_changed,route_derived_segment;
 } MarvelLevel01ScopedBasicDrawRecord;
 /* Real native class visual proof using already-bound actual Basic actors
  * from same original Scene after true source lifecycle. Uses exact adopted

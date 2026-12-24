@@ -41,7 +41,7 @@ bool marvel_original_audio_guest_probe(MarvelOriginalAudioGuestProbeRecord*r,con
     progress(o,r,1);r->diagnostic_only=true;r->scalar_only=true;
     if(!marvel_original_audio_smart_random_prepare(&p->random,l,KEY("SFX/UI/PressAnyButton"))||ndspInit()!=0){free(p);return false;}
     p->backend=true;p->mask=1u<<2;p->armed=true;
-    p->music_ops=(MarvelOriginalScopedMusicOps){.ctx=p,.read_actual_source_volumes=volumes,.owns_shared_native_audio=music_owns};
+    p->music_ops=(MarvelOriginalScopedMusicOps){.ctx=p,.read_actual_source_volumes=volumes,.owns_shared_native_audio=music_owns,.diagnostic_stage=&r->music_stage,.pcm_diagnostic_stage=&r->pcm_stage};
     p->layer_ops=(MarvelOriginalLayerOps){.ctx=p,.owns_scoped_diagnostic=diag_group,.read_actual_source_volumes=volumes,.choose_actual_smart_random=choose,.claim_voice=claim,.owns_voice=owns,.release_voice=release};
     TmnxAudioStats before={0},after={0};tmnxAudioSnapshot(&before);
     bool ok=marvel_original_scoped_music_boundary(&p->music,c,s,&p->music_ops,KEY("MUS/Menus/MainMenu"));

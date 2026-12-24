@@ -6,6 +6,11 @@
 #include <limits.h>
 #include <math.h>
 #include <stdatomic.h>
+#ifdef TMNX_XBOX
+/* Native dataPath returns the Xbox filesystem root. Use the actual Xbox
+ * path bridge even when this source object is compiled separately. */
+#include "fs-wrap.h"
+#endif
 
 static uint16_t le16(const uint8_t*p){return p[0]|((uint16_t)p[1]<<8);}
 static uint32_t le32(const uint8_t*p){return p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
@@ -48,10 +53,12 @@ static bool exact_wave(FILE*f,const MarvelOriginalPcmProof*p,uint32_t*offset)
 static bool owns(const MarvelOriginalPcmStream*s)
 {return s&&s->file&&s->proof&&s->ops&&s->ops->owns_channel&&
     s->ops->owns_channel(s->ops->ctx,s->proof->source_generation,s->channel);}
+static void stage(const MarvelOriginalPcmOps*ops,uint32_t v){if(ops&&ops->diagnostic_stage)*ops->diagnostic_stage=v;}
 static bool open_native(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
     const MarvelOriginalPcmOps*ops,int channel,uint32_t first,uint32_t physical_end,uint32_t end,bool loop,uint32_t loop_first,
     float rate,float left,float right,bool paused)
 {
+    stage(ops,1);
     if(!s||s->file||s->started||!p||!ops||!ops->verify_actual_file||!ops->owns_channel||
        channel<2||channel>=24||!p->source_generation||!canonical(p->key)||
        (p->channels!=1&&p->channels!=2)||p->sample_rate!=48000||!p->frames||
@@ -61,11 +68,13 @@ static bool open_native(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p
        !isfinite(rate)||rate<=0||rate>384000||!isfinite(left)||!isfinite(right)||
        left<0||left>8||right<0||right>8||
        !ops->owns_channel(ops->ctx,p->source_generation,channel))return false;
-    char path[256];dataPath(p->key,path,sizeof path);
-    FILE*f=fopen(path,"rb");if(!f)return false;
+    stage(ops,2);char path[256];dataPath(p->key,path,sizeof path);
+    FILE*f=fopen(path,"rb");if(!f)return false;stage(ops,3);
     uint32_t offset=0;uint8_t digest[32];
-    if(!ops->verify_actual_file(ops->ctx,p,f)||
-       !marvel_native_artifact_sha256_file(f,p->extent,digest)||memcmp(digest,p->sha256,32)||!exact_wave(f,p,&offset)){fclose(f);return false;}
+    if(!ops->verify_actual_file(ops->ctx,p,f)){fclose(f);return false;}stage(ops,4);
+    if(!marvel_native_artifact_sha256_file(f,p->extent,digest)){fclose(f);return false;}stage(ops,5);
+    if(memcmp(digest,p->sha256,32)){fclose(f);return false;}stage(ops,6);
+    if(!exact_wave(f,p,&offset)){fclose(f);return false;}stage(ops,7);
     memset(s,0,sizeof *s);s->file=f;s->proof=p;s->ops=ops;s->channel=channel;
     s->data_offset=offset;s->first=s->current=s->completed_cursor=first;s->end=end;s->physical_end=physical_end;s->loop=loop;s->loop_first=loop_first;
     ndspChnReset(channel);if(paused)ndspChnSetPaused(channel,true);ndspChnSetRate(channel,rate);
@@ -73,9 +82,9 @@ static bool open_native(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p
      * source-compatible FIR when original authored pitch changes rate. */
     ndspChnSetInterp(channel,rate==48000?-1:NDSP_INTERP_POLYPHASE);
     float gain[12]={left,right};ndspChnSetMix(channel,gain);
-    s->started=true;
+    s->started=true;stage(ops,8);
     if(!marvel_original_pcm_update(s)){marvel_original_pcm_close(s);return false;}
-    return true;
+    stage(ops,9);return true;
 }
 bool marvel_original_pcm_open_timeline(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
     const MarvelOriginalPcmOps*ops,int ch,uint32_t first,uint32_t physical_end,uint32_t event_end,bool loop,uint32_t loop_first,

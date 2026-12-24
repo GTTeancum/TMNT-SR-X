@@ -74,6 +74,8 @@ struct MarvelStage01NativeAnimatedBase {
     AnimMarvelMessageOps typed_messages; /* actual v4 owner pinned for native life */
     uint8_t current_rgba[4];
     int32_t orientation;
+    int32_t source_blink_type;
+    bool source_is_blinking,source_editor_hidden;
 };
 
 bool marvel_stage01_native_animated_bind(MarvelStage01NativeAnimatedBase *,SceneObject *,Animator *,

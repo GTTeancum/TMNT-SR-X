@@ -51,6 +51,7 @@ typedef struct MarvelSourceHeroRuntimeHooks {
     bool (*new_guid)(void *,MarvelCookedGuid *);
     bool (*guid_exists_elsewhere)(void *,MarvelCookedGuid,bool *);
     bool (*add_camera_target)(void *,MarvelStage01DetachedBody *);
+    bool (*detect_local_cutscene_lock)(void *,MarvelStage01DetachedBody *); /* authenticated complete local class query */
     bool (*read_camera_horizontal)(void *,MarvelStage01DetachedBody *,int32_t *);
     /* Original Scene2d.IsVisibleOnScreen checks actual camera registry
      * with source ForceReset and actual camera zones. */

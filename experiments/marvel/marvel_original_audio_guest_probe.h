@@ -14,7 +14,7 @@ typedef struct {
     volatile uint32_t *progress;
 } MarvelOriginalAudioGuestProbeOps;
 typedef struct {
-    uint32_t step,polls,voices,finished,chosen_laugh;
+    uint32_t step,polls,voices,finished,chosen_laugh,music_stage,pcm_stage;
     uint64_t source_music_frames,source_music_wraps,source_layer_frames[4],actual_output_frames,actual_audible_frames;
     uint32_t callbacks,physical_opens,peak_voices;
     bool diagnostic_only,actual_native_playback,scalar_only,retired;

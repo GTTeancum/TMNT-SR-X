@@ -1,0 +1,156 @@
+--- a/experiments/marvel/marvel_stage01_native_frontend_presenter.c
++++ b/experiments/marvel/marvel_stage01_native_frontend_presenter.c
+@@ -18,11 +18,10 @@
+     char name[128];
+     if(!cstring(clip,name,sizeof name)||!p->ops->owns_animation(p->ops->ctx,c->source_anim,&c->animation))return false;
+     int i=animFind(c->animation.view,name);
+-    if(i<0||!animatorRequireMarvelClip(&c->animator,(unsigned)i)||
+-        !animLoadRequiredVariantClip(c->animation.view,(unsigned)i,c->animation.texture_variant))return false;
++    if(i<0||!animatorRequireMarvelClip(&c->animator,(unsigned)i))return false;
+     /* AnimatedObjectControl.PlayAnimation = CurrentAnimationName (not
+      * forced replay). Existing native source-correct index setter. */
+-    animatorSetAnim(&c->animator,i);return true;
++    animatorSetAnim(&c->animator,i);return !animatorMarvelMessageFault(&c->animator);
+ }
+ static bool acquire(MarvelFrontendPresenter*p,MarvelFrontendPresentedControl*c,MarvelCookedBytes key,
+     MarvelCookedBytes texture,int32_t palette,MarvelCookedBytes clip)
+@@ -33,16 +32,16 @@
+         !p->ops->owns_animation(p->ops->ctx,key,&lease))return false;
+     c->source_anim=key;c->animation=lease;c->animated=true;
+     animatorInit(&c->animator,lease.view);
++    if(p->ops->bind_animator&&!p->ops->bind_animator(p->ops->ctx,&lease,&c->animator))return false;
+     /* This scoped menu asset conversion is complete no-message v4 source
+      * (actual message-bearing bodies need real message owner). */
+     if(clip.size)return select_clip(p,c,clip);
+-    return c->animator.anim>=0&&animatorRequireMarvelClip(&c->animator,(unsigned)c->animator.anim)&&
+-        animLoadRequiredVariantClip(lease.view,(unsigned)c->animator.anim,lease.texture_variant);
++    return c->animator.anim>=0&&animatorRequireMarvelClip(&c->animator,(unsigned)c->animator.anim);
+ }
+ bool marvel_frontend_presenter_bind(MarvelFrontendPresenter *p,MarvelNativeMenuTree *t,const MarvelFrontendPresenterOps *ops)
+ {
+     if(!p||p->ready||p->failed||!t||!t->live||!ops||!ops->acquire_animation||!ops->owns_animation||
+-        !ops->release_animation||!ops->resolve_depth||!ops->draw_text||!ops->draw_ninepatch||!ops->draw_selection||
++        !ops->release_animation||!ops->prepare_clip||!ops->resolve_depth||!ops->draw_text||!ops->draw_ninepatch||!ops->draw_selection||
+         !ops->draw_submenu||!ops->tick_submenu||!ops->read_box_rgba||!ops->draw_render_step||!ops->render_children_scope)return fail(p);
+     *p=(MarvelFrontendPresenter){.ops=ops,.tree=t};
+     for(size_t i=0;i<t->count;++i){
+@@ -98,7 +97,7 @@
+         if(p->tree->node[k].parent==c->node->id&&!tick_node(p,k,dt))return false;
+     if(!c->animated)return !type(c->node,T(SubMenuControl))||p->ops->tick_submenu(p->ops->ctx,c->node,dt);
+     if(!p->ops->owns_animation(p->ops->ctx,c->source_anim,&c->animation))return false;
+-    animatorTick(&c->animator,dt);return true;
++    animatorTick(&c->animator,dt);return !animatorMarvelMessageFault(&c->animator);
+ }
+ bool marvel_frontend_presenter_tick(MarvelFrontendPresenter*p,float dt)
+ {
+@@ -115,10 +114,10 @@
+     if(!p->ops->resolve_depth(p->ops->ctx,n->source->base.render_priority,&depth)||!isfinite(depth))return false;
+     float x=n->x+ox,y=n->y+oy;
+     if(c->animated){
+-        if(!p->ops->owns_animation(p->ops->ctx,c->source_anim,&c->animation)||
+-            !animLoadRequiredVariantClip(c->animation.view,(unsigned)c->animator.anim,c->animation.texture_variant))return false;
+-        uint32_t frame=animatorFrame(&c->animator);
++        if(!p->ops->owns_animation(p->ops->ctx,c->source_anim,&c->animation))return false;
+         if(c->animator.visible){
++            if(c->animator.anim<0||!p->ops->prepare_clip(p->ops->ctx,&c->animation,(unsigned)c->animator.anim))return false;
++            uint32_t frame=animatorFrame(&c->animator);
+             if(c->scale==1)animDrawFrameColored(c->animation.view,c->animation.texture_variant,frame,x,y,depth,c->flip,-1,c->color);
+             else{
+                 /* Original #15153 scaled branch draws first raw texture.
+@@ -165,3 +164,23 @@
+     return true;
+ }
+ 
++
++static bool uninit_node(MarvelFrontendPresenter*p,size_t i)
++{
++    MarvelFrontendPresentedControl*c=p->nodes+i;const MarvelNativeMenuControl*n=p->tree->node+i;
++    /* #14082 original base Uninit first then children forward; #14412
++     * SubMenuControl.Uninit then nested GameMenu. Actual owner must perform
++     * original source base effects; native view release isn't Uninit. */
++    if(!p->ops->uninit_control_base(p->ops->ctx,n))return false;
++    for(size_t k=i+1;k<p->tree->count;++k)if(p->tree->node[k].parent==n->id&&!uninit_node(p,k))return false;
++    if(type(n,T(SubMenuControl))&&(!p->ops->uninit_submenu||!p->ops->uninit_submenu(p->ops->ctx,n)))return false;
++    if(c->animation.lease&&!p->ops->release_animation(p->ops->ctx,&c->animation))return false;
++    c->animation=(MarvelFrontendAnimLease){0};c->ready=false;c->animated=false;
++    p->tree->node[i].live=false;return true;
++}
++bool marvel_frontend_presenter_uninit(MarvelFrontendPresenter*p)
++{
++    if(!p||!p->ready||p->failed||!p->ops||!p->ops->uninit_control_base||!p->tree||!p->tree->live)return false;
++    for(size_t i=0;i<p->tree->count;++i)if(!p->tree->node[i].parent&&!uninit_node(p,i))return fail(p);
++    p->ready=false;p->tree->live=false;return true;
++}
+--- a/experiments/marvel/marvel_stage01_native_frontend_presenter.h
++++ b/experiments/marvel/marvel_stage01_native_frontend_presenter.h
+@@ -15,6 +15,12 @@
+         int32_t source_palette,MarvelFrontendAnimLease *);
+     bool (*owns_animation)(void *,MarvelCookedBytes source_key,const MarvelFrontendAnimLease *);
+     bool (*release_animation)(void *,const MarvelFrontendAnimLease *);
++    /* Actual source-owned resident clip pages before a reached draw. */
++    bool (*prepare_clip)(void *,const MarvelFrontendAnimLease *,unsigned);
++    /* Actual message owner when source clip requires messages. */
++    bool (*bind_animator)(void *,const MarvelFrontendAnimLease *,Animator *);
++    bool (*uninit_control_base)(void *,const MarvelNativeMenuControl *);
++    bool (*uninit_submenu)(void *,const MarvelNativeMenuControl *);
+     bool (*resolve_depth)(void *,MarvelCookedBytes source_render_priority,float *);
+     /* Actual live original MenuObject subtype owners; not generic stock
+      * text/texture substitutes. Text gets full typed data and source native
+@@ -53,5 +59,6 @@
+     MarvelCookedBytes texture_id,int32_t palette,MarvelCookedBytes clip);
+ bool marvel_frontend_presenter_tick(MarvelFrontendPresenter *,float source_dt);
+ bool marvel_frontend_presenter_draw(MarvelFrontendPresenter *,float source_offset_x,float source_offset_y);
++bool marvel_frontend_presenter_uninit(MarvelFrontendPresenter *);
+ #endif
+ 
+--- a/experiments/marvel/marvel_stage01_native_hero_grid_art.c
++++ b/experiments/marvel/marvel_stage01_native_hero_grid_art.c
+@@ -11,7 +11,7 @@
+         !o->art->owns_animation(o->art->ctx,key(grid_key),l))return false;
+     char name[128];memcpy(name,clip.data,clip.size);name[clip.size]=0;
+     int id=animFind(l->view,name);
+-    if(id<0||!animatorRequireMarvelClip(a,(unsigned)id)||!animLoadRequiredVariantClip(l->view,(unsigned)id,l->texture_variant))return false;
++    if(id<0||!animatorRequireMarvelClip(a,(unsigned)id))return false;
+     animatorSetAnim(a,id);return !animatorMarvelMessageFault(a);
+ }
+ static bool acquire(MarvelNativeHeroGridArtOwner*o,MarvelFrontendAnimLease*l,Animator*a,MarvelCookedBytes clip)
+@@ -19,13 +19,13 @@
+     if(!o->art->acquire_animation(o->art->ctx,key(grid_key),(MarvelCookedBytes){0},0,l)||!l->resource||!l->lease||
+         !l->source_generation||!l->view||!l->view->hdr||l->view->hdr->paletteRows||l->texture_variant||
+         !o->art->owns_animation(o->art->ctx,key(grid_key),l))return false;
+-    animatorInit(a,l->view);return select_clip(o,l,a,clip);
++    animatorInit(a,l->view);if(o->art->bind_animator&&!o->art->bind_animator(o->art->ctx,l,a))return false;return select_clip(o,l,a,clip);
+ }
+ bool marvel_native_hero_grid_art_prepare(MarvelNativeHeroGridArtOwner*o,const MarvelFrontendPresenterOps*p,
+     MarvelNativeMenuTextureOwner*t,const MarvelControllerOriginalContent*source,void*ctx,
+     bool (*owns)(void*,uint64_t,const MarvelNativeHeroGridItem*))
+ {
+-    if(!o||o->ready||o->failed||!p||!p->acquire_animation||!p->owns_animation||!p->release_animation||!p->resolve_depth||
++    if(!o||o->ready||o->failed||!p||!p->acquire_animation||!p->owns_animation||!p->release_animation||!p->prepare_clip||!p->resolve_depth||
+         !t||!t->prepared||!source||!owns)return fail(o);
+     *o=(MarvelNativeHeroGridArtOwner){.art=p,.textures=t,.texture_source=source,.ctx=ctx,
+         .owns_actual_grid_occurrence=owns,.ready=true};return true;
+@@ -71,10 +71,11 @@
+         if(animatorMarvelMessageFault(&e->bg_animator)||animatorMarvelMessageFault(&e->hero_animator))return fail(o);
+     }return true;
+ }
+-static bool draw(MarvelFrontendAnimLease*l,Animator*a,float x,float y,float depth)
++static bool draw(MarvelNativeHeroGridArtOwner*o,MarvelFrontendAnimLease*l,Animator*a,float x,float y,float depth)
+ {
+-    if(!l||!a||a->set!=l->view||a->anim<0||!animLoadRequiredVariantClip(l->view,(unsigned)a->anim,l->texture_variant))return false;
+-    if(a->visible)animDrawFrameColored(l->view,l->texture_variant,animatorFrame(a),x,y,depth,false,-1,0xffffffffu);
++    if(!l||!a||a->set!=l->view||a->anim<0)return false;
++    if(a->visible){if(!o->art->prepare_clip(o->art->ctx,l,(unsigned)a->anim))return false;
++        animDrawFrameColored(l->view,l->texture_variant,animatorFrame(a),x,y,depth,false,-1,0xffffffffu);}
+     return true;
+ }
+ bool marvel_native_hero_grid_art_draw(MarvelNativeHeroGridArtOwner*o,uint64_t zone,float ox,float oy)
+@@ -88,7 +89,7 @@
+         MarvelNativeHeroGridArtEntry*e=o->entries+j;const MarvelNativeHeroGridItem*i=e->item;
+         if(e->zone!=zone||!marvel_native_hero_grid_art_owns(o,i))return fail(o);
+         if(i->hidden)continue;
+-        if(!draw(&e->bg,&e->bg_animator,i->x+ox,i->y+oy,depth)||!draw(&e->hero,&e->hero_animator,i->x+ox,i->y+oy,depth))return fail(o);
++        if(!draw(o,&e->bg,&e->bg_animator,i->x+ox,i->y+oy,depth)||!draw(o,&e->hero,&e->hero_animator,i->x+ox,i->y+oy,depth))return fail(o);
+         /* Constructor lock texture hidden. Later source UI owner must
+          * reach actual visibility change before native texture draw. */
+         if(e->lock_visible)return fail(o);

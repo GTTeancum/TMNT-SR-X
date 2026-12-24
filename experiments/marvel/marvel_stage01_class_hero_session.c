@@ -1,0 +1,79 @@
+#include "marvel_stage01_class_hero_session.h"
+#include <stdio.h>
+#include <string.h>
+static bool scope(const MarvelStage01ClassHeroSession*s)
+{
+    const MarvelStage01ClassLocalScope*q=s?s->scope:NULL;
+    return q&&q->prepared&&!q->failed&&q->init_active&&q->reset_active&&q->common&&q->proof&&
+        q->common->active==q->proof->room.scene&&marvel_stage01_product_common_class_scene_live(q->common)&&
+        marvel_stage01_source_registry_active_scene(&q->registry,q->proof->room.scene)&&
+        s->assets&&s->assets->prepared&&s->assets->players&&!s->assets->players->count&&
+        s->assets->animations==q->common->common.animations&&s->assets->attack_fx==q->common->common.fx;
+}
+static bool thread(void*u){MarvelStage01ClassHeroSession*s=u;return s&&s->running&&!s->failed&&scope(s);}
+static bool count(void*u,uint64_t id,size_t*out)
+{return thread(u)&&marvel_source_hero_pool_count(&((MarvelStage01ClassHeroSession*)u)->pool,id,out);}
+static bool guid(void*u,MarvelCookedGuid id,bool*out)
+{
+    MarvelStage01ClassHeroSession*s=u;
+    if(!thread(s)||!marvel_stage01_source_registry_guid_exists(&s->scope->registry,id,out))return false;
+    for(size_t i=0;i<MARVEL_BODY_OWNER_SLOTS;++i)if(s->assets->slots[i].live&&
+       !memcmp(s->assets->slots[i].input.prefix.id.identity,id.identity,16))*out=true;
+    return true;
+}
+static bool query(void*u,MarvelStage01DetachedBody*b)
+{MarvelStage01ClassHeroSession*s=u;return thread(s)&&marvel_stage01_class_scope_cutscene_query(&s->query,b);}
+static bool add_target(void*u,MarvelStage01DetachedBody*b)
+{MarvelStage01ClassHeroSession*s=u;return thread(s)&&s->camera->add_actual_target(s->camera->ctx,s->scope,b);}
+static bool visible(void*u,MarvelStage01DetachedBody*b,Rect box,bool*out)
+{
+    MarvelStage01ClassHeroSession*s=u;
+    return scope(s)&&b&&b->player.c.scene==s->scope->proof->room.scene&&s->camera->actual_visible_rect(s->camera->ctx,b->player.c.scene,box,out);
+}
+/* Original nonvirtual GetValue/IsActive methods always return 0. */
+static bool cheat_value(void*u,int32_t id,int32_t*out){(void)id;if(!scope(u)||!out)return false;*out=0;return true;}
+static bool cheat_active(void*u,int32_t id,bool*out){(void)id;if(!scope(u)||!out)return false;*out=false;return true;}
+static void fault(void*u,MarvelStage01DetachedBody*b,const char*why)
+{(void)b;MarvelStage01ClassHeroSession*s=u;if(s&&why&&!s->failure[0])snprintf(s->failure,sizeof s->failure,"%s",why);}
+static bool fail(MarvelStage01ClassHeroSession*s,const char*why){fault(s,NULL,why);s->failed=true;s->running=false;return false;}
+static void mark(MarvelStage01ClassHeroSession*s,uint32_t value){if(s->progress)s->progress[0]=value;}
+bool marvel_stage01_class_hero_session_run(MarvelStage01ClassHeroSession*s,MarvelStage01ClassLocalScope*q,
+    MarvelStage01BodyOwner*a,uint64_t character,uint64_t templ,MarvelOriginalDamageCounter*damage,uint64_t process,
+    const MarvelClassHeroActualCameraOps*camera,uint64_t*alloc,uint64_t*guids)
+{
+    if(!s||s->prepared||s->running||s->failed||!q||!a||!character||!templ||!damage||!process||
+       !camera||!camera->ctx||!camera->add_actual_target||!camera->actual_visible_rect||!alloc||!guids)return false;
+    s->scope=q;s->assets=a;s->camera=camera;s->allocations=alloc;s->guids=guids;s->running=true;
+    MarvelStage01NativeCutsceneNode*marker=NULL;MarvelSceneIdentity marker_id=0;
+    if(!scope(s)||!marvel_stage01_source_registry_class_ready(&q->registry)||
+       !marvel_stage01_class_player0spawn(q,&marker,&marker_id)||
+       !marvel_stage01_body_owner_find(a,character,templ))return fail(s,"actual class-local source prerequisites");
+    size_t available=0;for(size_t i=0;i<q->common->common.capacity;++i)if(!q->common->common.actors[i].registered)++available;
+    if(available<MARVEL_CLASS_HERO_POOL_COUNT)return fail(s,"real shared common actor storage");
+    mark(s,1);
+    s->bodies=(MarvelStage01NativeBodyOwner){.allocations=s->body_rows,.capacity=MARVEL_CLASS_HERO_POOL_COUNT,
+        .allocation_serial=alloc,.diagnostic_progress=s->progress?s->progress+1:NULL};
+    s->query=(MarvelStage01ClassScopeCutsceneQuery){.scope=q,.bodies=&s->bodies};
+    s->hooks=(MarvelSourceHeroRuntimeHooks){.ctx=s,.read_pool_count=count,.guid_exists_elsewhere=guid,
+        .add_camera_target=add_target,.detect_local_cutscene_lock=query,.scene_visible_rect=visible,
+        .cheat_value=cheat_value,.cheat_active=cheat_active,.fault=fault};
+    if(!marvel_source_hero_runtime_prepare(&s->runtime,q->common,&s->bodies,&q->registry,a->players,&s->hooks,s->runtime_rows,MARVEL_CLASS_HERO_POOL_COUNT,guids)||
+       !marvel_source_hero_runtime_bind_damage_counter(&s->runtime,damage,process)||
+       !marvel_source_hero_pool_prepare(&s->pool,&s->runtime,a,s->template_rows,2,s->pool_rows,MARVEL_CLASS_HERO_POOL_COUNT,s,thread))
+        return fail(s,"actual same local source HeroPool runtime");
+    s->prepared=true;mark(s,2);s->pool.diagnostic_stage=s->progress?s->progress+1:NULL;
+    if(!marvel_source_hero_pool_add_template(&s->pool,character,templ)||!marvel_source_hero_pool_enter(&s->pool))
+        return fail(s,"actual source HeroPool template");
+    mark(s,3);bool ok=marvel_source_hero_pool_grow(&s->pool,templ,MARVEL_CLASS_HERO_POOL_COUNT,true,false);
+    if(!marvel_source_hero_pool_leave(&s->pool)||!ok)return fail(s,"actual source HeroPool Init");
+    for(size_t i=0;i<MARVEL_CLASS_HERO_POOL_COUNT;++i){
+        MarvelStage01DetachedBody*b=s->body_rows[i];
+        if(!b||b->phase!=MARVEL_NATIVE_BODY_READY||!b->player.c.obj.initialized||!b->player.c.obj.disposed||
+           b->player.c.obj.active||b->player.c.scene||b->player_info)return fail(s,"actual class native pool readback");
+        ++s->actual_initialized;
+    }
+    mark(s,4);
+    if(!marvel_stage01_class_hero_spawn(&s->spawn,&s->pool,&q->registry,templ,marker,marker_id)||
+       !s->query.queried||!marvel_stage01_source_registry_class_ready(&q->registry))return fail(s,"actual local original SpawnObject/Reset");
+    mark(s,5);s->passed=true;s->running=false;return true;
+}

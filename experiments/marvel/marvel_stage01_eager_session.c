@@ -77,6 +77,29 @@ bool marvel_stage01_eager_class_first_enemy_mask(const MarvelStage01ClassAdmissi
     if(index==SIZE_MAX)return false;
     memset(included,0,412*sizeof *included);included[index]=true;*count=1;return true;
 }
+bool marvel_stage01_eager_multi_mask(const MarvelStage01ClassAdmissionProof*p,bool included[412],size_t*out)
+{
+    if(!p||!p->prepared||p->failed||!included||!out||p->room.phase!=MARVEL_STAGE01_ROOM_CLASS_PROOF)return false;
+    const MarvelStage01TypedCatalog*c=p->plan.catalog;
+    if(c->object_count!=417)return false;
+    size_t n=0;bool first=false;memset(included,0,412*sizeof *included);
+    for(size_t i=0;i<412;++i){
+        const MarvelStage01ActorJoin*j=p->joins+i;
+        if(j->source_ordinal>=417)return false;
+        const MarvelStage01TypedActor*a=c->objects+j->source_ordinal;
+        if(a->type!=MARVEL_COOKED_STAGE_ENEMY)continue;
+        const MarvelCookedRoleField*sp=marvel_stage01_typed_scalar(c,a,"Enemy","SpawnerHandle"),
+            *pu=marvel_stage01_typed_scalar(c,a,"NonPlayerCharacter","PickupToDropHandle"),
+            *tr=marvel_stage01_typed_scalar(c,a,"NonPlayerCharacter","TriggerHandle"),
+            *fly=marvel_stage01_typed_scalar(c,a,"Enemy","IsFlyingType"),
+            *anim=marvel_stage01_typed_scalar(c,a,"AnimatedGameObject","AnimationSet");
+        if(!sp||!pu||!tr||!fly||fly->kind!=MARVEL_ROLE_BOOL||!anim||anim->kind!=MARVEL_ROLE_STRING)return false;
+        if(!zero_guid(sp)||!zero_guid(pu)||!zero_guid(tr)||fly->value.flag||
+           !marvel_cooked_string_equals(anim->value.text[0],"Animations\\Enemies\\Bug\\BugRank01"))continue;
+        included[i]=true;++n;if(j->source_ordinal==30)first=true;
+    }
+    if(n!=56||!first)return false;*out=n;return true;
+}
 static bool owns_context(void*ctx,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
 {
     MarvelStage01EagerSession*o=ctx;
@@ -96,33 +119,50 @@ bool marvel_stage01_eager_session_run_local(MarvelStage01EagerLocalProof*out,Mar
     MarvelLevel01SourceClassRng*rng,MarvelSourceNewGuidOwner*guid)
 {
     if(!out||out->step||!rng||rng->attached||!guid||!o||!o->prepared||o->failed||!o->scoped||!s||!s->prepared||s->failed||
-       o->registry!=&s->registry||s->expected_class_count!=1||o->factory.character_count!=1)return false;
+       o->registry!=&s->registry||s->expected_class_count!=o->factory.character_count)return false;
     MarvelStage01ClassAdmissionProof*p=s->proof;bool included[412];size_t count=0;
-    if(!marvel_stage01_eager_class_first_enemy_mask(p,included,&count)||count!=1||memcmp(included,o->included,sizeof included))return false;
-    size_t e=0;for(;e<412;++e)if(included[e])break;
-    out->source_ordinal=30;out->emitted=e;out->step=1;
-    SceneObject*body=NULL;MarvelSceneIdentity id=0;
-    if(!marvel_stage01_class_proof_construct(p,&o->factory,e,&body,&id)||!body||body->initialized)return fail(o);
-    out->constructed=1;out->identity=id;out->step=2;
-    if(!marvel_stage01_class_local_scope_begin_init(s,p))return fail(o);
+    if(!(s->expected_class_count==1?marvel_stage01_eager_class_first_enemy_mask(p,included,&count):marvel_stage01_eager_multi_mask(p,included,&count))||
+       count!=s->expected_class_count||memcmp(included,o->included,sizeof included))return false;
+    for(size_t e=0;e<412;++e)if(included[e]){
+        out->source_ordinal=p->joins[e].source_ordinal;out->emitted=e;out->step=1;
+        SceneObject*body=NULL;MarvelSceneIdentity id=0;
+        if(!marvel_stage01_class_proof_construct(p,&o->factory,e,&body,&id)||!body||body->initialized||!id)return fail(o);
+        ++out->constructed;out->identity=id;
+    }
+    out->step=2;if(!marvel_stage01_class_local_scope_begin_init(s,p))return fail(o);
     out->step=21;
     if(!marvel_level01_source_class_rng_prepare(rng,p->room.scene,guid,s,owns_rng_scene))return fail(o);
-    out->step=22;
-    if(!marvel_stage01_class_proof_init(p,&o->factory,e,o,owns_context))return fail(o);
-    MarvelStage01LiveCharacter*actor=o->factory.characters;
-    const MarvelStage01EnemySequenceEntry*seq=marvel_stage01_enemy_sequence_member(&o->sequences,actor);
-    if(!seq||!actor->initialized||!actor->base.initialized||!actor->base.body_present)return fail(o);
-    out->initialized=1;out->sequence_actions=seq->player.action_count;
-    out->attack_rows=seq->local_attacks->melee_count+seq->local_attacks->ranged_count;out->step=3;
-    if(!marvel_stage01_class_local_scope_begin_reset(s,p)||!body->vt||!body->vt->reset)return fail(o);
-    body->vt->reset(body,p->room.scene);
-    SceneObject*again=NULL;
-    if(actor->failed||!actor->reset_done||actor->post_reset_done||!body->initialized||body->disposed||
-       !marvel_stage01_live_character_matches(actor,body)||!marvel_stage01_enemy_sequence_member(&o->sequences,actor)||
-       !marvel_scene_identity_resolve(&p->room.identities,id,&again)||again!=body||
-       !marvel_stage01_source_registry_class_ready(&s->registry))return fail(o);
-    out->reset=1;out->verified=1;out->accepted=true;out->step=4;
-    return true; /* Actual PostReset/wave/scene Tick expressly NOT visited. */
+    for(size_t e=0;e<412;++e)if(included[e]){
+        out->step=22;out->source_ordinal=p->joins[e].source_ordinal;out->emitted=e;
+        if(!marvel_stage01_class_proof_init(p,&o->factory,e,o,owns_context))return fail(o);
+        MarvelStage01LiveCharacter*actor=o->factory.characters+o->factory.slots[e].index;
+        const MarvelStage01EnemySequenceEntry*seq=marvel_stage01_enemy_sequence_member(&o->sequences,actor);
+        if(!seq||!actor->initialized||!actor->base.initialized||!actor->base.body_present)return fail(o);
+        ++out->initialized;out->sequence_actions+=seq->player.action_count;
+        out->attack_rows+=seq->local_attacks->melee_count+seq->local_attacks->ranged_count;
+    }
+    out->step=3;if(!marvel_stage01_class_local_scope_begin_reset(s,p))return fail(o);
+    for(size_t e=412;e-->0;)if(included[e]){
+        out->source_ordinal=p->joins[e].source_ordinal;out->emitted=e;out->identity=p->receipts[e].actor_id;
+        SceneObject*body=NULL,*again=NULL;
+        MarvelStage01LiveCharacter*actor=o->factory.characters+o->factory.slots[e].index;
+        if(!marvel_scene_identity_resolve(&p->room.identities,out->identity,&body)||body!=&actor->native.common.obj||!body->vt||!body->vt->reset)return fail(o);
+        body->vt->reset(body,p->room.scene);
+        if(actor->failed||!actor->reset_done||actor->post_reset_done||!body->initialized||body->disposed||
+           !marvel_stage01_live_character_matches(actor,body)||!marvel_stage01_enemy_sequence_member(&o->sequences,actor)||
+           !marvel_scene_identity_resolve(&p->room.identities,out->identity,&again)||again!=body)return fail(o);
+        ++out->reset;
+    }
+    for(size_t e=0;e<412;++e)if(included[e]){
+        SceneObject*body=NULL;const MarvelStage01SourceRegistryRow*r=NULL;
+        if(!marvel_scene_identity_resolve(&p->room.identities,p->receipts[e].actor_id,&body)||!body||
+           !marvel_stage01_source_registry_find_body(&s->registry,body,&r)||!r||r->source!=p->plan.catalog->objects+p->joins[e].source_ordinal)return fail(o);
+        ++out->verified;
+    }
+    if(out->constructed!=count||out->initialized!=count||out->reset!=count||out->verified!=count||
+       p->room.scene->objectCount!=(int)count||!marvel_stage01_source_registry_class_ready(&s->registry))return fail(o);
+    out->accepted=true;out->step=4;return true; /* no PostReset */
+
 }
 
 bool marvel_stage01_eager_offline_authority(MarvelStage01ProductCommonOwner*c,const MarvelStage01LiveCharacter*a,bool*out)
@@ -138,34 +178,37 @@ bool marvel_stage01_eager_offline_authority(MarvelStage01ProductCommonOwner*c,co
 static bool owns_factory_teardown(void*ctx,const MarvelStage01LiveFactoryOwner*f)
 {
     const MarvelStage01EagerSession*o=ctx;
-    return o&&o->scoped&&f==&o->factory&&f->room->phase==MARVEL_STAGE01_ROOM_RETIRED&&
-       !f->room->scene&&f->character_count==1&&!f->characters[0].admitted&&!f->characters[0].native.common.scene;
+    if(!o||!o->scoped||f!=&o->factory||f->room->phase!=MARVEL_STAGE01_ROOM_RETIRED||f->room->scene)return false;
+    for(size_t i=0;i<f->character_count;++i)if(f->characters[i].admitted||f->characters[i].native.common.scene)return false;
+    return true;
 }
 bool marvel_stage01_eager_session_retire_local(MarvelStage01EagerSession*o,MarvelStage01ClassLocalScope*s)
 {
-    if(!o||!o->prepared||o->failed||!o->scoped||!s||s->registry.room!=o->factory.room||o->factory.character_count!=1||
+    if(!o||!o->prepared||o->failed||!o->scoped||!s||s->registry.room!=o->factory.room||
        !s->reset_active||!s->entered_loading||o->factory.room->phase!=MARVEL_STAGE01_ROOM_CLASS_PROOF)return false;
-    MarvelStage01LiveCharacter*a=o->factory.characters;Character*c=&a->native.common;Scene*scene=s->proof->room.scene;
-    MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(&o->common->common,c);
-    if(!e||!a->initialized||!a->reset_done||a->post_reset_done||!a->admitted||scene->objectCount!=1||
-       !marvel_stage01_product_common_unlink_actor(o->common,e))return fail(o);
-    for(size_t i=0;i<o->capacity;++i)if(o->sequence_rows[i].actor==a){
-        if(!marvel_native_spawn_sequence_player_release(&o->sequence_rows[i].player))return fail(o);
-        free(o->sequence_rows[i].ids);o->sequence_rows[i].ids=NULL;
+    Scene*scene=s->proof->room.scene;
+    if(scene->objectCount!=(int)o->factory.character_count)return fail(o);
+    for(size_t i=0;i<o->factory.character_count;++i){
+        MarvelStage01LiveCharacter*a=o->factory.characters+i;Character*c=&a->native.common;
+        MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(&o->common->common,c);
+        if(!e||!a->initialized||!a->reset_done||a->post_reset_done||!a->admitted||
+           !marvel_stage01_product_common_unlink_actor(o->common,e))return fail(o);
+        for(size_t k=0;k<o->capacity;++k)if(o->sequence_rows[k].actor==a){
+            if(!marvel_native_spawn_sequence_player_release(&o->sequence_rows[k].player))return fail(o);
+            free(o->sequence_rows[k].ids);o->sequence_rows[k].ids=NULL;
+        }
     }
-    /* Source-isolated teardown: revoke actual native list/member before
-     * resource memory; do not run any later original gameplay or publish
-     * a Story context. Native room is not attached to subsequent game. */
-    c->obj.disposed=true;c->scene=NULL;
-    sceneRemoveObject(scene,&c->obj);
-    if(c->obj.index!=-1||c->obj.active||scene->objectCount)return fail(o);
-    a->admitted=false;
-    for(size_t i=0;i<o->capacity;++i)if(o->enemy_rows[i].actor==a&&
-       !marvel_stage01_enemy_local_release(&o->enemy_rows[i].attacks))return fail(o);
-    if(!marvel_stage01_common_runtime_retire_actor(&o->common->common,c)||
-       !marvel_native_spawn_sequence_release(&o->sequences.source)||
-       !marvel_stage01_class_local_scope_restore_loading(s)||
-       !marvel_stage01_class_proof_revoke(s->proof)||
+    for(size_t i=o->factory.character_count;i-->0;){
+        MarvelStage01LiveCharacter*a=o->factory.characters+i;Character*c=&a->native.common;
+        c->obj.disposed=true;c->scene=NULL;sceneRemoveObject(scene,&c->obj);
+        if(c->obj.index!=-1||c->obj.active)return fail(o);
+        a->admitted=false;
+        for(size_t k=0;k<o->capacity;++k)if(o->enemy_rows[k].actor==a&&
+            !marvel_stage01_enemy_local_release(&o->enemy_rows[k].attacks))return fail(o);
+        if(!marvel_stage01_common_runtime_retire_actor(&o->common->common,c))return fail(o);
+    }
+    if(scene->objectCount||!marvel_native_spawn_sequence_release(&o->sequences.source)||
+       !marvel_stage01_class_local_scope_restore_loading(s)||!marvel_stage01_class_proof_revoke(s->proof)||
        !marvel_stage01_live_factory_dispose(&o->factory,owns_factory_teardown,o))return fail(o);
     free(o->subtype_rows);free(o->enemy_rows);free(o->effective_rows);free(o->sequence_rows);free(o->reset_rows);free(o->post_rows);
     o->subtype_rows=NULL;o->enemy_rows=NULL;o->effective_rows=NULL;o->sequence_rows=NULL;o->reset_rows=NULL;o->post_rows=NULL;

@@ -177,6 +177,7 @@ struct MarvelStage01DetachedBody {
     /* Stack-owned only during synchronous original common Actor2d/
      * Character.Init, actual complete lease begin/end. NULL otherwise. */
     const MarvelStage01BodyNativeReadBatch *common_init_batch;
+    bool source_reset_batch_active;
     uint64_t allocation_generation;
     MarvelCookedGuid source_instance_guid; /* fresh actual original pooled object identity */
     MarvelStage01NativeBodyPhase phase;

@@ -84,7 +84,7 @@ bool marvel_stage01_native_body_resource_scope_live(const MarvelStage01DetachedB
      * current registry/lease/revision/source identity; separate common
      * owner checks actual primary/shadow/equipment native backing.
      * The pointer is never retained into READY or another actor/frame. */
-    return b->phase==MARVEL_NATIVE_BODY_INITIALIZING&&q->registry==b->plan->assets&&
+    return (b->phase==MARVEL_NATIVE_BODY_INITIALIZING||(b->phase==MARVEL_NATIVE_BODY_READY&&b->source_reset_batch_active))&&q->registry==b->plan->assets&&
         q->lease==b->plan->lease&&marvel_stage01_body_native_batch_live(q);
 }
 static bool resource(MarvelStage01BodyNativeReadBatch *batch,MarvelStage01BodyResourceRole role,
@@ -400,7 +400,7 @@ bool marvel_stage01_native_body_clear_action_buffers(MarvelStage01DetachedBody *
     memset(b->action_back_buffers,0,b->action_buffer_count*sizeof *b->action_back_buffers);
     return true;
 }
-static bool reset_body(MarvelStage01DetachedBody *b)
+static bool reset_body_inner(MarvelStage01DetachedBody *b)
 {
     Scene *scene=b->player.c.scene;
     if (!same_room_live(b,scene) || !clear_references(b) ||
@@ -453,6 +453,18 @@ static bool reset_body(MarvelStage01DetachedBody *b)
         b->web_pull_unroll_timer=0.f; b->web_tip.visible=false;
     }
     return true;
+}
+/* Same synchronous source lease scope as Init, never across frame/actor. */
+static bool reset_body(MarvelStage01DetachedBody*b)
+{
+    MarvelStage01BodyNativeReadBatch batch={0};
+    if(!usable(b)||b->phase!=MARVEL_NATIVE_BODY_READY||b->common_init_batch||
+       b->source_reset_batch_active||!marvel_stage01_body_native_batch_begin(&batch,b->plan->assets,b->plan->lease))return false;
+    b->common_init_batch=&batch;b->source_reset_batch_active=true;
+    bool ok=reset_body_inner(b);
+    b->source_reset_batch_active=false;b->common_init_batch=NULL;
+    bool ended=marvel_stage01_body_native_batch_end(&batch);
+    return ok&&ended;
 }
 static bool native_event(MarvelStage01DetachedBody *b,Scene *scene,MarvelStage01BodyActorVisit step,float dt,
     SceneObject *sender,int message,const void *payload)

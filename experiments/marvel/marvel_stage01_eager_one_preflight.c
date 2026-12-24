@@ -10,8 +10,9 @@ typedef struct {
     MarvelStage01ClassLocalScope local;
     MarvelStage01ProductCommonOwner common;
     MarvelProductCommonHooks hooks;
-    MarvelStage01CommonRuntimeActor common_storage[1];
-    MarvelProductCommonLink links[128];
+    MarvelStage01CommonRuntimeActor *common_storage;
+    MarvelProductCommonLink *links;
+    bool mask[412];size_t count,link_capacity;
     MarvelStage01SourceRegistryRow registry_rows[432];
     MarvelSourceNewGuidOwner guid;MarvelLevel01SourceClassRng rng;
     MarvelStage01EagerSession session;
@@ -74,18 +75,22 @@ static bool prepare(Scope*s)
     const MarvelProductLevelView*v=&i->visual->receipts.profile;
     if(!marvel_stage01_class_proof_prepare(&s->proof,c,&i->stage->source->original,v->header,i->actual_level_extent,stage,i->stage->adopted_bytes,i->stage->static_sheets,&s->scene,a,i->durable_serial,&s->native_serial,&s->member_serial))return trouble(s,"actual paired native class proof");
     progress(s,2);
+    if(!(i->full_grounded_bug_scope?marvel_stage01_eager_multi_mask(&s->proof,s->mask,&s->count):
+        marvel_stage01_eager_class_first_enemy_mask(&s->proof,s->mask,&s->count))||!s->count)return trouble(s,"actual source selector");
+    s->link_capacity=s->count*32+96;
+    s->common_storage=calloc(s->count,sizeof*s->common_storage);s->links=calloc(s->link_capacity,sizeof*s->links);
+    if(!s->common_storage||!s->links)return trouble(s,"actual class scope allocation");
+    s->out->common_storage_bytes=s->count*sizeof*s->common_storage;s->out->link_storage_bytes=s->link_capacity*sizeof*s->links;
     s->hooks=(MarvelProductCommonHooks){.ctx=s,.fault=common_fault};
-    if(!marvel_stage01_product_common_prepare_class_only(&s->common,i->stage->source->visits[MARVEL_SOURCE_ENGINE].decoded,i->stage->source->visits[MARVEL_SOURCE_GAME].decoded,s,globals,&s->hooks,i->attack_fx,i->particles->owner,i->animations,s->common_storage,1,i->durable_serial,s->links,128))return trouble(s,"actual common class runtime");
-    if(!marvel_stage01_class_local_scope_prepare(&s->local,&s->proof,&s->common,s->registry_rows,432,1,i->durable_serial,s,owns_texture))return trouble(s,"actual source local Active scope");
+    if(!marvel_stage01_product_common_prepare_class_only(&s->common,i->stage->source->visits[MARVEL_SOURCE_ENGINE].decoded,i->stage->source->visits[MARVEL_SOURCE_GAME].decoded,s,globals,&s->hooks,i->attack_fx,i->particles->owner,i->animations,s->common_storage,s->count,i->durable_serial,s->links,s->link_capacity))return trouble(s,"actual common class runtime");
+    if(!marvel_stage01_class_local_scope_prepare(&s->local,&s->proof,&s->common,s->registry_rows,432,s->count,i->durable_serial,s,owns_texture))return trouble(s,"actual source local Active scope");
     progress(s,3);
     s->guid=(MarvelSourceNewGuidOwner){s->local.token,i->durable_serial,s,guid_exists};
-    bool mask[412];size_t n=0;
-    if(!marvel_stage01_eager_class_first_enemy_mask(&s->proof,mask,&n)||!n)return trouble(s,"actual source ordinal30 selector");
     s->reset_ops=(MarvelStage01EnemyResetOps){s,rng,authority,pit};
     if(*i->durable_serial==UINT64_MAX)return false;
     uint64_t owner=++*i->durable_serial;
     if(!marvel_stage01_eager_session_prepare(&s->session,&s->common,&s->local.registry,&i->attack_fx->attack,i->particles->owner,s->source_generation,owner,
-       i->spawn->decoded,s,source_sequence,&s->reset_ops,NULL,NULL,NULL,NULL,NULL,mask,n,i->durable_serial))return trouble(s,"actual scoped eager dispatcher");
+       i->spawn->decoded,s,source_sequence,&s->reset_ops,NULL,NULL,NULL,NULL,NULL,s->mask,s->count,i->durable_serial))return trouble(s,"actual scoped eager dispatcher");
     return true;
 }
 bool marvel_stage01_eager_one_preflight(MarvelStage01EagerOneRecord*out,const MarvelStage01EagerOneInput*i)
@@ -101,7 +106,7 @@ bool marvel_stage01_eager_one_preflight(MarvelStage01EagerOneRecord*out,const Ma
     if(!ok||!out->actor.accepted||s->rng.failed)goto fail;
     progress(s,5);
     if(!marvel_level01_source_class_rng_retire(&s->rng)||!marvel_stage01_eager_session_retire_local(&s->session,&s->local))goto fail;
-    s->source_preparing=false;out->retired=true;out->accepted=true;progress(s,6);free(s);return true;
+    s->source_preparing=false;out->retired=true;out->accepted=true;progress(s,6);free(s->common_storage);free(s->links);free(s);return true;
 fail:
     if(!out->failure[0])trouble(s,"actual eager source class gate");
     if(s->local.entered_loading)marvel_stage01_class_local_scope_restore_loading(&s->local);

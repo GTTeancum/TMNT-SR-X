@@ -158,6 +158,7 @@ bool marvel_stage01_native_animated_reset(MarvelStage01NativeAnimatedBase *a)
         !o->set_position(o->ctx,a,a->object->initialPos) || !invalidate(a))
         return fail(a,"original GameObject2d.Reset");
     animatorReset(a->animator); /* no message replay on reset */
+    a->source_blink_type=0;a->source_is_blinking=false; /* source Animator2d.Reset -> set_BlinkType(0) */
     a->animation_messages_enabled=a->input->enable_messages_on_start;
     a->master_visibility=true;a->invisible_from_blinking=false;
     if (!o->set_flipped(o->ctx,a,!a->input->face_right_on_start) ||

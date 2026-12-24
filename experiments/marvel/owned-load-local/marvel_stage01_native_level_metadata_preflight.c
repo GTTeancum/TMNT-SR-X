@@ -106,7 +106,7 @@ static bool visit(void *opaque,const char *key,const void *bytes,size_t extent)
     if(at!=v.trailer->attack_pool_count)return false;
     marvel_source_sha256(bytes,extent,p->level_sha256);
     p->step=7;
-#ifdef MARVEL_COMBINED_CLASS_GATE_BUILD
+#if defined(MARVEL_COMBINED_CLASS_GATE_BUILD)||defined(MARVEL_EAGER_ONE_GATE_BUILD)
 #ifdef MARVEL_DIRECT_PARTICLE_GATE_BUILD
     if(!p->direct_particle||!p->particle_pool||!marvel_stage01_direct_particle_preflight(p->direct_particle,p->particle_pool,
         p->source,p->catalog,&v,bytes,extent,p->particle_serial))return false;

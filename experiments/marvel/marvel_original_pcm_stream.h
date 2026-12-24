@@ -25,6 +25,7 @@ typedef struct MarvelOriginalPcmOps {
     /* Optional exact source property controller; called only after raw
      * source file integrity/geometry verification and before queue. */
     bool (*transform_pcm)(void*,const MarvelOriginalPcmProof*,uint32_t,uint8_t*,uint32_t,unsigned); /* actual audio manager voice lease */
+    volatile uint32_t *diagnostic_stage;
 } MarvelOriginalPcmOps;
 typedef struct MarvelOriginalPcmBlock {
     ndspWaveBuf native;

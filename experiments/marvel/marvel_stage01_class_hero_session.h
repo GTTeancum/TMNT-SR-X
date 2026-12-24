@@ -1,0 +1,37 @@
+#ifndef MARVEL_STAGE01_CLASS_HERO_SESSION_H
+#define MARVEL_STAGE01_CLASS_HERO_SESSION_H
+#include "marvel_stage01_class_hero_spawn.h"
+#include "marvel_stage01_class_marker.h"
+#include "marvel_stage01_class_scope_cutscene_query.h"
+/* Real shared class-local Scene/common owner, not independent HRO/Story. */
+enum {MARVEL_CLASS_HERO_POOL_COUNT=5};
+typedef struct MarvelClassHeroActualCameraOps {
+    void *ctx;
+    bool (*add_actual_target)(void *,const MarvelStage01ClassLocalScope *,MarvelStage01DetachedBody *);
+    bool (*actual_visible_rect)(void *,const Scene *,Rect,bool *);
+} MarvelClassHeroActualCameraOps;
+typedef struct MarvelStage01ClassHeroSession {
+    MarvelStage01ClassLocalScope *scope;
+    MarvelStage01BodyOwner *assets;
+    const MarvelClassHeroActualCameraOps *camera;
+    MarvelStage01NativeBodyOwner bodies;
+    MarvelSourceHeroRuntime runtime;
+    MarvelSourceHeroPoolOwner pool;
+    MarvelStage01ClassScopeCutsceneQuery query;
+    MarvelStage01ClassHeroSpawn spawn;
+    MarvelStage01DetachedBody *body_rows[MARVEL_CLASS_HERO_POOL_COUNT];
+    MarvelSourceHeroRuntimeEntry runtime_rows[MARVEL_CLASS_HERO_POOL_COUNT];
+    MarvelStage01PoolTemplateRow template_rows[2];
+    MarvelStage01PoolBodyRow pool_rows[MARVEL_CLASS_HERO_POOL_COUNT];
+    MarvelSourceHeroRuntimeHooks hooks;
+    uint64_t *allocations,*guids;
+    volatile uint32_t *progress;
+    char failure[160];
+    size_t actual_initialized;
+    bool running,prepared,passed,failed;
+} MarvelStage01ClassHeroSession;
+bool marvel_stage01_class_hero_session_run(MarvelStage01ClassHeroSession *,MarvelStage01ClassLocalScope *,
+    MarvelStage01BodyOwner *,uint64_t canonical_character,uint64_t actual_template,
+    MarvelOriginalDamageCounter *,uint64_t process_generation,const MarvelClassHeroActualCameraOps *,
+    uint64_t *durable_allocation,uint64_t *durable_guid);
+#endif

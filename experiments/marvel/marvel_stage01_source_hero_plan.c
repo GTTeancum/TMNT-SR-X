@@ -15,7 +15,7 @@ bool marvel_stage01_original_initial_class_inputs(const MarvelCommonRuntimeSetti
 }
 static bool stock_inaccessible(const MarvelSourceHeroRuntime*r)
 {
-    if(r&&marvel_stage01_product_common_class_only_live(r->product))return true;
+    if(r&&(marvel_stage01_product_common_class_only_live(r->product)||marvel_stage01_product_common_class_scene_live(r->product)))return true;
     const MarvelStage01RoomOwner*room=r&&r->product?r->product->room:NULL;
     return room&&room->scene&&room->scene->nativeMembership&&
         room->scene->nativeMembership->originalFrameOps&&!room->scene->nativeMembership->fault;

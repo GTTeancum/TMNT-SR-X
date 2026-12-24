@@ -38,6 +38,7 @@ bool marvel_stage01_eager_session_prepare(MarvelStage01EagerSession*,MarvelStage
     const MarvelStage01EnemyResetOps*,const MarvelSourceClassContextOps*,
     const MarvelStage01LiveSpawnerOps*,const MarvelStage01LivePickupOps*,const MarvelStage01InstancedPoolServices*,
     const MarvelStage01EagerRemainingServices*,const bool included[412],size_t count,uint64_t*serial);
+bool marvel_stage01_eager_multi_mask(const MarvelStage01ClassAdmissionProof*,bool[412],size_t*);
 typedef struct {
     uint32_t step;
     size_t source_ordinal,emitted,constructed,initialized,reset,verified;

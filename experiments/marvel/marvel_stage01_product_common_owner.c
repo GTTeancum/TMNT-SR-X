@@ -102,7 +102,9 @@ static bool link(void*u,MarvelStage01CommonRuntimeActor*a,int32_t id)
     MarvelStage01ProductCommonOwner*o=u;
     if(!actor(o,a)||id<0||o->link_count>=o->link_capacity||o->link_serial==UINT64_MAX)return false;
     if(a->hero&&(id==15||id==16||id==30)){
-        if(!o->cinematics||!marvel_stage01_cinematic_link_player_message(o->cinematics,&a->hero->player,id))return false;
+        if(o->class_local_scene){
+            if(!marvel_stage01_product_common_class_scene_live(o)||!o->active||a->character->scene!=o->active)return false;
+        }else if(!o->cinematics||!marvel_stage01_cinematic_link_player_message(o->cinematics,&a->hero->player,id))return false;
     }
     o->links[o->link_count++]=(MarvelProductCommonLink){.actor=a,.allocation=a->allocation_generation,.source_generation=a->source_generation,.serial=++o->link_serial,.message=id};
     return true;
@@ -153,7 +155,10 @@ bool marvel_stage01_product_common_unlink_actor(MarvelStage01ProductCommonOwner*
     bool cinema=false;
     for(size_t i=0;i<o->link_count;i++)if(o->links[i].actor==a&&o->links[i].allocation==a->allocation_generation&&
         (o->links[i].message==15||o->links[i].message==16||o->links[i].message==30))cinema=true;
-    if(a->hero&&cinema&&(!o->cinematics||!marvel_stage01_cinematic_unlink_receiver(o->cinematics,&a->hero->player)))return false;
+    if(a->hero&&cinema){
+        if(o->class_local_scene){if(!marvel_stage01_product_common_class_scene_live(o))return false;}
+        else if(!o->cinematics||!marvel_stage01_cinematic_unlink_receiver(o->cinematics,&a->hero->player))return false;
+    }
     /* Original UnlinkAll loops every channel; Unlink removes every
      * occurrence. Common array preserves per-channel relative order. */
     for(size_t i=o->link_count;i-->0;)if(o->links[i].actor==a&&o->links[i].allocation==a->allocation_generation){

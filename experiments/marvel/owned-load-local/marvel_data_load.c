@@ -39,6 +39,11 @@ static MarvelStage01HeroClassLoadPreflight *hero_class;
 #endif
 #ifdef MARVEL_VISUAL_PACKAGE_GATE_BUILD
 #include "marvel_stage01_visual_package_preflight.h"
+#ifdef MARVEL_EAGER_ONE_GATE_BUILD
+#include "marvel_stage01_eager_one_preflight.h"
+#include "marvel_stage01_eager_one_resource_preflight.h"
+#include "marvel_stage01_spawn_sequence_preflight.h"
+#endif
 #ifdef MARVEL_COMBINED_CLASS_GATE_BUILD
 #include "marvel_stage01_basic_class_frame_preflight.h"
 #include "marvel_stage01_newspaper_resource_preflight.h"
@@ -177,7 +182,12 @@ volatile uint32_t marvel_smoke_record[HERO_CLASS_BASE+84u];
 #define COMBINED_CLASS_BASE PLAIN_CLASS_BASE
 volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+72u];
 #else
+#ifdef MARVEL_EAGER_ONE_GATE_BUILD
+#define EAGER_BASE PLAIN_CLASS_BASE
+volatile uint32_t marvel_smoke_record[EAGER_BASE+64u];
+#else
 volatile uint32_t marvel_smoke_record[PLAIN_CLASS_BASE];
+#endif
 #endif
 #endif
 #endif
@@ -402,6 +412,52 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     return ok;
 }
 #endif
+#ifdef MARVEL_EAGER_ONE_GATE_BUILD
+static MarvelStage01EagerOneResourcePreflight *eager_assets;
+static MarvelStage01SpawnSequencePreflight eager_spawn;
+static MarvelStage01EagerOneRecord eager_record;
+static uint64_t eager_serial;
+static bool eager_visit(void*owner,const MarvelLevel01VisualPackage*visual,const void*level,size_t extent)
+{
+    (void)owner;
+    volatile uint32_t *w=marvel_smoke_record+EAGER_BASE;
+    w[0]=0x45475231u; /* EGR1 */
+    const MarvelNativeAttackOwner*attack=marvel_attack_fx_runtime_attack_owner(fx_proof.runtime);
+    if(!visual||visual->receipts.profile.header!=level||!attack||!attack->source_generation||
+       !basic_shell_proof.accepted||basic_shell_proof.retired!=60||!direct_particle.accepted){
+        w[1]=2;return false;
+    }
+    marvel_stage01_native_resource_retire(&resource_proof);
+    w[2]=100;
+    eager_assets=calloc(1,sizeof *eager_assets);
+    if(!eager_assets||!marvel_stage01_eager_one_resource_preflight(eager_assets,attack->source_generation)){
+        w[3]=eager_assets?eager_assets->step:0;w[1]=2;return false;
+    }
+    w[3]=eager_assets->step;w[2]=101;
+    if(!marvel_stage01_spawn_sequence_preflight(&eager_spawn,&catalog,attack->source_generation)){
+        w[4]=eager_spawn.step;w[1]=2;return false;
+    }
+    w[4]=eager_spawn.step;w[5]=eager_spawn.actors;w[6]=eager_spawn.action_refs;
+    static MarvelStage01EagerOneInput in;
+    in=(MarvelStage01EagerOneInput){.stage=&stage_art,.visual=visual,.actual_level_extent=extent,
+      .attack_fx=fx_proof.runtime,.particles=&particle_proof,.animations=&eager_assets->owner,
+      .spawn=&eager_spawn,.durable_serial=&eager_serial,.progress=&w[2]
+#ifdef MARVEL_EAGER_MULTI_GATE_BUILD
+      ,.full_grounded_bug_scope=true
+#endif
+    };
+    bool ok=marvel_stage01_eager_one_preflight(&eager_record,&in);
+    const MarvelStage01EagerOneRecord*c=&eager_record;
+    w[1]=ok?1u:2u;w[2]=c->step;w[7]=c->actor.step;w[8]=c->actor.source_ordinal;w[9]=c->actor.emitted;
+    w[10]=c->actor.constructed;w[11]=c->actor.initialized;w[12]=c->actor.reset;w[13]=c->actor.verified;
+    w[14]=c->actor.attack_rows;w[15]=c->actor.sequence_actions;w[16]=c->physical_actor_bytes;w[17]=c->random_draws;
+    w[18]=c->source_message_links;w[19]=c->retired; /* not gameplay */
+    for(unsigned j=0;j<40;j++)memcpy((void*)(w+20u+j),c->failure+4u*j,4);
+    w[60]=c->common_storage_bytes;w[61]=c->link_storage_bytes;
+    if(!ok&&c->pinned_failure){marvel_smoke_record[1]=SMOKE_BAD;for(;;)Sleep(250);}
+    return ok;
+}
+#endif
 static bool draw_art(const MarvelStage01SourceAdmission *s)
 {
     static const uint8_t key[]="Global/RenderPriorities";
@@ -431,6 +487,14 @@ static bool draw_art(const MarvelStage01SourceAdmission *s)
     if(!drawn||!audio_catalog)return false;
     visual_proof.retained_ctx=&combined_classes;
     visual_proof.visit_retained=combined_class_visit;
+#endif
+#ifdef MARVEL_EAGER_ONE_GATE_BUILD
+    const bool drawn=read&&s->admitted&&marvel_stage01_draw_native_static_art(&art_proof,&stage_art,&catalog,priorities);
+    marvel_smoke_record[ART_BASE]=0x41525431u;
+    marvel_smoke_record[ART_BASE+1]=drawn?1u:2u;
+    marvel_smoke_record[ART_BASE+17]=art_proof.graphics_initialized;
+    if(!drawn)return false;
+    visual_proof.visit_retained=eager_visit;
 #endif
     level_metadata=(MarvelStage01LevelMetadataPreflight){
         .source=s,.catalog=&catalog,.stage=&stage_art,
@@ -515,7 +579,7 @@ static bool draw_art(const MarvelStage01SourceAdmission *s)
 #endif
 #endif
 #endif
-#ifndef MARVEL_COMBINED_CLASS_GATE_BUILD
+#if !defined(MARVEL_COMBINED_CLASS_GATE_BUILD)&&!defined(MARVEL_EAGER_ONE_GATE_BUILD)
     const bool drawn=read && s->admitted && marvel_stage01_draw_native_static_art(&art_proof,&stage_art,&catalog,priorities);
 #endif
     marvel_smoke_record[ART_BASE]=0x41525431u; /* ART1 */

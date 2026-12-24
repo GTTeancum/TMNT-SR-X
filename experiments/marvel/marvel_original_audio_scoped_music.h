@@ -15,6 +15,7 @@ typedef struct {
      * Mutually exclusive with isolated owns_exclusive_native_audio. Shared
      * close never tears down live source SFX or the physical endpoint. */
     bool (*owns_shared_native_audio)(void*,uint64_t,int channel);
+    volatile uint32_t *diagnostic_stage,*pcm_diagnostic_stage;
 } MarvelOriginalScopedMusicOps;
 typedef struct {
     const MarvelOriginalAudioCatalog *catalog;

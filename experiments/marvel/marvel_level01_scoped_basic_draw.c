@@ -29,36 +29,66 @@ static bool route(const MarvelLevel01OriginalDrawOwner*o,MarvelLevel01ScopedBasi
  * qualify intersections; neither position nor actor is manufactured. Flat
  * rows still draw through genuine Stage path but aren't used as viewport
  * candidates because their source 3D projection is a different transform. */
-static bool authored_viewpoint(const Stage*view,const StageActor*rows,size_t n,MarvelLevel01ScopedBasicDrawRecord*r)
+static bool piece_overlap(const Stage*view,const StageActor*a,float cx,float cy,bool*out)
+{
+    if(!out||!isfinite(cx)||!isfinite(cy))return false;*out=false;
+    if(!a->marvelOriginalBasicColor||a->marvelOriginalFlat||a->hidden||!(a->marvelComposedColor>>24))return true;
+    float left=roundf(fminf(fmaxf(cx-200.f,0),fmaxf(view->hdr->playfieldW-400.f,0)));
+    float top=roundf(fminf(fmaxf(cy-120.f,0),fmaxf(view->hdr->playfieldH-240.f,0)));
+    const AnimSet*set=a->set;float scale=a->scale?a->scale:1.f;
+    if(!set||!set->hdr||!set->frameImages||!set->pieces||!isfinite(scale)||scale<=0||
+       a->variant>=set->hdr->variantCount||a->frame>=set->hdr->frameCount)return false;
+    const TanmFrameImage*f=set->frameImages+(size_t)a->variant*set->hdr->frameCount+a->frame;
+    if(!f->pieceCount)return true;
+    if(f->pieceFirst>set->hdr->pieceCount||f->pieceCount>set->hdr->pieceCount-f->pieceFirst)return false;
+    const float ox=a->x+a->marvelDrawOffsetX,oy=a->y+a->marvelDrawOffsetY-a->z-a->marvelDrawOffsetZ;
+    for(unsigned j=0;j<f->pieceCount;j++){
+        const TanmPiece*p=set->pieces+f->pieceFirst+j;
+        float x=ox+(a->flipX?-(p->offX+p->w):p->offX)*scale,y=oy+p->offY*scale;
+        if(x<left+400.f&&x+p->w*scale>left&&y<top+240.f&&y+p->h*scale>top){*out=true;break;}
+    }return true;
+}
+static bool score_view(const Stage*view,const StageActor*rows,size_t n,const StageActor*hero,float x,float y,uint32_t*score,bool*eligible)
+{
+    *score=0;*eligible=true;
+    if(hero&&!piece_overlap(view,hero,x,y,eligible))return false;
+    if(!*eligible)return true;
+    for(size_t i=0;i<n;i++){
+        if(rows+i==hero)continue;
+        bool intersects=false;if(!piece_overlap(view,rows+i,x,y,&intersects))return false;
+        if(intersects)(*score)++;
+    }return true;
+}
+static bool authored_viewpoint(const Stage*view,const StageActor*rows,size_t n,const StageActor*hero,MarvelLevel01ScopedBasicDrawRecord*r)
 {
     size_t best=SIZE_MAX;uint32_t best_score=0;
     for(size_t k=0;k<view->hdr->pathCount;k++){
-        float cx=view->path[2*k],cy=view->path[2*k+1];
-        if(!isfinite(cx)||!isfinite(cy))return false;
-        float left=roundf(fminf(fmaxf(cx-200.f,0),fmaxf(view->hdr->playfieldW-400.f,0)));
-        float top=roundf(fminf(fmaxf(cy-120.f,0),fmaxf(view->hdr->playfieldH-240.f,0)));
-        uint32_t score=0;
-        for(size_t i=0;i<n;i++){
-            const StageActor*a=rows+i;
-            if(!a->marvelOriginalBasicColor||a->marvelOriginalFlat||a->hidden||!(a->marvelComposedColor>>24))continue;
-            const AnimSet*set=a->set;float scale=a->scale?a->scale:1.f;
-            if(!set||!set->hdr||!set->frameImages||!set->pieces||!isfinite(scale)||scale<=0||
-               a->variant>=set->hdr->variantCount||a->frame>=set->hdr->frameCount)return false;
-            const TanmFrameImage*f=set->frameImages+(size_t)a->variant*set->hdr->frameCount+a->frame;
-            if(!f->pieceCount)continue;
-            if(f->pieceFirst>set->hdr->pieceCount||f->pieceCount>set->hdr->pieceCount-f->pieceFirst)return false;
-            const float ox=a->x+a->marvelDrawOffsetX,oy=a->y+a->marvelDrawOffsetY-a->z-a->marvelDrawOffsetZ;
-            for(unsigned j=0;j<f->pieceCount;j++){
-                const TanmPiece*p=set->pieces+f->pieceFirst+j;
-                float x=ox+(a->flipX?-(p->offX+p->w):p->offX)*scale,y=oy+p->offY*scale;
-                if(x<left+400.f&&x+p->w*scale>left&&y<top+240.f&&y+p->h*scale>top){score++;break;}
-            }
-        }
-        if(score>best_score){best=k;best_score=score;}
+        float cx=view->path[2*k],cy=view->path[2*k+1];uint32_t score=0;bool eligible=false;
+        if(!score_view(view,rows,n,hero,cx,cy,&score,&eligible))return false;
+        if(eligible&&((hero&&best==SIZE_MAX)||score>best_score)){best=k;best_score=score;}
     }
-    if(best==SIZE_MAX||!best_score)return false;
-    r->route_viewpoint_index=(uint32_t)best;r->route_intersecting_basics=best_score;
-    r->route_center_x=view->path[2*best];r->route_center_y=view->path[2*best+1];return true;
+    if(best!=SIZE_MAX&&(hero||best_score)){
+        r->route_viewpoint_index=(uint32_t)best;r->route_intersecting_basics=best_score;
+        r->route_center_x=view->path[2*best];r->route_center_y=view->path[2*best+1];return true;
+    }
+    /* Joint diagnostic only: closest point on exact source camera path
+     * to the real physical hero. Never move the hero or claim gameplay camera. */
+    if(!hero)return false;
+    float best_distance=INFINITY,bestx=0,besty=0,bestt=0;size_t segment=SIZE_MAX;
+    for(size_t k=0;k+1<view->hdr->pathCount;k++){
+        float x0=view->path[2*k],y0=view->path[2*k+1],dx=view->path[2*k+2]-x0,dy=view->path[2*k+3]-y0;
+        float denominator=dx*dx+dy*dy;if(!isfinite(denominator)||denominator<=0)return false;
+        float t=fminf(fmaxf(((hero->x-x0)*dx+(hero->y-y0)*dy)/denominator,0.f),1.f),x=x0+dx*t,y=y0+dy*t;
+        float distance=(hero->x-x)*(hero->x-x)+(hero->y-y)*(hero->y-y);
+        uint32_t score=0;bool eligible=false;
+        if(!score_view(view,rows,n,hero,x,y,&score,&eligible))return false;
+        if(eligible&&(segment==SIZE_MAX||distance<best_distance)){
+            segment=k;best_distance=distance;bestx=x;besty=y;bestt=t;best_score=score;
+        }
+    }
+    if(segment==SIZE_MAX)return false;
+    r->route_derived_segment=true;r->route_viewpoint_index=UINT32_MAX;r->route_segment_index=(uint32_t)segment;
+    r->route_segment_t=bestt;r->route_intersecting_basics=best_score;r->route_center_x=bestx;r->route_center_y=besty;return true;
 }
 static bool framebuffer(const uint8_t bg[4],uint32_t*sum,uint32_t*nonclear)
 {
@@ -101,7 +131,8 @@ bool marvel_level01_scoped_basic_draw(MarvelLevel01ScopedBasicDrawRecord*r,Marve
         !o->verify_sprite_append(o->ctx,o->stage,i,o->sprite_source_plus_one[i]-1))return false;
     for(size_t i=0;i<o->anim_count;i++)if(!o->stage->animLive[i]||!o->anim_source_plus_one[i]||
         o->anim_source_plus_one[i]>source_count||!o->verify_anim_append(o->ctx,o->stage,i,o->anim_source_plus_one[i]-1))return false;
-    uint32_t basics=0,active=0,drawn=0,blobs=0,flats=0,other=0;size_t n=0;
+    uint32_t basics=0,active=0,drawn=0,blobs=0,flats=0,other=0;size_t n=0,hero_index=SIZE_MAX;
+    r->joint_hero_requested=ops->required_actual_hero!=NULL;
     for(size_t i=0;i<o->basics->count;i++){
         const MarvelStage01BasicReceipt*b=o->basics->receipts+i;SceneObject*a=NULL;
         if(b->emitted_index>=row_count||b->native_index!=i)return false;
@@ -128,6 +159,10 @@ bool marvel_level01_scoped_basic_draw(MarvelLevel01ScopedBasicDrawRecord*r,Marve
             if(!ops->collect_actual_other(ops->ctx,o->room,a,draw+n,capacity-n,&written)||written>capacity-n||written>32767)return false;
             other+=(uint32_t)written;
         }
+        if(a==ops->required_actual_hero){
+            if(hero_index!=SIZE_MAX||a->kind!=OBJ_PLAYER||written!=1||a->marvelSourceOrdinalPlusOne)return false;
+            hero_index=n;
+        }
         for(size_t k=0;k<written;k++){StageActor*d=draw+n+k;
             if(!d->set||!d->set->hdr||d->frame>=d->set->hdr->frameCount||d->variant>=d->set->hdr->variantCount)return false;
             d->marvelActualObject=a;d->marvelSourceOrdinalPlusOne=a->marvelSourceOrdinalPlusOne;
@@ -142,10 +177,20 @@ bool marvel_level01_scoped_basic_draw(MarvelLevel01ScopedBasicDrawRecord*r,Marve
     view.marvelOriginalShadowAlpha=(float)(unsigned)((float)alpha*((float)alpha/255.f))/255.f;view.shadowLayer=shadow;
     r->physical_basics=basics;r->active_basics=active;r->drawn_basics=drawn;r->blob_rows=blobs;r->flat_rows=flats;r->other_rows=other;
     r->source_class_frame=true;
-    if(!authored_viewpoint(&view,draw,n,r))return false;
+    if(r->joint_hero_requested&&hero_index==SIZE_MAX)return false;
+    StageActor*hero=hero_index==SIZE_MAX?NULL:draw+hero_index;
+    if(!authored_viewpoint(&view,draw,n,hero,r))return false;
     uint32_t clear=0;
-    if(!frame(&view,top,r->route_center_x,r->route_center_y,NULL,0,&r->static_checksum,&clear)||
-       !frame(&view,top,r->route_center_x,r->route_center_y,draw,n,&r->live_checksum,&r->live_nonclear))return false;
+    if(!frame(&view,top,r->route_center_x,r->route_center_y,NULL,0,&r->static_checksum,&clear))return false;
+    if(hero){
+        StageActor retained=*hero;size_t tail=n-hero_index-1;
+        if(tail)memmove(hero,hero+1,tail*sizeof *hero);
+        bool compared=frame(&view,top,r->route_center_x,r->route_center_y,draw,n-1,&r->without_hero_checksum,&clear);
+        if(tail)memmove(hero+1,hero,tail*sizeof *hero);*hero=retained;
+        if(!compared)return false;
+    }
+    if(!frame(&view,top,r->route_center_x,r->route_center_y,draw,n,&r->live_checksum,&r->live_nonclear))return false;
     r->drawn=true;r->live_changed=r->static_checksum!=r->live_checksum;
-    return r->live_changed&&r->live_nonclear>0;
+    r->joint_hero_changed=hero&&r->without_hero_checksum!=r->live_checksum;
+    return r->live_changed&&r->live_nonclear>0&&(!r->joint_hero_requested||r->joint_hero_changed);
 }

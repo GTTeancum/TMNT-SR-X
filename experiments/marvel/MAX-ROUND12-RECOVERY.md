@@ -1,0 +1,11 @@
+# Max round12 recovery (December 23, 2026 7:58 PM ET)
+
+Base private source SHA `2d66aeadad9122b0792015ba72cddf2b034d8396`. After VM reset, the previous committed round11 render scope and native presenter/hero grid, actual source disconnected default visual controller, and source UI scope are preserved; no duplication necessary. New reconstructed drafts:
+
+- `marvel_stage01_complete_cutscene_query.[ch]`: authentic complete 30-controller query, 417 source actors/412 joins, same source/native controller receipt and identity, physical order, exact outer lock gate. No omitted-controller acceptance.
+- `marvel_stage01_class_scope_cutscene_query.[ch]`: explicit genuine class-local registry only, local received physical membership count versus original 30, actual pending hero exception, exact first Active/IsPlaying/outer source lock gate. This is not a Level01-complete proof.
+- `original-cinematic-camera-link-authority.opt-in.patch`: actual one-at-a-time camera link source #15/#16/#30 and existing outer lock gate correction. The lost true class controller shell construction and CanStartWithoutAuthority setter are NOT yet recovered.
+- `original-frontend-paged-presenter.opt-in.patch`: actual lazy native frontend source lease prepare at draw, source Animator typed message opt-in binding and source Uninit control/submenu ordering; source retirement remains independently qualified by actual ContentManager. Mandatory prepare callback coordinated with Xbox and Asset.
+- `marvel_stage01_source_palette_selection.[ch]`: strict typed GameSettings TeamRank/Vault source list, actual sealed CharacterInfo palette owner and save queries, earned reward palette ordering and source wrap. Live panel selection callback not recovered; warning-clean host syntax with inherited branch type-limits warning suppressed, no post-reset actual-asset behavioral test yet.
+
+Both patches dry-run against exact recovered branch source succeeded. Query source host compile awaiting native Xbox headers/applied product opt-in stack; no post-reset guest test. Previous actual host visual scopes and source palette proofs belong prior VM, not newly rebuilt code. No new title acceptance, navigation, player selection, EULA save, source assets or rendered game proof. Scope title and popup screenshots before reset were genuine guest visual diagnostics, not accepted legal terms.

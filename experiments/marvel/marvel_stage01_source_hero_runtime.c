@@ -220,7 +220,14 @@ static bool authority(void*u,MarvelStage01DetachedBody*b,bool*out)
 static bool editor(void*u,bool*out)
 {MarvelCommonContext c;if(!context(u,&c))return false;*out=c.editor;return true;}
 static bool cutscene_lock(void*u,MarvelStage01DetachedBody*b)
-{MarvelSourceHeroRuntime*r=u;return actor_live(r,b)&&marvel_stage01_product_detect_player_lock(r->product->cinematics,b);}
+{
+    MarvelSourceHeroRuntime*r=u;
+    if(!actor_live(r,b))return false;
+    if(r->product->class_local_scene)
+        return marvel_stage01_product_common_class_scene_live(r->product)&&
+            r->hooks->detect_local_cutscene_lock&&r->hooks->detect_local_cutscene_lock(r->hooks->ctx,b);
+    return marvel_stage01_product_detect_player_lock(r->product->cinematics,b);
+}
 static bool force_sync(void*u,MarvelStage01DetachedBody*b,bool v)
 {if(!body(u,b))return false;b->source_force_network_sync=v;return true;}
 static bool clear_refs(void*u,MarvelStage01DetachedBody*b)
@@ -1089,6 +1096,6 @@ bool marvel_source_hero_runtime_prepare(MarvelSourceHeroRuntime*r,MarvelStage01P
 bool marvel_source_hero_runtime_bind_damage_counter(MarvelSourceHeroRuntime*r,MarvelOriginalDamageCounter*c,uint64_t process)
 {
     if(!r||!r->prepared||r->failed||r->damage_counter||!c||!c->initialized||!process||
-        c->process_generation!=process||r->product->class_only)return false;
+        c->process_generation!=process||(r->product->class_only&&!marvel_stage01_product_common_class_scene_live(r->product)))return false;
     r->damage_counter=c;r->damage_process_generation=process;return true;
 }

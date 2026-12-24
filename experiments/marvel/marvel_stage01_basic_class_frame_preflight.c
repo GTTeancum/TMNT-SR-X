@@ -15,7 +15,7 @@ typedef struct {
     MarvelStage01ClassLocalScope local;
     MarvelStage01ProductCommonOwner common;
     MarvelProductCommonHooks common_hooks;
-    MarvelStage01CommonRuntimeActor common_storage[1];
+    MarvelStage01CommonRuntimeActor common_storage[8];
     MarvelProductCommonLink links[128];
     MarvelStage01SourceRegistryRow registry_rows[432];
     MarvelOriginalGlobalPoolRuntime pools;MarvelStage01NewspaperProductOwner newspapers;
@@ -29,6 +29,10 @@ typedef struct {
     MarvelStage01ClassBatchExtra extra;MarvelStage01SoundOps sound;
     uint64_t native_serial,member_serial,thread,source_generation;
     volatile uint32_t newspaper_asset_stage;
+    size_t expected_classes;
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    MarvelStage01ClassHeroSession hero;
+#endif
     bool proof_ready,local_ready,unexpected_contact,source_preparing,complete;
 } Scope;
 static void progress(Scope*s,uint32_t step){s->record->step=step;if(s->in->progress)s->in->progress[0]=step;}
@@ -164,6 +168,9 @@ static bool pending_empty(const MarvelParticleFXNative*p,const Scene*s)
     for(size_t i=0;i<p->native.systemCount;i++){const ParticleSystem*x=p->native.systems+i;
        if(x->scene!=s||x->emitterCount||x->particleCount||!x->marvelStartPending)return false;}return true;
 }
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+static const MarvelStage01ClassBatchExtra*extra(Scope*s){return s&&s->in->joint?s->in->joint->extra:NULL;}
+#endif
 static bool construct(void*u,MarvelStage01ClassAdmissionProof*p,size_t emitted,const LvlObject*row,SceneObject**out)
 {
     Scope*s=u;if(!s||p!=&s->proof||!row||!out)return false;
@@ -172,25 +179,45 @@ static bool construct(void*u,MarvelStage01ClassAdmissionProof*p,size_t emitted,c
     for(size_t i=0;i<3;i++)if(s->in->direct->emitted[i]==emitted){
       if(!marvel_particle_runtime_prepare_direct_shell(s->in->particles->owner,s->in->direct->rows+i,row->name,s->direct+i))return trouble(s,"source direct particle shell");
       *out=&s->direct[i].native.obj;sceneAdd(p->room.scene,*out);return true;}
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    const MarvelStage01ClassBatchExtra*x=extra(s);
+    if(x)return x->construct(x->ctx,p,emitted,row,out)||trouble(s,"actual extra source shell");
+#endif
     return trouble(s,"unexpected scoped class constructor");
 }
 static bool shell(void*u,const MarvelStage01ClassAdmissionProof*p,const MarvelStage01ActorJoin*j,const MarvelStage01TypedActor*a,const LvlObject*row,const SceneObject*b)
 {
     Scope*s=u;actor_progress(s,4,j->source_ordinal);if(b->kind==OBJ_BASICANIM)return marvel_level01_class_basic_owns_shell(&s->basic,p,j,a,row,b);
-    int i=particle_index(s,b);return i>=0&&p==&s->proof&&j->emitted_index==s->in->direct->emitted[i]&&j->source_ordinal==s->in->direct->ordinal[i]&&
+    int i=particle_index(s,b);
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(i<0&&extra(s))return extra(s)->owns_shell(extra(s)->ctx,p,j,a,row,b);
+#endif
+    return i>=0&&p==&s->proof&&j->emitted_index==s->in->direct->emitted[i]&&j->source_ordinal==s->in->direct->ordinal[i]&&
       a==s->in->visual->catalog->objects+j->source_ordinal&&a->type==MARVEL_COOKED_STAGE_PARTICLE_FX&&s->direct[i].source==s->in->direct->rows+i&&
       b->name&&!strcmp(b->name,row->name)&&!b->initialized&&b->index>=0&&b->index<s->scene.objectCount&&s->scene.objects[b->index]==b;
 }
 static bool init_context(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
-{Scope*s=u;return b->kind==OBJ_BASICANIM?marvel_level01_class_basic_owns_init_context(&s->basic,p,b):p==&s->proof&&s->local.init_active&&particle_live(s,b);}
+{Scope*s=u;if(b->kind==OBJ_BASICANIM)return marvel_level01_class_basic_owns_init_context(&s->basic,p,b);
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(particle_index(s,b)<0&&extra(s))return p==&s->proof&&s->local.init_active&&extra(s)->owns_init_context(extra(s)->ctx,p,b);
+#endif
+    return p==&s->proof&&s->local.init_active&&particle_live(s,b);}
 static bool init(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
 {
     Scope*s=u;const MarvelStage01SourceRegistryRow*r=NULL;if(marvel_stage01_source_registry_find_body(&s->local.registry,b,&r)&&r&&r->source)actor_progress(s,6,(size_t)(r->source-s->in->visual->catalog->objects));
     if(b->kind==OBJ_BASICANIM)return marvel_level01_class_basic_init(&s->basic,p,b)||trouble(s,"source Basic Init/visual receiver");
-    int i=particle_index(s,b);return (i>=0&&particle_live(s,b)&&marvel_particle_runtime_init_direct(s->in->particles->owner,s->in->direct->rows+i,b->name,&s->scene,s->direct+i))||trouble(s,"source direct ParticleFX.Init");
+    int i=particle_index(s,b);
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(i<0&&extra(s))return extra(s)->original_init(extra(s)->ctx,p,b)||trouble(s,"actual extra source Init");
+#endif
+    return (i>=0&&particle_live(s,b)&&marvel_particle_runtime_init_direct(s->in->particles->owner,s->in->direct->rows+i,b->name,&s->scene,s->direct+i))||trouble(s,"source direct ParticleFX.Init");
 }
 static bool verify_init(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
-{Scope*s=u;if(b->kind==OBJ_BASICANIM)return marvel_level01_class_basic_verify_init(&s->basic,p,b);int i=particle_index(s,b);return i>=0&&p==&s->proof&&particle_live(s,b)&&pending_empty(s->direct+i,&s->scene);}
+{Scope*s=u;if(b->kind==OBJ_BASICANIM)return marvel_level01_class_basic_verify_init(&s->basic,p,b);int i=particle_index(s,b);
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(i<0&&extra(s))return extra(s)->verify_init(extra(s)->ctx,p,b);
+#endif
+    return i>=0&&p==&s->proof&&particle_live(s,b)&&pending_empty(s->direct+i,&s->scene);}
 static void capture_newspaper(Scope*s){s->record->newspaper_asset_stage=s->in->newspaper_progress?*s->in->newspaper_progress:s->newspaper_asset_stage;s->record->newspaper_spawn_step=s->newspapers.spawn.last_step;s->record->newspaper_member=s->newspapers.spawn.last_member;}
 static bool reset(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
 {
@@ -198,10 +225,17 @@ static bool reset(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
         for(size_t i=0;i<60;i++){MarvelLevel01ClassBasicEntry*e=s->basic.entries+i;if(&e->body.obj!=b)continue;
             snprintf(s->record->failure,sizeof s->record->failure,"Basic.Reset %u evt%u spawn%u member%u msg%d visual%d clip%d/%d active%d/%d shown%d",e->reset_stage,e->event_stage,s->newspapers.spawn.last_step,(unsigned)s->newspapers.spawn.last_member,animatorMarvelMessageFault(&e->body.anim),e->body.marvelVisualFault,e->body.anim.anim,e->receipt->clip,b->active,b->startActive,e->body.anim.visible);break;}
         return trouble(s,"source Basic.Reset reached event/visual");}
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(particle_index(s,b)<0&&extra(s))return extra(s)->original_reset(extra(s)->ctx,p,b)||trouble(s,"actual extra source Reset");
+#endif
     if(!particle_live(s,b)||!b->vt||!b->vt->reset)return trouble(s,"source direct ParticleFX.Reset");b->vt->reset(b,&s->scene);return verify_init(u,p,b);
 }
 static bool verify_reset(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
-{Scope*s=u;return b->kind==OBJ_BASICANIM?marvel_level01_class_basic_verify_reset(&s->basic,p,b):verify_init(u,p,b);}
+{Scope*s=u;if(b->kind==OBJ_BASICANIM)return marvel_level01_class_basic_verify_reset(&s->basic,p,b);
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(particle_index(s,b)<0&&extra(s))return extra(s)->verify_reset(extra(s)->ctx,p,b);
+#endif
+    return verify_init(u,p,b);}
 static void batch_progress(void*u,MarvelStage01ClassBatchPhase phase,size_t emitted,size_t ordinal,bool completed)
 {
     Scope*s=u;(void)emitted;
@@ -213,10 +247,18 @@ static bool begin_init(void*u,MarvelStage01ClassAdmissionProof*p)
     if(!marvel_stage01_class_local_scope_begin_init(&s->local,p))return trouble(s,"source class Active/Loading/registry initial scope");
     if(s->in->progress)s->in->progress[1]=0x50001u;
     if(!marvel_level01_source_class_rng_prepare(&s->rng,&s->scene,&s->guid,s,owns_rng_scene))return trouble(s,"actual source independent class RNG prepare");
-    if(s->in->progress)s->in->progress[1]=0x50002u;return true;
+    if(s->in->progress)s->in->progress[1]=0x50002u;
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(extra(s)&&extra(s)->begin_init&&!extra(s)->begin_init(extra(s)->ctx,p))return trouble(s,"actual extra source begin Init");
+#endif
+    return true;
 }
 static bool begin_reset(void*u,MarvelStage01ClassAdmissionProof*p)
-{Scope*s=u;progress(s,4);actor_progress(s,7,0);return marvel_stage01_class_local_scope_begin_reset(&s->local,p)||trouble(s,"source class reverse Reset scope");}
+{Scope*s=u;progress(s,4);actor_progress(s,7,0);if(!marvel_stage01_class_local_scope_begin_reset(&s->local,p))return trouble(s,"source class reverse Reset scope");
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(extra(s)&&extra(s)->begin_reset&&!extra(s)->begin_reset(extra(s)->ctx,p))return trouble(s,"actual extra source begin Reset");
+#endif
+    return true;}
 static bool dynamic(void*u,const MarvelStage01ClassAdmissionProof*p,size_t*out)
 {
     Scope*s=u;size_t actual=0,spawned=0;
@@ -232,6 +274,11 @@ static bool other_draw(void*u,const Scene*scene,const SceneObject*b,StageActor*o
        !marvel_stage01_source_registry_find_body(&s->local.registry,b,&r)||!r)return false;
     *written=0;
     if(r->external){
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+      if(s->in->joint&&s->hero.passed&&s->hero.spawn.body&&b==&s->hero.spawn.body->player.c.obj){
+          bool draw=false;if(!cap||!marvel_level01_class_hero_draw_row(&s->hero.spawn,&s->in->stage->stage,scene,b,s->in->joint->hero_draw,out,&draw,&s->record->joint_hero_draw))return false;*written=draw?1:0;return true;
+      }
+#endif
       if(r->external_owner!=&s->newspapers.spawn)return false;
       for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;i++){const MarvelStage01NewspaperMember*m=s->newspapers.spawn.members+i;
         if(m->particle&&b==&m->particle->native.obj&&m->spawn_complete&&m->member_id==r->member_id&&pending_empty(m->particle,scene)){s->record->pfx_empty_draw++;return true;}}
@@ -249,7 +296,11 @@ static bool other_draw(void*u,const Scene*scene,const SceneObject*b,StageActor*o
       case MARVEL_COOKED_STAGE_CUTSCENE_NODE:if(b->kind!=OBJ_MARVEL_CUTSCENE_NODE)return false;break;
       case MARVEL_COOKED_STAGE_CURVE:if(b->kind!=OBJ_MARVEL_CURVE_OBJECT)return false;break;
       case MARVEL_COOKED_STAGE_SOUND_TRIGGER:if(b->kind!=OBJ_MARVEL_SOUND_TRIGGER)return false;break;
-      default:return false;
+      default:
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+        if(s->in->joint)return s->in->joint->collect_actual_extra_draw(s->in->joint->ctx,&s->local,b,out,cap,written);
+#endif
+        return false;
     }
     s->record->plain_no_draw++;return true;
 }
@@ -270,11 +321,27 @@ static bool prepare(Scope*s)
     const MarvelProductLevelView*v=&i->visual->receipts.profile;
     if(!marvel_stage01_class_proof_prepare(&s->proof,c,&i->stage->source->original,v->header,i->actual_level_extent,stage,i->stage->adopted_bytes,i->stage->static_sheets,&s->scene,attack,i->durable_serial,&s->native_serial,&s->member_serial))return trouble(s,"source native class proof");
     s->proof_ready=true;
+    s->expected_classes=121;
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(i->joint){
+        const MarvelLevel01JointHeroClassInput*j=i->joint;const MarvelStage01ClassBatchExtra*x=j->extra;
+        if(!j->ctx||!x||!x->construct||!x->owns_shell||!x->owns_init_context||!x->original_init||!x->verify_init||!x->original_reset||!x->verify_reset||
+           x->include_basic||x->include_particle||!x->include_camera||!x->include_emitted||!x->included_count||
+           !j->prepare_actual_classes||!j->collect_actual_extra_draw||!j->hero_assets||j->hero_assets->animations!=i->animations||
+           !j->canonical_character||!j->actual_template||!j->damage||!j->process_generation||!j->durable_allocation||!j->durable_guid||!j->camera||!j->hero_draw)return trouble(s,"joint actual source provider");
+        s->expected_classes+=1+x->included_count;
+        if(x->include_camblocks)for(size_t k=0;k<c->object_count;k++)if(c->objects[k].type==MARVEL_COOKED_STAGE_CAMERA_BLOCK)s->expected_classes++;
+        if(s->expected_classes>412)return false;
+    }
+#endif
     s->common_hooks=(MarvelProductCommonHooks){.ctx=s,.fault=common_fault};
-    if(!marvel_stage01_product_common_prepare_class_only(&s->common,i->stage->source->visits[MARVEL_SOURCE_ENGINE].decoded,i->stage->source->visits[MARVEL_SOURCE_GAME].decoded,s,class_globals,&s->common_hooks,i->attack_fx,i->particles->owner,i->animations,s->common_storage,1,i->durable_serial,s->links,128))return trouble(s,"actual common source class owner");
-    if(!marvel_stage01_class_local_scope_prepare(&s->local,&s->proof,&s->common,s->registry_rows,432,121,i->durable_serial,s,static_texture))return trouble(s,"actual local Scene scope");
+    if(!marvel_stage01_product_common_prepare_class_only(&s->common,i->stage->source->visits[MARVEL_SOURCE_ENGINE].decoded,i->stage->source->visits[MARVEL_SOURCE_GAME].decoded,s,class_globals,&s->common_hooks,i->attack_fx,i->particles->owner,i->animations,s->common_storage,8,i->durable_serial,s->links,128))return trouble(s,"actual common source class owner");
+    if(!marvel_stage01_class_local_scope_prepare(&s->local,&s->proof,&s->common,s->registry_rows,432,s->expected_classes,i->durable_serial,s,static_texture))return trouble(s,"actual local Scene scope");
     s->local_ready=true;
     if(!marvel_original_global_pool_runtime_prepare(&s->pools,i->attack_fx,i->particles->owner,s->source_generation,s,thread,NULL))return trouble(s,"actual original global pool dictionary");
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(i->joint&&!i->joint->prepare_actual_classes(i->joint->ctx,&s->local,&s->pools))return trouble(s,"actual same Scene camera/controller owners");
+#endif
     s->guid=(MarvelSourceNewGuidOwner){s->local.token,i->durable_serial,s,guid_exists};
     if(!marvel_stage01_newspaper_product_prepare(&s->newspapers,&s->local.registry,&s->common,&s->pools,&s->guid,i->animations,i->newspaper_actor,i->newspaper_project,s->source_generation,i->durable_serial,i->asset_ctx,i->owns_newspaper_asset,&s->local,marvel_stage01_class_local_scope_visible_rect))return trouble(s,"original Newspaper product owner");
     s->newspapers.spawn.particles.guest_progress=i->newspaper_progress?i->newspaper_progress:&s->newspaper_asset_stage;
@@ -292,6 +359,10 @@ static bool prepare(Scope*s)
     s->sound=(MarvelStage01SoundOps){.ctx=s,.play_original_sound=sound_play};
     s->extra=(MarvelStage01ClassBatchExtra){.ctx=s,.include_basic=true,.include_particle=true,.construct=construct,.owns_shell=shell,.owns_init_context=init_context,
        .original_init=init,.verify_init=verify_init,.original_reset=reset,.verify_reset=verify_reset,.begin_init=begin_init,.begin_reset=begin_reset,.verify_dynamic=dynamic,.progress=batch_progress};
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(extra(s)){s->extra.include_camera=extra(s)->include_camera;s->extra.include_camblocks=extra(s)->include_camblocks;
+        s->extra.include_emitted=extra(s)->include_emitted;s->extra.included_count=extra(s)->included_count;}
+#endif
     return true;
 }
 bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameRecord*out,const MarvelStage01BasicClassFrameInput*i)
@@ -306,16 +377,32 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
     out->initialized=s->batch.initialized;out->reset=s->batch.reset;out->dynamic=s->batch.dynamic;
     out->source_random_draws=(uint32_t)s->rng.draws;out->basic_random_draws=(uint32_t)s->rng.basic_reset_draws;
     if(!complete||s->unexpected_contact||s->batch.basics!=60||s->basic.inits!=60||s->basic.resets!=60||s->rng.basic_reset_draws!=59||
-       s->batch.constructed!=121||s->batch.initialized!=121||s->batch.reset!=121||s->batch.dynamic!=1||s->scene.objectCount!=122||s->rng.failed)goto fail;
+       s->batch.constructed!=s->expected_classes||s->batch.initialized!=s->expected_classes||s->batch.reset!=s->expected_classes||s->batch.dynamic!=1||s->scene.objectCount!=(int)s->expected_classes+1||s->rng.failed)goto fail;
     for(size_t j=0;j<MARVEL_NEWSPAPER_POOL_SIZE;j++)if(s->newspapers.spawn.members[j].identity)out->newspaper_pool_members++;
     for(size_t j=0;j<s->common.link_count;j++)if(s->common.links[j].message==18&&!s->common.links[j].actor)out->source_message18_links++;
     if(out->newspaper_pool_members!=5||out->source_message18_links!=1||!marvel_stage01_class_local_scope_restore_loading(&s->local))goto fail;
     out->actual_class_lifecycle=true;s->complete=true;progress(s,5);
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(i->joint){
+        const MarvelLevel01JointHeroClassInput*j=i->joint;s->hero.progress=j->hero_progress;
+        out->selected_extra=s->batch.selected_extra+s->batch.cameras+s->batch.camblocks;
+        if(!marvel_stage01_class_hero_session_run(&s->hero,&s->local,j->hero_assets,j->canonical_character,j->actual_template,
+             j->damage,j->process_generation,j->camera,j->durable_allocation,j->durable_guid)||
+           s->scene.objectCount!=(int)s->expected_classes+2){trouble(s,s->hero.failure[0]?s->hero.failure:"actual joint source hero SpawnObject");goto fail;}
+        out->hero_initialized=s->hero.actual_initialized;out->joint_hero_attached=s->hero.spawn.complete;
+    }
+#endif
     for(size_t j=0;j<60;j++){BasicAnim*b=&s->basic.entries[j].body;if(b->obj.active&&b->data->hasShadow){
         if(!marvel_level01_class_basic_shadow_posttick(&s->basic,b))goto fail;out->shadow_posttick++;}}
     MarvelLevel01ScopedBasicDrawOps draw={.ctx=s,.owns_initialized_source_basic=owns_draw,.collect_actual_other=other_draw};
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(i->joint)draw.required_actual_hero=&s->hero.spawn.body->player.c.obj;
+#endif
     if(!marvel_level01_scoped_basic_draw(&out->draw,&s->draw.draw,(const LvlObject*)((const uint8_t*)s->proof.profile.header+s->proof.profile.header->objectsOffset),412,&draw,i->target,s->draw_rows,128))goto fail;
     progress(s,6);
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(i->joint){out->retained_joint=s;out->accepted=true;progress(s,8);return true;}
+#endif
     /* Preserve actual guest screenshot. Retire true dynamic Newspaper
      * before physical scene members; no use of stock pooled cleanup. */
     if(!marvel_stage01_newspaper_product_retire_local(&s->newspapers)||!marvel_level01_source_class_rng_retire(&s->rng))goto fail;

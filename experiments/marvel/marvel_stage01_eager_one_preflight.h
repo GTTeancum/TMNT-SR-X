@@ -15,11 +15,12 @@ typedef struct {
     const MarvelStage01SpawnSequencePreflight *spawn;
     uint64_t *durable_serial;
     volatile uint32_t *progress;
+    bool full_grounded_bug_scope;
 } MarvelStage01EagerOneInput;
 typedef struct {
     MarvelStage01EagerLocalProof actor;
     uint32_t step;
-    size_t physical_actor_bytes,random_draws;
+    size_t physical_actor_bytes,common_storage_bytes,link_storage_bytes,random_draws;
     uint32_t source_message_links;
     char failure[160];
     void*pinned_failure;
