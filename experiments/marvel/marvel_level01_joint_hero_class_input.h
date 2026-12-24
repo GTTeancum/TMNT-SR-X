@@ -6,6 +6,7 @@
 #include "marvel_stage01_native_class_batch.h"
 #include "marvel_original_global_pool_runtime.h"
 #include "marvel_level01_class_basic_owner.h"
+#include "marvel_level01_class_renderer_lease.h"
 /* Additional actual source classes share the same Scene and source owner. */
 typedef struct {
     void*ctx;
@@ -13,6 +14,7 @@ typedef struct {
     bool compare_actual_enemies; /* actual eligible Enemy incremental world pixel proof */
     bool lifecycle_only; /* explicit scoped actual admitted classes, no framebuffer claim */
     const MarvelStage01ClassBatchExtra *extra;
+    bool (*prepare_actual_renderer)(void*,MarvelStage01ClassLocalScope*,MarvelLevel01ClassRendererLease*);
     bool (*prepare_actual_classes)(void*,MarvelStage01ClassLocalScope*,MarvelOriginalGlobalPoolRuntime*);
     /* Real physical Basic owner prepared by the same source transaction.
      * Optional actual CP cast provider, before any selected Construct. */

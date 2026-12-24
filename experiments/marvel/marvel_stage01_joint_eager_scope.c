@@ -101,7 +101,7 @@ static bool reset(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
 {MarvelStage01JointEagerScope*o=u;return selected(b)?marvel_stage01_class_camblocks_reset(&o->blocks,p,b):marvel_stage01_eager_batch_reset(&o->eager,p,b);}
 static bool verify_reset(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
 {MarvelStage01JointEagerScope*o=u;return selected(b)?marvel_stage01_class_camblocks_verify_reset(&o->blocks,p,b):marvel_stage01_eager_batch_verify_reset(&o->eager,p,b);}
-static bool finish(void*u,MarvelStage01ClassLocalScope*s)
+static bool finish_reset_only(void*u,MarvelStage01ClassLocalScope*s)
 {
     MarvelStage01JointEagerScope*o=u;
     if(!o||o->scope!=s||o->failed||o->finished||!marvel_stage01_source_registry_class_ready(&s->registry)||o->blocks.count!=16)return fail(o);
@@ -115,6 +115,34 @@ static bool finish(void*u,MarvelStage01ClassLocalScope*s)
     o->finished=o->enemies_verified==o->expected_enemies&&o->blocks_verified==16;
     return o->finished;
 }
+/* Class-scope per-Enemy PostReset proof only. Exact source group
+ * membership for all CamBlocks is not present; no group PostReset. */
+static bool post_reset_actual(void*u,MarvelStage01ClassLocalScope*s)
+{
+    MarvelStage01JointEagerScope*o=u;
+    if(!o||o->failed||o->scope!=s)return fail(o);
+    if(!o->request_enemy_post_reset)return true;
+    if(!finish_reset_only(o,s)||o->post_reset_done||!s->entered_loading)return fail(o);
+    for(size_t i=412;i-->0;)if(o->mask[i]){
+       SceneObject*b=NULL;
+       if(!marvel_scene_identity_resolve(&s->proof->room.identities,s->proof->receipts[i].actor_id,&b)||
+          !marvel_stage01_eager_batch_post_reset(&o->eager,s->proof,b))return fail(o);
+       ++o->enemy_post_reset_visits;
+    }
+    o->post_reset_done=o->enemy_post_reset_visits==o->expected_enemies;
+    return o->post_reset_done;
+}
+static bool finish(void*u,MarvelStage01ClassLocalScope*s)
+{
+    MarvelStage01JointEagerScope*o=u;
+    if(!o||o->failed||o->scope!=s)return fail(o);
+    if(!o->request_enemy_post_reset)return finish_reset_only(u,s);
+    if(!o->post_reset_done||!o->finished)return fail(o);
+    for(size_t i=0;i<412;++i)if(o->mask[i]){SceneObject*b=NULL;
+       if(!marvel_scene_identity_resolve(&s->proof->room.identities,s->proof->receipts[i].actor_id,&b)||
+          !marvel_stage01_eager_batch_verify_post_reset(&o->eager,s->proof,b))return fail(o);}
+    return true;
+}
 bool marvel_stage01_joint_eager_expanded_scope_prepare(MarvelStage01JointEagerScope*o,const MarvelLevel01VisualPackage*v,const MarvelStage01SpawnSequencePreflight*p,uint64_t*serial,unsigned profile)
 {
     if(!o||o->prepared||!v||!v->accepted||!p||!p->accepted||!serial||profile>MARVEL_EAGER_PROFILE_ALL187)return false;
@@ -123,7 +151,7 @@ bool marvel_stage01_joint_eager_expanded_scope_prepare(MarvelStage01JointEagerSc
     o->extra=(MarvelStage01ClassBatchExtra){.ctx=o,.include_camblocks=true,.include_emitted=o->mask,.included_count=o->expected_enemies,
       .construct=construct,.owns_shell=shell,.owns_init_context=owns_init,.original_init=init,.verify_init=verify_init,
       .original_reset=reset,.verify_reset=verify_reset};
-    o->joint=(MarvelLevel01JointHeroClassInput){.ctx=o,.lifecycle_only=true,.extra=&o->extra,.prepare_actual_classes=prepare_actual,.finish_actual_classes=finish};
+    o->joint=(MarvelLevel01JointHeroClassInput){.ctx=o,.lifecycle_only=true,.extra=&o->extra,.prepare_actual_classes=prepare_actual,.post_reset_actual_classes=post_reset_actual,.finish_actual_classes=finish};
     o->prepared=true;return true;
 }
 

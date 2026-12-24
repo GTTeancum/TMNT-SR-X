@@ -22,6 +22,7 @@ typedef struct {
     MarvelLevel01JointHeroClassInput joint;
     const MarvelCookedFileOps*files;
     const MarvelStage01JointCameraRenderer*renderer;
+    MarvelLevel01ClassRendererLease*renderer_lease;
     bool mask[412];
     size_t controllers_verified,blocks_verified;
     bool prepared,finished,failed;

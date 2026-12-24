@@ -53,6 +53,14 @@ static MarvelStage01HeroClassLoadPreflight *hero_class;
 #include "marvel_stage01_newspaper_resource_preflight.h"
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
 #include "marvel_stage01_joint_eager_scope.h"
+#ifdef MARVEL_JOINT_BOSS_GATE_BUILD
+#include "marvel_stage01_joint_boss_scope.h"
+#include "marvel_stage01_boss_audio_parameter_bridge.h"
+#include "marvel_stage01_hero_class_load_preflight.h"
+#include "marvel_original_audio_parameter_owner.h"
+#include "marvel_source_sha256.h"
+#include "ndsp_xbox.h"
+#endif
 #ifdef MARVEL_WAVE17_POSTRESET_GATE_BUILD
 #include "marvel_stage01_joint_wave17_scope.h"
 #include "marvel_stage01_hero_class_load_preflight.h"
@@ -183,6 +191,14 @@ static uint64_t combined_serial;
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
 static MarvelStage01JointEagerScope *joint_eager;
 static MarvelStage01SpawnSequencePreflight joint_spawn;
+#ifdef MARVEL_JOINT_BOSS_GATE_BUILD
+static MarvelStage01JointBossScope *joint_boss;
+static MarvelStage01HeroClassLoadPreflight *boss_characters;
+static MarvelOriginalAudioParameterOwner boss_audio;
+static MarvelCookedBytes boss_parameter_bytes;
+static MarvelOriginalAudioParameterOps boss_audio_ops;
+static MarvelStage01JointBossAudio boss_audio_bridge;
+#endif
 #ifdef MARVEL_WAVE17_POSTRESET_GATE_BUILD
 static MarvelStage01JointWave17Scope *wave17;
 static MarvelStage01HeroClassLoadPreflight *wave17_hero;
@@ -406,6 +422,40 @@ static bool record_stage_catalog(const MarvelStage01SourceAdmission *s)
 #ifdef MARVEL_STATIC_ART_DRAW_GATE_BUILD
 static uint32_t float_word(float v) {uint32_t w; memcpy(&w,&v,sizeof w); return w;}
 #ifdef MARVEL_COMBINED_CLASS_GATE_BUILD
+#ifdef MARVEL_JOINT_BOSS_GATE_BUILD
+static bool boss_parameter_package(void*ctx,uint64_t generation,MarvelCookedBytes bytes)
+{
+    if(ctx!=&boss_audio||!audio_catalog_proof.accepted||generation!=audio_catalog_proof.catalog.generation||
+       bytes.data!=boss_parameter_bytes.data||bytes.size!=boss_parameter_bytes.size||bytes.size!=228)return false;
+    uint8_t actual[32];marvel_source_sha256(bytes.data,bytes.size,actual);
+    static const uint8_t approved[32]={0xd1,0x03,0xae,0x66,0x3b,0x0c,0xf1,0x8c,0x0f,0xf6,0x69,0xd4,0x05,0xf4,0x3d,0x5a,
+       0x64,0x4c,0xa1,0xbf,0x8c,0x94,0x7c,0x83,0xd4,0x19,0x92,0xc0,0x55,0xdb,0x87,0x89};
+    return !memcmp(actual,approved,32);
+}
+static bool boss_parameter_registry(void*ctx,const MarvelOriginalAudioParameterOwner*o,uint64_t generation)
+{return ctx==&boss_audio&&o==&boss_audio&&o->catalog==&audio_catalog_proof.catalog&&
+    boss_parameter_package(ctx,generation,o->manifest);}
+static bool boss_parameter_reached(void*ctx,const void*source,const MarvelOriginalAudioParameter*p,float value)
+{return ctx==&boss_audio&&joint_boss&&source==&joint_boss->boss&&
+    marvel_stage01_boss_audio_parameter_reached(source,p,value);}
+static bool boss_current_voices(void*ctx,size_t*out)
+{
+    if(ctx!=&boss_audio||!out||!joint_boss||!joint_boss->scope||gAudioHooks)return false;
+    size_t n=0;for(int ch=0;ch<24;ch++)if(ndspChnIsPlaying(ch))n++;
+    *out=n;return true;
+}
+static bool prepare_boss_audio(void)
+{
+    size_t n=0;void*m=dataReadFile("manifest/OriginalAudioParameters.mpar",&n);
+    if(!m||n!=228)return false;boss_parameter_bytes=(MarvelCookedBytes){m,n};
+    boss_audio_ops=(MarvelOriginalAudioParameterOps){.ctx=&boss_audio,.owns_actual_parameter_registry=boss_parameter_registry,
+        .reached_original_parameter_set=boss_parameter_reached,.read_actual_source_voice_count=boss_current_voices};
+    if(!marvel_original_audio_parameters_admit(&boss_audio,&audio_catalog_proof.catalog,boss_parameter_bytes,
+       boss_parameter_package,&boss_audio,&boss_audio_ops))return false;
+    boss_audio_bridge=(MarvelStage01JointBossAudio){.ctx=&boss_audio,.set_original_audio_parameter=marvel_stage01_boss_audio_parameter_set};
+    return true;
+}
+#endif
 static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*visual,const void*level,size_t extent)
 {
     (void)owner;
@@ -419,6 +469,12 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
      * masters, preserve actual source receipts and native live material
      * references; do not re-admit historical texture residency. */
     if(!basic_shell_proof.accepted||basic_shell_proof.retired!=60||visual->material_count!=16)return false;
+#ifdef MARVEL_JOINT_SHARED_MASTER_BUILD
+    const size_t old_count=resource_proof.loaded_sets;
+    marvel_stage01_native_resource_retire(&resource_proof);
+    if(resource_proof.admitted||resource_proof.resident_sheets||resource_proof.texture_bytes)return false;
+    marvel_smoke_record[COMBINED_CLASS_BASE+110u]=old_count;
+#else
     const char *keep[17];for(unsigned i=0;i<16;i++)keep[i]=visual->materials[i].key;
     keep[16]="anim/Animations/Shadow/Shadow.anm";
     if(!marvel_stage01_native_resource_retain_exact_keys(&resource_proof,keep,17))return false;
@@ -426,10 +482,14 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     marvel_smoke_record[COMBINED_CLASS_BASE+111u]=resource_proof.resident_sheets;
     marvel_smoke_record[COMBINED_CLASS_BASE+112u]=resource_proof.texture_bytes;
 #endif
+#endif
     newspaper_resources=calloc(1,sizeof *newspaper_resources);
     if(!newspaper_resources||
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
-#if defined(MARVEL_WAVE17_POSTRESET_GATE_BUILD)
+#if defined(MARVEL_JOINT_SHARED_MASTER_BUILD)
+     !marvel_stage01_shared_master_resource_preflight(newspaper_resources,attack->source_generation,
+         "d6aa17dcec3fbe863d8fb96c7eef711f52289759833a98c551d9c1df2dfe7b26",21)
+#elif defined(MARVEL_WAVE17_POSTRESET_GATE_BUILD)
      !marvel_stage01_wave17_enemy_newspaper_resource_preflight(newspaper_resources,attack->source_generation)
 #elif defined(MARVEL_JOINT_EAGER_EXPANDED_BUILD)
      !marvel_stage01_expanded_enemy_newspaper_resource_preflight(newspaper_resources,attack->source_generation,
@@ -452,7 +512,18 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     }
     marvel_smoke_record[COMBINED_CLASS_BASE+30]=newspaper_resources->step;
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
-#ifdef MARVEL_WAVE17_POSTRESET_GATE_BUILD
+#ifdef MARVEL_JOINT_BOSS_GATE_BUILD
+    joint_boss=calloc(1,sizeof *joint_boss);boss_characters=calloc(1,sizeof *boss_characters);
+    volatile uint32_t *detail=marvel_smoke_record+COMBINED_CLASS_BASE;
+    if(boss_characters)boss_characters->guest_progress=&detail[116];
+    if(!joint_boss||!boss_characters||
+       !marvel_stage01_class_character_catalog_only(boss_characters,attack->source_generation)||
+       !prepare_boss_audio()||!marvel_stage01_spawn_sequence_preflight(&joint_spawn,&catalog,attack->source_generation)||
+       !marvel_stage01_joint_boss_scope_prepare(joint_boss,visual,&joint_spawn,
+          &boss_characters->inputs.catalog,&boss_characters->inputs.player_ops,&boss_audio_bridge,&combined_serial)){
+        detail[1]=2;return false;}
+    joint_boss->progress=&detail[80];
+#elif defined(MARVEL_WAVE17_POSTRESET_GATE_BUILD)
     wave17=calloc(1,sizeof *wave17);wave17_hero=calloc(1,sizeof *wave17_hero);
     wave17_files.compressed_limit=MARVEL_LIMIT;wave17_ops=marvel_xbox_owned_file_ops(&wave17_files);
     volatile uint32_t *detail=marvel_smoke_record+COMBINED_CLASS_BASE;
@@ -463,6 +534,9 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
        !marvel_stage01_joint_wave17_scope_prepare(wave17,visual,&joint_spawn,&wave17_ops,&wave17_hero->inputs,&combined_serial)){
        detail[1]=2;return false;
     }
+#ifdef MARVEL_WAVE17_ENEMY_POSTRESET_BUILD
+    wave17->request_enemy_post_reset=true;
+#endif
     joint_eager=&wave17->eager;
 #else
     joint_eager=calloc(1,sizeof *joint_eager);
@@ -484,17 +558,26 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     if(!marvel_level01_joint_eager_draw_enable(joint_eager))return false;
 #endif
 #endif
+#ifndef MARVEL_JOINT_BOSS_GATE_BUILD
     joint_eager->blocks.progress=&marvel_smoke_record[COMBINED_CLASS_BASE+80u];
 #endif
+#endif
     static MarvelStage01BasicClassFrameInput in;
-    in=(MarvelStage01BasicClassFrameInput){.stage=&stage_art,.visual=visual,.actual_level_extent=extent,.resources=&resource_proof,
+    in=(MarvelStage01BasicClassFrameInput){.stage=&stage_art,.visual=visual,.actual_level_extent=extent,
+#ifdef MARVEL_JOINT_SHARED_MASTER_BUILD
+        .resources=NULL,.shared_material_owner=true,
+#else
+        .resources=&resource_proof,
+#endif
         .attack_fx=fx_proof.runtime,.particles=&particle_proof,.direct=&direct_particle,.animations=&newspaper_resources->animations,
         .audio=&audio_catalog_proof.catalog,.newspaper_actor=newspaper_resources->actor,.newspaper_project=newspaper_resources->project,
         .asset_ctx=newspaper_resources,.owns_newspaper_asset=marvel_stage01_newspaper_resource_owns,
         .durable_serial=&combined_serial,.target=art_proof.target,.progress=&marvel_smoke_record[COMBINED_CLASS_BASE+2],
         .newspaper_progress=&marvel_smoke_record[COMBINED_CLASS_BASE+64]
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
-#ifdef MARVEL_WAVE17_POSTRESET_GATE_BUILD
+#ifdef MARVEL_JOINT_BOSS_GATE_BUILD
+        ,.joint=&joint_boss->joint
+#elif defined(MARVEL_WAVE17_POSTRESET_GATE_BUILD)
         ,.joint=&wave17->joint
 #else
         ,.joint=&joint_eager->joint
@@ -518,6 +601,15 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     record[69]=float_word(c->draw.route_center_x);record[70]=float_word(c->draw.route_center_y);record[71]=c->draw.drawn&&c->draw.live_changed;
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
     record[72]=0x4a4e5431u; /* JNT1 */
+#ifdef MARVEL_JOINT_BOSS_GATE_BUILD
+    record[73]=joint_boss->authored_verified;record[74]=joint_boss->clone_verified;
+    record[75]=c->selected_extra;record[76]=joint_boss->finished;
+    record[77]=c->retained_joint!=NULL;record[78]=c->actual_class_lifecycle;
+    record[79]=joint_boss->boss.audio_written;
+    record[118]=joint_boss->boss.beam_init;record[119]=joint_boss->boss.enraged_init;
+    record[120]=joint_boss->boss.outro_init;record[121]=(uint32_t)boss_audio.serial;
+    record[122]=joint_boss->boss.reset;
+#else
     record[73]=joint_eager->enemies_verified;record[74]=joint_eager->blocks_verified;
     record[75]=c->selected_extra;record[76]=joint_eager->finished;
     record[77]=c->retained_joint!=NULL;record[78]=c->actual_class_lifecycle;
@@ -530,6 +622,11 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
 #else
     record[79]=0;/* no PostReset or gameplay */
 #endif
+    #endif
+    #ifdef MARVEL_JOINT_SHARED_MASTER_BUILD
+    record[114]=c->shared_materials;record[115]=c->shared_actor_views;
+#endif
+    record[113]=c->source_static_sound_id_checks;
     record[82]=c->draw.physical_enemies;record[83]=c->draw.active_enemies;record[84]=c->draw.drawn_enemies;
     record[85]=c->draw.route_intersecting_enemies;record[86]=c->draw.without_enemies_checksum;
     record[87]=c->draw.enemy_comparison;record[88]=c->draw.enemy_pixels_changed;
@@ -542,14 +639,18 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
       record[94]=memory.total_pages;record[95]=memory.available_pages;record[96]=memory.virtual_committed;record[97]=memory.virtual_reserved;
       record[98]=memory.texture_allocated;record[99]=memory.texture_peak;record[100]=memory.render_allocated;
       record[101]=memory.texture_oom;record[102]=memory.texture_invalid;record[103]=memory.td_logical;record[104]=memory.td_resident;
+      #ifndef MARVEL_JOINT_BOSS_GATE_BUILD
       for(unsigned i=0;i<5;i++)record[105+i]=(uint32_t)joint_eager->enemy_type_count[i];
+#endif
     }
 #endif
     if(ok&&c->retained_joint){
         /* Its actual source/visual/candidate authority is borrowed from
          * this synchronous visit. Retain the real native Scene and all
          * accepted source buffers in place. No stock teardown or mount. */
-        #if defined(MARVEL_WAVE17_POSTRESET_GATE_BUILD)
+        #if defined(MARVEL_JOINT_BOSS_GATE_BUILD)
+        const size_t expected=128;
+#elif defined(MARVEL_WAVE17_POSTRESET_GATE_BUILD)
         const size_t expected=196;
 #elif defined(MARVEL_JOINT_EAGER_EXPANDED_BUILD)
         const size_t expected=137+joint_eager->expected_enemies;
@@ -557,7 +658,9 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
         const size_t expected=193;
 #endif
         const bool scoped=
-#ifdef MARVEL_WAVE17_POSTRESET_GATE_BUILD
+#ifdef MARVEL_JOINT_BOSS_GATE_BUILD
+            joint_boss->finished&&joint_boss->authored_verified==7&&joint_boss->clone_verified==100&&boss_audio.serial==1&&
+#elif defined(MARVEL_WAVE17_POSTRESET_GATE_BUILD)
             wave17->finished&&wave17->post_reset_done&&wave17->wave.done&&wave17->cp_verified==3&&
 #else
             joint_eager->finished&&

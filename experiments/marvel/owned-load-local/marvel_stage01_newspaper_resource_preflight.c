@@ -64,3 +64,42 @@ bool marvel_stage01_expanded_enemy_newspaper_resource_preflight(MarvelStage01New
 }
 
 bool marvel_stage01_wave17_enemy_newspaper_resource_preflight(MarvelStage01NewspaperResourcePreflight*p,uint64_t generation){return prepare(p,generation,4);}
+
+/* Explicit source master mode. The original source resolver reads every
+ * canonical Animator2dData occurrence from the actual immutable disc.
+ * The independently approved native MANB proves source hashes and native
+ * backing. Only one real strict retained master for each canonical key. */
+bool marvel_stage01_shared_master_resource_preflight(MarvelStage01NewspaperResourcePreflight*p,
+    uint64_t generation,const char*approved,size_t count)
+{
+ if(!p||p->step||!generation||!approved||!count||count>33)return false;
+ p->generation=generation;p->step=1;
+ if(!load(p,K("Actor2d/FX/Newspapers"),65536,&p->actor)||p->actor.size!=259||
+    !digest(p->actor.data,p->actor.size,"efee30bba7f1167b5b0eefca38c0c08e816e0bdeadb706518f1002cd03249c0a"))return false;
+ p->step=2;
+ if(!load(p,K("Particles/Newspapers"),65536,&p->project)||p->project.size!=2834||
+    !digest(p->project.data,p->project.size,"821ec3b36f57624b6270b44526e7a26f201c922df7e922d78456c4de5804be4d"))return false;
+ p->step=3;size_t n=0;void*m=dataReadFile("manifest/RoomActors.manb",&n);
+ if(!m||!digest(m,n,approved)){free(m);return false;}
+ const bool accepted=marvel_retained_anim_manifest_read(&p->animations,(MarvelCookedBytes){m,n});free(m);
+ if(!accepted||p->animations.count!=count)return false;
+ p->step=4;
+ for(size_t j=0;j<count;++j){
+    const char*k=p->animations.assets[j].source_key;
+    const MarvelCookedBytes key={(const uint8_t*)k,strlen(k)};
+    MarvelCookedBytes source={0};
+    if(!load(p,key,65536,&source))return false;
+    /* Source buffer has not been admitted or borrowed yet. Shrink prior
+     * to publication so the actual retained source pointer is stable. */
+    void*exact=realloc((void*)source.data,source.size);
+    if(exact)source.data=exact;
+    p->shared_source[j]=source;
+    if(!marvel_retained_anim_load(&p->animations,key,source,generation))return false;
+    if(!strcmp(k,"Animations/Particles/Stage1Newspaper/Stage1Newspaper"))p->animator=source;
+ }
+ p->step=5;
+ if(!p->animator.data)return false;
+ const MarvelRetainedAnimAsset*newspaper=marvel_retained_anim_read(&p->animations,K("Animations/Particles/Stage1Newspaper/Stage1Newspaper"));
+ if(!newspaper||!same(newspaper->source_data,p->animator)||!marvel_retained_anim_owns(&p->animations,newspaper))return false;
+ p->step=6;p->joint=true;p->accepted=true;return true;
+}

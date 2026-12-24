@@ -15,7 +15,14 @@ static bool owns_file(void*ctx,const MarvelHeroClassOwnedFile*f)
 {
     MarvelStage01HeroClassLoadPreflight*p=ctx;if(!p||!f||f->owner_generation!=p->generation)return false;
     for(size_t i=0;i<p->count;++i){const MarvelHeroClassOwnedFile*a=&p->records[i].owned;
-        if(equal_key(f->key,a->key)&&f->decoded.data==a->decoded.data&&f->decoded.size==a->decoded.size)return true;}
+        if(equal_key(f->key,a->key)&&f->decoded.data==a->decoded.data&&f->decoded.size==a->decoded.size){
+            const MarvelHeroClassSourceRecord*r=p->records+i;
+            return !r->borrowed||(r->borrowed_owner&&
+               marvel_retained_anim_read(r->borrowed_owner,f->key)==r->borrowed&&
+               r->borrowed->source_generation==p->generation&&
+               r->borrowed->source_data.data==f->decoded.data&&r->borrowed->source_data.size==f->decoded.size&&
+               marvel_retained_anim_owns(r->borrowed_owner,r->borrowed));
+        }}
     return false;
 }
 static bool open_owned(MarvelStage01HeroClassLoadPreflight*p,const char*logical,const char*physical,size_t cap,MarvelHeroClassOwnedFile*out)
@@ -88,7 +95,20 @@ static bool prepare_class_inputs(MarvelStage01HeroClassLoadPreflight*p,
         "Animations/HUD/Players/Players","Animations/FX/Swap/Swap","Animations/Shadow/Shadow"};
     for(unsigned i=0;i<sizeof keys/sizeof keys[0];++i){
         const MarvelRetainedAnimAsset *already=marvel_retained_anim_read(animations,key(keys[i]));
-        if(already){if(!external||already->source_generation!=p->generation||!marvel_retained_anim_owns(animations,already))return false;continue;}
+        if(already){
+            /* Adopt the real accepted retained master's original immutable
+             * source occurrence without decoding a duplicate source buffer.
+             * BodyOwner must requalify the exact source pointer and live
+             * native backing through the same retained owner. */
+            if(!external||already->source_generation!=p->generation||!marvel_retained_anim_owns(animations,already)||
+               !already->source_data.data||!already->source_data.size||p->count>=32||
+               strlen(keys[i])>=sizeof p->records[0].key)return false;
+            MarvelHeroClassSourceRecord *r=p->records+p->count;
+            memcpy(r->key,keys[i],strlen(keys[i])+1);
+            r->owned=(MarvelHeroClassOwnedFile){key(r->key),already->source_data,p->generation};
+            r->borrowed=already;r->borrowed_owner=animations;
+            ++p->count;continue;
+        }
         MarvelHeroClassOwnedFile a={0};if(!open_owned(p,keys[i],keys[i],512*1024,&a)||
             !marvel_retained_anim_load(animations,a.key,a.decoded,p->generation))return false;
     }
@@ -118,4 +138,41 @@ bool marvel_stage01_hero_class_load_preflight(MarvelStage01HeroClassLoadPrefligh
         p->inputs.character_id,p->inputs.template_id);
     if(p->passed)progress(p,6);
     return p->passed;
+}
+
+static bool catalog_folder(void*ctx,uint64_t manager,uint64_t gen,
+    const MarvelStage01CharacterInfo*const*rows,size_t count)
+{
+    MarvelStage01HeroClassLoadPreflight*p=ctx;
+    if(!p||manager!=p->inputs.character_manager||gen!=p->generation||!rows||
+       !owns_folder(p,p->folder,count))return false;
+    for(size_t i=0;i<count;i++)if(rows[i]!=p->inputs.characters+i||
+      rows[i]->source.data!=p->folder[i].decoded.data||rows[i]->source.size!=p->folder[i].decoded.size)return false;
+    return true;
+}
+static bool owns_catalog_only(void*ctx,const MarvelSourceCharacterCatalog*c)
+{
+    MarvelStage01HeroClassLoadPreflight*p=ctx;
+    return p&&p->prepared&&c==&p->inputs.catalog&&c->sealed&&!c->failed&&
+       catalog_folder(p,p->inputs.character_manager,p->generation,p->inputs.rows,p->folder_count);
+}
+bool marvel_stage01_class_character_catalog_only(MarvelStage01HeroClassLoadPreflight*p,uint64_t gen)
+{
+    if(!p||p->step||!gen)return false;
+    p->generation=gen;progress(p,1);
+    if(!enumerate(p,true)||!enumerate(p,false))return false;
+    p->folder_verified=true;p->verified_folder_generation=gen;progress(p,2);
+    p->inputs.character_manager=++p->serial;
+    for(size_t j=0;j<p->folder_count;j++){
+        p->inputs.character_fields[j]=calloc(1024,sizeof *p->inputs.character_fields[j]);
+        if(!p->inputs.character_fields[j]||
+          !marvel_stage01_character_info_decode(p->folder[j].decoded,++p->serial,gen,
+             p->inputs.character_fields[j],1024,p->inputs.characters+j))return false;
+        p->inputs.rows[j]=p->inputs.characters+j;
+    }
+    if(!marvel_source_character_catalog_load(&p->inputs.catalog,p->inputs.character_manager,gen,
+       p->inputs.rows,p->folder_count,catalog_folder,p))return false;
+    p->inputs.player_ops=(MarvelSourcePlayerOps){.ctx=p,.owns_catalog=owns_catalog_only};
+    p->prepared=true;progress(p,3);
+    return owns_catalog_only(p,&p->inputs.catalog);
 }

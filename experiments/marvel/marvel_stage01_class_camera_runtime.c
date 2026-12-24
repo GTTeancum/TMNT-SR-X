@@ -36,8 +36,8 @@ static bool allow_start(void*u,SceneObject*o,MarvelSceneIdentity member){
  if(c->object_count!=417||row->source!=c->objects+74||!marvel_cooked_string_equals(row->source->common.name,"IntroCutscene")||
   r->starting_permission_visits)return fail(r);
  CutscenePlayer*cp=(CutscenePlayer*)o;
- if(cp->scene!=r->scope->proof->room.scene||!cp->authoredDriver||cp->authoredResolveCount!=1||cutscenePlayerAuthoredFailed(cp)||
-  !r->hooks->allow_start_without_authority(r->hooks->ctx,o,member))return fail(r);
+ if(cp->scene!=r->scope->proof->room.scene||!cp->authoredDriver||cp->authoredResolveCount!=1||cp->authoredResetCount!=1||cutscenePlayerAuthoredFailed(cp)||cutscenePlayerIsPlaying(cp)||
+  !r->hooks->allow_start_without_authority(r->hooks->ctx,o,member)||cutscenePlayerIsPlaying(cp)||cutscenePlayerAuthoredFailed(cp))return fail(r);
  ++r->starting_permission_visits;return true;
 }
 static bool read_target_camera(void*u,const MarvelStage01ClassLocalScope*s,const CameraObject*a,MarvelClassCameraState*out){
@@ -86,7 +86,7 @@ bool marvel_stage01_class_camera_runtime_reset(void*u,const MarvelStage01ClassAd
  MarvelStage01ClassCameraRuntime*r=u;
  if(!marvel_stage01_class_camera_runtime_verify_init(r,p,o)||r->reset||r->targets.prepared||
   !marvel_stage01_class_camera_reset(&r->camera,p,o)||!r->base.reset_done||r->starting_permission_visits!=1||
-  !marvel_class_camera_targets_prepare(&r->targets,r->scope,&r->target_ops,r->target_rows,r->target_capacity))return fail(r);
+  !marvel_class_camera_targets_prepare(&r->targets,r->scope,&r->target_ops,r->target_rows,r->target_capacity)||r->targets.count)return fail(r);
  r->reset=true;return marvel_stage01_class_camera_runtime_verify_reset(r,p,o)||fail(r);
 }
 bool marvel_stage01_class_camera_runtime_verify_reset(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*o){

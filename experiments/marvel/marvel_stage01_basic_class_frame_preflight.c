@@ -36,6 +36,7 @@ typedef struct {
     volatile uint32_t newspaper_asset_stage;
     size_t expected_classes;
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    MarvelLevel01ClassRendererLease source_renderer;
     MarvelStage01ClassHeroSession hero;
     MarvelLevel01ClassHeroDrawOps hero_draw;
 #endif
@@ -452,7 +453,16 @@ static bool prepare(Scope*s)
     s->local_ready=true;
     if(!marvel_original_global_pool_runtime_prepare(&s->pools,i->attack_fx,i->particles->owner,s->source_generation,s,thread,NULL))return trouble(s,"actual original global pool dictionary");
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
-    if(i->joint&&!i->joint->prepare_actual_classes(i->joint->ctx,&s->local,&s->pools))return trouble(s,"actual same Scene camera/controller owners");
+    if(i->joint){
+        if(i->joint->extra->include_camera){
+            if(!i->joint->prepare_actual_renderer||!marvel_level01_class_renderer_prepare(&s->source_renderer,&s->local))
+                return trouble(s,"actual original logical Renderer allocation");
+        }else if(i->joint->prepare_actual_renderer)return trouble(s,"unexpected unselected source camera Renderer");
+        if(!i->joint->prepare_actual_classes(i->joint->ctx,&s->local,&s->pools))return trouble(s,"actual same Scene camera/controller owners");
+        if(i->joint->extra->include_camera&&
+           !i->joint->prepare_actual_renderer(i->joint->ctx,&s->local,&s->source_renderer))
+            return trouble(s,"actual original logical Renderer owner");
+    }
 #endif
     s->guid=(MarvelSourceNewGuidOwner){s->local.token,i->durable_serial,s,guid_exists};
     if(!marvel_stage01_newspaper_product_prepare(&s->newspapers,&s->local.registry,&s->common,&s->pools,&s->guid,i->animations,i->newspaper_actor,i->newspaper_project,s->source_generation,i->durable_serial,i->asset_ctx,i->owns_newspaper_asset,&s->local,marvel_stage01_class_local_scope_visible_rect))return trouble(s,"original Newspaper product owner");

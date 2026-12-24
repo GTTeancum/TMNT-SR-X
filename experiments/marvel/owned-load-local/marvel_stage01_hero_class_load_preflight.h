@@ -6,6 +6,8 @@
 typedef struct MarvelHeroClassSourceRecord {
     char key[128],physical[160];
     MarvelHeroClassOwnedFile owned;
+    const MarvelRetainedAnimAsset *borrowed;
+    const MarvelRetainedAnimOwner *borrowed_owner;
 } MarvelHeroClassSourceRecord;
 typedef struct {
     uint64_t generation,serial,verified_folder_generation;
@@ -29,4 +31,5 @@ bool marvel_stage01_hero_class_load_preflight(MarvelStage01HeroClassLoadPrefligh
     const MarvelStage01SourceAdmission *,MarvelAttackFXRuntime *,MarvelParticleRuntimeOwner *,
     const char *approved_room_anim_manifest_sha);
 bool marvel_stage01_hero_class_prepare_inputs(MarvelStage01HeroClassLoadPreflight *,const MarvelStage01SourceAdmission*,MarvelAttackFXRuntime*,MarvelRetainedAnimOwner*);
+bool marvel_stage01_class_character_catalog_only(MarvelStage01HeroClassLoadPreflight*,uint64_t);
 #endif

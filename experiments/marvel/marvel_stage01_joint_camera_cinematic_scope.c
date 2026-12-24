@@ -19,7 +19,15 @@ static bool no_message(void*u,SceneObject*a,SceneObject*b,int32_t m){(void)u;(vo
 static bool renderer(void*u,const Scene*s,const MarvelCookedBootEngineSettings*e)
 {
     MarvelStage01JointCameraCinematicScope*o=u;
-    return o&&o->renderer&&o->renderer->owns_actual_renderer(o->renderer->ctx,s,e);
+    return o&&o->renderer_lease&&marvel_level01_class_renderer_owns(o->renderer_lease,s,e)&&
+       (!o->renderer||o->renderer->owns_actual_renderer(o->renderer->ctx,s,e));
+}
+static bool prepare_renderer(void*u,MarvelStage01ClassLocalScope*s,MarvelLevel01ClassRendererLease*r)
+{
+    MarvelStage01JointCameraCinematicScope*o=u;
+    if(!o||o->failed||o->renderer_lease||!r||r->scope!=s||o->boss.scope!=s)return fail(o);
+    o->renderer_lease=r;
+    return true;
 }
 static bool permission(void*u,SceneObject*b,MarvelSceneIdentity id)
 {
@@ -95,7 +103,7 @@ bool marvel_stage01_joint_camera_cinematic_scope_prepare(MarvelStage01JointCamer
     const MarvelSourcePlayerOps*players,const MarvelStage01JointBossAudio*audio,const MarvelCookedFileOps*files,
     const MarvelStage01JointCameraRenderer*render,uint64_t*serial)
 {
-    if(!o||o->prepared||!files||!render||!render->owns_actual_renderer||
+    if(!o||o->prepared||!files||(render&&!render->owns_actual_renderer)||
        !marvel_stage01_joint_boss_scope_prepare(&o->boss,v,p,characters,players,audio,serial))return fail(o);
     o->files=files;o->renderer=render;o->boss.additional_classes=47;
     memcpy(o->mask,o->boss.mask,sizeof o->mask);size_t n=0;
@@ -106,6 +114,6 @@ bool marvel_stage01_joint_camera_cinematic_scope_prepare(MarvelStage01JointCamer
     o->extra=(MarvelStage01ClassBatchExtra){.ctx=o,.include_camera=true,.include_camblocks=true,.include_emitted=o->mask,.included_count=37,
        .construct=construct,.owns_shell=shell,.owns_init_context=owns_init,.original_init=init,.verify_init=verify_init,.original_reset=reset,.verify_reset=verify_reset};
     o->joint=(MarvelLevel01JointHeroClassInput){.ctx=o,.lifecycle_only=true,.extra=&o->extra,.prepare_actual_classes=prepare_actual,
-       .prepare_actual_cinematics=prepare_cinematics,.finish_actual_classes=finish};
+       .prepare_actual_cinematics=prepare_cinematics,.prepare_actual_renderer=prepare_renderer,.finish_actual_classes=finish};
     o->prepared=true;return true;
 }

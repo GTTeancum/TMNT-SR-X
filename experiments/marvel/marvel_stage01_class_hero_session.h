@@ -16,6 +16,10 @@ typedef struct MarvelClassHeroPeerGuidOps {
      * SceneInstance Boss groups and already-initialized global FX.
      * No recursion into this source HeroRuntime's own GUID table. */
     bool (*guid_exists)(void*,MarvelCookedGuid,bool*);
+    /* Same actual original scoped PlayerManager used by Boss and CP
+     * source owners, not a second detached diagnostic empty manager. */
+    const MarvelSourcePlayerManager *actual_players;
+    bool (*owns_actual_empty_players)(void*,const MarvelStage01ClassLocalScope*,const MarvelSourcePlayerManager*);
 } MarvelClassHeroPeerGuidOps;
 typedef struct MarvelStage01ClassHeroSession {
     MarvelStage01ClassLocalScope *scope;

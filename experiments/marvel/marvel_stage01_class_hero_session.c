@@ -9,7 +9,9 @@ static bool scope(const MarvelStage01ClassHeroSession*s)
         q->common->active==q->proof->room.scene&&marvel_stage01_product_common_class_scene_live(q->common)&&
         marvel_stage01_source_registry_active_scene(&q->registry,q->proof->room.scene)&&
         s->assets&&s->assets->prepared&&s->assets->players&&!s->assets->players->count&&
-        s->assets->animations==q->common->common.animations&&s->assets->attack_fx==q->common->common.fx;
+        s->assets->animations==q->common->common.animations&&s->assets->attack_fx==q->common->common.fx&&
+        (!s->peer_guids||(s->peer_guids->actual_players==s->assets->players&&s->peer_guids->owns_actual_empty_players&&
+           s->peer_guids->owns_actual_empty_players(s->peer_guids->ctx,q,s->assets->players)));
 }
 static bool thread(void*u){MarvelStage01ClassHeroSession*s=u;return s&&s->running&&!s->failed&&scope(s);}
 static bool count(void*u,uint64_t id,size_t*out)
@@ -78,7 +80,8 @@ bool marvel_stage01_class_hero_session_run_with_peers(MarvelStage01ClassHeroSess
 {
     if(!s||s->prepared||s->running||s->failed||!q||!a||!character||!templ||!damage||!process||
        !camera||!camera->ctx||!camera->add_actual_target||!camera->actual_visible_rect||!alloc||!guids||
-       (peers&&(!peers->ctx||!peers->guid_exists)))return false;
+       (peers&&(!peers->ctx||!peers->guid_exists||!peers->actual_players||!peers->owns_actual_empty_players||
+         peers->actual_players!=a->players||!peers->owns_actual_empty_players(peers->ctx,q,a->players))))return false;
     s->scope=q;s->assets=a;s->camera=camera;s->peer_guids=peers;s->allocations=alloc;s->guids=guids;s->running=true;
     MarvelStage01NativeCutsceneNode*marker=NULL;MarvelSceneIdentity marker_id=0;
     if(!scope(s)||!marvel_stage01_source_registry_class_ready(&q->registry)||
