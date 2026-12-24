@@ -56,6 +56,9 @@ typedef struct MarvelCookedEngineUISettings {
 } MarvelCookedEngineUISettings;
 bool marvel_cooked_boot_engine_ui_settings(MarvelCookedBytes,MarvelCookedEngineUIColor *,size_t,MarvelCookedEngineUISettings *);
 bool marvel_cooked_boot_engine_ui_color(const MarvelCookedEngineUISettings *,MarvelCookedBytes,uint32_t *);
+/* Exact final original EngineSettings VideoVolumeFactor field; preserves
+ * existing shared-field visitor count/schema and exact source occurrence. */
+bool marvel_cooked_boot_engine_video_volume_factor(MarvelCookedBytes,float *,MarvelCookedBytes *actual_raw);
 /* Strict full exact reads; no output modification on any error. No original
  * platform service tokens/settings are returned or used by these APIs. */
 bool marvel_cooked_boot_engine_settings(MarvelCookedBytes,MarvelCookedBootEngineSettings *);

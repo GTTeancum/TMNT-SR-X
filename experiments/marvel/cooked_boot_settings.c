@@ -308,3 +308,15 @@ bool marvel_cooked_boot_engine_ui_color(const MarvelCookedEngineUISettings*s,Mar
  }
  return false;
 }
+
+bool marvel_cooked_boot_engine_video_volume_factor(MarvelCookedBytes b,float*out,MarvelCookedBytes*raw){
+ if(!b.data||!out)return false;
+ MarvelCookedReader r={b,0};MarvelCookedBootEngineSettings scratch={0};
+ if(!tag(&r,PS "EngineSettingsReadWriter"))return false;
+ const size_t fields=sizeof engine/sizeof *engine;
+ _Static_assert(sizeof engine/sizeof *engine==84,"original EngineSettings final field changed");
+ for(size_t i=0;i+1<fields;i++)if(!consume(&r,engine+i,(uint8_t*)&scratch,i,NULL))return false;
+ size_t at=r.at;float value;
+ if(engine[fields-1].kind!=W_FLOAT||!marvel_cooked_f32(&r,&value)||!isfinite(value)||r.at!=b.size)return false;
+ *out=value;if(raw)*raw=(MarvelCookedBytes){b.data+at,r.at-at};return true;
+}

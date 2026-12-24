@@ -1,7 +1,7 @@
 #ifndef MARVEL_LEVEL01_JOINT_EAGER_DRAW_H
 #define MARVEL_LEVEL01_JOINT_EAGER_DRAW_H
 #include "marvel_stage01_joint_eager_scope.h"
-typedef struct MarvelStage01BossEagerRuntime MarvelStage01BossEagerRuntime;
+#include "marvel_stage01_boss_eager_runtime.h"
 /* Opt-in actual 193 scoped class world draw after original Init/Reset.
  * No CamBlock.PostReset, no actor gameplay ticks, not source camera,
  * no published room. Call after the Mission scope prepare, before CBF. */

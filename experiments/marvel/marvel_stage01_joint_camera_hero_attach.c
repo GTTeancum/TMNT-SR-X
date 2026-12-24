@@ -1,4 +1,5 @@
 #include "marvel_stage01_joint_camera_hero_attach.h"
+#include "marvel_stage01_class_scope_cutscene_query.h"
 #include <stddef.h>
 _Static_assert(offsetof(MarvelStage01JointCameraHeroAttach,scope)==0,"same actual Mission source callback receiver");
 static bool fail(MarvelStage01JointCameraHeroAttach*o){if(o)o->failed=true;return false;}

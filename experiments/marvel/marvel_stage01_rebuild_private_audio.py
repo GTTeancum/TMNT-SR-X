@@ -20,14 +20,16 @@ SCALAR=frozenset({
 'VO/Bosses/Beetle/01_PerfectCover','VO/NPCs/Watcher/01_MightyEvil','VO/NPCs/Watcher/01_AnnihilusHasEmerged',
 'VO/Bosses/Annihilus/01_Laughs','VO/NPCs/Watcher/01_ChaosAndDestruction','VO/NPCs/Watcher/01_NowHisSightsFall',
 'IGC/Lvl01/Intro','IGC/Lvl01/PanelIntro_AnnihilusRising','IGC/Lvl01/PanelIntro_Chaos'})
+BOOT_LOGOS=frozenset({'LogoScreen/TributeLogoSFX','LogoScreen/DotemuLogoSFX'})
 LAYER=frozenset({'SFX/UI/PressAnyButton','SFX/UI/CursorMove_CharSelect','SFX/UI/PaletteChange','SFX/UI/Confirm_CharSelect'})
-def rebuild(content,output,decoder):
+def rebuild(content,output,decoder,include_boot_logos=False):
     r=Path(content).resolve();src=r/'Audio/Desktop';v=Path(output).resolve();v.mkdir(parents=True,exist_ok=False);out=v/'PCM';out.mkdir()
     _,events,_=read_original_event_catalog(src)
-    selected=SCALAR|LAYER;es=[e for e in events if e.path and e.path.removeprefix('event:/') in selected]
+    scalar=SCALAR|(BOOT_LOGOS if include_boot_logos else frozenset())
+    selected=scalar|LAYER;es=[e for e in events if e.path and e.path.removeprefix('event:/') in selected]
     if {e.path.removeprefix('event:/') for e in es}!=selected:raise ValueError('missing exact original event names')
     closures=[]
-    for bank in ('MUS','SFX'):
+    for bank in (('Master','MUS','SFX') if include_boot_logos else ('MUS','SFX')):
         subs=[e for e in es if e.bank==bank]
         closure=export_pcm_members((src/(bank+'.bank')).read_bytes(),subs,decoder,out);closures.append(closure)
         (out/(bank+'.fsb')).unlink() # temporary redundant private source bank copy
@@ -38,7 +40,7 @@ def rebuild(content,output,decoder):
     def only(c,keys):
         return [dict(x,source_associations=[g for g in x['source_associations'] if g['event_path'].removeprefix('event:/') in keys])
                 for x in c if any(g['event_path'].removeprefix('event:/') in keys for g in x['source_associations'])]
-    maud,details=produce(out,src,settings,only(closures,SCALAR))
+    maud,details=produce(out,src,settings,only(closures,scalar))
     mix,mixd=produce_master_scalar_mix(src,maud,details)
     mly,layerd=produce_layers(src,out,settings,maud,mixd,only(closures,LAYER))
     mcv,voiced=produce_voice_curves(maud,details)
@@ -54,4 +56,5 @@ def rebuild(content,output,decoder):
     print('Actual original PCM files',len(actual),flush=True)
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('content',type=Path);p.add_argument('output',type=Path);p.add_argument('decoder',type=Path)
-    a=p.parse_args();rebuild(a.content,a.output,a.decoder)
+    p.add_argument('--include-boot-logos',action='store_true',help='also export exact two original LogoScreen one-shot plans; separate private output')
+    a=p.parse_args();rebuild(a.content,a.output,a.decoder,a.include_boot_logos)
