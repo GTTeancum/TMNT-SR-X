@@ -62,7 +62,7 @@ static bool row_matches(const MarvelStage01TypedCatalog *c,size_t i,const LvlObj
 }
 static bool member_now(const MarvelStage01NativeSoundTrigger *t,const Scene *s)
 {
-    return t&&s&&t->scene==s&&t->admitted&&!t->failed&&t->obj.initialized&&!t->obj.disposed&&
+    return t&&s&&t->scene==s&&t->admitted&&!t->failed&&!t->obj.disposed&&
         !t->obj.pooled&&!t->obj.transient&&t->obj.index>=0&&t->obj.index<s->objectCount&&
         s->objects[t->obj.index]==&t->obj;
 }
@@ -73,8 +73,8 @@ static void reset(SceneObject *o,Scene *s)
     /* Trigger.Reset exact bits, no solid tile collision; base Reset
      * invokes overridden Active and Position and updates body enable. */
     t->body_enabled=true;t->body_type=COL_TRIGGER;t->body_mask=COL_PLAYER;t->collide_with_tiles=0;
-    o->active=o->startActive;t->body_enabled=o->active;o->flipped=false;o->link=NULL;o->pos=o->initialPos;
-    sceneInvalidate(s,o);
+    if(!marvel_stage01_plain_role_base_reset(o,&t->original_base,s)){t->failed=true;return;}
+    t->body_enabled=o->active;
 }
 static void tick(SceneObject *o,Scene *s,float dt)
 {
@@ -92,7 +92,7 @@ bool marvel_stage01_native_sound_trigger_admit(MarvelStage01NativeSoundTrigger *
        !row_matches(c,i,row,&source))return false;
     int index=s->objectCount,level=s->levelCount;
     *t=(MarvelStage01NativeSoundTrigger){.obj={.vt=&vt,.kind=OBJ_MARVEL_SOUND_TRIGGER,.name=row->name,
-        .initialized=true,.active=row->startActive,.startActive=row->startActive,
+        .active=row->startActive,.startActive=row->startActive,
         .pos={row->pos[0],row->pos[1],row->pos[2]},.initialPos={row->pos[0],row->pos[1],row->pos[2]}},
         .scene=s,.catalog=c,.native_row=row,.source=source,.ops=ops};
     sceneAdd(s,&t->obj);
@@ -100,14 +100,20 @@ bool marvel_stage01_native_sound_trigger_admit(MarvelStage01NativeSoundTrigger *
         s->level[level]==&t->obj&&t->obj.index==index;
     t->failed=!t->admitted;return t->admitted;
 }
+bool marvel_stage01_native_sound_trigger_base_init(void *ctx,SceneObject*o)
+{
+    if(!o||o->kind!=OBJ_MARVEL_SOUND_TRIGGER)return false;
+    MarvelStage01NativeSoundTrigger*t=(MarvelStage01NativeSoundTrigger*)o;
+    return member_now(t,ctx)&&marvel_stage01_plain_role_base_init(o,&t->original_base);
+}
 bool marvel_stage01_native_sound_trigger_init(MarvelStage01NativeSoundTrigger *t,
     bool (*base)(void *,SceneObject *),void *ctx)
 {
-    if(!t||!member_now(t,t->scene)||t->original_init_done||!base||!ctx)return false;
+    if(!t||!member_now(t,t->scene)||t->obj.initialized||t->original_init_done||!base||!ctx)return false;
     /* Actual RigidBody constructor before base Init: enabled, default
      * mask/tile=65535, type0. Empty target cleanup inert. */
     t->body_enabled=true;t->body_mask=UINT16_MAX;t->collide_with_tiles=UINT16_MAX;t->body_type=0;
-    if(!base(ctx,&t->obj)||!member_now(t,t->scene)){t->failed=true;return false;}
+    if(!base(ctx,&t->obj)||!member_now(t,t->scene)||!t->obj.initialized||!t->original_base.has_focus){t->failed=true;return false;}
     t->original_init_done=true;return true;
 }
 bool marvel_stage01_native_sound_trigger_member(const MarvelStage01NativeSoundTrigger *t,const Scene *s,

@@ -1,6 +1,7 @@
 #ifndef MARVEL_STAGE01_NATIVE_SCENE_ROLES_H
 #define MARVEL_STAGE01_NATIVE_SCENE_ROLES_H
 
+#include "marvel_stage01_plain_role_base.h"
 #include "marvel_stage01_camera_group_writer.h"
 #include "marvel_stage01_native_membership.h"
 
@@ -13,6 +14,7 @@ typedef enum MarvelStage01SceneRoleType {
 
 typedef struct MarvelStage01NativeSceneRole {
     SceneObject obj;
+    MarvelStage01PlainRoleBase original_base;
     Scene *scene;
     const MarvelStage01TypedCatalog *catalog;
     const LvlObject *native_row;
@@ -41,8 +43,7 @@ bool marvel_stage01_emit_native_scene_role(MarvelStage01PlacedWriter *,size_t);
 
 /* Actual reached placed factory construction; immutable source row and
  * exact emitted writer receipt must already be qualified by Mode owner.
- * Native initialized is physical factory readiness, the actual original
- * class Init must still be dispatched at the source layer Init visit. */
+ * Actual physical shell is uninitialized; source virtual Init is later. */
 bool marvel_stage01_native_scene_role_admit(MarvelStage01NativeSceneRole *,
     Scene *,const MarvelStage01TypedCatalog *,size_t,const LvlObject *);
 bool marvel_stage01_native_scene_role_member(const MarvelStage01NativeSceneRole *,
@@ -54,6 +55,9 @@ bool marvel_stage01_native_scene_role_member(const MarvelStage01NativeSceneRole 
  * omitted or used as fake proof. The remainder is concrete source
  * PlayerSpawnPoint/WaypointContainer logic. Source layer calls in
  * genuine forward order, never extra Init during native construction. */
+/* Concrete original base implementation for these source-proven classes.
+ * ctx is exact active source native Scene; caller proves source Active. */
+bool marvel_stage01_native_scene_role_base_init(void *,MarvelStage01NativeSceneRole *);
 bool marvel_stage01_native_scene_role_init(MarvelStage01NativeSceneRole *,
     Scene *,bool (*original_base_init)(void *,MarvelStage01NativeSceneRole *),void *);
 

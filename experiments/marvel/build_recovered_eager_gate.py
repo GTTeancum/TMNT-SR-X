@@ -8,11 +8,15 @@ import argparse,concurrent.futures,os,subprocess
 def main():
  a=argparse.ArgumentParser()
  a.add_argument('--source-root',required=True);a.add_argument('--stage',required=True);a.add_argument('--objects',required=True);a.add_argument('--output',required=True)
- a.add_argument('--mvis-sha',required=True);a.add_argument('--mart-sha',required=True)
+ a.add_argument('--mvis-sha',required=True);a.add_argument('--mart-sha',required=True);a.add_argument('--joint',action='store_true');a.add_argument('--audio-catalog-sha')
  p=a.parse_args()
  root=Path(p.source_root);s=Path(p.stage);obj=Path(p.objects);out=Path(p.output);x=root/'xbox';n=Path(os.environ['NXDK_DIR']);exp=root/'experiments/marvel/owned-load-local';prod=s/'experiments/marvel'
  flags=['-std=gnu11','-ffunction-sections','-fdata-sections','-fno-fast-math','-O1','-D__3DS__','-DTMNX_XBOX','-DTMNX_LOCAL_COOP','-DZ_SOLO','-Werror=implicit-function-declaration'] 
  flags+=['-D'+x for x in ('MARVEL_PRODUCT_GATE_BUILD','MARVEL_RESOURCE_GATE_BUILD','MARVEL_ROOM_RESOURCE_GATE_BUILD','MARVEL_ATTACK_GATE_BUILD','MARVEL_STAGE_ART_GATE_BUILD','MARVEL_FX_INIT_GATE_BUILD','MARVEL_STATIC_ART_DRAW_GATE_BUILD','MARVEL_PRODUCT_LEVEL_METADATA_GATE_BUILD','MARVEL_CHARACTER_FX_GATE_BUILD','MARVEL_PARTICLE_POOL_GATE_BUILD','MARVEL_VISUAL_PACKAGE_GATE_BUILD','MARVEL_DIRECT_PARTICLE_GATE_BUILD','MARVEL_BASIC_SHELL_GATE_BUILD','MARVEL_EAGER_ONE_GATE_BUILD','MARVEL_EAGER_MULTI_GATE_BUILD','MARVEL_IMMUTABLE_ORIGINAL_FX_SOURCE_BUILD')]
+ if p.joint:
+  flags=[f for f in flags if f not in ('-DMARVEL_EAGER_ONE_GATE_BUILD','-DMARVEL_EAGER_MULTI_GATE_BUILD')]
+  if not p.audio_catalog_sha:raise ValueError('actual independently verified original Audio catalog hash required')
+  flags+=['-DMARVEL_COMBINED_CLASS_GATE_BUILD','-DMARVEL_JOINT_HERO_CLASS_FRAME_BUILD','-DMARVEL_AUDIO_CATALOG_SHA256_HEX="'+p.audio_catalog_sha+'"']
  flags+=['-DMARVEL_VISUAL_MVIS_SHA256_HEX="'+p.mvis_sha+'"','-DMARVEL_VISUAL_MART_SHA256_HEX="'+p.mart_sha+'"']
  flags+=['-I'+str(v) for v in [x/'compat',s/'marvel-paths',x/'include',s/'include',s/'source',exp,prod,n/'lib/zlib/zlib',x/'sound',x/'render',n/'lib/sdl/SDL2/include']]
  names={z.stem for z in obj.glob('*.obj')}
@@ -58,10 +62,12 @@ def main():
  extra_names.update('''
  marvel_scene_identity marvel_scene_participants marvel_native_player_pool marvel_spawn_owner marvel_spawn_in_policy cooked_stage01_actions cooked_cutscene_actions_live cooked_stage01_cinematic_bridge cooked_story_stage01 stage01_roster stage01_boot cooked_stage01_content stock_actor_pool marvel_stage01_room_intro_source marvel_tstg_v5_structural_extent marvel_stage01_native_cutscene_node marvel_stage01_native_intro_casts marvel_stage01_native_placement marvel_stage01_native_placement_owner marvel_stage01_native_pool_registry marvel_stage01_room_owner marvel_stage01_native_level_writer marvel_stage_data_catalog_owner marvel_stage01_product_story_join marvel_ny_native_context_owner cooked_attack_list marvel_attack_lineage_verify marvel_stage01_guid_attack_lease marvel_native_attack_owner marvel_stage01_product_attack_join marvel_native_anim_backing marvel_attack_fx_runtime marvel_attack_fx_assets marvel_source_sha256 marvel_stage01_attack_fx_pool marvel_stage01_attack_fx_input marvel_stage01_native_animated_base marvel_stage01_product_level_format marvel_stage01_common_settings marvel_product_sha256 marvel_stage01_engine_shared_settings marvel_stage01_product_settings_join marvel_particle_assets marvel_particle_fx_native marvel_particle_project_native marvel_particle_runtime_owner marvel_level01_visual_package marvel_stage01_native_basic_writer marvel_stage01_paired_stage_metadata_gate marvel_stage01_product_read_receipts cooked_content_source cooked_deflate_nxdk cooked_scene_read cooked_stage_list cooked_boot_settings cooked_game_settings cooked_stage01_roles cooked_scene_role_bind cooked_stage01_catalog cooked_playfield_read marvel_owned_files marvel_stage01_source_admission marvel_stage01_product_preflight marvel_stage01_native_resource_preflight marvel_data_load marvel_stage01_attack_preflight marvel_stage01_native_stage_preflight marvel_stage01_fx_init_preflight marvel_stage01_native_static_art_draw marvel_stage01_native_level_metadata_preflight marvel_stage01_particle_pool_preflight marvel_stage01_visual_package_preflight marvel_stage01_direct_particle_preflight marvel_stage01_basic_shell_preflight
  '''.split())
+ if p.joint:
+  extra_names.update('''marvel_stage01_joint_eager_scope marvel_stage01_eager_batch_adapter marvel_stage01_class_camblocks marvel_stage01_class_marker marvel_stage01_native_class_batch marvel_stage01_basic_class_frame_preflight marvel_stage01_newspaper_resource_preflight marvel_stage01_audio_catalog_preflight marvel_level01_class_basic_owner marvel_level01_class_draw_receipts marvel_level01_class_hero_draw marvel_level01_scoped_basic_draw marvel_level01_basic_spawn_receiver marvel_level01_newspaper_receiver_bridge marvel_stage01_class_hero_session marvel_stage01_class_hero_spawn marvel_stage01_class_hero_render marvel_stage01_class_scope_cutscene_query marvel_stage01_newspaper_product_owner marvel_stage01_newspaper_spawn_owner marvel_newspaper_particle_owner marvel_original_global_pool_runtime marvel_original_global_pool_owner marvel_source_body_collisions marvel_level01_original_draw_owner marvel_level01_basic_typed_message_owner'''.split())
  for k in sorted(extra_names|names):
   if k in work:continue
   f=prod/(k+'.c')
-  if (exp/(k+'.c')).exists() and k!='marvel_stage01_native_static_art_draw':f=exp/(k+'.c')
+  if (exp/(k+'.c')).exists():f=exp/(k+'.c')
   if f.exists():work[k]=(f,['-include',str(x/'compat/fs-wrap.h')] if k=='marvel_original_pcm_stream' else [])
  obj.mkdir(parents=True,exist_ok=True)
  def compile(item):

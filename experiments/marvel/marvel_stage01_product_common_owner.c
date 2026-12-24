@@ -126,7 +126,8 @@ static bool same_external(const MarvelProductExternalReceiver*a,const MarvelProd
 }
 bool marvel_stage01_product_common_link_external(MarvelStage01ProductCommonOwner*o,const MarvelProductExternalReceiver*r,int32_t id)
 {
-    if(!external_live(o,r)||id<0||id==15||id==16||id==30||
+    if(!external_live(o,r)||id<0||((id==15||id==16||id==30)&&
+       !marvel_stage01_product_common_class_scene_live(o))||
        o->link_count>=o->link_capacity||o->link_serial==UINT64_MAX)return false;
     o->links[o->link_count++]=(MarvelProductCommonLink){.allocation=r->allocation,.source_generation=o->source_generation,
         .serial=++o->link_serial,.message=id,.external=*r};
@@ -324,7 +325,8 @@ bool marvel_stage01_product_common_disable_anim_messages(MarvelStage01ProductCom
 }
 bool marvel_stage01_product_common_send(MarvelStage01ProductCommonOwner*o,SceneObject*sender,int32_t id,const void*p)
 {
-    MarvelCommonContext c;if(!marvel_stage01_product_common_read_context(o,&c)||id<0||id==15||id==16||id==30||
+    MarvelCommonContext c;if(!marvel_stage01_product_common_read_context(o,&c)||id<0||
+       ((id==15||id==16||id==30)&&!marvel_stage01_product_common_class_scene_live(o))||
        !o->hooks->class_message||!o->hooks->message_context||!o->hooks->message_game_info||!o->hooks->message_achievement)return false;
     if(!o->hooks->owns_complete_common_channel||!o->hooks->owns_complete_common_channel(o->hooks->ctx,id))return false;
     size_t count=0;

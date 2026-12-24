@@ -55,6 +55,8 @@ static bool score_view(const Stage*view,const StageActor*rows,size_t n,const Sta
     if(!*eligible)return true;
     for(size_t i=0;i<n;i++){
         if(rows+i==hero)continue;
+        const SceneObject*actual=rows[i].marvelActualObject;
+        if(!actual||actual->kind!=OBJ_BASICANIM)continue;
         bool intersects=false;if(!piece_overlap(view,rows+i,x,y,&intersects))return false;
         if(intersects)(*score)++;
     }return true;

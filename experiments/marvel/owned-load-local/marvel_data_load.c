@@ -51,6 +51,10 @@ static MarvelStage01HeroClassLoadPreflight *hero_class;
 #ifdef MARVEL_COMBINED_CLASS_GATE_BUILD
 #include "marvel_stage01_basic_class_frame_preflight.h"
 #include "marvel_stage01_newspaper_resource_preflight.h"
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+#include "marvel_stage01_joint_eager_scope.h"
+#include "marvel_stage01_spawn_sequence_preflight.h"
+#endif
 #endif
 #endif
 #endif
@@ -166,6 +170,10 @@ static MarvelStage01PlainClassPreflight plain_classes;
 static MarvelStage01NewspaperResourcePreflight *newspaper_resources;
 static MarvelStage01BasicClassFrameRecord combined_classes;
 static uint64_t combined_serial;
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+static MarvelStage01JointEagerScope *joint_eager;
+static MarvelStage01SpawnSequencePreflight joint_spawn;
+#endif
 #endif
 #endif
 static uint64_t visual_serial;
@@ -184,7 +192,11 @@ volatile uint32_t marvel_smoke_record[HERO_CLASS_BASE+84u];
 #else
 #ifdef MARVEL_COMBINED_CLASS_GATE_BUILD
 #define COMBINED_CLASS_BASE PLAIN_CLASS_BASE
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+80u];
+#else
 volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+72u];
+#endif
 #else
 #ifdef MARVEL_EAGER_ONE_GATE_BUILD
 #define EAGER_BASE PLAIN_CLASS_BASE
@@ -385,19 +397,36 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     marvel_smoke_record[COMBINED_CLASS_BASE]=0x43424631u; /* CBF1 actual live pending */
     if(!visual||visual->receipts.profile.header!=level||!attack||!attack->source_generation||!audio_catalog_proof.accepted||!art_proof.target)return false;
     newspaper_resources=calloc(1,sizeof *newspaper_resources);
-    if(!newspaper_resources||!marvel_stage01_newspaper_resource_preflight(newspaper_resources,attack->source_generation)){
+    if(!newspaper_resources||
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+     !marvel_stage01_joint_enemy_newspaper_resource_preflight(newspaper_resources,attack->source_generation)
+#else
+     !marvel_stage01_newspaper_resource_preflight(newspaper_resources,attack->source_generation)
+#endif
+    ){
         marvel_smoke_record[COMBINED_CLASS_BASE+1]=2;
         marvel_smoke_record[COMBINED_CLASS_BASE+30]=newspaper_resources?newspaper_resources->step:0;
         return false;
     }
     marvel_smoke_record[COMBINED_CLASS_BASE+30]=newspaper_resources->step;
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    joint_eager=calloc(1,sizeof *joint_eager);
+    if(!joint_eager||!marvel_stage01_spawn_sequence_preflight(&joint_spawn,&catalog,attack->source_generation)||
+       !marvel_stage01_joint_eager_scope_prepare(joint_eager,visual,&joint_spawn,&combined_serial)){
+        marvel_smoke_record[COMBINED_CLASS_BASE+1]=2;return false;
+    }
+#endif
     static MarvelStage01BasicClassFrameInput in;
     in=(MarvelStage01BasicClassFrameInput){.stage=&stage_art,.visual=visual,.actual_level_extent=extent,.resources=&resource_proof,
         .attack_fx=fx_proof.runtime,.particles=&particle_proof,.direct=&direct_particle,.animations=&newspaper_resources->animations,
         .audio=&audio_catalog_proof.catalog,.newspaper_actor=newspaper_resources->actor,.newspaper_project=newspaper_resources->project,
         .asset_ctx=newspaper_resources,.owns_newspaper_asset=marvel_stage01_newspaper_resource_owns,
         .durable_serial=&combined_serial,.target=art_proof.target,.progress=&marvel_smoke_record[COMBINED_CLASS_BASE+2],
-        .newspaper_progress=&marvel_smoke_record[COMBINED_CLASS_BASE+64]};
+        .newspaper_progress=&marvel_smoke_record[COMBINED_CLASS_BASE+64]
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+        ,.joint=&joint_eager->joint
+#endif
+    };
     const bool ok=marvel_stage01_basic_class_frame_preflight(&combined_classes,&in);
     const MarvelStage01BasicClassFrameRecord *c=&combined_classes;
     volatile uint32_t *record=marvel_smoke_record+COMBINED_CLASS_BASE;
@@ -413,6 +442,21 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     record[64]=c->newspaper_asset_stage;record[65]=c->newspaper_spawn_step;record[66]=c->newspaper_member;
     record[67]=c->draw.route_viewpoint_index;record[68]=c->draw.route_intersecting_basics;
     record[69]=float_word(c->draw.route_center_x);record[70]=float_word(c->draw.route_center_y);record[71]=c->draw.drawn&&c->draw.live_changed;
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    record[72]=0x4a4e5431u; /* JNT1 */
+    record[73]=joint_eager->enemies_verified;record[74]=joint_eager->blocks_verified;
+    record[75]=c->selected_extra;record[76]=joint_eager->finished;
+    record[77]=c->retained_joint!=NULL;record[78]=c->actual_class_lifecycle;
+    record[79]=0;/* no PostReset or gameplay */
+    if(ok&&c->retained_joint){
+        /* Its actual source/visual/candidate authority is borrowed from
+         * this synchronous visit. Retain the real native Scene and all
+         * accepted source buffers in place. No stock teardown or mount. */
+        const bool scoped=joint_eager->finished&&c->constructed==193&&c->initialized==193&&c->reset==193&&c->dynamic==1;
+        marvel_smoke_record[1]=scoped?SMOKE_OK:SMOKE_BAD;
+        for(;;)Sleep(250);
+    }
+#endif
     /* If actual partial class scope cannot legally retire, the candidate
      * visitor's exact TLVL, visual authority, original bytes and resources
      * all must remain live. Stop diagnostic here without any frame/tick;

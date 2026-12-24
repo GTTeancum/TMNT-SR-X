@@ -106,20 +106,16 @@ bool marvel_stage01_native_curve_source(const MarvelStage01TypedCatalog *c,size_
 static bool member_now(const MarvelStage01NativeCurve *n,const Scene *s)
 {
     return n&&s&&n->admitted&&!n->failed&&n->scene==s&&
-        n->obj.kind==OBJ_MARVEL_CURVE_OBJECT&&n->obj.initialized&&!n->obj.pooled&&
+        n->obj.kind==OBJ_MARVEL_CURVE_OBJECT&&!n->obj.pooled&&
         !n->obj.disposed&&!n->obj.transient&&n->obj.index>=0&&n->obj.index<s->objectCount&&
         s->objects[n->obj.index]==&n->obj;
 }
 static void reset(SceneObject *o,Scene *s)
 {
     MarvelStage01NativeCurve *n=(MarvelStage01NativeCurve*)o;
-    if (!member_now(n,s)) {n->failed=true;return;}
+    if (!member_now(n,s)||!n->original_init_done) {n->failed=true;return;}
     /* CurveObject derives GameObject2d and has no Reset override. */
-    o->active=o->startActive;
-    o->flipped=false;
-    o->link=NULL;
-    o->pos=o->initialPos;
-    sceneInvalidate(s,o);
+    if(!marvel_stage01_plain_role_base_reset(o,&n->original_base,s))n->failed=true;
 }
 static const ObjectVT curve_vt={.reset=reset};
 
@@ -136,7 +132,7 @@ bool marvel_stage01_native_curve_admit(MarvelStage01NativeCurve *n,Scene *s,
         return false;
     const int index=s->objectCount,level_index=s->levelCount;
     *n=(MarvelStage01NativeCurve){
-        .obj={.vt=&curve_vt,.kind=OBJ_MARVEL_CURVE_OBJECT,.name=r->name,.initialized=true,
+        .obj={.vt=&curve_vt,.kind=OBJ_MARVEL_CURVE_OBJECT,.name=r->name,
               .active=a->common.starts_active,.startActive=a->common.starts_active,
               .pos={a->common.x,a->common.y,a->common.z},
               .initialPos={a->common.x,a->common.y,a->common.z}},
@@ -150,6 +146,12 @@ bool marvel_stage01_native_curve_admit(MarvelStage01NativeCurve *n,Scene *s,
         s->objects[index]==&n->obj&&s->level[level_index]==&n->obj&&n->obj.index==index;
     n->failed=!n->admitted;
     return n->admitted;
+}
+bool marvel_stage01_native_curve_init(MarvelStage01NativeCurve*n)
+{
+    if(!n||!member_now(n,n->scene)||n->original_init_done||!row_matches(n->catalog,n->source_ordinal,n->native_row)||
+       !marvel_stage01_plain_role_base_init(&n->obj,&n->original_base))return false;
+    n->original_init_done=true;return true;
 }
 bool marvel_stage01_native_curve_member(const MarvelStage01NativeCurve *n,const Scene *s,
     const MarvelSceneIdentityOwner *ids,MarvelSceneIdentity id)
@@ -169,7 +171,7 @@ bool marvel_stage01_native_curve_member(const MarvelStage01NativeCurve *n,const 
 bool marvel_stage01_native_curve_sample(const MarvelStage01NativeCurve *n,const Scene *s,
     const MarvelSceneIdentityOwner *ids,MarvelSceneIdentity id,float ratio,MarvelNYCutCurve *out)
 {
-    if (!out||!isfinite(ratio)||!marvel_stage01_native_curve_member(n,s,ids,id)) return false;
+    if (!out||!n||!n->original_init_done||!isfinite(ratio)||!marvel_stage01_native_curve_member(n,s,ids,id)) return false;
     float evaluated;
     if (!marvel_ny_cut_evaluate_curve(n->keys,n->key_count,n->pre_loop,n->post_loop,ratio,&evaluated))
         return false;

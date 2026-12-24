@@ -31,25 +31,18 @@ static bool source_matches(const MarvelStage01TypedCatalog *c,size_t i,const Lvl
 static bool member_now(const MarvelStage01NativeCutsceneNode *n,const Scene *s)
 {
     return n&&s&&n->admitted&&!n->failed&&n->scene==s&&
-        n->obj.kind==OBJ_MARVEL_CUTSCENE_NODE&&n->obj.initialized&&!n->obj.pooled&&!n->obj.transient&&
+        n->obj.kind==OBJ_MARVEL_CUTSCENE_NODE&&!n->obj.pooled&&!n->obj.transient&&
         !n->obj.disposed&&n->obj.index>=0&&n->obj.index<s->objectCount&&
         s->objects[n->obj.index]==&n->obj;
 }
 static void reset(SceneObject *obj,Scene *s)
 {
     MarvelStage01NativeCutsceneNode *n=(MarvelStage01NativeCutsceneNode *)obj;
-    if (!member_now(n,s)) { n->failed=true;return; }
+    if (!member_now(n,s)||!n->original_init_done) { n->failed=true;return; }
     /* Original common GameObject2d Reset for ordinary non-visibility
      * group source object. There is no typed CutsceneNode subclass
      * payload to reset; do not apply any WaveProxy reset or spawn logic. */
-    obj->active=obj->startActive;
-    /* Source GameObject2d.Reset #9457 clears HorizontalFlipped and
-     * Link before the live InitialPosition write; dedicated base marker
-     * has no animator/body or specialized HitEvent owner. */
-    obj->flipped=false;
-    obj->link=NULL;
-    obj->pos=obj->initialPos;
-    sceneInvalidate(s,obj);
+    if(!marvel_stage01_plain_role_base_reset(obj,&n->original_base,s))n->failed=true;
 }
 static const ObjectVT node_vt={.reset=reset};
 
@@ -66,7 +59,7 @@ bool marvel_stage01_native_cutscene_node_admit(
     const int index=s->objectCount,level_index=s->levelCount;
     *n=(MarvelStage01NativeCutsceneNode){
         .obj={.vt=&node_vt,.kind=OBJ_MARVEL_CUTSCENE_NODE,
-              .name=r->name,.initialized=true,
+              .name=r->name,
               .active=a->common.starts_active,.startActive=a->common.starts_active,
               .pos={a->common.x,a->common.y,a->common.z},
               .initialPos={a->common.x,a->common.y,a->common.z}},
@@ -77,6 +70,12 @@ bool marvel_stage01_native_cutscene_node_admit(
         s->objects[index]==&n->obj&&s->level[level_index]==&n->obj&&n->obj.index==index;
     n->failed=!n->admitted;
     return n->admitted;
+}
+bool marvel_stage01_native_cutscene_node_init(MarvelStage01NativeCutsceneNode*n)
+{
+    if(!n||!member_now(n,n->scene)||n->original_init_done||!source_matches(n->catalog,n->source_ordinal,n->native_row)||
+       !marvel_stage01_plain_role_base_init(&n->obj,&n->original_base))return false;
+    n->original_init_done=true;return true;
 }
 bool marvel_stage01_native_cutscene_node_member(
     const MarvelStage01NativeCutsceneNode *n,const Scene *s,

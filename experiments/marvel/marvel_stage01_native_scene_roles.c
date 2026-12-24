@@ -63,7 +63,7 @@ bool marvel_stage01_emit_native_scene_role(MarvelStage01PlacedWriter *w,size_t i
 
 static bool member_now(const MarvelStage01NativeSceneRole *a,const Scene *s)
 {
-    return a&&s&&a->admitted&&!a->failed&&a->scene==s&&a->obj.initialized&&
+    return a&&s&&a->admitted&&!a->failed&&a->scene==s&&
         !a->obj.pooled&&!a->obj.transient&&!a->obj.disposed&&
         a->obj.index>=0&&a->obj.index<s->objectCount&&s->objects[a->obj.index]==&a->obj;
 }
@@ -74,11 +74,7 @@ static void native_role_reset(SceneObject *o,Scene *s)
     /* Original ordinary local GameObject2d.Reset: these concrete classes
      * have no body, player seat, network role, visibility-activation
      * group or role-specific Reset override. Native equivalent stores. */
-    o->active=o->startActive;
-    o->flipped=false;
-    o->link=NULL;
-    o->pos=o->initialPos;
-    sceneInvalidate(s,o);
+    if(!marvel_stage01_plain_role_base_reset(o,&a->original_base,s))a->failed=true;
 }
 static const ObjectVT role_vt={.reset=native_role_reset};
 
@@ -108,7 +104,7 @@ bool marvel_stage01_native_scene_role_admit(MarvelStage01NativeSceneRole *a,
     const MarvelCookedObjectPrefix *source=&c->objects[i].common;
     const int index=s->objectCount,level_index=s->levelCount;
     *a=(MarvelStage01NativeSceneRole){
-        .obj={.vt=&role_vt,.kind=role.native_kind,.name=r->name,.initialized=true,
+        .obj={.vt=&role_vt,.kind=role.native_kind,.name=r->name,
               .active=source->starts_active,.startActive=source->starts_active,
               .pos={source->x,source->y,source->z},.initialPos={source->x,source->y,source->z}},
         .scene=s,.catalog=c,.native_row=r,.source_ordinal=i,.source_guid=source->id,
@@ -149,11 +145,16 @@ static float source_length(float x,float y)
     const volatile float xx=x*x,yy=y*y;
     return (float)sqrt((double)(xx+yy));
 }
+bool marvel_stage01_native_scene_role_base_init(void *ctx,MarvelStage01NativeSceneRole *a)
+{
+    Scene*s=ctx;
+    return member_now(a,s)&&marvel_stage01_plain_role_base_init(&a->obj,&a->original_base);
+}
 bool marvel_stage01_native_scene_role_init(MarvelStage01NativeSceneRole *a,
     Scene *s,bool (*base)(void *,MarvelStage01NativeSceneRole *),void *ctx)
 {
-    if(!member_now(a,s)||a->original_init_done||!base||!ctx||
-       !base(ctx,a)||!member_now(a,s)) {if(a)a->failed=true;return false;}
+    if(!member_now(a,s)||a->obj.initialized||a->original_init_done||!base||!ctx||
+       !base(ctx,a)||!member_now(a,s)||!a->obj.initialized||!a->original_base.has_focus) {if(a)a->failed=true;return false;}
     if(a->role==MARVEL_STAGE01_ROLE_SPAWN) {
         if(a->player_index!=-1) {a->failed=true;return false;}
         bool found=false;

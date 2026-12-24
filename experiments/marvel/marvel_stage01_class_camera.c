@@ -62,7 +62,6 @@ static bool source_reset(void*u,CameraObject*a,Scene*s)
      * GameObject2d.Reset equals source initial pose. No cheat-dependent
      * alternate old pose inferred here. */
     if(a->obj.pos.x!=a->obj.initialPos.x||a->obj.pos.y!=a->obj.initialPos.y||a->obj.pos.z!=a->obj.initialPos.z||
-       !marvel_stage01_plain_role_base_reset(&a->obj,&c->base,s)||
        !c->ops->reset_original_base(c->ops->ctx,a,s,&c->state)||
        !c->ops->owns_original_base_reset(c->ops->ctx,a,s,&c->state)||!c->state.reset_generation||
        c->state.width!=480.f||c->state.height!=270.f||c->state.zoom!=1.f||

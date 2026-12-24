@@ -1,5 +1,6 @@
 #ifndef MARVEL_STAGE01_NATIVE_SOUND_TRIGGER_H
 #define MARVEL_STAGE01_NATIVE_SOUND_TRIGGER_H
+#include "marvel_stage01_plain_role_base.h"
 #include "marvel_stage01_native_level_writer.h"
 
 /* Actual source SoundTrigger, not stock Trigger3D. These three Level01
@@ -18,6 +19,7 @@ typedef struct MarvelStage01SoundOps {
 } MarvelStage01SoundOps;
 typedef struct MarvelStage01NativeSoundTrigger {
     SceneObject obj;
+    MarvelStage01PlainRoleBase original_base;
     Scene *scene;
     const MarvelStage01TypedCatalog *catalog;
     const LvlObject *native_row;
@@ -36,6 +38,7 @@ bool marvel_stage01_native_sound_trigger_member(const MarvelStage01NativeSoundTr
     const Scene *,const MarvelSceneIdentityOwner *,MarvelSceneIdentity);
 /* Exact source layer Init visit, after real context adoption. Base
  * provider is original GameObject2d.Init, not an unconditional proof. */
+bool marvel_stage01_native_sound_trigger_base_init(void *,SceneObject *);
 bool marvel_stage01_native_sound_trigger_init(MarvelStage01NativeSoundTrigger *,
     bool (*base_init)(void *,SceneObject *),void *);
 bool marvel_stage01_sound_trigger_overlap(const MarvelStage01NativeSoundTrigger *,
