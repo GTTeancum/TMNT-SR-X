@@ -46,8 +46,9 @@ def produce(content,dll,maud):
             else:sfx+=1
             handle=0
             if path.startswith("event:/"):
-                if named.get(name)!=(guid,kind,bi,named.get(name,(None,None,None,None))[3]):raise ValueError("source named event mismatch")
-                handle=named[name][3]
+                row=named.get(name)
+                if row is None or row[:3]!=(guid,kind,bi):raise ValueError("source named event mismatch")
+                handle=row[3]
                 if handle in seen:raise ValueError("duplicate native named handle")
                 seen.add(handle)
             elif not path.startswith("snapshot:/") or kind:raise ValueError("unexpected public path")

@@ -1,0 +1,34 @@
+diff -ur a/experiments/marvel/marvel_stage01_source_preload_worker.c b/experiments/marvel/marvel_stage01_source_preload_worker.c
+--- a/experiments/marvel/marvel_stage01_source_preload_worker.c	2026-12-23 22:40:42.394542882 -0500
++++ b/experiments/marvel/marvel_stage01_source_preload_worker.c	2026-12-23 22:40:42.437100310 -0500
+@@ -122,17 +122,22 @@
+ {
+     MarvelSourcePreloadOwner*o=ctx;if(!live(o)||!out||!o->started||SDL_LockMutex(o->lock))return false;
+     const unsigned bits=(unsigned)SDL_AtomicGet(&o->bits);
+-    unsigned exact=0;bool custom_done=true,ok=true;
++    bool done[MARVEL_PRELOAD_ROLE_COUNT];unsigned exact=0;bool custom_done=true;
+     for(unsigned i=0;i<MARVEL_PRELOAD_ROLE_COUNT;++i){
+-        MarvelSourcePreloadWorker*w=o->workers+i;
+-        if(SDL_AtomicGet(&w->finished)){
+-            if(!w->completion_receipt||!o->ops->owns_completed(o->ops->ctx,w,w->rows,w->completion_receipt)){ok=false;break;}
+-            if(i<5)exact|=sourcebits[i];
+-        }else if(i>=5)custom_done=false;
++        done[i]=SDL_AtomicGet(&o->workers[i].finished)!=0;
++        if(done[i]){if(i<5)exact|=sourcebits[i];}
++        else if(i>=5)custom_done=false;
+     }
+     if(custom_done)exact|=32;
+-    if(SDL_UnlockMutex(o->lock))ok=false;
+-    if(!ok||exact!=bits)return fail(o);
++    if(SDL_UnlockMutex(o->lock)||exact!=bits)return fail(o);
++    /* Finished receipt is immutable after its worker published the bit.
++     * Never hold preload-state lock while taking source global pool,
++     * content or class locks for independent proof (source workers may
++     * reach PreloadState while holding those native source locks). */
++    for(unsigned i=0;i<MARVEL_PRELOAD_ROLE_COUNT;++i)if(done[i]){
++        MarvelSourcePreloadWorker*w=o->workers+i;
++        if(!w->completion_receipt||!o->ops->owns_completed(o->ops->ctx,w,w->rows,w->completion_receipt))return fail(o);
++    }
+     *out=bits;return true;
+ }
+ bool marvel_source_preload_suspend(MarvelSourcePreloadOwner*o,bool value)

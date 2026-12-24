@@ -5,6 +5,7 @@
 #include "marvel_stage01_sound_trigger_body_owner.h"
 #include "marvel_stage01_newspaper_product_owner.h"
 #include "marvel_level01_full_visibility.h"
+#include "marvel_stage01_class_hero_session.h"
 /* Actual complete local source Scene layer diagnostic, NOT production
  * selected Story/Scene publication or physics Tick. */
 typedef struct MarvelStage01ClassCollisionSession {
@@ -18,7 +19,7 @@ typedef struct MarvelStage01ClassCollisionSession {
     MarvelStage01CollisionDomain bodies;
     MarvelStage01SoundTriggerBodyOwner triggers;
     MarvelSourceCollisionFrameOps frame;
-    MarvelSourceBodyCollisionStats stats;
+    MarvelSourceBodyCollisionStats stats,reset_stats;
     size_t source_bodies,source_active,source_need_test,logical_pending,physical_pending,
         source_type[MARVEL_SOURCE_COLLISION_TYPE_BITS],source_direct11_visits;
     /* Readback only, never used for source admission. Optional progress
@@ -26,7 +27,12 @@ typedef struct MarvelStage01ClassCollisionSession {
      * pending,body refs,enabled,tests,contacts]. */
     volatile uint32_t *progress;
     uint32_t diagnostic_stage,diagnostic_source_ordinal,diagnostic_kind;
-    bool configured,prepared,completed,failed;
+    MarvelStage01ClassHeroSession *attached_hero;
+    MarvelSourceCollisionBodyRef attached_ref;
+    size_t tick_active,tick_need_test,tick_body_pending,tick_logical_pending;
+    float scoped_tick_dt;
+    uint64_t tick_visits;
+    bool configured,prepared,completed,failed,hero_bound,hero_tick_complete;
 } MarvelStage01ClassCollisionSession;
 /* Configure before real joint preparation; Wave invokes prepare callback
  * after same source Eager/loose/Newspaper setup before all Construct. */
@@ -34,4 +40,9 @@ bool marvel_stage01_class_collision_configure(MarvelStage01ClassCollisionSession
 bool marvel_stage01_class_collision_prepare(void*,MarvelStage01ClassLocalScope*,MarvelStage01SoundOps*,MarvelStage01NewspaperProductOwner*);
 bool marvel_stage01_class_collision_texture(void*,const MarvelStage01ClassLocalScope*,size_t);
 bool marvel_stage01_class_collision_finish(void*,MarvelStage01ClassLocalScope*,const MarvelLevel01FullVisibilityRecord*);
+/* Separate original CollisionManager.Tick diagnostic, after actual class
+ * SpawnObject and before isolated Player.PostTick. No selected player or
+ * entire GameObjectLayer.Tick/attack-cache test claim. */
+bool marvel_stage01_class_collision_bind_attached_hero(void*,MarvelStage01ClassLocalScope*,MarvelStage01ClassHeroSession*);
+bool marvel_stage01_class_collision_tick_with_hero(void*,MarvelStage01ClassLocalScope*,MarvelStage01ClassHeroSession*);
 #endif

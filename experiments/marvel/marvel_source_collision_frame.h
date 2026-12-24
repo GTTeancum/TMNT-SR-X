@@ -29,6 +29,8 @@ typedef struct MarvelSourceCollisionFrameOps {
     bool (*source_solve_collision)(void *,const Scene *,const MarvelSourceCollisionBodyRef *,const MarvelSourceCollisionBodyRef *,
         Vec3 *,Vec3,bool,bool *,Vec3 *,uint32_t *);
     MarvelSourceBodyCollisionStats *body_stats;
+    /* Readback-only reached original body phase; never gate/mutate. */
+    void (*observe_body_phase)(void*,MarvelSourceBodyFramePhase,const MarvelSourceCollisionBodyRef*);
 } MarvelSourceCollisionFrameOps;
 /* Original CollisionManager.Reset, after actual Playfield.Reset and
  * DamageDisplay.Reset. Clears source body/list/timing state and, outside

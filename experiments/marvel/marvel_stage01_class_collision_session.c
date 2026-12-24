@@ -1,5 +1,8 @@
 #include "marvel_stage01_class_collision_session.h"
 #include <string.h>
+#include <stddef.h>
+#include "marvel_stage01_class_camera_runtime.h"
+#include "marvel_stage01_camera_source_bounds.h"
 static bool fail(MarvelStage01ClassCollisionSession*o){if(o)o->failed=true;return false;}
 static void progress(MarvelStage01ClassCollisionSession*o,uint32_t stage,const SceneObject*b,const MarvelStage01TypedActor*a)
 {
@@ -198,5 +201,84 @@ bool marvel_stage01_class_collision_finish(void*u,MarvelStage01ClassLocalScope*s
        o->logical.cache.reset_visits!=1||o->logical.cache.update_visits||
        o->logical.cache.invalidated.count!=o->logical_pending)return fail(o);
     for(unsigned k=0;k<MARVEL_SOURCE_COLLISION_TYPE_BITS;k++)if(c->type[k].count!=o->source_type[k])return fail(o);
-    o->completed=true;progress(o,170,NULL,NULL);return true;
+    o->reset_stats=o->stats;o->completed=true;progress(o,170,NULL,NULL);return true;
+}
+
+/* Exact current native source camera, not route endpoint or guessed viewport. */
+static bool class_size(void*u,const CameraObject*camera,float*w,float*h,float*z)
+{
+    MarvelStage01ClassCameraRuntime*r=u;MarvelStage01ClassCameraState v;
+    if(!r||!r->reset||r->failed||r->retired||!marvel_stage01_class_camera_read(&r->camera,camera,&v))return false;
+    *w=v.width;*h=v.height;*z=v.zoom;return true;
+}
+static void observe_tick_phase(void*u,MarvelSourceBodyFramePhase phase,const MarvelSourceCollisionBodyRef*ref)
+{
+    MarvelStage01CollisionDomain*d=u;
+    MarvelStage01ClassCollisionSession*o=d?(void*)((char*)d - offsetof(MarvelStage01ClassCollisionSession,bodies)):NULL;
+    if(o&&ref)progress(o,200u+(uint32_t)phase,ref->object,NULL);
+}
+static bool tick_camera(void*u,const Scene*s,bool*enabled,Rect*out)
+{
+    MarvelStage01CollisionDomain*d=u;
+    MarvelStage01ClassCollisionSession*o=d?(void*)((char*)d - offsetof(MarvelStage01ClassCollisionSession,bodies)):NULL;
+    if(!o||!scope_live(o)||!o->hero_bound||!enabled||!out||s!=o->scope->proof->room.scene||
+       !o->scope->camera_runtime||!o->scope->owns_camera_runtime||!o->scope->owns_camera_runtime(o->scope->camera_runtime,o->scope))return false;
+    MarvelStage01ClassCameraRuntime*r=(void*)o->scope->camera_runtime;MarvelStage01ClassCameraState state;
+    if(!marvel_stage01_class_camera_read(&r->camera,&r->camera.camera,&state))return false;
+    MarvelStage01CameraBoundsOwner b={.registry=&o->scope->registry,.ctx=r,.read_current_size_zoom=class_size};
+    Rect screen;bool permit,force;
+    if(!marvel_stage01_camera_source_bounds(&b,s,&screen,out,&permit,&force))return false;
+    /* GameCamera2d.get_CameraCollisionsEnabled returns true. Exact
+     * BeatEmUpCamera override returns !CameraMovementTakenOver &&
+     * PermitCameraBoundCollisions. ForceReset is NOT a gate here. */
+    (void)force;*enabled=!state.movement_taken_over&&permit;return true;
+}
+static bool actual_hero(MarvelStage01ClassCollisionSession*o,MarvelStage01ClassLocalScope*s,MarvelStage01ClassHeroSession*h,MarvelSourceCollisionBodyRef*out)
+{
+    if(!scope_live(o)||!o->completed||s!=o->scope||!h||!h->passed||h->failed||h->scope!=s||!h->spawn.complete||
+       h->spawn.failed||h->spawn.registry!=&s->registry||h->runtime.registry!=&s->registry||h->runtime.product!=s->common||
+       !h->runtime.roster.players||h->runtime.roster.players->count||h->spawn.room_generation!=s->proof->room.room_generation||
+       s->proof->room.participants.count||s->proof->room.scene->playerCount||gContextLoading!=s->old_loading||gContextLoading)return false;
+    MarvelStage01DetachedBody*b=h->spawn.body;Scene*scene=s->proof->room.scene;
+    if(!b||b->player.c.scene!=scene||b->player.c.bodyEnabled||b->player.c.state!=MARVEL_NATIVE_SOURCE_WAIT_PLAYER_INFO||
+       b->player_info||b->fixed_hero||b->alternate_hero||b->fixed_health.installed||!b->player.c.obj.active||b->player.c.obj.disposed||!b->player.c.obj.initialized)return false;
+    const MarvelStage01SourceRegistryRow*row=NULL;uint64_t life=0;
+    MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(&s->common->common,&b->player.c);
+    if(!e||e->hero!=b||e->common!=&b->common||!e->common->body_present||e->allocation_generation!=b->allocation_generation||
+       !marvel_stage01_source_registry_find_body(&s->registry,&b->player.c.obj,&row)||!row||!row->external||row->pending||row->member_id!=h->spawn.member||
+       !sceneNativeMembershipRead(scene->nativeMembership,scene,&b->player.c.obj,&life)||life!=h->spawn.incarnation)return false;
+    *out=(MarvelSourceCollisionBodyRef){e->common,&b->player.c.obj,b->allocation_generation};
+    MarvelSourceCollisionBodyState state;
+    return marvel_source_collision_cache_read(&o->bodies.cache,out,&state)&&state.owner_scene==scene&&!state.enabled;
+}
+bool marvel_stage01_class_collision_bind_attached_hero(void*u,MarvelStage01ClassLocalScope*s,MarvelStage01ClassHeroSession*h)
+{
+    MarvelStage01ClassCollisionSession*o=u;progress(o,180,NULL,NULL);
+    MarvelSourceCollisionBodyRef ref;
+    if(!o||o->hero_bound||o->hero_tick_complete||!actual_hero(o,s,h,&ref)||
+       o->bodies.cache.reset_visits!=1||o->bodies.cache.update_visits!=1||ref_count(&o->bodies.cache.invalidated,ref)!=1||
+       ref_count(&o->bodies.cache.active,ref)||ref_count(&o->bodies.cache.need_test,ref))return fail(o);
+    size_t logical=0;MarvelSourceGameObjectList*l=&o->logical.cache.invalidated;
+    for(size_t i=0;i<l->count;i++)if(l->rows[i].physical==ref.object&&l->rows[i].lifetime==ref.allocation&&!l->rows[i].texture&&l->rows[i].room_generation==s->proof->room.room_generation)++logical;
+    if(logical!=1||l->count!=o->logical_pending+1u)return fail(o);
+    o->attached_hero=h;o->attached_ref=ref;o->hero_bound=true;
+    o->frame.current_camera_bounds=tick_camera;o->frame.observe_body_phase=observe_tick_phase;
+    /* Explicit diagnostic positive dt operand for single original method
+     * call; not claim original Context clock/whole source world Tick. */
+    o->scoped_tick_dt=1.0f/60.0f;
+    progress(o,181,ref.object,NULL);return true;
+}
+bool marvel_stage01_class_collision_tick_with_hero(void*u,MarvelStage01ClassLocalScope*s,MarvelStage01ClassHeroSession*h)
+{
+    MarvelStage01ClassCollisionSession*o=u;progress(o,190,NULL,NULL);
+    MarvelSourceCollisionBodyRef ref;
+    if(!o||!o->hero_bound||o->hero_tick_complete||o->tick_visits||o->attached_hero!=h||!actual_hero(o,s,h,&ref)||!same_ref(ref,o->attached_ref))return fail(o);
+    MarvelSourceCollisionCache*c=&o->bodies.cache;Vec3 prior=ref.object->pos;
+    if(!marvel_source_collision_frame_tick(&s->common->common,s->proof->room.scene,s->proof->room.room_generation,o->scoped_tick_dt,&o->frame))return fail(o);
+    progress(o,191,ref.object,NULL);
+    if(c->reset_visits!=1||c->update_visits!=2||ref_count(&c->active,ref)||ref_count(&c->need_test,ref)||
+       !actual_hero(o,s,h,&ref)||!same_ref(ref,o->attached_ref)||ref.object->pos.x!=prior.x||ref.object->pos.y!=prior.y||ref.object->pos.z!=prior.z||
+       o->logical.cache.reset_visits!=1||o->logical.cache.update_visits||c->body_collision_tests!=o->stats.tests||c->body_collision_count!=o->stats.contacts)return fail(o);
+    o->tick_active=c->active.count;o->tick_need_test=c->need_test.count;o->tick_body_pending=c->invalidated.count;o->tick_logical_pending=o->logical.cache.invalidated.count;
+    ++o->tick_visits;o->hero_tick_complete=true;progress(o,192,ref.object,NULL);return true;
 }

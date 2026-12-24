@@ -102,7 +102,12 @@ bool marvel_level01_product_texture_visit(void*u,MarvelStage01RoomOwner*p,size_t
         if(!x->init.complete||x->reset.reset||c.collision_invalidation_disabled||
            x->init.init_registry_generation>=o->draw->source_registry->generation)return false;
         /* Actual source SetScene registry refresh is a prior required
-         * source router operation, verified by current() and visit owner. */
+         * source router operation, verified by current() and visit owner.
+         * Base GameObject2d.Reset writes source Active/position BEFORE
+         * logical collision invalidation, then derived color Reset. */
+        x->reset=(MarvelLevel01TextureResetRow){.source=a,.source_ordinal=i,.stage_sprite=n,.registry_generation=o->draw->source_registry->generation,
+            .position={a->common.x,a->common.y,a->common.z},.active=a->common.starts_active,.has_focus=true};
+        st->spriteOff[n]=!x->reset.active;
 #ifdef TMNX_MARVEL_BASIC_SOURCE_INVALIDATION
         MarvelSourceGameObjectCollisionCache*cache=o->draw->source_common->common.gameobject_collision_cache;
         if(!cache||cache->registry!=o->draw->source_registry||cache->scene!=p->scene||
@@ -114,9 +119,8 @@ bool marvel_level01_product_texture_visit(void*u,MarvelStage01RoomOwner*p,size_t
 #else
         return false;
 #endif
-        x->reset=(MarvelLevel01TextureResetRow){.source=a,.source_ordinal=i,.stage_sprite=n,.registry_generation=o->draw->source_registry->generation,
-            .position={a->common.x,a->common.y,a->common.z},.active=a->common.starts_active,.has_focus=true,.collision_invalidated=true,.reset=true};
-        memcpy(x->reset.color,a->texture.rgba,4);st->spriteOff[n]=!x->reset.active;st->spriteAlpha[n]=NULL;o->resets++;break;
+        x->reset.collision_invalidated=true;
+        memcpy(x->reset.color,a->texture.rgba,4);st->spriteAlpha[n]=NULL;x->reset.reset=true;o->resets++;break;
     }
     case MARVEL_BASIC_SOURCE_POSTRESET:
         if(!x->reset.reset||x->postreset)return false;x->postreset=true;o->postresets++;break; /* original inherited empty */

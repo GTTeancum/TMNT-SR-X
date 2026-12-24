@@ -3,6 +3,7 @@
 #include "marvel_particle_project_native.h"
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 int main(int argc,char**argv){
  assert(argc>=2);
@@ -19,6 +20,12 @@ int main(int argc,char**argv){
     (int)r->start.size,r->start.data?(const char*)r->start.data:"",
     (int)r->idle.size,r->idle.data?(const char*)r->idle.data:"",
     (int)r->end.size,r->end.data?(const char*)r->end.data:"");
+  }
+  for(size_t j=0;j<p.field_count;j++){
+   const MarvelParticleProjectField*f=p.fields+j;
+   if(strcmp(f->owner,"ParticlePattern"))continue;
+   if((!strcmp(f->name,"DisappearAtTarget")||!strcmp(f->name,"EndHoldLastFrame")||!strcmp(f->name,"IdleHoldLastFrame")||!strcmp(f->name,"SpawnEmitterOnStartClusterID"))&&f->value.i!=0)printf(" nonneutral %s [%zu] %d\n",f->name,f->ordinal,f->value.i);
+   if(((!strcmp(f->name,"StartScale")||!strcmp(f->name,"EndScale"))&&f->value.f[0]!=1.0f)||((!strcmp(f->name,"ScaleSpeed")||!strcmp(f->name,"StartScaleDelay"))&&f->value.f[0]!=0.0f))printf(" nonneutral %s [%zu] %g\n",f->name,f->ordinal,f->value.f[0]);
   }
   marvel_particle_native_project_free(&p);assert(!marvel_particle_native_project_read((MarvelCookedBytes){b,(size_t)n-1},&p));free(b);
  }

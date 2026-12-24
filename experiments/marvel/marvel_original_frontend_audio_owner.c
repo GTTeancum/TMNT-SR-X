@@ -189,6 +189,7 @@ static bool music_play(MarvelOriginalFrontendAudio*a,MarvelCookedBytes name,bool
     MarvelOriginalScopedMusic*old=a->current_music;
     if(old&&resume&&marvel_original_scoped_music_same_request(old,name))
         return marvel_original_scoped_music_start_channel(old,a->catalog,a->mix,&a->music_ops,name,loop,resume,old->channel);
+    if(!a->ops->before_source_music||!a->ops->after_source_music)return false; /* actual source occurrence mandatory */
     /* Source PlayMusic stops old logical current song before new start.
      * Preserve native physical old release queue at its original address,
      * and allocate second stable voice only while old release remains. */

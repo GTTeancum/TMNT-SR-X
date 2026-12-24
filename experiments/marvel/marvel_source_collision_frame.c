@@ -8,6 +8,7 @@ static bool visit(MarvelStage01CommonRuntime*r,Scene*s,const MarvelSourceCollisi
     MarvelSourceCollisionCache*c=r->collision_cache;
     for(size_t i=0;i<c->active.count;i++){
         const MarvelSourceCollisionBodyRef ref=c->active.rows[i];MarvelSourceCollisionBodyState state;
+        if(o->observe_body_phase)o->observe_body_phase(o->ctx,phase,&ref);
         if(!marvel_source_collision_cache_read(c,&ref,&state))return false;
         MarvelStage01CommonRuntimeActor*actor=marvel_stage01_common_runtime_collision_actor(r,&ref);
         if(!actor){

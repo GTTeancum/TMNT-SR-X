@@ -8,7 +8,7 @@ import argparse,concurrent.futures,os,subprocess
 def main():
  a=argparse.ArgumentParser()
  a.add_argument('--source-root',required=True);a.add_argument('--stage',required=True);a.add_argument('--objects',required=True);a.add_argument('--output',required=True)
- a.add_argument('--mvis-sha',required=True);a.add_argument('--mart-sha',required=True);a.add_argument('--joint',action='store_true');a.add_argument('--audio-catalog-sha');a.add_argument('--joint-draw',action='store_true');a.add_argument('--joint-expanded',choices=['102','187']);a.add_argument('--wave17',action='store_true');a.add_argument('--wave17-enemy-postreset',action='store_true');a.add_argument('--shared-master',action='store_true');a.add_argument('--boss',action='store_true');a.add_argument('--camera',action='store_true');a.add_argument('--camera-hero',action='store_true');a.add_argument('--remaining',action='store_true');a.add_argument('--dumpster',action='store_true');a.add_argument('--full-room',action='store_true');a.add_argument('--full-postreset',action='store_true');a.add_argument('--full-visibility',action='store_true');a.add_argument('--full-hero',action='store_true');a.add_argument('--full-collision-reset',action='store_true');a.add_argument('--full-room-draw',action='store_true');a.add_argument('--product-shell-compile',action='store_true');a.add_argument('--camera-draw',action='store_true');a.add_argument('--all-enemy-postreset',action='store_true')
+ a.add_argument('--mvis-sha',required=True);a.add_argument('--mart-sha',required=True);a.add_argument('--joint',action='store_true');a.add_argument('--audio-catalog-sha');a.add_argument('--joint-draw',action='store_true');a.add_argument('--joint-expanded',choices=['102','187']);a.add_argument('--wave17',action='store_true');a.add_argument('--wave17-enemy-postreset',action='store_true');a.add_argument('--shared-master',action='store_true');a.add_argument('--boss',action='store_true');a.add_argument('--camera',action='store_true');a.add_argument('--camera-hero',action='store_true');a.add_argument('--remaining',action='store_true');a.add_argument('--dumpster',action='store_true');a.add_argument('--full-room',action='store_true');a.add_argument('--full-postreset',action='store_true');a.add_argument('--full-visibility',action='store_true');a.add_argument('--full-hero',action='store_true');a.add_argument('--full-collision-reset',action='store_true');a.add_argument('--full-hero-collision',action='store_true');a.add_argument('--full-room-draw',action='store_true');a.add_argument('--product-shell-compile',action='store_true');a.add_argument('--camera-draw',action='store_true');a.add_argument('--all-enemy-postreset',action='store_true')
  p=a.parse_args()
  root=Path(p.source_root);s=Path(p.stage);obj=Path(p.objects);out=Path(p.output);x=root/'xbox';n=Path(os.environ['NXDK_DIR']);exp=root/'experiments/marvel/owned-load-local';prod=s/'experiments/marvel'
  flags=['-std=gnu11','-ffunction-sections','-fdata-sections','-fno-fast-math','-O1','-D__3DS__','-DTMNX_XBOX','-DTMNX_LOCAL_COOP','-DZ_SOLO','-Werror=implicit-function-declaration'] 
@@ -57,8 +57,11 @@ def main():
   if not p.full_visibility:raise ValueError('full hero requires actual full source class/visibility scope')
   flags+=['-DMARVEL_JOINT_FULL_HERO_BUILD','-DMARVEL_JOINT_CAMERA_HERO_BUILD','-DMARVEL_JOINT_HERO_PEER_BUILD']
  if p.full_collision_reset:
-  if not p.full_visibility or p.full_hero:raise ValueError('full original collision reset requires independent full source visibility/no selected hero')
+  if not p.full_visibility or (p.full_hero and not p.full_hero_collision):raise ValueError('full original collision Reset requires actual full visibility; use explicit combined mode for attached source hero')
   flags+=['-DMARVEL_JOINT_FULL_COLLISION_BUILD','-DTMNX_MARVEL_BASIC_SOURCE_INVALIDATION']
+ if p.full_hero_collision:
+  if not p.full_hero or not p.full_collision_reset:raise ValueError('combined hero collision requires real full hero and full collision reset modes')
+  flags+=['-DMARVEL_JOINT_FULL_HERO_COLLISION_BUILD']
  if p.full_room_draw:
   if not p.full_hero:raise ValueError('full raw native draw requires actual full room and source Hero attachment')
   flags+=['-DMARVEL_JOINT_FULL_DRAW_BUILD','-DMARVEL_JOINT_BOSS_DRAW_BUILD','-DMARVEL_JOINT_FULL_CHARACTER_DRAW_BUILD']

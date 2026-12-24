@@ -2,6 +2,7 @@
 #define MARVEL_PRODUCT_CHARACTER_SETUP_H
 #include "marvel_character_palette_owner.h"
 #include "marvel_original_global_pool_runtime.h"
+#include "marvel_product_frontend_content_owner.h"
 enum {MARVEL_CHARACTER_SOURCE_ANIM_IDS=22};
 typedef struct MarvelProductCharacterBinding {
     const MarvelCookedRoleField *typed_id;
@@ -13,6 +14,7 @@ typedef struct MarvelProductCharacterRow {
     const MarvelStage01CharacterInfo *character;
     const MarvelCharacterPaletteSourceRow *animator;
     const AnimSet *native_metadata;
+    const MarvelRetainedAnimAsset *native_asset;
     uint64_t rank_character_id;
     const MarvelCookedRoleField *rank_palette;
     MarvelProductCharacterBinding animation[MARVEL_CHARACTER_SOURCE_ANIM_IDS];
@@ -53,6 +55,7 @@ typedef struct MarvelProductCharacterSetup {
     const MarvelProductCharacterSetupOps *ops;
     const MarvelSourceCharacterCatalog *catalog;
     MarvelCharacterPaletteOwner *palettes;
+    MarvelProductFrontendContentOwner *content;
     MarvelOriginalGlobalPoolRuntime *global;
     MarvelProductCharacterRow rows[15];
     uint64_t generation,*serial;
@@ -61,7 +64,7 @@ typedef struct MarvelProductCharacterSetup {
     bool prepared,started,complete,failed;
 } MarvelProductCharacterSetup;
 bool marvel_product_character_setup_prepare(MarvelProductCharacterSetup*,const MarvelProductCharacterSetupOps*,
-    const MarvelSourceCharacterCatalog*,MarvelCharacterPaletteOwner*,MarvelOriginalGlobalPoolRuntime*,uint64_t generation,unsigned source_max_players,uint64_t*);
+    const MarvelSourceCharacterCatalog*,MarvelCharacterPaletteOwner*,MarvelProductFrontendContentOwner*,MarvelOriginalGlobalPoolRuntime*,uint64_t generation,unsigned source_max_players,uint64_t*);
 bool marvel_product_character_setup_run(MarvelProductCharacterSetup*);
 bool marvel_product_character_setup_still_live(const MarvelProductCharacterSetup*);
 #endif

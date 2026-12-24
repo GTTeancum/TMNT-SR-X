@@ -107,7 +107,12 @@ bool marvel_level01_class_character_draw_row(const MarvelStage01ClassLocalScope*
        !marvel_stage01_common_runtime_read_render_priority(r,c,&priority,&overridden)||
        (priority.size&&!eq(priority,state.effective_priority))||(state.animator_visible_rendered&&!n->visible))return false;
     mark(progress,9);const char*layer=NULL;int i=exact_priority(stage,state.effective_priority,&layer);
-    if(i<0||stage->priorities[i].background)return false;
+    /* Original source BackgroundVFX is a genuine normal upright
+     * Character priority (Garbage240 and CosmicCube357). Orientation
+     * alone chooses the normal vs flat renderer; source background
+     * priority only suppresses Y-depth variation. Native stage source
+     * priority key already preserves exact background layer/tie order. */
+    if(i<0)return false;
     mark(progress,10);if(!state.layer_eligible)return true;
     if(!state.other_passes_empty||c->hasEquip
 #ifndef MARVEL_JOINT_FULL_CHARACTER_DRAW_BUILD

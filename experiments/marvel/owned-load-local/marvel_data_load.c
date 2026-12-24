@@ -294,7 +294,9 @@ volatile uint32_t marvel_smoke_record[HERO_CLASS_BASE+84u];
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
 #if defined(MARVEL_JOINT_CAMERA_DRAW_BUILD)||defined(MARVEL_JOINT_FULL_POSTRESET_BUILD)
 #ifdef MARVEL_FULL_LAYER_VISIBILITY_BUILD
-#ifdef MARVEL_JOINT_FULL_COLLISION_BUILD
+#ifdef MARVEL_JOINT_FULL_HERO_COLLISION_BUILD
+volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+210u];
+#elif defined(MARVEL_JOINT_FULL_COLLISION_BUILD)
 volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+196u];
 #elif defined(MARVEL_JOINT_FULL_DRAW_BUILD)
 volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+188u];
@@ -744,11 +746,21 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
 #endif
 #ifdef MARVEL_JOINT_FULL_COLLISION_BUILD
     collision_session.progress=&detail[188];
-    if(!marvel_stage01_class_collision_configure(&collision_session,joint_room,&combined_serial)){detail[1]=2;return false;}
+    if(!marvel_stage01_class_collision_configure(&collision_session,joint_room,
+#ifdef MARVEL_JOINT_FULL_HERO_COLLISION_BUILD
+           remaining_characters->inputs.serial
+#else
+           &combined_serial
+#endif
+       )){detail[1]=2;return false;}
     joint_camera->joint.collision_ctx=&collision_session;
     joint_camera->joint.prepare_actual_collision=marvel_stage01_class_collision_prepare;
     joint_camera->joint.finish_actual_collision=marvel_stage01_class_collision_finish;
     joint_camera->joint.record_actual_texture_invalidation=marvel_stage01_class_collision_texture;
+#ifdef MARVEL_JOINT_FULL_HERO_COLLISION_BUILD
+    joint_camera->joint.bind_actual_attached_hero_collision=marvel_stage01_class_collision_bind_attached_hero;
+    joint_camera->joint.tick_actual_collision_with_hero=marvel_stage01_class_collision_tick_with_hero;
+#endif
 #endif
 #endif
 #endif
@@ -932,7 +944,16 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     record[187]=collision_session.diagnostic_kind;
 #endif
 #ifdef MARVEL_JOINT_FULL_HERO_BUILD
+    #ifdef MARVEL_JOINT_FULL_HERO_COLLISION_BUILD
+    record[196]=c->joint_hero_attached;record[197]=c->hero_initialized;record[198]=c->hero_posttick_visits;
+    record[199]=collision_session.hero_bound;record[200]=collision_session.hero_tick_complete;record[201]=(uint32_t)collision_session.tick_visits;
+    record[202]=collision_session.tick_active;record[203]=collision_session.tick_need_test;record[204]=collision_session.tick_body_pending;
+    record[205]=collision_session.tick_logical_pending;record[206]=float_word(collision_session.scoped_tick_dt);
+    record[207]=collision_session.attached_ref.object!=NULL;
+    record[208]=collision_session.reset_stats.tests;record[209]=collision_session.reset_stats.contacts;
+#else
     record[165]=c->joint_hero_attached;record[166]=c->hero_initialized;record[167]=c->hero_posttick_visits;
+#endif
 #ifdef MARVEL_JOINT_FULL_DRAW_BUILD
     const MarvelLevel01ActualCameraFrame*f=&c->draw.actual_camera;
     record[168]=f->source_camera;record[169]=f->raw_changed;record[170]=f->hero_compared;record[171]=f->hero_pixels_changed;
@@ -1062,6 +1083,9 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
             c->original_static_texture_invalidations==5&&
 #ifdef MARVEL_JOINT_FULL_COLLISION_BUILD
             collision_session.completed&&
+#ifdef MARVEL_JOINT_FULL_HERO_COLLISION_BUILD
+            collision_session.hero_bound&&collision_session.hero_tick_complete&&collision_session.tick_visits==1&&
+#endif
 #endif
 #ifdef MARVEL_JOINT_FULL_HERO_BUILD
             c->joint_hero_attached&&c->hero_initialized==5&&c->hero_posttick_visits==1&&
