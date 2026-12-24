@@ -119,5 +119,5 @@ bool marvel_stage01_sound_trigger_body_prepare(MarvelStage01SoundTriggerBodyOwne
        !serial||!ctx||!send)return false;
     *o=(MarvelStage01SoundTriggerBodyOwner){.common=c,.registry=r,.domain=d,.serial=serial,.message_ctx=ctx,.send_original_to=send,
         .lifecycle={o,construct,invalidate,cleanup_actual},.source={o,current,owns,state,contact,cleanup,commit,phase,collide},.prepared=true};
-    return marvel_stage01_collision_domain_attach_triggers(d,&o->source);
+    if(!marvel_stage01_collision_domain_attach_triggers(d,&o->source)){o->failed=true;return false;}return true;
 }

@@ -98,7 +98,7 @@ static void reset(SceneObject *o,Scene *s)
     t->body_type=COL_TRIGGER;t->body_mask=COL_PLAYER;t->collide_with_tiles=0;
     MarvelStage01PlainRoleBase*b=&t->original_base;
     b->has_focus=true;b->activate_by_visibility=false;
-    sceneInvalidate(s,o);o->active=o->startActive;
+    sceneInvalidate(s,o);if(s->nativeMembership&&s->nativeMembership->fault){t->failed=true;return;}o->active=o->startActive;
     if(!enabled(t,o->active)){t->failed=true;return;}
     o->flipped=false;b->force_network_sync=false;o->link=NULL;b->link_type=0;b->render_override_count=0;b->hits_processed_count=0;
     b->hand_off_timer=0;b->hand_off_reason=0;
@@ -233,6 +233,12 @@ bool marvel_stage01_bind_sound_scene(MarvelStage01SoundScene *owner,Scene *s,
     }
     if(count!=3)return false;
     *owner=(MarvelStage01SoundScene){.scene=s,.ids=ids,.ops=ops};
-    s->productContactPhase=sound_contact_phase;s->productContactCtx=owner;
+    if(ops->body_lifecycle){
+        /* Actual ordered original body collision owner services these
+         * physical Trigger bodies. Never also install legacy separate
+         * sound overlap loop on a genuine product source frame. */
+        const MarvelStage01SoundBodyLifecycleOps*b=ops->body_lifecycle;
+        if(!b->construct_actual||!b->invalidate_actual||!b->cleanup_actual_links||!s->nativeMembership){owner->failed=true;return false;}
+    }else{s->productContactPhase=sound_contact_phase;s->productContactCtx=owner;}
     return true;
 }

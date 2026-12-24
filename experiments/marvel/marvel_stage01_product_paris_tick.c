@@ -22,7 +22,7 @@ bool marvel_product_paris_tick(MarvelProductParisTick*p,uint64_t outer,float ela
     /* #52 0x0c..0x29: return on either preinitialized branch. */
     if(!initialized)return (initializing?o->finish_init(o->ctx):o->start_init(o->ctx))||fail(p);
     float dt=elapsed<0.05f?elapsed:0.05f,step;
-    if(!o->read_source_frame_step(o->ctx,&step)||!isfinite(step)||step<=0)return fail(p);
+    if(!o->read_source_frame_step(o->ctx,&step)||step!=0.01666666753590107f)return fail(p);
     p->frame_accumulator+=dt;
     if(!isfinite(p->frame_accumulator)||
        !o->visit(o->ctx,MARVEL_PARIS_RENDERER_TICK,outer,0,dt)||

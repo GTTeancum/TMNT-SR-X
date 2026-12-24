@@ -95,7 +95,7 @@ bool marvel_stage01_product_global_data_prepare(MarvelStage01ProductGlobalData*d
     d->energy_per_bar=b.value;d->prepared=true;return true;
 }
 bool marvel_stage01_product_global_menu_load(MarvelStage01ProductGlobalData*d){
-    if(!live(d)||d->menu_source.data||!d->ops->owns_source_visit(d->ops->ctx,MARVEL_GLOBAL_GAMEINFO_INIT)||
+    if(!live(d)||d->menu_source.data||
        !read(d,"Global/MenuSettings",262144,&d->menu_source)||!marvel_cooked_boot_menu_settings(d->menu_source,&d->menu))return fail(d);
     return true;
 }

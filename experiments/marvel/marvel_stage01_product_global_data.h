@@ -87,8 +87,9 @@ typedef struct MarvelStage01ProductGlobalData {
     bool prepared,failed,input_loaded,settings_ready,stage_loaded,characters_loaded,players_ready,save_ready,inventory_complete;
 } MarvelStage01ProductGlobalData;
 /* Exact retained original Engine/Game source from actual global cache.
- * Menu source is separately read at original GameInfo.Init/Settings owner
- * visit, not inferred from default menu template. */
+ * Menu source is separately admitted at the actual original MenuSettings
+ * source LoadContent occurrence, authorized by owns_global_load. GameInfo.Init
+ * is empty and cannot be used as evidence of this load. */
 bool marvel_stage01_product_global_data_prepare(MarvelStage01ProductGlobalData*,const MarvelStage01ProductGlobalDataOps*,
     MarvelStage01ProductGlobalContent*,MarvelCookedBytes engine,MarvelCookedBytes game,uint64_t storage,uint64_t *serial);
 bool marvel_stage01_product_global_menu_load(MarvelStage01ProductGlobalData*);

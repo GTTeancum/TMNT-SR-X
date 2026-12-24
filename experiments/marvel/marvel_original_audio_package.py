@@ -243,6 +243,13 @@ def _plan(graph,pcm,route):
         else:raise ValueError("unsupported layered action event")
         if not direct_single and any(s.get("properties") for s in ss):raise ValueError("unsupported action instrument property")
     if route["source_static_pitch"]!=0:raise ValueError("source bus pitch not yet supported")
+    # Preserve the actual authored enclosing playlist pitch in the
+    # variant's scalar base. Instrument pitch is a semitone property;
+    # nested playback composes pitch ratios (semitone sum). Source
+    # runtime must still own SmartRandom + mapped modulation separately.
+    # Nonzero parent volume is not silently projected by this path.
+    if any(x["volume"] for x in pl):raise ValueError("unsupported enclosing playlist volume")
+    parent_pitch=sum(x["pitch"] for x in pl)
     entries=[]
     for s,w in zip(ordered,weights):
         r=pcm[s["subsound_index"]];g=r["geometry"]
@@ -257,7 +264,7 @@ def _plan(graph,pcm,route):
             end=g["numberOfSamples"]
         if not 0<=first<end<=g["numberOfSamples"]:raise ValueError("source trim extent")
         if loop_kind==2 and not first<=loop_first<end:raise ValueError("source loop range")
-        entries.append((s,r,first,end,w))
+        entries.append((dict(s,pitch=s["pitch"]+parent_pitch),r,first,end,w))
     return {"selection":selection,"loop_kind":loop_kind,"loop_first":loop_first,"timeline_end":timeline_end,
         "automation":automation,"seek_base":seek_base,"seek_amount":seek_amount,"pitch_amount":pitch_amount,"entries":entries}
 
