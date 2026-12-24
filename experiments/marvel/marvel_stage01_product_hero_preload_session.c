@@ -8,9 +8,19 @@ static bool same(MarvelCookedBytes a,MarvelCookedBytes b){return a.data&&a.data=
 static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){return a.size==b.size&&(!a.size||(a.data&&b.data&&!memcmp(a.data,b.data,a.size)));}
 static void mark(MarvelProductHeroPreloadSession*s,uint32_t step,size_t i){if(s&&s->progress){s->progress[0]=step;s->progress[1]=(uint32_t)i;}}
 static bool fail(MarvelProductHeroPreloadSession*s,const char*why){if(s&&!s->failed){s->failed=true;if(s->ops&&s->ops->fault)s->ops->fault(s->ops->ctx,why);}return false;}
+static bool source_manager(const MarvelProductHeroPreloadSession*s)
+{
+ if(!s||!s->data)return false;
+ const MarvelStage01ProductGlobalData*d=s->data;
+ return d->players_ready&&d->players.catalog==&d->catalog&&!d->players.class_empty_only&&!d->players.failed;
+}
 static bool live(const MarvelProductHeroPreloadSession*s)
-{return s&&s->prepared&&!s->failed&&s->ops&&s->data&&s->data->prepared&&!s->data->failed&&s->data->characters_loaded&&s->data->players_ready&&
- s->data->players.catalog==&s->data->catalog&&!s->data->players.class_empty_only&&!s->data->players.failed&&s->data->catalog.count==15&&
+{return s&&s->prepared&&!s->failed&&s->ops&&s->data&&s->data->prepared&&!s->data->failed&&s->data->characters_loaded&&
+ s->data->catalog.count==15&&s->data->catalog.sealed&&!s->data->catalog.failed&&
+ (s->catalog_only?(s->player_manager_attached?(source_manager(s)&&s->assets.players==&s->data->players&&s->runtime.roster.players==&s->data->players):
+    s->binding_player_manager?(source_manager(s)&&s->finished&&(!s->assets.players||s->assets.players==&s->data->players)&&
+       (!s->runtime.roster.players||s->runtime.roster.players==&s->data->players)):
+    (!s->assets.players&&!s->runtime.roster.players)):source_manager(s))&&
  s->frontend&&s->frontend->prepared&&!s->frontend->failed&&s->frontend->generation==s->data->generation&&s->common&&s->common->prepared&&!s->common->failed&&!s->common->class_only&&
  s->common->source_generation==s->data->generation&&s->common->common.animations==s->frontend->master&&s->global&&s->global->prepared&&s->global->source_product_mode&&
  s->global->dictionary.source_generation==s->data->generation&&s->serial==s->data->serial;}
@@ -40,6 +50,11 @@ static bool owns_character(void*u,const MarvelStage01CharacterInfo*c)
  for(size_t i=0;i<15;i++)if(c==s->data->character+i)return s->data->ordered[i]==c&&same(c->source,s->data->character_source[i])&&
     owns_asset(s,bytes(s->data->character_keys[i]),c->source,s->data->generation);
  return false;
+}
+static bool owns_catalog_character(void*u,const MarvelSourceCharacterCatalog*c,const MarvelStage01CharacterInfo*r)
+{
+ MarvelProductHeroPreloadSession*s=u;
+ return s&&c==&s->data->catalog&&owns_character(u,r);
 }
 static size_t ordinal(const MarvelProductHeroPreloadSession*s,const MarvelStage01CharacterInfo*c)
 {if(!s||!c)return 15;for(size_t i=0;i<15;i++)if(s->data->catalog.rows[i]==c)return i;return 15;}
@@ -210,16 +225,18 @@ static bool prepare_rocket(MarvelProductHeroPreloadSession*s)
  s->rocket_bridge=(MarvelNativeHeroRocketBridge){&s->runtime,&s->rocket,s->global};
  return s->ops->attach_actual_rocket_owner&&s->ops->attach_actual_rocket_owner(s->ops->ctx,s->global,&s->rocket);
 }
-bool marvel_product_hero_preload_prepare(MarvelProductHeroPreloadSession*s,const MarvelProductHeroPreloadOps*o,const MarvelSourcePreloadWorker*w,
- MarvelStage01ProductGlobalData*d,MarvelProductFrontendContentOwner*f,MarvelStage01ProductCommonOwner*c,MarvelOriginalGlobalPoolRuntime*g,size_t cap,uint64_t*serial)
+static bool prepare_session(MarvelProductHeroPreloadSession*s,const MarvelProductHeroPreloadOps*o,const MarvelSourcePreloadWorker*w,
+ MarvelStage01ProductGlobalData*d,MarvelProductFrontendContentOwner*f,MarvelStage01ProductCommonOwner*c,MarvelOriginalGlobalPoolRuntime*g,size_t cap,uint64_t*serial,bool catalog_only)
 {
  if(!s||s->prepared||!o||!w||!d||!f||!c||!g||!serial||cap<60||cap>SIZE_MAX/sizeof(MarvelSourceHeroRuntimeEntry)||
-    !d->players_ready||d->players.count||d->players.last_join||!c->pre_context||c->class_only||c->room||c->active||c->common.capacity<cap||
+    !d->characters_loaded||!d->catalog.sealed||d->catalog.count!=15||
+    (!catalog_only&&(!d->players_ready||d->players.count||d->players.last_join))||
+    !c->pre_context||c->class_only||c->room||c->active||c->common.capacity<cap||
     !o->owns_actual_character_worker||!o->read_original_difficulty||!o->read_actual_renderer_size||!o->guid_exists_other_global||!o->attach_actual_rocket_owner||!o->fault)return false;
  volatile uint32_t*progress=s->progress;
  /* Actual worker stack must not hold a 27KB whole session compound
   * literal. Stable caller-owned heap session; initialize in place. */
- memset(s,0,sizeof *s);s->ops=o;s->worker=w;s->data=d;s->frontend=f;s->common=c;s->global=g;s->capacity=cap;s->serial=serial;s->prepared=true;s->progress=progress;
+ memset(s,0,sizeof *s);s->ops=o;s->worker=w;s->data=d;s->frontend=f;s->common=c;s->global=g;s->capacity=cap;s->serial=serial;s->prepared=true;s->progress=progress;s->catalog_only=catalog_only;
  mark(s,1,0);
  if(!worker(s)||!marvel_stage01_product_global_owns_catalog(d,&d->catalog)||!same(c->pre_engine,d->engine_source)||!same(c->pre_game,d->game_source)||
     !marvel_attack_fx_runtime_attack_owner(c->common.fx)||!c->common.particles||g->hero_ctx||!begin_global(s))return fail(s,"original CharacterManager worker/global source");
@@ -229,15 +246,17 @@ bool marvel_product_hero_preload_prepare(MarvelProductHeroPreloadSession*s,const
   * still invokes the real cached object Init/Reset at actual reached visit. */
  ok=read_global(s,bytes("Menu\\Project\\GrabReaction"),65536,&raw)&&marvel_grab_menu_runtime_load(&s->grab,bytes("Menu\\Project\\GrabReaction"),raw,d->generation);
  if(ok){s->body_source=(MarvelStage01BodyOwnerSourceOps){.ctx=s,.owns_template=owns_template,.owns_asset=owns_asset,.owns_paged_body_asset=owns_paged,
-    .owns_class_resources=owns_class_resources,.owns_reached_draw=owns_draw};
-   ok=marvel_stage01_body_owner_prepare_paged(&s->assets,&d->players,f->master,c->common.fx,&s->grab,&s->body_source,serial);}
+    .owns_class_resources=owns_class_resources,.owns_reached_draw=owns_draw,.owns_catalog=owns_catalog,.owns_character=owns_catalog_character};
+   ok=(catalog_only?marvel_stage01_body_owner_prepare_catalog_paged(&s->assets,&d->catalog,f->master,c->common.fx,&s->grab,&s->body_source,serial):
+                  marvel_stage01_body_owner_prepare_paged(&s->assets,&d->players,f->master,c->common.fx,&s->grab,&s->body_source,serial));}
  mark(s,3,0);
  if(ok){s->body_rows=calloc(cap,sizeof *s->body_rows);s->runtime_rows=calloc(cap,sizeof *s->runtime_rows);s->pool_rows=calloc(cap,sizeof *s->pool_rows);
    ok=s->body_rows&&s->runtime_rows&&s->pool_rows;}
  if(ok){s->bodies=(MarvelStage01NativeBodyOwner){.allocations=s->body_rows,.capacity=cap,.allocation_serial=serial,.diagnostic_progress=progress?progress+2:NULL};
    s->runtime_hooks=(MarvelSourceHeroRuntimeHooks){.ctx=s,.read_pool_count=pool_count,.read_precontext_difficulty=difficulty,.guid_exists_elsewhere=guid_peer,.fault=body_fault,
        .exact_subclass={.ctx=s,.add_original_rocket_pool=rocket_add,.owns_original_rocket_pool=rocket_owns,.read_original_renderer_size=renderer_size}};
-   ok=marvel_source_hero_runtime_prepare(&s->runtime,c,&s->bodies,NULL,&d->players,&s->runtime_hooks,s->runtime_rows,cap,serial)&&
+   ok=(catalog_only?marvel_source_hero_runtime_prepare_catalog(&s->runtime,c,&s->bodies,&d->catalog,s,owns_catalog,&s->runtime_hooks,s->runtime_rows,cap,serial):
+      marvel_source_hero_runtime_prepare(&s->runtime,c,&s->bodies,NULL,&d->players,&s->runtime_hooks,s->runtime_rows,cap,serial))&&
       marvel_source_hero_pool_prepare(&s->pools,&s->runtime,&s->assets,s->template_rows,15,s->pool_rows,cap,s,thread)&&
       marvel_source_hero_pool_bind_global(&s->pools,g,serial);}
  mark(s,4,0);if(ok)ok=prepare_rocket(s);
@@ -254,10 +273,18 @@ bool marvel_product_hero_preload_prepare(MarvelProductHeroPreloadSession*s,const
  if(!end_global(s))ok=false;
  if(!ok)return fail(s,"actual original detached Player preload prerequisites");mark(s,6,0);return true;
 }
+bool marvel_product_hero_preload_prepare(MarvelProductHeroPreloadSession*s,const MarvelProductHeroPreloadOps*o,const MarvelSourcePreloadWorker*w,
+ MarvelStage01ProductGlobalData*d,MarvelProductFrontendContentOwner*f,MarvelStage01ProductCommonOwner*c,MarvelOriginalGlobalPoolRuntime*g,size_t cap,uint64_t*serial)
+{return prepare_session(s,o,w,d,f,c,g,cap,serial,false);}
+bool marvel_product_hero_preload_prepare_catalog(MarvelProductHeroPreloadSession*s,const MarvelProductHeroPreloadOps*o,const MarvelSourcePreloadWorker*w,
+ MarvelStage01ProductGlobalData*d,MarvelProductFrontendContentOwner*f,MarvelStage01ProductCommonOwner*c,MarvelOriginalGlobalPoolRuntime*g,size_t cap,uint64_t*serial)
+{return prepare_session(s,o,w,d,f,c,g,cap,serial,true);}
 static bool readback(MarvelProductHeroPreloadSession*s,MarvelProductHeroPreloadReceipt*out,bool recheck_setup)
 {
  if(!live(s)||!out||!s->setup.complete||s->bridge.completed!=15||s->setup.pools!=15||s->setup.initialized!=15||
-    !s->rocket.prepared||s->common->active||s->data->players.count||s->data->players.last_join||(recheck_setup&&!marvel_product_character_setup_still_live(&s->setup)))return false;
+    !s->rocket.prepared||s->common->active||
+    (s->catalog_only?(s->player_manager_attached||s->assets.players||s->runtime.roster.players):(s->data->players.count||s->data->players.last_join))||
+    (recheck_setup&&!marvel_product_character_setup_still_live(&s->setup)))return false;
  MarvelProductHeroPreloadReceipt r={.metadata_classes=s->setup.initialized,.source_generation=s->data->generation,.worker_id=s->worker->id,.source_content_bytes=s->data->content->source_bytes};
  if(!marvel_original_global_pool_runtime_begin(s->global))return false;bool ok=true;
  for(size_t i=0;i<15&&ok;i++){
@@ -304,4 +331,31 @@ bool marvel_product_hero_preload_run(MarvelProductHeroPreloadSession*s,MarvelPro
  return marvel_product_hero_preload_finish_actual_setup(s,out);
 }
 bool marvel_product_hero_preload_still_live(MarvelProductHeroPreloadSession*s,MarvelProductHeroPreloadReceipt*out)
-{return s&&s->finished&&s->receipt.completed&&readback(s,out,true);}
+{
+ if(!live(s)||!out||!s->finished||!s->receipt.completed)return false;
+ if(!s->player_manager_attached)return readback(s,out,true);
+ /* The original preloaded bit is a historical completed worker receipt.
+  * After legitimate source Manager bind some real persistent pool members
+  * may already be active; verify the currently retained exact source
+  * catalog/setup/native pool ownership, not old disposed flags. */
+ if(!s->catalog_only||s->receipt.body_count!=60||s->receipt.template_count!=15||
+    !marvel_product_character_setup_still_live(&s->setup))return false;
+ *out=s->receipt;return true;
+}
+bool marvel_product_hero_preload_attach_player_manager(MarvelProductHeroPreloadSession*s,MarvelSourcePlayerManager*m,void*u,
+ bool(*owns)(void*,const MarvelStage01BodyOwner*,const MarvelSourcePlayerManager*))
+{
+ if(!live(s)||!s->catalog_only||s->player_manager_attached||s->binding_player_manager||!s->finished||!s->receipt.completed||
+    s->receipt.body_count!=60||!s->worker||!SDL_AtomicGet((SDL_atomic_t*)&s->worker->finished)||
+    !source_manager(s)||m!=&s->data->players||!owns||!s->common->pre_context||s->pools.publish_batch||s->pools.qualified_pool||
+    !marvel_source_hero_runtime_accepts_player_manager(&s->runtime,m))return false;
+ /* Asset owner authenticates original ctor and same complete 15 slots,
+  * no active body resource batches. Update runtime only after asset bind
+  * success; all actual BodyPlan/FirstLiveOps storage stays stable. */
+ s->binding_player_manager=true;
+ bool ok=marvel_stage01_body_owner_attach_player_manager(&s->assets,m,u,owns)&&
+    marvel_source_hero_runtime_attach_player_manager(&s->runtime,m);
+ s->binding_player_manager=false;
+ if(!ok)return fail(s,"actual PlayerManager catalog binding");
+ s->player_manager_attached=true;return live(s);
+}

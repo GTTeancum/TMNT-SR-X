@@ -11,12 +11,16 @@ typedef struct MarvelStage01ProductCameraBaseSource {
     /* Actual retained Scene2d process ForcedSpawnPos field; original first
      * Stage01 expects zero, but never infer from authored marker/default. */
     bool (*read_forced_spawn_position)(void*,const MarvelStage01RoomOwner*,Vec3*);
+    /* Original actual same retained Target List.Clear, immediately after
+     * GameObject2d.Reset. Required for each repeat. Callback must retain
+     * real pooled physical allocation authority through previous Unspawn. */
+    bool (*clear_original_targets)(void*,const MarvelStage01RoomOwner*,CameraObject*,uint64_t prior_reset_generation);
 } MarvelStage01ProductCameraBaseSource;
 typedef struct MarvelStage01ProductCameraBase {
     MarvelStage01ProductCameraOwner *owner;
     MarvelStage01ProductCommonOwner *common;
     const MarvelStage01ProductCameraBaseSource *source;
-    uint64_t *serial,reset_generation,source_generation;
+    uint64_t *serial,reset_generation,source_generation,reset_visits;
     Vec3 forced_spawn_position,previous_position,dest_position,speed;
     float dest_follow_x,dest_follow_y,current_follow_x,current_follow_y,follow_speed_x,follow_speed_y;
     float group_x,group_y,follow_adjust_timer,min_speed,max_speed,accel,follow_max,follow_accel,follow_adjust_delay;

@@ -58,6 +58,48 @@ bool marvel_stage01_product_camera_targets_prepare(MarvelStage01ProductCameraTar
        .camera_id=r->camera_id,.room_generation=r->room_generation,.reset_generation=state.actual_reset_generation,.rows=rows,.capacity=cap,.prepared=true};
     return current(t,&state)||fail(t);
 }
+bool marvel_stage01_product_camera_targets_clear_for_reset(MarvelStage01ProductCameraTargets*t,const MarvelStage01RoomOwner*r,CameraObject*a,uint64_t prior)
+{
+ MarvelCommonContext context;const MarvelStage01SourceRegistryRow*row=NULL;SceneObject*camera=NULL;
+ if(!t||!t->prepared||t->failed||!r||r!=t->room||r->failed||a!=t->camera||r->camera!=a||
+    r->camera_id!=t->camera_id||r->room_generation!=t->room_generation||!prior||prior!=t->reset_generation||
+    t->cleared_for_generation||t->reset_clear_visits==UINT64_MAX||!a->productResetRunning||
+    !marvel_stage01_product_common_read_context(t->common,&context)||context.active_scene!=r->scene||
+    context.room_generation!=r->room_generation||!marvel_scene_identity_resolve(&r->identities,t->camera_id,&camera)||camera!=&a->obj||
+    !marvel_stage01_source_registry_find_body(t->registry,camera,&row)||!row||row->member_id!=t->camera_id||
+    !t->source->owns_players(t->source->ctx,r,t->players)||t->count>t->capacity)return fail(t);
+ for(size_t i=0;i<t->count;i++){
+    const MarvelClassCameraTarget*v=t->rows+i;MarvelStage01DetachedBody*b=v->body,*actual=NULL;
+    if(!b||!v->member||!v->incarnation||v->allocation!=b->allocation_generation||
+       !marvel_stage01_native_materialized_body(b->owner,&b->player,&actual)||actual!=b||
+       b->phase!=MARVEL_NATIVE_BODY_READY)return fail(t);
+    uint64_t life=0;SceneObject*member=NULL;
+    bool present=sceneNativeMembershipRead(r->scene->nativeMembership,r->scene,&b->player.c.obj,&life);
+    if(present){
+        if(!target(t,v))return fail(t); /* genuine still-source-member */
+    }else{
+        /* Original GameObjectLayer.Reset can unspawn non-saveable pooled
+         * Player before Camera.Reset. List still retains real object ref,
+         * not old native incarnation authority. Verify true disposed
+         * persistent physical allocation and retired old lifetime. */
+        if(r->scene->nativeMembership->fault||b->player.c.scene||!b->player.c.obj.pooled||!b->player.c.obj.disposed||
+           b->player.c.obj.active||b->player.c.obj.index!=-1||
+           marvel_scene_identity_resolve(&r->identities,v->member,&member))return fail(t);
+    }
+ }
+ t->last_cleared_targets=t->count;memset(t->rows,0,t->count*sizeof*t->rows);t->count=0;
+ t->cleared_for_generation=prior;++t->reset_clear_visits;return true;
+}
+bool marvel_stage01_product_camera_targets_rebind_after_reset(MarvelStage01ProductCameraTargets*t,const MarvelStage01RoomOwner*r,CameraObject*a,uint64_t prior)
+{
+ MarvelClassCameraState state;
+ if(!t||!t->prepared||t->failed||r!=t->room||a!=t->camera||!prior||t->cleared_for_generation!=prior||
+    t->reset_generation!=prior||t->count||!cameraObjectProductResetReady(a,r->scene)||
+    !t->source->read_camera(t->source->ctx,r,a,&state)||state.actual_reset_generation<=prior)return fail(t);
+ for(size_t i=0;i<t->capacity;i++)if(t->rows[i].body||t->rows[i].member||t->rows[i].allocation||t->rows[i].incarnation)return fail(t);
+ t->reset_generation=state.actual_reset_generation;t->cleared_for_generation=0;
+ return current(t,&state)||fail(t);
+}
 static bool force_update(MarvelStage01ProductCameraTargets*t,MarvelClassCameraState*state)
 {
     if(t->force_update_visits==SIZE_MAX)return false;

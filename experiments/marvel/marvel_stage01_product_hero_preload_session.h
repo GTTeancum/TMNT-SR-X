@@ -72,7 +72,7 @@ typedef struct MarvelProductHeroPreloadSession {
  MarvelNativeHeroCharacterRecord records[MARVEL_SOURCE_HERO_PRELOAD_CLASSES];
  MarvelNativeHeroTemplateRecord templates[MARVEL_SOURCE_HERO_PRELOAD_CLASSES];
  size_t capacity;uint64_t *serial;
- bool prepared,running,finished,failed,content_scope,old_global;
+ bool prepared,running,finished,failed,content_scope,old_global,catalog_only,player_manager_attached,binding_player_manager;
  volatile uint32_t *progress; /* optional stage/class/allocation/source-native substep */
  MarvelProductHeroPreloadReceipt receipt;
 } MarvelProductHeroPreloadSession;
@@ -83,6 +83,15 @@ typedef struct MarvelProductHeroPreloadSession {
 bool marvel_product_hero_preload_prepare(MarvelProductHeroPreloadSession*,const MarvelProductHeroPreloadOps*,
     const MarvelSourcePreloadWorker*,MarvelStage01ProductGlobalData*,MarvelProductFrontendContentOwner*,
     MarvelStage01ProductCommonOwner*,MarvelOriginalGlobalPoolRuntime*,size_t capacity,uint64_t*);
+/* Real normal original source CharacterManager.Setup: independent
+ * canonical CharacterInfo, no PlayerManager prerequisite or early ctor. */
+bool marvel_product_hero_preload_prepare_catalog(MarvelProductHeroPreloadSession*,const MarvelProductHeroPreloadOps*,
+    const MarvelSourcePreloadWorker*,MarvelStage01ProductGlobalData*,MarvelProductFrontendContentOwner*,
+    MarvelStage01ProductCommonOwner*,MarvelOriginalGlobalPoolRuntime*,size_t capacity,uint64_t*);
+/* Actual later source PlayerManager catalog binding/empty constructor
+ * proof, before its first genuine AddPlayer. No source body reinit. */
+bool marvel_product_hero_preload_attach_player_manager(MarvelProductHeroPreloadSession*,MarvelSourcePlayerManager*,void*,
+ bool(*owns_actual_constructor)(void*,const MarvelStage01BodyOwner*,const MarvelSourcePlayerManager*));
 bool marvel_product_hero_preload_run(MarvelProductHeroPreloadSession*,MarvelProductHeroPreloadReceipt*);
 /* Actual production preload leaf already invoked original Setup once. */
 bool marvel_product_hero_preload_finish_actual_setup(MarvelProductHeroPreloadSession*,MarvelProductHeroPreloadReceipt*);

@@ -26,4 +26,10 @@ typedef struct MarvelStage01RepeatRegistry {
  * transaction with genuine current source actors; no production promotion. */
 bool marvel_stage01_repeat_registry_rebind(MarvelStage01RepeatRegistry*,MarvelStage01SourceRegistry*,
     MarvelStage01SourceRegistryRow*,size_t,const MarvelStage01RepeatRegistryOps*);
+/* Direct same-scene source SetScene proof for actual authored rows.
+ * Source registry ClearAll/append performs actual dictionary mutation;
+ * exact unchanged physical native Scene owner and mutable fields survive.
+ * These callbacks do not insert a second native member. */
+bool marvel_stage01_repeat_registry_authored_set_same_scene(const MarvelStage01RepeatRegistry*,MarvelStage01SourceRegistry*,const MarvelStage01SourceRegistryRow*);
+bool marvel_stage01_repeat_registry_authored_owns_set_scene(const MarvelStage01RepeatRegistry*,const MarvelStage01SourceRegistry*,const MarvelStage01SourceRegistryRow*);
 #endif

@@ -33,7 +33,7 @@ typedef struct {
     MarvelStage01RoomOwner *room;
     MarvelStage01SourceRegistry *registry;
     const struct MarvelStage01ClassLocalScope *class_scope;
-    uint64_t registry_generation;size_t registry_visits;
+    uint64_t registry_generation;size_t registry_visits,registry_clears;
     MarvelLevel01ProductOverlayOps ops;
     MarvelLevel01ProductOverlay items[2]; /* native background,foreground; source inserted order inverse */
     size_t inserted;

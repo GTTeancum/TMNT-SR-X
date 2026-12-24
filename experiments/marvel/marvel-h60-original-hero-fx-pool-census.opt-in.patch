@@ -1,0 +1,73 @@
+diff -ur a/experiments/marvel/marvel_stage01_all_hero_worker_preflight.c b/experiments/marvel/marvel_stage01_all_hero_worker_preflight.c
+--- a/experiments/marvel/marvel_stage01_all_hero_worker_preflight.c	2026-12-23 23:27:07.590611359 -0500
++++ b/experiments/marvel/marvel_stage01_all_hero_worker_preflight.c	2026-12-23 23:27:07.618661237 -0500
+@@ -209,6 +209,43 @@
+  s->worker_entered=true;return true;}
+ static bool owns_worker(void*u,const MarvelSourcePreloadWorker*w){return worker_current(u,w);}
+ static bool reject_singleton(void*u,MarvelOriginalPreloadRole r,bool*out){(void)u;(void)r;(void)out;return false;}
++/* Original Character.Init calls AddPool(5,true) for the three exact
++ * nonempty source path properties. All actual original 15 hero bodies have
++ * DeathFXPath/PreDeathFXPath empty; SpawnBin is an authored enemy death FX,
++ * not a required CharacterManager hero preload. Prove this from the real
++ * retained original typed slots and same physical source global dictionary. */
++static bool hero_fx_census(MarvelAllHeroWorkerPreflight*s)
++{
++ static const char*names[]={"DeathFXPath","PreDeathFXPath","HealthRegenFXPath"};
++ size_t actual[3]={0};
++ for(size_t i=0;i<15;i++){
++    const MarvelNativeHeroTemplateRecord*t=s->hero.templates+i;
++    const MarvelStage01BodyOwnerSlot*a=marvel_stage01_body_owner_find(&s->hero.assets,t->character->character_info,t->template_id);
++    if(!t->ready||!a||a->character!=t->character)return false;
++    for(unsigned k=0;k<3;k++){
++       const MarvelCookedRoleField*f=NULL;
++       for(size_t j=0;j<a->input.field_count;j++){
++          const MarvelCookedRoleField*q=a->input.fields+j;
++          if(!q->depth&&!strcmp(q->owner,"Character")&&!strcmp(q->name,names[k])){if(f)return false;f=q;}
++       }
++       if(!f||f->kind!=MARVEL_ROLE_STRING||f->width!=1)return false;
++       if(f->value.text[0].size){
++          if(k!=2||!eq(f->value.text[0],key("FX\\HealthRegen")))return false;
++          actual[k]+=s->receipt.per_class[i];
++       }
++    }
++ }
++ if(actual[0]||actual[1]||actual[2]!=60)return false;
++ if(s->progress){s->progress[7]=(uint32_t)s->ordinary.character_add_visits;}
++ stage(s,92);
++ if(s->ordinary.character_add_visits!=actual[2]||s->ordinary.registered_count!=4||
++    !marvel_attack_fx_runtime_owns_character_pool(&s->ordinary,key("FX\\HealthRegen"),5,true)||
++    s->particle.pool_generation||s->particle.add_visits||s->particle.global_failed)return false;
++ for(size_t i=0;i<5;i++)if(s->particle.members[i]||s->particle.source_allocations[i]||s->particle.pool[i].native.obj.initialized)return false;
++ if(!marvel_original_global_pool_runtime_begin(&s->global))return false;
++ bool absent=!marvel_original_global_pool_find(&s->global.dictionary,key("FX\\SpawnBin"))&&!s->global.dictionary.failed;
++ return marvel_original_global_pool_runtime_end(&s->global)&&absent;
++}
+ static bool visit(void*u,const MarvelSourcePreloadWorker*w,size_t i,MarvelOriginalPreloadResult*result,uint64_t*out){
+  MarvelAllHeroWorkerPreflight*s=u;
+  if(!worker_current(s,w)||i||!result||!out||s->completion)return false;
+@@ -229,7 +266,10 @@
+  s->hero.progress=s->progress?s->progress+1:NULL;
+  if(!marvel_product_hero_preload_prepare(&s->hero,&s->hero_ops,w,&s->data,&s->frontend,&s->common,&s->global,60,&s->serial)||
+     !marvel_product_hero_preload_run(&s->hero,&s->receipt))return fail(s,"actual original CharacterManager.Setup worker");
+- if(!s->receipt.completed||s->receipt.body_count!=60||!marvel_particle_runtime_owns_global_spawnbin(&s->particle,key("FX\\SpawnBin"),5,true))return fail(s,"actual full Player pool and same global SpawnBin");
++ stage(s,91);
++ if(s->progress){s->progress[5]=(uint32_t)s->receipt.body_count;s->progress[6]=(uint32_t)s->receipt.physical_states;}
++ if(!s->receipt.completed||s->receipt.body_count!=60)return fail(s,"actual physical Player pool receipt");
++ if(!hero_fx_census(s))return fail(s,"actual source hero Death/PreDeath/HealthRegen AddPool census");
+  s->completion=++s->serial;*out=s->completion;*result=MARVEL_PRELOAD_FINISHED;stage(s,9);return true;
+ }
+ static bool result(void*u,const MarvelSourcePreloadWorker*w,size_t i,MarvelOriginalPreloadResult r,uint64_t id){MarvelAllHeroWorkerPreflight*s=u;return worker_current(s,w)&&!i&&r==MARVEL_PRELOAD_FINISHED&&id&&id==s->completion&&s->receipt.completed;}
+@@ -252,7 +292,12 @@
+  s->worker_ops=(MarvelSourcePreloadOps){s,owns_manager,reject_source_start,reject_inventory,enter,owns_worker,reject_singleton,visit,result,complete,reject_suspend};
+  if(!marvel_source_preload_prepare(&s->workers,&s->worker_ops,s->manager,s->generation,&s->serial))return fail(s,"actual source worker owner");
+  s->worker_started=true;
+- if(!marvel_source_preload_start_character_scope(&s->workers,s,owns_scope)||!marvel_source_preload_join_character_scope(&s->workers))return fail(s,"actual native CharacterManager worker execution");
++ if(!marvel_source_preload_start_character_scope(&s->workers,s,owns_scope)||!marvel_source_preload_join_character_scope(&s->workers)){
++    /* Independent exact same source in-thread physical receipt may be
++     * observed even if a later outer qualifier fails. Terminal remains FAIL. */
++    if(s->receipt.completed)*out=s->receipt;
++    return fail(s,"actual native CharacterManager worker execution");
++ }
+  /* Actual source worker has finished and native SDL thread joined, no
+   * other preload bit. Return its independent in-thread physical receipt. */
+  if(SDL_AtomicGet(&s->workers.bits)||!s->receipt.completed||!complete(s,s->workers.workers+MARVEL_PRELOAD_CHARACTER_MANAGER,0,s->completion))return fail(s,"actual source isolated completion");

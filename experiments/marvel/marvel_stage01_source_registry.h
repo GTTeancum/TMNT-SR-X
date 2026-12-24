@@ -28,6 +28,13 @@ typedef struct MarvelStage01SourceRegistry {
     const MarvelStage01ClassAdmissionProof *class_proof;
     void *class_ctx;
     bool (*read_class_active_scene)(void*,const MarvelStage01ClassAdmissionProof*,const Scene**,uint64_t*);
+    /* Original separate logical ColorOverlay source domain. Source
+       identities participate in same GUID collision dictionary without a
+       fake native SceneObject. Attachment occurs before first ctor. */
+    void*logical_guid_ctx;
+    bool(*logical_guid_exists)(void*,MarvelCookedGuid,bool*);
+    void*logical_rebuild_ctx;
+    bool(*logical_rebuild_prefix)(void*,const struct MarvelStage01SourceRegistry*,uint64_t,uint64_t);
     /* Exact actual Stage source texture owner, no synthetic SceneObject. */
     void *texture_ctx;
     bool (*owns_static_texture)(void *,const MarvelStage01RoomOwner *,size_t,const MarvelStage01TypedActor *);
@@ -42,6 +49,8 @@ bool marvel_stage01_source_registry_prepare(MarvelStage01SourceRegistry *,Marvel
 bool marvel_stage01_source_registry_prepare_class(MarvelStage01SourceRegistry*,MarvelStage01ClassAdmissionProof*,
     MarvelStage01SourceRegistryRow*,size_t,uint64_t*,void*,bool(*)(void*,const MarvelStage01RoomOwner*,size_t,const MarvelStage01TypedActor*),
     void*,bool(*)(void*,const MarvelStage01ClassAdmissionProof*,const Scene**,uint64_t*));
+bool marvel_stage01_source_registry_attach_logical_guids(MarvelStage01SourceRegistry*,void*,bool(*)(void*,MarvelCookedGuid,bool*));
+bool marvel_stage01_source_registry_set_logical_rebuild(MarvelStage01SourceRegistry*,void*,bool(*)(void*,const MarvelStage01SourceRegistry*,uint64_t,uint64_t));
 bool marvel_stage01_source_registry_active_scene(const MarvelStage01SourceRegistry*,const Scene*);
 bool marvel_stage01_source_registry_class_ready(const MarvelStage01SourceRegistry*);
 /* Original Scene2d.Init/Reset.ClearAll then GameObject2d.set_Scene on each

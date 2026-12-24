@@ -49,7 +49,7 @@ bool marvel_level01_class_overlay_prepare(MarvelLevel01ProductOverlayOwner*o,con
 }
 bool marvel_level01_product_overlay_insert(MarvelLevel01ProductOverlayOwner*o,bool background,uint64_t id)
 {
-    if(!o||!room(o,o->room)||(o->class_scope?(!o->class_scope->init_active||o->class_scope->reset_active||!gContextLoading):o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED)||!id||o->inserted>=2||
+    if(!o||!room(o,o->room)||(o->class_scope?(!o->class_scope->init_active||o->class_scope->reset_active||!gContextLoading):o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED)||!id||!o->registry||o->inserted>=2||o->registry_visits!=o->inserted||o->registry_clears||
        background!=(o->inserted==0)||(!background&&o->items[0].allocation==id))return false;
     MarvelLevel01ProductOverlay*x=o->items+(background?0:1);
     MarvelCookedGuid guid;
@@ -62,7 +62,7 @@ bool marvel_level01_product_overlay_insert(MarvelLevel01ProductOverlayOwner*o,bo
 }
 bool marvel_level01_product_overlay_bind_registry(MarvelLevel01ProductOverlayOwner*o,MarvelStage01SourceRegistry*r)
 {
-    if(!o||!o->prepared||o->registry||!r||!r->prepared||r->failed||(r->class_proof!=(o->class_scope?o->class_scope->proof:NULL))||r->room!=o->room||!r->generation||o->inserted!=2)return false;
+    if(!o||!o->prepared||o->registry||!r||!r->prepared||r->failed||(r->class_proof!=(o->class_scope?o->class_scope->proof:NULL))||r->room!=o->room||!r->generation||o->inserted||o->registry_visits)return false;
     o->registry=r;o->registry_generation=r->generation;o->registry_visits=0;return true;
 }
 bool marvel_level01_product_overlay_clear_registry(void*u,const MarvelStage01SourceRegistry*r,uint64_t generation)
@@ -74,13 +74,15 @@ bool marvel_level01_product_overlay_clear_registry(void*u,const MarvelStage01Sou
     for(size_t i=0;i<2;i++){
        if(o->items[i].registration_generation!=o->registry_generation)return false;o->items[i].registration_generation=0;
     }
-    o->registry_generation=generation;o->registry_visits=0;return true;
+    o->registry_generation=generation;o->registry_visits=0;o->registry_clears++;return true;
 }
 bool marvel_level01_product_overlay_set_scene(void*u,const MarvelStage01SourceRegistry*r,size_t order,uint64_t generation)
 {
     MarvelLevel01ProductOverlayOwner*o=u;
     if(!o||!r||o->registry!=r||r->failed||(r->class_proof!=(o->class_scope?o->class_scope->proof:NULL))||r->room!=o->room||
-       generation!=r->generation||generation!=o->registry_generation||order>=2||order!=o->registry_visits)return false;
+       generation!=r->generation||generation!=o->registry_generation||order>=2||o->registry_visits>=2||
+       order!=(o->registry_clears?o->registry_visits:1-o->registry_visits)||
+       (!o->registry_clears&&o->inserted!=o->registry_visits+1))return false;
     MarvelLevel01ProductOverlay*x=o->items+(1-order);
     if(!actual(o,o->room,x)||x->registration_generation||
        !o->ops.owns_actual_overlay_set_scene(o->ops.ctx,r,x->native,x->allocation,x->source_guid,generation))return false;

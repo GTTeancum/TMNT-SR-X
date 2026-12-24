@@ -53,6 +53,9 @@ bool marvel_stage01_product_reset_registry_visit(void*u,MarvelStage01RoomOwner*r
        r->room_generation!=o->room_generation||!r->scene_id||o->registry->room!=r||o->registry->class_proof||
        !marvel_stage01_source_registry_active_scene(o->registry,r->scene)||o->visits>=417||ordinal!=416-o->visits||
        r->plan->catalog->object_count!=417||a!=r->plan->catalog->objects+ordinal)return product_fail(o);
+    if(!o->visits){if(o->registry_generation&&o->registry_generation!=o->registry->generation)return product_fail(o);
+       o->registry_generation=o->registry->generation;}
+    if(o->registry_generation!=o->registry->generation)return product_fail(o);
     if(a->is_texture){
        if(b||id||!marvel_stage01_source_registry_refresh_texture(o->registry,ordinal))return product_fail(o);
        ++o->textures;
@@ -62,10 +65,21 @@ bool marvel_stage01_product_reset_registry_visit(void*u,MarvelStage01RoomOwner*r
           !marvel_stage01_source_registry_refresh_authored(o->registry,b,&actual)||actual!=ordinal)return product_fail(o);
        ++o->actors;
     }
-    ++o->visits;return true;
+    ++o->visits;if(o->visits==417)++o->reset_visits;return true;
 }
 bool marvel_stage01_product_reset_registry_complete(const MarvelStage01ProductResetRegistryOwner*o)
 {
-    return o&&o->prepared&&!o->failed&&o->room->room_generation==o->room_generation&&o->visits==417&&o->actors==412&&o->textures==5&&
+    return o&&o->prepared&&!o->failed&&o->room->room_generation==o->room_generation&&o->visits==417&&o->actors==412&&o->textures==5&&o->reset_visits==((o->room->repeated_reset_running||o->room->original_scene_reset_visits==2)?2u:1u)&&
+       o->registry_generation==o->registry->generation&&
        marvel_stage01_source_registry_ready(o->registry);
+}
+
+bool marvel_stage01_product_reset_registry_begin_repeat(MarvelStage01ProductResetRegistryOwner*o,void*ctx,bool(*owns)(void*,const MarvelStage01RoomOwner*,unsigned))
+{
+    if(!o||!o->prepared||o->failed||!o->room->repeated_reset_running||o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||
+       o->room->original_scene_reset_visits!=1||o->reset_visits!=1||o->visits!=417||o->actors!=412||o->textures!=5||
+       o->registry_generation==o->registry->generation||!marvel_stage01_source_registry_ready(o->registry)||
+       !ctx||!owns||!owns(ctx,o->room,2))return false;
+    o->first_visits=o->visits;o->visits=o->actors=o->textures=0;
+    o->registry_generation=o->registry->generation;return true;
 }

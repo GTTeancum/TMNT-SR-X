@@ -6,7 +6,8 @@
 #include <stdatomic.h>
 typedef enum {MARVEL_SOURCE_AUDIO_PLAYING=0,MARVEL_SOURCE_AUDIO_STOPPED=2} MarvelSourceAudioPlaybackState;
 typedef struct {
-    MarvelCookedBytes source_name;
+    MarvelCookedBytes source_name,source_character_name,source_bubble_loc;
+    bool game_sound_instance,parse_info_complete;
     uint32_t ordinal;
     int32_t category_index,native_handle;
     uint32_t callback_mask; /* original nonmusic callback2080 */
@@ -26,6 +27,10 @@ typedef struct {
     void *ctx;
     /* Actual Engine/ContextManager singleton and original worker Init
      * occurrence; no diagnostic caller can publish a normal source bit. */
+    /* Optional preallocated native source resource storage before actual
+     * original lazy AudioManager singleton ctor. Source calls still
+     * require owns_actual_source_manager after true ctor/type selection. */
+    bool (*owns_prepared_storage)(void*,const MarvelOriginalAudioInitOwner*,uint64_t,MarvelCookedBytes);
     bool (*owns_actual_source_manager)(void*,const MarvelOriginalAudioInitOwner*,uint64_t,MarvelCookedBytes);
     bool (*owns_actual_init_visit)(void*,const MarvelOriginalAudioInitOwner*);
     /* Actual backend creation (native frontend scalar endpoint preparation),
@@ -37,6 +42,11 @@ typedef struct {
     bool (*owns_actual_global_write)(void*,const MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioSourceParameter*,float,bool initial_volume);
     /* Actual reached physical playback state, never derived from
      * static duration or future event plan. */
+    /* Product GameContextManager.Init selects GameSoundEventInstance
+     * before AudioManager.Init. Actual derived ParseInfo runs after
+     * original base event Init and before category append. Optional
+     * only for explicit isolated base service diagnostic. */
+    bool (*init_actual_game_sound_instance)(void*,const MarvelOriginalAudioInitOwner*,MarvelOriginalAudioSourceInstance*);
     bool (*read_actual_playback_state)(void*,const MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioSourceInstance*,uint32_t*);
 } MarvelOriginalAudioInitOps;
 struct MarvelOriginalAudioInitOwner {
@@ -47,7 +57,7 @@ struct MarvelOriginalAudioInitOwner {
     MarvelCookedBootEngineSettings engine;
     uint64_t generation;
     MarvelOriginalAudioSourceInstance *instances;
-    size_t capacity,created,sfx,music,callbacks,settings_rows,settings_writes,parameter_rows,bank_visits;
+    size_t capacity,created,sfx,music,callbacks,settings_rows,settings_writes,parameter_rows,bank_visits,game_instances,bubble_instances;
     MarvelOriginalAudioSourceGlobal globals[8];
     size_t global_count,initial_volume_writes;
     MarvelOriginalAudioVolumes volumes;

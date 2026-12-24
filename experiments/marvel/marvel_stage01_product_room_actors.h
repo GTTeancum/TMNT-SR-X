@@ -32,6 +32,8 @@ typedef struct MarvelStage01ProductRoomActors {
     MarvelStage01ProductResetRegistryOwner refresh;
     bool init[412],reset[412],post_reset[412],visibility[412];
     size_t stage_texture[4],init_count,reset_count,post_reset_count,visibility_count,dynamic_count;
+    uint64_t reset_registry_generation;
+    size_t reset_visits,first_reset_count,first_post_reset_count,first_visibility_count,first_dynamic_count;
     bool prepared,factory_bound,failed;
 } MarvelStage01ProductRoomActors;
 bool marvel_stage01_product_room_actors_prepare(MarvelStage01ProductRoomActors*,MarvelStage01RoomOwner*,MarvelStage01SourceRegistry*,
@@ -51,6 +53,7 @@ bool marvel_stage01_product_room_actor_qualify_visit(void*,MarvelStage01RoomOwne
     MarvelStage01SourceActorVisit,bool*);
 bool marvel_stage01_product_room_actor_verify_visit(void*,MarvelStage01RoomOwner*,const MarvelStage01ActorJoin*,const SceneObject*,MarvelStage01SourceActorVisit);
 bool marvel_stage01_product_room_actor_empty_visit(void*,MarvelStage01RoomOwner*,const MarvelStage01ActorJoin*,const SceneObject*,MarvelStage01SourceActorVisit);
+bool marvel_stage01_product_room_actors_begin_repeat(MarvelStage01ProductRoomActors*,void*,bool(*)(void*,const MarvelStage01RoomOwner*,unsigned));
 bool marvel_stage01_product_room_actor_refresh(void*,MarvelStage01RoomOwner*,size_t,const MarvelStage01TypedActor*,SceneObject*,MarvelSceneIdentity);
 bool marvel_stage01_product_room_actor_texture(void*,MarvelStage01RoomOwner*,size_t,const MarvelStage01TypedActor*,MarvelStage01SourceActorVisit);
 bool marvel_stage01_product_room_actor_classify_dynamic(void*,MarvelStage01RoomOwner*,SceneObject*,uint64_t,bool*);

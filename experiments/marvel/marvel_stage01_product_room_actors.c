@@ -201,8 +201,9 @@ static bool verify_physical(MarvelStage01ProductRoomActors*o,const MarvelStage01
         if(!f->source_init||!marvel_stage01_live_factory_qualify(&o->eager->factory,o->room,j,a,b))return false;
         switch(f->cls){
         case MARVEL_FACTORY_CHARACTER:{const MarvelStage01LiveCharacter*x=o->eager->factory.characters+f->index;
-            return x->initialized&&!x->failed&&(v==MARVEL_SOURCE_ACTOR_INIT||x->reset_done)&&
-                (v!=MARVEL_SOURCE_ACTOR_POSTRESET||x->post_reset_done);}
+            return x->initialized&&!x->failed&&(v==MARVEL_SOURCE_ACTOR_INIT||
+                (x->reset_done&&x->reset_visits==((o->room->repeated_reset_running||o->room->original_scene_reset_visits==2)?2u:1u)))&&
+                (v!=MARVEL_SOURCE_ACTOR_POSTRESET||(x->post_reset_done&&x->post_reset_visit==x->reset_visits));}
         case MARVEL_FACTORY_PICKUP:{const MarvelStage01LivePickup*x=o->eager->factory.pickups+f->index;
             return x->initialized&&!x->failed&&(v==MARVEL_SOURCE_ACTOR_INIT||x->reset_done);}
         case MARVEL_FACTORY_SPAWNER:{const MarvelStage01LiveSpawner*x=o->eager->factory.spawners+f->index;
@@ -222,7 +223,7 @@ static bool verify_physical(MarvelStage01ProductRoomActors*o,const MarvelStage01
     if(a->type==MARVEL_COOKED_STAGE_CUTSCENE_PLAYER){
         const CutscenePlayer*cp=(const CutscenePlayer*)b;
         if(!cp->sourceClassShell||!cp->sourceClassInitAttempted||!cp->authoredDriver||cp->authoredDriverFailed||cp->authoredResolveCount!=1||
-           cp->authoredResetCount!=(v==MARVEL_SOURCE_ACTOR_INIT?0u:1u))return false;
+           cp->authoredResetCount!=(v==MARVEL_SOURCE_ACTOR_INIT?0u:((o->room->repeated_reset_running||o->room->original_scene_reset_visits==2)?2u:1u)))return false;
         for(size_t i=0;i<o->cinematics->count;++i){const MarvelStage01ProductCinematicActor*x=o->cinematics->actors+i;
           if(x->driver.controller==cp)return x->driver.resolved&&!x->effects.failed&&!x->casts.failed&&
              (v==MARVEL_SOURCE_ACTOR_INIT||x->original_base_reset);}
@@ -250,7 +251,13 @@ bool marvel_stage01_product_room_actor_verify_visit(void*u,MarvelStage01RoomOwne
     }
     if(!verify_physical(o,j,a,b,v))return fail(o);
     if(v==MARVEL_SOURCE_ACTOR_INIT){if(o->init[i])return fail(o);o->init[i]=true;++o->init_count;}
-    else if(v==MARVEL_SOURCE_ACTOR_RESET){if(!o->init[i]||o->reset[i])return fail(o);o->reset[i]=true;++o->reset_count;}
+    else if(v==MARVEL_SOURCE_ACTOR_RESET){
+        if(!o->init[i]||o->reset[i])return fail(o);
+        if(!o->reset_count){if(o->reset_registry_generation&&o->reset_registry_generation!=o->registry->generation)return fail(o);
+          o->reset_registry_generation=o->registry->generation;}
+        if(o->reset_registry_generation!=o->registry->generation)return fail(o);
+        o->reset[i]=true;++o->reset_count;if(o->reset_count==412)++o->reset_visits;
+    }
     else{if(!o->reset[i]||o->post_reset[i])return fail(o);o->post_reset[i]=true;++o->post_reset_count;}
     return true;
 }
@@ -273,9 +280,26 @@ bool marvel_stage01_product_room_actor_dynamic_visibility(void*u,MarvelStage01Ro
 }
 bool marvel_stage01_product_room_actors_verify(MarvelStage01ProductRoomActors*o)
 {
-    if(!o||!current(o,o->room)||o->init_count!=412||o->reset_count!=412||o->post_reset_count!=412||o->visibility_count!=412||
+    if(!o||!current(o,o->room)||o->init_count!=412||o->reset_count!=412||o->post_reset_count!=412||o->visibility_count!=412||o->reset_visits!=((o->room->repeated_reset_running||o->room->original_scene_reset_visits==2)?2u:1u)||
+       o->reset_registry_generation!=o->registry->generation||
        !marvel_stage01_product_reset_registry_complete(&o->refresh)||!marvel_stage01_live_factory_ready(&o->eager->factory)||
        !marvel_stage01_product_camera_runtime_verify(o->camera)||!marvel_stage01_product_cinematics_verify(o->cinematics,true))return false;
     for(size_t i=0;i<4;++i)if(o->stage_texture[i]!=5)return false;
     return true;
+}
+
+bool marvel_stage01_product_room_actors_begin_repeat(MarvelStage01ProductRoomActors*o,void*ctx,bool(*owns)(void*,const MarvelStage01RoomOwner*,unsigned))
+{
+    if(!o||!current(o,o->room)||!o->room->repeated_reset_running||o->room->original_scene_reset_visits!=1||
+       o->reset_visits!=1||o->init_count!=412||o->reset_count!=412||o->post_reset_count!=412||o->visibility_count!=412||
+       o->reset_registry_generation==o->registry->generation||!ctx||!owns||!owns(ctx,o->room,2))return false;
+    for(size_t i=0;i<412;++i)if(!o->init[i]||!o->reset[i]||!o->post_reset[i]||!o->visibility[i])return false;
+    for(size_t i=0;i<4;++i)if(o->stage_texture[i]!=5)return false;
+    if(!marvel_stage01_product_reset_registry_begin_repeat(&o->refresh,ctx,owns))return fail(o);
+    o->first_reset_count=o->reset_count;o->first_post_reset_count=o->post_reset_count;
+    o->first_visibility_count=o->visibility_count;o->first_dynamic_count=o->dynamic_count;
+    memset(o->reset,0,sizeof o->reset);memset(o->post_reset,0,sizeof o->post_reset);memset(o->visibility,0,sizeof o->visibility);
+    o->reset_count=o->post_reset_count=o->visibility_count=o->dynamic_count=0;
+    for(size_t i=1;i<4;++i)o->stage_texture[i]=0;
+    o->reset_registry_generation=o->registry->generation;return true;
 }

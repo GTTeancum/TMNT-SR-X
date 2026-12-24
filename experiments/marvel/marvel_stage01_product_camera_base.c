@@ -49,15 +49,24 @@ static bool renderer(const MarvelStage01ProductCameraBase*b,const Scene*s,float*
 bool marvel_stage01_product_camera_base_reset(void*u,CameraObject*a,Scene*s,MarvelStage01ClassCameraState*out)
 {
     MarvelStage01ProductCameraBase*b=u;MarvelStage01ProductCameraOwner*o=b?b->owner:NULL;float w,h;
-    if(!scope(b,a,s)||!out||!b->serial||*b->serial==UINT64_MAX||b->reset_done||!o->reset_entered||
+    if(!scope(b,a,s)||!out||!b->serial||*b->serial==UINT64_MAX||!o->reset_entered||
        !a->productResetRunning||!o->waypoints||!non_visibility_member(o)||a->obj.link||a->cutscene||a->active||
-       s->currentCameraBlock||s->cameraInCutscene||s->camera->takenOver||b->targets||!b->start_faded_out||
-       b->follow_pause||b->disable_auto_force_reset||a->obj.pos.x||a->obj.pos.y||a->obj.pos.z||
-       a->obj.initialPos.x||a->obj.initialPos.y||a->obj.initialPos.z||
+       s->currentCameraBlock||s->cameraInCutscene||s->camera->takenOver||
+       b->reset_visits!=a->productResetCount||b->reset_visits==UINT64_MAX||
+       b->reset_done!=(b->reset_visits>0)||b->start_faded_out!=(b->reset_visits==0)||
+       b->follow_pause||b->disable_auto_force_reset||
+       a->obj.pos.x!=a->obj.initialPos.x||a->obj.pos.y!=a->obj.initialPos.y||a->obj.pos.z!=a->obj.initialPos.z||
+       a->obj.pos.x!=s->camera->x||a->obj.pos.y!=s->camera->y||
+       (!b->reset_visits&&(a->obj.initialPos.x||a->obj.initialPos.y||a->obj.initialPos.z))||
        !renderer(b,s,&w,&h)||!b->source->read_forced_spawn_position(b->source->ctx,o->room,&b->forced_spawn_position)||
        b->forced_spawn_position.x||b->forced_spawn_position.y||b->forced_spawn_position.z||
-       s->camera->x||s->camera->y||s->camera->waypointCount!=2||
-       !marvel_stage01_plain_role_base_reset(&a->obj,&o->base,s))return fail(b);
+       s->camera->waypointCount!=2||!marvel_stage01_plain_role_base_reset(&a->obj,&o->base,s))return fail(b);
+    /* Actual original List.Clear at reached Reset. Before first Reset the
+     * true camera ctor list has zero members. Subsequent same source
+     * Target list must be cleared through its actual owner. */
+    if(b->source->clear_original_targets){
+        if(!b->source->clear_original_targets(b->source->ctx,o->room,a,b->reset_generation))return fail(b);
+    }else if(b->reset_visits||b->targets)return fail(b);
     StageCamera*k=s->camera;b->targets=0;
     s->shakeX=s->shakeY=s->shakeTimer=s->shakePerTickX=s->shakePerTickY=0;s->shakeOffsetX=s->shakeOffsetY=0;
     b->locked_zone=(Rect){0};b->previous_position=b->dest_position=b->speed=(Vec3){0};
@@ -73,9 +82,17 @@ bool marvel_stage01_product_camera_base_reset(void*u,CameraObject*a,Scene*s,Marv
      * virtual BeatEmUpCamera.UpdatePosition(0) clears ForceReset, no movement. */
     k->forceReset=false;
     static const uint8_t black[4]={0,0,0,255};
-    sceneFaderStart(s,0.f,black);
-    b->source_fade_state_changed=true;b->source_fade_intensity_override_present=false;
-    b->start_faded_out=false;b->reset_generation=++*b->serial;b->reset_done=true;
+    if(b->start_faded_out){
+        sceneFaderStart(s,0.f,black);b->source_fade_state_changed=true;
+    }else{
+        /* Original FadeFX.Reset after StartFadedOut constructor flag
+         * was already false: same state0 / Black / zero timer and
+         * nullable force intensity cleared, no second StartFade. */
+        s->faderState=FADER_FADED_IN;s->faderDuration=s->faderTimer=0.f;
+        memcpy(s->faderColor,black,sizeof black);b->source_fade_state_changed=false;
+    }
+    b->source_fade_intensity_override_present=false;
+    b->start_faded_out=false;b->reset_generation=++*b->serial;b->reset_done=true;++b->reset_visits;
     *out=(MarvelStage01ClassCameraState){.width=w,.height=h,.zoom=1,.forced_spawn_position=b->forced_spawn_position,
         .disable_auto_force_reset=false,.movement_taken_over=false,.reset_generation=b->reset_generation};
     return marvel_stage01_product_camera_base_owns(b,a,s,out)||fail(b);
@@ -85,14 +102,15 @@ bool marvel_stage01_product_camera_base_owns(void*u,const CameraObject*a,const S
     const MarvelStage01ProductCameraBase*b=u;float w,h;
     return scope(b,a,s)&&out&&b->reset_done&&!b->start_faded_out&&b->reset_generation==out->reset_generation&&
        out->zoom==1.f&&!out->forced_spawn_position.x&&!out->forced_spawn_position.y&&!out->forced_spawn_position.z&&
-       !out->disable_auto_force_reset&&!out->movement_taken_over&&s->camera&&s->faderState==FADER_FADED_OUT&&
+       !out->disable_auto_force_reset&&!out->movement_taken_over&&s->camera&&b->reset_visits&&s->faderState==(b->reset_visits==1?FADER_FADED_OUT:FADER_FADED_IN)&&
+       b->source_fade_state_changed==(b->reset_visits==1)&&
        !memcmp(s->faderColor,(const uint8_t[]){0,0,0,255},4)&&renderer(b,s,&w,&h)&&out->width==w&&out->height==h;
 }
 bool marvel_stage01_product_camera_base_fader(const MarvelStage01ProductCameraBase*b,const Scene*s,MarvelStage01ClassCameraFaderReceipt*out)
 {
     const MarvelStage01ProductCameraOwner*o=b?b->owner:NULL;
-    if(!o||!out||!marvel_stage01_product_camera_base_owns((void*)b,o->camera,s,&o->state)||!b->source_fade_state_changed||
-       b->source_fade_intensity_override_present||sceneFaderIntensity(s)!=1.f||s->faderDuration!=0.f||s->faderTimer!=0.f)return false;
+    if(!o||!out||!marvel_stage01_product_camera_base_owns((void*)b,o->camera,s,&o->state)||
+       b->source_fade_intensity_override_present||sceneFaderIntensity(s)!=(b->reset_visits==1?1.f:0.f)||s->faderDuration!=0.f||s->faderTimer!=0.f)return false;
     *out=(MarvelStage01ClassCameraFaderReceipt){.state=s->faderState,.intensity=sceneFaderIntensity(s),.duration=s->faderDuration,.timer=s->faderTimer,
-       .source_state_changed=true,.force_intensity_present=false};memcpy(out->color,s->faderColor,4);return true;
+       .source_state_changed=b->source_fade_state_changed,.force_intensity_present=false};memcpy(out->color,s->faderColor,4);return true;
 }

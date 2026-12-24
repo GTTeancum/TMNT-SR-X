@@ -4,9 +4,12 @@
 #define KEY(x) ((MarvelCookedBytes){(const uint8_t*)(x),sizeof(x)-1})
 static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){return a.data&&b.data&&a.size==b.size&&!memcmp(a.data,b.data,a.size);}
 static bool fail(MarvelOriginalAudioInitOwner*o){if(o){o->failed=true;atomic_store_explicit(&o->failed_ready,1,memory_order_release);}return false;}
-static bool source(MarvelOriginalAudioInitOwner*o)
+static bool storage(MarvelOriginalAudioInitOwner*o)
 {return o&&o->prepared&&!atomic_load_explicit(&o->failed_ready,memory_order_acquire)&&o->descriptions&&o->descriptions->accepted&&o->generation==o->descriptions->identities->catalog->generation&&
-       o->ops&&o->ops->owns_actual_source_manager(o->ops->ctx,o,o->generation,o->engine_source);}
+       o->ops&&(o->ops->owns_prepared_storage?o->ops->owns_prepared_storage(o->ops->ctx,o,o->generation,o->engine_source):
+       o->ops->owns_actual_source_manager(o->ops->ctx,o,o->generation,o->engine_source));}
+static bool source(MarvelOriginalAudioInitOwner*o)
+{return storage(o)&&o->ops->owns_actual_source_manager(o->ops->ctx,o,o->generation,o->engine_source);}
 static bool endpoint(MarvelOriginalAudioInitOwner*o)
 {return source(o)&&o->frontend&&o->frontend->prepared&&!o->frontend->failed&&o->frontend->backend&&
        o->frontend->catalog==o->descriptions->identities->catalog&&o->ops->owns_actual_endpoint(o->ops->ctx,o,o->frontend);}
@@ -25,7 +28,7 @@ bool marvel_original_audio_init_prepare(MarvelOriginalAudioInitOwner*o,const Mar
     o->volumes=(MarvelOriginalAudioVolumes){1,music,sound,voice,true};
     atomic_init(&o->published_events,0);atomic_init(&o->published_sfx,0);atomic_init(&o->published_music,0);
     atomic_init(&o->endpoint_ready,0);atomic_init(&o->source_initialized,0);atomic_init(&o->manager_ready,0);atomic_init(&o->failed_ready,0);atomic_init(&o->game_active,1);o->prepared=true;
-    return source(o)||fail(o);
+    return storage(o)||fail(o);
 }
 static bool create(MarvelOriginalAudioInitOwner*o,size_t j,unsigned bank)
 {
@@ -41,6 +44,10 @@ static bool create(MarvelOriginalAudioInitOwner*o,size_t j,unsigned bank)
     if(d.parameter_slot>=0){
         MarvelOriginalAudioSourceParameter p;if(!marvel_original_audio_description_source_event_parameter(o->descriptions,&d,0,&p))return false;
         x->parameter_value=p.default_value;o->parameter_rows++;
+    }
+    if(o->ops->init_actual_game_sound_instance){
+        if(!o->ops->init_actual_game_sound_instance(o->ops->ctx,o,x)||!x->game_sound_instance||!x->parse_info_complete)return false;
+        o->game_instances++;if(x->source_bubble_loc.size)o->bubble_instances++;
     }
     /* Concrete native logical event carrier: immutable original source
      * description + stopped state, never a fabricated FMOD handle.
@@ -131,7 +138,7 @@ bool marvel_original_audio_init_owns(void*u)
 {
     MarvelOriginalAudioInitOwner*o=u;
     return o&&atomic_load_explicit(&o->manager_ready,memory_order_acquire)&&endpoint(o)&&o->initialized&&!o->initializing&&o->created==2790&&o->sfx==2746&&o->music==44&&o->callbacks==2746&&
-      o->settings_rows==2709&&o->settings_writes==2700&&o->bank_visits==3&&o->global_count==8&&o->parameter_rows==180&&o->initial_volume_writes==3;
+      o->settings_rows==2709&&o->settings_writes==2700&&o->bank_visits==3&&o->global_count==8&&o->parameter_rows==180&&o->initial_volume_writes==3&&(!o->ops->init_actual_game_sound_instance||o->game_instances==o->created);
 }
 bool marvel_original_audio_init_read_volumes(void*u,MarvelOriginalAudioVolumes*out)
 {
@@ -139,7 +146,7 @@ bool marvel_original_audio_init_read_volumes(void*u,MarvelOriginalAudioVolumes*o
     if(!out||!source(o))return false;*out=o->volumes;out->game_active=atomic_load_explicit(&o->game_active,memory_order_acquire)!=0;return true;
 }
 bool marvel_original_audio_init_owns_prepared(MarvelOriginalAudioInitOwner*o)
-{return source(o);}
+{return storage(o);}
 bool marvel_original_audio_init_endpoint_ready(MarvelOriginalAudioInitOwner*o)
 {return o&&atomic_load_explicit(&o->endpoint_ready,memory_order_acquire)&&endpoint(o);}
 bool marvel_original_audio_init_current_sfx(MarvelOriginalAudioInitOwner*o,int32_t index,const MarvelOriginalAudioSourceInstance**out)

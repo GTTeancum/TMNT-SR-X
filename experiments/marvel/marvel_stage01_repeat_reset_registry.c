@@ -79,3 +79,41 @@ bool marvel_stage01_repeat_registry_rebind(MarvelStage01RepeatRegistry*o,MarvelS
        the stable rows after rebind, no second live dictionary. */
     memset(rows,0,o->count*sizeof *rows);o->done=true;return true;
 }
+
+static bool same_authored(const MarvelStage01RepeatRegistry*o,const MarvelStage01SourceRegistry*r,const MarvelStage01SourceRegistryRow*v,bool complete)
+{
+    if(!o||o->registry!=r||!o->begun||o->done||o->failed||!r||!v||v->external||v->pooled||v->pending||
+       !v->source||!r->generation||r->generation!=o->generation||
+       v->registration_generation!=(complete?r->generation:o->previous_generation)||
+       !marvel_stage01_source_registry_active_scene(r,r->room->scene))return false;
+    const MarvelStage01TypedCatalog*c=r->room->plan->catalog;size_t i=0;
+    for(;i<c->object_count;++i)if(c->objects+i==v->source)break;
+    if(i>=417||!same_id(v->id,v->source->common.id))return false;
+    if(v->texture)return !v->body&&!v->member_id&&v->source->is_texture&&r->owns_static_texture(r->texture_ctx,r->room,i,v->source);
+    const size_t n=r->class_proof?412:r->room->receipt_count;size_t j=0;for(;j<n;++j)if(r->room->plan->joins[j].source_ordinal==i)break;
+    if(j>=n||v->member_id!=r->room->storage.receipts[j].actor_id||
+       v->native_row!=r->room->storage.receipts[j].admitted_row||!actual_member((MarvelStage01SourceRegistry*)r,v)||
+       v->body->disposed||v->body->transient||v->body->pooled||v->body->kind!=r->room->plan->joins[j].native_kind||
+       v->body->startActive!=v->source_start_active||v->body->initialPos.x!=v->source_initial_position.x||
+       v->body->initialPos.y!=v->source_initial_position.y||v->body->initialPos.z!=v->source_initial_position.z)return false;
+    if(r->class_proof){if(r->class_proof->receipts[j].actor_id!=v->member_id||r->class_proof->receipts[j].admitted_row!=v->native_row)return false;}
+    else if(!marvel_stage01_room_verify_actor_join((void*)r->room,r->room->scene,j,v->native_row,v->body))return false;
+    return true;
+}
+bool marvel_stage01_repeat_registry_authored_set_same_scene(const MarvelStage01RepeatRegistry*o,MarvelStage01SourceRegistry*r,const MarvelStage01SourceRegistryRow*v)
+{
+    if(!same_authored(o,r,v,false))return false;
+    /* Original GameObject2d.SetScene: old actual Scene retained while
+       its dictionary was cleared; unregister absent source row then
+       assign SAME Scene and register. Source membership relation is
+       represented by this registry; actual native membership untouched. */
+    for(size_t i=0;i<r->count;++i)if(same_id(r->rows[i].id,v->id)||(v->body&&r->rows[i].body==v->body))return false;
+    return true;
+}
+bool marvel_stage01_repeat_registry_authored_owns_set_scene(const MarvelStage01RepeatRegistry*o,const MarvelStage01SourceRegistry*r,const MarvelStage01SourceRegistryRow*v)
+{
+    if(!same_authored(o,r,v,true)||!r->count||v!=r->rows+r->count-1)return false;
+    if(v->texture)return true;
+    const MarvelStage01SourceRegistryRow*actual=NULL;
+    return marvel_stage01_source_registry_find_body(r,v->body,&actual)&&actual==v;
+}
