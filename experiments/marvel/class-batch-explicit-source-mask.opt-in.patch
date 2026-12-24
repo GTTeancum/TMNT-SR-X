@@ -1,0 +1,63 @@
+--- a/experiments/marvel/marvel_stage01_native_class_batch.h
++++ b/experiments/marvel/marvel_stage01_native_class_batch.h
+@@ -25,6 +25,8 @@
+     /* Additional scoped exact Basic/PFX owners, optional. Providers must
+      * append the actual typed class shell, no fake native or source Init. */
+     bool include_basic,include_particle,include_camera,include_camblocks;
++    const bool *include_emitted; /* exact retained source rows, disjoint from named categories */
++    size_t included_count;
+     bool (*construct)(void*,MarvelStage01ClassAdmissionProof*,size_t,const LvlObject*,SceneObject**);
+     bool (*owns_shell)(void*,const MarvelStage01ClassAdmissionProof*,const MarvelStage01ActorJoin*,
+         const MarvelStage01TypedActor*,const LvlObject*,const SceneObject*);
+@@ -50,7 +52,7 @@
+     const MarvelStage01ClassBatchExtra *extra;
+     MarvelStage01PlainBatchEntry plains[MARVEL_STAGE01_PLAIN_COUNT];
+     SceneObject *actors[412];
+-    size_t plain_count,constructed,initialized,reset,basics,particles,cameras,camblocks,dynamic;
++    size_t plain_count,constructed,initialized,reset,basics,particles,cameras,camblocks,selected_extra,dynamic;
+     MarvelStage01ClassBatchPhase last_phase;
+     size_t last_emitted,last_source_ordinal;
+     bool last_completed,completed,failed;
+--- a/experiments/marvel/marvel_stage01_native_class_batch.c
++++ b/experiments/marvel/marvel_stage01_native_class_batch.c
+@@ -121,6 +121,7 @@
+ {
+     if(!b||b->proof||b->failed||!p||!p->prepared||p->failed||p->constructed||p->initialized||!sound||!sound->play_original_sound||
+        (x&&(!x->construct||!x->owns_shell||!x->owns_init_context||!x->original_init||!x->verify_init||!x->original_reset||!x->verify_reset)))return false;
++    if(x&&((!!x->include_emitted!=!!x->included_count)||x->included_count>412))return false;
+     b->proof=p;b->sound=sound;b->extra=x;
+     const LvlObject*rows=(const LvlObject*)((const uint8_t*)p->profile.header+p->profile.header->objectsOffset);
+     uint32_t prev=0;
+@@ -129,16 +130,20 @@
+         if(i&&j->source_ordinal<=prev)return fail(b);
+         prev=j->source_ordinal;MarvelCookedStageType t=p->plan.catalog->objects[j->source_ordinal].type;
+         SceneObject*m=NULL;MarvelSceneIdentity id=0;
++        const bool picked=x&&x->include_emitted&&x->include_emitted[i];
++        const bool named=x&&((x->include_basic&&basic_type(t))||(x->include_particle&&t==MARVEL_COOKED_STAGE_PARTICLE_FX)||
++            (x->include_camera&&t==MARVEL_COOKED_STAGE_BEATEMUP_CAMERA)||(x->include_camblocks&&t==MARVEL_COOKED_STAGE_CAMERA_BLOCK));
++        if(picked&&(plain_type(t)||named))return fail(b);
+         if(plain_type(t)){
+             progress(b,MARVEL_CLASS_BATCH_CONSTRUCT,i,false);
+             if(!construct_plain(b,i,rows+i,&m)||!marvel_stage01_class_proof_admit_existing(p,i,rows+i,m,b,owns_plain_shell,&id))return fail(b);
+             b->plains[b->plain_count-1].id=id;
+-        }else if(x&&((x->include_basic&&basic_type(t))||(x->include_particle&&t==MARVEL_COOKED_STAGE_PARTICLE_FX)||
+-           (x->include_camera&&t==MARVEL_COOKED_STAGE_BEATEMUP_CAMERA)||(x->include_camblocks&&t==MARVEL_COOKED_STAGE_CAMERA_BLOCK))){
++        }else if(named||picked){
+             progress(b,MARVEL_CLASS_BATCH_CONSTRUCT,i,false);
+             if(!x->construct(x->ctx,p,i,rows+i,&m)||!m||m->initialized||
+                !marvel_stage01_class_proof_admit_existing(p,i,rows+i,m,x->ctx,x->owns_shell,&id))return fail(b);
+-            if(basic_type(t))++b->basics;
++            if(picked)++b->selected_extra;
++            else if(basic_type(t))++b->basics;
+             else if(t==MARVEL_COOKED_STAGE_PARTICLE_FX)++b->particles;
+             else if(t==MARVEL_COOKED_STAGE_BEATEMUP_CAMERA)++b->cameras;
+             else if(t==MARVEL_COOKED_STAGE_CAMERA_BLOCK)++b->camblocks;
+@@ -147,7 +152,7 @@
+         progress(b,MARVEL_CLASS_BATCH_CONSTRUCT,i,true);
+     }
+     if(b->plain_count!=58||b->basics!=(x&&x->include_basic?60u:0u)||b->particles!=(x&&x->include_particle?3u:0u)||
+-       b->cameras!=(x&&x->include_camera?1u:0u))return fail(b);
++       b->cameras!=(x&&x->include_camera?1u:0u)||b->selected_extra!=(x?x->included_count:0))return fail(b);
+     if(x&&x->include_camblocks){
+         size_t authored=0;
+         for(size_t i=0;i<p->plan.catalog->object_count;++i)if(p->plan.catalog->objects[i].type==MARVEL_COOKED_STAGE_CAMERA_BLOCK)++authored;
