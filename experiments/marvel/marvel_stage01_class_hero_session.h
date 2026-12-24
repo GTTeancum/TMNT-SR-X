@@ -19,6 +19,7 @@ typedef struct MarvelClassHeroPeerGuidOps {
     /* Same actual original scoped PlayerManager used by Boss and CP
      * source owners, not a second detached diagnostic empty manager. */
     const MarvelSourcePlayerManager *actual_players;
+    MarvelOriginalGlobalPoolRuntime *global_pools;
     bool (*owns_actual_empty_players)(void*,const MarvelStage01ClassLocalScope*,const MarvelSourcePlayerManager*);
 } MarvelClassHeroPeerGuidOps;
 typedef struct MarvelStage01ClassHeroSession {

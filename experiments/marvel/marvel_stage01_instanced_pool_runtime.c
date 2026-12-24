@@ -84,6 +84,11 @@ static bool known_class_dictionary(MarvelStage01InstancePoolRuntime*r)
   if(p==&g->particle->registered_pool&&g->particle->pool_generation)known=true;
   if(g->newspapers&&g->newspapers->registered&&p==&g->newspapers->native_pool)known=true;
   for(size_t j=0;j<r->count;j++)if(r->bindings[j].registered&&p==r->bindings[j].native)known=true;
+  /* Actual same global HeroPoolOwner is caller's own GUID domain. Its
+   * real class membership proof may certify a recognized dictionary row
+   * but peer GUID scan does not recurse into it. */
+  if(g->hero_ctx&&g->owns_hero_source_pool&&p->key&&(!strncmp(p->key,"Player\\",7)||!strncmp(p->key,"Player/",7))&&
+      g->owns_hero_source_pool(g->hero_ctx,p,v->generation))known=true;
   if(!known||!marvel_original_global_pool_runtime_owns(r->global,p,v->generation))return false;
  }
  return true;

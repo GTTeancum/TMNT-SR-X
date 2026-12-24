@@ -54,6 +54,15 @@ struct MarvelStage01BodyOwner {
  bool prepared;
 };
 bool marvel_stage01_body_owner_prepare(MarvelStage01BodyOwner*,MarvelSourcePlayerManager*,MarvelRetainedAnimOwner*,MarvelAttackFXRuntime*,MarvelGrabMenuRuntime*,const MarvelStage01BodyOwnerSourceOps*,uint64_t *durable_serial);
+/* Explicit class-only source owner transition. The old detached class
+ * prerequisite Manager has no live native body/pool/batch or selected view
+ * consumer. The independent actual class Scene owner authenticates the new
+ * original empty Manager ctor (not merely Count=0), same canonical catalog
+ * and source lifetime. Requalify all real retained body resources. No player
+ * added/selected and no copied CharacterInfo or native allocation. */
+bool marvel_stage01_body_owner_rebind_empty_manager(MarvelStage01BodyOwner*,MarvelSourcePlayerManager *replacement,
+ void *transition_ctx,bool (*owns_transition)(void *,const MarvelStage01BodyOwner *,
+   const MarvelSourcePlayerManager *old,const MarvelSourcePlayerManager *replacement));
 /* Strict original body plus canonical retained CharacterInfo and all real
  * native dependencies. No native Player allocation, original getter Init,
  * controller, Scene/pool registration, or forced source roster. */

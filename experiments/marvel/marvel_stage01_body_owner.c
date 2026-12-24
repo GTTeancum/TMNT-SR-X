@@ -159,6 +159,56 @@ bool marvel_stage01_body_owner_prepare(MarvelStage01BodyOwner*o,MarvelSourcePlay
  o->globals_attack_owner=attack;o->globals_attack_source=attack->catalog.source;o->globals_settings_source=attack->settings_source;
  o->globals_special_hud=g.hud;o->globals_shadow=g.shadow;o->globals_ready=true;o->prepared=true;return true;
 }
+static bool empty_manager(const MarvelSourcePlayerManager*p,const MarvelStage01BodyOwner*o){
+ if(!p||!o||p->failed||!p->id||p->serial!=o->serial||!o->serial||p->id>*o->serial||
+    !p->catalog||!p->catalog->sealed||p->catalog->failed||p->catalog->content_owner!=o->generation||
+    !p->catalog->manager||!p->catalog->count||p->catalog->count>MARVEL_SOURCE_MAX_CHARACTERS||
+    p->count||p->last_join||!p->ops||!p->ops->owns_catalog||!p->ops->owns_catalog(p->ops->ctx,p->catalog)||
+    p->characters.ctx!=p||!p->characters.owns_loaded_character_info||!p->characters.owns_selected_character_info)return false;
+ for(size_t i=0;i<MARVEL_SOURCE_MAX_PLAYERS;i++){
+  const MarvelSourcePlayer*r=p->rows+i;
+  if(r->id||r->controller||r->save||r->join_visit||r->player_id||r->current_hero||r->hero_limit||
+     r->live||r->local||r->started||r->just_swapped)return false;
+  for(size_t j=0;j<MARVEL_SOURCE_HERO_LIMIT;j++)if(r->heroes[j].id||r->heroes[j].owner)return false;
+ }
+ for(size_t i=0;i<p->catalog->count;i++){
+  const MarvelStage01CharacterInfo*c=p->catalog->rows[i];
+  if(!c||!c->character_info||c->content_owner!=o->generation||!c->source.data||!c->source.size||
+     !p->characters.owns_loaded_character_info(p->characters.ctx,c))return false;
+ }
+ return true;
+}
+bool marvel_stage01_body_owner_rebind_empty_manager(MarvelStage01BodyOwner*o,MarvelSourcePlayerManager*replacement,
+ void*ctx,bool(*owns_transition)(void*,const MarvelStage01BodyOwner*,const MarvelSourcePlayerManager*,const MarvelSourcePlayerManager*)){
+ if(!o||!o->prepared||!o->players||!replacement||replacement==o->players||!owns_transition)return false;
+ MarvelSourcePlayerManager*old=o->players;
+ if(old->id==replacement->id||old->catalog!=replacement->catalog||!empty_manager(old,o)||!empty_manager(replacement,o)||
+    !owns_transition(ctx,o,old,replacement))return false;
+ /* Existing real ActorTemplate resource leases survive only if both exact
+  * source Managers own the identical retained canonical CharacterInfo rows.
+  * Detached prereq storage and its generation are not transferred/rebuilt. */
+ size_t count=0;
+ for(size_t i=0;i<MARVEL_BODY_OWNER_SLOTS;i++){
+  const MarvelStage01BodyOwnerSlot*s=o->slots+i;
+  if(!s->source_ready){if(s->live||s->fields||s->lease_id)return false;continue;}
+  if(!s->live||!s->registry.revision||s->registry.revision==UINT64_MAX||
+     !replacement->characters.owns_loaded_character_info(replacement->characters.ctx,s->character)||
+     !marvel_stage01_body_owner_owns(o,s))return false;
+  for(size_t j=0;j<MARVEL_BODY_OWNER_DRAW_VIEWS;j++)
+   if(s->draws[j].used||s->draws[j].view.live)return false;
+  ++count;
+ }
+ if(!count||!owns_transition(ctx,o,old,replacement))return false;
+ o->players=replacement;
+ for(size_t i=0;i<MARVEL_BODY_OWNER_SLOTS;i++)if(o->slots[i].live&&!marvel_stage01_body_owner_owns(o,o->slots+i)){
+  o->players=old;return false;
+ }
+ /* The source owner occurrence genuinely changed; invalidate any old
+  * registry batch revision rather than silently extending its authority.
+  * Independent transition proof already required no open native consumer. */
+ for(size_t i=0;i<MARVEL_BODY_OWNER_SLOTS;i++)if(o->slots[i].live)++o->slots[i].registry.revision;
+ return true;
+}
 static void release_slot(MarvelStage01BodyOwnerSlot*s){
  for(size_t i=0;i<MARVEL_BODY_OWNER_DRAW_VIEWS;i++)if(s->draws[i].used)marvel_retained_anim_release_view(&s->draws[i].view);
  free(s->fields);memset(s,0,sizeof *s);

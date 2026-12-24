@@ -10,7 +10,8 @@ static bool scope(const MarvelStage01ClassHeroSession*s)
         marvel_stage01_source_registry_active_scene(&q->registry,q->proof->room.scene)&&
         s->assets&&s->assets->prepared&&s->assets->players&&!s->assets->players->count&&
         s->assets->animations==q->common->common.animations&&s->assets->attack_fx==q->common->common.fx&&
-        (!s->peer_guids||(s->peer_guids->actual_players==s->assets->players&&s->peer_guids->owns_actual_empty_players&&
+        (!s->peer_guids||(s->peer_guids->actual_players==s->assets->players&&s->peer_guids->global_pools&&
+           s->peer_guids->global_pools->prepared&&s->peer_guids->global_pools->dictionary.source_generation==q->common->source_generation&&s->peer_guids->owns_actual_empty_players&&
            s->peer_guids->owns_actual_empty_players(s->peer_guids->ctx,q,s->assets->players)));
 }
 static bool thread(void*u){MarvelStage01ClassHeroSession*s=u;return s&&s->running&&!s->failed&&scope(s);}
@@ -80,7 +81,7 @@ bool marvel_stage01_class_hero_session_run_with_peers(MarvelStage01ClassHeroSess
 {
     if(!s||s->prepared||s->running||s->failed||!q||!a||!character||!templ||!damage||!process||
        !camera||!camera->ctx||!camera->add_actual_target||!camera->actual_visible_rect||!alloc||!guids||
-       (peers&&(!peers->ctx||!peers->guid_exists||!peers->actual_players||!peers->owns_actual_empty_players||
+       (peers&&(!peers->ctx||!peers->guid_exists||!peers->actual_players||!peers->global_pools||!peers->owns_actual_empty_players||
          peers->actual_players!=a->players||!peers->owns_actual_empty_players(peers->ctx,q,a->players))))return false;
     s->scope=q;s->assets=a;s->camera=camera;s->peer_guids=peers;s->allocations=alloc;s->guids=guids;s->running=true;
     MarvelStage01NativeCutsceneNode*marker=NULL;MarvelSceneIdentity marker_id=0;
@@ -98,7 +99,8 @@ bool marvel_stage01_class_hero_session_run_with_peers(MarvelStage01ClassHeroSess
         .cheat_value=cheat_value,.cheat_active=cheat_active,.source_actor_visit=source_message,.fault=fault};
     if(!marvel_source_hero_runtime_prepare(&s->runtime,q->common,&s->bodies,&q->registry,a->players,&s->hooks,s->runtime_rows,MARVEL_CLASS_HERO_POOL_COUNT,guids)||
        !marvel_source_hero_runtime_bind_damage_counter(&s->runtime,damage,process)||
-       !marvel_source_hero_pool_prepare(&s->pool,&s->runtime,a,s->template_rows,2,s->pool_rows,MARVEL_CLASS_HERO_POOL_COUNT,s,thread))
+       !marvel_source_hero_pool_prepare(&s->pool,&s->runtime,a,s->template_rows,2,s->pool_rows,MARVEL_CLASS_HERO_POOL_COUNT,s,thread)||
+       (peers&&!marvel_source_hero_pool_bind_global(&s->pool,peers->global_pools,alloc)))
         return fail(s,"actual same local source HeroPool runtime");
     s->prepared=true;mark(s,2);s->pool.diagnostic_stage=s->progress?s->progress+1:NULL;
     if(!marvel_source_hero_pool_add_template(&s->pool,character,templ)||!marvel_source_hero_pool_enter(&s->pool))
