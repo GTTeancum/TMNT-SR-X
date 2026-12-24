@@ -49,6 +49,10 @@ typedef struct {
      * genuine source requesting context. Old stable voice release and
      * new stable voice may coexist. No third concurrent song supported. */
     bool (*reached_music_replacement)(void*,const MarvelOriginalAudioEvent*,const MarvelOriginalAudioPlan*,MarvelCookedBytes,float,uint64_t*);
+    /* Real source music-specific marker + message/callback owner. The
+     * scalar diagnostic may omit both, never the actual product route. */
+    bool (*before_source_music)(void*,const MarvelOriginalAudioEvent*,MarvelCookedBytes);
+    bool (*after_source_music)(void*,const MarvelOriginalAudioEvent*,MarvelCookedBytes,uint32_t);
 } MarvelOriginalFrontendAudioOps;
 typedef struct {
     int32_t handle;

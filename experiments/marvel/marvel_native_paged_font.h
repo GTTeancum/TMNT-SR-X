@@ -30,6 +30,13 @@ typedef struct MarvelCompactFontGlyph {
  uint16_t code;
  int16_t fields[17];
 } MarvelCompactFontGlyph;
+enum {MARVEL_FONT_PACKED_BLOCK_ROWS=128};
+typedef struct MarvelPackedFontBlock {
+ uint32_t byte_offset;
+ int32_t minima[18];
+ uint16_t row_bits;
+ uint8_t widths[18];
+} MarvelPackedFontBlock;
 typedef struct MarvelNativePagedFont {
  MarvelCookedBytes font_list_source,font_source;
  MarvelOriginalFontList font_list;
@@ -56,7 +63,10 @@ typedef struct MarvelNativePagedFont {
  size_t glyph_run_count;
  int32_t packed_min[18];
  uint8_t packed_width[18];
- size_t packed_stride,packed_bytes;
+ int8_t packed_predictor[18]; /* -1 absolute, otherwise earlier exact source field */
+ MarvelPackedFontBlock *packed_blocks;
+ size_t packed_block_count;
+ size_t packed_stride,packed_bytes; /* fixed byte stride or variable exact block bit rows */
 } MarvelNativePagedFont;
 /* Exact original source FontList row and actual full typed font
  * glyphs. Generated private manifest binds original page hashes and all

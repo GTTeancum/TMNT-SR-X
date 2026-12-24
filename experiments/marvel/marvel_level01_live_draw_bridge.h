@@ -5,11 +5,14 @@
 #include "marvel_stage01_paired_stage_metadata_gate.h"
 #include "marvel_stage01_source_admission.h"
 #include "marvel_native_artifact_manifest.h"
+#include "marvel_stage01_source_registry.h"
+#include "marvel_stage01_product_common_owner.h"
 
 typedef struct MarvelLevel01LiveDrawBridge MarvelLevel01LiveDrawBridge;
 typedef struct {
     MarvelLevel01LiveDrawBridge *bridge;
     BasicAnim *body;
+    bool shell_constructed,source_init,source_reset,source_postreset,source_visibility;
     size_t emitted;
     const LvlObject *exact_native_row;
     const MarvelStage01BasicReceipt *source;
@@ -21,8 +24,13 @@ typedef struct {
 /* Other original owners remain mandatory: actual source scene audio/event
  * gates, FX pool/camera/flash dispatcher and actual non-Basic actor draw
  * projections (enemy/player/particle/spawner), not stock substitutes. */
+typedef enum {MARVEL_BASIC_SOURCE_INIT=1,MARVEL_BASIC_SOURCE_RESET,MARVEL_BASIC_SOURCE_POSTRESET,
+    MARVEL_BASIC_SOURCE_VISIBILITY} MarvelLevel01BasicSourceVisit;
 typedef struct {
     void *ctx;
+    bool (*owns_actual_basic_visit)(void*,const MarvelStage01RoomOwner*,const BasicAnim*,MarvelLevel01BasicSourceVisit);
+    bool (*owns_actual_source_rng)(void*,const Scene*);
+    bool (*read_actual_visible_rect)(void*,const Scene*,Rect,bool*);
     bool (*original_message_gate)(void*,const MarvelStage01RoomOwner*,const BasicAnim*,bool*);
     bool (*qualify_original_sound)(void*,const BasicAnim*,const char*);
     bool (*qualify_original_custom)(void*,const BasicAnim*,const AnimSet*,const MarvelTypedAnimationValue*);
@@ -41,6 +49,8 @@ struct MarvelLevel01LiveDrawBridge {
     size_t stage_append_count;
     const MarvelNativeArtifactManifest *artifacts;
     MarvelLevel01LiveDrawServices services;
+    MarvelStage01SourceRegistry *source_registry;
+    MarvelStage01ProductCommonOwner *source_common;
     MarvelLevel01OriginalDrawOwner owner;
     MarvelLevel01LiveBasicBinding *bindings;
     size_t binding_capacity;
@@ -60,6 +70,11 @@ struct MarvelLevel01LiveDrawBridge {
  * actual original RenderPriorities; full original Engine/GameSettings
  * readers capture shadow globals from exact retained source spans. */
 bool marvel_level01_prepare_live_draw_bridge(MarvelLevel01LiveDrawBridge *,MarvelStage01RoomOwner *);
+/* Product-only exact shell and source lifecycle. Source router supplies
+ * actual phase and camera ownership; CLASS_PROOF cannot call this route. */
+bool marvel_level01_owns_live_basic_shell(void*,const MarvelStage01RoomOwner*,const MarvelStage01ActorJoin*,const SceneObject*);
+bool marvel_level01_live_basic_visit(void*,MarvelStage01RoomOwner*,SceneObject*,MarvelLevel01BasicSourceVisit);
+bool marvel_level01_live_basic_verify_visit(void*,const MarvelStage01RoomOwner*,const SceneObject*,MarvelLevel01BasicSourceVisit);
 /* Direct RoomOps.bind_original_actor_visual and finish_original_draw
  * adapters; ctx is the real retained bridge (or caller forwards it). */
 bool marvel_level01_bind_live_actor_visual(void *,MarvelStage01RoomOwner *,size_t,const LvlObject *,SceneObject *);

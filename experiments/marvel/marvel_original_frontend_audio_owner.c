@@ -23,6 +23,18 @@ static bool volumes(void*u,MarvelOriginalAudioVolumes*out)
 {MarvelOriginalFrontendAudio*a=u;return live(a)&&a->ops->read_actual_source_volumes(a->ops->ctx,out);}
 static bool observed_music(void*u,MarvelCookedBytes name,bool loop,bool resume)
 {MarvelOriginalFrontendAudio*a=u;return live(a)&&a->pending_live&&a->pending_music&&eq(name,a->pending)&&loop==a->pending_loop&&resume==a->pending_resume;}
+static bool before_music(void*u,const MarvelOriginalAudioEvent*e,MarvelCookedBytes name)
+{
+    MarvelOriginalFrontendAudio*a=u;
+    return live(a)&&a->pending_live&&a->pending_music&&eq(a->pending,name)&&e&&(e->kind&1)&&a->ops->before_source_music&&
+        a->ops->before_source_music(a->ops->ctx,e,name);
+}
+static bool after_music(void*u,const MarvelOriginalAudioEvent*e,MarvelCookedBytes name,uint32_t duration)
+{
+    MarvelOriginalFrontendAudio*a=u;
+    return live(a)&&a->pending_live&&a->pending_music&&eq(a->pending,name)&&e&&(e->kind&1)&&duration&&a->ops->after_source_music&&
+        a->ops->after_source_music(a->ops->ctx,e,name,duration);
+}
 static bool observed_layer(void*u,const MarvelOriginalAudioEvent*event)
 {MarvelOriginalFrontendAudio*a=u;return live(a)&&a->pending_live&&!a->pending_music&&event&&eq(event->name,a->pending);}
 static bool observed_sfx(void*u,const MarvelOriginalAudioEvent*event,int32_t player)
@@ -143,6 +155,7 @@ bool marvel_original_frontend_audio_prepare(MarvelOriginalFrontendAudio*a,const 
 {
     if(!a||a->prepared||!c||!c->accepted||!m||!m->accepted||m->catalog!=c||!l||!l->accepted||l->catalog!=c||!v||!v->accepted||v->catalog!=c||
        !o||!o->owns_audio_session||!o->owns_menu_source||!o->owns_native_endpoint||!o->read_actual_source_volumes||!o->reached_menu_request||
+       (!!o->before_source_music!=!!o->after_source_music)||(o->reached_music_replacement&&(!o->before_source_music||!o->after_source_music))||
        !o->reached_cinematic_request||!o->before_source_sound||!o->after_source_sound||!o->qualify_music_replacement||
        !o->owns_audio_session(o->ctx,c->generation)||!o->owns_menu_source(o->ctx,menu,c->generation)||!o->owns_native_endpoint(o->ctx,c->generation))return false;
     MarvelCookedBootMenuSettings settings;if(!marvel_cooked_boot_menu_settings(menu,&settings)||!settings.press_any_button_music.size||!settings.press_any_button_sound.size)return false;
@@ -152,7 +165,8 @@ bool marvel_original_frontend_audio_prepare(MarvelOriginalFrontendAudio*a,const 
     if(ndspInit()!=0){release_music_files(a);release_layer_samples(a);return false;}
     a->backend=true;a->voice_mask=1u<<2;
     a->music_ops=(MarvelOriginalScopedMusicOps){.ctx=a,.observed_original_play_music=observed_music,.read_actual_source_volumes=volumes,.owns_shared_native_audio=backend,
-        .borrow_actual_music_file=borrow_music,.owns_actual_music_file=owns_music_file};
+        .borrow_actual_music_file=borrow_music,.owns_actual_music_file=owns_music_file,
+        .before_original_music_start=o->before_source_music?before_music:NULL,.after_original_music_start=o->after_source_music?after_music:NULL};
     a->layer_ops=(MarvelOriginalLayerOps){.ctx=a,.observed_actual_source_play=observed_layer,.read_actual_source_volumes=volumes,.choose_actual_smart_random=choose,.claim_voice=claim,.owns_voice=backend,.release_voice=release,.borrow_source_sample=borrow_layer_sample,.owns_source_sample=owns_layer_sample};
     a->sfx_ops=(MarvelOriginalScopedSfxOps){.ctx=a,.observed_actual_play_sound=observed_sfx,.before_source_start=before,.after_source_start=after,.read_actual_source_volumes=volumes,.claim_voice=claim,.owns_voice=backend,.release_voice=release};
     a->prepared=true;return live(a)||fail(a);

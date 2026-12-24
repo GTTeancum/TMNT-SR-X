@@ -60,7 +60,11 @@ int main(int argc,char**argv){
   want_count=84;
   if(memcmp(actual,got,32)){
    digest("33a405cf638c9df6a81d10d601cb8d27b053ed8f9134f5731bf2636992ad0ed5",got);
-   assert(!memcmp(actual,got,32));want_count=90;
+   want_count=90;
+   if(memcmp(actual,got,32)){
+    digest("fd851b66688849c35e82d73ba7e78f6ba0a90e6bee44a3b78277d77b0edb0d3a",got);
+    assert(!memcmp(actual,got,32));want_count=91;
+   }
   }
  }
  MarvelRetainedAnimOwner m={0};assert(marvel_retained_anim_manifest_read(&m,mm)&&m.count==want_count);

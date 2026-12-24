@@ -1,0 +1,5 @@
+#include "marvel_fallen_hero_pool_owner.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int main(int argc,char**argv){if(argc!=2)return 2;FILE*f=fopen(argv[1],"rb");if(!f)return 3;unsigned char data[4096];size_t n=fread(data,1,sizeof data-1,f);fclose(f);MarvelFallenHeroInput a={0};if(n!=244||!marvel_fallen_hero_input_read((MarvelCookedBytes){data,n},&a)){fprintf(stderr,"typed input failed %zu\n",n);return 4;}if(a.field_count!=11||a.shader_palette!=0||a.collision_box.x!=-8||a.collision_box.y!=-8||a.collision_box.w!=16||a.collision_box.h!=16||a.rgba[0]!=255||a.rgba[3]!=255||!a.face_right||!a.enable_messages||!a.reenable_messages)return 5;for(size_t i=0;i<n;i++){MarvelFallenHeroInput b={0};if(marvel_fallen_hero_input_read((MarvelCookedBytes){data,i},&b))return 6;}MarvelFallenHeroInput b={0};data[n]=0;if(marvel_fallen_hero_input_read((MarvelCookedBytes){data,n+1},&b))return 7;printf("FallenHero exact %zu-byte source, %zu fields, box -8,-8,16,16, palette0, all truncation and trailing rejected\n",n,a.field_count);return 0;}

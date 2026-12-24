@@ -107,6 +107,12 @@ bool marvel_product_frontend_anim_acquire(void*,MarvelCookedBytes,MarvelCookedBy
 bool marvel_product_frontend_anim_owns(void*,MarvelCookedBytes,const MarvelFrontendAnimLease*);
 bool marvel_product_frontend_anim_prepare_clip(void*,const MarvelFrontendAnimLease*,unsigned);
 bool marvel_product_frontend_anim_release(void*,const MarvelFrontendAnimLease*);
+/* Original CharacterInfo.Init -> Animator2dData.Init: exact retained source
+ * data, complete native animation name index and metadata, NO texture
+ * residency or per-control view. Original ContextManager decides the actual
+ * source global/content manager route; no source class/pool readiness. */
+const MarvelRetainedAnimAsset *marvel_product_frontend_anim_require_paged_metadata(MarvelProductFrontendContentOwner*,MarvelCookedBytes);
+bool marvel_product_frontend_anim_owns_metadata(MarvelProductFrontendContentOwner*,MarvelCookedBytes,const MarvelRetainedAnimAsset*);
 const MarvelRetainedAnimAsset *marvel_product_frontend_anim_require_strict(MarvelProductFrontendContentOwner*,MarvelCookedBytes,uint64_t completed_frame);
 bool marvel_product_frontend_retire_context(MarvelProductFrontendContentOwner*,const MarvelProductContentContext*,uint64_t completed_frame);
 bool marvel_product_frontend_trim_completed(MarvelProductFrontendContentOwner*,uint64_t completed_frame);

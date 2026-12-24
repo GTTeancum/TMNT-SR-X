@@ -1,0 +1,63 @@
+diff -ur a/experiments/marvel/marvel_native_spawn_sequence_owner.c b/experiments/marvel/marvel_native_spawn_sequence_owner.c
+--- a/experiments/marvel/marvel_native_spawn_sequence_owner.c	2026-12-23 22:38:07.070554302 -0500
++++ b/experiments/marvel/marvel_native_spawn_sequence_owner.c	2026-12-23 22:38:07.105332956 -0500
+@@ -4,16 +4,33 @@
+ #define B(s) (MarvelCookedBytes){(const uint8_t*)(s),sizeof(s)-1u}
+ static const char root[]="SpawnSequences\\SpawnSequences";
+ static void free_catalog(MarvelCookedSpawnSequences*c){free(c->rows);free(c->actions);free(c->fields);memset(c,0,sizeof*c);}
+-bool marvel_native_spawn_sequence_prepare(MarvelNativeSpawnSequenceOwner*o,const MarvelNativeSpawnSequenceOps*ops,MarvelCookedBytes key,MarvelCookedBytes source,uint64_t gen,uint64_t*serial){
++bool marvel_native_spawn_sequence_load_source(MarvelNativeSpawnSequenceOwner*o,const MarvelNativeSpawnSequenceOps*ops,MarvelCookedBytes key,MarvelCookedBytes source,uint64_t gen,uint64_t*serial){
+  if(!o||o->preloaded||o->catalog.source.data||!ops||!ops->owns_source||!gen||!serial||*serial==UINT64_MAX||!marvel_cooked_string_equals(key,root)||!source.data||!source.size||!ops->owns_source(ops->ctx,key,source,gen))return false;
+  size_t r,a,f;if(!marvel_cooked_spawn_sequence_catalog_extent(source,&r,&a,&f)||!r||r>SIZE_MAX/sizeof(MarvelSpawnSequenceSource)||a>SIZE_MAX/sizeof(MarvelSpawnActionSource)||f>SIZE_MAX/sizeof(MarvelSpawnField))return false;
+  MarvelCookedSpawnSequences c={.rows=calloc(r,sizeof*c.rows),.actions=calloc(a?a:1,sizeof*c.actions),.fields=calloc(f?f:1,sizeof*c.fields),.row_capacity=r,.action_capacity=a,.field_capacity=f};
+  if(!c.rows||!c.actions||!c.fields||!marvel_cooked_spawn_sequence_catalog_read(source,&c)||c.row_count!=r||c.action_count!=a||c.field_count!=f){free_catalog(&c);return false;}
+  /* #8535 Setup enumerates all singleton Items, no source action Init or
+   * clone side effect. The actual typed complete source list is resident. */
+- *o=(MarvelNativeSpawnSequenceOwner){.ops=ops,.catalog=c,.source_generation=gen,.lease=++*serial,.preloaded=true};return true;
++ *o=(MarvelNativeSpawnSequenceOwner){.ops=ops,.catalog=c,.source_generation=gen,.lease=++*serial};return true;
+ }
+-bool marvel_native_spawn_sequence_live(const MarvelNativeSpawnSequenceOwner*o){return o&&o->preloaded&&o->source_generation&&o->lease&&o->catalog.source.data&&o->ops&&o->ops->owns_source&&o->ops->owns_source(o->ops->ctx,B("SpawnSequences\\SpawnSequences"),o->catalog.source,o->source_generation);}
++bool marvel_native_spawn_sequence_setup_source(MarvelNativeSpawnSequenceOwner*o){
++ if(!o||!o->catalog.source.data||!o->source_generation||!o->lease||!o->ops||!o->ops->owns_source||
++    !o->ops->owns_source(o->ops->ctx,B("SpawnSequences\\SpawnSequences"),o->catalog.source,o->source_generation))return false;
++ if(o->preloaded)return o->setup_visits==o->catalog.row_count;
++ if(o->setup_visits)return false;
++ /* Source Setup enumerates every actual Item reference, performs no
++  * action Init or other mutation, sets loaded only at completion. */
++ for(size_t i=0;i<o->catalog.row_count;i++){
++    const MarvelSpawnSequenceSource*r=o->catalog.rows+i;
++    if(r->first_action>o->catalog.action_count||r->action_count>o->catalog.action_count-r->first_action)return false;
++    ++o->setup_visits;
++ }
++ o->preloaded=true;return true;
++}
++bool marvel_native_spawn_sequence_prepare(MarvelNativeSpawnSequenceOwner*o,const MarvelNativeSpawnSequenceOps*ops,MarvelCookedBytes k,MarvelCookedBytes b,uint64_t g,uint64_t*serial){
++ return marvel_native_spawn_sequence_load_source(o,ops,k,b,g,serial)&&marvel_native_spawn_sequence_setup_source(o);
++}
++bool marvel_native_spawn_sequence_live(const MarvelNativeSpawnSequenceOwner*o){return o&&o->preloaded&&o->setup_visits==o->catalog.row_count&&o->source_generation&&o->lease&&o->catalog.source.data&&o->ops&&o->ops->owns_source&&o->ops->owns_source(o->ops->ctx,B("SpawnSequences\\SpawnSequences"),o->catalog.source,o->source_generation);}
+ static bool trigger(const MarvelSpawnActionSource*a){return a&&marvel_cooked_string_equals(a->tag,"ParisSerializer.SpawnTriggerActionReadWriter");}
+ static bool invulnerability(const MarvelSpawnActionSource*a){return a&&marvel_cooked_string_equals(a->tag,"ParisSerializer.SpawnInvulnerabilityActionReadWriter");}
+ bool marvel_native_spawn_sequence_plan(const MarvelNativeSpawnSequenceOwner*o,const MarvelCookedGuid*ids,size_t n,const MarvelSpawnActionSource***out,size_t*count,size_t*matched){
+diff -ur a/experiments/marvel/marvel_native_spawn_sequence_owner.h b/experiments/marvel/marvel_native_spawn_sequence_owner.h
+--- a/experiments/marvel/marvel_native_spawn_sequence_owner.h	2026-12-23 22:38:07.074652062 -0500
++++ b/experiments/marvel/marvel_native_spawn_sequence_owner.h	2026-12-23 22:38:07.105208462 -0500
+@@ -29,7 +29,7 @@
+  const MarvelNativeSpawnSequenceOps *ops;
+  MarvelCookedSpawnSequences catalog;
+  uint64_t source_generation,lease;
+- size_t live_players;
++ size_t live_players,setup_visits;
+  bool preloaded;
+ } MarvelNativeSpawnSequenceOwner;
+ typedef struct MarvelNativeSpawnSequencePlayer {
+@@ -48,6 +48,10 @@
+  bool shadow_override_pending; /* proof sidecar, source changed_shadow is sticky */
+  bool created,present;
+ } MarvelNativeSpawnSequencePlayer;
++/* Actual product Load publishes singleton before custom Setup worker;
++ * no source preloaded flag until actual ordered Items enumeration. */
++bool marvel_native_spawn_sequence_load_source(MarvelNativeSpawnSequenceOwner*,const MarvelNativeSpawnSequenceOps*,MarvelCookedBytes key,MarvelCookedBytes decoded,uint64_t generation,uint64_t*serial);
++bool marvel_native_spawn_sequence_setup_source(MarvelNativeSpawnSequenceOwner*);
+ bool marvel_native_spawn_sequence_prepare(MarvelNativeSpawnSequenceOwner*,const MarvelNativeSpawnSequenceOps*,MarvelCookedBytes key,MarvelCookedBytes decoded,uint64_t generation,uint64_t*serial);
+ bool marvel_native_spawn_sequence_live(const MarvelNativeSpawnSequenceOwner*);
+ /* Pure actual source AddRange/ref plan, can be used for independent host

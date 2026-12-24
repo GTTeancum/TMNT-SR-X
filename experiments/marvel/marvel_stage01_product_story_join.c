@@ -1,4 +1,5 @@
 #include "marvel_stage01_product_story_join.h"
+#include "marvel_stage01_product_level_format.h"
 #include <math.h>
 #include <string.h>
 bool marvel_stage01_product_story_selection(const MarvelStageDataCatalogOwner *catalog,
@@ -66,9 +67,12 @@ bool marvel_stage01_product_camera_seed(const MarvelStageDataCatalogOwner *catal
             sizeof(LvlObject),_Alignof(LvlObject)))
         return false;
     const LvlRoom *native_rooms=(const LvlRoom*)((const uint8_t*)h+h->roomsOffset);
-    if (h->roomCount!=1 || !marvel_level_stage_admit_room(a,h,a->admitted_size,0,
-            native_rooms[0].stagePath,stage->blob,bytes))
-        return false;
+    MarvelProductLevelView profile;
+    const MarvelExpectedStageLease *expected=a->expected_rooms;
+    if(h->roomCount!=1||!marvel_product_level_profile_parse(h,a->admitted_size,&profile)||profile.trailer->metadata_only!=1||
+       a->expected_room_count!=1||!expected||!expected->stage_path||!expected->bytes||expected->size!=bytes||
+       !memchr(native_rooms[0].stagePath,0,sizeof native_rooms[0].stagePath)||
+       strcmp(native_rooms[0].stagePath,expected->stage_path)||memcmp(stage->blob,expected->bytes,bytes))return false;
     const MarvelStage01TypedActor *typed=c->objects+raw;
     const MarvelStage01ActorJoin *join=NULL;
     for (size_t i=0;i<room->plan->join_count;++i) {

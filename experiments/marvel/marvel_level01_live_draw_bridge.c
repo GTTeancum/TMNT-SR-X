@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "data.h"
+#include "marvel_original_animated_visibility.h"
 
 #define KEY(s) ((MarvelCookedBytes){(const uint8_t*)(s),sizeof(s)-1})
 static bool eq(MarvelCookedBytes a,MarvelCookedBytes b)
@@ -209,6 +210,38 @@ bool marvel_level01_prepare_live_draw_bridge(MarvelLevel01LiveDrawBridge*b,Marve
     if(!marvel_draw_match_priority_rows(&b->owner,&shadow_index)){b->prepared=false;return false;}
     return true;
 }
+static bool acquire_views(MarvelLevel01LiveDrawBridge*b,MarvelLevel01LiveBasicBinding*x,
+    MarvelStage01RoomOwner*p,const MarvelStage01BasicReceipt*r,const LvlBasicAnim*record)
+{
+    Request req={x,false,(unsigned)r->clip};
+    GameRunProductOriginalAnimationRequest request={.ctx=&req,.canonical_key=r->material.canonical_native_key,
+        .palette_row=r->palette_row<0?0:r->palette_row,.clip=(unsigned)r->clip,.variant=(unsigned)r->variant,
+        .qualify_original_request=qualify_request,.verify_actual_native_art=verify_art};
+    if(!gameProductAcquireOriginalAnimationView(p->native_level,p->scene,&request,&x->body_view))return false;
+    if(record->hasShadow){
+        int clip=shadow_clip(&b->shadow_metadata,r->blob_animation);if(clip<0)return false;
+        req=(Request){x,true,(unsigned)clip};
+        request=(GameRunProductOriginalAnimationRequest){.ctx=&req,.canonical_key="anim/Animations/Shadow/Shadow.anm",
+            .palette_row=0,.clip=(unsigned)clip,.variant=0,.qualify_original_request=qualify_request,.verify_actual_native_art=verify_art};
+        if(!gameProductAcquireOriginalAnimationView(p->native_level,p->scene,&request,&x->blob_view))return false;
+    }
+    return true;
+}
+bool marvel_level01_owns_live_basic_shell(void*ctx,const MarvelStage01RoomOwner*p,const MarvelStage01ActorJoin*j,const SceneObject*a)
+{
+    MarvelLevel01LiveDrawBridge*b=ctx;const BasicAnim*body=a&&a->kind==OBJ_BASICANIM?(const BasicAnim*)a:NULL;
+    if(!b||!p||!j||!body||!b->prepared||p!=b->room||p->phase!=MARVEL_STAGE01_ROOM_STAGED||
+       p->failed||j->emitted_index>=b->placed->count||j!=b->placed->joins+j->emitted_index||
+       j->packed_kind!=LVL_OBJ_BASICANIM||j->packed_data<0||(size_t)j->packed_data>=b->basics->count||
+       !body->marvelOriginalShell||body->obj.initialized||body->scene!=p->scene||!body->anim.set||!body->data)return false;
+    const MarvelStage01BasicReceipt*r=b->basics->receipts+j->packed_data;
+    const LvlHeader*h=p->plan->admission->admitted;
+    if(!h||r->native_index!=(size_t)j->packed_data||r->emitted_index!=j->emitted_index||
+       r->source_ordinal!=j->source_ordinal||memcmp(r->guid.identity,j->source_guid.identity,16))return false;
+    const LvlBasicAnim*record=(const LvlBasicAnim*)((const uint8_t*)h+h->basicAnimsOffset)+j->packed_data;
+    return body->data==record&&!memcmp(record,b->basics->records+j->packed_data,sizeof*record)&&
+       !strcmp(record->animSet,r->material.canonical_native_key);
+}
 bool marvel_level01_bind_live_actor_visual(void*ctx,MarvelStage01RoomOwner*p,size_t emitted,const LvlObject*row,SceneObject*a)
 {
     MarvelLevel01LiveDrawBridge*b=ctx;
@@ -218,21 +251,11 @@ bool marvel_level01_bind_live_actor_visual(void*ctx,MarvelStage01RoomOwner*p,siz
     if(row->kind!=LVL_OBJ_BASICANIM||row->data<0||(size_t)row->data>=b->basics->count)return false;
     MarvelLevel01LiveBasicBinding*x=b->bindings+row->data;BasicAnim*body=(BasicAnim*)a;
     const MarvelStage01BasicReceipt*r=b->basics->receipts+row->data;
-    if(x->body||r->emitted_index!=emitted||r->clip<0||r->variant<0)return false;
-    *x=(MarvelLevel01LiveBasicBinding){.bridge=b,.body=body,.emitted=emitted,.exact_native_row=row,.source=r};
-    Request req={x,false,(unsigned)r->clip};
-    GameRunProductOriginalAnimationRequest request={.ctx=&req,.canonical_key=r->material.canonical_native_key,
-        .palette_row=r->palette_row<0?0:r->palette_row,.clip=(unsigned)r->clip,.variant=(unsigned)r->variant,
-        .qualify_original_request=qualify_request,.verify_actual_native_art=verify_art};
-    if(!gameProductAcquireOriginalAnimationView(p->native_level,p->scene,&request,&x->body_view)||
-       x->body_view.native_data!=body->anim.set)return false;
-    if(body->data->hasShadow){
-        int clip=shadow_clip(&b->shadow_metadata,r->blob_animation);if(clip<0)return false;
-        req=(Request){x,true,(unsigned)clip};
-        request=(GameRunProductOriginalAnimationRequest){.ctx=&req,.canonical_key="anim/Animations/Shadow/Shadow.anm",
-            .palette_row=0,.clip=(unsigned)clip,.variant=0,.qualify_original_request=qualify_request,.verify_actual_native_art=verify_art};
-        if(!gameProductAcquireOriginalAnimationView(p->native_level,p->scene,&request,&x->blob_view))return false;
-    }
+    if(x->body||r->emitted_index!=emitted||r->clip<0||r->variant<0||
+       !marvel_level01_owns_live_basic_shell(b,p,b->placed->joins+emitted,a))return false;
+    x->bridge=b;x->body=body;x->emitted=emitted;x->exact_native_row=row;x->source=r;
+    if(!acquire_views(b,x,p,r,body->data)||x->body_view.native_data!=body->anim.set)return false;
+    x->shell_constructed=true;
     MarvelLevel01BasicMessageOwner*messages=NULL;
     if(body->anim.set->marvelClipMeta){
         x->messages=(MarvelLevel01BasicMessageOwner){.ctx=x,.room=p->scene,.body=body,
@@ -242,7 +265,7 @@ bool marvel_level01_bind_live_actor_visual(void*ctx,MarvelStage01RoomOwner*p,siz
             .qualify_custom=qualify_custom,.deliver_custom=deliver_custom};
         messages=&x->messages;
     }
-    if(!marvel_level01_bind_original_basic_draw(&b->owner,emitted,row,body,x->body_view.native_view,
+    if(!marvel_level01_bind_original_basic_product_shell_draw(&b->owner,emitted,row,body,x->body_view.native_view,
         x->blob_view.native_view,messages))return false;
 #ifdef TMNX_MARVEL_ORIGINAL_BASIC_SHADOW_FLOOR
     if(body->data->hasShadow){body->marvelShadowFloorOwner=x;body->marvelReadOriginalShadowFloor=live_shadow_floor;}
@@ -324,4 +347,88 @@ void marvel_level01_retire_live_draw_bridge(MarvelLevel01LiveDrawBridge*b)
     if(!b)return;
     if(b->shadow_metadata.blob)animDataFree(&b->shadow_metadata);
     b->finished=false;b->prepared=false;b->room=NULL;
+}
+
+static bool product_current(MarvelLevel01LiveBasicBinding*x,MarvelStage01RoomOwner*p,const BasicAnim*body)
+{
+    MarvelLevel01LiveDrawBridge*b=x?x->bridge:NULL;
+    const MarvelStage01SourceRegistryRow*r=NULL;MarvelCommonContext c;
+    return b&&p==b->room&&p->phase==MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED&&!p->failed&&b->finished&&
+       x->shell_constructed&&body==x->body&&b->source_registry&&b->source_registry->room==p&&
+       !b->source_registry->class_proof&&b->source_common&&b->source_common->room==p&&!b->source_common->class_local_scene&&
+       !b->source_common->class_only&&marvel_stage01_product_common_read_context(b->source_common,&c)&&
+       c.active_scene==p->scene&&c.room_generation==p->room_generation&&gContextLoading&&
+       marvel_stage01_source_registry_find_body(b->source_registry,&body->obj,&r)&&r&&!r->texture&&!r->external&&!r->pooled&&!r->pending&&
+       r->native_row==x->exact_native_row&&r->source==b->placed->catalog->objects+x->source->source_ordinal&&
+       r->member_id==p->storage.receipts[x->emitted].actor_id&&live_message_actor(x,p->scene,body,&body->anim)&&
+       verify_body(b,body,x->source,x->body_view.native_view)&&body->marvelVisualBound&&!body->marvelVisualFault&&
+       !animatorMarvelMessageFault(&body->anim);
+}
+static bool product_init_links(void*u,BasicAnim*b,Scene*s,bool changed)
+{
+    MarvelLevel01LiveBasicBinding*x=u;
+    return x&&s==b->scene&&product_current(x,x->bridge->room,b)&&!b->obj.pooled&&!changed&&
+       !memcmp(b->data->animationColor,b->data->triggeredColor,4);
+}
+#ifdef TMNX_MARVEL_BASIC_SOURCE_INVALIDATION
+static bool product_invalidate(void*u,Scene*s,BasicAnim*b)
+{
+    MarvelLevel01LiveBasicBinding*x=u;
+    return x&&x->source_init&&!x->source_reset&&s==b->scene&&product_current(x,x->bridge->room,b)&&
+       b->obj.pos.x==b->obj.initialPos.x&&b->obj.pos.y==b->obj.initialPos.y&&b->obj.pos.z==b->obj.initialPos.z&&
+       marvel_stage01_common_runtime_invalidate_game_object(&x->bridge->source_common->common,&b->obj);
+}
+#endif
+bool marvel_level01_live_basic_visit(void*u,MarvelStage01RoomOwner*p,SceneObject*a,MarvelLevel01BasicSourceVisit v)
+{
+    MarvelLevel01LiveDrawBridge*b=u;BasicAnim*body=a&&a->kind==OBJ_BASICANIM?(BasicAnim*)a:NULL;
+    MarvelLevel01LiveBasicBinding*x=b&&body?by_body(b,body):NULL;
+    if(!product_current(x,p,body)||!b->services.owns_actual_basic_visit||
+       !b->services.owns_actual_basic_visit(b->services.ctx,p,body,v))return false;
+    switch(v){
+    case MARVEL_BASIC_SOURCE_INIT:
+        if(x->source_init||a->initialized||!basicAnimCompleteOriginalInit(body,p->scene,product_init_links,x))return false;
+#ifdef TMNX_MARVEL_BASIC_SOURCE_INVALIDATION
+        body->marvelSourceInvalidationOwner=x;body->marvelInvalidateOriginalGameObject=product_invalidate;
+#else
+        return false; /* production needs the original source logical invalidation route */
+#endif
+        x->source_init=true;break;
+    case MARVEL_BASIC_SOURCE_RESET:
+        if(!x->source_init||x->source_reset||!a->initialized||!a->vt||!a->vt->reset||
+           !b->services.owns_actual_source_rng||!b->services.owns_actual_source_rng(b->services.ctx,p->scene))return false;
+        a->vt->reset(a,p->scene);
+        if(!b->services.owns_actual_source_rng(b->services.ctx,p->scene)||body->anim.anim!=x->source->clip||
+           a->active!=a->startActive||body->anim.visible!=(a->startActive&&body->data->startVisible)||
+           a->pos.x!=a->initialPos.x||a->pos.y!=a->initialPos.y||a->pos.z!=a->initialPos.z)return false;
+        x->source_reset=true;break;
+    case MARVEL_BASIC_SOURCE_POSTRESET:
+        if(!x->source_reset||x->source_postreset)return false;
+        /* Concrete source Basic/BasicShadow inherit literal empty PostReset. */
+        x->source_postreset=true;break;
+    case MARVEL_BASIC_SOURCE_VISIBILITY:
+        if(!x->source_postreset||x->source_visibility||!b->services.read_actual_visible_rect)return false;
+        if(a->active){bool visible=false;Rect z;
+            if(!marvel_original_visibility_frame_rect(&body->anim,(Vec3){a->pos.x+body->marvelAnimationOffset.x,
+                a->pos.y+body->marvelAnimationOffset.y,a->pos.z+body->marvelAnimationOffset.z},
+                a->flipped,false,body->scale,0,&z)||!b->services.read_actual_visible_rect(b->services.ctx,p->scene,z,&visible))return false;
+            a->visibleOnScreen=visible;a->animAudible=visible;
+        }
+        x->source_visibility=true;break;
+    default:return false;
+    }
+    return product_current(x,p,body);
+}
+bool marvel_level01_live_basic_verify_visit(void*u,const MarvelStage01RoomOwner*p,const SceneObject*a,MarvelLevel01BasicSourceVisit v)
+{
+    MarvelLevel01LiveDrawBridge*b=u;const BasicAnim*body=a&&a->kind==OBJ_BASICANIM?(const BasicAnim*)a:NULL;
+    MarvelLevel01LiveBasicBinding*x=b&&body?by_body(b,body):NULL;
+    if(!product_current(x,(MarvelStage01RoomOwner*)p,body))return false;
+    switch(v){
+    case MARVEL_BASIC_SOURCE_INIT:return x->source_init&&a->initialized;
+    case MARVEL_BASIC_SOURCE_RESET:return x->source_reset;
+    case MARVEL_BASIC_SOURCE_POSTRESET:return x->source_postreset;
+    case MARVEL_BASIC_SOURCE_VISIBILITY:return x->source_visibility;
+    default:return false;
+    }
 }

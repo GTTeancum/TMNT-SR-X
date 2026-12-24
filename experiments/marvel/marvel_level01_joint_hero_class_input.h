@@ -58,6 +58,14 @@ typedef struct {
     void *collision_ctx;
     bool (*prepare_actual_collision)(void*,MarvelStage01ClassLocalScope*,MarvelStage01SoundOps*,MarvelStage01NewspaperProductOwner*);
     bool (*finish_actual_collision)(void*,MarvelStage01ClassLocalScope*,const MarvelLevel01FullVisibilityRecord*);
+    /* Optional exact source external hero lifetime binding on the same
+     * already-reset collision owner, after completed source SpawnObject
+     * and before any subsequent Player.PostTick. */
+    bool (*bind_actual_attached_hero_collision)(void*,MarvelStage01ClassLocalScope*,MarvelStage01ClassHeroSession*);
+    /* Separate scoped source CollisionManager.Tick observation as proven
+     * by actual owner; never infer a complete source world frame. */
+    bool (*tick_actual_collision_with_hero)(void*,MarvelStage01ClassLocalScope*,MarvelStage01ClassHeroSession*);
+
     /* Optional actual shared source CollisionManager logical cache owner;
      * mandatory if bound. Real Texture virtual Reset invalidation,
      * not a native SceneObject or a post-hoc count. */

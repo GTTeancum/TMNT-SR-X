@@ -18,6 +18,10 @@ typedef struct {
     volatile uint32_t *diagnostic_stage,*pcm_diagnostic_stage;
     MarvelOriginalPcmFileLease* (*borrow_actual_music_file)(void*,const MarvelOriginalPcmProof*);
     bool (*owns_actual_music_file)(void*,const MarvelOriginalPcmFileLease*,const MarvelOriginalPcmProof*);
+    /* Actual source ResetMusicMarker + Message25 before EventInstance.start,
+     * and source OnPlay/CurrentMusicName/UpdateMusicVolume afterwards. */
+    bool (*before_original_music_start)(void*,const MarvelOriginalAudioEvent*,MarvelCookedBytes);
+    bool (*after_original_music_start)(void*,const MarvelOriginalAudioEvent*,MarvelCookedBytes,uint32_t);
 } MarvelOriginalScopedMusicOps;
 typedef struct {
     const MarvelOriginalAudioCatalog *catalog;

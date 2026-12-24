@@ -556,6 +556,8 @@ static bool prepare(Scope*s)
            (!j->prepare_actual_dynamic&&(j->verify_actual_dynamic||j->read_actual_dynamic_guid||j->animation_can))||
            (!!j->prepare_actual_collision!=!!j->finish_actual_collision)||
            (j->prepare_actual_collision&&(!j->collision_ctx||!j->run_original_layer_visibility||!j->record_actual_texture_invalidation))||
+           ((j->bind_actual_attached_hero_collision||j->tick_actual_collision_with_hero)&&
+            (!j->attach_hero||!j->prepare_actual_collision||!j->bind_actual_attached_hero_collision))||
            (j->run_original_layer_visibility&&(!j->post_reset_actual_classes||!j->owns_original_full_post_reset||!j->read_actual_dynamic_particle))||
 #if !defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) || !defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD) || !defined(MARVEL_AUTHORED_TEXTURE_INIT_BUILD)
            j->run_original_layer_visibility||
@@ -751,6 +753,13 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
                 trouble(s,s->hero.failure[0]?s->hero.failure:"actual joint source hero SpawnObject");goto fail;
             }
             out->hero_initialized=s->hero.actual_initialized;out->joint_hero_attached=s->hero.spawn.complete;
+            if(j->bind_actual_attached_hero_collision&&
+               !j->bind_actual_attached_hero_collision(j->collision_ctx,&s->local,&s->hero)){
+                trouble(s,"actual attached Player collision lifetime");goto fail;}
+            if(j->tick_actual_collision_with_hero&&
+               !j->tick_actual_collision_with_hero(j->collision_ctx,&s->local,&s->hero)){
+                trouble(s,"actual scoped source CollisionManager.Tick with attached Player");goto fail;}
+
             /* Explicit zero-time source class observation after actual Reset;
              * genuine Player.PostTick, not direct shadow-only callback. */
             if(!marvel_stage01_class_hero_session_posttick(&s->hero,&s->scene,0.f))goto fail;

@@ -2,12 +2,14 @@
 #include <string.h>
 static const char*const keys[]={"FX\\ParticleHitLight","FX\\ParticleHitBlocked","FX\\ParticleHitElectric","FX\\ParticleHitFire"};
 static bool eq(MarvelCookedGuid a,MarvelCookedGuid b){return !memcmp(a.identity,b.identity,16);}
-static bool live(const MarvelGameInfoHitOwner*o){return o&&o->prepared&&!o->failed&&o->global&&o->global->prepared&&o->generation==o->global->dictionary.source_generation&&o->guid&&o->serial&&o->plan&&o->plan->prepared&&o->generation==o->plan->generation;}
+static bool live(const MarvelGameInfoHitOwner*o){return o&&o->prepared&&!o->failed&&o->global&&o->global->prepared&&o->global->source_product_mode&&o->generation==o->global->dictionary.source_generation&&o->guid&&o->serial&&o->plan&&o->plan->prepared&&o->generation==o->plan->generation;}
 static int owner_index(const MarvelGameInfoHitOwner*o,const MarvelLooseParticlePoolOwner*p){if(!o||!p)return -1;for(int i=0;i<4;i++)if(p==o->pool+i)return i;return -1;}
 static bool asset(void*u,MarvelCookedBytes k,MarvelCookedBytes b,uint64_t g){MarvelGameInfoHitOwner*o=u;return o&&!o->failed&&o->owns_asset&&g==o->generation&&o->owns_asset(o->source_ctx,k,b,g);}
 static bool id(void*u,MarvelLooseParticlePoolOwner*p,MarvelParticleFXNative*b,size_t j){
  MarvelGameInfoHitOwner*o=u;int i=owner_index(o,p);MarvelCookedGuid ctor;
  if(!live(o)||i<0||j>=MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE||b!=p->pool+j||b->source!=&p->actor||!b->shell_prepared||b->initialized||!b->native.obj.pooled||o->member[i][j].prepared||eq(p->actor.prefix.id,(MarvelCookedGuid){0})||*o->serial==UINT64_MAX||!marvel_source_new_guid(o->guid,&ctor)||*o->serial==UINT64_MAX)return false;
+ /* Actual detached native source class shell has no Scene index. */
+ b->native.obj.index=-1;
  o->member[i][j]=(MarvelGameInfoHitMember){.particle=b,.authored_guid=p->actor.prefix.id,.allocation=++*o->serial,.prepared=true};return true;
 }
 static MarvelGameInfoHitMember*member(MarvelGameInfoHitOwner*o,const MarvelLooseParticlePoolOwner*p,const SceneObject*b){int i=owner_index(o,p);if(i<0||!b||!p->pool)return NULL;for(size_t j=0;j<MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE;j++){MarvelGameInfoHitMember*m=o->member[i]+j;if(m->prepared&&m->particle==p->pool+j&&b==&m->particle->native.obj)return m;}return NULL;}
@@ -30,7 +32,7 @@ static bool time_read(void*u,const MarvelLooseParticlePoolOwner*p,const SceneObj
 static bool admitted(void*u,const MarvelLooseParticlePoolOwner*p,const MarvelParticleFXNative*b,const Scene*s){MarvelGameInfoHitOwner*o=u;return live(o)&&o->owns_admitted&&o->owns_admitted(o->source_ctx,p,b,s);}
 static bool unallocated(void*u,const MarvelLooseParticlePoolOwner*p){MarvelGameInfoHitOwner*o=u;return owner_index(o,p)>=0&&!p->registered&&!p->pool&&!p->members&&!p->pool_generation;}
 bool marvel_gameinfo_hit_owner_prepare(MarvelGameInfoHitOwner*o,const MarvelGameInfoPreloadPlan*p,MarvelOriginalGlobalPoolRuntime*g,MarvelSourceNewGuidOwner*guid,uint64_t*serial,MarvelRetainedAnimOwner*a,const MarvelGameInfoHitInput in[4],void*u,bool(*owns_asset)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t),bool(*owns_admitted)(void*,const MarvelLooseParticlePoolOwner*,const MarvelParticleFXNative*,const Scene*)){
- if(!o||o->prepared||o->failed||!p||!p->prepared||!g||!g->prepared||p->generation!=g->dictionary.source_generation||!guid||!serial||!a||!in||!owns_asset)return false;
+ if(!o||o->prepared||o->failed||!p||!p->prepared||!g||!g->prepared||!g->source_product_mode||!g->native_lock_ctx||!g->native_lock_enter||!g->native_lock_leave||p->generation!=g->dictionary.source_generation||!guid||!serial||!a||!in||!owns_asset)return false;
  o->global=g;o->guid=guid;o->serial=serial;o->generation=p->generation;o->plan=p;o->source_ctx=u;o->owns_asset=owns_asset;o->owns_admitted=owns_admitted;
  o->source_ops=(MarvelLooseParticlePoolSourceOps){o,asset,id,mark_disposed,reg,owns,time_read,admitted};
  for(size_t i=0;i<4;i++){

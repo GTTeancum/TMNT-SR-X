@@ -118,9 +118,10 @@ static inline bool marvel_level01_bind_source_actor_order(MarvelLevel01OriginalD
 static inline bool marvel_level01_bind_original_basic_draw_internal(MarvelLevel01OriginalDrawOwner *o,
     size_t emitted,const LvlObject *exact_native_row,BasicAnim *body,AnimSet *body_view,
     AnimSet *blob_view,MarvelLevel01BasicMessageOwner *message_owner,
-    bool class_reset_only,void *class_scope,bool(*owns_class_reset)(void*,const Scene*,const BasicAnim*))
+    bool class_reset_only,bool product_shell,void *class_scope,bool(*owns_class_reset)(void*,const Scene*,const BasicAnim*))
 {
-    if((class_reset_only&&(!body||!o||!class_scope||!owns_class_reset||!owns_class_reset(class_scope,o->room,body)||
+    if((product_shell&&(!body||!o||class_reset_only||!body->marvelOriginalShell||body->obj.initialized))||
+       (class_reset_only&&(!body||!o||!class_scope||!owns_class_reset||!owns_class_reset(class_scope,o->room,body)||
         !body->marvelOriginalShell||body->obj.initialized||o->room->marvelOriginalSourceCount||o->stage->marvelOriginalSourceCount))||
        !body||body->marvelVisualBound||!marvel_draw_same_actual_actor(o,emitted,exact_native_row,&body->obj)||
        body->obj.kind!=OBJ_BASICANIM||body->scene!=o->room||!body->data||!body->anim.set||!body_view||
@@ -187,7 +188,7 @@ static inline bool marvel_level01_bind_original_basic_draw_internal(MarvelLevel0
     if(body->anim.set->marvelClipMeta){
         if(!message_owner||message_owner->body!=body||message_owner->room!=o->room||
            !marvel_level01_bind_basic_typed_messages(message_owner)||
-           (!class_reset_only&&!animatorRequireMarvelClip(&body->anim,(unsigned)r->clip)))return false;
+           (!class_reset_only&&!product_shell&&!animatorRequireMarvelClip(&body->anim,(unsigned)r->clip)))return false;
         /* A separate scoped actual class Reset does NOT promise later clip
          * Tick/Play events. The current reached v4 message always passes
          * real source gate/qualify/deliver, no silent fallback. */
@@ -205,11 +206,18 @@ static inline bool marvel_level01_bind_original_basic_draw_internal(MarvelLevel0
 
 static inline bool marvel_level01_bind_original_basic_draw(MarvelLevel01OriginalDrawOwner *o,
     size_t emitted,const LvlObject *row,BasicAnim *body,AnimSet *body_view,AnimSet *blob_view,MarvelLevel01BasicMessageOwner *messages)
-{return marvel_level01_bind_original_basic_draw_internal(o,emitted,row,body,body_view,blob_view,messages,false,NULL,NULL);}
+{return marvel_level01_bind_original_basic_draw_internal(o,emitted,row,body,body_view,blob_view,messages,false,false,NULL,NULL);}
 static inline bool marvel_level01_bind_original_basic_class_draw(MarvelLevel01OriginalDrawOwner *o,
     size_t emitted,const LvlObject *row,BasicAnim *body,AnimSet *body_view,AnimSet *blob_view,MarvelLevel01BasicMessageOwner *messages,
     void*scope,bool(*owns_class_reset)(void*,const Scene*,const BasicAnim*))
-{return marvel_level01_bind_original_basic_draw_internal(o,emitted,row,body,body_view,blob_view,messages,true,scope,owns_class_reset);}
+{return marvel_level01_bind_original_basic_draw_internal(o,emitted,row,body,body_view,blob_view,messages,true,false,scope,owns_class_reset);}
+
+/* Only the actual product RoomOwner factory adapter may use this
+ * deferred shell binding before source Init. Actual per-frame message
+ * delivery retains the typed receiver; no class-proof state is installed. */
+static inline bool marvel_level01_bind_original_basic_product_shell_draw(MarvelLevel01OriginalDrawOwner *o,
+    size_t emitted,const LvlObject *row,BasicAnim *body,AnimSet *body_view,AnimSet *blob_view,MarvelLevel01BasicMessageOwner *messages)
+{return marvel_level01_bind_original_basic_draw_internal(o,emitted,row,body,body_view,blob_view,messages,false,true,NULL,NULL);}
 
 /* Called only after genuine factory joins/visual owners were bound. Match
  * all source priorities, art append rows, actual current actor identities,

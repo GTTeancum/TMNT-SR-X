@@ -53,6 +53,7 @@ static bool start(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c
     if(!s||!c||!c->accepted||!scalar||!scalar->accepted||scalar->catalog!=c||!ops||
        (!!ops->owns_exclusive_native_audio==!!ops->owns_shared_native_audio)||channel<2||channel>=24||
        (!!ops->borrow_actual_music_file!=!!ops->owns_actual_music_file)||
+       (!!ops->before_original_music_start!=!!ops->after_original_music_start)||
        (ops->owns_shared_native_audio?!ops->owns_shared_native_audio(ops->ctx,c->generation,channel):(channel!=2||!ops->owns_exclusive_native_audio(ops->ctx,c->generation)))||
        !ops->read_actual_source_volumes||(boundary&&!loop)||!name.data||!name.size||name.size>=sizeof s->requested_name||
        (!boundary&&(!ops->observed_original_play_music||!ops->observed_original_play_music(ops->ctx,name,loop,resume))))return false;
@@ -79,12 +80,19 @@ static bool start(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c
     s->pcm_ops=(MarvelOriginalPcmOps){.ctx=s,.verify_actual_file=exact_file,.owns_channel=owner,.diagnostic_stage=ops->pcm_diagnostic_stage,
         .borrow_file_lease=ops->borrow_actual_music_file?borrow_file:NULL,.owns_file_lease=ops->owns_actual_music_file?owns_file:NULL};stage(ops,9);
     tmnxAudioSnapshot(&s->before);
+    if(!boundary&&ops->before_original_music_start&&!ops->before_original_music_start(ops->ctx,&s->event,name)){
+        if(!s->shared_backend)ndspExit();return false;
+    }
     if(!(paused?marvel_original_pcm_open_timeline_paused:marvel_original_pcm_open_timeline)(
        &s->stream,&s->variant.pcm,&s->pcm_ops,channel,first,s->variant.end,event_end,true,
        s->plan.loop_first,48000.f,s->projection.scalar_gain,s->projection.scalar_gain)){
         if(!s->shared_backend)ndspExit();return false;}
     memcpy(s->requested_name,name.data,name.size);s->requested_name[name.size]=0;s->requested_loop=loop;
-    s->active=true;stage(ops,10);return true;
+    s->active=true;
+    if(!boundary&&ops->after_original_music_start&&!ops->after_original_music_start(ops->ctx,&s->event,name,s->plan.timeline_end)){
+        (void)marvel_original_scoped_music_close(s);return false;
+    }
+    stage(ops,10);return true;
 }
 bool marvel_original_scoped_music_start(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
     const MarvelOriginalScopedMusicOps*ops,MarvelCookedBytes name,bool loop,bool resume)

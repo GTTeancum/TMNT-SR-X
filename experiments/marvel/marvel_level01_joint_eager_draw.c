@@ -89,7 +89,12 @@ bool marvel_level01_class_character_draw_row(const MarvelStage01ClassLocalScope*
     const Stage*stage=p->stage;
     mark(progress,8);
 #ifdef MARVEL_JOINT_FULL_CHARACTER_DRAW_BUILD
-    if(!marvel_stage01_class_character_render_state_owned((void*)scope,&eager->enemies,boss,breakable,source_current_camera,b,e,stage,&state)||
+    const bool is_breakable=reg->source->type==MARVEL_COOKED_STAGE_BREAKABLE||
+        reg->source->type==MARVEL_COOKED_STAGE_CUBE_BREAKABLE;
+    const bool is_boss=reg->source->type==MARVEL_COOKED_STAGE_BEETLE;
+    if(!marvel_stage01_class_character_render_state_owned((void*)scope,
+        is_breakable?NULL:&eager->enemies,is_boss?boss:NULL,is_breakable?breakable:NULL,
+        source_current_camera,b,e,stage,&state)||
 #else
     if(!(reg->source->type==MARVEL_COOKED_STAGE_BEETLE?
 #ifdef MARVEL_JOINT_BOSS_DRAW_BUILD

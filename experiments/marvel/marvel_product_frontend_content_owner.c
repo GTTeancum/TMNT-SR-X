@@ -191,6 +191,20 @@ static bool promotion(void*u,const MarvelRetainedAnimAsset*a,MarvelCookedBytes b
  return r&&r->live&&r->asset==a&&same(r->source.decoded,b)&&r->source.source_generation==g&&
    o->ops->owns_animator(o->ops->ctx,&r->source)&&o->ops->owns_promotion(o->ops->ctx,&r->source,a);
 }
+bool marvel_product_frontend_anim_owns_metadata(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key,const MarvelRetainedAnimAsset*a){
+ MarvelProductAnimatorRecord*r=live(o)?record(o,key):NULL;
+ if(!r||!r->live||r->asset!=a||!a||!a->base.hdr||!a->base.anims||!owns_asset(o,key,a->source_data,a->source_generation)||
+    !(a->paged?marvel_retained_anim_owns_paged(o->master,a):marvel_retained_anim_owns(o->master,a)))return false;
+ /* Original Animator2dData.Init builds complete case-insensitive name
+  * index in authored Animation.Init order, not texture residency. */
+ for(size_t i=0;i<a->base.hdr->animCount;i++)if(animFind(&a->base,animString(&a->base,a->base.anims[i].name))!=(int)i)return false;
+ return true;
+}
+const MarvelRetainedAnimAsset*marvel_product_frontend_anim_require_paged_metadata(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key){
+ MarvelProductContentContext c;if(!current(o,&c))return NULL;
+ MarvelProductAnimatorRecord*r=resolve(o,&c,key,true);
+ return r&&marvel_product_frontend_anim_owns_metadata(o,key,r->asset)?r->asset:NULL;
+}
 const MarvelRetainedAnimAsset*marvel_product_frontend_anim_require_strict(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key,uint64_t frame){
  MarvelProductContentContext c;if(!current(o,&c))return NULL;
  MarvelProductAnimatorRecord*r=resolve(o,&c,key,false);if(!r)return NULL;

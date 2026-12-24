@@ -1,0 +1,193 @@
+diff -ur a/experiments/marvel/marvel_attack_fx_runtime.c b/experiments/marvel/marvel_attack_fx_runtime.c
+--- a/experiments/marvel/marvel_attack_fx_runtime.c	2026-12-23 22:31:07.888249676 -0500
++++ b/experiments/marvel/marvel_attack_fx_runtime.c	2026-12-23 22:31:07.934900208 -0500
+@@ -167,24 +167,55 @@
+ }
+ static bool global(void*u,MarvelCookedBytes a,MarvelCookedBytes g,uint64_t generation){
+  MarvelAttackFXRuntime*o=u;
+- return o->prepared&&!o->failed&&o->source_generation==generation&&
++ return o->prepared&&!o->failed&&o->attack_catalog_attached&&o->source_generation==generation&&
+     same(a,o->attack.catalog.source)&&same(g,o->attack.settings_source)&&
+     (o->immutable_source?immutable_globals(o->immutable_source,a,g,generation):(hash(a,o->attack_sha)&&hash(g,o->settings_sha)));
+ }
++static const MarvelStage01AttackFXPool*registered_key(MarvelAttackFXRuntime*o,MarvelCookedBytes k)
++{
++ for(size_t i=0;i<o->registered_count;i++)if(o->registered[i]&&equal(k,o->registered[i]->key))return o->registered[i];
++ return NULL;
++}
++static bool source_pool_add(MarvelAttackFXRuntime*o,MarvelCookedBytes k,int32_t n,bool persistent)
++{
++ if(!o||!o->prepared||o->failed)return false;
++ const MarvelAttackFXRuntimeGlobalPools*g=o->global_pools;
++ if(g&&!g->begin(g->ctx))return false;
++ bool ok=marvel_stage01_attack_fx_pool_add(&o->pools,k,n,persistent);
++ if(ok&&g){
++    const MarvelStage01AttackFXPool*p=registered_key(o,k);
++    /* Publication after exact class allocation. Existing idempotent
++     * AddPool must retain the same actual owner/dictionary entry. */
++    ok=p&&g->register_pool(g->ctx,(ScenePool*)&p->native_pool,p->pool_generation)&&
++        g->owns_pool(g->ctx,&p->native_pool,p->pool_generation);
++ }
++ if(g&&!g->end(g->ctx))ok=false;
++ if(!ok)o->failed=true;return ok;
++}
++static bool source_pool_owns(MarvelAttackFXRuntime*o,MarvelCookedBytes k,int32_t n,bool persistent)
++{
++ if(!o||!o->prepared||o->failed)return false;
++ const MarvelAttackFXRuntimeGlobalPools*g=o->global_pools;
++ if(g&&!g->begin(g->ctx))return false;
++ bool ok=marvel_stage01_attack_fx_pool_owns(&o->pools,k,n,persistent);
++ if(ok&&g){const MarvelStage01AttackFXPool*p=registered_key(o,k);ok=p&&g->owns_pool(g->ctx,&p->native_pool,p->pool_generation);}
++ if(g&&!g->end(g->ctx))ok=false;return ok;
++}
+ static bool add(void*u,MarvelCookedBytes k,int32_t n,bool persistent){
+- MarvelAttackFXRuntime*o=u;
+- if(!marvel_stage01_attack_fx_pool_add(&o->pools,k,n,persistent)){o->failed=true;return false;}
++ MarvelAttackFXRuntime*o=u;if(!source_pool_add(o,k,n,persistent))return false;
+  ++o->add_visits;return true;
+ }
+-static bool owns(void*u,MarvelCookedBytes k,int32_t n,bool persistent){
+- return marvel_stage01_attack_fx_pool_owns(&((MarvelAttackFXRuntime*)u)->pools,k,n,persistent);
+-}
+-bool marvel_attack_fx_runtime_prepare(MarvelAttackFXRuntime*o,MarvelCookedBytes a,
+- MarvelCookedBytes settings,MarvelCookedBytes bundle,uint64_t generation,const MarvelAttackFXRuntimeMessageSystem*msg){
+- if(!o||o->prepared||!generation)return false;
+- if(!marvel_native_attack_owner_prepare(&o->attack,a,settings)||!marvel_attack_fx_assets_read_receipt(&o->assets,bundle))goto fail;
+- marvel_source_sha256(a.data,a.size,o->attack_sha);marvel_source_sha256(settings.data,settings.size,o->settings_sha);
+- o->source_generation=generation;o->message_system=msg;
++static bool owns(void*u,MarvelCookedBytes k,int32_t n,bool persistent)
++{return source_pool_owns(u,k,n,persistent);}
++bool marvel_attack_fx_runtime_prepare_pools(MarvelAttackFXRuntime*o,MarvelCookedBytes settings,MarvelCookedBytes bundle,
++ uint64_t generation,const MarvelAttackFXRuntimeMessageSystem*msg)
++{
++ if(!o||o->prepared||!generation||!settings.data||!settings.size)return false;
++ MarvelCookedStage01Globals shape={0};
++ if(marvel_cooked_game_settings_read(settings,NULL,&shape,NULL)!=MARVEL_GAME_SETTINGS_OK||
++    !marvel_attack_fx_assets_read_receipt(&o->assets,bundle))goto fail;
++ marvel_source_sha256(settings.data,settings.size,o->settings_sha);
++ o->pool_settings_source=settings;o->source_generation=generation;o->message_system=msg;
+  o->pool_ops=(MarvelStage01AttackFXPoolOps){.ctx=o,.read_actual_resource=read_resource,.owns_current_resource=owns_resource,
+     .complete_original_fx_init=complete_fx,.register_global_pool=register_pool,.owns_registered_pool=registered,.confirmed_unregistered_pool=unregistered};
+  o->pools.ops=&o->pool_ops;
+@@ -192,10 +223,39 @@
+     .animation_gate=gate,.animation_can_deliver=can_deliver,.animation_deliver=deliver,.fault=fault};
+  o->attack_ops=(MarvelNativeAttackOwnerOps){.ctx=o,.owns_original_globals=global,.add_original_fx_pool=add,.owns_registered_fx_pool=owns};
+  o->prepared=true;return true;
+-fail:marvel_native_attack_owner_release(&o->attack);marvel_attack_fx_assets_release(&o->assets);memset(o,0,sizeof *o);return false;
++fail:marvel_attack_fx_assets_release(&o->assets);memset(o,0,sizeof *o);return false;
++}
++bool marvel_attack_fx_runtime_attach_attack_catalog(MarvelAttackFXRuntime*o,MarvelCookedBytes a,MarvelCookedBytes settings)
++{
++ if(!o||!o->prepared||o->failed||o->attack_catalog_attached||!same(settings,o->pool_settings_source)||
++    !hash(settings,o->settings_sha)||!marvel_native_attack_owner_prepare(&o->attack,a,settings))return false;
++ marvel_source_sha256(a.data,a.size,o->attack_sha);o->attack_catalog_attached=true;return true;
++}
++bool marvel_attack_fx_runtime_prepare(MarvelAttackFXRuntime*o,MarvelCookedBytes a,MarvelCookedBytes settings,
++ MarvelCookedBytes bundle,uint64_t generation,const MarvelAttackFXRuntimeMessageSystem*msg)
++{
++ if(!marvel_attack_fx_runtime_prepare_pools(o,settings,bundle,generation,msg))return false;
++ if(marvel_attack_fx_runtime_attach_attack_catalog(o,a,settings))return true;
++ marvel_native_attack_owner_release(&o->attack);marvel_attack_fx_assets_release(&o->assets);memset(o,0,sizeof*o);return false;
++}
++bool marvel_attack_fx_runtime_bind_global_pools(MarvelAttackFXRuntime*o,const MarvelAttackFXRuntimeGlobalPools*g)
++{
++ if(!o||!o->prepared||o->failed||o->global_pools||o->pools.count||o->registered_count||!g||!g->ctx||
++    !g->begin||!g->end||!g->register_pool||!g->owns_pool)return false;
++ o->global_pools=g;return true;
++}
++bool marvel_attack_fx_runtime_add_gameinfo_pool(MarvelAttackFXRuntime*o,MarvelCookedBytes k,int32_t n,bool persistent)
++{
++ return o&&o->global_pools&&n==16&&persistent&&
++    (equal(k,"FX\\SlowFX")||equal(k,"FX\\Webbed")||equal(k,"FX\\CosmicHold"))&&source_pool_add(o,k,n,persistent);
++}
++bool marvel_attack_fx_runtime_owns_gameinfo_pool(MarvelAttackFXRuntime*o,MarvelCookedBytes k,int32_t n,bool persistent)
++{
++ return o&&o->global_pools&&n==16&&persistent&&
++    (equal(k,"FX\\SlowFX")||equal(k,"FX\\Webbed")||equal(k,"FX\\CosmicHold"))&&source_pool_owns(o,k,n,persistent);
+ }
+ bool marvel_attack_fx_runtime_bind_immutable_source(MarvelAttackFXRuntime*o,const MarvelAttackFXImmutableSourceOps*ops){
+- if(!o||!o->prepared||o->failed||o->attack.init_complete||o->immutable_source||!ops||
++ if(!o||!o->prepared||o->failed||!o->attack_catalog_attached||o->attack.init_complete||o->immutable_source||!ops||
+     !immutable_globals(ops,o->attack.catalog.source,o->attack.settings_source,o->source_generation)||
+     !hash(o->attack.catalog.source,o->attack_sha)||!hash(o->attack.settings_source,o->settings_sha)||
+     !marvel_attack_fx_assets_bind_immutable_source(&o->assets,ops))return false;
+@@ -208,20 +268,20 @@
+     marvel_attack_fx_assets_load_native(&o->assets,key);
+ }
+ bool marvel_attack_fx_runtime_init(MarvelAttackFXRuntime*o){
+- if(!o||!o->prepared||o->failed)return false;
++ if(!o||!o->prepared||o->failed||!o->attack_catalog_attached)return false;
+  for(size_t i=0;i<MARVEL_ATTACK_FX_EAGER_COUNT;i++)if(!o->assets.rows[i].native_live)return false;
+  if(!marvel_native_attack_owner_init(&o->attack,&o->attack_ops,o->source_generation))return false;
+  return o->registered_count==MARVEL_ATTACK_FX_EAGER_COUNT&&o->pools.count==MARVEL_ATTACK_FX_EAGER_COUNT&&o->add_visits==43&&marvel_attack_fx_runtime_still_live(o);
+ }
+ bool marvel_attack_fx_runtime_still_live(MarvelAttackFXRuntime*o){
+- return o&&o->prepared&&!o->failed&&o->registered_count>=MARVEL_ATTACK_FX_EAGER_COUNT&&o->pools.count==o->registered_count&&
++ return o&&o->prepared&&!o->failed&&o->attack_catalog_attached&&o->registered_count>=MARVEL_ATTACK_FX_EAGER_COUNT&&o->pools.count==o->registered_count&&
+     marvel_native_attack_owner_still_live(&o->attack);
+ }
+ const MarvelNativeAttackOwner*marvel_attack_fx_runtime_attack_owner(MarvelAttackFXRuntime*o){
+  return marvel_attack_fx_runtime_still_live(o)?&o->attack:NULL;
+ }
+ bool marvel_attack_fx_runtime_release_detached(MarvelAttackFXRuntime*o){
+- if(!o||!o->prepared)return false;
++ if(!o||!o->prepared||o->global_pools)return false; /* real dictionary retirement owns product teardown */
+  for(size_t i=0;i<o->registered_count;i++)for(size_t j=0;j<(size_t)o->registered[i]->allocated_count;j++)
+       if(o->registered[i]->members[j]->active||!o->registered[i]->members[j]->disposed)return false;
+  /* This owner never publishes the pools into a Scene. Actual global
+@@ -236,10 +296,10 @@
+ 
+ bool marvel_attack_fx_runtime_add_character_pool(MarvelAttackFXRuntime*o,MarvelCookedBytes key,int32_t size,bool persistent){
+  if(!marvel_attack_fx_runtime_still_live(o)||!equal(key,"FX\\HealthRegen")||size!=5||!persistent)return false;
+- if(!marvel_stage01_attack_fx_pool_add(&o->pools,key,size,persistent))return false;
++ if(!source_pool_add(o,key,size,persistent))return false;
+  ++o->character_add_visits;return true;
+ }
+ bool marvel_attack_fx_runtime_owns_character_pool(MarvelAttackFXRuntime*o,MarvelCookedBytes key,int32_t size,bool persistent){
+  return marvel_attack_fx_runtime_still_live(o)&&equal(key,"FX\\HealthRegen")&&size==5&&persistent&&
+-   marvel_stage01_attack_fx_pool_owns(&o->pools,key,size,persistent);
++   source_pool_owns(o,key,size,persistent);
+ }
+diff -ur a/experiments/marvel/marvel_attack_fx_runtime.h b/experiments/marvel/marvel_attack_fx_runtime.h
+--- a/experiments/marvel/marvel_attack_fx_runtime.h	2026-12-23 22:31:07.892427652 -0500
++++ b/experiments/marvel/marvel_attack_fx_runtime.h	2026-12-23 22:31:07.934691129 -0500
+@@ -21,6 +21,13 @@
+     bool (*can_deliver)(void *,const FX *,const AnimSet *,uint32_t,int32_t,const char *);
+     bool (*deliver)(void *,FX *,const AnimSet *,uint32_t,int32_t,const char *);
+ } MarvelAttackFXRuntimeMessageSystem;
++typedef struct MarvelAttackFXRuntimeGlobalPools {
++    void *ctx;
++    bool (*begin)(void*);
++    bool (*end)(void*);
++    bool (*register_pool)(void*,ScenePool*,uint64_t);
++    bool (*owns_pool)(void*,const ScenePool*,uint64_t);
++} MarvelAttackFXRuntimeGlobalPools;
+ struct MarvelAttackFXRuntime {
+     MarvelAttackFXAssets assets;
+     MarvelStage01AttackFXPoolOwner pools;
+@@ -35,6 +42,9 @@
+     const MarvelAttackFXRuntimeMessageSystem *message_system;
+     const MarvelAttackFXImmutableSourceOps *immutable_source;
+     uint64_t source_generation;
++    MarvelCookedBytes pool_settings_source;
++    const MarvelAttackFXRuntimeGlobalPools *global_pools;
++    bool attack_catalog_attached;
+     size_t registered_count,add_visits,character_add_visits;
+     bool failed,prepared;
+ };
+@@ -45,6 +55,15 @@
+ bool marvel_attack_fx_runtime_prepare(MarvelAttackFXRuntime *,MarvelCookedBytes attacks,
+     MarvelCookedBytes settings,MarvelCookedBytes bundle,uint64_t actual_content_generation,
+     const MarvelAttackFXRuntimeMessageSystem *);
++/* Actual GameInfoPreloadables may AddPool before original AttackList.Load
++ * publishes its singleton. Independent physical FX source owner, same
++ * exact GameSettings and eventual AttackList source. */
++bool marvel_attack_fx_runtime_prepare_pools(MarvelAttackFXRuntime *,MarvelCookedBytes settings,MarvelCookedBytes bundle,
++    uint64_t actual_content_generation,const MarvelAttackFXRuntimeMessageSystem *);
++bool marvel_attack_fx_runtime_attach_attack_catalog(MarvelAttackFXRuntime *,MarvelCookedBytes attacks,MarvelCookedBytes exact_settings);
++bool marvel_attack_fx_runtime_bind_global_pools(MarvelAttackFXRuntime *,const MarvelAttackFXRuntimeGlobalPools *);
++bool marvel_attack_fx_runtime_add_gameinfo_pool(MarvelAttackFXRuntime *,MarvelCookedBytes,int32_t,bool);
++bool marvel_attack_fx_runtime_owns_gameinfo_pool(MarvelAttackFXRuntime *,MarvelCookedBytes,int32_t,bool);
+ /* Optional genuine retained XISO/source ContentManager owner. Bind before
+  * original Init. Old strict SHA rechecks remain if no immutable owner. */
+ bool marvel_attack_fx_runtime_bind_immutable_source(MarvelAttackFXRuntime*,const MarvelAttackFXImmutableSourceOps*);

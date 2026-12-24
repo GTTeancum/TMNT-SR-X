@@ -470,10 +470,6 @@ static bool prepare_room(void *opaque,const void *level,size_t level_size,unsign
             p->storage.native_serial,p->storage.actor_serial))
         return reject(p);
     p->phase=MARVEL_STAGE01_ROOM_STAGED;
-    /* Original Scene instance identity exists before source class
-       construction and before Scene2d.Init stores Active. A genuine
-       selected Stage owner must provide this same actual native Scene. */
-    if(!p->ops->read_scene_identity(p->ops->ctx,p,&p->scene_id)||!p->scene_id)return reject(p);
     return true;
 }
 
@@ -486,6 +482,10 @@ static bool prepare_resources(void *opaque,void *level,Scene *scene)
         scene->nativeMembership!=&p->membership || p->membership.fault)
         return reject(p);
     p->native_level=level;
+    /* Actual selected retained source scene identity is available before
+       source class construction, after native Level owner is known.
+       Separate from the original eventual Scene2d.Init Active store. */
+    if(!p->ops->read_scene_identity(p->ops->ctx,p,&p->scene_id)||!p->scene_id)return reject(p);
     if (!p->ops->prepare_original_resources(p->ops->ctx,p))
         return reject(p);
     p->resources_prepared=true;
