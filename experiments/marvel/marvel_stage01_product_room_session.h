@@ -34,6 +34,7 @@ struct MarvelStage01ProductRoomSession {
     MarvelStage01OriginalFrameOwner *frame;
     MarvelStage01ProductActorFrameRouter *frame_router;
     MarvelStage01LogicalInvalidationOwner *invalidation;
+    MarvelStage01ProductCollisionSession *collision;
     const MarvelStage01OriginalStartingWaveOps *starting_wave;
     const MarvelStage01ProductRoomPhaseHooks *phase_source;
     const MarvelStage01ProductRoomSessionServices *services;
@@ -48,4 +49,6 @@ bool marvel_stage01_product_room_session_configure(MarvelStage01ProductRoomSessi
     MarvelStage01OriginalWaveOwner*,MarvelStage01OriginalFrameOwner*,MarvelStage01ProductActorFrameRouter*,MarvelStage01LogicalInvalidationOwner*,
     const MarvelStage01OriginalStartingWaveOps*,const MarvelStage01ProductRoomPhaseHooks*,const MarvelStage01ProductRoomSessionServices*,
     MarvelClassCameraTarget*,size_t);
+/* Register the one actual collision owner after configure, before launch.run. */
+bool marvel_stage01_product_room_session_bind_collision(MarvelStage01ProductRoomSession*,MarvelStage01ProductCollisionSession*);
 #endif

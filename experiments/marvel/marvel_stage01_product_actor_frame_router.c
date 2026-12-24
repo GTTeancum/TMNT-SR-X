@@ -1,5 +1,6 @@
 #include "marvel_stage01_product_actor_frame_router.h"
 #include <string.h>
+#include "marvel_stage01_product_collision_session.h"
 static bool fail(MarvelStage01ProductActorFrameRouter*o)
 {if(o){o->failed=true;if(o->room&&o->room->scene)o->room->membership.fault=true;}return false;}
 static bool live(const MarvelStage01ProductActorFrameRouter*o,const Scene*s)
@@ -15,7 +16,13 @@ static bool context(void*u,const MarvelStage01RoomOwner*r,MarvelStage01FrameCont
 static bool freeze(void*u,Scene*s,float dt,bool*out)
 {MarvelStage01ProductActorFrameRouter*o=u;return live(o,s)&&o->other->tick_source_freeze_frame(o->other->ctx,s,dt,out);}
 static bool phase(void*u,Scene*s,MarvelStage01FrameVisit v,float dt)
-{MarvelStage01ProductActorFrameRouter*o=u;return live(o,s)&&o->other->visit_source(o->other->ctx,s,v,dt);}
+{
+    MarvelStage01ProductActorFrameRouter*o=u;
+    if(!live(o,s)||!o->collision||o->collision->room!=o->room)return fail(o);
+    if(v==MARVEL_FRAME_COLLISION_INVALIDATE_AND_BODY_TICK)return marvel_stage01_product_collision_body_tick(o->collision,dt)||fail(o);
+    if(v==MARVEL_FRAME_ATTACK_BOX_COLLISION)return marvel_stage01_product_collision_attack_tick(o->collision,dt)||fail(o);
+    return o->other->visit_source(o->other->ctx,s,v,dt);
+}
 static bool member(void*u,const Scene*s,const SceneObject*b,uint64_t id)
 {MarvelStage01ProductActorFrameRouter*o=u;return live(o,s)&&o->other->owns_member(o->other->ctx,s,b,id);}
 static bool predicates(void*u,const Scene*s,const SceneObject*b,MarvelStage01ActorFramePredicates*out)
@@ -81,7 +88,7 @@ const MarvelStage01OriginalFrameOps*marvel_stage01_product_actor_frame_router_op
 bool marvel_stage01_product_actor_frame_router_ready(MarvelStage01ProductActorFrameRouter*o,MarvelStage01ClassCamBlocks*b,
     MarvelStage01ProductCinematicOwner*c,MarvelStage01OriginalWaveOwner*w,const MarvelStage01OriginalStartingWaveOps*ops)
 {
-    if(!o||!o->prepared||o->ready||o->failed||!b||b->proof||b->room!=o->room||
+    if(!o||!o->prepared||o->ready||o->failed||!o->collision||o->collision->room!=o->room||!o->collision->reset_done||!b||b->proof||b->room!=o->room||
        !marvel_stage01_product_camblocks_verify(b,true)||!c||c->room!=o->room||!w||w->room!=o->room||
        o->frame->source!=&o->ops||o->frame->wave!=w||o->frame->room!=o->room)return fail(o);
     if(!marvel_stage01_product_cinematic_frame_prepare(&o->cinematic_frame,c,o->frame,o->cinematic_stamps,30)||

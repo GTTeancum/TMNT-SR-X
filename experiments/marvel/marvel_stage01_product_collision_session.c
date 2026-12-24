@@ -98,11 +98,7 @@ static bool texture_active(void*u,const MarvelSourceGameObjectRef*r,bool*active,
        !o->registry->owns_static_texture(o->registry->texture_ctx,o->room,r->texture_ordinal,r->texture))return false;
     bool local,dynamic;
     if(!o->source->read_original_object_flags(o->source->ctx,r,authority,&local,&dynamic)||dynamic)return false;
-    /* Actual source static first-room texture owner source Active state is
-       source StartActive=true and unchanged by original wave membership
-       (all five original source textures no authored activation groups).
-       Require source owner current logical Texture receipt as well. */
-    if(!r->texture->common.starts_active)return false;*active=true;return true;
+    return o->source->read_texture_active(o->source->ctx,r,active);
 }
 static bool default_type(void*u,const MarvelSourceGameObjectRef*r,bool attack,uint32_t*out)
 {
@@ -158,7 +154,7 @@ bool marvel_stage01_product_collision_prepare(MarvelStage01ProductCollisionSessi
     if(!o||o->prepared||!r||r->phase!=MARVEL_STAGE01_ROOM_STAGED||!reg||reg->room!=r||reg->class_proof||
        !c||c->room!=r||c->class_only||!p||p->room!=r||p->scope||!camera||camera->room!=r||!sound||
        sound!=r->storage.sound_ops||sound->body_lifecycle!=&o->triggers.lifecycle||!serial||!src||!src->ctx||
-       !src->read_dynamic_allocation||!src->read_original_object_flags||!src->owns_inserted_overlay||!src->default_type||
+       !src->read_dynamic_allocation||!src->read_original_object_flags||!src->owns_inserted_overlay||!src->read_texture_active||!src->default_type||
        !src->box_count||!src->box_type||!src->box_empty||!src->send_original_to||!src->test_original_attack_contacts||
        c->common.capacity>SIZE_MAX-12)return false;
     o->room=r;o->registry=reg;o->common=c;o->pickup=p;o->camera=camera;o->sound=sound;o->source=src;o->serial=serial;

@@ -53,8 +53,8 @@ static const CharacterVT hero_dispatch={0}; /* all reached actual first-live ope
 static bool owns_dispatch(void*u,const MarvelStage01BodyLease*l,const CharacterVT*v,unsigned states)
 {
     MarvelSourceHeroRuntime*r=u;
-    return r&&r->prepared&&!r->failed&&l&&l->input&&l->input->decoded&&v==&hero_dispatch&&
-        states==(l->input->type==MARVEL_BODY_TEMPLATE_NOVA?41u:46u)&&
+    const MarvelNativeHeroClassSpec*spec=l?marvel_native_hero_class_spec(l->input):NULL;
+    return r&&r->prepared&&!r->failed&&spec&&v==&hero_dispatch&&states==spec->state_count&&
         marvel_stage01_body_input_lease_matches(l,l->input,l->input->source.template_id,l->template_lease,l->input->source.actor_template_key);
 }
 static bool init_visit(void*u,MarvelStage01DetachedBody*b,MarvelStage01BodyInitVisit visit)
@@ -72,10 +72,14 @@ static bool init_visit(void*u,MarvelStage01DetachedBody*b,MarvelStage01BodyInitV
         if(!n||n>80)return false;
         int len=snprintf(b->source_name,sizeof b->source_name,"POOLED_%.*s_%03u",(int)n,(const char*)name,(unsigned)count);
         if(len<=0||(size_t)len>=sizeof b->source_name)return false;
+        *e=(MarvelSourceHeroRuntimeEntry){.body=b,.allocation=b->allocation_generation};
+        /* C# concrete field initializers (named AttackID getters/lists) precede
+         * Player/Character/GameObject2d base constructor GUID. */
+        const MarvelNativeAttackOwner*original=marvel_attack_fx_runtime_attack_owner(r->product->common.fx);
+        if(!marvel_native_hero_subclass_ctor(&e->subclass,b,original))return false;
         MarvelCookedGuid guid;
         if(!marvel_source_new_guid(&r->guid_owner,&guid))return false;
-        *e=(MarvelSourceHeroRuntimeEntry){.body=b,.allocation=b->allocation_generation,.source_guid=guid,.allocated=true,.ctor_done=true};
-        b->source_instance_guid=guid;
+        e->source_guid=guid;e->allocated=true;e->ctor_done=true;b->source_instance_guid=guid;
         b->player.c.obj.disposed=true; /* original GameObject2d ctor initial Disposed */
         b->player.c.previouslyOnGround=true;b->player.c.equipmentVulnerable=true;
         b->player.cutsceneCollisionsEnabled=true;b->source_delay_next_state=5;
@@ -101,6 +105,7 @@ static bool init_visit(void*u,MarvelStage01DetachedBody*b,MarvelStage01BodyInitV
     }
     MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);
     if(!e)return false;
+    if(visit==MARVEL_NATIVE_BODY_SUBCLASS_BEFORE_PLAYER_INIT)return marvel_native_hero_subclass_before_player_init(&e->subclass);
     if(visit==MARVEL_NATIVE_BODY_PLAYER_AFTER_THROWN){
         /* Original AttackList.AddReloadableAssetUser on same retained
          * global owner after actual PlayerThrownOnOthers lookup Init.
@@ -110,11 +115,11 @@ static bool init_visit(void*u,MarvelStage01DetachedBody*b,MarvelStage01BodyInitV
         e->reloadable=true;return true;
     }
     if(visit==MARVEL_NATIVE_BODY_SUBCLASS_INIT){
-        if(b->plan->lease->input->type==MARVEL_BODY_TEMPLATE_NOVA){
-            e->subclass_initialized=true;return true; /* actual Nova no Init override */
-        }
         MarvelStage01CommonRuntimeActor*a=marvel_stage01_common_runtime_actor(&r->product->common,&b->player.c);
-        if(!marvel_source_web_components_init(&e->web,b,a,r->product->common.settings.engine_typed.logical_resolution[0]))return false;
+        if(!a||!b->source_class)return false;
+        if(b->source_class->init_kind==MARVEL_NATIVE_HERO_INIT_WEB&&
+           !marvel_source_web_components_init(&e->web,b,a,r->product->common.settings.engine_typed.logical_resolution[0]))return false;
+        if(!marvel_native_hero_subclass_after_player_init(&e->subclass,a,&r->hooks->exact_subclass))return false;
         e->subclass_initialized=true;return true;
     }
     return false; /* actual common/hero initial owner owns all other visits */
@@ -190,7 +195,7 @@ static bool invalidate(void*u,MarvelStage01DetachedBody*b)
 {
     MarvelSourceHeroRuntime*r=u;MarvelCommonContext c;
     if(!body(r,b)||!context(r,&c))return false;
-    if(c.active_scene&&!marvel_stage01_common_runtime_invalidate_game_object(&r->product->common,&b->player.c.obj))return false;
+    if(c.active_scene&&!c.collision_invalidation_disabled)sceneInvalidate(c.active_scene,&b->player.c.obj);
     return true;
 }
 static bool invalidate_body(void*u,MarvelStage01DetachedBody*b)
@@ -239,7 +244,8 @@ static bool read_difficulty(void*u,int32_t*out)
 {
     MarvelSourceHeroRuntime*r=u;MarvelCommonContext c;if(!out||!context(r,&c))return false;
     if(r->product->class_only){*out=1;return true;} /* exact GameInfoBase ctor difficulty1, no Story selection */
-    if(!r->product->catalog->selected)return false;
+    if(r->product->pre_context)return r->hooks->read_precontext_difficulty&&r->hooks->read_precontext_difficulty(r->hooks->ctx,out);
+    if(!r->product->catalog||!r->product->catalog->selected)return false;
     *out=r->product->catalog->story->story_difficulty;return true;
 }
 static bool active_scene(void*u,Scene**out)
@@ -251,7 +257,7 @@ static bool trail_init(void*u,MarvelStage01DetachedBody*b,bool indexed)
     return e&&a&&marvel_source_hero_trail_init(&e->trail,b,r->product->common.animations,a->primary,indexed);
 }
 static bool stage_present(void*u,bool*out)
-{MarvelSourceHeroRuntime*r=u;MarvelCommonContext c;if(!out||!context(r,&c))return false;*out=!r->product->class_only&&r->product->catalog->selected!=0;return true;}
+{MarvelSourceHeroRuntime*r=u;MarvelCommonContext c;if(!out||!context(r,&c))return false;*out=!r->product->class_only&&r->product->catalog&&r->product->catalog->selected!=0;return true;}
 static bool stage_prologue(void*u,bool*out)
 {MarvelSourceHeroRuntime*r=u;return r&&r->hooks->read_stage_prologue&&r->hooks->read_stage_prologue(r->hooks->ctx,out);}
 #define ROSTER(name,fn,args,pass) static bool name args{MarvelSourceHeroRuntime*r=u;return r&&fn pass;}
@@ -810,11 +816,9 @@ static bool source_climb(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,f
     /* Native map point query was verified against every actual source
      * Stage01 cell. Scope only finite supported physical map coords. */
     if(!isfinite(v.x)||!isfinite(v.y))return false;
-    const MarvelTstgFloorView*floor=&r->registry->room->prepared.floor;
-    MarvelTstgFloorSample sample;
-    if(floor->map!=m||!marvel_tstg_world_floor(floor,v.x,v.y,&sample))return false;
-    if(sample.flags==256){
-        v.z=sample.height>0?sample.height:0;p->climbOutPos=v;
+    uint16_t flags=0;int16_t z=physicsHeightAt(m,v.x,v.y,&flags);
+    if(flags==256){
+        v.z=z>0?z:0;p->climbOutPos=v;
         MarvelStage01DetachedBody*other;
         if(!source_secondary(r,b,&other))return false;
         if(other)other->player.climbOutPos=v;}
@@ -1050,6 +1054,7 @@ static bool actor_visit(void*u,MarvelStage01DetachedBody*b,Scene*s,MarvelStage01
         if(e->registered||e->pending)return false;
         if(!marvel_stage01_common_runtime_retire_actor(&r->product->common,&b->player.c))return false;
         marvel_source_web_components_release(&e->web);
+        marvel_native_hero_subclass_release(&e->subclass);
         free(e->special_waiting_ids);free(e->special_activated_ids);
         memset(e,0,sizeof *e);return true;}
     default:return external_visit(r,b,s,visit,dt,sender,msg,param);
@@ -1063,7 +1068,7 @@ bool marvel_source_hero_runtime_prepare(MarvelSourceHeroRuntime*r,MarvelStage01P
     MarvelStage01NativeBodyOwner*b,MarvelStage01SourceRegistry*registry,MarvelSourcePlayerManager*players,
     const MarvelSourceHeroRuntimeHooks*h,MarvelSourceHeroRuntimeEntry*entries,size_t capacity,uint64_t*serial)
 {
-    if(!r||r->prepared||!p||!p->prepared||!b||(!registry&&!marvel_stage01_product_common_class_only_live(p))||!players||players->failed||!players->catalog||
+    if(!r||r->prepared||!p||!p->prepared||!b||(!registry&&!p->pre_context&&!marvel_stage01_product_common_class_only_live(p))||!players||players->failed||!players->catalog||
        !players->catalog->sealed||!h||!h->guid_exists_elsewhere||!entries||!capacity||!serial)return false;
     memset(entries,0,capacity*sizeof *entries);
     *r=(MarvelSourceHeroRuntime){.product=p,.bodies=b,.registry=registry,.roster={players},.hooks=h,
@@ -1100,4 +1105,16 @@ bool marvel_source_hero_runtime_bind_damage_counter(MarvelSourceHeroRuntime*r,Ma
     if(!r||!r->prepared||r->failed||r->damage_counter||!c||!c->initialized||!process||
         c->process_generation!=process||(r->product->class_only&&!marvel_stage01_product_common_class_scene_live(r->product)))return false;
     r->damage_counter=c;r->damage_process_generation=process;return true;
+}
+
+bool marvel_source_hero_runtime_bind_product_room(MarvelSourceHeroRuntime*r,MarvelStage01SourceRegistry*x)
+{
+ if(!r||!r->prepared||r->failed||r->registry||!r->product||r->product->class_only||r->product->pre_context||!r->product->room||
+    !x||!x->prepared||x->failed||x->class_proof||x->room!=r->product->room)return false;
+ /* Same original persistent Player allocation table survives context/room entry. */
+ for(size_t i=0;i<r->capacity;i++){
+  MarvelSourceHeroRuntimeEntry*e=r->entries+i;if(!e->allocated)continue;
+  if(!e->body||e->registered||e->pending||!e->subclass_initialized||!e->body->player.c.obj.disposed||e->body->player.c.scene)return false;
+ }
+ r->registry=x;return true;
 }

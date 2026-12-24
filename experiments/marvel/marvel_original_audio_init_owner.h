@@ -1,0 +1,66 @@
+#ifndef MARVEL_ORIGINAL_AUDIO_INIT_OWNER_H
+#define MARVEL_ORIGINAL_AUDIO_INIT_OWNER_H
+#include "marvel_original_audio_description_source.h"
+#include "marvel_original_frontend_audio_owner.h"
+#include "cooked_boot_settings.h"
+typedef enum {MARVEL_SOURCE_AUDIO_PLAYING=0,MARVEL_SOURCE_AUDIO_STOPPED=2} MarvelSourceAudioPlaybackState;
+typedef struct {
+    MarvelCookedBytes source_name;
+    uint32_t ordinal;
+    int32_t category_index,native_handle;
+    uint32_t callback_mask; /* original nonmusic callback2080 */
+    float duration,chance,cooldown,parameter_value;
+    int32_t parameter_slot;
+    uint32_t state; /* actual native logical source instance state */
+    bool initialized,settings_written,is_music,is_vo,is_loop,physical_requested;
+} MarvelOriginalAudioSourceInstance;
+typedef struct {
+    MarvelOriginalAudioSourceParameter source;
+    float value;
+} MarvelOriginalAudioSourceGlobal;
+typedef struct MarvelOriginalAudioInitOwner MarvelOriginalAudioInitOwner;
+typedef struct {
+    void *ctx;
+    /* Actual Engine/ContextManager singleton and original worker Init
+     * occurrence; no diagnostic caller can publish a normal source bit. */
+    bool (*owns_actual_source_manager)(void*,const MarvelOriginalAudioInitOwner*,uint64_t,MarvelCookedBytes);
+    bool (*owns_actual_init_visit)(void*,const MarvelOriginalAudioInitOwner*);
+    /* Actual backend creation (native frontend scalar endpoint preparation),
+     * not permission to fabricate FMOD handles or mark silent ready. */
+    bool (*prepare_actual_endpoint)(void*,MarvelOriginalAudioInitOwner*,MarvelOriginalFrontendAudio*);
+    bool (*owns_actual_endpoint)(void*,const MarvelOriginalAudioInitOwner*,const MarvelOriginalFrontendAudio*);
+    /* Actual original setter occurrence. If a source physical event
+     * uses an unimplemented parameter graph, callback must reject. */
+    bool (*owns_actual_global_write)(void*,const MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioSourceParameter*,float,bool initial_volume);
+    /* Actual reached physical playback state, never derived from
+     * static duration or future event plan. */
+    bool (*read_actual_playback_state)(void*,const MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioSourceInstance*,uint32_t*);
+} MarvelOriginalAudioInitOps;
+struct MarvelOriginalAudioInitOwner {
+    const MarvelOriginalAudioDescriptionSource *descriptions;
+    MarvelOriginalFrontendAudio *frontend;
+    const MarvelOriginalAudioInitOps *ops;
+    MarvelCookedBytes engine_source;
+    MarvelCookedBootEngineSettings engine;
+    uint64_t generation;
+    MarvelOriginalAudioSourceInstance *instances;
+    size_t capacity,created,sfx,music,callbacks,settings_rows,settings_writes,parameter_rows,bank_visits;
+    MarvelOriginalAudioSourceGlobal globals[8];
+    size_t global_count,initial_volume_writes;
+    MarvelOriginalAudioVolumes volumes;
+    bool prepared,initializing,initialized,failed;
+};
+/* Source AudioManagerBase ctor. Caller allocates stable actual native
+ * event instance storage, original voice/DSP backend separate. */
+bool marvel_original_audio_init_prepare(MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioDescriptionSource*,
+    MarvelOriginalFrontendAudio*,MarvelCookedBytes engine_source,MarvelOriginalAudioSourceInstance*,size_t,const MarvelOriginalAudioInitOps*);
+bool marvel_original_audio_init_worker(void*);
+bool marvel_original_audio_init_owns(void*);
+bool marvel_original_audio_init_read_volumes(void*,MarvelOriginalAudioVolumes*);
+bool marvel_original_audio_init_sfx(MarvelOriginalAudioInitOwner*,int32_t,const MarvelOriginalAudioSourceInstance**);
+bool marvel_original_audio_init_is_playing(MarvelOriginalAudioInitOwner*,int32_t,bool*);
+/* Actual source playback occurrence after a real native event start.
+ * Must be called by source Play/OnPlay owner, not a metadata preflight. */
+bool marvel_original_audio_init_mark_actual_playback(MarvelOriginalAudioInitOwner*,size_t source_ordinal,int32_t native_handle);
+bool marvel_original_audio_init_global(MarvelOriginalAudioInitOwner*,MarvelCookedBytes,float);
+#endif

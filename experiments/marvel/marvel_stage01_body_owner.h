@@ -6,7 +6,7 @@
 #include "marvel_grab_menu_runtime.h"
 #include "marvel_attack_fx_runtime.h"
 #include "marvel_stage01_body_named_attack_lease.h"
-enum { MARVEL_BODY_OWNER_SLOTS=2,MARVEL_BODY_OWNER_DRAW_VIEWS=8 };
+enum { MARVEL_BODY_OWNER_SLOTS=15,MARVEL_BODY_OWNER_DRAW_VIEWS=8 };
 typedef struct MarvelStage01BodyOwner MarvelStage01BodyOwner;
 typedef struct MarvelStage01BodyOwnerSourceOps {
  void *ctx;
@@ -14,6 +14,16 @@ typedef struct MarvelStage01BodyOwnerSourceOps {
   * Both exact body actor template ID/key and source bytes remain retained. */
  bool (*owns_template)(void*,uint64_t character,uint64_t template_id,MarvelCookedBytes key,MarvelCookedBytes actual_decoded,uint64_t content_owner);
  bool (*owns_asset)(void*,MarvelCookedBytes key,MarvelCookedBytes actual_decoded,uint64_t generation);
+ /* Actual original global ContentManager metadata owner and source class
+  * Init scope: independently authenticates this paged source/native asset.
+  * No texture residency required until actual source draw. */
+ bool (*owns_paged_body_asset)(void*,const MarvelStage01BodyInput*,const MarvelRetainedAnimAsset*);
+ /* Exact class-specific source assets (e.g. Rocket's two actual original
+  * ParticleFX projects/animators); source Init still calls real AddPool. */
+ bool (*owns_class_resources)(void*,const MarvelStage01BodyInput*);
+ /* Actual reached source renderer clip/variant boundary, not preloading all
+  * global original hero art. */
+ bool (*owns_reached_draw)(void*,const MarvelStage01BodyInput*,const AnimSet*,unsigned variant,unsigned clip);
 } MarvelStage01BodyOwnerSourceOps;
 typedef struct MarvelStage01BodyOwnerDraw {
  MarvelStage01BodySelectedRequest request;
@@ -32,7 +42,7 @@ typedef struct MarvelStage01BodyOwnerSlot {
  MarvelStage01BodyGlobals globals;
  MarvelStage01BodyNamedAttack named[2];
  uint64_t attack_resource[2],attack_lease[2];
- MarvelStage01BodyOwnerDraw draws[MARVEL_BODY_OWNER_DRAW_VIEWS];
+ MarvelStage01BodyOwnerDraw *draws; /* actual selected views allocated on demand */
  uint64_t lease_id;
  bool source_ready,live;
 } MarvelStage01BodyOwnerSlot;
@@ -50,10 +60,19 @@ struct MarvelStage01BodyOwner {
  MarvelCookedBytes globals_attack_source,globals_settings_source,globals_special_hud;
  int32_t globals_shadow;
  bool globals_ready;
- MarvelStage01BodyOwnerSlot slots[MARVEL_BODY_OWNER_SLOTS];
- bool prepared;
+ MarvelStage01BodyOwnerSlot *slots; /* stable actual 15 source slots on heap */
+ bool prepared,source_metadata;
 };
 bool marvel_stage01_body_owner_prepare(MarvelStage01BodyOwner*,MarvelSourcePlayerManager*,MarvelRetainedAnimOwner*,MarvelAttackFXRuntime*,MarvelGrabMenuRuntime*,const MarvelStage01BodyOwnerSourceOps*,uint64_t *durable_serial);
+/* Actual product CharacterManager original detached source pool metadata
+ * mode, not the isolated full-resident Nova/Spider diagnostic. Requires
+ * independent source global asset and later draw authority. */
+bool marvel_stage01_body_owner_prepare_paged(MarvelStage01BodyOwner*,MarvelSourcePlayerManager*,MarvelRetainedAnimOwner*,MarvelAttackFXRuntime*,MarvelGrabMenuRuntime*,const MarvelStage01BodyOwnerSourceOps*,uint64_t *durable_serial);
+/* Real source reached native animator draw: exact same source master or
+ * actual retained selected-body view, exact clip/variant. No blanket art
+ * promotion. Call before renderer samples actual native texture sheets. */
+bool marvel_stage01_body_owner_prepare_native_clip(MarvelStage01BodyOwner*,const MarvelStage01BodyOwnerSlot*,
+ MarvelStage01BodyResourceRole,MarvelCookedBytes exact_key,const AnimSet*,unsigned variant,unsigned clip);
 /* Explicit class-only source owner transition. The old detached class
  * prerequisite Manager has no live native body/pool/batch or selected view
  * consumer. The independent actual class Scene owner authenticates the new

@@ -16,6 +16,10 @@ typedef struct MarvelProductCommonHooks {
      * registry which provides NativeContextOps.read_active. */
     bool (*read_engine_flags)(void *,MarvelProductEngineFlags *);
     bool (*set_use_global_content)(void *,bool);
+    /* Genuine original global content worker pre-context scope, independent source identity.
+     * No class diagnostic, current Context/Scene null authentically. */
+    bool (*owns_precontext_globals)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
+    bool (*owns_precontext_worker)(void*);
     /* Exact source custom/string handler already associated with actual
      * source class and animation event registry. No generic stock message.
      * Source character classes share the common registration below; only
@@ -71,7 +75,8 @@ typedef struct MarvelStage01ProductCommonOwner {
     bool messages_disabled,collision_invalidation_disabled,prepared,failed;
     /* Explicit non-Story detached class diagnostic. Never enters a
      * source context or activates a scene, publishes no PlayerInfo. */
-    bool class_only,class_global_content,class_local_scene,class_loading;
+    bool class_only,class_global_content,class_local_scene,class_loading,pre_context;
+    MarvelCookedBytes pre_engine,pre_game;
     uint64_t class_scene_token;
     const void *class_scene_scope;
     bool (*owns_class_scene)(const void *,const MarvelStage01RoomOwner *,uint64_t,bool entering_active);
@@ -87,6 +92,11 @@ bool marvel_stage01_product_common_prepare(MarvelStage01ProductCommonOwner *,con
     const MarvelNYNativeContextOwner *,const MarvelProductCommonHooks *,MarvelAttackFXRuntime *,
     MarvelParticleRuntimeOwner *,MarvelRetainedAnimOwner *,MarvelStage01CommonRuntimeActor *,size_t,uint64_t *,
     MarvelProductCommonLink *,size_t);
+bool marvel_stage01_product_common_prepare_precontext(MarvelStage01ProductCommonOwner*,MarvelCookedBytes,MarvelCookedBytes,
+    const MarvelProductCommonHooks*,MarvelAttackFXRuntime*,MarvelParticleRuntimeOwner*,MarvelRetainedAnimOwner*,
+    MarvelStage01CommonRuntimeActor*,size_t,uint64_t*,MarvelProductCommonLink*,size_t);
+/* Same source globals and actual native Context owner; no class proof promotion. */
+bool marvel_stage01_product_common_enter_context_owner(MarvelStage01ProductCommonOwner*,const MarvelStageDataCatalogOwner*,const MarvelNYNativeContextOwner*);
 bool marvel_stage01_product_common_prepare_class_only(MarvelStage01ProductCommonOwner *,MarvelCookedBytes actual_engine,
     MarvelCookedBytes actual_game,const void *class_scope,
     bool (*owns_class_scope)(const void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t),

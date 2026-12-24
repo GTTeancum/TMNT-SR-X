@@ -26,6 +26,7 @@ typedef struct MarvelStage01BodyNativeResourceView {
      * source texture height; the writer owner proves native row mapping. */
     int32_t source_palette_row_count, effective_source_palette_row, native_palette_row;
     const void *native_object; /* real loaded typed menu/control/attack owner */
+    bool paged_metadata; /* explicit original source Init metadata, NOT full sheet residency */
 } MarvelStage01BodyNativeResourceView;
 
 typedef struct MarvelStage01BodySelectedRequest {
@@ -38,6 +39,7 @@ typedef struct MarvelStage01BodySelectedView {
     const AnimSet *native_view;
     uint64_t resource, resource_lease, native_artifact, parse_generation;
     int32_t expected_native_variant, expected_native_palette_row;
+    bool paged_metadata; /* actual source selected view; reached clip load still required */
 } MarvelStage01BodySelectedView;
 
 typedef struct MarvelStage01NativeResourceProof {
@@ -84,6 +86,7 @@ typedef struct MarvelStage01BodyNativeRegistry {
     MarvelStage01BodyNativeResourceView *rows;
     size_t count, capacity;
     uint64_t revision; /* increment on real publish/revoke */
+    bool allow_paged_metadata; /* actual product source original detached Init only */
     MarvelStage01BodyResourceOps adapter; /* ctx points to this stable registry */
 } MarvelStage01BodyNativeRegistry;
 
@@ -94,6 +97,14 @@ bool marvel_stage01_body_native_registry_init(MarvelStage01BodyNativeRegistry *,
     const MarvelStage01BodyInput *, uint64_t actual_template_lease,
     const MarvelStage01NativeResourceProof *,
     MarvelStage01BodyNativeResourceView *storage, size_t capacity);
+
+/* Explicit actual product original metadata owner mode. Existing strict
+ * class diagnostics still require every physical sheet. The source proof
+ * callback must authenticate actual paged master and loaded sheets; this
+ * registry grants no draw readiness or GPU residency from metadata. */
+bool marvel_stage01_body_native_registry_init_source_metadata(MarvelStage01BodyNativeRegistry *,
+    const MarvelStage01BodyInput *,uint64_t,const MarvelStage01NativeResourceProof *,
+    MarvelStage01BodyNativeResourceView *,size_t);
 
 /* Actual native asset completion path only. Checks exact current proof and
  * native table/physical sheet readiness; rejects duplicates and stale
@@ -141,5 +152,7 @@ bool marvel_stage01_body_native_selected_view(MarvelStage01BodyNativeRegistry *,
  * parsed .anm is intentionally refused. This is not source parity or
  * material backing provenance by itself. */
 bool marvel_stage01_body_native_anim_structure(const AnimSet *, size_t actual_blob_extent);
+/* Actual already source-qualified paged metadata structure; no texture claim. */
+bool marvel_stage01_body_native_anim_metadata_structure(const AnimSet *, size_t actual_blob_extent);
 
 #endif

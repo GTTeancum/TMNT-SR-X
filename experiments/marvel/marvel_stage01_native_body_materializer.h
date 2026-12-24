@@ -7,6 +7,7 @@
 #include "marvel_stage01_native_pool_registry.h"
 #include "marvel_stage01_native_first_live.h"
 #include "marvel_stage01_native_common_actor.h"
+#include "marvel_stage01_native_hero_class.h"
 
 typedef struct MarvelStage01DetachedBody MarvelStage01DetachedBody;
 typedef struct MarvelStage01NativeBodyOwner MarvelStage01NativeBodyOwner;
@@ -43,7 +44,8 @@ typedef enum MarvelStage01BodyInitVisit {
     MARVEL_NATIVE_BODY_CHARACTER_AFTER_CLIPS, /* real overlay attach, damage/freezable/etc, shadow/flash */
     MARVEL_NATIVE_BODY_PLAYER_BEFORE_THROWN, /* colors, pulse, replication/ring/trail, actual Grab HUD Init/Reset */
     MARVEL_NATIVE_BODY_PLAYER_AFTER_THROWN, /* actual AttackList.AddReloadableAssetUser */
-    MARVEL_NATIVE_BODY_SUBCLASS_INIT /* actual WebUsingPlayer/Spiderman init tail; Nova verified base */
+    MARVEL_NATIVE_BODY_SUBCLASS_INIT, /* actual concrete virtual Init tail */
+    MARVEL_NATIVE_BODY_SUBCLASS_BEFORE_PLAYER_INIT /* actual SilverSurfer source ID binding before base */
 } MarvelStage01BodyInitVisit;
 
 typedef enum MarvelStage01BodyActorVisit {
@@ -187,6 +189,8 @@ struct MarvelStage01DetachedBody {
     MarvelStage01NativeCommonActorInput common_input;
     MarvelStage01NativeAnimatedInput common_animated_input;
     MarvelStage01CommonCharacterFields common_fields;
+    const MarvelNativeHeroClassSpec *source_class;
+    MarvelNativeHeroStateBinding source_states[MARVEL_NATIVE_HERO_MAX_STATES];
     unsigned source_state_count, action_buffer_count;
     float action_back_buffers[MARVEL_NATIVE_SOURCE_SPIDERMAN_BUFFER_COUNT];
     int32_t character_clip[MARVEL_STAGE01_CHARACTER_INIT_CLIPS];

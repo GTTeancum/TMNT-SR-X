@@ -137,6 +137,7 @@ def main():
  if p.full_visibility:extra_names.update(('marvel_level01_full_visibility','marvel_original_animated_visibility','marvel_stage01_source_reset_registry','marvel_stage01_authored_scene_refresh'))
  if p.full_collision_reset:extra_names.update(('marvel_stage01_class_collision_session','marvel_stage01_collision_domain','marvel_source_body_contact_solver','marvel_source_axis_playfield','marvel_source_stationary_playfield','marvel_source_gameobject_collision_cache','marvel_stage01_logical_invalidation_owner','marvel_stage01_sound_trigger_body_owner'))
  if p.product_shell_compile:extra_names.update(('marvel_stage01_original_room_lifecycle','marvel_stage01_product_room_phase_owner','marvel_stage01_original_frame_owner','marvel_stage01_original_starting_wave','marvel_stage01_original_wave_owner','marvel_stage01_product_actor_frame_router','marvel_stage01_product_room_actors','marvel_stage01_product_camera_lifecycle','marvel_stage01_product_camera_owner','marvel_stage01_product_camera_runtime','marvel_stage01_product_camera_base','marvel_stage01_product_camera_messages','marvel_stage01_product_camera_targets','marvel_stage01_product_cinematic_frame','marvel_stage01_sound_trigger_body_owner','marvel_stage01_collision_domain','marvel_source_body_contact_solver','marvel_source_axis_playfield','marvel_source_stationary_playfield','marvel_source_gameobject_collision_cache','marvel_stage01_logical_invalidation_owner'))
+ if p.product_shell_compile:extra_names.update(('marvel_stage01_product_story_launch_owner','marvel_stage01_product_room_session','marvel_stage01_product_room_visuals','marvel_level01_product_texture_owner','marvel_stage01_product_global_data','marvel_stage01_source_global_boot_order','marvel_stage01_source_boot_frontend','marvel_stage01_source_input_registry','marvel_stage01_source_save_owner','marvel_level01_live_draw_bridge','marvel_stage01_source_menu','marvel_stage01_product_collision_session','marvel_stage01_product_runtime_authority'))
  if p.joint_draw:extra_names.update(('marvel_level01_joint_eager_draw','marvel_stage01_class_enemy_render'))
  for k in sorted(extra_names|names):
   if k in work:continue
@@ -144,6 +145,12 @@ def main():
   if (exp/(k+'.c')).exists():f=exp/(k+'.c')
   if f.exists():work[k]=(f,['-include',str(x/'compat/fs-wrap.h')] if k=='marvel_original_pcm_stream' else [])
  if p.camera_hero or p.full_room_draw:subprocess.run(['nxdk-cc',*flags,'-DXBOX','-DTMNX_TD_TARGET','-DTMNX_A8_DEPTH_EXPERIMENT','-DTMNX_RASTER_LANES','-DTMNX_SHADER_TABLE','-DTMNX_DEPTH_LANES','-c',str(x/'render/render.c'),'-o',str(obj/'render.obj')],check=True)
+ if p.product_shell_compile:
+  for k in (k for k in work if k.startswith('marvel_stage01_product_')):
+   f,extra=work[k];work[k]=(f,[*extra,'-D__XBOX__','-Wno-pragma-pack'])
+  platform=[f for f in flags if f!='-D__3DS__']+['-O2','-DXBOX','-D__XBOX__','-Wno-pragma-pack']
+  for source,k,more in [(x/'src/xbox_fs.c','xbox_fs',[]),(x/'src/runtime.c','runtime',['-I'+str(n/'lib/usb/libusbohci/inc'),'-I'+str(n/'lib/usb/libusbohci_xbox'),'-DUSBH_USE_EXTERNAL_CONFIG="usbh_config_xbox.h"','-O1','-DTMNX_ADAPTIVE_SCANOUT'])]:
+   subprocess.run(['nxdk-cc',*platform,*more,'-c',str(source),'-o',str(obj/(k+'.obj'))],check=True)
  obj.mkdir(parents=True,exist_ok=True)
  def compile(item):
   k,(f,extra)=item
@@ -156,6 +163,7 @@ def main():
  if bad:raise SystemExit(2)
  # The same real linked product/publication boundaries; no fake launch provider.
  roots=['gameRunProductWithLevelAdmission','marvel_stage01_product_story_join','marvel_stage01_product_story_selection','marvel_stage01_product_camera_seed','marvel_ny_native_context_tick','marvel_ny_native_context_request','marvel_stage01_product_attack_attach','marvel_stage01_product_settings_attach','automount_d_drive','tmnx_copied_original_main','gameRunPartyWithLevelAdmission','marvel_stage01_room_owner_configure','marvel_stage01_room_hooks','marvel_stage01_room_admit_level','marvel_stage01_assemble_paired_native_level']
+ if p.product_shell_compile:roots.extend(('marvel_stage01_product_story_launch_prepare','marvel_stage01_product_story_launch_run','marvel_stage01_product_room_session_configure','marvel_stage01_product_room_visuals_prepare','marvel_stage01_product_global_data_prepare','marvel_stage01_product_collision_prepare','marvel_stage01_product_collision_reset','marvel_stage01_product_collision_body_tick','marvel_stage01_product_collision_attack_tick','marvel_stage01_product_runtime_authority_prepare'))
  libs=['libnxdk_automount_d','libpbkit','libSDL2','libzlib','libnxdk','libnxdk_hal','libwinapi','libpdclib','libxboxrt','libnxdk_net','nxdk_usb','winmm','libpng','libjpeg']
  library=[str(n/'lib'/f'{k}.lib') for k in libs]+[str(n/'lib/xboxkrnl/libxboxkrnl.lib')]
  objects=[str(z) for z in sorted(obj.glob('*.obj'))]

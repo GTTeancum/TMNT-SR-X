@@ -163,7 +163,7 @@ static bool prepare_resources_inner(MarvelStage01DetachedBody *b,MarvelStage01Bo
          !b->shadow_view.native_anim))
         return false;
     b->web_idle_clip=b->web_grazed_clip=-1;
-    if (d->type==MARVEL_BODY_TEMPLATE_SPIDERMAN) {
+    if (d->has_web_rope) {
         if (!resource(batch,MARVEL_BODY_RES_WEB_ROPE_DATA,d->web_rope_key,0,&b->web_view) ||
             !b->web_view.native_anim)
             return false;
@@ -457,7 +457,8 @@ static bool reset_body_inner(MarvelStage01DetachedBody *b)
 static bool reset_body(MarvelStage01DetachedBody*b)
 {
     MarvelStage01BodyNativeReadBatch batch={0};
-    if(!usable(b)||b->phase!=MARVEL_NATIVE_BODY_READY||b->common_init_batch||
+    if(!usable(b)||!b->source_class||(b->source_class->kind!=MARVEL_NATIVE_HERO_NOVA&&b->source_class->kind!=MARVEL_NATIVE_HERO_SPIDERMAN)||
+       b->phase!=MARVEL_NATIVE_BODY_READY||b->common_init_batch||
        b->source_reset_batch_active||!marvel_stage01_body_native_batch_begin(&batch,b->plan->assets,b->plan->lease))return false;
     b->common_init_batch=&batch;b->source_reset_batch_active=true;
     bool ok=reset_body_inner(b);
@@ -703,9 +704,9 @@ bool marvel_stage01_native_materialize_detached_player(MarvelStage01NativeBodyOw
         return false;
     body_diagnostic(owner,MARVEL_HERO_DIAG_LEASE_VALID,0);
     const MarvelStage01BodyInput *d=p->lease->input;
-    const bool spider=d->type==MARVEL_BODY_TEMPLATE_SPIDERMAN;
-    if (!spider && d->type!=MARVEL_BODY_TEMPLATE_NOVA) return false;
-    unsigned states=spider?MARVEL_NATIVE_SOURCE_SPIDERMAN_STATE_COUNT:MARVEL_NATIVE_SOURCE_NOVA_STATE_COUNT;
+    const MarvelNativeHeroClassSpec*spec=marvel_native_hero_class_spec(d);
+    if(!spec)return false;
+    unsigned states=spec->state_count;
     if (!dispatch_ready(p,states)) return false;
     body_diagnostic(owner,MARVEL_HERO_DIAG_DISPATCH_VALID,0);
     CharClass cls;
@@ -720,9 +721,8 @@ bool marvel_stage01_native_materialize_detached_player(MarvelStage01NativeBodyOw
     owner->allocations[slot]=b;
     b->owner=owner;b->plan=p;b->allocation_generation=++*owner->allocation_serial;
     body_diagnostic(owner,MARVEL_HERO_DIAG_ALLOCATED,b->allocation_generation);
-    b->phase=MARVEL_NATIVE_BODY_ALLOCATED;b->source_state_count=states;
-    b->action_buffer_count=spider?MARVEL_NATIVE_SOURCE_SPIDERMAN_BUFFER_COUNT:
-        MARVEL_NATIVE_SOURCE_NOVA_BUFFER_COUNT;
+    b->phase=MARVEL_NATIVE_BODY_ALLOCATED;b->source_class=spec;b->source_state_count=states;
+    b->action_buffer_count=spec->action_buffers;
     b->has_overlay=true; /* actual inherited Character.get_HasOverlay returns true */
     b->source_animation_messages_enabled=true; /* Animator2d ctor */
     bool reenable_found=false;
@@ -734,7 +734,7 @@ bool marvel_stage01_native_materialize_detached_player(MarvelStage01NativeBodyOw
         }
     }
     if (!reenable_found) goto failed;
-    b->has_shadow=d->has_shadow;b->has_web=spider;
+    b->has_shadow=d->has_shadow;b->has_web=d->has_web_rope;
     Player *player=&b->player; Character *c=&player->c;
     c->obj.vt=&body_vt;c->obj.kind=OBJ_PLAYER;c->obj.index=-1;
     player->cls=cls;c->cls=&player->cls;
@@ -788,7 +788,7 @@ bool marvel_stage01_native_materialize_detached_player(MarvelStage01NativeBodyOw
     b->phase=MARVEL_NATIVE_BODY_INITIALIZING;
     /* Common Actor2d/AnimatedGameObject/Character.Init directly executes
      * actual inherited lifecycle on this same real native Player. */
-    if (!bind_common(b))goto failed;
+    if (!init_visit(b,MARVEL_NATIVE_BODY_SUBCLASS_BEFORE_PLAYER_INIT)||!bind_common(b))goto failed;
     body_diagnostic(owner,MARVEL_HERO_DIAG_COMMON_INIT,b->allocation_generation);
     /* Actual Player.Init overrides authored Character.KnockdownThreshold
      * with GameSettings.QuickHitCountForPlayerKnockdown. Its action buffer
@@ -821,9 +821,13 @@ bool marvel_stage01_native_materialize_detached_player(MarvelStage01NativeBodyOw
     /* Source WebUsingPlayer.Init owns its tip Init and actual later data
      * path setter after WebSwing and rope setup. Don't initialize it early
      * on a guessed animation. */
-    if (spider && b->web_tip.set!=b->web_view.native_anim) goto failed;
+    if (d->has_web_rope && b->web_tip.set!=b->web_view.native_anim) goto failed;
     body_diagnostic(owner,MARVEL_HERO_DIAG_SUBCLASS_INIT,b->allocation_generation);
-    if (!c->obj.initialized || !set_disposed(b,true) || !set_active(b,false)) goto failed;
+    if (!c->obj.initialized)goto failed;
+    if(owner->diagnostic_progress)owner->diagnostic_progress[0]=400;
+    if(!set_disposed(b,true))goto failed;
+    if(owner->diagnostic_progress)owner->diagnostic_progress[0]=401;
+    if(!set_active(b,false))goto failed;
     body_diagnostic(owner,MARVEL_HERO_DIAG_DISPOSE_INACTIVE,b->allocation_generation);
     b->source_saveable=false; /* actual original pool record Saveable=false */
     /* Full original resource/source lease requalified once at the
@@ -837,7 +841,10 @@ bool marvel_stage01_native_materialize_detached_player(MarvelStage01NativeBodyOw
 failed:
     b->common_init_batch=NULL;
     if(init_batch.open)(void)marvel_stage01_body_native_batch_end(&init_batch);
-    fail(b,"detached typed native materializer");
+    char reason[96];
+    unsigned stage=owner->diagnostic_progress?(unsigned)owner->diagnostic_progress[0]:0;
+    snprintf(reason,sizeof reason,"detached typed native materializer at stage %u allocation %u",stage,(unsigned)b->allocation_generation);
+    fail(b,reason);
     return false;
 }
 
@@ -864,7 +871,8 @@ bool marvel_stage01_native_body_owns_materialization(void *ctx,const MarvelStage
         b->plan->lease->input->source.template_id==r->template_id && source_lease(b->plan) &&
         p->c.obj.vt==&body_vt && p->c.cvt==&b->native_character_dispatch &&
         p->c.cls==&p->cls && p->c.obj.pooled && p->c.obj.initialized &&
-        dispatch_ready(b->plan,b->source_state_count);
+        b->source_class==marvel_native_hero_class_spec(b->plan->lease->input)&&
+        marvel_native_hero_owns_states(b->source_class,p,b->source_states,MARVEL_NATIVE_HERO_MAX_STATES)&&dispatch_ready(b->plan,b->source_state_count);
 }
 bool marvel_stage01_native_body_pool_batch_begin(MarvelNativeBodyPoolReadBatch*q,
     const MarvelStage01NativeBodyPlan*p,const MarvelStage01PoolTemplateRow*r)
@@ -872,8 +880,8 @@ bool marvel_stage01_native_body_pool_batch_begin(MarvelNativeBodyPoolReadBatch*q
     if(!q||q->resources.open||q->plan||!p||!p->lease||!p->lease->input||!r||
        r->typed_input!=p->lease->input||r->template_id!=p->lease->input->source.template_id||
        r->template_lease!=p->lease->template_lease||!r->native_pool)return false;
-    const unsigned states=p->lease->input->type==MARVEL_BODY_TEMPLATE_NOVA?MARVEL_NATIVE_SOURCE_NOVA_STATE_COUNT:
-        p->lease->input->type==MARVEL_BODY_TEMPLATE_SPIDERMAN?MARVEL_NATIVE_SOURCE_SPIDERMAN_STATE_COUNT:0;
+    const MarvelNativeHeroClassSpec*spec=marvel_native_hero_class_spec(p->lease->input);
+    const unsigned states=spec?spec->state_count:0;
     if(!states||!marvel_stage01_body_native_batch_begin(&q->resources,p->assets,p->lease))return false;
     if(!dispatch_ready(p,states)){(void)marvel_stage01_body_native_batch_end(&q->resources);return false;}
     q->plan=p;q->row=r;q->states=states;return true;
@@ -884,7 +892,8 @@ bool marvel_stage01_native_body_pool_batch_member(const MarvelNativeBodyPoolRead
     if(!q||!q->plan||!q->row||!q->states||q->resources.registry!=q->plan->assets||q->resources.lease!=q->plan->lease||
        !marvel_stage01_body_native_batch_live(&q->resources)||!marvel_stage01_native_materialized_body(ctx,p,&b)||
        !usable(b)||b->plan!=q->plan||b->phase!=MARVEL_NATIVE_BODY_READY||b->allocation_generation!=generation||
-       b->source_state_count!=q->states||b->plan->lease->input!=q->row->typed_input||
+       b->source_state_count!=q->states||b->source_class!=marvel_native_hero_class_spec(b->plan->lease->input)||
+       !marvel_native_hero_owns_states(b->source_class,p,b->source_states,MARVEL_NATIVE_HERO_MAX_STATES)||b->plan->lease->input!=q->row->typed_input||
        b->plan->lease->template_lease!=q->row->template_lease||b->plan->lease->input->source.template_id!=q->row->template_id||
        p->c.obj.vt!=&body_vt||p->c.cvt!=&b->native_character_dispatch||p->c.cls!=&p->cls||!p->c.obj.pooled||!p->c.obj.initialized)
         return false;
@@ -1053,12 +1062,10 @@ bool marvel_stage01_native_body_common_add_states(void *ctx,MarvelStage01NativeC
     if(!a||!a->character||!count)return false;
     MarvelStage01DetachedBody *b=from_native(&a->character->obj);
     if(!b||&b->common!=a||!usable(b)||b->player.c.state!=STATE_NONE)return false;
-    /* Original Player.AddStates 41, WebUsingPlayer appends 4, Spiderman appends 1.
-     * Actual native per-body dispatcher stores those source ordinals. */
-    unsigned actual=b->plan->lease->input->type==MARVEL_BODY_TEMPLATE_NOVA?
-        MARVEL_NATIVE_SOURCE_NOVA_STATE_COUNT:MARVEL_NATIVE_SOURCE_SPIDERMAN_STATE_COUNT;
-    if(actual!=b->source_state_count||b->player.c.cvt!=&b->native_character_dispatch)return false;
-    *count=actual;return true;
+    const MarvelNativeHeroClassSpec*spec=marvel_native_hero_class_spec(b->plan->lease->input);
+    if(!spec||spec!=b->source_class||spec->state_count!=b->source_state_count||b->player.c.cvt!=&b->native_character_dispatch||
+       !marvel_native_hero_bind_states(spec,&b->player,b->source_states,MARVEL_NATIVE_HERO_MAX_STATES))return false;
+    *count=spec->state_count;return true;
 }
 
 static MarvelStage01DetachedBody *common_body(const MarvelStage01NativeCommonActor *a)

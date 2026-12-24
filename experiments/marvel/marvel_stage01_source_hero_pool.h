@@ -14,7 +14,7 @@ typedef struct MarvelSourceHeroPoolSlot {
 typedef struct MarvelSourceHeroPoolOwner {
     MarvelSourceHeroRuntime *runtime;
     MarvelStage01BodyOwner *assets;
-    MarvelSourceHeroPoolSlot slots[2];
+    MarvelSourceHeroPoolSlot *slots;size_t slot_capacity;
     MarvelStage01NativePoolProofOps proof;
     MarvelStage01NativePoolRegistry registry;
     void *thread_ctx;
@@ -45,6 +45,10 @@ bool marvel_source_hero_pool_owns_global(void*,const ScenePool*,uint64_t);
 bool marvel_source_hero_pool_disposed_time(void*,const Player*,int64_t*);
 bool marvel_source_hero_pool_owns_body(MarvelSourceHeroPoolOwner*,const MarvelStage01PlacementPool*,const Player*);
 bool marvel_source_hero_pool_own_guid_exists(void*,MarvelCookedGuid,bool*);
+/* Actual source CharacterManager.PreloadActors call, distinct from later missing SpawnObject pool5.
+ * Original worker exact row/template and Engine.MaxPlayers owner independently authenticated. */
+bool marvel_source_hero_pool_preload_character(MarvelSourceHeroPoolOwner*,uint64_t character,uint64_t template_id,
+    int32_t,bool,void*,bool(*)(void*,uint64_t,uint64_t,int32_t,bool));
 bool marvel_source_hero_pool_add_template(MarvelSourceHeroPoolOwner *,uint64_t character_info,uint64_t template_id);
 bool marvel_source_hero_pool_max(void *,uint64_t,bool *,int32_t *);
 bool marvel_source_hero_pool_count(void *,uint64_t template_id,size_t *);

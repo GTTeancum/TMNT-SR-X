@@ -24,6 +24,17 @@ int main(int argc,char**argv)
     assert(marvel_original_audio_identity_find_sfx(&o,KEY("snapshot:/IntCold"),&i)&&i==0&&marvel_original_audio_identity_sfx(&o,i,&r)&&!r.opaque_handle&&!marvel_original_audio_identity_scalar_looped(&o,i,&loop));
     assert(marvel_original_audio_identity_find_sfx(&o,KEY(""),&i)&&i==-1);
     assert(marvel_original_audio_identity_find_sfx(&o,KEY("SFX/Enemies/BugsFlying/BugF_Idle_Lp"),&i)&&i>=0&&marvel_original_audio_identity_scalar_looped(&o,i,&loop)&&loop);
+    size_t oneshot=0,stream=0,three_d=0,looped=0;
+    for(size_t j=0;j<o.event_count;j++){
+        MarvelOriginalAudioDescriptionProperties prop;assert(marvel_original_audio_identity_description(&o,j,&prop));
+        oneshot+=prop.oneshot;stream+=prop.stream;three_d+=prop.is3d;
+    }
+    for(size_t j=0;j<o.sfx_count;j++){
+        bool source_loop;assert(marvel_original_audio_identity_source_looped(&o,(int32_t)j,&source_loop));looped+=source_loop;
+        if(marvel_original_audio_identity_scalar_looped(&o,(int32_t)j,&loop))assert(loop==source_loop);
+    }
+    assert(oneshot==2625&&stream==90&&three_d==1&&looped==123);
+    printf("Original cached source desc properties all %zu: oneshot=%zu stream=%zu 3D=%zu SFX IsLoop=%zu.\n",o.event_count,oneshot,stream,three_d,looped);
     size_t unresolved=0;for(size_t j=0;j<o.sfx_count;j++)if(!marvel_original_audio_identity_scalar_looped(&o,(int32_t)j,&loop))++unresolved;
     printf("Original public source identities %zu, SFX %zu/music %zu, named %zu/snapshot %zu; source original Logo indices2/5 and snapshot0; %zu SFX loop/property owners still not scalar-qualified.\n",o.event_count,o.sfx_count,o.music_count,o.named_count,o.snapshot_count,unresolved);
     free((void*)maud.data);free((void*)settings.data);free((void*)maio.data);return 0;

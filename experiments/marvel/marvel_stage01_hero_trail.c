@@ -2,17 +2,19 @@
 #include "anim.h"
 #include <math.h>
 #include <string.h>
+static bool owned(const MarvelRetainedAnimOwner*r,const MarvelRetainedAnimAsset*a,const MarvelStage01DetachedBody*b)
+{return a&&b&&b->plan&&b->plan->assets&&b->plan->assets->allow_paged_metadata&&b->primary_view.paged_metadata&&a->paged?marvel_retained_anim_owns_paged(r,a):marvel_retained_anim_owns(r,a);}
 static bool live(const MarvelSourceHeroTrail*t)
 {
     MarvelStage01DetachedBody*b=NULL;
     return t&&t->initialized&&t->body&&marvel_stage01_native_materialized_body(t->body->owner,&t->body->player,&b)&&
-        b==t->body&&marvel_retained_anim_owns(t->resources,t->asset)&&
+        b==t->body&&owned(t->resources,t->asset,t->body)&&
         t->asset->source_palette_rows&&t->source_indexed&&t->begin_trail==animBeginTrail&&t->end_trail==animEndTrail;
 }
 bool marvel_source_hero_trail_init(MarvelSourceHeroTrail*t,MarvelStage01DetachedBody*b,
     const MarvelRetainedAnimOwner*r,const MarvelRetainedAnimAsset*a,bool indexed)
 {
-    if(!t||t->initialized||!b||!indexed||!marvel_retained_anim_owns(r,a)||!a->source_palette_rows||
+    if(!t||t->initialized||!b||!indexed||!owned(r,a,b)||!a->source_palette_rows||
         b->primary_view.native_anim!=&a->base)return false;
     /* Player ctor original Trail(5,.033333335,1). Original indexed
      * shader/filter available as real native animBeginTrail renderer.

@@ -1,0 +1,70 @@
+diff -ur a/experiments/marvel/marvel_stage01_product_global_services.c b/experiments/marvel/marvel_stage01_product_global_services.c
+--- a/experiments/marvel/marvel_stage01_product_global_services.c	2026-12-23 22:54:25.911757685 -0500
++++ b/experiments/marvel/marvel_stage01_product_global_services.c	2026-12-23 22:54:25.930686404 -0500
+@@ -95,7 +95,7 @@
+     case MARVEL_GLOBAL_CHARACTER_MANAGER:return s->data->characters_loaded&&s->character_singleton&&
+         s->ops->owns_character_init(s->ops->ctx,s->character_singleton,s->character_init);
+     case MARVEL_GLOBAL_LOAD_ALL_SAVES:return s->data->save_requested&&s->data->save.live&&receipt==s->data->save.save.id;
+-    default:return s->ops->owns_external(s->ops->ctx,v,receipt);
++    default:return s->local&&marvel_product_local_services_supports(v)?marvel_product_local_services_owns(s->local,v,receipt):s->ops->owns_external(s->ops->ctx,v,receipt);
+     }
+ }
+ static bool visit(void*u,MarvelSourceGlobalBootStep v,uint64_t*out){
+@@ -125,7 +125,7 @@
+         actual=s->character_init;break;
+     case MARVEL_GLOBAL_LOAD_ALL_SAVES:
+         ok=marvel_stage01_product_global_request_save(s->data);if(ok)actual=s->data->save.save.id;break;
+-    default:ok=s->ops->visit_external(s->ops->ctx,v,&actual);break;
++    default:ok=s->local&&marvel_product_local_services_supports(v)?marvel_product_local_services_visit(s->local,v,&actual):s->ops->visit_external(s->ops->ctx,v,&actual);break;
+     }
+     s->step_live=false;if(!ok||!actual)return fail(s);
+     s->receipt[v]=actual;if(!step(s,v,actual))return fail(s);
+@@ -137,7 +137,7 @@
+        raw.size!=1||!s->ops->read_boot_branches(s->ops->ctx,&actual,n)||actual!=typed)return false;
+     *v=typed;return true;
+ }
+-static bool packs(void*u,bool*v){MarvelProductGlobalServices*s=u;return live(s)&&s->ops->read_asset_pack_enabled(s->ops->ctx,v);}
++static bool packs(void*u,bool*v){MarvelProductGlobalServices*s=u;return live(s)&&(s->local?marvel_product_local_services_read_packs_enabled(s->local,v):s->ops->read_asset_pack_enabled(s->ops->ctx,v));}
+ static bool preload(void*u,unsigned*v){MarvelProductGlobalServices*s=u;return live(s)&&marvel_source_preload_read(s->preload,v);}
+ static bool epoch(void*u,uint64_t g){MarvelProductGlobalServices*s=u;return live(s)&&s->generation==g;}
+ bool marvel_product_global_services_prepare(MarvelProductGlobalServices*s,const MarvelProductGlobalServicesOps*p,
+@@ -158,3 +158,10 @@
+ }
+ bool marvel_product_global_services_save_complete(MarvelProductGlobalServices*s)
+ {return live(s)&&s->constructed&&marvel_stage01_product_global_load_save(s->data);}
++
++bool marvel_product_global_services_bind_local(MarvelProductGlobalServices*s,MarvelProductLocalServices*l){
++    if(!live(s)||s->local||s->step_live||!l||!l->prepared||l->failed||l->epoch!=s->generation||
++       !l->ops||!l->ops->owns_epoch(l->ops->ctx,l->epoch)||!l->network)return false;
++    for(size_t i=0;i<MARVEL_GLOBAL_BOOT_COUNT;i++)if(s->receipt[i])return false;
++    s->local=l;return true;
++}
+diff -ur a/experiments/marvel/marvel_stage01_product_global_services.h b/experiments/marvel/marvel_stage01_product_global_services.h
+--- a/experiments/marvel/marvel_stage01_product_global_services.h	2026-12-23 22:54:25.911864583 -0500
++++ b/experiments/marvel/marvel_stage01_product_global_services.h	2026-12-23 22:54:25.930486628 -0500
+@@ -3,6 +3,7 @@
+ #include "marvel_stage01_product_global_data.h"
+ #include "marvel_product_frontend_content_owner.h"
+ #include "marvel_stage01_source_preload_worker.h"
++#include "marvel_product_local_services.h"
+ /* Actual native global service source composition. The existing source
+  * GlobalBootOrder/BootRuntime owns ordering; this connects concrete source
+  * content/data/preloader modules, not a blanket callback receipt. Source
+@@ -60,6 +61,7 @@
+     MarvelStage01ProductGlobalContent *content;
+     MarvelProductFrontendContentOwner *frontend;
+     MarvelSourcePreloadOwner *preload;
++    MarvelProductLocalServices *local;
+     const MarvelFrontendFontManifestSpec *font_specs;
+     size_t font_count,font_cache;
+     MarvelSourceGlobalBootOps boot_ops;
+@@ -77,6 +79,9 @@
+     MarvelProductFrontendContentOwner*,MarvelSourcePreloadOwner*,const MarvelFrontendFontManifestSpec*,size_t,size_t,
+     uint64_t generation,uint64_t storage,uint64_t*);
+ bool marvel_product_global_services_construct(MarvelProductGlobalServices*);
++/* Actual local source platform owner must be bound before source global
++ * StartInit begins. Remaining external desktop services stay guarded. */
++bool marvel_product_global_services_bind_local(MarvelProductGlobalServices*,MarvelProductLocalServices*);
+ bool marvel_product_global_services_character_singleton(MarvelProductGlobalServices*);
+ bool marvel_product_global_services_player_singleton(MarvelProductGlobalServices*);
+ /* Source actual global identity serial allocations from concurrent

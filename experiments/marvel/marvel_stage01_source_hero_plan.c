@@ -17,6 +17,8 @@ static bool stock_inaccessible(const MarvelSourceHeroRuntime*r)
 {
     if(r&&(marvel_stage01_product_common_class_only_live(r->product)||marvel_stage01_product_common_class_scene_live(r->product)))return true;
     const MarvelStage01RoomOwner*room=r&&r->product?r->product->room:NULL;
+    MarvelCommonContext c;
+    if(r&&r->product&&!r->product->class_only&&!room&&marvel_stage01_product_common_read_context(r->product,&c)&&!c.active_scene)return true;
     return room&&room->scene&&room->scene->nativeMembership&&
         room->scene->nativeMembership->originalFrameOps&&!room->scene->nativeMembership->fault;
 }
@@ -42,6 +44,12 @@ static bool active_menu(void*u,const Scene*s)
 {
     MarvelSourceHeroRuntime*r=u;MarvelCommonContext c;
     return r&&marvel_stage01_product_common_read_context(r->product,&c)&&c.active_scene==s;
+}
+static bool read_disabled(void*u,const Scene*s,bool*out)
+{
+    MarvelSourceHeroRuntime*r=u;MarvelCommonContext c;
+    if(!r||!s||!out||!marvel_stage01_product_common_read_context(r->product,&c)||c.active_scene!=s)return false;
+    *out=c.collision_invalidation_disabled;return true;
 }
 static bool visibility(void*u,const Scene*s,MarvelCookedGuid id,bool*out)
 {
@@ -73,7 +81,7 @@ bool marvel_stage01_source_hero_plan_prepare(MarvelStage01SourceHeroPlan*p,Marve
     if(!marvel_stage01_original_initial_class_inputs(&r->product->common.settings,id,true,true,&p->inputs))return false;
     p->runtime=r;p->assets=a;p->slot=slot;
     p->proof=(MarvelStage01NativeCharClassProof){p,proof};
-    p->menu_scene=(MarvelGrabMenuSceneOps){r,visibility,active_menu};
+    p->menu_scene=(MarvelGrabMenuSceneOps){r,visibility,active_menu,read_disabled};
     p->initial=(MarvelStage01HeroInitialPlan){.settings=&r->product->common.settings,.grab_menu=a->grab_menu,
         .grab_scene_ops=&p->menu_scene,.ops=&r->initial_ops};
     p->body=(MarvelStage01NativeBodyPlan){.lease=&slot->lease,.assets=(MarvelStage01BodyNativeRegistry*)&slot->registry,

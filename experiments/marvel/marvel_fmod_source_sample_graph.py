@@ -87,9 +87,12 @@ def timeline_fields(raw):
     # exact bytes as a blocker/evidence, don't infer transition/loop behavior.
     named=p.x16();markers=[]
     if named>>1:
-        size=p.u16()
+        # Source new timeline serializer uses versioned named-marker
+        # rows, variable width when even count encoding. The previous
+        # fixed one-row path failed actual multi-marker music.
+        if named&1:raise ValueError("unsupported fixed-width named-marker format")
         for _ in range(named>>1):
-            m=Read(p.take(size));mg=m.take(16);pos=m.u32();name=m.take(m.x16()).decode("utf8","strict");length=m.u32();m.end()
+            m=Read(p.take(p.u16()));mg=m.take(16);pos=m.u32();name=m.take(m.x16()).decode("utf8","strict");length=m.u32();m.end()
             markers.append({"guid":_g(mg),"position_raw":pos,"name":name,"length_raw":length})
     tempo=[]
     for m in p.elems(32):

@@ -1,4 +1,5 @@
 #include "marvel_stage01_body_owner.h"
+#include "anim.h"
 #include <stdlib.h>
 #include <string.h>
 #define KEY(s) (MarvelCookedBytes){(const uint8_t*)(s),sizeof(s)-1}
@@ -50,7 +51,8 @@ static bool anim_proof(MarvelStage01BodyOwner*o,const MarvelStage01BodyNativeRes
   const MarvelRetainedAnimAsset*a=o->animations->assets+i;
   if(a->native_artifact==v->native_artifact&&a->parse_generation==v->parse_generation){
    MarvelCookedBytes k={(const uint8_t*)a->source_key,strlen(a->source_key)};
-   return a->source_generation==o->generation&&o->source->owns_asset(o->source->ctx,k,a->source_data,a->source_generation);
+   return a->source_generation==o->generation&&o->source->owns_asset(o->source->ctx,k,a->source_data,a->source_generation)&&
+      (!v->paged_metadata||(o->source_metadata&&o->source->owns_paged_body_asset&&o->source->owns_paged_body_asset(o->source->ctx,v->typed_input,a)));
   }
  }
  return false;
@@ -117,6 +119,8 @@ static bool complete(void*u,const MarvelStage01BodyInput*d,const MarvelStage01Bo
  }
  /* Character.Init later invokes the actual global AddPool at its source
   * boundary. Read real retained authored FX asset now, never add early. */
+ if(d->type==MARVEL_BODY_TEMPLATE_ROCKET_RACOON&&
+    (!s->owner->source->owns_class_resources||!s->owner->source->owns_class_resources(s->owner->source->ctx,d)))return false;
  if(d->regen_fx.size){
   MarvelStage01AttackFXPoolResource fx;
   if(!marvel_attack_fx_assets_read_resource(&s->owner->attack_fx->assets,d->regen_fx,&fx)||
@@ -150,16 +154,18 @@ static bool selected(void*u,const MarvelStage01BodySelectedRequest*q,const Marve
   * source changes shader palette independently (#5368); no texture variant
   * from CharacterIndex or HeroInfo palette is invented. */
  const MarvelRetainedAnimAsset*a=marvel_retained_anim_read(o->animations,s->input.animator_key);
+ if(!a&&o->source_metadata)a=marvel_retained_anim_read_paged(o->animations,s->input.animator_key);
  if(!a||a->variant_count!=1||!native_proof(s,primary))return false;
+ if(!s->draws){s->draws=calloc(MARVEL_BODY_OWNER_DRAW_VIEWS,sizeof *s->draws);if(!s->draws)return false;}
  MarvelStage01BodyOwnerDraw*free_slot=NULL;
  for(size_t i=0;i<MARVEL_BODY_OWNER_DRAW_VIEWS;i++){
   MarvelStage01BodyOwnerDraw*v=s->draws+i;
   if(!v->used){if(!free_slot)free_slot=v;continue;}
   if(v->request.participant==q->participant&&v->request.hero_info==q->hero_info){
-   if(!request_eq(&v->request,q)||!marvel_retained_anim_owns_view(o->animations,&v->view))return false;
+   if(!request_eq(&v->request,q)||!(a->paged?marvel_retained_anim_owns_paged_view(o->animations,&v->view):marvel_retained_anim_owns_view(o->animations,&v->view)))return false;
    *out=(MarvelStage01BodySelectedView){.selected=*q,.native_view=&v->view.native_view,.resource=a->resource,
       .resource_lease=a->lease,.native_artifact=a->native_artifact,.parse_generation=a->parse_generation,
-      .expected_native_variant=0,.expected_native_palette_row=v->view.effective_source_palette};return true;
+      .expected_native_variant=0,.expected_native_palette_row=v->view.effective_source_palette,.paged_metadata=a->paged};return true;
   }
  }
  if(!free_slot||!marvel_body_retained_anim_selected(o->animations,q,primary,0,&free_slot->view,out))return false;
@@ -172,9 +178,14 @@ bool marvel_stage01_body_owner_prepare(MarvelStage01BodyOwner*o,MarvelSourcePlay
     !m||!marvel_grab_menu_runtime_live(m,false)||!s||!s->owns_template||!s->owns_asset||!serial)return false;
  BodyGlobalsRead g={0};MarvelCookedGameSettingsOps ops={.ctx=&g,.field=body_global};
  if(marvel_cooked_game_settings_read(attack->settings_source,&ops,NULL,NULL)!=MARVEL_GAME_SETTINGS_OK||!g.got_hud||!g.got_shadow||!g.hud.size)return false;
+ o->slots=calloc(MARVEL_BODY_OWNER_SLOTS,sizeof *o->slots);if(!o->slots)return false;
  o->players=p;o->animations=a;o->attack_fx=f;o->grab_menu=m;o->source=s;o->serial=serial;o->generation=attack->source_generation;
  o->globals_attack_owner=attack;o->globals_attack_source=attack->catalog.source;o->globals_settings_source=attack->settings_source;
  o->globals_special_hud=g.hud;o->globals_shadow=g.shadow;o->globals_ready=true;o->prepared=true;return true;
+}
+bool marvel_stage01_body_owner_prepare_paged(MarvelStage01BodyOwner*o,MarvelSourcePlayerManager*p,MarvelRetainedAnimOwner*a,MarvelAttackFXRuntime*f,MarvelGrabMenuRuntime*m,const MarvelStage01BodyOwnerSourceOps*s,uint64_t*serial){
+ if(!s||!s->owns_paged_body_asset||!s->owns_reached_draw||!s->owns_class_resources||!marvel_stage01_body_owner_prepare(o,p,a,f,m,s,serial))return false;
+ o->source_metadata=true;return true;
 }
 static bool empty_manager(const MarvelSourcePlayerManager*p,const MarvelStage01BodyOwner*o){
  if(!p||!o||p->failed||!p->id||p->serial!=o->serial||!o->serial||p->id>*o->serial||
@@ -211,7 +222,7 @@ bool marvel_stage01_body_owner_rebind_empty_manager(MarvelStage01BodyOwner*o,Mar
   if(!s->live||!s->registry.revision||s->registry.revision==UINT64_MAX||
      !replacement->characters.owns_loaded_character_info(replacement->characters.ctx,s->character)||
      !marvel_stage01_body_owner_owns(o,s))return false;
-  for(size_t j=0;j<MARVEL_BODY_OWNER_DRAW_VIEWS;j++)
+  for(size_t j=0;s->draws&&j<MARVEL_BODY_OWNER_DRAW_VIEWS;j++)
    if(s->draws[j].used||s->draws[j].view.live)return false;
   ++count;
  }
@@ -227,11 +238,11 @@ bool marvel_stage01_body_owner_rebind_empty_manager(MarvelStage01BodyOwner*o,Mar
  return true;
 }
 static void release_slot(MarvelStage01BodyOwnerSlot*s){
- for(size_t i=0;i<MARVEL_BODY_OWNER_DRAW_VIEWS;i++)if(s->draws[i].used)marvel_retained_anim_release_view(&s->draws[i].view);
- free(s->fields);memset(s,0,sizeof *s);
+ for(size_t i=0;s->draws&&i<MARVEL_BODY_OWNER_DRAW_VIEWS;i++)if(s->draws[i].used)marvel_retained_anim_release_view(&s->draws[i].view);
+ free(s->draws);free(s->fields);memset(s,0,sizeof *s);
 }
 bool marvel_stage01_body_owner_load(MarvelStage01BodyOwner*o,const MarvelStage01CharacterInfo*c,uint64_t id,MarvelCookedBytes payload){
- if(!o||!o->prepared||!c||!id||!payload.data||!payload.size||*o->serial>UINT64_MAX-5u)return false;
+ if(!o||!o->prepared||!o->slots||!c||!id||!payload.data||!payload.size||*o->serial>UINT64_MAX-5u)return false;
  if(!o->players->characters.owns_loaded_character_info(o->players->characters.ctx,c))return false;
  MarvelStage01BodyOwnerSlot*s=NULL;
  for(size_t i=0;i<MARVEL_BODY_OWNER_SLOTS;i++){
@@ -251,7 +262,7 @@ bool marvel_stage01_body_owner_load(MarvelStage01BodyOwner*o,const MarvelStage01
  s->source_ready=true;s->lease_id=++*o->serial;
  if(!owns_original(s,&s->input)||!get_globals(s,&s->input,&s->globals))goto fail;
  s->proof=(MarvelStage01NativeResourceProof){s,owns_original,get_globals,native_proof,complete,selected};
- if(!marvel_stage01_body_native_registry_init(&s->registry,&s->input,s->lease_id,&s->proof,s->rows,MARVEL_STAGE01_BODY_RESOURCES)||
+ if(!(o->source_metadata?marvel_stage01_body_native_registry_init_source_metadata(&s->registry,&s->input,s->lease_id,&s->proof,s->rows,MARVEL_STAGE01_BODY_RESOURCES):marvel_stage01_body_native_registry_init(&s->registry,&s->input,s->lease_id,&s->proof,s->rows,MARVEL_STAGE01_BODY_RESOURCES))||
     !marvel_body_retained_anim_publish(o->animations,&s->registry,&s->input,&s->globals)||
     !marvel_grab_menu_runtime_body_publish(o->grab_menu,&s->registry))goto fail;
  for(size_t i=0;i<2;i++){
@@ -268,7 +279,7 @@ bool marvel_stage01_body_owner_load(MarvelStage01BodyOwner*o,const MarvelStage01
 fail:release_slot(s);return false;
 }
 const MarvelStage01BodyOwnerSlot*marvel_stage01_body_owner_find(const MarvelStage01BodyOwner*o,uint64_t c,uint64_t id){
- if(!o||!o->prepared)return NULL;
+ if(!o||!o->prepared||!o->slots)return NULL;
  for(size_t i=0;i<MARVEL_BODY_OWNER_SLOTS;i++){
   const MarvelStage01BodyOwnerSlot*s=o->slots+i;
   if(s->live&&s->character->character_info==c&&s->input.source.template_id==id&&marvel_stage01_body_owner_owns(o,s))return s;
@@ -276,7 +287,7 @@ const MarvelStage01BodyOwnerSlot*marvel_stage01_body_owner_find(const MarvelStag
  return NULL;
 }
 bool marvel_stage01_body_owner_owns(const MarvelStage01BodyOwner*o,const MarvelStage01BodyOwnerSlot*s){
- if(!o||!o->prepared||!s||!s->live||s->owner!=o)return false;
+ if(!o||!o->prepared||!o->slots||!s||!s->live||s->owner!=o)return false;
  bool member=false;for(size_t i=0;i<MARVEL_BODY_OWNER_SLOTS;i++)if(s==o->slots+i)member=true;
  return member&&marvel_stage01_body_input_lease_matches(&s->lease,&s->input,s->input.source.template_id,s->lease_id,s->input.source.actor_template_key);
 }
@@ -285,8 +296,33 @@ bool marvel_stage01_body_owner_selected(MarvelStage01BodyOwner*o,const MarvelSta
  MarvelStage01BodyOwnerSlot*s=(MarvelStage01BodyOwnerSlot*)marvel_stage01_body_owner_find(o,q->character_info,q->template_id);
  return s&&marvel_stage01_body_native_selected_view(&s->registry,&s->lease,q,out);
 }
+bool marvel_stage01_body_owner_prepare_native_clip(MarvelStage01BodyOwner*o,const MarvelStage01BodyOwnerSlot*s,
+ MarvelStage01BodyResourceRole role,MarvelCookedBytes key,const AnimSet*actual,unsigned variant,unsigned clip){
+ if(!o||!actual||!marvel_stage01_body_owner_owns(o,s))return false;
+ MarvelStage01BodyNativeResourceView v;
+ if(!marvel_stage01_body_native_resource_view((MarvelStage01BodyNativeRegistry*)&s->registry,&s->lease,role,key,0,&v)||!v.native_anim)return false;
+ const MarvelRetainedAnimAsset*a=marvel_retained_anim_read(o->animations,key);
+ if(!a&&o->source_metadata)a=marvel_retained_anim_read_paged(o->animations,key);
+ if(!a||v.native_anim!=&a->base||variant>=a->variant_count||clip>=a->base.hdr->animCount||
+    (o->source_metadata&&(!o->source->owns_reached_draw||!o->source->owns_reached_draw(o->source->ctx,&s->input,actual,variant,clip))))return false;
+ if(actual==&a->base){
+    if(!a->paged)return animRequiredVariantClipReady((AnimSet*)actual,clip,variant);
+    MarvelRetainedAnimView transient={0};
+    if(!marvel_retained_anim_create_paged_view(o->animations,a,0,(int32_t)variant,&transient))return false;
+    bool ok=marvel_retained_anim_prepare_paged_clip(o->animations,&transient,clip);
+    marvel_retained_anim_release_view(&transient);
+    return ok&&marvel_retained_anim_owns_paged(o->animations,a)&&animRequiredVariantClipReady((AnimSet*)actual,clip,variant);
+ }
+ for(size_t i=0;s->draws&&i<MARVEL_BODY_OWNER_DRAW_VIEWS;i++){
+    MarvelStage01BodyOwnerDraw*d=s->draws+i;
+    if(!d->used||actual!=&d->view.native_view||d->view.asset!=a||d->view.variant!=(int32_t)variant)continue;
+    return a->paged?marvel_retained_anim_prepare_paged_clip(o->animations,&d->view,clip):
+       marvel_retained_anim_owns_view(o->animations,&d->view)&&animRequiredVariantClipReady((AnimSet*)actual,clip,variant);
+ }
+ return false;
+}
 void marvel_stage01_body_owner_release(MarvelStage01BodyOwner*o){
  if(!o)return;
- for(size_t i=0;i<MARVEL_BODY_OWNER_SLOTS;i++)release_slot(o->slots+i);
- memset(o,0,sizeof *o);
+ for(size_t i=0;o->slots&&i<MARVEL_BODY_OWNER_SLOTS;i++)release_slot(o->slots+i);
+ free(o->slots);memset(o,0,sizeof *o);
 }

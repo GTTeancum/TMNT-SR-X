@@ -18,7 +18,7 @@ static bool string_offset(const AnimSet *s,uint32_t off)
 {
     return off<s->hdr->stringBytes&&memchr(s->strings+off,0,s->hdr->stringBytes-off)!=NULL;
 }
-bool marvel_stage01_body_native_anim_structure(const AnimSet *s,size_t n)
+static bool anim_structure(const AnimSet *s,size_t n,bool metadata)
 {
     if(!s||!s->blob||s->hdr!=(const TanmHeader*)s->blob||
        !span(s,n,s->hdr,1,sizeof(*s->hdr)))return false;
@@ -32,7 +32,7 @@ bool marvel_stage01_body_native_anim_structure(const AnimSet *s,size_t n)
 #endif
     if(h->magic!=TANM_MAGIC||!accepted_version||
        !h->sheetCount||!h->variantCount||!h->animCount||!h->frameCount||!h->stringBytes||
-       !s->sheets||!!s->sheetState!=!!s->sheetUsed||
+       !s->sheets||!!s->sheetState!=!!s->sheetUsed||(metadata&&!s->sheetState)||
        !span(s,n,s->sheetNames,h->sheetCount,sizeof(*s->sheetNames))||
        !span(s,n,s->anims,h->animCount,sizeof(*s->anims))||
        !span(s,n,s->frames,h->frameCount,sizeof(*s->frames))||
@@ -53,7 +53,7 @@ bool marvel_stage01_body_native_anim_structure(const AnimSet *s,size_t n)
     for(size_t i=0;i<h->sheetCount;++i) {
         /* The external real allocation/physical-material proof also
          * verifies backing/generation; sheetState alone can be stale. */
-        if((s->sheetState&&s->sheetState[i]!=1)||!string_offset(s,s->sheetNames[i])||
+        if((s->sheetState&&(metadata?s->sheetState[i]>1:s->sheetState[i]!=1))||!string_offset(s,s->sheetNames[i])||
            (h->paletteGroups&&s->sheetGroups[i]!=TANM_DIRECT&&
             s->sheetGroups[i]>=h->paletteGroups))return false;
     }
@@ -81,6 +81,8 @@ bool marvel_stage01_body_native_anim_structure(const AnimSet *s,size_t n)
     for(size_t i=0;i<h->msgCount;++i)if(!string_offset(s,s->msgs[i].data))return false;
     return true;
 }
+bool marvel_stage01_body_native_anim_structure(const AnimSet*s,size_t n){return anim_structure(s,n,false);}
+bool marvel_stage01_body_native_anim_metadata_structure(const AnimSet*s,size_t n){return anim_structure(s,n,true);}
 static bool data_role(MarvelStage01BodyResourceRole r)
 {
     return r==MARVEL_BODY_RES_PRIMARY_DATA||r==MARVEL_BODY_RES_SPECIAL_HUD_DATA||
@@ -196,15 +198,18 @@ static bool owns_row(MarvelStage01BodyNativeRegistry *r,const MarvelStage01BodyN
            !p->actual_native_key||!x->actual_native_key||strcmp(p->actual_native_key,x->actual_native_key)||
            p->source_artifact!=x->source_artifact||
            p->native_artifact!=x->native_artifact||
-           p->parse_generation!=x->parse_generation))return false;
+           p->parse_generation!=x->parse_generation||p->paged_metadata!=x->paged_metadata))return false;
     } else if(x->dependency.parent_resource)return false;
     if(data_role(role)||clip_role(role)||role==MARVEL_BODY_RES_SILHOUETTE_PALETTE){
         uint32_t texture_bytes=0;
-        if(x->native_object||!x->actual_native_key||!x->expected_backing||
-           !marvel_stage01_body_native_anim_structure(x->native_anim,x->native_blob_extent)||
+        if(x->native_object||!x->actual_native_key||!x->expected_backing)return false;
+        if(x->paged_metadata){
+            /* Independent source/native actual paged owner already proved
+             * exact source master and every actually resident sheet. */
+            if(!r->allow_paged_metadata||!marvel_stage01_body_native_anim_metadata_structure(x->native_anim,x->native_blob_extent))return false;
+        }else if(!marvel_stage01_body_native_anim_structure(x->native_anim,x->native_blob_extent)||
            !marvel_native_anim_backing_live(x->native_anim,x->native_blob_extent,
-               x->actual_native_key,x->expected_backing,&texture_bytes)||!texture_bytes)
-            return false;
+               x->actual_native_key,x->expected_backing,&texture_bytes)||!texture_bytes)return false;
         if(clip_role(role)&&!clip_association(x))return false;
         if(role==MARVEL_BODY_RES_SILHOUETTE_PALETTE){
             /* Player.Init stores the original PaletteNames.IndexOf (can
@@ -220,7 +225,7 @@ static bool owns_row(MarvelStage01BodyNativeRegistry *r,const MarvelStage01BodyN
                 return false;
         }
     } else if(nonanim_role(role)){
-        if(x->native_anim||x->native_blob_extent||x->actual_native_key||x->expected_backing||
+        if(x->paged_metadata||x->native_anim||x->native_blob_extent||x->actual_native_key||x->expected_backing||
            (!!x->native_object!=!!x->dependency.resource))return false;
     } else return false;
     return true;
@@ -272,6 +277,10 @@ bool marvel_stage01_body_native_registry_init(MarvelStage01BodyNativeRegistry *r
         .rows=storage,.capacity=capacity,.revision=1,
         .adapter={r,owns_source,read_globals,read_resource,owns_complete}};
     *r=staged;return true;
+}
+bool marvel_stage01_body_native_registry_init_source_metadata(MarvelStage01BodyNativeRegistry*r,const MarvelStage01BodyInput*d,uint64_t lease,const MarvelStage01NativeResourceProof*p,MarvelStage01BodyNativeResourceView*storage,size_t capacity){
+ if(!marvel_stage01_body_native_registry_init(r,d,lease,p,storage,capacity))return false;
+ r->allow_paged_metadata=true;return true;
 }
 bool marvel_stage01_body_native_resource_publish(MarvelStage01BodyNativeRegistry *r,
     const MarvelStage01BodyNativeResourceView *x)
@@ -363,9 +372,11 @@ bool marvel_stage01_body_native_selected_view(MarvelStage01BodyNativeRegistry *r
        s.resource!=primary.dependency.resource||!s.resource_lease||
        s.native_artifact!=primary.native_artifact||s.parse_generation!=primary.parse_generation||
        !s.native_view||s.native_view->blob!=primary.native_anim->blob||
-       !marvel_stage01_body_native_anim_structure(s.native_view,primary.native_blob_extent)||
-       !marvel_native_anim_backing_live(s.native_view,primary.native_blob_extent,primary.actual_native_key,
-           primary.expected_backing,&selected_texture_bytes)||!selected_texture_bytes||
+       s.paged_metadata!=primary.paged_metadata||
+       (s.paged_metadata?(!r->allow_paged_metadata||!marvel_stage01_body_native_anim_metadata_structure(s.native_view,primary.native_blob_extent)):
+          (!marvel_stage01_body_native_anim_structure(s.native_view,primary.native_blob_extent)||
+           !marvel_native_anim_backing_live(s.native_view,primary.native_blob_extent,primary.actual_native_key,
+               primary.expected_backing,&selected_texture_bytes)||!selected_texture_bytes))||
        s.expected_native_variant<0||
        (unsigned)s.expected_native_variant>=s.native_view->hdr->variantCount||
        s.expected_native_palette_row<0||

@@ -5,6 +5,7 @@
 #include "marvel_stage01_original_room_lifecycle.h"
 /* Distinct genuine selected Story room source phase owner. The actual
  * original class proof diagnostic cannot be passed to this owner. */
+typedef struct MarvelStage01ProductCollisionSession MarvelStage01ProductCollisionSession;
 typedef struct MarvelStage01ProductRoomPhaseHooks {
     void *ctx;
     /* Original Scene2d._openScenes.Contains/Add under actual source
@@ -18,6 +19,9 @@ typedef struct MarvelStage01ProductRoomPhaseHooks {
     /* Exact source after second Active store: sustain sounds, joining
      * network, AlphaMaskTexture=null/Invert=false. No stock scene reset. */
     bool (*reset_source_active_fields)(void*,MarvelStage01RoomOwner*);
+    /* Original DamageDisplay.Reset directly before CollisionManager.Reset. */
+    bool (*reset_original_damage_display)(void*,MarvelStage01RoomOwner*);
+    bool (*verify_original_damage_display)(void*,const MarvelStage01RoomOwner*);
     /* All remaining real source phase operations are separately owned
      * (Context, HUD, collision, renderer, pool, actual PlayerManager,
      * source selected participants, SceneInfo, SpawnPlayers, camera).
@@ -30,6 +34,7 @@ typedef struct MarvelStage01ProductRoomPhaseOwner {
     MarvelStage01ProductCommonOwner *common;
     MarvelStage01SourceRegistry *registry;
     const MarvelStage01ProductRoomPhaseHooks *hooks;
+    MarvelStage01ProductCollisionSession *collision;
     MarvelStage01SelectionVisit selection;
     uint64_t room_generation,init_registry_generation,reset_registry_generation;
     size_t phase_count;

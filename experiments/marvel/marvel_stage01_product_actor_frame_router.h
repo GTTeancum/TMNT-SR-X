@@ -6,8 +6,10 @@
 /* Actual product only. Reuses one retained source camera/block and one
  * actual all30 typed CP owner, not class-scoped native diagnostic proof.
  * All other source frames remain required from their concrete owners. */
+typedef struct MarvelStage01ProductCollisionSession MarvelStage01ProductCollisionSession;
 typedef struct MarvelStage01ProductActorFrameRouter {
     MarvelStage01RoomOwner *room;
+    MarvelStage01ProductCollisionSession *collision;
     MarvelStage01OriginalFrameOwner *frame;
     MarvelStage01ClassCamBlocks *blocks;
     MarvelStage01ProductCinematicOwner *cinematics;

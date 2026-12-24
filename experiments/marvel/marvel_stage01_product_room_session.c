@@ -1,4 +1,5 @@
 #include "marvel_stage01_product_room_session.h"
+#include "marvel_stage01_product_collision_session.h"
 /* Max R22 exact production source per-actor CP.Init implementation. */
 extern bool marvel_stage01_product_cinematics_init_actor(MarvelStage01ProductCinematicOwner*,MarvelStage01Id);
 static bool fail(MarvelStage01ProductRoomSession*o){if(o)o->failed=true;return false;}
@@ -22,7 +23,9 @@ static bool resources(void*u,MarvelStage01RoomOwner*r)
     MarvelStage01ProductRoomSession*o=u;
     if(!live(o,r)||o->resources_bound||r->phase!=MARVEL_STAGE01_ROOM_STAGED||!o->launch->profile_owned||
        !o->launch->settings.admitted||r->scene->objectCount||!o->services->prepare_original_resources(o->services->ctx,o,r))return fail(o);
-    if(!o->actors->prepared||o->actors->room!=r||o->actors->common!=o->common||!o->common->room||o->common->room!=r||
+    if(!o->collision||!o->collision->prepared||o->collision->room!=r||o->collision->common!=o->common||
+       &o->collision->logical!=o->invalidation||o->collision->registry!=o->actors->registry||
+       !o->actors->prepared||o->actors->room!=r||o->actors->common!=o->common||!o->common->room||o->common->room!=r||
        o->actors->registry->class_proof||!o->wave->configured||o->wave->room!=r||o->wave->registry!=o->actors->registry||
        o->wave->factory!=&o->actors->eager->factory||!o->frame->configured||o->frame->room!=r||o->frame->wave!=o->wave||
        !o->frame_router->prepared||o->frame_router->room!=r||o->frame_router->frame!=o->frame||
@@ -35,6 +38,7 @@ static bool resources(void*u,MarvelStage01RoomOwner*r)
        (!sceneInstallOriginalWaveOps(r->scene,&o->wave->native)||r->membership.originalWaveOps!=&o->wave->native))return fail(o);
     if(r->membership.originalFrameOps!=&o->frame->native&&
        (!sceneInstallOriginalFrameOps(r->scene,&o->frame->native)||r->membership.originalFrameOps!=&o->frame->native))return fail(o);
+    o->frame_router->collision=o->collision;
     o->resources_bound=true;return true;
 }
 static bool visual(void*u,MarvelStage01RoomOwner*r,size_t i,const LvlObject*row,SceneObject*b)
@@ -53,6 +57,7 @@ static bool typed(void*u,MarvelStage01RoomOwner*r)
        !marvel_stage01_product_room_actors_bind(o->actors)||
        !marvel_stage01_product_cinematics_prepare(o->actors->cinematics)||
        !marvel_stage01_product_room_phase_prepare(&o->phases,r,o->common,o->actors->registry,o->phase_source))return fail(o);
+    o->phases.collision=o->collision;
     o->typed_bound=true;return true;
 }
 static bool verify_cp(void*u,const MarvelStage01RoomOwner*r,bool ready)
@@ -98,7 +103,7 @@ static bool run_lifecycle(void*u,MarvelStage01RoomOwner*r)
     if(!owns_context(o,r)||o->lifecycle_done||
        !marvel_stage01_original_room_lifecycle_run(&o->original,r,&o->actors->eager->factory,&o->lifecycle_ops)||
        !marvel_stage01_product_room_actors_verify(o->actors)||!o->actors->camera->targets_bound||
-       !o->original.done||o->original.init_count!=417||o->original.reset_count!=417||
+       !o->collision||!o->collision->reset_done||!o->original.done||o->original.init_count!=417||o->original.reset_count!=417||
        o->original.postreset_count!=417||o->original.visibility_count!=417)return fail(o);
     o->lifecycle_done=true;return true;
 }
@@ -135,4 +140,11 @@ bool marvel_stage01_product_room_session_configure(MarvelStage01ProductRoomSessi
        .visit_dynamic_visibility=dynamic_visible};
     if(!marvel_stage01_room_owner_configure(&o->room,p,&o->room_ops,s))return fail(o);
     o->configured=true;return true;
+}
+
+bool marvel_stage01_product_room_session_bind_collision(MarvelStage01ProductRoomSession*o,MarvelStage01ProductCollisionSession*c)
+{
+    if(!o||!o->configured||o->failed||o->resources_bound||o->collision||!c||c->prepared||o->invalidation!=&c->logical||
+       o->room.storage.sound_ops==NULL||o->room.storage.sound_ops->body_lifecycle!=&c->triggers.lifecycle)return false;
+    o->collision=c;return true;
 }

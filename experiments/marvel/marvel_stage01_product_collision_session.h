@@ -11,6 +11,7 @@ typedef struct MarvelStage01ProductCollisionSourceOps {
     bool(*read_dynamic_allocation)(void*,const SceneObject*,uint64_t*);
     bool(*read_original_object_flags)(void*,const MarvelSourceGameObjectRef*,bool*authority,bool*local_authority,bool*dynamic_boxes);
     bool(*owns_inserted_overlay)(void*,const MarvelSourceGameObjectRef*);
+    bool(*read_texture_active)(void*,const MarvelSourceGameObjectRef*,bool*);
     bool(*default_type)(void*,const MarvelSourceGameObjectRef*,bool,uint32_t*);
     bool(*box_count)(void*,const MarvelSourceGameObjectRef*,bool,size_t*);
     bool(*box_type)(void*,const MarvelSourceGameObjectRef*,bool,size_t,uint32_t*);

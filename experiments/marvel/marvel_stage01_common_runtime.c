@@ -103,13 +103,17 @@ MarvelStage01CommonRuntimeActor *marvel_stage01_common_runtime_actor(MarvelStage
     }
     return found;
 }
+static bool hero_paged(const MarvelStage01CommonRuntimeActor*e,const MarvelStage01BodyNativeResourceView*v)
+{return e&&e->hero&&e->hero->plan&&e->hero->plan->assets&&e->hero->plan->assets->allow_paged_metadata&&v&&v->paged_metadata;}
+static bool retained(const MarvelStage01CommonRuntimeActor*e,const MarvelRetainedAnimAsset*a,bool paged)
+{return a&&(paged&&a->paged?marvel_retained_anim_owns_paged(e->runtime->animations,a):marvel_retained_anim_owns(e->runtime->animations,a));}
 static bool resources(const MarvelStage01CommonRuntimeActor*e)
 {
     MarvelRetainedAnimOwner*o=e->runtime->animations;
-    return marvel_retained_anim_owns(o,e->primary)&&
-        (!e->equipment||marvel_retained_anim_owns(o,e->equipment))&&
-        (!e->shadow_asset||marvel_retained_anim_owns(o,e->shadow_asset))&&
-        (!e->palette.live||marvel_retained_anim_owns_view(o,&e->palette));
+    bool primary=e->hero&&hero_paged(e,&e->hero->primary_view),shadow=e->hero&&hero_paged(e,&e->hero->shadow_view);
+    return retained(e,e->primary,primary)&&(!e->equipment||retained(e,e->equipment,false))&&
+        (!e->shadow_asset||retained(e,e->shadow_asset,shadow))&&
+        (!e->palette.live||(primary&&e->primary->paged?marvel_retained_anim_owns_paged_view(o,&e->palette):marvel_retained_anim_owns_view(o,&e->palette)));
 }
 static bool source_owned(const MarvelStage01CommonRuntimeActor*e)
 {
@@ -457,7 +461,9 @@ static bool palette(void*u,MarvelStage01NativeCommonActor*a,int32_t row)
     MarvelStage01CommonRuntimeActor*e=u;if(!owns_actor(u,a))return false;
     if(!e->primary->source_palette_rows)return row==0; /* actual source setter's empty palette case */
     if(e->palette.live){e->character->anim.set=&e->primary->base;marvel_retained_anim_release_view(&e->palette);}
-    if(!marvel_retained_anim_create_view(e->runtime->animations,e->primary,row,0,&e->palette))return false;
+    bool paged=e->hero&&hero_paged(e,&e->hero->primary_view)&&e->primary->paged;
+    if(!(paged?marvel_retained_anim_create_paged_view(e->runtime->animations,e->primary,row,0,&e->palette):
+          marvel_retained_anim_create_view(e->runtime->animations,e->primary,row,0,&e->palette)))return false;
     e->character->anim.set=&e->palette.native_view;return true;
 }
 static bool special(MarvelStage01CommonRuntimeActor*e,MarvelStage01CommonVisit k,float dt,bool flag)
@@ -477,8 +483,7 @@ static bool shadow_init(MarvelStage01CommonRuntimeActor*e,MarvelCommonRuntimeSha
     s->initialized=true;s->type=type;s->state=0;s->visible=true; /* original ShadowRenderer ctor */
     if(!has||type!=2)return true;
     s->asset=e->shadow_asset;
-    if(!marvel_retained_anim_owns(e->runtime->animations,s->asset)||
-        s->asset->base.hdr->msgCount)return false;
+    if(!retained(e,s->asset,e->hero&&hero_paged(e,&e->hero->shadow_view))||s->asset->base.hdr->msgCount)return false;
     animatorInit(&s->blob,&s->asset->base);
     animatorReset(&s->blob);
     char label[128];if(!keycopy(blob,label,sizeof label))return false;
@@ -606,17 +611,20 @@ bool marvel_stage01_common_runtime_invalidate_game_object(MarvelStage01CommonRun
     MarvelCommonContext c;
     if(!r||!r->prepared||r->failed||!r->room||!o||!r->ops||!r->ops->read_context||
        !r->ops->read_context(r->ops->ctx,&c)||c.active_scene!=r->room->scene||c.room_generation!=r->room->room_generation)return false;
+    /* Original CollisionManager.InvalidateGameObject returns immediately
+     * when DisableInvalidate is true. In particular detached AddPool
+     * Init/Disposed/Active(false) never enters native Scene invalidation
+     * while this real global source flag is true. The central hook still
+     * handles actual direct native source calls and non-disabled queue. */
+    if(c.collision_invalidation_disabled)return true;
 #ifdef TMNX_MARVEL_ORIGINAL_INVALIDATION
-    /* Complete actual source native invalidation hook sees every
-     * reached GameObject2d invalidate, including the source disabled
-     * branch. It owns the logical queue and suppress_native decision.
-     * Do not append through our alternate direct wrapper twice. */
+    /* Complete actual non-disabled native source invalidation hook owns
+     * the logical queue. Do not append through our alternate wrapper twice. */
     if(c.active_scene->nativeMembership&&c.active_scene->nativeMembership->originalInvalidationOps){
         sceneInvalidate(c.active_scene,o);
         return !c.active_scene->nativeMembership->fault;
     }
 #endif
-    if(c.collision_invalidation_disabled)return true;
     if(r->gameobject_collision_cache&&!marvel_source_gameobject_invalidate_physical(r->gameobject_collision_cache,o,false))return false;
     sceneInvalidate(c.active_scene,o); /* physical native invalidation remains, not logical source identity */
     return true;
@@ -667,10 +675,11 @@ static bool read_assets(MarvelStage01CommonRuntimeActor*e)
     MarvelCookedBytes key,eq;int32_t type;
     if(!text(e,"AnimatedGameObject","AnimationSet",&key)||!key.size||
         !text(e,"Character","EquipmentAnimationSet",&eq)||!int_field(e,"ShadowType",&type))return false;
-    e->primary=marvel_retained_anim_read(e->runtime->animations,key);
+    e->primary=e->hero&&hero_paged(e,&e->hero->primary_view)?marvel_retained_anim_read_paged(e->runtime->animations,key):marvel_retained_anim_read(e->runtime->animations,key);
     if(eq.size)e->equipment=marvel_retained_anim_read(e->runtime->animations,eq);
     if(type==0)type=e->runtime->settings.shadow_type;
-    if(type==2)e->shadow_asset=marvel_retained_anim_read(e->runtime->animations,bytes("Animations\\Shadow\\Shadow"));
+    if(type==2){MarvelCookedBytes shadow=bytes("Animations\\Shadow\\Shadow");
+      e->shadow_asset=e->hero&&hero_paged(e,&e->hero->shadow_view)?marvel_retained_anim_read_paged(e->runtime->animations,shadow):marvel_retained_anim_read(e->runtime->animations,shadow);}
     return e->primary&&(!eq.size||e->equipment)&&(type!=2||e->shadow_asset);
 }
 bool marvel_stage01_common_runtime_attach_hero(void*u,MarvelStage01DetachedBody*b,

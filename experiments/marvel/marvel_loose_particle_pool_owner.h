@@ -2,7 +2,7 @@
 #define MARVEL_LOOSE_PARTICLE_POOL_OWNER_H
 #include "marvel_particle_runtime_owner.h"
 #include "marvel_retained_anim_owner.h"
-enum {MARVEL_LOOSE_PARTICLE_POOL_SIZE=5, MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE=20};
+enum {MARVEL_LOOSE_PARTICLE_POOL_SIZE=5, MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE=20, MARVEL_ROCKET_PARTICLE_POOL_SIZE=8};
 typedef struct MarvelLooseParticlePoolOwner MarvelLooseParticlePoolOwner;
 /* Original Scene/global dictionary owns physical member identity, source
  * authored Guid, actual DisposedTime transitions, registration/collision
@@ -53,6 +53,9 @@ bool marvel_loose_particle_pool_prepare_sized(MarvelLooseParticlePoolOwner *,
  MarvelParticleRuntimeOwner *,MarvelRetainedAnimOwner *,const MarvelLooseParticlePoolSourceOps *,
  MarvelCookedBytes actor_key,MarvelCookedBytes actual_actor,
  MarvelCookedBytes original_project_key,MarvelCookedBytes actual_project,uint64_t generation,uint64_t *serial,size_t exact_count);
+/* Exact original source actor/project and all actual retained native
+ * pattern assets, without creating a physical pool or original Init visit. */
+bool marvel_loose_particle_pool_source_ready(MarvelLooseParticlePoolOwner *);
 bool marvel_loose_particle_pool_add(MarvelLooseParticlePoolOwner *,MarvelCookedBytes exact_key,int32_t size,bool persistent);
 bool marvel_loose_particle_pool_owns(const MarvelLooseParticlePoolOwner *);
 bool marvel_loose_particle_pool_owns_member(const MarvelLooseParticlePoolOwner *,const MarvelParticleFXNative *);

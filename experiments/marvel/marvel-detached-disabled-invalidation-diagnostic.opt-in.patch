@@ -1,0 +1,55 @@
+--- a/experiments/marvel/marvel_stage01_common_runtime.c
++++ b/experiments/marvel/marvel_stage01_common_runtime.c
+@@ -606,17 +606,20 @@
+     MarvelCommonContext c;
+     if(!r||!r->prepared||r->failed||!r->room||!o||!r->ops||!r->ops->read_context||
+        !r->ops->read_context(r->ops->ctx,&c)||c.active_scene!=r->room->scene||c.room_generation!=r->room->room_generation)return false;
++    /* Original CollisionManager.InvalidateGameObject returns immediately
++     * when DisableInvalidate is true. In particular detached AddPool
++     * Init/Disposed/Active(false) never enters native Scene invalidation
++     * while this real global source flag is true. The central hook still
++     * handles actual direct native source calls and non-disabled queue. */
++    if(c.collision_invalidation_disabled)return true;
+ #ifdef TMNX_MARVEL_ORIGINAL_INVALIDATION
+-    /* Complete actual source native invalidation hook sees every
+-     * reached GameObject2d invalidate, including the source disabled
+-     * branch. It owns the logical queue and suppress_native decision.
+-     * Do not append through our alternate direct wrapper twice. */
++    /* Complete actual non-disabled native source invalidation hook owns
++     * the logical queue. Do not append through our alternate wrapper twice. */
+     if(c.active_scene->nativeMembership&&c.active_scene->nativeMembership->originalInvalidationOps){
+         sceneInvalidate(c.active_scene,o);
+         return !c.active_scene->nativeMembership->fault;
+     }
+ #endif
+-    if(c.collision_invalidation_disabled)return true;
+     if(r->gameobject_collision_cache&&!marvel_source_gameobject_invalidate_physical(r->gameobject_collision_cache,o,false))return false;
+     sceneInvalidate(c.active_scene,o); /* physical native invalidation remains, not logical source identity */
+     return true;
+--- a/experiments/marvel/marvel_stage01_native_body_materializer.c
++++ b/experiments/marvel/marvel_stage01_native_body_materializer.c
+@@ -823,7 +823,11 @@
+      * on a guessed animation. */
+     if (spider && b->web_tip.set!=b->web_view.native_anim) goto failed;
+     body_diagnostic(owner,MARVEL_HERO_DIAG_SUBCLASS_INIT,b->allocation_generation);
+-    if (!c->obj.initialized || !set_disposed(b,true) || !set_active(b,false)) goto failed;
++    if (!c->obj.initialized)goto failed;
++    if(owner->diagnostic_progress)owner->diagnostic_progress[0]=400;
++    if(!set_disposed(b,true))goto failed;
++    if(owner->diagnostic_progress)owner->diagnostic_progress[0]=401;
++    if(!set_active(b,false))goto failed;
+     body_diagnostic(owner,MARVEL_HERO_DIAG_DISPOSE_INACTIVE,b->allocation_generation);
+     b->source_saveable=false; /* actual original pool record Saveable=false */
+     /* Full original resource/source lease requalified once at the
+@@ -837,7 +841,10 @@
+ failed:
+     b->common_init_batch=NULL;
+     if(init_batch.open)(void)marvel_stage01_body_native_batch_end(&init_batch);
+-    fail(b,"detached typed native materializer");
++    char reason[96];
++    unsigned stage=owner->diagnostic_progress?(unsigned)owner->diagnostic_progress[0]:0;
++    snprintf(reason,sizeof reason,"detached typed native materializer at stage %u allocation %u",stage,(unsigned)b->allocation_generation);
++    fail(b,reason);
+     return false;
+ }
+ 

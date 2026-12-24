@@ -5,7 +5,14 @@
 #include <stdint.h>
 
 typedef enum MarvelStage01BodyClass {
-    MARVEL_BODY_TEMPLATE_NOVA, MARVEL_BODY_TEMPLATE_SPIDERMAN
+    MARVEL_BODY_TEMPLATE_NOVA=0, MARVEL_BODY_TEMPLATE_SPIDERMAN=1,
+    MARVEL_BODY_TEMPLATE_BETA_RAY_BILL, MARVEL_BODY_TEMPLATE_BLACK_PANTHER,
+    MARVEL_BODY_TEMPLATE_CAPTAIN_AMERICA, MARVEL_BODY_TEMPLATE_COSMIC_GHOST_RIDER,
+    MARVEL_BODY_TEMPLATE_IRONMAN, MARVEL_BODY_TEMPLATE_PHOENIX,
+    MARVEL_BODY_TEMPLATE_PHYLA_VELL, MARVEL_BODY_TEMPLATE_ROCKET_RACOON,
+    MARVEL_BODY_TEMPLATE_SHE_HULK, MARVEL_BODY_TEMPLATE_SILVER_SURFER,
+    MARVEL_BODY_TEMPLATE_STORM, MARVEL_BODY_TEMPLATE_VENOM,
+    MARVEL_BODY_TEMPLATE_WOLVERINE, MARVEL_BODY_TEMPLATE_CLASS_COUNT
 } MarvelStage01BodyClass;
 
 /* Original CharacterInfo/template-content owner observation. Identity
@@ -27,13 +34,15 @@ typedef struct MarvelStage01BodyInput {
     MarvelCookedBytes animator_key, equipment_key, blob_clip, regen_fx, stagger_fx;
     MarvelCookedBytes character_clips[MARVEL_STAGE01_CHARACTER_INIT_CLIPS];
     MarvelCookedBytes web_rope_key, web_grazed_clip, web_idle_clip;
+    MarvelCookedBytes rocket_attached_fx,rocket_detached_fx;
     int32_t collision_box[4], camera_offset_horizontal, camera_offset_vertical, shadow_type;
     float walk_speed, walk_acceleration, run_speed, run_acceleration;
     bool face_right_on_start, animation_messages_on_start, has_shadow, web_pull_can_activate;
+    bool is_web_using,has_web_rope; /* exact source concrete/inherited class */
     bool decoded;
 } MarvelStage01BodyInput;
 
-/* Only full, exact cooked templates for the two supported original
+/* Only full, exact cooked templates for all fifteen authenticated original
  * CharacterInfo paths. Caller-owned staging storage may be touched on
  * failure; output commits only at full exact EOF. This validates source
  * fields, not content-owner authority, native allocation or live leases.

@@ -6,7 +6,7 @@ static bool live(const MarvelSourceHeroPoolOwner*o){return o&&o->prepared&&!o->f
 static MarvelSourceHeroPoolSlot*row(MarvelSourceHeroPoolOwner*o,uint64_t id)
 {
     if(!live(o)||!id)return NULL;
-    for(size_t i=0;i<2;i++)if(o->slots[i].plan.configured&&o->slots[i].plan.slot->input.source.template_id==id)return o->slots+i;
+    for(size_t i=0;i<o->slot_capacity;i++)if(o->slots[i].plan.configured&&o->slots[i].plan.slot->input.source.template_id==id)return o->slots+i;
     return NULL;
 }
 static bool same_pool_template(const MarvelStage01PoolTemplateRow*a,const MarvelStage01PoolTemplateRow*b)
@@ -93,8 +93,9 @@ static bool publish(MarvelSourceHeroPoolOwner*o,MarvelSourceHeroPoolSlot*s)
 bool marvel_source_hero_pool_prepare(MarvelSourceHeroPoolOwner*o,MarvelSourceHeroRuntime*r,MarvelStage01BodyOwner*a,
     MarvelStage01PoolTemplateRow*t,size_t tn,MarvelStage01PoolBodyRow*b,size_t bn,void*ctx,bool(*thread)(void*))
 {
-    if(!o||o->prepared||!r||!r->prepared||!a||!a->prepared||!t||tn<2||!b||!bn||!thread)return false;
-    memset(t,0,tn*sizeof *t);memset(b,0,bn*sizeof *b);*o=(MarvelSourceHeroPoolOwner){.runtime=r,.assets=a,.thread_ctx=ctx,.owns_source_game_thread=thread,.prepared=true};
+    if(!o||o->prepared||!r||!r->prepared||!a||!a->prepared||!t||tn<2||tn>MARVEL_NATIVE_HERO_CLASS_COUNT||!b||!bn||!thread)return false;
+    MarvelSourceHeroPoolSlot*slots=calloc(tn,sizeof *slots);if(!slots)return false;
+    memset(t,0,tn*sizeof *t);memset(b,0,bn*sizeof *b);*o=(MarvelSourceHeroPoolOwner){.runtime=r,.assets=a,.slots=slots,.slot_capacity=tn,.thread_ctx=ctx,.owns_source_game_thread=thread,.prepared=true};
     o->proof=(MarvelStage01NativePoolProofOps){.ctx=o,.owns_template_input=owns_template,.read_original_pool=pool_read,
         .read_native_allocation_generation=alloc_read,.owns_materialized_body=material,.read_original_disposed_time=time_read,
         .owns_selected_template_key=selected};
@@ -106,7 +107,7 @@ bool marvel_source_hero_pool_owns_global(void*u,const ScenePool*p,uint64_t gen)
     MarvelSourceHeroPoolOwner*o=u;
     if(!live(o)||!o->global||!p||!gen)return false;
     MarvelSourceHeroPoolSlot*s=NULL;
-    for(size_t i=0;i<2;i++)if(&o->slots[i].pool==p){if(s)return false;s=o->slots+i;}
+    for(size_t i=0;i<o->slot_capacity;i++)if(&o->slots[i].pool==p){if(s)return false;s=o->slots+i;}
     if(!s||!s->registered||!s->persistent||s->global_generation!=gen||!s->plan.configured||p->key!=s->key||
        !p->objects||p->count<1||(size_t)p->count>s->capacity||p->sceneObject!=-1||(!s->growing&&s->registered_max!=p->count))return false;
     /* Nonrecursive class proof. The actual native registry source owner
@@ -141,7 +142,7 @@ bool marvel_source_hero_pool_owns_global(void*u,const ScenePool*p,uint64_t gen)
 bool marvel_source_hero_pool_bind_global(MarvelSourceHeroPoolOwner*o,MarvelOriginalGlobalPoolRuntime*g,uint64_t*serial)
 {
     if(!live(o)||o->global||o->lock_depth||!g||!g->prepared||g->dictionary.source_generation!=o->runtime->product->source_generation||!serial||g->hero_ctx)return false;
-    for(size_t i=0;i<2;i++)if(o->slots[i].registered||o->slots[i].plan.configured)return false;
+    for(size_t i=0;i<o->slot_capacity;i++)if(o->slots[i].registered||o->slots[i].plan.configured)return false;
     if(!marvel_original_global_pool_runtime_attach_heroes(g,o,marvel_source_hero_pool_owns_global))return false;
     o->global=g;o->global_serial=serial;return true;
 }
@@ -162,7 +163,7 @@ bool marvel_source_hero_pool_add_template(MarvelSourceHeroPoolOwner*o,uint64_t c
 {
     if(o&&o->diagnostic_stage)*o->diagnostic_stage=101;
     if(!live(o)||row(o,id)||!o->owns_source_game_thread(o->thread_ctx))return false;
-    for(size_t i=0;i<2;i++)if(!o->slots[i].plan.configured){
+    for(size_t i=0;i<o->slot_capacity;i++)if(!o->slots[i].plan.configured){
         MarvelSourceHeroPoolSlot*s=o->slots+i;
         s->plan.diagnostic_stage=o->diagnostic_stage;
         if(o->diagnostic_stage)*o->diagnostic_stage=102;
@@ -269,12 +270,13 @@ bool marvel_source_hero_pool_disposed_time(void*u,const Player*p,int64_t*out)
 {return read_one_body(u,p,NULL,out);}
 bool marvel_source_hero_pool_owns_body(MarvelSourceHeroPoolOwner*o,const MarvelStage01PlacementPool*pool,const Player*p)
 {return read_one_body(o,p,pool,NULL);}
-bool marvel_source_hero_pool_grow(void*u,uint64_t id,int32_t number,bool persistent,bool existing)
+static bool grow(void*u,uint64_t id,int32_t number,bool persistent,bool existing,bool preload)
 {
     MarvelSourceHeroPoolOwner*o=u;MarvelSourceHeroPoolSlot*s=row(o,id);
     if(!s||!number||number<0||!persistent||existing!=s->registered||!o->lock_depth||
         !o->owns_source_game_thread(o->thread_ctx)||s->pool.count>INT_MAX-number)return false;
-    if(!existing&&number!=5)return false; /* actual original SpawnObject first missing pool size */
+    if(preload){if(existing||!o->global||!o->runtime->product->pre_context||number!=o->runtime->product->common.settings.engine_typed.max_players)return false;}
+    else if(!existing&&number!=5)return false; /* actual original SpawnObject first missing pool size */
     if(s->growing)return false;
     if(o->global){
         size_t matches=0;const MarvelOriginalGlobalPoolEntry*e=NULL;
@@ -292,8 +294,12 @@ bool marvel_source_hero_pool_grow(void*u,uint64_t id,int32_t number,bool persist
     MarvelProductPoolScope scope={0};
     if(!publish(o,s)||!marvel_stage01_product_common_pool_begin(o->runtime->product,true,&scope)){
         o->failed=true;return false;}
-    bool ok=true;
-    for(int32_t i=0;i<number;i++){
+    /* Original AddPoolInternal releases its inner source dictionary lock
+     * around original detached virtual Init. Production worker may retain
+     * an independent outer source lock; don't release that lock. */
+    bool inner_released=preload&&marvel_original_global_pool_runtime_end(o->global);
+    bool ok=!preload||inner_released;
+    for(int32_t i=0;i<number&&ok;i++){
         Player*p=NULL;uint64_t generation;
         if(!marvel_stage01_native_materialize_detached_player(o->runtime->bodies,&s->plan.body,&p)||
            !marvel_stage01_native_body_allocation_generation(o->runtime->bodies,p,&generation)){
@@ -301,6 +307,7 @@ bool marvel_source_hero_pool_grow(void*u,uint64_t id,int32_t number,bool persist
         s->pool.objects[s->pool.count++]=&p->c.obj;
         if(!publish_one_body(o,s,p,generation)){ok=false;break;}
     }
+    if(inner_released&&!marvel_original_global_pool_runtime_begin(o->global))ok=false;
     if(ok&&o->global){
         if(!s->global_generation&&*o->global_serial!=UINT64_MAX)s->global_generation=++*o->global_serial;
         ok=s->global_generation&&marvel_original_global_pool_runtime_register(o->global,&s->pool,s->global_generation);
@@ -309,4 +316,15 @@ bool marvel_source_hero_pool_grow(void*u,uint64_t id,int32_t number,bool persist
     s->growing=false;
     if(!ended||!ok){o->failed=true;return false;}
     s->registered_max=s->pool.count;return true;
+}
+
+bool marvel_source_hero_pool_grow(void*u,uint64_t id,int32_t n,bool persistent,bool existing)
+{return grow(u,id,n,persistent,existing,false);}
+bool marvel_source_hero_pool_preload_character(MarvelSourceHeroPoolOwner*o,uint64_t character,uint64_t id,int32_t n,bool persistent,void*ctx,bool(*owns)(void*,uint64_t,uint64_t,int32_t,bool))
+{
+ if(!live(o)||!o->global||!o->runtime->product->pre_context||o->slot_capacity!=MARVEL_NATIVE_HERO_CLASS_COUNT||
+    !character||!id||!persistent||n!=o->runtime->product->common.settings.engine_typed.max_players||n!=4||!owns||!ctx||!owns(ctx,character,id,n,persistent)||
+    !marvel_source_hero_pool_add_template(o,character,id)||!marvel_source_hero_pool_enter(o))return false;
+ bool ok=grow(o,id,n,persistent,false,true);bool released=marvel_source_hero_pool_leave(o);
+ return ok&&released&&owns(ctx,character,id,n,persistent);
 }

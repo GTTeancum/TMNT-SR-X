@@ -1,5 +1,6 @@
 #include "marvel_stage01_product_room_phase_owner.h"
 #include "marvel_stage01_product_story_join.h"
+#include "marvel_stage01_product_collision_session.h"
 #include <math.h>
 #include <string.h>
 static bool fail(MarvelStage01ProductRoomPhaseOwner*o){if(o)o->failed=true;return false;}
@@ -21,7 +22,7 @@ bool marvel_stage01_product_room_phase_prepare(MarvelStage01ProductRoomPhaseOwne
        !c||!c->prepared||c->failed||c->class_only||c->class_local_scene||c->room!=r||!c->contexts||!c->catalog||!c->cinematics||
        c->active||c->active_scene_stores||!g||!g->prepared||g->failed||g->class_proof||g->room!=r||g->count||g->generation||
        !h||!h->ctx||!h->open_original_scene||!h->owns_original_open_scene||!h->reset_original_object_cache||
-       !h->read_level_start_cutscene_disabled||!h->reset_source_active_fields||!h->visit_actual_remaining||!h->verify_actual_remaining)return false;
+       !h->read_level_start_cutscene_disabled||!h->reset_source_active_fields||!h->reset_original_damage_display||!h->verify_original_damage_display||!h->visit_actual_remaining||!h->verify_actual_remaining)return false;
     *o=(MarvelStage01ProductRoomPhaseOwner){.room=r,.common=c,.registry=g,.hooks=h,.selection=r->selection,.room_generation=r->room_generation,.prepared=true};
     return selection(o)||fail(o);
 }
@@ -98,7 +99,10 @@ bool marvel_stage01_product_room_phase_visit(void*ctx,MarvelStage01RoomOwner*r,M
         /* Full original CollisionManager.Reset after actual DamageDisplay
          * includes source body cache clear/rebuild and TestBodyCollisions
          * (noneditor), not merely clearing attack/defender lists. */
-        if(!remaining(o,p))return fail(o);
+        if(!o->collision||o->collision->room!=r||o->collision->common!=o->common||
+           !o->hooks->reset_original_damage_display(o->hooks->ctx,r)||
+           !o->hooks->verify_original_damage_display(o->hooks->ctx,r)||
+           !marvel_stage01_product_collision_reset(o->collision))return fail(o);
         break;
     default:if(!remaining(o,p))return fail(o);break;
     }

@@ -1,0 +1,63 @@
+--- a/experiments/marvel/marvel_grab_menu_runtime.c
++++ b/experiments/marvel/marvel_grab_menu_runtime.c
+@@ -73,8 +73,15 @@
+ bool marvel_grab_menu_runtime_bind(MarvelGrabMenuRuntime*o,MarvelStage01GrabMenuLease*out){
+  return marvel_grab_menu_runtime_live(o,false)&&marvel_stage01_grab_menu_bind(&o->source,&o->proof,out);
+ }
+-static bool queue(Scene*s,SceneObject*o){
++static bool queue(Scene*s,SceneObject*o,const MarvelGrabMenuSceneOps*ops){
+  if(!s)return true;
++ bool disabled=false;
++ if(!ops||!ops->owns_active_scene||!ops->owns_active_scene(ops->ctx,s)||!ops->read_collision_invalidation_disabled||
++    !ops->read_collision_invalidation_disabled(ops->ctx,s,&disabled))return false;
++ /* Original CollisionManager.InvalidateGameObject returns immediately
++  * under actual AddPool DisableInvalidate. Native source hook correctly
++  * suppresses; no detached menu control is an invalidated Scene member. */
++ if(disabled)return true;
+  sceneInvalidate(s,o);
+  for(int i=0;i<s->invalidatedCount;i++)if(s->invalidated[i]==o)return true;
+  return false;
+@@ -89,7 +96,7 @@
+  c->object.link=NULL;c->link_type=0;c->overridden_render_priority=false;
+  Vec3 prev=c->object.pos;c->object.pos=c->object.initialPos;
+  c->dirty=prev.x!=c->object.pos.x||prev.y!=c->object.pos.y||prev.z!=c->object.pos.z;
+- if(!queue(scene,&c->object))return false;
++ if(!queue(scene,&c->object,ops))return false;
+  c->render_offset[0]=c->render_offset[1]=0;c->disable_button_flashing=false;c->has_forced_text_color=false;c->forced_text_color=0;
+  if(!group)c->max_lines=INT_MAX; /* MenuTextControl.Reset #14858 */
+  return true;
+--- a/experiments/marvel/marvel_grab_menu_runtime.h
++++ b/experiments/marvel/marvel_grab_menu_runtime.h
+@@ -24,6 +24,8 @@
+      * GUID, not native UI hierarchy or a guessed null. */
+     bool (*visibility_member)(void *,const Scene *,MarvelCookedGuid,bool *);
+     bool (*owns_active_scene)(void *,const Scene *);
++    /* Original CollisionManager.DisableInvalidate, actual current active source Scene. */
++    bool (*read_collision_invalidation_disabled)(void*,const Scene*,bool*);
+ } MarvelGrabMenuSceneOps;
+ typedef struct MarvelGrabMenuRuntime {
+     MarvelStage01GrabReactionMenu source;
+--- a/experiments/marvel/marvel_stage01_source_hero_plan.c
++++ b/experiments/marvel/marvel_stage01_source_hero_plan.c
+@@ -43,6 +43,12 @@
+     MarvelSourceHeroRuntime*r=u;MarvelCommonContext c;
+     return r&&marvel_stage01_product_common_read_context(r->product,&c)&&c.active_scene==s;
+ }
++static bool read_disabled(void*u,const Scene*s,bool*out)
++{
++    MarvelSourceHeroRuntime*r=u;MarvelCommonContext c;
++    if(!r||!s||!out||!marvel_stage01_product_common_read_context(r->product,&c)||c.active_scene!=s)return false;
++    *out=c.collision_invalidation_disabled;return true;
++}
+ static bool visibility(void*u,const Scene*s,MarvelCookedGuid id,bool*out)
+ {
+     MarvelSourceHeroRuntime*r=u;
+@@ -73,7 +79,7 @@
+     if(!marvel_stage01_original_initial_class_inputs(&r->product->common.settings,id,true,true,&p->inputs))return false;
+     p->runtime=r;p->assets=a;p->slot=slot;
+     p->proof=(MarvelStage01NativeCharClassProof){p,proof};
+-    p->menu_scene=(MarvelGrabMenuSceneOps){r,visibility,active_menu};
++    p->menu_scene=(MarvelGrabMenuSceneOps){r,visibility,active_menu,read_disabled};
+     p->initial=(MarvelStage01HeroInitialPlan){.settings=&r->product->common.settings,.grab_menu=a->grab_menu,
+         .grab_scene_ops=&p->menu_scene,.ops=&r->initial_ops};
+     p->body=(MarvelStage01NativeBodyPlan){.lease=&slot->lease,.assets=(MarvelStage01BodyNativeRegistry*)&slot->registry,

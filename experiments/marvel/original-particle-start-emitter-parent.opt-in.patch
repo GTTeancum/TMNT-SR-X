@@ -1,0 +1,239 @@
+--- a/source/particles.h
++++ b/source/particles.h
+@@ -17,6 +17,8 @@
+ 	const LvlParticleInstance* particleInstances;
+ 	const LvlParticlePattern*  particlePatterns;
+ 	const AnimSet* const*      patternSets;
++	/* Exact original cooked source ParticlePattern sidecar; stock TLVL unchanged. */
++	const int32_t* sourceStartEmitterClusters;
+ } ParticleLibrary;
+ 
+ #define PARTICLE_MAX_ENTRIES 32
+@@ -38,6 +40,8 @@
+ 	Vec3          initialPosition, initialOffset, offset;
+ 	bool          active, shouldRelease, stopped;
+ 	float         timeAlive;
++	uint64_t      sourceParentSerial; /* actual original ParentParticle incarnation */
++	Vec3          sourcePosition;
+ 	ParticleEntry entries[PARTICLE_MAX_ENTRIES];
+ 	int           entryCount;
+ } ParticleEmitter;
+@@ -64,6 +68,7 @@
+ 	int       state;
+ 	int       idleLoopCounter;
+ 	float     timeAlive, timeLimit, deathBlinkTimer;
++	uint64_t  sourceSerial;
+ } Particle;
+ 
+ typedef struct ParticleSystem {
+@@ -79,6 +84,7 @@
+ 	int              particleCount, particleCap;
+ 	/* Original source lifecycle: Reset only clears; first actual Tick starts. */
+ 	bool marvelOriginalLifecycle, marvelStartPending, marvelSourceFault;
++	uint64_t nextSourceParticleSerial;
+ } ParticleSystem;
+ 
+ #define PARTICLEFX_MAX_SYSTEMS 4
+--- a/source/particles.c
++++ b/source/particles.c
+@@ -134,6 +134,8 @@
+ }
+ 
+ static int animIndex(const AnimSet* set, const char* name) { return set && name[0] ? animFind(set, name) : -1; }
++
++static ParticleEmitter* spawnEmitter(ParticleSystem* sys, const LvlEmitterInstance* ei, Vec3 position);
+ 
+ static void particleReset(ParticleSystem* sys, Particle* pt)
+ {
+@@ -187,10 +189,25 @@
+ 	pt->timeAlive = 0;
+ 	pt->timeLimit = in->timeLimitOverrideEnabled ? rndF(s, "Particle.Reset", in->timeLimitOverrideMin, in->timeLimitOverrideMax)
+ 	                                              : rndF(s, "Particle.Reset", pp->timeLimitMin, pp->timeLimitMax);
++	/* Original Particle.Reset after its actual random TimeLimit: foreach
++	 * source EmitterInstances with matching positive SpawnEmitterOnStartClusterID,
++	 * spawn at actual Particle.Position and retain ParentParticle. This is
++	 * reached only when an actual particle is emitted, never detached FX.Init. */
++	if(sys->marvelOriginalLifecycle&&sys->lib->sourceStartEmitterClusters){
++		int32_t cluster=sys->lib->sourceStartEmitterClusters[pp-sys->lib->particlePatterns];
++		if(cluster>0){
++			if(!pt->sourceSerial){sys->marvelSourceFault=true;return;}
++			for(int i=0;i<sys->project->emitterInstanceCount;i++){
++				const LvlEmitterInstance* ei=&sys->lib->emitterInstances[sys->project->firstEmitterInstance+i];
++				if(ei->clusterId!=cluster)continue;
++				ParticleEmitter* child=spawnEmitter(sys,ei,particlePosition(sys,pt));
++				if(!child){sys->marvelSourceFault=true;return;}
++				child->sourceParentSerial=pt->sourceSerial;
++			}
++		}
++	}
+ 	pt->deathBlinkTimer = 0;
+ }
+-
+-static ParticleEmitter* spawnEmitter(ParticleSystem* sys, const LvlEmitterInstance* ei, Vec3 position);
+ 
+ static void particleTick(ParticleSystem* sys, Particle* pt, float dt)
+ {
+@@ -371,6 +388,7 @@
+ 	e->pattern = &sys->lib->emitterPatterns[sys->project->firstEmitterPattern + ei->patternId];
+ 	e->instance = ei;
+ 	e->initialPosition = position;
++	e->sourcePosition=sys->initialPosition; /* original SpawnEmitter.Position */
+ 	e->initialOffset = invertFacing(v3(ei->offset), !sys->flipped);
+ 	// Reset
+ 	e->active = true;
+@@ -398,13 +416,15 @@
+ 		sys->particles = m;
+ 		sys->particleCap = cap;
+ 	}
++	if(sys->marvelOriginalLifecycle&&sys->nextSourceParticleSerial==UINT64_MAX){sys->marvelSourceFault=true;return NULL;}
+ 	Particle* pt = &sys->particles[sys->particleCount++];
+ 	memset(pt, 0, sizeof(*pt));
++	if(sys->marvelOriginalLifecycle)pt->sourceSerial=++sys->nextSourceParticleSerial;
+ 	pt->pattern = pp;
+ 	pt->instance = in;
+ 	pt->flipped = sys->flipped;
+ 	pt->speedRatio = rndF(sys->scene, "ParticleSystem.SpawnRawParticle", in->speedRatioMin, in->speedRatioMax);
+-	pt->initialPosition = e->instance->attachToSystem || in->attachSpawnPointToSystem ? sys->position : e->initialPosition;
++	pt->initialPosition = e->instance->attachToSystem || in->attachSpawnPointToSystem ? sys->position : (sys->marvelOriginalLifecycle&&e->sourceParentSerial?e->sourcePosition:e->initialPosition);
+ 	pt->initialAngle = spawnAngle;
+ 	pt->initialRotationDelay = rndF(sys->scene, "ParticleSystem.SpawnRawParticle", in->rotationDelayMin, in->rotationDelayMax);
+ 	pt->initialRawSpawnOffset = spawnOffset;
+@@ -473,6 +493,17 @@
+ 		e->shouldRelease = true;
+ 		return;
+ 	}
++	if(sys->marvelOriginalLifecycle&&e->sourceParentSerial){
++		/* Original Emitter.Tick: parent Active false -> release, else copy
++		 * current parent Position before advancing emitter. Stable source
++		 * incarnation, not a pointer into the reallocating compact array. */
++		const Particle* parent=NULL;
++		for(int i=0;i<sys->particleCount;i++)if(sys->particles[i].sourceSerial==e->sourceParentSerial){
++			if(parent){sys->marvelSourceFault=true;return;}parent=&sys->particles[i];
++		}
++		if(!parent||!parent->active){e->shouldRelease=true;return;}
++		e->sourcePosition=particlePosition(sys,parent);
++	}
+ 	e->timeAlive += dt;
+ 	rebalanceEntries(sys, e);
+ 	if (!(e->timeAlive > e->pattern->emitterClassDelay + e->instance->emitterInstanceDelay))
+@@ -489,8 +520,11 @@
+ 		if (in->spawnChance < 1 && sceneRandomDouble(s, "ParticleEmitter.Tick") > (double)in->spawnChance)
+ 			spawn = false;
+ 		if (spawn) {
+-			// (Spawning can grow the system's particle list; the emitter list stays put.)
++			/* Original Particle.Reset may add child emitters and grow either
++			 * array. Reacquire stable emitter ordinal/entry after each spawn. */
+ 			Particle* pt = spawnParticle(sys, in, e, e->offset, en);
++			e=&sys->emitters[index];en=&e->entries[i];
++			if(sys->marvelSourceFault)return;
+ 			if (pt) {
+ 				AnglePair first = pt->initialAngle;
+ 				Vec3 raw = pt->initialRawSpawnOffset, initialOffset = pt->initialOffset;
+@@ -498,6 +532,8 @@
+ 				for (int j = 0; j < in->spawnExtraParticlesPerEmit; j++) {
+ 					int k = (j / 2 + 1) * ((en->spawnLoopCount + j) % 2 != 0 ? 1 : -1);
+ 					spawnRawParticle(sys, in, e, e->offset, apAdd(first, apScale(extra, (float)k)), raw);
++					e=&sys->emitters[index];en=&e->entries[i];
++					if(sys->marvelSourceFault)return;
+ 				}
+ 				if (!apIsZero(in->angleScatter)) {
+ 					en->hasLastAngle = true;
+@@ -574,6 +610,7 @@
+ 			bool stopped = e->stopped;
+ 			if (!stopped)
+ 				emitterTick(sys, i, dt);
++			if(sys->marvelSourceFault)return;
+ 			if (!stopped || !sys->shouldFinishWhenStopped)
+ 				running = true;
+ 		}
+--- a/experiments/marvel/marvel_particle_project_native.h
++++ b/experiments/marvel/marvel_particle_project_native.h
+@@ -29,6 +29,7 @@
+  LvlParticleInstance *instances;
+  LvlParticlePattern *patterns;
+  const AnimSet **pattern_sets;
++ int32_t *source_start_emitter_clusters; /* exact original source pattern ordinal */
+  MarvelParticleNativePatternSource *pattern_source;
+  MarvelParticleProjectField *fields;
+  size_t field_count,field_capacity,instance_count,instance_capacity;
+--- a/experiments/marvel/marvel_particle_project_native.c
++++ b/experiments/marvel/marvel_particle_project_native.c
+@@ -183,7 +183,7 @@
+ void marvel_particle_native_project_free(MarvelParticleNativeProject*p){
+  if(!p)return;
+  free(p->emitters);free(p->emitter_patterns);free(p->instances);free(p->patterns);
+- free(p->pattern_sets);free(p->pattern_source);free(p->fields);memset(p,0,sizeof *p);
++ free(p->pattern_sets);free(p->pattern_source);free(p->source_start_emitter_clusters);free(p->fields);memset(p,0,sizeof *p);
+ }
+ bool marvel_particle_native_project_read(MarvelCookedBytes bytes,MarvelParticleNativeProject*out){
+  if(!out||out->exact_decoded||out->fields)return false;
+@@ -199,7 +199,8 @@
+  if(!count(&r,&n))goto fail;
+  p.project.particlePatternCount=(int32_t)n;p.patterns=calloc(n?n:1,sizeof *p.patterns);
+  p.pattern_source=calloc(n?n:1,sizeof *p.pattern_source);p.pattern_sets=calloc(n?n:1,sizeof *p.pattern_sets);
+- if(!p.patterns||!p.pattern_source||!p.pattern_sets)goto fail;
++ p.source_start_emitter_clusters=calloc(n?n:1,sizeof *p.source_start_emitter_clusters);
++ if(!p.patterns||!p.pattern_source||!p.pattern_sets||!p.source_start_emitter_clusters)goto fail;
+  for(size_t i=0;i<n;i++)if(!tag(&r,"ParisSerializer.ParticlePatternReadWriter")||
+    !fields(&r,&p,pattern_fields,"ParticlePattern",i,SIZE_MAX,p.patterns+i,p.pattern_source+i))goto fail;
+  if(r.at!=bytes.size)goto fail;
+@@ -207,13 +208,26 @@
+  for(int32_t i=0;i<p.project.emitterInstanceCount;i++)
+   if(p.emitters[i].patternId<0||p.emitters[i].patternId>=p.project.emitterPatternCount)goto fail;
+  for(size_t i=0;i<p.instance_count;i++)if(p.instances[i].patternId<0||p.instances[i].patternId>=p.project.particlePatternCount)goto fail;
+- *out=p;out->library=(ParticleLibrary){&out->project,out->emitters,out->emitter_patterns,out->instances,out->patterns,out->pattern_sets};
++ /* Exact source Pattern.StartCluster field per original row. Maintain
++  * distinct original source sidecar, no change to packed stock TLVL. */
++ for(size_t i=0;i<(size_t)p.project.particlePatternCount;i++){
++  const MarvelParticleProjectField*found=NULL;for(size_t j=0;j<p.field_count;j++){
++   const MarvelParticleProjectField*f=p.fields+j;
++   if(!strcmp(f->owner,"ParticlePattern")&&f->ordinal==i&&!strcmp(f->name,"SpawnEmitterOnStartClusterID")){
++    if(found||f->wire!=MARVEL_PARTICLE_INT||f->width!=1)goto fail;
++    found=f;
++   }
++  }
++  if(!found)goto fail;
++  p.source_start_emitter_clusters[i]=found->value.i;
++ }
++ *out=p;out->library=(ParticleLibrary){&out->project,out->emitters,out->emitter_patterns,out->instances,out->patterns,out->pattern_sets,out->source_start_emitter_clusters};
+  out->omitted_behavior_neutral=true;
+  for(size_t i=0;i<out->field_count;i++){
+   const MarvelParticleProjectField*f=&out->fields[i];
+   if(strcmp(f->owner,"ParticlePattern"))continue;
+   if((!strcmp(f->name,"DisappearAtTarget")||!strcmp(f->name,"EndHoldLastFrame")||
+-      !strcmp(f->name,"IdleHoldLastFrame")||!strcmp(f->name,"SpawnEmitterOnStartClusterID"))&&f->value.i!=0)
++      !strcmp(f->name,"IdleHoldLastFrame"))&&f->value.i!=0)
+     out->omitted_behavior_neutral=false;
+   if((!strcmp(f->name,"StartScale")||!strcmp(f->name,"EndScale"))&&f->value.f[0]!=1.0f)
+     out->omitted_behavior_neutral=false;
+@@ -223,8 +237,20 @@
+  out->exact_decoded=true;return true;
+ fail:marvel_particle_native_project_free(&p);return false;
+ }
++static bool start_clusters_live(const MarvelParticleNativeProject*p){
++ if(!p||!p->source_start_emitter_clusters||p->library.sourceStartEmitterClusters!=p->source_start_emitter_clusters)return false;
++ size_t found=0;
++ for(size_t j=0;j<p->field_count;j++){
++   const MarvelParticleProjectField*f=p->fields+j;
++   if(strcmp(f->owner,"ParticlePattern")||strcmp(f->name,"SpawnEmitterOnStartClusterID"))continue;
++   if(f->ordinal>= (size_t)p->project.particlePatternCount||f->wire!=MARVEL_PARTICLE_INT||f->width!=1||
++      p->source_start_emitter_clusters[f->ordinal]!=f->value.i)return false;
++   ++found;
++ }
++ return found==(size_t)p->project.particlePatternCount;
++}
+ bool marvel_particle_native_project_bind(MarvelParticleNativeProject*p,const MarvelParticleNativeProjectOps*ops){
+- if(!p||!p->exact_decoded||p->resources_bound||!ops||!ops->owns_source||!ops->load_original_animator||
++ if(!p||!p->exact_decoded||!start_clusters_live(p)||p->resources_bound||!ops||!ops->owns_source||!ops->load_original_animator||
+     !ops->owns_animator||!ops->owns_source(ops->ctx,p))return false;
+  for(size_t i=0;i<(size_t)p->project.particlePatternCount;i++){
+   MarvelParticleNativePatternSource*s=p->pattern_source+i;
+@@ -256,7 +282,7 @@
+  return true;
+ }
+ bool marvel_particle_native_project_still_live(const MarvelParticleNativeProject*p,const MarvelParticleNativeProjectOps*ops){
+- if(!p||!p->exact_decoded||!p->resources_bound||!ops||!ops->owns_source||!ops->owns_animator||
++ if(!p||!p->exact_decoded||!start_clusters_live(p)||!p->resources_bound||!ops||!ops->owns_source||!ops->owns_animator||
+     !ops->owns_source(ops->ctx,p))return false;
+  for(size_t i=0;i<(size_t)p->project.particlePatternCount;i++){
+   const MarvelParticleNativePatternSource*s=p->pattern_source+i;

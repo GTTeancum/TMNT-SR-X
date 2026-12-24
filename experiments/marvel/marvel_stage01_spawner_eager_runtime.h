@@ -22,9 +22,9 @@ typedef struct {
 } MarvelStage01SpawnerEagerEntry;
 typedef struct {
     MarvelStage01ClassLocalScope*scope; /* genuine class-only scope or NULL for product */
-    MarvelStage01ProductCommonOwner*common;
-    MarvelStage01SourceRegistry*registry;
     MarvelStage01RoomOwner*room;
+    MarvelStage01SourceRegistry*registry;
+    MarvelStage01ProductCommonOwner*common;
     const MarvelStage01SpawnerEagerHooks*hooks;
     MarvelStage01LiveSpawnerOps ops;
     MarvelStage01SpawnerEagerEntry entries[11];

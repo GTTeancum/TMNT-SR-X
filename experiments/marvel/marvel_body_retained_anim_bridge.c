@@ -22,7 +22,8 @@ static const MarvelRetainedAnimAsset*find_asset(const MarvelRetainedAnimOwner*o,
     if(v->native_artifact==a->native_artifact&&v->source_artifact==a->source_artifact&&
        v->parse_generation==a->parse_generation&&v->native_anim==&a->base&&v->actual_native_key==a->native_key&&
        v->expected_backing==&a->backing&&v->native_blob_extent==a->backing.blob_bytes&&
-       v->dependency.retained_lease==a->lease&&marvel_retained_anim_owns(o,a))return a;
+       v->dependency.retained_lease==a->lease&&v->paged_metadata==a->paged&&
+       (a->paged?marvel_retained_anim_owns_paged(o,a):marvel_retained_anim_owns(o,a)))return a;
  }
  return NULL;
 }
@@ -50,7 +51,7 @@ static MarvelStage01BodyNativeResourceView common(const MarvelStage01BodyInput*d
    .dependency={.role=role,.requested_key=key,.resource=a->resource,.retained_lease=a->lease},
    .source_artifact=a->source_artifact,.native_artifact=a->native_artifact,.parse_generation=a->parse_generation,
    .native_anim=&a->base,.native_blob_extent=a->backing.blob_bytes,.actual_native_key=a->native_key,
-   .expected_backing=&a->backing,.native_clip_ordinal=-1};
+   .expected_backing=&a->backing,.native_clip_ordinal=-1,.paged_metadata=a->paged};
 }
 static bool publish(MarvelStage01BodyNativeRegistry*r,const MarvelStage01BodyNativeResourceView*v){
  for(size_t i=0;i<r->count;i++){
@@ -58,7 +59,7 @@ static bool publish(MarvelStage01BodyNativeRegistry*r,const MarvelStage01BodyNat
   if(x->dependency.role==v->dependency.role&&x->dependency.parent_resource==v->dependency.parent_resource&&
      eq(x->dependency.requested_key,v->dependency.requested_key))
     return x->dependency.resource==v->dependency.resource&&x->dependency.retained_lease==v->dependency.retained_lease&&
-      x->native_clip_ordinal==v->native_clip_ordinal&&x->native_artifact==v->native_artifact&&x->parse_generation==v->parse_generation&&
+      x->native_clip_ordinal==v->native_clip_ordinal&&x->native_artifact==v->native_artifact&&x->parse_generation==v->parse_generation&&x->paged_metadata==v->paged_metadata&&
       r->proof->owns_native_resource(r->proof->ctx,x);
  }
  return marvel_stage01_body_native_resource_publish(r,v);
@@ -66,6 +67,7 @@ static bool publish(MarvelStage01BodyNativeRegistry*r,const MarvelStage01BodyNat
 static const MarvelRetainedAnimAsset*data(MarvelRetainedAnimOwner*o,MarvelStage01BodyNativeRegistry*r,const MarvelStage01BodyInput*d,
  MarvelStage01BodyResourceRole role,MarvelCookedBytes key){
  const MarvelRetainedAnimAsset*a=marvel_retained_anim_read(o,key);
+ if(!a&&r->allow_paged_metadata)a=marvel_retained_anim_read_paged(o,key);
  if(!a)return NULL;
  MarvelStage01BodyNativeResourceView v=common(d,a,role,key);
  return publish(r,&v)?a:NULL;
@@ -100,7 +102,7 @@ bool marvel_body_retained_anim_publish(MarvelRetainedAnimOwner*o,
    a=data(o,r,d,MARVEL_BODY_RES_SHADOW_DATA,KEY("Animations\\Shadow\\Shadow"));
    if(!a||!clip(r,d,a,MARVEL_BODY_RES_SHADOW_CLIP,d->blob_clip))return false;
  }
- if(d->type==MARVEL_BODY_TEMPLATE_SPIDERMAN){
+ if(d->has_web_rope){
    a=data(o,r,d,MARVEL_BODY_RES_WEB_ROPE_DATA,d->web_rope_key);
    if(!a||(d->web_pull_can_activate&&(!clip(r,d,a,MARVEL_BODY_RES_WEB_ROPE_CLIP,d->web_grazed_clip)||
      !clip(r,d,a,MARVEL_BODY_RES_WEB_ROPE_CLIP,d->web_idle_clip))))return false;
@@ -114,9 +116,9 @@ bool marvel_body_retained_anim_selected(MarvelRetainedAnimOwner*o,
     !primary->typed_input||primary->template_id!=q->template_id||primary->typed_input->source.character_info!=q->character_info||
     !marvel_body_retained_anim_owns(o,primary))return false;
  const MarvelRetainedAnimAsset*a=find_asset(o,primary);
- if(!a||!marvel_retained_anim_create_view(o,a,q->original_palette_index,variant,storage))return false;
+ if(!a||!(a->paged?marvel_retained_anim_create_paged_view(o,a,q->original_palette_index,variant,storage):marvel_retained_anim_create_view(o,a,q->original_palette_index,variant,storage)))return false;
  *out=(MarvelStage01BodySelectedView){.selected=*q,.native_view=&storage->native_view,.resource=a->resource,.resource_lease=a->lease,
    .native_artifact=a->native_artifact,.parse_generation=a->parse_generation,
-   .expected_native_variant=variant,.expected_native_palette_row=storage->effective_source_palette};
+   .expected_native_variant=variant,.expected_native_palette_row=storage->effective_source_palette,.paged_metadata=a->paged};
  return true;
 }

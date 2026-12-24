@@ -19,7 +19,12 @@ typedef struct {
     bool lifecycle,creator_set,flip_set,complete,link_type_set,link_offset_set,source_linked;
 } MarvelStage01DumpsterMember;
 typedef struct {
-    MarvelStage01ClassLocalScope *scope;
+    MarvelStage01ClassLocalScope *scope; /* NULL for genuine product */
+    MarvelStage01RoomOwner *room;
+    MarvelStage01SourceRegistry *registry;
+    MarvelStage01ProductCommonOwner *common;
+    void *camera_owner;
+    bool(*visible_rect)(void*,const Scene*,Rect,bool*);
     MarvelOriginalGlobalPoolRuntime *global;
     MarvelSourceNewGuidOwner *guid_owner;
     MarvelProductPoolScope add_scope;
@@ -56,4 +61,10 @@ bool marvel_stage01_actor_particle_scene_prepare(MarvelStage01DumpsterSceneOwner
     bool(*)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t));
 bool marvel_stage01_actor_particle_pool_class(void*,const ScenePool*,uint64_t);
 bool marvel_stage01_actor_particle_child(void*,const MarvelParticleFXNative*,MarvelSceneIdentity,uint64_t);
+bool marvel_stage01_actor_particle_scene_prepare_product(MarvelStage01DumpsterSceneOwner*,MarvelStage01RoomOwner*,
+    MarvelStage01SourceRegistry*,MarvelStage01ProductCommonOwner*,void*,bool(*)(void*,const Scene*,Rect,bool*),
+    MarvelOriginalGlobalPoolRuntime*,MarvelSourceNewGuidOwner*,MarvelParticleRuntimeOwner*,MarvelRetainedAnimOwner*,MarvelParticleChildLinks*,
+    bool cube_sparks,MarvelCookedBytes actor,MarvelCookedBytes project,uint64_t*,void*,bool(*)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t));
+bool marvel_stage01_actor_particle_read_allocation(const MarvelStage01DumpsterSceneOwner*,const SceneObject*,uint64_t*,bool*);
+bool marvel_stage01_actor_particle_read_body(const MarvelStage01DumpsterSceneOwner*,const SceneObject*,const MarvelParticleFXNative**);
 #endif

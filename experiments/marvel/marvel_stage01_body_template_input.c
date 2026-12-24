@@ -82,19 +82,34 @@ bool marvel_stage01_body_input_decode(const MarvelStage01BodySource *src,
         return false;
     MarvelStage01BodyInput r={.source=*src};
     StageFields staged={scratch,0,capacity};
-    bool decoded;
-    if (marvel_cooked_string_equals(src->actor_template_key,"Player\\Nova")) {
-        r.type=MARVEL_BODY_TEMPLATE_NOVA;
-        decoded=marvel_cooked_nova_template_read(src->payload,&r.prefix,stage_field,&staged);
-    } else if (marvel_cooked_string_equals(src->actor_template_key,"Player\\Spiderman")) {
-        r.type=MARVEL_BODY_TEMPLATE_SPIDERMAN;
-        decoded=marvel_cooked_spiderman_template_read(src->payload,&r.prefix,stage_field,&staged);
-    } else return false;
+    static const struct {const char*key,*reader;MarvelStage01BodyClass type;} classes[]={
+        {"Player\\Nova","ParisSerializer.NovaReadWriter",MARVEL_BODY_TEMPLATE_NOVA},
+        {"Player\\Spiderman","ParisSerializer.SpidermanReadWriter",MARVEL_BODY_TEMPLATE_SPIDERMAN},
+        {"Player\\BetaRayBill","ParisSerializer.BetaRayBillReadWriter",MARVEL_BODY_TEMPLATE_BETA_RAY_BILL},
+        {"Player\\BlackPanther","ParisSerializer.BlackPantherReadWriter",MARVEL_BODY_TEMPLATE_BLACK_PANTHER},
+        {"Player\\CaptainAmerica","ParisSerializer.CaptainAmericaReadWriter",MARVEL_BODY_TEMPLATE_CAPTAIN_AMERICA},
+        {"Player\\CosmicGhostRider","ParisSerializer.CosmicGhostRiderReadWriter",MARVEL_BODY_TEMPLATE_COSMIC_GHOST_RIDER},
+        {"Player\\Ironman","ParisSerializer.IronmanReadWriter",MARVEL_BODY_TEMPLATE_IRONMAN},
+        {"Player\\Phoenix","ParisSerializer.PhoenixReadWriter",MARVEL_BODY_TEMPLATE_PHOENIX},
+        {"Player\\PhylaVell","ParisSerializer.PhylaVellReadWriter",MARVEL_BODY_TEMPLATE_PHYLA_VELL},
+        {"Player\\Rocket","ParisSerializer.RocketRacoonReadWriter",MARVEL_BODY_TEMPLATE_ROCKET_RACOON},
+        {"Player\\SheHulk","ParisSerializer.SheHulkReadWriter",MARVEL_BODY_TEMPLATE_SHE_HULK},
+        {"Player\\SilverSurfer","ParisSerializer.SilverSurferReadWriter",MARVEL_BODY_TEMPLATE_SILVER_SURFER},
+        {"Player\\Storm","ParisSerializer.StormReadWriter",MARVEL_BODY_TEMPLATE_STORM},
+        {"Player\\Venom","ParisSerializer.VenomReadWriter",MARVEL_BODY_TEMPLATE_VENOM},
+        {"Player\\Wolverine","ParisSerializer.WolverineReadWriter",MARVEL_BODY_TEMPLATE_WOLVERINE}
+    };
+    bool decoded=false;
+    for(size_t i=0;i<sizeof classes/sizeof classes[0];i++)if(marvel_cooked_string_equals(src->actor_template_key,classes[i].key)){
+        r.type=classes[i].type;
+        decoded=marvel_cooked_player_template_read(src->payload,&r.prefix,stage_field,&staged)&&
+            marvel_cooked_string_equals(r.prefix.reader_name,classes[i].reader);break;
+    }
     if (!decoded ||
         !string(&staged,"AnimatedGameObject","AnimationSet",&r.animator_key) ||
         !same(r.animator_key,src->character_animator_key) ||
         !string(&staged,"Character","EquipmentAnimationSet",&r.equipment_key) ||
-        r.equipment_key.size || /* these original two bodies use no gear set */
+        r.equipment_key.size || /* all fifteen actual source bodies use no gear set */
         !clip(&staged,"Character","BlobAnimation",&r.blob_clip) ||
         !string(&staged,"Character","HealthRegenFXPath",&r.regen_fx) ||
         !string(&staged,"Character","StaggerVFXPath",&r.stagger_fx) ||
@@ -112,13 +127,23 @@ bool marvel_stage01_body_input_decode(const MarvelStage01BodySource *src,
         !flag(&staged,"Character","HasShadow",&r.has_shadow)) return false;
     for (size_t i=0;i<MARVEL_STAGE01_CHARACTER_INIT_CLIPS;++i)
         if(!clip(&staged,"Character",init_clip_names[i],r.character_clips+i))return false;
-    if (!nonempty(r.character_clips[0]) || !nonempty(r.character_clips[1]) ||
-        !nonempty(r.character_clips[6])) return false; /* scoped live Idle/Run/Land */
-    if (r.type==MARVEL_BODY_TEMPLATE_SPIDERMAN &&
-        (!flag(&staged,"WebUsingPlayer","WebPullCanActivate",&r.web_pull_can_activate) ||
-         !string(&staged,"WebUsingPlayer","WebPullRopeAnimationSetPath",&r.web_rope_key) ||
-         !clip(&staged,"WebUsingPlayer","WebPullRopeTipGrazedAnimation",&r.web_grazed_clip) ||
-         !clip(&staged,"WebUsingPlayer","WebPullRopeTipIdleAnimation",&r.web_idle_clip)))return false;
+    r.is_web_using=r.type==MARVEL_BODY_TEMPLATE_SPIDERMAN||r.type==MARVEL_BODY_TEMPLATE_VENOM;
+    if(r.is_web_using||r.type==MARVEL_BODY_TEMPLATE_COSMIC_GHOST_RIDER){
+        const char*owner=r.is_web_using?"WebUsingPlayer":"CosmicGhostRider";
+        if(!flag(&staged,owner,"WebPullCanActivate",&r.web_pull_can_activate)||
+           !string(&staged,owner,"WebPullRopeAnimationSetPath",&r.web_rope_key)||
+           !clip(&staged,owner,"WebPullRopeTipGrazedAnimation",&r.web_grazed_clip)||
+           !clip(&staged,owner,"WebPullRopeTipIdleAnimation",&r.web_idle_clip))return false;
+        /* WebUsingPlayer.Init creates its original rope animator independent
+         * of flag; CGR concrete Init enters actual chain setup if enabled. */
+        r.has_web_rope=r.is_web_using||r.web_pull_can_activate;
+        if(r.has_web_rope&&!nonempty(r.web_rope_key))return false;
+    }
+    if(r.type==MARVEL_BODY_TEMPLATE_ROCKET_RACOON&&
+       (!string(&staged,"RocketRacoon","RocketFXAttachedPath",&r.rocket_attached_fx)||
+        !string(&staged,"RocketRacoon","RocketFXDetachedPath",&r.rocket_detached_fx)))return false;
+    /* Original AnimationID.Source assignment preserves authored empty
+     * optional clips; class-specific actual reached Play determines need. */
     r.fields=scratch; r.field_count=staged.used;r.decoded=true;
     *out=r;return true;
 }
@@ -174,7 +199,7 @@ bool marvel_stage01_body_input_bind_lease(const MarvelStage01BodyInput *d,
     if(l.globals.effective_shadow_type==2 &&
        (!DEP(SHADOW_DATA,KEY("Animations\\Shadow\\Shadow"),0,&shadow) ||
         (nonempty(d->blob_clip)&&!DEP(SHADOW_CLIP,d->blob_clip,shadow,NULL))))return false;
-    if(d->type==MARVEL_BODY_TEMPLATE_SPIDERMAN) {
+    if(d->has_web_rope) {
         if(!DEP(WEB_ROPE_DATA,d->web_rope_key,0,&web) ||
            (d->web_pull_can_activate&&
             (!DEP(WEB_ROPE_CLIP,d->web_grazed_clip,web,NULL)||

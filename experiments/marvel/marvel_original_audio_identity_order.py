@@ -1,6 +1,6 @@
 """Actual original public FMOD Bank.getEventList identity and source
 AudioManager.LoadBank ordering. User-provided ordinary banks only.
-Metadata receipt, not proprietary full event instance Init/isOneshot.
+Metadata receipt with exact original cached description properties; not proprietary full event instance Init or DSP.
 Original Master/MUS/SFX loaded in this order; public EVTB flags bit0;
 native Bank.getEventList uses GUID-ordered event records (same original
 core path verified for all banks by prior exact Master order analysis).
@@ -37,6 +37,7 @@ def produce(content,dll,maud):
             n=struct.unpack_from("<I",b,e.event_record_offset-4)[0]
             flags=event_fields(b[e.event_record_offset:e.event_record_offset+n])["flags_raw"]
             if not flags&1:continue
+            if flags&0x1440!=0x1440:raise ValueError("uncached original description property; graph query required")
             if prev is not None and guid<=prev:raise ValueError("source bank GUID ordering")
             prev=guid
             path=by_guid[e.guid];name=path.removeprefix("event:/")

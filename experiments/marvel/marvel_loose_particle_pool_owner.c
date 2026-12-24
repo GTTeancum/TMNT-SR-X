@@ -74,10 +74,16 @@ static bool init_project(void*u,const MarvelParticleProjectView*v){
  return o->project.resources_bound?marvel_particle_native_project_revisit(&o->project,&o->project_ops):
    marvel_particle_native_project_bind(&o->project,&o->project_ops);
 }
+static bool exact_source_count(MarvelCookedBytes k,size_t n){
+ if(n==MARVEL_LOOSE_PARTICLE_POOL_SIZE)return true;
+ if(n==MARVEL_ROCKET_PARTICLE_POOL_SIZE)return eq(k,key("FX\\RocketRacoonRocketAttached"))||eq(k,key("FX\\RocketRacoonRocketDetached"));
+ if(n==MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE)return eq(k,key("FX\\ParticleHitLight"))||eq(k,key("FX\\ParticleHitBlocked"))||eq(k,key("FX\\ParticleHitElectric"))||eq(k,key("FX\\ParticleHitFire"));
+ return false;
+}
 bool marvel_loose_particle_pool_prepare_sized(MarvelLooseParticlePoolOwner*o,MarvelParticleRuntimeOwner*shared,
  MarvelRetainedAnimOwner*extra,const MarvelLooseParticlePoolSourceOps*s,MarvelCookedBytes actor_key,MarvelCookedBytes actor,
  MarvelCookedBytes project_key,MarvelCookedBytes project,uint64_t generation,uint64_t*serial,size_t exact_count){
- if((exact_count!=MARVEL_LOOSE_PARTICLE_POOL_SIZE&&exact_count!=MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE)||!o||o->prepared||o->failed||(!shared&&!extra)||!s||!s->owns_asset||!s->prepare_member_identity||!s->record_disposed_transition||
+ if(!exact_source_count(actor_key,exact_count)||!o||o->prepared||o->failed||(!shared&&!extra)||!s||!s->owns_asset||!s->prepare_member_identity||!s->record_disposed_transition||
     !s->register_pool||!s->owns_pool||!s->read_disposed_time||!s->owns_admitted||!generation||!serial||*serial>UINT64_MAX-4||
     (shared&&(!shared->prepared||!shared->source_generation))||(extra&&!extra->accepted_manifest)||
     !s->owns_asset(s->ctx,actor_key,actor,generation)||!s->owns_asset(s->ctx,project_key,project,generation)||
@@ -108,6 +114,16 @@ bool marvel_loose_particle_pool_owns(const MarvelLooseParticlePoolOwner*o){
     o->native_pool.count!=(int)o->configured_count||o->native_pool.objects!=o->members||
     !o->source_ops->owns_pool(o->source_ops->ctx,o,&o->native_pool,o->pool_generation,true))return false;
  for(size_t i=0;i<o->configured_count;i++)if(!marvel_loose_particle_pool_owns_member(o,o->pool+i))return false;
+ return true;
+}
+bool marvel_loose_particle_pool_source_ready(MarvelLooseParticlePoolOwner*o){
+ if(!o||!o->prepared||o->failed||!actor_source(o,&o->actor)||!project_source(o,&o->project)||!o->project.omitted_behavior_neutral)return false;
+ for(size_t i=0;i<(size_t)o->project.project.particlePatternCount;i++){
+    MarvelCookedBytes k=o->project.pattern_source[i].animation_path;if(!k.size)continue;
+    MarvelParticleNativeResource r={0};uint32_t bytes=0;
+    if(!read_anim(o,&o->project,i,k,&r)||!owns_anim(o,&o->project,i,k,&r)||!r.resource||!r.lease||!r.generation||
+       !marvel_native_anim_backing_live(r.view,r.blob_bytes,r.native_key,r.backing,&bytes)||!bytes)return false;
+ }
  return true;
 }
 bool marvel_loose_particle_pool_add(MarvelLooseParticlePoolOwner*o,MarvelCookedBytes k,int32_t size,bool persistent){

@@ -3,18 +3,14 @@
 static bool fail(MarvelStage01SpawnerEagerRuntime*o){if(o)o->failed=true;return false;}
 static bool live(const MarvelStage01SpawnerEagerRuntime*o)
 {
-    if(!o||!o->prepared||o->failed||!o->common||!o->common->prepared||o->common->failed||
-       !o->registry||!o->registry->prepared||o->registry->failed||!o->room||o->room->failed||
-       o->registry->room!=o->room||o->common->room!=o->room||!o->room->scene||!o->room->plan||!o->room->plan->catalog||
-       !o->common->common.animations)return false;
+    if(!o||!o->prepared||o->failed||!o->room||o->room->failed||!o->registry||o->registry->room!=o->room||
+       !o->common||o->common->room!=o->room||o->common->failed)return false;
     if(o->scope)return o->scope->prepared&&!o->scope->failed&&o->scope->proof->prepared&&
-       o->room==&o->scope->proof->room&&o->room->phase==MARVEL_STAGE01_ROOM_CLASS_PROOF&&
-       o->common==o->scope->common&&o->registry==&o->scope->registry;
-    return !o->common->class_only&&!o->registry->class_proof&&o->room->selection_observed&&
-       o->room->selection.original_story_handoff&&o->room->scene_id&&
+       o->room==&o->scope->proof->room&&o->registry==&o->scope->registry&&o->common==o->scope->common&&
+       o->room->phase==MARVEL_STAGE01_ROOM_CLASS_PROOF;
+    return !o->registry->class_proof&&!o->common->class_only&&o->room->scene_id&&o->room->selection.original_story_handoff&&
        o->room->phase>=MARVEL_STAGE01_ROOM_STAGED&&o->room->phase<=MARVEL_STAGE01_ROOM_PUBLISHED;
 }
-
 static MarvelStage01SpawnerEagerEntry*entry(const MarvelStage01SpawnerEagerRuntime*o,const MarvelStage01LiveSpawner*s)
 {
     if(!live(o)||!s||s->room!=o->room||!s->join||s->join->source_ordinal>=417)return NULL;
@@ -26,8 +22,7 @@ static bool member(const MarvelStage01SpawnerEagerRuntime*o,const MarvelStage01L
 {
     MarvelStage01SpawnerEagerEntry*v=entry(o,s);const MarvelStage01SourceRegistryRow*r=NULL;
     if(!v||!s->admitted||s->obj.kind!=OBJ_MARVEL_ENEMY_SPAWNER||!o->hooks->owns_animated(o->hooks->ctx,s))return false;
-    if(!(o->scope?o->scope->init_active:o->common->active!=NULL)){uint64_t life=0;return
-      s->room->scene->nativeMembership&&sceneNativeMembershipRead(s->room->scene->nativeMembership,s->room->scene,&s->obj,&life)&&life;}
+    if(!o->registry->generation)return s->obj.index>=0&&s->obj.index<s->room->scene->objectCount&&s->room->scene->objects[s->obj.index]==&s->obj;
     if(!marvel_stage01_source_registry_find_body(o->registry,&s->obj,&r)||!r||r->source!=v->source||
        r->native_row!=s->native_row||!r->member_id||r->external||r->pooled||r->pending)return false;
     if(v->member&&v->member!=r->member_id)return false;v->member=r->member_id;return true;
@@ -130,24 +125,19 @@ static bool refuse_shake(void*u,MarvelStage01LiveSpawner*s,float x,float y,float
 static bool refuse_freeze(void*u,MarvelStage01LiveCharacter*a,float dt){(void)u;(void)a;(void)dt;return false;}
 static bool refuse_sync(void*u,MarvelStage01LiveSpawner*s,bool flag){(void)u;(void)s;(void)flag;return false;}
 static void fault(void*u,MarvelStage01LiveSpawner*s){(void)s;fail(u);}
-static bool prepare_runtime(MarvelStage01SpawnerEagerRuntime*o,MarvelStage01ClassLocalScope*s,
-    MarvelStage01ProductCommonOwner*common,MarvelStage01SourceRegistry*registry,const MarvelStage01SpawnerEagerHooks*h,uint64_t*serial)
+static bool prepare(MarvelStage01SpawnerEagerRuntime*o,MarvelStage01ClassLocalScope*s,MarvelStage01RoomOwner*r,
+    MarvelStage01SourceRegistry*g,MarvelStage01ProductCommonOwner*c,const MarvelStage01SpawnerEagerHooks*h,uint64_t*serial)
 {
-    if(!o||o->prepared||!common||!common->prepared||common->failed||!registry||!registry->prepared||registry->failed||
-       !registry->room||registry->room!=common->room||!h||!h->bind_animated||!h->owns_animated||!serial )return false;
-    if(s){if(!s->prepared||s->failed||s->common!=common||&s->registry!=registry||registry->room!=&s->proof->room)return false;}
-    else if(common->class_only||registry->class_proof||!registry->room->selection_observed||
-       !registry->room->selection.original_story_handoff||!registry->room->scene_id)return false;
-    o->scope=s;o->common=common;o->registry=registry;o->room=registry->room;o->hooks=h;o->serial=serial;
+    if(!o||o->prepared||!r||!g||g->room!=r||!c||c->room!=r||!h||!h->bind_animated||!h->owns_animated||!serial)return false;
+    o->scope=s;o->room=r;o->registry=g;o->common=c;o->hooks=h;o->serial=serial;
     o->ops=(MarvelStage01LiveSpawnerOps){.ctx=o,.prepare_actual=prepare_actual,.owns_actual=owns_actual,.add_states=add_states,.fsm_init=fsm_init,
       .overlay_init=overlay_init,.set_overlay_owner_palette=palette,.owner_position=position,.owner_active=active,
       .owner_anchor_teleport=refuse_anchor,.owner_stop=stop,.owner_resume=refuse_resume,.authority=authority,.shake=refuse_shake,
       .start_freeze=refuse_freeze,.sync=refuse_sync,.message=message,.fault=fault};
-    o->prepared=true;return true;
+    o->prepared=true;return live(o)||fail(o);
 }
-bool marvel_stage01_spawner_eager_prepare(MarvelStage01SpawnerEagerRuntime*o,MarvelStage01ClassLocalScope*s,
-    const MarvelStage01SpawnerEagerHooks*h,uint64_t*serial)
-{return s&&prepare_runtime(o,s,s->common,&s->registry,h,serial);}
-bool marvel_stage01_spawner_eager_prepare_product(MarvelStage01SpawnerEagerRuntime*o,
-    MarvelStage01ProductCommonOwner*c,MarvelStage01SourceRegistry*r,const MarvelStage01SpawnerEagerHooks*h,uint64_t*serial)
-{return prepare_runtime(o,NULL,c,r,h,serial);}
+
+bool marvel_stage01_spawner_eager_prepare(MarvelStage01SpawnerEagerRuntime*o,MarvelStage01ClassLocalScope*s,const MarvelStage01SpawnerEagerHooks*h,uint64_t*serial)
+{return s&&prepare(o,s,&s->proof->room,&s->registry,s->common,h,serial);}
+bool marvel_stage01_spawner_eager_prepare_product(MarvelStage01SpawnerEagerRuntime*o,MarvelStage01ProductCommonOwner*c,MarvelStage01SourceRegistry*g,const MarvelStage01SpawnerEagerHooks*h,uint64_t*serial)
+{return c&&g&&prepare(o,NULL,g->room,g,c,h,serial);}

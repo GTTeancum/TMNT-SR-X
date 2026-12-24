@@ -11,7 +11,7 @@ static bool read(MarvelCookedBytes b,size_t at,MarvelOriginalAudioIdentity*out,s
 {
     if(!out||at>b.size||b.size-at<ROW)return false;
     const uint8_t*p=b.data+at;size_t len=rd16(p+34);
-    if(!len||len>b.size-at-ROW||p[32]>2||p[33]>3||!(rd32(p+28)&1u)||rd32(p+24)>INT32_MAX||memchr(p+ROW,0,len))return false;
+    if(!len||len>b.size-at-ROW||p[32]>2||p[33]>3||(rd32(p+28)&0x1441u)!=0x1441u||rd32(p+24)>INT32_MAX||memchr(p+ROW,0,len))return false;
     bool guid=false;for(unsigned i=0;i<16;i++)guid|=p[i]!=0;if(!guid)return false;
     MarvelCookedBytes name={p+ROW,len};
     unsigned kind=(pref(name,"MUS")||pref(name,"Music"))|(pref(name,"VO")?2u:0u);
@@ -73,4 +73,22 @@ bool marvel_original_audio_identity_scalar_looped(const MarvelOriginalAudioIdent
     if(!out||!marvel_original_audio_identity_sfx(o,i,&r)||!r.opaque_handle||
        !marvel_original_audio_event_by_handle(o->catalog,r.opaque_handle,&e)||!marvel_original_audio_read_plan(o->catalog,&e,&p))return false;
     *out=p.loop_kind!=0;return true;
+}
+bool marvel_original_audio_identity_description(const MarvelOriginalAudioIdentityOrder*o,size_t i,MarvelOriginalAudioDescriptionProperties*out)
+{
+    MarvelOriginalAudioIdentity r;
+    if(!out||!marvel_original_audio_identity_event(o,i,&r)||(r.raw_flags&0x1440u)!=0x1440u)return false;
+    /* Original native cache init at 0x1800d6635..d66d5:
+     * bit6->valid 3D cache bit3, bit5->value cache bit2;
+     * bit10->valid Stream cache bit5, bit9->value cache bit4;
+     * bit12->valid Oneshot cache bit7, bit11->value bit6.
+     * Public query returns cached result before graph fallback. */
+    *out=(MarvelOriginalAudioDescriptionProperties){.oneshot=(r.raw_flags&0x800u)!=0,
+        .is3d=(r.raw_flags&0x20u)!=0,.stream=(r.raw_flags&0x200u)!=0};return true;
+}
+bool marvel_original_audio_identity_source_looped(const MarvelOriginalAudioIdentityOrder*o,int32_t i,bool*out)
+{
+    MarvelOriginalAudioIdentity r;MarvelOriginalAudioDescriptionProperties props;
+    if(!out||!marvel_original_audio_identity_sfx(o,i,&r)||!marvel_original_audio_identity_description(o,r.source_event_index,&props))return false;
+    *out=!props.oneshot;return true;
 }

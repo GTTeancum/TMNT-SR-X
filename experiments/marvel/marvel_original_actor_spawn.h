@@ -7,7 +7,10 @@
  * authored Character or Pickup. The first room's source Breakable/
  * CosmicCubeBreakable/Pickup are deliberately not treated as BasicAnim. */
 typedef struct MarvelOriginalActorSpawnSubject {
-    const MarvelStage01ClassLocalScope *scope;
+    const MarvelStage01ClassLocalScope *scope; /* explicit class diagnostic only */
+    const MarvelStage01RoomOwner *room;
+    const MarvelStage01SourceRegistry *registry;
+    MarvelStage01ProductCommonOwner *common;
     SceneObject *creator;
     const MarvelStage01NativeAnimatedBase *animated;
     const MarvelStage01TypedActor *source;
@@ -54,6 +57,9 @@ typedef struct MarvelOriginalActorSpawnOps {
 bool marvel_original_actor_spawn_character_subject_observed(const MarvelStage01ClassLocalScope*,const MarvelStage01CommonRuntimeActor*,MarvelOriginalActorSpawnSubject*,volatile uint32_t*progress);
 bool marvel_original_actor_spawn_character_subject(const MarvelStage01ClassLocalScope*,const MarvelStage01CommonRuntimeActor*,MarvelOriginalActorSpawnSubject*);
 bool marvel_original_actor_spawn_pickup_subject(const MarvelStage01ClassLocalScope*,const MarvelStage01LivePickup*,uint64_t actual_allocation,MarvelOriginalActorSpawnSubject*);
+/* Actual normal product owner, no class proof or virtual scope stand-in. */
+bool marvel_original_actor_spawn_character_subject_product(MarvelStage01RoomOwner*,MarvelStage01SourceRegistry*,MarvelStage01ProductCommonOwner*,const MarvelStage01CommonRuntimeActor*,MarvelOriginalActorSpawnSubject*);
+bool marvel_original_actor_spawn_pickup_subject_product(MarvelStage01RoomOwner*,MarvelStage01SourceRegistry*,MarvelStage01ProductCommonOwner*,const MarvelStage01LivePickup*,uint64_t,MarvelOriginalActorSpawnSubject*);
 bool marvel_original_actor_spawn_qualify(const MarvelOriginalActorSpawnOps*,const MarvelOriginalActorSpawnSubject*,
     const Animator*,const AnimSet*,uint32_t,int32_t,const char*);
 bool marvel_original_actor_spawn_project(const MarvelOriginalActorSpawnOps*,const MarvelOriginalActorSpawnSubject*,

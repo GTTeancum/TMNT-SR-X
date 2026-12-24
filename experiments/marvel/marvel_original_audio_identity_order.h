@@ -17,15 +17,22 @@ typedef struct {
     bool accepted;
 } MarvelOriginalAudioIdentityOrder;
 /* Actual original source public Bank.getEventList order and SoundEvent
- * identity classification, distinct from proprietary eager playback
- * instance construction/isOneshot computation or DSP parity. */
+ * identity classification, including actual cached Studio source
+ * description properties. Distinct from playback instance/DSP parity. */
 bool marvel_original_audio_identity_order_admit(MarvelOriginalAudioIdentityOrder*,const MarvelOriginalAudioCatalog*,MarvelCookedBytes,void*,
     bool(*owns_source_package)(void*,const MarvelOriginalAudioCatalog*,MarvelCookedBytes));
 bool marvel_original_audio_identity_event(const MarvelOriginalAudioIdentityOrder*,size_t,MarvelOriginalAudioIdentity*);
 bool marvel_original_audio_identity_sfx(const MarvelOriginalAudioIdentityOrder*,int32_t,MarvelOriginalAudioIdentity*);
 bool marvel_original_audio_identity_music(const MarvelOriginalAudioIdentityOrder*,int32_t,MarvelOriginalAudioIdentity*);
 bool marvel_original_audio_identity_find_sfx(const MarvelOriginalAudioIdentityOrder*,MarvelCookedBytes,int32_t*source_index);
-/* Only actual qualified native source plan proves source looping in this
- * scalar scope. Complete identity alone does not prove event readiness. */
+typedef struct {bool oneshot,is3d,stream;} MarvelOriginalAudioDescriptionProperties;
+/* Actual source Studio Event cached description flags. Source native
+ * loader copies EVTB bits 5/9/11 into cache only if 6/10/12 set.
+ * All authenticated original public rows have all three validity bits.
+ * This is the original API property, not sample loop/voice readiness. */
+bool marvel_original_audio_identity_description(const MarvelOriginalAudioIdentityOrder*,size_t,MarvelOriginalAudioDescriptionProperties*);
+bool marvel_original_audio_identity_source_looped(const MarvelOriginalAudioIdentityOrder*,int32_t source_sfx_index,bool*);
+/* Playback plan loop is independently verified scalar projection; never
+ * substitute it for original source description property or vice versa. */
 bool marvel_original_audio_identity_scalar_looped(const MarvelOriginalAudioIdentityOrder*,int32_t source_sfx_index,bool*);
 #endif

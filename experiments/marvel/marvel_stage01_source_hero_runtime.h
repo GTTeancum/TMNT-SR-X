@@ -9,6 +9,7 @@
 #include "marvel_stage01_source_registry.h"
 #include "marvel_grab_detection_damage_info.h"
 #include "marvel_stage01_source_backbuffers.h"
+#include "marvel_stage01_native_hero_subclass.h"
 typedef struct MarvelSourceHeroRuntime MarvelSourceHeroRuntime;
 typedef struct MarvelSourceHeroRuntimeEntry {
     MarvelStage01DetachedBody *body;
@@ -18,6 +19,7 @@ typedef struct MarvelSourceHeroRuntimeEntry {
     const MarvelStage01FixedHealth *health_stat;
     MarvelSourceHeroTrail trail;
     MarvelSourceWebComponents web;
+    MarvelNativeHeroSubclass subclass;
     MarvelGrabDetectionDamageInfo grab_detection;
     MarvelSourceBackBuffers backbuffers;
     bool allocated,pending,registered,reloadable,ctor_done,subclass_initialized,failed;
@@ -48,6 +50,7 @@ bool marvel_source_hero_tick_settings_decode(MarvelCookedBytes,MarvelSourceHeroT
 typedef struct MarvelSourceHeroRuntimeHooks {
     void *ctx;
     bool (*read_pool_count)(void *,uint64_t template_id,size_t *);
+    bool (*read_precontext_difficulty)(void*,int32_t*);
     bool (*new_guid)(void *,MarvelCookedGuid *);
     bool (*guid_exists_elsewhere)(void *,MarvelCookedGuid,bool *);
     bool (*add_camera_target)(void *,MarvelStage01DetachedBody *);
@@ -80,6 +83,7 @@ typedef struct MarvelSourceHeroRuntimeHooks {
     bool (*flying_movement)(void *,MarvelStage01DetachedBody *,float,bool,float);
     bool (*source_actor_visit)(void *,MarvelStage01DetachedBody *,Scene *,MarvelStage01BodyActorVisit,float,SceneObject *,int,const void *);
     bool (*source_subclass_init)(void *,MarvelStage01DetachedBody *);
+    MarvelNativeHeroSubclassOps exact_subclass;
     bool (*source_late_state)(void *,MarvelStage01DetachedBody *,Scene *,uint8_t,int,float);
     bool (*owns_late_state)(void *,MarvelStage01BodyClass,unsigned);
     bool (*source_show_slow)(void *,MarvelStage01DetachedBody *);
@@ -103,6 +107,7 @@ struct MarvelSourceHeroRuntime {
     MarvelSourceHeroRuntimeEntry *entries;size_t capacity;
     bool prepared,failed;
 };
+bool marvel_source_hero_runtime_bind_product_room(MarvelSourceHeroRuntime*,MarvelStage01SourceRegistry*);
 bool marvel_source_hero_runtime_prepare(MarvelSourceHeroRuntime *,MarvelStage01ProductCommonOwner *,
     MarvelStage01NativeBodyOwner *,MarvelStage01SourceRegistry *,MarvelSourcePlayerManager *,
     const MarvelSourceHeroRuntimeHooks *,MarvelSourceHeroRuntimeEntry *,size_t,uint64_t *guid_serial);
