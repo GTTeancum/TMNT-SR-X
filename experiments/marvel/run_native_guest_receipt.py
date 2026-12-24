@@ -88,7 +88,7 @@ def main():
         a.add_argument('--'+k,required=True);a.add_argument('--'+k+'-sha256',required=True)
     a.add_argument('--xemu',required=True);a.add_argument('--map-file',required=True)
     a.add_argument('--record-words',type=int,required=True);a.add_argument('--run-dir',required=True)
-    a.add_argument('--timeout',type=int,default=300);a.add_argument('--actual-art-record',type=int);a.add_argument('--actual-ui-record',action='store_true')
+    a.add_argument('--timeout',type=int,default=300);a.add_argument('--actual-art-record',type=int);a.add_argument('--actual-ui-record',action='store_true');a.add_argument('--actual-logo-record',action='store_true')
     p=a.parse_args(); inputs={k:verify(getattr(p,k),getattr(p,k+'_sha256')) for k in ('bootrom','bios','eeprom','hdd','iso')}
     if inputs['bootrom'].stat().st_size!=512 or inputs['eeprom'].stat().st_size!=256 or inputs['bios'].stat().st_size not in (262144,524288,1048576):raise ValueError('invalid authorized firmware input geometry')
     if not 2<=p.record_words<=2048:raise ValueError('invalid diagnostic record extent')
@@ -123,6 +123,9 @@ def main():
                             try:capture(q,p,run)
                             except Exception as e: (run/'framebuffer-error.txt').write_text(str(e))
                     if p.actual_ui_record and len(r)==72 and r[1]==0x4c4f4144 and r[2]==8 and r[3] in (0x4d415031,0x48455231) and r[45]==1 and r[46]==480 and r[47]==270 and r[48]>0:
+                        try:capture(q,p,run)
+                        except Exception as e:(run/'framebuffer-error.txt').write_text(str(e))
+                    if p.actual_logo_record and len(r)==32 and r[1]==0x4c4f4144 and r[2]==5 and r[3]==0x4c4f4731 and r[19]==480 and r[20]==270 and r[21]>0:
                         try:capture(q,p,run)
                         except Exception as e:(run/'framebuffer-error.txt').write_text(str(e))
                     print('LOAD' if r[1]==0x4c4f4144 else 'FAIL',str(run/'record.json'));return

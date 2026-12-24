@@ -12,6 +12,9 @@
 #include "marvel_original_audio_event_catalog.h"
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
 #include "marvel_level01_joint_hero_class_input.h"
+#ifdef MARVEL_FULL_LAYER_VISIBILITY_BUILD
+#include "marvel_level01_full_visibility.h"
+#endif
 #endif
 /* Authentic scoped 58 plain + 60 Basic + 3 direct ParticleFX native
  * source Init/Reset in one actual native Scene, plus source Newspaper
@@ -58,6 +61,9 @@ typedef struct MarvelStage01BasicClassFrameRecord {
     MarvelLevel01ClassHeroDrawRecord joint_hero_draw;
     size_t selected_extra,hero_initialized,hero_posttick_visits,detached_source_clone_capacity;
     bool joint_hero_attached;
+#ifdef MARVEL_FULL_LAYER_VISIBILITY_BUILD
+    MarvelLevel01FullVisibilityRecord original_layer_visibility;
+#endif
     void *retained_joint;
 #endif
     void *pinned_failure; /* source allocation remains pinned if partial native transaction cannot retire safely */

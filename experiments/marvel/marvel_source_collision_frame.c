@@ -1,5 +1,5 @@
 #include "marvel_source_collision_frame.h"
-#include "marvel_source_stationary_playfield.h"
+#include "marvel_source_axis_playfield.h"
 #include <math.h>
 static bool visit(MarvelStage01CommonRuntime*r,Scene*s,const MarvelSourceCollisionFrameOps*o,
     MarvelSourceBodyFramePhase phase,float dt,const Rect*camera)
@@ -22,8 +22,11 @@ static bool visit(MarvelStage01CommonRuntime*r,Scene*s,const MarvelSourceCollisi
             if(!camera||!marvel_stage01_common_actor_camera_collide(a,*camera))return false;
             break;
         case MARVEL_SOURCE_BODY_PLAYFIELD:
-            if((state.mask&1u)&&!marvel_stage01_common_actor_stationary_playfield(a,&r->room->prepared.floor)&&!marvel_stage01_common_actor_flat_playfield(a,s->map)){
-                if(!o->full_playfield||!o->full_playfield(o->ctx,s,actor,dt))return false;}
+            if(state.mask&1u){
+                MarvelSourceAxisResult v=marvel_stage01_common_actor_axis_playfield(a,&r->room->prepared.floor);
+                if(v==MARVEL_SOURCE_AXIS_INVALID)return false; /* invalid or actual setter fault: no retry */
+                if(v!=MARVEL_SOURCE_AXIS_ACCEPTED&&(!o->full_playfield||!o->full_playfield(o->ctx,s,actor,dt)))return false;
+            }
             break;
         case MARVEL_SOURCE_BODY_LINKS:
             if(state.enabled&&actor->linked_body_children_count&&(!o->linked_children||!o->linked_children(o->ctx,actor,dt)))return false;

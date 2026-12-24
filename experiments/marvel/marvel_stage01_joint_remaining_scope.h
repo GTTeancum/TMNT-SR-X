@@ -21,6 +21,9 @@ typedef struct {
     MarvelStage01NonCharacterAnimatedOwner animation;
     MarvelStage01NonCharacterAnimatedEntry animation_rows[20];
     MarvelStage01NonCharacterAnimatedHooks animation_hooks;
+    void *additional_animation_ctx;
+    bool (*additional_message_can)(void*,const MarvelStage01NonCharacterAnimatedEntry*,const Animator*,const AnimSet*,uint32_t,int32_t,const char*);
+    bool (*additional_message_deliver)(void*,MarvelStage01NonCharacterAnimatedEntry*,const Animator*,const AnimSet*,uint32_t,int32_t,const char*);
     MarvelStage01PickupEagerHooks pickup_hooks;
     MarvelStage01SpawnerEagerHooks spawner_hooks;
     MarvelStage01EnemyResetOps reset_ops;

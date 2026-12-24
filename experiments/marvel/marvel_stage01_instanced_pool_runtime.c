@@ -34,7 +34,24 @@ static const MarvelStage01InstancedPoolEntry*entry_by_key(const MarvelStage01Ins
  * authored IDs in detached loose members remain source data, not a new
  * per-body synthetic GUID. Registry bridge handles authored Scene IDs,
  * actual native spawned rows and all SceneInstance clone IDs separately. */
-static bool global_guid(MarvelStage01InstancePoolRuntime*r,MarvelCookedGuid id,bool*out){
+/* If the exact dictionary has just been synchronously fully proved by
+ * known_class_dictionary, avoid re-entering the same class/resource
+ * graph. Independently require every current pool's exact single
+ * dictionary entry; an unregistered current pool cannot slip through.
+ * This never caches across a source callback, body or frame. */
+static bool raw_owned_dictionary(const MarvelOriginalGlobalPoolRuntime*g,const ScenePool*p,uint64_t gen){
+ if(!g||!g->dictionary.initialized||g->dictionary.failed||!p||!p->key||!gen)return false;
+ size_t matches=0;
+ for(size_t i=0;i<g->dictionary.count;i++){
+  const MarvelOriginalGlobalPoolEntry*e=g->dictionary.entries+i;
+  if(e->actual_pool==p){if(e->generation!=gen||e->exact_key!=p->key)return false;++matches;}
+ }
+ return matches==1;
+}
+static bool guid_member_pool(MarvelStage01InstancePoolRuntime*r,const ScenePool*p,uint64_t g,bool prequalified){
+ return prequalified?raw_owned_dictionary(r->global,p,g):marvel_original_global_pool_runtime_owns(r->global,p,g);
+}
+static bool global_guid(MarvelStage01InstancePoolRuntime*r,MarvelCookedGuid id,bool*out,bool prequalified){
  bool found=false;if(!context(r)||!out)return false;
  MarvelAttackFXRuntime*a=r->global->ordinary;
  MarvelParticleRuntimeOwner*p=r->global->particle;
@@ -43,7 +60,7 @@ static bool global_guid(MarvelStage01InstancePoolRuntime*r,MarvelCookedGuid id,b
  for(size_t i=0;i<a->registered_count;i++){
   const MarvelStage01AttackFXPool*v=a->registered[i];
   if(!v||v!=a->pools.pools+i||v->allocated_count<=0||v->allocated_count>16)return false;
-  if(!marvel_original_global_pool_runtime_owns(r->global,&v->native_pool,v->pool_generation))return false;
+  if(!guid_member_pool(r,&v->native_pool,v->pool_generation,prequalified))return false;
   for(int j=0;j<v->allocated_count;j++){
    const MarvelAttackFXRuntimeBody*b=&a->body[i][j];
    if(!b->source_bound||!b->fx||b->fx!=v->bodies+j||!b->base.initialized||b->base.input!=&b->input)return false;
@@ -51,14 +68,14 @@ static bool global_guid(MarvelStage01InstancePoolRuntime*r,MarvelCookedGuid id,b
   }
  }
  if(p->pool_generation){
-  if(!marvel_original_global_pool_runtime_owns(r->global,&p->registered_pool,p->pool_generation))return false;
+  if(!guid_member_pool(r,&p->registered_pool,p->pool_generation,prequalified))return false;
   for(size_t i=0;i<5;i++){
    if(!p->pool[i].initialized||!p->pool[i].source)return false;
    found|=eq(id,p->pool[i].source->prefix.id);
   }
  }
  if(n&&n->registered){
-  if(!marvel_original_global_pool_runtime_owns(r->global,&n->native_pool,n->pool_generation))return false;
+  if(!guid_member_pool(r,&n->native_pool,n->pool_generation,prequalified))return false;
   for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;i++){
    if(!n->pool[i].initialized||!n->pool[i].source)return false;
    found|=eq(id,n->pool[i].source->prefix.id);
@@ -72,7 +89,7 @@ static bool global_guid(MarvelStage01InstancePoolRuntime*r,MarvelCookedGuid id,b
 }
 static bool external_guid(void*u,MarvelCookedGuid id,bool*out){
  MarvelStage01InstancePoolRuntime*r=u;bool extra=false,global=false;
- if(!context(r)||!out||!r->hooks->external_guid_exists(r->hooks->ctx,id,&extra)||!global_guid(r,id,&global))return false;
+ if(!context(r)||!out||!r->hooks->external_guid_exists(r->hooks->ctx,id,&extra)||!global_guid(r,id,&global,false))return false;
  *out=extra||global;return true;
 }
 static bool known_class_dictionary(MarvelStage01InstancePoolRuntime*r)
@@ -91,9 +108,8 @@ static bool known_class_dictionary(MarvelStage01InstancePoolRuntime*r)
   /* Actual same global HeroPoolOwner is caller's own GUID domain. Its
    * real class membership proof may certify a recognized dictionary row
    * but peer GUID scan does not recurse into it. */
-  if(g->hero_ctx&&g->owns_hero_source_pool&&p->key&&(!strncmp(p->key,"Player\\",7)||!strncmp(p->key,"Player/",7))&&
-      g->owns_hero_source_pool(g->hero_ctx,p,v->generation))known=true;
-  if(g->loose_particle_ctx&&g->owns_loose_particle_source_pool&&g->owns_loose_particle_source_pool(g->loose_particle_ctx,p,v->generation))known=true;
+  if(g->hero_ctx&&g->owns_hero_source_pool&&p->key&&(!strncmp(p->key,"Player\\",7)||!strncmp(p->key,"Player/",7)))known=true;
+  if(!known&&g->loose_particle_ctx&&g->owns_loose_particle_source_pool&&g->owns_loose_particle_source_pool(g->loose_particle_ctx,p,v->generation))known=true;
   if(!known||!marvel_original_global_pool_runtime_owns(r->global,p,v->generation))return false;
  }
  return true;
@@ -108,7 +124,7 @@ bool marvel_stage01_instance_pool_runtime_class_no_extra_guids(void*u,MarvelCook
 }
 bool marvel_stage01_instance_pool_runtime_peer_guid_exists(void*u,MarvelCookedGuid id,bool*out){
  MarvelStage01InstancePoolRuntime*r=u;bool instance=false,global=false;
- if(!out||!known_class_dictionary(r)||!marvel_stage01_instanced_pool_guid_exists(r->pools,id,&instance)||!global_guid(r,id,&global))return false;
+ if(!out||!known_class_dictionary(r)||!marvel_stage01_instanced_pool_guid_exists(r->pools,id,&instance)||!global_guid(r,id,&global,true))return false;
  *out=instance||global;return true;
 }
 bool marvel_stage01_instance_pool_runtime_owns_class(void*u,const ScenePool*p,uint64_t gen){

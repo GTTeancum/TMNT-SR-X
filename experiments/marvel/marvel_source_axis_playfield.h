@@ -8,14 +8,14 @@ typedef enum MarvelSourceAxisResult {
  MARVEL_SOURCE_AXIS_NETWORK_OR_LOG_STEP=6
 } MarvelSourceAxisResult;
 typedef struct MarvelSourceAxisReceipt {
- size_t steps,axes,samples,z_landings;
+ size_t steps,axes,samples,z_landings,xy_contacts,slope_retries;
  int32_t blocked_x,blocked_y,blocked_axis;
  MarvelSourceAxisResult result;
 } MarvelSourceAxisReceipt;
 /* Original per-axis source sample coordinates and order, source world
- * HeightmapInfo query, no-contact XY and normal downward Z contact.
+ * HeightmapInfo query, original XY wall/diagonal intersection and Z contact/no-effect branch.
  * Exact retained source CollisionMap all-six-plane backing is mandatory.
- * Source slope/side intersections, speed modifiers and OnInsidePit are
+ * Non-Level01 half-tiles, speed modifiers and OnInsidePit are
  * explicit reached unsupported outcomes; output values remain untouched
  * unless the exact branch including final pit/boundary tail succeeds. */
 MarvelSourceAxisResult marvel_source_axis_playfield_step(const MarvelTstgFloorView*,BodyBox,Vec3 intermediate,Vec3 displaced,

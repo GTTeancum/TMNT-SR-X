@@ -30,6 +30,8 @@ static bool marker_position(MarvelStage01ClassHeroSpawn*x,const MarvelStage01Nat
        !isfinite(m->obj.pos.x)||!isfinite(m->obj.pos.y)||!isfinite(m->obj.pos.z))return false;
     *out=m->obj.pos;return true;
 }
+static void progress(MarvelStage01ClassHeroSpawn*x,unsigned stage,uint32_t marker)
+{ x->stage=stage;if(x->diagnostic_progress)x->diagnostic_progress[0]=0xb100u+marker; }
 static bool fail(MarvelStage01ClassHeroSpawn*x){x->failed=true;return false;}
 bool marvel_stage01_class_hero_spawn(MarvelStage01ClassHeroSpawn*x,MarvelSourceHeroPoolOwner*pool,
     MarvelStage01SourceRegistry*registry,uint64_t id,const MarvelStage01NativeCutsceneNode*marker,MarvelSceneIdentity marker_id)
@@ -39,7 +41,7 @@ bool marvel_stage01_class_hero_spawn(MarvelStage01ClassHeroSpawn*x,MarvelSourceH
     MarvelSourceHeroRuntime*r=pool->runtime;Vec3 pos;
     if(!scope(x)||!r->damage_counter||!r->hooks->detect_local_cutscene_lock||!r->hooks->add_camera_target||
        !r->hooks->scene_visible_rect||!marker_position(x,marker,marker_id,&pos))return fail(x);
-    x->stage=1;if(!marvel_source_hero_pool_enter(pool))return fail(x);
+    progress(x,1,1);if(!marvel_source_hero_pool_enter(pool))return fail(x);
     bool ok=false;MarvelStage01PlacementPool p={0};Player*player=NULL;MarvelStage01DetachedBody*b=NULL;Scene*s=registry->room->scene;
     if(!marvel_stage01_native_pool_view(&pool->registry,id,&p)||!p.native_pool||
        !marvel_native_player_pool_candidate(p.native_pool,marvel_stage01_native_pool_disposed_time,&pool->registry,&player)||
@@ -47,29 +49,30 @@ bool marvel_stage01_class_hero_spawn(MarvelStage01ClassHeroSpawn*x,MarvelSourceH
        !marvel_stage01_native_materialized_body(r->bodies,player,&b)||!b||b->phase!=MARVEL_NATIVE_BODY_READY||
        player->c.scene||player->c.obj.index!=-1||!player->c.obj.disposed||!player->c.obj.initialized||
        !player->c.obj.pooled||b->player_info||b->fixed_hero||b->alternate_hero||b->character_info||b->fixed_health.installed)goto done;
-    x->body=b;x->stage=2;SceneObject*o=&player->c.obj;
+    x->body=b;progress(x,2,2);if(x->diagnostic_progress)x->diagnostic_progress[1]=(uint32_t)b->allocation_generation;SceneObject*o=&player->c.obj;
     /* Original SpawnObject does set_Scene before insertion, inside Add,
      * then after clearing Disposed and conditional Init. */
-    if(!marvel_stage01_native_body_attach_scene(r->bodies,player,s)||!sceneAddPooledPlayerBody(s,o)||
-       !sceneNativeMembershipRead(s->nativeMembership,s,o,&x->incarnation)||!live(x))goto done;
-    x->stage=3;
-    if(!marvel_stage01_native_body_attach_scene(r->bodies,player,s)||!live(x)||
-       !marvel_stage01_native_body_base_scene(r->bodies,player,false)||
-       !marvel_stage01_native_body_set_disposed(r->bodies,player,false)||o->disposed||!live(x))goto done;
+    if(!marvel_stage01_native_body_attach_scene(r->bodies,player,s))goto done;
+    progress(x,2,3);if(!sceneAddPooledPlayerBody(s,o))goto done;
+    progress(x,2,4);if(!sceneNativeMembershipRead(s->nativeMembership,s,o,&x->incarnation)||!live(x))goto done;
+    progress(x,3,5);
+    if(!marvel_stage01_native_body_attach_scene(r->bodies,player,s)||!live(x))goto done;
+    progress(x,3,6);if(!marvel_stage01_native_body_base_scene(r->bodies,player,false))goto done;
+    progress(x,3,7);if(!marvel_stage01_native_body_set_disposed(r->bodies,player,false)||o->disposed||!live(x))goto done;
     o->initialPos=pos;o->startActive=true;
-    if(!marvel_stage01_native_body_clear_creator(r->bodies,player)||!o->initialized||
-       !marvel_stage01_native_body_attach_scene(r->bodies,player,s)||!live(x))goto done;
-    x->stage=4;if(!marvel_stage01_native_body_reset(r->bodies,player)||!live(x))goto done;
-    x->stage=5;if(!marvel_stage01_native_body_post_reset(r->bodies,player)||!live(x))goto done;
-    x->stage=6;if(!marvel_stage01_native_body_load(r->bodies,player)||!live(x)||
-       !marvel_stage01_native_body_just_spawned(r->bodies,player)||!live(x))goto done;
-    x->stage=7;const MarvelStage01SourceRegistryRow*row=NULL;
+    progress(x,3,8);if(!marvel_stage01_native_body_clear_creator(r->bodies,player)||!o->initialized)goto done;
+    progress(x,3,9);if(!marvel_stage01_native_body_attach_scene(r->bodies,player,s)||!live(x))goto done;
+    progress(x,4,10);if(!marvel_stage01_native_body_reset(r->bodies,player)||!live(x))goto done;
+    progress(x,5,11);if(!marvel_stage01_native_body_post_reset(r->bodies,player)||!live(x))goto done;
+    progress(x,6,12);if(!marvel_stage01_native_body_load(r->bodies,player)||!live(x))goto done;
+    progress(x,6,13);if(!marvel_stage01_native_body_just_spawned(r->bodies,player)||!live(x))goto done;
+    progress(x,7,14);const MarvelStage01SourceRegistryRow*row=NULL;
     if(!marvel_stage01_source_registry_find_body(registry,o,&row)||!row||!row->member_id||
        !marvel_scene_identity_bind(&registry->room->identities,o,&x->member)||x->member!=row->member_id||
        o->disposed||!o->initialized||!o->active||player->c.bodyEnabled||player->c.state!=MARVEL_NATIVE_SOURCE_WAIT_PLAYER_INFO||
        b->player_info||b->fixed_hero||b->alternate_hero||b->character_info||b->fixed_health.installed||player->marvelPlacementIdentity||
        o->pos.x!=pos.x||o->pos.y!=pos.y||!isfinite(o->pos.z)||s->playerCount||registry->room->participants.count)goto done;
-    ok=true;x->stage=8;
+    ok=true;progress(x,8,15);
 done:
     if(!marvel_source_hero_pool_leave(pool))ok=false;
     if(!ok)return fail(x); /* partial actual admission never retried */

@@ -12,7 +12,7 @@ static bool same(const MarvelOriginalActorSpawnSubject*s)
         !r->pooled&&!r->external&&!r->pending&&r->native_row&&r->member_id==s->member&&
         s->creator->initialized&&!s->creator->disposed&&
         s->animated->object==s->creator&&s->animated->input&&s->animated->input->allocation_generation==s->allocation&&
-        s->animated->input->source_generation==s->source_generation&&s->source_generation==q->common->source_generation&&
+        s->native_source_generation&&s->animated->input->source_generation==s->native_source_generation&&s->source_generation==q->common->source_generation&&
         marvel_stage01_native_animated_is_live(s->animated);
 }
 bool marvel_original_actor_spawn_character_subject(const MarvelStage01ClassLocalScope*q,const MarvelStage01CommonRuntimeActor*e,MarvelOriginalActorSpawnSubject*out)
@@ -24,7 +24,7 @@ bool marvel_original_actor_spawn_character_subject(const MarvelStage01ClassLocal
         !marvel_stage01_live_character_matches(e->eager,&e->character->obj)||
         !marvel_stage01_source_registry_find_body(&q->registry,&e->character->obj,&r)||!r||r->source!=e->eager->source||
         (r->source->type!=MARVEL_COOKED_STAGE_BREAKABLE&&r->source->type!=MARVEL_COOKED_STAGE_CUBE_BREAKABLE))return false;
-    MarvelOriginalActorSpawnSubject v={q,&e->character->obj,&e->common->animated,r->source,r->member_id,e->allocation_generation,e->source_generation};
+    MarvelOriginalActorSpawnSubject v={.scope=q,.creator=&e->character->obj,.animated=&e->common->animated,.source=r->source,.member=r->member_id,.allocation=e->allocation_generation,.native_source_generation=e->source_generation,.source_generation=e->source_generation};
     if(!same(&v))return false;*out=v;return true;
 }
 bool marvel_original_actor_spawn_pickup_subject(const MarvelStage01ClassLocalScope*q,const MarvelStage01LivePickup*p,uint64_t allocation,MarvelOriginalActorSpawnSubject*out)
@@ -33,8 +33,9 @@ bool marvel_original_actor_spawn_pickup_subject(const MarvelStage01ClassLocalSco
     if(!q||!q->common||!q->proof||!p||!out||!allocation||p->room!=&q->proof->room||
        p->source.type!=MARVEL_COOKED_STAGE_CUBE_PICKUP||!p->join||p->join->source_ordinal>=417||
        !marvel_stage01_live_pickup_matches(p,&p->native.obj)||!marvel_stage01_source_registry_find_body(&q->registry,&p->native.obj,&r)||
-       !r||r->source!=q->proof->plan.catalog->objects+p->join->source_ordinal||r->native_row!=p->native_row)return false;
-    MarvelOriginalActorSpawnSubject v={q,(SceneObject*)&p->native.obj,&p->base,r->source,r->member_id,allocation,p->animated.source_generation};
+       !r||r->source!=q->proof->plan.catalog->objects+p->join->source_ordinal||r->native_row!=p->native_row||
+       p->animated.source_generation!=q->proof->room.room_generation)return false;
+    MarvelOriginalActorSpawnSubject v={.scope=q,.creator=(SceneObject*)&p->native.obj,.animated=&p->base,.source=r->source,.member=r->member_id,.allocation=allocation,.native_source_generation=p->animated.source_generation,.source_generation=q->common->source_generation};
     if(!same(&v))return false;*out=v;return true;
 }
 static bool exact_event(const AnimSet*s,uint32_t kind,int32_t custom,const char*text,size_t first,size_t count)

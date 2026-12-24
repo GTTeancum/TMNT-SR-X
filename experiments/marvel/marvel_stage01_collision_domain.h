@@ -13,7 +13,7 @@ typedef struct MarvelStage01PickupCollisionEntry {
     float floor_ignoring_pits;
     size_t linked_children_count;
     MarvelSourceCollisionBodyRef linked_parent;
-    bool prepared,displacement_enabled,link_with_collided_objects,was_inside_pit,gravity_modified;
+    bool prepared,displacement_enabled,link_with_collided_objects,was_inside_pit,gravity_modified,ignore_walls,can_treat_pit_like_floor;
 } MarvelStage01PickupCollisionEntry;
 typedef struct MarvelStage01CollisionDomainHooks {
     void *ctx;
@@ -48,7 +48,7 @@ bool marvel_stage01_collision_domain_pickup_invalidate(MarvelStage01CollisionDom
  * Enabled; invoke after original queue/PlayfieldCollision clear. */
 bool marvel_stage01_collision_domain_pickup_cleanup(MarvelStage01CollisionDomain*,MarvelStage01LivePickup*);
 /* Direct adapters for actual source CollisionFrameOps external nonchar
- * body phases. Exact supported ordinary flat playfield case only; false
+ * body phases. Exact supported authored Level01 axis/terrain branch; false
  * means missing original behavior, never fall back to stock pickupMove. */
 bool marvel_stage01_collision_domain_pickup_pose(void*,const Scene*,const MarvelSourceCollisionBodyRef*,MarvelSourceBodyCollisionPose*);
 bool marvel_stage01_collision_domain_pickup_commit(void*,const Scene*,const MarvelSourceCollisionBodyRef*,Vec3);

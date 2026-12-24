@@ -45,6 +45,11 @@ typedef struct {
      * local source Loading scope is still active. No omitted members
      * or complete-room PostReset authority inferred. */
     bool (*post_reset_actual_classes)(void*,MarvelStage01ClassLocalScope*);
+    /* Source full GameObjectLayer.Reset final visibility follows the
+     * complete original saveable reverse PostReset, never class subset. */
+    bool run_original_layer_visibility;
+    bool (*owns_original_full_post_reset)(void*,const MarvelStage01ClassLocalScope*);
+    bool (*read_actual_dynamic_particle)(void*,const SceneObject*,const MarvelParticleFXNative**);
     bool (*finish_actual_classes)(void*,MarvelStage01ClassLocalScope*); /* actual source owner reached proof; no omitted PostReset fallback */
     bool (*collect_actual_extra_draw)(void*,const MarvelStage01ClassLocalScope*,const SceneObject*,StageActor*,size_t,size_t*);
     /* Actual late source camera/peer/PlayerManager lease after original

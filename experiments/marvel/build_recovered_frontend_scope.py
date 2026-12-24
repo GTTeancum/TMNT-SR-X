@@ -9,7 +9,7 @@ def main():
  a=argparse.ArgumentParser()
  a.add_argument('--source-root',required=True);a.add_argument('--stage',required=True);a.add_argument('--objects',required=True);a.add_argument('--output',required=True)
  a.add_argument('--mvis-sha',required=True);a.add_argument('--mart-sha',required=True);a.add_argument('--joint',action='store_true');a.add_argument('--audio-catalog-sha');a.add_argument('--joint-draw',action='store_true');a.add_argument('--joint-expanded',choices=['102','187']);a.add_argument('--wave17',action='store_true');a.add_argument('--wave17-enemy-postreset',action='store_true');a.add_argument('--shared-master',action='store_true');a.add_argument('--boss',action='store_true')
- a.add_argument('--character',action='store_true');a.add_argument('--frontend-main',required=True);p=a.parse_args()
+ a.add_argument('--character',action='store_true');a.add_argument('--frontend-main',required=True);a.add_argument('--logo',action='store_true');a.add_argument('--logo-index',choices=['0','1','2'],default='1');p=a.parse_args()
  root=Path(p.source_root);s=Path(p.stage);obj=Path(p.objects);out=Path(p.output);x=root/'xbox';n=Path(os.environ['NXDK_DIR']);exp=root/'experiments/marvel/owned-load-local';prod=s/'experiments/marvel'
  flags=['-std=gnu11','-ffunction-sections','-fdata-sections','-fno-fast-math','-O1','-D__3DS__','-DTMNX_XBOX','-DTMNX_LOCAL_COOP','-DZ_SOLO','-Werror=implicit-function-declaration'] 
  flags+=['-D'+x for x in ('MARVEL_PRODUCT_GATE_BUILD','MARVEL_RESOURCE_GATE_BUILD','MARVEL_ROOM_RESOURCE_GATE_BUILD','MARVEL_ATTACK_GATE_BUILD','MARVEL_STAGE_ART_GATE_BUILD','MARVEL_FX_INIT_GATE_BUILD','MARVEL_STATIC_ART_DRAW_GATE_BUILD','MARVEL_PRODUCT_LEVEL_METADATA_GATE_BUILD','MARVEL_CHARACTER_FX_GATE_BUILD','MARVEL_PARTICLE_POOL_GATE_BUILD','MARVEL_VISUAL_PACKAGE_GATE_BUILD','MARVEL_DIRECT_PARTICLE_GATE_BUILD','MARVEL_BASIC_SHELL_GATE_BUILD','MARVEL_EAGER_ONE_GATE_BUILD','MARVEL_EAGER_MULTI_GATE_BUILD','MARVEL_IMMUTABLE_ORIGINAL_FX_SOURCE_BUILD')]
@@ -36,6 +36,9 @@ def main():
   if not p.joint:raise ValueError('joint draw requires joint source class lifecycle')
   flags+=['-DMARVEL_JOINT_EAGER_DRAW_BUILD']
  flags+=['-DMARVEL_FRONTEND_SCOPE_ART_SHA="'+('beb54e6b5d6c0d072e4b6bf4af597eeee01f284a9d0189e1f944b4d3ca9544c8' if p.character else 'd91773d5e1e8102473f1c0f390610839726099a7974ffd7ce1bb3e48d2283999')+'"']
+ if p.logo:
+  if p.character:raise ValueError('Logo and Character visual scopes are distinct')
+  flags+=['-DMARVEL_LOGO_VISUAL_INDEX='+p.logo_index]
  if p.character:flags+=['-DMARVEL_FRONTEND_SCOPE_CHARACTER_BUILD=1','-DMARVEL_FRONTEND_SCOPE_PREPARE_TRACE=1']
  flags+=['-DMARVEL_VISUAL_MVIS_SHA256_HEX="'+p.mvis_sha+'"','-DMARVEL_VISUAL_MART_SHA256_HEX="'+p.mart_sha+'"']
  flags+=['-I'+str(v) for v in [x/'compat',s/'marvel-paths',x/'include',s/'include',s/'source',exp,prod,n/'lib/zlib/zlib',x/'sound',x/'render',n/'lib/sdl/SDL2/include']]
@@ -90,6 +93,7 @@ def main():
  if p.boss:extra_names.update(('marvel_stage01_joint_boss_scope','marvel_stage01_boss_eager_runtime','marvel_stage01_instanced_pool_runtime','marvel_stage01_class_cinematic_actual_owners','marvel_stage01_boss_audio_parameter_bridge','marvel_original_audio_parameter_owner','marvel_stage01_hero_class_load_preflight','marvel_stage01_hero_class_inputs','marvel_stage01_hero_class_proof'))
  if p.joint_draw:extra_names.update(('marvel_level01_joint_eager_draw','marvel_stage01_class_enemy_render'))
  extra_names.update('marvel_stage01_frontend_scope_data_owner marvel_stage01_frontend_scope_disc_owner marvel_stage01_frontend_scope_native_frame marvel_stage01_frontend_scope_display marvel_stage01_source_save_owner marvel_stage01_source_input_registry marvel_stage01_source_menu marvel_stage01_source_default_menu_visual marvel_stage01_source_hero_grid_scope marvel_stage01_native_menu_owner marvel_stage01_native_frontend_presenter marvel_stage01_native_hero_grid_art marvel_stage01_frontend_render_scope marvel_stage01_source_frontend_visual marvel_stage01_mission_map_view marvel_stage_data_catalog_owner marvel_paged_font_geometry marvel_native_paged_font marvel_native_paged_font_draw marvel_native_font_manager marvel_native_font_text_line marvel_native_dialog_ordinary marvel_native_frontend_text marvel_native_action_markup marvel_native_controller_owner marvel_controller_source_paths marvel_native_menu_texture_owner marvel_native_ninepatch marvel_native_original_ui_blend marvel_original_localization marvel_frontend_retained_anim_owner marvel_frontend_font_stream_owner marvel_frontend_raw_content_owner marvel_frontend_display_content_owner marvel_native_font_frame_pin marvel_grab_menu_font_input marvel_level01_class_draw_receipts'.split())
+ if p.logo:extra_names.update(('marvel_stage01_native_logo_content','marvel_stage01_native_logo_visual','marvel_stage01_source_boot_frontend','marvel_native_logo_texture'))
  for k in sorted(extra_names|names):
   if k in work:continue
   f=prod/(k+'.c')

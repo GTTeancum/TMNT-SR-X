@@ -54,6 +54,7 @@ bool marvel_level01_class_basic_init(void*,const MarvelStage01ClassAdmissionProo
 bool marvel_level01_class_basic_verify_init(void*,const MarvelStage01ClassAdmissionProof*,const SceneObject*);
 bool marvel_level01_class_basic_reset(void*,const MarvelStage01ClassAdmissionProof*,SceneObject*);
 bool marvel_level01_class_basic_verify_reset(void*,const MarvelStage01ClassAdmissionProof*,const SceneObject*);
+bool marvel_level01_class_basic_owns_visibility(MarvelLevel01ClassBasicOwner*,const BasicAnim*);
 bool marvel_level01_class_basic_shadow_posttick(MarvelLevel01ClassBasicOwner*,const BasicAnim*);
 bool marvel_level01_class_basic_owns_draw(void*,const Scene*,const BasicAnim*,const MarvelStage01BasicReceipt*);
 #endif

@@ -79,12 +79,15 @@ bool marvel_stage01_native_body_resource_scope_live(const MarvelStage01DetachedB
     if(!usable(b))return false;
     const MarvelStage01BodyNativeReadBatch*q=b->common_init_batch;
     if(!q)return source_lease(b->plan);
-    /* Complete lease is verified before and after synchronous actual
-     * common Init. Intermediate original body visits authenticate exact
-     * current registry/lease/revision/source identity; separate common
-     * owner checks actual primary/shadow/equipment native backing.
-     * The pointer is never retained into READY or another actor/frame. */
-    return (b->phase==MARVEL_NATIVE_BODY_INITIALIZING||(b->phase==MARVEL_NATIVE_BODY_READY&&b->source_reset_batch_active))&&q->registry==b->plan->assets&&
+    /* Complete actual lease before and after the synchronous original
+     * body constructor/Init transaction (and a separate reached Reset).
+     * Intermediate source visits authenticate the exact current
+     * registry/lease/revision/source identity. Individual demanded
+     * resources and independent common owner backing remain checked.
+     * No open original Init transaction survives READY, another body,
+     * or a later frame. */
+    return (b->phase==MARVEL_NATIVE_BODY_ALLOCATED||b->phase==MARVEL_NATIVE_BODY_CONSTRUCTED||
+        b->phase==MARVEL_NATIVE_BODY_INITIALIZING||(b->phase==MARVEL_NATIVE_BODY_READY&&b->source_reset_batch_active))&&q->registry==b->plan->assets&&
         q->lease==b->plan->lease&&marvel_stage01_body_native_batch_live(q);
 }
 static bool resource(MarvelStage01BodyNativeReadBatch *batch,MarvelStage01BodyResourceRole role,
@@ -177,23 +180,19 @@ static bool prepare_resources_inner(MarvelStage01DetachedBody *b,MarvelStage01Bo
     return true;
 }
 
-static bool prepare_resources(MarvelStage01DetachedBody*b)
+static bool prepare_resources(MarvelStage01DetachedBody*b,MarvelStage01BodyNativeReadBatch *batch)
 {
-    /* Actual synchronous Player.Init resource qualification boundary.
-     * Complete lease proof before and after; each exact demanded row
-     * still independently proves actual current source/native backing.
-     * No batch survives actor/frame or registry revision change. */
-    MarvelStage01BodyNativeReadBatch batch={0};
-    if(!b||!b->plan||!marvel_stage01_body_native_batch_begin(&batch,b->plan->assets,b->plan->lease))return false;
-    bool ok=prepare_resources_inner(b,&batch);
-    bool retained=marvel_stage01_body_native_batch_end(&batch);
-    return ok&&retained;
+    /* Same actual source Init transaction. Each exact demanded resource
+     * row still independently revalidates native backing and source
+     * dependency via batch_view. No whole graph reread for each phase. */
+    return b&&batch&&b->common_init_batch==batch&&marvel_stage01_native_body_resource_scope_live(b)&&
+        prepare_resources_inner(b,batch);
 }
 static bool init_visit(MarvelStage01DetachedBody *b,MarvelStage01BodyInitVisit step)
 {
     const MarvelStage01NativeBodySourceOps *s=b->plan->source;
-    return usable(b) && source_lease(b->plan) && s->init_visit &&
-        s->init_visit(s->ctx,b,step) && usable(b);
+    return usable(b) && marvel_stage01_native_body_resource_scope_live(b) && s->init_visit &&
+        s->init_visit(s->ctx,b,step) && usable(b)&&marvel_stage01_native_body_resource_scope_live(b);
 }
 static bool actor_visit(MarvelStage01DetachedBody *b,Scene *scene,MarvelStage01BodyActorVisit step,
     float dt,SceneObject *sender,int message,const void *payload)
@@ -684,16 +683,11 @@ static bool bind_common_inner(MarvelStage01DetachedBody *b)
 }
 static bool bind_common(MarvelStage01DetachedBody*b)
 {
-    MarvelStage01BodyNativeReadBatch batch={0};
-    if(!b||b->common_init_batch||b->phase!=MARVEL_NATIVE_BODY_INITIALIZING)return false;
+    if(!b||!b->common_init_batch||b->phase!=MARVEL_NATIVE_BODY_INITIALIZING)return false;
     if(b->owner->diagnostic_progress)b->owner->diagnostic_progress[0]=199;
-    if(!marvel_stage01_body_native_batch_begin(&batch,b->plan->assets,b->plan->lease))return false;
-    b->common_init_batch=&batch;
+    if(!marvel_stage01_native_body_resource_scope_live(b))return false;
     if(b->owner->diagnostic_progress)b->owner->diagnostic_progress[0]=200;
-    bool ok=bind_common_inner(b);
-    b->common_init_batch=NULL;
-    bool retained=marvel_stage01_body_native_batch_end(&batch);
-    return ok&&retained;
+    return bind_common_inner(b)&&marvel_stage01_native_body_resource_scope_live(b);
 }
 static void body_diagnostic(MarvelStage01NativeBodyOwner*o,MarvelNativeBodyDiagnosticStage stage,uint64_t allocation)
 {
@@ -702,6 +696,7 @@ static void body_diagnostic(MarvelStage01NativeBodyOwner*o,MarvelNativeBodyDiagn
 bool marvel_stage01_native_materialize_detached_player(MarvelStage01NativeBodyOwner *owner,
     const MarvelStage01NativeBodyPlan *p,Player **out)
 {
+    MarvelStage01BodyNativeReadBatch init_batch={0};
     body_diagnostic(owner,MARVEL_HERO_DIAG_ENTER,0);
     if (!owner || !out || owner->failed || !owner->allocations || !owner->allocation_serial ||
         *owner->allocation_serial==UINT64_MAX || !source_lease(p))
@@ -761,8 +756,10 @@ bool marvel_stage01_native_materialize_detached_player(MarvelStage01NativeBodyOw
     b->native_character_dispatch.canCurrentlyDoDamage=native_can_damage;
     b->native_character_dispatch.isInSynchronizedAttackAsVictim=native_sync_victim;
     c->cvt=&b->native_character_dispatch;
+    if(!marvel_stage01_body_native_batch_begin(&init_batch,p->assets,p->lease))goto failed;
+    b->common_init_batch=&init_batch;
     if (!copy_key(b->source_name,sizeof b->source_name,d->prefix.name) ||
-        !prepare_resources(b) || !init_visit(b,MARVEL_NATIVE_BODY_CTOR_TYPED))
+        !prepare_resources(b,&init_batch) || !init_visit(b,MARVEL_NATIVE_BODY_CTOR_TYPED))
         goto failed;
     body_diagnostic(owner,MARVEL_HERO_DIAG_RESOURCES_CTOR,b->allocation_generation);
     MarvelStage01NativeCtorValues v={0};
@@ -829,11 +826,17 @@ bool marvel_stage01_native_materialize_detached_player(MarvelStage01NativeBodyOw
     if (!c->obj.initialized || !set_disposed(b,true) || !set_active(b,false)) goto failed;
     body_diagnostic(owner,MARVEL_HERO_DIAG_DISPOSE_INACTIVE,b->allocation_generation);
     b->source_saveable=false; /* actual original pool record Saveable=false */
+    /* Full original resource/source lease requalified once at the
+     * transaction end before native READY can be published. */
+    b->common_init_batch=NULL;
+    if(!marvel_stage01_body_native_batch_end(&init_batch))goto failed;
     b->phase=MARVEL_NATIVE_BODY_READY;
     body_diagnostic(owner,MARVEL_HERO_DIAG_READY,b->allocation_generation);
     *out=player;
     return true;
 failed:
+    b->common_init_batch=NULL;
+    if(init_batch.open)(void)marvel_stage01_body_native_batch_end(&init_batch);
     fail(b,"detached typed native materializer");
     return false;
 }

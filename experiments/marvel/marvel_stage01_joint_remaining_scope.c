@@ -60,9 +60,15 @@ static void animation_fault(void*u,const SceneObject*b,const char*reason)
 static bool reject_link(void*u,MarvelStage01NonCharacterAnimatedEntry*e,SceneObject*b)
 {(void)u;(void)e;(void)b;return false;}
 static bool reject_can(void*u,const MarvelStage01NonCharacterAnimatedEntry*e,const Animator*a,const AnimSet*s,uint32_t k,int32_t t,const char*d)
-{(void)u;(void)e;(void)a;(void)s;(void)k;(void)t;(void)d;return false;}
+{
+    MarvelStage01JointRemainingScope*o=u;
+    return o&&o->additional_animation_ctx&&o->additional_message_can&&o->additional_message_can(o->additional_animation_ctx,e,a,s,k,t,d);
+}
 static bool reject_deliver(void*u,MarvelStage01NonCharacterAnimatedEntry*e,const Animator*a,const AnimSet*s,uint32_t k,int32_t t,const char*d)
-{(void)u;(void)e;(void)a;(void)s;(void)k;(void)t;(void)d;return false;}
+{
+    MarvelStage01JointRemainingScope*o=u;
+    return o&&o->additional_animation_ctx&&o->additional_message_deliver&&o->additional_message_deliver(o->additional_animation_ctx,e,a,s,k,t,d);
+}
 /* Initial selected noncharacter Idle source frames have no messages;
  * overlays are source stopped. Any later reached sound still refuses
  * until actual audio owner binds. */

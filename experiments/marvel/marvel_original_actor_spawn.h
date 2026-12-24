@@ -12,7 +12,7 @@ typedef struct MarvelOriginalActorSpawnSubject {
     const MarvelStage01NativeAnimatedBase *animated;
     const MarvelStage01TypedActor *source;
     MarvelSceneIdentity member;
-    uint64_t allocation,source_generation;
+    uint64_t allocation,native_source_generation,source_generation; /* row vs shared global source lease */
 } MarvelOriginalActorSpawnSubject;
 typedef struct MarvelOriginalActorSpawnRequest {
     Scene *scene;

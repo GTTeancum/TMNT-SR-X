@@ -45,6 +45,16 @@ int main(int argc,char**argv){
   puts("");
  }
  assert(accepted>0&&landings>0&&accepted+guarded==sizeof moves/sizeof moves[0]);
+ /* Explicit source-only guard tests against the same real map: an
+  * artificially large candidate hits original log/network step path,
+  * and an artificial previous-pit state reaches source virtual event.
+  * No real participant or simulation state is manufactured. */
+ Vec3 untouched={-199,-299,-399};CollisionResult keep={0},orig=keep;MarvelSourceAxisReceipt denied={0};
+ assert(marvel_source_axis_playfield_step(&floor,h.box,pos,(Vec3){pos.x+1000.f,pos.y,pos.z},0,false,false,false,65533u,true,true,&untouched,&keep,&denied)==MARVEL_SOURCE_AXIS_NETWORK_OR_LOG_STEP);
+ assert(eq(untouched,(Vec3){-199,-299,-399})&&!memcmp(&keep,&orig,sizeof(keep)));
+ Vec3 below={pos.x,pos.y,-1.f};
+ assert(marvel_source_axis_playfield_step(&floor,h.box,below,below,0,true,false,false,65533u,true,true,&untouched,&keep,&denied)==MARVEL_SOURCE_AXIS_PIT_EVENT);
+ assert(eq(untouched,(Vec3){-199,-299,-399})&&!memcmp(&keep,&orig,sizeof(keep)));
  size_t pickups=0,pa=0,pg=0;
  for(size_t i=0;i<c.object_count;i++){
   const MarvelStage01TypedActor*a=c.objects+i;
@@ -57,7 +67,34 @@ int main(int argc,char**argv){
   pickups++;if(v==MARVEL_SOURCE_AXIS_ACCEPTED)pa++;else{pg++;assert(eq(out,(Vec3){-199,-299,-399})&&!memcmp(&col,&old,sizeof(col)));}
   printf("actual gravity Pickup ordinal%zu host delta .22 down result=%d samples=%zu landings=%zu\n",i,v,s.samples,s.z_landings);
  }
- assert(pickups==6&&pa>0&&pa+pg==pickups);
+ assert(pickups==6&&pa==6&&!pg);
+ /* Independent actual original map coverage: only real collisionkit
+  * masks authored in the privately supplied Level01; no half tiles,
+  * passive speed or pit tile were silently modeled by this runtime. */
+ size_t half=0,passive=0,pit=0;
+ for(int i=0;i<m.width*m.height;i++){uint16_t k=mapTileMask(&m,i);half+=!!(k&32u);passive+=!!(k&16u);pit+=!!(k&512u);}
+ assert(!half&&!passive&&!pit);
+ size_t terrain_cases=0,terrain_accepted=0,terrain_guarded=0,contacts=0,diagonal_contacts=0,slope_retries=0;
+ const Vec3 dirs[]={{4,0,0},{-4,0,0},{0,4,0},{0,-4,0}};
+ for(int y=1;y<m.height-1;y++)for(int x=1;x<m.width-1;x++){
+  float wx=(x+.5f)*m.tileSize,wy=(y+.5f)*m.tileSize;
+  MarvelTstgFloorSample pt;assert(marvel_tstg_world_floor(&floor,wx,wy,&pt));
+  if(pt.height>=32767||pt.height<0)continue;
+  Vec3 start={wx,wy,(float)pt.height};
+  for(size_t i=0;i<4;i++){
+   Vec3 end={start.x+dirs[i].x,start.y+dirs[i].y,start.z},out={-199,-299,-399};CollisionResult col={0},old=col;MarvelSourceAxisReceipt s={0};
+   MarvelSourceAxisResult v=marvel_source_axis_playfield_step(&floor,h.box,start,end,0,false,false,false,65533u,true,true,&out,&col,&s);
+   terrain_cases++;
+   if(v!=MARVEL_SOURCE_AXIS_ACCEPTED){terrain_guarded++;assert(eq(out,(Vec3){-199,-299,-399})&&!memcmp(&old,&col,sizeof(col)));continue;}
+   terrain_accepted++;
+   if(s.xy_contacts){if(!contacts)printf("first actual source map XY correction start %.0f,%.0f,%.0f delta %.0f,%.0f -> %.3f,%.3f col %.3f,%.3f type%u\n",wx,wy,start.z,dirs[i].x,dirs[i].y,out.x,out.y,col.correction.x,col.correction.y,col.type);
+    if((col.type&12288u)&&!diagonal_contacts)printf("first actual source map diagonal correction start %.0f,%.0f,%.0f delta %.0f,%.0f -> %.3f,%.3f col %.3f,%.3f type%u\n",wx,wy,start.z,dirs[i].x,dirs[i].y,out.x,out.y,col.correction.x,col.correction.y,col.type);
+    contacts++;diagonal_contacts+=!!(col.type&12288u);slope_retries+=s.slope_retries;
+   }
+  }
+ }
+ assert(contacts>0&&diagonal_contacts>0&&terrain_accepted+terrain_guarded==terrain_cases);
+ printf("actual Level01 map numerical four-direction source probes %zu accepted/%zu guarded; %zu XY contacts, %zu raw diagonal collision type, %zu source slope-neighbor retry; raw half/speed/pit masks %zu/%zu/%zu\n",terrain_accepted,terrain_guarded,contacts,diagonal_contacts,slope_retries,half,passive,pit);
  printf("source branch host receipt Nova cases %zu pass/%zu guarded; gravity Pickup %zu pass/%zu guarded. No gameplay input or body Tick.\n",accepted,guarded,pa,pg);
  free(c.objects);free(c.fields);free(c.groups);free(c.members);free(p);free(terrain);free(hero);return 0;
 }

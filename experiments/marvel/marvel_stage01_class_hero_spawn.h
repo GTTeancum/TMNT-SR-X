@@ -9,6 +9,7 @@ typedef struct MarvelStage01ClassHeroSpawn {
     MarvelSceneIdentity member;
     uint64_t room_generation,incarnation;
     unsigned stage;
+    volatile uint32_t *diagnostic_progress; /* optional two actual source mailbox words, no semantics */
     bool started,complete,failed;
 } MarvelStage01ClassHeroSpawn;
 /* Original class-local SpawnObject, never Scene.SpawnPlayer or selected hero. */

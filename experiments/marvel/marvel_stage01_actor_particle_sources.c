@@ -9,13 +9,16 @@ static bool pool_class(void*u,const ScenePool*p,uint64_t g)
     MarvelStage01ActorParticleSources*o=u;
     return o&&o->prepared&&
        ((p==&o->dumpster->pool.native_pool&&marvel_stage01_actor_particle_pool_class(o->dumpster,p,g))||
-        (p==&o->cube->pool.native_pool&&marvel_stage01_actor_particle_pool_class(o->cube,p,g)));
+        (p==&o->cube->pool.native_pool&&marvel_stage01_actor_particle_pool_class(o->cube,p,g))||
+        (o->ordinary_ctx&&o->ordinary_pool_class&&o->ordinary_pool_class(o->ordinary_ctx,p,g)));
 }
 bool marvel_stage01_actor_particle_sources_guid(void*u,MarvelCookedGuid id,bool*out)
 {
     MarvelStage01ActorParticleSources*o=u;bool first=false,second=false;
     if(!o||!o->prepared||!out||!marvel_stage01_dumpster_scene_guid(o->dumpster,id,&first)||!marvel_stage01_dumpster_scene_guid(o->cube,id,&second))return false;
-    *out=first||second;return true;
+    bool ordinary=false;
+    if(o->ordinary_ctx&&(!o->ordinary_guid||!o->ordinary_guid(o->ordinary_ctx,id,&ordinary)))return false;
+    *out=first||second||ordinary;return true;
 }
 bool marvel_stage01_actor_particle_sources_prepare(MarvelStage01ActorParticleSources*o,MarvelStage01DumpsterSceneOwner*d,MarvelStage01DumpsterSceneOwner*c,
     MarvelStage01ClassLocalScope*s,MarvelOriginalGlobalPoolRuntime*g,MarvelSourceNewGuidOwner*guid,MarvelParticleRuntimeOwner*p,MarvelRetainedAnimOwner*extra,
@@ -49,4 +52,11 @@ bool marvel_stage01_actor_particle_sources_verify_initial(const MarvelStage01Act
     return o&&o->prepared&&o->cube&&o->cube->prepared&&!o->cube->failed&&o->cube->pool.prepared&&!o->cube->pool.failed&&
        !o->cube->pool.registered&&!o->cube->delivered&&!o->links.count&&
        marvel_stage01_dumpster_scene_verify(o->dumpster,members,links);
+}
+
+bool marvel_stage01_actor_particle_sources_attach_ordinary(MarvelStage01ActorParticleSources*o,void*ctx,
+    bool(*pool)(void*,const ScenePool*,uint64_t),bool(*guid)(void*,MarvelCookedGuid,bool*))
+{
+    if(!o||!o->prepared||o->ordinary_ctx||!ctx||!pool||!guid)return false;
+    o->ordinary_ctx=ctx;o->ordinary_pool_class=pool;o->ordinary_guid=guid;return true;
 }

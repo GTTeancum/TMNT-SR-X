@@ -1,5 +1,5 @@
 #include "marvel_stage01_collision_domain.h"
-#include "marvel_source_stationary_playfield.h"
+#include "marvel_source_axis_playfield.h"
 #include <math.h>
 #include <float.h>
 #include <string.h>
@@ -76,6 +76,7 @@ bool marvel_stage01_collision_domain_pickup_reset(MarvelStage01CollisionDomain*d
   * InvalidateRigidBody call here: only original set_Enabled below. */
  v->link_with_collided_objects=false;v->linked_parent=(MarvelSourceCollisionBodyRef){0};v->linked_children_count=0;
  v->gravity_modified=false;v->was_inside_pit=false;v->displacement_enabled=true;
+ v->ignore_walls=false; /* original Reset; CanTreatPitLikeFloor retains ctor/source writes */
  return true;
 }
 bool marvel_stage01_collision_domain_pickup_invalidate(MarvelStage01CollisionDomain*d,MarvelStage01LivePickup*p){
@@ -150,10 +151,13 @@ bool marvel_stage01_collision_domain_pickup_phase(void*u,const Scene*s,const Mar
    p->col.camera=correction;return set_body(v,pos);}
  case MARVEL_SOURCE_BODY_PLAYFIELD:{
    if(!(a->collision_mask&1u))return true;
-   Vec3 result;if(!s->map||(!marvel_source_stationary_playfield_step(&d->common->room->prepared.floor,box(v),b->intermediate,a->body_position,v->was_inside_pit,a->collide_with_tiles,b->boundary_x,b->boundary_y,&result,&p->col)&&
-      !marvel_source_flat_playfield_step(s->map,box(v),b->intermediate,a->body_position,v->was_inside_pit,&result,&p->col)))
-     return d->hooks&&d->hooks->pickup_full_playfield&&d->hooks->pickup_full_playfield(d->hooks->ctx,s,v,dt);
-   if(!set_body(v,result))return false;b->intermediate=result;return set_owner(v,result);}
+   if(!s->map||d->common->room->prepared.floor.map!=s->map)return false;
+   Vec3 result;CollisionResult col=p->col;
+   MarvelSourceAxisResult solved=marvel_source_axis_playfield_step(&d->common->room->prepared.floor,box(v),b->intermediate,a->body_position,p->speed.z,
+       v->was_inside_pit,v->ignore_walls,v->can_treat_pit_like_floor,a->collide_with_tiles,b->boundary_x,b->boundary_y,&result,&col,NULL);
+   if(solved==MARVEL_SOURCE_AXIS_INVALID)return false;
+   if(solved!=MARVEL_SOURCE_AXIS_ACCEPTED)return d->hooks&&d->hooks->pickup_full_playfield&&d->hooks->pickup_full_playfield(d->hooks->ctx,s,v,dt);
+   p->col=col;if(!set_body(v,result))return false;b->intermediate=result;return set_owner(v,result);}
  case MARVEL_SOURCE_BODY_LINKS:
    return !v->linked_children_count||(d->hooks&&d->hooks->pickup_link_phase&&d->hooks->pickup_link_phase(d->hooks->ctx,v,dt));
  case MARVEL_SOURCE_BODY_FALLTHRU:b->fall_thru=b->fell_thru=false;return true;

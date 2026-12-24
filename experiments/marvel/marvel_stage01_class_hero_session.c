@@ -124,9 +124,12 @@ bool marvel_stage01_class_hero_session_run_with_peers(MarvelStage01ClassHeroSess
            b->player.c.obj.active||b->player.c.scene||b->player_info)return fail(s,"actual class native pool readback");
         ++s->actual_initialized;
     }
-    mark(s,4);
+    mark(s,4);s->spawn.diagnostic_progress=s->progress?s->progress+1:NULL;
     if(!marvel_stage01_class_hero_spawn(&s->spawn,&s->pool,&q->registry,templ,marker,marker_id)||
-       !s->query.queried||!marvel_stage01_source_registry_class_ready(&q->registry))return fail(s,"actual local original SpawnObject/Reset");
+       !s->query.queried||!marvel_stage01_source_registry_class_ready(&q->registry)){
+       if(!s->failure[0])snprintf(s->failure,sizeof s->failure,"actual local original SpawnObject/Reset stage%u",s->spawn.stage);
+       return fail(s,"actual local original SpawnObject/Reset");
+    }
     mark(s,5);s->passed=true;s->running=false;return true;
 }
 

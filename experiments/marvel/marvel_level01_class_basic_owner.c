@@ -119,6 +119,11 @@ bool marvel_level01_class_basic_reset(void*u,const MarvelStage01ClassAdmissionPr
 }
 bool marvel_level01_class_basic_verify_reset(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
 {MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=entry(o,b);return marvel_level01_class_basic_verify_init(u,p,b)&&e->reset&&!e->body.marvelVisualFault&&!animatorMarvelMessageFault(&e->body.anim);}
+bool marvel_level01_class_basic_owns_visibility(MarvelLevel01ClassBasicOwner*o,const BasicAnim*b)
+{
+    MarvelLevel01ClassBasicEntry*e=b?entry(o,&b->obj):NULL;return e&&current(o,e)&&e->init&&e->reset&&b->obj.initialized&&
+      !b->obj.disposed&&b->anim.set==e->native_set&&b->anim.audible==&b->obj.animAudible&&!b->marvelVisualFault;
+}
 bool marvel_level01_class_basic_shadow_posttick(MarvelLevel01ClassBasicOwner*o,const BasicAnim*b)
 {
     MarvelLevel01ClassBasicEntry*e=b?entry(o,&b->obj):NULL;if(!current(o,e)||!e->reset||e->post_tick||!b->data->hasShadow||!b->obj.active||!b->obj.vt->postTick||

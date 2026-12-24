@@ -365,6 +365,30 @@ static bool dynamic(void*u,const MarvelStage01ClassAdmissionProof*p,size_t*out)
        actual!=spawned+s->extra_dynamic)return trouble(s,"actual dynamic native membership census");
     *out=actual;return true;
 }
+#if defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD) && defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD)
+static bool visibility_actual_postreset(void*u,const MarvelStage01ClassLocalScope*local)
+{
+    Scope*s=u;const MarvelLevel01JointHeroClassInput*j=s?s->in->joint:NULL;
+    return j&&j->run_original_layer_visibility&&local==&s->local&&s->batch.completed&&
+      j->owns_original_full_post_reset&&j->owns_original_full_post_reset(j->ctx,local);
+}
+static bool visibility_actual_particle(void*u,const SceneObject*b,const MarvelParticleFXNative**out)
+{
+    Scope*s=u;if(!s||!b||!out)return false;
+    int index=particle_index(s,b);
+    if(index>=0){if(!particle_live(s,b))return false;*out=s->direct+index;return true;}
+    const MarvelStage01SourceRegistryRow*r=NULL;
+    if(!marvel_stage01_source_registry_find_body(&s->local.registry,b,&r)||!r||!r->external||!r->member_id)return false;
+    if(r->external_owner==&s->newspapers.spawn){
+        for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;i++){const MarvelStage01NewspaperMember*m=s->newspapers.spawn.members+i;
+          if(m->particle&&b==&m->particle->native.obj&&m->spawn_complete&&m->member_id==r->member_id&&
+             marvel_particle_fx_native_is_live(m->particle)){*out=m->particle;return true;}}
+        return false;
+    }
+    const MarvelLevel01JointHeroClassInput*j=s->in->joint;
+    return j&&j->read_actual_dynamic_particle&&j->read_actual_dynamic_particle(j->ctx,b,out)&&*out&&b==&(*out)->native.obj;
+}
+#endif
 static bool sound_play(void*u,const MarvelStage01SoundTriggerSource*a,int channel)
 {Scope*s=u;(void)a;(void)channel;s->unexpected_contact=true;return trouble(s,"unexpected source sound contact during class Reset");}
 static bool other_draw(void*u,const Scene*scene,const SceneObject*b,StageActor*out,size_t cap,size_t*written)
@@ -437,6 +461,10 @@ static bool prepare(Scope*s)
            (!!j->animation_can!=!!j->animation_deliver)||
            (j->prepare_actual_dynamic&&(!j->verify_actual_dynamic||!j->read_actual_dynamic_guid||!j->lifecycle_only))||
            (!j->prepare_actual_dynamic&&(j->verify_actual_dynamic||j->read_actual_dynamic_guid||j->animation_can))||
+           (j->run_original_layer_visibility&&(!j->post_reset_actual_classes||!j->owns_original_full_post_reset||!j->read_actual_dynamic_particle))||
+#ifndef MARVEL_FULL_LAYER_VISIBILITY_BUILD
+           j->run_original_layer_visibility||
+#endif
            (j->draw_actual_camera_world&&(j->lifecycle_only||!x->include_camera))||
            (j->present_actual_camera_raw&&!j->draw_actual_camera_world)||
            (j->require_hero_pixels&&(!j->attach_hero||j->lifecycle_only))||
@@ -553,6 +581,14 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
     if(i->joint&&i->joint->post_reset_actual_classes&&
        !i->joint->post_reset_actual_classes(i->joint->ctx,&s->local)){
         trouble(s,"actual selected source PostReset scope");goto fail;}
+#endif
+#if defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD) && defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD)
+    if(i->joint&&i->joint->run_original_layer_visibility){
+        const MarvelLevel01FullVisibilityOps ops={s,visibility_actual_postreset,visibility_actual_particle};
+        if(!marvel_level01_full_visibility(&s->local,i->visual,&s->batch,&s->basic,&ops,&out->original_layer_visibility)){
+            trouble(s,"original full GameObjectLayer.Reset final visibility");goto fail;
+        }
+    }
 #endif
     if(!marvel_stage01_class_local_scope_restore_loading(&s->local))goto fail;
     out->actual_class_lifecycle=true;s->complete=true;progress(s,5);

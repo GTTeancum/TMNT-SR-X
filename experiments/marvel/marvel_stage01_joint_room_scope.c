@@ -16,6 +16,29 @@ static bool bind_extra(void*u,MarvelStage01EagerSession*e)
     return o&&o->prepared&&e==&o->camera.boss.eager&&e->factory.character_count==(o->complete_authored?224u:223u)&&e->factory.spawner_count==11&&e->factory.pickup_count==9&&
        marvel_stage01_remaining_services_bind(&o->remaining,e);
 }
+static void fx_fault(void*u,const MarvelLooseFXBody*b,const char*reason)
+{(void)b;(void)reason;MarvelStage01OrdinaryFXSceneOwner*o=u;if(o)o->failed=true;}
+static bool fx_message_can(void*u,const MarvelLooseFXBody*b,const Animator*a,const AnimSet*s,uint32_t k,int32_t t,const char*m)
+{(void)u;(void)b;(void)a;(void)s;(void)k;(void)t;(void)m;return false; /* actual Spark source all clips no messages */}
+static bool fx_message_deliver(void*u,MarvelLooseFXBody*b,const Animator*a,const AnimSet*s,uint32_t k,int32_t t,const char*m)
+{return fx_message_can(u,b,a,s,k,t,m);}
+static bool fx_sound(void*u,const MarvelLooseFXBody*b,const Animator*a,const AnimSet*s,const char*m)
+{(void)u;(void)b;(void)a;(void)s;(void)m;return false;}
+static bool fx_clear_link(void*u,MarvelLooseFXBody*b,SceneObject*parent)
+{(void)u;(void)b;(void)parent;return false; /* exact source route linked=false, unowned other links refuse */}
+static bool ordinary_prepare(MarvelStage01JointRoomScope*o,MarvelStage01ClassLocalScope*s,MarvelOriginalGlobalPoolRuntime*g,MarvelSourceNewGuidOwner*guid)
+{
+    o->ordinary_hooks=(MarvelLooseFXAnimatedHooks){.ctx=&o->ordinary_fx,.owns_allocation=marvel_stage01_ordinary_fx_allocation,
+       .read_scene=marvel_stage01_ordinary_fx_read_scene,.read_guid=marvel_stage01_ordinary_fx_read_guid,
+       .link_message18=marvel_stage01_ordinary_fx_link18,.clear_link=fx_clear_link,.message_can=fx_message_can,
+       .message_deliver=fx_message_deliver,.sound_qualify=fx_sound,.fault=fx_fault};
+    if(!marvel_loose_fx_animated_prepare(&o->ordinary_animated,s->common,&s->registry,&o->ordinary_fx.pool,&o->ordinary_hooks))return false;
+    const MarvelStage01NativeAnimatedOps*ops=marvel_loose_fx_animated_ops(&o->ordinary_animated);
+    if(!ops||!marvel_stage01_ordinary_fx_scene_prepare(&o->ordinary_fx,s,g,guid,o->extra_animations,ops,o->ordinary_actor,
+          o->camera.boss.serial,o->asset_ctx,o->owns_asset))return false;
+    return marvel_stage01_actor_particle_sources_attach_ordinary(&o->particle_sources,&o->ordinary_fx,
+        marvel_stage01_ordinary_fx_pool_class,marvel_stage01_ordinary_fx_guid_exists);
+}
 static bool dynamic_prepare(void*u,MarvelStage01ClassLocalScope*s,MarvelOriginalGlobalPoolRuntime*g,MarvelSourceNewGuidOwner*guid)
 {
     MarvelStage01JointRoomScope*o=u;
@@ -24,7 +47,7 @@ static bool dynamic_prepare(void*u,MarvelStage01ClassLocalScope*s,MarvelOriginal
     bool ok=o->complete_authored?marvel_stage01_actor_particle_sources_prepare(&o->particle_sources,&o->dumpsters,&o->cube_sparks,
        s,g,guid,s->common->common.particles,o->extra_animations,o->actor,o->project,o->cube_actor,o->cube_project,o->camera.boss.serial,o->asset_ctx,o->owns_asset):
        marvel_stage01_dumpster_scene_prepare(&o->dumpsters,s,g,guid,s->common->common.particles,o->actor,o->project,o->camera.boss.serial,o->asset_ctx,o->owns_asset);
-    if(!ok)return false;
+    if(!ok||(o->ordinary_enabled&&!ordinary_prepare(o,s,g,guid)))return false;
     o->dumpsters.progress=o->progress;o->dumpsters.pool.guest_progress=o->progress;return true;
 }
 static bool dynamic_verify(void*u,const MarvelStage01ClassLocalScope*s,size_t*members,size_t*links)
@@ -91,3 +114,23 @@ bool marvel_stage01_joint_room_complete_prepare(MarvelStage01JointRoomScope*o,co
     MarvelCookedBytes actor,MarvelCookedBytes project,MarvelCookedBytes ca,MarvelCookedBytes cp,MarvelRetainedAnimOwner*extra,
     void*assets,bool(*owns)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t))
 {return prepare_room(o,v,p,c,players,audio,files,r,serial,actor,project,ca,cp,extra,assets,owns,true);}
+
+static bool pickup_can(void*u,const MarvelStage01NonCharacterAnimatedEntry*e,const Animator*a,const AnimSet*s,uint32_t k,int32_t t,const char*msg)
+{
+    MarvelStage01JointRoomScope*o=u;
+    return o&&o->ordinary_enabled&&e&&e->pickup&&!e->spawner&&e->source==o->camera.boss.scope->proof->plan.catalog->objects+356&&
+      marvel_stage01_ordinary_fx_pickup_can(&o->ordinary_fx,e->pickup,e->input->allocation_generation,a,s,k,t,msg);
+}
+static bool pickup_deliver(void*u,MarvelStage01NonCharacterAnimatedEntry*e,const Animator*a,const AnimSet*s,uint32_t k,int32_t t,const char*msg)
+{
+    MarvelStage01JointRoomScope*o=u;
+    return o&&o->ordinary_enabled&&e&&e->pickup&&!e->spawner&&e->source==o->camera.boss.scope->proof->plan.catalog->objects+356&&
+      marvel_stage01_ordinary_fx_pickup_deliver(&o->ordinary_fx,e->pickup,e->input->allocation_generation,a,s,k,t,msg);
+}
+bool marvel_stage01_joint_room_enable_ordinary_fx(MarvelStage01JointRoomScope*o,MarvelCookedBytes actor)
+{
+    if(!o||!o->prepared||!o->complete_authored||o->ordinary_enabled||o->camera.boss.scope||!actor.data||!actor.size||
+       !o->extra_animations||!o->extra_animations->accepted_manifest)return false;
+    o->ordinary_actor=actor;o->ordinary_enabled=true;o->remaining.additional_animation_ctx=o;
+    o->remaining.additional_message_can=pickup_can;o->remaining.additional_message_deliver=pickup_deliver;return true;
+}
