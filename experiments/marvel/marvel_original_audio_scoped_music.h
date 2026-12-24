@@ -16,6 +16,8 @@ typedef struct {
      * close never tears down live source SFX or the physical endpoint. */
     bool (*owns_shared_native_audio)(void*,uint64_t,int channel);
     volatile uint32_t *diagnostic_stage,*pcm_diagnostic_stage;
+    MarvelOriginalPcmFileLease* (*borrow_actual_music_file)(void*,const MarvelOriginalPcmProof*);
+    bool (*owns_actual_music_file)(void*,const MarvelOriginalPcmFileLease*,const MarvelOriginalPcmProof*);
 } MarvelOriginalScopedMusicOps;
 typedef struct {
     const MarvelOriginalAudioCatalog *catalog;
@@ -30,6 +32,7 @@ typedef struct {
     TmnxAudioStats before;
     char requested_name[128];
     bool requested_loop; /* original _currentSongLoop, authored intrinsic timeline remains distinct */
+    int channel;
     bool active,diagnostic_boundary,shared_backend,diagnostic_paused;
 #ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
     bool source_release_pending,source_release_scheduled;
@@ -58,6 +61,8 @@ bool marvel_original_scoped_music_same_request(const MarvelOriginalScopedMusic*,
  * event retains actual native stream, not restart or dummy music timer.
  * This scoped diagnostic may render alongside title art but must not
  * qualify the production original mixer/room or accept the source EULA. */
+bool marvel_original_scoped_music_start_channel(MarvelOriginalScopedMusic*,const MarvelOriginalAudioCatalog*,
+    const MarvelOriginalAudioScalarMix*,const MarvelOriginalScopedMusicOps*,MarvelCookedBytes,bool loop,bool resume,int actual_channel);
 bool marvel_original_scoped_music_start(MarvelOriginalScopedMusic*,const MarvelOriginalAudioCatalog*,
     const MarvelOriginalAudioScalarMix*,const MarvelOriginalScopedMusicOps*,
     MarvelCookedBytes exact_music,bool loop,bool resume);

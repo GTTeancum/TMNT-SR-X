@@ -14,6 +14,10 @@ Work on the private branch `dot-b/marvel-re` only. Read the current [AGENTS.md](
 
 **First unverified gates:** actual native source current-camera raw room render, genuine Hero/room raw source frame and full combined 412 physical scope with the Hero, and production selected Story level lifetime / actual canonical controller or keyboard-as-gamepad user-driven selection and movement. The cloud emulator has no physical controller attached; no simulated license acceptance or fabricated roster. Do not label a scoped diagnostic as a game-ready level. Preserve the source-exact guards, owners and source callbacks; no placeholder stock TMNT behavior.
 
+## 22:30 ET update
+
+**Full original New York source Scene plus actual original Nova attachment now passes in Xemu**, in the same diagnostic Scene (not two separate records). Full412+Hero V4 actual all412 lifecycles, five original static and five actual dynamic members,100 Boss clone bodies, complete original417 reverse PostReset, final visibility422, and all5 source Nova pool members with one original SpawnObject/Reset/PostReset/Load/JustSpawned and Player.PostTick, attached at original Player0Spawn (272,744,0). Native record SHA256 `bf583f33238a34f27009f54c1c6f928f99afdd6d3a69aadbdd347df78619272e`. Actual 1503 pages free (~5.87MiB), no OOM/invalid. The source Hero is WaitPlayerInfo0/body disabled, actual empty participant manager; no selected hero, controls or product Story published. Next exact current native CollisionManager.Reset and raw source current-camera frame, then actual normal source global boot/Story/Intro and participant selection. Original CharacterSelect visual has passed, but actual legal consent and joined user/device are still absent. Source video art frame also passed; continuous original VideoContext playback is separate.
+
 ## Historical handoff (prior to the current verified results)
 
 The original handoff is preserved below for architecture, source evidence, and implementation context. Its old “current result”, source score, and consumed one-run permissions are historical and superseded by the dated status and current AGENTS.md.

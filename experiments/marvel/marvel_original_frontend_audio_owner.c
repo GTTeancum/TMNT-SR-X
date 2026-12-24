@@ -107,6 +107,37 @@ static const MarvelOriginalPcmResident* borrow_layer_sample(void*u,const MarvelO
 }
 static bool owns_layer_sample(void*u,const MarvelOriginalLayerPlan*p,const MarvelOriginalLayerRow*row,const MarvelOriginalPcmResident*r)
 {return r&&borrow_layer_sample(u,p,row)==r;}
+static bool release_music_files(MarvelOriginalFrontendAudio*a)
+{
+    if(!a)return false;
+    for(size_t i=0;i<a->music_file_count;i++)if(!marvel_original_pcm_file_lease_release(a->music_files+i))return false;
+    a->music_file_count=0;return true;
+}
+static bool load_music_files(MarvelOriginalFrontendAudio*a)
+{
+    const char*names[]={"MUS/Menus/MainMenu","MUS/Menus/HeroMapSelection","MUS/Menus/Cutscenes","MUS/Levels/01_NYC"};
+    for(size_t i=0;i<4;i++){
+        int32_t h;MarvelOriginalAudioEvent e;MarvelOriginalAudioPlan p;MarvelOriginalAudioVariant v;
+        if(!marvel_original_audio_find_event(a->catalog,(MarvelCookedBytes){(const uint8_t*)names[i],strlen(names[i])},true,&h)||h<=0||
+           !marvel_original_audio_event_by_handle(a->catalog,h,&e)||!marvel_original_audio_read_plan(a->catalog,&e,&p)||
+           p.loop_kind!=2||p.variants!=1||p.selection||p.automation||!marvel_original_audio_read_variant(a->catalog,&e,&p,0,&v)||
+           !marvel_original_pcm_file_lease_load(a->music_files+a->music_file_count,&v.pcm))goto fail;
+        ++a->music_file_count;
+    }
+    return true;
+fail:
+    release_music_files(a);return false;
+}
+static MarvelOriginalPcmFileLease*borrow_music(void*u,const MarvelOriginalPcmProof*p)
+{
+    MarvelOriginalFrontendAudio*a=u;if(!live(a)||!p)return NULL;
+    MarvelOriginalPcmFileLease*found=NULL;
+    for(size_t i=0;i<a->music_file_count;i++)if(marvel_original_pcm_file_lease_matches(a->music_files+i,p)){
+        if(found)return NULL;found=a->music_files+i;}
+    return found;
+}
+static bool owns_music_file(void*u,const MarvelOriginalPcmFileLease*l,const MarvelOriginalPcmProof*p)
+{return l&&borrow_music(u,p)==l;}
 bool marvel_original_frontend_audio_prepare(MarvelOriginalFrontendAudio*a,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
     const MarvelOriginalLayerCatalog*l,const MarvelOriginalVoiceCurves*v,MarvelCookedBytes menu,const MarvelOriginalFrontendAudioOps*o)
 {
@@ -117,9 +148,11 @@ bool marvel_original_frontend_audio_prepare(MarvelOriginalFrontendAudio*a,const 
     MarvelCookedBootMenuSettings settings;if(!marvel_cooked_boot_menu_settings(menu,&settings)||!settings.press_any_button_music.size||!settings.press_any_button_sound.size)return false;
     memset(a,0,sizeof *a);a->catalog=c;a->mix=m;a->layers=l;a->curves=v;a->ops=o;a->menu_source=menu;a->menu=settings;
     if(!marvel_original_audio_smart_random_prepare(&a->title_random,l,settings.press_any_button_sound)||!load_layer_samples(a))return false;
-    if(ndspInit()!=0){release_layer_samples(a);return false;}
+    if(!load_music_files(a)){release_layer_samples(a);return false;}
+    if(ndspInit()!=0){release_music_files(a);release_layer_samples(a);return false;}
     a->backend=true;a->voice_mask=1u<<2;
-    a->music_ops=(MarvelOriginalScopedMusicOps){.ctx=a,.observed_original_play_music=observed_music,.read_actual_source_volumes=volumes,.owns_shared_native_audio=backend};
+    a->music_ops=(MarvelOriginalScopedMusicOps){.ctx=a,.observed_original_play_music=observed_music,.read_actual_source_volumes=volumes,.owns_shared_native_audio=backend,
+        .borrow_actual_music_file=borrow_music,.owns_actual_music_file=owns_music_file};
     a->layer_ops=(MarvelOriginalLayerOps){.ctx=a,.observed_actual_source_play=observed_layer,.read_actual_source_volumes=volumes,.choose_actual_smart_random=choose,.claim_voice=claim,.owns_voice=backend,.release_voice=release,.borrow_source_sample=borrow_layer_sample,.owns_source_sample=owns_layer_sample};
     a->sfx_ops=(MarvelOriginalScopedSfxOps){.ctx=a,.observed_actual_play_sound=observed_sfx,.before_source_start=before,.after_source_start=after,.read_actual_source_volumes=volumes,.claim_voice=claim,.owns_voice=backend,.release_voice=release};
     a->prepared=true;return live(a)||fail(a);
@@ -129,14 +162,43 @@ static bool pending(MarvelOriginalFrontendAudio*a,MarvelCookedBytes name,bool mu
     if(!live(a)||a->pending_live||!name.data||!name.size)return false;
     a->pending=name;a->pending_music=music;a->pending_loop=loop;a->pending_resume=resume;a->pending_player=player;a->pending_live=true;return true;
 }
+static bool music_close(MarvelOriginalFrontendAudio*a,MarvelOriginalScopedMusic*s)
+{
+    if(!s)return true;int channel=s->channel;
+    if(!s->active||!marvel_original_scoped_music_close(s))return false;
+    if(channel>2)release(a,a->catalog->generation,channel);
+    return !a->failed;
+}
 static bool music_play(MarvelOriginalFrontendAudio*a,MarvelCookedBytes name,bool loop,bool resume)
 {
-    if(!a||!a->pending_live||!a->pending_music||a->music_stop_context)return false;
-    /* Original AudioManager.PlayMusic same name+allowResume returns;
-     * logical replacement calls StopMusic(.2) before new source event. */
-    if(a->music.active&&(!resume||!marvel_original_scoped_music_same_request(&a->music,name)))
-      if(!a->ops->qualify_music_replacement(a->ops->ctx,&a->music.event,name,.2f))return false;
-    return marvel_original_scoped_music_start(&a->music,a->catalog,a->mix,&a->music_ops,name,loop,resume);
+    if(!a||!a->pending_live||!a->pending_music)return false;
+    MarvelOriginalScopedMusic*old=a->current_music;
+    if(old&&resume&&marvel_original_scoped_music_same_request(old,name))
+        return marvel_original_scoped_music_start_channel(old,a->catalog,a->mix,&a->music_ops,name,loop,resume,old->channel);
+    /* Source PlayMusic stops old logical current song before new start.
+     * Preserve native physical old release queue at its original address,
+     * and allocate second stable voice only while old release remains. */
+    if(old){
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+        uint64_t context=0;
+        if(a->retiring_music||!old->active||!a->ops->qualify_music_replacement(a->ops->ctx,&old->event,name,.2f)||
+           !a->ops->reached_music_replacement||!a->ops->reached_music_release_update||
+           !a->ops->reached_music_replacement(a->ops->ctx,&old->event,&old->plan,name,.2f,&context)||!context||
+           !marvel_original_scoped_music_release_request(old))return false;
+        a->retiring_music=old;a->current_music=NULL;a->music_stop_context=context;
+#else
+        return false;
+#endif
+    }
+    MarvelOriginalScopedMusic*next=!a->music.active?&a->music:(!a->music_alt.active?&a->music_alt:NULL);
+    if(!next||next==a->retiring_music)return false;
+    int channel=2;
+    if(a->retiring_music&&a->retiring_music->channel==2&&!claim(a,a->catalog->generation,&channel))return false;
+    if(!marvel_original_scoped_music_start_channel(next,a->catalog,a->mix,&a->music_ops,name,loop,resume,channel)){
+        if(channel>2&&!ndspChnIsPlaying(channel)&&!marvel_original_pcm_source_live(&next->stream))release(a,a->catalog->generation,channel);
+        return false;
+    }
+    a->current_music=next;return true;
 }
 static bool retire_slot(MarvelOriginalFrontendSoundSlot*x)
 {
@@ -211,10 +273,12 @@ bool marvel_original_frontend_audio_sound_playing(MarvelOriginalFrontendAudio*a,
 bool marvel_original_frontend_audio_music_playing(MarvelOriginalFrontendAudio*a,bool*out)
 {
     if(!live(a)||!out)return false;
-    if(!a->music.active||a->music_stop_context){*out=false;return true;}
-    MarvelOriginalScopedMusicRecord r; if(!marvel_original_scoped_music_query(&a->music,&r))return false;
+    if(!a->current_music){*out=false;return true;}
+    MarvelOriginalScopedMusicRecord r; if(!marvel_original_scoped_music_query(a->current_music,&r))return false;
     *out=r.actual_native_playing;return true;
 }
+const MarvelOriginalScopedMusic*marvel_original_frontend_audio_current_music(const MarvelOriginalFrontendAudio*a)
+{return live(a)?a->current_music:NULL;}
 bool marvel_original_frontend_audio_logo_play(MarvelOriginalFrontendAudio*a,const MarvelOriginalLogoOrder*order,uint64_t ctx,const char*name,int32_t player)
 {
     int32_t source,handle;
@@ -254,15 +318,15 @@ bool marvel_original_frontend_audio_logo_stop(MarvelOriginalFrontendAudio*a,cons
 bool marvel_original_frontend_audio_cinematic_stop_music(MarvelOriginalFrontendAudio*a,uint64_t ctx,float fade)
 {
     if(!live(a)||!ctx||!isfinite(fade)||fade<0||!a->ops->reached_music_stop||
-       !a->ops->reached_music_stop(a->ops->ctx,ctx,a->music.active&&!a->music_stop_context?&a->music.event:NULL,a->music.active&&!a->music_stop_context?&a->music.plan:NULL,fade))return fail(a);
-    if(!a->music.active||a->music_stop_context)return true; /* original logical current song null */
-    if(!a->ops->reached_music_release_update||!marvel_original_scoped_music_release_request(&a->music))return fail(a);
-    a->music_stop_context=ctx;return true;
+       !a->ops->reached_music_stop(a->ops->ctx,ctx,a->current_music?&a->current_music->event:NULL,a->current_music?&a->current_music->plan:NULL,fade))return fail(a);
+    if(!a->current_music)return true; /* original logical current song null */
+    if(a->retiring_music||!a->ops->reached_music_release_update||!marvel_original_scoped_music_release_request(a->current_music))return fail(a);
+    a->retiring_music=a->current_music;a->current_music=NULL;a->music_stop_context=ctx;return true;
 }
 bool marvel_original_frontend_audio_pending_music_context(const MarvelOriginalFrontendAudio*a,uint64_t*ctx,bool*pending)
 {
     if(!live(a)||!ctx||!pending)return false;
-    *pending=a->music.active&&a->music.source_release_pending;*ctx=*pending?a->music_stop_context:0;
+    *pending=a->retiring_music&&a->retiring_music->active&&a->retiring_music->source_release_pending;*ctx=*pending?a->music_stop_context:0;
     return !*pending||*ctx!=0;
 }
 bool marvel_original_frontend_audio_music_release_update(MarvelOriginalFrontendAudio*a,uint64_t ctx,uint64_t clock)
@@ -270,7 +334,7 @@ bool marvel_original_frontend_audio_music_release_update(MarvelOriginalFrontendA
     uint64_t origin;bool pending;
     return (live(a)&&ctx&&marvel_original_frontend_audio_pending_music_context(a,&origin,&pending)&&pending&&ctx==origin&&
        a->ops->reached_music_release_update&&a->ops->reached_music_release_update(a->ops->ctx,ctx,clock)&&
-       marvel_original_scoped_music_release_update(&a->music,clock))||fail(a);
+       marvel_original_scoped_music_release_update(a->retiring_music,clock))||fail(a);
 }
 #endif
 #ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
@@ -319,14 +383,21 @@ bool marvel_original_frontend_audio_index_playing(MarvelOriginalFrontendAudio*a,
 bool marvel_original_frontend_audio_tick(MarvelOriginalFrontendAudio*a,MarvelOriginalFrontendAudioRecord*r)
 {
     if(!live(a)||!r||a->pending_live)return false;memset(r,0,sizeof *r);r->scalar_only=true;
-    if(a->music.active){if(!marvel_original_scoped_music_tick(&a->music)||!marvel_original_scoped_music_query(&a->music,&r->music))return fail(a);
-      r->music_live=r->music.actual_native_playing&&!a->music_stop_context;r->completed_music_frames=r->music.completed_source_frames;
-#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
-      if(a->music_stop_context&&r->music.source_release_completed){
-          if(!marvel_original_scoped_music_close(&a->music))return fail(a);a->music_stop_context=0;
-      }
-#endif
+    if(a->current_music){
+        if(!marvel_original_scoped_music_tick(a->current_music)||!marvel_original_scoped_music_query(a->current_music,&r->music))return fail(a);
+        r->music_live=r->music.actual_native_playing;r->completed_music_frames=r->music.completed_source_frames;
     }
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+    if(a->retiring_music){
+        if(!a->music_stop_context||a->retiring_music==a->current_music||!marvel_original_scoped_music_tick(a->retiring_music)||
+           !marvel_original_scoped_music_query(a->retiring_music,&r->retiring_music))return fail(a);
+        r->retiring_music_live=r->retiring_music.actual_native_playing;
+        if(r->retiring_music.source_release_completed){
+            if(!music_close(a,a->retiring_music))return fail(a);
+            a->retiring_music=NULL;a->music_stop_context=0;
+        }
+    }
+#endif
     for(size_t i=0;i<MARVEL_FRONTEND_AUDIO_SLOTS;i++){MarvelOriginalFrontendSoundSlot*x=a->sounds+i;if(!x->handle)continue;
       bool playing;if(!marvel_original_frontend_audio_index_playing(a,x->handle,&playing))return fail(a);
       if(playing){r->live_sound_events++;r->live_sfx_voices+=x->layer?x->layer->count:1;}
@@ -347,6 +418,7 @@ bool marvel_original_frontend_audio_retire(MarvelOriginalFrontendAudio*a)
 {
     if(!a||!a->backend||a->pending_live||!a->catalog||!a->ops->owns_native_endpoint(a->ops->ctx,a->catalog->generation))return false;
     for(size_t i=0;i<MARVEL_FRONTEND_AUDIO_SLOTS;i++)if(!retire_slot(a->sounds+i))return false;
-    if(!marvel_original_scoped_music_close(&a->music)||a->voice_mask!=(1u<<2))return false;
+    if((a->music.active&&!music_close(a,&a->music))||(a->music_alt.active&&!music_close(a,&a->music_alt))||
+       a->voice_mask!=(1u<<2)||!release_music_files(a))return false;
     ndspExit();if(!release_layer_samples(a))return false;memset(a,0,sizeof *a);return true;
 }
