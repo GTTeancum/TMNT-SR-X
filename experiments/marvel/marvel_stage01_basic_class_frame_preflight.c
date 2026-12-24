@@ -352,7 +352,7 @@ static bool begin_reset(void*u,MarvelStage01ClassAdmissionProof*p)
 #if defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD) && defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD)
     if(s->in->joint&&s->in->joint->run_original_layer_visibility&&
        !marvel_level01_texture_reset_begin(&s->texture_reset,&s->local,s->in->visual,
-          s->in->joint->record_actual_texture_invalidation?s->in->joint->ctx:NULL,s->in->joint->record_actual_texture_invalidation))
+          s->in->joint->record_actual_texture_invalidation?(s->in->joint->collision_ctx?s->in->joint->collision_ctx:s->in->joint->ctx):NULL,s->in->joint->record_actual_texture_invalidation))
         return trouble(s,"actual static Texture begin reverse source Reset");
 #endif
     return true;}
@@ -554,6 +554,8 @@ static bool prepare(Scope*s)
            (j->prepare_actual_dynamic&&(!j->verify_actual_dynamic||!j->read_actual_dynamic_guid||(!j->lifecycle_only&&!j->prepare_actual_full_draw)))||
            (j->prepare_actual_full_draw&&(j->lifecycle_only||!j->run_original_layer_visibility||!j->draw_actual_camera_world||!j->collect_actual_extra_draw))||
            (!j->prepare_actual_dynamic&&(j->verify_actual_dynamic||j->read_actual_dynamic_guid||j->animation_can))||
+           (!!j->prepare_actual_collision!=!!j->finish_actual_collision)||
+           (j->prepare_actual_collision&&(!j->collision_ctx||!j->run_original_layer_visibility||!j->record_actual_texture_invalidation))||
            (j->run_original_layer_visibility&&(!j->post_reset_actual_classes||!j->owns_original_full_post_reset||!j->read_actual_dynamic_particle))||
 #if !defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) || !defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD) || !defined(MARVEL_AUTHORED_TEXTURE_INIT_BUILD)
            j->run_original_layer_visibility||
@@ -652,6 +654,11 @@ static bool prepare(Scope*s)
     for(unsigned j=0;j<3;j++){const MarvelStage01TypedActor*a=c->objects+d->ordinal[j];if(!marvel_particle_fx_source_read(&a->common,a->accepted_tail,s->source_generation,d->source_owner,d->rows+j))return trouble(s,"source direct particle rows");}
     for(size_t j=0;j<c->object_count;j++)if(c->objects[j].type==MARVEL_COOKED_STAGE_SOUND_TRIGGER){MarvelStage01SoundTriggerSource sound={0};int32_t handle=-1;if(!marvel_stage01_sound_trigger_source(c,j,&sound)||!marvel_original_audio_find_event(i->audio,sound.sound,false,&handle)||handle<0)return trouble(s,"original SoundID class source");}
     s->sound=(MarvelStage01SoundOps){.ctx=s,.play_original_sound=sound_play};
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(i->joint&&i->joint->prepare_actual_collision&&
+       !i->joint->prepare_actual_collision(i->joint->collision_ctx,&s->local,&s->sound,&s->newspapers))
+        return trouble(s,"actual source CollisionManager logical owner");
+#endif
     s->extra=(MarvelStage01ClassBatchExtra){.ctx=s,.include_basic=true,.include_particle=true,.construct=construct,.owns_shell=shell,.owns_init_context=init_context,
        .original_init=init,.verify_init=verify_init,.original_reset=reset,.verify_reset=verify_reset,.begin_init=begin_init,.begin_reset=begin_reset,
 #ifdef MARVEL_AUTHORED_TEXTURE_INIT_BUILD
@@ -697,6 +704,9 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
         if(!marvel_level01_full_visibility(&s->local,i->visual,&s->batch,&s->texture_reset,&s->basic,&ops,&out->original_layer_visibility)){
             trouble(s,"original full GameObjectLayer.Reset final visibility");goto fail;
         }
+        if(i->joint->finish_actual_collision&&
+           !i->joint->finish_actual_collision(i->joint->collision_ctx,&s->local,&out->original_layer_visibility)){
+            trouble(s,"actual source CollisionManager.Reset after full layer visibility");goto fail;}
     }
 #endif
     if(!marvel_stage01_class_local_scope_restore_loading(&s->local))goto fail;

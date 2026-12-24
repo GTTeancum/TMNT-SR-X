@@ -1,5 +1,8 @@
 #include "marvel_stage01_room_owner.h"
+#include "marvel_stage01_native_scene_roles.h"
+#include "marvel_stage01_native_sound_trigger.h"
 #include "marvel_level01_admitted_camera.h"
+#include "marvel_stage01_product_level_format.h"
 #include <limits.h>
 #include <string.h>
 
@@ -11,7 +14,7 @@ static bool reject(MarvelStage01RoomOwner *p)
     if (p && p->phase != MARVEL_STAGE01_ROOM_RETIRING &&
         p->phase != MARVEL_STAGE01_ROOM_RETIRED) {
         p->failed = true;
-        p->phase = MARVEL_STAGE01_ROOM_FAILED;
+        if(p->phase!=MARVEL_STAGE01_ROOM_CLASS_PROOF)p->phase = MARVEL_STAGE01_ROOM_FAILED;
     }
     return false;
 }
@@ -60,7 +63,7 @@ static bool source_plan(const MarvelStage01RoomPlan *p)
         !p->stage_path || strcmp(p->stage_path,kStagePath) ||
         !p->admission->expected_rooms[0].stage_path ||
         strcmp(p->admission->expected_rooms[0].stage_path,kStagePath) ||
-        !p->independent_sheet_count || !p->joins || !p->join_count ||
+        !p->independent_sheet_count || !p->joins || p->join_count!=412 ||
         p->join_count>SCENE_MAX_OBJECTS ||
         !role_at(p->catalog,p->camera_source,MARVEL_COOKED_STAGE_BEATEMUP_CAMERA,NULL) ||
         !role_at(p->catalog,p->intro_block_source,MARVEL_COOKED_STAGE_CAMERA_BLOCK,"Camblock_Intro") ||
@@ -70,74 +73,19 @@ static bool source_plan(const MarvelStage01RoomPlan *p)
     return true;
 }
 
-/* Full table extent framing before any native Level dereference. This is
- * only structural; nested indices/strings, resource closure and original
- * class equivalence still require qualify_native_level() below. */
-static bool table_span(const uint8_t *b,size_t size,uint32_t off,uint32_t count,
-                       size_t stride,size_t align)
-{
-    if (off>size)
-        return false; /* even empty native pointer arithmetic stays bounded */
-    return marvel_room_exit_table_span(b,size,off,count,stride,align);
-}
+/* Actual product TLVL is the source-authenticated metadata dialect.
+ * Keep metadata_only=1 immutable; source-owned runtime providers are
+ * separately independently qualified before native materialization.
+ * Never interpret absent original sections as stock LvlSettings. */
 static bool level_spans(const void *bytes,size_t size)
 {
-    if (!bytes || size<sizeof(LvlHeader) ||
-        (uintptr_t)bytes % _Alignof(LvlHeader))
-        return false;
-    const LvlHeader *h=bytes;
-    const uint8_t *b=bytes;
-    if (h->magic!=LVL_MAGIC || h->version!=LVL_VERSION ||
-        h->roomCount!=1 || h->survivalOffset || h->howToPlayCount ||
-        h->survivalPortalCount || h->objectCount>INT_MAX ||
-        h->stringsOffset>size)
-        return false;
-#define TABLE(C,O,T) table_span(b,size,h->O,h->C,sizeof(T),_Alignof(T))
-    return table_span(b,size,h->settingsOffset,1,sizeof(LvlSettings),_Alignof(LvlSettings)) &&
-        TABLE(attackCount,attacksOffset,LvlAttack) &&
-        TABLE(objectCount,objectsOffset,LvlObject) &&
-        TABLE(enemyCount,enemiesOffset,LvlEnemy) &&
-        TABLE(camBlockCount,camBlocksOffset,LvlCamBlock) &&
-        TABLE(waveCount,wavesOffset,LvlWave) &&
-        TABLE(endBlockCount,endBlocksOffset,LvlWave) &&
-        TABLE(groupCount,groupsOffset,LvlGroup) &&
-        TABLE(groupMemberCount,groupMembersOffset,int32_t) &&
-        TABLE(playerClassCount,playerClassesOffset,LvlPlayerClass) &&
-        TABLE(poolCount,poolsOffset,LvlPool) &&
-        TABLE(spawnerCount,spawnersOffset,LvlSpawner) &&
-        TABLE(equipPairCount,equipPairsOffset,LvlEquipPair) &&
-        TABLE(projectileCount,projectilesOffset,LvlProjectile) &&
-        TABLE(breakableCount,breakablesOffset,LvlBreakable) &&
-        TABLE(trigger3DCount,trigger3DsOffset,LvlTrigger3D) &&
-        TABLE(fxCount,fxOffset,LvlFX) &&
-        TABLE(particleFXCount,particleFXOffset,LvlParticleFX) &&
-        TABLE(particleProjectCount,particleProjectsOffset,LvlParticleProject) &&
-        TABLE(emitterInstanceCount,emitterInstancesOffset,LvlEmitterInstance) &&
-        TABLE(emitterPatternCount,emitterPatternsOffset,LvlEmitterPattern) &&
-        TABLE(particleInstanceCount,particleInstancesOffset,LvlParticleInstance) &&
-        TABLE(particlePatternCount,particlePatternsOffset,LvlParticlePattern) &&
-        TABLE(basicAnimCount,basicAnimsOffset,LvlBasicAnim) &&
-        TABLE(cutsceneCount,cutscenesOffset,LvlCutscene) &&
-        TABLE(cutsceneCastCount,cutsceneCastsOffset,LvlCutsceneCast) &&
-        TABLE(cutsceneActionCount,cutsceneActionsOffset,LvlCutsceneAction) &&
-        TABLE(cutscenePlayerCount,cutscenePlayersOffset,LvlCutscenePlayer) &&
-        TABLE(bossCount,bossesOffset,LvlBoss) &&
-        TABLE(pickupCount,pickupsOffset,LvlPickup) &&
-        TABLE(cutsceneVOCount,cutsceneVOsOffset,LvlCutsceneVO) &&
-        TABLE(spawnCoordinatorCount,spawnCoordinatorsOffset,LvlSpawnCoordinator) &&
-        TABLE(hazardCount,hazardsOffset,LvlHazard) &&
-        TABLE(autoScrollCount,autoScrollsOffset,LvlAutoScroll) &&
-        TABLE(sequencerCount,sequencersOffset,LvlSequencer) &&
-        TABLE(arrangementCount,arrangementsOffset,LvlArrangement) &&
-        TABLE(vehicleSpawnerCount,vehicleSpawnersOffset,LvlVehicleSpawner) &&
-        TABLE(staticHazardCount,staticHazardsOffset,LvlStaticHazard) &&
-        TABLE(roomCount,roomsOffset,LvlRoom) &&
-        TABLE(roomExitCount,roomExitsOffset,LvlRoomExit) &&
-        TABLE(exoticCount,exoticsOffset,LvlExotic) &&
-        TABLE(textureCount,texturesOffset,LvlTexture) &&
-        TABLE(howToPlayCount,howToPlayOffset,LvlHowToPlaySequence) &&
-        TABLE(survivalPortalCount,survivalPortalsOffset,LvlSurvivalPortal);
-#undef TABLE
+    MarvelProductLevelView v;
+    if(!marvel_product_level_profile_parse(bytes,size,&v)||!v.header||!v.trailer||
+       v.trailer->metadata_only!=1)return false;
+    const LvlHeader*h=v.header;
+    return h->magic==LVL_MAGIC&&h->version==LVL_VERSION_MARVEL&&h->roomCount==1&&
+       !h->settingsOffset&&!h->survivalOffset&&!h->howToPlayCount&&!h->survivalPortalCount&&
+       h->objectCount==412&&!h->poolCount&&h->stringsOffset<=size;
 }
 static bool actor_join_plan(const MarvelStage01RoomPlan *p,
                             const void *bytes,size_t size)
@@ -148,7 +96,7 @@ static bool actor_join_plan(const MarvelStage01RoomPlan *p,
     const uint8_t *b=bytes;
     const LvlRoom *room=(const LvlRoom *)(b+h->roomsOffset);
     const LvlObject *rows=(const LvlObject *)(b+h->objectsOffset);
-    size_t placed=0,blocks=0,cameras=0,intro_blocks=0,intros=0,markers=0;
+    size_t placed=0,blocks=0,cameras=0,intro_blocks=0,intros=0,markers=0,spawns=0,paths=0,curves=0,entrances=0,sounds=0;
     while (placed<h->objectCount && !(rows[placed].flags&LVL_OBJ_POOLED)) ++placed;
     if (placed!=p->join_count || room->firstObject!=0 ||
         room->objectCount!=(int32_t)placed ||
@@ -200,6 +148,31 @@ static bool actor_join_plan(const MarvelStage01RoomPlan *p,
                 return false;
             if (j->source_ordinal==p->marker_source) ++markers;
         }
+        if (!a->is_texture && (a->type==MARVEL_COOKED_STAGE_PLAYER_SPAWN_POINT ||
+            a->type==MARVEL_COOKED_STAGE_ROOM_ENTRANCE || a->type==MARVEL_COOKED_STAGE_WAYPOINTS)) {
+            MarvelStage01PlacedRoleEmission expected;
+            if (!marvel_stage01_project_native_scene_role(p->catalog,j->source_ordinal,&expected) ||
+                j->native_kind!=expected.native_kind || row->kind!=expected.packed_kind ||
+                row->data!=expected.packed_data || strcmp(row->type,expected.carrier_type))
+                return false;
+            if (a->type==MARVEL_COOKED_STAGE_PLAYER_SPAWN_POINT) ++spawns;
+            else if (a->type==MARVEL_COOKED_STAGE_WAYPOINTS) ++paths;
+            else ++entrances;
+        }
+        if (!a->is_texture && a->type==MARVEL_COOKED_STAGE_CURVE) {
+            if (j->native_kind!=OBJ_MARVEL_CURVE_OBJECT || row->kind!=LVL_OBJ_OTHER ||
+                row->data!=-1 || strcmp(row->type,"CurveObject")) return false;
+            ++curves;
+        }
+        if (!a->is_texture && a->type==MARVEL_COOKED_STAGE_SOUND_TRIGGER) {
+            MarvelStage01SoundTriggerSource src;
+            if (!marvel_stage01_sound_trigger_source(p->catalog,j->source_ordinal,&src)||
+                j->native_kind!=OBJ_MARVEL_SOUND_TRIGGER||row->kind!=LVL_OBJ_OTHER||
+                row->data!=-1||strcmp(row->type,"SoundTrigger")||
+                row->box.x!=src.zone.x||row->box.y!=src.zone.y||row->box.w!=src.zone.w||
+                row->box.h!=src.zone.h)return false;
+            ++sounds;
+        }
         /* A packed role is not itself provenance; don't let an unmatching
          * authored type become one of these special factory classes. */
         if ((row->kind==LVL_OBJ_CAMERA) !=
@@ -215,7 +188,8 @@ static bool actor_join_plan(const MarvelStage01RoomPlan *p,
                     return false;
     }
     return blocks==16 && h->camBlockCount==16 && cameras==1 &&
-           intro_blocks==1 && intros==1 && markers==1;
+           intro_blocks==1 && intros==1 && markers==1 && spawns==4 && paths==1 &&
+           entrances==0 && curves==4 && sounds==3;
 }
 
 static bool same_selection(MarvelStage01RoomOwner *p,MarvelStage01SelectionVisit current)
@@ -290,6 +264,13 @@ static bool bytes_zero_slots(const MarvelStage01RoomStorage *s)
             s->identity_slots[i].owner_lifetime) return false;
     for (size_t i=0;i<s->node_capacity;++i)
         if (s->nodes[i].admitted || s->nodes[i].failed || s->nodes[i].scene) return false;
+    for (size_t i=0;i<s->role_capacity;++i)
+        if (s->roles[i].admitted || s->roles[i].failed || s->roles[i].scene) return false;
+    for (size_t i=0;i<s->curve_capacity;++i)
+        if (s->curves[i].admitted || s->curves[i].failed || s->curves[i].scene) return false;
+    for(size_t i=0;i<s->sound_trigger_capacity;++i)
+        if(s->sound_triggers[i].admitted||s->sound_triggers[i].scene||s->sound_triggers[i].failed)return false;
+    if(s->sound_scene->scene||s->sound_scene->failed)return false;
     return true;
 }
 static bool storage_disjoint(MarvelStage01RoomOwner *p,const MarvelStage01RoomPlan *plan,
@@ -301,10 +282,15 @@ static bool storage_disjoint(MarvelStage01RoomOwner *p,const MarvelStage01RoomPl
         {s->native_serial,sizeof *s->native_serial},{s->actor_serial,sizeof *s->actor_serial},
         {s->receipts,s->receipt_capacity*sizeof s->receipts[0]},
         {s->identity_slots,s->identity_capacity*sizeof s->identity_slots[0]},
-        {s->nodes,s->node_capacity*sizeof s->nodes[0]}
+        {s->nodes,s->node_capacity*sizeof s->nodes[0]},
+        {s->roles,s->role_capacity*sizeof s->roles[0]},
+        {s->curves,s->curve_capacity*sizeof s->curves[0]},
+        {s->curve_keys,s->curve_key_capacity*sizeof s->curve_keys[0]},
+        {s->sound_triggers,s->sound_trigger_capacity*sizeof s->sound_triggers[0]},
+        {s->sound_scene,sizeof *s->sound_scene}
     };
     const Span retained[]={
-        {s,sizeof *s},{plan,sizeof *plan},{ops,sizeof *ops},
+        {s,sizeof *s},{plan,sizeof *plan},{ops,sizeof *ops},{s->sound_ops,sizeof *s->sound_ops},
         {plan->admission,sizeof *plan->admission},{plan->package,sizeof *plan->package},
         {plan->original,sizeof *plan->original},{plan->catalog,sizeof *plan->catalog},
         {plan->joins,plan->join_count*sizeof plan->joins[0]},
@@ -333,8 +319,9 @@ bool marvel_stage01_room_owner_configure(MarvelStage01RoomOwner *p,
         p->membership.scene || !source_plan(plan) || !ops || !s ||
         !ops->read_stage_selection || !ops->read_original_launch_ready ||
         !ops->qualify_native_level || !ops->prepare_original_resources || !ops->qualify_native_actor ||
+        !ops->bind_original_actor_visual || !ops->finish_original_draw ||
         !ops->read_scene_identity || !ops->read_active_scene ||
-        !ops->prepare_typed_actors || !ops->reset_original_camera ||
+        !ops->prepare_typed_actors || !ops->verify_original_cinematics || !ops->init_original_cinematic_actor || !ops->reset_original_camera ||
         !ops->run_original_room_lifecycle || !ops->publish_original_room ||
         !ops->revoke_original_room ||
         !s->room_serial || !s->native_serial || !s->actor_serial ||
@@ -342,11 +329,18 @@ bool marvel_stage01_room_owner_configure(MarvelStage01RoomOwner *p,
         s->native_serial==s->actor_serial ||
         !s->receipts || s->receipt_capacity<plan->join_count ||
         s->receipt_capacity>SIZE_MAX/sizeof s->receipts[0] ||
-        !s->identity_slots || s->identity_capacity<plan->join_count ||
+        !s->identity_slots || s->identity_capacity<SCENE_MAX_OBJECTS ||
         s->identity_capacity>UINT32_MAX ||
         s->identity_capacity>SIZE_MAX/sizeof s->identity_slots[0] ||
         !s->nodes || !s->node_capacity ||
         s->node_capacity>SIZE_MAX/sizeof s->nodes[0] ||
+        !s->roles || s->role_capacity<5 || s->role_capacity>SIZE_MAX/sizeof s->roles[0] ||
+        !s->curves || s->curve_capacity<4 || s->curve_capacity>SIZE_MAX/sizeof s->curves[0] ||
+        !s->curve_keys || s->curve_capacity>SIZE_MAX/4 || s->curve_key_capacity<4*s->curve_capacity ||
+        s->curve_key_capacity>SIZE_MAX/sizeof s->curve_keys[0] ||
+        !s->sound_triggers||s->sound_trigger_capacity<3||s->sound_trigger_capacity>SIZE_MAX/sizeof s->sound_triggers[0]||
+        !s->sound_scene||!s->sound_ops||!s->sound_ops->ctx||!s->sound_ops->play_original_sound||
+        !s->sound_ops->body_lifecycle||
         !storage_disjoint(p,plan,ops,s) || !bytes_zero_slots(s))
         return false;
     p->plan=plan;
@@ -390,11 +384,51 @@ static bool select_keys(void *opaque,const char *chosen,bool story,char *base,si
     p->phase=MARVEL_STAGE01_ROOM_LEVEL_KEY;
     return true;
 }
+/* Distinct product admission, same authorized exact writer lease. The
+ * generic stock Level helper intentionally rejects this dialect. Keep
+ * its ordinary TMNT callers and LVL_VERSION guard unchanged. */
+static bool product_admit_decoded(MarvelProductLevelLaunch*l,const char*path,const void*bytes,size_t size)
+{
+    if(!l||l->phase!=MARVEL_PRODUCT_LEVEL_KEY)return false;
+    l->phase=MARVEL_PRODUCT_LEVEL_CHECKING;
+    MarvelLevelStageAdmission*a=l->admission;
+    if(!a||a->admitted||a->admitted_size||a->expected_room_count!=1||!a->expected_rooms||
+       a->native_room_limit<1||!path||!a->expected_level.selected_path||
+       strcmp(path,a->expected_level.selected_path)||!a->expected_level.decoded||size!=a->expected_level.decoded_size||
+       !marvel_level_stage_attempt_storage_isolated(a,path,bytes,size)||!level_spans(bytes,size)||
+       memcmp(bytes,a->expected_level.decoded,size))return false;
+    const LvlHeader*h=bytes;
+    if(h->roomExitCount||h->poolCount)return false;
+    const LvlRoom*room=(const LvlRoom*)((const uint8_t*)h+h->roomsOffset);
+    const MarvelExpectedStageLease*expected=a->expected_rooms;
+    if(!expected->stage_path||!expected->bytes||!expected->size||!memchr(room->stagePath,0,sizeof room->stagePath)||
+       strcmp(room->stagePath,expected->stage_path))return false;
+    a->admitted=bytes;a->admitted_size=size;l->phase=MARVEL_PRODUCT_LEVEL_DECODED;return true;
+}
+static bool product_stage_match(const MarvelLevelStageAdmission*a,const void*actual,size_t extent,unsigned room,
+    const char*path,const void*stage,size_t size)
+{
+    if(!a||!a->admitted||a->admitted!=actual||a->admitted_size!=extent||a->expected_room_count!=1||room||
+       !a->expected_rooms||!stage||!size||!level_spans(actual,extent))return false;
+    const LvlHeader*h=actual;
+    const LvlRoom*r=(const LvlRoom*)((const uint8_t*)h+h->roomsOffset);
+    const MarvelExpectedStageLease*expected=a->expected_rooms;
+    return path==r->stagePath&&memchr(r->stagePath,0,sizeof r->stagePath)&&expected->stage_path&&
+       !strcmp(path,expected->stage_path)&&expected->bytes&&expected->size==size&&!memcmp(stage,expected->bytes,size);
+}
+static bool product_admit_stage(MarvelProductLevelLaunch*l,const void*actual,size_t extent,unsigned room,
+    const char*path,const void*stage,size_t size)
+{
+    if(!l||l->phase!=MARVEL_PRODUCT_LEVEL_DECODED)return false;
+    if(room!=l->rooms_seen||!product_stage_match(l->admission,actual,extent,room,path,stage,size)){
+       l->phase=MARVEL_PRODUCT_LEVEL_CHECKING;return false;}
+    ++l->rooms_seen;return true;
+}
 bool marvel_stage01_room_admit_level(void *opaque,const char *path,const void *bytes,size_t size)
 {
     MarvelStage01RoomOwner *p=opaque;
     if (!p || p->phase!=MARVEL_STAGE01_ROOM_LEVEL_KEY ||
-        !marvel_product_level_admit_decoded(&p->launch,path,bytes,size) ||
+        !product_admit_decoded(&p->launch,path,bytes,size) ||
         !actor_join_plan(p->plan,bytes,size) ||
         !p->ops->qualify_native_level(p->ops->ctx,p,bytes,size))
         return reject(p);
@@ -406,10 +440,10 @@ static bool admit_stage(void *opaque,const void *level,size_t level_size,unsigne
 {
     MarvelStage01RoomOwner *p=opaque;
     if (!p || p->phase!=MARVEL_STAGE01_ROOM_LEVEL_DECODED || room ||
-        !marvel_product_level_admit_stage(&p->launch,level,level_size,room,path,stage,stage_size))
+        !product_admit_stage(&p->launch,level,level_size,room,path,stage,stage_size))
         return reject(p);
-    const MarvelStage01PreparseTerrainGate gate={p->plan->admission,p->plan->original};
-    if (!marvel_stage01_preparse_terrain_gate((void *)&gate,level,level_size,room,path,stage,stage_size))
+    MarvelTstgAdoptedTerrain verified;
+    if(!marvel_stage01_tstg_preflight_matched_terrain(p->plan->original,stage,stage_size,&verified))
         return reject(p);
     p->phase=MARVEL_STAGE01_ROOM_STAGE_ADMITTED;
     return true;
@@ -422,7 +456,7 @@ static bool prepare_room(void *opaque,const void *level,size_t level_size,unsign
     if (!p || p->phase!=MARVEL_STAGE01_ROOM_STAGE_ADMITTED || room ||
         !stage || !scene || !scene->map || scene->objectCount || scene->started ||
         p->scene || p->stage || *p->storage.room_serial==UINT64_MAX ||
-        !marvel_level_stage_admit_room(p->plan->admission,level,level_size,room,
+        !product_stage_match(p->plan->admission,level,level_size,room,
                                       path,stage->blob,stage_extent) ||
         !marvel_stage01_prepare_live_room(p->plan->original,room,path,stage,stage_extent,
             scene,scene->map,p->plan->independent_sheet_count,&p->prepared))
@@ -498,6 +532,32 @@ static bool construct_actor(void *opaque,void *level,unsigned room,unsigned inde
         *out=&node->obj;
         return true;
     }
+    if (!a->is_texture && (a->type==MARVEL_COOKED_STAGE_PLAYER_SPAWN_POINT ||
+        a->type==MARVEL_COOKED_STAGE_ROOM_ENTRANCE || a->type==MARVEL_COOKED_STAGE_WAYPOINTS)) {
+        if (p->role_count>=p->storage.role_capacity) return reject(p);
+        MarvelStage01NativeSceneRole *role=p->storage.roles+p->role_count;
+        if (!marvel_stage01_native_scene_role_admit(role,scene,p->plan->catalog,j->source_ordinal,raw))
+            return reject(p);
+        ++p->role_count;
+        *out=&role->obj;
+        return true;
+    }
+    if (!a->is_texture && a->type==MARVEL_COOKED_STAGE_CURVE) {
+        if (p->curve_count>=p->storage.curve_capacity) return reject(p);
+        MarvelStage01NativeCurve *curve=p->storage.curves+p->curve_count;
+        if (!marvel_stage01_native_curve_admit(curve,scene,p->plan->catalog,j->source_ordinal,raw,
+             p->storage.curve_keys+4*p->curve_count,4)) return reject(p);
+        ++p->curve_count;
+        *out=&curve->obj;
+        return true;
+    }
+    if (!a->is_texture && a->type==MARVEL_COOKED_STAGE_SOUND_TRIGGER) {
+        if(p->sound_trigger_count>=p->storage.sound_trigger_capacity)return reject(p);
+        MarvelStage01NativeSoundTrigger *t=p->storage.sound_triggers+p->sound_trigger_count;
+        if(!marvel_stage01_native_sound_trigger_admit(t,scene,p->plan->catalog,j->source_ordinal,raw,
+                                                      p->storage.sound_ops))return reject(p);
+        ++p->sound_trigger_count;*out=&t->obj;return true;
+    }
     if (!p->ops->construct_original_actor ||
         !p->ops->construct_original_actor(p->ops->ctx,p,j,a,raw,out) || !*out)
         return reject(p);
@@ -506,7 +566,7 @@ static bool construct_actor(void *opaque,void *level,unsigned room,unsigned inde
 static bool record_actor(MarvelStage01RoomOwner *p,const MarvelStage01ActorJoin *j,
                          const LvlObject *row,SceneObject *actual)
 {
-    if (!j || !actual || !actual->initialized || actual->pooled || actual->transient ||
+    if (!j || !actual || actual->initialized || actual->pooled || actual->transient ||
         actual->kind!=j->native_kind ||
         p->storage.receipts[j->emitted_index].actor_id)
         return reject(p);
@@ -521,6 +581,25 @@ static bool record_actor(MarvelStage01RoomOwner *p,const MarvelStage01ActorJoin 
             node->native_row!=row ||
             !marvel_stage01_native_cutscene_node_member(node,p->scene,&p->identities,id))
             return reject(p);
+    } else if (!a->is_texture && (a->type==MARVEL_COOKED_STAGE_PLAYER_SPAWN_POINT ||
+        a->type==MARVEL_COOKED_STAGE_ROOM_ENTRANCE || a->type==MARVEL_COOKED_STAGE_WAYPOINTS)) {
+        MarvelStage01NativeSceneRole *role=NULL;
+        for(size_t i=0;i<p->role_count;++i)
+            if (&p->storage.roles[i].obj==actual) role=p->storage.roles+i;
+        if (!role || role->source_ordinal!=j->source_ordinal || role->native_row!=row ||
+            !marvel_stage01_native_scene_role_member(role,p->scene,&p->identities,id)) return reject(p);
+    } else if (!a->is_texture && a->type==MARVEL_COOKED_STAGE_CURVE) {
+        MarvelStage01NativeCurve *curve=NULL;
+        for(size_t i=0;i<p->curve_count;++i)
+            if (&p->storage.curves[i].obj==actual) curve=p->storage.curves+i;
+        if (!curve || curve->source_ordinal!=j->source_ordinal || curve->native_row!=row ||
+            !marvel_stage01_native_curve_member(curve,p->scene,&p->identities,id)) return reject(p);
+    } else if (!a->is_texture && a->type==MARVEL_COOKED_STAGE_SOUND_TRIGGER) {
+        MarvelStage01NativeSoundTrigger *t=NULL;
+        for(size_t i=0;i<p->sound_trigger_count;++i)
+            if(&p->storage.sound_triggers[i].obj==actual)t=p->storage.sound_triggers+i;
+        if(!t||t->source.source_ordinal!=j->source_ordinal||t->native_row!=row||
+           !marvel_stage01_native_sound_trigger_member(t,p->scene,&p->identities,id))return reject(p);
     } else if (!p->ops->qualify_native_actor(p->ops->ctx,p,j,a,actual)) {
         return reject(p);
     }
@@ -529,6 +608,7 @@ static bool record_actor(MarvelStage01RoomOwner *p,const MarvelStage01ActorJoin 
         return reject(p);
     p->storage.receipts[j->emitted_index]=(MarvelStage01ActorReceipt){id,row};
     ++p->receipt_count;
+    if(!p->ops->bind_original_actor_visual(p->ops->ctx,p,j->emitted_index,row,actual))return reject(p);
     if (j->source_ordinal==p->plan->intro_block_source)
         p->intro_block_id=id;
     if (j->source_ordinal==p->plan->intro_source) {
@@ -543,6 +623,17 @@ static bool record_actor(MarvelStage01RoomOwner *p,const MarvelStage01ActorJoin 
     }
     return true;
 }
+bool marvel_stage01_room_verify_actor_join(void *opaque,const Scene *scene,size_t emitted,
+    const LvlObject *row,const SceneObject *actor)
+{
+    MarvelStage01RoomOwner *p=opaque;SceneObject *current=NULL;
+    if(!p||p->failed||p->scene!=scene||!scene||!row||!actor||emitted>=p->plan->join_count||
+       emitted>=p->storage.receipt_capacity||
+       p->phase<MARVEL_STAGE01_ROOM_STAGED||p->phase>MARVEL_STAGE01_ROOM_PUBLISHED)return false;
+    const MarvelStage01ActorReceipt *r=p->storage.receipts+emitted;
+    return r->admitted_row==row&&r->actor_id&&native_member(p,r->actor_id,&current)&&
+        current==actor&&actor->kind==p->plan->joins[emitted].native_kind;
+}
 static bool camera_reset(void *opaque,CameraObject *camera,Scene *scene)
 {
     MarvelStage01RoomOwner *p=opaque;
@@ -554,20 +645,31 @@ static bool camera_reset(void *opaque,CameraObject *camera,Scene *scene)
         return reject(p);
     return true;
 }
+static bool camera_shell(const Scene*s,const CameraObject*c)
+{
+    if(!s||!c||c->obj.kind!=OBJ_CAMERA||c->obj.initialized||c->obj.index<0||
+       c->obj.index>=s->objectCount||s->objects[c->obj.index]!=&c->obj)return false;
+    size_t count=0;
+    for(int i=0;i<s->objectCount;++i)if(s->objects[i]&&s->objects[i]->kind==OBJ_CAMERA)++count;
+    return count==1;
+}
 static bool admit_camera(void *opaque,void *level,unsigned room,unsigned index,
                          const void *raw,Scene *scene,CameraObject *camera)
 {
     MarvelStage01RoomOwner *p=opaque;
     const MarvelStage01ActorJoin *j=factory_row(p,level,room,index,raw,scene);
-    if (!j || j->source_ordinal!=p->plan->camera_source || !camera || p->camera ||
-        !marvel_level01_admitted_camera(scene,&camera->obj) ||
-        !record_actor(p,j,raw,&camera->obj))
+    if (!j || j->source_ordinal!=p->plan->camera_source || p->camera ||
+        !camera_shell(scene,camera)||!record_actor(p,j,raw,&camera->obj))
         return reject(p);
-    p->camera=camera;
-    p->camera_id=p->storage.receipts[index].actor_id;
-    if (!cameraObjectBindProductReset(camera,scene,camera_reset,p))
-        return reject(p);
+    p->camera=camera;p->camera_id=p->storage.receipts[index].actor_id;
     return true;
+}
+bool marvel_stage01_room_bind_original_camera_reset(MarvelStage01RoomOwner *p,CameraObject *camera)
+{
+    SceneObject *actual=NULL;
+    return (p&&p->phase==MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED&&!p->failed&&source_active(p)&&
+       camera&&camera==p->camera&&camera->obj.initialized&&native_member(p,p->camera_id,&actual)&&actual==&camera->obj&&
+       cameraObjectBindProductReset(camera,p->scene,camera_reset,p))||reject(p);
 }
 static bool admit_actor(void *opaque,void *level,unsigned room,unsigned index,
                         const void *raw,Scene *scene,SceneObject *actor)
@@ -594,33 +696,77 @@ static bool prepare_actors(void *opaque,void *level,Scene *scene,unsigned room_c
     MarvelStage01RoomOwner *p=opaque;
     if (!p || p->phase!=MARVEL_STAGE01_ROOM_STAGED || room_count!=1 ||
         p->native_level!=level || p->scene!=scene || !all_live(p) || !p->camera_id ||
-        !p->intro_block_id || !p->intro_id || !p->intro ||
+        !p->intro_block_id || !p->intro_id || !p->intro || p->role_count!=5 || p->curve_count!=4 || p->sound_trigger_count!=3 ||
         !intro_marker_member(p) || !p->ops->read_scene_identity(p->ops->ctx,p,&p->scene_id) ||
         !p->scene_id)
         return reject(p);
-    p->phase=MARVEL_STAGE01_ROOM_FACTORY_BOUND;
-    if (!p->ops->prepare_typed_actors(p->ops->ctx,p,&p->intro_driver) ||
-        p->intro_driver.scene!=p->scene || p->intro_driver.controller!=p->intro ||
-        p->intro_driver.ids!=&p->identities ||
-        p->intro_driver.scene_id!=p->scene_id ||
-        p->intro_driver.controller_id!=p->intro_id || p->intro_driver.marker_id!=p->marker_id ||
-        !all_live(p) || !intro_marker_member(p) ||
-        !marvel_stage01_native_intro_bind(&p->intro_driver))
+    /* Real original SoundTrigger body owner provides source CollisionManager
+       contact; never install the older extra productContactPhase shortcut. */
+    if(!p->storage.sound_ops->body_lifecycle||scene->productContactPhase||scene->productContactCtx)
         return reject(p);
+    if(!p->ops->finish_original_draw(p->ops->ctx,p)||!all_live(p))return reject(p);
+    p->phase=MARVEL_STAGE01_ROOM_FACTORY_BOUND;
+    if(!p->ops->prepare_typed_actors(p->ops->ctx,p)||!all_live(p)||!intro_marker_member(p)||
+       !p->ops->verify_original_cinematics(p->ops->ctx,p,false))return reject(p);
+    for(size_t i=0;i<p->receipt_count;++i){
+        SceneObject *body=NULL;
+        if(!native_member(p,p->storage.receipts[i].actor_id,&body)||!body||body->initialized)return reject(p);
+        if(body->kind==OBJ_CUTSCENE){
+            const CutscenePlayer *cp=(const CutscenePlayer*)body;
+            if(!cp->sourceClassShell||cp->sourceClassInitAttempted||cp->authoredDriver||
+               cp->authoredResolveCount||cp->authoredResetCount||cp->authoredDriverFailed)return reject(p);
+        }
+    }
+    return true;
+}
+bool marvel_stage01_room_init_static_role(MarvelStage01RoomOwner *p,MarvelSceneIdentity id,
+    bool (*base)(void *,MarvelStage01NativeSceneRole *),void *ctx)
+{
+    SceneObject *actual=NULL;
+    if (!p || p->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED || !source_active(p) ||
+        !native_member(p,id,&actual)) return reject(p);
+    for(size_t i=0;i<p->role_count;++i) {
+        MarvelStage01NativeSceneRole *role=p->storage.roles+i;
+        if (&role->obj!=actual) continue;
+        if (!marvel_stage01_native_scene_role_member(role,p->scene,&p->identities,id) ||
+            !marvel_stage01_native_scene_role_init(role,p->scene,base,ctx)) return reject(p);
+        if (role->role==MARVEL_STAGE01_ROLE_WAYPOINT &&
+            !marvel_stage01_native_waypoint_matches_camera(role,p->scene->camera)) return reject(p);
+        return true;
+    }
+    return reject(p);
+}
+bool marvel_stage01_room_init_sound_trigger(MarvelStage01RoomOwner *p,MarvelSceneIdentity id,
+    bool (*base)(void *,SceneObject *),void *ctx)
+{
+    SceneObject *actual=NULL;
+    if(!p||p->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||!source_active(p)||
+       !native_member(p,id,&actual))return reject(p);
+    for(size_t i=0;i<p->sound_trigger_count;++i) {
+        MarvelStage01NativeSoundTrigger *t=p->storage.sound_triggers+i;
+        if(&t->obj!=actual)continue;
+        if(!marvel_stage01_native_sound_trigger_member(t,p->scene,&p->identities,id)||
+           !marvel_stage01_native_sound_trigger_init(t,base,ctx))return reject(p);
+        return true;
+    }
+    return reject(p);
+}
+bool marvel_stage01_room_resolve_cinematic(MarvelStage01RoomOwner *p,MarvelSceneIdentity id)
+{
+    SceneObject *body=NULL;
+    if(!p||p->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||!source_active(p)||!id||
+       !native_member(p,id,&body)||!body||body->kind!=OBJ_CUTSCENE||body->initialized)return reject(p);
+    CutscenePlayer *cp=(CutscenePlayer*)body;
+    if(!cp->sourceClassShell||cp->sourceClassInitAttempted||cp->authoredDriver||
+       cp->authoredResolveCount||cp->authoredResetCount||cp->authoredDriverFailed||
+       !p->ops->init_original_cinematic_actor(p->ops->ctx,p,id)||!body->initialized||
+       !cp->sourceClassInitAttempted||!cp->authoredDriver||cp->authoredResolveCount!=1||cp->authoredResetCount||
+       cp->authoredDriverFailed)return reject(p);
     return true;
 }
 bool marvel_stage01_room_resolve_intro(MarvelStage01RoomOwner *p)
 {
-    if (!p || p->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED ||
-        !source_active(p) || !intro_marker_member(p) || !p->intro ||
-        !p->intro_driver.bound || cutscenePlayerAuthoredFailed(p->intro) ||
-        p->intro->authoredResolveCount || p->intro->authoredResetCount)
-        return reject(p);
-    cutscenePlayerResolve(p->intro);
-    if (cutscenePlayerAuthoredFailed(p->intro) || p->intro->authoredResolveCount!=1 ||
-        p->intro_driver.source->phase!=MARVEL_NY_INTRO_SOURCE_LIVE)
-        return reject(p);
-    return true;
+    return (p&&p->intro&&p->intro_id&&intro_marker_member(p)&&marvel_stage01_room_resolve_cinematic(p,p->intro_id))||reject(p);
 }
 bool marvel_stage01_room_reset_camera_queue(MarvelStage01RoomOwner *p,CameraObject *camera)
 {
@@ -648,7 +794,7 @@ static bool run_lifecycle(void *opaque,void *level,Scene *scene)
     MarvelStage01RoomOwner *p=opaque;
     if (!p || p->phase!=MARVEL_STAGE01_ROOM_FACTORY_BOUND ||
         p->native_level!=level || p->scene!=scene || !all_live(p) ||
-        !p->intro_driver.bound)
+        !p->ops->verify_original_cinematics(p->ops->ctx,p,false))
         return reject(p);
     p->phase=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED;
     if (!p->ops->run_original_room_lifecycle(p->ops->ctx,p) ||
@@ -658,10 +804,23 @@ static bool run_lifecycle(void *opaque,void *level,Scene *scene)
         !cameraObjectProductResetReady(p->camera,scene) ||
         cutscenePlayerAuthoredFailed(p->intro) ||
         p->intro->authoredResolveCount!=1 || p->intro->authoredResetCount!=1 ||
-        p->intro_driver.source->phase!=MARVEL_NY_INTRO_SOURCE_LIVE ||
-        p->intro_driver.bridge->phase!=MARVEL_NY_ROOM_INTRO_LIVE ||
-        !p->intro_driver.bridge->player.reset_done || p->intro_driver.bridge->player.failed)
+        !p->ops->verify_original_cinematics(p->ops->ctx,p,true))
         return reject(p);
+    for(size_t i=0;i<p->role_count;++i)
+        if (!p->storage.roles[i].original_init_done || p->storage.roles[i].failed) return reject(p);
+    if(scene->productContactPhase||scene->productContactCtx||!p->storage.sound_ops->body_lifecycle)
+        return reject(p);
+    for(size_t i=0;i<p->receipt_count;++i){
+        SceneObject *body=NULL;
+        if(!native_member(p,p->storage.receipts[i].actor_id,&body)||!body||!body->initialized||body->disposed)return reject(p);
+    }
+    for(size_t i=0;i<p->sound_trigger_count;++i) {
+        const MarvelStage01NativeSoundTrigger *t=p->storage.sound_triggers+i;
+        if(!t->original_init_done||t->failed||!t->rigid.constructed||!t->rigid.allocation||t->body_type!=COL_TRIGGER||t->body_mask!=COL_PLAYER||
+           t->collide_with_tiles!=0)return reject(p);
+    }
+    float spawn_average[2];
+    if (!marvel_stage01_average_native_spawn_points(scene,&p->identities,spawn_average)) return reject(p);
     p->phase=MARVEL_STAGE01_ROOM_READY; /* private room, not mounted gameplay */
     return true;
 }
@@ -703,10 +862,14 @@ bool marvel_stage01_room_owns_player0spawn(void *opaque,const MarvelStage01Place
 void marvel_stage01_room_revoke(void *opaque)
 {
     MarvelStage01RoomOwner *p=opaque;
-    if (!p || p->phase==MARVEL_STAGE01_ROOM_EMPTY ||
+    if (!p || p->phase==MARVEL_STAGE01_ROOM_EMPTY || p->phase==MARVEL_STAGE01_ROOM_CLASS_PROOF ||
         p->phase==MARVEL_STAGE01_ROOM_RETIRED || p->phase==MARVEL_STAGE01_ROOM_RETIRING)
         return;
     p->phase=MARVEL_STAGE01_ROOM_RETIRING; /* stop active-room publication first */
+    if(p->scene && p->scene->productContactCtx==p->storage.sound_scene) {
+        p->scene->productContactPhase=NULL;
+        p->scene->productContactCtx=NULL;
+    }
     marvel_product_level_revoke(&p->launch); /* source typed teardown while retained */
     p->participants=(MarvelSceneParticipants){0};
     if (p->scene && p->identities.scene==p->scene &&

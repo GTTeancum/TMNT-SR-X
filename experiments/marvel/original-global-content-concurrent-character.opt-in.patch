@@ -1,0 +1,103 @@
+diff -ur a/experiments/marvel/marvel_stage01_product_global_data.c b/experiments/marvel/marvel_stage01_product_global_data.c
+--- a/experiments/marvel/marvel_stage01_product_global_data.c	2026-12-23 22:21:41.143765032 -0500
++++ b/experiments/marvel/marvel_stage01_product_global_data.c	2026-12-23 22:21:41.190193176 -0500
+@@ -33,13 +33,15 @@
+ }
+ bool marvel_stage01_product_global_content_prepare(MarvelStage01ProductGlobalContent*c,const MarvelStage01ProductGlobalContentOps*o,uint64_t g){
+     if(!c||c->prepared||c->failed||!o||!g||!o->owns_global_epoch||!o->owns_global_load||!o->owns_global_epoch(o->ctx,g))return false;
+-    c->ops=o;c->generation=g;c->prepared=true;return true;
++    c->ops=o;c->generation=g;c->lock=SDL_CreateMutex();if(!c->lock)return false;c->prepared=true;return true;
+ }
+ bool marvel_stage01_product_global_content_owns(void*u,MarvelCookedBytes k,MarvelCookedBytes b,uint64_t g){
+-    MarvelStage01ProductGlobalContent*c=u;MarvelStage01ProductGlobalFile*f=file(c,k);
+-    return f&&g==c->generation&&same(f->bytes,b);
++    MarvelStage01ProductGlobalContent*c=u;
++    if(!content_live(c)||!c->lock||SDL_LockMutex(c->lock))return false;
++    MarvelStage01ProductGlobalFile*f=file(c,k);bool ok=f&&g==c->generation&&same(f->bytes,b);
++    if(SDL_UnlockMutex(c->lock))ok=false;return ok;
+ }
+-bool marvel_stage01_product_global_content_read(void*u,MarvelCookedBytes k,size_t cap,MarvelCookedBytes*out){
++static bool content_read_locked(void*u,MarvelCookedBytes k,size_t cap,MarvelCookedBytes*out){
+     MarvelStage01ProductGlobalContent*c=u;char n[192];
+     if(!content_live(c)||!out||!cap||cap>4u*1024u*1024u||!normalize(k,n)||!c->ops->owns_global_load(c->ops->ctx,c->generation,key(n)))return false;
+     MarvelStage01ProductGlobalFile*f=file(c,k);if(f){if(f->bytes.size>cap)return false;*out=f->bytes;return true;}
+@@ -53,10 +55,16 @@
+     f=c->files+c->count++;memcpy(f->key,n,strlen(n)+1);f->bytes=v;marvel_source_sha256(v.data,v.size,f->sha256);
+     c->source_bytes+=v.size;*out=v;return true;
+ }
++bool marvel_stage01_product_global_content_read(void*u,MarvelCookedBytes k,size_t cap,MarvelCookedBytes*out){
++    MarvelStage01ProductGlobalContent*c=u;
++    if(!content_live(c)||!c->lock||SDL_LockMutex(c->lock))return false;
++    bool ok=content_read_locked(u,k,cap,out);
++    if(SDL_UnlockMutex(c->lock))ok=false;return ok;
++}
+ bool marvel_stage01_product_global_content_retire(MarvelStage01ProductGlobalContent*c,void*u,bool(*owns)(void*,const MarvelStage01ProductGlobalContent*)){
+-    if(!c||!c->prepared||!owns||!owns(u,c))return false;
++    if(!c||!c->prepared||!c->lock||!owns||!owns(u,c)||SDL_LockMutex(c->lock))return false;
+     for(size_t i=0;i<c->count;i++)free((void*)c->files[i].bytes.data);
+-    memset(c,0,sizeof *c);return true;
++    SDL_mutex*lock=c->lock;memset(c,0,sizeof *c);bool ok=!SDL_UnlockMutex(lock);SDL_DestroyMutex(lock);return ok;
+ }
+ static bool fail(MarvelStage01ProductGlobalData*d){if(d)d->failed=true;return false;}
+ static bool live(const MarvelStage01ProductGlobalData*d){
+@@ -80,7 +88,7 @@
+ bool marvel_stage01_product_global_data_prepare(MarvelStage01ProductGlobalData*d,const MarvelStage01ProductGlobalDataOps*o,
+     MarvelStage01ProductGlobalContent*c,MarvelCookedBytes e,MarvelCookedBytes g,uint64_t storage,uint64_t*serial){
+     if(!d||d->prepared||d->failed||!o||!content_live(c)||!storage||!serial||
+-       !o->owns_source_visit||!o->owns_storage||!o->owns_fresh_settings||!o->owns_controller_visit||!o->owns_controller_tick||
++       !o->owns_source_visit||!o->owns_character_manager_construct||!o->owns_storage||!o->owns_fresh_settings||!o->owns_controller_visit||!o->owns_controller_tick||
+        !o->owns_initial_player_save_request||!o->owns_missing_save_completion||!o->send_save_done_loading9||!o->owns_actual_join||!o->send_player_added3||!o->read_actual_game_mode||!o->energy_bar_filled||
+        !o->write_player_packet10||!o->read_earlier_spawn_view||!o->resolve_template_identity||!o->read_source_dlc_unlocked||!o->owns_stage_selection||
+        !marvel_stage01_product_global_content_owns(c,key("Global/EngineSettings"),e,c->generation)||
+@@ -143,10 +151,10 @@
+        !marvel_stage01_product_global_content_owns(d->content,key(d->character_keys[i]),r[i]->source,d->generation))return false;
+     return true;
+ }
+-bool marvel_stage01_product_global_character_manager(MarvelStage01ProductGlobalData*d){
+-    if(!live(d)||d->characters_loaded||d->inventory_complete||!d->ops->owns_source_visit(d->ops->ctx,MARVEL_GLOBAL_CHARACTER_MANAGER)||
++bool marvel_stage01_product_global_character_manager(MarvelStage01ProductGlobalData*d,uint64_t actual_manager){
++    if(!live(d)||d->characters_loaded||d->inventory_complete||!actual_manager||!d->ops->owns_character_manager_construct(d->ops->ctx,actual_manager)||
+        *d->serial>UINT64_MAX-65)return fail(d);
+-    d->character_manager=++*d->serial;
++    d->character_manager=actual_manager;
+     WIN32_FIND_DATAA row={0};HANDLE h=FindFirstFileA("D:\\Marvel\\Characters\\*",&row);
+     if(h==INVALID_HANDLE_VALUE)return fail(d);
+     bool ok=true;
+diff -ur a/experiments/marvel/marvel_stage01_product_global_data.h b/experiments/marvel/marvel_stage01_product_global_data.h
+--- a/experiments/marvel/marvel_stage01_product_global_data.h	2026-12-23 22:21:41.147683436 -0500
++++ b/experiments/marvel/marvel_stage01_product_global_data.h	2026-12-23 22:21:41.190058957 -0500
+@@ -1,6 +1,7 @@
+ #ifndef MARVEL_STAGE01_PRODUCT_GLOBAL_DATA_H
+ #define MARVEL_STAGE01_PRODUCT_GLOBAL_DATA_H
+ #include "marvel_stage01_source_global_boot_order.h"
++#include <SDL_mutex.h>
+ #include "marvel_stage01_source_input_registry.h"
+ #include "marvel_stage01_source_save_owner.h"
+ /* Actual production global typed source ContentManager cache. Stable
+@@ -20,6 +21,7 @@
+ } MarvelStage01ProductGlobalFile;
+ typedef struct MarvelStage01ProductGlobalContent {
+     const MarvelStage01ProductGlobalContentOps *ops;
++    SDL_mutex *lock;
+     MarvelStage01ProductGlobalFile files[160];
+     uint64_t generation;
+     size_t count,source_bytes;
+@@ -37,6 +39,9 @@
+ typedef struct MarvelStage01ProductGlobalDataOps {
+     void *ctx;
+     bool (*owns_source_visit)(void*,MarvelSourceGlobalBootStep);
++    /* Original lazy CharacterManager singleton may first construct on
++     * actual CharacterManagerPreload worker before source Init. */
++    bool (*owns_character_manager_construct)(void*,uint64_t actual_manager);
+     bool (*owns_storage)(void*,uint64_t storage,uint64_t generation);
+     /* Actual original SettingsSaveGame fresh source ctor/reset/load and
+      * default source input fields, native absence independently checked. */
+@@ -100,7 +105,7 @@
+ bool marvel_stage01_product_global_input_load(MarvelStage01ProductGlobalData*);
+ bool marvel_stage01_product_global_settings_fresh(MarvelStage01ProductGlobalData*,uint64_t actual_settings_id);
+ bool marvel_stage01_product_global_stage_list(MarvelStage01ProductGlobalData*);
+-bool marvel_stage01_product_global_character_manager(MarvelStage01ProductGlobalData*);
++bool marvel_stage01_product_global_character_manager(MarvelStage01ProductGlobalData*,uint64_t actual_manager);
+ bool marvel_stage01_product_global_players_prepare(MarvelStage01ProductGlobalData*,uint64_t actual_player_manager);
+ /* Original Paris.LoadAllSaves request only, no synchronous Ready. */
+ bool marvel_stage01_product_global_request_save(MarvelStage01ProductGlobalData*);

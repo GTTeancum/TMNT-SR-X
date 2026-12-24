@@ -12,6 +12,14 @@ int main(int argc,char**argv){
   MarvelParticleNativeProject p={0};assert(marvel_particle_native_project_read(source,&p));
   printf("%s native typed source %zu bytes, patterns=%d fields=%zu neutral=%d resources_bound=%d\n",argv[i],source.size,p.project.particlePatternCount,p.field_count,p.omitted_behavior_neutral,p.resources_bound);
   assert(p.exact_decoded&&!p.resources_bound);
+  for(int j=0;j<p.project.particlePatternCount;j++){
+   const MarvelParticleNativePatternSource*r=p.pattern_source+j;
+   printf(" pattern[%d] %.*s start=%.*s idle=%.*s end=%.*s\n",j,
+    (int)r->animation_path.size,r->animation_path.data?(const char*)r->animation_path.data:"",
+    (int)r->start.size,r->start.data?(const char*)r->start.data:"",
+    (int)r->idle.size,r->idle.data?(const char*)r->idle.data:"",
+    (int)r->end.size,r->end.data?(const char*)r->end.data:"");
+  }
   marvel_particle_native_project_free(&p);assert(!marvel_particle_native_project_read((MarvelCookedBytes){b,(size_t)n-1},&p));free(b);
  }
 }

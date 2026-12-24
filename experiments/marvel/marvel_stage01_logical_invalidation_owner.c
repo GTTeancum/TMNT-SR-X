@@ -26,17 +26,20 @@ static bool native_invalidate(void*ctx,Scene*s,SceneObject*b,bool*suppress)
     ++o->physical_visits;
     return true;
 }
-bool marvel_stage01_logical_invalidation_prepare(MarvelStage01LogicalInvalidationOwner*o,
-    MarvelStage01ProductCommonOwner*c,MarvelStage01SourceRegistry*r,const MarvelSourceGameObjectCacheOps*ops,size_t cap)
+static bool prepare(MarvelStage01LogicalInvalidationOwner*o,
+    MarvelStage01ProductCommonOwner*c,MarvelStage01SourceRegistry*r,const MarvelSourceGameObjectCacheOps*ops,size_t cap,bool reset_only)
 {
     if(!o||o->prepared||!c||!c->prepared||c->failed||!r||!r->prepared||r->failed||
        r->room!=c->room||c->common.room!=c->room||!r->room||!r->room->scene||
+       (reset_only&&(!c->class_only||!c->class_local_scene||!r->class_proof))||
        c->common.gameobject_collision_cache||!r->room->scene->nativeMembership||
        r->room->scene->nativeMembership->count||r->room->scene->objectCount||
        r->room->scene->nativeMembership->fault||r->room->scene->nativeMembership->originalInvalidationOps)return false;
     *o=(MarvelStage01LogicalInvalidationOwner){.common=c,.registry=r,
         .native={o,native_invalidate},.room_generation=r->room->room_generation};
-    if(!marvel_source_gameobject_collision_prepare(&o->cache,r,ops,cap))return fail(o);
+    bool ok=reset_only?marvel_source_gameobject_collision_prepare_reset_only(&o->cache,r,ops,cap):
+        marvel_source_gameobject_collision_prepare(&o->cache,r,ops,cap);
+    if(!ok)return fail(o);
     if(!marvel_stage01_common_runtime_attach_gameobject_cache(&c->common,&o->cache)){
         marvel_source_gameobject_collision_release(&o->cache);
         return fail(o);
@@ -47,6 +50,12 @@ bool marvel_stage01_logical_invalidation_prepare(MarvelStage01LogicalInvalidatio
     o->prepared=true;
     return true;
 }
+bool marvel_stage01_logical_invalidation_prepare(MarvelStage01LogicalInvalidationOwner*o,
+    MarvelStage01ProductCommonOwner*c,MarvelStage01SourceRegistry*r,const MarvelSourceGameObjectCacheOps*ops,size_t cap)
+{return prepare(o,c,r,ops,cap,false);}
+bool marvel_stage01_logical_invalidation_prepare_reset_only(MarvelStage01LogicalInvalidationOwner*o,
+    MarvelStage01ProductCommonOwner*c,MarvelStage01SourceRegistry*r,const MarvelSourceGameObjectCacheOps*ops,size_t cap)
+{return prepare(o,c,r,ops,cap,true);}
 bool marvel_stage01_logical_invalidation_texture_original(MarvelStage01LogicalInvalidationOwner*o,size_t ordinal)
 {
     MarvelCommonContext c;

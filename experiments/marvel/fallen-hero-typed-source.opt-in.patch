@@ -1,0 +1,42 @@
+--- a/experiments/marvel/cooked_stage01_roles.c
++++ b/experiments/marvel/cooked_stage01_roles.c
+@@ -572,6 +572,24 @@
+ {
+     return fields(r,s,"AnimatedGameObject",animated) && fields(r,s,"Actor2d",actor);
+ }
++/* FallenHeroReadWriter calls Actor2dReadWriter inline, then exactly one
++ * BinaryReader.ReadInt32 -> set_ShaderPaletteIndex. No Character fields,
++ * stock Player defaults, or trailing bytes. */
++bool marvel_cooked_fallen_hero_template_read(MarvelCookedBytes bytes,
++    MarvelCookedObjectPrefix *prefix,MarvelCookedRoleFieldFn emit,void *ctx)
++{
++    if (!prefix || !emit) return false;
++    MarvelCookedReader root={.bytes=bytes}, tail={0};
++    MarvelCookedObjectPrefix p={0};
++    Sink s={.fun=emit,.ctx=ctx};
++    static const Field derived[]={ {"ShaderPaletteIndex",I1}, {NULL,FLAG} };
++    if (!marvel_cooked_flat_object_open(&root,&p,&tail) || root.at!=root.bytes.size ||
++        !marvel_cooked_string_equals(p.reader_name,"ParisSerializer.FallenHeroReadWriter") ||
++        !actor_base(&tail,&s) || !fields(&tail,&s,"FallenHero",derived) || tail.at!=tail.bytes.size)
++        return false;
++    *prefix=p; return true;
++}
++
+ static bool character_base(MarvelCookedReader *r,Sink *s)
+ {
+     return actor_base(r,s) && fields(r,s,"Character",character);
+--- a/experiments/marvel/cooked_stage01_roles.h
++++ b/experiments/marvel/cooked_stage01_roles.h
+@@ -56,6 +56,12 @@
+  * asset resolution and complete-object publication/registry identity. */
+ bool marvel_cooked_stage01_role_read(MarvelCookedReader *, MarvelCookedStageType,
+                                      MarvelCookedRoleFieldFn, void *);
++
++/* Actual loose FallenHero source: exact complete GObject2d, AnimatedGameObject,
++ * Actor2d and concrete Int32 ShaderPaletteIndex, committed at exact EOF.
++ * No native allocation/Init/Reset or source pool readiness implied. */
++bool marvel_cooked_fallen_hero_template_read(MarvelCookedBytes,MarvelCookedObjectPrefix *,
++    MarvelCookedRoleFieldFn,void *);
+ 
+ /* Decode only the inline shared Player prefix of a concrete hero payload.
+  * Enter after the authenticated outer type and GObject2d prefix. There is

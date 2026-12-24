@@ -61,6 +61,9 @@ static MarvelStage01HeroClassLoadPreflight *hero_class;
 #include "marvel_stage01_joint_room_scope.h"
 #ifdef MARVEL_JOINT_FULL_POSTRESET_BUILD
 #include "marvel_stage01_full_post_reset.h"
+#ifdef MARVEL_JOINT_FULL_COLLISION_BUILD
+#include "marvel_stage01_class_collision_session.h"
+#endif
 #endif
 #endif
 #include "marvel_source_sha256.h"
@@ -222,6 +225,9 @@ static MarvelStage01JointDumpsterScope *joint_dumpster;
 static MarvelStage01JointRoomScope *joint_room;
 #ifdef MARVEL_JOINT_FULL_POSTRESET_BUILD
 static MarvelStage01FullPostResetOwner full_post;
+#ifdef MARVEL_JOINT_FULL_COLLISION_BUILD
+static MarvelStage01ClassCollisionSession collision_session;
+#endif
 #endif
 static uint8_t cube_actor_storage[4096],cube_project_storage[32768],spark_storage[8192];
 static MarvelCookedBytes cube_actor,cube_project,spark_source;
@@ -282,7 +288,9 @@ volatile uint32_t marvel_smoke_record[HERO_CLASS_BASE+84u];
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
 #if defined(MARVEL_JOINT_CAMERA_DRAW_BUILD)||defined(MARVEL_JOINT_FULL_POSTRESET_BUILD)
 #ifdef MARVEL_FULL_LAYER_VISIBILITY_BUILD
-#ifdef MARVEL_JOINT_FULL_HERO_BUILD
+#ifdef MARVEL_JOINT_FULL_COLLISION_BUILD
+volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+196u];
+#elif defined(MARVEL_JOINT_FULL_HERO_BUILD)
 volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+168u];
 #else
 volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+165u];
@@ -722,6 +730,14 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     if(!marvel_stage01_joint_room_enable_post_reset(joint_room,&full_post)){detail[1]=2;return false;}
 #ifdef MARVEL_FULL_LAYER_VISIBILITY_BUILD
     if(!marvel_stage01_joint_room_enable_visibility(joint_room)){detail[1]=2;return false;}
+#ifdef MARVEL_JOINT_FULL_COLLISION_BUILD
+    collision_session.progress=&detail[188];
+    if(!marvel_stage01_class_collision_configure(&collision_session,joint_room,&combined_serial)){detail[1]=2;return false;}
+    joint_camera->joint.collision_ctx=&collision_session;
+    joint_camera->joint.prepare_actual_collision=marvel_stage01_class_collision_prepare;
+    joint_camera->joint.finish_actual_collision=marvel_stage01_class_collision_finish;
+    joint_camera->joint.record_actual_texture_invalidation=marvel_stage01_class_collision_texture;
+#endif
 #endif
 #endif
 #elif defined(MARVEL_JOINT_DUMPSTER_GATE_BUILD)
@@ -895,6 +911,14 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     record[157]=(uint32_t)v->last_source_ordinal;record[158]=(uint32_t)v->last_physical_index;
     record[159]=v->completed;
     for(unsigned i=0;i<5;++i)record[160+i]=v->textures[i].computed|(v->textures[i].visible<<1)|(v->textures[i].audible<<2);
+#ifdef MARVEL_JOINT_FULL_COLLISION_BUILD
+    record[165]=collision_session.completed;record[166]=collision_session.source_bodies;record[167]=collision_session.source_active;
+    record[168]=collision_session.source_need_test;record[169]=collision_session.logical_pending;record[170]=collision_session.physical_pending;
+    record[171]=collision_session.source_direct11_visits;record[172]=collision_session.stats.tests;record[173]=collision_session.stats.contacts;
+    for(unsigned i=0;i<MARVEL_SOURCE_COLLISION_TYPE_BITS;++i)record[174+i]=collision_session.source_type[i];
+    record[185]=collision_session.diagnostic_stage;record[186]=collision_session.diagnostic_source_ordinal;
+    record[187]=collision_session.diagnostic_kind;
+#endif
 #ifdef MARVEL_JOINT_FULL_HERO_BUILD
     record[165]=c->joint_hero_attached;record[166]=c->hero_initialized;record[167]=c->hero_posttick_visits;
 #endif
@@ -1015,6 +1039,9 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
             c->original_layer_visibility.completed&&c->original_static_texture_inits==5&&
             c->original_physical_refreshes==412&&c->original_static_texture_resets==5&&
             c->original_static_texture_invalidations==5&&
+#ifdef MARVEL_JOINT_FULL_COLLISION_BUILD
+            collision_session.completed&&
+#endif
 #ifdef MARVEL_JOINT_FULL_HERO_BUILD
             c->joint_hero_attached&&c->hero_initialized==5&&c->hero_posttick_visits==1&&
 #endif

@@ -2,7 +2,7 @@
 #define MARVEL_LOOSE_PARTICLE_POOL_OWNER_H
 #include "marvel_particle_runtime_owner.h"
 #include "marvel_retained_anim_owner.h"
-enum {MARVEL_LOOSE_PARTICLE_POOL_SIZE=5};
+enum {MARVEL_LOOSE_PARTICLE_POOL_SIZE=5, MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE=20};
 typedef struct MarvelLooseParticlePoolOwner MarvelLooseParticlePoolOwner;
 /* Original Scene/global dictionary owns physical member identity, source
  * authored Guid, actual DisposedTime transitions, registration/collision
@@ -28,8 +28,11 @@ struct MarvelLooseParticlePoolOwner {
  MarvelParticleFXOwnerOps actor_ops;
  char actor_key[128];
  MarvelCookedBytes project_key;
- MarvelParticleFXNative pool[MARVEL_LOOSE_PARTICLE_POOL_SIZE];
- SceneObject *members[MARVEL_LOOSE_PARTICLE_POOL_SIZE];
+ /* Exact actual AddPool allocation, stable until genuine retirement.
+  * Default dynamic room source count remains five; global ParticleHit is20. */
+ MarvelParticleFXNative *pool;
+ SceneObject **members;
+ size_t configured_count;
  ScenePool native_pool;
  uint64_t generation,source_owner,project_resource,project_lease,pool_generation,*serial;
  size_t actual_add_visits;
@@ -43,6 +46,13 @@ bool marvel_loose_particle_pool_prepare(MarvelLooseParticlePoolOwner *,
  MarvelParticleRuntimeOwner *shared_particles,MarvelRetainedAnimOwner *extra_animations,
  const MarvelLooseParticlePoolSourceOps *,MarvelCookedBytes actor_key,MarvelCookedBytes actual_actor,
  MarvelCookedBytes original_project_key,MarvelCookedBytes actual_project,uint64_t generation,uint64_t *serial);
+/* Original GameInfoPreloadables four source ParticleHit requests use20.
+ * Size is a reached original request contract, not a default increase.
+ * No physical members allocated before AddPool; existing wrapper uses5. */
+bool marvel_loose_particle_pool_prepare_sized(MarvelLooseParticlePoolOwner *,
+ MarvelParticleRuntimeOwner *,MarvelRetainedAnimOwner *,const MarvelLooseParticlePoolSourceOps *,
+ MarvelCookedBytes actor_key,MarvelCookedBytes actual_actor,
+ MarvelCookedBytes original_project_key,MarvelCookedBytes actual_project,uint64_t generation,uint64_t *serial,size_t exact_count);
 bool marvel_loose_particle_pool_add(MarvelLooseParticlePoolOwner *,MarvelCookedBytes exact_key,int32_t size,bool persistent);
 bool marvel_loose_particle_pool_owns(const MarvelLooseParticlePoolOwner *);
 bool marvel_loose_particle_pool_owns_member(const MarvelLooseParticlePoolOwner *,const MarvelParticleFXNative *);

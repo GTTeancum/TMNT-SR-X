@@ -1,4 +1,5 @@
 #include "marvel_stage01_pickup_eager_runtime.h"
+#include "marvel_stage01_collision_domain.h"
 #include <string.h>
 #include <math.h>
 static bool fail(MarvelStage01PickupEagerRuntime*o){if(o)o->failed=true;return false;}
@@ -73,15 +74,32 @@ static bool body_reset(void*u,MarvelStage01LivePickup*p)
     v->body_moved_by_tick=v->body_affected_by_passive=v->boundary_x=v->boundary_y=v->camera_top=v->camera_bottom=true;
     v->disable_repulse_x=v->disable_repulse_y=false;
     v->accel_factor=v->max_factor=(Vec3){1,1,1};v->displacement_factor=1.f;v->body_reset=true;
-    return true;
+    return !o->collision_domain||marvel_stage01_collision_domain_pickup_reset(o->collision_domain,p);
+}
+bool marvel_stage01_pickup_eager_bind_collision_domain(MarvelStage01PickupEagerRuntime*o,MarvelStage01CollisionDomain*d)
+{
+    if(!live(o)||o->collision_domain||o->count||!d||!d->prepared||d->failed||
+       d->pickups!=o||d->common!=&o->common->common||d->cache.active_scene!=o->room->scene||
+       d->cache.scene_generation!=o->room->room_generation||d->cache.update_visits||d->cache.reset_visits)return false;
+    o->collision_domain=d;return true;
 }
 bool marvel_stage01_pickup_eager_set_body_enabled(void*u,MarvelStage01LivePickup*p,bool enabled)
 {
     MarvelStage01PickupEagerRuntime*o=u;MarvelStage01PickupEagerEntry*v=entry(o,p);
     if(!v||!member(o,p)||!v->body_constructed||!v->body_reset)return false;
-    if(!o->hooks->invalidate_original_body(o->hooks->ctx,p))return false;
-    if(!enabled)p->native.col.correction=(Vec3){0};
-    p->native.bodyEnabled=enabled;v->body_enabled=enabled;v->body_invalid=true;
+    if(o->collision_domain){
+        /* Actual RigidBody.Enabled queues independent body AND source
+         * GameObject invalidation before storing Enabled. False clears
+         * correction and original linked-child cleanup. The setter does
+         * not set the lazy quadrant invalid flag. */
+        if(!marvel_stage01_collision_domain_pickup_invalidate(o->collision_domain,p))return false;
+        if(!enabled){p->native.col.correction=(Vec3){0};if(!marvel_stage01_collision_domain_pickup_cleanup(o->collision_domain,p))return false;}
+        p->native.bodyEnabled=enabled;v->body_enabled=enabled;
+    }else{
+        if(!o->hooks->invalidate_original_body(o->hooks->ctx,p))return false;
+        if(!enabled)p->native.col.correction=(Vec3){0};
+        p->native.bodyEnabled=enabled;v->body_enabled=enabled;v->body_invalid=true;
+    }
     return true;
 }
 static bool active_map(void*u,const MarvelStage01LivePickup*p,const CollisionMap**out)

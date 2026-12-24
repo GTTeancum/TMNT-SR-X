@@ -1,0 +1,98 @@
+diff -ur a/experiments/marvel/marvel_stage01_source_controller_owner.c b/experiments/marvel/marvel_stage01_source_controller_owner.c
+--- a/experiments/marvel/marvel_stage01_source_controller_owner.c	2026-12-23 22:23:01.922159942 -0500
++++ b/experiments/marvel/marvel_stage01_source_controller_owner.c	2026-12-23 22:23:01.967846751 -0500
+@@ -83,7 +83,7 @@
+     }
+     return true;
+ }
+-static bool direction_component(MarvelSourceControllerOwner *o,const MarvelSourceMenuAction *a,float *out)
++static bool direction_component(MarvelSourceControllerOwner *o,const MarvelSourceMenuAction *a,MarvelSourceMenuRepeat *repeat,float *out)
+ {
+     MarvelSourceControllerAction *r=runtime(o,a);if(!r)return false;
+     /* Original InputActionIDBase.GetValue #11837 just=true: expired active
+@@ -91,9 +91,9 @@
+      * call source IsJustTriggered (which starts held timer), then GetValue
+      * just=true. Native actual FNA source held_value provider handles exact
+      * GetValue, including source digital or analog and effective bindings. */
+-    if(r->repeat.active&&r->repeat.timer<=0){
++    if(repeat->active&&repeat->timer<=0){
+         if(!a->held)return false;
+-        r->repeat.timer+=a->repeat_delay;
++        repeat->timer+=a->repeat_delay;
+         return o->ops->held_value(o->ops->ctx,&o->input,a,false,out);
+     }
+     bool just;MarvelSourceMenuButtonSample s;
+@@ -101,9 +101,38 @@
+     if(!a->base.name.size||a->base.name.size>=sizeof key)return false;
+     memcpy(key,a->base.name.data,a->base.name.size);key[a->base.name.size]=0;
+     if(!marvel_source_menu_just_triggered(o->catalog,&o->input.menu,o->id,key,&s,&just)||s.visit!=o->visit)return false;
+-    if(just&&a->held){r->repeat.active=true;r->repeat.timer=a->initial_delay;}
++    if(just&&a->held){repeat->active=true;repeat->timer=a->initial_delay;}
+     return o->ops->held_value(o->ops->ctx,&o->input,a,true,out);
+ }
++bool marvel_source_controller_source_tick(MarvelSourceControllerOwner*o,uint64_t visit,float dt)
++{
++    if(!o||!o->frame_active||o->failed||visit!=o->visit||visit<=o->last_source_tick||!isfinite(dt)||dt<0)return fail(o);
++    const MarvelCookedPlayerInputDirection*d=NULL;
++    for(size_t i=0;i<o->catalog->direction_count;++i)
++        if(marvel_cooked_string_equals(o->catalog->directions[i].name,"MenuMove"))d=o->catalog->directions+i;
++    if(!d||d->type_value!=0)return fail(o);
++    /* InputDirectionAction.Tick Up/Down/Left/Right. Distinct owned ID
++     * timers, never decrement ordinary MenuUp/Down/etc twice. */
++    for(unsigned i=0;i<4;++i){
++        if(d->action[i]>=o->catalog->action_count)return fail(o);
++        const MarvelSourceMenuAction*a=o->catalog->actions+d->action[i];
++        MarvelSourceMenuRepeat*r=o->direction_repeat+i;
++        if(r->active){
++            float held;if(!o->ops->held_value(o->ops->ctx,&o->input,a,false,&held)||!isfinite(held))return fail(o);
++            if(held!=0)r->timer-=dt;else *r=(MarvelSourceMenuRepeat){0};
++        }
++    }
++    /* Original #199xx order. Source MenuController.Reset string
++     * "MenuMOveLeft" is an intentional casing variation; original
++     * InputActionSet.GetAction String.Compare(ignoreCase=true). */
++    static const char*const names[]={"MenuAccept","MenuCancel","MenuMoveUp","MenuMoveDown","MenuMoveLeft",
++      "MenuMoveRight","MenuPause","MenuStart","MenuBack","MenuActionX","MenuActionY","MenuActionLB","MenuActionRB"};
++    for(size_t i=0;i<sizeof names/sizeof*names;++i){
++        const MarvelSourceMenuAction*a=marvel_source_menu_action(o->catalog,names[i]);
++        if(!a||!marvel_source_controller_action_tick(o,a,dt))return fail(o);
++    }
++    o->last_source_tick=visit;return true;
++}
+ bool marvel_source_controller_menu_move(MarvelSourceControllerOwner *o,uint64_t visit,float *x,float *y)
+ {
+     if(!o||!o->frame_active||o->failed||visit!=o->visit||!x||!y)return fail(o);
+@@ -113,7 +142,7 @@
+     if(!d||d->type_value!=0)return fail(o);
+     const unsigned order[]={3,2,0,1};float v[4];
+     for(unsigned i=0;i<4;++i){unsigned k=order[i];
+-        if(d->action[k]>=o->catalog->action_count||!direction_component(o,o->catalog->actions+d->action[k],v+k)||!isfinite(v[k]))return fail(o);
++        if(d->action[k]>=o->catalog->action_count||!direction_component(o,o->catalog->actions+d->action[k],o->direction_repeat+k,v+k)||!isfinite(v[k]))return fail(o);
+     }
+     const float dx=v[3]-v[2],dy=v[0]-v[1];
+     *x=dx>0?ceilf(dx):dx<0?-ceilf(-dx):0;*y=dy>0?ceilf(dy):dy<0?-ceilf(-dy):0;return true;
+diff -ur a/experiments/marvel/marvel_stage01_source_controller_owner.h b/experiments/marvel/marvel_stage01_source_controller_owner.h
+--- a/experiments/marvel/marvel_stage01_source_controller_owner.h	2026-12-23 22:23:01.927034752 -0500
++++ b/experiments/marvel/marvel_stage01_source_controller_owner.h	2026-12-23 22:23:01.967746022 -0500
+@@ -32,6 +32,11 @@
+     const MarvelSourceMenuCatalog *catalog;
+     const MarvelSourceControllerOwnerOps *ops;
+     MarvelSourceControllerAction actions[MARVEL_SOURCE_MENU_ACTIONS];
++    /* Original InputDirectionAction.MenuMove owns four independent
++     * InputActionID timers, distinct from MenuController.MenuUp/Down/etc.
++     * Underlying InputAction.WasJustReset remains shared. */
++    MarvelSourceMenuRepeat direction_repeat[4];
++    uint64_t last_source_tick;
+     MarvelXboxMenuSourceOps source;
+     MarvelXboxMenuInputOwner input;
+     bool live,failed,frame_active;
+@@ -46,5 +51,9 @@
+  * invokes once per reached actual ActionID tick in original order. */
+ bool marvel_source_controller_action_reset(MarvelSourceControllerOwner *,const MarvelSourceMenuAction *);
+ bool marvel_source_controller_action_tick(MarvelSourceControllerOwner *,const MarvelSourceMenuAction *,float dt);
++/* Actual MenuController.Tick tail after original BaseController.ActiveSet
++ * and disconnection check, during PlayerManager.UpdatePlayers, not before
++ * current ContextManager.Tick. No Tick of source MenuMoveSecondary here. */
++bool marvel_source_controller_source_tick(MarvelSourceControllerOwner *,uint64_t visit,float dt);
+ bool marvel_source_controller_menu_move(MarvelSourceControllerOwner *,uint64_t visit,float *x,float *y);
+ #endif

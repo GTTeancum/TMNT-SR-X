@@ -45,12 +45,20 @@ static bool row_visit(MarvelStage01OriginalRoomLifecycle *l,size_t ordinal,Marve
          * initialization, not a native flag alone. */
         if(l->factory->slots[i].cls!=MARVEL_FACTORY_OTHER){
             if(o->initialized||!marvel_stage01_live_factory_init_actor(l->factory,receipt->actor_id))return fail(l);
+        }else if(o->kind==OBJ_CUTSCENE){
+            /* One actual all30 typed CP source Init owns base+driver+Resolve.
+             * Neither generic other_init nor special Intro resolves twice. */
+            if(o->initialized||!marvel_stage01_room_resolve_cinematic(r,receipt->actor_id))return fail(l);
         }else{
-            if(!l->ops->other_init(l->ops->ctx,r,j,o,receipt->actor_id))return fail(l);
-            if(o->kind==OBJ_CUTSCENE&&!marvel_stage01_room_resolve_cinematic(r,receipt->actor_id))return fail(l);
+            if(o->initialized||!l->ops->other_init(l->ops->ctx,r,j,o,receipt->actor_id))return fail(l);
+            if(o->kind==OBJ_CAMERA&&!marvel_stage01_room_bind_original_camera_reset(r,(CameraObject*)o))return fail(l);
         }
         if(!o->initialized)return fail(l);
-    }else if(native_vt_reached){
+    }else{
+        bool handled=false;
+        if(!l->ops->dispatch_original_actor_visit(l->ops->ctx,r,j,o,receipt->actor_id,visit,&handled))return fail(l);
+        if(handled){if(native_vt_reached)return fail(l);}
+        else if(native_vt_reached){
         if(!o->initialized||!o->vt)return fail(l);
         if(visit==MARVEL_SOURCE_ACTOR_RESET){if(!o->vt->reset)return fail(l);o->vt->reset(o,r->scene);}
         else if(visit==MARVEL_SOURCE_ACTOR_POSTRESET){if(!o->vt->postReset)return fail(l);o->vt->postReset(o,r->scene);}
@@ -61,6 +69,7 @@ static bool row_visit(MarvelStage01OriginalRoomLifecycle *l,size_t ordinal,Marve
          * must independently prove this no-op. Native stock VT members
          * never authorize or force another game's behavior. */
         return fail(l);
+        }
     }
     return (live(l)&&l->ops->verify_actor_visit(l->ops->ctx,r,j,o,visit))||fail(l);
 }
@@ -98,7 +107,7 @@ bool marvel_stage01_original_room_lifecycle_run(MarvelStage01OriginalRoomLifecyc
 {
     if(!l||l->begun||l->failed||!r||!f||!f->configured||f->room!=r||!o||!o->ctx||!o->owns_context||
        !o->phase||!o->texture_visit||!o->other_init||!o->qualify_actor_visit||!o->verify_actor_visit||
-       !o->set_original_reset_scene||!o->prove_original_empty_visit||!o->classify_dynamic_visibility||!o->visit_dynamic_visibility)return false;
+       !o->set_original_reset_scene||!o->dispatch_original_actor_visit||!o->prove_original_empty_visit||!o->classify_dynamic_visibility||!o->visit_dynamic_visibility)return false;
     l->room=r;l->factory=f;l->ops=o;l->begun=true;
 #define P(x) if(!phase(l,MARVEL_ROOM_##x))return fail(l)
     P(INIT_OPEN_ACTIVE_CONTEXT);P(INIT_FLATTEN_OWNED_ALREADY_COOKED);P(INIT_HUD_RENDER_TARGETS);

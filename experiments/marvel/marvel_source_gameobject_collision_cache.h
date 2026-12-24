@@ -43,9 +43,14 @@ typedef struct MarvelSourceGameObjectCollisionCache {
  MarvelSourceCollisionCache *bodies;
  MarvelSourceGameObjectRef *storage;
  MarvelSourceGameObjectList invalidated,defender,enemy,friendly,attacker;
- bool prepared,failed,updating;
+ bool prepared,failed,updating,reset_only;
 } MarvelSourceGameObjectCollisionCache;
 bool marvel_source_gameobject_collision_prepare(MarvelSourceGameObjectCollisionCache*,const MarvelStage01SourceRegistry*,
+ const MarvelSourceGameObjectCacheOps*,size_t capacity);
+/* Explicit isolated class diagnostic only: real pending source logical
+ * invalidation and Reset lists. Attack query remains unavailable, NOT
+ * a fake empty source geometry result. */
+bool marvel_source_gameobject_collision_prepare_reset_only(MarvelSourceGameObjectCollisionCache*,const MarvelStage01SourceRegistry*,
  const MarvelSourceGameObjectCacheOps*,size_t capacity);
 bool marvel_source_gameobject_collision_bind_bodies(MarvelSourceGameObjectCollisionCache*,MarvelSourceCollisionCache*);
 /* Original InvalidateGameObject early DisableInvalidate exit. All actual

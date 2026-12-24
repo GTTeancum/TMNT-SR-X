@@ -47,5 +47,21 @@ int main(int argc,char**argv)
     assert(h.occurrences==4&&h.before==4&&h.after==4&&o.source_occurrences==4&&stats.peak_voices==4&&stats.audible_frames>0);
     printf("Native host shared endpoint actual first four original encounter scalar waveforms, %llu audible frames, peak4, source occurrence fixture only.\n",(unsigned long long)stats.audible_frames);
     assert(marvel_original_encounter_audio_retire(&o)&&logical_live&&!h.voices);ndspExit();
+    const char*preview="SFX/Players/Spiderman/SelectIdle";MarvelCookedBytes key={(const uint8_t*)preview,strlen(preview)};int32_t hnd;
+    MarvelOriginalAudioEvent ev;
+    assert(marvel_original_audio_find_event(&c,key,false,&hnd)&&hnd>0&&marvel_original_audio_event_by_handle(&c,hnd,&ev));
+    if(ev.plan){
+        assert(ndspInit()==0&&marvel_original_preview_audio_prepare(&o,&c,&m,&ops,states,32));
+        unsigned mask=0;int prior=-1;unsigned before_count=(unsigned)h.before;
+        for(unsigned i=0;i<5;i++){
+            h.allowed=true;assert(marvel_original_encounter_audio_play(&o,&h,key,-1));
+            MarvelOriginalAudioState*state=states+ev.plan-1;assert(state->last_variant>=0&&state->last_variant<4&&state->last_variant!=prior);
+            if(i<4){assert(!(mask&(1u<<state->last_variant)));mask|=1u<<state->last_variant;}
+            prior=state->last_variant;render_stereo(pcm,512);assert(marvel_original_encounter_audio_tick(&o,512.f/48000.f,false));
+        }
+        assert(mask==15&&h.before==before_count+5&&h.after==before_count+5&&stats.audible_frames>0&&o.source_occurrences==5);
+        puts("Actual source preview PCM scalar shared endpoint: 5 fixture occurrences, every original variant once then no repeat, source owner independent");
+        assert(marvel_original_encounter_audio_retire(&o)&&logical_live&&!h.voices);ndspExit();
+    }
     free((void*)maud.data);free((void*)settings.data);free((void*)mvca.data);return 0;
 }

@@ -18,6 +18,8 @@ typedef struct MarvelStage01LogicalInvalidationOwner {
 } MarvelStage01LogicalInvalidationOwner;
 bool marvel_stage01_logical_invalidation_prepare(MarvelStage01LogicalInvalidationOwner*,
     MarvelStage01ProductCommonOwner*,MarvelStage01SourceRegistry*,const MarvelSourceGameObjectCacheOps*,size_t);
+bool marvel_stage01_logical_invalidation_prepare_reset_only(MarvelStage01LogicalInvalidationOwner*,
+    MarvelStage01ProductCommonOwner*,MarvelStage01SourceRegistry*,const MarvelSourceGameObjectCacheOps*,size_t);
 bool marvel_stage01_logical_invalidation_texture(void*,const MarvelStage01ClassLocalScope*,size_t);
 bool marvel_stage01_logical_invalidation_texture_original(MarvelStage01LogicalInvalidationOwner*,size_t);
 bool marvel_stage01_logical_invalidation_reset_lists(MarvelStage01LogicalInvalidationOwner*);

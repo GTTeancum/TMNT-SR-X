@@ -1,0 +1,136 @@
+#include "marvel_stage01_product_global_services.h"
+#include <string.h>
+static MarvelCookedBytes key(const char*s){return (MarvelCookedBytes){(const uint8_t*)s,strlen(s)};}
+static bool fail(MarvelProductGlobalServices*s){if(s)s->failed=true;return false;}
+static bool live(const MarvelProductGlobalServices*s){return s&&s->prepared&&!s->failed&&s->ops&&
+    s->ops->owns_epoch(s->ops->ctx,s->generation);}
+bool marvel_product_global_services_ctor_current(const MarvelProductGlobalServices*s,MarvelProductCtorStep v)
+{return live(s)&&s->constructor_live&&s->ctor_current==v;}
+bool marvel_product_global_services_step_current(const MarvelProductGlobalServices*s,MarvelSourceGlobalBootStep v)
+{return live(s)&&s->constructed&&s->step_live&&s->current==v;}
+bool marvel_product_global_services_resource_current(void*u,MarvelProductResourceStep v){
+    MarvelProductGlobalServices*s=u;
+    if(v==MARVEL_PRODUCT_RESOURCE_BUTTON_RENDER_INIT)return marvel_product_global_services_step_current(s,MARVEL_GLOBAL_RENDERER_INIT);
+    if(v==MARVEL_PRODUCT_RESOURCE_LOC_INIT)return marvel_product_global_services_step_current(s,MARVEL_GLOBAL_LOC_INIT);
+    return v==MARVEL_PRODUCT_RESOURCE_RENDERER_LOAD_FONTS&&marvel_product_global_services_step_current(s,MARVEL_GLOBAL_FONTS);
+}
+static bool ctor_leaf(MarvelProductGlobalServices*s,MarvelProductCtorStep v,MarvelCookedBytes bytes){
+    return s->ops->ctor_visit(s->ops->ctx,v,bytes,s->ctor+v)&&s->ctor[v]&&s->ops->owns_ctor(s->ops->ctx,v,s->ctor[v]);
+}
+bool marvel_product_global_services_construct(MarvelProductGlobalServices*s)
+{
+    if(!live(s)||s->constructor_live||s->constructed)return fail(s);
+    s->constructor_live=true;
+    for(unsigned i=0;i<MARVEL_CTOR_COUNT;++i){
+        MarvelProductCtorStep v=(MarvelProductCtorStep)i;s->ctor_current=v;MarvelCookedBytes source={0};
+        switch(v){
+        case MARVEL_CTOR_ENGINE_SETTINGS:
+            if(!marvel_stage01_product_global_content_read(s->content,key("Global/EngineSettings"),262144,&s->engine))return fail(s);
+            source=s->engine;break;
+        case MARVEL_CTOR_GAME_SETTINGS:
+            if(!marvel_stage01_product_global_content_read(s->content,key("Global/GameSettings"),262144,&s->game)||
+               !marvel_stage01_product_global_data_prepare(s->data,s->data_ops,s->content,s->engine,s->game,s->storage,s->serial))return fail(s);
+            source=s->game;break;
+        case MARVEL_CTOR_MENU_SETTINGS:
+            if(!marvel_stage01_product_global_menu_load(s->data))return fail(s);
+            source=s->data->menu_source;break;
+        case MARVEL_CTOR_ACTION_LOAD:
+            if(!marvel_stage01_product_global_input_load(s->data))return fail(s);
+            source=s->data->input.root;break;
+        case MARVEL_CTOR_ACTION_RESET:
+            if(!marvel_source_input_registry_global_reset(&s->data->input))return fail(s);break;
+        default:break;
+        }
+        if(!ctor_leaf(s,v,source))return fail(s);
+        if(v==MARVEL_CTOR_BLOCK_SAVE_LOAD){
+            uint64_t settings=0;
+            if(!s->ops->read_settings_identity(s->ops->ctx,&settings)||!settings||
+               !marvel_stage01_product_global_settings_fresh(s->data,settings))return fail(s);
+        }
+    }
+    s->constructor_live=false;s->constructed=true;return true;
+}
+bool marvel_product_global_services_character_singleton(MarvelProductGlobalServices*s)
+{
+    if(!live(s)||!s->constructed||SDL_LockMutex(s->character_lock))return false;
+    uint64_t actual=0;bool ok=s->ops->character_singleton(s->ops->ctx,&actual)&&actual;
+    if(ok&&!s->character_singleton){
+        /* Actual GetSingleton constructor loads complete folder, may be
+         * custom preload worker's first visit before source StartInit tail. */
+        ok=marvel_stage01_product_global_character_manager(s->data,actual);
+        if(ok)s->character_singleton=actual;
+    }else if(ok)ok=actual==s->character_singleton;
+    if(SDL_UnlockMutex(s->character_lock))ok=false;return ok||fail(s);
+}
+static bool settings(void*u,MarvelCookedBytes e,MarvelCookedBytes g,uint64_t gen){
+    MarvelProductGlobalServices*s=u;
+    return live(s)&&s->constructed&&gen==s->generation&&e.data==s->engine.data&&e.size==s->engine.size&&
+        g.data==s->game.data&&g.size==s->game.size&&marvel_stage01_product_global_content_owns(s->content,key("Global/EngineSettings"),e,gen)&&
+        marvel_stage01_product_global_content_owns(s->content,key("Global/GameSettings"),g,gen);
+}
+static bool step(void*u,MarvelSourceGlobalBootStep v,uint64_t receipt){
+    MarvelProductGlobalServices*s=u;
+    if(!live(s)||!s->constructed||v>=MARVEL_GLOBAL_BOOT_COUNT||!receipt||s->receipt[v]!=receipt)return false;
+    switch(v){
+    case MARVEL_GLOBAL_RENDERER_INIT:
+        return marvel_product_frontend_buttons_owns(s->frontend,s->buttons)&&
+            s->ops->owns_renderer_init(s->ops->ctx,s->renderer_prefix,s->renderer_tail,s->buttons);
+    case MARVEL_GLOBAL_LOC_INIT:return marvel_product_frontend_loc_owns(s->frontend,receipt);
+    case MARVEL_GLOBAL_FONTS:return marvel_product_frontend_fonts_owns(s->frontend,receipt);
+    case MARVEL_GLOBAL_PRELOAD_START:return marvel_source_preload_owns_start(s->preload,receipt);
+    case MARVEL_GLOBAL_STAGE_LIST:return s->data->stage_loaded&&s->data->stage_catalog.live&&receipt==s->data->stage_catalog.generation;
+    case MARVEL_GLOBAL_CHARACTER_MANAGER:return s->data->characters_loaded&&s->character_singleton&&
+        s->ops->owns_character_init(s->ops->ctx,s->character_singleton,s->character_init);
+    case MARVEL_GLOBAL_LOAD_ALL_SAVES:return s->data->save_requested&&s->data->save.live&&receipt==s->data->save.save.id;
+    default:return s->ops->owns_external(s->ops->ctx,v,receipt);
+    }
+}
+static bool visit(void*u,MarvelSourceGlobalBootStep v,uint64_t*out){
+    MarvelProductGlobalServices*s=u;
+    if(!live(s)||!s->constructed||s->step_live||!out||v>=MARVEL_GLOBAL_BOOT_COUNT||v==MARVEL_GLOBAL_INITIAL_CONTEXT||s->receipt[v])return fail(s);
+    s->step_live=true;s->current=v;uint64_t actual=0;bool ok=false;
+    switch(v){
+    case MARVEL_GLOBAL_RENDERER_INIT:
+        ok=s->ops->renderer_init_prefix(s->ops->ctx,&s->renderer_prefix)&&s->renderer_prefix&&
+           marvel_product_frontend_buttons_init(s->frontend,&s->buttons)&&s->buttons&&
+           s->ops->renderer_init_tail(s->ops->ctx,&s->renderer_tail)&&s->renderer_tail&&
+           s->ops->owns_renderer_init(s->ops->ctx,s->renderer_prefix,s->renderer_tail,s->buttons);
+        actual=s->renderer_tail;break;
+    case MARVEL_GLOBAL_LOC_INIT:ok=marvel_product_frontend_loc_init(s->frontend,&actual);break;
+    case MARVEL_GLOBAL_FONTS:ok=marvel_product_frontend_fonts_init(s->frontend,s->font_specs,s->font_count,s->font_cache,&actual);break;
+    case MARVEL_GLOBAL_PRELOAD_START:ok=marvel_source_preload_start(s->preload);if(ok)actual=s->preload->workers[0].id;break;
+    case MARVEL_GLOBAL_STAGE_LIST:ok=marvel_stage01_product_global_stage_list(s->data);if(ok)actual=s->data->stage_catalog.generation;break;
+    case MARVEL_GLOBAL_CHARACTER_MANAGER:
+        ok=marvel_product_global_services_character_singleton(s)&&
+            s->ops->character_noneditor_init(s->ops->ctx,s->character_singleton,&s->character_init);
+        actual=s->character_init;break;
+    case MARVEL_GLOBAL_LOAD_ALL_SAVES:
+        ok=marvel_stage01_product_global_request_save(s->data);if(ok)actual=s->data->save.save.id;break;
+    default:ok=s->ops->visit_external(s->ops->ctx,v,&actual);break;
+    }
+    s->step_live=false;if(!ok||!actual)return fail(s);
+    s->receipt[v]=actual;if(!step(s,v,actual))return fail(s);
+    *out=actual;return true;
+}
+static bool branches(void*u,bool*v,size_t*n){MarvelProductGlobalServices*s=u;return live(s)&&s->ops->read_boot_branches(s->ops->ctx,v,n);}
+static bool packs(void*u,bool*v){MarvelProductGlobalServices*s=u;return live(s)&&s->ops->read_asset_pack_enabled(s->ops->ctx,v);}
+static bool preload(void*u,unsigned*v){MarvelProductGlobalServices*s=u;return live(s)&&marvel_source_preload_read(s->preload,v);}
+static bool epoch(void*u,uint64_t g){MarvelProductGlobalServices*s=u;return live(s)&&s->generation==g;}
+bool marvel_product_global_services_prepare(MarvelProductGlobalServices*s,const MarvelProductGlobalServicesOps*p,
+    MarvelStage01ProductGlobalData*d,const MarvelStage01ProductGlobalDataOps*data_ops,MarvelStage01ProductGlobalContent*c,
+    MarvelProductFrontendContentOwner*f,MarvelSourcePreloadOwner*pre,const MarvelFrontendFontManifestSpec*fonts,size_t n,size_t cache,
+    uint64_t gen,uint64_t storage,uint64_t*serial)
+{
+    if(!s||s->prepared||s->failed||!p||!d||!data_ops||!c||!f||!pre||!fonts||n!=8||!cache||!gen||!storage||!serial||
+       !p->owns_epoch||!p->ctor_visit||!p->owns_ctor||!p->read_settings_identity||!p->visit_external||!p->owns_external||
+       !p->renderer_init_prefix||!p->renderer_init_tail||!p->owns_renderer_init||
+       !p->character_singleton||!p->character_noneditor_init||!p->owns_character_init||!p->read_boot_branches||
+       !p->read_asset_pack_enabled||!p->owns_epoch(p->ctx,gen)||!c->prepared||c->generation!=gen||!f->prepared||f->generation!=gen||
+       !pre->prepared||pre->generation!=gen)return false;
+    s->ops=p;s->data=d;s->data_ops=data_ops;s->content=c;s->frontend=f;s->preload=pre;s->font_specs=fonts;s->font_count=n;
+    s->font_cache=cache;s->generation=gen;s->storage=storage;s->serial=serial;s->character_lock=SDL_CreateMutex();
+    if(!s->character_lock)return fail(s);
+    s->boot_ops=(MarvelSourceGlobalBootOps){s,settings,visit,step,branches,packs,preload,epoch};s->prepared=true;return true;
+}
+bool marvel_product_global_services_save_complete(MarvelProductGlobalServices*s)
+{return live(s)&&s->constructed&&marvel_stage01_product_global_load_save(s->data);}

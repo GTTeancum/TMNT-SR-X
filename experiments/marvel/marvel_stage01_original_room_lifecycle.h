@@ -64,6 +64,10 @@ typedef struct MarvelStage01OriginalRoomLifecycleOps {
      * including native constructor state and real CutscenePlayer source
      * setter; generic driver resolve is separately invoked at that visit. */
     bool (*other_init)(void *,MarvelStage01RoomOwner *,const MarvelStage01ActorJoin *,SceneObject *,MarvelSceneIdentity);
+    /* Explicit source-class dispatcher for concrete typed Reset/PostReset/
+     * Visibility implementations whose native VT remains a stock carrier.
+     * A handled visit is a real source effect, never an empty method proof. */
+    bool (*dispatch_original_actor_visit)(void*,MarvelStage01RoomOwner*,const MarvelStage01ActorJoin*,SceneObject*,MarvelSceneIdentity,MarvelStage01SourceActorVisit,bool *handled);
     /* Validate the actual source owner of this operation before invoking
      * an actual native class VT; exact source-proven absence of a base
      * method is explicit, never inferred from a NULL pointer. */

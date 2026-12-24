@@ -8,6 +8,8 @@
 #include "marvel_level01_class_basic_owner.h"
 #include "marvel_level01_class_renderer_lease.h"
 #include "marvel_source_identity_time.h"
+#include "marvel_stage01_newspaper_product_owner.h"
+#include "marvel_stage01_native_sound_trigger.h"
 typedef struct MarvelClassHeroPeerGuidOps MarvelClassHeroPeerGuidOps;
 typedef struct MarvelLevel01FullVisibilityRecord MarvelLevel01FullVisibilityRecord;
 typedef struct MarvelLevel01JointHeroAttachReceipt {
@@ -49,6 +51,13 @@ typedef struct {
     /* Source full GameObjectLayer.Reset final visibility follows the
      * complete original saveable reverse PostReset, never class subset. */
     bool run_original_layer_visibility;
+    /* Separately retained actual CollisionManager scope. Prepare after
+     * Eager and real loose/ordinary source owners, before Construct.
+     * Finish after true original full layer visibility, before Loading
+     * restores. No claim of complete original Scene2d.Reset here. */
+    void *collision_ctx;
+    bool (*prepare_actual_collision)(void*,MarvelStage01ClassLocalScope*,MarvelStage01SoundOps*,MarvelStage01NewspaperProductOwner*);
+    bool (*finish_actual_collision)(void*,MarvelStage01ClassLocalScope*,const MarvelLevel01FullVisibilityRecord*);
     /* Optional actual shared source CollisionManager logical cache owner;
      * mandatory if bound. Real Texture virtual Reset invalidation,
      * not a native SceneObject or a post-hoc count. */

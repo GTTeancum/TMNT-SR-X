@@ -19,11 +19,11 @@ static bool game_unit(void*u,float*x)
 static bool route(void*u,const MarvelOriginalAudioEvent*e,const MarvelOriginalAudioPlan*p)
 {
     MarvelOriginalEncounterAudioRuntime*o=u;MarvelOriginalAudioVolumes vol;MarvelOriginalAudioScalarProjection projection;
-    return owner(u,&o->manager)&&o->ops->owns_actual_event_mix(o->ops->ctx,e,p)&&marvel_original_encounter_projection_route(&o->projection,e,p)&&
+    return owner(u,&o->manager)&&o->ops->owns_actual_event_mix(o->ops->ctx,e,p)&&(o->preview_only?marvel_original_preview_projection_route(&o->projection,e,p):marvel_original_encounter_projection_route(&o->projection,e,p))&&
       o->ops->read_volumes(o->ops->ctx,&vol)&&marvel_original_audio_scalar_project(o->mix,e,p,&vol,&projection)&&projection.scalar_only;
 }
 static bool modulation(void*u,const MarvelOriginalAudioEvent*e,const MarvelOriginalAudioPlan*p,const MarvelOriginalAudioVariant*v,uint32_t*f,float*semitones)
-{MarvelOriginalEncounterAudioRuntime*o=u;return route(u,e,p)&&marvel_original_encounter_projection_modulation(&o->projection,e,p,v,f,semitones);}
+{MarvelOriginalEncounterAudioRuntime*o=u;return route(u,e,p)&&(o->preview_only?marvel_original_preview_projection_modulation(&o->projection,e,p,v,f,semitones):marvel_original_encounter_projection_modulation(&o->projection,e,p,v,f,semitones));}
 static bool mix(void*u,const MarvelOriginalAudioEvent*e,const MarvelOriginalAudioPlan*p,const MarvelOriginalAudioVariant*v,
     const MarvelOriginalPcmStream*stream,float release_remaining,float release_total,float*l,float*r)
 {
@@ -46,14 +46,14 @@ static bool after(void*u,const MarvelOriginalAudioEvent*e,const MarvelOriginalAu
 static bool claim(void*u,uint64_t gen,int*out){MarvelOriginalEncounterAudioRuntime*o=u;return endpoint(u,gen)&&o->ops->claim_voice(o->ops->ctx,gen,out);}
 static bool owns(void*u,uint64_t gen,int ch){MarvelOriginalEncounterAudioRuntime*o=u;return endpoint(u,gen)&&o->ops->owns_voice(o->ops->ctx,gen,ch);}
 static void release(void*u,uint64_t gen,int ch){MarvelOriginalEncounterAudioRuntime*o=u;if(endpoint(u,gen))o->ops->release_voice(o->ops->ctx,gen,ch);else o->failed=true;}
-bool marvel_original_encounter_audio_prepare(MarvelOriginalEncounterAudioRuntime*o,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
-    const MarvelOriginalEncounterAudioOps*ops,MarvelOriginalAudioState*states,size_t capacity)
+static bool prepare(MarvelOriginalEncounterAudioRuntime*o,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
+    const MarvelOriginalEncounterAudioOps*ops,MarvelOriginalAudioState*states,size_t capacity,bool preview)
 {
     if(!o||o->prepared||!c||!c->accepted||!m||!m->accepted||m->catalog!=c||!ops||!states||capacity<c->plan_count||
        !ops->owns_live_audio_session||!ops->owns_live_native_endpoint||!ops->reached_source_event||!ops->reached_source_tick||
        !ops->read_volumes||!ops->owns_actual_event_mix||!ops->audio_random_index||!ops->audio_random_unit||!ops->source_game_random_unit||
        !ops->before_sound||!ops->after_sound||!ops->qualify_stop||!ops->claim_voice||!ops->owns_voice||!ops->release_voice)return false;
-    memset(o,0,sizeof *o);o->catalog=c;o->mix=m;o->ops=ops;o->states=states;o->state_capacity=capacity;
+    memset(o,0,sizeof *o);o->catalog=c;o->mix=m;o->ops=ops;o->states=states;o->state_capacity=capacity;o->preview_only=preview;
     o->projection=(MarvelOriginalEncounterProjection){c,o,owns_rng,source_unit};
     o->manager_ops=(MarvelOriginalAudioManagerOps){.ctx=o,.owns_manager=owner,.owns_shared_endpoint=endpoint,.owns_event_route=route,
       .random_index=random_index,.game_random_unit=game_unit,.resolve_source_modulation=modulation,
@@ -62,6 +62,12 @@ bool marvel_original_encounter_audio_prepare(MarvelOriginalEncounterAudioRuntime
     if(!marvel_original_audio_manager_init_shared(&o->manager,c,&o->manager_ops,states,capacity)){o->failed=true;return false;}
     return true;
 }
+bool marvel_original_encounter_audio_prepare(MarvelOriginalEncounterAudioRuntime*o,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
+    const MarvelOriginalEncounterAudioOps*ops,MarvelOriginalAudioState*states,size_t capacity)
+{return prepare(o,c,m,ops,states,capacity,false);}
+bool marvel_original_preview_audio_prepare(MarvelOriginalEncounterAudioRuntime*o,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
+    const MarvelOriginalEncounterAudioOps*ops,MarvelOriginalAudioState*states,size_t capacity)
+{return prepare(o,c,m,ops,states,capacity,true);}
 bool marvel_original_encounter_audio_play(MarvelOriginalEncounterAudioRuntime*o,const void*actor,MarvelCookedBytes name,int32_t player)
 {
     int32_t handle;MarvelOriginalAudioEvent e;MarvelOriginalAudioPlan p;

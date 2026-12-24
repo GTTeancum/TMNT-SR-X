@@ -9,6 +9,11 @@
 #include "marvel_stage01_native_intro_driver.h"
 #include "marvel_stage01_native_cutscene_node.h"
 #include "marvel_stage01_native_placement.h"
+#include "marvel_stage01_native_curve.h"
+struct MarvelStage01NativeSceneRole;
+struct MarvelStage01NativeSoundTrigger;
+struct MarvelStage01SoundScene;
+struct MarvelStage01SoundOps;
 
 typedef struct MarvelStage01RoomOwner MarvelStage01RoomOwner;
 typedef enum MarvelStage01RoomPhase {
@@ -24,7 +29,8 @@ typedef enum MarvelStage01RoomPhase {
     MARVEL_STAGE01_ROOM_PUBLISHED,
     MARVEL_STAGE01_ROOM_FAILED,
     MARVEL_STAGE01_ROOM_RETIRING,
-    MARVEL_STAGE01_ROOM_RETIRED
+    MARVEL_STAGE01_ROOM_RETIRED,
+    MARVEL_STAGE01_ROOM_CLASS_PROOF /* isolated actual native class diagnostic, never production publication */
 } MarvelStage01RoomPhase;
 
 /* Issued by the actual typed source/paired writer, NOT reconstructed from
@@ -70,6 +76,13 @@ typedef struct MarvelStage01RoomOps {
      * consume them, including actual source settings/shadow/FX/audio.
      * No stock fixed path or temporary substitute. */
     bool (*prepare_original_resources)(void *, MarvelStage01RoomOwner *);
+    /* Actual Wave source-owned draw adapter, after source/lifetime join
+     * receipt is committed and before first original OnInit/Reset. Must
+     * bind canonical Basic view/blob/message/flat path and source ordinal
+     * for all real placed actors; no stock stage matching fallback. */
+    bool (*bind_original_actor_visual)(void *,MarvelStage01RoomOwner *,size_t,const LvlObject *,SceneObject *);
+    bool (*finish_original_draw)(void *,MarvelStage01RoomOwner *);
+
     /* A reached stock-equivalent native constructor must be a real
      * implementation of this original role, not just name/kind/position. */
     bool (*qualify_native_actor)(void *, const MarvelStage01RoomOwner *,
@@ -87,12 +100,12 @@ typedef struct MarvelStage01RoomOps {
     bool (*read_scene_identity)(void *, MarvelStage01RoomOwner *, MarvelStage01Id *);
     /* Source ActiveScene store/read, never a presumed selected room. */
     bool (*read_active_scene)(void *, MarvelStage01Id *);
-    /* Finish exact source factory/pool/cast/resource registration before
-     * any sequencer/cast.Reset. Fill the real Intro driver from its
-     * selected genuine source and provider tables (not just parsed data).
-     * Driver attachment itself is owned by this adapter. */
-    bool (*prepare_typed_actors)(void *, MarvelStage01RoomOwner *,
-                                  MarvelStage01NativeIntroDriver *);
+    /* All30 actual source CP programs/casts prepare metadata only. Each
+     * physical controller remains a source shell until its forward source
+     * Init, when the one genuine typed driver (including Intro) resolves. */
+    bool (*prepare_typed_actors)(void *, MarvelStage01RoomOwner *);
+    bool (*verify_original_cinematics)(void *,const MarvelStage01RoomOwner *,bool reset_ready);
+    bool (*init_original_cinematic_actor)(void *,MarvelStage01RoomOwner *,MarvelSceneIdentity);
     /* Original camera Reset provider calls room_reset_camera_queue at
      * the actually reached queue construction substep; owns the rest
      * (base Reset, source spawn averaging/path, source start permission). */
@@ -136,6 +149,17 @@ typedef struct MarvelStage01RoomStorage {
     size_t receipt_capacity;
     MarvelStage01NativeCutsceneNode *nodes; /* retained through native free */
     size_t node_capacity;
+    struct MarvelStage01NativeSceneRole *roles;
+    size_t role_capacity;
+    MarvelStage01NativeCurve *curves;
+    size_t curve_capacity;
+    MarvelNYCutCurveKey *curve_keys; /* stable 4 keys per genuine source curve */
+    size_t curve_key_capacity;
+    struct MarvelStage01NativeSoundTrigger *sound_triggers;
+    size_t sound_trigger_capacity;
+    struct MarvelStage01SoundScene *sound_scene;
+    const struct MarvelStage01SoundOps *sound_ops; /* real original retained audio context */
+
 } MarvelStage01RoomStorage;
 
 struct MarvelStage01RoomOwner {
@@ -160,8 +184,8 @@ struct MarvelStage01RoomOwner {
     CameraObject *camera;
     CutscenePlayer *intro;
     MarvelStage01NativeCutsceneNode *marker;
-    size_t receipt_count, node_count;
-    MarvelStage01NativeIntroDriver intro_driver;
+    size_t receipt_count, node_count, role_count, curve_count, sound_trigger_count;
+    /* Generic exact all30 typed cinematic owner is retained by RoomOps. */
 };
 
 /* Zero a fresh retained RoomOwner and supply all separately retained plan,
@@ -174,7 +198,18 @@ bool marvel_stage01_room_owner_configure(MarvelStage01RoomOwner *,
 const GameRunProductLevelHooks *marvel_stage01_room_hooks(void);
 bool marvel_stage01_room_admit_level(void *, const char *, const void *, size_t);
 
+/* Called by the actual source layer Init visit before Scene Reset. */
+bool marvel_stage01_room_init_static_role(MarvelStage01RoomOwner *,MarvelSceneIdentity,
+    bool (*original_base_init)(void *,struct MarvelStage01NativeSceneRole *),void *);
+bool marvel_stage01_room_init_sound_trigger(MarvelStage01RoomOwner *,MarvelSceneIdentity,
+    bool (*original_base_init)(void *,SceneObject *),void *);
+/* Exact reached native receipt for Wave's draw-owner verify_actor_join
+ * callback. Context is real retained RoomOwner; actual row pointer MUST
+ * be the original admitted decoded Level row. */
+bool marvel_stage01_room_verify_actor_join(void *,const Scene *,size_t,const LvlObject *,const SceneObject *);
 bool marvel_stage01_room_resolve_intro(MarvelStage01RoomOwner *);
+bool marvel_stage01_room_resolve_cinematic(MarvelStage01RoomOwner *,MarvelSceneIdentity);
+bool marvel_stage01_room_bind_original_camera_reset(MarvelStage01RoomOwner *,CameraObject *);
 bool marvel_stage01_room_reset_camera_queue(MarvelStage01RoomOwner *, CameraObject *);
 
 /* High placement active-room and typed Player0Spawn checks. Only final

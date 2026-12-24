@@ -1,0 +1,195 @@
+diff -ur a/experiments/marvel/marvel_stage01_native_room_cinematic.c b/experiments/marvel/marvel_stage01_native_room_cinematic.c
+--- a/experiments/marvel/marvel_stage01_native_room_cinematic.c	2026-12-23 22:17:06.544598396 -0500
++++ b/experiments/marvel/marvel_stage01_native_room_cinematic.c	2026-12-23 22:17:06.609959340 -0500
+@@ -1,10 +1,10 @@
+ #include "marvel_stage01_native_room_cinematic.h"
+ 
+-bool marvel_stage01_native_room_cinematic_matches(
++static bool member_matches(
+     const MarvelStage01NativeRoomCinematic *d,const CutscenePlayer *cp,const Scene *scene)
+ {
+     SceneObject *object=NULL;
+-    return d&&d->bound&&!d->retired&&!d->failed&&cp&&scene&&
++    return d&&!d->retired&&!d->failed&&cp&&scene&&
+         d->controller==cp&&d->scene==scene&&cp->scene==scene&&
+         d->ids&&d->ids->scene==scene&&d->sections&&d->sections->accepted&&
+         d->program&&d->sections->source.program==d->program&&
+@@ -14,6 +14,19 @@
+         marvel_scene_identity_resolve(d->ids,d->controller_id,&object)&&object==&cp->proxy.obj&&
+         object->kind==OBJ_CUTSCENE;
+ }
++bool marvel_stage01_native_room_cinematic_matches(const MarvelStage01NativeRoomCinematic*d,const CutscenePlayer*cp,const Scene*scene)
++{
++    return d&&d->source_shell_prepared&&d->bound&&member_matches(d,cp,scene)&&
++        cp->sourceClassShell&&cp->sourceClassInitAttempted&&cp->proxy.obj.initialized&&
++        cp->authoredOwner==d&&cp->authoredDriver&&!cutscenePlayerAuthoredFailed(cp);
++}
++bool marvel_stage01_native_room_cinematic_prepared_matches(const MarvelStage01NativeRoomCinematic*d,const CutscenePlayer*cp,const Scene*scene)
++{
++    return d&&d->source_shell_prepared&&!d->bound&&!d->resolved&&member_matches(d,cp,scene)&&
++        cp->sourceClassShell&&!cp->sourceClassInitAttempted&&!cp->proxy.obj.initialized&&
++        !cp->authoredOwner&&!cp->authoredDriver&&!cp->authoredResolveCount&&!cp->authoredResetCount&&
++        !cutscenePlayerAuthoredFailed(cp)&&!d->program->initialized&&!d->program->owner;
++}
+ static bool fail(MarvelStage01NativeRoomCinematic *d)
+ {if(d)d->failed=true;return false;}
+ 
+@@ -71,11 +84,9 @@
+     d->bound=false;d->retired=true;
+     d->retire_storage(d->owner_ctx,d);
+ }
+-bool marvel_stage01_native_room_cinematic_bind(MarvelStage01NativeRoomCinematic *d)
++bool marvel_stage01_native_room_cinematic_prepare_source_shell(MarvelStage01NativeRoomCinematic *d)
+ {
+-    static const CutscenePlayerDriver driver={.resolve=resolve,.reset=reset,.tick=tick,
+-        .start=start,.isPlaying=playing,.isDone=done,.retire=retire};
+-    if (!d||d->bound||d->resolved||d->retired||d->failed||!d->scene||!d->controller||
++    if (!d||d->source_shell_prepared||d->bound||d->resolved||d->retired||d->failed||!d->scene||!d->controller||
+         !d->scene_id||!d->controller_id||!d->ids||!d->program||!d->inner||!d->outer||
+         !d->sections||!d->sections->accepted||!d->retire_storage||d->program->initialized||
+         d->program->owner||d->program->begun||d->program->required_spawn_marker||
+@@ -92,21 +103,34 @@
+             if (d->program->actions[i].authored.kind==MARVEL_COOKED_CUT_SPAWN_PLAYER)
+                 return false; /* actual source census: only Intro contains SpawnPlayer */
+     CutscenePlayer *cp=d->controller;
+-    if (!cutscenePlayerRequiresAuthoredDriver(cp)||
++    if (!cp->sourceClassShell||cp->sourceClassInitAttempted||cp->proxy.obj.initialized||
++        cp->authoredDriver||cp->authoredOwner||cp->authoredResolveCount||cp->authoredResetCount||
++        !cutscenePlayerRequiresAuthoredDriver(cp)||
+         d->sections->first_vo>d->native_vo_total||d->sections->vo_count>d->native_vo_total-d->sections->first_vo||
+         (d->sections->vo_count&&!cp->vos)||
+         !marvel_stage01_native_cinematic_matches_complete(d->sections,cp->cs,cp->data,cp->castData,
+             d->program->cast_count,cp->actionData,d->program->action_count,
+             d->sections->vo_count?cp->vos+d->sections->first_vo:NULL,d->sections->vo_count))
+         return false;
+-    d->bound=true;
+-    if (!marvel_stage01_native_room_cinematic_matches(d,cp,d->scene)||
+-        !cutscenePlayerBindAuthoredDriver(cp,&driver,d)) {
+-        d->bound=false;return false;
+-    }
++    d->source_shell_prepared=true;
++    if(!marvel_stage01_native_room_cinematic_prepared_matches(d,cp,d->scene))return fail(d);
+     /* Original IsBlockingWaveCompletion #19755 is authored flag AND not
+      * Finished. Native WaveProxy must reflect the actual source flag even
+      * before first reset; Crowd false is not a permanent stock blocker. */
+     cp->proxy.blocking=d->sections->flags.block_wave_completion;
+     return true;
+ }
++
++bool marvel_stage01_native_room_cinematic_init_source(MarvelStage01NativeRoomCinematic*d)
++{
++    static const CutscenePlayerDriver driver={.resolve=resolve,.reset=reset,.tick=tick,
++        .start=start,.isPlaying=playing,.isDone=done,.retire=retire};
++    if(!d||!marvel_stage01_native_room_cinematic_prepared_matches(d,d->controller,d->scene))return fail(d);
++    /* Native SourceInit sets actual base initialized/driver/owner BEFORE its
++     * synchronous Resolve invokes typed casts and source callbacks. */
++    d->bound=true;
++    if(!cutscenePlayerSourceInit(d->controller,&driver,d)||!d->resolved||
++       !marvel_stage01_native_room_cinematic_matches(d,d->controller,d->scene)||
++       d->controller->authoredResolveCount!=1||d->controller->authoredResetCount)return fail(d);
++    return true;
++}
+diff -ur a/experiments/marvel/marvel_stage01_native_room_cinematic.h b/experiments/marvel/marvel_stage01_native_room_cinematic.h
+--- a/experiments/marvel/marvel_stage01_native_room_cinematic.h	2026-12-23 22:17:06.548741224 -0500
++++ b/experiments/marvel/marvel_stage01_native_room_cinematic.h	2026-12-23 22:17:06.609810991 -0500
+@@ -24,14 +24,18 @@
+     void *owner_ctx;
+     bool (*explicit_start)(void *,struct MarvelStage01NativeRoomCinematic *);
+     void (*retire_storage)(void *,struct MarvelStage01NativeRoomCinematic *);
+-    bool bound,resolved,retired,failed;
++    bool source_shell_prepared,bound,resolved,retired,failed;
+ } MarvelStage01NativeRoomCinematic;
+ 
+ /* Arm only before the native original Resolve site, using the actual
+  * independently authenticated controller actor and source-selected
+  * native sections. Intro gets one true first marker; Crowd no marker
+  * and no player spawn substitution. Retain exact source/native arrays. */
+-bool marvel_stage01_native_room_cinematic_bind(MarvelStage01NativeRoomCinematic *);
++bool marvel_stage01_native_room_cinematic_prepare_source_shell(MarvelStage01NativeRoomCinematic *);
++bool marvel_stage01_native_room_cinematic_prepared_matches(const MarvelStage01NativeRoomCinematic *,const CutscenePlayer *,const Scene *);
++/* Actual original forward CutscenePlayer.Init only: source shell base Init,
++ * authored driver binding and exactly one original Resolve. */
++bool marvel_stage01_native_room_cinematic_init_source(MarvelStage01NativeRoomCinematic *);
+ bool marvel_stage01_native_room_cinematic_matches(
+     const MarvelStage01NativeRoomCinematic *,const CutscenePlayer *,const Scene *);
+ 
+diff -ur a/experiments/marvel/marvel_stage01_product_cinematic_owner.c b/experiments/marvel/marvel_stage01_product_cinematic_owner.c
+--- a/experiments/marvel/marvel_stage01_product_cinematic_owner.c	2026-12-23 22:17:06.552976574 -0500
++++ b/experiments/marvel/marvel_stage01_product_cinematic_owner.c	2026-12-23 22:17:06.610665345 -0500
+@@ -155,7 +155,7 @@
+             !marvel_stage01_room_verify_actor_join(o->room,o->room->scene,i,r->admitted_row,obj)||
+             casts>o->cast_capacity||(size_t)s->cutscene.castCount>o->cast_capacity-casts)return fail(o);
+         MarvelStage01ProductCinematicActor *a=o->actors+controllers;
+-        if(a->driver.bound||a->casts.armed||a->effects.bound)return fail(o);
++        if(a->driver.source_shell_prepared||a->driver.bound||a->casts.armed||a->effects.bound)return fail(o);
+         a->driver=(MarvelStage01NativeRoomCinematic){.scene=o->room->scene,.controller=(CutscenePlayer*)obj,
+             .ids=&o->room->identities,.scene_id=o->room->scene_id,.controller_id=r->actor_id,
+             .first_spawn_marker=r->actor_id==o->room->intro_id?o->room->marker_id:0,
+@@ -167,20 +167,36 @@
+         ++o->count; /* retain reached partial owner on any failure */
+         if(!marvel_stage01_product_cast_owner_configure_casts(o->cast_owner,&a->casts)||
+             !marvel_stage01_native_cinematic_effects_configure(&a->effects,&a->casts,s,&o->product,&a->inner,&a->outer)||
+-            !marvel_stage01_native_room_cinematic_bind(&a->driver))return fail(o);
++            !marvel_stage01_native_room_cinematic_prepare_source_shell(&a->driver))return fail(o);
+         casts+=(size_t)s->cutscene.castCount;++controllers;
+     }
+     if(controllers!=o->writer->count||casts!=o->writer->cast_count)return fail(o);
+     o->bound=true;return marvel_stage01_product_cinematics_verify(o,false)||fail(o);
+ }
++bool marvel_stage01_product_cinematics_init_actor(MarvelStage01ProductCinematicOwner*o,MarvelStage01Id id)
++{
++    if(!live(o)||!o->bound||!id||o->source_initialized>=o->count)return fail(o);
++    MarvelStage01ProductCinematicActor*a=o->actors+o->source_initialized;
++    if(a->driver.controller_id!=id||a->source_init_attempted||a->has_focus||
++       !marvel_stage01_native_room_cinematic_prepared_matches(&a->driver,a->driver.controller,o->room->scene))return fail(o);
++    /* Same placed CP actual source ParisObject/GameObject2d base Init.
++     * Source nonpool CP has no additional AddMessageLinks. */
++    a->source_init_attempted=true;a->has_focus=true;
++    if(!marvel_stage01_native_room_cinematic_init_source(&a->driver))return fail(o);
++    ++o->source_initialized;return true;
++}
+ bool marvel_stage01_product_cinematics_verify(const MarvelStage01ProductCinematicOwner *o,bool reset_ready)
+ {
+     if(!live(o)||!o->bound||o->count!=o->writer->count||o->cast_owner->failed||o->bus->failed||o->camera->failed)return false;
++    if(o->source_initialized!=(reset_ready?o->count:0))return false;
+     if(reset_ready&&(!marvel_stage01_cinematic_bus_ready(o->bus)||!marvel_stage01_native_camera_effects_ready(o->camera)))return false;
+     for(size_t i=0;i<o->count;++i) {
+         const MarvelStage01ProductCinematicActor *a=o->actors+i;
+         if(a->retired||a->effects.failed||a->casts.failed||
+-            !marvel_stage01_native_room_cinematic_matches(&a->driver,a->driver.controller,o->room->scene)||
++            a->source_init_attempted!=reset_ready||
++            (reset_ready?(!marvel_stage01_native_room_cinematic_matches(&a->driver,a->driver.controller,o->room->scene)||
++                a->driver.controller->authoredResolveCount!=1||a->driver.controller->authoredResetCount!=1):
++                !marvel_stage01_native_room_cinematic_prepared_matches(&a->driver,a->driver.controller,o->room->scene))||
+             a->driver.resolved!=reset_ready||a->driver.program->initialized!=reset_ready||
+             a->driver.player.reset_done!=reset_ready||a->original_base_reset!=reset_ready)return false;
+     }
+diff -ur a/experiments/marvel/marvel_stage01_product_cinematic_owner.h b/experiments/marvel/marvel_stage01_product_cinematic_owner.h
+--- a/experiments/marvel/marvel_stage01_product_cinematic_owner.h	2026-12-23 22:17:06.558486713 -0500
++++ b/experiments/marvel/marvel_stage01_product_cinematic_owner.h	2026-12-23 22:17:06.610001923 -0500
+@@ -11,7 +11,7 @@
+     MarvelStage01NativeCinematicEffects effects;
+     MarvelNYCutOps inner;
+     MarvelNYCutPlayerOps outer;
+-    bool has_focus,activation_by_visibility,step_playing,force_sync;
++    bool has_focus,activation_by_visibility,step_playing,force_sync,source_init_attempted;
+     bool original_base_reset,retired;
+     /* Actual non-animated GameObject2d source constructor state retained
+      * here; source hit-event dictionary initially empty. Real other source
+@@ -61,7 +61,7 @@
+     MarvelStage01NativeCameraEffects *camera;
+     const MarvelStage01ProductCinematicSourceOps *source;
+     MarvelStage01CinematicProductOps product;
+-    MarvelStage01ProductCinematicActor *actors;size_t actor_capacity,count;
++    MarvelStage01ProductCinematicActor *actors;size_t actor_capacity,count,source_initialized;
+     MarvelStage01IntroNativeCastRecord *cast_records;size_t cast_capacity;
+     size_t native_vo_total;
+     uint64_t *cast_serial;
+@@ -70,5 +70,7 @@
+ /* Called Mission prepare_typed_actors at actual factory join completion.
+  * No original Resolve/Reset/Tick; per-source Init visits remain with Mission. */
+ bool marvel_stage01_product_cinematics_prepare(MarvelStage01ProductCinematicOwner *);
++/* Actual original source GameObjectLayer.Init forward CP occurrence. */
++bool marvel_stage01_product_cinematics_init_actor(MarvelStage01ProductCinematicOwner *,MarvelStage01Id);
+ bool marvel_stage01_product_cinematics_verify(const MarvelStage01ProductCinematicOwner *,bool reset_ready);
+ #endif

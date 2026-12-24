@@ -48,6 +48,7 @@ typedef struct {
     MarvelStage01SourceRegistry*registry;
     MarvelStage01RoomOwner*room;
     const MarvelStage01PickupEagerHooks*hooks;
+    struct MarvelStage01CollisionDomain *collision_domain;
     MarvelStage01LivePickupOps ops;
     MarvelStage01PickupEagerEntry entries[9];
     size_t count;
@@ -55,6 +56,9 @@ typedef struct {
     bool prepared,failed;
 } MarvelStage01PickupEagerRuntime;
 bool marvel_stage01_pickup_eager_prepare(MarvelStage01PickupEagerRuntime*,MarvelStage01ClassLocalScope*,const MarvelStage01PickupEagerHooks*,uint64_t*);
+/* Explicit actual common CollisionManager body registration before Init.
+ * Existing production/source preparation remains intact. */
+bool marvel_stage01_pickup_eager_bind_collision_domain(MarvelStage01PickupEagerRuntime*,struct MarvelStage01CollisionDomain*);
 bool marvel_stage01_pickup_eager_set_body_enabled(void*,MarvelStage01LivePickup*,bool);
 bool marvel_stage01_pickup_eager_message(void*,MarvelStage01LivePickup*,SceneObject*,int,const void*);
 bool marvel_stage01_pickup_eager_prepare_product(MarvelStage01PickupEagerRuntime*,MarvelStage01ProductCommonOwner*,

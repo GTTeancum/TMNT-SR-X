@@ -31,7 +31,21 @@ static bool collect(void*u,const MarvelStage01ClassLocalScope*s,const SceneObjec
     case OBJ_PICKUP:case OBJ_MARVEL_ENEMY_SPAWNER:
         ok=marvel_level01_noncharacter_draw_collect(&d->noncharacters,b,out,cap,written);
         break;
-    case OBJ_CAMBLOCK:case OBJ_CAMERA:case OBJ_CUTSCENE:
+    case OBJ_CAMBLOCK:{
+        const MarvelStage01ClassCamBlocks*blocks=&r->camera.blocks;
+        const MarvelStage01ClassCamBlock*found=NULL;
+        for(size_t i=0;i<blocks->count;i++)if(b==&blocks->blocks[i].body.obj){
+            if(found)return fail(d);found=blocks->blocks+i;}
+        /* Original full PostReset has changed source wave/difficulty
+         * state. Verify exact same owner, Idle current FSM and completed
+         * source PostReset, not the before-PostReset reset-only verifier. */
+        *written=0;
+        ok=found&&blocks->count==16&&marvel_stage01_class_camblocks_verify_init((void*)blocks,s->proof,b)&&
+          found->reset_done&&found->post_reset_done&&found->current==CAMBLOCK_IDLE&&found->body.state==CAMBLOCK_IDLE&&
+          found->previous==255&&found->changed;
+        if(ok)++d->camera_control_visits;
+        break;}
+    case OBJ_CAMERA:case OBJ_CUTSCENE:
         ok=marvel_level01_joint_camera_collect(&r->camera,s,b,out,cap,written);
         if(ok)++d->camera_control_visits;
         break;

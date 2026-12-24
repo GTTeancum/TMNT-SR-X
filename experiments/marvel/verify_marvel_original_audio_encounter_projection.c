@@ -35,5 +35,19 @@ int main(int argc,char**argv)
        }
     }
     assert(variants==14&&t.draws==30);printf("Actual 4 source encounter events / %zu variants / %u property draws exact range projection; external audio RNG and native sample quantization, no actual source playback occurrence.\n",variants,t.draws);
+    const char*preview="SFX/Players/Spiderman/SelectIdle";int32_t h;MarvelOriginalAudioEvent e;MarvelOriginalAudioPlan p;
+    assert(marvel_original_audio_find_event(&c,(MarvelCookedBytes){(const uint8_t*)preview,strlen(preview)},false,&h)&&h>0&&marvel_original_audio_event_by_handle(&c,h,&e));
+    if(e.plan){
+        assert(marvel_original_audio_read_plan(&c,&e,&p)&&!marvel_original_encounter_projection_route(&o,&e,&p)&&marvel_original_preview_projection_route(&o,&e,&p));
+        unsigned before=t.draws;
+        for(unsigned i=0;i<4;i++){
+            MarvelOriginalAudioVariant v;assert(marvel_original_audio_read_variant(&c,&e,&p,i,&v)&&v.pitch==2.5f);
+            for(unsigned j=0;j<3;j++){
+                t.u=.5f*j;uint32_t first=v.first;float pitch=v.pitch;
+                assert(marvel_original_preview_projection_modulation(&o,&e,&p,&v,&first,&pitch)&&first==v.first&&pitch==1.5f+j);
+            }
+        }
+        assert(t.draws==before+12);puts("Actual source preview four variants, mapped pitch1.5-3.5,12 property draws, Enemy route rejects");
+    }
     free((void*)maud.data);free((void*)settings.data);return 0;
 }

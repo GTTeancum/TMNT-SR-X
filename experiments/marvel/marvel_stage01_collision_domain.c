@@ -2,6 +2,9 @@
 #include "marvel_source_axis_playfield.h"
 #include <math.h>
 #include <float.h>
+#ifndef FLT_TRUE_MIN
+#define FLT_TRUE_MIN 0x1p-149f  /* original CLR Single.Epsilon exact binary32 */
+#endif
 #include <string.h>
 static const Vec3 zero={0,0,0};
 static bool finite3(Vec3 p){return isfinite(p.x)&&isfinite(p.y)&&isfinite(p.z);}

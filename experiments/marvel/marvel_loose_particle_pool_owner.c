@@ -1,5 +1,6 @@
 #include "marvel_loose_particle_pool_owner.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){return a.size==b.size&&a.data&&b.data&&!memcmp(a.data,b.data,a.size);}
 static MarvelCookedBytes key(const char*s){return (MarvelCookedBytes){(const uint8_t*)s,strlen(s)};}
@@ -73,10 +74,10 @@ static bool init_project(void*u,const MarvelParticleProjectView*v){
  return o->project.resources_bound?marvel_particle_native_project_revisit(&o->project,&o->project_ops):
    marvel_particle_native_project_bind(&o->project,&o->project_ops);
 }
-bool marvel_loose_particle_pool_prepare(MarvelLooseParticlePoolOwner*o,MarvelParticleRuntimeOwner*shared,
+bool marvel_loose_particle_pool_prepare_sized(MarvelLooseParticlePoolOwner*o,MarvelParticleRuntimeOwner*shared,
  MarvelRetainedAnimOwner*extra,const MarvelLooseParticlePoolSourceOps*s,MarvelCookedBytes actor_key,MarvelCookedBytes actor,
- MarvelCookedBytes project_key,MarvelCookedBytes project,uint64_t generation,uint64_t*serial){
- if(!o||o->prepared||o->failed||(!shared&&!extra)||!s||!s->owns_asset||!s->prepare_member_identity||!s->record_disposed_transition||
+ MarvelCookedBytes project_key,MarvelCookedBytes project,uint64_t generation,uint64_t*serial,size_t exact_count){
+ if((exact_count!=MARVEL_LOOSE_PARTICLE_POOL_SIZE&&exact_count!=MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE)||!o||o->prepared||o->failed||(!shared&&!extra)||!s||!s->owns_asset||!s->prepare_member_identity||!s->record_disposed_transition||
     !s->register_pool||!s->owns_pool||!s->read_disposed_time||!s->owns_admitted||!generation||!serial||*serial>UINT64_MAX-4||
     (shared&&(!shared->prepared||!shared->source_generation))||(extra&&!extra->accepted_manifest)||
     !s->owns_asset(s->ctx,actor_key,actor,generation)||!s->owns_asset(s->ctx,project_key,project,generation)||
@@ -89,28 +90,36 @@ bool marvel_loose_particle_pool_prepare(MarvelLooseParticlePoolOwner*o,MarvelPar
  o->project_key=o->actor.defs[0].project_key;o->project_resource=++*serial;o->project_lease=++*serial;
  o->project_ops=(MarvelParticleNativeProjectOps){o,project_source,read_anim,owns_anim};
  o->actor_ops=(MarvelParticleFXOwnerOps){o,actor_source,project_view,owns_project,init_project};
- o->prepared=true;return true;
+ o->configured_count=exact_count;o->prepared=true;return true;
 fail:marvel_particle_native_project_free(&o->project);memset(o,0,sizeof *o);return false;
 }
+bool marvel_loose_particle_pool_prepare(MarvelLooseParticlePoolOwner*o,MarvelParticleRuntimeOwner*shared,
+ MarvelRetainedAnimOwner*extra,const MarvelLooseParticlePoolSourceOps*s,MarvelCookedBytes actor_key,MarvelCookedBytes actor,
+ MarvelCookedBytes project_key,MarvelCookedBytes project,uint64_t generation,uint64_t*serial){
+ return marvel_loose_particle_pool_prepare_sized(o,shared,extra,s,actor_key,actor,project_key,project,generation,serial,MARVEL_LOOSE_PARTICLE_POOL_SIZE);
+}
 bool marvel_loose_particle_pool_owns_member(const MarvelLooseParticlePoolOwner*o,const MarvelParticleFXNative*p){
- if(!o||!o->prepared||o->failed||!p||p->source!=&o->actor||p->ops!=&o->actor_ops||!marvel_particle_fx_native_is_live(p))return false;
- for(size_t i=0;i<MARVEL_LOOSE_PARTICLE_POOL_SIZE;i++)if(p==o->pool+i)return o->members[i]==&p->native.obj&&p->native.obj.pooled;
+ if(!o||!o->prepared||o->failed||!o->pool||!o->members||!p||p->source!=&o->actor||p->ops!=&o->actor_ops||!marvel_particle_fx_native_is_live(p))return false;
+ for(size_t i=0;i<o->configured_count;i++)if(p==o->pool+i)return o->members[i]==&p->native.obj&&p->native.obj.pooled;
  return false;
 }
 bool marvel_loose_particle_pool_owns(const MarvelLooseParticlePoolOwner*o){
- if(!o||!o->prepared||o->failed||!o->registered||!o->pool_generation||o->native_pool.key!=o->actor_key||
-    o->native_pool.count!=MARVEL_LOOSE_PARTICLE_POOL_SIZE||o->native_pool.objects!=o->members||
+ if(!o||!o->prepared||o->failed||!o->registered||!o->pool||!o->members||!o->pool_generation||o->native_pool.key!=o->actor_key||
+    o->native_pool.count!=(int)o->configured_count||o->native_pool.objects!=o->members||
     !o->source_ops->owns_pool(o->source_ops->ctx,o,&o->native_pool,o->pool_generation,true))return false;
- for(size_t i=0;i<MARVEL_LOOSE_PARTICLE_POOL_SIZE;i++)if(!marvel_loose_particle_pool_owns_member(o,o->pool+i))return false;
+ for(size_t i=0;i<o->configured_count;i++)if(!marvel_loose_particle_pool_owns_member(o,o->pool+i))return false;
  return true;
 }
 bool marvel_loose_particle_pool_add(MarvelLooseParticlePoolOwner*o,MarvelCookedBytes k,int32_t size,bool persistent){
  progress(o,100);
- if(!o||!o->prepared||o->failed||!eq(k,key(o->actor_key))||size!=MARVEL_LOOSE_PARTICLE_POOL_SIZE||!persistent||o->actual_add_visits==SIZE_MAX)return false;
+ if(!o||!o->prepared||o->failed||!eq(k,key(o->actor_key))||size!=(int32_t)o->configured_count||!persistent||o->actual_add_visits==SIZE_MAX)return false;
  progress(o,101);
  if(o->registered){if(!marvel_loose_particle_pool_owns(o))return false;++o->actual_add_visits;progress(o,102);return true;}
- if(*o->serial==UINT64_MAX)return false;
- for(size_t i=0;i<MARVEL_LOOSE_PARTICLE_POOL_SIZE;i++){
+ if(*o->serial==UINT64_MAX||o->pool||o->members||!o->configured_count)return false;
+ o->pool=calloc(o->configured_count,sizeof *o->pool);
+ o->members=calloc(o->configured_count,sizeof *o->members);
+ if(!o->pool||!o->members){free(o->pool);free(o->members);o->pool=NULL;o->members=NULL;return false;}
+ for(size_t i=0;i<o->configured_count;i++){
   uint32_t step=200u+(uint32_t)i*16u;progress(o,step);char name[128];
   int n=snprintf(name,sizeof name,"POOLED_%s_%03u",o->actor_key+3,(unsigned)i);
   MarvelParticleFXNative*p=o->pool+i;
@@ -126,7 +135,8 @@ bool marvel_loose_particle_pool_add(MarvelLooseParticlePoolOwner*o,MarvelCookedB
   if(p->native.systemCount!=1||!p->native.systems[0].marvelStartPending||p->native.systems[0].emitterCount||p->native.systems[0].particleCount)goto fail;
   o->members[i]=&p->native.obj;progress(o,step+5);
  }
- o->native_pool=(ScenePool){.key=o->actor_key,.objects=o->members,.count=MARVEL_LOOSE_PARTICLE_POOL_SIZE,.sceneObject=-1,.ownsObjects=false};
+ o->native_pool=(ScenePool){.key=o->actor_key,.objects=o->members,.count=(int)o->configured_count,.sceneObject=-1,.ownsObjects=false};
+ if(*o->serial==UINT64_MAX)goto fail;
  o->pool_generation=++*o->serial;progress(o,300);
  if(!o->source_ops->register_pool(o->source_ops->ctx,o,&o->native_pool,o->pool_generation,true))goto fail;
  o->registered=true;progress(o,301);
@@ -137,7 +147,7 @@ fail:o->failed=true;return false;
 MarvelParticleFXNative*marvel_loose_particle_pool_pick_disposed(MarvelLooseParticlePoolOwner*o){
  progress(o,400);if(!marvel_loose_particle_pool_owns(o))return NULL;
  MarvelParticleFXNative*old=NULL;uint64_t time=0;
- for(size_t i=0;i<MARVEL_LOOSE_PARTICLE_POOL_SIZE;i++){
+ for(size_t i=0;i<o->configured_count;i++){
   MarvelParticleFXNative*p=o->pool+i;if(!p->native.obj.disposed)continue;
   uint64_t t;if(p->native.obj.active||!o->source_ops->read_disposed_time(o->source_ops->ctx,o,&p->native.obj,&t))return NULL;
   if(!old||t<time){old=p;time=t;}
@@ -169,11 +179,13 @@ bool marvel_loose_particle_pool_frame_read(const MarvelLooseParticlePoolOwner*o,
 }
 bool marvel_loose_particle_pool_retire(MarvelLooseParticlePoolOwner*o,void*ctx,bool(*owns_retired)(void*,const MarvelLooseParticlePoolOwner*)){
  if(!o||!o->prepared||!owns_retired||!owns_retired(ctx,o))return false;
- for(size_t i=0;i<MARVEL_LOOSE_PARTICLE_POOL_SIZE;i++){
+ if((o->pool==NULL)!=(o->members==NULL))return false;
+ for(size_t i=0;o->pool&&i<o->configured_count;i++){
   MarvelParticleFXNative*p=o->pool+i;
   if(p->native.obj.initialized&&(p->native.obj.active||!p->native.obj.disposed))return false;
   for(int j=0;j<p->native.systemCount;j++)if(p->native.systems[j].scene)return false;
  }
- for(size_t i=0;i<MARVEL_LOOSE_PARTICLE_POOL_SIZE;i++)if(o->pool[i].native.systemCount)particleFXFree(&o->pool[i].native);
+ for(size_t i=0;o->pool&&i<o->configured_count;i++)if(o->pool[i].native.systemCount)particleFXFree(&o->pool[i].native);
+ free(o->pool);free(o->members);
  marvel_particle_native_project_free(&o->project);memset(o,0,sizeof *o);return true;
 }

@@ -13,4 +13,8 @@ typedef struct {
 } MarvelOriginalEncounterProjection;
 bool marvel_original_encounter_projection_route(const MarvelOriginalEncounterProjection*,const MarvelOriginalAudioEvent*,const MarvelOriginalAudioPlan*);
 bool marvel_original_encounter_projection_modulation(void*,const MarvelOriginalAudioEvent*,const MarvelOriginalAudioPlan*,const MarvelOriginalAudioVariant*,uint32_t*,float*);
+/* Actual independent source CharacterSelect preview route, never admitted
+ * by the Enemy scoped route. */
+bool marvel_original_preview_projection_route(const MarvelOriginalEncounterProjection*,const MarvelOriginalAudioEvent*,const MarvelOriginalAudioPlan*);
+bool marvel_original_preview_projection_modulation(void*,const MarvelOriginalAudioEvent*,const MarvelOriginalAudioPlan*,const MarvelOriginalAudioVariant*,uint32_t*,float*);
 #endif

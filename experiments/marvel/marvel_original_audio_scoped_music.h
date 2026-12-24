@@ -28,7 +28,13 @@ typedef struct {
     MarvelOriginalPcmStream stream;
     MarvelOriginalAudioScalarProjection projection;
     TmnxAudioStats before;
+    char requested_name[128];
+    bool requested_loop; /* original _currentSongLoop, authored intrinsic timeline remains distinct */
     bool active,diagnostic_boundary,shared_backend,diagnostic_paused;
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+    bool source_release_pending,source_release_scheduled;
+    TmnxSourcePCMRelease release;
+#endif
 } MarvelOriginalScopedMusic;
 typedef struct {
     uint8_t event_guid[16];
@@ -37,10 +43,17 @@ typedef struct {
     uint64_t completed_source_frames,completed_wraps,completed_tail_frames,audible_frames,output_frames;
     uint32_t callbacks,physical_opens;
     float static_db,vca_db,actual_gain;
-    bool actual_source_occurrence,actual_native_playing,diagnostic_boundary,scalar_only,shared_backend;
+    bool actual_source_occurrence,actual_native_playing,diagnostic_boundary,scalar_only,shared_backend,requested_loop;
+    bool source_release_scheduled,source_release_completed;
+    uint64_t actual_release_output_frames;
     /* Audible/output counters aggregate shared mixer when shared_backend;
      * exact music cursor/frames/wraps remain per-channel native receipts. */
 } MarvelOriginalScopedMusicRecord;
+/* Original AudioManager.PlayMusic matches event name EndsWith(source
+ * ID prefixed with slash unless it starts MUS); exact unique retained
+ * source match only. Opaque native handle not source list index. */
+bool marvel_original_scoped_music_resolve_name(const MarvelOriginalAudioCatalog*,MarvelCookedBytes,int32_t*);
+bool marvel_original_scoped_music_same_request(const MarvelOriginalScopedMusic*,MarvelCookedBytes);
 /* Exact actual source menu event occurrence; resume on same playing source
  * event retains actual native stream, not restart or dummy music timer.
  * This scoped diagnostic may render alongside title art but must not
@@ -60,5 +73,11 @@ bool marvel_original_scoped_music_boundary_paused(MarvelOriginalScopedMusic*,con
 bool marvel_original_scoped_music_resume_diagnostic(MarvelOriginalScopedMusic*);
 bool marvel_original_scoped_music_tick(MarvelOriginalScopedMusic*);
 bool marvel_original_scoped_music_query(MarvelOriginalScopedMusic*,MarvelOriginalScopedMusicRecord*);
+#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+/* Guarded finite source scalar release of an actual original looping
+ * WAIS event when original StopMusic has cleared its logical song. */
+bool marvel_original_scoped_music_release_request(MarvelOriginalScopedMusic*);
+bool marvel_original_scoped_music_release_update(MarvelOriginalScopedMusic*,uint64_t actual_source_update_clock);
+#endif
 bool marvel_original_scoped_music_close(MarvelOriginalScopedMusic*);
 #endif

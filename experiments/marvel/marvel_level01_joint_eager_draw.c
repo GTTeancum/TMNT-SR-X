@@ -43,7 +43,8 @@ bool marvel_level01_class_character_draw_row(const MarvelStage01ClassLocalScope*
     bool source_current_camera=source_visibility!=NULL;
     if((obj->kind!=OBJ_ENEMY&&obj->kind!=OBJ_BREAKABLE)||
        (source_current_camera&&(!source_visibility->completed||source_visibility->actual_scene!=p->room.scene||source_visibility->actual_proof!=p||source_visibility->actual_camera_runtime!=scope->camera_runtime||source_visibility->registry_generation!=scope->registry.generation||source_visibility->authored_physical!=412||source_visibility->authored_textures!=5||source_visibility->visited!=417+source_visibility->dynamic||!scope->camera_runtime||!scope->owns_camera_runtime||!scope->owns_camera_runtime(scope->camera_runtime,scope)))||
-       !marvel_stage01_eager_batch_verify_reset((void*)eager,p,obj))return false;
+       !(source_current_camera?marvel_stage01_eager_batch_verify_init((void*)eager,p,obj):
+          marvel_stage01_eager_batch_verify_reset((void*)eager,p,obj)))return false;
 #else
     if(obj->kind!=OBJ_ENEMY||(reg->source->type!=MARVEL_COOKED_STAGE_ENEMY&&reg->source->type!=MARVEL_COOKED_STAGE_BEETLE)||
        !marvel_stage01_eager_batch_verify_reset((void*)eager,p,obj))return false;
@@ -64,7 +65,9 @@ bool marvel_level01_class_character_draw_row(const MarvelStage01ClassLocalScope*
     MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(r,c);
     const MarvelStage01NativeAnimatedBase*a=&b->base.animated;const Animator*n=&c->anim;
     mark(progress,5);if(&c->obj!=obj||!b->reset_done||
-#ifndef MARVEL_JOINT_FULL_CHARACTER_DRAW_BUILD
+#ifdef MARVEL_JOINT_FULL_CHARACTER_DRAW_BUILD
+       b->post_reset_done!=source_current_camera||
+#else
        b->post_reset_done||
 #endif
        b->failed||b->scene!=p->room.scene||

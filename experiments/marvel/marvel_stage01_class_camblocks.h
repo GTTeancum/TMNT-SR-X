@@ -27,6 +27,7 @@ typedef struct {
 } MarvelStage01ClassCamBlock;
 typedef struct {
     MarvelStage01ClassAdmissionProof*proof;
+    MarvelStage01RoomOwner*room;const LvlHeader*header;uint64_t*allocation_serial;
     MarvelStage01SourceRegistry*registry;MarvelStage01ProductCommonOwner*common;
     const MarvelStage01ClassCamBlockOps*ops;LevelGroups groups;
     MarvelStage01ClassCamBlock blocks[16];
@@ -50,4 +51,15 @@ typedef struct {
  * physical source actor (not omitted scope). Reports incomplete safely. */
 bool marvel_stage01_class_camblock_post_reset_closure(const MarvelStage01ClassCamBlocks*,const SceneObject*,MarvelStage01ClassCamBlockClosure*);
 bool marvel_stage01_class_camblock_post_reset(MarvelStage01ClassCamBlocks*,SceneObject*);
+/* Production uses the exact actual RoomOwner/paired native Level lease and
+ * real source registry. No class diagnostic or selection can be substituted. */
+bool marvel_stage01_product_camblocks_prepare(MarvelStage01ClassCamBlocks*,MarvelStage01RoomOwner*,
+    MarvelStage01SourceRegistry*,MarvelStage01ProductCommonOwner*,const MarvelStage01ClassCamBlockOps*,uint64_t*);
+bool marvel_stage01_product_camblocks_construct(void*,MarvelStage01RoomOwner*,
+    const MarvelStage01ActorJoin*,const MarvelStage01TypedActor*,const LvlObject*,SceneObject**);
+bool marvel_stage01_product_camblocks_qualify(void*,const MarvelStage01RoomOwner*,
+    const MarvelStage01ActorJoin*,const MarvelStage01TypedActor*,const SceneObject*);
+bool marvel_stage01_product_camblocks_init(MarvelStage01ClassCamBlocks*,SceneObject*);
+bool marvel_stage01_product_camblocks_reset(MarvelStage01ClassCamBlocks*,SceneObject*);
+bool marvel_stage01_product_camblocks_verify(const MarvelStage01ClassCamBlocks*,bool post_reset);
 #endif

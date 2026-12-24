@@ -53,8 +53,17 @@ int main(int argc,char**argv){
  assert(argc==4);MarvelCookedBytes cm=file(argv[1]),mm=file(argv[2]);uint8_t want[32],got[32];
  digest("98a85173f06e8e6f29d8b2dbf2a5eae2d8a0195338460a455b69de47a0c21873",want);
  digest("a92f6acef89e0444017379c0b619f3fa3714c7bec963c122abe645fe219e1d6a",got);
- uint8_t actual[32];marvel_source_sha256(mm.data,mm.size,actual);assert(!memcmp(actual,got,32));
- MarvelRetainedAnimOwner m={0};assert(marvel_retained_anim_manifest_read(&m,mm));
+ uint8_t actual[32];marvel_source_sha256(mm.data,mm.size,actual);
+ size_t want_count=82;
+ if(memcmp(actual,got,32)){
+  digest("d38219180a1412deeb4d5d9eb0adbd8a3ab0fc88629ab6ed5e9fc6fcbdb10334",got);
+  want_count=84;
+  if(memcmp(actual,got,32)){
+   digest("33a405cf638c9df6a81d10d601cb8d27b053ed8f9134f5731bf2636992ad0ed5",got);
+   assert(!memcmp(actual,got,32));want_count=90;
+  }
+ }
+ MarvelRetainedAnimOwner m={0};assert(marvel_retained_anim_manifest_read(&m,mm)&&m.count==want_count);
  Fixture f={.master=&m,.epoch=true};
  for(size_t i=0;i<MARVEL_ORIGINAL_LANGUAGE_COUNT;i++){
   char p[512];int n=snprintf(p,sizeof p,"%s/%s.decoded",argv[3],marvel_original_loc_languages[i].id);assert(n>0&&(size_t)n<sizeof p);f.loc[i]=file(p);

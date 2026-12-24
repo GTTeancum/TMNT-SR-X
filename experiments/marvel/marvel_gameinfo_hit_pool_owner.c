@@ -1,0 +1,48 @@
+#include "marvel_gameinfo_hit_pool_owner.h"
+#include <string.h>
+static const char*const keys[]={"FX\\ParticleHitLight","FX\\ParticleHitBlocked","FX\\ParticleHitElectric","FX\\ParticleHitFire"};
+static bool eq(MarvelCookedGuid a,MarvelCookedGuid b){return !memcmp(a.identity,b.identity,16);}
+static bool live(const MarvelGameInfoHitOwner*o){return o&&o->prepared&&!o->failed&&o->global&&o->global->prepared&&o->generation==o->global->dictionary.source_generation&&o->guid&&o->serial&&o->plan&&o->plan->prepared&&o->generation==o->plan->generation;}
+static int owner_index(const MarvelGameInfoHitOwner*o,const MarvelLooseParticlePoolOwner*p){if(!o||!p)return -1;for(int i=0;i<4;i++)if(p==o->pool+i)return i;return -1;}
+static bool asset(void*u,MarvelCookedBytes k,MarvelCookedBytes b,uint64_t g){MarvelGameInfoHitOwner*o=u;return o&&!o->failed&&o->owns_asset&&g==o->generation&&o->owns_asset(o->source_ctx,k,b,g);}
+static bool id(void*u,MarvelLooseParticlePoolOwner*p,MarvelParticleFXNative*b,size_t j){
+ MarvelGameInfoHitOwner*o=u;int i=owner_index(o,p);MarvelCookedGuid ctor;
+ if(!live(o)||i<0||j>=MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE||b!=p->pool+j||b->source!=&p->actor||!b->shell_prepared||b->initialized||!b->native.obj.pooled||o->member[i][j].prepared||eq(p->actor.prefix.id,(MarvelCookedGuid){0})||*o->serial==UINT64_MAX||!marvel_source_new_guid(o->guid,&ctor)||*o->serial==UINT64_MAX)return false;
+ o->member[i][j]=(MarvelGameInfoHitMember){.particle=b,.authored_guid=p->actor.prefix.id,.allocation=++*o->serial,.prepared=true};return true;
+}
+static MarvelGameInfoHitMember*member(MarvelGameInfoHitOwner*o,const MarvelLooseParticlePoolOwner*p,const SceneObject*b){int i=owner_index(o,p);if(i<0||!b||!p->pool)return NULL;for(size_t j=0;j<MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE;j++){MarvelGameInfoHitMember*m=o->member[i]+j;if(m->prepared&&m->particle==p->pool+j&&b==&m->particle->native.obj)return m;}return NULL;}
+static bool mark_disposed(void*u,MarvelLooseParticlePoolOwner*p,SceneObject*b){MarvelGameInfoHitOwner*o=u;MarvelGameInfoHitMember*m=member(o,p,b);int64_t t;if(!live(o)||!m||!b->disposed||!marvel_source_local_datetime_ticks(NULL,&t)||t<0)return false;m->disposed_time=(uint64_t)t;m->disposed_recorded=true;return true;}
+bool marvel_gameinfo_hit_owner_class(void*u,const ScenePool*p,uint64_t gen){
+ MarvelGameInfoHitOwner*o=u;if(!live(o)||!p||!gen)return false;
+ for(size_t i=0;i<4;i++){
+  const MarvelLooseParticlePoolOwner*s=o->pool+i;if(p!=&s->native_pool)continue;
+  if(gen!=s->pool_generation||s->configured_count!=MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE||!s->pool||!s->members||p->key!=s->actor_key||strcmp(p->key,keys[i])||p->count!=MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE||p->objects!=s->members||p->sceneObject!=-1||p->ownsObjects)return false;
+  for(size_t j=0;j<MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE;j++){
+   const MarvelGameInfoHitMember*m=o->member[i]+j;const MarvelParticleFXNative*b=s->pool+j;
+   if(!m->prepared||!m->allocation||!m->disposed_recorded||m->particle!=b||!eq(m->authored_guid,s->actor.prefix.id)||p->objects[j]!=&b->native.obj||!marvel_loose_particle_pool_owns_member(s,b))return false;
+   for(size_t k=0;k<j;k++)if(m->allocation==o->member[i][k].allocation||m->particle==o->member[i][k].particle)return false;
+  }return true;
+ }return false;
+}
+static bool reg(void*u,MarvelLooseParticlePoolOwner*p,ScenePool*n,uint64_t g,bool persistent){MarvelGameInfoHitOwner*o=u;return live(o)&&owner_index(o,p)>=0&&persistent&&n==&p->native_pool&&marvel_gameinfo_hit_owner_class(o,n,g)&&marvel_original_global_pool_runtime_register(o->global,n,g);}
+static bool owns(void*u,const MarvelLooseParticlePoolOwner*p,const ScenePool*n,uint64_t g,bool persistent){MarvelGameInfoHitOwner*o=u;return live(o)&&owner_index(o,p)>=0&&persistent&&n==&p->native_pool&&marvel_gameinfo_hit_owner_class(o,n,g)&&marvel_original_global_pool_runtime_owns(o->global,n,g);}
+static bool time_read(void*u,const MarvelLooseParticlePoolOwner*p,const SceneObject*b,uint64_t*t){MarvelGameInfoHitOwner*o=u;MarvelGameInfoHitMember*m=member(o,p,b);if(!live(o)||!m||!t||!m->disposed_recorded||!b->disposed)return false;*t=m->disposed_time;return true;}
+static bool admitted(void*u,const MarvelLooseParticlePoolOwner*p,const MarvelParticleFXNative*b,const Scene*s){MarvelGameInfoHitOwner*o=u;return live(o)&&o->owns_admitted&&o->owns_admitted(o->source_ctx,p,b,s);}
+bool marvel_gameinfo_hit_owner_prepare(MarvelGameInfoHitOwner*o,const MarvelGameInfoPreloadPlan*p,MarvelOriginalGlobalPoolRuntime*g,MarvelSourceNewGuidOwner*guid,uint64_t*serial,MarvelRetainedAnimOwner*a,const MarvelGameInfoHitInput in[4],void*u,bool(*owns_asset)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t),bool(*owns_admitted)(void*,const MarvelLooseParticlePoolOwner*,const MarvelParticleFXNative*,const Scene*)){
+ if(!o||o->prepared||o->failed||!p||!p->prepared||!g||!g->prepared||p->generation!=g->dictionary.source_generation||!guid||!serial||!a||!in||!owns_asset)return false;
+ o->global=g;o->guid=guid;o->serial=serial;o->generation=p->generation;o->plan=p;o->source_ctx=u;o->owns_asset=owns_asset;o->owns_admitted=owns_admitted;
+ o->source_ops=(MarvelLooseParticlePoolSourceOps){o,asset,id,mark_disposed,reg,owns,time_read,admitted};
+ for(size_t i=0;i<4;i++){
+  bool found=false;for(size_t j=0;j<p->count;j++){
+   const MarvelGameInfoPreloadVisit*v=p->visits+j;if(v->kind!=(MarvelGameInfoPreloadKind)(MARVEL_PRELOAD_HIT_LIGHT+i))continue;
+   if(found||v->count!=MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE||!v->persistent||!marvel_cooked_string_equals(v->key,keys[i]))goto fail;found=true;
+  }
+  if(!found||!marvel_cooked_string_equals(in[i].actor_key,keys[i])||!marvel_loose_particle_pool_prepare_sized(o->pool+i,NULL,a,&o->source_ops,in[i].actor_key,in[i].actor,in[i].project_key,in[i].project,p->generation,serial,MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE))goto fail;
+ }
+ o->prepared=true;return true;
+fail:o->failed=true;return false;
+}
+static int visit(const MarvelGameInfoHitOwner*o,const MarvelGameInfoPreloadVisit*v){if(!live(o)||!v||v->kind<MARVEL_PRELOAD_HIT_LIGHT||v->kind>MARVEL_PRELOAD_HIT_FIRE)return -1;for(size_t i=0;i<o->plan->count;i++)if(v==o->plan->visits+i){int j=(int)(v->kind-MARVEL_PRELOAD_HIT_LIGHT);return v->persistent&&v->count==MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE&&marvel_cooked_string_equals(v->key,keys[j])?j:-1;}return -1;}
+bool marvel_gameinfo_hit_owner_add(MarvelGameInfoHitOwner*o,const MarvelGameInfoPreloadVisit*v){int i=visit(o,v);return i>=0&&marvel_loose_particle_pool_add(o->pool+i,v->key,v->count,v->persistent);}
+bool marvel_gameinfo_hit_owner_owns(MarvelGameInfoHitOwner*o,const MarvelGameInfoPreloadVisit*v){int i=visit(o,v);return i>=0&&marvel_loose_particle_pool_owns(o->pool+i);}
+bool marvel_gameinfo_hit_owner_guid_exists(void*u,MarvelCookedGuid g,bool*out){MarvelGameInfoHitOwner*o=u;if(!live(o)||!out)return false;*out=false;for(size_t i=0;i<4;i++)for(size_t j=0;j<MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE;j++){const MarvelGameInfoHitMember*m=o->member[i]+j;if(!m->prepared)continue;if(!o->pool[i].pool||m->particle!=o->pool[i].pool+j||!m->allocation)return false;if(eq(m->authored_guid,g))*out=true;}return true;}

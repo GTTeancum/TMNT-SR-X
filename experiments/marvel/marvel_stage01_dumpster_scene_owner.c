@@ -152,7 +152,10 @@ static bool owns_subject(void*u,const MarvelOriginalActorSpawnSubject*s,const An
        !s->animated||a!=s->animated->animator||!origin||a->set!=origin)return false;
     MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(&o->scope->common->common,(Character*)s->creator);
     return e&&e->common&&e->common->animated.object==s->creator&&&e->common->animated==s->animated&&e->allocation_generation==s->allocation&&
-       e->eager&&e->eager->source==s->source&&e->source_generation==s->source_generation;
+       e->eager&&e->eager->source==s->source&&
+       e->source_generation==s->native_source_generation&&e->source_generation==o->scope->proof->room.room_generation&&
+       s->source_generation==o->scope->common->source_generation&&
+       s->source_generation==o->global->dictionary.source_generation;
 }
 static bool prepared_resources(MarvelStage01DumpsterSceneOwner*o)
 {
@@ -185,8 +188,13 @@ static bool qualify(void*u,const MarvelOriginalActorSpawnSubject*s,MarvelAnimati
 static bool same_request(MarvelStage01DumpsterSceneOwner*o,const MarvelOriginalActorSpawnRequest*r,size_t*ord)
 {
     const MarvelStage01SourceRegistryRow*v=NULL;
-    return live(o)&&r&&r->scene==o->scope->proof->room.scene&&path(o,r->path)&&source_ordinal(o,r->source,ord)&&
-       r->source_generation==o->pool.generation&&r->creator&&r->creator->kind==OBJ_BREAKABLE&&
+    if(!live(o)||!r||!r->creator||r->creator->kind!=OBJ_BREAKABLE)return false;
+    const MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(&o->scope->common->common,(Character*)r->creator);
+    return e&&e->eager&&e->eager->source==r->source&&e->allocation_generation==r->creator_allocation&&
+       e->source_generation==r->creator_native_source_generation&&e->source_generation==o->scope->proof->room.room_generation&&
+       e->common&&r->animator==e->common->animated.animator&&
+       r->scene==o->scope->proof->room.scene&&path(o,r->path)&&source_ordinal(o,r->source,ord)&&
+       r->source_generation==o->pool.generation&&r->source_generation==o->scope->common->source_generation&&
        marvel_stage01_source_registry_find_body(&o->scope->registry,r->creator,&v)&&v&&v->source==r->source&&v->member_id==r->creator_member&&
        r->linked==o->cube_sparks&&!r->animation.size&&!r->send_network&&!r->reliable&&r->persistent&&r->player_partition==-1&&
        r->requested_anchor.size==(o->cube_sparks?6u:5u)&&!memcmp(r->requested_anchor.data,o->cube_sparks?"Sparks":"Spawn",r->requested_anchor.size)&&r->flip_setting==MARVEL_SPAWN_PARENT&&
@@ -309,7 +317,8 @@ bool marvel_stage01_dumpster_animation_can(void*u,const MarvelStage01CommonRunti
 {
     MarvelStage01DumpsterSceneOwner*o=u;MarvelOriginalActorSpawnSubject subject;
     if(o&&o->cube_sparks)progress(o,2000);
-    if(!live(o)||!marvel_original_actor_spawn_character_subject(o->scope,a,&subject))return false;
+    if(!live(o)){if(o&&o->cube_sparks)progress(o,2006);return false;}
+    if(!marvel_original_actor_spawn_character_subject_observed(o->scope,a,&subject,o->cube_sparks?o->progress:NULL))return false;
     if(o->cube_sparks)progress(o,2004);
     bool ok=marvel_original_actor_spawn_qualify(&o->spawn_ops,&subject,n,s,k,t,msg);
     if(ok&&o->cube_sparks)progress(o,2005);return ok;

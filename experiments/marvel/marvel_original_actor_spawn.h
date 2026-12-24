@@ -21,7 +21,7 @@ typedef struct MarvelOriginalActorSpawnRequest {
     const AnimSet *origin;
     const MarvelStage01TypedActor *source;
     MarvelSceneIdentity creator_member;
-    uint64_t creator_allocation,source_generation;
+    uint64_t creator_allocation,creator_native_source_generation,source_generation; /* distinct actual room actor and global resource owners */
     uint32_t current_frame;
     MarvelAnimationText path,animation,requested_anchor;
     Vec3 offset,position;
@@ -50,6 +50,8 @@ typedef struct MarvelOriginalActorSpawnOps {
     bool (*set_flip)(void*,SceneObject*,bool);
     bool (*on_spawned)(void*,const MarvelOriginalActorSpawnRequest*,SceneObject*);
 } MarvelOriginalActorSpawnOps;
+/* Optional exact reached predicate diagnostic; same source guards. */
+bool marvel_original_actor_spawn_character_subject_observed(const MarvelStage01ClassLocalScope*,const MarvelStage01CommonRuntimeActor*,MarvelOriginalActorSpawnSubject*,volatile uint32_t*progress);
 bool marvel_original_actor_spawn_character_subject(const MarvelStage01ClassLocalScope*,const MarvelStage01CommonRuntimeActor*,MarvelOriginalActorSpawnSubject*);
 bool marvel_original_actor_spawn_pickup_subject(const MarvelStage01ClassLocalScope*,const MarvelStage01LivePickup*,uint64_t actual_allocation,MarvelOriginalActorSpawnSubject*);
 bool marvel_original_actor_spawn_qualify(const MarvelOriginalActorSpawnOps*,const MarvelOriginalActorSpawnSubject*,

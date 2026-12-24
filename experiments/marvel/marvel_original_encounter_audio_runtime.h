@@ -34,9 +34,14 @@ typedef struct {
     MarvelOriginalAudioManager manager;MarvelOriginalAudioManagerOps manager_ops;
     MarvelOriginalAudioState*states;size_t state_capacity;
     int32_t pending_event,pending_player;const void*pending_actor;
-    uint64_t source_occurrences;bool prepared,failed;
+    uint64_t source_occurrences;bool preview_only,prepared,failed;
 } MarvelOriginalEncounterAudioRuntime;
 bool marvel_original_encounter_audio_prepare(MarvelOriginalEncounterAudioRuntime*,const MarvelOriginalAudioCatalog*,const MarvelOriginalAudioScalarMix*,
+    const MarvelOriginalEncounterAudioOps*,MarvelOriginalAudioState*,size_t);
+/* Separate authentic source CharacterSelect owner. Uses exact same
+ * scalar native audio manager implementation and real source current
+ * Animator/control event proof, never source Enemy route. */
+bool marvel_original_preview_audio_prepare(MarvelOriginalEncounterAudioRuntime*,const MarvelOriginalAudioCatalog*,const MarvelOriginalAudioScalarMix*,
     const MarvelOriginalEncounterAudioOps*,MarvelOriginalAudioState*,size_t);
 bool marvel_original_encounter_audio_play(MarvelOriginalEncounterAudioRuntime*,const void*actual_actor,MarvelCookedBytes exact_source_event,int32_t);
 bool marvel_original_encounter_audio_tick(MarvelOriginalEncounterAudioRuntime*,float actual_dt,bool actual_source_check_loops);

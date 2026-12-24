@@ -12,17 +12,22 @@ static void remove_ref(MarvelSourceGameObjectList*l,MarvelSourceGameObjectRef r)
 static bool live(const MarvelSourceGameObjectCollisionCache*c){return c&&c->prepared&&!c->failed&&c->registry&&c->registry->prepared&&!c->registry->failed&&
  c->registry->room&&c->registry->room->scene==c->scene&&c->registry->room->room_generation==c->room_generation;}
 static bool active(const MarvelSourceGameObjectCollisionCache*c){return live(c)&&marvel_stage01_source_registry_active_scene(c->registry,c->scene);}
-bool marvel_source_gameobject_collision_prepare(MarvelSourceGameObjectCollisionCache*c,const MarvelStage01SourceRegistry*r,
- const MarvelSourceGameObjectCacheOps*ops,size_t cap){
- if(!c||c->prepared||!r||!r->prepared||r->failed||!r->room||!r->room->scene||!r->room->room_generation||
-   !ops||!ops->read_physical||!ops->read_texture_active_authority||!ops->default_type||!ops->box_count||!ops->box_type||!ops->box_empty||
+static bool prepare(MarvelSourceGameObjectCollisionCache*c,const MarvelStage01SourceRegistry*r,
+ const MarvelSourceGameObjectCacheOps*ops,size_t cap,bool reset_only){
+ if(!c||c->prepared||!r||!r->prepared||r->failed||!r->room||!r->room->scene||!r->room->room_generation||!ops||
+   (reset_only?(!r->class_proof||!ops->read_actual_allocation_lifetime):
+    (!ops->read_physical||!ops->read_texture_active_authority||!ops->default_type||!ops->box_count||!ops->box_type||!ops->box_empty))||
    !cap||cap>SIZE_MAX/5u/sizeof(MarvelSourceGameObjectRef))return false;
  MarvelSourceGameObjectRef*p=calloc(5u*cap,sizeof(*p));if(!p)return false;
  *c=(MarvelSourceGameObjectCollisionCache){.registry=r,.scene=r->room->scene,.room_generation=r->room->room_generation,
-  .ops=ops,.storage=p,.prepared=true,
+  .ops=ops,.storage=p,.prepared=true,.reset_only=reset_only,
   .invalidated={p,0,cap},.defender={p+cap,0,cap},.enemy={p+2*cap,0,cap},.friendly={p+3*cap,0,cap},.attacker={p+4*cap,0,cap}};
  return true;
 }
+bool marvel_source_gameobject_collision_prepare(MarvelSourceGameObjectCollisionCache*c,const MarvelStage01SourceRegistry*r,
+ const MarvelSourceGameObjectCacheOps*ops,size_t cap){return prepare(c,r,ops,cap,false);}
+bool marvel_source_gameobject_collision_prepare_reset_only(MarvelSourceGameObjectCollisionCache*c,const MarvelStage01SourceRegistry*r,
+ const MarvelSourceGameObjectCacheOps*ops,size_t cap){return prepare(c,r,ops,cap,true);}
 bool marvel_source_gameobject_collision_bind_bodies(MarvelSourceGameObjectCollisionCache*c,MarvelSourceCollisionCache*b){
  if(!live(c)||c->bodies||!b||!b->prepared||b->failed||b->active_scene!=c->scene||b->scene_generation!=c->room_generation)return false;
  c->bodies=b;return true;
@@ -103,7 +108,7 @@ static bool boxes(MarvelSourceGameObjectCollisionCache*c,const MarvelSourceGameO
  return true;
 }
 bool marvel_source_gameobject_update_attack_cache(MarvelSourceGameObjectCollisionCache*c){
- if(!active(c)||c->updating||!c->bodies||c->update_visits==UINT64_MAX)return false;
+ if(!active(c)||c->reset_only||c->updating||!c->bodies||c->update_visits==UINT64_MAX)return false;
  c->updating=true;
  for(size_t i=0;i<c->invalidated.count;i++){
   MarvelSourceGameObjectRef r=c->invalidated.rows[i];MarvelSourceGameObjectState s;bool disabled=false,empty;uint32_t type;

@@ -1,0 +1,94 @@
+--- a/source/game.c
++++ b/source/game.c
+@@ -1342,6 +1342,22 @@
+ 		 * to its original registered actor, not the legacy setup row. */
+ 		if (!productActors && o->kind == LVL_OBJ_PLAYER_SPAWN)
+ 			sceneAddSpawnPoint(s, o->data, (Vec3){ o->pos[0], o->pos[1], o->pos[2] });
++        /* Product TLVL is the distinct sealed original source table. All
++         * source-owned actor families and CameraBlocks use their concrete
++         * typed factory (no stock Enemy/Spawner/Particle/Block ctor). */
++        if (productActors && o->kind != LVL_OBJ_CAMERA &&
++            o->kind != LVL_OBJ_BASICANIM && o->kind != LVL_OBJ_CUTSCENE_PLAYER) {
++            SceneObject* actual = NULL;
++            if (room || i >= nobj || (o->kind != LVL_OBJ_OTHER && o->kind != LVL_OBJ_CAMBLOCK) ||
++                !lifecycle->construct_original_actor(productCtx,L,(unsigned)room,(unsigned)i,o,s,&actual) ||
++                !actual || productPreviousCount < 0 || productPreviousCount >= SCENE_MAX_OBJECTS ||
++                s->objectCount != productPreviousCount + 1 || s->objects[productPreviousCount] != actual ||
++                actual->initialized) {
++                *failed = "(unmaterialized original typed product actor shell)";
++                return false;
++            }
++            set = (const AnimSet*)1;
++        } else
+ 		switch (o->kind) {
+ 		case LVL_OBJ_ENEMY: {
+ 			const LvlEnemy* e = &enemies[o->data];
+@@ -1414,14 +1430,18 @@
+ 				*failed = "(noncanonical product camera row)";
+ 				return false;
+ 			}
+-			cameraObjectInit(&L->camObjs[room], o, s);
++            if (productActors) {
++                if (!cameraObjectPrepareOriginalShell(&L->camObjs[room],o,s)) {
++                    *failed="(original Camera source shell)";return false;
++                }
++            } else cameraObjectInit(&L->camObjs[room], o, s);
+ 			if (productActors) {
+ 				CameraObject* c = &L->camObjs[room];
+ 				if (priorCount < 0 || priorCount >= SCENE_MAX_OBJECTS ||
+ 				    s->objectCount != priorCount + 1 || c->obj.index != priorCount ||
+-				    s->objects[priorCount] != &c->obj || !c->obj.initialized ||
++				    s->objects[priorCount] != &c->obj || c->obj.initialized ||
+ 				    !lifecycle->admit_camera_actor(productCtx, L, (unsigned)room,
+-				        (unsigned)i, o, s, c) || !c->productReset) {
++				        (unsigned)i, o, s, c)) {
+ 					*failed = "(unqualified product camera actor)";
+ 					return false;
+ 				}
+@@ -1575,6 +1595,12 @@
+ 						return false;
+ 					}
+ 			}
++            if (productActors) {
++                if (!cutscenePlayerSourceShell(&L->cutscenePlayers[o->data],
++                    (const LvlCutscenePlayer*)(lvl+lh->cutscenePlayersOffset)+o->data,&L->cutsceneLib,o,s)) {
++                    *failed="(original CutscenePlayer source shell)";return false;
++                }
++            } else
+ 			cutscenePlayerInit(&L->cutscenePlayers[o->data],
+ 			                   (const LvlCutscenePlayer*)(lvl + lh->cutscenePlayersOffset) + o->data, &L->cutsceneLib, o,
+ 			                   dataSet, s);
+@@ -1631,7 +1657,7 @@
+ 				return false;
+ 			}
+ 			SceneObject* actual = s->objects[productPreviousCount];
+-			if (!actual || !actual->initialized || actual->index != productPreviousCount ||
++			if (!actual || actual->initialized || actual->index != productPreviousCount ||
+ 			    actual->pooled || actual->transient ||
+ 			    !lifecycle->admit_factory_actor(productCtx, L, (unsigned)room,
+ 			        (unsigned)i, o, s, actual)) {
+@@ -1640,6 +1666,10 @@
+ 			}
+ 		}
+ 	}
++    if (productActors && lh->poolCount) {
++        *failed="(stock pool rows forbidden in original source Level)";
++        return false;
++    }
+ 	// The pools, in every room's scene (one's copies of a room's object only in that room's: elsewhere it's empty,
+ 	// keeping the pools' indices)
+ 	for (int rm = 0; rm < L->roomCount; rm++)
+@@ -1679,7 +1709,12 @@
+ 			return false;
+ 		}
+ 		for (uint32_t i = 0; i < lh->cutscenePlayerCount; ++i)
+-			if (cutscenePlayerAuthoredFailed(&L->cutscenePlayers[i])) {
++			if (!L->cutscenePlayers[i].sourceClassShell ||
++                !L->cutscenePlayers[i].sourceClassInitAttempted ||
++                !L->cutscenePlayers[i].proxy.obj.initialized ||
++                L->cutscenePlayers[i].authoredResolveCount!=1 ||
++                L->cutscenePlayers[i].authoredResetCount!=1 ||
++                cutscenePlayerAuthoredFailed(&L->cutscenePlayers[i])) {
+ 				*failed = "(original typed cutscene lifecycle failed)";
+ 				return false;
+ 			}

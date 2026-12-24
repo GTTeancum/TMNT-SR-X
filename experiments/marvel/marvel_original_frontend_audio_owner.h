@@ -31,6 +31,11 @@ typedef struct {
     /* Source AudioManager.Update reached after Stop state4; proves actual
      * scalar mixer clock and original unmodulated release completion. */
     bool (*reached_logo_release_update)(void*,uint64_t actual_context,uint64_t source_update_clock);
+    /* Actual original StopMusic(float) occurrence (source ultimately
+     * calls Stop(true), logical current song null immediately). Scope
+     * callback must qualify actual original unmodulated scalar graph. */
+    bool (*reached_music_stop)(void*,uint64_t,const MarvelOriginalAudioEvent*,const MarvelOriginalAudioPlan*,float);
+    bool (*reached_music_release_update)(void*,uint64_t,uint64_t);
     bool (*begin_logo_release)(void*,uint64_t,const MarvelOriginalAudioEvent*,int32_t source_index,MarvelOriginalScopedSfx*);
     /* Real original source SoundEventInstance callbacks/MessageSystem
      * type25 and source OnPlay including VO loc/speech. */
@@ -46,6 +51,7 @@ typedef struct {
     MarvelOriginalLayeredScope*layer;
     MarvelOriginalScopedSfx*simple;
     bool playing;
+    uint64_t logo_stop_context; /* exact source occurrence retained through next outer update */
 } MarvelOriginalFrontendSoundSlot;
 typedef struct {
     const MarvelOriginalAudioCatalog *catalog;
@@ -62,6 +68,7 @@ typedef struct {
     MarvelOriginalSmartRandom title_random;
     MarvelOriginalFrontendSoundSlot sounds[MARVEL_FRONTEND_AUDIO_SLOTS];
     uint32_t voice_mask;
+    uint64_t music_stop_context; /* original logical StopMusic; physical release may remain */
     /* Actual source layered UI sample data admitted before music starts;
      * no synchronous rehash of source files while another voice runs. */
     MarvelOriginalPcmResident layer_samples[MARVEL_FRONTEND_SOURCE_LAYER_SAMPLES];
@@ -85,9 +92,17 @@ bool marvel_original_frontend_audio_menu_music(void*,const char*exact_source_set
 bool marvel_original_frontend_audio_menu_sound(void*,const char*exact_source_setting);
 bool marvel_original_frontend_audio_cinematic_music(MarvelOriginalFrontendAudio*,MarvelCookedBytes exact_source_name,bool loop,bool resume);
 bool marvel_original_frontend_audio_cinematic_sound(MarvelOriginalFrontendAudio*,MarvelCookedBytes exact_source_name,int32_t player);
+bool marvel_original_frontend_audio_cinematic_sound_index(MarvelOriginalFrontendAudio*,int32_t opaque_handle,int32_t player);
+bool marvel_original_frontend_audio_sound_looped(MarvelOriginalFrontendAudio*,MarvelCookedBytes,bool*);
+bool marvel_original_frontend_audio_sound_playing(MarvelOriginalFrontendAudio*,MarvelCookedBytes,bool*);
+bool marvel_original_frontend_audio_music_playing(MarvelOriginalFrontendAudio*,bool*);
 bool marvel_original_frontend_audio_logo_play(MarvelOriginalFrontendAudio*,const MarvelOriginalLogoOrder*,uint64_t actual_context,const char*,int32_t player);
 bool marvel_original_frontend_audio_logo_stop(MarvelOriginalFrontendAudio*,const MarvelOriginalLogoOrder*,uint64_t actual_context,const char*,bool fade);
 #ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+bool marvel_original_frontend_audio_cinematic_stop_music(MarvelOriginalFrontendAudio*,uint64_t actual_context,float original_fade_argument);
+bool marvel_original_frontend_audio_pending_music_context(const MarvelOriginalFrontendAudio*,uint64_t*,bool*);
+bool marvel_original_frontend_audio_music_release_update(MarvelOriginalFrontendAudio*,uint64_t,uint64_t);
+bool marvel_original_frontend_audio_pending_logo_context(const MarvelOriginalFrontendAudio*,uint64_t*,bool*);
 bool marvel_original_frontend_audio_logo_release_update(MarvelOriginalFrontendAudio*,uint64_t actual_context,uint64_t actual_clock);
 #endif
 bool marvel_original_frontend_audio_sound_index(MarvelOriginalFrontendAudio*,MarvelCookedBytes,int32_t*);
