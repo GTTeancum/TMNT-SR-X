@@ -15,6 +15,18 @@ typedef struct MarvelOriginalPcmProof {
     size_t extent;
     uint8_t sha256[32];
 } MarvelOriginalPcmProof;
+/* Immutable actual native loaded short source SFX waveform. Not a
+ * replacement for bounded streaming music; source assets remain private. */
+typedef struct MarvelOriginalPcmResident {
+    MarvelOriginalPcmProof proof;
+    char key[96];
+    uint8_t *bytes;
+    uint32_t offset;
+    bool accepted;
+} MarvelOriginalPcmResident;
+bool marvel_original_pcm_resident_load(MarvelOriginalPcmResident*,const MarvelOriginalPcmProof*,size_t remaining_byte_budget);
+bool marvel_original_pcm_resident_matches(const MarvelOriginalPcmResident*,const MarvelOriginalPcmProof*);
+void marvel_original_pcm_resident_release(MarvelOriginalPcmResident*); /* only after actual stream owners retire */
 typedef struct MarvelOriginalPcmOps {
     void*ctx;
     /* Actual retained original event->waveform->PCM source receipt AND
@@ -26,6 +38,11 @@ typedef struct MarvelOriginalPcmOps {
      * source file integrity/geometry verification and before queue. */
     bool (*transform_pcm)(void*,const MarvelOriginalPcmProof*,uint32_t,uint8_t*,uint32_t,unsigned); /* actual audio manager voice lease */
     volatile uint32_t *diagnostic_stage;
+    /* Optional genuine retained, immutable same native source sample
+     * owner. Both callbacks mandatory if supplied: no fallback to disk
+     * during an already active source music/event frame. */
+    const MarvelOriginalPcmResident* (*borrow_resident)(void*,const MarvelOriginalPcmProof*);
+    bool (*owns_resident)(void*,const MarvelOriginalPcmResident*,const MarvelOriginalPcmProof*);
 } MarvelOriginalPcmOps;
 typedef struct MarvelOriginalPcmBlock {
     ndspWaveBuf native;
@@ -34,6 +51,7 @@ typedef struct MarvelOriginalPcmBlock {
 } MarvelOriginalPcmBlock;
 typedef struct MarvelOriginalPcmStream {
     FILE *file;
+    const MarvelOriginalPcmResident *resident;
     const MarvelOriginalPcmProof *proof;
     const MarvelOriginalPcmOps *ops;
     int channel;
@@ -73,5 +91,6 @@ bool marvel_original_pcm_is_playing(const MarvelOriginalPcmStream*,bool*);
  * Call after update to consume newly DONE receipts. */
 bool marvel_original_pcm_progress(const MarvelOriginalPcmStream*,uint64_t*frames,
     uint64_t*wraps,uint32_t*source_cursor);
+bool marvel_original_pcm_source_live(const MarvelOriginalPcmStream*);
 void marvel_original_pcm_close(MarvelOriginalPcmStream*);
 #endif

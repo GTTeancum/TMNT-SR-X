@@ -55,7 +55,7 @@ static bool process(void*u,SceneObject*o,SceneObject*sender,int32_t id,const voi
     if(id==67||id==68)return true;
     if(id==15||id==30){
         CutscenePlayer*cp=NULL;if(!resolve_controller(m,sender,&cp))return fail(m);
-        a->cutscene=cp?(SceneObject*)cp:NULL;s->cameraInCutscene=cp!=NULL;k->takenOver=cp&&cp->data->takeoverCamera;
+        a->cutscene=cp?&cp->proxy.obj:NULL;s->cameraInCutscene=cp!=NULL;k->takenOver=cp&&cp->data->takeoverCamera;
         c->state.movement_taken_over=k->takenOver;
         return true;
     }
@@ -105,8 +105,19 @@ bool marvel_stage01_class_camera_message_link(void*u,CameraObject*a,MarvelSceneI
 }
 bool marvel_stage01_class_camera_messages_ready(const MarvelStage01ClassCameraMessages*m)
 {
-    return m&&m->links==sizeof ordered/sizeof *ordered&&
-        owns((void*)m,m->receiver.body,m->receiver.member,m->receiver.allocation);
+    if(!m||m->links!=sizeof ordered/sizeof *ordered||
+       !owns((void*)m,m->receiver.body,m->receiver.member,m->receiver.allocation))return false;
+    const MarvelStage01ProductCommonOwner*o=m->camera->scope->common;
+    size_t n=0;uint64_t prior=0;
+    for(size_t i=0;i<o->link_count;++i){
+        const MarvelProductCommonLink*l=o->links+i;
+        if(l->actor||l->external.ctx!=m)continue;
+        if(n>=m->links||l->message!=ordered[n]||l->allocation!=m->receiver.allocation||
+           l->external.body!=m->receiver.body||l->external.member!=m->receiver.member||
+           l->source_generation!=o->source_generation||l->serial<=prior)return false;
+        prior=l->serial;++n;
+    }
+    return n==m->links;
 }
 bool marvel_stage01_class_camera_messages_unlink(MarvelStage01ClassCameraMessages*m)
 {

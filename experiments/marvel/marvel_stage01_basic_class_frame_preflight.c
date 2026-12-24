@@ -250,7 +250,19 @@ static bool begin_init(void*u,MarvelStage01ClassAdmissionProof*p)
     if(!marvel_level01_source_class_rng_prepare(&s->rng,&s->scene,&s->guid,s,owns_rng_scene))return trouble(s,"actual source independent class RNG prepare");
     if(s->in->progress)s->in->progress[1]=0x50002u;
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
-    if(extra(s)&&extra(s)->begin_init&&!extra(s)->begin_init(extra(s)->ctx,p))return trouble(s,"actual extra source begin Init");
+    if(extra(s)){
+        /* Every physically admitted selected source class receives its exact
+         * authored order only once the true native Scene registry is active.
+         * Do not create an ordinal for omitted rows or dynamic members. */
+        for(size_t k=0;k<412;k++){
+            const MarvelStage01ActorReceipt*r=p->receipts+k;SceneObject*b=NULL;
+            if(!r->actor_id)continue;
+            if(!marvel_scene_identity_resolve(&p->room.identities,r->actor_id,&b)||!b||
+               !marvel_level01_bind_source_actor_order(&s->draw.draw,k,r->admitted_row,b))
+                return trouble(s,"actual scoped class original draw order");
+        }
+        if(extra(s)->begin_init&&!extra(s)->begin_init(extra(s)->ctx,p))return trouble(s,"actual extra source begin Init");
+    }
 #endif
     return true;
 }
@@ -299,7 +311,12 @@ static bool other_draw(void*u,const Scene*scene,const SceneObject*b,StageActor*o
       case MARVEL_COOKED_STAGE_SOUND_TRIGGER:if(b->kind!=OBJ_MARVEL_SOUND_TRIGGER)return false;break;
       default:
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
-        if(s->in->joint)return s->in->joint->collect_actual_extra_draw(s->in->joint->ctx,&s->local,b,out,cap,written);
+        if(s->in->joint){
+          if(s->in->progress)s->in->progress[1]=0x90000u+(uint32_t)b->marvelSourceOrdinalPlusOne;
+          if(s->in->joint->collect_actual_extra_draw(s->in->joint->ctx,&s->local,b,out,cap,written))return true;
+          snprintf(s->record->failure,sizeof s->record->failure,"actual extra source render ordinal %u kind %u step %u",b->marvelSourceOrdinalPlusOne?b->marvelSourceOrdinalPlusOne-1:UINT32_MAX,(unsigned)b->kind,s->in->joint->extra_draw_progress?*s->in->joint->extra_draw_progress:0);
+          return false;
+        }
 #endif
         return false;
     }
@@ -355,6 +372,10 @@ static bool prepare(Scope*s)
     if(!marvel_level01_class_draw_receipts_prepare(&s->draw,&s->proof,i->visual,&s->basic,&s->draw_ops)||
        !marvel_level01_class_basic_prepare(&s->basic,&s->proof,i->visual,&s->local.registry,&s->common,&s->draw.draw,&s->basic_ops)||
        !marvel_level01_class_basic_bind_spawn(&s->basic,marvel_stage01_newspaper_product_spawn_ops(&s->newspapers)))return trouble(s,"actual Basic class visual+typed spawn receiver");
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(i->joint&&i->joint->prepare_actual_cinematics&&
+       !i->joint->prepare_actual_cinematics(i->joint->ctx,&s->local,&s->basic))return trouble(s,"actual same Scene original cinematic cast owner");
+#endif
     MarvelStage01DirectParticlePreflight*d=i->direct;
     if(i->particles->owner->direct_count||i->particles->owner->scene_source_owner!=d||d->source!=i->stage->source||d->catalog!=c||*i->durable_serial==UINT64_MAX)return trouble(s,"source exact direct particle authority");
     d->source_owner=++*i->durable_serial;d->profile=&s->proof.profile;d->qualifies=true;
@@ -384,7 +405,13 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
        s->batch.constructed!=s->expected_classes||s->batch.initialized!=s->expected_classes||s->batch.reset!=s->expected_classes||s->batch.dynamic!=1||s->scene.objectCount!=(int)s->expected_classes+1||s->rng.failed)goto fail;
     for(size_t j=0;j<MARVEL_NEWSPAPER_POOL_SIZE;j++)if(s->newspapers.spawn.members[j].identity)out->newspaper_pool_members++;
     for(size_t j=0;j<s->common.link_count;j++)if(s->common.links[j].message==18&&!s->common.links[j].actor)out->source_message18_links++;
-    if(out->newspaper_pool_members!=5||out->source_message18_links!=1||!marvel_stage01_class_local_scope_restore_loading(&s->local))goto fail;
+    if(out->newspaper_pool_members!=5||out->source_message18_links!=1)goto fail;
+#ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+    if(i->joint&&i->joint->post_reset_actual_classes&&
+       !i->joint->post_reset_actual_classes(i->joint->ctx,&s->local)){
+        trouble(s,"actual selected source PostReset scope");goto fail;}
+#endif
+    if(!marvel_stage01_class_local_scope_restore_loading(&s->local))goto fail;
     out->actual_class_lifecycle=true;s->complete=true;progress(s,5);
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
     if(i->joint){
@@ -410,7 +437,8 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
         if(!marvel_level01_class_basic_shadow_posttick(&s->basic,b))goto fail;out->shadow_posttick++;}}
     MarvelLevel01ScopedBasicDrawOps draw={.ctx=s,.owns_initialized_source_basic=owns_draw,.collect_actual_other=other_draw};
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
-    if(i->joint&&i->joint->attach_hero)draw.required_actual_hero=&s->hero.spawn.body->player.c.obj;
+    if(i->joint){draw.compare_actual_enemies=i->joint->compare_actual_enemies;
+      if(i->joint->attach_hero)draw.required_actual_hero=&s->hero.spawn.body->player.c.obj;}
 #endif
     if(!marvel_level01_scoped_basic_draw(&out->draw,&s->draw.draw,(const LvlObject*)((const uint8_t*)s->proof.profile.header+s->proof.profile.header->objectsOffset),412,&draw,i->target,s->draw_rows,128))goto fail;
     progress(s,6);

@@ -9,4 +9,15 @@ bool marvel_stage01_eager_batch_init(void*,const MarvelStage01ClassAdmissionProo
 bool marvel_stage01_eager_batch_verify_init(void*,const MarvelStage01ClassAdmissionProof*,const SceneObject*);
 bool marvel_stage01_eager_batch_reset(void*,const MarvelStage01ClassAdmissionProof*,SceneObject*);
 bool marvel_stage01_eager_batch_verify_reset(void*,const MarvelStage01ClassAdmissionProof*,const SceneObject*);
+/* Exact concrete source Enemy.PostReset reached individually in a
+ * qualified class diagnostic after original Reset; this never asserts a
+ * complete layer PostReset. Existing real CamBlock/spawner registry required. */
+bool marvel_stage01_eager_batch_post_reset(MarvelStage01EagerSession*,const MarvelStage01ClassAdmissionProof*,SceneObject*);
+bool marvel_stage01_eager_batch_verify_post_reset(MarvelStage01EagerSession*,const MarvelStage01ClassAdmissionProof*,const SceneObject*);
+/* Exact source CamBlock ResetWave writes for actual plain Enemy only.
+ * Original Enemy -> Character -> GameObject2d -> ParisObject chain
+ * has no message35 handler; direct initialized ProcessMessage35 ends
+ * without mutation. Derived classes are not covered by this method. */
+bool marvel_stage01_eager_wave_enemy_set_active(MarvelStage01EagerSession*,const MarvelStage01ClassAdmissionProof*,SceneObject*,bool);
+bool marvel_stage01_eager_wave_enemy_message35(MarvelStage01EagerSession*,const MarvelStage01ClassAdmissionProof*,SceneObject*,SceneObject*);
 #endif

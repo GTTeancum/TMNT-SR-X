@@ -494,12 +494,12 @@ static bool visit(void*u,MarvelStage01NativeCommonActor*a,MarvelStage01CommonVis
     case MARVEL_COMMON_SHADOW_TICK:return shadow_tick(&e->shadow,dt);
     case MARVEL_COMMON_EQUIP_SHADOW_TICK:return shadow_tick(&e->equipment_shadow,dt);
     case MARVEL_COMMON_SHADOW_POSTTICK:{
-        MarvelCommonContext x;if(!src_context(u,&x)||e->source_shadow_posttick_visits==UINT64_MAX)return false;
+        MarvelCommonContext x;if(!src_context(u,&x)||e->source_shadow_posttick_visits==UINT64_MAX||e->source_shadow_total_posttick_visits==UINT64_MAX)return false;
         MarvelCommonRuntimeShadow*sh[]={&e->shadow,&e->equipment_shadow};
         for(size_t i=0;i<2;i++)if(sh[i]->initialized){
             sh[i]->object_position=c->obj.pos;sh[i]->floor=a->shadow_floor;
             sh[i]->x=c->obj.pos.x;sh[i]->y=c->obj.pos.y-(x.scene_is3d?fmaxf(a->shadow_floor,0):0);
-        }++e->source_shadow_posttick_visits;return true;}
+        }++e->source_shadow_posttick_visits;++e->source_shadow_total_posttick_visits;return true;}
     case MARVEL_COMMON_STATUS_RESET:e->status_count=0;return true;
     case MARVEL_COMMON_STATUS_TICK:if(!e->status_count)return true;break;
     case MARVEL_COMMON_VALIDATE_GRAB:if(!c->grabInstigator&&!c->grabTarget)return true;break;

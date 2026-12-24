@@ -16,10 +16,18 @@ typedef struct MarvelStage01ClassCameraBase {
     Rect locked_zone;
     size_t targets,group_positions,group_far,group_near;
     bool start_faded_out,disable_auto_force_reset,follow_pause,use_last_vertical_delta,custom_deadzone;
+    bool source_fade_state_changed,source_fade_intensity_override_present;
     bool prepared,reset_done,failed;
 } MarvelStage01ClassCameraBase;
 bool marvel_stage01_class_camera_base_prepare(MarvelStage01ClassCameraBase*,MarvelStage01ClassCamera*,
     void*,bool(*)(void*,const Scene*,const MarvelCookedBootEngineSettings*),uint64_t*);
 bool marvel_stage01_class_camera_base_reset(void*,CameraObject*,Scene*,MarvelStage01ClassCameraState*);
 bool marvel_stage01_class_camera_base_owns(void*,const CameraObject*,const Scene*,const MarvelStage01ClassCameraState*);
+typedef struct MarvelStage01ClassCameraFaderReceipt {
+    uint8_t state,color[4];
+    float intensity,duration,timer;
+    bool source_state_changed,force_intensity_present;
+} MarvelStage01ClassCameraFaderReceipt;
+/* Actual same source black Fader before any original FadeIn. */
+bool marvel_stage01_class_camera_base_read_fader(const MarvelStage01ClassCameraBase*,const Scene*,MarvelStage01ClassCameraFaderReceipt*);
 #endif

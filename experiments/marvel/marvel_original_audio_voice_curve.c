@@ -45,6 +45,6 @@ bool marvel_original_voice_curve_transform(const MarvelOriginalVoiceCurves*c,con
 {
     MarvelOriginalAudioCurve curve={0};if(!pcm||!frames||!v||(channels!=1&&channels!=2)||channels!=v->pcm.channels||first<v->first||first>v->end||frames>v->end-first||!marvel_original_voice_curve_bind(c,e,p,v,&curve))return false;
     for(uint32_t i=0;i<frames;i++){float x;if(!marvel_original_audio_curve_eval(&curve,first-v->first+i,&x))return false;
-      for(unsigned j=0;j<channels;j++){uint8_t*q=pcm+2*(i*channels+j);int16_t z=(int16_t)(q[0]|(uint16_t)q[1]<<8);int32_t y=(int32_t)lrintf(x*z);q[0]=(uint8_t)y;q[1]=(uint8_t)((uint32_t)y>>8);}}
+      for(unsigned j=0;j<channels;j++){uint8_t*q=pcm+2*(i*channels+j);int16_t z=(int16_t)(q[0]|(uint16_t)q[1]<<8);int16_t y;if(!marvel_original_audio_curve_pcm16(x,z,&y))return false;q[0]=(uint8_t)y;q[1]=(uint8_t)((uint16_t)y>>8);}}
     return true;
 }

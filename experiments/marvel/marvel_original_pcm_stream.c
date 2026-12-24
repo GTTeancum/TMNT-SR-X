@@ -6,6 +6,8 @@
 #include <limits.h>
 #include <math.h>
 #include <stdatomic.h>
+#include <stdlib.h>
+#include "marvel_stage01_product_level_format.h"
 #ifdef TMNX_XBOX
 /* Native dataPath returns the Xbox filesystem root. Use the actual Xbox
  * path bridge even when this source object is compiled separately. */
@@ -50,16 +52,42 @@ static bool exact_wave(FILE*f,const MarvelOriginalPcmProof*p,uint32_t*offset)
     }
     return format&&data&&p->frames<=SIZE_MAX/(2u*p->channels)&&bytes==(size_t)p->frames*p->channels*2u;
 }
+bool marvel_original_pcm_resident_matches(const MarvelOriginalPcmResident*r,const MarvelOriginalPcmProof*p)
+{
+    return r&&r->accepted&&r->bytes&&r->offset==44&&p&&p->key&&r->proof.key==r->key&&!strcmp(p->key,r->key)&&
+      r->proof.source_generation==p->source_generation&&r->proof.frames==p->frames&&r->proof.sample_rate==p->sample_rate&&
+      r->proof.channels==p->channels&&r->proof.extent==p->extent&&!memcmp(r->proof.sha256,p->sha256,32);
+}
+bool marvel_original_pcm_resident_load(MarvelOriginalPcmResident*r,const MarvelOriginalPcmProof*p,size_t budget)
+{
+    if(!r||r->accepted||r->bytes||!p||!canonical(p->key)||strncmp(p->key,"audio/Original/FSB/SFX/",sizeof("audio/Original/FSB/SFX/")-1)||
+       strlen(p->key)>=sizeof r->key||!p->source_generation||p->sample_rate!=48000||(p->channels!=1&&p->channels!=2)||
+       !p->frames||p->frames>(SIZE_MAX-44)/(2*p->channels)||p->extent!=44+(size_t)p->frames*2*p->channels||p->extent>budget||p->extent>UINT32_MAX)return false;
+    size_t n=0;uint8_t*b=dataReadFile(p->key,&n),hash[32];
+    if(!b||n!=p->extent){free(b);return false;}
+    marvel_product_sha256(b,n,hash);
+    if(memcmp(hash,p->sha256,32)||memcmp(b,"RIFF",4)||le32(b+4)!=n-8||memcmp(b+8,"WAVEfmt ",8)||le32(b+16)!=16||
+       le16(b+20)!=1||le16(b+22)!=p->channels||le32(b+24)!=p->sample_rate||le32(b+28)!=p->sample_rate*p->channels*2||
+       le16(b+32)!=p->channels*2||le16(b+34)!=16||memcmp(b+36,"data",4)||le32(b+40)!=n-44){free(b);return false;}
+    memset(r,0,sizeof *r);r->bytes=b;r->offset=44;r->proof=*p;memcpy(r->key,p->key,strlen(p->key)+1);r->proof.key=r->key;r->accepted=true;return true;
+}
+void marvel_original_pcm_resident_release(MarvelOriginalPcmResident*r)
+{if(r){free(r->bytes);memset(r,0,sizeof *r);}}
+bool marvel_original_pcm_source_live(const MarvelOriginalPcmStream*s)
+{return s&&(s->file||s->resident);}
 static bool owns(const MarvelOriginalPcmStream*s)
-{return s&&s->file&&s->proof&&s->ops&&s->ops->owns_channel&&
-    s->ops->owns_channel(s->ops->ctx,s->proof->source_generation,s->channel);}
+{return marvel_original_pcm_source_live(s)&&s->proof&&s->ops&&s->ops->owns_channel&&
+    s->ops->owns_channel(s->ops->ctx,s->proof->source_generation,s->channel)&&
+    (!s->resident||(s->ops->owns_resident&&marvel_original_pcm_resident_matches(s->resident,s->proof)&&
+      s->ops->owns_resident(s->ops->ctx,s->resident,s->proof)));}
 static void stage(const MarvelOriginalPcmOps*ops,uint32_t v){if(ops&&ops->diagnostic_stage)*ops->diagnostic_stage=v;}
 static bool open_native(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
     const MarvelOriginalPcmOps*ops,int channel,uint32_t first,uint32_t physical_end,uint32_t end,bool loop,uint32_t loop_first,
     float rate,float left,float right,bool paused)
 {
     stage(ops,1);
-    if(!s||s->file||s->started||!p||!ops||!ops->verify_actual_file||!ops->owns_channel||
+    if(!s||marvel_original_pcm_source_live(s)||s->started||!p||!ops||!ops->verify_actual_file||!ops->owns_channel||
+       (!!ops->borrow_resident!=!!ops->owns_resident)||
        channel<2||channel>=24||!p->source_generation||!canonical(p->key)||
        (p->channels!=1&&p->channels!=2)||p->sample_rate!=48000||!p->frames||
        first>=physical_end||physical_end>p->frames||end<physical_end||
@@ -68,14 +96,21 @@ static bool open_native(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p
        !isfinite(rate)||rate<=0||rate>384000||!isfinite(left)||!isfinite(right)||
        left<0||left>8||right<0||right>8||
        !ops->owns_channel(ops->ctx,p->source_generation,channel))return false;
-    stage(ops,2);char path[256];dataPath(p->key,path,sizeof path);
-    FILE*f=fopen(path,"rb");if(!f)return false;stage(ops,3);
-    uint32_t offset=0;uint8_t digest[32];
-    if(!ops->verify_actual_file(ops->ctx,p,f)){fclose(f);return false;}stage(ops,4);
-    if(!marvel_native_artifact_sha256_file(f,p->extent,digest)){fclose(f);return false;}stage(ops,5);
-    if(memcmp(digest,p->sha256,32)){fclose(f);return false;}stage(ops,6);
-    if(!exact_wave(f,p,&offset)){fclose(f);return false;}stage(ops,7);
-    memset(s,0,sizeof *s);s->file=f;s->proof=p;s->ops=ops;s->channel=channel;
+    stage(ops,2);
+    FILE*f=NULL;const MarvelOriginalPcmResident*r=NULL;uint32_t offset=0;
+    if(ops->borrow_resident){
+        r=ops->borrow_resident(ops->ctx,p);stage(ops,3);
+        if(!marvel_original_pcm_resident_matches(r,p)||!ops->owns_resident(ops->ctx,r,p))return false;
+        offset=r->offset;stage(ops,7); /* actual resident integrity/geometry receipt */
+    }else{
+        char path[256];dataPath(p->key,path,sizeof path);f=fopen(path,"rb");if(!f)return false;stage(ops,3);
+        uint8_t digest[32];
+        if(!ops->verify_actual_file(ops->ctx,p,f)){fclose(f);return false;}stage(ops,4);
+        if(!marvel_native_artifact_sha256_file(f,p->extent,digest)){fclose(f);return false;}stage(ops,5);
+        if(memcmp(digest,p->sha256,32)){fclose(f);return false;}stage(ops,6);
+        if(!exact_wave(f,p,&offset)){fclose(f);return false;}stage(ops,7);
+    }
+    memset(s,0,sizeof *s);s->file=f;s->resident=r;s->proof=p;s->ops=ops;s->channel=channel;
     s->data_offset=offset;s->first=s->current=s->completed_cursor=first;s->end=end;s->physical_end=physical_end;s->loop=loop;s->loop_first=loop_first;
     ndspChnReset(channel);if(paused)ndspChnSetPaused(channel,true);ndspChnSetRate(channel,rate);
     /* Unit-rate source PCM does not need resampling; use existing exact
@@ -148,9 +183,15 @@ bool marvel_original_pcm_update(MarvelOriginalPcmStream*s)
         uint64_t at=(uint64_t)s->data_offset+(uint64_t)s->current*stride;
         size_t bytes=(size_t)frames*stride;
         if(tail)memset(b->pcm,0,bytes); /* exact empty authored timeline interval */
-        if(!frames||(!tail&&(at>LONG_MAX||fseek(s->file,(long)at,SEEK_SET)||fread(b->pcm,1,bytes,s->file)!=bytes||
-           (s->ops->transform_pcm&&!s->ops->transform_pcm(s->ops->ctx,s->proof,s->current,b->pcm,frames,s->proof->channels))))||
-           !tmnxAudioQueuePCM16(s->channel,&b->native,b->pcm,bytes,frames,s->proof->channels,false)){
+        bool read_ok=frames!=0;
+        if(read_ok&&!tail){
+            if(s->resident){
+                read_ok=at<=s->resident->proof.extent&&bytes<=s->resident->proof.extent-at;
+                if(read_ok)memcpy(b->pcm,s->resident->bytes+(size_t)at,bytes);
+            }else read_ok=at<=LONG_MAX&&!fseek(s->file,(long)at,SEEK_SET)&&fread(b->pcm,1,bytes,s->file)==bytes;
+            if(read_ok&&s->ops->transform_pcm)read_ok=s->ops->transform_pcm(s->ops->ctx,s->proof,s->current,b->pcm,frames,s->proof->channels);
+        }
+        if(!read_ok||!tmnxAudioQueuePCM16(s->channel,&b->native,b->pcm,bytes,frames,s->proof->channels,false)){
             s->failed=true;ndspChnWaveBufClear(s->channel);return false;
         }
         b->source_first=s->current;b->source_frames=frames;b->tail_frames=tail?frames:0;b->submission=++s->submitted_serial;
@@ -171,10 +212,10 @@ bool marvel_original_pcm_is_playing(const MarvelOriginalPcmStream*s,bool*out)
 void marvel_original_pcm_close(MarvelOriginalPcmStream*s)
 {
     if(!s)return;
-    if(s->file){
+    if(marvel_original_pcm_source_live(s)){
         if(owns(s))ndspChnWaveBufClear(s->channel);
         else return; /* actual stream remains pinned until real lease resolved */
-        fclose(s->file);
+        if(s->file)fclose(s->file);
     }
     memset(s,0,sizeof *s);
 }

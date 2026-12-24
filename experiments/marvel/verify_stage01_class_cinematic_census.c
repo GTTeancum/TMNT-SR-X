@@ -21,7 +21,8 @@ int main(int argc,char**v){
   const MarvelStage01TypedActor*a=rows+i;if(a->type!=MARVEL_COOKED_STAGE_CUTSCENE_PLAYER||a->is_texture)continue;
   /* Original ctor #19715 StartOnReset remains CLR false; original serializer does not set it. */
   const MarvelCookedRoleField*f=marvel_stage01_typed_scalar(&catalog,a,"CutscenePlayer","StartOnReset");assert(!f);bool start_on_reset=false;
-  printf("controller source=%zu active=%d start=%d name=%.*s\n",i,a->common.starts_active,start_on_reset,(int)a->common.name.size,a->common.name.data);
+  const MarvelCookedRoleField*key=marvel_stage01_typed_scalar(&catalog,a,"CutscenePlayer","CutscenePath");assert(key&&key->kind==MARVEL_ROLE_STRING);
+  printf("controller source=%zu active=%d start=%d key=%.*s\n",i,a->common.starts_active,start_on_reset,(int)key->value.text[0].size,key->value.text[0].data);
   if(start_on_reset&&a->common.starts_active)++active_start;
   char path[1024];snprintf(path,sizeof path,"%s/cinematic_%zu",v[2],i);MarvelCookedBytes b=readfile(path);
   MarvelNYCutBuffers storage={casts,chapters,actions,256,32,1024};MarvelNYCutProgram p={0};MarvelCookedActionIssue issue={0};

@@ -16,4 +16,9 @@ typedef struct {
  * fade formula or generic tick interpolation. */
 bool marvel_original_audio_curve_prepare(MarvelOriginalAudioCurve*,const MarvelOriginalLayerCurvePoint[2]);
 bool marvel_original_audio_curve_eval(const MarvelOriginalAudioCurve*,uint32_t actual_source_position,float*);
+/* Bounded native PCM16 curve multiplication and binary32 nearest-even
+ * quantization. The prior host lrintf used its default nearest-even mode;
+ * nxdk PDCLib lrintf is an unimplemented assert, so this makes that
+ * exact native conversion explicit without changing source gain. */
+bool marvel_original_audio_curve_pcm16(float gain,int16_t sample,int16_t*out);
 #endif

@@ -1,0 +1,162 @@
+--- a/experiments/marvel/cooked_cutscene_actions_live.c
++++ b/experiments/marvel/cooked_cutscene_actions_live.c
+@@ -177,10 +177,14 @@
+     }
+     return fail(p);
+ }
+-bool marvel_ny_cut_program_init(MarvelNYCutProgram *p,const MarvelNYCutOps *o,MarvelStage01Id owner)
++static bool reset_ops(const MarvelNYCutOps*o)
++{return o&&o->init_cast&&o->reset_prefix&&o->reset_cast&&o->clear_reset_lock_owner&&o->stop;}
++static bool init_program(MarvelNYCutProgram *p,const MarvelNYCutOps *o,MarvelStage01Id owner,bool reset_only)
+ {
+-    if(!p||p->failed||!p->prepared||p->initialized||!owner||!valid_ops(o)||!valid_extended_ops(p,o)||
++    if(!p||p->failed||!p->prepared||p->initialized||p->owner||p->class_reset_only||!owner||
++       (reset_only?!reset_ops(o):(!valid_ops(o)||!valid_extended_ops(p,o)))||
+        (p->required_spawn_marker&&p->required_spawn_owner!=owner)) return false;
++    p->class_reset_only=reset_only; /* irreversible typed diagnostic ownership */
+     p->owner=owner;
+     for(size_t i=0;i<p->cast_count;++i) {
+         MarvelNYCutCast *c=p->casts+i;
+@@ -190,9 +194,13 @@
+     p->initialized=true;
+     return marvel_ny_cut_program_reset(p,o);
+ }
++bool marvel_ny_cut_program_init(MarvelNYCutProgram*p,const MarvelNYCutOps*o,MarvelStage01Id owner)
++{return init_program(p,o,owner,false);}
++bool marvel_ny_cut_program_init_class_reset(MarvelNYCutProgram*p,const MarvelNYCutOps*o,MarvelStage01Id owner)
++{return init_program(p,o,owner,true);}
+ bool marvel_ny_cut_program_stop(MarvelNYCutProgram *p,const MarvelNYCutOps *o,bool unlock)
+ {
+-    if(!p||p->failed||!p->initialized||!o||!o->stop) return false;
++    if(!p||p->failed||!p->initialized||!o||!o->stop||(p->class_reset_only&&unlock)) return false;
+     for(size_t i=0;i<p->action_count;++i) p->actions[i].loop_sound=false;
+     p->waiting=false;
+     p->exhausted=true;
+@@ -200,7 +208,7 @@
+ }
+ bool marvel_ny_cut_program_reset(MarvelNYCutProgram *p,const MarvelNYCutOps *o)
+ {
+-    if(!p||p->failed||!p->initialized||!valid_ops(o)) return false;
++    if(!p||p->failed||!p->initialized||(p->class_reset_only?!reset_ops(o):!valid_ops(o))) return false;
+     if(!o->reset_prefix(o->ctx,p->owner)) return fail(p);
+     /* Native Reset action pass precedes the cast pass. Timers are reset by
+      * concrete Start, not by the base Action.Reset. Stop(false) clears the
+@@ -505,12 +513,14 @@
+ 
+ bool marvel_ny_cut_action_start(MarvelNYCutProgram *p,const MarvelNYCutOps *o,size_t i,bool scene)
+ {
++    if(p&&p->class_reset_only)return false;
+     if(!p||!p->initialized||p->failed||!valid_ops(o)||i>=p->action_count) return false;
+     return do_start(p,o,i,scene)||fail(p);
+ }
+ 
+ bool marvel_ny_cut_action_done(const MarvelNYCutProgram *p,const MarvelNYCutOps *o,size_t i,bool *done)
+ {
++    if(p&&p->class_reset_only)return false;
+     if(!p||!p->initialized||p->failed||!o||!done||i>=p->action_count) return false;
+     const MarvelNYCutAction *q=p->actions+i;
+     const MarvelCookedCutsceneAction *a=&q->authored;
+@@ -693,12 +703,14 @@
+ 
+ bool marvel_ny_cut_action_tick(MarvelNYCutProgram *p,const MarvelNYCutOps *o,size_t i,float dt)
+ {
++    if(p&&p->class_reset_only)return false;
+     if(!p||!p->initialized||p->failed||!valid_ops(o)||i>=p->action_count||!isfinite(dt)||dt<0.f) return false;
+     return do_tick(p,o,i,dt)||fail(p);
+ }
+ 
+ bool marvel_ny_cut_play_looping_sounds(const MarvelNYCutProgram *p,const MarvelNYCutOps *o)
+ {
++    if(p&&p->class_reset_only)return false;
+     if(!p||!p->initialized||p->failed||!o||!o->loop_sound_request) return false;
+     for(size_t i=0;i<p->action_count;++i)
+         if(p->actions[i].loop_sound&&!o->loop_sound_request(o->ctx,p->actions[i].sound_index)) return false;
+@@ -716,6 +728,7 @@
+ bool marvel_ny_cut_program_begin(MarvelNYCutProgram *p,const MarvelNYCutOps *o,bool wait,
+                                  bool lock,bool scene)
+ {
++    if(p&&p->class_reset_only)return false;
+     if(!p||!p->initialized||p->failed||p->begun||!valid_ops(o)||!o->start_effects_after_resolve) return false;
+     p->waiting=wait;
+     p->can_send_lock=lock;
+@@ -738,6 +751,7 @@
+ bool marvel_ny_cut_program_tick(MarvelNYCutProgram *p,const MarvelNYCutOps *o,float dt,
+                                 bool paused,bool scene,bool ready)
+ {
++    if(p&&p->class_reset_only)return false;
+     bool done;
+     if(!p||!p->initialized||p->failed||!valid_ops(o)||!isfinite(dt)||dt<0.f) return false;
+     if(!p->begun||p->exhausted||paused) return true;
+--- a/experiments/marvel/cooked_cutscene_actions_live.h
++++ b/experiments/marvel/cooked_cutscene_actions_live.h
+@@ -32,6 +32,7 @@
+     size_t cast_count,chapter_count,action_count,cursor;
+     MarvelStage01Id owner; /* native CutscenePlayer that owns these concrete actions */
+     bool stored_wait,waiting,can_send_lock,prepared,initialized,begun,exhausted,failed;
++    bool class_reset_only; /* irreversible explicit source class lifecycle diagnostic */
+     size_t required_spawn_action; /* valid only with nonzero marker */
+     MarvelStage01Id required_spawn_owner,required_spawn_marker;
+     /* Exact accepted decoded asset backing. Source metadata projections and
+@@ -150,6 +151,10 @@
+ bool marvel_ny_cut_require_stage01_first_spawn(MarvelNYCutProgram *,
+     MarvelStage01Id room_intro,MarvelStage01Id first_cast_target);
+ bool marvel_ny_cut_program_init(MarvelNYCutProgram *,const MarvelNYCutOps *,MarvelStage01Id owner);
++/* Exact original Cutscene.Init/Reset in an explicitly separate native
++ * source class diagnostic. This same program can NEVER Start/Tick or
++ * become production. Only actual reached Reset leaves are required. */
++bool marvel_ny_cut_program_init_class_reset(MarvelNYCutProgram *,const MarvelNYCutOps *,MarvelStage01Id owner);
+ bool marvel_ny_cut_program_reset(MarvelNYCutProgram *,const MarvelNYCutOps *);
+ bool marvel_ny_cut_program_stop(MarvelNYCutProgram *,const MarvelNYCutOps *,bool send_unlock);
+ 
+--- a/experiments/marvel/cooked_stage01_cinematic_bridge.c
++++ b/experiments/marvel/cooked_stage01_cinematic_bridge.c
+@@ -11,7 +11,7 @@
+ static bool valid(const MarvelNYCutPlayerBridge *b)
+ {
+     if(!b||b->failed||!b->program||!b->program->initialized||
+-       b->program->failed||!b->program->owner||!b->inner||!b->outer) return false;
++       b->program->failed||b->program->class_reset_only||!b->program->owner||!b->inner||!b->outer) return false;
+     const MarvelNYCutPlayerOps *o=b->outer;
+     return o->view&&o->apply_level_start_spawner_lock&&o->set_failsafe&&o->base_reset&&
+         o->fade_reset&&o->publish_cut_lock_flag&&o->set_time&&o->disable_active_and_start_active&&
+@@ -82,6 +82,28 @@
+     return true;
+ }
+ 
++bool marvel_ny_cut_player_reset_class_scope(MarvelNYCutPlayerBridge *b)
++{
++    if(!b||b->failed||b->reset_done||!b->program||!b->program->class_reset_only||
++       !b->program->initialized||b->program->failed||!b->program->owner||!b->inner||!b->outer)return false;
++    const MarvelNYCutPlayerOps*o=b->outer;const MarvelStage01Id actor=b->program->owner;
++    MarvelNYCutPlayerView v;
++    if(!o->view||!o->apply_level_start_spawner_lock||!o->set_failsafe||!o->base_reset||
++       !o->fade_reset||!o->publish_cut_lock_flag||!o->set_time||!o->disable_active_and_start_active||!o->publish_state||
++       !read_player(b,&v)||v.start_on_reset)return cut_fail(b); /* actual source Stage01 ctor false */
++    if(!o->apply_level_start_spawner_lock(o->ctx,actor)||!o->set_failsafe(o->ctx,actor,0.f)||
++       !o->base_reset(o->ctx,actor)||!o->fade_reset(o->ctx,actor)||!read_player(b,&v)||
++       !o->publish_cut_lock_flag(o->ctx,actor,v.can_send_lock)||
++       !marvel_ny_cut_program_reset(b->program,b->inner)||!o->set_time(o->ctx,actor,0.f)||
++       !read_player(b,&v)||v.start_on_reset)return cut_fail(b);
++    if(v.forced_spawn_skips||v.stage_intro_disabled) {
++        if(!o->disable_active_and_start_active(o->ctx,actor)||!read_player(b,&v))return cut_fail(b);
++    }
++    if(!o->publish_state(o->ctx,actor,MARVEL_NY_CUT_PLAYER_IDLE,true)||
++       (!(v.authority||v.can_start_without_authority)&&!o->set_failsafe(o->ctx,actor,5.f)))return cut_fail(b);
++    b->reset_done=true;return true;
++}
++
+ static bool tick_inner_player(MarvelNYCutPlayerBridge *b,float dt)
+ {
+     const MarvelNYCutPlayerOps *o=b->outer;
+--- a/experiments/marvel/cooked_stage01_cinematic_bridge.h
++++ b/experiments/marvel/cooked_stage01_cinematic_bridge.h
+@@ -56,6 +56,9 @@
+ /* Each bridge corresponds to one actual initialized CutscenePlayer. Use
+  * this bridge OR the existing stage01_intro FSM/iterator, never both. */
+ bool marvel_ny_cut_player_reset(MarvelNYCutPlayerBridge *);
++/* Exact outer source Reset on irreversible class-reset-only program,
++ * original Stage01 StartOnReset constructor false; no source Start/Tick. */
++bool marvel_ny_cut_player_reset_class_scope(MarvelNYCutPlayerBridge *);
+ /* Reached original CutscenePlayer.Start, distinct from idle/audio gate. */
+ bool marvel_ny_cut_player_start(MarvelNYCutPlayerBridge *);
+ bool marvel_ny_cut_player_tick(MarvelNYCutPlayerBridge *,float dt);

@@ -50,6 +50,6 @@ bool marvel_original_scoped_sfx_tick(MarvelOriginalScopedSfx*s,MarvelOriginalSco
 bool marvel_original_scoped_sfx_close(MarvelOriginalScopedSfx*s)
 {
     if(!s)return false;
-    if(s->claimed){if(!owns(s,s->catalog->generation,s->channel))return false;marvel_original_pcm_close(&s->stream);if(s->stream.file)return false;s->ops->release_voice(s->ops->ctx,s->catalog->generation,s->channel);}
+    if(s->claimed){if(!owns(s,s->catalog->generation,s->channel))return false;marvel_original_pcm_close(&s->stream);if(marvel_original_pcm_source_live(&s->stream))return false;s->ops->release_voice(s->ops->ctx,s->catalog->generation,s->channel);}
     memset(s,0,sizeof *s);return true;
 }

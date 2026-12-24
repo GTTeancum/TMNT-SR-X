@@ -9,7 +9,7 @@
  * occurrence. Real native endpoint, source event lookup, actual source
  * volume and callback owners. No stock sound fallback or full FMOD DSP
  * parity claim. Source title/Press event can coexist with live music. */
-enum {MARVEL_FRONTEND_AUDIO_SLOTS=12};
+enum {MARVEL_FRONTEND_AUDIO_SLOTS=12,MARVEL_FRONTEND_SOURCE_LAYER_SAMPLES=32,MARVEL_FRONTEND_SOURCE_LAYER_BYTES=4*1024*1024};
 typedef struct {
     void *ctx;
     bool (*owns_audio_session)(void*,uint64_t);
@@ -51,6 +51,10 @@ typedef struct {
     MarvelOriginalSmartRandom title_random;
     MarvelOriginalFrontendSoundSlot sounds[MARVEL_FRONTEND_AUDIO_SLOTS];
     uint32_t voice_mask;
+    /* Actual source layered UI sample data admitted before music starts;
+     * no synchronous rehash of source files while another voice runs. */
+    MarvelOriginalPcmResident layer_samples[MARVEL_FRONTEND_SOURCE_LAYER_SAMPLES];
+    size_t layer_sample_count,layer_sample_bytes;
     MarvelCookedBytes pending;
     int32_t pending_player;
     bool pending_music,pending_loop,pending_resume,pending_live,backend,prepared,failed;

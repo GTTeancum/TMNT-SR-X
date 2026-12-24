@@ -23,7 +23,7 @@ static bool guid(void*u,MarvelCookedGuid id,bool*out)
     return true;
 }
 static bool query(void*u,MarvelStage01DetachedBody*b)
-{MarvelStage01ClassHeroSession*s=u;return thread(s)&&marvel_stage01_class_scope_cutscene_query(&s->query,b);}
+{MarvelStage01ClassHeroSession*s=u;return scope(s)&&!s->failed&&marvel_stage01_class_scope_cutscene_query(&s->query,b);}
 static bool add_target(void*u,MarvelStage01DetachedBody*b)
 {MarvelStage01ClassHeroSession*s=u;return thread(s)&&s->camera->add_actual_target(s->camera->ctx,s->scope,b);}
 static bool visible(void*u,MarvelStage01DetachedBody*b,Rect box,bool*out)
@@ -34,6 +34,39 @@ static bool visible(void*u,MarvelStage01DetachedBody*b,Rect box,bool*out)
 /* Original nonvirtual GetValue/IsActive methods always return 0. */
 static bool cheat_value(void*u,int32_t id,int32_t*out){(void)id;if(!scope(u)||!out)return false;*out=0;return true;}
 static bool cheat_active(void*u,int32_t id,bool*out){(void)id;if(!scope(u)||!out)return false;*out=false;return true;}
+static bool source_message(void*u,MarvelStage01DetachedBody*b,Scene*scene,MarvelStage01BodyActorVisit visit,float dt,
+    SceneObject*sender,int msg,const void*payload)
+{
+    (void)dt;MarvelStage01ClassHeroSession*s=u;
+    if(visit!=MARVEL_NATIVE_BODY_MESSAGE||!scope(s)||s->failed||!b||scene!=s->scope->proof->room.scene||
+       b->player.c.scene!=scene||b->player_info||b->fixed_health.installed)return false;
+    const MarvelStage01CinematicMessageValue*m=payload;
+    if(msg==16){
+        if(m&&(m->kind!=MARVEL_SOURCE_CINEMATIC_UNLOCK||m->sender!=sender))return false;
+        /* Source Player.ProcessMessage unlock clears current, restores
+         * actual Character.Visible only if source previously hid it. */
+        b->source_current_cutscene=0;b->player.currentCutscene=NULL;
+        if(b->source_hidden_by_cinematic){
+            if(!marvel_stage01_common_actor_set_visible(&b->common,true))return false;
+            b->source_hidden_by_cinematic=false;
+        }
+        return true;
+    }
+    if(msg==15||msg==30){
+        MarvelCommonContext cx;
+        if(!marvel_stage01_product_common_read_context(s->scope->common,&cx)||cx.network_connected||
+           !query(s,b))return false; /* actual local authority */
+        if(!m)return true; /* source null message extra info */
+        if(m->kind!=(msg==15?MARVEL_SOURCE_CINEMATIC_LOCK:MARVEL_SOURCE_CINEMATIC_BOSS_LOCK)||m->sender!=sender)return false;
+        if(!m->has_int)return true; /* typed representation of actual null extra info */
+        /* Original AnimatedGameObject.get_Visible is primary Animator
+         * visible; Character.IsDead -> DamageTaker.HP <=0. No selected
+         * fixed HeroInfo exists in this explicit local class scope. */
+        b->source_hidden_by_cinematic=b->player.c.anim.visible&&b->player.c.hp<=0&&m->int_value>0;
+        return !b->source_hidden_by_cinematic||marvel_stage01_common_actor_set_visible(&b->common,false);
+    }
+    return false;
+}
 static void fault(void*u,MarvelStage01DetachedBody*b,const char*why)
 {(void)b;MarvelStage01ClassHeroSession*s=u;if(s&&why&&!s->failure[0])snprintf(s->failure,sizeof s->failure,"%s",why);}
 static bool fail(MarvelStage01ClassHeroSession*s,const char*why){fault(s,NULL,why);s->failed=true;s->running=false;return false;}
@@ -57,7 +90,7 @@ bool marvel_stage01_class_hero_session_run(MarvelStage01ClassHeroSession*s,Marve
     s->query=(MarvelStage01ClassScopeCutsceneQuery){.scope=q,.bodies=&s->bodies};
     s->hooks=(MarvelSourceHeroRuntimeHooks){.ctx=s,.read_pool_count=count,.guid_exists_elsewhere=guid,
         .add_camera_target=add_target,.detect_local_cutscene_lock=query,.scene_visible_rect=visible,
-        .cheat_value=cheat_value,.cheat_active=cheat_active,.fault=fault};
+        .cheat_value=cheat_value,.cheat_active=cheat_active,.source_actor_visit=source_message,.fault=fault};
     if(!marvel_source_hero_runtime_prepare(&s->runtime,q->common,&s->bodies,&q->registry,a->players,&s->hooks,s->runtime_rows,MARVEL_CLASS_HERO_POOL_COUNT,guids)||
        !marvel_source_hero_runtime_bind_damage_counter(&s->runtime,damage,process)||
        !marvel_source_hero_pool_prepare(&s->pool,&s->runtime,a,s->template_rows,2,s->pool_rows,MARVEL_CLASS_HERO_POOL_COUNT,s,thread))
@@ -103,4 +136,17 @@ bool marvel_stage01_class_hero_session_posttick(MarvelStage01ClassHeroSession*s,
        b->player_info||b->player.c.state!=MARVEL_NATIVE_SOURCE_WAIT_PLAYER_INFO||b->player.c.bodyEnabled)
         return fail(s,"actual source Player.PostTick");
     ++s->actual_hero_posttick_visits;return true;
+}
+
+
+bool marvel_stage01_class_hero_session_message(void*u,MarvelStage01CommonRuntimeActor*e,SceneObject*sender,int32_t msg,const void*payload)
+{
+    MarvelStage01ClassHeroSession*s=u;
+    if(!s||!s->passed||s->failed||!scope(s)||!s->spawn.complete||!e||!e->hero||e->hero!=s->spawn.body||
+       (msg!=15&&msg!=16&&msg!=30))return false;
+    MarvelStage01DetachedBody*b=e->hero;SceneObject*o=&b->player.c.obj;
+    if(e!=marvel_stage01_common_runtime_actor(&s->scope->common->common,&b->player.c)||
+       !o->vt||!o->vt->message||b->player_info||b->phase!=MARVEL_NATIVE_BODY_READY)return false;
+    o->vt->message(o,b->player.c.scene,sender,msg,payload);
+    return !s->failed&&!s->bodies.failed&&!s->runtime.failed&&!s->scope->common->failed&&b->phase==MARVEL_NATIVE_BODY_READY;
 }

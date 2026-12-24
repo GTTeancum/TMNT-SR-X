@@ -10,7 +10,7 @@ static bool live(const MarvelStage01ClassCinematicBatch*b)
         p->room.phase==MARVEL_STAGE01_ROOM_CLASS_PROOF&&!p->room.scene_id&&p->room.scene&&!p->room.scene->started&&
         p->room.scene->nativeMembership==&p->room.membership&&!p->room.membership.fault&&
         b->writer&&!b->writer->failed&&b->writer->catalog==p->plan.catalog&&b->programs&&
-        b->program_count==MARVEL_STAGE01_CLASS_CINEMATICS&&b->count==MARVEL_STAGE01_CLASS_CINEMATICS;
+        b->program_count==MARVEL_STAGE01_CLASS_CINEMATICS&&b->count==MARVEL_STAGE01_CLASS_CINEMATICS&&b->expected>0&&b->expected<=30;
 }
 static const LvlObject *row(const MarvelStage01ClassAdmissionProof*p,size_t emitted)
 {return (const LvlObject*)((const uint8_t*)p->profile.header+p->profile.header->objectsOffset)+emitted;}
@@ -41,14 +41,14 @@ static bool section(const MarvelStage01ClassCinematicBatch*b,const MarvelStage01
         b->library.casts+c->firstCast,c->castCount,b->library.actions+c->firstAction,c->actionCount,
         b->library.vos+e->source->first_vo,e->source->vo_count);
 }
-bool marvel_stage01_class_cinematics_prepare(MarvelStage01ClassCinematicBatch*b,MarvelStage01ClassLocalScope*s,
-    const MarvelStage01CinematicWriter*w,MarvelNYCutProgram*programs,size_t count,const MarvelStage01ClassCinematicOps*ops)
+static bool prepare(MarvelStage01ClassCinematicBatch*b,MarvelStage01ClassLocalScope*s,
+    const MarvelStage01CinematicWriter*w,MarvelNYCutProgram*programs,size_t count,const MarvelStage01ClassCinematicOps*ops,const bool*mask,size_t expected)
 {
     MarvelStage01ClassAdmissionProof*p=s?s->proof:NULL;
     if(!b||b->prepared||b->failed||!s||!s->prepared||s->failed||!p||!p->prepared||p->failed||p->constructed||
        !p->profile.header||!w||w->failed||!w->conversion||w->catalog!=p->plan.catalog||!w->sections||
        w->count!=30||!programs||count!=30||!ops||!ops->owns_selected_program||!ops->bind_original_operations||
-       !ops->owns_original_operations||!ops->explicit_original_start||!ops->retire_original_operations)return fail(b);
+       !ops->owns_original_operations||!ops->retire_original_operations)return fail(b);
     const LvlHeader*h=p->profile.header;
     if(h->cutsceneCount!=30||h->cutscenePlayerCount!=30||h->cutsceneCastCount!=w->cast_count||
        h->cutsceneActionCount!=w->action_count||h->cutsceneVOCount!=w->vo_count||
@@ -58,23 +58,29 @@ bool marvel_stage01_class_cinematics_prepare(MarvelStage01ClassCinematicBatch*b,
         .casts=(const LvlCutsceneCast*)((const uint8_t*)h+h->cutsceneCastsOffset),
         .actions=(const LvlCutsceneAction*)((const uint8_t*)h+h->cutsceneActionsOffset),
         .vos=(const LvlCutsceneVO*)((const uint8_t*)h+h->cutsceneVOsOffset)};
-    size_t n=0;
+    size_t n=0,selected=0;
     for(size_t i=0;i<412;++i){
         const MarvelStage01ActorJoin*j=p->joins+i;
-        if(j->native_kind!=OBJ_CUTSCENE)continue;
+        if(j->native_kind!=OBJ_CUTSCENE){if(mask&&mask[i])return fail(b);continue;}
         const LvlObject*r=row(p,i);
         if(n>=30||r->data!=(int32_t)n||j->packed_data!=r->data||programs[n].initialized||
            programs[n].owner||programs[n].begun||b->entries[n].owner)return fail(b);
         MarvelStage01ClassCinematicEntry*e=b->entries+n;
         e->owner=b;e->source=w->sections+n;e->program=programs+n;e->emitted=i;e->native_row=r;
-        b->include_emitted[i]=true;
+        b->include_emitted[i]=!mask||mask[i];if(b->include_emitted[i])++selected;
         if(!section(b,e)||!ops->owns_selected_program(ops->ctx,b,e))return fail(b);
         ++n;
     }
-    if(n!=30)return fail(b);
-    b->prepared=true;
+    if(n!=30||!expected||expected>30||selected!=expected)return fail(b);
+    b->expected=expected;b->explicit_subset=mask!=NULL;b->prepared=true;
     return live(b);
 }
+bool marvel_stage01_class_cinematics_prepare(MarvelStage01ClassCinematicBatch*b,MarvelStage01ClassLocalScope*s,
+    const MarvelStage01CinematicWriter*w,MarvelNYCutProgram*programs,size_t count,const MarvelStage01ClassCinematicOps*ops)
+{return prepare(b,s,w,programs,count,ops,NULL,30);}
+bool marvel_stage01_class_cinematics_prepare_subset(MarvelStage01ClassCinematicBatch*b,MarvelStage01ClassLocalScope*s,
+    const MarvelStage01CinematicWriter*w,MarvelNYCutProgram*programs,size_t count,const MarvelStage01ClassCinematicOps*ops,const bool mask[412],size_t expected)
+{return mask&&expected<30&&prepare(b,s,w,programs,count,ops,mask,expected);}
 static MarvelStage01ClassCinematicEntry *entry(MarvelStage01ClassCinematicBatch*b,const SceneObject*m)
 {
     if(!live(b)||!m)return NULL;
@@ -148,7 +154,7 @@ static bool resolve(void*ctx,CutscenePlayer*cp)
 {
     MarvelStage01ClassCinematicEntry*e=ctx;
     if(!operations(e,cp)||e->initialized||!find_marker(e)||
-       !marvel_ny_cut_program_init(e->program,&e->inner,e->member))return efail(e);
+       !marvel_ny_cut_program_init_class_reset(e->program,&e->inner,e->member))return efail(e);
     e->bridge=(MarvelNYCutPlayerBridge){.program=e->program,.inner=&e->inner,.outer=&e->outer};
     e->initialized=true;return true;
 }
@@ -156,7 +162,7 @@ static bool reset_driver(void*ctx,CutscenePlayer*cp,Scene*s)
 {
     MarvelStage01ClassCinematicEntry*e=ctx;
     return (operations(e,cp)&&e->initialized&&e->reset_attempted&&s==cp->scene&&
-        e->owner->scope->reset_active&&marvel_ny_cut_player_reset(&e->bridge))||efail(e);
+        e->owner->scope->reset_active&&marvel_ny_cut_player_reset_class_scope(&e->bridge))||efail(e);
 }
 static bool tick(void*ctx,CutscenePlayer*cp,Scene*s,float dt)
 {
@@ -165,8 +171,7 @@ static bool tick(void*ctx,CutscenePlayer*cp,Scene*s,float dt)
 }
 static bool start(void*ctx,CutscenePlayer*cp)
 {
-    MarvelStage01ClassCinematicEntry*e=ctx;
-    return (operations(e,cp)&&e->initialized&&e->owner->ops->explicit_original_start(e->owner->ops->ctx,e))||efail(e);
+    (void)cp;return efail(ctx); /* no fabricated source gameplay Start in class scope */
 }
 static bool playing(void*ctx,const CutscenePlayer*cp)
 {
@@ -225,8 +230,29 @@ bool marvel_stage01_class_cinematic_verify_reset(void*ctx,const MarvelStage01Cla
 }
 bool marvel_stage01_class_cinematics_verify(const MarvelStage01ClassCinematicBatch*b)
 {
-    if(!live(b)||b->constructed!=30||b->initialized!=30||b->reset!=30)return false;
-    for(size_t i=0;i<30;++i)if(!marvel_stage01_class_cinematic_verify_reset((void*)b,b->scope->proof,
-        &b->entries[i].controller.proxy.obj))return false;
+    if(!live(b)||b->constructed!=b->expected||b->initialized!=b->expected||b->reset!=b->expected)return false;
+    for(size_t i=0;i<30;++i){
+        const MarvelStage01ClassCinematicEntry*e=b->entries+i;
+        if(b->include_emitted[e->emitted]){
+            if(!marvel_stage01_class_cinematic_verify_reset((void*)b,b->scope->proof,&e->controller.proxy.obj))return false;
+        }else if(e->constructed||e->member||e->initialized||e->reset||e->program->initialized||e->program->owner)return false;
+    }
     return true;
+}
+
+bool marvel_stage01_class_cinematic_set_active(MarvelStage01ClassCinematicBatch*b,SceneObject*m,bool value)
+{
+    MarvelStage01ClassCinematicEntry*e=entry(b,m);MarvelCommonContext context={0};
+    if(!e||!operations(e,&e->controller)||
+       !marvel_stage01_product_common_read_context(b->scope->common,&context)||context.editor||
+       context.active_scene!=e->controller.scene||context.collision_invalidation_disabled)return fail(b);
+    sceneInvalidate(context.active_scene,m); /* original #9421 first */
+    m->active=value;return true;
+}
+bool marvel_stage01_class_cinematic_message35(MarvelStage01ClassCinematicBatch*b,SceneObject*m,int32_t source_message)
+{
+    MarvelStage01ClassCinematicEntry*e=entry(b,m);
+    /* Source #19780 -> #9453 -> #9715; only #11 activates and #18
+     * remote pooled despawn, neither reached here. */
+    return (e&&source_message==35&&operations(e,&e->controller)&&e->initialized)||fail(b);
 }

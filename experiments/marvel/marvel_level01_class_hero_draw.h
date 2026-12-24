@@ -7,7 +7,7 @@ typedef struct {
     int32_t cheat8_value;
     bool animator_visible_rendered;
     bool other_passes_empty;
-    bool shadow_draw,shadow_posttick;
+    bool shadow_draw,shadow_posttick,shadow_ctor_pose; /* separate true untouched source ShadowRenderer ctor backing */
     MarvelCookedBytes effective_priority;
 } MarvelLevel01ClassHeroRenderState;
 typedef struct {

@@ -24,7 +24,7 @@ bool marvel_original_audio_pcm_probe(const MarvelOriginalAudioCatalog*c,MarvelCo
 {
     if(!c||!c->accepted||!max_polls||!wait_guest||!owns||!owns(ctx)||!out)return false;
     static Probe p;static MarvelOriginalPcmStream stream;
-    if(stream.file||stream.started)return false;
+    if(marvel_original_pcm_source_live(&stream)||stream.started)return false;
     memset(out,0,sizeof *out);p=(Probe){.c=c,.owns=owns,.ctx=ctx};int32_t handle;
     if(!marvel_original_audio_find_event(c,name,false,&handle)||handle<0||
        !marvel_original_audio_event_by_handle(c,handle,&p.event)||

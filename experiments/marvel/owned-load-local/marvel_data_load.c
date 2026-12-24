@@ -193,7 +193,7 @@ volatile uint32_t marvel_smoke_record[HERO_CLASS_BASE+84u];
 #ifdef MARVEL_COMBINED_CLASS_GATE_BUILD
 #define COMBINED_CLASS_BASE PLAIN_CLASS_BASE
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
-volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+80u];
+volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+82u];
 #else
 volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+72u];
 #endif
@@ -240,7 +240,7 @@ volatile uint32_t marvel_smoke_record[PRODUCT_BASE+15u];
 #else
 #ifdef MARVEL_SOURCE_AUDIO_GATE_BUILD
 #define AUDIO_BASE SOURCE_RECORD_WORDS
-volatile uint32_t marvel_smoke_record[AUDIO_BASE+36u];
+volatile uint32_t marvel_smoke_record[AUDIO_BASE+42u];
 #else
 volatile uint32_t marvel_smoke_record[SOURCE_RECORD_WORDS];
 #endif
@@ -415,6 +415,7 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
        !marvel_stage01_joint_eager_scope_prepare(joint_eager,visual,&joint_spawn,&combined_serial)){
         marvel_smoke_record[COMBINED_CLASS_BASE+1]=2;return false;
     }
+    joint_eager->blocks.progress=&marvel_smoke_record[COMBINED_CLASS_BASE+80u];
 #endif
     static MarvelStage01BasicClassFrameInput in;
     in=(MarvelStage01BasicClassFrameInput){.stage=&stage_art,.visual=visual,.actual_level_extent=extent,.resources=&resource_proof,
@@ -751,7 +752,7 @@ static bool source_audio(void)
     w[3]=boot_audio_catalog.catalog.event_count;
     boot_audio_scope=true;
     static MarvelStage01SourceAudioGuestOps ops;
-    ops=(MarvelStage01SourceAudioGuestOps){.ctx=&boot_audio_catalog,.owns_exclusive_boot_audio_scope=owns_boot_audio,.wait_actual_guest=wait_audio,.progress=&w[2]};
+    ops=(MarvelStage01SourceAudioGuestOps){.ctx=&boot_audio_catalog,.owns_exclusive_boot_audio_scope=owns_boot_audio,.wait_actual_guest=wait_audio,.progress=&w[2],.detail_progress=&w[36]};
     bool ok=marvel_stage01_source_audio_guest_preflight(&boot_audio,&admission,&boot_audio_catalog.catalog,&ops,
       "2a26f245b4a8a48f6de9f57ff9e61b20cdd2a58173e0be4c5dac70c002dd4122",
       "993a7ff8c4476137c9f3d3965fed226120dd85105de7ae940c532c86968fe803",1000);
@@ -761,7 +762,7 @@ static bool source_audio(void)
     for(unsigned i=0;i<4;i++)w[12+i]=(uint32_t)p->source_layer_frames[i];
     w[16]=(uint32_t)p->actual_output_frames;w[17]=(uint32_t)p->actual_audible_frames;w[18]=p->callbacks;w[19]=p->physical_opens;
     w[20]=p->peak_voices;w[21]=p->diagnostic_only;w[22]=p->actual_native_playback;w[23]=p->scalar_only;w[24]=p->retired;
-    w[32]=p->music_stage;w[33]=p->pcm_stage;
+    w[32]=p->music_stage;w[33]=p->pcm_stage;w[34]=p->layer_stage;w[35]=p->layer_pcm_stage;
     if(p->retired||p->step<2)boot_audio_scope=false;
     return ok;
 }

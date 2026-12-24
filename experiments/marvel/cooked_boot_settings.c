@@ -1,5 +1,6 @@
 #include "cooked_boot_settings.h"
 #include <string.h>
+#include <math.h>
 #define PS "ParisSerializer."
 
 typedef enum Kind {W_TEXT,W_FLOAT,W_INT,W_I64_OMIT,W_BOOL,W_RGBA,W_VEC2,W_OPTIONAL_COLOR,
@@ -236,4 +237,53 @@ bool marvel_cooked_boot_menu_settings(MarvelCookedBytes b,MarvelCookedBootMenuSe
     MarvelCookedBootMenuSettings s={0};
     if(!out||!read(b,PS "MenuSettingsReadWriter",menu,sizeof menu/sizeof menu[0],(uint8_t *)&s)) return false;
     *out=s;return true;
+}
+
+/* Same actual authored EngineSettings field order, selecting typed UI
+ * fields only. All remaining fields consumed by existing strict schema. */
+enum {UI_BUTTON_OFFSET=14,UI_BUTTON_VERTICAL=15,UI_ICON_OFFSET=17,
+ UI_BUTTON_IGNORE=18,UI_TEXT_CASE=20,UI_TEXT_OFFSET=23,UI_COLORS=38,UI_RESOLUTION=55};
+static bool ui_vec(MarvelCookedReader*r,float*out){return marvel_cooked_f32(r,out)&&marvel_cooked_f32(r,out+1)&&isfinite(out[0])&&isfinite(out[1]);}
+static bool ui_colors(MarvelCookedReader*r,MarvelCookedEngineUIColor*color,size_t capacity,size_t*out){
+ int32_t n;if(!marvel_cooked_i32(r,&n)||n<0||(size_t)n>capacity)return false;
+ for(int32_t i=0;i<n;i++){
+  MarvelCookedBytes rgba,name;
+  if(!tag(r,PS "TemplateColorsReadWriter")||!marvel_cooked_read_bytes(r,4,&rgba)||
+     !marvel_cooked_string(r,&name)||!name.size||memchr(name.data,0,name.size))return false;
+  for(int32_t j=0;j<i;j++)if(color[j].name.size==name.size&&!memcmp(color[j].name.data,name.data,name.size))return false;
+  memcpy(color[i].rgba,rgba.data,4);color[i].name=name;
+ }
+ *out=(size_t)n;return true;
+}
+bool marvel_cooked_boot_engine_ui_settings(MarvelCookedBytes b,MarvelCookedEngineUIColor*colors,size_t capacity,MarvelCookedEngineUISettings*out){
+ if(!b.data||!out||!colors||!capacity)return false;
+ MarvelCookedReader r={b,0};MarvelCookedBootEngineSettings scratch={0};MarvelCookedEngineUISettings s={.source=b,.colors=colors};
+ if(!tag(&r,PS "EngineSettingsReadWriter"))return false;
+ for(size_t i=0;i<sizeof engine/sizeof *engine;i++){
+  const Field*f=engine+i;bool ok;
+  switch(i){
+  case UI_BUTTON_OFFSET:ok=f->kind==W_VEC2&&ui_vec(&r,s.button_offset);break;
+  case UI_BUTTON_VERTICAL:ok=f->kind==W_BOOL&&marvel_cooked_flag(&r,&s.vertical_center);break;
+  case UI_ICON_OFFSET:ok=f->kind==W_VEC2&&ui_vec(&r,s.button_icon_offset);break;
+  case UI_BUTTON_IGNORE:ok=f->kind==W_BOOL&&marvel_cooked_flag(&r,&s.ignore_button_size);break;
+  case UI_TEXT_CASE:ok=f->kind==W_INT&&marvel_cooked_i32(&r,&s.button_text_case);break;
+  case UI_TEXT_OFFSET:ok=f->kind==W_VEC2&&ui_vec(&r,s.button_text_offset);break;
+  case UI_COLORS:ok=f->kind==W_COLORS&&ui_colors(&r,colors,capacity,&s.color_count);break;
+  case UI_RESOLUTION:ok=f->kind==W_VEC2&&ui_vec(&r,s.resolution);break;
+  default:ok=consume(&r,f,(uint8_t*)&scratch);break;
+  }
+  if(!ok)return false;
+ }
+ if(r.at!=b.size||s.resolution[0]<=0||s.resolution[1]<=0)return false;
+ *out=s;return true;
+}
+bool marvel_cooked_boot_engine_ui_color(const MarvelCookedEngineUISettings*s,MarvelCookedBytes k,uint32_t*out){
+ if(!s||!s->source.data||!s->colors||!out||!k.data||!k.size)return false;
+ for(size_t i=0;i<s->color_count;i++){
+  const MarvelCookedEngineUIColor*c=s->colors+i;
+  if(c->name.size==k.size&&!memcmp(c->name.data,k.data,k.size)){
+   *out=(uint32_t)c->rgba[0]|(uint32_t)c->rgba[1]<<8|(uint32_t)c->rgba[2]<<16|(uint32_t)c->rgba[3]<<24;return true;
+  }
+ }
+ return false;
 }

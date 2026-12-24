@@ -73,12 +73,12 @@ bool marvel_level01_class_hero_draw_row(const MarvelStage01ClassHeroSpawn*x,cons
        (uint8_t)(a->current_rgba[2]*alpha),(uint8_t)(a->current_rgba[3]*alpha));
     if(shadow){
         const MarvelCommonRuntimeShadow*h=&e->shadow;const Animator*blob=&h->blob;
-        if(!state.shadow_posttick||!h->initialized||!h->visible||!h->has_blob||h->type!=2||h->force_from_pit||
+        if(!state.shadow_posttick||state.shadow_ctor_pose||!h->initialized||!h->visible||!h->has_blob||h->type!=2||h->force_from_pit||
            !h->asset||!marvel_retained_anim_owns(product->common.animations,h->asset)||blob->set!=&h->asset->base||
            blob->anim<0||(unsigned)blob->anim>=blob->set->hdr->animCount||blob->frame<0||
            (unsigned)blob->frame>=blob->set->anims[blob->anim].frameCount||!isfinite(h->floor)||!isfinite(h->x)||!isfinite(h->y)||
            !animLoadRequiredVariantClip((AnimSet*)blob->set,(unsigned)blob->anim,0))return false;
-        out->shadow=true;out->floorHeight=h->floor;out->shadowDX=h->x-obj->pos.x;out->shadowDY=h->y-obj->pos.y;
+        out->shadow=true;out->floorHeight=h->floor;out->shadowDX=h->x-obj->pos.x;out->shadowDY=h->y-obj->pos.y+fmaxf(h->floor,0);out->hasShadowZ=true;out->shadowZ=h->object_position.z;
         out->shadowBlobSet=blob->set;out->shadowBlobFrame=animatorFrame(blob);
         const float air=fmaxf(obj->pos.z-fmaxf(h->floor,0),0);out->shadowBlobScale=.75f+.25f*(1.f-fminf(air/80.f,1.f));
     }

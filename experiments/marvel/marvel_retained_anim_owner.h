@@ -61,6 +61,12 @@ bool marvel_retained_anim_prepare_paged_clip(const MarvelRetainedAnimOwner *,Mar
 bool marvel_retained_anim_trim_paged_after_frame(MarvelRetainedAnimOwner *,uint64_t,void *,uint64_t,bool (*)(void *,uint64_t));
 const MarvelRetainedAnimAsset *marvel_retained_anim_read(MarvelRetainedAnimOwner *,MarvelCookedBytes original_key);
 bool marvel_retained_anim_owns(const MarvelRetainedAnimOwner *,const MarvelRetainedAnimAsset *);
+/* Caller independently authenticates the retained original source and
+ * visual material occurrence; this resolves the unique actual strict
+ * native master only when its exact canonical key and actual blob bytes/
+ * extent and physical native backing all agree. Borrowed, not a lease. */
+const AnimSet *marvel_retained_anim_resolve_native_exact(const MarvelRetainedAnimOwner *,
+    const char *canonical_native_key,const void *authenticated_native_blob,size_t actual_extent);
 /* Exact original PaletteNames.IndexOf returns raw label index, possibly
  * beyond physical source palette height; source setter maps out-of-range
  * to row zero. This API does not select a HeroInfo or body. */

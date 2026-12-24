@@ -78,3 +78,51 @@ bool marvel_stage01_eager_batch_verify_reset(void*u,const MarvelStage01ClassAdmi
       return true;}
     default:return false;}
 }
+
+static MarvelStage01LiveCharacter* plain_enemy(MarvelStage01EagerSession*e,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
+{
+    size_t i=0;if(!marvel_stage01_eager_batch_verify_init(e,p,b)||!body_index(e,p,b,&i))return NULL;
+    MarvelStage01LiveFactorySlot*s=e->factory.slots+i;
+    if(s->cls!=MARVEL_FACTORY_CHARACTER||s->index>=e->factory.character_count)return NULL;
+    MarvelStage01LiveCharacter*a=e->factory.characters+s->index;
+    return a->source->type==MARVEL_COOKED_STAGE_ENEMY&&b==&a->native.common.obj&&a->reset_done&&!a->failed?a:NULL;
+}
+bool marvel_stage01_eager_batch_verify_post_reset(MarvelStage01EagerSession*e,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
+{
+    MarvelStage01LiveCharacter*a=plain_enemy(e,p,b);if(!a||!a->post_reset_done)return false;
+    for(size_t i=0;i<e->post_reset.capacity;++i){
+      const MarvelStage01EnemyPostResetEntry*v=e->post_reset.entries+i;
+      if(v->actor==a)return v->allocation_generation!=0&&v->set_state_complete&&
+         a->native.common.state==v->source.source_initial_state;
+    }
+    return false;
+}
+bool marvel_stage01_eager_batch_post_reset(MarvelStage01EagerSession*e,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
+{
+    MarvelStage01LiveCharacter*a=plain_enemy(e,p,b);
+    if(!a||a->post_reset_done||!b->vt||!b->vt->postReset||
+       !marvel_stage01_source_registry_active_scene(e->registry,p->room.scene))return false;
+    /* Actual concrete native VT first calls original shared Character
+     * PostReset then source Enemy.InitState via retained real subtype. */
+    b->vt->postReset(b,p->room.scene);
+    return marvel_stage01_eager_batch_verify_post_reset(e,p,b);
+}
+bool marvel_stage01_eager_wave_enemy_set_active(MarvelStage01EagerSession*e,const MarvelStage01ClassAdmissionProof*p,SceneObject*b,bool v)
+{
+    MarvelStage01LiveCharacter*a=plain_enemy(e,p,b);
+    return a&&marvel_stage01_common_actor_set_active(&a->base,v)&&b->active==v;
+}
+bool marvel_stage01_eager_wave_enemy_message35(MarvelStage01EagerSession*e,const MarvelStage01ClassAdmissionProof*p,SceneObject*sender,SceneObject*b)
+{
+    const MarvelStage01SourceRegistryRow*r=NULL;MarvelCommonContext ctx;
+    MarvelStage01LiveCharacter*a=plain_enemy(e,p,b);
+    if(!a||!sender||sender->kind!=OBJ_CAMBLOCK||!sender->initialized||sender->disposed||
+       !marvel_stage01_source_registry_find_body(e->registry,sender,&r)||!r||!r->source||
+       r->source->type!=MARVEL_COOKED_STAGE_CAMERA_BLOCK||
+       !marvel_stage01_product_common_read_context(e->common,&ctx)||ctx.active_scene!=p->room.scene||ctx.network_connected)return false;
+    /* Original MessageSystem.SendMessageTo checks Initialized and calls
+     * virtual ProcessMessage directly (not linked/focus broadcast).
+     * Source concrete Enemy and all its inherited handlers do not
+     * handle 35; network sending is false at the actual wave call. */
+    return true;
+}

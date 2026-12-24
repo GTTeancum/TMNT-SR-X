@@ -100,7 +100,7 @@ static bool close_state(MarvelOriginalAudioManager*m,MarvelOriginalAudioState*s)
     if(s->channel>=0){
         if(!owns_channel(s,m->catalog->generation,s->channel))return false;
         marvel_original_pcm_close(&s->stream);
-        if(s->stream.file)return false;
+        if(marvel_original_pcm_source_live(&s->stream))return false;
         m->ops->release_voice(m->ops->ctx,m->catalog->generation,s->channel);
     }
     s->channel=-1;s->playing=s->stopping=false;s->renewed=false;s->release_remaining=s->release_total=0;return true;

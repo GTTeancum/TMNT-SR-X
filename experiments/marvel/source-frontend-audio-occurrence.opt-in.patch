@@ -1,0 +1,145 @@
+--- a/experiments/marvel/marvel_stage01_source_frontend_flow.h
++++ b/experiments/marvel/marvel_stage01_source_frontend_flow.h
+@@ -97,6 +97,12 @@
+     MarvelNYNativeFrontendSwitch requested;
+     MarvelStage01Id requested_ticket;
+     bool request_live,failed,main_items_initialized,eula_prompt,fade_in_requested;
++    /* Optional genuine native AudioManager source occurrence requirement.
++     * A title/menu sound request is consumable only during its real
++     * synchronous source call, never simply because state happens to match. */
++    const char *audio_pending_setting;
++    uint64_t audio_occurrence_serial,audio_pending_context,audio_pending_visit;
++    bool audio_source_occurrence_required,audio_pending_music,audio_pending_claimed;
+ } MarvelFrontendFlow;
+ /* Registers one actual entered source MainMenu tree. The context registry
+  * and source tree lifetimes are owned by product, not fabricated here. */
+@@ -109,4 +115,8 @@
+ bool marvel_frontend_flow_mission_tick(MarvelFrontendFlow *,uint64_t visit,float dt);
+ bool marvel_frontend_flow_owns_switch(void *,const MarvelNYNativeCurrentContext *,const MarvelNYNativeFrontendSwitch *,MarvelStage01Id pending_ticket);
+ bool marvel_frontend_flow_character_enter(MarvelFrontendFlow *,uint64_t context,MarvelNativeMenuTree *);
++/* Direct actual audio manager receipt callback. The AudioManager still
++ * validates exact MenuSettings source ID independently and owns native
++ * playback/callbacks. No user consent or controller edge is fabricated. */
++bool marvel_frontend_flow_claim_source_audio(MarvelFrontendFlow*,const char*,bool,uint64_t*);
+ #endif
+--- a/experiments/marvel/marvel_stage01_source_frontend_flow.c
++++ b/experiments/marvel/marvel_stage01_source_frontend_flow.c
+@@ -25,6 +25,30 @@
+     return f&&!f->failed&&f->contexts&&f->contexts->ops&&f->contexts->ops->read_active&&f->current.kind==kind&&
+         f->contexts->ops->read_active(f->contexts->ops->ctx,&n)&&n.actual_context==f->current.actual_context&&n.kind==kind;
+ }
++bool marvel_frontend_flow_claim_source_audio(MarvelFrontendFlow*f,const char*setting,bool music,uint64_t*serial)
++{
++    if(!f||!f->audio_source_occurrence_required||!f->audio_pending_setting||!setting||!serial||
++       strcmp(f->audio_pending_setting,setting)||music!=f->audio_pending_music||f->audio_pending_claimed||
++       !f->audio_occurrence_serial||f->audio_pending_context!=f->current.actual_context||f->audio_pending_visit!=f->visit||
++       !current(f,f->current.kind)||!f->tree||!f->tree->live||f->tree->failed)return false;
++    f->audio_pending_claimed=true;*serial=f->audio_occurrence_serial;return true;
++}
++static bool source_audio(MarvelFrontendFlow*f,const char*setting,bool music)
++{
++    if(!f||!setting||!f->ops)return false;
++    bool(*call)(void*,const char*)=music?f->ops->ensure_menu_music:f->ops->play_menu_sound;
++    if(!call)return false;
++    /* Existing non-occurrence display/host fixtures unchanged. Real
++     * product audio owner requires this scoped actual source proof. */
++    if(!f->audio_source_occurrence_required)return call(f->ops->ctx,setting);
++    if(f->audio_pending_setting||f->audio_occurrence_serial==UINT64_MAX||
++       !current(f,f->current.kind)||!f->tree||!f->tree->live||f->tree->failed)return false;
++    f->audio_pending_setting=setting;f->audio_pending_music=music;f->audio_pending_claimed=false;
++    f->audio_pending_context=f->current.actual_context;f->audio_pending_visit=f->visit;++f->audio_occurrence_serial;
++    bool ok=call(f->ops->ctx,setting)&&f->audio_pending_claimed;
++    f->audio_pending_setting=NULL;f->audio_pending_context=f->audio_pending_visit=0;f->audio_pending_claimed=false;
++    return ok;
++}
+ static bool new_visit(MarvelFrontendFlow *f,uint64_t visit)
+ {if(!f||f->failed||!visit||visit<=f->visit)return false;f->visit=visit;return true;}
+ static bool action(MarvelFrontendFlow *f,const char *key,bool *out)
+@@ -64,7 +88,7 @@
+     for(unsigned i=0;i<2;++i)if(!f->ops->add_text_selection_item(f->ops->ctx,s->id,story[i],i,false))return fail(f);
+     f->main_items_initialized=true;f->main_state=MARVEL_MAIN_TITLE;
+     if(!visibility(f,"TitleScreen",true)||!visibility(f,"MainMenuGroup",false)||!visibility(f,"RightPanel",false)||
+-        !visibility(f,"PressAnyButton",true)||!f->ops->ensure_menu_music(f->ops->ctx,"PressAnyButtonMusic"))return fail(f);
++        !visibility(f,"PressAnyButton",true)||!source_audio(f,"PressAnyButtonMusic",true))return fail(f);
+     return true;
+ }
+ static bool go_main(MarvelFrontendFlow *f)
+@@ -90,7 +114,7 @@
+     }
+     if(state!=0)return true;
+     f->main_state=MARVEL_MAIN_MENU;f->main_index=0;
+-    return f->ops->ensure_menu_music(f->ops->ctx,"MainMenuMusic")&&
++    return source_audio(f,"MainMenuMusic",true)&&
+         f->ops->set_focus(f->ops->ctx,f->current.actual_context,f->main_selection)&&
+         f->ops->set_selection(f->ops->ctx,f->main_selection,f->main_index)&&
+         f->ops->update_main_description(f->ops->ctx,f->current.actual_context,f->main_index,false)&&
+@@ -145,7 +169,7 @@
+         !f->ops->add_actual_title_player(f->ops->ctx,visit,player_id,controller,save,&p)||!p||
+         !f->ops->set_title_controller(f->ops->ctx,f->current.actual_context,p))return fail(f);
+     f->participant=p->id;f->controller=controller;f->save=save;f->main_state=MARVEL_MAIN_WAIT_SAVE;
+-    if(!f->ops->play_menu_sound(f->ops->ctx,"PressAnyButtonSound"))return fail(f);
++    if(!source_audio(f,"PressAnyButtonSound",false))return fail(f);
+     return true;
+ }
+ static bool main_cursor(MarvelFrontendFlow *f,bool story,float y)
+@@ -160,7 +184,7 @@
+     *i=next;
+     return f->ops->set_selection(f->ops->ctx,story?f->story_selection:f->main_selection,next)&&
+         f->ops->update_main_description(f->ops->ctx,f->current.actual_context,next,story)&&
+-        f->ops->play_menu_sound(f->ops->ctx,"MenuMoveCursorSound");
++        source_audio(f,"MenuMoveCursorSound",false);
+ }
+ bool marvel_frontend_flow_main_tick(MarvelFrontendFlow *f,uint64_t visit,float dt)
+ {
+@@ -205,7 +229,7 @@
+          * for .3s; other original sections outside this Stage01 scope. */
+         if(f->main_index!=0)return false;
+         if(!visibility(f,"RightPanel",true)||!visibility(f,"StoryMenuGroup",true)||!visibility(f,"ExtrasGroup",false)||
+-            !visibility(f,"OptionsGroup",false)||!f->ops->play_menu_sound(f->ops->ctx,"MenuConfirmSound"))return fail(f);
++            !visibility(f,"OptionsGroup",false)||!source_audio(f,"MenuConfirmSound",false))return fail(f);
+         f->main_state=MARVEL_MAIN_SLIDE;f->transition_timer=.3f;return true;
+     }
+     bool progress;MarvelCookedBytes last;
+@@ -216,7 +240,7 @@
+     }
+     if(f->story_index!=0)return false; /* source NewGame reset-confirm not covered */
+     if(!f->ops->set_story_game_mode(f->ops->ctx)||!request(f,MARVEL_NY_NATIVE_MISSION_SELECT,true)||
+-        !f->ops->play_menu_sound(f->ops->ctx,"MenuConfirmSound"))return fail(f);
++        !source_audio(f,"MenuConfirmSound",false))return fail(f);
+     return true;
+ }
+ static size_t stage_index(MarvelFrontendFlow *f,MarvelCookedBytes name)
+@@ -304,7 +328,7 @@
+         i=prior;
+     }
+     f->selected=i;
+-    if(!mission_update_info(f)||!f->ops->ensure_menu_music(f->ops->ctx,"HeroAndMapSelectionMusic"))return fail(f);
++    if(!mission_update_info(f)||!source_audio(f,"HeroAndMapSelectionMusic",true))return fail(f);
+     return true;
+ }
+ bool marvel_frontend_flow_mission_tick(MarvelFrontendFlow *f,uint64_t visit,float dt)
+@@ -324,7 +348,7 @@
+             f->mission_move_remaining=.2f;f->selected=next;
+             if(!mission_update_info(f)||!f->ops->mission_set_bg(f->ops->ctx,f->current.actual_context,true)||
+                 !f->ops->mission_packet14(f->ops->ctx,f->current.actual_context,0,f->items[next].stage->occurrence.row.name)||
+-                !f->ops->play_menu_sound(f->ops->ctx,"MenuMoveCursorSound"))return fail(f);
++                !source_audio(f,"MenuMoveCursorSound",false))return fail(f);
+         }
+     }
+     /* #1906 source cursor/map transforms tick even if source input disabled. */
+@@ -339,7 +363,7 @@
+      * actual nonprologue story SwitchToContext(CharacterSelect,1,Black,
+      * false,false), Launch source context packet14 message1 stage ID. */
+     if(!marvel_cooked_string_equals(it->stage->occurrence.row.name,"Stage01"))return false; /* scoped port */
+-    if(!f->ops->play_menu_sound(f->ops->ctx,"MenuConfirmSound")||!f->ops->set_current_stage(f->ops->ctx,it->stage))return fail(f);
++    if(!source_audio(f,"MenuConfirmSound",false)||!f->ops->set_current_stage(f->ops->ctx,it->stage))return fail(f);
+     f->chosen_stage=it->stage;
+     if(!request(f,MARVEL_NY_NATIVE_CHARACTER_SELECT,false)||
+         !f->ops->mission_packet14(f->ops->ctx,f->current.actual_context,1,it->stage->occurrence.row.name))return fail(f);
+@@ -351,5 +375,5 @@
+         !f->chosen_stage||!marvel_cooked_string_equals(tree->typed->key,"Menu\\Project\\CharacterSelect"))return fail(f);
+     f->current=(MarvelNYNativeCurrentContext){MARVEL_NY_NATIVE_CHARACTER_SELECT,context};
+     f->tree=tree;f->request_live=false;
+-    return f->ops->ensure_menu_music(f->ops->ctx,"HeroAndMapSelectionMusic")||fail(f);
++    return source_audio(f,"HeroAndMapSelectionMusic",true)||fail(f);
+ }

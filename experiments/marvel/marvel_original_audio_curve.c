@@ -63,3 +63,19 @@ bool marvel_original_audio_curve_eval(const MarvelOriginalAudioCurve*c,uint32_t 
     *out=fround(fround(fround(b->value-a->value)*x)+a->value);
     return isfinite(*out)&&*out>=0&&*out<=1;
 }
+
+bool marvel_original_audio_curve_pcm16(float gain,int16_t sample,int16_t*out)
+{
+    if(!out||!isfinite(gain)||gain<0.f||gain>1.f)return false;
+    /* Force binary32 even on Xbox x87. PCM16 * [0,1] is bounded and
+     * truncating conversion always valid. Fraction +/-0.5 is exact;
+     * an odd integral neighbor rounds away from zero on a midpoint. */
+    float value=fround(gain*(float)sample);
+    int32_t whole=(int32_t)value;
+    float fraction=fround(value-(float)whole);
+    if(fraction>.5f||(fraction==.5f&&whole%2))++whole;
+    else if(fraction<-.5f||(fraction==-.5f&&whole%2))--whole;
+    if(whole<INT16_MIN||whole>INT16_MAX)return false;
+    *out=(int16_t)whole;
+    return true;
+}

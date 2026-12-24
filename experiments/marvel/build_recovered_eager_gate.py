@@ -8,7 +8,7 @@ import argparse,concurrent.futures,os,subprocess
 def main():
  a=argparse.ArgumentParser()
  a.add_argument('--source-root',required=True);a.add_argument('--stage',required=True);a.add_argument('--objects',required=True);a.add_argument('--output',required=True)
- a.add_argument('--mvis-sha',required=True);a.add_argument('--mart-sha',required=True);a.add_argument('--joint',action='store_true');a.add_argument('--audio-catalog-sha')
+ a.add_argument('--mvis-sha',required=True);a.add_argument('--mart-sha',required=True);a.add_argument('--joint',action='store_true');a.add_argument('--audio-catalog-sha');a.add_argument('--joint-draw',action='store_true');a.add_argument('--joint-expanded',choices=['102','187'])
  p=a.parse_args()
  root=Path(p.source_root);s=Path(p.stage);obj=Path(p.objects);out=Path(p.output);x=root/'xbox';n=Path(os.environ['NXDK_DIR']);exp=root/'experiments/marvel/owned-load-local';prod=s/'experiments/marvel'
  flags=['-std=gnu11','-ffunction-sections','-fdata-sections','-fno-fast-math','-O1','-D__3DS__','-DTMNX_XBOX','-DTMNX_LOCAL_COOP','-DZ_SOLO','-Werror=implicit-function-declaration'] 
@@ -17,6 +17,12 @@ def main():
   flags=[f for f in flags if f not in ('-DMARVEL_EAGER_ONE_GATE_BUILD','-DMARVEL_EAGER_MULTI_GATE_BUILD')]
   if not p.audio_catalog_sha:raise ValueError('actual independently verified original Audio catalog hash required')
   flags+=['-DMARVEL_COMBINED_CLASS_GATE_BUILD','-DMARVEL_JOINT_HERO_CLASS_FRAME_BUILD','-DMARVEL_AUDIO_CATALOG_SHA256_HEX="'+p.audio_catalog_sha+'"']
+ if p.joint_expanded:
+  if not p.joint:raise ValueError('expanded scope requires joint source class lifecycle')
+  flags+=['-DMARVEL_JOINT_EAGER_EXPANDED_BUILD']+(['-DMARVEL_JOINT_EAGER_ALL_BUILD'] if p.joint_expanded=='187' else [])
+ if p.joint_draw:
+  if not p.joint:raise ValueError('joint draw requires joint source class lifecycle')
+  flags+=['-DMARVEL_JOINT_EAGER_DRAW_BUILD']
  flags+=['-DMARVEL_VISUAL_MVIS_SHA256_HEX="'+p.mvis_sha+'"','-DMARVEL_VISUAL_MART_SHA256_HEX="'+p.mart_sha+'"']
  flags+=['-I'+str(v) for v in [x/'compat',s/'marvel-paths',x/'include',s/'include',s/'source',exp,prod,n/'lib/zlib/zlib',x/'sound',x/'render',n/'lib/sdl/SDL2/include']]
  names={z.stem for z in obj.glob('*.obj')}
@@ -64,6 +70,8 @@ def main():
  '''.split())
  if p.joint:
   extra_names.update('''marvel_stage01_joint_eager_scope marvel_stage01_eager_batch_adapter marvel_stage01_class_camblocks marvel_stage01_class_marker marvel_stage01_native_class_batch marvel_stage01_basic_class_frame_preflight marvel_stage01_newspaper_resource_preflight marvel_stage01_audio_catalog_preflight marvel_level01_class_basic_owner marvel_level01_class_draw_receipts marvel_level01_class_hero_draw marvel_level01_scoped_basic_draw marvel_level01_basic_spawn_receiver marvel_level01_newspaper_receiver_bridge marvel_stage01_class_hero_session marvel_stage01_class_hero_spawn marvel_stage01_class_hero_render marvel_stage01_class_scope_cutscene_query marvel_stage01_newspaper_product_owner marvel_stage01_newspaper_spawn_owner marvel_newspaper_particle_owner marvel_original_global_pool_runtime marvel_original_global_pool_owner marvel_source_body_collisions marvel_level01_original_draw_owner marvel_level01_basic_typed_message_owner'''.split())
+ if p.joint_expanded:extra_names.add('marvel_native_memory_snapshot')
+ if p.joint_draw:extra_names.update(('marvel_level01_joint_eager_draw','marvel_stage01_class_enemy_render'))
  for k in sorted(extra_names|names):
   if k in work:continue
   f=prod/(k+'.c')

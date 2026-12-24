@@ -3,6 +3,7 @@
 #include "camera_handoff.h"
 #include <string.h>
 #include <math.h>
+#include <float.h>
 static bool fail(MarvelStage01ClassCamBlocks*o){if(o)o->failed=true;return false;}
 static bool live(const MarvelStage01ClassCamBlocks*o,const MarvelStage01ClassAdmissionProof*p)
 {return o&&o->prepared&&!o->failed&&p&&o->proof==p&&p->prepared&&!p->failed&&p->room.phase==MARVEL_STAGE01_ROOM_CLASS_PROOF&&o->registry->class_proof==p;}
@@ -63,6 +64,47 @@ bool marvel_stage01_class_camblocks_owns_shell(void*u,const MarvelStage01ClassAd
     MarvelStage01ClassCamBlocks*o=u;MarvelStage01ClassCamBlock*b=entry(o,body);
     return live(o,p)&&b&&b->row==row&&b->source==a&&j==p->joins+b->emitted&&!body->initialized;
 }
+/* Exact source GetClosestPos for actual one horizontal segment, do
+ * not require its cached length before original virtual Init. */
+static Vec3 source_closest(const MarvelStage01NativeSceneRole*w,float x,float y,float*out)
+{
+    (void)y;
+    float dx=w->waypoints[1].xy[0]-w->waypoints[0].xy[0];
+    float t=((x-w->waypoints[0].xy[0])*dx)/(dx*dx);
+    if(t<0.f||t>1.05f||!isfinite(t)){*out=-FLT_MAX;return (Vec3){0,0,0};}
+    if(t>1.f)t=1.f;
+    /* Source floating-point division by constructor Length==0 is
+     * +Inf (nonzero numerator) or NaN (zero numerator). Compute
+     * explicitly to avoid undefined C fenv or host sanitizer behavior. */
+    float along=dx*t;
+    *out=w->length==0.f?(along==0.f?NAN:INFINITY):along/w->length;
+    return (Vec3){w->waypoints[0].xy[0]+dx*t,w->waypoints[0].xy[1],0};
+}
+static float min_source(float a,float b){return isnan(a)?a:isnan(b)?b:a<b?a:b;}
+static float max_source(float a,float b){return isnan(a)?a:isnan(b)?b:a>b?a:b;}
+static bool source_geometry(const MarvelStage01NativeSceneRole*w,const LvlCamBlock*d,Vec3 at,int width,int height,MarvelStage01ClassCamBlock*b)
+{
+    if(!w||!d||!b||w->waypoint_count!=2||w->waypoints[1].xy[0]<=w->waypoints[0].xy[0]||
+       w->waypoints[0].xy[1]!=w->waypoints[1].xy[1])return false;
+    const float l=(int)at.x+d->zone.x,t=(int)at.y+d->zone.y,r=l+d->zone.w,bot=t+d->zone.h;
+    const float cx=l+d->zone.w/2,cy=t+d->zone.h/2;
+    b->source_path_position=source_closest(w,cx,cy,&b->source_mid_ratio);
+    b->source_path_ratio=b->source_mid_ratio;
+    if(d->triggerPoint!=1){
+       float px=cx,py=cy,v=0;
+       const float xx[4]={l,r,l,r},yy[4]={t,t,bot,bot};
+       for(size_t i=0;i<4;++i){source_closest(w,xx[i],yy[i],&v);
+          if((i==0||v>=0.f)&&v<b->source_mid_ratio){px=xx[i];py=yy[i];}}
+       px+=(cx-px)*.66f;py+=(cy-py)*.66f;
+       b->source_path_position=source_closest(w,px,py,&b->source_path_ratio);
+    }
+    const float xx[4]={l+width*.5f,r-width*.5f,l+width*.5f,r-width*.5f};
+    const float yy[4]={t+height*.5f,t+height*.5f,bot-height*.5f,bot-height*.5f};
+    b->source_path_min=1.f;b->source_path_max=-1.f;
+    for(size_t i=0;i<4;++i){float v;source_closest(w,xx[i],yy[i],&v);
+       b->source_path_min=min_source(b->source_path_min,v);b->source_path_max=max_source(b->source_path_max,v);}
+    return true;
+}
 static bool geometry(MarvelStage01ClassCamBlocks*o,MarvelStage01ClassCamBlock*b)
 {
     const MarvelStage01TypedCatalog*c=o->proof->plan.catalog;const MarvelStage01TypedActor*source=NULL;
@@ -75,10 +117,24 @@ static bool geometry(MarvelStage01ClassCamBlocks*o,MarvelStage01ClassCamBlock*b)
     int width,height;if(!o->ops->read_engine_geometry(o->ops->ctx,&width,&height)||width<=0||height<=0)return false;
     /* Original WaypointContainer.GetClosestPos consumes the authored
      * WaypointInfo.Position as world coordinates, no container addition. */
-    if(!marvel_stage01_native_waypoint_matches_camera(w,o->proof->room.scene->camera))return false;
+    const StageCamera*camera=o->proof->room.scene->camera;
+    if(!camera||camera->waypointCount!=2)return false;
+    for(size_t i=0;i<2;++i)if(w->waypoints[i].xy[0]!=camera->waypoints[i][0]||w->waypoints[i].xy[1]!=camera->waypoints[i][1])return false;
+    const LvlCamBlock*d=b->body.data;const Vec3 at=b->body.obj.pos;
+    if(!source_geometry(w,d,at,width,height,b))return false;
+    b->waypoints=w;
+    if(!w->original_init_done){
+       /* Original Init reaches actual WP shell before its source Init.
+        * Its cached length is constructor zero; only source Reset
+        * reaches final verified geometry. Do not reorder Init. */
+       if(w->obj.initialized||w->length!=0.f||b->reset_done||b->init_done)return false;
+       b->initial_path_before_waypoint_init=true;
+       return true;
+    }
+    if(!marvel_stage01_native_waypoint_matches_camera(w,camera))return false;
     MarvelCameraPath path={w->waypoints[0].xy[0],w->waypoints[1].xy[0],w->waypoints[0].xy[1],width,height};
     if(w->waypoints[1].xy[1]!=path.path_y)return false;
-    const LvlCamBlock*d=b->body.data;MarvelCameraBlockGeometry g;const Vec3 at=b->body.obj.pos;
+    MarvelCameraBlockGeometry g;
     if(!marvel_camera_geometry(path,(int)at.x,(int)at.y,d->zone.x,d->zone.y,d->zone.w,d->zone.h,d->triggerPoint,&g)||
        g.trigger_ratio!=d->pathPosRatio||g.path_min!=d->pathMin||g.path_max!=d->pathMax)return false;
     b->waypoints=w;return true;
@@ -98,13 +154,18 @@ static bool external_process(void*u,SceneObject*body,SceneObject*sender,int32_t 
 bool marvel_stage01_class_camblocks_init(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*body)
 {
     MarvelStage01ClassCamBlocks*o=u;MarvelStage01ClassCamBlock*b=entry(o,body);
+    if(o&&o->progress)*o->progress=1;
     if(!marvel_stage01_class_camblocks_owns_init(o,p,body)||!marvel_stage01_plain_role_base_init(body,&b->base))return fail(o);
+    if(o->progress)*o->progress=2;
     b->member=p->receipts[b->emitted].actor_id;
     b->receiver=(MarvelProductExternalReceiver){.ctx=o,.body=body,.member=b->member,.allocation=b->allocation_generation,
        .room_generation=p->room.room_generation,.owns=external_owns,.has_focus=external_focus,.process=external_process};
-    if(!marvel_stage01_product_common_link_external(o->common,&b->receiver,67)||!marvel_stage01_product_common_link_external(o->common,&b->receiver,68))return fail(o);
+    if(!marvel_stage01_product_common_link_external(o->common,&b->receiver,67))return fail(o);
+    if(o->progress)*o->progress=3;
+    if(!marvel_stage01_product_common_link_external(o->common,&b->receiver,68))return fail(o);
+    if(o->progress)*o->progress=4;
     if(marvel_stage01_typed_scalar(p->plan.catalog,b->source,"CameraBlockTrigger","WavesFor1Player"))return fail(o);
-    b->state_count=4;if(!geometry(o,b))return fail(o);b->init_done=true;return true;
+    b->state_count=4;if(o->progress)*o->progress=5;if(!geometry(o,b))return fail(o);if(o->progress)*o->progress=6;b->init_done=true;return true;
 }
 bool marvel_stage01_class_camblocks_verify_init(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*body)
 {MarvelStage01ClassCamBlocks*o=u;const MarvelStage01ClassCamBlock*b=entry(o,body);return live(o,p)&&member(o,b)&&body->initialized&&b->init_done&&b->state_count==4&&b->base.has_focus;}
@@ -142,10 +203,51 @@ static bool group_visit(MarvelStage01ClassCamBlocks*o,MarvelStage01ClassCamBlock
     }
     return true;
 }
+bool marvel_stage01_class_camblock_post_reset_closure(const MarvelStage01ClassCamBlocks*o,const SceneObject*body,MarvelStage01ClassCamBlockClosure*out)
+{
+    if(!out||!live(o,o?o->proof:NULL))return false;
+    const MarvelStage01ClassCamBlock*b=entry(o,body);
+    if(!member(o,b)||!b->reset_done)return false;
+    const MarvelStage01TypedCatalog*c=o->proof->plan.catalog;
+    bool seen[417]={0};MarvelStage01ClassCamBlockClosure v={.first_missing_source=SIZE_MAX};
+    const LvlWave*table[2]={b->body.waves,b->body.endBlocks};
+    const int counts[2]={b->body.data->waveCount,b->body.data->endBlockCount};
+    for(int end=0;end<2;++end){
+        if(counts[end]<0||counts[end]>CAMBLOCK_MAX_WAVES)return false;
+        for(int i=0;i<counts[end];++i){
+          const int group=table[end][i].group;
+          if(group<0||(size_t)group>=c->group_count)return false;
+          if(end)++v.end_blocks;else ++v.waves;
+          const MarvelStage01TypedGroup*g=c->groups+group;
+          if(g->first_member>c->member_count||g->member_count>c->member_count-g->first_member)return false;
+          for(size_t j=0;j<g->member_count;++j){
+             MarvelCookedGuid id=c->members[g->first_member+j];
+             const MarvelStage01TypedActor*a=marvel_stage01_typed_actor(c,id);
+             if(!a||a<c->objects||a>=c->objects+c->object_count)return false;
+             size_t ordinal=(size_t)(a-c->objects);
+             if(ordinal>=417)return false;
+             ++v.member_occurrences;
+             if(seen[ordinal])continue;
+             seen[ordinal]=true;++v.unique_members;
+             SceneObject*actor=NULL;const MarvelStage01SourceRegistryRow*r=NULL;
+             if(!marvel_stage01_source_registry_read(o->registry,id,&actor)||!actor||
+                !marvel_stage01_source_registry_find_body(o->registry,actor,&r)||!r||r->source!=a||r->external||r->pooled||
+                !actor->initialized||actor->disposed){
+                 ++v.missing_members;if(v.first_missing_source==SIZE_MAX)v.first_missing_source=ordinal;continue;
+             }
+             ++v.live_members;
+          }
+        }
+    }
+    v.complete=v.live_members==v.unique_members&&!v.missing_members;
+    *out=v;return true;
+}
 bool marvel_stage01_class_camblock_post_reset(MarvelStage01ClassCamBlocks*o,SceneObject*body)
 {
     MarvelStage01ClassCamBlock*b=entry(o,body);
     if(!b||!marvel_stage01_class_camblocks_verify_reset(o,o->proof,body)||b->post_reset_done)return fail(o);
+    MarvelStage01ClassCamBlockClosure closure;
+    if(!marvel_stage01_class_camblock_post_reset_closure(o,body,&closure)||!closure.complete)return false;
     bool authority=false,custom=false;size_t n=0;int max=0;int32_t value=0;
     if(!o->ops->read_original_authority(o->ops->ctx,body,&authority)||!authority||
        !o->ops->read_original_difficulty_inputs(o->ops->ctx,&n,&max,&custom,&value)||max<0||n>INT32_MAX)return fail(o);

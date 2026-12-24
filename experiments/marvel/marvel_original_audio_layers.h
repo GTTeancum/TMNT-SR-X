@@ -27,6 +27,7 @@ typedef struct {
 } MarvelOriginalLayerCatalog;
 bool marvel_original_layer_catalog_admit(MarvelOriginalLayerCatalog*,const MarvelOriginalAudioCatalog*,MarvelCookedBytes,
     bool(*verify_exact_source_layer_package)(void*,uint64_t,MarvelCookedBytes),void*);
+bool marvel_original_layer_plan_at(const MarvelOriginalLayerCatalog*,size_t,MarvelOriginalLayerPlan*);
 bool marvel_original_layer_find(const MarvelOriginalLayerCatalog*,MarvelCookedBytes,MarvelOriginalLayerPlan*);
 bool marvel_original_layer_read_row(const MarvelOriginalLayerCatalog*,const MarvelOriginalLayerPlan*,size_t,MarvelOriginalLayerRow*);
 /* Actual source event occurrence and native group voice owner. This is
@@ -49,6 +50,8 @@ typedef struct {
     bool (*owns_voice)(void*,uint64_t,int);
     void (*release_voice)(void*,uint64_t,int);
     volatile uint32_t *diagnostic_stage,*diagnostic_pcm_stage,*diagnostic_row,*diagnostic_channel;
+    const MarvelOriginalPcmResident* (*borrow_source_sample)(void*,const MarvelOriginalLayerPlan*,const MarvelOriginalLayerRow*);
+    bool (*owns_source_sample)(void*,const MarvelOriginalLayerPlan*,const MarvelOriginalLayerRow*,const MarvelOriginalPcmResident*);
 } MarvelOriginalLayerOps;
 struct MarvelOriginalLayeredScope;
 typedef struct {

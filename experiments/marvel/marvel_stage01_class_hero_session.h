@@ -39,4 +39,7 @@ bool marvel_stage01_class_hero_session_run(MarvelStage01ClassHeroSession *,Marve
  * actual scoped source frame PostTick phase. No shadow-only callback,
  * fake player selection or stock body tick. */
 bool marvel_stage01_class_hero_session_posttick(MarvelStage01ClassHeroSession*,Scene*,float actual_scaled_dt);
+/* Only actual scoped source common MessageSystem receiver route may
+ * invoke this. Existing typed cinematic value, no stock native enum. */
+bool marvel_stage01_class_hero_session_message(void*,MarvelStage01CommonRuntimeActor*,SceneObject*,int32_t,const void*);
 #endif

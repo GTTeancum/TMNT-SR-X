@@ -20,6 +20,20 @@ typedef struct MarvelCookedBootMenuSettings {
     MarvelCookedBytes player_join[4], player_swap;
 } MarvelCookedBootMenuSettings;
 
+/* Additional exact source UI field projection from the same full
+ * original EngineSettings schema. Color rows borrow retained source ID
+ * strings. Keep runtime ButtonRender.KeepInView separate from settings. */
+typedef struct MarvelCookedEngineUIColor {MarvelCookedBytes name;uint8_t rgba[4];} MarvelCookedEngineUIColor;
+typedef struct MarvelCookedEngineUISettings {
+ MarvelCookedBytes source;
+ float resolution[2],button_offset[2],button_icon_offset[2],button_text_offset[2];
+ bool vertical_center,ignore_button_size;
+ int32_t button_text_case;
+ const MarvelCookedEngineUIColor *colors;
+ size_t color_count;
+} MarvelCookedEngineUISettings;
+bool marvel_cooked_boot_engine_ui_settings(MarvelCookedBytes,MarvelCookedEngineUIColor *,size_t,MarvelCookedEngineUISettings *);
+bool marvel_cooked_boot_engine_ui_color(const MarvelCookedEngineUISettings *,MarvelCookedBytes,uint32_t *);
 /* Strict full exact reads; no output modification on any error. No original
  * platform service tokens/settings are returned or used by these APIs. */
 bool marvel_cooked_boot_engine_settings(MarvelCookedBytes,MarvelCookedBootEngineSettings *);

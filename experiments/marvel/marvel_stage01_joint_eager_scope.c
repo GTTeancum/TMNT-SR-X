@@ -13,17 +13,26 @@ static bool exact_mask(MarvelStage01JointEagerScope*o)
       const MarvelProductActorJoin*j=v->joins+i;
       if(j->emitted_index!=i||j->source_ordinal>=417)return false;
       const MarvelStage01TypedActor*a=c->objects+j->source_ordinal;
-      if(a->type!=MARVEL_COOKED_STAGE_ENEMY)continue;
+      if(a->type!=MARVEL_COOKED_STAGE_ENEMY&&a->type!=MARVEL_COOKED_STAGE_ENEMY_RUSHER&&a->type!=MARVEL_COOKED_STAGE_TROOPER_SHIELD)continue;
       const MarvelCookedRoleField*sp=marvel_stage01_typed_scalar(c,a,"Enemy","SpawnerHandle"),
         *pu=marvel_stage01_typed_scalar(c,a,"NonPlayerCharacter","PickupToDropHandle"),
         *tr=marvel_stage01_typed_scalar(c,a,"NonPlayerCharacter","TriggerHandle"),
         *fly=marvel_stage01_typed_scalar(c,a,"Enemy","IsFlyingType"),
         *anim=marvel_stage01_typed_scalar(c,a,"AnimatedGameObject","AnimationSet");
       if(!sp||!pu||!tr||!fly||fly->kind!=MARVEL_ROLE_BOOL||!anim||anim->kind!=MARVEL_ROLE_STRING)return false;
-      if(zero(sp)&&zero(pu)&&zero(tr)&&!fly->value.flag&&marvel_cooked_string_equals(anim->value.text[0],"Animations\\Enemies\\Bug\\BugRank01")){
-        o->mask[i]=true;++count;}
+      if(!zero(sp)||!zero(pu)||!zero(tr))continue;
+      size_t k=SIZE_MAX;
+      if(a->type==MARVEL_COOKED_STAGE_ENEMY&&!fly->value.flag&&marvel_cooked_string_equals(anim->value.text[0],"Animations\\Enemies\\Bug\\BugRank01"))k=0;
+      else if(a->type==MARVEL_COOKED_STAGE_ENEMY&&fly->value.flag&&marvel_cooked_string_equals(anim->value.text[0],"Animations\\Enemies\\BugFlying\\BugFlyingRank01"))k=1;
+      else if(a->type==MARVEL_COOKED_STAGE_ENEMY&&!fly->value.flag&&marvel_cooked_string_equals(anim->value.text[0],"Animations\\Enemies\\BugRanged\\BugRangedRank01"))k=2;
+      else if(a->type==MARVEL_COOKED_STAGE_TROOPER_SHIELD&&!fly->value.flag&&marvel_cooked_string_equals(anim->value.text[0],"Animations\\Enemies\\BugShield\\BugShieldRank01"))k=3;
+      else if(a->type==MARVEL_COOKED_STAGE_ENEMY_RUSHER&&!fly->value.flag&&marvel_cooked_string_equals(anim->value.text[0],"Animations\\Enemies\\SwarmerBiter\\SwarmerBiter"))k=4;
+      if(k==SIZE_MAX)return false;
+      ++o->enemy_type_count[k];
+      if(k==0||(o->source_profile>=MARVEL_EAGER_PROFILE_PLAIN102&&k<=2)||o->source_profile==MARVEL_EAGER_PROFILE_ALL187){o->mask[i]=true;++count;}
     }
-    return count==56;
+    return o->enemy_type_count[0]==56&&o->enemy_type_count[1]==30&&o->enemy_type_count[2]==16&&
+      o->enemy_type_count[3]==8&&o->enemy_type_count[4]==77&&count==o->expected_enemies;
 }
 static bool source_sequence(void*u,MarvelCookedBytes key,MarvelCookedBytes raw,uint64_t gen)
 {
@@ -61,9 +70,11 @@ static bool prepare_actual(void*u,MarvelStage01ClassLocalScope*s,MarvelOriginalG
 {
     MarvelStage01JointEagerScope*o=u;
     if(!o||!o->prepared||o->scope||!s||!pools||!s->prepared||
-       s->proof->plan.catalog!=o->visual->catalog||s->expected_class_count!=193)return fail(o);
-    bool mask[412];size_t count=0;
-    if(!marvel_stage01_eager_multi_mask(s->proof,mask,&count)||count!=56||memcmp(mask,o->mask,sizeof mask))return fail(o);
+       s->proof->plan.catalog!=o->visual->catalog||s->expected_class_count!=137+o->expected_enemies+o->additional_classes)return fail(o);
+    /* Recompute independently from actual accepted proof joins and ensure
+     * exact source catalog/metadata occurrence identity. */
+    if(s->proof->profile.header!=o->visual->receipts.profile.header)return fail(o);
+    for(size_t j=0;j<412;++j)if(s->proof->joins[j].source_ordinal!=o->visual->receipts.profile.joins[j].source_ordinal)return fail(o);
     o->scope=s;MarvelStage01CommonRuntime*c=&s->common->common;
     if(!c->fx||!c->particles||!o->serial||*o->serial==UINT64_MAX)return fail(o);
     MarvelNativeAttackOwner*a=&c->fx->attack;
@@ -71,7 +82,7 @@ static bool prepare_actual(void*u,MarvelStage01ClassLocalScope*s,MarvelOriginalG
     o->block_ops=(MarvelStage01ClassCamBlockOps){o,engine,no_difficulty,no_authority,no_active,no_message};
     uint64_t generation=a->source_generation,owner=++*o->serial;
     if(!marvel_stage01_eager_session_prepare(&o->eager,s->common,&s->registry,a,c->particles,generation,owner,
-       o->sequence->decoded,o,source_sequence,&o->reset_ops,NULL,NULL,NULL,NULL,NULL,o->mask,56,o->serial)||
+       o->sequence->decoded,o,source_sequence,&o->reset_ops,NULL,NULL,NULL,NULL,NULL,o->mask,o->expected_enemies,o->serial)||
        !marvel_stage01_class_camblocks_prepare(&o->blocks,s,&o->block_ops))return fail(o);
     return true;
 }
@@ -101,17 +112,20 @@ static bool finish(void*u,MarvelStage01ClassLocalScope*s)
       SceneObject*b=NULL;
       if(!marvel_scene_identity_resolve(&s->proof->room.identities,s->proof->receipts[i].actor_id,&b)||!verify_reset(o,s->proof,b))return fail(o);
       ++o->enemies_verified;}
-    o->finished=o->enemies_verified==56&&o->blocks_verified==16;
+    o->finished=o->enemies_verified==o->expected_enemies&&o->blocks_verified==16;
     return o->finished;
 }
-bool marvel_stage01_joint_eager_scope_prepare(MarvelStage01JointEagerScope*o,const MarvelLevel01VisualPackage*v,const MarvelStage01SpawnSequencePreflight*p,uint64_t*serial)
+bool marvel_stage01_joint_eager_expanded_scope_prepare(MarvelStage01JointEagerScope*o,const MarvelLevel01VisualPackage*v,const MarvelStage01SpawnSequencePreflight*p,uint64_t*serial,unsigned profile)
 {
-    if(!o||o->prepared||!v||!v->accepted||!p||!p->accepted||!serial)return false;
-    o->visual=v;o->sequence=p;o->serial=serial;
+    if(!o||o->prepared||!v||!v->accepted||!p||!p->accepted||!serial||profile>MARVEL_EAGER_PROFILE_ALL187)return false;
+    o->visual=v;o->sequence=p;o->serial=serial;o->source_profile=profile;o->expected_enemies=profile==MARVEL_EAGER_PROFILE_GROUNDED56?56:profile==MARVEL_EAGER_PROFILE_PLAIN102?102:187;
     if(!exact_mask(o))return fail(o);
-    o->extra=(MarvelStage01ClassBatchExtra){.ctx=o,.include_camblocks=true,.include_emitted=o->mask,.included_count=56,
+    o->extra=(MarvelStage01ClassBatchExtra){.ctx=o,.include_camblocks=true,.include_emitted=o->mask,.included_count=o->expected_enemies,
       .construct=construct,.owns_shell=shell,.owns_init_context=owns_init,.original_init=init,.verify_init=verify_init,
       .original_reset=reset,.verify_reset=verify_reset};
     o->joint=(MarvelLevel01JointHeroClassInput){.ctx=o,.lifecycle_only=true,.extra=&o->extra,.prepare_actual_classes=prepare_actual,.finish_actual_classes=finish};
     o->prepared=true;return true;
 }
+
+bool marvel_stage01_joint_eager_scope_prepare(MarvelStage01JointEagerScope*o,const MarvelLevel01VisualPackage*v,const MarvelStage01SpawnSequencePreflight*p,uint64_t*serial)
+{return marvel_stage01_joint_eager_expanded_scope_prepare(o,v,p,serial,MARVEL_EAGER_PROFILE_GROUNDED56);}

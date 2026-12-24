@@ -17,6 +17,12 @@ typedef struct {
     MarvelProductExternalReceiver receiver;
     const MarvelStage01NativeSceneRole*waypoints;
     unsigned state_count;uint8_t current,previous;
+    /* Source UpdatePathTriggerPos also runs before Waypoint.Init.
+     * Actual source ratios then use its constructor Length==0. Retain
+     * this distinct transient source state, not the final TLVL ratios. */
+    float source_mid_ratio,source_path_ratio,source_path_min,source_path_max;
+    Vec3 source_path_position;
+    bool initial_path_before_waypoint_init;
     bool changed,init_done,reset_done,post_reset_done;
 } MarvelStage01ClassCamBlock;
 typedef struct {
@@ -24,7 +30,7 @@ typedef struct {
     MarvelStage01SourceRegistry*registry;MarvelStage01ProductCommonOwner*common;
     const MarvelStage01ClassCamBlockOps*ops;LevelGroups groups;
     MarvelStage01ClassCamBlock blocks[16];
-    bool prepared,failed;size_t count;
+    bool prepared,failed;size_t count;volatile uint32_t *progress;
 } MarvelStage01ClassCamBlocks;
 bool marvel_stage01_class_camblocks_prepare(MarvelStage01ClassCamBlocks*,MarvelStage01ClassLocalScope*,const MarvelStage01ClassCamBlockOps*);
 bool marvel_stage01_class_camblocks_construct(void*,MarvelStage01ClassAdmissionProof*,size_t,const LvlObject*,SceneObject**);
@@ -34,5 +40,14 @@ bool marvel_stage01_class_camblocks_init(void*,const MarvelStage01ClassAdmission
 bool marvel_stage01_class_camblocks_verify_init(void*,const MarvelStage01ClassAdmissionProof*,const SceneObject*);
 bool marvel_stage01_class_camblocks_reset(void*,const MarvelStage01ClassAdmissionProof*,SceneObject*);
 bool marvel_stage01_class_camblocks_verify_reset(void*,const MarvelStage01ClassAdmissionProof*,const SceneObject*);
+typedef struct {
+    size_t waves,end_blocks,member_occurrences,unique_members,live_members,missing_members;
+    size_t first_missing_source;
+    bool complete;
+} MarvelStage01ClassCamBlockClosure;
+/* Before mutating a real source wave, prove every authored group member
+ * reached by the original ResetWave and ToggleEndOfBlock is a known actual
+ * physical source actor (not omitted scope). Reports incomplete safely. */
+bool marvel_stage01_class_camblock_post_reset_closure(const MarvelStage01ClassCamBlocks*,const SceneObject*,MarvelStage01ClassCamBlockClosure*);
 bool marvel_stage01_class_camblock_post_reset(MarvelStage01ClassCamBlocks*,SceneObject*);
 #endif

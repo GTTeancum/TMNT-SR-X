@@ -1,0 +1,80 @@
+--- a/experiments/marvel/marvel_stage01_basic_class_frame_preflight.c
++++ b/experiments/marvel/marvel_stage01_basic_class_frame_preflight.c
+@@ -15,7 +15,8 @@
+     MarvelStage01ClassLocalScope local;
+     MarvelStage01ProductCommonOwner common;
+     MarvelProductCommonHooks common_hooks;
+-    MarvelStage01CommonRuntimeActor common_storage[64];
++    MarvelStage01CommonRuntimeActor common_storage[64],*extra_common_storage;
++    size_t common_capacity;
+     MarvelProductCommonLink links[4096];
+     MarvelStage01SourceRegistryRow registry_rows[432];
+     MarvelOriginalGlobalPoolRuntime pools;MarvelStage01NewspaperProductOwner newspapers;
+@@ -25,7 +26,8 @@
+     MarvelParticleFXNative direct[3];
+     const AnimSet*materials[16],*shadow;
+     AnimSet body_views[60],shadow_view;
+-    StageActor draw_rows[128];
++    StageActor draw_rows[128],*extra_draw_rows;
++    size_t draw_capacity;
+     MarvelStage01ClassBatchExtra extra;MarvelStage01SoundOps sound;
+     uint64_t native_serial,member_serial,thread,source_generation;
+     volatile uint32_t newspaper_asset_stage;
+@@ -339,7 +341,7 @@
+     const MarvelProductLevelView*v=&i->visual->receipts.profile;
+     if(!marvel_stage01_class_proof_prepare(&s->proof,c,&i->stage->source->original,v->header,i->actual_level_extent,stage,i->stage->adopted_bytes,i->stage->static_sheets,&s->scene,attack,i->durable_serial,&s->native_serial,&s->member_serial))return trouble(s,"source native class proof");
+     s->proof_ready=true;
+-    s->expected_classes=121;
++    s->expected_classes=121;s->common_capacity=64;s->draw_capacity=128;
+ #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+     if(i->joint){
+         const MarvelLevel01JointHeroClassInput*j=i->joint;const MarvelStage01ClassBatchExtra*x=j->extra;
+@@ -353,10 +355,29 @@
+         s->expected_classes+=(x->include_camera?1:0)+x->included_count;
+         if(x->include_camblocks)for(size_t k=0;k<c->object_count;k++)if(c->objects[k].type==MARVEL_COOKED_STAGE_CAMERA_BLOCK)s->expected_classes++;
+         if(s->expected_classes>412)return false;
++        /* The exact selected immutable emitted mask bounds possible live
++         * Character runtime entries; includes non-Character extras only
++         * as unused capacity, never an invented actor. A hero scope may
++         * retain its actual five detached original Player pool bodies. */
++        size_t required=x->included_count+(j->attach_hero?5u:0u);
++        if(required>s->common_capacity){
++            s->extra_common_storage=calloc(required,sizeof *s->extra_common_storage);
++            if(!s->extra_common_storage)return trouble(s,"actual selected source Character storage");
++            s->common_capacity=required;
++        }
++        /* Current scoped native projection emits at most one row per
++         * actually selected class. Keep bound explicit; unsupported
++         * multi-pass future providers still must satisfy capacity. */
++        size_t actor_rows=s->expected_classes+(j->attach_hero?2u:1u);
++        if(!j->lifecycle_only&&actor_rows>s->draw_capacity){
++            s->extra_draw_rows=calloc(actor_rows,sizeof *s->extra_draw_rows);
++            if(!s->extra_draw_rows)return trouble(s,"actual selected source render row storage");
++            s->draw_capacity=actor_rows;
++        }
+     }
+ #endif
+     s->common_hooks=(MarvelProductCommonHooks){.ctx=s,.fault=common_fault};
+-    if(!marvel_stage01_product_common_prepare_class_only(&s->common,i->stage->source->visits[MARVEL_SOURCE_ENGINE].decoded,i->stage->source->visits[MARVEL_SOURCE_GAME].decoded,s,class_globals,&s->common_hooks,i->attack_fx,i->particles->owner,i->animations,s->common_storage,64,i->durable_serial,s->links,4096))return trouble(s,"actual common source class owner");
++    if(!marvel_stage01_product_common_prepare_class_only(&s->common,i->stage->source->visits[MARVEL_SOURCE_ENGINE].decoded,i->stage->source->visits[MARVEL_SOURCE_GAME].decoded,s,class_globals,&s->common_hooks,i->attack_fx,i->particles->owner,i->animations,s->extra_common_storage?s->extra_common_storage:s->common_storage,s->common_capacity,i->durable_serial,s->links,4096))return trouble(s,"actual common source class owner");
+     if(!marvel_stage01_class_local_scope_prepare(&s->local,&s->proof,&s->common,s->registry_rows,432,s->expected_classes,i->durable_serial,s,static_texture))return trouble(s,"actual local Scene scope");
+     s->local_ready=true;
+     if(!marvel_original_global_pool_runtime_prepare(&s->pools,i->attack_fx,i->particles->owner,s->source_generation,s,thread,NULL))return trouble(s,"actual original global pool dictionary");
+@@ -430,7 +451,7 @@
+     if(i->joint){draw.compare_actual_enemies=i->joint->compare_actual_enemies;
+       if(i->joint->attach_hero)draw.required_actual_hero=&s->hero.spawn.body->player.c.obj;}
+ #endif
+-    if(!marvel_level01_scoped_basic_draw(&out->draw,&s->draw.draw,(const LvlObject*)((const uint8_t*)s->proof.profile.header+s->proof.profile.header->objectsOffset),412,&draw,i->target,s->draw_rows,128))goto fail;
++    if(!marvel_level01_scoped_basic_draw(&out->draw,&s->draw.draw,(const LvlObject*)((const uint8_t*)s->proof.profile.header+s->proof.profile.header->objectsOffset),412,&draw,i->target,s->extra_draw_rows?s->extra_draw_rows:s->draw_rows,s->draw_capacity))goto fail;
+     progress(s,6);
+ #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+     if(i->joint){out->retained_joint=s;out->accepted=true;progress(s,8);return true;}
+@@ -442,7 +463,7 @@
+     for(size_t j=0;j<3;j++)if(s->direct[j].initialized&&!marvel_particle_runtime_release_direct_detached(i->particles->owner,s->direct+j))goto fail;
+     if(!marvel_stage01_class_proof_revoke(&s->proof)||i->particles->owner->direct_count)goto fail;
+     for(size_t j=0;j<60;j++)i->stage->stage.animLive[j]=false;
+-    i->direct->qualifies=false;i->direct->profile=NULL;s->source_preparing=false;out->retired=true;out->accepted=true;progress(s,7);free(s);return true;
++    i->direct->qualifies=false;i->direct->profile=NULL;s->source_preparing=false;out->retired=true;out->accepted=true;progress(s,7);free(s->extra_draw_rows);free(s->extra_common_storage);free(s);return true;
+ fail:
+     /* A partial real source allocation is not silently reset or freed
+      * under still-registered native callbacks; leave inspected diagnostic

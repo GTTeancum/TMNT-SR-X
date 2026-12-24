@@ -164,6 +164,17 @@ bool marvel_retained_anim_owns(const MarvelRetainedAnimOwner*o,const MarvelRetai
  uint32_t bytes;
  return owned_identity(o,a)&&!a->paged&&marvel_native_anim_backing_live(&a->base,a->backing.blob_bytes,a->native_key,&a->backing,&bytes)&&bytes!=0;
 }
+const AnimSet*marvel_retained_anim_resolve_native_exact(const MarvelRetainedAnimOwner*o,const char*k,const void*b,size_t extent){
+ if(!o||!o->accepted_manifest||!k||!*k||!b||!extent)return NULL;
+ const MarvelRetainedAnimAsset*a=NULL;
+ for(size_t i=0;i<o->count;i++)if(o->assets[i].native_key&&!strcmp(o->assets[i].native_key,k)){
+  if(a)return NULL;
+  a=o->assets+i;
+ }
+ if(!a||!marvel_retained_anim_owns(o,a)||a->backing.blob_bytes!=extent||!a->parsed.blob||
+    memcmp(a->parsed.blob,b,extent))return NULL;
+ return &a->base;
+}
 bool marvel_retained_anim_owns_paged(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a){
  uint32_t bytes;size_t count;
  return owned_identity(o,a)&&a->paged&&paged_backing(a,&a->base,&bytes,&count);

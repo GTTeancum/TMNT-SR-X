@@ -15,6 +15,9 @@ typedef struct {
     /* Optional actual source Hero SpawnObject membership. Only its real
      * qualified current source draw row can pass the joint frame test. */
     const SceneObject *required_actual_hero;
+    /* Choose a proved authored route viewpoint where actual eligible
+     * source Enemy rows can be seen; compare with those rows excluded. */
+    bool compare_actual_enemies;
 } MarvelLevel01ScopedBasicDrawOps;
 typedef struct {
     uint32_t physical_basics,active_basics,drawn_basics,blob_rows,flat_rows,other_rows;
@@ -23,6 +26,13 @@ typedef struct {
     float route_center_x,route_center_y;
     uint32_t static_checksum,live_checksum,live_nonclear,without_hero_checksum;
     bool source_class_frame,drawn,live_changed,joint_hero_requested,joint_hero_changed,route_derived_segment;
+    uint32_t physical_enemies,active_enemies,drawn_enemies,route_intersecting_enemies,without_enemies_checksum;
+    bool enemy_comparison,enemy_pixels_changed;
+    /* Raw source world readback, NEVER normal composed camera/Intro.
+     * Keep actual source fader untouched, including authored Reset black. */
+    uint8_t original_fader_state,original_fader_color[4];
+    float original_fader_intensity;
+    bool raw_world_before_fader,fader_unchanged;
 } MarvelLevel01ScopedBasicDrawRecord;
 /* Real native class visual proof using already-bound actual Basic actors
  * from same original Scene after true source lifecycle. Uses exact adopted

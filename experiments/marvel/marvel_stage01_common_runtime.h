@@ -80,7 +80,7 @@ struct MarvelStage01CommonRuntimeActor {
     uint8_t status[MARVEL_COMMON_RUNTIME_STATUS];
     size_t status_count;
     size_t delayed_count,linked_body_children_count,source_message_link_visits;
-    uint64_t source_shadow_posttick_visits;
+    uint64_t source_shadow_posttick_visits,source_shadow_total_posttick_visits; /* lifetime counter never cleared by Reset */
     float handoff_timer,network_update_timer;
     int32_t handoff_reason;
     char flying_idle[128],render_override_key[128];

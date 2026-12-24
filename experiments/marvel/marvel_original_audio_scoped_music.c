@@ -100,8 +100,8 @@ bool marvel_original_scoped_music_query(MarvelOriginalScopedMusic*s,MarvelOrigin
 bool marvel_original_scoped_music_close(MarvelOriginalScopedMusic*s)
 {
     if(!s)return false;
-    if(!s->active)return !s->stream.file;
+    if(!s->active)return !marvel_original_pcm_source_live(&s->stream);
     if(!owner(s,s->catalog->generation,2))return false;
-    marvel_original_pcm_close(&s->stream);if(s->stream.file)return false;
+    marvel_original_pcm_close(&s->stream);if(marvel_original_pcm_source_live(&s->stream))return false;
     if(!s->shared_backend)ndspExit();s->active=false;return true;
 }
