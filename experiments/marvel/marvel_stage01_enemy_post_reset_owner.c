@@ -126,6 +126,13 @@ bool marvel_stage01_enemy_post_reset(MarvelStage01EnemyPostResetOwner*o,MarvelSt
     for(size_t i=0;i<o->enemies->capacity;++i)if(o->enemies->entries[i].actor==a){runtime=o->enemies->entries+i;break;}
     if(!runtime||!runtime->spawn_initialized||runtime->spawn_count!=6||
        !runtime->movement.postreset||!marvel_stage01_enemy_sequence_member(o->sequences,a))return fail(o);
+    if(s->type==MARVEL_COOKED_STAGE_BEETLE){
+      /* Original Boss.InitState executes independent death FSM.SetState(0)
+       * before Enemy.InitState; actual NotDead step0 method returns. */
+      if(!runtime->boss_death_initialized||runtime->boss_death_count!=4||runtime->boss_death_current!=255||
+         strcmp(runtime->boss_death_states[0],"BossDeathStateNotDead"))return fail(o);
+      runtime->boss_death_previous=255;runtime->boss_death_current=0;runtime->boss_death_changed=true;
+    }
     /* Original Enemy.InitState first SetState(0) on separate spawn FSM;
      * SpawnSequenceStateNone actual step0 body ret. */
     runtime->spawn_previous=255;runtime->spawn_current=0;runtime->spawn_changed=true;

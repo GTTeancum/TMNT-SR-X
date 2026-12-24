@@ -69,6 +69,7 @@ bool marvel_original_frontend_audio_prepare(MarvelOriginalFrontendAudio*,const M
     const MarvelOriginalLayerCatalog*,const MarvelOriginalVoiceCurves*,MarvelCookedBytes menu,const MarvelOriginalFrontendAudioOps*);
 /* Direct adapters for actual MarvelFrontendFlowOps. Caller forwards its
  * real broader context to this source-owned audio subobject. */
+bool marvel_original_frontend_audio_setting(const MarvelOriginalFrontendAudio*,const char*,bool*,MarvelCookedBytes*);
 bool marvel_original_frontend_audio_menu_music(void*,const char*exact_source_setting);
 bool marvel_original_frontend_audio_menu_sound(void*,const char*exact_source_setting);
 bool marvel_original_frontend_audio_cinematic_music(MarvelOriginalFrontendAudio*,MarvelCookedBytes exact_source_name,bool loop,bool resume);

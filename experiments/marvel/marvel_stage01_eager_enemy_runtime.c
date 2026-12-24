@@ -64,7 +64,27 @@ bool marvel_stage01_eager_enemy_register_main_state(void*ctx,MarvelStage01Subtyp
     MarvelStage01EagerEnemyRuntime*r=ctx;MarvelStage01EagerEnemyEntry*v=s?entry(r,s->actor,false):NULL;
     const char*actual=s?marvel_stage01_source_class_state_name(s->type,i):NULL;
     if(!v||!actual||!name||strcmp(actual,name)||i!=v->main_count||i>=36||v->main_states[i])return fail(r);
-    v->main_states[i]=actual;++v->main_count;return true;
+    v->main_states[i]=actual;++v->main_count;
+    if(i==31){
+        /* Original Enemy.AddStates appends these six delegates to the
+         * separate _fsmSpawnSequence immediately after base main states,
+         * before EnemyRusher/Boss derived AddStates continue. */
+        const char*spawn[]={"SpawnSequenceStateNone","SpawnSequenceStateIdle","SpawnSequenceStateJumpFall",
+            "SpawnSequenceStateLand","SpawnSequenceStateRunIn","SpawnSequenceStateFlyIn"};
+        if(v->spawn_count)return fail(r);
+        for(size_t n=0;n<6;++n)v->spawn_states[v->spawn_count++]=spawn[n];
+    }
+    if(i==33&&s->type==MARVEL_COOKED_STAGE_BEETLE){
+        /* Original Boss.AddStates: after main StateOutro/StateHop,
+         * independent death FSM.Init plus exactly four delegates.
+         * Beetle's two derived states are appended afterwards. */
+        const char*death[]={"BossDeathStateNotDead","BossDeathStateStaggering",
+          "BossDeathStateFalling","BossDeathStatePostWait"};
+        if(v->boss_death_count||v->boss_death_initialized)return fail(r);
+        v->boss_death_initialized=true;v->boss_death_current=v->boss_death_previous=255;
+        for(size_t n=0;n<4;++n)v->boss_death_states[v->boss_death_count++]=death[n];
+    }
+    return true;
 }
 bool marvel_stage01_eager_enemy_component_visit(void*ctx,MarvelStage01SubtypeActor*s,const void*component,
     MarvelStage01CommonComponentPhase phase,float dt)
@@ -107,7 +127,7 @@ bool marvel_stage01_eager_enemy_visit(MarvelStage01EagerEnemyRuntime*r,MarvelSta
     }
     case MARVEL_SUB_ENEMY_SPAWN_FSM_INIT:
         v=entry(r,a,false);
-        if(!v||v->spawn_initialized||v->main_count!=marvel_stage01_source_class_state_count(s->type))return fail(r);
+        if(!v||v->spawn_initialized||v->spawn_count!=6||v->main_count!=marvel_stage01_source_class_state_count(s->type))return fail(r);
         v->spawn_current=255;v->spawn_changed=false;v->spawn_initialized=true;return true;
     case MARVEL_SUB_ENEMY_LOAD_ATTACK_INSTANCES:
         v=entry(r,a,false);

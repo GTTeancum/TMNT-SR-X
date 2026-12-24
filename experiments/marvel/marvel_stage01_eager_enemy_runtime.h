@@ -21,10 +21,10 @@ typedef struct {
     uint64_t allocation_generation;
     MarvelStage01NativeEnemyMovement movement;
     MarvelStage01EnemyLocalAttacks attacks;
-    const char *main_states[36];
-    unsigned main_count;
-    uint8_t spawn_current,spawn_previous,spawn_next;
-    bool spawn_changed,spawn_initialized,found_grudge,found_post_grudge,found_block_counter;
+    const char *main_states[36],*spawn_states[6],*boss_death_states[4];
+    unsigned main_count,spawn_count,boss_death_count;
+    uint8_t spawn_current,spawn_previous,spawn_next,boss_death_current,boss_death_previous;
+    bool boss_death_initialized,boss_death_changed,spawn_changed,spawn_initialized,found_grudge,found_post_grudge,found_block_counter;
 } MarvelStage01EagerEnemyEntry;
 typedef struct {
     MarvelStage01CommonRuntime *common;

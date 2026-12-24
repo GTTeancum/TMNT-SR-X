@@ -16,6 +16,8 @@ typedef struct MarvelOriginalGlobalPoolRuntime {
  void *source_ctx;
  bool (*read_current_game_thread)(void*,uint64_t*);
  bool (*owns_other_source_pool)(void*,const ScenePool*,uint64_t);
+ void *instance_ctx;
+ bool (*owns_instance_source_pool)(void*,const ScenePool*,uint64_t);
  bool prepared;
 } MarvelOriginalGlobalPoolRuntime;
 bool marvel_original_global_pool_runtime_prepare(MarvelOriginalGlobalPoolRuntime*,MarvelAttackFXRuntime*,MarvelParticleRuntimeOwner*,uint64_t generation,void *source_ctx,
@@ -23,6 +25,10 @@ bool marvel_original_global_pool_runtime_prepare(MarvelOriginalGlobalPoolRuntime
 /* Attach actual distinct Newspaper class owner before first reached source
  * dynamic missing-pool registration. Does not create pool early. */
 bool marvel_original_global_pool_runtime_attach_newspapers(MarvelOriginalGlobalPoolRuntime*,MarvelNewspaperParticleOwner*);
+/* Actual source instance pool owner is a separate scene-lifetime class
+ * owner and must provide nonrecursive class proof. */
+bool marvel_original_global_pool_runtime_attach_instances(MarvelOriginalGlobalPoolRuntime*,void*,bool(*)(void*,const ScenePool*,uint64_t));
+bool marvel_original_global_pool_runtime_register_mode(void*,ScenePool*,uint64_t,bool persistent);
 bool marvel_original_global_pool_runtime_adopt_current(MarvelOriginalGlobalPoolRuntime*);
 bool marvel_original_global_pool_runtime_begin(void*);
 bool marvel_original_global_pool_runtime_end(void*);

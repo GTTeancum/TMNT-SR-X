@@ -31,24 +31,34 @@ static bool pool_shape(const ScenePool*p){
  }
  return true;
 }
+static bool instance_prefix(const char*k){return k&&!strncmp(k,"SceneInstance:",14);}
+static bool instance_key(const char*k){
+ if(!instance_prefix(k)||strlen(k)!=50)return false;
+ for(size_t i=0;i<36;i++){
+  char c=k[14+i];bool hyphen=i==8||i==13||i==18||i==23;
+  if(hyphen?c!='-':!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;
+ }
+ return true;
+}
 static bool live(MarvelOriginalGlobalPoolOwner*o,const MarvelOriginalGlobalPoolEntry*e){
- return o&&o->initialized&&!o->failed&&e&&e->persistent&&e->generation&&e->actual_pool&&e->exact_key==e->actual_pool->key&&
+ return o&&o->initialized&&!o->failed&&e&&e->generation&&e->persistent!=instance_key(e->exact_key)&&e->actual_pool&&e->exact_key==e->actual_pool->key&&
     pool_shape(e->actual_pool)&&o->ops->owns_class_pool(o->ops->ctx,e->actual_pool,e->generation);
 }
-bool marvel_original_global_pool_register(void*u,ScenePool*p,uint64_t g){
+bool marvel_original_global_pool_register_mode(void*u,ScenePool*p,uint64_t g,bool persistent){
  MarvelOriginalGlobalPoolOwner*o=u;
- if(!scope(o)||!g||!pool_shape(p)||!o->ops->owns_class_pool(o->ops->ctx,p,g))return false;
+ if(!scope(o)||!g||!pool_shape(p)||(persistent?instance_prefix(p->key):!instance_key(p->key))||!o->ops->owns_class_pool(o->ops->ctx,p,g))return false;
  /* No duplicate same-key or physical pool. Existing persistent source
   * AddPool requests return the existing exact authority rather than
   * allocating a substitute or replacing live source members. */
  for(size_t i=0;i<o->count;i++){
   MarvelOriginalGlobalPoolEntry*e=o->entries+i;
   if(e->actual_pool==p||!strcmp(e->exact_key,p->key))
-   return e->actual_pool==p&&e->generation==g&&live(o,e);
+   return e->actual_pool==p&&e->generation==g&&e->persistent==persistent&&live(o,e);
  }
  if(o->count>=SCENE_MAX_POOLS)return false;
- o->entries[o->count++]=(MarvelOriginalGlobalPoolEntry){p,g,p->key,true};return true;
+ o->entries[o->count++]=(MarvelOriginalGlobalPoolEntry){p,g,p->key,persistent};return true;
 }
+bool marvel_original_global_pool_register(void*u,ScenePool*p,uint64_t g){return marvel_original_global_pool_register_mode(u,p,g,true);}
 bool marvel_original_global_pool_owns(void*u,const ScenePool*p,uint64_t g){
  MarvelOriginalGlobalPoolOwner*o=u;if(!o||!o->initialized||!p||!g)return false;
  for(size_t i=0;i<o->count;i++)if(o->entries[i].actual_pool==p&&o->entries[i].generation==g)return live(o,o->entries+i);

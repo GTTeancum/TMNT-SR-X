@@ -1,0 +1,86 @@
+--- a/experiments/marvel/marvel_stage01_source_players.c
++++ b/experiments/marvel/marvel_stage01_source_players.c
+@@ -10,7 +10,9 @@
+ }
+ static bool catalog_current(const MarvelSourcePlayerManager *m)
+ {return m&&!m->failed&&m->catalog&&m->catalog->sealed&&!m->catalog->failed&&m->ops&&
+-    m->ops->owns_catalog&&m->ops->owns_catalog(m->ops->ctx,m->catalog);}
++    m->ops->owns_catalog&&m->ops->owns_catalog(m->ops->ctx,m->catalog)&&
++    (!m->class_empty_only||(m->class_scope&&m->class_scope_owner&&m->owns_class_scope&&
++       m->owns_class_scope(m->class_scope_owner,m->class_scope)&&!m->count));}
+ bool marvel_source_character_catalog_load(MarvelSourceCharacterCatalog *c,uint64_t manager,uint64_t content,
+     const MarvelStage01CharacterInfo *const *rows,size_t n,
+     bool (*owns)(void *,uint64_t,uint64_t,const MarvelStage01CharacterInfo *const *,size_t),void *ctx)
+@@ -40,10 +42,10 @@
+     return NULL;
+ }
+ static bool owned_player(MarvelSourcePlayerManager *m,const MarvelSourcePlayer *p)
+-{return p&&marvel_source_player(m,p->id)==p;}
++{return m&&!m->class_empty_only&&p&&marvel_source_player(m,p->id)==p;}
+ const MarvelStage01CharacterInfo *marvel_source_player_character(const MarvelSourcePlayerManager *m,const MarvelSourcePlayer *p,unsigned slot)
+ {
+-    if(!catalog_current(m)||!p||!p->live||slot>=p->hero_limit)return NULL;
++    if(!catalog_current(m)||m->class_empty_only||!p||!p->live||slot>=p->hero_limit)return NULL;
+     int32_t i=p->heroes[slot].character_index;
+     return i>=0&&(size_t)i<m->catalog->count?m->catalog->rows[i]:NULL;
+ }
+@@ -114,11 +116,33 @@
+     m->selected=(MarvelStage01SelectedTemplateOwner){m,spawn_view,roster_shape,roster_slot,roster_char,default_template,template_identity,retains};
+     m->characters=(MarvelStage01CharacterInfoOwner){m,loaded,selected};return true;
+ }
++bool marvel_source_players_init_class_empty(MarvelSourcePlayerManager*m,uint64_t manager,uint64_t*serial,
++    const MarvelSourceCharacterCatalog*c,const MarvelSourcePlayerOps*ops,uint64_t scope,
++    const void*scope_owner,bool(*owns_scope)(const void*,uint64_t))
++{
++    if(!m||m->id||!manager||!serial||!c||!c->sealed||c->failed||!ops||!ops->owns_catalog||
++       !ops->owns_catalog(ops->ctx,c)||!scope||!scope_owner||!owns_scope||!owns_scope(scope_owner,scope))return false;
++    /* Original PlayerManager ctor #10343: actual empty _playerNetSync
++     * dictionary and _playerInfo list, delayRequestSave=3. Both retained
++     * collections start empty. This restricted source scope cannot join. */
++    *m=(MarvelSourcePlayerManager){.id=manager,.serial=serial,.catalog=c,.ops=ops,.class_empty_only=true,
++        .class_scope=scope,.class_scope_owner=scope_owner,.owns_class_scope=owns_scope,.class_delay_request_save=3.f};
++    m->selected=(MarvelStage01SelectedTemplateOwner){m,spawn_view,roster_shape,roster_slot,roster_char,default_template,template_identity,retains};
++    m->characters=(MarvelStage01CharacterInfoOwner){m,loaded,selected};
++    return marvel_source_players_class_empty(m,scope,scope_owner);
++}
++bool marvel_source_players_class_empty(const MarvelSourcePlayerManager*m,uint64_t scope,const void*scope_owner)
++{
++    if(!catalog_current(m)||!m->class_empty_only||m->class_scope!=scope||m->class_scope_owner!=scope_owner||
++       m->count||m->last_join||m->class_net_sync_count||m->class_delay_request_save!=3.f)return false;
++    for(unsigned i=0;i<MARVEL_SOURCE_MAX_PLAYERS;++i)if(m->rows[i].live||m->rows[i].id||m->rows[i].controller||m->rows[i].save)return false;
++    return true;
++}
+ static bool add_local(MarvelSourcePlayerManager *m,uint64_t visit,unsigned player_id,uint64_t controller,
+     uint64_t save,bool (*before_reset)(void *,MarvelSourcePlayer *),void *ctx,MarvelSourcePlayer **out)
+ {
+     unsigned max_players,limit;int32_t hp,energy;
+-    if(!catalog_current(m)||!out||!visit||visit<=m->last_join||!controller||!save||
++    if(!catalog_current(m)||m->class_empty_only||!out||!visit||visit<=m->last_join||!controller||!save||
+         !m->ops->read_settings(m->ops->ctx,&max_players,&limit,&hp,&energy)||max_players>MARVEL_SOURCE_MAX_PLAYERS||
+         !max_players||limit!=MARVEL_SOURCE_HERO_LIMIT||m->count>=max_players||player_id>=max_players||
+         *m->serial>UINT64_MAX-3||!m->ops->owns_join(m->ops->ctx,visit,player_id,controller,save))return false;
+--- a/experiments/marvel/marvel_stage01_source_players.h
++++ b/experiments/marvel/marvel_stage01_source_players.h
+@@ -66,9 +66,22 @@
+     MarvelStage01SelectedTemplateOwner selected;
+     MarvelStage01CharacterInfoOwner characters;
+     bool failed;
++    /* Explicit original fresh _playerInfo and _playerNetSync source
++     * constructor retained for actual class-only scope. Never AddPlayer,
++     * never promote this source manager into a live Story context. */
++    bool class_empty_only;
++    uint64_t class_scope;
++    float class_delay_request_save;
++    size_t class_net_sync_count;
++    const void *class_scope_owner;
++    bool (*owns_class_scope)(const void *,uint64_t);
+ } MarvelSourcePlayerManager;
+ bool marvel_source_players_init(MarvelSourcePlayerManager *,uint64_t manager,uint64_t *durable_serial,
+     const MarvelSourceCharacterCatalog *,const MarvelSourcePlayerOps *);
++bool marvel_source_players_init_class_empty(MarvelSourcePlayerManager *,uint64_t manager,uint64_t *serial,
++    const MarvelSourceCharacterCatalog *,const MarvelSourcePlayerOps *,uint64_t scope,
++    const void *scope_owner,bool (*owns_class_scope)(const void *,uint64_t));
++bool marvel_source_players_class_empty(const MarvelSourcePlayerManager *,uint64_t scope,const void *scope_owner);
+ bool marvel_source_players_add_local(MarvelSourcePlayerManager *,uint64_t join_visit,unsigned player_id,
+     uint64_t controller,uint64_t save,MarvelSourcePlayer **);
+ /* Actual source AddPlayer #10310: SetReady then MarkSaveUsed before

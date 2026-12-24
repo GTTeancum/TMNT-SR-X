@@ -31,6 +31,12 @@ bool marvel_original_global_pool_end(void*);
  * or adopt an already real independently registered class pool at session
  * initialization. Must run inside the actual source lock scope. */
 bool marvel_original_global_pool_register(void*,ScenePool*,uint64_t);
+/* Source AddPool's global bool selects ContextManager content scope.
+ * SceneInstance keys independently identify the class pools removed by
+ * original GameObjectPoolManager.Uninit. Ordinary existing API remains
+ * persistent/global=true; this explicit mode admits only actual
+ * nonpersistent SceneInstance keys when persistent=false. */
+bool marvel_original_global_pool_register_mode(void*,ScenePool*,uint64_t,bool persistent);
 bool marvel_original_global_pool_owns(void*,const ScenePool*,uint64_t);
 const MarvelOriginalGlobalPoolEntry *marvel_original_global_pool_find(MarvelOriginalGlobalPoolOwner*,MarvelCookedBytes exact_key);
 bool marvel_original_global_pool_remove(MarvelOriginalGlobalPoolOwner*,const ScenePool*,uint64_t);

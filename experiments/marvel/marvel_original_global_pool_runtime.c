@@ -24,6 +24,7 @@ static bool class_pool(void*u,const ScenePool*p,uint64_t gen){
   for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;i++)if(!marvel_newspaper_particle_owns_member(n,n->pool+i))return false;
   return true;
  }
+ if(p->key&&!strncmp(p->key,"SceneInstance:",14))return r->owns_instance_source_pool&&r->owns_instance_source_pool(r->instance_ctx,p,gen);
  return r->owns_other_source_pool&&r->owns_other_source_pool(r->source_ctx,p,gen);
 }
 bool marvel_original_global_pool_runtime_prepare(MarvelOriginalGlobalPoolRuntime*r,MarvelAttackFXRuntime*a,MarvelParticleRuntimeOwner*b,uint64_t gen,void*u,bool(*current)(void*,uint64_t*),bool(*other)(void*,const ScenePool*,uint64_t)){
@@ -37,6 +38,11 @@ bool marvel_original_global_pool_runtime_attach_newspapers(MarvelOriginalGlobalP
  if(!r||!r->prepared||!n||r->newspapers||!n->prepared||n->generation!=r->dictionary.source_generation||n->registered)return false;
  r->newspapers=n;return true;
 }
+bool marvel_original_global_pool_runtime_attach_instances(MarvelOriginalGlobalPoolRuntime*r,void*u,bool(*owns)(void*,const ScenePool*,uint64_t)){
+ if(!r||!r->prepared||r->instance_ctx||!u||!owns)return false;
+ r->instance_ctx=u;r->owns_instance_source_pool=owns;return true;
+}
+bool marvel_original_global_pool_runtime_register_mode(void*u,ScenePool*p,uint64_t gen,bool persistent){MarvelOriginalGlobalPoolRuntime*r=u;return r&&marvel_original_global_pool_register_mode(&r->dictionary,p,gen,persistent);}
 bool marvel_original_global_pool_runtime_begin(void*u){MarvelOriginalGlobalPoolRuntime*r=u;return r&&marvel_original_global_pool_begin(&r->dictionary);}
 bool marvel_original_global_pool_runtime_end(void*u){MarvelOriginalGlobalPoolRuntime*r=u;return r&&marvel_original_global_pool_end(&r->dictionary);}
 bool marvel_original_global_pool_runtime_register(void*u,ScenePool*p,uint64_t gen){MarvelOriginalGlobalPoolRuntime*r=u;return r&&marvel_original_global_pool_register(&r->dictionary,p,gen);}

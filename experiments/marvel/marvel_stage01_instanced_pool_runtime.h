@@ -1,0 +1,60 @@
+#ifndef MARVEL_STAGE01_INSTANCED_POOL_RUNTIME_H
+#define MARVEL_STAGE01_INSTANCED_POOL_RUNTIME_H
+#include "marvel_stage01_instanced_pool_registry_bridge.h"
+#include "marvel_original_global_pool_runtime.h"
+#include "marvel_stage01_product_common_owner.h"
+/* Product session's actual GameObjectPoolManager source lifetime and
+ * SceneInstance (scene-lifetime, non-global content) extension. No fake
+ * pool/member, no production Story publication from CLASS_PROOF. */
+typedef struct MarvelStage01InstancePoolRuntimeHooks {
+    void *ctx;
+    /* Actual remaining owner GUIDs (e.g. detached hero owner) including
+     * explicit complete-empty owner proof when genuinely absent. */
+    bool (*external_guid_exists)(void*,MarvelCookedGuid,bool*);
+    void *camera_owner;
+    bool (*visible_rect)(void*,const Scene*,Rect,bool*);
+    /* Original Enemy.JustSpawned after base visibility:
+     * nullable actual SpawnSequencePlayer.Reset then source FSM.ChangeState(3).
+     * Callback owns concrete actual subtype state. No fake success. */
+    bool (*enemy_just_spawned_after_base)(void*,MarvelStage01InstancedBody*);
+    /* Original native Enemy.Uninit/actual inherited cleanup including
+     * reload users, attack/state references, movement and all messages.
+     * Invoked before CommonRuntimeActor storage is retired. */
+    bool (*retire_original_enemy)(void*,MarvelStage01InstancedBody*);
+    void (*fault)(void*);
+} MarvelStage01InstancePoolRuntimeHooks;
+typedef struct MarvelStage01InstancePoolBinding {
+    const MarvelStage01InstancedPoolEntry *entry;
+    const ScenePool *native;
+    uint64_t generation;
+    bool registered;
+} MarvelStage01InstancePoolBinding;
+typedef struct MarvelStage01InstancePoolRuntime {
+    MarvelStage01InstancedPoolServices services;
+    MarvelStage01InstancedPoolRegistryBridge bridge;
+    MarvelOriginalGlobalPoolRuntime *global;
+    MarvelStage01ProductCommonOwner *common;
+    MarvelStage01SourceRegistry *registry;
+    MarvelStage01InstancedPoolOwner *pools;
+    const MarvelStage01InstancePoolRuntimeHooks *hooks;
+    MarvelStage01InstancePoolBinding *bindings;
+    size_t count,capacity;
+    uint64_t *serial;
+    const MarvelStage01InstancedPoolEntry *pending;
+    MarvelProductPoolScope content_scope;
+    bool prepared,failed,unregistered;
+} MarvelStage01InstancePoolRuntime;
+/* Prebind before room's actual forward Init; registry generation and
+ * class source context become live only when original Scene.Init entered. */
+bool marvel_stage01_instance_pool_runtime_prepare(MarvelStage01InstancePoolRuntime*,
+    MarvelOriginalGlobalPoolRuntime*,MarvelStage01ProductCommonOwner*,MarvelStage01SourceRegistry*,
+    MarvelStage01InstancedPoolOwner*,MarvelStage01LiveFactoryOwner*,MarvelStage01InstancedPoolEntry*,size_t,
+    MarvelStage01InstancePoolBinding*,size_t,const MarvelStage01InstancePoolRuntimeHooks*,
+    uint64_t *durable_pool_serial,uint64_t *allocation_serial,uint64_t *guid_serial);
+/* Actual global manager's native class proof (no recursive dictionary ownership). */
+bool marvel_stage01_instance_pool_runtime_owns_class(void*,const ScenePool*,uint64_t);
+/* Source Uninit removes exactly SceneInstance entries; must happen before
+ * Scene native pool array teardown. Actual clone original uninit separate
+ * from this dictionary withdrawal and native memory disposal. */
+bool marvel_stage01_instance_pool_runtime_unregister(MarvelStage01InstancePoolRuntime*);
+#endif

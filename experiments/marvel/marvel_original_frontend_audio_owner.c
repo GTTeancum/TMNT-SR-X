@@ -52,6 +52,11 @@ static MarvelCookedBytes menu_name(const MarvelCookedBootMenuSettings*m,const ch
     if(!strcmp(setting,"MenuExitSound"))return m->menu_exit;
     return (MarvelCookedBytes){0};
 }
+bool marvel_original_frontend_audio_setting(const MarvelOriginalFrontendAudio*a,const char*setting,bool*music,MarvelCookedBytes*out)
+{
+    if(!live(a)||!music||!out)return false;
+    *out=menu_name(&a->menu,setting,music);return out->data&&out->size;
+}
 static bool release_layer_samples(MarvelOriginalFrontendAudio*a)
 {
     if(!a)return false;

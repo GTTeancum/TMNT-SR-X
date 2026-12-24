@@ -62,9 +62,15 @@ bool marvel_original_pcm_resident_load(MarvelOriginalPcmResident*r,const MarvelO
 {
     if(!r||r->accepted||r->bytes||!p||!canonical(p->key)||strncmp(p->key,"audio/Original/FSB/SFX/",sizeof("audio/Original/FSB/SFX/")-1)||
        strlen(p->key)>=sizeof r->key||!p->source_generation||p->sample_rate!=48000||(p->channels!=1&&p->channels!=2)||
-       !p->frames||p->frames>(SIZE_MAX-44)/(2*p->channels)||p->extent!=44+(size_t)p->frames*2*p->channels||p->extent>budget||p->extent>UINT32_MAX)return false;
-    size_t n=0;uint8_t*b=dataReadFile(p->key,&n),hash[32];
-    if(!b||n!=p->extent){free(b);return false;}
+       !p->frames||p->frames>(SIZE_MAX-44)/(2*p->channels)||p->extent!=44+(size_t)p->frames*2*p->channels||p->extent>budget||p->extent>LONG_MAX)return false;
+    /* Bound allocation before reading: the actual file extent must equal
+     * its authenticated source receipt, not a claimed archive filename. */
+    char path[256];dataPath(p->key,path,sizeof path);FILE*f=fopen(path,"rb");
+    if(!f)return false;
+    size_t n=p->extent;uint8_t*b=NULL,hash[32];
+    if(fseek(f,0,SEEK_END)||ftell(f)!=(long)n||fseek(f,0,SEEK_SET)||(b=malloc(n))==NULL){fclose(f);free(b);return false;}
+    bool read=fread(b,1,n,f)==n;int closed=fclose(f);
+    if(!read||closed){free(b);return false;}
     marvel_product_sha256(b,n,hash);
     if(memcmp(hash,p->sha256,32)||memcmp(b,"RIFF",4)||le32(b+4)!=n-8||memcmp(b+8,"WAVEfmt ",8)||le32(b+16)!=16||
        le16(b+20)!=1||le16(b+22)!=p->channels||le32(b+24)!=p->sample_rate||le32(b+28)!=p->sample_rate*p->channels*2||
