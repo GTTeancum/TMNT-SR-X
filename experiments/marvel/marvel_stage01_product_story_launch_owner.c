@@ -202,3 +202,39 @@ bool marvel_stage01_product_story_launch_run(MarvelStage01ProductStoryLaunchOwne
     if(!o||!s||s->intro||!t||!selection(o,&v,&p)||o->acquired||o->room->phase!=MARVEL_STAGE01_ROOM_EMPTY)return false;
     return gameRunProductWithLevelAdmission(t,s,marvel_stage01_room_admit_level,o->room,marvel_stage01_room_hooks(),&o->ops);
 }
+
+bool marvel_stage01_product_story_launch_mount(MarvelStage01ProductStoryLaunchOwner*o,C3D_RenderTarget*t,GameStory*s)
+{
+    MarvelStageDataLiveSelection v;const MarvelSourcePlayer*p=NULL;
+    if(!o||!s||s->intro||!t||!selection(o,&v,&p)||o->acquired||o->mounted||
+       !o->source->owns_original_loading_transition||!o->source->retire_original_context_before_native||
+       o->room->phase!=MARVEL_STAGE01_ROOM_EMPTY)return false;
+    const bool ok=gameProductMountOriginalWithLevelAdmission(t,s,marvel_stage01_room_admit_level,o->room,marvel_stage01_room_hooks(),&o->ops);
+    if(!ok)return fail(o);
+    o->mounted=true;
+    GameRunProductMountedView m;
+    return marvel_stage01_product_story_launch_read_mount(o,&m)||fail(o);
+}
+bool marvel_stage01_product_story_launch_read_mount(MarvelStage01ProductStoryLaunchOwner*o,GameRunProductMountedView*out)
+{
+    if(!o||!out||!o->mounted||o->running||!o->bound_participants||o->room->phase!=MARVEL_STAGE01_ROOM_PUBLISHED||
+       !still(o,&o->actual)||!gameProductReadOriginalMount(&o->ops,out)||!same_view(out->launch,&o->actual)||
+       out->story!=o->actual_story||out->scene!=o->room->scene||out->native_level!=o->room->native_level||!out->target)return false;
+    return true;
+}
+bool marvel_stage01_product_story_launch_loading(MarvelStage01ProductStoryLaunchOwner*o,bool actual_loading)
+{
+    GameRunProductMountedView m;
+    if(!marvel_stage01_product_story_launch_read_mount(o,&m)||!o->source->owns_original_loading_transition||
+       !o->source->owns_original_loading_transition(o->source->ctx,m.launch,actual_loading)||
+       !gameProductSetOriginalContextLoading(m.target,m.launch,m.native_level,m.scene,actual_loading))return fail(o);
+    if(!actual_loading)o->loading_completed=true;
+    return true;
+}
+bool marvel_stage01_product_story_launch_retire_mount(MarvelStage01ProductStoryLaunchOwner*o)
+{
+    if(!o||!o->mounted||o->released||o->running||!o->source||!o->source->retire_original_context_before_native||
+       !o->source->retire_original_context_before_native(o->source->ctx,&o->actual))return false;
+    if(!gameProductRetireOriginalMount(&o->ops))return fail(o);
+    o->mounted=false;return o->released;
+}

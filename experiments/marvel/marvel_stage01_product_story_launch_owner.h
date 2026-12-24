@@ -20,6 +20,10 @@ typedef struct MarvelStage01ProductStoryLaunchHooks {
     bool(*owns_reached_settings_consumers)(void*,const MarvelProductCombinedSettings*);
     bool(*bind_original_participants)(void*,const GameRunProductLaunchView*,void*,Scene*);
     bool(*run_original_session)(void*,C3D_RenderTarget*,const GameRunProductLaunchView*,void*,Scene*,GameStory*);
+    /* Real nonblocking ContextManager Loading change and original Stage
+       retirement leaves; not a bool set by a fabricated test frame. */
+    bool(*owns_original_loading_transition)(void*,const GameRunProductLaunchView*,bool);
+    bool(*retire_original_context_before_native)(void*,const GameRunProductLaunchView*);
     void(*release_original_session)(void*,const GameRunProductLaunchView*);
 } MarvelStage01ProductStoryLaunchHooks;
 typedef struct MarvelStage01ProductStoryLaunchOwner {
@@ -36,7 +40,7 @@ typedef struct MarvelStage01ProductStoryLaunchOwner {
     MarvelStage01ProductSettingsOps settings_ops;
     GameRunProductSessionOps ops;
     size_t section_visits;
-    bool prepared,acquired,session_prepared,profile_owned,bound_participants,running,released,failed;
+    bool prepared,acquired,session_prepared,profile_owned,bound_participants,running,mounted,loading_completed,released,failed;
 } MarvelStage01ProductStoryLaunchOwner;
 bool marvel_stage01_product_story_launch_prepare(MarvelStage01ProductStoryLaunchOwner*,MarvelStage01ProductGlobalData*,
     MarvelNYNativeContextOwner*,MarvelNativeAttackOwner*,MarvelStage01RoomOwner*,MarvelCookedBytes actual_priorities,
@@ -48,4 +52,10 @@ bool marvel_stage01_product_story_launch_level(MarvelStage01ProductStoryLaunchOw
 /* Entry only at actual source native Stage context launch; read only
  * legal flag; no simulated controller, Start, EULA or selection. */
 bool marvel_stage01_product_story_launch_run(MarvelStage01ProductStoryLaunchOwner*,C3D_RenderTarget*,GameStory*);
+/* Actual source Stage.Init/Reset may mount once from reached entered
+ * Stage; ordinary outer ContextManager source Tick/Draw resumes afterward. */
+bool marvel_stage01_product_story_launch_mount(MarvelStage01ProductStoryLaunchOwner*,C3D_RenderTarget*,GameStory*);
+bool marvel_stage01_product_story_launch_read_mount(MarvelStage01ProductStoryLaunchOwner*,GameRunProductMountedView*);
+bool marvel_stage01_product_story_launch_loading(MarvelStage01ProductStoryLaunchOwner*,bool actual_loading);
+bool marvel_stage01_product_story_launch_retire_mount(MarvelStage01ProductStoryLaunchOwner*);
 #endif

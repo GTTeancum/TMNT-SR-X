@@ -1,0 +1,326 @@
+--- a/source/game.c
++++ b/source/game.c
+@@ -5647,7 +5647,7 @@
+  * files, default hero, fixed fonts/HUD/audio or story intro. It cannot run
+  * without the original live source session and room owner. */
+ /* Sole current published original product session; source owner retains launch/context.
+- * These pointers exist only for the duration of run_original_session. */
++ * These pointers exist only during the actual retained source Stage mount. */
+ static const GameRunProductLaunchView* gProductDrawLaunch;
+ static const GameRunProductSessionOps* gProductDrawSession;
+ static C3D_RenderTarget* gProductDrawTarget;
+@@ -5819,12 +5819,61 @@
+     return overlays&&productOriginalDrawContext(top,launch,nativeLevel,scene);
+ }
+ 
+-bool gameRunProductWithLevelAdmission(C3D_RenderTarget* top, GameStory* story,
++/* Retained native original Stage ownership across actual outer
++ * ContextManager Tick/Draw. No stage mount, source selection or consent is
++ * inferred from this storage. Legacy synchronous owner is a wrapper. */
++typedef struct ProductMountedState {
++    C3D_RenderTarget *top;
++    GameStory *story;
++    const GameRunProductLevelHooks *lifecycle;
++    const GameRunProductSessionOps *session;
++    void *admit_ctx,*blob;
++    size_t bytes,stageBytes;
++    GameRunProductLaunchView launch;
++    LvlSettings oldSettings;
++    bool oldStory,oldLoading,decode,stageRead,selectionAttempted,copiesChanged,globalsChanged;
++    int oldDifficulty;
++    __typeof__(gContextSkips) oldSkips;
++    __typeof__(gPickupStoryFound) oldFound;
++    __typeof__(gPickupStoryFind) oldFind;
++    bool mounting,mounted,retiring;
++} ProductMountedState;
++static ProductMountedState gProductMounted;
++static void productRetireMounted(ProductMountedState*m)
++{
++    if(!m||m!=&gProductMounted||m->retiring||(!m->mounted&&!m->mounting))return;
++    m->retiring=true;
++    gProductDrawLaunch=NULL;gProductDrawSession=NULL;gProductDrawTarget=NULL;
++    gOriginalProductResourceScope=false;
++    gProductResourceLaunch=NULL;gProductResourceSession=NULL;gProductResourceScene=NULL;
++    if(m->decode)dataDecodeEnd();
++    if(m->selectionAttempted)m->lifecycle->revoke(m->admit_ctx);
++    if(gRoomsLoaded)freeRooms();
++    else if(m->stageRead)stageFree(&gStages[0]);
++    if(gLevel.blob){
++        const bool adopted=gLevel.blob==m->blob;
++        levelFree(&gLevel);
++        freeSets(NULL,0,NULL);
++        if(adopted)m->blob=NULL;
++        memset(&gLevel,0,sizeof gLevel);
++    }
++    if(m->blob)linearFree(m->blob);
++    if(m->copiesChanged)setLevelCopies("");
++    if(m->globalsChanged){
++        gSettings=m->oldSettings;gContextLoading=m->oldLoading;gContextSkips=m->oldSkips;
++        gStory=m->oldStory;gDifficulty=m->oldDifficulty;
++        gPickupStoryFound=m->oldFound;gPickupStoryFind=m->oldFind;
++    }
++    m->session->release_original_launch(m->session->ctx,&m->launch);
++    memset(m,0,sizeof *m);
++}
++
++bool gameProductMountOriginalWithLevelAdmission(C3D_RenderTarget* top, GameStory* story,
+     bool (*admitLevel)(void*, const char*, const void*, size_t), void* admitCtx,
+     const GameRunProductLevelHooks* lifecycle,const GameRunProductSessionOps* session)
+ {
+-    static bool in_product;
+-    if (in_product || gRoomsLoaded || gLevel.blob || !top || !story || story->intro ||
++    ProductMountedState*m=&gProductMounted;
++    if (m->mounting||m->mounted||m->retiring|| gRoomsLoaded || gLevel.blob || !top || !story || story->intro ||
+         !admitLevel || !lifecycle || !lifecycle->revoke ||
+         !lifecycle->require_stage_room || !lifecycle->select_stage_path ||
+         !lifecycle->select_level_keys || !lifecycle->admit_stage_room ||
+@@ -5838,142 +5887,134 @@
+         !session->bind_original_participants || !session->run_original_session ||
+         !session->release_original_launch)
+         return false;
+-    in_product=true;
+-    GameRunProductLaunchView launch={0};
+-    void* blob=NULL;
+-    size_t bytes=0,stageBytes=0;
+-    bool decode=false,stageRead=false,success=false,selectionAttempted=false;
+-    bool copiesChanged=false,globalsChanged=false;
+-    const bool oldStory=gStory,oldLoading=gContextLoading;
+-    const LvlSettings oldSettings=gSettings;
++    *m=(ProductMountedState){.top=top,.story=story,.lifecycle=lifecycle,.session=session,.admit_ctx=admitCtx,
++       .oldStory=gStory,.oldLoading=gContextLoading,.oldSettings=gSettings,.oldDifficulty=gDifficulty,
++       .oldSkips=gContextSkips,.oldFound=gPickupStoryFound,.oldFind=gPickupStoryFind,.mounting=true};
+     const LvlSettings* sourceSettings=NULL;
+     MarvelProductLevelView sourceProfile={0};
+-    const int oldDifficulty=gDifficulty;
+-    const __typeof__(gContextSkips) oldSkips=gContextSkips;
+-    const __typeof__(gPickupStoryFound) oldFound=gPickupStoryFound;
+-    const __typeof__(gPickupStoryFind) oldFind=gPickupStoryFind;
+     const char* stagePath=NULL;
+     const char* failure=NULL;
+     char baseKey[96]="",selectedKey[104]="";
+     Stage* stage=&gStages[0];
+     Scene* scene=&gScenes[0];
+-    if (!session->acquire_original_launch(session->ctx,story,&launch) ||
+-        !launch.stage_data || !launch.catalog_generation || !launch.context || !launch.ticket ||
+-        !launch.participant || !launch.attack_generation || !launch.settings_generation || !launch.attacks.attacks ||
+-        launch.attacks.count<=0 || launch.difficulty<0 || launch.difficulty>2 ||
+-        launch.authored_stage_index<=0 || story->stage!=launch.authored_stage_index ||
+-        !session->still_owns_launch(session->ctx,&launch))
++    if (!session->acquire_original_launch(session->ctx,story,&m->launch) ||
++        !m->launch.stage_data || !m->launch.catalog_generation || !m->launch.context || !m->launch.ticket ||
++        !m->launch.participant || !m->launch.attack_generation || !m->launch.settings_generation || !m->launch.attacks.attacks ||
++        m->launch.attacks.count<=0 || m->launch.difficulty<0 || m->launch.difficulty>2 ||
++        m->launch.authored_stage_index<=0 || story->stage!=m->launch.authored_stage_index ||
++        !session->still_owns_launch(session->ctx,&m->launch))
+         goto retire;
+-    selectionAttempted=true;
++    m->selectionAttempted=true;
+     if (!lifecycle->select_stage_path(admitCtx,story,&stagePath) || !stagePath || !stagePath[0] ||
+-        !session->qualify_room_selection(session->ctx,admitCtx,&launch) ||
++        !session->qualify_room_selection(session->ctx,admitCtx,&m->launch) ||
+         !lifecycle->select_level_keys(admitCtx,stagePath,true,baseKey,sizeof baseKey,
+             selectedKey,sizeof selectedKey) ||
+         !baseKey[0] || !memchr(baseKey,0,sizeof baseKey) ||
+         !selectedKey[0] || !memchr(selectedKey,0,sizeof selectedKey) ||
+-        !session->still_owns_launch(session->ctx,&launch) ||
+-        !session->prepare_original_session(session->ctx,top,&launch) ||
+-        !session->still_owns_launch(session->ctx,&launch))
++        !session->still_owns_launch(session->ctx,&m->launch) ||
++        !session->prepare_original_session(session->ctx,top,&m->launch) ||
++        !session->still_owns_launch(session->ctx,&m->launch))
+         goto retire;
+ 
+     /* Exact source package selection: no directory/name inference and no
+      * settings-only fallback. The genuine package owner verifies both reads. */
+     setLevelCopies("");
+-    copiesChanged=true;
+-    blob=readLevelVersion(selectedKey,NULL,LVL_VERSION_MARVEL);
+-    bytes=blob?gReadLevelSize:0;
+-    if (!blob || !productRuntimeMetadata(blob,bytes,&sourceProfile) ||
+-        ((const LvlHeader*)blob)->roomCount!=1 ||
+-        ((const LvlHeader*)blob)->settingsOffset ||
+-        ((const LvlHeader*)blob)->playerClassCount ||
+-        ((const LvlHeader*)blob)->stringsOffset<sizeof(LvlHeader) ||
+-        ((const LvlHeader*)blob)->stringsOffset>=bytes ||
+-        !admitLevel(admitCtx,selectedKey,blob,bytes) ||
+-        !session->qualify_runtime_metadata(session->ctx,&launch,blob,bytes,&sourceProfile) ||
+-        !session->still_owns_launch(session->ctx,&launch) ||
+-        !session->read_original_common_settings(session->ctx,&launch,blob,bytes,&sourceSettings) ||
+-        !sourceSettings || !session->still_owns_launch(session->ctx,&launch))
++    m->copiesChanged=true;
++    m->blob=readLevelVersion(selectedKey,NULL,LVL_VERSION_MARVEL);
++    m->bytes=m->blob?gReadLevelSize:0;
++    if (!m->blob || !productRuntimeMetadata(m->blob,m->bytes,&sourceProfile) ||
++        ((const LvlHeader*)m->blob)->roomCount!=1 ||
++        ((const LvlHeader*)m->blob)->settingsOffset ||
++        ((const LvlHeader*)m->blob)->playerClassCount ||
++        ((const LvlHeader*)m->blob)->stringsOffset<sizeof(LvlHeader) ||
++        ((const LvlHeader*)m->blob)->stringsOffset>=m->bytes ||
++        !admitLevel(admitCtx,selectedKey,m->blob,m->bytes) ||
++        !session->qualify_runtime_metadata(session->ctx,&m->launch,m->blob,m->bytes,&sourceProfile) ||
++        !session->still_owns_launch(session->ctx,&m->launch) ||
++        !session->read_original_common_settings(session->ctx,&m->launch,m->blob,m->bytes,&sourceSettings) ||
++        !sourceSettings || !session->still_owns_launch(session->ctx,&m->launch))
+         goto retire;
+-    const LvlHeader* lh=blob;
+-    const LvlRoom* room=(const LvlRoom*)((const uint8_t*)blob+lh->roomsOffset);
+-    if (strcmp(room->stagePath,stagePath)!=0 || !session->still_owns_launch(session->ctx,&launch))
++    const LvlHeader* lh=m->blob;
++    const LvlRoom* room=(const LvlRoom*)((const uint8_t*)m->blob+lh->roomsOffset);
++    if (strcmp(room->stagePath,stagePath)!=0 || !session->still_owns_launch(session->ctx,&m->launch))
+         goto retire;
+     /* Canonical product assets are exact source keys, never stock copies. */
+-    globalsChanged=true;
++    m->globalsChanged=true;
+     gStory=true;
+-    gDifficulty=launch.difficulty;
++    gDifficulty=m->launch.difficulty;
+     story->ended=STORY_END_QUIT;
+     gPickupStoryFound=NULL;
+     gPickupStoryFind=NULL;
+     gContextLoading=true;
+     gContextSkips=0;
+     dataDecodeBegin();
+-    decode=true;
+-    ProductStageRead read={lifecycle,admitCtx,blob,bytes,0};
+-    if (!stageLoadAdmittedWithExtent(stage,room->stagePath,productAdmitStage,&read,&stageBytes))
++    m->decode=true;
++    ProductStageRead read={lifecycle,admitCtx,m->blob,m->bytes,0};
++    if (!stageLoadAdmittedWithExtent(stage,room->stagePath,productAdmitStage,&read,&m->stageBytes))
+         goto retire;
+-    stageRead=true;
++    m->stageRead=true;
+     float x,y;
+-    if (!stageBytes || !session->read_original_camera_seed(session->ctx,&launch,stage,stageBytes,&x,&y) ||
+-        !isfinite(x) || !isfinite(y) || !session->still_owns_launch(session->ctx,&launch))
++    if (!m->stageBytes || !session->read_original_camera_seed(session->ctx,&m->launch,stage,m->stageBytes,&x,&y) ||
++        !isfinite(x) || !isfinite(y) || !session->still_owns_launch(session->ctx,&m->launch))
+         goto retire;
+     gMaps[0]=stageCollisionMap(stage);
+     cameraInit(&gCams[0],stage->path,stage->hdr->pathCount,
+         (float)(stage->hdr->hmWidth*stage->hdr->hmTileSize),
+         (float)(stage->hdr->hmHeight*stage->hdr->hmTileSize),x,y);
+-    sceneInit(scene,&gCams[0],&gMaps[0],&launch.attacks);
++    sceneInit(scene,&gCams[0],&gMaps[0],&m->launch.attacks);
+     gRoomsLoaded=1;
+-    scene->difficulty=launch.difficulty;
++    scene->difficulty=m->launch.difficulty;
+     scene->story=true;
+     /* Source owner supplies real room exits/pool binding. Never enable
+      * legacy gameSpawnPlayer or inferred TMNT party membership. */
+     gOriginalProductResourceScope=true;
+-    gProductResourceLaunch=&launch;gProductResourceSession=session;gProductResourceScene=scene;
+-    if (!lifecycle->prepare_adopted_room(admitCtx,blob,bytes,0,room->stagePath,stage,stageBytes,scene) ||
+-        !session->still_owns_launch(session->ctx,&launch) ||
+-        !levelLoadWithSettings(&gLevel,blob,true,gScenes,&launch.attacks,&failure,lifecycle,admitCtx,sourceSettings) ||
+-        gLevel.blob!=blob || (const void*)gLevel.lh!=blob || gLevel.roomCount!=1 ||
+-        !session->still_owns_launch(session->ctx,&launch) ||
+-        !session->bind_original_participants(session->ctx,&launch,&gLevel,scene) ||
+-        !session->still_owns_launch(session->ctx,&launch))
++    gProductResourceLaunch=&m->launch;gProductResourceSession=session;gProductResourceScene=scene;
++    if (!lifecycle->prepare_adopted_room(admitCtx,m->blob,m->bytes,0,room->stagePath,stage,m->stageBytes,scene) ||
++        !session->still_owns_launch(session->ctx,&m->launch) ||
++        !levelLoadWithSettings(&gLevel,m->blob,true,gScenes,&m->launch.attacks,&failure,lifecycle,admitCtx,sourceSettings) ||
++        gLevel.blob!=m->blob || (const void*)gLevel.lh!=m->blob || gLevel.roomCount!=1 ||
++        !session->still_owns_launch(session->ctx,&m->launch) ||
++        !session->bind_original_participants(session->ctx,&m->launch,&gLevel,scene) ||
++        !session->still_owns_launch(session->ctx,&m->launch))
+         goto retire;
+     dataDecodeEnd();
+-    decode=false;
+-    if (!lifecycle->publish_adopted(admitCtx,&gLevel,scene,blob,bytes) ||
+-        !session->still_owns_launch(session->ctx,&launch))
++    m->decode=false;
++    if (!lifecycle->publish_adopted(admitCtx,&gLevel,scene,m->blob,m->bytes) ||
++        !session->still_owns_launch(session->ctx,&m->launch))
+         goto retire;
+-    gProductDrawLaunch=&launch;gProductDrawSession=session;gProductDrawTarget=top;
+-    success=session->run_original_session(session->ctx,top,&launch,&gLevel,scene,story);
+-    gProductDrawLaunch=NULL;gProductDrawSession=NULL;gProductDrawTarget=NULL;
+-
++    /* Only the actual retained source session may now expose frame data
++       or change Loading through the real ContextManager source callback. */
++    m->mounting=false;m->mounted=true;
++    gProductDrawLaunch=&m->launch;gProductDrawSession=session;gProductDrawTarget=top;
++    return true;
+ retire:
+-    gOriginalProductResourceScope=false;
+-    gProductResourceLaunch=NULL;gProductResourceSession=NULL;gProductResourceScene=NULL;
+-    if (decode) dataDecodeEnd();
+-    if (selectionAttempted) lifecycle->revoke(admitCtx);
+-    if (gRoomsLoaded) freeRooms();
+-    else if (stageRead) stageFree(stage);
+-    if (gLevel.blob) {
+-        const bool adopted=(gLevel.blob==blob);
+-        levelFree(&gLevel);
+-        freeSets(NULL,0,NULL);
+-        if (adopted) blob=NULL;
+-        memset(&gLevel,0,sizeof gLevel);
+-    }
+-    if (blob) linearFree(blob);
+-    if (copiesChanged) setLevelCopies("");
+-    if (globalsChanged) {
+-        gSettings=oldSettings;
+-        gContextLoading=oldLoading;
+-        gContextSkips=oldSkips;
+-        gStory=oldStory;
+-        gDifficulty=oldDifficulty;
+-        gPickupStoryFound=oldFound;
+-        gPickupStoryFind=oldFind;
+-    }
+-    session->release_original_launch(session->ctx,&launch);
+-    in_product=false;
+-    return success;
++    productRetireMounted(m);return false;
++}
++
++bool gameProductReadOriginalMount(const GameRunProductSessionOps*owner,GameRunProductMountedView*out)
++{
++    ProductMountedState*m=&gProductMounted;
++    if(!owner||!out||m->session!=owner||!m->mounted||m->mounting||m->retiring||
++       !productOriginalDrawContext(m->top,&m->launch,&gLevel,&gScenes[0]))return false;
++    *out=(GameRunProductMountedView){m->top,&m->launch,&gLevel,&gScenes[0],m->story};
++    return true;
++}
++bool gameProductRetireOriginalMount(const GameRunProductSessionOps*owner)
++{
++    ProductMountedState*m=&gProductMounted;
++    if(!owner||m->session!=owner||!m->mounted||m->mounting||m->retiring)return false;
++    productRetireMounted(m);return !m->mounted&&!m->mounting&&!m->retiring;
++}
++
++bool gameRunProductWithLevelAdmission(C3D_RenderTarget*top,GameStory*story,
++    bool(*admitLevel)(void*,const char*,const void*,size_t),void*admitCtx,
++    const GameRunProductLevelHooks*lifecycle,const GameRunProductSessionOps*session)
++{
++    if(!gameProductMountOriginalWithLevelAdmission(top,story,admitLevel,admitCtx,lifecycle,session))return false;
++    GameRunProductMountedView v={0};
++    bool success=gameProductReadOriginalMount(session,&v)&&
++       session->run_original_session(session->ctx,v.target,v.launch,v.native_level,v.scene,v.story);
++    return gameProductRetireOriginalMount(session)&&success;
+ }
+ 
+ bool gameRunPartyWithLevelAdmission(C3D_RenderTarget* top, const char* animProject,
+--- a/source/viewers.h
++++ b/source/viewers.h
+@@ -197,6 +197,20 @@
+  * file is freed here, no Level/Scene construction or mount. */
+ typedef bool (*GameProductLevelCandidateVisit)(void*,const char*,const void*,size_t);
+ bool gameProductReadLevelCandidate(const char*,GameProductLevelCandidateVisit,void*);
++/* Retained actual native Stage mount for original nonblocking ContextManager
++ * ownership. The source session is the only authority which may read or
++ * retire its exact actual mount; no inferred participant or Story. */
++typedef struct {
++    C3D_RenderTarget*target;
++    const GameRunProductLaunchView*launch;
++    void*native_level;
++    struct Scene*scene;
++    GameStory*story;
++} GameRunProductMountedView;
++bool gameProductMountOriginalWithLevelAdmission(C3D_RenderTarget*,GameStory*,
++    bool(*)(void*,const char*,const void*,size_t),void*,const GameRunProductLevelHooks*,const GameRunProductSessionOps*);
++bool gameProductReadOriginalMount(const GameRunProductSessionOps*,GameRunProductMountedView*);
++bool gameProductRetireOriginalMount(const GameRunProductSessionOps*);
+ bool gameRunProductWithLevelAdmission(C3D_RenderTarget*, GameStory*,
+     bool (*)(void*, const char*, const void*, size_t), void*,
+     const GameRunProductLevelHooks*, const GameRunProductSessionOps*);
