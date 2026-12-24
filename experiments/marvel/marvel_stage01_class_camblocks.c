@@ -215,17 +215,20 @@ bool marvel_stage01_class_camblocks_verify_init(void*u,const MarvelStage01ClassA
 bool marvel_stage01_class_camblocks_reset(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*body)
 {
     MarvelStage01ClassCamBlocks*o=u;MarvelStage01ClassCamBlock*b=entry(o,body);
-    if(!marvel_stage01_class_camblocks_verify_init(o,p,body)||b->reset_done||!marvel_stage01_plain_role_base_reset(body,&b->base,o->room->scene)||!geometry(o,b))return fail(o);
+    if(!live(o,p)||!member(o,b)||!body->initialized||!b->init_done||b->state_count!=4||!o->registry->generation||
+       b->reset_generation==o->registry->generation||b->reset_visits==UINT64_MAX||
+       (b->reset_visits&&b->post_reset_generation!=b->reset_generation)||
+       !marvel_stage01_plain_role_base_reset(body,&b->base,o->room->scene)||!geometry(o,b))return fail(o);
     const CamBlock*a=&b->body;
     /* Original repeated overlapping groups require real clone pools;
      * genuine Stage01 source has zero, otherwise refuse. */
     for(int i=0;i<a->data->waveCount;++i)for(int j=i+1;j<a->data->waveCount;++j)
         if(a->waves[i].group==a->waves[j].group&&(a->waves[i].availableDifficulty&a->waves[j].availableDifficulty))return fail(o);
-    b->body.hasPlayedIntroWave=false;b->body.state=CAMBLOCK_IDLE;b->current=CAMBLOCK_IDLE;b->previous=255;b->changed=true;b->reset_done=true;
+    b->body.hasPlayedIntroWave=false;b->body.state=CAMBLOCK_IDLE;b->current=CAMBLOCK_IDLE;b->previous=255;b->changed=true;b->reset_done=true;b->post_reset_done=false;b->reset_generation=o->registry->generation;++b->reset_visits;
     return true;
 }
 bool marvel_stage01_class_camblocks_verify_reset(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*body)
-{MarvelStage01ClassCamBlocks*o=u;const MarvelStage01ClassCamBlock*b=entry(o,body);return marvel_stage01_class_camblocks_verify_init(o,p,body)&&b->reset_done&&b->current==CAMBLOCK_IDLE&&b->body.state==CAMBLOCK_IDLE&&b->previous==255&&b->changed&&body->active==body->startActive;}
+{MarvelStage01ClassCamBlocks*o=u;const MarvelStage01ClassCamBlock*b=entry(o,body);return marvel_stage01_class_camblocks_verify_init(o,p,body)&&b->reset_done&&b->reset_generation==o->registry->generation&&b->current==CAMBLOCK_IDLE&&b->body.state==CAMBLOCK_IDLE&&b->previous==255&&b->changed&&body->active==body->startActive;}
 static bool group_visit(MarvelStage01ClassCamBlocks*o,MarvelStage01ClassCamBlock*b,int32_t group,bool active,bool end)
 {
     const MarvelStage01TypedCatalog*c=o->room->plan->catalog;
@@ -303,7 +306,7 @@ bool marvel_stage01_class_camblock_post_reset(MarvelStage01ClassCamBlocks*o,Scen
         if(duplicate)continue;}
       if(!group_visit(o,b,v->group,v->startActive&&!a->disabled[i]&&!a->debugDisabled,false))return fail(o);}
     for(int i=0;i<a->data->endBlockCount;++i)if(!group_visit(o,b,a->endBlocks[i].group,a->endBlocks[i].startActive,true))return fail(o);
-    b->post_reset_done=true;return true;
+    b->post_reset_generation=b->reset_generation;b->post_reset_done=true;return true;
 }
 
 bool marvel_stage01_product_camblocks_init(MarvelStage01ClassCamBlocks*o,SceneObject*b)

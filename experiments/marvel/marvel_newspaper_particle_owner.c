@@ -67,7 +67,8 @@ bool marvel_newspaper_particle_owns_member(const MarvelNewspaperParticleOwner*o,
 bool marvel_newspaper_particle_owns_pool(const MarvelNewspaperParticleOwner*o){
  if(!o||!o->registered||!o->pool_generation||o->native_pool.count!=MARVEL_NEWSPAPER_POOL_SIZE||
     o->native_pool.objects!=o->members||!o->source_ops->owns_pool(o->source_ops->ctx,&o->native_pool,o->pool_generation))return false;
- for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;i++)if(!marvel_newspaper_particle_owns_member(o,o->pool+i))return false;
+ for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;i++)if(!marvel_newspaper_particle_owns_member(o,o->pool+i)||
+    (o->pool[i].native.obj.disposed&&!o->pool[i].instances_released))return false;
  return true;
 }
 bool marvel_newspaper_particle_add_pool(MarvelNewspaperParticleOwner*o,MarvelCookedBytes key,int32_t size,bool persistent){
@@ -87,10 +88,11 @@ bool marvel_newspaper_particle_add_pool(MarvelNewspaperParticleOwner*o,MarvelCoo
   news_progress(o,step+3);
   ParticleFX*p=&o->pool[i].native;
   p->obj.disposed=true;
-  if(!o->source_ops->record_disposed_transition(o->source_ops->ctx,&p->obj))goto fail;
+  if(!o->source_ops->record_disposed_transition(o->source_ops->ctx,&p->obj)||
+     !marvel_particle_fx_native_dispose_instances(o->pool+i))goto fail;
   news_progress(o,step+4);
   p->obj.active=false;
-  if(p->systemCount!=1||!p->systems[0].marvelStartPending||p->systems[0].emitterCount||p->systems[0].particleCount)goto fail;
+  if(p->systemCount||!o->pool[i].instances_released||o->pool[i].instance_incarnation!=1||o->pool[i].uninit_visits!=1)goto fail;
   o->members[i]=&p->obj;news_progress(o,step+5);
  }
  o->native_pool=(ScenePool){.key="FX\\Newspapers",.objects=o->members,.count=MARVEL_NEWSPAPER_POOL_SIZE,.sceneObject=-1,.ownsObjects=false};
@@ -116,9 +118,10 @@ bool marvel_newspaper_particle_reset_admitted(MarvelNewspaperParticleOwner*o,Mar
  news_progress(o,501);SceneObject*n=&p->native.obj;
  if(n->disposed||!n->startActive||n->index<0||n->index>=s->objectCount||s->objects[n->index]!=n||
     n->initialPos.x!=pos.x||n->initialPos.y!=pos.y||n->initialPos.z!=pos.z||!n->vt||!n->vt->reset)return false;
- news_progress(o,502);particleFXSetScene(&p->native,s);n->vt->reset(n,s);news_progress(o,503);
+ news_progress(o,502);particleFXSetScene(&p->native,s);
+ if(!marvel_particle_fx_native_reset_admitted(p,s))return false;news_progress(o,503);
  bool ok=n->active&&!n->disposed&&n->pos.x==pos.x&&n->pos.y==pos.y&&n->pos.z==pos.z&&
-    p->native.systemCount==1&&p->native.systems[0].scene==s&&p->native.systems[0].marvelStartPending&&
+    !p->instances_released&&p->native.systemCount==1&&p->native.systems[0].scene==s&&p->native.systems[0].marvelStartPending&&
     !p->native.systems[0].emitterCount&&!p->native.systems[0].particleCount;
  if(ok)news_progress(o,504);
  return ok;

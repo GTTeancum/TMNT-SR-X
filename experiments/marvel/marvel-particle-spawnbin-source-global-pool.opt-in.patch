@@ -1,0 +1,140 @@
+diff -ur a/experiments/marvel/marvel_particle_runtime_owner.c b/experiments/marvel/marvel_particle_runtime_owner.c
+--- a/experiments/marvel/marvel_particle_runtime_owner.c	2026-12-23 23:19:32.773052517 -0500
++++ b/experiments/marvel/marvel_particle_runtime_owner.c	2026-12-23 23:19:32.854983535 -0500
+@@ -1,3 +1,4 @@
++#include "marvel_source_identity_time.h"
+ #include "marvel_particle_runtime_owner.h"
+ #include <stdio.h>
+ #include <string.h>
+@@ -86,40 +87,86 @@
+  ++o->direct_count;return true;
+ }
+ bool marvel_particle_runtime_owns_spawnbin(MarvelParticleRuntimeOwner*o,MarvelCookedBytes k,int32_t n,bool persistent){
+- if(!o||!o->pool_generation||!keyeq(k,"FX\\SpawnBin")||n!=5||!persistent||
++ if(!o||o->global_failed||!o->pool_generation||!keyeq(k,"FX\\SpawnBin")||n!=5||!persistent||
+     o->registered_pool.count!=5||o->registered_pool.objects!=o->members)return false;
+  for(size_t i=0;i<5;i++){
+    const MarvelParticleFXNative*b=o->pool+i;const MarvelParticleProjectView*v=b->projects;
+    if(&b->native.obj!=o->members[i]||!b->native.obj.pooled||!marvel_particle_fx_native_is_live(b)||
+       (b->native.obj.disposed&&!b->instances_released)||
+-      !marvel_particle_native_project_still_live(v->project,&o->project_ops))return false;
++      !marvel_particle_native_project_still_live(v->project,&o->project_ops)||
++      (o->global_pools&&(!o->source_allocations[i]||!o->source_disposed_recorded[i]||o->source_disposed_time[i]<0)))return false;
+  }
+  return true;
+ }
+-bool marvel_particle_runtime_add_spawnbin(MarvelParticleRuntimeOwner*o,MarvelCookedBytes key,int32_t size,bool persistent){
+- if(!o||!o->prepared||!o->has_spawn_bin||!keyeq(key,"FX\\SpawnBin")||size!=5||!persistent)return false;
++static bool local_add_spawnbin(MarvelParticleRuntimeOwner*o,MarvelCookedBytes key,int32_t size,bool persistent){
++ if(!o||!o->prepared||o->global_failed||!o->has_spawn_bin||!keyeq(key,"FX\\SpawnBin")||size!=5||!persistent)return false;
+  if(o->pool_generation){if(!marvel_particle_runtime_owns_spawnbin(o,key,size,persistent))return false;++o->add_visits;return true;}
+  if(o->next_id==UINT64_MAX)return false;
+  for(size_t i=0;i<5;i++){
+   char name[32];int n=snprintf(name,sizeof name,"POOLED_SpawnBin_%03u",(unsigned)i);
+   if(n<0||(size_t)n>=sizeof name||!marvel_particle_fx_native_init(o->pool+i,&o->spawn_bin,&o->actor_ops,true,name,NULL))goto failed_new;
+   ParticleFX*p=&o->pool[i].native;
++  if(o->global_pools){
++    uint64_t*serial=o->global_pools->allocation_serial;
++    if(!serial||*serial==UINT64_MAX)goto failed_new;
++    o->source_allocations[i]=++*serial;
++  }
+   p->obj.disposed=true;
++  /* Original GameObject2d.set_Disposed sets DateTime.Now before
++   * ParticleFX's virtual Uninit(true) of actual instances. */
++  if(o->global_pools){
++    if(!marvel_source_local_datetime_ticks(NULL,o->source_disposed_time+i)||o->source_disposed_time[i]<0)goto failed_new;
++    o->source_disposed_recorded[i]=true;
++  }
+   if(!marvel_particle_fx_native_dispose_instances(o->pool+i))goto failed_new;
+   p->obj.active=false;
+   if(p->systemCount||!o->pool[i].instances_released||o->pool[i].instance_incarnation!=1||o->pool[i].uninit_visits!=1)goto failed_new;
+   o->members[i]=&p->obj;
+  }
+  o->registered_pool=(ScenePool){.key="FX\\SpawnBin",.objects=o->members,.count=5,.sceneObject=-1,.ownsObjects=false};
+- o->pool_generation=++o->next_id;++o->add_visits;
++ if(o->global_pools){
++   uint64_t*serial=o->global_pools->allocation_serial;
++   if(*serial==UINT64_MAX)goto failed_new;
++   o->pool_generation=++*serial;
++ }else o->pool_generation=++o->next_id;
++ ++o->add_visits;
+  return marvel_particle_runtime_owns_spawnbin(o,key,size,persistent);
+ failed_new:
+  /* This new detached transaction was never registered; release any
+   * native system storage, no user-visible source effect escaped. */
+  for(size_t i=0;i<5;i++)particleFXFree(&o->pool[i].native);
+  memset(o->pool,0,sizeof o->pool);memset(o->members,0,sizeof o->members);
++ memset(o->source_allocations,0,sizeof o->source_allocations);
++ memset(o->source_disposed_time,0,sizeof o->source_disposed_time);
++ memset(o->source_disposed_recorded,0,sizeof o->source_disposed_recorded);
+  return false;
+ }
++bool marvel_particle_runtime_bind_global_pools(MarvelParticleRuntimeOwner*o,const MarvelParticleRuntimeGlobalPools*g)
++{
++ if(!o||!o->prepared||o->pool_generation||o->global_pools||!g||!g->ctx||
++    !g->begin||!g->end||!g->register_pool||!g->owns_pool||!g->allocation_serial)return false;
++ o->global_pools=g;return true;
++}
++bool marvel_particle_runtime_add_spawnbin(MarvelParticleRuntimeOwner*o,MarvelCookedBytes k,int32_t n,bool persistent)
++{
++ if(!o||o->global_failed)return false;
++ const MarvelParticleRuntimeGlobalPools*g=o->global_pools;
++ if(!g)return local_add_spawnbin(o,k,n,persistent);
++ if(!g->begin(g->ctx))return false;
++ bool ok=local_add_spawnbin(o,k,n,persistent);
++ if(ok)ok=g->register_pool(g->ctx,&o->registered_pool,o->pool_generation)&&g->owns_pool(g->ctx,&o->registered_pool,o->pool_generation);
++ if(!g->end(g->ctx))ok=false;
++ if(!ok)o->global_failed=true;
++ return ok;
++}
++bool marvel_particle_runtime_owns_global_spawnbin(MarvelParticleRuntimeOwner*o,MarvelCookedBytes k,int32_t n,bool persistent)
++{
++ if(!o||o->global_failed||!o->global_pools)return false;
++ const MarvelParticleRuntimeGlobalPools*g=o->global_pools;
++ if(!g->begin(g->ctx))return false;
++ bool ok=marvel_particle_runtime_owns_spawnbin(o,k,n,persistent)&&g->owns_pool(g->ctx,&o->registered_pool,o->pool_generation);
++ return g->end(g->ctx)&&ok;
++}
+ bool marvel_particle_runtime_release_direct_detached(MarvelParticleRuntimeOwner*o,MarvelParticleFXNative*p){
+  if(!o||!p||!o->direct_count||p->ops!=&o->actor_ops||!p->initialized||p->native.obj.pooled||
+   p->native.obj.active)return false;
+diff -ur a/experiments/marvel/marvel_particle_runtime_owner.h b/experiments/marvel/marvel_particle_runtime_owner.h
+--- a/experiments/marvel/marvel_particle_runtime_owner.h	2026-12-23 23:16:21.982508786 -0500
++++ b/experiments/marvel/marvel_particle_runtime_owner.h	2026-12-23 23:16:22.063147025 -0500
+@@ -7,6 +7,13 @@
+  MarvelCookedBytes key;
+  uint64_t resource,lease,generation;
+ } MarvelParticleRuntimeProject;
++typedef struct MarvelParticleRuntimeGlobalPools {
++ void *ctx;
++ bool (*begin)(void*);bool (*end)(void*);
++ bool (*register_pool)(void*,ScenePool*,uint64_t);
++ bool (*owns_pool)(void*,const ScenePool*,uint64_t);
++ uint64_t *allocation_serial;
++} MarvelParticleRuntimeGlobalPools;
+ typedef struct MarvelParticleRuntimeOwner {
+  MarvelParticleAssets assets;
+  MarvelParticleRuntimeProject projects[3];
+@@ -18,6 +25,10 @@
+  ScenePool registered_pool;
+  uint64_t source_generation,next_id,pool_generation;
+  bool prepared,has_spawn_bin;
++ const MarvelParticleRuntimeGlobalPools *global_pools;
++ uint64_t source_allocations[5];
++ int64_t source_disposed_time[5];
++ bool source_disposed_recorded[5],global_failed;
+  size_t add_visits,direct_count;
+  const void* scene_source_owner;
+  bool (*owns_scene_source)(const void *,const MarvelParticleFXSource *);
+@@ -36,6 +47,11 @@
+     const char *name,MarvelParticleFXNative *);
+ bool marvel_particle_runtime_init_direct(MarvelParticleRuntimeOwner *,const MarvelParticleFXSource *,
+     const char*name,Scene *,MarvelParticleFXNative *);
++/* Real original same global dictionary registration: bind before first
++ * Character.Init SpawnBin AddPool. Local class proof never recursively
++ * consults the dictionary from its own class-owner callback. */
++bool marvel_particle_runtime_bind_global_pools(MarvelParticleRuntimeOwner*,const MarvelParticleRuntimeGlobalPools*);
++bool marvel_particle_runtime_owns_global_spawnbin(MarvelParticleRuntimeOwner*,MarvelCookedBytes,int32_t,bool);
+ bool marvel_particle_runtime_add_spawnbin(MarvelParticleRuntimeOwner *,MarvelCookedBytes key,int32_t size,bool persistent);
+ bool marvel_particle_runtime_owns_spawnbin(MarvelParticleRuntimeOwner *,MarvelCookedBytes key,int32_t size,bool persistent);
+ bool marvel_particle_runtime_release_direct_detached(MarvelParticleRuntimeOwner *,MarvelParticleFXNative *);

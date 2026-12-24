@@ -110,11 +110,18 @@ static bool verify_reset_plain(MarvelStage01NativeClassBatch*b,SceneObject*m)
         (m->kind!=OBJ_MARVEL_SOUND_TRIGGER||(v->object.sound.body_type==COL_TRIGGER&&
            v->object.sound.body_mask==COL_PLAYER&&v->object.sound.collide_with_tiles==0));
 }
+static void progress(MarvelStage01NativeClassBatch*b,MarvelStage01ClassBatchPhase ph,size_t i,bool done)
+{
+    size_t ordinal=i==SIZE_MAX?SIZE_MAX:b->proof->joins[i].source_ordinal;
+    b->last_phase=ph;b->last_emitted=i;b->last_source_ordinal=ordinal;b->last_completed=done;
+    if(b->extra&&b->extra->progress)b->extra->progress(b->extra->ctx,ph,i,ordinal,done);
+}
 bool marvel_stage01_native_class_batch_run(MarvelStage01NativeClassBatch*b,MarvelStage01ClassAdmissionProof*p,
     const MarvelStage01SoundOps*sound,const MarvelStage01ClassBatchExtra*x)
 {
     if(!b||b->proof||b->failed||!p||!p->prepared||p->failed||p->constructed||p->initialized||!sound||!sound->play_original_sound||
        (x&&(!x->construct||!x->owns_shell||!x->owns_init_context||!x->original_init||!x->verify_init||!x->original_reset||!x->verify_reset)))return false;
+    if(x&&((!!x->include_emitted!=!!x->included_count)||x->included_count>412))return false;
     b->proof=p;b->sound=sound;b->extra=x;
     const LvlObject*rows=(const LvlObject*)((const uint8_t*)p->profile.header+p->profile.header->objectsOffset);
     uint32_t prev=0;
@@ -123,41 +130,98 @@ bool marvel_stage01_native_class_batch_run(MarvelStage01NativeClassBatch*b,Marve
         if(i&&j->source_ordinal<=prev)return fail(b);
         prev=j->source_ordinal;MarvelCookedStageType t=p->plan.catalog->objects[j->source_ordinal].type;
         SceneObject*m=NULL;MarvelSceneIdentity id=0;
+        const bool picked=x&&x->include_emitted&&x->include_emitted[i];
+        const bool named=x&&((x->include_basic&&basic_type(t))||(x->include_particle&&t==MARVEL_COOKED_STAGE_PARTICLE_FX)||
+            (x->include_camera&&t==MARVEL_COOKED_STAGE_BEATEMUP_CAMERA)||(x->include_camblocks&&t==MARVEL_COOKED_STAGE_CAMERA_BLOCK));
+        if(picked&&(plain_type(t)||named))return fail(b);
         if(plain_type(t)){
+            progress(b,MARVEL_CLASS_BATCH_CONSTRUCT,i,false);
             if(!construct_plain(b,i,rows+i,&m)||!marvel_stage01_class_proof_admit_existing(p,i,rows+i,m,b,owns_plain_shell,&id))return fail(b);
             b->plains[b->plain_count-1].id=id;
-        }else if(x&&((x->include_basic&&basic_type(t))||(x->include_particle&&t==MARVEL_COOKED_STAGE_PARTICLE_FX))){
+        }else if(named||picked){
+            progress(b,MARVEL_CLASS_BATCH_CONSTRUCT,i,false);
             if(!x->construct(x->ctx,p,i,rows+i,&m)||!m||m->initialized||
                !marvel_stage01_class_proof_admit_existing(p,i,rows+i,m,x->ctx,x->owns_shell,&id))return fail(b);
-            if(basic_type(t))++b->basics;else ++b->particles;
+            if(picked)++b->selected_extra;
+            else if(basic_type(t))++b->basics;
+            else if(t==MARVEL_COOKED_STAGE_PARTICLE_FX)++b->particles;
+            else if(t==MARVEL_COOKED_STAGE_BEATEMUP_CAMERA)++b->cameras;
+            else if(t==MARVEL_COOKED_STAGE_CAMERA_BLOCK)++b->camblocks;
         }else continue;
         b->actors[i]=m;++b->constructed;
+        progress(b,MARVEL_CLASS_BATCH_CONSTRUCT,i,true);
     }
-    if(b->plain_count!=58||b->basics!=(x&&x->include_basic?60u:0u)||b->particles!=(x&&x->include_particle?3u:0u))return fail(b);
+    if(b->plain_count!=58||b->basics!=(x&&x->include_basic?60u:0u)||b->particles!=(x&&x->include_particle?3u:0u)||
+       b->cameras!=(x&&x->include_camera?1u:0u)||b->selected_extra!=(x?x->included_count:0))return fail(b);
+    if(x&&x->include_camblocks){
+        size_t authored=0;
+        for(size_t i=0;i<p->plan.catalog->object_count;++i)if(p->plan.catalog->objects[i].type==MARVEL_COOKED_STAGE_CAMERA_BLOCK)++authored;
+        if(authored!=b->camblocks)return fail(b);
+    }
+    progress(b,MARVEL_CLASS_BATCH_BEGIN_INIT,SIZE_MAX,false);
+    if(x&&x->begin_init&&!x->begin_init(x->ctx,p))return fail(b);
+    progress(b,MARVEL_CLASS_BATCH_BEGIN_INIT,SIZE_MAX,true);
     for(size_t i=0;i<412;++i)if(b->actors[i]){
+        progress(b,MARVEL_CLASS_BATCH_INIT,i,false);
+        if(x&&x->before_original_init&&!x->before_original_init(x->ctx,p,b->actors[i]))return fail(b);
         bool ok=plain(b,b->actors[i])?marvel_stage01_class_proof_init_existing(p,i,b,owns_init,init_plain,verify_init):
            marvel_stage01_class_proof_init_existing(p,i,x->ctx,x->owns_init_context,x->original_init,x->verify_init);
         if(!ok)return fail(b);
         ++b->initialized;
+        progress(b,MARVEL_CLASS_BATCH_INIT,i,true);
     }
+    if(x&&x->after_original_init&&!x->after_original_init(x->ctx,p))return fail(b);
+    progress(b,MARVEL_CLASS_BATCH_BEGIN_RESET,SIZE_MAX,false);
+    if(x&&x->begin_reset&&!x->begin_reset(x->ctx,p))return fail(b);
+    progress(b,MARVEL_CLASS_BATCH_BEGIN_RESET,SIZE_MAX,true);
     for(size_t i=412;i>0;--i)if(b->actors[i-1]){
+        progress(b,MARVEL_CLASS_BATCH_RESET,i-1,false);
         SceneObject*m=b->actors[i-1];
+        if(x&&x->before_original_reset&&!x->before_original_reset(x->ctx,p,m))return fail(b);
         if(plain(b,m)){if(!m->vt||!m->vt->reset)return fail(b);m->vt->reset(m,p->room.scene);if(!verify_reset_plain(b,m))return fail(b);}
         else if(!x->original_reset(x->ctx,p,m)||!x->verify_reset(x->ctx,p,m))return fail(b);
         ++b->reset;
+        progress(b,MARVEL_CLASS_BATCH_RESET,i-1,true);
     }
-    b->completed=true;return marvel_stage01_native_class_batch_verify(b)||fail(b);
+    if(x&&x->after_original_reset&&!x->after_original_reset(x->ctx,p))return fail(b);
+    progress(b,MARVEL_CLASS_BATCH_VERIFY_DYNAMIC,SIZE_MAX,false);
+    if(x&&x->verify_dynamic&&!x->verify_dynamic(x->ctx,p,&b->dynamic))return fail(b);
+    progress(b,MARVEL_CLASS_BATCH_VERIFY_DYNAMIC,SIZE_MAX,true);
+    progress(b,MARVEL_CLASS_BATCH_VERIFY,SIZE_MAX,false);
+    b->completed=true;
+    if(!marvel_stage01_native_class_batch_verify(b))return fail(b);
+    progress(b,MARVEL_CLASS_BATCH_VERIFY,SIZE_MAX,true);
+    return true;
 }
 bool marvel_stage01_native_class_batch_verify(const MarvelStage01NativeClassBatch*b)
 {
     if(!b||!b->completed||b->failed||!b->proof||b->proof->failed||!b->proof->prepared||
        b->constructed!=b->initialized||b->constructed!=b->reset||b->constructed!=b->proof->constructed||
        b->initialized!=b->proof->initialized||!b->proof->room.scene||
-       b->constructed!=(size_t)b->proof->room.scene->objectCount)return false;
+       b->constructed+b->dynamic!=(size_t)b->proof->room.scene->objectCount)return false;
+    if(b->dynamic){
+        size_t actual=0;
+        if(!b->extra||!b->extra->verify_dynamic||!b->extra->verify_dynamic(b->extra->ctx,b->proof,&actual)||actual!=b->dynamic)return false;
+    }
     for(size_t i=0;i<412;++i)if(b->actors[i]){
         SceneObject*m=NULL;
         if(!marvel_scene_identity_resolve(&b->proof->room.identities,b->proof->receipts[i].actor_id,&m)||m!=b->actors[i]||
            !m->initialized||m->disposed)return false;
     }
     return true;
+}
+
+bool marvel_stage01_native_class_batch_repeat_reset(MarvelStage01NativeClassBatch*b,size_t i,void*ctx,
+    bool(*owns_repeat)(void*,const MarvelStage01ClassAdmissionProof*,size_t,const SceneObject*))
+{
+    if(!b||!b->completed||b->failed||!b->proof||!b->extra||b->constructed!=412||i>=412||
+       !ctx||!owns_repeat||b->proof->room.phase!=MARVEL_STAGE01_ROOM_CLASS_PROOF)return false;
+    SceneObject*m=b->actors[i],*actual=NULL;
+    if(!m||!m->initialized||!marvel_scene_identity_resolve(&b->proof->room.identities,b->proof->receipts[i].actor_id,&actual)||
+       actual!=m||!owns_repeat(ctx,b->proof,i,m))return fail(b);
+    if(plain(b,m)){
+        if(!m->vt||!m->vt->reset)return fail(b);m->vt->reset(m,b->proof->room.scene);
+        if(!verify_reset_plain(b,m))return fail(b);
+    }else if(!b->extra->original_reset(b->extra->ctx,b->proof,m)||!b->extra->verify_reset(b->extra->ctx,b->proof,m))return fail(b);
+    return owns_repeat(ctx,b->proof,i,m)||fail(b);
 }

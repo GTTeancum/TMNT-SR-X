@@ -98,7 +98,7 @@ static bool beam(MarvelStage01BossEagerRuntime*o,MarvelStage01SubtypeActor*s)
 }
 static bool reset(MarvelStage01BossEagerRuntime*o,MarvelStage01SubtypeActor*s)
 {
-    if(o->reset||!o->beam_init||o->active_summons||!o->ops->read_original_authority||!o->ops->read_actual_player_count||
+    if(o->reset_visits!=s->actor->reset_visits||o->reset_visits==UINT64_MAX||!o->beam_init||o->active_summons||!o->ops->read_original_authority||!o->ops->read_actual_player_count||
        !o->ops->set_original_active||!o->ops->owns_actual_source_rng||!o->ops->set_original_audio_parameter)return false;
     bool authority=false;size_t players=0;Scene*scene=s->actor->scene;
     if(!o->ops->read_original_authority(o->ops->ctx,s->actor,&authority)||!authority||
@@ -124,13 +124,13 @@ static bool reset(MarvelStage01BossEagerRuntime*o,MarvelStage01SubtypeActor*s)
       if(!marvel_stage01_source_registry_read(o->session->registry,c->members[g->first_member+i],&b)||!b)return false;
       if(!marvel_stage01_source_registry_set_start_active(o->session->registry,b,false)||!o->ops->set_original_active(o->ops->ctx,b,false)||b->active)return false;}
     o->sent_completion_request=false;
-    if(o->audio_write_in_flight||o->audio_written)return false;
+    if(o->audio_write_in_flight||o->audio_write_visits!=o->reset_visits)return false;
     o->audio_write_in_flight=true;
     bool audio=o->ops->set_original_audio_parameter(o->ops->ctx,"BossEnraged",0.f);
     o->audio_write_in_flight=false;
     if(!audio)return false;
-    o->audio_written=true;
-    o->beam.audioOff=false;o->reset=true;return true;
+    o->audio_written=true;++o->audio_write_visits;
+    o->beam.audioOff=false;o->reset=true;++o->reset_visits;return true;
 }
 bool marvel_stage01_boss_eager_prepare(MarvelStage01BossEagerRuntime*o,MarvelStage01EagerSession*s,const MarvelStage01BossEagerOps*ops)
 {

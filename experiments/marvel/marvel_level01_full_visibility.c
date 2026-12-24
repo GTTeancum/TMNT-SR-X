@@ -158,12 +158,14 @@ bool marvel_level01_texture_reset_begin(MarvelLevel01TextureResetOwner*o,const M
 #endif
     o->remaining_original_rows=k->catalog->object_count;o->begun=true;return true;
 }
-static bool reset_static(MarvelLevel01TextureResetOwner*o,MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,size_t i)
+static bool reset_static(MarvelLevel01TextureResetOwner*o,MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,size_t i,bool already_refreshed)
 {
     size_t native;
     if(!o||!o->begun||o->completed||o->count>=5||!initialized_texture(o,s,k,i)||!exact_static(s,k,i,&native)||
        !s->common||s->common->collision_invalidation_disabled||o->invalidated_count>=5||
-       !marvel_stage01_class_local_scope_refresh_texture(s,i))return false;
+       (!already_refreshed&&!marvel_stage01_class_local_scope_refresh_texture(s,i))||
+       (already_refreshed&&(!o->repeating||o->repeat_generation!=s->registry.generation||
+        !o->owns_actual_repeat||!o->owns_actual_repeat(o->repeat_ctx,s,2))))return false;
     const Stage*stage=s->proof->stage;
     const MarvelStage01TypedActor*a=k->catalog->objects+i;
     /* Actual source ParisObject.Reset and GameObject2d.Reset fresh
@@ -212,7 +214,7 @@ bool marvel_level01_texture_reset_before_physical(MarvelLevel01TextureResetOwner
     if(ordinal>=o->remaining_original_rows)return false;
     while(o->remaining_original_rows>ordinal+1){
         size_t next=o->remaining_original_rows-1;
-        if(!reset_static(o,s,k,next))return false;
+        if(!reset_static(o,s,k,next,false))return false;
         --o->remaining_original_rows;
     }
     if(o->remaining_original_rows!=ordinal+1||k->catalog->objects[ordinal].is_texture||
@@ -225,16 +227,46 @@ bool marvel_level01_texture_reset_finish(MarvelLevel01TextureResetOwner*o,Marvel
        o->physical_refreshes!=412||s->authored_scene_refreshes!=412)return false;
     while(o->remaining_original_rows){
         size_t next=o->remaining_original_rows-1;
-        if(!reset_static(o,s,k,next))return false;
+        if(!reset_static(o,s,k,next,false))return false;
         --o->remaining_original_rows;
     }
     if(o->count!=5||o->invalidated_count!=5||s->texture_scene_refreshes!=5)return false;
     o->completed=true;return true;
 }
+bool marvel_level01_texture_repeat_begin(MarvelLevel01TextureResetOwner*o,const MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,
+    void*ctx,bool(*owns)(void*,const MarvelStage01ClassLocalScope*,uint64_t))
+{
+    if(!o||!s||!k||!o->completed||o->repeating||o->count!=5||o->physical_refreshes!=412||o->invalidated_count!=5||
+       !o->init_completed||!s->common||s->common->active_scene_stores!=3||!s->reset_active||!gContextLoading||!ctx||!owns||!owns(ctx,s,2))return false;
+    for(size_t i=0;i<5;i++){
+        const MarvelLevel01TextureResetRow*r=o->rows+i;size_t native;
+        if(!r->reset||!r->registry_generation||r->registry_generation>=s->registry.generation||
+           !initialized_texture(o,s,k,r->source_ordinal)||!exact_static(s,k,r->source_ordinal,&native)||native!=r->stage_sprite)return false;
+    }
+    memset(o->rows,0,sizeof o->rows);memset(o->invalidated_textures,0,sizeof o->invalidated_textures);
+    o->count=o->invalidated_count=o->physical_refreshes=0;o->remaining_original_rows=417;o->completed=false;
+    o->repeating=true;o->repeat_generation=s->registry.generation;o->repeat_ctx=ctx;o->owns_actual_repeat=owns;return true;
+}
+bool marvel_level01_texture_repeat_one(MarvelLevel01TextureResetOwner*o,MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,size_t i)
+{
+    if(!o||!o->repeating||!s||o->repeat_generation!=s->registry.generation||o->remaining_original_rows<=i||!o->owns_actual_repeat(o->repeat_ctx,s,2))return false;
+    for(size_t j=i+1;j<o->remaining_original_rows;j++)if(k->catalog->objects[j].is_texture)return false;
+    if(!reset_static(o,s,k,i,true))return false;o->remaining_original_rows=i;return true;
+}
+bool marvel_level01_texture_repeat_finish(MarvelLevel01TextureResetOwner*o,const MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,size_t physical)
+{
+    if(!o||!o->repeating||!s||!k||o->repeat_generation!=s->registry.generation||physical!=412||o->count!=5||o->invalidated_count!=5||
+       !o->owns_actual_repeat(o->repeat_ctx,s,2)||!marvel_stage01_source_registry_class_ready(&s->registry))return false;
+    for(size_t j=0;j<o->remaining_original_rows;j++)if(k->catalog->objects[j].is_texture)return false;
+    o->remaining_original_rows=0;o->physical_refreshes=physical;o->completed=true;return true;
+}
 #else
 bool marvel_level01_texture_reset_begin(MarvelLevel01TextureResetOwner*o,const MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,void*u,bool(*r)(void*,const MarvelStage01ClassLocalScope*,size_t)){(void)o;(void)s;(void)k;(void)u;(void)r;return false;}
 bool marvel_level01_texture_reset_before_physical(MarvelLevel01TextureResetOwner*o,MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,const MarvelStage01ClassAdmissionProof*p,SceneObject*b){(void)o;(void)s;(void)k;(void)p;(void)b;return false;}
 bool marvel_level01_texture_reset_finish(MarvelLevel01TextureResetOwner*o,MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,const MarvelStage01ClassAdmissionProof*p){(void)o;(void)s;(void)k;(void)p;return false;}
+bool marvel_level01_texture_repeat_begin(MarvelLevel01TextureResetOwner*o,const MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,void*u,bool(*f)(void*,const MarvelStage01ClassLocalScope*,uint64_t)){(void)o;(void)s;(void)k;(void)u;(void)f;return false;}
+bool marvel_level01_texture_repeat_one(MarvelLevel01TextureResetOwner*o,MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,size_t i){(void)o;(void)s;(void)k;(void)i;return false;}
+bool marvel_level01_texture_repeat_finish(MarvelLevel01TextureResetOwner*o,const MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,size_t p){(void)o;(void)s;(void)k;(void)p;return false;}
 #endif
 bool marvel_level01_texture_reset_owns(const MarvelLevel01TextureResetOwner*o,const MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,size_t i)
 {

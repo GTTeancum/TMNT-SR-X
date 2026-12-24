@@ -54,11 +54,11 @@ bool marvel_stage01_particle_pool_preflight(MarvelStage01ParticlePoolPreflight *
         const MarvelParticleFXNative *b=&p->owner->pool[i];
         const ParticleFX *fx=&b->native;
         if(!marvel_particle_fx_native_is_live(b)||!fx->obj.pooled||fx->obj.active||!fx->obj.disposed||
-            fx->systemCount!=1||p->owner->members[i]!=&fx->obj||fx->systems[0].emitterCount||
-            fx->systems[0].particleCount||!fx->systems[0].marvelStartPending||fx->systems[0].scene)
+            fx->systemCount||!b->instances_released||b->instance_incarnation!=1||b->uninit_visits!=1||
+            b->recreate_visits||b->reset_visits||p->owner->members[i]!=&fx->obj)
             return false;
         for(unsigned j=0;j<i;++j)if(p->owner->members[i]==p->owner->members[j])return false;
-        ++p->detached_bodies;++p->pending_start;
+        ++p->detached_bodies;++p->disposed_instances;
     }
     p->step=11;
     /* Genuine independent project/native pattern-resource qualification;
@@ -72,7 +72,7 @@ bool marvel_stage01_particle_pool_preflight(MarvelStage01ParticlePoolPreflight *
         for(size_t j=0;j<(size_t)pr->project.particlePatternCount;++j)
             if(pr->pattern_source[j].animation_path.size&&pr->pattern_sets[j])++p->bound_pattern_resources;
     }
-    p->pool_live=p->detached_bodies==5&&p->pending_start==5&&p->add_visits==2&&
+    p->pool_live=p->detached_bodies==5&&p->disposed_instances==5&&p->add_visits==2&&
         marvel_particle_runtime_owns_spawnbin(p->owner,key("FX\\SpawnBin"),5,true);
     if(p->pool_live)p->step=12;
     return p->pool_live;

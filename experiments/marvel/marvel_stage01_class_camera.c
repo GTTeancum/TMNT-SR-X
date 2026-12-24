@@ -54,9 +54,14 @@ bool marvel_stage01_class_camera_owns_init(void*u,const MarvelStage01ClassAdmiss
 }
 static bool source_reset(void*u,CameraObject*a,Scene*s)
 {
-    MarvelStage01ClassCamera*c=u;if(!c||!physical(c)||!c->initialized||c->reset_entered||a!=&c->camera||s!=c->scope->proof->room.scene||
+    MarvelStage01ClassCamera*c=u;if(!c||!physical(c)||!c->initialized||a!=&c->camera||s!=c->scope->proof->room.scene||
        !c->scope->reset_active||!a->productResetRunning||a->cutscene||s->cameraInCutscene)return fail(c);
-    c->reset_entered=true;
+    const bool again=c->reset_entered;
+    if(again&&(!c->reset_complete||!c->owns_repeat||a->productResetCount!=1||
+       c->reset_registry_generation==c->scope->registry.generation||
+       !c->owns_repeat(c->repeat_ctx,c->scope,2)))return fail(c);
+    if(!again&&a->productResetCount)return fail(c);
+    c->reset_entered=true;c->reset_complete=false;
     c->scope->camera_runtime=c;c->scope->owns_camera_runtime=scope_camera;c->scope->camera_runtime_visibility=visible;
     /* Fresh source Reset: actual original pose remembered before base
      * GameObject2d.Reset equals source initial pose. No cheat-dependent
@@ -120,7 +125,7 @@ static bool source_reset(void*u,CameraObject*a,Scene*s)
     a->obj.pos=(Vec3){k->x,k->y,0};
     if(!marvel_stage01_source_registry_set_initial_position(&c->scope->registry,&a->obj,a->obj.pos))return fail(c);
     k->destX=k->x;k->destY=k->y;
-    c->reset_complete=true;return true;
+    c->reset_registry_generation=c->scope->registry.generation;c->reset_complete=true;return true;
 }
 bool marvel_stage01_class_camera_init(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
 {
@@ -143,14 +148,27 @@ bool marvel_stage01_class_camera_init(void*u,const MarvelStage01ClassAdmissionPr
 }
 bool marvel_stage01_class_camera_verify_init(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
 {MarvelStage01ClassCamera*c=u;return live(c,p)&&b==&c->camera.obj&&physical(c)&&b->initialized&&c->initialized&&c->base.has_focus;}
+static bool authorize_repeat(void*u,const CameraObject*a,const Scene*s,unsigned visit)
+{
+    MarvelStage01ClassCamera*c=u;
+    return c&&a==&c->camera&&s==c->scope->proof->room.scene&&visit==2&&
+       c->owns_repeat&&c->owns_repeat(c->repeat_ctx,c->scope,visit);
+}
+bool marvel_stage01_class_camera_begin_repeat(MarvelStage01ClassCamera*c,const MarvelStage01ClassLocalScope*s,void*ctx,bool(*owns)(void*,const MarvelStage01ClassLocalScope*,uint64_t))
+{
+    if(!c||s!=c->scope||!physical(c)||!c->reset_complete||!ctx||!owns||c->owns_repeat||
+        c->reset_registry_generation==s->registry.generation||!owns(ctx,s,2))return false;
+    c->repeat_ctx=ctx;c->owns_repeat=owns;
+    return cameraObjectAllowOriginalRepeatReset(&c->camera,s->proof->room.scene,c,authorize_repeat)||fail(c);
+}
 bool marvel_stage01_class_camera_reset(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
 {
     MarvelStage01ClassCamera*c=u;
-    if(!marvel_stage01_class_camera_verify_init(c,p,b)||!b->vt||!b->vt->reset)return fail(c);
+    if(!live(c,p)||b!=&c->camera.obj||!physical(c)||!b->initialized||!c->initialized||!b->vt||!b->vt->reset)return fail(c);
     b->vt->reset(b,p->room.scene);return marvel_stage01_class_camera_verify_reset(c,p,b);
 }
 bool marvel_stage01_class_camera_verify_reset(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
-{MarvelStage01ClassCamera*c=u;return marvel_stage01_class_camera_verify_init(c,p,b)&&c->reset_complete&&!c->failed&&cameraObjectProductResetReady(&c->camera,p->room.scene);}
+{MarvelStage01ClassCamera*c=u;return marvel_stage01_class_camera_verify_init(c,p,b)&&c->reset_complete&&!c->failed&&c->reset_registry_generation==c->scope->registry.generation&&cameraObjectProductResetReady(&c->camera,p->room.scene);}
 bool marvel_stage01_class_camera_read(const MarvelStage01ClassCamera*c,const CameraObject*a,MarvelStage01ClassCameraState*out)
 {
     if(!out||!c||a!=&c->camera||!c->reset_complete||!physical(c)||

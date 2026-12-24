@@ -114,22 +114,14 @@ bool marvel_stage01_enemy_initial_state_entry(MarvelStage01EnemyPostResetOwner*o
     if(i!=1)c->canBeHurt=false; /* exact DamageTaker source setter field */
     MarvelStage01EnemySequenceResetVisit reason=i==0?MARVEL_SEQUENCE_RESET_WAIT_HIDDEN:
        i==1?MARVEL_SEQUENCE_RESET_WAIT_CAMBLOCK:MARVEL_SEQUENCE_RESET_WAIT_VISIBILITY;
-    const MarvelStage01EnemySequenceEntry*q=marvel_stage01_enemy_sequence_member(o->sequences,a);
-    if(!q)return false;
-    /* Source StateSpawnWaiting has a real nullable SpawnSequencePlayer.
-     * Authored rows252/253 reference absent source sequence GUID and
-     * carriers359/365 have genuine empty source lists. A valid native
-     * null-source receipt means no virtual Reset/Start call, not a
-     * fabricated empty sequence. Real Spawner.InitializeSpawning still
-     * executes at the actual hidden-state call below. */
-    if(q->player.present&&(!marvel_stage01_enemy_sequence_reset_reached(o->sequences,a,reason)||
-       !marvel_stage01_enemy_sequence_start_pre_spawn(o->sequences,a)))return false;
+    if(!marvel_stage01_enemy_sequence_reset_reached(o->sequences,a,reason)||
+       !marvel_stage01_enemy_sequence_start_pre_spawn(o->sequences,a))return false;
     return i!=0||!v->spawner||marvel_stage01_live_spawner_initialize_spawning(v->spawner);
 }
 bool marvel_stage01_enemy_post_reset(MarvelStage01EnemyPostResetOwner*o,MarvelStage01SubtypeActor*s)
 {
     MarvelStage01LiveCharacter*a=s?s->actor:NULL;MarvelStage01EnemyPostResetEntry*v=entry(o,a,true);
-    if(!v||v->set_state_complete||!s->init_complete||!marvel_stage01_enemy_initial_state_live(o->registry,o->factory,a,&v->source,&v->spawner,&v->camblock)||
+    if(!v||!a->reset_visits||v->completed_reset_visit>=a->reset_visits||!s->init_complete||!marvel_stage01_enemy_initial_state_live(o->registry,o->factory,a,&v->source,&v->spawner,&v->camblock)||
        v->spawner!=s->source_spawner)return fail(o);
     MarvelStage01EagerEnemyEntry*runtime=NULL;
     for(size_t i=0;i<o->enemies->capacity;++i)if(o->enemies->entries[i].actor==a){runtime=o->enemies->entries+i;break;}
@@ -138,7 +130,7 @@ bool marvel_stage01_enemy_post_reset(MarvelStage01EnemyPostResetOwner*o,MarvelSt
     if(s->type==MARVEL_COOKED_STAGE_BEETLE){
       /* Original Boss.InitState executes independent death FSM.SetState(0)
        * before Enemy.InitState; actual NotDead step0 method returns. */
-      if(!runtime->boss_death_initialized||runtime->boss_death_count!=4||runtime->boss_death_current!=255||
+      if(!runtime->boss_death_initialized||runtime->boss_death_count!=4||(runtime->boss_death_current!=255&&runtime->boss_death_current>=runtime->boss_death_count)||
          strcmp(runtime->boss_death_states[0],"BossDeathStateNotDead"))return fail(o);
       runtime->boss_death_previous=255;runtime->boss_death_current=0;runtime->boss_death_changed=true;
     }
@@ -154,5 +146,5 @@ bool marvel_stage01_enemy_post_reset(MarvelStage01EnemyPostResetOwner*o,MarvelSt
         if(!marvel_stage01_common_actor_set_active(&a->base,false))return fail(o);
         c->obj.keepFromPoolRemoval=true;
     }
-    v->set_state_complete=true;return true;
+    v->completed_reset_visit=a->reset_visits;v->set_state_complete=true;return true;
 }

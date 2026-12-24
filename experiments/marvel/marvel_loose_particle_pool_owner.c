@@ -113,7 +113,8 @@ bool marvel_loose_particle_pool_owns(const MarvelLooseParticlePoolOwner*o){
  if(!o||!o->prepared||o->failed||!o->registered||!o->pool||!o->members||!o->pool_generation||o->native_pool.key!=o->actor_key||
     o->native_pool.count!=(int)o->configured_count||o->native_pool.objects!=o->members||
     !o->source_ops->owns_pool(o->source_ops->ctx,o,&o->native_pool,o->pool_generation,true))return false;
- for(size_t i=0;i<o->configured_count;i++)if(!marvel_loose_particle_pool_owns_member(o,o->pool+i))return false;
+ for(size_t i=0;i<o->configured_count;i++)if(!marvel_loose_particle_pool_owns_member(o,o->pool+i)||
+    (o->pool[i].native.obj.disposed&&!o->pool[i].instances_released))return false;
  return true;
 }
 bool marvel_loose_particle_pool_source_ready(MarvelLooseParticlePoolOwner*o){
@@ -146,9 +147,10 @@ bool marvel_loose_particle_pool_add(MarvelLooseParticlePoolOwner*o,MarvelCookedB
   if(!marvel_particle_fx_native_init(p,&o->actor,&o->actor_ops,true,name,NULL))goto fail;
   progress(o,step+3);
   p->native.obj.disposed=true;
-  if(!o->source_ops->record_disposed_transition(o->source_ops->ctx,o,&p->native.obj))goto fail;
+  if(!o->source_ops->record_disposed_transition(o->source_ops->ctx,o,&p->native.obj)||
+     !marvel_particle_fx_native_dispose_instances(p))goto fail;
   p->native.obj.active=false;progress(o,step+4);
-  if(p->native.systemCount!=1||!p->native.systems[0].marvelStartPending||p->native.systems[0].emitterCount||p->native.systems[0].particleCount)goto fail;
+  if(p->native.systemCount||!p->instances_released||p->instance_incarnation!=1||p->uninit_visits!=1)goto fail;
   o->members[i]=&p->native.obj;progress(o,step+5);
  }
  o->native_pool=(ScenePool){.key=o->actor_key,.objects=o->members,.count=(int)o->configured_count,.sceneObject=-1,.ownsObjects=false};
@@ -178,9 +180,10 @@ bool marvel_loose_particle_pool_reset_admitted(MarvelLooseParticlePoolOwner*o,Ma
  SceneObject*n=&p->native.obj;
  if(n->disposed||!n->startActive||n->index<0||n->index>=s->objectCount||s->objects[n->index]!=n||
     n->initialPos.x!=pos.x||n->initialPos.y!=pos.y||n->initialPos.z!=pos.z||!n->vt||!n->vt->reset)return false;
- progress(o,502);particleFXSetScene(&p->native,s);n->vt->reset(n,s);progress(o,503);
+ progress(o,502);particleFXSetScene(&p->native,s);
+ if(!marvel_particle_fx_native_reset_admitted(p,s))return false;progress(o,503);
  bool ok=n->active&&!n->disposed&&n->pos.x==pos.x&&n->pos.y==pos.y&&n->pos.z==pos.z&&
-    p->native.systemCount==1&&p->native.systems[0].scene==s&&p->native.systems[0].marvelStartPending&&
+    !p->instances_released&&p->native.systemCount==1&&p->native.systems[0].scene==s&&p->native.systems[0].marvelStartPending&&
     !p->native.systems[0].emitterCount&&!p->native.systems[0].particleCount&&o->source_ops->owns_admitted(o->source_ops->ctx,o,p,s);
  if(ok)progress(o,504);return ok;
 }

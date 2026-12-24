@@ -1,0 +1,113 @@
+--- a/source/particles.c
++++ b/source/particles.c
+@@ -854,19 +854,89 @@
+ 	return true;
+ }
+ 
+-bool particleFXBindOriginalSystems(ParticleFX* p,const ParticleLibrary* const libraries[PARTICLEFX_MAX_SYSTEMS],Scene* s)
+-{
+-	if(!p||p->obj.vt!=&pfxVT||p->obj.initialized||p->systemCount||!p->data||!libraries) return false;
++static bool particleFXBindOriginalSystemRows(ParticleFX* p,const ParticleLibrary* const libraries[PARTICLEFX_MAX_SYSTEMS],Scene* s,bool restoring)
++{
++	if(!p||p->obj.vt!=&pfxVT||p->obj.initialized!=restoring||p->systemCount||!p->data||!libraries) return false;
+ 	const LvlParticleFX* data=p->data;
+ 	if(data->definitionCount<1||data->definitionCount>PARTICLEFX_MAX_SYSTEMS) return false;
+ 	const int32_t projects[4]={data->project0,data->project1,data->project2,data->project3};
++	for(int i=0;i<data->definitionCount;++i)
++		if(projects[i]!=0 || !libraries[i] || !libraries[i]->projects) return false;
+ 	for(int i=0;i<data->definitionCount;++i) {
+-		if(projects[i]!=0 || !libraries[i] || !libraries[i]->projects) return false;
+ 		ParticleSystem* sys=&p->systems[p->systemCount++];
+ 		sys->lib=libraries[i];sys->project=libraries[i]->projects;sys->scene=s;
+ 		sys->marvelOriginalLifecycle=true;
+ 	}
+ 	return true;
++}
++
++
++bool particleFXBindOriginalSystems(ParticleFX* p,const ParticleLibrary* const libraries[PARTICLEFX_MAX_SYSTEMS],Scene* s)
++{
++    return particleFXBindOriginalSystemRows(p,libraries,s,false);
++}
++
++bool particleFXRebindOriginalPooledSystems(ParticleFX* p,const ParticleLibrary* const libraries[PARTICLEFX_MAX_SYSTEMS],Scene* s)
++{
++    if(!p||!p->obj.pooled||p->obj.disposed||!s||p->obj.index<0||
++       p->obj.index>=s->objectCount||s->objects[p->obj.index]!=&p->obj) return false;
++    return particleFXBindOriginalSystemRows(p,libraries,s,true);
++}
++
++/* Original ParticleSystemInstance.Uninit(true) -> ParticleSystem.ReleaseSystem.
++ * The pooled source Project/AnimationData remains owned by the source
++ * ContentManager. The actual instance list is cleared, not retained as an
++ * initialized fake pending system or used to overwrite original body identity. */
++bool particleFXDisposeOriginalPooledSystems(ParticleFX* p)
++{
++    if(!p||p->obj.vt!=&pfxVT||!p->obj.initialized||!p->obj.pooled||!p->obj.disposed||
++       !p->data||p->systemCount!=p->data->definitionCount||p->systemCount<1||p->systemCount>PARTICLEFX_MAX_SYSTEMS)return false;
++    for(int i=0;i<p->systemCount;i++){
++        const ParticleSystem*sys=p->systems+i;
++        if(!sys->marvelOriginalLifecycle||!sys->lib||!sys->project||sys->scene)return false;
++    }
++    particleFXFree(p);
++    memset(p->systems,0,sizeof p->systems);
++    memset(p->timeAlive,0,sizeof p->timeAlive);
++    p->systemCount=0;
++    return true;
++}
++
++/* Source GameObject2d.Reset before original ParticleFX recreates empty
++ * instances. Existing stock pfxReset path remains unchanged. Source
++ * Scene/registry/visibility owner performs non-particle class actions. */
++bool particleFXOriginalPooledResetBase(ParticleFX*p,Scene*s)
++{
++    if(!p||p->obj.vt!=&pfxVT||!p->obj.initialized||!p->obj.pooled||
++       p->obj.disposed||!p->data||!s||p->obj.index<0||p->obj.index>=s->objectCount||
++       s->objects[p->obj.index]!=&p->obj)return false;
++    SceneObject*o=&p->obj;
++    o->active=o->startActive;
++    particleFXSetFlipped(p,false);
++    p->link=NULL;p->linkType=0;p->linkAttachmentOffset=(Vec3){0,0,0};
++    o->pos=o->initialPos;
++    sceneInvalidate(s,o);
++    p->canAutoScroll=p->data->startWithAutoScroll;
++    return true;
++}
++bool particleFXOriginalPooledResetInstances(ParticleFX*p,Scene*s)
++{
++    if(!p||p->obj.vt!=&pfxVT||!p->obj.initialized||!p->obj.pooled||
++       p->obj.disposed||!s||!p->data||p->systemCount!=p->data->definitionCount||
++       p->systemCount<1||p->systemCount>PARTICLEFX_MAX_SYSTEMS)return false;
++    for(int i=0;i<p->systemCount;i++){
++        const ParticleSystem*sys=p->systems+i;
++        if(!sys->marvelOriginalLifecycle||!sys->lib||!sys->project||sys->scene!=s)return false;
++    }
++    for(int i=0;i<p->systemCount;i++){
++        ParticleSystem*sys=p->systems+i;
++        sys->angleOffset=(AnglePair){0,0};
++        sys->initialPosition=p->obj.pos;sys->position=p->obj.pos;
++        sys->shouldFinishWhenStopped=p->data->shouldFinishWhenStopped;
++        systemReset(sys);p->timeAlive[i]=0;
++        if(!sys->marvelStartPending||sys->emitterCount||sys->particleCount)return false;
++    }
++    return true;
+ }
+ 
+ bool particleFXInitOriginalCarrier(ParticleFX* p,const LvlParticleFX* data,const LvlObject* obj,
+--- a/source/particles.h
++++ b/source/particles.h
+@@ -111,6 +111,14 @@
+ bool particleFXInitOriginalCarrier(ParticleFX*,const LvlParticleFX*,const LvlObject*,
+     const ParticleLibrary* const libraries[PARTICLEFX_MAX_SYSTEMS],Scene*);
+ bool particleFXCompleteOriginalEagerInit(ParticleFX*);
++/* Source pooled disposal destroys instance list while retaining actual source
++ * Project/AnimationData ownership. Recreate only at actual source Reset,
++ * after admitted GameObject2d base Reset, and use original per-instance Reset. */
++bool particleFXDisposeOriginalPooledSystems(ParticleFX*);
++bool particleFXOriginalPooledResetBase(ParticleFX*,Scene*);
++bool particleFXRebindOriginalPooledSystems(ParticleFX*,const ParticleLibrary* const libraries[PARTICLEFX_MAX_SYSTEMS],Scene*);
++bool particleFXOriginalPooledResetInstances(ParticleFX*,Scene*);
++
+ void particleFXFree(ParticleFX* p);
+ // The HorizontalFlipped setter (its systems follow).
+ void particleFXSetFlipped(ParticleFX* p, bool flipped);

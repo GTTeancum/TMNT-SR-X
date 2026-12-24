@@ -1,5 +1,6 @@
 #include "marvel_level01_class_basic_owner.h"
 #include "marvel_level01_original_basic_shadow_floor.h"
+#include "marvel_stage01_class_local_scope.h"
 #include <string.h>
 static bool fail(MarvelLevel01ClassBasicOwner*o){if(o)o->failed=true;return false;}
 static bool scope(const MarvelLevel01ClassBasicOwner*o,const MarvelStage01ClassAdmissionProof*p)
@@ -92,7 +93,7 @@ static bool actual_shadow_floor(void*u,const Scene*s,const BasicAnim*b,float*out
 static bool actual_source_invalidation(void*u,Scene*s,BasicAnim*b)
 {
     MarvelLevel01ClassBasicEntry*e=u;
-    return e&&b==&e->body&&e->init&&!e->reset&&current(e->owner,e)&&
+    return e&&b==&e->body&&e->init&&e->reset_inflight&&current(e->owner,e)&&
        s==b->scene&&e->owner->common->class_loading&&gContextLoading&&
        b->obj.pos.x==b->obj.initialPos.x&&b->obj.pos.y==b->obj.initialPos.y&&b->obj.pos.z==b->obj.initialPos.z&&
        marvel_stage01_common_runtime_invalidate_game_object(&e->owner->common->common,&b->obj);
@@ -119,23 +120,51 @@ bool marvel_level01_class_basic_init(void*u,const MarvelStage01ClassAdmissionPro
 }
 bool marvel_level01_class_basic_verify_init(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
 {MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=entry(o,b);return scope(o,p)&&current(o,e)&&e->init&&b->initialized&&e->body.marvelVisualBound&&!animatorMarvelMessageFault(&e->body.anim);}
+bool marvel_level01_class_basic_begin_repeat(MarvelLevel01ClassBasicOwner*o,const MarvelStage01ClassLocalScope*s,void*ctx,
+    bool(*owns)(void*,const MarvelStage01ClassLocalScope*,uint64_t))
+{
+    if(!o||!s||!scope(o,o->proof)||s->proof!=o->proof||&s->registry!=o->registry||s->common!=o->common||
+       !ctx||!owns||o->repeat_scope||o->resets!=60||o->inits!=60||o->constructed!=60||
+       o->common->active_scene_stores!=3||!o->common->class_loading||!gContextLoading||!owns(ctx,s,2))return false;
+    for(size_t i=0;i<60;i++){
+        MarvelLevel01ClassBasicEntry*e=o->entries+i;
+        if(!current(o,e)||!e->reset||e->reset_inflight||e->reset_visits!=1||!e->reset_registry_generation||
+           e->reset_registry_generation>=s->registry.generation||e->post_tick)return false;
+    }
+    o->repeat_scope=s;o->repeat_ctx=ctx;o->owns_actual_repeat=owns;o->repeat_registry_generation=s->registry.generation;
+    return true;
+}
+bool marvel_level01_class_basic_finish_repeat(MarvelLevel01ClassBasicOwner*o)
+{
+    if(!o||!scope(o,o->proof)||!o->repeat_scope||!o->owns_actual_repeat(o->repeat_ctx,o->repeat_scope,2)||
+       o->repeat_registry_generation!=o->registry->generation||o->repeat_resets!=60||o->resets!=60||o->inits!=60)return false;
+    for(size_t i=0;i<60;i++){
+        MarvelLevel01ClassBasicEntry*e=o->entries+i;
+        if(!current(o,e)||!e->reset||e->reset_visits!=2||e->reset_registry_generation!=o->repeat_registry_generation)return false;
+    }
+    return true;
+}
 bool marvel_level01_class_basic_reset(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
 {
     MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=entry(o,b);
     if(e)e->reset_stage=1;
-    if(!marvel_level01_class_basic_verify_init(u,p,b)||e->reset||!o->spawn||!o->common->class_loading||!gContextLoading||o->common->active_scene_stores!=2||
+    bool repeating=o&&o->repeat_scope&&o->repeat_registry_generation==o->registry->generation&&o->common->active_scene_stores==3&&
+       o->owns_actual_repeat&&o->owns_actual_repeat(o->repeat_ctx,o->repeat_scope,2);
+    if(!marvel_level01_class_basic_verify_init(u,p,b)||e->reset_inflight||
+       (repeating?(!e->reset||e->reset_visits!=1||e->reset_registry_generation>=o->registry->generation):(e->reset||e->reset_visits||o->common->active_scene_stores!=2))||
+       !o->spawn||!o->common->class_loading||!gContextLoading||
        !o->ops->owns_actual_source_rng(o->ops->ctx,e->body.scene)||!b->vt||!b->vt->reset)return fail(o);
-    e->reset_stage=2;e->event_stage=0;b->vt->reset(b,e->body.scene);e->reset_stage=3;
+    e->reset_stage=2;e->event_stage=0;e->reset_inflight=true;b->vt->reset(b,e->body.scene);e->reset_inflight=false;e->reset_stage=3;
     if(!current(o,e)||!o->ops->owns_actual_source_rng(o->ops->ctx,e->body.scene)||animatorMarvelMessageFault(&e->body.anim)||e->body.marvelVisualFault||e->body.anim.anim!=e->receipt->clip||
        (b->active!=b->startActive)||e->body.anim.visible!=(b->startActive&&e->body.data->startVisible)||
        e->body.obj.pos.x!=e->body.obj.initialPos.x||e->body.obj.pos.y!=e->body.obj.initialPos.y||e->body.obj.pos.z!=e->body.obj.initialPos.z)return fail(o);
-    e->reset_stage=4;e->reset=true;o->resets++;return true;
+    e->reset_stage=4;e->reset=true;e->reset_registry_generation=o->registry->generation;e->reset_visits++;if(repeating)o->repeat_resets++;else o->resets++;return true;
 }
 bool marvel_level01_class_basic_verify_reset(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*b)
-{MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=entry(o,b);return marvel_level01_class_basic_verify_init(u,p,b)&&e->reset&&!e->body.marvelVisualFault&&!animatorMarvelMessageFault(&e->body.anim);}
+{MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=entry(o,b);return marvel_level01_class_basic_verify_init(u,p,b)&&e->reset&&e->reset_registry_generation==o->registry->generation&&!e->body.marvelVisualFault&&!animatorMarvelMessageFault(&e->body.anim);}
 bool marvel_level01_class_basic_owns_visibility(MarvelLevel01ClassBasicOwner*o,const BasicAnim*b)
 {
-    MarvelLevel01ClassBasicEntry*e=b?entry(o,&b->obj):NULL;return e&&current(o,e)&&e->init&&e->reset&&b->obj.initialized&&
+    MarvelLevel01ClassBasicEntry*e=b?entry(o,&b->obj):NULL;return e&&current(o,e)&&e->init&&e->reset&&e->reset_registry_generation==o->registry->generation&&b->obj.initialized&&
       !b->obj.disposed&&b->anim.set==e->native_set&&b->anim.audible==&b->obj.animAudible&&!b->marvelVisualFault;
 }
 bool marvel_level01_class_basic_shadow_posttick(MarvelLevel01ClassBasicOwner*o,const BasicAnim*b)
@@ -145,4 +174,4 @@ bool marvel_level01_class_basic_shadow_posttick(MarvelLevel01ClassBasicOwner*o,c
     e->body.obj.vt->postTick(&e->body.obj,b->scene,0);if(!e->body.marvelShadowCurrent)return fail(o);e->post_tick=true;return true;
 }
 bool marvel_level01_class_basic_owns_draw(void*u,const Scene*s,const BasicAnim*b,const MarvelStage01BasicReceipt*r)
-{MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=b?entry(o,&b->obj):NULL;return current(o,e)&&e->receipt==r&&e->body.scene==s&&e->init&&e->reset&&(!b->obj.active||!b->data->hasShadow||(e->post_tick&&b->marvelShadowCurrent));}
+{MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=b?entry(o,&b->obj):NULL;return current(o,e)&&e->receipt==r&&e->body.scene==s&&e->init&&e->reset&&e->reset_registry_generation==o->registry->generation&&(!b->obj.active||!b->data->hasShadow||(e->post_tick&&b->marvelShadowCurrent));}

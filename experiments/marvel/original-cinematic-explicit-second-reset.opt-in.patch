@@ -1,0 +1,353 @@
+diff -ur a/experiments/marvel/cooked_cutscene_actions_live.c b/experiments/marvel/cooked_cutscene_actions_live.c
+--- a/experiments/marvel/cooked_cutscene_actions_live.c	2026-12-23 23:13:50.591711058 -0500
++++ b/experiments/marvel/cooked_cutscene_actions_live.c	2026-12-23 23:13:50.626782048 -0500
+@@ -208,7 +208,7 @@
+ }
+ bool marvel_ny_cut_program_reset(MarvelNYCutProgram *p,const MarvelNYCutOps *o)
+ {
+-    if(!p||p->failed||!p->initialized||(p->class_reset_only?!reset_ops(o):!valid_ops(o))) return false;
++    if(!p||p->failed||!p->initialized||p->reset_count==(unsigned)-1||(p->class_reset_only?!reset_ops(o):!valid_ops(o))) return false;
+     if(!o->reset_prefix(o->ctx,p->owner)) return fail(p);
+     /* Native Reset action pass precedes the cast pass. Timers are reset by
+      * concrete Start, not by the base Action.Reset. Stop(false) clears the
+@@ -222,6 +222,7 @@
+     p->cursor=0;
+     p->begun=false;
+     p->exhausted=false;
++    ++p->reset_count;
+     return true;
+ }
+ static bool view(const MarvelNYCutOps *o,MarvelStage01Id cast,MarvelNYCutView *v)
+diff -ur a/experiments/marvel/cooked_cutscene_actions_live.h b/experiments/marvel/cooked_cutscene_actions_live.h
+--- a/experiments/marvel/cooked_cutscene_actions_live.h	2026-12-23 23:13:50.591844265 -0500
++++ b/experiments/marvel/cooked_cutscene_actions_live.h	2026-12-23 23:13:50.626126908 -0500
+@@ -30,6 +30,7 @@
+     MarvelCookedVoice *voices;
+     size_t voice_count;
+     size_t cast_count,chapter_count,action_count,cursor;
++    unsigned reset_count; /* actual inner Cutscene.Reset, includes Init */
+     MarvelStage01Id owner; /* native CutscenePlayer that owns these concrete actions */
+     bool stored_wait,waiting,can_send_lock,prepared,initialized,begun,exhausted,failed;
+     bool class_reset_only; /* irreversible explicit source class lifecycle diagnostic */
+diff -ur a/experiments/marvel/cooked_stage01_cinematic_bridge.c b/experiments/marvel/cooked_stage01_cinematic_bridge.c
+--- a/experiments/marvel/cooked_stage01_cinematic_bridge.c	2026-12-23 23:13:50.595115690 -0500
++++ b/experiments/marvel/cooked_stage01_cinematic_bridge.c	2026-12-23 23:13:50.626868485 -0500
+@@ -59,7 +59,7 @@
+ }
+ bool marvel_ny_cut_player_reset(MarvelNYCutPlayerBridge *b)
+ {
+-    if(!valid(b)) return false;
++    if(!valid(b)||b->reset_count==(unsigned)-1) return false;
+     const MarvelNYCutPlayerOps *o=b->outer;
+     const MarvelStage01Id actor=b->program->owner;
+     MarvelNYCutPlayerView v;
+@@ -78,19 +78,20 @@
+     } else if(!o->publish_state(o->ctx,actor,MARVEL_NY_CUT_PLAYER_IDLE,true)||
+               (!(v.authority||v.can_start_without_authority)&&!o->set_failsafe(o->ctx,actor,5.f)))
+         return cut_fail(b);
+-    b->reset_done=true;
++    b->reset_done=true;++b->reset_count;
+     return true;
+ }
+ 
+-bool marvel_ny_cut_player_reset_class_scope(MarvelNYCutPlayerBridge *b)
++static bool class_reset(MarvelNYCutPlayerBridge *b,unsigned before)
+ {
+-    if(!b||b->failed||b->reset_done||!b->program||!b->program->class_reset_only||
+-       !b->program->initialized||b->program->failed||!b->program->owner||!b->inner||!b->outer)return false;
++    if(!b||b->failed||b->reset_done!=(before!=0)||b->reset_count!=before||!b->program||!b->program->class_reset_only||
++       !b->program->initialized||b->program->failed||!b->program->owner||!b->inner||!b->outer||
++       b->program->reset_count!=before+1u||b->program->begun||b->program->exhausted||b->program->waiting||b->program->cursor)return false;
+     const MarvelNYCutPlayerOps*o=b->outer;const MarvelStage01Id actor=b->program->owner;
+     MarvelNYCutPlayerView v;
+     if(!o->view||!o->apply_level_start_spawner_lock||!o->set_failsafe||!o->base_reset||
+        !o->fade_reset||!o->publish_cut_lock_flag||!o->set_time||!o->disable_active_and_start_active||!o->publish_state||
+-       !read_player(b,&v)||v.start_on_reset)return cut_fail(b); /* actual source Stage01 ctor false */
++       !read_player(b,&v)||v.start_on_reset||(before?v.phase!=MARVEL_NY_CUT_PLAYER_IDLE:v.phase!=MARVEL_NY_CUT_PLAYER_UNINITIALIZED))return cut_fail(b); /* actual source Stage01 ctor false */
+     if(!o->apply_level_start_spawner_lock(o->ctx,actor)||!o->set_failsafe(o->ctx,actor,0.f)||
+        !o->base_reset(o->ctx,actor)||!o->fade_reset(o->ctx,actor)||!read_player(b,&v)||
+        !o->publish_cut_lock_flag(o->ctx,actor,v.can_send_lock)||
+@@ -101,8 +102,10 @@
+     }
+     if(!o->publish_state(o->ctx,actor,MARVEL_NY_CUT_PLAYER_IDLE,true)||
+        (!(v.authority||v.can_start_without_authority)&&!o->set_failsafe(o->ctx,actor,5.f)))return cut_fail(b);
+-    b->reset_done=true;return true;
++    b->reset_done=true;++b->reset_count;return true;
+ }
++bool marvel_ny_cut_player_reset_class_scope(MarvelNYCutPlayerBridge*b){return class_reset(b,0);}
++bool marvel_ny_cut_player_reset_class_scope_repeat(MarvelNYCutPlayerBridge*b){return class_reset(b,1);}
+ 
+ static bool tick_inner_player(MarvelNYCutPlayerBridge *b,float dt)
+ {
+diff -ur a/experiments/marvel/cooked_stage01_cinematic_bridge.h b/experiments/marvel/cooked_stage01_cinematic_bridge.h
+--- a/experiments/marvel/cooked_stage01_cinematic_bridge.h	2026-12-23 23:13:50.595797128 -0500
++++ b/experiments/marvel/cooked_stage01_cinematic_bridge.h	2026-12-23 23:13:50.626824641 -0500
+@@ -47,6 +47,7 @@
+     const MarvelNYCutOps *inner;
+     const MarvelNYCutPlayerOps *outer;
+     bool reset_done, failed;
++    unsigned reset_count; /* actual outer source Reset visits */
+     /* Nonzero only for the actual locally scheduled Stage01 in-room actor.
+      * Check the already-read real ActiveScene; never replace its operand
+      * with the selected room ID or route an effect to a different room. */
+@@ -59,6 +60,9 @@
+ /* Exact outer source Reset on irreversible class-reset-only program,
+  * original Stage01 StartOnReset constructor false; no source Start/Tick. */
+ bool marvel_ny_cut_player_reset_class_scope(MarvelNYCutPlayerBridge *);
++/* Explicit actual second Scene.Reset only: same irreversible class owner,
++ * one prior outer Reset, two prior inner resets, no source Start/Tick. */
++bool marvel_ny_cut_player_reset_class_scope_repeat(MarvelNYCutPlayerBridge *);
+ /* Reached original CutscenePlayer.Start, distinct from idle/audio gate. */
+ bool marvel_ny_cut_player_start(MarvelNYCutPlayerBridge *);
+ bool marvel_ny_cut_player_tick(MarvelNYCutPlayerBridge *,float dt);
+diff -ur a/experiments/marvel/marvel_stage01_class_cinematic_batch.c b/experiments/marvel/marvel_stage01_class_cinematic_batch.c
+--- a/experiments/marvel/marvel_stage01_class_cinematic_batch.c	2026-12-23 23:13:50.598720777 -0500
++++ b/experiments/marvel/marvel_stage01_class_cinematic_batch.c	2026-12-23 23:13:50.626938379 -0500
+@@ -158,11 +158,19 @@
+     e->bridge=(MarvelNYCutPlayerBridge){.program=e->program,.inner=&e->inner,.outer=&e->outer};
+     e->initialized=true;return true;
+ }
++static bool repeat_current(const MarvelStage01ClassCinematicBatch*b){
++    return b&&b->repeat_visit&&!b->repeat_complete&&b->owns_repeat_visit&&
++        b->owns_repeat_visit(b->repeat_ctx,b->scope,b->repeat_visit)&&
++        b->scope->entered_loading&&b->scope->common->class_loading&&gContextLoading&&b->scope->reset_active;
++}
+ static bool reset_driver(void*ctx,CutscenePlayer*cp,Scene*s)
+ {
+     MarvelStage01ClassCinematicEntry*e=ctx;
+-    return (operations(e,cp)&&e->initialized&&e->reset_attempted&&s==cp->scene&&
+-        e->owner->scope->reset_active&&marvel_ny_cut_player_reset_class_scope(&e->bridge))||efail(e);
++    if(!operations(e,cp)||!e->initialized||!e->reset_attempted||s!=cp->scene||!e->owner->scope->reset_active)return efail(e);
++    if(e->repeat_attempted)
++        return (repeat_current(e->owner)&&e->reset&&!e->repeat_reset&&cp->authoredResolveCount==1&&cp->authoredResetCount==1&&
++            marvel_ny_cut_player_reset_class_scope_repeat(&e->bridge))||efail(e);
++    return (!e->reset&&!cp->authoredResetCount&&!e->owner->repeat_visit&&marvel_ny_cut_player_reset_class_scope(&e->bridge))||efail(e);
+ }
+ static bool tick(void*ctx,CutscenePlayer*cp,Scene*s,float dt)
+ {
+@@ -216,29 +224,60 @@
+ bool marvel_stage01_class_cinematic_reset(void*ctx,const MarvelStage01ClassAdmissionProof*p,SceneObject*m)
+ {
+     MarvelStage01ClassCinematicBatch*b=ctx;MarvelStage01ClassCinematicEntry*e=entry(b,m);
+-    if(!e||e->reset_attempted||!b->scope->reset_active||!marvel_stage01_class_cinematic_verify_init(ctx,p,m)||
+-       !m->vt||!m->vt->reset)return fail(b);
+-    e->reset_attempted=true;m->vt->reset(m,p->room.scene);
+-    if(cutscenePlayerAuthoredFailed(&e->controller)||!e->bridge.reset_done||e->controller.authoredResetCount!=1)return efail(e);
+-    e->reset=true;++b->reset;return true;
++    if(!e||!b->scope->reset_active||!marvel_stage01_class_cinematic_verify_init(ctx,p,m)||!m->vt||!m->vt->reset)return fail(b);
++    const bool repeat=b->repeat_visit!=0;
++    if(repeat){
++        if(!repeat_current(b)||!e->reset_attempted||!e->reset||e->repeat_attempted||e->controller.authoredResetCount!=1||
++            e->bridge.reset_count!=1||e->program->reset_count!=2)return fail(b);
++        e->repeat_attempted=true;
++    }else{
++        if(e->reset_attempted||e->controller.authoredResetCount||e->bridge.reset_count||e->program->reset_count!=1)return fail(b);
++        e->reset_attempted=true;
++    }
++    m->vt->reset(m,p->room.scene);
++    const unsigned want=repeat?2u:1u;
++    if(cutscenePlayerAuthoredFailed(&e->controller)||!e->bridge.reset_done||e->controller.authoredResolveCount!=1||
++       e->controller.authoredResetCount!=want||e->bridge.reset_count!=want||e->program->reset_count!=want+1u)return efail(e);
++    if(repeat){e->repeat_reset=true;++b->repeat_resets;}else{e->reset=true;++b->reset;}
++    return true;
+ }
+ bool marvel_stage01_class_cinematic_verify_reset(void*ctx,const MarvelStage01ClassAdmissionProof*p,const SceneObject*m)
+ {
+     MarvelStage01ClassCinematicBatch*b=ctx;MarvelStage01ClassCinematicEntry*e=entry(b,m);
++    const unsigned want=b&&b->repeat_visit?2u:1u;
+     return e&&marvel_stage01_class_cinematic_verify_init(ctx,p,m)&&e->reset&&e->bridge.reset_done&&
+-        !e->bridge.failed&&e->controller.authoredResetCount==1;
++        !e->bridge.failed&&e->controller.authoredResetCount==want&&e->bridge.reset_count==want&&e->program->reset_count==want+1u&&
++        (want==2u?e->repeat_attempted&&e->repeat_reset:!e->repeat_attempted&&!e->repeat_reset);
+ }
+ bool marvel_stage01_class_cinematics_verify(const MarvelStage01ClassCinematicBatch*b)
+ {
+-    if(!live(b)||b->constructed!=b->expected||b->initialized!=b->expected||b->reset!=b->expected)return false;
++    if(!live(b)||b->constructed!=b->expected||b->initialized!=b->expected||b->reset!=b->expected||
++       (b->repeat_visit?b->repeat_resets!=b->expected:b->repeat_resets!=0))return false;
+     for(size_t i=0;i<30;++i){
+         const MarvelStage01ClassCinematicEntry*e=b->entries+i;
+         if(b->include_emitted[e->emitted]){
+             if(!marvel_stage01_class_cinematic_verify_reset((void*)b,b->scope->proof,&e->controller.proxy.obj))return false;
+-        }else if(e->constructed||e->member||e->initialized||e->reset||e->program->initialized||e->program->owner)return false;
++        }else if(e->constructed||e->member||e->initialized||e->reset||e->repeat_attempted||e->repeat_reset||e->program->initialized||e->program->owner)return false;
+     }
+     return true;
+ }
++bool marvel_stage01_class_cinematics_begin_repeat(MarvelStage01ClassCinematicBatch*b,uint64_t visit,void*ctx,bool(*owns)(void*,const MarvelStage01ClassLocalScope*,uint64_t))
++{
++    if(!b||b->repeat_visit||!visit||!ctx||!owns||!marvel_stage01_class_cinematics_verify(b)||
++       !owns(ctx,b->scope,visit)||!b->scope->entered_loading||!b->scope->common->class_loading||!gContextLoading||
++       !b->scope->reset_active)return fail(b);
++    for(size_t i=0;i<b->count;i++){
++        const MarvelStage01ClassCinematicEntry*e=b->entries+i;
++        if(b->include_emitted[e->emitted]&&(e->controller.state!=MARVEL_NY_CUT_PLAYER_IDLE||e->controller.running||e->controller.lockOwner||
++            e->program->begun||e->program->waiting||e->program->exhausted||e->program->cursor))return fail(b);
++    }
++    b->repeat_visit=visit;b->repeat_ctx=ctx;b->owns_repeat_visit=owns;return true;
++}
++bool marvel_stage01_class_cinematics_finish_repeat(MarvelStage01ClassCinematicBatch*b)
++{
++    if(!repeat_current(b)||!marvel_stage01_class_cinematics_verify(b))return fail(b);
++    b->repeat_complete=true;return true;
++}
+ 
+ bool marvel_stage01_class_cinematic_set_active(MarvelStage01ClassCinematicBatch*b,SceneObject*m,bool value)
+ {
+diff -ur a/experiments/marvel/marvel_stage01_class_cinematic_batch.h b/experiments/marvel/marvel_stage01_class_cinematic_batch.h
+--- a/experiments/marvel/marvel_stage01_class_cinematic_batch.h	2026-12-23 23:13:50.598888085 -0500
++++ b/experiments/marvel/marvel_stage01_class_cinematic_batch.h	2026-12-23 23:13:50.626902285 -0500
+@@ -18,6 +18,7 @@
+     MarvelNYCutPlayerOps outer;
+     MarvelNYCutPlayerBridge bridge;
+     bool constructed,init_attempted,initialized,has_focus,reset_attempted,reset,retired,failed;
++    bool repeat_attempted,repeat_reset;
+ } MarvelStage01ClassCinematicEntry;
+ typedef struct MarvelStage01ClassCinematicOps {
+     void *ctx;
+@@ -43,7 +44,11 @@
+     CutsceneLibrary library;
+     bool include_emitted[412];
+     MarvelStage01ClassCinematicEntry entries[MARVEL_STAGE01_CLASS_CINEMATICS];
+-    size_t count,expected,constructed,initialized,reset;
++    size_t count,expected,constructed,initialized,reset,repeat_resets;
++    uint64_t repeat_visit;
++    void *repeat_ctx;
++    bool (*owns_repeat_visit)(void*,const MarvelStage01ClassLocalScope*,uint64_t);
++    bool repeat_complete;
+     bool explicit_subset;
+     bool prepared,failed;
+ };
+@@ -67,6 +72,10 @@
+ bool marvel_stage01_class_cinematic_reset(void *,const MarvelStage01ClassAdmissionProof *,SceneObject *);
+ bool marvel_stage01_class_cinematic_verify_reset(void *,const MarvelStage01ClassAdmissionProof *,const SceneObject *);
+ bool marvel_stage01_class_cinematics_verify(const MarvelStage01ClassCinematicBatch *);
++/* Exact actual second Scene.Reset, caller proves source repeat visit and
++ * genuine source class scope. Does not reinitialize or Start/Tick. */
++bool marvel_stage01_class_cinematics_begin_repeat(MarvelStage01ClassCinematicBatch*,uint64_t,void*,bool(*)(void*,const MarvelStage01ClassLocalScope*,uint64_t));
++bool marvel_stage01_class_cinematics_finish_repeat(MarvelStage01ClassCinematicBatch*);
+ /* Source CutscenePlayer inherits GameObject2d.set_Active #9421: invalidate
+  * actual ActiveScene then write raw flag. Source ProcessMessage #19780
+  * calls base then only message11 sets Active; direct message35 genuine
+diff -ur a/experiments/marvel/marvel_stage01_class_cinematic_runtime.c b/experiments/marvel/marvel_stage01_class_cinematic_runtime.c
+--- a/experiments/marvel/marvel_stage01_class_cinematic_runtime.c	2026-12-23 23:13:50.601992317 -0500
++++ b/experiments/marvel/marvel_stage01_class_cinematic_runtime.c	2026-12-23 23:13:50.627010385 -0500
+@@ -365,6 +365,8 @@
+     REQUIRE(b->scope==r->scope&&b->writer==&r->assets->writer&&b->programs==r->assets->programs&&b->ops==&r->ops,3);
+     REQUIRE(context_owned(r,&actual),4);
+     REQUIRE(marvel_stage01_class_cinematics_verify(b),5);
++    REQUIRE(!b->repeat_visit||b->repeat_complete,8);
++    v.source_reset_visits=b->repeat_visit?2u:1u;
+     REQUIRE(r->hooks&&r->players&&r->hooks->owns_actual_empty_players,6);
+     REQUIRE(r->hooks->owns_actual_empty_players(r->hooks->ctx,r->players),7);
+     for(size_t i=0;i<30;++i){
+@@ -385,7 +387,8 @@
+         REQUIRE(class_idle_program(e),13);
+         REQUIRE(s->cast_count==p->cast_count&&s->cast_capacity==p->cast_count,14);
+         REQUIRE(s->casts==r->casts+e->source->cutscene.firstCast,15);
+-        REQUIRE(e->controller.authoredResolveCount==1&&e->controller.authoredResetCount==1,16);
++        REQUIRE(e->controller.authoredResolveCount==1&&e->controller.authoredResetCount==v.source_reset_visits&&
++                e->bridge.reset_count==v.source_reset_visits&&p->reset_count==v.source_reset_visits+1u,16);
+         ++v.controllers;
+         if(e->controller.sourceCanStartWithoutAuthority)++v.allowed_start;
+         const MarvelStage01TypedActor*controller=r->assets->catalog->objects+e->source->source.actor_ordinal;
+diff -ur a/experiments/marvel/marvel_stage01_class_cinematic_runtime.h b/experiments/marvel/marvel_stage01_class_cinematic_runtime.h
+--- a/experiments/marvel/marvel_stage01_class_cinematic_runtime.h	2026-12-23 23:13:50.602330116 -0500
++++ b/experiments/marvel/marvel_stage01_class_cinematic_runtime.h	2026-12-23 23:13:50.626966040 -0500
+@@ -57,6 +57,7 @@
+     size_t first_spawn_action;
+     Vec3 marker_position;
+     bool exact_source_complete;
++    unsigned source_reset_visits; /* 1 first or 2 actual repeated */
+     /* A failed audit publishes ONLY partial diagnostic counts and exact
+      * first reached test, never an accepted complete source receipt. */
+     uint32_t failed_check,controller_index,source_controller,local_cast,cast_kind,cast_named_occurrences;
+diff -ur a/experiments/marvel/marvel_stage01_product_cinematic_owner.c b/experiments/marvel/marvel_stage01_product_cinematic_owner.c
+--- a/experiments/marvel/marvel_stage01_product_cinematic_owner.c	2026-12-23 23:13:50.604826950 -0500
++++ b/experiments/marvel/marvel_stage01_product_cinematic_owner.c	2026-12-23 23:13:50.627122601 -0500
+@@ -31,10 +31,13 @@
+ }
+ static bool write_step(void *ctx,MarvelStage01Id id,bool v)
+ {MarvelStage01ProductCinematicActor *a=actor(ctx,id);if(!a)return fail(ctx);a->step_playing=v;return true;}
++static bool repeat_current(const MarvelStage01ProductCinematicOwner*o){return live(o)&&o->repeat_visit&&!o->repeat_complete&&o->owns_repeat_visit&&o->owns_repeat_visit(o->repeat_ctx,o->room,o->repeat_visit);}
+ static bool base_reset(void *ctx,MarvelStage01Id id,CutscenePlayer *cp)
+ {
+     MarvelStage01ProductCinematicOwner *o=ctx;MarvelStage01ProductCinematicActor *a=actor(o,id);
+-    if(!a||cp!=a->driver.controller||a->original_base_reset)return fail(o);
++    if(!a||cp!=a->driver.controller||cp->authoredResolveCount!=1||cp->authoredResetCount!=a->source_base_reset_count||
++       a->driver.player.reset_count!=a->source_base_reset_count||a->driver.program->reset_count!=a->source_base_reset_count+1u||
++       (a->source_base_reset_count==0?(o->repeat_visit!=0||a->original_base_reset):(a->source_base_reset_count!=1||!a->original_base_reset||!repeat_current(o))))return fail(o);
+     const MarvelStage01TypedCatalog *catalog=o->room->plan->catalog;SceneObject *b=&cp->proxy.obj;
+     bool visibility_group=false;
+     for(size_t i=0;i<catalog->group_count;++i) {
+@@ -56,7 +59,7 @@
+     sceneInvalidate(o->room->scene,b);
+     bool invalid=false;for(int i=0;i<o->room->scene->invalidatedCount;++i)if(o->room->scene->invalidated[i]==b)invalid=true;
+     if(!invalid)return fail(o);
+-    a->original_base_reset=true;return true;
++    a->original_base_reset=true;++a->source_base_reset_count;return true;
+ }
+ static bool base_tick(void *ctx,MarvelStage01Id id,CutscenePlayer *cp,float dt)
+ {
+@@ -189,16 +192,29 @@
+ {
+     if(!live(o)||!o->bound||o->count!=o->writer->count||o->cast_owner->failed||o->bus->failed||o->camera->failed)return false;
+     if(o->source_initialized!=(reset_ready?o->count:0))return false;
++    const unsigned want=reset_ready?(o->repeat_visit?2u:1u):0u;
+     if(reset_ready&&(!marvel_stage01_cinematic_bus_ready(o->bus)||!marvel_stage01_native_camera_effects_ready(o->camera)))return false;
+     for(size_t i=0;i<o->count;++i) {
+         const MarvelStage01ProductCinematicActor *a=o->actors+i;
+         if(a->retired||a->effects.failed||a->casts.failed||
+             a->source_init_attempted!=reset_ready||
+             (reset_ready?(!marvel_stage01_native_room_cinematic_matches(&a->driver,a->driver.controller,o->room->scene)||
+-                a->driver.controller->authoredResolveCount!=1||a->driver.controller->authoredResetCount!=1):
++                a->driver.controller->authoredResolveCount!=1||a->driver.controller->authoredResetCount!=want):
+                 !marvel_stage01_native_room_cinematic_prepared_matches(&a->driver,a->driver.controller,o->room->scene))||
+             a->driver.resolved!=reset_ready||a->driver.program->initialized!=reset_ready||
+-            a->driver.player.reset_done!=reset_ready||a->original_base_reset!=reset_ready)return false;
++            a->driver.player.reset_done!=reset_ready||a->original_base_reset!=reset_ready||a->source_base_reset_count!=want||
++            a->driver.player.reset_count!=want||a->driver.program->reset_count!=(reset_ready?want+1u:0u))return false;
+     }
+     return true;
+ }
++
++bool marvel_stage01_product_cinematics_begin_repeat(MarvelStage01ProductCinematicOwner*o,uint64_t visit,void*ctx,bool(*owns)(void*,const MarvelStage01RoomOwner*,uint64_t)){
++    if(!live(o)||!visit||!ctx||!owns||o->repeat_visit||!marvel_stage01_product_cinematics_verify(o,true)||!owns(ctx,o->room,visit))return fail(o);
++    for(size_t i=0;i<o->count;i++){const MarvelStage01ProductCinematicActor*a=o->actors+i;const CutscenePlayer*cp=a->driver.controller;
++        if(cp->state!=MARVEL_NY_CUT_PLAYER_IDLE||cp->running||cp->lockOwner||a->driver.program->begun||a->driver.program->waiting||a->driver.program->exhausted||a->driver.program->cursor)return fail(o);}
++    o->repeat_visit=visit;o->repeat_ctx=ctx;o->owns_repeat_visit=owns;return true;
++}
++bool marvel_stage01_product_cinematics_finish_repeat(MarvelStage01ProductCinematicOwner*o){
++    if(!repeat_current(o)||!marvel_stage01_product_cinematics_verify(o,true))return fail(o);
++    o->repeat_complete=true;return true;
++}
+diff -ur a/experiments/marvel/marvel_stage01_product_cinematic_owner.h b/experiments/marvel/marvel_stage01_product_cinematic_owner.h
+--- a/experiments/marvel/marvel_stage01_product_cinematic_owner.h	2026-12-23 23:13:50.605112483 -0500
++++ b/experiments/marvel/marvel_stage01_product_cinematic_owner.h	2026-12-23 23:13:50.627043444 -0500
+@@ -13,6 +13,7 @@
+     MarvelNYCutPlayerOps outer;
+     bool has_focus,activation_by_visibility,step_playing,force_sync,source_init_attempted;
+     bool original_base_reset,retired;
++    unsigned source_base_reset_count;
+     /* Actual non-animated GameObject2d source constructor state retained
+      * here; source hit-event dictionary initially empty. Real other source
+      * producers must register their effects before Tick, never infer hits. */
+@@ -65,7 +66,10 @@
+     MarvelStage01IntroNativeCastRecord *cast_records;size_t cast_capacity;
+     size_t native_vo_total;
+     uint64_t *cast_serial;
+-    bool bound,failed;
++    uint64_t repeat_visit;
++    void *repeat_ctx;
++    bool (*owns_repeat_visit)(void*,const MarvelStage01RoomOwner*,uint64_t);
++    bool repeat_complete,bound,failed;
+ } MarvelStage01ProductCinematicOwner;
+ /* Called Mission prepare_typed_actors at actual factory join completion.
+  * No original Resolve/Reset/Tick; per-source Init visits remain with Mission. */
+@@ -73,4 +77,6 @@
+ /* Actual original source GameObjectLayer.Init forward CP occurrence. */
+ bool marvel_stage01_product_cinematics_init_actor(MarvelStage01ProductCinematicOwner *,MarvelStage01Id);
+ bool marvel_stage01_product_cinematics_verify(const MarvelStage01ProductCinematicOwner *,bool reset_ready);
++bool marvel_stage01_product_cinematics_begin_repeat(MarvelStage01ProductCinematicOwner*,uint64_t,void*,bool(*)(void*,const MarvelStage01RoomOwner*,uint64_t));
++bool marvel_stage01_product_cinematics_finish_repeat(MarvelStage01ProductCinematicOwner*);
+ #endif

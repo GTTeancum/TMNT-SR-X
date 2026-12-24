@@ -33,6 +33,9 @@ typedef struct {
     const LvlObject*row;size_t emitted;
     MarvelSceneIdentity member;
     const MarvelStage01NativeSceneRole*waypoints;
+    uint64_t reset_registry_generation;
+    void* repeat_ctx;
+    bool (*owns_repeat)(void*,const MarvelStage01ClassLocalScope*,uint64_t);
     bool prepared,failed,constructed,initialized,reset_entered,reset_complete;
 } MarvelStage01ClassCamera;
 bool marvel_stage01_class_camera_prepare(MarvelStage01ClassCamera*,MarvelStage01ClassLocalScope*,MarvelStage01ClassCamBlocks*,const MarvelStage01ClassCameraOps*);
@@ -41,6 +44,7 @@ bool marvel_stage01_class_camera_owns_shell(void*,const MarvelStage01ClassAdmiss
 bool marvel_stage01_class_camera_owns_init(void*,const MarvelStage01ClassAdmissionProof*,const SceneObject*);
 bool marvel_stage01_class_camera_init(void*,const MarvelStage01ClassAdmissionProof*,SceneObject*);
 bool marvel_stage01_class_camera_verify_init(void*,const MarvelStage01ClassAdmissionProof*,const SceneObject*);
+bool marvel_stage01_class_camera_begin_repeat(MarvelStage01ClassCamera*,const MarvelStage01ClassLocalScope*,void*,bool(*)(void*,const MarvelStage01ClassLocalScope*,uint64_t));
 bool marvel_stage01_class_camera_reset(void*,const MarvelStage01ClassAdmissionProof*,SceneObject*);
 bool marvel_stage01_class_camera_verify_reset(void*,const MarvelStage01ClassAdmissionProof*,const SceneObject*);
 bool marvel_stage01_class_camera_read(const MarvelStage01ClassCamera*,const CameraObject*,MarvelStage01ClassCameraState*);

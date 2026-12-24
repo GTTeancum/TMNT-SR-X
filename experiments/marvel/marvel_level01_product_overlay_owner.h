@@ -26,6 +26,7 @@ typedef struct {
 typedef struct {
     MarvelStage01RoomOwner *room;
     MarvelStage01SourceRegistry *registry;
+    const struct MarvelStage01ClassLocalScope *class_scope;
     uint64_t registry_generation;size_t registry_visits;
     MarvelLevel01ProductOverlayOps ops;
     MarvelLevel01ProductOverlay items[2]; /* native background,foreground; source inserted order inverse */
@@ -33,6 +34,9 @@ typedef struct {
     bool prepared;
 } MarvelLevel01ProductOverlayOwner;
 bool marvel_level01_product_overlay_prepare(MarvelLevel01ProductOverlayOwner*,MarvelStage01RoomOwner*,MarvelLevel01ProductOverlayOps);
+/* Explicit actual class-local source Playfield/Layer proof only. Not
+ * a product publication or a synthetic Room phase transition. */
+bool marvel_level01_class_overlay_prepare(MarvelLevel01ProductOverlayOwner*,const struct MarvelStage01ClassLocalScope*,MarvelLevel01ProductOverlayOps);
 bool marvel_level01_product_overlay_insert(MarvelLevel01ProductOverlayOwner*,bool background,uint64_t actual_source_allocation);
 bool marvel_level01_product_overlay_bind_registry(MarvelLevel01ProductOverlayOwner*,MarvelStage01SourceRegistry*);
 bool marvel_level01_product_overlay_clear_registry(void*,const MarvelStage01SourceRegistry*,uint64_t);

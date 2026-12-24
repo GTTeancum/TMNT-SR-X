@@ -10,6 +10,7 @@ typedef struct {
     MarvelStage01LiveSpawner*spawner;
     SceneObject*camblock;
     float roam_idle_timer;
+    uint64_t completed_reset_visit;
     bool set_state_complete;
 } MarvelStage01EnemyPostResetEntry;
 typedef struct {

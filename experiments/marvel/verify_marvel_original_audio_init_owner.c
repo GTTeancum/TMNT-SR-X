@@ -34,6 +34,8 @@ static bool global(void*u,const MarvelOriginalAudioInitOwner*o,const MarvelOrigi
 }
 static bool state(void*u,const MarvelOriginalAudioInitOwner*o,const MarvelOriginalAudioSourceInstance*x,uint32_t*out)
 {(void)u;(void)o;(void)x;(void)out;return false; /* no actual source play in fixture */}
+static bool context_visit(void*u,const MarvelOriginalAudioInitOwner*o,uint64_t visit)
+{return ((InitFixture*)u)->owner==o&&visit>=1&&visit<=3;}
 int main(int argc,char**argv)
 {
     assert(argc==17);root=argv[1];MarvelCookedBytes maud=load(argv[2]),settings=load(argv[3]),mvca=load(argv[4]),mly=load(argv[5]),mcv=load(argv[6]);
@@ -53,6 +55,8 @@ int main(int argc,char**argv)
        .owns_actual_endpoint=actual_endpoint,.owns_actual_global_write=global,.read_actual_playback_state=state};
     assert(marvel_original_audio_init_prepare(&owner,&descriptions,&frontend,f.engine,instances,2790,&ops));
     int32_t logo=-2;bool initialized=true,active=false;
+    MarvelOriginalAudioContextSoundProperties sound={.audio=&owner,.ctx=&f,.owns_actual_visit=context_visit};
+    assert(marvel_original_audio_context_sound_properties_tick(&sound,1)&&!sound.initialized_sound_properties&&!sound.inspected&&!sound.writes);
     assert(marvel_original_audio_init_read_manager(&owner,&initialized,&active)&&!initialized&&active&&
        marvel_original_audio_init_find_current_sfx(&owner,"LogoScreen/DotemuLogoSFX",&logo)&&logo==-1&&
        !marvel_original_audio_init_prefix_endpoint(&owner));
@@ -61,6 +65,8 @@ int main(int argc,char**argv)
     assert(marvel_original_audio_init_read_manager(&owner,&initialized,&active)&&initialized&&active&&
        marvel_original_audio_init_find_current_sfx(&owner,"LogoScreen/DotemuLogoSFX",&logo)&&logo==2&&
        marvel_original_audio_init_prefix_endpoint(&owner));
+    assert(marvel_original_audio_context_sound_properties_tick(&sound,2)&&sound.initialized_sound_properties&&sound.inspected==2746&&!sound.writes&&
+       marvel_original_audio_context_sound_properties_tick(&sound,3)&&sound.inspected==2746&&!sound.writes);
     assert(marvel_original_audio_init_write_game_active(&owner,false)&&
        marvel_original_audio_init_read_manager(&owner,&initialized,&active)&&initialized&&!active&&
        marvel_original_audio_init_write_game_active(&owner,true));

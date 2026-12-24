@@ -15,7 +15,7 @@ typedef struct {
     int32_t parameter_slot;
     uint32_t state; /* actual native logical source instance state */
     float cooldown_timer;
-    bool initialized,settings_written,is_music,is_vo,is_loop,physical_requested,play_called_this_update;
+    bool initialized,settings_written,is_music,is_vo,is_loop,physical_requested,play_called_this_update,paused_on_start;
 } MarvelOriginalAudioSourceInstance;
 typedef struct {
     MarvelOriginalAudioSourceParameter source;
@@ -92,5 +92,16 @@ bool marvel_original_audio_init_note_loop_play(MarvelOriginalAudioInitOwner*,siz
  * Scope caller must own actual event/Message25/OnPlay occurrence. */
 bool marvel_original_audio_init_read_frontend_playback(void*,const MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioSourceInstance*,uint32_t*);
 bool marvel_original_audio_init_mark_frontend_event(MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioEvent*);
+/* Derived original GameContextManager.InitializeSoundProperties after
+ * base Tick and actual MultiDash Tick. Exact String.Contains ordinal
+ * VOBubble, same existing SFX instances, no invented physical playback. */
+typedef struct {
+    MarvelOriginalAudioInitOwner *audio;
+    void *ctx;
+    bool (*owns_actual_visit)(void*,const MarvelOriginalAudioInitOwner*,uint64_t);
+    uint64_t actual_visit;size_t inspected,writes;
+    bool initialized_sound_properties;
+} MarvelOriginalAudioContextSoundProperties;
+bool marvel_original_audio_context_sound_properties_tick(MarvelOriginalAudioContextSoundProperties*,uint64_t);
 bool marvel_original_audio_init_global(MarvelOriginalAudioInitOwner*,MarvelCookedBytes,float);
 #endif

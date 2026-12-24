@@ -6,6 +6,7 @@ typedef struct {
     FlashAnim hurt_flash;uint8_t colors[20][4];
     SceneObject*post_death_fx;SceneObject*spawner;
     unsigned change_state_visits;
+    uint64_t reset_visits,post_reset_visit;
     bool initialized,reset,post_reset;
 } MarvelStage01BreakableEagerEntry;
 typedef struct {

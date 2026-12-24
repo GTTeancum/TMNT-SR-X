@@ -41,7 +41,10 @@ typedef struct {
     size_t count,remaining_original_rows,physical_refreshes,invalidated_count;
     void *collision_owner;
     bool (*record_actual_texture_invalidation)(void*,const MarvelStage01ClassLocalScope*,size_t);
-    bool begun,completed,unified_collision_cache;
+    bool begun,completed,unified_collision_cache,repeating;
+    uint64_t repeat_generation;
+    void *repeat_ctx;
+    bool (*owns_actual_repeat)(void*,const MarvelStage01ClassLocalScope*,uint64_t);
 } MarvelLevel01TextureResetOwner;
 /* Original TextureGameObject has no Init override. Base GameObject2d.Init
  * -> ParisObject.Init -> source virtual AddMessageLinks -> exact literal
@@ -54,6 +57,12 @@ bool marvel_level01_texture_init_finish(MarvelLevel01TextureResetOwner*,MarvelSt
 bool marvel_level01_texture_reset_begin(MarvelLevel01TextureResetOwner*,const MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,void*,bool(*)(void*,const MarvelStage01ClassLocalScope*,size_t));
 bool marvel_level01_texture_reset_before_physical(MarvelLevel01TextureResetOwner*,MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,const MarvelStage01ClassAdmissionProof*,SceneObject*);
 bool marvel_level01_texture_reset_finish(MarvelLevel01TextureResetOwner*,MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,const MarvelStage01ClassAdmissionProof*);
+/* The genuine repeated source layer driver already refreshes each
+ * actual Texture source registry row. This consumes the exact same five
+ * logical/native carrier leases, no second SetScene or Init. */
+bool marvel_level01_texture_repeat_begin(MarvelLevel01TextureResetOwner*,const MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,void*,bool(*)(void*,const MarvelStage01ClassLocalScope*,uint64_t));
+bool marvel_level01_texture_repeat_one(MarvelLevel01TextureResetOwner*,MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,size_t);
+bool marvel_level01_texture_repeat_finish(MarvelLevel01TextureResetOwner*,const MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,size_t actual_physical_repeats);
 bool marvel_level01_texture_reset_owns(const MarvelLevel01TextureResetOwner*,const MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,size_t);
 typedef struct {
     size_t source_ordinal,stage_sprite;

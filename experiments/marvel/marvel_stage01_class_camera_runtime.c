@@ -34,9 +34,9 @@ static bool allow_start(void*u,SceneObject*o,MarvelSceneIdentity member){
   * source controller setter. Permission must never Start gameplay here. */
  const MarvelStage01TypedCatalog*c=r->scope->proof->plan.catalog;
  if(c->object_count!=417||row->source!=c->objects+74||!marvel_cooked_string_equals(row->source->common.name,"IntroCutscene")||
-  r->starting_permission_visits)return fail(r);
+  r->starting_permission_visits!=r->camera.camera.productResetCount)return fail(r);
  CutscenePlayer*cp=(CutscenePlayer*)o;
- if(cp->scene!=r->scope->proof->room.scene||!cp->authoredDriver||cp->authoredResolveCount!=1||cp->authoredResetCount!=1||cutscenePlayerAuthoredFailed(cp)||cutscenePlayerIsPlaying(cp)||
+ if(cp->scene!=r->scope->proof->room.scene||!cp->authoredDriver||cp->authoredResolveCount!=1||cp->authoredResetCount!=r->camera.camera.productResetCount+1||cutscenePlayerAuthoredFailed(cp)||cutscenePlayerIsPlaying(cp)||
   !r->hooks->allow_start_without_authority(r->hooks->ctx,o,member)||cutscenePlayerIsPlaying(cp)||cutscenePlayerAuthoredFailed(cp))return fail(r);
  ++r->starting_permission_visits;return true;
 }
@@ -84,16 +84,35 @@ bool marvel_stage01_class_camera_runtime_verify_init(void*u,const MarvelStage01C
 }
 bool marvel_stage01_class_camera_runtime_reset(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*o){
  MarvelStage01ClassCameraRuntime*r=u;
- if(!marvel_stage01_class_camera_runtime_verify_init(r,p,o)||r->reset||r->targets.prepared||
-  !marvel_stage01_class_camera_reset(&r->camera,p,o)||!r->base.reset_done||r->starting_permission_visits!=1||
-  !marvel_class_camera_targets_prepare(&r->targets,r->scope,&r->target_ops,r->target_rows,r->target_capacity)||r->targets.count)return fail(r);
+ if(!marvel_stage01_class_camera_runtime_verify_init(r,p,o))return fail(r);
+ /* Original Scene.Reset removed old non-saveable pooled actors first.
+  * This no-participant scope requires their actual RemoveTarget visits
+  * completed; do not discard surviving source targets to fake readiness. */
+ bool again=r->reset;
+ uint64_t prior=r->camera.camera.productResetCount;
+ if(again){
+  if(!prior||!r->targets.prepared||r->targets.failed||r->targets.count||
+     r->targets.reset_generation!=r->camera.state.reset_generation||r->base.reset_visits!=prior||
+     r->starting_permission_visits!=prior)return fail(r);
+ }else if(prior||r->targets.prepared)return fail(r);
+ if(!marvel_stage01_class_camera_reset(&r->camera,p,o)||!r->base.reset_done||
+    r->base.reset_visits!=prior+1||r->starting_permission_visits!=prior+1||
+    r->camera.camera.productResetCount!=prior+1)return fail(r);
+ if(again){
+  /* Same real source target list, cleared by original GameCamera2d.Reset.
+   * Rebind exact actual current Reset incarnation; retain historical visits
+   * and existing storage. No second Target array or stale prior authority. */
+  for(size_t i=0;i<r->targets.capacity;i++)if(r->targets.targets[i].body||r->targets.targets[i].member||
+      r->targets.targets[i].allocation||r->targets.targets[i].incarnation)return fail(r);
+  r->targets.reset_generation=r->camera.state.reset_generation;
+ }else if(!marvel_class_camera_targets_prepare(&r->targets,r->scope,&r->target_ops,r->target_rows,r->target_capacity)||r->targets.count)return fail(r);
  r->reset=true;return marvel_stage01_class_camera_runtime_verify_reset(r,p,o)||fail(r);
 }
 bool marvel_stage01_class_camera_runtime_verify_reset(void*u,const MarvelStage01ClassAdmissionProof*p,const SceneObject*o){
  MarvelStage01ClassCameraRuntime*r=u;MarvelStage01ClassCameraFaderReceipt f;
- return marvel_stage01_class_camera_runtime_verify_init(r,p,o)&&r->reset&&r->starting_permission_visits==1&&r->targets.prepared&&!r->targets.failed&&
+ return marvel_stage01_class_camera_runtime_verify_init(r,p,o)&&r->reset&&r->base.reset_visits==r->camera.camera.productResetCount&&r->starting_permission_visits==r->base.reset_visits&&r->targets.prepared&&!r->targets.failed&&
   marvel_stage01_class_camera_verify_reset(&r->camera,p,o)&&
-  marvel_stage01_class_camera_base_read_fader(&r->base,p->room.scene,&f)&&f.intensity==1.f&&f.state==FADER_FADED_OUT&&
+  marvel_stage01_class_camera_base_read_fader(&r->base,p->room.scene,&f)&&f.intensity==(r->base.reset_visits==1?1.f:0.f)&&f.state==(r->base.reset_visits==1?FADER_FADED_OUT:FADER_FADED_IN)&&
   r->targets.camera==&r->camera.camera&&r->targets.reset_generation==r->camera.state.reset_generation;
 }
 const MarvelClassHeroActualCameraOps *marvel_stage01_class_camera_runtime_hero_ops(MarvelStage01ClassCameraRuntime*r){

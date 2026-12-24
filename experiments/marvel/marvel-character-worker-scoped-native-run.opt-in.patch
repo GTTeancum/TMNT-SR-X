@@ -1,0 +1,59 @@
+diff -ur a/experiments/marvel/marvel_stage01_source_preload_worker.c b/experiments/marvel/marvel_stage01_source_preload_worker.c
+--- a/experiments/marvel/marvel_stage01_source_preload_worker.c	2026-12-23 23:16:01.745076675 -0500
++++ b/experiments/marvel/marvel_stage01_source_preload_worker.c	2026-12-23 23:16:01.773518072 -0500
+@@ -96,7 +96,7 @@
+ }
+ bool marvel_source_preload_start(MarvelSourcePreloadOwner*o)
+ {
+-    if(!live(o)||o->starting||o->started||SDL_AtomicGet(&o->bits)||
++    if(!live(o)||o->starting||o->started||o->character_scope||SDL_AtomicGet(&o->bits)||
+         *o->serial>UINT64_MAX-MARVEL_PRELOAD_ROLE_COUNT||
+         !o->ops->owns_start(o->ops->ctx,o->manager,o->generation)||
+         !o->ops->owns_custom_inventory(o->ops->ctx,custom,sizeof custom/sizeof*custom))return fail(o);
+@@ -153,3 +153,25 @@
+     }
+     o->joined=true;return abort_failed?true:ok;
+ }
++
++bool marvel_source_preload_start_character_scope(MarvelSourcePreloadOwner*o,void*u,
++ bool(*owns)(void*,const MarvelSourcePreloadOwner*))
++{
++    if(!live(o)||o->starting||o->started||o->character_scope||o->joined||SDL_AtomicGet(&o->bits)||
++       !owns||!owns(u,o)||*o->serial==UINT64_MAX)return false;
++    for(unsigned i=0;i<MARVEL_PRELOAD_ROLE_COUNT;i++)if(o->workers[i].id||o->workers[i].thread)return false;
++    MarvelSourcePreloadWorker*w=o->workers+MARVEL_PRELOAD_CHARACTER_MANAGER;
++    o->character_scope=true;w->owner=o;w->role=MARVEL_PRELOAD_CHARACTER_MANAGER;w->id=++*o->serial;
++    w->thread=SDL_CreateThread(worker,names[w->role],w);
++    return w->thread!=NULL||fail(o);
++}
++bool marvel_source_preload_join_character_scope(MarvelSourcePreloadOwner*o)
++{
++    if(!o||!o->prepared||!o->character_scope||o->started||o->starting||o->joined)return false;
++    MarvelSourcePreloadWorker*w=o->workers+MARVEL_PRELOAD_CHARACTER_MANAGER;
++    if(!w->thread)return false;
++    int rc=1;SDL_WaitThread(w->thread,&rc);w->thread=NULL;o->joined=true;
++    if(rc||!live(o)||!SDL_AtomicGet(&w->finished)||SDL_AtomicGet(&w->failed)||SDL_AtomicGet(&o->bits)||
++       !w->completion_receipt||!o->ops->owns_completed(o->ops->ctx,w,w->rows,w->completion_receipt))return fail(o);
++    return true;
++}
+diff -ur a/experiments/marvel/marvel_stage01_source_preload_worker.h b/experiments/marvel/marvel_stage01_source_preload_worker.h
+--- a/experiments/marvel/marvel_stage01_source_preload_worker.h	2026-12-23 23:16:01.745141671 -0500
++++ b/experiments/marvel/marvel_stage01_source_preload_worker.h	2026-12-23 23:16:01.773328652 -0500
+@@ -68,10 +68,16 @@
+     MarvelSourcePreloadWorker workers[MARVEL_PRELOAD_ROLE_COUNT];
+     SDL_mutex *lock;
+     SDL_atomic_t bits,suspended,failed;
+-    bool prepared,starting,started,joined;
++    bool prepared,starting,started,joined,character_scope;
+ };
+ bool marvel_source_preload_prepare(MarvelSourcePreloadOwner*,const MarvelSourcePreloadOps*,uint64_t manager,uint64_t generation,uint64_t*);
+ bool marvel_source_preload_start(MarvelSourcePreloadOwner*);
++/* Explicit isolated native source CharacterManager diagnostic. The real
++ * worker uses the exact original execute path, never publishes complete
++ * ContextManager preload or global bit32. No other workers are invented. */
++bool marvel_source_preload_start_character_scope(MarvelSourcePreloadOwner*,void*,
++ bool(*owns_scope)(void*,const MarvelSourcePreloadOwner*));
++bool marvel_source_preload_join_character_scope(MarvelSourcePreloadOwner*);
+ bool marvel_source_preload_read(void*,unsigned*);
+ bool marvel_source_preload_suspend(MarvelSourcePreloadOwner*,bool);
+ bool marvel_source_preload_owns_start(MarvelSourcePreloadOwner*,uint64_t receipt);

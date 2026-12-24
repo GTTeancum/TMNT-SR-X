@@ -14,7 +14,11 @@ struct MarvelStage01FullPostResetOwner {
     bool (*verify_original_reset)(void*,MarvelStage01ClassLocalScope*);
     MarvelStage01ClassCamBlockOps wave_ops;
     const SceneObject *current_block;
-    MarvelStage01FullPostResetReceipt receipt;
+    MarvelStage01FullPostResetReceipt receipt,first_receipt;
+    uint64_t completed_registry_generation;
+    unsigned reset_pass;
+    void*repeat_empty_ctx;
+    bool(*repeat_empty_postreset)(void*,MarvelStage01ClassLocalScope*,size_t,const SceneObject*);
     volatile uint32_t *progress;
     bool prepared,running,failed;
 };
@@ -25,6 +29,8 @@ struct MarvelStage01FullPostResetOwner {
  * not claim the later original visibility pass or gameplay start. */
 bool marvel_stage01_joint_room_enable_post_reset(MarvelStage01JointRoomScope*,MarvelStage01FullPostResetOwner*);
 bool marvel_stage01_full_post_reset_run(MarvelStage01FullPostResetOwner*,MarvelStage01ClassLocalScope*);
+bool marvel_stage01_full_post_reset_begin_repeat(MarvelStage01FullPostResetOwner*,MarvelStage01ClassLocalScope*,
+    void*ctx,bool(*owns_actual_repeat_post_reset)(void*,const MarvelStage01ClassLocalScope*));
 /* Optional exact original GameObjectLayer final visibility driver after
  * the source PostReset receipt; Wave owns concrete source virtual zones. */
 bool marvel_stage01_joint_room_enable_visibility(MarvelStage01JointRoomScope*);

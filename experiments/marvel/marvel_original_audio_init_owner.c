@@ -194,7 +194,7 @@ bool marvel_original_audio_init_mark_actual_playback(MarvelOriginalAudioInitOwne
 {
     if(!marvel_original_audio_init_endpoint_ready(o)||ordinal>=atomic_load_explicit(&o->published_events,memory_order_acquire)||h<=0)return false;
     MarvelOriginalAudioSourceInstance*x=o->instances+ordinal;MarvelOriginalAudioSourceDescription d;uint32_t state;
-    if(!x->initialized||x->ordinal!=ordinal||x->native_handle!=h||
+    if(!x->initialized||x->paused_on_start||x->ordinal!=ordinal||x->native_handle!=h||
        !marvel_original_audio_description_source_event(o->descriptions,ordinal,&d)||d.identity.opaque_handle!=h||
        !o->ops->read_actual_playback_state(o->ops->ctx,o,x,&state)||(state!=MARVEL_SOURCE_AUDIO_PLAYING&&state!=3u))return false;
     float chance,cooldown;
@@ -295,4 +295,32 @@ bool marvel_original_audio_init_mark_frontend_event(MarvelOriginalAudioInitOwner
             return marvel_original_audio_init_mark_actual_playback(o,i,e->handle);
     }
     return false;
+}
+
+static bool contains(MarvelCookedBytes b,const char*n,size_t size)
+{
+    if(!b.data||!size||size>b.size)return false;
+    for(size_t i=0;i<=b.size-size;i++)if(!memcmp(b.data+i,n,size))return true;
+    return false;
+}
+bool marvel_original_audio_context_sound_properties_tick(MarvelOriginalAudioContextSoundProperties*p,uint64_t visit)
+{
+    bool initialized,active;
+    if(!p||!p->audio||!p->owns_actual_visit||!visit||visit<=p->actual_visit||
+       !p->owns_actual_visit(p->ctx,p->audio,visit)||!marvel_original_audio_init_read_manager(p->audio,&initialized,&active))return false;
+    p->actual_visit=visit;
+    if(!initialized||p->initialized_sound_properties)return true;
+    MarvelOriginalAudioInitOwner*o=p->audio;
+    unsigned count=atomic_load_explicit(&o->published_sfx,memory_order_acquire);
+    if(count!=2746||p->inspected||p->writes)return false;
+    for(unsigned i=0;i<count;i++){
+        const MarvelOriginalAudioSourceInstance*x;if(!marvel_original_audio_init_current_sfx(o,(int32_t)i,&x))return false;
+        if(contains(x->source_name,"VOBubble",8)){
+            /* Source AudioManager.SetSFXPausedOnStart writes the actual
+             * existing instance property, no event creation or playback. */
+            o->instances[x->ordinal].paused_on_start=true;p->writes++;
+        }
+        p->inspected++;
+    }
+    p->initialized_sound_properties=true;return true;
 }

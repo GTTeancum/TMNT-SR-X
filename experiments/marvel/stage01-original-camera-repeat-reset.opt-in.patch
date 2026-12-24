@@ -1,0 +1,67 @@
+--- a/source/camblock.h
++++ b/source/camblock.h
+@@ -76,7 +76,7 @@
+ 	CameraProductEffectsTick productEffectsTick;
+ 	void* productEffectsContext;
+ 	bool productEffectsFailed;
+-	unsigned productResetCount;
++	unsigned productResetCount, productResetAllowedCount;
+ 	/* Immutable witness of the actual initial ordered Reset result;
+ 	 * never a second queue used to drive the camera. */
+ 	CamBlock* productInitialQueue[16];
+@@ -95,6 +95,7 @@
+  * identity. This supplies ONLY its Reset queue substep. */
+ bool cameraObjectResetStage01Queue(CameraObject*, Scene*,
+                                 CamBlock* const*, size_t, const CamBlock*);
++bool cameraObjectAllowOriginalRepeatReset(CameraObject*, Scene*, void*, bool(*)(void*,const CameraObject*,const Scene*,unsigned));
+ bool cameraObjectProductResetReady(const CameraObject*, const Scene*);
+ 
+ // Wave objects not ported yet (cutscene players, spawners...) whose wave-blocking state comes from
+--- a/source/camblock.c
++++ b/source/camblock.c
+@@ -700,6 +700,7 @@
+ 		return false;
+ 	c->productReset = reset;
+ 	c->productResetContext = ctx;
++	c->productResetAllowedCount = 1;
+ 	return true;
+ }
+ 
+@@ -750,7 +751,7 @@
+ {
+ 	if (!uniqueCameraMember(s, c) || !c->productReset ||
+ 	    c->productResetRunning || c->productResetFailed ||
+-	    c->productResetCount != 1 || !c->productQueueReady || c->blockCount != 16 ||
++	    (!c->productResetCount || c->productResetCount > c->productResetAllowedCount || c->productResetAllowedCount > 2) || !c->productQueueReady || c->blockCount != 16 ||
+ 	    s->currentCameraBlock || c->active || c->cutscene ||
+ 	    s->cameraInCutscene || !s->camera || s->camera->takenOver)
+ 		return false;
+@@ -761,6 +762,15 @@
+ 			return false;
+ 	}
+ 	return true;
++}
++
++bool cameraObjectAllowOriginalRepeatReset(CameraObject* c, Scene* s, void* ctx, bool(*owns)(void*,const CameraObject*,const Scene*,unsigned))
++{
++    if (!ctx || !owns || !cameraObjectProductResetReady(c,s) ||
++        c->productResetCount != 1 || c->productResetAllowedCount != 1 ||
++        !owns(ctx,c,s,2)) return false;
++    c->productResetAllowedCount = 2;
++    return true;
+ }
+ 
+ void cameraObjectCollectBlocks(CameraObject* c, Scene* s)
+@@ -817,10 +827,8 @@
+ {
+ 	CameraObject* c = (CameraObject*)o;
+ 	if (c->productReset) {
+-		/* Only the first fresh Stage01 Scene.Reset is admitted by this
+-		 * narrow hook. A restart/retry needs the genuine owner path,
+-		 * never a silent fallback to the TMNT Reset. */
+-		if (c->productResetFailed || c->productResetRunning || c->productResetCount ||
++		/* Original initial Reset or explicitly authorized outer Stage.Reset. */
++		if (c->productResetFailed || c->productResetRunning || c->productResetCount >= c->productResetAllowedCount ||
+ 		    !uniqueCameraMember(s, c)) {
+ 			c->productResetFailed = true;
+ 			return;

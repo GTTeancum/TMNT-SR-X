@@ -10,7 +10,8 @@ typedef struct {
     MarvelCookedGuid guid;
     MarvelSceneIdentity member,creator_member;
     SceneObject *creator;
-    uint64_t allocation,disposed_time;
+    Scene *source_scene;
+    uint64_t allocation,disposed_time,spawn_visits,unspawn_visits;
     MarvelStage01LooseSceneBody attach_body;
     MarvelStage01LooseSceneAttachment attachment;
     MarvelProductExternalReceiver receiver;
@@ -37,7 +38,8 @@ typedef struct {
     MarvelStage01DumpsterMember members[MARVEL_LOOSE_PARTICLE_POOL_SIZE];
     void *asset_ctx;
     bool (*owns_asset)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
-    size_t delivered,collisions;
+    size_t delivered,collisions,total_delivered,total_collisions,unspawn_visits;
+    unsigned reset_pass;
     volatile uint32_t *progress;
     bool prepared,failed;
 } MarvelStage01DumpsterSceneOwner;
@@ -67,4 +69,9 @@ bool marvel_stage01_actor_particle_scene_prepare_product(MarvelStage01DumpsterSc
     bool cube_sparks,MarvelCookedBytes actor,MarvelCookedBytes project,uint64_t*,void*,bool(*)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t));
 bool marvel_stage01_actor_particle_read_allocation(const MarvelStage01DumpsterSceneOwner*,const SceneObject*,uint64_t*,bool*);
 bool marvel_stage01_actor_particle_read_body(const MarvelStage01DumpsterSceneOwner*,const SceneObject*,const MarvelParticleFXNative**);
+/* Actual repeated source registry SetScene and later Layer.Reset Unspawn.
+ * Same persistent pool/member allocation and current source GUID retained. */
+bool marvel_stage01_dumpster_scene_rebind_current(MarvelStage01DumpsterSceneOwner*,const MarvelStage01SourceRegistryRow*);
+bool marvel_stage01_dumpster_scene_unspawn(MarvelStage01DumpsterSceneOwner*,SceneObject*);
+bool marvel_stage01_dumpster_scene_begin_repeat(MarvelStage01DumpsterSceneOwner*);
 #endif

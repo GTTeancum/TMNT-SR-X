@@ -8,6 +8,7 @@
 /* Explicit actual scoped CLASS_PROOF only. Source scene owner still owns
  * Loading/Active, native source registry/identity, RNG, real resource leases
  * and all non-Basic classes. Never enables normal product publication. */
+struct MarvelStage01ClassLocalScope;
 typedef struct MarvelLevel01ClassBasicOwner MarvelLevel01ClassBasicOwner;
 typedef struct {
     MarvelLevel01ClassBasicOwner*owner;
@@ -18,7 +19,8 @@ typedef struct {
     const LvlObject*row;
     MarvelLevel01BasicMessageOwner messages;
     uint32_t event_stage,reset_stage; /* diagnostic actual reached boundaries only */
-    bool constructed,init,reset,post_tick;
+    uint64_t reset_registry_generation;size_t reset_visits;
+    bool constructed,init,reset,post_tick,reset_inflight;
 } MarvelLevel01ClassBasicEntry;
 typedef struct {
     void *ctx;
@@ -39,7 +41,11 @@ struct MarvelLevel01ClassBasicOwner {
     const MarvelLevel01ClassBasicOps*ops;
     const MarvelLevel01BasicSpawnOps*spawn;
     MarvelLevel01ClassBasicEntry entries[60];
-    size_t constructed,inits,resets;
+    size_t constructed,inits,resets,repeat_resets;
+    uint64_t repeat_registry_generation;
+    const struct MarvelStage01ClassLocalScope *repeat_scope;
+    void *repeat_ctx;
+    bool (*owns_actual_repeat)(void*,const struct MarvelStage01ClassLocalScope*,uint64_t);
     bool prepared,failed;
 };
 bool marvel_level01_class_basic_prepare(MarvelLevel01ClassBasicOwner*,MarvelStage01ClassAdmissionProof*,const MarvelLevel01VisualPackage*,
@@ -52,6 +58,8 @@ bool marvel_level01_class_basic_owns_shell(void*,const MarvelStage01ClassAdmissi
 bool marvel_level01_class_basic_owns_init_context(void*,const MarvelStage01ClassAdmissionProof*,const SceneObject*);
 bool marvel_level01_class_basic_init(void*,const MarvelStage01ClassAdmissionProof*,SceneObject*);
 bool marvel_level01_class_basic_verify_init(void*,const MarvelStage01ClassAdmissionProof*,const SceneObject*);
+bool marvel_level01_class_basic_begin_repeat(MarvelLevel01ClassBasicOwner*,const struct MarvelStage01ClassLocalScope*,void*,bool(*)(void*,const struct MarvelStage01ClassLocalScope*,uint64_t));
+bool marvel_level01_class_basic_finish_repeat(MarvelLevel01ClassBasicOwner*);
 bool marvel_level01_class_basic_reset(void*,const MarvelStage01ClassAdmissionProof*,SceneObject*);
 bool marvel_level01_class_basic_verify_reset(void*,const MarvelStage01ClassAdmissionProof*,const SceneObject*);
 bool marvel_level01_class_basic_owns_visibility(MarvelLevel01ClassBasicOwner*,const BasicAnim*);

@@ -31,4 +31,6 @@ bool marvel_stage01_newspaper_product_verify_spawn(const MarvelStage01NewspaperP
  * physical native member and revokes lifetime, retires the isolated
  * persistent pool from the real dictionary. Never use to clear product. */
 bool marvel_stage01_newspaper_product_retire_local(MarvelStage01NewspaperProductOwner*);
+bool marvel_stage01_newspaper_product_rebind_current(MarvelStage01NewspaperProductOwner*,const MarvelStage01SourceRegistryRow*);
+bool marvel_stage01_newspaper_product_unspawn(MarvelStage01NewspaperProductOwner*,SceneObject*);
 #endif

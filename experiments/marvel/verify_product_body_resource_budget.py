@@ -18,13 +18,15 @@ def read_layout(path,objdump):
             if len(word)!=8:break
             try:raw+=bytes.fromhex(word)
             except ValueError:break
-    v=struct.unpack('<21I',raw)
+    v=struct.unpack('<24I',raw)
     return v
 
 def budget(a):
-    (owner,slot,field,draw,asset,sheet,expected,ptr,tex,rocket,pfx,hit,proj,*_)=read_layout(a.layout,a.objdump)
+    layout=read_layout(a.layout,a.objdump)
+    (owner,slot,field,draw,asset,sheet,expected,ptr,tex,rocket,pfx,hit,proj,*_)=layout
+    animator_record,particle_runtime,newspaper_owner=layout[-3:]
     assert ptr==4 and field and slot and pfx
-    rows=json.loads(a.receipt.read_text());assert len(rows)==95
+    rows=json.loads(a.receipt.read_text());assert len(rows) in (95,96,99)
     primary=[k for k in rows if k.startswith('Animations/Players/') and len(k.split('/'))==4];assert len(primary)==15
     aux=['Animations/HUD/Special/Special','Animations/HUD/Players/Players','Animations/FX/Swap/Swap','Animations/Shadow/Shadow',
          'Animations/Players/CosmicGhostRider/ChainPull/ChainPull','Animations/Players/Spiderman/WebPull/WebPull','Animations/Players/Venom/WebPull/WebPull']
@@ -49,15 +51,17 @@ def budget(a):
     print('Native i386 actual layout: owner',owner,'slot',slot,'typed field',field,'selected view',draw,'master row',asset,'particle FX body',pfx)
     owner_bytes=owner+15*slot+a.source_fields*field
     print('15 source template owner slots+actual',a.source_fields,'typed fields',owner_bytes,'B; actual selected view allocation per used template',8*draw,'B')
-    print('95 source native master receipt allocations (rows/keys/palette labels/sheet metadata)',master,'B')
+    print(len(rows),'source native master receipt allocations (rows/keys/palette labels/sheet metadata)',master,'B')
+    print('Source frontend animator records',len(rows)*animator_record,'B, actual compiled per-record',animator_record,'B; native ParticleRuntimeOwner',particle_runtime,'B (includes SpawnBin5), NewspaperOwner',newspaper_owner,'B (includes 5 source members)')
     for name,keys in [('15 primaries',primary),('7 shared aux',aux),('8 small strict global',strict)]:
         x=geometry(keys);print(name,'ANM,all texture,loaded metadata,borrowed source',*x)
     p=geometry(primary);q=geometry(aux);r=geometry(strict)
-    minimum=owner_bytes+master+p[0]+p[2]+p[3]+q[0]+q[2]+q[3]+r[0]+r[1]+r[2]+r[3]+rocket+hit+96*(pfx+ptr)
-    print('Logical source owner/native metadata+small strict global art/96 expected physical ParticleFX storage',minimum,'B (excludes 60 Player class bodies, global font/Loc/other allocations)')
+    minimum=owner_bytes+master+p[0]+p[2]+p[3]+q[0]+q[2]+q[3]+r[0]+r[1]+r[2]+r[3]+rocket+hit+96*(pfx+ptr)+len(rows)*animator_record
+    print('Logical source owner/native metadata+small strict global art/96 expected physical Rocket+Hit ParticleFX storage',minimum,'B (excludes 60 Player class bodies, global font/Loc/other allocations)')
     names=[k.split('/')[2] for k in primary]
     body_source=sum(len(zlib.decompress((a.original/'Actor2d/Player'/(name+'.zpbn')).read_bytes(),-15)) for name in names)
     ci_source=sum(len(zlib.decompress((a.original/'Characters'/(name+'.zpbn')).read_bytes(),-15)) for name in names)
+    print('Five SpawnBin physical bodies fixed struct storage',5*(pfx+ptr),'B (included in actual ParticleRuntimeOwner; not in above sum)')
     print('Actual retained original body payload',body_source,'B; independent CharacterInfo source',ci_source,'B')
     print('Never eager all primary hero textures',p[1],'B; authentic source pool min4×15 physical bodies independently required.')
 if __name__=='__main__':

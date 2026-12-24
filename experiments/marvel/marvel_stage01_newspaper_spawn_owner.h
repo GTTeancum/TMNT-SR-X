@@ -23,7 +23,9 @@ typedef struct {
     MarvelParticleFXNative *particle;
     MarvelSceneIdentity member_id,creator_id;
     SceneObject *creator;
-    uint64_t disposed_time;
+    Scene *source_scene;
+    uint64_t disposed_time,allocation_generation,spawn_visits,unspawn_visits;
+    unsigned repeat_scene_sets;
     bool identity,has_focus,disposed_time_valid,pending,spawn_lifecycle,creator_linked,flip_set,spawn_complete;
 } MarvelStage01NewspaperMember;
 typedef struct {
@@ -34,10 +36,17 @@ typedef struct {
     MarvelNewspaperParticleSourceOps particle_ops;
     MarvelLevel01BasicSpawnOps spawn_ops;
     MarvelStage01NewspaperMember members[MARVEL_NEWSPAPER_POOL_SIZE];
+    /* Diagnostic only: last reached source boundary; never participates in admission. */
+    uint32_t last_step,last_member;
     bool prepared,failed;
 } MarvelStage01NewspaperSpawnOwner;
 /* Keep actual source assets and source service backing alive. This is a
  * scoped exact Newspaper source receiver, not general pool growth or Tick. */
+/* Actual source physical allocation identity and original base class
+ * virtual roles. ParticleFX inherits Role, RemoteRole and IsDespawning,
+ * each is a literal zero getter. No substitute network role. */
+bool marvel_stage01_newspaper_read_allocation(void*,const MarvelStage01NewspaperMember*,uint64_t*);
+bool marvel_stage01_newspaper_read_remote_role(void*,const MarvelStage01NewspaperMember*,int32_t*,bool*);
 bool marvel_stage01_newspaper_spawn_prepare(MarvelStage01NewspaperSpawnOwner*,MarvelStage01SourceRegistry*,
     MarvelSourceNewGuidOwner*,const MarvelStage01NewspaperSceneOps*,MarvelRetainedAnimOwner*,
     MarvelCookedBytes actor,MarvelCookedBytes project,uint64_t generation,uint64_t*serial);

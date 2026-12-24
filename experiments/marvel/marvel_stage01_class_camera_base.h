@@ -1,14 +1,14 @@
 #ifndef MARVEL_STAGE01_CLASS_CAMERA_BASE_H
 #define MARVEL_STAGE01_CLASS_CAMERA_BASE_H
 #include "marvel_stage01_class_camera.h"
-/* Actual first original GameCamera2d.Reset with a fresh, noneditor
+/* Actual successive original GameCamera2d.Reset with a noneditor
  * BeatEmUp Camera and an already resolved real WaypointContainer.
  * No target exists at base Reset, before any original SpawnObject. */
 typedef struct MarvelStage01ClassCameraBase {
     MarvelStage01ClassCamera *camera_class;
     void *renderer_ctx;
     bool (*owns_actual_renderer)(void*,const Scene*,const MarvelCookedBootEngineSettings*);
-    uint64_t *serial,reset_generation,source_generation;
+    uint64_t *serial,reset_generation,source_generation,reset_visits;
     Vec3 previous_position,dest_position,speed,forced_spawn_position;
     float dest_follow_x,dest_follow_y,current_follow_x,current_follow_y,follow_speed_x,follow_speed_y;
     float group_x,group_y,follow_adjust_timer,min_speed,max_speed,accel,follow_max,follow_accel,follow_adjust_delay;
@@ -28,6 +28,6 @@ typedef struct MarvelStage01ClassCameraFaderReceipt {
     float intensity,duration,timer;
     bool source_state_changed,force_intensity_present;
 } MarvelStage01ClassCameraFaderReceipt;
-/* Actual same source black Fader before any original FadeIn. */
+/* Exact original first StartFade(0,Black), then later FadeFX.Reset. */
 bool marvel_stage01_class_camera_base_read_fader(const MarvelStage01ClassCameraBase*,const Scene*,MarvelStage01ClassCameraFaderReceipt*);
 #endif

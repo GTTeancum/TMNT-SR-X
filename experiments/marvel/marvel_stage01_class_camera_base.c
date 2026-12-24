@@ -43,15 +43,19 @@ static bool source_non_visibility_member(const MarvelStage01ClassCamera*c)
 bool marvel_stage01_class_camera_base_reset(void*u,CameraObject*a,Scene*s,MarvelStage01ClassCameraState*out)
 {
     MarvelStage01ClassCameraBase*b=u;MarvelStage01ClassCamera*c=b?b->camera_class:NULL;
-    if(!scope(b,a,s)||!out||!b->serial||*b->serial==UINT64_MAX||b->reset_done||!c->reset_entered||
+    if(!scope(b,a,s)||!out||!b->serial||*b->serial==UINT64_MAX||!c->reset_entered||
        !a->productResetRunning||!c->waypoints||!source_non_visibility_member(c)||a->obj.link||
        a->cutscene||a->active||s->currentCameraBlock||s->cameraInCutscene||s->camera->takenOver||
-       b->targets||!b->start_faded_out||b->follow_pause||b->disable_auto_force_reset||
-       a->obj.pos.x||a->obj.pos.y||a->obj.pos.z||a->obj.initialPos.x||a->obj.initialPos.y||a->obj.initialPos.z)return fail(b);
+       b->targets||b->follow_pause||b->disable_auto_force_reset||
+       b->reset_visits!=a->productResetCount||b->reset_visits==UINT64_MAX||
+       b->reset_done!=(b->reset_visits>0)||b->start_faded_out!=(b->reset_visits==0)||
+       a->obj.pos.x!=a->obj.initialPos.x||a->obj.pos.y!=a->obj.initialPos.y||a->obj.pos.z!=a->obj.initialPos.z||
+       (!b->reset_visits&&(a->obj.initialPos.x||a->obj.initialPos.y||a->obj.initialPos.z))||
+       a->obj.pos.x!=s->camera->x||a->obj.pos.y!=s->camera->y)return fail(b);
     const MarvelCookedBootEngineSettings*engine=&c->scope->common->common.settings.engine_typed;
     const float w=engine->logical_resolution[0],h=engine->logical_resolution[1];
     /* Source native stage representation and verified renderer size. */
-    if(!isfinite(w)||!isfinite(h)||w<=0||h<=0||s->camera->x||s->camera->y||
+    if(!isfinite(w)||!isfinite(h)||w<=0||h<=0||
        s->camera->waypointCount!=2||!marvel_stage01_plain_role_base_reset(&a->obj,&c->base,s))return fail(b);
     StageCamera*k=s->camera;
     b->targets=0; /* genuine initial source List.Clear */
@@ -74,10 +78,19 @@ bool marvel_stage01_class_camera_base_reset(void*u,CameraObject*a,Scene*s,Marvel
      * clears ForceReset and returns without projection/movement. */
     k->forceReset=false;
     static const uint8_t black[4]={0,0,0,255};
-    sceneFaderStart(s,0.f,black); /* actual source ColorFadeFX.StartFade(0,Black) */
-    b->source_fade_state_changed=true; /* original duration<=0 StartFade */
-    b->source_fade_intensity_override_present=false; /* actual fresh source nullable constructor */
-    b->start_faded_out=false;b->reset_generation=++*b->serial;b->reset_done=true;
+    if(b->start_faded_out){
+        sceneFaderStart(s,0.f,black); /* actual source ColorFadeFX.StartFade(0,Black) */
+        b->source_fade_state_changed=true;
+    }else{
+        /* Exact original FadeFX.Reset: state0 clear, duration/timer0,
+         * Color.Black, _fadeStateChanged=false, nullable forced intensity
+         * cleared. Do not reapply first constructor-only StartFadedOut. */
+        s->faderState=FADER_FADED_IN;s->faderDuration=s->faderTimer=0.f;
+        memcpy(s->faderColor,black,sizeof black);
+        b->source_fade_state_changed=false;
+    }
+    b->source_fade_intensity_override_present=false;
+    b->start_faded_out=false;b->reset_generation=++*b->serial;b->reset_done=true;++b->reset_visits;
     *out=(MarvelStage01ClassCameraState){.width=w,.height=h,.zoom=1,.forced_spawn_position=b->forced_spawn_position,
        .disable_auto_force_reset=false,.movement_taken_over=false,.reset_generation=b->reset_generation};
     return marvel_stage01_class_camera_base_owns(b,a,s,out)||fail(b);
@@ -88,7 +101,8 @@ bool marvel_stage01_class_camera_base_owns(void*u,const CameraObject*a,const Sce
     if(!scope(b,a,s)||!out||!b->reset_done||b->start_faded_out||b->reset_generation!=out->reset_generation||
        out->zoom!=1.f||out->forced_spawn_position.x||out->forced_spawn_position.y||out->forced_spawn_position.z||
        out->disable_auto_force_reset||out->movement_taken_over||!s->camera||
-       s->faderState!=FADER_FADED_OUT||memcmp(s->faderColor,(const uint8_t[]){0,0,0,255},4))return false;
+       !b->reset_visits||s->faderState!=(b->reset_visits==1?FADER_FADED_OUT:FADER_FADED_IN)||
+       b->source_fade_state_changed!=(b->reset_visits==1)||memcmp(s->faderColor,(const uint8_t[]){0,0,0,255},4))return false;
     const MarvelCookedBootEngineSettings*engine=&b->camera_class->scope->common->common.settings.engine_typed;
     return out->width==engine->logical_resolution[0]&&out->height==engine->logical_resolution[1];
 }
@@ -98,9 +112,9 @@ bool marvel_stage01_class_camera_base_read_fader(const MarvelStage01ClassCameraB
 {
     const MarvelStage01ClassCamera*c=b?b->camera_class:NULL;
     if(!c||!out||!marvel_stage01_class_camera_base_owns((void*)b,&c->camera,s,&c->state)||
-       !b->source_fade_state_changed||b->source_fade_intensity_override_present||
-       sceneFaderIntensity(s)!=1.f||s->faderDuration!=0.f||s->faderTimer!=0.f)return false;
+       b->source_fade_intensity_override_present||
+       sceneFaderIntensity(s)!=(b->reset_visits==1?1.f:0.f)||s->faderDuration!=0.f||s->faderTimer!=0.f)return false;
     *out=(MarvelStage01ClassCameraFaderReceipt){.state=s->faderState,.intensity=sceneFaderIntensity(s),
-       .duration=s->faderDuration,.timer=s->faderTimer,.source_state_changed=true,.force_intensity_present=false};
+       .duration=s->faderDuration,.timer=s->faderTimer,.source_state_changed=b->source_fade_state_changed,.force_intensity_present=false};
     memcpy(out->color,s->faderColor,4);return true;
 }

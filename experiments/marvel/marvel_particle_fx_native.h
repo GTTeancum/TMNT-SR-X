@@ -44,7 +44,10 @@ typedef struct MarvelParticleFXNative {
  LvlParticleFX data;
  LvlObject object;
  ParticleFX native;
- bool shell_prepared,initialized;
+ /* Original pooled disposal clears instances but keeps genuine body and
+  * source Project resources. Incarnation changes only for real new systems. */
+ uint64_t instance_incarnation,uninit_visits,recreate_visits,reset_visits;
+ bool shell_prepared,initialized,instances_released;
 } MarvelParticleFXNative;
 /* Exact original physical class shell admitted inactive/not Initialized
  * before source virtual Init. No project load, no native systems. */
@@ -57,4 +60,15 @@ bool marvel_particle_fx_native_prepare_shell(MarvelParticleFXNative *,const Marv
 bool marvel_particle_fx_native_init(MarvelParticleFXNative *,const MarvelParticleFXSource *,
     const MarvelParticleFXOwnerOps *,bool pooled,const char *name,Scene *);
 bool marvel_particle_fx_native_is_live(const MarvelParticleFXNative *);
+/* Original pooled ParticleFX.set_Disposed false->true, AFTER actual source
+ * base GameObject2d disposed/unlink/SetScene(null)/Creator/DisposedTime.
+ * Native source owner proves real body and retained Project. Never used
+ * for nonpooled Uninit(false) source lifetime. */
+bool marvel_particle_fx_native_dispose_instances(MarvelParticleFXNative *);
+/* Original pooled ParticleFX.Reset, AFTER actual source admission/reassigned
+ * Scene/StartActive/InitialPosition, before source PostReset/Load/JustSpawned.
+ * If instance list was disposed, actual Project.Init recreates every exact
+ * source definition once, then instance.Reset. */
+bool marvel_particle_fx_native_reset_admitted(MarvelParticleFXNative *,Scene *);
+
 #endif

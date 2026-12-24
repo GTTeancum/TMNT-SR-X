@@ -23,6 +23,7 @@ typedef struct {
     float source_mid_ratio,source_path_ratio,source_path_min,source_path_max;
     Vec3 source_path_position;
     bool initial_path_before_waypoint_init;
+    uint64_t reset_generation,post_reset_generation,reset_visits;
     bool changed,init_done,reset_done,post_reset_done;
 } MarvelStage01ClassCamBlock;
 typedef struct {

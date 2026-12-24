@@ -53,7 +53,7 @@ static bool reset(MarvelStage01BreakableEagerRuntime*o,MarvelStage01SubtypeActor
        *playfield=field(s,"Breakable","IsPlayfield",MARVEL_ROLE_BOOL,1),
        *spawn=field(s,"Breakable","SpawnAnim",MARVEL_ROLE_STRING,1),*fall=field(s,"Breakable","FallAnim",MARVEL_ROLE_STRING,1),
        *idle=field(s,"Character","IdleAnim",MARVEL_ROLE_STRING,1),*ground=field(s,"Breakable","CanOnlyBreakOnGround",MARVEL_ROLE_BOOL,1);
-    if(!v||!v->initialized||v->reset||!sp||memcmp(sp->value.guid[0].identity,(MarvelCookedGuid){0}.identity,16)||!playfield||playfield->value.flag||
+    if(!v||!v->initialized||v->reset_visits!=a->reset_visits||v->reset_visits==UINT64_MAX||!sp||memcmp(sp->value.guid[0].identity,(MarvelCookedGuid){0}.identity,16)||!playfield||playfield->value.flag||
        !spawn||spawn->value.text[0].size||!fall||fall->value.text[0].size||!idle||!ground||!a->base.body_present||
        c->state!=255||a->base.state_count!=10||!idle->value.text[0].size||idle->value.text[0].size>=123)return false;
     /* Original SetupSpawner sees genuine empty GUID. Original source
@@ -68,7 +68,7 @@ static bool reset(MarvelStage01BreakableEagerRuntime*o,MarvelStage01SubtypeActor
     if(ground->value.flag&&!a->native.breakable.hasLanded)c->canBeHurt=false;
     c->stateChanged=true;c->nextState=255;
     ++v->change_state_visits;
-    v->reset=true;return true;
+    v->reset=true;v->post_reset=false;++v->reset_visits;return true;
 }
 bool marvel_stage01_breakable_eager_prepare(MarvelStage01BreakableEagerRuntime*o,MarvelStage01EagerSession*s)
 {
@@ -93,8 +93,8 @@ bool marvel_stage01_breakable_eager_visit(void*u,MarvelStage01SubtypeActor*s,Mar
         MarvelStage01BreakableEagerEntry*x=entry(o,s,false);
         /* No Breakable override of PostReset in source. Shared Character
          * PostReset already executed actual component list. */
-        if(!x||!x->reset||x->post_reset)return fail(o);
-        x->post_reset=true;return true;}
+        if(!x||!x->reset||x->reset_visits!=s->actor->reset_visits||x->post_reset_visit>=x->reset_visits)return fail(o);
+        x->post_reset_visit=x->reset_visits;x->post_reset=true;return true;}
     default:return false;
     }
 }

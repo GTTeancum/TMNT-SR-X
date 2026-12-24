@@ -82,22 +82,83 @@ bool marvel_particle_fx_native_init(MarvelParticleFXNative*n,const MarvelParticl
   * over same source data, after original initial Reset. */
  for(size_t i=0;i<(size_t)n->data.definitionCount;i++)
    if(!ops->init_original_project_data(ops->ctx,n->projects+i))return false;
- n->initialized=true;
+ n->initialized=true;n->instance_incarnation=1;
  return marvel_particle_fx_native_is_live(n);
 }
-bool marvel_particle_fx_native_is_live(const MarvelParticleFXNative*n){
- if(!n||!n->initialized||!n->source||!n->ops||!n->ops->owns_source(n->ops->ctx,n->source)||
+static bool owner_projects_live(const MarvelParticleFXNative*n){
+ if(!n||!n->initialized||!n->instance_incarnation||!n->source||!n->ops||!n->ops->owns_source(n->ops->ctx,n->source)||
     !n->native.obj.initialized||n->native.obj.kind!=OBJ_PARTICLEFX||n->native.data!=&n->data||
-    n->native.systemCount!=n->data.definitionCount)return false;
+    n->data.definitionCount<1||n->data.definitionCount>PARTICLEFX_MAX_SYSTEMS)return false;
  size_t j=0;
  for(size_t i=0;i<n->source->count;i++){
-   if(!n->source->defs[i].project_key.size)continue;
-   if(j>=(size_t)n->native.systemCount)return false;
-   const MarvelParticleProjectView*p=n->projects+j;const ParticleSystem*sys=n->native.systems+j;
-   if(!p->project||!p->project->resources_bound||!n->ops->owns_original_project(n->ops->ctx,n->source,i,p)||
-       sys->lib!=&p->project->library||sys->project!=&p->project->project||!sys->marvelOriginalLifecycle||
-       sys->marvelSourceFault)return false;
-   ++j;
+  if(!n->source->defs[i].project_key.size)continue;
+  if(j>=(size_t)n->data.definitionCount)return false;
+  const MarvelParticleProjectView*p=n->projects+j;
+  if(!p->project||!p->project->resources_bound||!p->resource||!p->lease||!p->generation||
+     !eq(n->source->defs[i].project_key,p->actual_key)||
+     !n->ops->owns_original_project(n->ops->ctx,n->source,i,p))return false;
+  ++j;
  }
- return j==(size_t)n->native.systemCount;
+ return j==(size_t)n->data.definitionCount;
+}
+bool marvel_particle_fx_native_is_live(const MarvelParticleFXNative*n){
+ if(!owner_projects_live(n))return false;
+ if(n->instances_released){
+    /* Original registered physical body still owns its source Project.
+     * A zero instance list is expected after pooled Disposed or in the
+     * exact pending Reset transition after source admission. It is not
+     * ready to Tick or draw. */
+    if(!n->native.obj.pooled||n->native.systemCount||n->uninit_visits!=n->instance_incarnation||
+       n->recreate_visits+1!=n->instance_incarnation)return false;
+    for(size_t i=0;i<PARTICLEFX_MAX_SYSTEMS;i++){
+      const ParticleSystem*sys=n->native.systems+i;
+      if(sys->lib||sys->project||sys->scene||sys->emitters||sys->particles||sys->emitterCount||
+         sys->particleCount||sys->emitterCap||sys->particleCap||n->native.timeAlive[i])return false;
+    }
+    return true;
+ }
+ if(n->native.systemCount!=n->data.definitionCount||n->recreate_visits+1!=n->instance_incarnation||
+    n->uninit_visits+1!=n->instance_incarnation)return false;
+ for(size_t j=0;j<(size_t)n->native.systemCount;j++){
+   const MarvelParticleProjectView*p=n->projects+j;const ParticleSystem*sys=n->native.systems+j;
+   if(sys->lib!=&p->project->library||sys->project!=&p->project->project||
+      !sys->marvelOriginalLifecycle||sys->marvelSourceFault)return false;
+ }
+ return true;
+}
+bool marvel_particle_fx_native_dispose_instances(MarvelParticleFXNative*n){
+ if(!marvel_particle_fx_native_is_live(n)||!n->native.obj.pooled||!n->native.obj.disposed||
+    n->instances_released||n->uninit_visits==UINT64_MAX)return false;
+ if(!particleFXDisposeOriginalPooledSystems(&n->native))return false;
+ n->instances_released=true;++n->uninit_visits;
+ return marvel_particle_fx_native_is_live(n);
+}
+bool marvel_particle_fx_native_reset_admitted(MarvelParticleFXNative*n,Scene*s){
+ if(!s||!marvel_particle_fx_native_is_live(n)||!n->native.obj.pooled||n->native.obj.disposed||
+    n->reset_visits==UINT64_MAX)return false;
+ if(!particleFXOriginalPooledResetBase(&n->native,s))return false;
+ if(n->instances_released){
+   if(n->instance_incarnation==UINT64_MAX||n->recreate_visits==UINT64_MAX)return false;
+   const ParticleLibrary*libs[PARTICLEFX_MAX_SYSTEMS]={0};size_t j=0;
+   for(size_t i=0;i<n->source->count;i++){
+      const MarvelParticleFXDefinition*d=n->source->defs+i;
+      if(!d->project_key.size)continue;
+      const MarvelParticleProjectView*old=n->projects+j;MarvelParticleProjectView actual={0};
+      /* Original Reset recreates fresh ParticleSystemInstance and loads same
+       * actual source retained Project. Its Init visits actual Project source
+       * pattern animation list once, not the two original ParticleFX.Init
+       * instance visits, and never starts emitters. */
+      if(!n->ops->load_original_project(n->ops->ctx,n->source,i,d->project_key,&actual)||
+         !eq(d->project_key,actual.actual_key)||actual.project!=old->project||actual.resource!=old->resource||
+         actual.lease!=old->lease||actual.generation!=old->generation||
+         !n->ops->owns_original_project(n->ops->ctx,n->source,i,&actual)||
+         !n->ops->init_original_project_data(n->ops->ctx,&actual)||!actual.project->resources_bound)return false;
+      libs[j]=&actual.project->library;++j;
+   }
+   if(j!=(size_t)n->data.definitionCount||!particleFXRebindOriginalPooledSystems(&n->native,libs,s))return false;
+   n->instances_released=false;++n->instance_incarnation;++n->recreate_visits;
+ }
+ if(!particleFXOriginalPooledResetInstances(&n->native,s))return false;
+ ++n->reset_visits;
+ return marvel_particle_fx_native_is_live(n);
 }

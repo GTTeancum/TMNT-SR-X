@@ -91,6 +91,7 @@ bool marvel_particle_runtime_owns_spawnbin(MarvelParticleRuntimeOwner*o,MarvelCo
  for(size_t i=0;i<5;i++){
    const MarvelParticleFXNative*b=o->pool+i;const MarvelParticleProjectView*v=b->projects;
    if(&b->native.obj!=o->members[i]||!b->native.obj.pooled||!marvel_particle_fx_native_is_live(b)||
+      (b->native.obj.disposed&&!b->instances_released)||
       !marvel_particle_native_project_still_live(v->project,&o->project_ops))return false;
  }
  return true;
@@ -103,8 +104,10 @@ bool marvel_particle_runtime_add_spawnbin(MarvelParticleRuntimeOwner*o,MarvelCoo
   char name[32];int n=snprintf(name,sizeof name,"POOLED_SpawnBin_%03u",(unsigned)i);
   if(n<0||(size_t)n>=sizeof name||!marvel_particle_fx_native_init(o->pool+i,&o->spawn_bin,&o->actor_ops,true,name,NULL))goto failed_new;
   ParticleFX*p=&o->pool[i].native;
-  p->obj.active=false;p->obj.disposed=true;
-  if(p->systemCount!=1||!p->systems[0].marvelStartPending||p->systems[0].emitterCount||p->systems[0].particleCount)goto failed_new;
+  p->obj.disposed=true;
+  if(!marvel_particle_fx_native_dispose_instances(o->pool+i))goto failed_new;
+  p->obj.active=false;
+  if(p->systemCount||!o->pool[i].instances_released||o->pool[i].instance_incarnation!=1||o->pool[i].uninit_visits!=1)goto failed_new;
   o->members[i]=&p->obj;
  }
  o->registered_pool=(ScenePool){.key="FX\\SpawnBin",.objects=o->members,.count=5,.sceneObject=-1,.ownsObjects=false};

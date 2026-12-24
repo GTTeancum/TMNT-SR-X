@@ -92,7 +92,7 @@ bool marvel_stage01_dumpster_scene_guid(void*u,MarvelCookedGuid id,bool*out)
 static bool detached(const void*u,const SceneObject*b,MarvelCookedGuid id,uint64_t allocation)
 {
     const MarvelStage01DumpsterSceneOwner*o=u;MarvelStage01DumpsterMember*m=member(o,b);
-    return live(o)&&m&&m->allocation==allocation&&eq(m->guid,id)&&eq(id,o->pool.actor.prefix.id)&&!m->member&&!m->pending&&
+    return live(o)&&m&&m->allocation==allocation&&eq(m->guid,id)&&(!m->spawn_visits?eq(id,o->pool.actor.prefix.id):m->spawn_visits==m->unspawn_visits)&&!m->member&&!m->pending&&
        b->disposed&&!b->active&&marvel_loose_particle_pool_owns_member(&o->pool,m->particle);
 }
 static bool pending(const void*u,const SceneObject*b,MarvelCookedGuid id)
@@ -109,13 +109,17 @@ static bool owns_member(const void*u,const SceneObject*b,MarvelCookedGuid id,Mar
 static bool read_scene(const void*u,const SceneObject*b,const Scene**out)
 {
     const MarvelStage01DumpsterSceneOwner*o=u;MarvelStage01DumpsterMember*m=member(o,b);
-    if(!live(o)||!m||!out||m->particle->native.systemCount!=1)return false;
-    *out=m->particle->native.systems[0].scene;return true;
+    if(!live(o)||!m||!out)return false;
+    const ParticleFX*p=&m->particle->native;
+    if(!m->particle->instances_released){
+        if(p->systemCount!=1||p->systems[0].scene!=m->source_scene)return false;
+    }else if(p->systemCount)return false;
+    *out=m->source_scene;return true;
 }
 static bool set_scene(void*u,SceneObject*b,Scene*s)
 {
     MarvelStage01DumpsterSceneOwner*o=u;MarvelStage01DumpsterMember*m=member(o,b);
-    if(!live(o)||!m||s!=o->room->scene)return false;particleFXSetScene(&m->particle->native,s);return true;
+    if(!live(o)||!m||(s&&s!=o->room->scene))return false;m->source_scene=s;particleFXSetScene(&m->particle->native,s);return true;
 }
 static bool owns_admitted(void*u,const MarvelLooseParticlePoolOwner*p,const MarvelParticleFXNative*b,const Scene*s)
 {
@@ -225,7 +229,7 @@ static bool spawn_locked(MarvelStage01DumpsterSceneOwner*o,const MarvelOriginalA
     m->attach_body=(MarvelStage01LooseSceneBody){o,b,&m->guid,&m->member,&m->pending,m->allocation,detached,pending,owns_member,set_scene,read_scene};
     progress(o,13);
     if(!marvel_stage01_loose_scene_attach(&m->attachment,o->registry,o->guid_owner,&m->attach_body))return fail(o);
-    if(m->attachment.rebased_active_collision)++o->collisions;
+    if(m->attachment.rebased_active_collision){++o->collisions;++o->total_collisions;}
     progress(o,14);b->disposed=false;b->initialPos=r->position;b->startActive=true;m->creator=NULL;m->creator_member=0;m->source_ordinal=ord;
     if(!marvel_stage01_loose_scene_refresh(&m->attachment))return fail(o);
     progress(o,15);m->has_focus=true;
@@ -292,7 +296,7 @@ static bool on_spawned(void*u,const MarvelOriginalActorSpawnRequest*r,SceneObjec
     MarvelStage01DumpsterSceneOwner*o=u;MarvelStage01DumpsterMember*m=member(o,b);
     if(!spawned(o,r,b)||!m->creator_set||m->creator!=r->creator||!m->flip_set||b->flipped!=r->flipped||m->complete||m->source_linked!=o->cube_sparks)return fail(o);
     /* Exact GameObject2d.OnSpawnedObject inherited empty by Breakable. */
-    m->complete=true;++o->delivered;progress(o,20u+(uint32_t)o->delivered);return true;
+    m->complete=true;++m->spawn_visits;++o->delivered;++o->total_delivered;progress(o,20u+(uint32_t)o->delivered);return true;
 }
 static bool prepare(MarvelStage01DumpsterSceneOwner*o,MarvelStage01ClassLocalScope*s,MarvelStage01RoomOwner*r,
     MarvelStage01SourceRegistry*reg,MarvelStage01ProductCommonOwner*common,void*camera,bool(*visible)(void*,const Scene*,Rect,bool*),
@@ -315,7 +319,7 @@ static bool prepare(MarvelStage01DumpsterSceneOwner*o,MarvelStage01ClassLocalSco
     o->spawn_ops=(MarvelOriginalActorSpawnOps){.ctx=o,.owns_subject=owns_subject,.qualify_source_pool=qualify,.spawn_actual=spawn,
        .owns_spawned=spawned,.set_creator=set_creator,.set_flip=flip,.on_spawned=on_spawned,
        .set_link_type=cube?set_link_type:NULL,.set_link_offset=cube?set_link_offset:NULL,.set_link=cube?set_link:NULL};
-    o->prepared=true;return live(o)||fail(o);
+    o->reset_pass=1;o->prepared=true;return live(o)||fail(o);
 }
 bool marvel_stage01_actor_particle_scene_prepare(MarvelStage01DumpsterSceneOwner*o,MarvelStage01ClassLocalScope*s,
     MarvelOriginalGlobalPoolRuntime*g,MarvelSourceNewGuidOwner*guid,MarvelParticleRuntimeOwner*p,MarvelRetainedAnimOwner*extra,
@@ -355,13 +359,13 @@ bool marvel_stage01_dumpster_animation_deliver(void*u,MarvelStage01CommonRuntime
 }
 bool marvel_stage01_dumpster_scene_verify(const MarvelStage01DumpsterSceneOwner*o,size_t*members,size_t*links)
 {
-    if(!live(o)||o->cube_sparks||!members||!links||o->delivered!=4||o->collisions!=3||!marvel_loose_particle_pool_owns(&o->pool))return false;
-    size_t count=0,linked=0,original=0,detached=0;
+    if(!live(o)||o->cube_sparks||!members||!links||o->delivered!=4||(o->reset_pass==1&&o->collisions!=3)||!marvel_loose_particle_pool_owns(&o->pool))return false;
+    size_t count=0,linked=0,original=0,detached=0,rebased=0;
     bool seen[4]={0};const size_t ords[]={188,240,242,260};
     for(size_t i=0;i<MARVEL_LOOSE_PARTICLE_POOL_SIZE;++i){
       const MarvelStage01DumpsterMember*m=o->members+i;const SceneObject*b=&m->particle->native.obj;
       if(!m->identity||!m->allocation||!m->disposed_time_valid||!marvel_loose_particle_pool_owns_member(&o->pool,m->particle))return false;
-      if(!m->complete){if(!b->disposed||b->active||m->member||m->pending||m->lifecycle||!eq(m->guid,o->pool.actor.prefix.id))return false;++detached;continue;}
+      if(!m->complete){if(!b->disposed||b->active||m->member||m->pending||m->lifecycle||m->source_scene||m->spawn_visits!=m->unspawn_visits||(!m->spawn_visits&&!eq(m->guid,o->pool.actor.prefix.id)))return false;++detached;continue;}
       size_t j=0;while(j<4&&ords[j]!=m->source_ordinal)++j;if(j==4||seen[j])return false;seen[j]=true;
       const MarvelStage01SourceRegistryRow*v=NULL;MarvelLooseParticleFrameObservation frame;
       if(!m->linked18||!m->visible_proved||!m->creator_set||!m->flip_set||!m->creator||!m->creator_member||
@@ -371,11 +375,13 @@ bool marvel_stage01_dumpster_scene_verify(const MarvelStage01DumpsterSceneOwner*
          !marvel_loose_particle_pool_frame_read(&o->pool,m->particle,o->room->scene,&frame)||
          !frame.pending_start||frame.source_fault||frame.emitters||frame.particles||!frame.active)return false;
       if(eq(m->guid,o->pool.actor.prefix.id))++original;
+      if(m->attachment.rebased_active_collision)++rebased;
+      if(m->spawn_visits!=m->unspawn_visits+1)return false;
       ++count;
       for(size_t k=0;k<o->common->link_count;++k){const MarvelProductCommonLink*l=o->common->links+k;
         if(l->message==18&&!l->actor&&l->external.body==b&&l->external.ctx==o&&l->external.member==m->member&&l->external.allocation==m->allocation)++linked;}
     }
-    if(count!=4||linked!=4||original!=1||detached!=1)return false;
+    if(count!=4||linked!=4||rebased!=o->collisions||detached!=1||(o->reset_pass==1&&original!=1)||original>1)return false;
     *members=count;*links=linked;return true;
 }
 
@@ -392,4 +398,50 @@ bool marvel_stage01_actor_particle_read_body(const MarvelStage01DumpsterSceneOwn
     MarvelStage01DumpsterMember*m=member(o,b);
     if(!m||!m->complete||!m->member||!marvel_stage01_loose_scene_live(&m->attachment)||!marvel_loose_particle_pool_owns_member(&o->pool,m->particle))return false;
     *out=m->particle;return true;
+}
+
+bool marvel_stage01_dumpster_scene_rebind_current(MarvelStage01DumpsterSceneOwner*o,const MarvelStage01SourceRegistryRow*v)
+{
+    MarvelStage01DumpsterMember*m=v?member(o,v->body):NULL;
+    return live(o)&&m&&v->external_owner==o&&v->member_id==m->member&&eq(v->id,m->guid)&&m->complete&&
+       marvel_stage01_loose_scene_rebind_current(&m->attachment);
+}
+bool marvel_stage01_dumpster_scene_unspawn(MarvelStage01DumpsterSceneOwner*o,SceneObject*b)
+{
+    MarvelStage01DumpsterMember*m=member(o,b);
+    if(!live(o)||!m||!m->complete||!m->member||m->pending||!m->linked18||m->source_linked||
+       b->disposed||m->spawn_visits!=m->unspawn_visits+1||!marvel_stage01_loose_scene_live(&m->attachment)||
+       !marvel_original_global_pool_runtime_begin(o->global))return fail(o);
+    Scene*s=o->room->scene;const MarvelSceneIdentity id=m->member;int64_t ticks;SceneObject*again=NULL;
+    /* Actual GameObject2d.Unspawn: Active setter first (invalidation),
+       virtual ParticleFX.Disposed setter, base Scene null again, then
+       original layer removes the non-saveable physical occurrence. */
+    sceneInvalidate(s,b);b->active=false;b->disposed=true;
+    bool ok=marvel_stage01_product_common_unlink_external(o->common,&m->receiver)&&
+       marvel_stage01_source_registry_unregister_external(o->registry,m->guid,b,id)&&set_scene(o,b,NULL);
+    if(ok){m->creator=NULL;m->creator_member=0;m->creator_set=false;
+      ok=marvel_source_local_datetime_ticks(NULL,&ticks)&&ticks>=0;}
+    if(ok){m->disposed_time=(uint64_t)ticks;m->disposed_time_valid=true;
+      ok=marvel_particle_fx_native_dispose_instances(m->particle)&&set_scene(o,b,NULL);}
+    if(ok){sceneRemoveObject(s,b);
+      ok=b->index==-1&&!b->active&&b->disposed&&!marvel_scene_identity_resolve(&o->room->identities,id,&again);}
+    if(ok){
+        m->member=0;m->pending=false;m->lifecycle=false;m->complete=false;m->linked18=false;m->visible_proved=false;m->flip_set=false;
+        m->link_type_set=m->link_offset_set=false;m->audible=false;m->source_ordinal=SIZE_MAX;
+        memset(&m->attachment,0,sizeof m->attachment);memset(&m->attach_body,0,sizeof m->attach_body);memset(&m->receiver,0,sizeof m->receiver);
+        ++m->unspawn_visits;++o->unspawn_visits;
+    }
+    bool ended=marvel_original_global_pool_runtime_end(o->global);
+    return (ok&&ended&&marvel_loose_particle_pool_owns_member(&o->pool,m->particle))||fail(o);
+}
+bool marvel_stage01_dumpster_scene_begin_repeat(MarvelStage01DumpsterSceneOwner*o)
+{
+    if(!live(o)||o->cube_sparks||o->reset_pass!=1||o->delivered!=4||o->unspawn_visits!=4||
+       !marvel_loose_particle_pool_owns(&o->pool))return false;
+    for(size_t i=0;i<MARVEL_LOOSE_PARTICLE_POOL_SIZE;++i){
+        const MarvelStage01DumpsterMember*m=o->members+i;
+        if(!m->identity||m->member||m->pending||m->lifecycle||m->complete||m->source_scene||
+           m->spawn_visits!=m->unspawn_visits||!m->particle->instances_released)return false;
+    }
+    o->delivered=o->collisions=0;o->reset_pass=2;return true;
 }
