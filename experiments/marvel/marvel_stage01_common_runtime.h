@@ -8,6 +8,7 @@
 #include "marvel_particle_runtime_owner.h"
 #include "marvel_source_collision_cache.h"
 
+typedef struct MarvelSourceGameObjectCollisionCache MarvelSourceGameObjectCollisionCache;
 typedef struct MarvelStage01CommonRuntime MarvelStage01CommonRuntime;
 typedef struct MarvelStage01CommonRuntimeActor MarvelStage01CommonRuntimeActor;
 
@@ -95,6 +96,7 @@ struct MarvelStage01CommonRuntime {
     MarvelRetainedAnimOwner *animations;
     const MarvelStage01RoomOwner *room;
     MarvelSourceCollisionCache *collision_cache;
+    MarvelSourceGameObjectCollisionCache *gameobject_collision_cache;
     MarvelCommonRuntimeSettings settings;
     MarvelStage01CommonRuntimeActor *actors;
     size_t capacity;
@@ -116,6 +118,10 @@ bool marvel_stage01_common_runtime_prepare(MarvelStage01CommonRuntime *,const Ma
     uint64_t *allocation_serial);
 bool marvel_stage01_common_runtime_attach_room(MarvelStage01CommonRuntime *,const MarvelStage01RoomOwner *);
 bool marvel_stage01_common_runtime_attach_collision_cache(MarvelStage01CommonRuntime *,MarvelSourceCollisionCache *);
+/* Separate original GameObject invalidation HashSet, actual source
+ * attack cache update only at reached original attack/query boundary. */
+bool marvel_stage01_common_runtime_attach_gameobject_cache(MarvelStage01CommonRuntime *,MarvelSourceGameObjectCollisionCache *);
+bool marvel_stage01_common_runtime_invalidate_game_object(MarvelStage01CommonRuntime *,SceneObject *);
 bool marvel_stage01_common_runtime_invalidate_body(MarvelStage01CommonRuntime *,Character *);
 /* Actual physical common class source state proof for shared ordered source
  * CollisionManager cache. Composite class owner supplies Pickup/other

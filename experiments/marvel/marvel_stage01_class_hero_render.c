@@ -41,7 +41,14 @@ bool marvel_stage01_class_hero_render_state(void*u,const MarvelStage01ClassHeroS
         if(!actual)return false;
         priority=(MarvelCookedBytes){(const uint8_t*)actual,strlen(actual)};
     }
-    bool shadow=a->master_visibility&&!a->invisible_from_blinking&&e->shadow.initialized&&e->shadow.visible;
+    /* Original Character.RenderShadow reads actual IsVisibleOnScreen.
+     * Full same-camera/CP scope uses that source state. The older
+     * independent authored-route visual diagnostic is explicitly
+     * separate. The primary Animator Render itself has no such
+     * explicit visibility property gate; actual renderer culls it. */
+    const bool source_current_camera=s->peer_guids!=NULL;
+    bool shadow=(!source_current_camera||c->obj.visibleOnScreen)&&
+        a->master_visibility&&!a->invisible_from_blinking&&e->shadow.initialized&&e->shadow.visible;
     /* Original noneditor scope, exact base Scene2d.ShouldProcessGameObject returns true.
      * Primary Render has no PlayerInfo or RigidBody.Enabled check. */
     *out=(MarvelLevel01ClassHeroRenderState){.layer_eligible=!a->source_editor_hidden,.cheat8_value=cheat,

@@ -5,38 +5,176 @@
 #include <math.h>
 #include <string.h>
 #include <limits.h>
+#ifdef MARVEL_AUTHORED_SCENE_REFRESH_BUILD
+#include "marvel_stage01_authored_scene_refresh.h"
+#endif
+#ifdef TMNX_MARVEL_BASIC_SOURCE_INVALIDATION
+#include "marvel_source_gameobject_collision_cache.h"
+#endif
 static bool eq(MarvelCookedGuid a,MarvelCookedGuid b){return !memcmp(a.identity,b.identity,16);}
-static bool source_texture(MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,size_t i,MarvelLevel01SourceTextureVisibility*out)
+/* Source static real native Stage ownership, independent of current
+ * source visibility and of the source lifecycle sidecar. */
+static bool exact_static(const MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,size_t i,size_t*out)
 {
+    if(!s||!s->proof||!k||!k->accepted||!out||s->proof->plan.catalog!=k->catalog||i>=k->catalog->object_count)return false;
     const MarvelStage01TypedActor*a=k->catalog->objects+i;const Stage*stage=s->proof->stage;
     const MarvelCookedTextureActor*t=&a->texture;const MarvelStage01StageAppend*m=NULL;
+    static const uint8_t white[4]={255,255,255,255};
     if(!a->is_texture||!a->common.starts_active||t->crop_x||t->crop_y||t->crop_w||t->crop_h||
+       t->hflip||t->vflip||t->translucent||t->rotation||memcmp(t->rgba,white,4)||memcmp(t->triggered_rgba,white,4)||
        !s->registry.owns_static_texture(s->registry.texture_ctx,&s->proof->room,i,a))return false;
     size_t registry_matches=0;
     for(size_t j=0;j<s->registry.count;j++){const MarvelStage01SourceRegistryRow*r=s->registry.rows+j;
       if(eq(r->id,a->common.id)){if(!r->texture||r->body||r->source!=a||r->registration_generation!=s->registry.generation||
-         !r->source_start_active||r->source_initial_position.x!=a->common.x||r->source_initial_position.y!=a->common.y||
+         r->pooled||r->external||r->pending||r->member_id||!r->source_start_active||
+         r->source_initial_position.x!=a->common.x||r->source_initial_position.y!=a->common.y||
          r->source_initial_position.z!=a->common.z)return false;registry_matches++;}}
     if(registry_matches!=1)return false;
-    /* Independent source group census: none of these five static
-     * TextureGameObject rows belongs to an original activation group. */
+    /* Source original activation group census, not a native guessed
+     * class flag. All five actual texture source GUIDs absent. */
     for(size_t j=0;j<k->catalog->member_count;j++)if(eq(k->catalog->members[j],a->common.id))return false;
-    /* All five real source textures have authored Rectangle.Empty crop,
-     * so exact verified native TSTG Image untrimmed width/height is the
-     * original full texture extent (not atlas padded sheet or trim). */
     for(size_t j=0;j<k->append_count;j++)if(k->appends[j].source_ordinal==i){
         if(m||k->appends[j].role!=MARVEL_STAGE_SPRITE||!eq(k->appends[j].guid,a->common.id))return false;m=k->appends+j;}
-    if(!m||m->index>=stage->hdr->spriteCount||!stage->sprites||!stage->images||!stage->spriteOff)return false;
+    if(!m||!stage||!stage->hdr||m->index>=stage->hdr->spriteCount||!stage->sprites||!stage->images||!stage->spriteOff||!stage->spriteAlpha)return false;
     const TstgSprite*p=stage->sprites+m->index;
-    if(p->image>=stage->hdr->imageCount||p->flags&TSTG_START_OFF||stage->spriteOff[m->index]||
-       p->x!=a->common.x||p->y!=a->common.y||p->z!=a->common.z||p->originX!=t->origin_x||p->originY!=t->origin_y||
+    if(p->image>=stage->hdr->imageCount||p->flags&(TSTG_START_OFF|TSTG_FLIP_H|TSTG_FLIP_V|TSTG_TRANSLUCENT)||
+       memcmp(p->color,white,4)||p->x!=a->common.x||p->y!=a->common.y||p->z!=a->common.z||
+       p->originX!=t->origin_x||p->originY!=t->origin_y||p->parallaxX!=t->parallax_x||p->parallaxY!=t->parallax_y||
        !isfinite(p->x-p->originX)||!isfinite(p->y-p->originY)||fabsf(p->x-p->originX)>536870912.f||fabsf(p->y-p->originY)>536870912.f)return false;
     const TstgImage*img=stage->images+p->image;if(!img->w||!img->h)return false;
+    *out=m->index;return true;
+}
+#ifdef MARVEL_AUTHORED_SCENE_REFRESH_BUILD
+bool marvel_level01_texture_reset_begin(MarvelLevel01TextureResetOwner*o,const MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,void*collision_owner,bool(*record)(void*,const MarvelStage01ClassLocalScope*,size_t))
+{
+    if(!o||o->begun||o->completed||o->count||o->physical_refreshes||!s||!s->proof||!k||!k->accepted||
+       s->proof->plan.catalog!=k->catalog||k->catalog->object_count!=417||s->expected_class_count!=412||
+       !s->reset_active||!gContextLoading||s->texture_scene_refreshes||s->authored_scene_refreshes||o->invalidated_count||!s->common||s->common->collision_invalidation_disabled)return false;
+    size_t textures=0;
+    for(size_t i=0;i<k->catalog->object_count;i++)if(k->catalog->objects[i].is_texture){
+        size_t native;if(!exact_static(s,k,i,&native))return false;
+        if(s->proof->stage->spriteOff[native]||s->proof->stage->spriteAlpha[native])return false; /* fresh actual source scope */
+        textures++;
+    }
+    if(textures!=5)return false;
+    #ifdef TMNX_MARVEL_BASIC_SOURCE_INVALIDATION
+    MarvelSourceGameObjectCollisionCache*cache=s->common->common.gameobject_collision_cache;
+    if(cache){
+      if(!record||!collision_owner||!cache->prepared||cache->failed||cache->registry!=&s->registry||cache->scene!=s->proof->room.scene||
+         cache->room_generation!=s->proof->room.room_generation)return false;
+      o->unified_collision_cache=true;
+      o->collision_owner=collision_owner;o->record_actual_texture_invalidation=record;
+    }else if(record||collision_owner)return false;
+#else
+    if(record||collision_owner)return false;
+#endif
+    o->remaining_original_rows=k->catalog->object_count;o->begun=true;return true;
+}
+static bool reset_static(MarvelLevel01TextureResetOwner*o,MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,size_t i)
+{
+    size_t native;
+    if(!o||!o->begun||o->completed||o->count>=5||!exact_static(s,k,i,&native)||
+       !s->common||s->common->collision_invalidation_disabled||o->invalidated_count>=5||
+       !marvel_stage01_class_local_scope_refresh_texture(s,i))return false;
+    const Stage*stage=s->proof->stage;
+    const MarvelStage01TypedActor*a=k->catalog->objects+i;
+    /* Actual source ParisObject.Reset and GameObject2d.Reset fresh
+     * nonpooled placed static Texture path: focus true; no additional
+     * pooled MessageLinks, no activation group, authored start/pose;
+     * false flip/network sync, null Link, empty render override/hits,
+     * no handoff. Texture.Reset: duration0,state0, authored TextureColor,
+     * nullable OverrideTextureColor empty. Native stage's actual
+     * unmodified RGBA and alpha-null representation preserve exactly
+     * these source values, not source screen visibility. */
+    MarvelLevel01TextureResetRow x={0};
+    x.source=a;x.source_ordinal=i;x.stage_sprite=native;x.registry_generation=s->registry.generation;
+    x.position=(Vec3){a->common.x,a->common.y,a->common.z};memcpy(x.color,a->texture.rgba,4);
+    x.active=a->common.starts_active;x.has_focus=true;
+    stage->spriteOff[native]=!x.active;stage->spriteAlpha[native]=NULL;
+    /* Original Texture inherits CanBeTreatedByCollisionManager=true
+     * (literal base getter) even though it has no rigid body. Original
+     * InvalidateGameObject inserts its logical identity in HashSet if
+     * actual DisableInvalidate=false. Retain that source membership
+     * separately from native physical body cache, pending the actual
+     * collision manager processing phase. No fabricated SceneObject. */
+#ifdef TMNX_MARVEL_BASIC_SOURCE_INVALIDATION
+    if(o->unified_collision_cache){
+      MarvelSourceGameObjectCollisionCache*cache=s->common->common.gameobject_collision_cache;
+      if(!cache||cache->registry!=&s->registry||!o->record_actual_texture_invalidation||!o->record_actual_texture_invalidation(o->collision_owner,s,i))return false;
+      size_t actual=0;
+      for(size_t j=0;j<cache->invalidated.count;j++)if(cache->invalidated.rows[j].texture==a&&
+        cache->invalidated.rows[j].texture_ordinal==i&&!cache->invalidated.rows[j].physical&&
+        cache->invalidated.rows[j].room_generation==s->proof->room.room_generation)actual++;
+      if(actual!=1)return false;
+    }
+#endif
+    for(size_t j=0;j<o->invalidated_count;j++)if(o->invalidated_textures[j]==a)return false;
+    o->invalidated_textures[o->invalidated_count++]=a;
+    x.collision_invalidated=true;
+    x.reset=true;o->rows[o->count++]=x;return true;
+}
+bool marvel_level01_texture_reset_before_physical(MarvelLevel01TextureResetOwner*o,MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
+{
+    if(!o||!o->begun||o->completed||!s||p!=s->proof||!b||!k||p->plan.catalog!=k->catalog||
+       o->physical_refreshes>=412||s->authored_scene_refreshes!=o->physical_refreshes)return false;
+    const MarvelStage01SourceRegistryRow*r=NULL;
+    if(!marvel_stage01_source_registry_find_body(&s->registry,b,&r)||!r||!r->source||r->texture)return false;
+    size_t ordinal=SIZE_MAX;
+    for(size_t i=0;i<k->catalog->object_count;i++)if(r->source==k->catalog->objects+i){ordinal=i;break;}
+    if(ordinal>=o->remaining_original_rows)return false;
+    while(o->remaining_original_rows>ordinal+1){
+        size_t next=o->remaining_original_rows-1;
+        if(!reset_static(o,s,k,next))return false;
+        --o->remaining_original_rows;
+    }
+    if(o->remaining_original_rows!=ordinal+1||k->catalog->objects[ordinal].is_texture||
+       !marvel_stage01_class_local_scope_refresh_before_reset(s,p,b)||s->last_scene_refresh_ordinal!=ordinal)return false;
+    --o->remaining_original_rows;++o->physical_refreshes;return true;
+}
+bool marvel_level01_texture_reset_finish(MarvelLevel01TextureResetOwner*o,MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,const MarvelStage01ClassAdmissionProof*p)
+{
+    if(!o||!o->begun||o->completed||!s||p!=s->proof||!k||p->plan.catalog!=k->catalog||
+       o->physical_refreshes!=412||s->authored_scene_refreshes!=412)return false;
+    while(o->remaining_original_rows){
+        size_t next=o->remaining_original_rows-1;
+        if(!reset_static(o,s,k,next))return false;
+        --o->remaining_original_rows;
+    }
+    if(o->count!=5||o->invalidated_count!=5||s->texture_scene_refreshes!=5)return false;
+    o->completed=true;return true;
+}
+#else
+bool marvel_level01_texture_reset_begin(MarvelLevel01TextureResetOwner*o,const MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,void*u,bool(*r)(void*,const MarvelStage01ClassLocalScope*,size_t)){(void)o;(void)s;(void)k;(void)u;(void)r;return false;}
+bool marvel_level01_texture_reset_before_physical(MarvelLevel01TextureResetOwner*o,MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,const MarvelStage01ClassAdmissionProof*p,SceneObject*b){(void)o;(void)s;(void)k;(void)p;(void)b;return false;}
+bool marvel_level01_texture_reset_finish(MarvelLevel01TextureResetOwner*o,MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,const MarvelStage01ClassAdmissionProof*p){(void)o;(void)s;(void)k;(void)p;return false;}
+#endif
+bool marvel_level01_texture_reset_owns(const MarvelLevel01TextureResetOwner*o,const MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,size_t i)
+{
+    size_t native;
+    if(!o||!o->completed||o->remaining_original_rows||o->count!=5||o->physical_refreshes!=412||o->invalidated_count!=5||!exact_static(s,k,i,&native))return false;
+    size_t found=0;const Stage*stage=s->proof->stage;const MarvelStage01TypedActor*a=k->catalog->objects+i;
+    for(size_t j=0;j<o->count;j++){
+        const MarvelLevel01TextureResetRow*x=o->rows+j;
+        if(x->source_ordinal!=i)continue;
+        if(o->invalidated_textures[j]!=a||x->source!=a||x->stage_sprite!=native||x->registry_generation!=s->registry.generation||
+           !x->reset||!x->collision_invalidated||!x->active||!x->has_focus||x->activate_by_screen_visibility||x->visibility_group||
+           x->horizontal_flipped||x->force_network_sync||x->linked||x->override_priority||x->hits_processed||x->override_texture_color||
+           x->fade_duration||x->fade_state||x->handoff_timer||x->handoff_reason||x->link_type||
+           x->position.x!=a->common.x||x->position.y!=a->common.y||x->position.z!=a->common.z||memcmp(x->color,a->texture.rgba,4)||
+           stage->spriteOff[native]||stage->spriteAlpha[native])return false;
+        found++;
+    }
+    return found==1;
+}
+static bool source_texture(MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,const MarvelLevel01TextureResetOwner*reset,size_t i,MarvelLevel01SourceTextureVisibility*out)
+{
+    size_t native;
+    if(!marvel_level01_texture_reset_owns(reset,s,k,i)||!exact_static(s,k,i,&native))return false;
+    const Stage*stage=s->proof->stage;const TstgSprite*p=stage->sprites+native;
+    const TstgImage*img=stage->images+p->image;
     Rect z={(int)(p->x-p->originX),(int)(p->y-p->originY),img->w,img->h};bool visible;
     if(!marvel_stage01_class_local_scope_visible_rect(s,s->proof->room.scene,z,&visible))return false;
-    /* Actual source texture visibility sidecar, not native spriteOff:
-     * source visibility is not source Active and cannot disable art. */
-    *out=(MarvelLevel01SourceTextureVisibility){i,m->index,z,visible,visible,true};return true;
+    *out=(MarvelLevel01SourceTextureVisibility){i,native,z,visible,visible,true};return true;
 }
 static bool physical(MarvelStage01ClassLocalScope*s,MarvelLevel01ClassBasicOwner*basics,const MarvelLevel01FullVisibilityOps*ops,
     SceneObject*b,const MarvelStage01SourceRegistryRow*r,MarvelLevel01FullVisibilityRecord*out)
@@ -105,10 +243,10 @@ static bool physical(MarvelStage01ClassLocalScope*s,MarvelLevel01ClassBasicOwner
     out->updated++;out->visible+=visible;out->audible+=audible;return true;
 }
 bool marvel_level01_full_visibility(MarvelStage01ClassLocalScope*s,const MarvelLevel01VisualPackage*k,
-    const MarvelStage01NativeClassBatch*batch,MarvelLevel01ClassBasicOwner*basics,const MarvelLevel01FullVisibilityOps*ops,MarvelLevel01FullVisibilityRecord*out)
+    const MarvelStage01NativeClassBatch*batch,const MarvelLevel01TextureResetOwner*reset,MarvelLevel01ClassBasicOwner*basics,const MarvelLevel01FullVisibilityOps*ops,MarvelLevel01FullVisibilityRecord*out)
 {
     if(!s||!s->proof||!k||!k->accepted||!batch||!basics||!ops||!ops->owns_original_full_post_reset||!ops->read_actual_particle||
-       !out||out->visited||out->completed||batch->proof!=s->proof||!batch->completed||batch->constructed!=412||batch->initialized!=412||batch->reset!=412||
+       !reset||!reset->completed||!out||out->visited||out->completed||batch->proof!=s->proof||!batch->completed||batch->constructed!=412||batch->initialized!=412||batch->reset!=412||
        s->expected_class_count!=412||s->proof->plan.catalog!=k->catalog||k->catalog->object_count!=417||
        !s->common->class_loading||!gContextLoading||!s->camera_runtime||!s->owns_camera_runtime||
        !s->owns_camera_runtime(s->camera_runtime,s)||!marvel_stage01_source_registry_class_ready(&s->registry)||
@@ -121,7 +259,7 @@ bool marvel_level01_full_visibility(MarvelStage01ClassLocalScope*s,const MarvelL
     for(size_t i=0;i<417;i++){
         const MarvelStage01TypedActor*a=k->catalog->objects+i;out->last_source_ordinal=i;
         if(a->is_texture){
-            if(out->authored_textures>=5||!source_texture(s,k,i,out->textures+out->authored_textures))return false;
+            if(out->authored_textures>=5||!source_texture(s,k,reset,i,out->textures+out->authored_textures))return false;
             const MarvelLevel01SourceTextureVisibility*v=&out->textures[out->authored_textures++];
             out->updated++;out->visible+=v->visible;out->audible+=v->audible;
         }else{
@@ -143,5 +281,7 @@ bool marvel_level01_full_visibility(MarvelStage01ClassLocalScope*s,const MarvelL
     }
     if(scene->objectCount!=count||scene->levelCount!=412||out->visited!=417+out->dynamic||
        out->updated+out->skipped_inactive+out->skipped_source_virtual!=out->visited)return false;
+    out->actual_scene=scene;out->actual_proof=s->proof;
+    out->actual_camera_runtime=s->camera_runtime;out->registry_generation=s->registry.generation;
     out->completed=true;return true;
 }

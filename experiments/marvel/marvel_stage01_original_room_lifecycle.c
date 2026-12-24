@@ -84,9 +84,11 @@ static bool dynamic_visibility(MarvelStage01OriginalRoomLifecycle*l)
     for(int i=0;i<count;++i){
       if(!live(l)||s->objectCount!=count)return fail(l);
       SceneObject*b=s->objects[i];if(!b)return fail(l);if(!b->transient)continue;
-      uint64_t native=0;
+      uint64_t native=0;bool appended=false;
       if(!b->initialized||!sceneNativeMembershipRead(s->nativeMembership,s,b,&native)||!native||
-         !l->ops->visit_dynamic_visibility(l->ops->ctx,r,b,native)||s->objectCount!=count||s->objects[i]!=b)return fail(l);
+         !l->ops->classify_dynamic_visibility(l->ops->ctx,r,b,native,&appended))return fail(l);
+      if(!appended)continue;
+      if(!l->ops->visit_dynamic_visibility(l->ops->ctx,r,b,native)||s->objectCount!=count||s->objects[i]!=b)return fail(l);
       ++l->dynamic_visibility_count;
     }
     return live(l);
@@ -96,7 +98,7 @@ bool marvel_stage01_original_room_lifecycle_run(MarvelStage01OriginalRoomLifecyc
 {
     if(!l||l->begun||l->failed||!r||!f||!f->configured||f->room!=r||!o||!o->ctx||!o->owns_context||
        !o->phase||!o->texture_visit||!o->other_init||!o->qualify_actor_visit||!o->verify_actor_visit||
-       !o->set_original_reset_scene||!o->prove_original_empty_visit||!o->visit_dynamic_visibility)return false;
+       !o->set_original_reset_scene||!o->prove_original_empty_visit||!o->classify_dynamic_visibility||!o->visit_dynamic_visibility)return false;
     l->room=r;l->factory=f;l->ops=o;l->begun=true;
 #define P(x) if(!phase(l,MARVEL_ROOM_##x))return fail(l)
     P(INIT_OPEN_ACTIVE_CONTEXT);P(INIT_FLATTEN_OWNED_ALREADY_COOKED);P(INIT_HUD_RENDER_TARGETS);

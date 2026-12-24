@@ -1,0 +1,80 @@
+--- a/source/scene.h
++++ b/source/scene.h
+@@ -180,6 +180,12 @@
+     bool (*tick_original_scene)(void*,Scene*,float);
+     bool (*post_tick_original_playfield)(void*,Scene*,float);
+ } SceneOriginalFrameOps;
++#define TMNX_MARVEL_ORIGINAL_INVALIDATION 1
++/* Source GameObject invalidation ownership; independent of native body cache. */
++typedef struct SceneOriginalInvalidationOps {
++    void* ctx;
++    bool (*invalidate_original_game_object)(void*,Scene*,SceneObject*,bool*);
++} SceneOriginalInvalidationOps;
+ /* Ordered actual native member visit available inside the source owner's
+  * reached original GameObjectLayer phases. Source owner chooses the real
+  * phase/type and validates the exact incarnation before its native action. */
+@@ -198,6 +204,8 @@
+     const SceneOriginalWaveOps *originalWaveOps;
+     const SceneOriginalFrameOps *originalFrameOps;
+     bool inOriginalFrame;
++    const SceneOriginalInvalidationOps *originalInvalidationOps;
++    bool inOriginalInvalidation;
+ } SceneNativeMembership;
+ 
+ // Scene.objectInfo: an object's kind in its low bits (above them: scene.c's passes)
+@@ -402,6 +410,8 @@
+ void sceneNativeMembershipDetach(Scene*);
+ bool sceneInstallOriginalWaveOps(Scene*,const SceneOriginalWaveOps*);
+ bool sceneInstallOriginalFrameOps(Scene*,const SceneOriginalFrameOps*);
++bool sceneInstallOriginalInvalidationOps(Scene*,const SceneOriginalInvalidationOps*);
++bool sceneUninstallOriginalInvalidationOps(Scene*,const SceneOriginalInvalidationOps*);
+ bool sceneVisitOriginalFrameMembers(Scene*,SceneOriginalMemberVisit,void*);
+ bool sceneOriginalFrameFaulted(const Scene*);
+ /* Matches MarvelSceneIdentityOwner.read_lifetime's signature. Caller
+--- a/source/scene.c
++++ b/source/scene.c
+@@ -769,6 +769,20 @@
+ 
+ void sceneInvalidate(Scene* s, SceneObject* o)
+ {
++    SceneNativeMembership* m=s?s->nativeMembership:NULL;
++    if(m&&m->originalInvalidationOps){
++        bool suppress=false;
++        if(m->fault||m->scene!=s||!o||m->inOriginalInvalidation){
++            m->fault=true;
++            return;
++        }
++        m->inOriginalInvalidation=true;
++        bool accepted=m->originalInvalidationOps->invalidate_original_game_object(
++            m->originalInvalidationOps->ctx,s,o,&suppress);
++        m->inOriginalInvalidation=false;
++        if(!accepted||m->fault){m->fault=true;return;}
++        if(suppress)return;
++    }
+ 	for (int i = 0; i < s->invalidatedCount; i++)
+ 		if (s->invalidated[i] == o)
+ 			return;
+@@ -1175,6 +1189,23 @@
+         !ops||!ops->tick_original_scene||!ops->post_tick_original_playfield)
+         return false;
+     s->nativeMembership->originalFrameOps=ops;
++    return true;
++}
++bool sceneInstallOriginalInvalidationOps(Scene* s,const SceneOriginalInvalidationOps* ops)
++{
++    if(!s||!s->nativeMembership||s->nativeMembership->scene!=s||
++        s->nativeMembership->count||s->objectCount||s->nativeMembership->fault||
++        s->nativeMembership->originalInvalidationOps||
++        !ops||!ops->invalidate_original_game_object)return false;
++    s->nativeMembership->originalInvalidationOps=ops;
++    return true;
++}
++bool sceneUninstallOriginalInvalidationOps(Scene* s,const SceneOriginalInvalidationOps* ops)
++{
++    if(!s||!s->nativeMembership||s->nativeMembership->scene!=s||
++        s->nativeMembership->count||s->objectCount||s->nativeMembership->inOriginalInvalidation||
++        !ops||s->nativeMembership->originalInvalidationOps!=ops)return false;
++    s->nativeMembership->originalInvalidationOps=NULL;
+     return true;
+ }
+ bool sceneOriginalFrameFaulted(const Scene* s)

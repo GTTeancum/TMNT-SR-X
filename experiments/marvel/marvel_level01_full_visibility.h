@@ -24,12 +24,18 @@ typedef struct {
 } MarvelLevel01TextureResetRow;
 typedef struct {
     MarvelLevel01TextureResetRow rows[5];
-    size_t count,remaining_original_rows,physical_refreshes;
-    bool begun,completed;
+    /* Source CollisionManager._invalidatedGameObjects membership for
+     * actual logical Texture identities, distinct from native physical
+     * actor invalidation cache. Pending until actual source cache pass. */
+    const MarvelStage01TypedActor *invalidated_textures[5];
+    size_t count,remaining_original_rows,physical_refreshes,invalidated_count;
+    void *collision_owner;
+    bool (*record_actual_texture_invalidation)(void*,const MarvelStage01ClassLocalScope*,size_t);
+    bool begun,completed,unified_collision_cache;
 } MarvelLevel01TextureResetOwner;
 /* Exact original reverse source list including actual native static
  * Texture carriers between physical source actor virtual Reset calls. */
-bool marvel_level01_texture_reset_begin(MarvelLevel01TextureResetOwner*,const MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*);
+bool marvel_level01_texture_reset_begin(MarvelLevel01TextureResetOwner*,const MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,void*,bool(*)(void*,const MarvelStage01ClassLocalScope*,size_t));
 bool marvel_level01_texture_reset_before_physical(MarvelLevel01TextureResetOwner*,MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,const MarvelStage01ClassAdmissionProof*,SceneObject*);
 bool marvel_level01_texture_reset_finish(MarvelLevel01TextureResetOwner*,MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,const MarvelStage01ClassAdmissionProof*);
 bool marvel_level01_texture_reset_owns(const MarvelLevel01TextureResetOwner*,const MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,size_t);
@@ -43,6 +49,10 @@ typedef struct {
         skipped_inactive,skipped_source_virtual,visible,audible;
     size_t last_source_ordinal,last_physical_index;
     MarvelLevel01SourceTextureVisibility textures[5];
+    const Scene *actual_scene;
+    const MarvelStage01ClassAdmissionProof *actual_proof;
+    const void *actual_camera_runtime;
+    uint64_t registry_generation;
     bool completed;
 } MarvelLevel01FullVisibilityRecord;
 typedef struct {

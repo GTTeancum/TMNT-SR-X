@@ -88,6 +88,16 @@ static bool actual_shadow_floor(void*u,const Scene*s,const BasicAnim*b,float*out
         marvel_level01_original_basic_shadow_floor(&e->owner->proof->room,s,b,out);
 }
 #endif
+#ifdef TMNX_MARVEL_BASIC_SOURCE_INVALIDATION
+static bool actual_source_invalidation(void*u,Scene*s,BasicAnim*b)
+{
+    MarvelLevel01ClassBasicEntry*e=u;
+    return e&&b==&e->body&&e->init&&!e->reset&&current(e->owner,e)&&
+       s==b->scene&&e->owner->common->class_loading&&gContextLoading&&
+       b->obj.pos.x==b->obj.initialPos.x&&b->obj.pos.y==b->obj.initialPos.y&&b->obj.pos.z==b->obj.initialPos.z&&
+       marvel_stage01_common_runtime_invalidate_game_object(&e->owner->common->common,&b->obj);
+}
+#endif
 bool marvel_level01_class_basic_init(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
 {
     MarvelLevel01ClassBasicOwner*o=u;MarvelLevel01ClassBasicEntry*e=entry(o,b);
@@ -100,6 +110,10 @@ bool marvel_level01_class_basic_init(void*u,const MarvelStage01ClassAdmissionPro
        !basicAnimCompleteOriginalInit(&e->body,e->body.scene,init_links,o))return fail(o);
 #ifdef TMNX_MARVEL_ORIGINAL_BASIC_SHADOW_FLOOR
     if(e->body.data->hasShadow){e->body.marvelShadowFloorOwner=e;e->body.marvelReadOriginalShadowFloor=actual_shadow_floor;}
+#endif
+#ifdef TMNX_MARVEL_BASIC_SOURCE_INVALIDATION
+    e->body.marvelSourceInvalidationOwner=e;
+    e->body.marvelInvalidateOriginalGameObject=actual_source_invalidation;
 #endif
     e->init=true;o->inits++;return true;
 }

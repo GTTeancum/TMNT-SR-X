@@ -1,4 +1,5 @@
 #include "marvel_stage01_common_runtime.h"
+#include "marvel_source_gameobject_collision_cache.h"
 #include "marvel_stage01_hero_initial_components.h"
 #include <math.h>
 #include <limits.h>
@@ -166,8 +167,7 @@ static bool inv_game(void*u,SceneObject*o)
 {
     MarvelStage01CommonRuntimeActor*e=u;MarvelCommonContext c;
     if(!source_owned(e)||o!=&e->character->obj||!src_context(u,&c)||!c.active_scene)return false;
-    if(!c.collision_invalidation_disabled)sceneInvalidate(c.active_scene,o);
-    return true;
+    return marvel_stage01_common_runtime_invalidate_game_object(e->runtime,o);
 }
 static bool inv_body(void*u,MarvelStage01NativeCommonActor*a)
 {
@@ -585,7 +585,35 @@ bool marvel_stage01_common_runtime_attach_collision_cache(MarvelStage01CommonRun
 {
     if(!r||!r->prepared||r->failed||r->collision_cache||!r->room||!cache||!cache->prepared||cache->failed||
        cache->active_scene!=r->room->scene||cache->scene_generation!=r->room->room_generation)return false;
+    if(r->gameobject_collision_cache&&!marvel_source_gameobject_collision_bind_bodies(r->gameobject_collision_cache,cache))return false;
     r->collision_cache=cache;return true;
+}
+bool marvel_stage01_common_runtime_attach_gameobject_cache(MarvelStage01CommonRuntime*r,MarvelSourceGameObjectCollisionCache*c)
+{
+    if(!r||!r->prepared||r->failed||!r->room||r->gameobject_collision_cache||!c||!c->prepared||c->failed||
+       c->registry->room!=r->room||c->scene!=r->room->scene||c->room_generation!=r->room->room_generation)return false;
+    if(r->collision_cache&&!marvel_source_gameobject_collision_bind_bodies(c,r->collision_cache))return false;
+    r->gameobject_collision_cache=c;return true;
+}
+bool marvel_stage01_common_runtime_invalidate_game_object(MarvelStage01CommonRuntime*r,SceneObject*o)
+{
+    MarvelCommonContext c;
+    if(!r||!r->prepared||r->failed||!r->room||!o||!r->ops||!r->ops->read_context||
+       !r->ops->read_context(r->ops->ctx,&c)||c.active_scene!=r->room->scene||c.room_generation!=r->room->room_generation)return false;
+#ifdef TMNX_MARVEL_ORIGINAL_INVALIDATION
+    /* Complete actual source native invalidation hook sees every
+     * reached GameObject2d invalidate, including the source disabled
+     * branch. It owns the logical queue and suppress_native decision.
+     * Do not append through our alternate direct wrapper twice. */
+    if(c.active_scene->nativeMembership&&c.active_scene->nativeMembership->originalInvalidationOps){
+        sceneInvalidate(c.active_scene,o);
+        return !c.active_scene->nativeMembership->fault;
+    }
+#endif
+    if(c.collision_invalidation_disabled)return true;
+    if(r->gameobject_collision_cache&&!marvel_source_gameobject_invalidate_physical(r->gameobject_collision_cache,o,false))return false;
+    sceneInvalidate(c.active_scene,o); /* physical native invalidation remains, not logical source identity */
+    return true;
 }
 bool marvel_stage01_common_runtime_invalidate_body(MarvelStage01CommonRuntime*r,Character*c)
 {

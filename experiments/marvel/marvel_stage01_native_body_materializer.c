@@ -866,6 +866,36 @@ bool marvel_stage01_native_body_owns_materialization(void *ctx,const MarvelStage
         p->c.cls==&p->cls && p->c.obj.pooled && p->c.obj.initialized &&
         dispatch_ready(b->plan,b->source_state_count);
 }
+bool marvel_stage01_native_body_pool_batch_begin(MarvelNativeBodyPoolReadBatch*q,
+    const MarvelStage01NativeBodyPlan*p,const MarvelStage01PoolTemplateRow*r)
+{
+    if(!q||q->resources.open||q->plan||!p||!p->lease||!p->lease->input||!r||
+       r->typed_input!=p->lease->input||r->template_id!=p->lease->input->source.template_id||
+       r->template_lease!=p->lease->template_lease||!r->native_pool)return false;
+    const unsigned states=p->lease->input->type==MARVEL_BODY_TEMPLATE_NOVA?MARVEL_NATIVE_SOURCE_NOVA_STATE_COUNT:
+        p->lease->input->type==MARVEL_BODY_TEMPLATE_SPIDERMAN?MARVEL_NATIVE_SOURCE_SPIDERMAN_STATE_COUNT:0;
+    if(!states||!marvel_stage01_body_native_batch_begin(&q->resources,p->assets,p->lease))return false;
+    if(!dispatch_ready(p,states)){(void)marvel_stage01_body_native_batch_end(&q->resources);return false;}
+    q->plan=p;q->row=r;q->states=states;return true;
+}
+bool marvel_stage01_native_body_pool_batch_member(const MarvelNativeBodyPoolReadBatch*q,void*ctx,const Player*p,uint64_t generation)
+{
+    MarvelStage01DetachedBody*b;
+    if(!q||!q->plan||!q->row||!q->states||q->resources.registry!=q->plan->assets||q->resources.lease!=q->plan->lease||
+       !marvel_stage01_body_native_batch_live(&q->resources)||!marvel_stage01_native_materialized_body(ctx,p,&b)||
+       !usable(b)||b->plan!=q->plan||b->phase!=MARVEL_NATIVE_BODY_READY||b->allocation_generation!=generation||
+       b->source_state_count!=q->states||b->plan->lease->input!=q->row->typed_input||
+       b->plan->lease->template_lease!=q->row->template_lease||b->plan->lease->input->source.template_id!=q->row->template_id||
+       p->c.obj.vt!=&body_vt||p->c.cvt!=&b->native_character_dispatch||p->c.cls!=&p->cls||!p->c.obj.pooled||!p->c.obj.initialized)
+        return false;
+    return true; /* actual same original class plan, individual native member */
+}
+bool marvel_stage01_native_body_pool_batch_end(MarvelNativeBodyPoolReadBatch*q)
+{
+    if(!q||!q->resources.open)return false;
+    bool ok=marvel_stage01_body_native_batch_end(&q->resources);
+    q->plan=NULL;q->row=NULL;q->states=0;return ok;
+}
 bool marvel_stage01_native_body_retire(MarvelStage01NativeBodyOwner *owner,Player *p,uint64_t generation)
 {
     MarvelStage01DetachedBody *b;

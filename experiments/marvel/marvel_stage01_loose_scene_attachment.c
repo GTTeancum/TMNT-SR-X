@@ -76,7 +76,7 @@ bool marvel_stage01_loose_scene_attach(MarvelStage01LooseSceneAttachment*a,Marve
     *b->pending=false;*b->member_id=id;
     if(!scene_set(a,s)||!marvel_stage01_source_registry_register_external(r,*b->source_id,b->body,id,b->owner,b->owns_member))return fail(a);
     a->appended=true;
-    return marvel_stage01_loose_scene_live(a)||fail(a);
+    return (marvel_stage01_loose_scene_live(a)&&marvel_stage01_loose_scene_collision_witness(a))||fail(a);
 }
 bool marvel_stage01_loose_scene_live(const MarvelStage01LooseSceneAttachment*a)
 {
@@ -86,11 +86,7 @@ bool marvel_stage01_loose_scene_live(const MarvelStage01LooseSceneAttachment*a)
        !marvel_stage01_source_registry_find_body(a->registry,b->body,&v)||!v||!v->external||v->pending||
        v->member_id!=*b->member_id||v->external_owner!=b->owner||!eq(v->id,a->registered_id))return false;
     if(a->rebased_active_collision){
-      SceneObject*original=NULL;const MarvelStage01SourceRegistryRow*receipt=NULL;
-      if(a->first_pending||eq(a->serialized_id,a->registered_id)||!a->collision_body||!a->collision_member||
-         !marvel_stage01_source_registry_read(a->registry,a->serialized_id,&original)||original!=a->collision_body||
-         !marvel_stage01_source_registry_find_body(a->registry,original,&receipt)||!receipt||
-         receipt->member_id!=a->collision_member)return false;
+      if(a->first_pending||eq(a->serialized_id,a->registered_id)||!a->collision_body||!a->collision_member)return false;
     }else if(!a->first_pending||!eq(a->serialized_id,a->registered_id)||a->collision_body||a->collision_member)return false;
     return true;
 }
@@ -106,4 +102,41 @@ bool marvel_stage01_loose_scene_refresh(MarvelStage01LooseSceneAttachment*a)
        !scene_set(a,(Scene*)s)||!marvel_stage01_source_registry_register_external(a->registry,*b->source_id,b->body,*b->member_id,b->owner,b->owns_member))return fail(a);
     a->refreshed=true;
     return marvel_stage01_loose_scene_live(a)||fail(a);
+}
+
+bool marvel_stage01_loose_scene_collision_witness(const MarvelStage01LooseSceneAttachment*a)
+{
+    if(!marvel_stage01_loose_scene_live(a))return false;
+    if(!a->rebased_active_collision)return true;
+    SceneObject*original=NULL;const MarvelStage01SourceRegistryRow*r=NULL;
+    return marvel_stage01_source_registry_read(a->registry,a->serialized_id,&original)&&original==a->collision_body&&
+       marvel_stage01_source_registry_find_body(a->registry,original,&r)&&r&&r->member_id==a->collision_member;
+}
+bool marvel_stage01_loose_scene_unspawn(MarvelStage01LooseSceneAttachment*a,const MarvelStage01LooseSceneUnspawnOps*ops)
+{
+    const Scene*s=NULL;
+    if(!marvel_stage01_loose_scene_live(a)||!a->refreshed||!current(a,&s)||!ops||!ops->set_inactive||!ops->unlink_messages||
+       !ops->clear_creator||!ops->record_disposed_time||a->body->body->disposed||a->body->body->link)return fail(a);
+    const MarvelStage01LooseSceneBody*b=a->body;SceneObject*n=b->body;const MarvelSceneIdentity incarnation=*b->member_id;
+    const MarvelCookedGuid retained=*b->source_id;const int old=s->objectCount;
+    /* Exact original Unspawn calls source virtual Active=false then
+     * Disposed=true. Disposed setter stores first, UnlinkAllMessages,
+     * source Scene null, Creator null, actual DateTime.Now. */
+    if(!ops->set_inactive(ops->ctx,n)||n->active)return fail(a);
+    n->disposed=true;
+    if(!ops->unlink_messages(ops->ctx,n)||
+       !marvel_stage01_source_registry_unregister_external(a->registry,retained,n,incarnation)||
+       !scene_set(a,NULL)||!ops->clear_creator(ops->ctx,n)||!ops->record_disposed_time(ops->ctx,n))return fail(a);
+    /* Original Unspawn then explicitly sets Scene=null a second time
+     * (no previous source Scene, no registry removal). */
+    if(!scene_set(a,NULL)||a->source_scene_sets!=5u)return fail(a);
+    sceneRemoveObject((Scene*)s,n);
+    SceneObject*again=NULL;
+    if(s->objectCount!=old-1||n->index!=-1||n->active||!n->disposed||
+       marvel_scene_identity_resolve(&a->registry->room->identities,incarnation,&again)||
+       !eq(*b->source_id,retained))return fail(a);
+    *b->member_id=0;*b->pending=false;
+    /* Source allocation and actual current Guid remain retained in
+     * source pool member; next real source spawn can reuse it. */
+    memset(a,0,sizeof *a);return true;
 }

@@ -107,7 +107,7 @@ static bool owns_member(const void*u,const SceneObject*b,MarvelCookedGuid id,Mar
 static bool read_scene(const void*u,const SceneObject*b,const Scene**out)
 {const MarvelStage01OrdinaryFXSceneOwner*o=u;MarvelStage01OrdinaryFXMember*m=member(o,b);if(!live(o)||!m||!out)return false;*out=m->source_scene;return true;}
 static bool set_scene(void*u,SceneObject*b,Scene*s)
-{MarvelStage01OrdinaryFXSceneOwner*o=u;MarvelStage01OrdinaryFXMember*m=member(o,b);if(!live(o)||!m||s!=o->scope->proof->room.scene)return false;m->source_scene=s;return true;}
+{MarvelStage01OrdinaryFXSceneOwner*o=u;MarvelStage01OrdinaryFXMember*m=member(o,b);if(!live(o)||!m||(s&&s!=o->scope->proof->room.scene))return false;m->source_scene=s;return true;}
 static bool owns_admitted(void*u,const MarvelLooseFXPoolOwner*p,const MarvelLooseFXBody*b,const Scene*s)
 {MarvelStage01OrdinaryFXSceneOwner*o=u;MarvelStage01OrdinaryFXMember*m=b?member(o,&b->native.obj):NULL;return live(o)&&m&&p==&o->pool&&s==m->source_scene&&m->attachment.refreshed&&marvel_stage01_loose_scene_live(&m->attachment);}
 static bool rng(void*u,float min,float max,float*out)
@@ -137,6 +137,27 @@ bool marvel_stage01_ordinary_fx_link18(void*u,MarvelLooseFXBody*fx)
     m->receiver=(MarvelProductExternalReceiver){.ctx=o,.body=b,.member=m->member,.allocation=m->allocation,.room_generation=o->scope->proof->room.room_generation,
        .owns=receiver_owns,.has_focus=receiver_focus,.process=receiver_process};
     m->linked18=marvel_stage01_product_common_link_external(o->scope->common,&m->receiver,18);return m->linked18;
+}
+static bool validate_player_active(void*u,MarvelLooseFXPoolOwner*p,MarvelLooseFXBody*b,Scene*s)
+{
+    MarvelStage01OrdinaryFXSceneOwner*o=u;
+    /* Actual source CubePickupSparks is linked=false. Original FX
+     * ValidatePlayerActive checks only when Link is IPlayer; null is
+     * exact no-op. A different linked source route remains guarded. */
+    return owns_admitted(o,p,b,s)&&!b->native.link&&!b->native.obj.link;
+}
+static bool update_visibility(void*u,MarvelLooseFXPoolOwner*p,MarvelLooseFXBody*b,Scene*s)
+{
+    MarvelStage01OrdinaryFXSceneOwner*o=u;bool visible,audible;
+    return owns_admitted(o,p,b,s)&&marvel_original_animated_visibility(o->scope,&b->base,1.f,0.f,false,&visible,&audible);
+}
+static bool process_source_message(void*u,MarvelLooseFXPoolOwner*p,MarvelLooseFXBody*b,Scene*s,SceneObject*sender,int id,const void*payload)
+{
+    (void)sender;(void)id;(void)payload;MarvelStage01OrdinaryFXSceneOwner*o=u;
+    /* Original FX has no ProcessMessage override; inherited ParisObject
+     * empty and GameObject2d checks message18 & RemoteRole1 only.
+     * Source actual ordinary FX Role/RemoteRole literal0. No stock call. */
+    return owns_admitted(o,p,b,s)&&!b->native.obj.disposed;
 }
 static bool subject(void*u,const MarvelOriginalActorSpawnSubject*s,const Animator*a,const AnimSet*origin)
 {
@@ -213,7 +234,10 @@ bool marvel_stage01_ordinary_fx_scene_prepare(MarvelStage01OrdinaryFXSceneOwner*
 {
     if(!o||o->prepared||!s||!s->prepared||!g||!g->prepared||!guid||!extra||!ops||!serial||!assets||!owns_asset)return false;
     o->scope=s;o->global=g;o->guid_owner=guid;o->asset_ctx=assets;o->owns_asset=owns_asset;
-    o->pool_ops=(MarvelLooseFXSourceOps){o,asset,prepare_id,disposed_time,register_pool,owns_pool,read_time,owns_admitted,rng};
+    o->pool_ops=(MarvelLooseFXSourceOps){.ctx=o,.owns_asset=asset,.prepare_member_identity=prepare_id,
+       .record_disposed_transition=disposed_time,.register_pool=register_pool,.owns_pool=owns_pool,.read_disposed_time=read_time,
+       .owns_admitted=owns_admitted,.random_range=rng,.validate_player_active=validate_player_active,
+       .update_visibility=update_visibility,.process_message=process_source_message};
     if(!marvel_loose_fx_pool_prepare(&o->pool,extra,&o->pool_ops,ops,(MarvelCookedBytes){(const uint8_t*)KEY,sizeof(KEY)-1},
        actor,s->common->source_generation,serial))return fail(o);
     o->spawn_ops=(MarvelOriginalActorSpawnOps){.ctx=o,.owns_subject=subject,.qualify_source_pool=qualify,.spawn_actual=spawn,.owns_spawned=spawned,
@@ -224,3 +248,35 @@ bool marvel_stage01_ordinary_fx_pickup_can(void*u,const MarvelStage01LivePickup*
 {MarvelStage01OrdinaryFXSceneOwner*o=u;MarvelOriginalActorSpawnSubject subject;return live(o)&&marvel_original_actor_spawn_pickup_subject(o->scope,p,alloc,&subject)&&marvel_original_actor_spawn_qualify(&o->spawn_ops,&subject,a,s,k,t,msg);}
 bool marvel_stage01_ordinary_fx_pickup_deliver(void*u,MarvelStage01LivePickup*p,uint64_t alloc,const Animator*a,const AnimSet*s,uint32_t k,int32_t t,const char*msg)
 {MarvelStage01OrdinaryFXSceneOwner*o=u;MarvelOriginalActorSpawnSubject subject;SceneObject*b=NULL;return (live(o)&&marvel_original_actor_spawn_pickup_subject(o->scope,p,alloc,&subject)&&marvel_original_actor_spawn_deliver(&o->spawn_ops,&subject,a,s,k,t,msg,&b)&&b)||fail(o);}
+
+static bool unspawn_inactive(void*u,SceneObject*b)
+{
+    MarvelStage01OrdinaryFXSceneOwner*o=u;MarvelStage01OrdinaryFXMember*m=member(o,b);
+    return m&&m->complete&&marvel_stage01_native_animated_set_active(&m->fx->base,false);
+}
+static bool unspawn_unlink(void*u,SceneObject*b)
+{
+    MarvelStage01OrdinaryFXSceneOwner*o=u;MarvelStage01OrdinaryFXMember*m=member(o,b);
+    if(!m||!m->linked18||!b->disposed||!marvel_stage01_product_common_unlink_external(o->scope->common,&m->receiver))return false;
+    m->linked18=false;memset(&m->receiver,0,sizeof m->receiver);return true;
+}
+static bool unspawn_creator(void*u,SceneObject*b)
+{
+    MarvelStage01OrdinaryFXSceneOwner*o=u;MarvelStage01OrdinaryFXMember*m=member(o,b);
+    if(!m||!b->disposed||m->source_scene)return false;
+    m->creator=NULL;m->creator_member=0;m->creator_set=false;return true;
+}
+static bool unspawn_time(void*u,SceneObject*b)
+{MarvelStage01OrdinaryFXSceneOwner*o=u;return disposed_time(o,&o->pool,b);}
+bool marvel_stage01_ordinary_fx_unspawn(MarvelStage01OrdinaryFXSceneOwner*o,SceneObject*b)
+{
+    MarvelStage01OrdinaryFXMember*m=member(o,b);
+    /* Original source frame owner calls on actual reached inactive
+     * ordinary FX removal, not before an effect stops. No fake linked
+     * cleanup (original source Unspawn does not call set_Link(null)). */
+    if(!live(o)||!m||!m->complete||b->active||b->disposed||b->keepFromPoolRemoval||m->fx->native.link||b->link)return false;
+    const MarvelStage01LooseSceneUnspawnOps ops={o,unspawn_inactive,unspawn_unlink,unspawn_creator,unspawn_time};
+    if(!marvel_stage01_loose_scene_unspawn(&m->attachment,&ops))return fail(o);
+    m->lifecycle=m->animation_set=m->flip_set=m->complete=false;
+    return marvel_loose_fx_pool_owns_member(&o->pool,m->fx);
+}

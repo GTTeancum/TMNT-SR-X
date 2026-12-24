@@ -190,7 +190,7 @@ static bool invalidate(void*u,MarvelStage01DetachedBody*b)
 {
     MarvelSourceHeroRuntime*r=u;MarvelCommonContext c;
     if(!body(r,b)||!context(r,&c))return false;
-    if(c.active_scene&&!c.collision_invalidation_disabled)sceneInvalidate(c.active_scene,&b->player.c.obj);
+    if(c.active_scene&&!marvel_stage01_common_runtime_invalidate_game_object(&r->product->common,&b->player.c.obj))return false;
     return true;
 }
 static bool invalidate_body(void*u,MarvelStage01DetachedBody*b)

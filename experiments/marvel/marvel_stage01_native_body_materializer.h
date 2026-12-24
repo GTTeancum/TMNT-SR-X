@@ -250,6 +250,20 @@ bool marvel_stage01_native_body_allocation_generation(void *,const Player *,uint
 bool marvel_stage01_native_body_recorded_disposed_time(void *,const Player *,int64_t *);
 bool marvel_stage01_native_body_owns_materialization(void *,const MarvelStage01PoolTemplateRow *,
     const Player *,uint64_t);
+/* Only a same synchronous exact template pool proof. Full retained
+ * source lease and source dispatch qualified at begin; each actual
+ * native body/plan/allocation checked independently; full lease
+ * requalified at end. No open batch survives the synchronous reader. */
+typedef struct MarvelNativeBodyPoolReadBatch {
+    MarvelStage01BodyNativeReadBatch resources;
+    const MarvelStage01NativeBodyPlan *plan;
+    const MarvelStage01PoolTemplateRow *row;
+    unsigned states;
+} MarvelNativeBodyPoolReadBatch;
+bool marvel_stage01_native_body_pool_batch_begin(MarvelNativeBodyPoolReadBatch *,
+    const MarvelStage01NativeBodyPlan *,const MarvelStage01PoolTemplateRow *);
+bool marvel_stage01_native_body_pool_batch_member(const MarvelNativeBodyPoolReadBatch *,void *,const Player *,uint64_t);
+bool marvel_stage01_native_body_pool_batch_end(MarvelNativeBodyPoolReadBatch *);
 bool marvel_stage01_native_body_resource_scope_live(const MarvelStage01DetachedBody *);
 bool marvel_stage01_native_body_retire(MarvelStage01NativeBodyOwner *,Player *,uint64_t);
 

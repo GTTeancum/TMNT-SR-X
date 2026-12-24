@@ -30,11 +30,25 @@ def verify(content,stage,append):
     for expected,(ix,ordinal,off,g) in enumerate(rows):
         t=by[ordinal]
         if expected!=ix or off!=sprite_at+ix*40 or g!=t.occurrence.guid or t.original["crop"]!=(0.,0.,0.,0.) or any(g in gr.members for gr in source_groups):raise ValueError("source static append/crop")
-        im,x,y,z,ox,oy,*_=struct.unpack_from("<I7fBBH4B",b,off)
+        im,x,y,z,ox,oy,parx,pary,priority,flags,reserved,*rgba=struct.unpack_from("<I7fBBH4B",b,off)
+        if (t.original["base_rgba"]!=tuple(rgba) or tuple(rgba)!=(255,)*4 or
+            t.triggered_rgba!=tuple(rgba) or not t.original["start_active"] or
+            t.original["horizontal_flip"] or t.original["vertical_flip"] or
+            t.original["translucent"] or t.original["rotation"] or
+            flags&15 or (parx,pary)!=t.original["parallax"]):
+            raise ValueError("source Texture Reset neutral native representation")
         if im>=images or (x,y,z)!=t.original["position"] or (ox,oy)!=t.original["origin"]:raise ValueError("source static position")
         _,_,_,w,h=struct.unpack_from("<IHHHH",b,image_at+im*12)
         if (w,h)!=t.image_extent or (w,h)!=t.effective_crop[2:]:raise ValueError("source texture full size differs")
         print("actual original texture",ordinal,"native sprite",ix,"source visibility rect",(int(x-ox),int(y-oy),w,h))
-    print("PASS 5 actual original full source texture geometry matches exact native writer append")
+    # Actual reverse original list interleave, not a fixed list of native slots.
+    # Source fixture has 417 authored rows and 412 physical native rows.
+    # The 5 real static carriers belong at source reverse ordinal positions
+    # between actual neighbouring physical rows, including the trailing 2/1/0.
+    texture_ordinals=set(by)
+    reverse=[(i,i in texture_ordinals) for i in range(len(source.main_order)-1,-1,-1)]
+    if len(reverse)!=417 or sum(not t for _,t in reverse)!=412 or [i for i,t in reverse if t]!=[164,163,2,1,0]:
+        raise ValueError("source exact reverse texture interleave")
+    print("PASS 5 actual source texture geometry/neutral Reset fields and exact 417 reverse source interleave match native writer append")
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("content");p.add_argument("stage");p.add_argument("append");a=p.parse_args();verify(a.content,a.stage,a.append)

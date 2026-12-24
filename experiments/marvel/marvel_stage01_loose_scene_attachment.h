@@ -40,4 +40,20 @@ bool marvel_stage01_loose_scene_attach(MarvelStage01LooseSceneAttachment*,Marvel
     MarvelSourceNewGuidOwner*,const MarvelStage01LooseSceneBody*);
 bool marvel_stage01_loose_scene_refresh(MarvelStage01LooseSceneAttachment*);
 bool marvel_stage01_loose_scene_live(const MarvelStage01LooseSceneAttachment*);
+/* Historical collision witness for initial all-active source proof. The
+ * new member lifetime does not depend on the old colliding body
+ * remaining attached during later genuine gameplay. */
+bool marvel_stage01_loose_scene_collision_witness(const MarvelStage01LooseSceneAttachment*);
+typedef struct {
+    void *ctx;
+    bool (*set_inactive)(void*,SceneObject*);
+    bool (*unlink_messages)(void*,SceneObject*);
+    bool (*clear_creator)(void*,SceneObject*);
+    bool (*record_disposed_time)(void*,SceneObject*);
+} MarvelStage01LooseSceneUnspawnOps;
+/* Reached original GameObject2d.Unspawn for an actual unlinked pooled
+ * body and subsequent native layer removal. Distinct original virtual
+ * Active(false), Disposed(true), source Scene null twice, no fake
+ * allocation/GUID change or early global pool free. */
+bool marvel_stage01_loose_scene_unspawn(MarvelStage01LooseSceneAttachment*,const MarvelStage01LooseSceneUnspawnOps*);
 #endif

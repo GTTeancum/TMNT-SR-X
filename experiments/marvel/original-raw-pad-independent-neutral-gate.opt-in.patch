@@ -1,0 +1,48 @@
+--- a/xbox/src/runtime.c
++++ b/xbox/src/runtime.c
+@@ -68,6 +68,17 @@
+  if(originalPadSerial==UINT64_MAX){originalPadExhausted=true;return 0;}
+  return ++originalPadSerial;
+ }
++bool tmnxOriginalPadTopology(unsigned *source_slots,bool *xid_only)
++{
++ if(!source_slots||!xid_only)return false;
++ *source_slots=TMNX_LOCAL_SEATS;
++#ifdef TMNX_XBOX
++ *xid_only=true; /* actual compiled XID verified-root input backend */
++#else
++ *xid_only=false; /* host backend may provide keyboard/mouse */
++#endif
++ return true;
++}
+ bool tmnxOriginalPadRead(unsigned seat,TmnxOriginalPadSample *out)
+ {
+  if(!out||seat>=TMNX_LOCAL_SEATS||originalPadExhausted||!originalScanEpoch)return false;
+@@ -235,10 +246,14 @@
+   o->previous=o->current;o->previous_attached=o->attached&&o->scan_epoch!=0;
+   o->scan_epoch=originalScanEpoch;
+   if(!pads[i]){o->attached=false;o->current=(TmnxOriginalPadRaw){0};continue;}
+-  bool waiting=padBank.seat[i].waitNeutral;
+   u32 n;int x,y;readPad(pads[i],&n,&x,&y);tmnxPadUpdate(&padBank,i,n,x,y);
+   o->attached=true;
+-  o->current=waiting?(TmnxOriginalPadRaw){0}:originalPadRaw(pads[i]);
++  /* Original InputManagerBase.IsButtonJustPressed observes actual FNA
++   * connected current buttons versus previous raw state. Keep the stock
++   * padBank waitNeutral latch for stock local-coop/lobby input, but never
++   * apply it to the separate explicit Marvel raw source sample. The raw
++   * attachment generation proves the previous state was disconnected. */
++  o->current=originalPadRaw(pads[i]);
+  }
+  const TmnxPadSample p=tmnxPadRead(0);
+  pad=(circlePosition){p.dx,p.dy};
+--- a/xbox/include/tmnx-original-pad.h
++++ b/xbox/include/tmnx-original-pad.h
+@@ -16,4 +16,8 @@
+ } TmnxOriginalPadSample;
+ /* Read one actual native HID scan. No read re-scans or changes input. */
+ bool tmnxOriginalPadRead(unsigned seat,TmnxOriginalPadSample *);
++/* Genuine compiled platform input topology: native Xbox XID only (stock
++ * keyboard/mouse host backend not compiled). This describes available
++ * native source input slots, not an assertion that devices are attached. */
++bool tmnxOriginalPadTopology(unsigned *source_slots,bool *xid_only);
+ #endif

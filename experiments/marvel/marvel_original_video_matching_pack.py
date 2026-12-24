@@ -51,7 +51,7 @@ def convert(content,dest,receipt,prior,decoder,audio_path,audio_receipt,tex3ds,f
     with report.open("wb") as log:
         d=subprocess.Popen([str(decoder),str(src),"--raw-yuv420p"],stdout=subprocess.PIPE,stderr=log)
         args=[ffmpeg,"-v","error","-xerror","-nostdin","-f","rawvideo","-pix_fmt","yuv420p","-video_size","1920x1080","-framerate","60","-i","-","-an","-vf",
-            f"scale={W}:{HEIGHT}:flags=lanczos,pad={W}:{H}:0:0:black","-fps_mode","passthrough","-f","rawvideo","-pix_fmt","rgb24","-threads","2","-"]
+            f"scale={W}:{HEIGHT}:flags=lanczos:in_color_matrix=bt709:in_range=tv:out_range=pc,pad={W}:{H}:0:0:black","-fps_mode","passthrough","-f","rawvideo","-pix_fmt","rgb24","-threads","2","-"]
         f=subprocess.Popen(args,stdin=d.stdout,stdout=subprocess.PIPE);d.stdout.close()
         packed=0
         try:
@@ -84,7 +84,7 @@ def convert(content,dest,receipt,prior,decoder,audio_path,audio_receipt,tex3ds,f
         if f.read(1) or t.read(1):raise ValueError("native trailing bytes")
     doc=dict(source_key=SOURCE,source_sha256=source_sha,source_bytes=src.stat().st_size,source_codec="Theora 1.1 20090822 (Thusnelda)",source_decoder_version="Xiph.Org libtheora 1.1 20090822 (Thusnelda)",
       source_pages=summary["actual_pages"],source_headers=summary["headers"],
-      source_width=1920,source_height=1080,source_tick_rate=60,source_duration_ticks=summary["outcomes"],source_images=count,explicit_repeat_ticks=len(holds),
+      source_width=1920,source_height=1080,source_color_matrix="BT.709",source_yuv_range="limited",native_rgb_range="full",source_tick_rate=60,source_duration_ticks=summary["outcomes"],source_images=count,explicit_repeat_ticks=len(holds),
       source_first_pts=pts[0],source_last_pts=pts[-1],source_page_eos=True,source_physical_eof=True,source_decoder_errors=0,source_ogg_holes=0,
       native_video_key=KEY+".etc",native_video_sha256=digest(out),native_video_bytes=out.stat().st_size,native_video_format="TETC",native_width=W,native_height=H,
       visible_width=W,visible_height=HEIGHT,fps=FPS,frame_count=count,frame_bytes=FRAME,frame_hash_key=KEY+".frame-sha256",frame_hash_sha256=digest(table),frame_hash_bytes=table.stat().st_size,

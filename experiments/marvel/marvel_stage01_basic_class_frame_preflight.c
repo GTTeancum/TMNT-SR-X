@@ -43,6 +43,9 @@ typedef struct {
     MarvelStage01ClassHeroSession hero;
     MarvelLevel01ClassHeroDrawOps hero_draw;
 #endif
+#if defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD)
+    MarvelLevel01TextureResetOwner texture_reset;
+#endif
     bool proof_ready,local_ready,unexpected_contact,source_preparing,complete;
 } Scope;
 static void progress(Scope*s,uint32_t step){s->record->step=step;if(s->in->progress)s->in->progress[0]=step;}
@@ -341,6 +344,12 @@ static bool begin_reset(void*u,MarvelStage01ClassAdmissionProof*p)
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
     if(extra(s)&&extra(s)->begin_reset&&!extra(s)->begin_reset(extra(s)->ctx,p))return trouble(s,"actual extra source begin Reset");
 #endif
+#if defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD) && defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD)
+    if(s->in->joint&&s->in->joint->run_original_layer_visibility&&
+       !marvel_level01_texture_reset_begin(&s->texture_reset,&s->local,s->in->visual,
+          s->in->joint->record_actual_texture_invalidation?s->in->joint->ctx:NULL,s->in->joint->record_actual_texture_invalidation))
+        return trouble(s,"actual static Texture begin reverse source Reset");
+#endif
     return true;}
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
 static bool common_animation_can(void*u,const MarvelStage01CommonRuntimeActor*e,const Animator*a,const AnimSet*origin,uint32_t kind,int32_t custom,const char*text)
@@ -358,8 +367,26 @@ static bool common_animation_deliver(void*u,MarvelStage01CommonRuntimeActor*e,co
 #ifdef MARVEL_AUTHORED_SCENE_REFRESH_BUILD
 static bool before_original_reset(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
 {
-    Scope*s=u;return s&&marvel_stage01_class_local_scope_refresh_before_reset(&s->local,p,b)||
+    Scope*s=u;
+#if defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD)
+    if(s&&s->in->joint&&s->in->joint->run_original_layer_visibility)
+        return marvel_level01_texture_reset_before_physical(&s->texture_reset,&s->local,s->in->visual,p,b)||
+           trouble(s,"actual reverse source Texture/physical set_Scene and Reset");
+#endif
+    return (s&&marvel_stage01_class_local_scope_refresh_before_reset(&s->local,p,b))||
        trouble(s,"actual source authored set_Scene before reverse Reset");
+}
+static bool after_original_reset(void*u,const MarvelStage01ClassAdmissionProof*p)
+{
+#if defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD)
+    Scope*s=u;
+    if(s&&s->in->joint&&s->in->joint->run_original_layer_visibility)
+        return marvel_level01_texture_reset_finish(&s->texture_reset,&s->local,s->in->visual,p)||
+           trouble(s,"actual trailing reverse source Texture.Reset");
+#else
+    (void)u;(void)p;
+#endif
+    return true;
 }
 #endif
 static bool dynamic(void*u,const MarvelStage01ClassAdmissionProof*p,size_t*out)
@@ -378,7 +405,7 @@ static bool dynamic(void*u,const MarvelStage01ClassAdmissionProof*p,size_t*out)
        actual!=spawned+s->extra_dynamic)return trouble(s,"actual dynamic native membership census");
     *out=actual;return true;
 }
-#if defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD) && defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD)
+#if defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD) && defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD)
 static bool visibility_actual_postreset(void*u,const MarvelStage01ClassLocalScope*local)
 {
     Scope*s=u;const MarvelLevel01JointHeroClassInput*j=s?s->in->joint:NULL;
@@ -475,7 +502,7 @@ static bool prepare(Scope*s)
            (j->prepare_actual_dynamic&&(!j->verify_actual_dynamic||!j->read_actual_dynamic_guid||!j->lifecycle_only))||
            (!j->prepare_actual_dynamic&&(j->verify_actual_dynamic||j->read_actual_dynamic_guid||j->animation_can))||
            (j->run_original_layer_visibility&&(!j->post_reset_actual_classes||!j->owns_original_full_post_reset||!j->read_actual_dynamic_particle))||
-#ifndef MARVEL_FULL_LAYER_VISIBILITY_BUILD
+#if !defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) || !defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD)
            j->run_original_layer_visibility||
 #endif
            (j->draw_actual_camera_world&&(j->lifecycle_only||!x->include_camera))||
@@ -569,7 +596,7 @@ static bool prepare(Scope*s)
     s->extra=(MarvelStage01ClassBatchExtra){.ctx=s,.include_basic=true,.include_particle=true,.construct=construct,.owns_shell=shell,.owns_init_context=init_context,
        .original_init=init,.verify_init=verify_init,.original_reset=reset,.verify_reset=verify_reset,.begin_init=begin_init,.begin_reset=begin_reset,
 #ifdef MARVEL_AUTHORED_SCENE_REFRESH_BUILD
-       .before_original_reset=before_original_reset,
+       .before_original_reset=before_original_reset,.after_original_reset=after_original_reset,
 #endif
        .verify_dynamic=dynamic,.progress=batch_progress};
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
@@ -599,10 +626,13 @@ bool marvel_stage01_basic_class_frame_preflight(MarvelStage01BasicClassFrameReco
        !i->joint->post_reset_actual_classes(i->joint->ctx,&s->local)){
         trouble(s,"actual selected source PostReset scope");goto fail;}
 #endif
-#if defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD) && defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD)
+#if defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD) && defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD)
     if(i->joint&&i->joint->run_original_layer_visibility){
+        out->original_physical_refreshes=s->texture_reset.physical_refreshes;
+        out->original_static_texture_resets=s->texture_reset.count;
+        out->original_static_texture_invalidations=s->texture_reset.invalidated_count;
         const MarvelLevel01FullVisibilityOps ops={s,visibility_actual_postreset,visibility_actual_particle};
-        if(!marvel_level01_full_visibility(&s->local,i->visual,&s->batch,&s->basic,&ops,&out->original_layer_visibility)){
+        if(!marvel_level01_full_visibility(&s->local,i->visual,&s->batch,&s->texture_reset,&s->basic,&ops,&out->original_layer_visibility)){
             trouble(s,"original full GameObjectLayer.Reset final visibility");goto fail;
         }
     }

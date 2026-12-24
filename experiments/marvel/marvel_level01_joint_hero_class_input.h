@@ -48,6 +48,10 @@ typedef struct {
     /* Source full GameObjectLayer.Reset final visibility follows the
      * complete original saveable reverse PostReset, never class subset. */
     bool run_original_layer_visibility;
+    /* Optional actual shared source CollisionManager logical cache owner;
+     * mandatory if bound. Real Texture virtual Reset invalidation,
+     * not a native SceneObject or a post-hoc count. */
+    bool (*record_actual_texture_invalidation)(void*,const MarvelStage01ClassLocalScope*,size_t);
     bool (*owns_original_full_post_reset)(void*,const MarvelStage01ClassLocalScope*);
     bool (*read_actual_dynamic_particle)(void*,const SceneObject*,const MarvelParticleFXNative**);
     bool (*finish_actual_classes)(void*,MarvelStage01ClassLocalScope*); /* actual source owner reached proof; no omitted PostReset fallback */

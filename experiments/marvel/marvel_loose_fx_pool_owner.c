@@ -8,6 +8,7 @@ static bool copy(char*out,size_t n,MarvelCookedBytes b){
  if(b.size>=n||(b.size&&(!b.data||memchr(b.data,0,b.size))))return false;
  memset(out,0,n);if(b.size)memcpy(out,b.data,b.size);return true;
 }
+_Static_assert(offsetof(FX,obj)==0&&offsetof(MarvelLooseFXBody,native)==0,"actual source FX native subject layout");
 static const ObjectVT original_fx_vt;
 static bool resource(const MarvelLooseFXPoolOwner*o){
  return o&&o->prepared&&!o->failed&&o->asset&&
@@ -164,9 +165,14 @@ bool marvel_loose_fx_pool_tick_admitted(MarvelLooseFXPoolOwner*o,MarvelLooseFXBo
  bool die=b->has_die_override?b->die_override:o->source.die_animation;
  if((x->anim.finished&&die)||(x->timer>=x->timeLimit&&o->source.die_timer)){
   if(b->end_clip<0){if(!stop_original(o,b))return false;}
-  else if(x->anim.anim!=b->end_clip){
-   const char*name=animString(x->anim.set,x->anim.set->anims[b->end_clip].name);
-   if(!marvel_stage01_native_animated_play(&b->base,name,false,1.0f))return false;
+  else if(!eq(key(animatorName(&x->anim)),o->source.end_animation)){
+   char name[128];
+   /* FX.Tick invokes Animator2d.Play directly, not AnimatedGameObject
+    * PlayAnimation (which may reenable animation message handling). */
+   if(!copy(name,sizeof name,o->source.end_animation)||
+      animFind(x->anim.set,name)!=b->end_clip||!animatorRequireMarvelClip(&x->anim,(unsigned)b->end_clip))return false;
+   animatorPlay(&x->anim,name,false,1.0f);
+   if(animatorMarvelMessageFault(&x->anim))return false;
   }else if(x->anim.finished&&!stop_original(o,b))return false;
  }
  if(b->die_on_player_null&&!x->obj.link&&!stop_original(o,b))return false;
@@ -175,7 +181,7 @@ bool marvel_loose_fx_pool_tick_admitted(MarvelLooseFXPoolOwner*o,MarvelLooseFXBo
 static MarvelLooseFXBody*subject(SceneObject*n){
  if(!n||n->vt!=&original_fx_vt)return NULL;
  MarvelLooseFXBody*b=(MarvelLooseFXBody*)n;
- return b->owner&&&b->native.obj==n&&b->native.obj.kind==OBJ_FX?b:NULL;
+ return b->owner&& &b->native.obj==n&&b->native.obj.kind==OBJ_FX?b:NULL;
 }
 static void fault(MarvelLooseFXBody*b,const char*why){
  if(!b||!b->owner)return;
@@ -214,8 +220,18 @@ static void original_regain_focus(SceneObject*n,Scene*s){
  /* GameObject2d.RegainFocus calls ParisObject then sets this flag. */
  b->base.has_focus=true;b->base.just_regained_focus=true;
 }
+static void original_add_links(SceneObject*n,Scene*s){
+ MarvelLooseFXBody*b=subject(n);
+ /* GameObject2d.AddMessageLinks calls literal empty ParisObject base,
+  * then original pooled Message18 link. Actual class owner supplies visit. */
+ if(!b||!admitted(b->owner,b,s)||!b->owner->animated_ops->visit||
+    !b->owner->animated_ops->visit(b->owner->animated_ops->ctx,&b->base,MARVEL_ANIM_ADD_MESSAGE_LINKS,0))fault(b,"original FX.AddMessageLinks");
+}
+/* Literal source empty GameObject2d.PreTick/TickFreezeFrame/PostReset and
+ * ParisObject.PostRegainFocus need no callback. All reached nonempty
+ * source operations dispatch actual proof-backed hooks. */
 static const ObjectVT original_fx_vt={.reset=original_reset,.tick=original_tick,.postTick=original_post_tick,
- .updateVisibility=original_visibility,.message=original_message,.loseFocus=original_lose_focus,.regainFocus=original_regain_focus};
+ .updateVisibility=original_visibility,.message=original_message,.loseFocus=original_lose_focus,.regainFocus=original_regain_focus,.addMessageLinks=original_add_links};
 bool marvel_loose_fx_pool_retire(MarvelLooseFXPoolOwner*o,void*ctx,bool(*retired)(void*,const MarvelLooseFXPoolOwner*)){
  if(!o||!o->prepared||!retired||!retired(ctx,o))return false;
  for(size_t i=0;i<MARVEL_LOOSE_FX_POOL_SIZE;i++)if(o->body[i].native.obj.initialized&&

@@ -81,7 +81,7 @@ static bool invalidate(void*u,SceneObject*n){
   /* Original detached AddPool runs with source DisableInvalidate, no
    * fake scene member. Otherwise actual current physical owner needed. */
   if(c.collision_invalidation_disabled)return true;
-  if(!current_member(o,b,NULL))return false;sceneInvalidate(c.active_scene,n);return true;
+  if(!current_member(o,b,NULL))return false;return marvel_stage01_common_runtime_invalidate_game_object(&o->common->common,n);
  }return false;
 }
 static bool active(void*u,MarvelStage01NativeAnimatedBase*b,bool value){return subject(u,b)&&marvel_stage01_native_animated_set_active(b,value);}

@@ -78,6 +78,10 @@ typedef struct MarvelStage01OriginalRoomLifecycleOps {
      * appended by actual source Reset custom Spawn. Physical native
      * source membership present; provider independently owns source
      * dynamic GUID/physical class and exact NeedsVisibilityCheck. */
+    /* Distinguish an original appended non-Saveable member from an
+     * actual source overlay already visited at the front. A physical
+     * native transient flag alone does not authorize either route. */
+    bool (*classify_dynamic_visibility)(void*,MarvelStage01RoomOwner*,SceneObject*,uint64_t native_incarnation,bool *source_appended);
     bool (*visit_dynamic_visibility)(void*,MarvelStage01RoomOwner*,SceneObject*,uint64_t native_incarnation);
 } MarvelStage01OriginalRoomLifecycleOps;
 typedef struct MarvelStage01OriginalRoomLifecycle {

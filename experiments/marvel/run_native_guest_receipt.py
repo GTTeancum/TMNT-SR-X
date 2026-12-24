@@ -82,13 +82,35 @@ def capture(q,p,run):
     Image.frombytes('RGB',(w,h),data.read_bytes(),'raw','BGRX').save(png)
     (run/'framebuffer-receipt.json').write_text(json.dumps(dict(method='actual QEMU physical memory from native scanout pointer/physical variable',guest_pointer=hex(ptr),physical_scanout=hex(phys),width=w,height=h,pitch=w*4,format='A8R8G8B8 little endian',raw_sha256=sha(data),png_sha256=sha(png)),indent=2))
 
+def actual_boot_screen(q,run,leaf):
+    """Capture only a real documented emulator display if this build advertises it."""
+    dst=run/(leaf+'.ppm')
+    result=run/(leaf+'-result.txt')
+    try:
+        commands=q.ask('query-commands')
+        if not isinstance(commands,list):raise ValueError('invalid advertised QMP commands')
+        (run/'qmp-commands.json').write_text(json.dumps(commands,indent=2))
+        if any(x.get('name')=='screendump' for x in commands):
+            q.ask('screendump',{'filename':str(dst)},seconds=30)
+            if not dst.is_file() or dst.stat().st_size==0:raise ValueError('QMP did not create actual display')
+            result.write_text('actual advertised QMP screendump; not an in-game proof\n')
+        else:
+            helptext=q.hmp('help')
+            if not re.search(r'(?m)^screendump(?:\s|$)',helptext):
+                result.write_text('No advertised QMP/HMP screendump in this emulator build.\n')
+                return
+            reply=q.hmp(f'screendump {dst}')
+            if not dst.is_file() or dst.stat().st_size==0:raise ValueError(str(reply))
+            result.write_text('actual advertised HMP screendump; not an in-game proof\n')
+    except Exception as e:result.write_text(str(e)+'\n')
+
 def main():
     a=argparse.ArgumentParser()
     for k in ('bootrom','bios','eeprom','hdd','iso'):
         a.add_argument('--'+k,required=True);a.add_argument('--'+k+'-sha256',required=True)
     a.add_argument('--xemu',required=True);a.add_argument('--map-file',required=True)
     a.add_argument('--record-words',type=int,required=True);a.add_argument('--run-dir',required=True)
-    a.add_argument('--timeout',type=int,default=300);a.add_argument('--actual-art-record',type=int);a.add_argument('--actual-ui-record',action='store_true');a.add_argument('--actual-logo-record',action='store_true')
+    a.add_argument('--boot-screen-after',type=int,default=0,help='attempt one advertised actual display capture if no native entry after this many seconds');a.add_argument('--timeout',type=int,default=300);a.add_argument('--actual-art-record',type=int);a.add_argument('--actual-ui-record',action='store_true');a.add_argument('--actual-logo-record',action='store_true')
     p=a.parse_args(); inputs={k:verify(getattr(p,k),getattr(p,k+'_sha256')) for k in ('bootrom','bios','eeprom','hdd','iso')}
     if inputs['bootrom'].stat().st_size!=512 or inputs['eeprom'].stat().st_size!=256 or inputs['bios'].stat().st_size not in (262144,524288,1048576):raise ValueError('invalid authorized firmware input geometry')
     if not 2<=p.record_words<=2048:raise ValueError('invalid diagnostic record extent')
@@ -110,11 +132,13 @@ def main():
             if 'QMP' not in first:raise RuntimeError('QMP handshake missing')
             q.ask('qmp_capabilities')
             (run/'query-block.json').write_text(json.dumps(q.ask('query-block'),indent=2))
-            end=time.monotonic()+p.timeout;last=None
+            started=time.monotonic();end=started+p.timeout;last=None;boot_screen_attempted=False
             while time.monotonic()<end:
                 try:r=q.words(addr,p.record_words,virtual=True)
                 except (ValueError,RuntimeError):r=[0]*p.record_words
                 last=r
+                if p.boot_screen_after>0 and not boot_screen_attempted and r[0]!=0x4d415256 and time.monotonic()-started>=p.boot_screen_after:
+                    boot_screen_attempted=True;actual_boot_screen(q,run,'before-native-entry')
                 if r[0]==0x4d415256 and r[1] in (0x4c4f4144,0x4641494c):
                     (run/'record.json').write_text(json.dumps(dict(address=addr,words=r,actual_virtual_to_physical=q.hmp(f'gva2gpa 0x{addr:x}')),indent=2))
                     if p.actual_art_record is not None:
@@ -132,9 +156,7 @@ def main():
                 if r[1]!=0x4c4f4144:
                     (run/'last-monitor.txt').write_text(q.hmp('info registers')+'\n'+q.hmp('info status')+'\n'+q.hmp(f'x /4wx 0x{addr:x}')+'\n'+q.hmp(f'gva2gpa 0x{addr:x}'))
                 time.sleep(2)
-            try:
-                (run/'screendump-result.txt').write_text(str(q.hmp(f'screendump {run}/actual-qemu-display.ppm')))
-            except Exception as e:(run/'screendump-result.txt').write_text(str(e))
+            actual_boot_screen(q,run,'actual-qemu-display')
             (run/'timeout-record.json').write_text(json.dumps(dict(address=addr,words=last),indent=2))
             raise TimeoutError('native diagnostic timed out; no completion claimed')
         finally:

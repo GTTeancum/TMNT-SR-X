@@ -18,8 +18,14 @@ static int exact_priority(const Stage*s,MarvelCookedBytes key,const char**native
     }return selected;
 }
 static void mark(volatile uint32_t*progress,uint32_t v){if(progress)*progress=v;}
+#ifdef MARVEL_JOINT_FULL_CHARACTER_DRAW_BUILD
+bool marvel_level01_class_all_character_draw_row(const MarvelStage01ClassLocalScope*scope,const MarvelStage01EagerSession*eager,
+    const MarvelStage01BossEagerRuntime*boss,const MarvelStage01BreakableEagerRuntime*breakable,const MarvelLevel01FullVisibilityRecord*source_visibility,
+    const SceneObject*obj,StageActor*out,size_t cap,size_t*written,volatile uint32_t*progress)
+#else
 bool marvel_level01_class_character_draw_row(const MarvelStage01ClassLocalScope*scope,const MarvelStage01EagerSession*eager,
     const MarvelStage01BossEagerRuntime*boss,const SceneObject*obj,StageActor*out,size_t cap,size_t*written,volatile uint32_t*progress)
+#endif
 {
     const MarvelStage01SourceRegistryRow*reg=NULL;mark(progress,1);
     if(!scope||!scope->proof||!eager||!eager->prepared||eager->failed||eager->common!=scope->common||eager->registry!=&scope->registry||
@@ -32,8 +38,16 @@ bool marvel_level01_class_character_draw_row(const MarvelStage01ClassLocalScope*
 #ifndef MARVEL_JOINT_BOSS_DRAW_BUILD
     (void)boss;
 #endif
-    mark(progress,3);if(obj->kind!=OBJ_ENEMY||(reg->source->type!=MARVEL_COOKED_STAGE_ENEMY&&reg->source->type!=MARVEL_COOKED_STAGE_BEETLE)||
+    mark(progress,3);
+#ifdef MARVEL_JOINT_FULL_CHARACTER_DRAW_BUILD
+    bool source_current_camera=source_visibility!=NULL;
+    if((obj->kind!=OBJ_ENEMY&&obj->kind!=OBJ_BREAKABLE)||
+       (source_current_camera&&(!source_visibility->completed||source_visibility->actual_scene!=p->room.scene||source_visibility->actual_proof!=p||source_visibility->actual_camera_runtime!=scope->camera_runtime||source_visibility->registry_generation!=scope->registry.generation||source_visibility->authored_physical!=412||source_visibility->authored_textures!=5||source_visibility->visited!=417+source_visibility->dynamic||!scope->camera_runtime||!scope->owns_camera_runtime||!scope->owns_camera_runtime(scope->camera_runtime,scope)))||
        !marvel_stage01_eager_batch_verify_reset((void*)eager,p,obj))return false;
+#else
+    if(obj->kind!=OBJ_ENEMY||(reg->source->type!=MARVEL_COOKED_STAGE_ENEMY&&reg->source->type!=MARVEL_COOKED_STAGE_BEETLE)||
+       !marvel_stage01_eager_batch_verify_reset((void*)eager,p,obj))return false;
+#endif
     size_t emitted=SIZE_MAX;
     for(size_t i=0;i<412;i++)if(eager->included[i]&&eager->factory.slots[i].actor==obj){
         if(emitted!=SIZE_MAX)return false;emitted=i;}
@@ -49,7 +63,11 @@ bool marvel_level01_class_character_draw_row(const MarvelStage01ClassLocalScope*
     MarvelStage01CommonRuntime*r=&scope->common->common;
     MarvelStage01CommonRuntimeActor*e=marvel_stage01_common_runtime_actor(r,c);
     const MarvelStage01NativeAnimatedBase*a=&b->base.animated;const Animator*n=&c->anim;
-    mark(progress,5);if(&c->obj!=obj||!b->reset_done||b->post_reset_done||b->failed||b->scene!=p->room.scene||
+    mark(progress,5);if(&c->obj!=obj||!b->reset_done||
+#ifndef MARVEL_JOINT_FULL_CHARACTER_DRAW_BUILD
+       b->post_reset_done||
+#endif
+       b->failed||b->scene!=p->room.scene||
        !marvel_stage01_live_character_matches(b,obj)||!e||e->eager!=b||e->character!=c||e->common!=&b->base||
        !e->primary||!marvel_retained_anim_owns(r->animations,e->primary))return false;
     mark(progress,6);if(!marvel_stage01_native_animated_is_live(a)||a->object!=obj||a->animator!=n||a->orientation!=0||
@@ -66,19 +84,28 @@ bool marvel_level01_class_character_draw_row(const MarvelStage01ClassLocalScope*
     if(variant<0||(unsigned)variant>=n->set->hdr->variantCount)return false;
     MarvelLevel01ClassHeroRenderState state={0};MarvelCookedBytes priority={0};bool overridden=false;
     const Stage*stage=p->stage;
-    mark(progress,8);if(!(reg->source->type==MARVEL_COOKED_STAGE_BEETLE?
+    mark(progress,8);
+#ifdef MARVEL_JOINT_FULL_CHARACTER_DRAW_BUILD
+    if(!marvel_stage01_class_character_render_state_owned((void*)scope,&eager->enemies,boss,breakable,source_current_camera,b,e,stage,&state)||
+#else
+    if(!(reg->source->type==MARVEL_COOKED_STAGE_BEETLE?
 #ifdef MARVEL_JOINT_BOSS_DRAW_BUILD
          (boss&&marvel_stage01_class_boss_render_state_owned((void*)scope,boss,b,e,stage,&state)):
 #else
          false:
 #endif
          marvel_stage01_class_enemy_render_state_owned((void*)scope,&eager->enemies,b,e,stage,&state))||
+#endif
        !marvel_stage01_common_runtime_read_render_priority(r,c,&priority,&overridden)||
        (priority.size&&!eq(priority,state.effective_priority))||(state.animator_visible_rendered&&!n->visible))return false;
     mark(progress,9);const char*layer=NULL;int i=exact_priority(stage,state.effective_priority,&layer);
     if(i<0||stage->priorities[i].background)return false;
     mark(progress,10);if(!state.layer_eligible)return true;
-    if(!state.other_passes_empty||c->hasEquip||c->overlay.visible)return false;
+    if(!state.other_passes_empty||c->hasEquip
+#ifndef MARVEL_JOINT_FULL_CHARACTER_DRAW_BUILD
+       ||c->overlay.visible
+#endif
+       )return false;
     bool primary=a->master_visibility&&!a->invisible_from_blinking&&state.animator_visible_rendered;
     bool shadow=state.shadow_draw;
     if(!primary&&!shadow)return true;
@@ -117,6 +144,15 @@ bool marvel_level01_class_character_draw_row(const MarvelStage01ClassLocalScope*
     }
     mark(progress,14);*written=1;return true;
 }
+#ifdef MARVEL_JOINT_FULL_CHARACTER_DRAW_BUILD
+bool marvel_level01_class_character_draw_row(const MarvelStage01ClassLocalScope*scope,const MarvelStage01EagerSession*eager,
+    const MarvelStage01BossEagerRuntime*boss,const SceneObject*obj,StageActor*out,size_t cap,size_t*written,volatile uint32_t*progress)
+{
+    /* Existing alternate route/pre-PostReset draw caller unchanged.
+     * New full current source camera is a separate explicitly owned API. */
+    return marvel_level01_class_all_character_draw_row(scope,eager,boss,NULL,NULL,obj,out,cap,written,progress);
+}
+#endif
 static bool collect(void*u,const MarvelStage01ClassLocalScope*scope,const SceneObject*obj,
     StageActor*out,size_t cap,size_t*written)
 {

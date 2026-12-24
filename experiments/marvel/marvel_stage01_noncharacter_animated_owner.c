@@ -62,8 +62,7 @@ static bool visibility_group(void*u,const MarvelStage01NativeAnimatedBase*b,bool
 static bool collision(void*u,bool*out){MarvelCommonContext c;if(!out||!context(u,&c))return false;*out=c.active_scene!=NULL;return true;}
 static bool invalidate(void*u,SceneObject*p){MarvelStage01NonCharacterAnimatedEntry*e=u;MarvelCommonContext c;
  if(!source_owned(e)||p!=e->object||!context(e,&c))return false;
- if(!c.collision_invalidation_disabled)sceneInvalidate(c.active_scene,p);
- return true;
+ return marvel_stage01_common_runtime_invalidate_game_object(&e->owner->common->common,p);
 }
 static bool active(void*u,MarvelStage01NativeAnimatedBase*b,bool value){
  MarvelStage01NonCharacterAnimatedEntry*e=u;if(!subject(e,b))return false;

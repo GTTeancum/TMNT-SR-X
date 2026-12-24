@@ -114,8 +114,16 @@ bool marvel_stage01_enemy_initial_state_entry(MarvelStage01EnemyPostResetOwner*o
     if(i!=1)c->canBeHurt=false; /* exact DamageTaker source setter field */
     MarvelStage01EnemySequenceResetVisit reason=i==0?MARVEL_SEQUENCE_RESET_WAIT_HIDDEN:
        i==1?MARVEL_SEQUENCE_RESET_WAIT_CAMBLOCK:MARVEL_SEQUENCE_RESET_WAIT_VISIBILITY;
-    if(!marvel_stage01_enemy_sequence_reset_reached(o->sequences,a,reason)||
-       !marvel_stage01_enemy_sequence_start_pre_spawn(o->sequences,a))return false;
+    const MarvelStage01EnemySequenceEntry*q=marvel_stage01_enemy_sequence_member(o->sequences,a);
+    if(!q)return false;
+    /* Source StateSpawnWaiting has a real nullable SpawnSequencePlayer.
+     * Authored rows252/253 reference absent source sequence GUID and
+     * carriers359/365 have genuine empty source lists. A valid native
+     * null-source receipt means no virtual Reset/Start call, not a
+     * fabricated empty sequence. Real Spawner.InitializeSpawning still
+     * executes at the actual hidden-state call below. */
+    if(q->player.present&&(!marvel_stage01_enemy_sequence_reset_reached(o->sequences,a,reason)||
+       !marvel_stage01_enemy_sequence_start_pre_spawn(o->sequences,a)))return false;
     return i!=0||!v->spawner||marvel_stage01_live_spawner_initialize_spawning(v->spawner);
 }
 bool marvel_stage01_enemy_post_reset(MarvelStage01EnemyPostResetOwner*o,MarvelStage01SubtypeActor*s)

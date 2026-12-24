@@ -46,4 +46,7 @@ bool marvel_stage01_ordinary_fx_pool_class(void*,const ScenePool*,uint64_t);
 bool marvel_stage01_ordinary_fx_guid_exists(void*,MarvelCookedGuid,bool*);
 bool marvel_stage01_ordinary_fx_pickup_can(void*,const MarvelStage01LivePickup*,uint64_t,const Animator*,const AnimSet*,uint32_t,int32_t,const char*);
 bool marvel_stage01_ordinary_fx_pickup_deliver(void*,MarvelStage01LivePickup*,uint64_t,const Animator*,const AnimSet*,uint32_t,int32_t,const char*);
+/* Original reached unlinked FX source Unspawn + layer removal. Actual
+ * source pool retained and next source SpawnObject can reuse member. */
+bool marvel_stage01_ordinary_fx_unspawn(MarvelStage01OrdinaryFXSceneOwner*,SceneObject*);
 #endif

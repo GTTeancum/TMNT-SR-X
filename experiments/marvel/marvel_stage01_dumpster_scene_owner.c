@@ -323,7 +323,7 @@ bool marvel_stage01_dumpster_scene_verify(const MarvelStage01DumpsterSceneOwner*
       size_t j=0;while(j<4&&ords[j]!=m->source_ordinal)++j;if(j==4||seen[j])return false;seen[j]=true;
       const MarvelStage01SourceRegistryRow*v=NULL;MarvelLooseParticleFrameObservation frame;
       if(!m->linked18||!m->visible_proved||!m->creator_set||!m->flip_set||!m->creator||!m->creator_member||
-         !m->attachment.refreshed||!marvel_stage01_loose_scene_live(&m->attachment)||
+         !m->attachment.refreshed||!marvel_stage01_loose_scene_live(&m->attachment)||!marvel_stage01_loose_scene_collision_witness(&m->attachment)||
          !marvel_stage01_source_registry_find_body(&o->scope->registry,m->creator,&v)||!v||v->member_id!=m->creator_member||
          v->source!=o->scope->proof->plan.catalog->objects+m->source_ordinal||
          !marvel_loose_particle_pool_frame_read(&o->pool,m->particle,o->scope->proof->room.scene,&frame)||

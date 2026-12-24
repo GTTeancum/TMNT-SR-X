@@ -72,18 +72,28 @@ bool marvel_source_hero_pool_owns_global(void*u,const ScenePool*p,uint64_t gen)
     const MarvelStage01PoolTemplateRow*t=NULL;
     const uint64_t id=s->plan.slot->input.source.template_id;
     for(size_t i=0;i<o->registry.template_capacity;i++)if(o->registry.templates[i].template_id==id){if(t)return false;t=o->registry.templates+i;}
-    if(!t||t->native_pool!=p||!owns_template(o,t))return false;
-    /* Existing growth may have source typed list in progress; verify only
-     * fully materialized and independently published current rows. */
-    for(int i=0;i<p->count;i++){
+    if(!t||t->native_pool!=p||s->plan.slot->owner!=o->assets||!s->plan.slot->live||
+       t->typed_input!=&s->plan.slot->input||t->template_lease!=s->plan.slot->lease.template_lease||
+       t->actor_template_key.data!=s->plan.slot->input.source.actor_template_key.data||
+       t->actor_template_key.size!=s->plan.slot->input.source.actor_template_key.size)return false;
+    /* Same exact source typed plan across actual five independently
+     * initialized native bodies. Authenticate whole current resource
+     * lease at both boundaries and exact source dispatch at entry,
+     * verify each actual native allocation/row without repeated deep
+     * resource graph proof. No batch survives this dictionary lookup. */
+    MarvelNativeBodyPoolReadBatch batch={0};
+    if(!marvel_stage01_native_body_pool_batch_begin(&batch,&s->plan.body,t))return false;
+    bool ok=true;
+    for(int i=0;i<p->count&&ok;i++){
         const SceneObject*obj=p->objects[i];const MarvelStage01PoolBodyRow*b=NULL;
-        if(!obj||obj->kind!=OBJ_PLAYER||!obj->pooled||!obj->initialized)return false;
-        for(size_t j=0;j<o->registry.body_capacity;j++)if(o->registry.bodies[j].body&&(const SceneObject*)&o->registry.bodies[j].body->c.obj==obj){if(b)return false;b=o->registry.bodies+j;}
+        if(!obj||obj->kind!=OBJ_PLAYER||!obj->pooled||!obj->initialized){ok=false;break;}
+        for(size_t j=0;j<o->registry.body_capacity;j++)if(o->registry.bodies[j].body&&(const SceneObject*)&o->registry.bodies[j].body->c.obj==obj){if(b){ok=false;break;}b=o->registry.bodies+j;}
         uint64_t allocation=0;
-        if(!b||b->template_id!=id||b->template_lease!=t->template_lease||b->typed_input!=t->typed_input||
-           !alloc_read(o,b->body,&allocation)||allocation!=b->allocation_generation||!material(o,t,b->body,allocation))return false;
+        if(!ok||!b||b->template_id!=id||b->template_lease!=t->template_lease||b->typed_input!=t->typed_input||
+           !alloc_read(o,b->body,&allocation)||allocation!=b->allocation_generation||
+           !marvel_stage01_native_body_pool_batch_member(&batch,o->runtime->bodies,b->body,allocation))ok=false;
     }
-    return true;
+    bool retained=marvel_stage01_native_body_pool_batch_end(&batch);return ok&&retained;
 }
 bool marvel_source_hero_pool_bind_global(MarvelSourceHeroPoolOwner*o,MarvelOriginalGlobalPoolRuntime*g,uint64_t*serial)
 {

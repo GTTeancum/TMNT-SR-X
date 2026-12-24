@@ -84,7 +84,7 @@ bool marvel_stage01_collision_domain_pickup_invalidate(MarvelStage01CollisionDom
  if(!v||!context(d,&c))return fail(d);
  if(c.collision_invalidation_disabled)return true; /* original CollisionManager.DisableInvalidate */
  if(!marvel_source_collision_cache_invalidate(&d->cache,ref_of(v),false))return fail(d);
- sceneInvalidate(c.active_scene,&p->native.obj);return true;
+ return marvel_stage01_common_runtime_invalidate_game_object(d->common,&p->native.obj);
 }
 bool marvel_stage01_collision_domain_pickup_cleanup(MarvelStage01CollisionDomain*d,MarvelStage01LivePickup*p){
  return live(d)&&cleanup_pickup(d,entry(d,p));
