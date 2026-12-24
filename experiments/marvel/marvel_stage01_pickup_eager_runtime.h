@@ -12,6 +12,9 @@ typedef struct {
     bool (*owns_animated)(void*,const MarvelStage01LivePickup*);
     bool (*invalidate_original_body)(void*,MarvelStage01LivePickup*);
     bool (*read_actual_empty_players)(void*,bool*);
+    /* Production actual selected PlayerInfo/save source unlock check;
+     * not the isolated class-empty PlayerManager rule. */
+    bool (*read_actual_cube_all_unlocked)(void*,const MarvelStage01LivePickup*,bool*);
 } MarvelStage01PickupEagerHooks;
 typedef struct {
     MarvelStage01LivePickup*pickup;
@@ -21,6 +24,11 @@ typedef struct {
     Rect collision_box;
     Vec3 previous,intermediate,accel_factor,max_factor,shadow_position;
     float shadow_floor;
+    /* Original ShadowRenderer._shadowPosition is distinct from object
+     * source pose. CLR constructor zero; actual PostTick is sole writer,
+     * Reset does not clear it. Current eager scope has zero visits. */
+    float shadow_render_x,shadow_render_y;
+    uint64_t actual_shadow_posttick_visits;
     Animator shadow;
     const MarvelRetainedAnimAsset*shadow_asset;
     int32_t effective_shadow_type,blob_clip;
@@ -35,7 +43,10 @@ typedef struct {
     const char*states[3];
 } MarvelStage01PickupEagerEntry;
 typedef struct {
-    MarvelStage01ClassLocalScope*scope;
+    MarvelStage01ClassLocalScope*scope; /* genuine class-only scope or NULL for product */
+    MarvelStage01ProductCommonOwner*common;
+    MarvelStage01SourceRegistry*registry;
+    MarvelStage01RoomOwner*room;
     const MarvelStage01PickupEagerHooks*hooks;
     MarvelStage01LivePickupOps ops;
     MarvelStage01PickupEagerEntry entries[9];
@@ -46,4 +57,6 @@ typedef struct {
 bool marvel_stage01_pickup_eager_prepare(MarvelStage01PickupEagerRuntime*,MarvelStage01ClassLocalScope*,const MarvelStage01PickupEagerHooks*,uint64_t*);
 bool marvel_stage01_pickup_eager_set_body_enabled(void*,MarvelStage01LivePickup*,bool);
 bool marvel_stage01_pickup_eager_message(void*,MarvelStage01LivePickup*,SceneObject*,int,const void*);
+bool marvel_stage01_pickup_eager_prepare_product(MarvelStage01PickupEagerRuntime*,MarvelStage01ProductCommonOwner*,
+    MarvelStage01SourceRegistry*,const MarvelStage01PickupEagerHooks*,uint64_t*);
 #endif

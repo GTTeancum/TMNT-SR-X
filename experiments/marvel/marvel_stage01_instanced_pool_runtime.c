@@ -87,9 +87,22 @@ static bool global_guid(MarvelStage01InstancePoolRuntime*r,MarvelCookedGuid id,b
  }
  *out=found;return true;
 }
+static bool known_class_dictionary(MarvelStage01InstancePoolRuntime*);
+static bool no_allocated_hero(const MarvelStage01InstancePoolRuntime*r){
+ /* Actual full allocation table, not a source PlayerManager count. */
+ for(size_t i=0;i<r->common->common.capacity;i++)if(r->common->common.actors[i].hero)return false;
+ return true;
+}
 static bool external_guid(void*u,MarvelCookedGuid id,bool*out){
  MarvelStage01InstancePoolRuntime*r=u;bool extra=false,global=false;
- if(!context(r)||!out||!r->hooks->external_guid_exists(r->hooks->ctx,id,&extra)||!global_guid(r,id,&global,false))return false;
+ if(!context(r)||!out)return false;
+ if(r->hooks->scoped_class_guid_domain){
+  /* Exact local source no-extra domain followed immediately by the real
+   * global physical member scan; no arbitrary callback between the full
+   * dictionary class proof and the raw unique-entry verification. Keep
+   * all independent current source GUID/member checks in global_guid. */
+  if(!known_class_dictionary(r)||!no_allocated_hero(r)||!global_guid(r,id,&global,true))return false;
+ }else if(!r->hooks->external_guid_exists(r->hooks->ctx,id,&extra)||!global_guid(r,id,&global,false))return false;
  *out=extra||global;return true;
 }
 static bool known_class_dictionary(MarvelStage01InstancePoolRuntime*r)
@@ -116,10 +129,7 @@ static bool known_class_dictionary(MarvelStage01InstancePoolRuntime*r)
 }
 bool marvel_stage01_instance_pool_runtime_class_no_extra_guids(void*u,MarvelCookedGuid id,bool*out){
  MarvelStage01InstancePoolRuntime*r=u;(void)id;
- if(!out||!known_class_dictionary(r))return false;
- /* This actual class runtime never constructed a Hero. Check its entire
-  * retained CommonRuntimeActor allocation table, not PlayerManager count. */
- for(size_t i=0;i<r->common->common.capacity;i++)if(r->common->common.actors[i].hero)return false;
+ if(!out||!known_class_dictionary(r)||!no_allocated_hero(r))return false;
  *out=false;return true;
 }
 bool marvel_stage01_instance_pool_runtime_peer_guid_exists(void*u,MarvelCookedGuid id,bool*out){

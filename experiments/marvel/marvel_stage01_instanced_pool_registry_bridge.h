@@ -12,12 +12,24 @@ typedef struct MarvelStage01InstancedPoolServices {
     bool (*retire_source_clone)(void *,MarvelStage01InstancedBody *);
     void (*fault)(void *);
 } MarvelStage01InstancedPoolServices;
+typedef struct MarvelStage01CloneInitProof {
+    const MarvelStage01InstancedBody *body;
+    const MarvelStage01LiveCharacter *source;
+    const MarvelStage01SourceRegistryRow *source_row;
+    const SceneNativeMembership *membership;
+    const Scene *scene;
+    uint64_t registry_generation,native_serial,incarnation,allocation;
+    MarvelSceneIdentity source_member;
+    size_t registry_count,native_index,native_count;
+    bool active,fast;
+} MarvelStage01CloneInitProof;
 typedef struct MarvelStage01InstancedPoolRegistryBridge {
     MarvelStage01SourceRegistry *registry;
     MarvelStage01InstancedPoolOwner *pools;
     const MarvelStage01InstancedPoolServices *services;
     MarvelSourceNewGuidOwner guids;
     MarvelStage01InstancedPoolOps ops;
+    MarvelStage01CloneInitProof clone_init;
     bool configured,failed;
 } MarvelStage01InstancedPoolRegistryBridge;
 bool marvel_stage01_instanced_pool_registry_bridge_prepare(MarvelStage01InstancedPoolRegistryBridge *,

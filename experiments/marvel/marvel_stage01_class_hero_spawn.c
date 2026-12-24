@@ -44,8 +44,8 @@ bool marvel_stage01_class_hero_spawn(MarvelStage01ClassHeroSpawn*x,MarvelSourceH
     progress(x,1,1);if(!marvel_source_hero_pool_enter(pool))return fail(x);
     bool ok=false;MarvelStage01PlacementPool p={0};Player*player=NULL;MarvelStage01DetachedBody*b=NULL;Scene*s=registry->room->scene;
     if(!marvel_stage01_native_pool_view(&pool->registry,id,&p)||!p.native_pool||
-       !marvel_native_player_pool_candidate(p.native_pool,marvel_stage01_native_pool_disposed_time,&pool->registry,&player)||
-       !player||!marvel_stage01_native_pool_owns_body(&pool->registry,&p,player)||
+       !marvel_native_player_pool_candidate(p.native_pool,marvel_source_hero_pool_disposed_time,pool,&player)||
+       !player||!marvel_source_hero_pool_owns_body(pool,&p,player)||
        !marvel_stage01_native_materialized_body(r->bodies,player,&b)||!b||b->phase!=MARVEL_NATIVE_BODY_READY||
        player->c.scene||player->c.obj.index!=-1||!player->c.obj.disposed||!player->c.obj.initialized||
        !player->c.obj.pooled||b->player_info||b->fixed_hero||b->alternate_hero||b->character_info||b->fixed_health.installed)goto done;

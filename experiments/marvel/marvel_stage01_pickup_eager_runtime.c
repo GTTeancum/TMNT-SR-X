@@ -3,36 +3,48 @@
 #include <math.h>
 static bool fail(MarvelStage01PickupEagerRuntime*o){if(o)o->failed=true;return false;}
 static bool live(const MarvelStage01PickupEagerRuntime*o)
-{return o&&o->prepared&&!o->failed&&o->scope&&o->scope->prepared&&!o->scope->failed&&o->scope->proof->prepared&&
-    o->scope->proof->room.phase==MARVEL_STAGE01_ROOM_CLASS_PROOF&&o->scope->common&&o->scope->common->common.animations;}
+{
+    if(!o||!o->prepared||o->failed||!o->common||!o->common->prepared||o->common->failed||
+       !o->registry||!o->registry->prepared||o->registry->failed||!o->room||o->room->failed||
+       o->registry->room!=o->room||o->common->room!=o->room||!o->room->scene||!o->room->plan||!o->room->plan->catalog||
+       !o->common->common.animations)return false;
+    if(o->scope)return o->scope->prepared&&!o->scope->failed&&o->scope->proof->prepared&&
+       o->room==&o->scope->proof->room&&o->room->phase==MARVEL_STAGE01_ROOM_CLASS_PROOF&&
+       o->common==o->scope->common&&o->registry==&o->scope->registry;
+    return !o->common->class_only&&!o->registry->class_proof&&o->room->selection_observed&&
+       o->room->selection.original_story_handoff&&o->room->scene_id&&
+       o->room->phase>=MARVEL_STAGE01_ROOM_STAGED&&o->room->phase<=MARVEL_STAGE01_ROOM_PUBLISHED;
+}
+
 static MarvelStage01PickupEagerEntry*entry(const MarvelStage01PickupEagerRuntime*o,const MarvelStage01LivePickup*p)
 {
-    if(!live(o)||!p||p->room!=&o->scope->proof->room||p->native.scene!=p->room->scene||!p->join||p->join->source_ordinal>=417)return NULL;
+    if(!live(o)||!p||p->room!=o->room||p->native.scene!=p->room->scene||!p->join||p->join->source_ordinal>=417)return NULL;
     for(size_t i=0;i<o->count;++i){MarvelStage01PickupEagerEntry*v=(MarvelStage01PickupEagerEntry*)o->entries+i;
-        if(v->pickup==p)return v->source==o->scope->proof->plan.catalog->objects+p->join->source_ordinal?v:NULL;}
+        if(v->pickup==p)return v->source==o->room->plan->catalog->objects+p->join->source_ordinal?v:NULL;}
     return NULL;
 }
 static bool member(const MarvelStage01PickupEagerRuntime*o,const MarvelStage01LivePickup*p)
 {
     MarvelStage01PickupEagerEntry*v=entry(o,p);const MarvelStage01SourceRegistryRow*r=NULL;
     if(!v||!p->admitted||p->native.obj.kind!=OBJ_PICKUP||!o->hooks->owns_animated(o->hooks->ctx,p))return false;
-    if(!o->scope->init_active)return p->native.obj.index>=0&&p->native.obj.index<p->native.scene->objectCount&&p->native.scene->objects[p->native.obj.index]==&p->native.obj;
-    if(!marvel_stage01_source_registry_find_body(&o->scope->registry,&p->native.obj,&r)||!r||r->source!=v->source||r->native_row!=p->native_row||
+    if(!(o->scope?o->scope->init_active:o->common->active!=NULL)){uint64_t life=0;return
+      p->native.scene->nativeMembership&&sceneNativeMembershipRead(p->native.scene->nativeMembership,p->native.scene,&p->native.obj,&life)&&life;}
+    if(!marvel_stage01_source_registry_find_body(o->registry,&p->native.obj,&r)||!r||r->source!=v->source||r->native_row!=p->native_row||
       !r->member_id||r->external||r->pooled||r->pending)return false;
     if(v->member&&v->member!=r->member_id)return false;v->member=r->member_id;return true;
 }
 static const MarvelCookedRoleField*field(const MarvelStage01PickupEagerRuntime*o,const MarvelStage01PickupEagerEntry*v,const char*name,MarvelCookedRoleValueKind kind,size_t width)
 {
-    const MarvelCookedRoleField*f=marvel_stage01_typed_scalar(o->scope->proof->plan.catalog,v->source,"Pickup",name);
+    const MarvelCookedRoleField*f=marvel_stage01_typed_scalar(o->room->plan->catalog,v->source,"Pickup",name);
     return f&&f->kind==kind&&f->width==width?f:NULL;
 }
 static bool prepare_actual(void*u,MarvelStage01LivePickup*p)
 {
     MarvelStage01PickupEagerRuntime*o=u;
     if(!live(o)||!p||entry(o,p)||o->count>=9||!*o->serial||*o->serial==UINT64_MAX||
-       p->room!=&o->scope->proof->room||p->join->source_ordinal>=417)return false;
+       p->room!=o->room||p->join->source_ordinal>=417)return false;
     MarvelStage01PickupEagerEntry*v=o->entries+o->count++;
-    v->pickup=p;v->source=o->scope->proof->plan.catalog->objects+p->join->source_ordinal;v->allocation=++*o->serial;
+    v->pickup=p;v->source=o->room->plan->catalog->objects+p->join->source_ordinal;v->allocation=++*o->serial;
     const MarvelCookedRoleField*f=field(o,v,"CanFlashDuringCollect",MARVEL_ROLE_BOOL,1),*i=field(o,v,"CanFlashDuringIdle",MARVEL_ROLE_BOOL,1),
        *palette=field(o,v,"FlashPalette",MARVEL_ROLE_I32,1);
     if(!f||!i||!palette||palette->value.intv[0]<0)return fail(o);
@@ -75,7 +87,7 @@ bool marvel_stage01_pickup_eager_set_body_enabled(void*u,MarvelStage01LivePickup
 static bool active_map(void*u,const MarvelStage01LivePickup*p,const CollisionMap**out)
 {
     MarvelStage01PickupEagerRuntime*o=u;MarvelCommonContext c;
-    if(!out||!member(o,p)||!marvel_stage01_product_common_read_context(o->scope->common,&c)||c.active_scene!=p->native.scene||
+    if(!out||!member(o,p)||!marvel_stage01_product_common_read_context(o->common,&c)||c.active_scene!=p->native.scene||
        !c.active_scene->map)return false;*out=c.active_scene->map;return true;
 }
 static bool fsm_init(void*u,MarvelStage01LivePickup*p)
@@ -94,8 +106,9 @@ static bool add_states(void*u,MarvelStage01LivePickup*p)
 static bool shadow_init(void*u,MarvelStage01LivePickup*p)
 {
     MarvelStage01PickupEagerRuntime*o=u;MarvelStage01PickupEagerEntry*v=entry(o,p);
-    if(!v||!member(o,p)||v->shadow_initialized||!p->has_shadow||!p->source.blob.size)return false;
-    MarvelStage01CommonRuntime*r=&o->scope->common->common;
+    if(!v||!member(o,p)||v->shadow_initialized||!p->has_shadow||!p->source.blob.size||
+       v->actual_shadow_posttick_visits||v->shadow_render_x!=0.f||v->shadow_render_y!=0.f)return false;
+    MarvelStage01CommonRuntime*r=&o->common->common;
     const int type=p->shadow_type?p->shadow_type:r->settings.shadow_type;
     if(type!=2)return false; /* actual Stage01 source effective blob type */
     const char key[]="Animations\\Shadow\\Shadow";const MarvelRetainedAnimAsset*a=marvel_retained_anim_read(r->animations,(MarvelCookedBytes){(const uint8_t*)key,sizeof key-1});
@@ -115,9 +128,9 @@ static bool shadow_reset(void*u,MarvelStage01LivePickup*p)
 static bool read_gravity(void*u,float*a,float*m)
 {
     MarvelStage01PickupEagerRuntime*o=u;MarvelCommonContext c;
-    if(!a||!m||!live(o)||!marvel_stage01_product_common_read_context(o->scope->common,&c)||c.active_scene!=o->scope->proof->room.scene)return false;
-    *a=o->scope->common->common.settings.common.gravity_acceleration;
-    *m=o->scope->common->common.settings.common.gravity_max_speed;
+    if(!a||!m||!live(o)||!marvel_stage01_product_common_read_context(o->common,&c)||c.active_scene!=o->room->scene)return false;
+    *a=o->common->common.settings.common.gravity_acceleration;
+    *m=o->common->common.settings.common.gravity_max_speed;
     return isfinite(*a)&&isfinite(*m);
 }
 static bool cube_unlocked(void*u,const MarvelStage01LivePickup*p,bool*out)
@@ -126,32 +139,43 @@ static bool cube_unlocked(void*u,const MarvelStage01LivePickup*p,bool*out)
     /* Original CosmicCubePickup.Reset starts allUnlocked=true and walks
      * actual PlayerManager source rows. Genuine class-only empty manager
      * vacuously true. No fake selected or saved participant. */
-    return member(o,p)&&out&&p->source.type==MARVEL_COOKED_STAGE_CUBE_PICKUP&&
-       o->hooks->read_actual_empty_players(o->hooks->ctx,out)&&*out;
+    if(!member(o,p)||!out||p->source.type!=MARVEL_COOKED_STAGE_CUBE_PICKUP)return false;
+    if(o->scope)return o->hooks->read_actual_empty_players(o->hooks->ctx,out)&&*out;
+    return o->hooks->read_actual_cube_all_unlocked&&o->hooks->read_actual_cube_all_unlocked(o->hooks->ctx,p,out);
 }
 static bool editor(void*u,bool*out)
-{MarvelStage01PickupEagerRuntime*o=u;MarvelCommonContext c;if(!out||!live(o)||!marvel_stage01_product_common_read_context(o->scope->common,&c))return false;*out=c.editor;return true;}
+{MarvelStage01PickupEagerRuntime*o=u;MarvelCommonContext c;if(!out||!live(o)||!marvel_stage01_product_common_read_context(o->common,&c))return false;*out=c.editor;return true;}
 bool marvel_stage01_pickup_eager_message(void*u,MarvelStage01LivePickup*p,SceneObject*sender,int id,const void*payload)
 {
     MarvelStage01PickupEagerRuntime*o=u;const MarvelStage01SourceRegistryRow*r=NULL;
     if(!member(o,p)||!p->initialized||id!=10||payload||!sender||
-       !marvel_stage01_source_registry_find_body(&o->scope->registry,sender,&r)||!r||!r->source||
+       !marvel_stage01_source_registry_find_body(o->registry,sender,&r)||!r||!r->source||
        (sender->kind!=OBJ_ENEMY&&sender->kind!=OBJ_BREAKABLE))return false;
     /* Actual original Pickup.ProcessMessage10: set_StartActive(false)
      * only (not current Active, not BodyEnabled). Direct SendMessageTo. */
-    return marvel_stage01_source_registry_set_start_active(&o->scope->registry,&p->native.obj,false);
+    return marvel_stage01_source_registry_set_start_active(o->registry,&p->native.obj,false);
 }
 static bool refuse_pre(void*u,MarvelStage01LivePickup*p){(void)u;(void)p;return false;}
 static bool refuse_tick(void*u,MarvelStage01LivePickup*p,float dt){(void)u;(void)p;(void)dt;return false;}
 static void fault(void*u,MarvelStage01LivePickup*p){(void)p;fail(u);}
-bool marvel_stage01_pickup_eager_prepare(MarvelStage01PickupEagerRuntime*o,MarvelStage01ClassLocalScope*s,const MarvelStage01PickupEagerHooks*h,uint64_t*serial)
+static bool prepare_runtime(MarvelStage01PickupEagerRuntime*o,MarvelStage01ClassLocalScope*s,
+    MarvelStage01ProductCommonOwner*common,MarvelStage01SourceRegistry*registry,const MarvelStage01PickupEagerHooks*h,uint64_t*serial)
 {
-    if(!o||o->prepared||!s||!s->prepared||!h||!h->bind_animated||!h->owns_animated||!h->invalidate_original_body||
-       !h->read_actual_empty_players||!serial)return false;
-    o->scope=s;o->hooks=h;o->serial=serial;
+    if(!o||o->prepared||!common||!common->prepared||common->failed||!registry||!registry->prepared||registry->failed||
+       !registry->room||registry->room!=common->room||!h||!h->bind_animated||!h->owns_animated||!serial||!h->invalidate_original_body||(s?!h->read_actual_empty_players:!h->read_actual_cube_all_unlocked) )return false;
+    if(s){if(!s->prepared||s->failed||s->common!=common||&s->registry!=registry||registry->room!=&s->proof->room)return false;}
+    else if(common->class_only||registry->class_proof||!registry->room->selection_observed||
+       !registry->room->selection.original_story_handoff||!registry->room->scene_id)return false;
+    o->scope=s;o->common=common;o->registry=registry;o->room=registry->room;o->hooks=h;o->serial=serial;
     o->ops=(MarvelStage01LivePickupOps){.ctx=o,.prepare_actual=prepare_actual,.owns_actual=owns_actual,.create_body=create_body,
       .reset_body=body_reset,.set_body_enabled=marvel_stage01_pickup_eager_set_body_enabled,.active_map=active_map,.fsm_init=fsm_init,.add_states=add_states,
       .fsm_pre_tick=refuse_pre,.fsm_tick=refuse_tick,.fsm_post_tick=refuse_tick,.shadow_init=shadow_init,.shadow_reset=shadow_reset,
       .shadow_tick=refuse_tick,.shadow_post_tick=refuse_tick,.read_gravity=read_gravity,.cube_all_unlocked=cube_unlocked,.editor=editor,.message=marvel_stage01_pickup_eager_message,.fault=fault};
     o->prepared=true;return true;
 }
+bool marvel_stage01_pickup_eager_prepare(MarvelStage01PickupEagerRuntime*o,MarvelStage01ClassLocalScope*s,
+    const MarvelStage01PickupEagerHooks*h,uint64_t*serial)
+{return s&&prepare_runtime(o,s,s->common,&s->registry,h,serial);}
+bool marvel_stage01_pickup_eager_prepare_product(MarvelStage01PickupEagerRuntime*o,
+    MarvelStage01ProductCommonOwner*c,MarvelStage01SourceRegistry*r,const MarvelStage01PickupEagerHooks*h,uint64_t*serial)
+{return prepare_runtime(o,NULL,c,r,h,serial);}

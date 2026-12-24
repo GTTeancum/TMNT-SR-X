@@ -23,6 +23,16 @@ typedef struct {
         hits_processed,override_texture_color,collision_invalidated,reset;
 } MarvelLevel01TextureResetRow;
 typedef struct {
+    const MarvelStage01TypedActor *source;
+    size_t source_ordinal,stage_sprite;
+    uint64_t init_registry_generation;
+    size_t resident_pieces;
+    bool has_focus,initialized,disposed,pool_object,links21_or22,link18,default_property_call,complete;
+} MarvelLevel01TextureInitRow;
+typedef struct {
+    MarvelLevel01TextureInitRow initialized_rows[5];
+    size_t init_count,next_init_ordinal,physical_inits;
+    bool init_begun,init_completed;
     MarvelLevel01TextureResetRow rows[5];
     /* Source CollisionManager._invalidatedGameObjects membership for
      * actual logical Texture identities, distinct from native physical
@@ -33,6 +43,12 @@ typedef struct {
     bool (*record_actual_texture_invalidation)(void*,const MarvelStage01ClassLocalScope*,size_t);
     bool begun,completed,unified_collision_cache;
 } MarvelLevel01TextureResetOwner;
+/* Original TextureGameObject has no Init override. Base GameObject2d.Init
+ * -> ParisObject.Init -> source virtual AddMessageLinks -> exact literal
+ * empty InitDefaultPropertyValues(false) -> Disposed=false. */
+bool marvel_level01_texture_init_begin(MarvelLevel01TextureResetOwner*,const MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*);
+bool marvel_level01_texture_init_before_physical(MarvelLevel01TextureResetOwner*,MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,const MarvelStage01ClassAdmissionProof*,SceneObject*);
+bool marvel_level01_texture_init_finish(MarvelLevel01TextureResetOwner*,MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,const MarvelStage01ClassAdmissionProof*);
 /* Exact original reverse source list including actual native static
  * Texture carriers between physical source actor virtual Reset calls. */
 bool marvel_level01_texture_reset_begin(MarvelLevel01TextureResetOwner*,const MarvelStage01ClassLocalScope*,const MarvelLevel01VisualPackage*,void*,bool(*)(void*,const MarvelStage01ClassLocalScope*,size_t));

@@ -124,7 +124,7 @@ static bool register_pool(void*u,const MarvelStage01AttackFXPool*p,uint64_t*g){
 }
 static bool registered(void*u,const MarvelStage01AttackFXPool*p){
  MarvelAttackFXRuntime*o=u;
- if(!p||!o||o->failed||!o->prepared||!p->bodies||!p->members||
+ if(!p||!o||o->failed||!o->prepared||o->animated_ops.ctx!=o||o->animated_ops.owns_subject!=owns_base||!p->bodies||!p->members||
     p->allocated_count<1||p->allocated_count>16||p->native_pool.count!=p->allocated_count||
     p->native_pool.objects!=p->members)return false;
  for(size_t i=0;i<o->registered_count;i++)if(o->registered[i]==p&&o->registered_generation[i]==p->pool_generation){
@@ -132,6 +132,8 @@ static bool registered(void*u,const MarvelStage01AttackFXPool*p){
   const int32_t count=p->allocated_count;
   const FX*bodies=p->bodies;SceneObject**members=p->members;
   const MarvelStage01AttackFXPoolResource*r=&p->resource;
+  const uint64_t source=r->source_owner,lease=r->retained_lease,parsed=r->parse_generation,resource_id=r->resource;
+  const MarvelStage01AttackFXInput*input=r->input;const AnimSet*anim=r->native_anim;
   /* One actual synchronous same-resource proof visit. Every body still
    * gets its independently exact physical Init/sidecar/allocation proof;
    * the SAME actual shared source/native backing is proved before and
@@ -147,7 +149,9 @@ static bool registered(void*u,const MarvelStage01AttackFXPool*p){
     for(size_t k=0;k<j;k++)if(o->body[i][k].input.allocation_generation==b->input.allocation_generation)return false;
   }
   return marvel_attack_fx_assets_owns_resource(&o->assets,r)&&
-    !o->failed&&o->registered[i]==p&&o->registered_generation[i]==generation&&p->pool_generation==generation&&
+    !o->failed&&o->animated_ops.ctx==o&&o->animated_ops.owns_subject==owns_base&&
+    o->registered[i]==p&&o->registered_generation[i]==generation&&p->pool_generation==generation&&
+    r->source_owner==source&&r->retained_lease==lease&&r->parse_generation==parsed&&r->resource==resource_id&&r->input==input&&r->native_anim==anim&&
     p->allocated_count==count&&p->native_pool.count==count&&p->bodies==bodies&&p->members==members&&p->native_pool.objects==members;
  }
  return false;

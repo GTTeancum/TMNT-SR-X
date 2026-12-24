@@ -7,7 +7,8 @@
 static bool eq(MarvelCookedGuid a,MarvelCookedGuid b){return !memcmp(a.identity,b.identity,16);}
 static bool zero(MarvelCookedGuid a){return eq(a,(MarvelCookedGuid){0});}
 static bool fail(MarvelStage01InstancedPoolOwner *o)
-{ if(o){o->failed=true;if(o->ops&&o->ops->fault)o->ops->fault(o->ops->ctx);}return false; }
+{ if(o){o->failed=true;if(o->ops&&o->ops->cancel_clone_init_proof)o->ops->cancel_clone_init_proof(o->ops->ctx);
+    if(o->ops&&o->ops->fault)o->ops->fault(o->ops->ctx);}return false; }
 static bool live(const MarvelStage01InstancedPoolOwner *o)
 {
     return o&&o->prepared&&!o->failed&&o->room&&o->room->scene&&o->factory&&o->factory->room==o->room&&
@@ -149,6 +150,8 @@ bool marvel_stage01_instanced_pool_prepare(MarvelStage01InstancedPoolOwner *o,Ma
        !ops->read_active_template||!ops->new_original_guid||!ops->read_disposed_transition_time||!ops->owns_clone_source||
        !ops->set_disposed||!ops->register_pending||!ops->register_spawned||!ops->rebind_spawned||!ops->unregister_spawned||!ops->load_and_just_spawned||
        !ops->begin_add_pool||!ops->finish_add_pool||!ops->owns_registered_pool||!ops->retire_clone||!ops->fault||
+       ((ops->begin_clone_init_proof!=NULL)!=(ops->end_clone_init_proof!=NULL))||
+       ((ops->begin_clone_init_proof!=NULL)!=(ops->cancel_clone_init_proof!=NULL))||
        !rows||cap<6||!serial)return false;
     for(size_t i=0;i<cap;++i)if(rows[i].owner||rows[i].count||rows[i].native)return false;
     o->room=room;o->factory=f;o->ops=ops;o->rows=rows;o->capacity=cap;o->allocation_serial=serial;
@@ -182,6 +185,7 @@ static bool grow(MarvelStage01InstancedPoolOwner*o,MarvelStage01InstancedPoolEnt
             free(b->actor);free(b);return fail(o);}
         b->prepared=true;p->bodies[i]=b;p->objects[i]=&b->actor->native.common.obj;p->count=i+1;++o->body_count;
         MarvelStage01LiveCharacter*a=b->actor;
+        if(o->ops->begin_clone_init_proof&&!o->ops->begin_clone_init_proof(o->ops->ctx,b,p->template_actor))return fail(o);
         if(o->progress)*o->progress=(uint32_t)(o->body_count*16+2);
         if(!marvel_stage01_live_character_construct_pool(a,o->room,p->join,p->row,o->factory->character_ops,
             &o->clone_proof,b->id,b->name))return fail(o);
@@ -192,6 +196,7 @@ static bool grow(MarvelStage01InstancedPoolOwner*o,MarvelStage01InstancedPoolEnt
         if(!o->ops->set_disposed(o->ops->ctx,b,true)||!a->native.common.obj.disposed||
            !marvel_stage01_common_actor_set_active(&a->base,false)||a->native.common.obj.active||
            !o->ops->read_disposed_transition_time(o->ops->ctx,&a->native.common.obj,&b->disposed_time))return fail(o);
+        if(o->ops->end_clone_init_proof&&!o->ops->end_clone_init_proof(o->ops->ctx,b,p->template_actor))return fail(o);
         if(o->progress)*o->progress=(uint32_t)(o->body_count*16+5);
         b->initialized=true;b->disposed_recorded=true;
     }

@@ -11,6 +11,11 @@ typedef struct MarvelStage01InstancePoolRuntimeHooks {
     /* Actual remaining owner GUIDs (e.g. detached hero owner) including
      * explicit complete-empty owner proof when genuinely absent. */
     bool (*external_guid_exists)(void*,MarvelCookedGuid,bool*);
+    /* Only the explicit complete authenticated CLASS_PROOF local scope
+     * that uses class_no_extra_guids as its remaining GUID owner. Performs
+     * the same direct proof and actual global member scan in one call;
+     * never a product or class scope with independent unknown owners. */
+    bool scoped_class_guid_domain;
     void *camera_owner;
     bool (*visible_rect)(void*,const Scene*,Rect,bool*);
     /* Original Enemy.JustSpawned after base visibility:

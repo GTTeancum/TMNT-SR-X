@@ -21,7 +21,10 @@ typedef struct {
     bool overlay_initialized,fsm_initialized;
 } MarvelStage01SpawnerEagerEntry;
 typedef struct {
-    MarvelStage01ClassLocalScope*scope;
+    MarvelStage01ClassLocalScope*scope; /* genuine class-only scope or NULL for product */
+    MarvelStage01ProductCommonOwner*common;
+    MarvelStage01SourceRegistry*registry;
+    MarvelStage01RoomOwner*room;
     const MarvelStage01SpawnerEagerHooks*hooks;
     MarvelStage01LiveSpawnerOps ops;
     MarvelStage01SpawnerEagerEntry entries[11];
@@ -30,4 +33,6 @@ typedef struct {
     bool prepared,failed;
 } MarvelStage01SpawnerEagerRuntime;
 bool marvel_stage01_spawner_eager_prepare(MarvelStage01SpawnerEagerRuntime*,MarvelStage01ClassLocalScope*,const MarvelStage01SpawnerEagerHooks*,uint64_t*);
+bool marvel_stage01_spawner_eager_prepare_product(MarvelStage01SpawnerEagerRuntime*,MarvelStage01ProductCommonOwner*,
+    MarvelStage01SourceRegistry*,const MarvelStage01SpawnerEagerHooks*,uint64_t*);
 #endif

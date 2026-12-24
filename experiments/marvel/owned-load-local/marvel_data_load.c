@@ -278,7 +278,11 @@ volatile uint32_t marvel_smoke_record[HERO_CLASS_BASE+84u];
 #define COMBINED_CLASS_BASE PLAIN_CLASS_BASE
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
 #if defined(MARVEL_JOINT_CAMERA_DRAW_BUILD)||defined(MARVEL_JOINT_FULL_POSTRESET_BUILD)
+#ifdef MARVEL_FULL_LAYER_VISIBILITY_BUILD
+volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+165u];
+#else
 volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+144u];
+#endif
 #else
 volatile uint32_t marvel_smoke_record[COMBINED_CLASS_BASE+126u];
 #endif
@@ -688,6 +692,9 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
 #ifdef MARVEL_JOINT_FULL_POSTRESET_BUILD
     full_post.progress=&detail[126];
     if(!marvel_stage01_joint_room_enable_post_reset(joint_room,&full_post)){detail[1]=2;return false;}
+#ifdef MARVEL_FULL_LAYER_VISIBILITY_BUILD
+    if(!marvel_stage01_joint_room_enable_visibility(joint_room)){detail[1]=2;return false;}
+#endif
 #endif
 #elif defined(MARVEL_JOINT_DUMPSTER_GATE_BUILD)
     joint_dumpster->progress=&detail[80];
@@ -850,6 +857,17 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
     record[134]=p->camblocks;record[135]=p->waves;record[136]=p->group_member_occurrences;record[137]=p->active_writes;
     record[138]=p->message_visits;record[139]=p->expected_messages;record[140]=p->expected_active_writes;
     record[141]=p->camera_queue_preserved;record[142]=p->complete;record[143]=(uint32_t)p->source_ordinal;
+#ifdef MARVEL_FULL_LAYER_VISIBILITY_BUILD
+    const MarvelLevel01FullVisibilityRecord*v=&c->original_layer_visibility;
+    record[144]=c->original_static_texture_inits;record[145]=c->original_physical_refreshes;
+    record[146]=c->original_static_texture_resets;record[147]=c->original_static_texture_invalidations;
+    record[148]=v->authored_physical;record[149]=v->authored_textures;record[150]=v->dynamic;
+    record[151]=v->visited;record[152]=v->updated;record[153]=v->skipped_inactive;
+    record[154]=v->skipped_source_virtual;record[155]=v->visible;record[156]=v->audible;
+    record[157]=(uint32_t)v->last_source_ordinal;record[158]=(uint32_t)v->last_physical_index;
+    record[159]=v->completed;
+    for(unsigned i=0;i<5;++i)record[160+i]=v->textures[i].computed|(v->textures[i].visible<<1)|(v->textures[i].audible<<2);
+#endif
 #endif
 #elif defined(MARVEL_JOINT_REMAINING_GATE_BUILD)
     record[73]=joint_remaining->verified;record[74]=joint_remaining->count;record[75]=c->selected_extra;
@@ -962,6 +980,11 @@ static bool combined_class_visit(void*owner,const MarvelLevel01VisualPackage*vis
             joint_boss->eager.factory.character_count==224&&boss_audio.serial==1&&
 #ifdef MARVEL_JOINT_FULL_POSTRESET_BUILD
             full_post.receipt.complete&&full_post.receipt.physical_visits==412&&full_post.receipt.texture_visits==5&&
+#ifdef MARVEL_FULL_LAYER_VISIBILITY_BUILD
+            c->original_layer_visibility.completed&&c->original_static_texture_inits==5&&
+            c->original_physical_refreshes==412&&c->original_static_texture_resets==5&&
+            c->original_static_texture_invalidations==5&&
+#endif
 #endif
 #elif defined(MARVEL_JOINT_REMAINING_GATE_BUILD)
 #ifdef MARVEL_JOINT_DUMPSTER_GATE_BUILD

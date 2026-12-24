@@ -322,6 +322,11 @@ static bool begin_init(void*u,MarvelStage01ClassAdmissionProof*p)
     if(s->in->progress)s->in->progress[1]=0x50001u;
     if(!marvel_level01_source_class_rng_prepare(&s->rng,&s->scene,&s->guid,s,owns_rng_scene))return trouble(s,"actual source independent class RNG prepare");
     if(s->in->progress)s->in->progress[1]=0x50002u;
+#if defined(MARVEL_AUTHORED_TEXTURE_INIT_BUILD) && defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD) && defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD)
+    if(s->in->joint&&s->in->joint->run_original_layer_visibility&&
+       !marvel_level01_texture_init_begin(&s->texture_reset,&s->local,s->in->visual))
+        return trouble(s,"actual forward source Texture.Init begin");
+#endif
 #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
     if(extra(s)){
         /* Every physically admitted selected source class receives its exact
@@ -362,6 +367,36 @@ static bool common_animation_deliver(void*u,MarvelStage01CommonRuntimeActor*e,co
 {
     Scope*s=u;const MarvelLevel01JointHeroClassInput*j=s?s->in->joint:NULL;
     return common_animation_can(u,e,a,origin,kind,custom,text)&&j->animation_deliver(j->ctx,e,a,origin,kind,custom,text);
+}
+#endif
+#ifdef MARVEL_AUTHORED_TEXTURE_INIT_BUILD
+static bool before_original_init(void*u,const MarvelStage01ClassAdmissionProof*p,SceneObject*b)
+{
+#if defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD) && defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD)
+    Scope*s=u;
+    if(s&&s->in->joint&&s->in->joint->run_original_layer_visibility){
+        bool ok=marvel_level01_texture_init_before_physical(&s->texture_reset,&s->local,s->in->visual,p,b);
+        s->record->original_static_texture_inits=s->texture_reset.init_count;
+        return ok||trouble(s,"actual forward source Texture.Init before physical");
+    }
+#else
+    (void)u;(void)p;(void)b;
+#endif
+    return true;
+}
+static bool after_original_init(void*u,const MarvelStage01ClassAdmissionProof*p)
+{
+#if defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD) && defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD)
+    Scope*s=u;
+    if(s&&s->in->joint&&s->in->joint->run_original_layer_visibility){
+        bool ok=marvel_level01_texture_init_finish(&s->texture_reset,&s->local,s->in->visual,p);
+        s->record->original_static_texture_inits=s->texture_reset.init_count;
+        return ok||trouble(s,"actual source Texture.Init complete");
+    }
+#else
+    (void)u;(void)p;
+#endif
+    return true;
 }
 #endif
 #ifdef MARVEL_AUTHORED_SCENE_REFRESH_BUILD
@@ -510,7 +545,7 @@ static bool prepare(Scope*s)
            (j->prepare_actual_dynamic&&(!j->verify_actual_dynamic||!j->read_actual_dynamic_guid||!j->lifecycle_only))||
            (!j->prepare_actual_dynamic&&(j->verify_actual_dynamic||j->read_actual_dynamic_guid||j->animation_can))||
            (j->run_original_layer_visibility&&(!j->post_reset_actual_classes||!j->owns_original_full_post_reset||!j->read_actual_dynamic_particle))||
-#if !defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) || !defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD)
+#if !defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) || !defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD) || !defined(MARVEL_AUTHORED_TEXTURE_INIT_BUILD)
            j->run_original_layer_visibility||
 #endif
            (j->draw_actual_camera_world&&(j->lifecycle_only||!x->include_camera))||
@@ -603,6 +638,9 @@ static bool prepare(Scope*s)
     s->sound=(MarvelStage01SoundOps){.ctx=s,.play_original_sound=sound_play};
     s->extra=(MarvelStage01ClassBatchExtra){.ctx=s,.include_basic=true,.include_particle=true,.construct=construct,.owns_shell=shell,.owns_init_context=init_context,
        .original_init=init,.verify_init=verify_init,.original_reset=reset,.verify_reset=verify_reset,.begin_init=begin_init,.begin_reset=begin_reset,
+#ifdef MARVEL_AUTHORED_TEXTURE_INIT_BUILD
+       .before_original_init=before_original_init,.after_original_init=after_original_init,
+#endif
 #ifdef MARVEL_AUTHORED_SCENE_REFRESH_BUILD
        .before_original_reset=before_original_reset,.after_original_reset=after_original_reset,
 #endif

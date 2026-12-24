@@ -22,6 +22,14 @@ typedef struct MarvelSourceHeroPoolOwner {
     unsigned lock_depth;
     MarvelOriginalGlobalPoolRuntime *global;
     uint64_t *global_serial;
+    /* Borrowed only for one synchronous actual native body publish/read;
+     * no open scope across a body, frame, or source mutation. */
+    const MarvelNativeBodyPoolReadBatch *publish_batch;
+    const Player *publish_body;
+    uint64_t publish_generation;
+    const ScenePool *qualified_pool;
+    ScenePool qualified_pool_shape;
+    uint64_t qualified_pool_generation;
     bool prepared,failed;
     volatile uint32_t *diagnostic_stage;
 } MarvelSourceHeroPoolOwner;
@@ -31,6 +39,11 @@ bool marvel_source_hero_pool_prepare(MarvelSourceHeroPoolOwner *,MarvelSourceHer
  * FX/SceneInstance. Explicit attach before any source pool allocation. */
 bool marvel_source_hero_pool_bind_global(MarvelSourceHeroPoolOwner*,MarvelOriginalGlobalPoolRuntime*,uint64_t*);
 bool marvel_source_hero_pool_owns_global(void*,const ScenePool*,uint64_t);
+/* Exact single-body source registry read; complete current global pool
+ * and typed source lease at both boundaries, every actual body and
+ * original source disposed-time/ownership callback retained. */
+bool marvel_source_hero_pool_disposed_time(void*,const Player*,int64_t*);
+bool marvel_source_hero_pool_owns_body(MarvelSourceHeroPoolOwner*,const MarvelStage01PlacementPool*,const Player*);
 bool marvel_source_hero_pool_own_guid_exists(void*,MarvelCookedGuid,bool*);
 bool marvel_source_hero_pool_add_template(MarvelSourceHeroPoolOwner *,uint64_t character_info,uint64_t template_id);
 bool marvel_source_hero_pool_max(void *,uint64_t,bool *,int32_t *);

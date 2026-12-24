@@ -63,7 +63,7 @@ typedef struct MarvelStage01BasicClassFrameRecord {
     bool joint_hero_attached;
 #ifdef MARVEL_FULL_LAYER_VISIBILITY_BUILD
     MarvelLevel01FullVisibilityRecord original_layer_visibility;
-    size_t original_physical_refreshes,original_static_texture_resets,original_static_texture_invalidations;
+    size_t original_static_texture_inits,original_physical_refreshes,original_static_texture_resets,original_static_texture_invalidations;
 #endif
     void *retained_joint;
 #endif

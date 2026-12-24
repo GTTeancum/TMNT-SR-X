@@ -36,6 +36,12 @@ typedef struct MarvelStage01InstancedPoolOps {
     bool (*owns_registered_pool)(void *,const char *,const ScenePool *,bool persistent);
     bool (*retire_clone)(void *,MarvelStage01InstancedBody *);
     void (*fault)(void *);
+    /* Optional synchronous proof for one actual detached original
+     * clone constructor + Init + disposal. Per-visit source ownership
+     * remains required; this is never a persistent positive cache. */
+    bool (*begin_clone_init_proof)(void*,const MarvelStage01InstancedBody*,const MarvelStage01LiveCharacter*);
+    bool (*end_clone_init_proof)(void*,const MarvelStage01InstancedBody*,const MarvelStage01LiveCharacter*);
+    void (*cancel_clone_init_proof)(void*);
 } MarvelStage01InstancedPoolOps;
 struct MarvelStage01InstancedPoolEntry {
     MarvelStage01InstancedPoolOwner *owner;

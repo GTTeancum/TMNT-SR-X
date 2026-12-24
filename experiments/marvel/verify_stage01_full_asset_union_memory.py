@@ -27,7 +27,7 @@ def geometry(row):
 def verify(master,master_root,fx,fx_root,particles,particle_root,stage,stage_root):
     m=json.loads(master.read_text());f=json.loads(fx.read_text());p=json.loads(particles.read_text())
     s=json.loads(stage.read_text())["static"]
-    if len(m) not in (34,38) or len(f)!=4 or len(p)!=3 or len(s)!=8:
+    if len(m) not in (34,38,40) or len(f)!=4 or len(p)!=3 or len(s)!=8:
         raise ValueError("wrong exact source owner set count")
     source_keys=set();seen={};native_bytes=texture_bytes=physical_file_bytes=0;sets=sheets=0
     for tag,root,rows in (("shared_master",master_root,{k:v["native"] for k,v in m.items()}),("global_fx4",fx_root,f),("particle_mpab3",particle_root,p)):

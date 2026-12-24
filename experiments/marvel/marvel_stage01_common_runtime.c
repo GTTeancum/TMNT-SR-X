@@ -83,9 +83,15 @@ static bool fail(MarvelStage01CommonRuntimeActor*e,const char*why)
 }
 static bool member(const MarvelStage01CommonRuntime*r,const MarvelStage01CommonRuntimeActor*e)
 {
-    if(!r||!r->actors||!e)return false;
-    for(size_t i=0;i<r->capacity;i++)if(r->actors+i==e)return e->registered;
-    return false;
+    if(!r||!r->actors||!e||!r->capacity||r->capacity>SIZE_MAX/sizeof(*e))return false;
+    /* Structural membership of the exact actual allocated sidecar entry:
+     * same address, alignment and registered slot. No source identity
+     * inference from address; all independent source/class checks follow. */
+    uintptr_t base=(uintptr_t)r->actors, address=(uintptr_t)e;
+    if(address<base)return false;
+    uintptr_t delta=address-base;
+    if(delta>=r->capacity*sizeof(*e)||delta%sizeof(*e))return false;
+    return (r->actors+delta/sizeof(*e))==e&&e->registered;
 }
 MarvelStage01CommonRuntimeActor *marvel_stage01_common_runtime_actor(MarvelStage01CommonRuntime*r,const Character*c)
 {
