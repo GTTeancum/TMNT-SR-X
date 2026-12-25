@@ -85,10 +85,15 @@ static bool reset_node(MarvelProductMenuContext*m,size_t i){
  for(size_t j=i+1;j<m->tree->count;++j)if(m->tree->node[j].parent==n->id&&!reset_node(m,j))return false;
  if(!m->ops->reset_control_subtype(m->ops->ctx,m,n))return false;++s->resets;return true;
 }
+bool marvel_product_menu_context_reset_controls(MarvelProductMenuContext*m){
+ if(!live(m)||!m->initialized||!m->tree)return fail(m);
+ for(size_t i=0;i<m->tree->count;++i)if(!m->tree->node[i].parent&&!reset_node(m,i))return fail(m);
+ return true;
+}
 bool marvel_product_menu_context_reset(MarvelProductMenuContext*m){
  bool allowed=false;if(!live(m)||!m->initialized||!m->tree||!m->ops->read_actual_noneditor_no_scene(m->ops->ctx,&allowed)||!allowed||
  !m->ops->context_base_reset(m->ops->ctx,m)||!layout(m))return fail(m);
- for(size_t i=0;i<m->tree->count;++i)if(!m->tree->node[i].parent&&!reset_node(m,i))return fail(m);
+ if(!marvel_product_menu_context_reset_controls(m))return fail(m);
  m->disable_input=false;++m->reset_visits;return true;
 }
 bool marvel_product_menu_context_regain_focus(MarvelProductMenuContext*m){

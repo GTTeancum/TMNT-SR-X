@@ -21,8 +21,8 @@ def run(content, out, receipt, tools, reader, descriptor):
     capture=capture_level01_basic_decor(content)
     room=sorted({x.basic.animation_set.replace("\\","/") for x in capture.basics})
     if len(capture.basics)!=60 or len(room)!=16:raise ValueError("actual original room census")
-    keys=room+list(enemy)+list(spawner)+list(pickup)
-    if len(keys)!=32 or len(set(keys))!=len(keys):raise ValueError("exact room material closure")
+    keys=room+list(enemy)+list(spawner)+list(pickup)+["Animations/Shadow/Shadow"]
+    if len(keys)!=33 or len(set(keys))!=len(keys):raise ValueError("exact room material closure")
     versions={n:int(v) for n,v in re.findall(r'\{"anim/(Animations/[^"]+)\.anm",([34]),',descriptor.read_text())}
     if not set(room+list(enemy))<=set(versions):raise ValueError("missing source descriptor")
     versions.update({k:4 for k in spawner+pickup})
@@ -40,7 +40,7 @@ def run(content, out, receipt, tools, reader, descriptor):
             d=complete_stage01_decor_animator_inputs(content,key,extent)
             pack_set(d,str(content),str(out),path,{})
             pe=extent(content/"Animations"/(d["originalPaletteKey"].replace("\\","/")+".zxnb")) if d["palette"] else None
-            r=verify_native_decor_tables(out,path,d,pe,canonical_marvel=True)
+            r=verify_native_decor_tables(out,path,d,pe,canonical_marvel=True, shared_shadow=(key=="Animations/Shadow/Shadow"))
         else:
             d=complete_marvel_animator_inputs(content,key,extent)
             pack_set(d,str(content),str(out),path,{},marvel_format=True)

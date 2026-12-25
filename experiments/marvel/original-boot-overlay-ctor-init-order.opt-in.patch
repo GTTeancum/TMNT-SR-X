@@ -1,0 +1,107 @@
+--- a/experiments/marvel/marvel_product_boot_overlays.h
++++ b/experiments/marvel/marvel_product_boot_overlays.h
+@@ -23,4 +23,10 @@
+  /* Actual MenuContext.Init prefix (button/controller/FSM) and tail
+   * (layout/active shader/AddStates), GameMenu.Init occurs in between. */
++ /* True product ctor/load order. Popup has actual constructed tree
++  * before base Init; DLC begins with null menu and loads after base Init.
++  * These adapters use actual ProductMenuContext source owner. */
++ bool (*construct_actual_menu_context)(void*,MarvelBootOverlayKind,uint64_t,MarvelNativeMenuTree*,const MarvelNativeMenuArtOps*);
++ bool (*attach_actual_dlc_menu)(void*,uint64_t,MarvelNativeMenuTree*,const MarvelNativeMenuArtOps*);
++ bool (*reset_full_actual_context)(void*,MarvelBootOverlayKind,uint64_t);
+  bool (*menu_context_prefix)(void*,MarvelBootOverlayKind,uint64_t);
+  bool (*menu_context_tail)(void*,MarvelBootOverlayKind,uint64_t);
+@@ -47,5 +53,5 @@
+  float loading_x,loading_y,dlc_fade_timer;
+  unsigned loading_state,loading_type,dlc_state;
+- bool prepared,failed,context_initialized,dlc_initialized,dlc_loaded,should_render_loading,loading_visible;
++ bool source_order,prepared,failed,context_initialized,dlc_initialized,dlc_loaded,should_render_loading,loading_visible;
+ } MarvelProductBootOverlays;
+ bool marvel_product_boot_overlays_prepare(MarvelProductBootOverlays*,const MarvelProductBootOverlayOps*,MarvelProductGlobalServices*,uint64_t,uint64_t,uint64_t*);
+--- a/experiments/marvel/marvel_product_boot_overlays.c
++++ b/experiments/marvel/marvel_product_boot_overlays.c
+@@ -12,8 +12,10 @@
+     !o->reset_original_menu||!o->reset_context_prefix||!o->reset_context_tail||!o->setup_popup_dialog_clear||!o->setup_loading_animator_empty||
+     !o->owns_loading_animator_empty||!o->read_actual_steam_initialized||!o->owns_original_dlc_empty_app_ids||!o->owns_original_dlc_load_visit)return false;
+- *b=(MarvelProductBootOverlays){.ops=o,.globals=g,.manager=id,.generation=gen,.serial=serial,.loading_state=5,.prepared=true};
++ if((!!o->construct_actual_menu_context!=!!o->attach_actual_dlc_menu)||
++    (!!o->construct_actual_menu_context!=!!o->reset_full_actual_context))return false;
++ *b=(MarvelProductBootOverlays){.ops=o,.globals=g,.manager=id,.generation=gen,.serial=serial,.loading_state=5,.source_order=o->construct_actual_menu_context!=NULL,.prepared=true};
+  return live(b);
+ }
+-static bool menu(MarvelProductBootOverlays*b,MarvelBootOverlayKind k){
++static bool menu_construct(MarvelProductBootOverlays*b,MarvelBootOverlayKind k){
+  MarvelBootOverlayTree*r=b->rows+k;MarvelCookedBytes source={0};const char*key=keys[k];
+  if(r->initialized||!b->ops->read_actual_menu(b->ops->ctx,k,key,&r->content,&source)||!r->content||!source.data||!source.size)return false;
+@@ -26,14 +28,26 @@
+     !b->ops->owns_actual_menu(b->ops->ctx,k,r->content,&r->typed))return false;
+  const MarvelNativeMenuArtOps*a=b->ops->art(b->ops->ctx,k);
+- if(!a||!marvel_native_menu_tree_init(&r->tree,&r->typed,r->content,b->serial,a))return false;
++ if(!a||!marvel_native_menu_tree_construct(&r->tree,&r->typed,r->content,b->serial,a))return false;
++ return true;
++}
++static bool menu_init(MarvelProductBootOverlays*b,MarvelBootOverlayKind k){
++ MarvelBootOverlayTree*r=b->rows+k;const MarvelNativeMenuArtOps*a=b->ops->art(b->ops->ctx,k);
++ if(r->initialized||!a||!marvel_native_menu_tree_source_init(&r->tree,a))return false;
+  r->initialized=true;return true;
+ }
++static bool menu(MarvelProductBootOverlays*b,MarvelBootOverlayKind k){
++ return menu_construct(b,k)&&menu_init(b,k);
++}
++static bool context_allocate(MarvelProductBootOverlays*b,MarvelBootOverlayKind k){
++ MarvelBootOverlayTree*r=b->rows+k;return !r->context&&b->ops->alloc_actual_menu_context(b->ops->ctx,k,&r->context)&&r->context&&
++ b->ops->owns_actual_menu_context(b->ops->ctx,k,r->context);
++}
+ static bool context_prefix(MarvelProductBootOverlays*b,MarvelBootOverlayKind k){
+- MarvelBootOverlayTree*r=b->rows+k;return !r->context&&b->ops->alloc_actual_menu_context(b->ops->ctx,k,&r->context)&&r->context&&
+- b->ops->owns_actual_menu_context(b->ops->ctx,k,r->context)&&b->ops->menu_context_prefix(b->ops->ctx,k,r->context);
++ return context_allocate(b,k)&&b->ops->menu_context_prefix(b->ops->ctx,k,b->rows[k].context);
+ }
+ static bool reset_menu(MarvelProductBootOverlays*b,MarvelBootOverlayKind k){MarvelBootOverlayTree*r=b->rows+k;
+  if(!r->initialized||!b->ops->reset_original_menu(b->ops->ctx,k,&r->tree))return false;++r->reset_visits;return true;}
+ static bool reset_context(MarvelProductBootOverlays*b,MarvelBootOverlayKind k){MarvelBootOverlayTree*r=b->rows+k;
++ if(b->source_order){if(!r->context||!r->initialized||!b->ops->reset_full_actual_context(b->ops->ctx,k,r->context))return false;++r->reset_visits;return true;}
+  return r->context&&b->ops->reset_context_prefix(b->ops->ctx,k,r->context)&&reset_menu(b,k)&&b->ops->reset_context_tail(b->ops->ctx,k,r->context);}
+ static MarvelNativeMenuControl* named(MarvelBootOverlayTree*r,const char*name){
+@@ -60,17 +74,36 @@
+  if(!b->ops->setup_loading_animator_empty(b->ops->ctx,b->loading_x,b->loading_y,false))return fail(b);
+  b->loading_visible=false;b->loading_type=0;b->should_render_loading=false;
+- if(!context_prefix(b,MARVEL_BOOT_OVERLAY_POPUP)||!menu(b,MARVEL_BOOT_OVERLAY_POPUP)||
+-    !b->ops->menu_context_tail(b->ops->ctx,MARVEL_BOOT_OVERLAY_POPUP,b->rows[MARVEL_BOOT_OVERLAY_POPUP].context)||
+-    !b->ops->setup_button_display_style(b->ops->ctx,MARVEL_BOOT_OVERLAY_POPUP,b->rows[MARVEL_BOOT_OVERLAY_POPUP].context)||!popup_fields(b)||!reset_context(b,MARVEL_BOOT_OVERLAY_POPUP))return fail(b);
++ MarvelBootOverlayTree*p=b->rows+MARVEL_BOOT_OVERLAY_POPUP;
++ if(b->source_order){
++    if(!context_allocate(b,MARVEL_BOOT_OVERLAY_POPUP)||!menu_construct(b,MARVEL_BOOT_OVERLAY_POPUP)||
++       !b->ops->construct_actual_menu_context(b->ops->ctx,MARVEL_BOOT_OVERLAY_POPUP,p->context,&p->tree,b->ops->art(b->ops->ctx,MARVEL_BOOT_OVERLAY_POPUP))||
++       !b->ops->menu_context_prefix(b->ops->ctx,MARVEL_BOOT_OVERLAY_POPUP,p->context)||
++       !b->ops->menu_context_tail(b->ops->ctx,MARVEL_BOOT_OVERLAY_POPUP,p->context)||!p->tree.source_initialized)return fail(b);
++    p->initialized=true;
++ }else if(!context_prefix(b,MARVEL_BOOT_OVERLAY_POPUP)||!menu(b,MARVEL_BOOT_OVERLAY_POPUP)||
++    !b->ops->menu_context_tail(b->ops->ctx,MARVEL_BOOT_OVERLAY_POPUP,p->context))return fail(b);
++ if(!b->ops->setup_button_display_style(b->ops->ctx,MARVEL_BOOT_OVERLAY_POPUP,b->rows[MARVEL_BOOT_OVERLAY_POPUP].context)||!popup_fields(b)||!reset_context(b,MARVEL_BOOT_OVERLAY_POPUP))return fail(b);
+  b->context_initialized=true;*out=b->manager;return true;
+ }
+ bool marvel_product_boot_overlays_dlc_init(MarvelProductBootOverlays*b,uint64_t*out){
+  if(!live(b)||!out||b->dlc_initialized||!b->context_initialized||!marvel_product_global_services_step_current(b->globals,MARVEL_GLOBAL_DLC_INIT)||
+-    !b->ops->owns_original_dlc_empty_app_ids(b->ops->ctx)||!context_prefix(b,MARVEL_BOOT_OVERLAY_DLC))return fail(b);
++    !b->ops->owns_original_dlc_empty_app_ids(b->ops->ctx))return fail(b);
++ if(b->source_order){
++    if(!context_allocate(b,MARVEL_BOOT_OVERLAY_DLC)||
++       !b->ops->construct_actual_menu_context(b->ops->ctx,MARVEL_BOOT_OVERLAY_DLC,b->rows[MARVEL_BOOT_OVERLAY_DLC].context,NULL,NULL)||
++       !b->ops->menu_context_prefix(b->ops->ctx,MARVEL_BOOT_OVERLAY_DLC,b->rows[MARVEL_BOOT_OVERLAY_DLC].context))return fail(b);
++ }else if(!context_prefix(b,MARVEL_BOOT_OVERLAY_DLC))return fail(b);
+  /* DLCManager.MenuContext.Init starts _menu=null; source PlatformInit
+   * first checks Steam. Actual native unavailable means no DLCInfo calls. */
+  MarvelBootOverlayTree*r=b->rows+MARVEL_BOOT_OVERLAY_DLC;bool steam;
+  if(!b->ops->menu_context_tail(b->ops->ctx,MARVEL_BOOT_OVERLAY_DLC,r->context)||!b->ops->read_actual_steam_initialized(b->ops->ctx,&steam)||steam||
+-    !b->ops->setup_button_display_style(b->ops->ctx,MARVEL_BOOT_OVERLAY_DLC,r->context)||!menu(b,MARVEL_BOOT_OVERLAY_DLC)||!reset_context(b,MARVEL_BOOT_OVERLAY_DLC)||!reset_menu(b,MARVEL_BOOT_OVERLAY_DLC))return fail(b);
++    !b->ops->setup_button_display_style(b->ops->ctx,MARVEL_BOOT_OVERLAY_DLC,r->context))return fail(b);
++ if(b->source_order){
++    if(!menu_construct(b,MARVEL_BOOT_OVERLAY_DLC)||
++       !b->ops->attach_actual_dlc_menu(b->ops->ctx,r->context,&r->tree,b->ops->art(b->ops->ctx,MARVEL_BOOT_OVERLAY_DLC))||
++       !r->tree.source_initialized)return fail(b);
++    r->initialized=true;
++ }else if(!menu(b,MARVEL_BOOT_OVERLAY_DLC))return fail(b);
++ if(!reset_context(b,MARVEL_BOOT_OVERLAY_DLC)||!reset_menu(b,MARVEL_BOOT_OVERLAY_DLC))return fail(b);
+  b->dlc_fade_timer=0;b->dlc_state=0;b->dlc_initialized=true;*out=r->context;return true;
+ }

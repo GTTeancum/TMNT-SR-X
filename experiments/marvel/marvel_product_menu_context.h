@@ -56,6 +56,7 @@ bool marvel_product_menu_context_construct(MarvelProductMenuContext*,const Marve
 bool marvel_product_menu_context_init_prefix(MarvelProductMenuContext*);
 bool marvel_product_menu_context_init_finish(MarvelProductMenuContext*);
 bool marvel_product_menu_context_attach_dlc_menu(MarvelProductMenuContext*,MarvelNativeMenuTree*,const MarvelNativeMenuArtOps*);
+bool marvel_product_menu_context_reset_controls(MarvelProductMenuContext*);
 bool marvel_product_menu_context_reset(MarvelProductMenuContext*);
 bool marvel_product_menu_context_regain_focus(MarvelProductMenuContext*);
 bool marvel_product_menu_context_owns(const MarvelProductMenuContext*,bool reset);

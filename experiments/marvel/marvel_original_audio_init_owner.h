@@ -16,7 +16,7 @@ typedef struct {
     int32_t parameter_slot;
     uint32_t state; /* actual native logical source instance state */
     float cooldown_timer;
-    bool initialized,settings_written,is_music,is_vo,is_loop,physical_requested,play_called_this_update,paused_on_start;
+    bool initialized,settings_written,is_music,is_vo,is_loop,physical_requested,play_called_this_update,paused_on_start,onplay_pending;
 } MarvelOriginalAudioSourceInstance;
 typedef struct {
     MarvelOriginalAudioSourceParameter source;
@@ -35,6 +35,8 @@ typedef struct {
     bool (*owns_actual_init_visit)(void*,const MarvelOriginalAudioInitOwner*);
     /* Actual backend creation (native frontend scalar endpoint preparation),
      * not permission to fabricate FMOD handles or mark silent ready. */
+    /* Original Audio/SoundsSettings LoadContent after bank source Init. */
+    bool (*load_actual_sound_settings)(void*,const MarvelOriginalAudioInitOwner*,MarvelCookedBytes);
     bool (*prepare_actual_endpoint)(void*,MarvelOriginalAudioInitOwner*,MarvelOriginalFrontendAudio*);
     bool (*owns_actual_endpoint)(void*,const MarvelOriginalAudioInitOwner*,const MarvelOriginalFrontendAudio*);
     /* Actual original setter occurrence. If a source physical event
@@ -89,6 +91,8 @@ bool marvel_original_audio_init_owns_prepared(MarvelOriginalAudioInitOwner*);
 bool marvel_original_audio_init_is_playing(MarvelOriginalAudioInitOwner*,int32_t,bool*);
 /* Actual source playback occurrence after a real native event start.
  * Must be called by source Play/OnPlay owner, not a metadata preflight. */
+bool marvel_original_audio_init_begin_actual_onplay(MarvelOriginalAudioInitOwner*,size_t,int32_t);
+bool marvel_original_audio_init_finish_actual_onplay(MarvelOriginalAudioInitOwner*,size_t);
 bool marvel_original_audio_init_mark_actual_playback(MarvelOriginalAudioInitOwner*,size_t source_ordinal,int32_t native_handle);
 /* Original AudioManagerBase.Tick before the manager is initialized may
  * visit the currently published source list. Stop callback must perform
