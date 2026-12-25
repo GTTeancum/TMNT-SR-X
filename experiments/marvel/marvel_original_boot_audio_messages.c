@@ -41,8 +41,22 @@ bool marvel_original_boot_send_audio_message(void*u,const MarvelOriginalAudioSou
   * derived 76/82/126 only, AchievementManagerBase 19 only. Prove actual
   * native singleton and current exact boot class, not a fake no-op. */
  const MarvelStage01NativeBootContextInfo*c=o->boot->registry.current;
- if(c&&(!c->registered||c->retired||!c->loaded||c->id!=o->boot->manager.current||
-    (c->kind!=MARVEL_BOOT_LOGO&&c->kind!=MARVEL_BOOT_VIDEO&&c->kind!=MARVEL_BOOT_MAIN)))goto end;
+ if(c){
+   MarvelBootContextManager*m=&o->boot->manager;
+   if(!c->registered||c->retired||!marvel_stage01_native_boot_registry_owns_registered(&o->boot->registry,c->kind,c->id,c->ticket)||
+      (c->kind!=MARVEL_BOOT_LOGO&&c->kind!=MARVEL_BOOT_VIDEO&&c->kind!=MARVEL_BOOT_MAIN))goto end;
+   if(c->loaded){
+      if(c->id!=m->current||m->current_kind!=c->kind||!marvel_stage01_native_boot_registry_owns_loaded(&o->boot->registry,c->kind,c->id,c->ticket))goto end;
+   }else{
+      /* Original Main.Reset's actual synchronous title music occurs on
+       * Context Loader after base Init/Reset, before source Load/RegainFocus
+       * and before the main thread commits DoneLoading. Use actual native
+       * registered source ContextInfo + real worker TLS, not old current id. */
+      if(c->kind!=MARVEL_BOOT_MAIN||c->base_init!=1||c->base_reset!=1||c->source_load||c->regain_focus||
+         !m->request_pending||m->worker!=c->worker||m->next.target!=c->kind||m->next.ticket!=c->ticket||
+         !marvel_stage01_native_boot_load_on_worker(&o->boot->worker,c->worker,&m->next))goto end;
+   }
+ }
  if(!o->ops.owns_actual_context_tail(o->ops.ctx,o->boot,c))goto end;o->context_tail++;
  if(!o->globals->context_tail||!o->ops.owns_actual_multidash_tail(o->ops.ctx,o->globals->context_tail))goto end;o->multidash_tail++;
  uint64_t info=o->globals->receipt[MARVEL_GLOBAL_GAMEINFO_INIT],ach=o->globals->receipt[MARVEL_GLOBAL_ACHIEVEMENTS_INIT];

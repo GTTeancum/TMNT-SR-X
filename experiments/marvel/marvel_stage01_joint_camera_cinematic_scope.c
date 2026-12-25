@@ -94,7 +94,7 @@ static bool verify_before_loading_exit(void*u,MarvelStage01ClassLocalScope*s)
     if(!o->boss.joint.finish_actual_classes(&o->boss,s))return fail(o);
     o->finish_step=2;
     if(!marvel_stage01_class_cinematic_runtime_verify_complete(&o->runtime,&o->cinematics,&o->cast_receipt)||
-       !o->cast_receipt.exact_source_complete||o->cast_receipt.controllers!=30||o->cast_receipt.casts!=140)return fail(o);
+       !o->cast_receipt.exact_source_complete||o->cast_receipt.controllers!=30||o->cast_receipt.casts!=140||o->cast_receipt.source_reset_visits!=1)return fail(o);
     o->finish_step=3;
     if(!o->camera.reset||o->camera.starting_permission_visits!=1||o->blocks.count!=16||
        !marvel_stage01_class_camera_runtime_hero_ops(&o->camera))return fail(o);
@@ -115,6 +115,9 @@ static bool finish(void*u,MarvelStage01ClassLocalScope*s)
     if(!o||o->failed||o->finished||s!=o->boss.scope||s->entered_loading||gContextLoading||
        !o->verified_while_loading||!o->boss.finished||!o->cast_receipt.exact_source_complete||
        !marvel_stage01_source_registry_class_ready(&s->registry))return fail(o);
+    const unsigned source_visits=o->cast_receipt.source_reset_visits;
+    if((source_visits!=1&&source_visits!=2)||o->camera.camera.camera.productResetCount!=source_visits||
+       o->camera.starting_permission_visits!=source_visits||o->controllers_verified!=30||o->blocks_verified!=16)return fail(o);
     o->finish_step=6;
     /* Revalidate the actual member incarnation after leaving Loading,
      * without re-running the explicit Reset-only CP provider. */
@@ -122,7 +125,8 @@ static bool finish(void*u,MarvelStage01ClassLocalScope*s)
        SceneObject*b=NULL;const MarvelStage01SourceRegistryRow*r=NULL;
        if(!marvel_scene_identity_resolve(&s->proof->room.identities,s->proof->receipts[i].actor_id,&b)||!b||
           !marvel_stage01_source_registry_find_body(&s->registry,b,&r)||!r||r->source!=s->proof->plan.catalog->objects+s->proof->joins[i].source_ordinal||
-           r->member_id!=s->proof->receipts[i].actor_id||!b->initialized)return fail(o);}
+           r->member_id!=s->proof->receipts[i].actor_id||!b->initialized||b->kind!=OBJ_CUTSCENE||
+          ((const CutscenePlayer*)b)->authoredResolveCount!=1||((const CutscenePlayer*)b)->authoredResetCount!=source_visits)return fail(o);}
     o->finish_step=7;
     if(!marvel_stage01_class_camera_runtime_hero_ops(&o->camera))return fail(o);
     o->finished=true;return true;

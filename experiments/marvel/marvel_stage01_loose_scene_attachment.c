@@ -121,3 +121,27 @@ bool marvel_stage01_loose_scene_rebind_current(MarvelStage01LooseSceneAttachment
        !b->set_scene(b->owner,b->body,(Scene*)s)||!b->read_scene(b->owner,b->body,&actual)||actual!=s)return fail(a);
     ++a->repeat_scene_sets;return true;
 }
+
+bool marvel_stage01_loose_scene_unspawn(MarvelStage01LooseSceneAttachment*a,const MarvelStage01LooseSceneUnspawnOps*ops)
+{
+    if(!a||!ops||!ops->ctx||!ops->set_inactive||!ops->unlink_messages||!ops->clear_creator||!ops->record_disposed_time||
+       !a->refreshed||!marvel_stage01_loose_scene_live(a))return fail(a);
+    const MarvelStage01LooseSceneBody*b=a->body;
+    const Scene*s=NULL,*actual=NULL;SceneObject*again=NULL;
+    if(!current(a,&s)||!b||!b->body->pooled||!b->body->transient||b->body->disposed||*b->pending||!*b->member_id)return fail(a);
+    const MarvelSceneIdentity id=*b->member_id;
+    if(!ops->set_inactive(ops->ctx,b->body)||b->body->active)return fail(a);
+    b->body->disposed=true;
+    if(!ops->unlink_messages(ops->ctx,b->body)||
+       !marvel_stage01_source_registry_unregister_external(a->registry,*b->source_id,b->body,id)||
+       !b->set_scene(b->owner,b->body,NULL)||!b->read_scene(b->owner,b->body,&actual)||actual||
+       !ops->clear_creator(ops->ctx,b->body)||!ops->record_disposed_time(ops->ctx,b->body)||
+       !b->set_scene(b->owner,b->body,NULL)||!b->read_scene(b->owner,b->body,&actual)||actual)return fail(a);
+    sceneRemoveObject((Scene*)s,b->body);
+    if(b->body->index!=-1||b->body->active||!b->body->disposed||
+       marvel_scene_identity_resolve(&a->registry->room->identities,id,&again))return fail(a);
+    *b->member_id=0;*b->pending=false;
+    /* Source template/physical allocation and current serialized GUID
+       survive. The previous one-admission receipt must not be reused. */
+    memset(a,0,sizeof *a);return true;
+}

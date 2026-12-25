@@ -15,6 +15,7 @@ typedef struct {
  bool (*owns_actual_outer_visit)(void*,uint64_t,float);
  bool (*owns_actual_source_effect_invocation)(void*,const MarvelProductBootRenderer*,const char*,uint64_t,const MarvelSourceShaderInvocation*,bool);
  bool (*init_actual_multidash)(void*,MarvelProductMultiDashOwner*);
+ bool (*owns_actual_menu_context_ctor)(void*,uint64_t actual_context);
  MarvelOriginalBootCompositionOps composition;
 } MarvelProductBootRenderRegistrationOps;
 /* Original CRTShaderData constructor: DisplayShaderData game/display
@@ -39,7 +40,8 @@ typedef struct {
  MarvelProductBootRendererOps renderer_ops;
  MarvelCookedBytes priorities,texture_manifest;
  MarvelProductCRTShaderData crt;
- uint64_t targets,derived,derived_effect[4];
+ C3D_RenderTarget *menu_secondary;
+ uint64_t menu_shared,menu_first_context,targets,derived,derived_effect[4];
  bool prepared,failed;
 } MarvelProductBootRenderRegistration;
 bool marvel_product_boot_render_registration_prepare(MarvelProductBootRenderRegistration*,
@@ -52,5 +54,7 @@ bool marvel_product_boot_render_registration_targets(void*,uint64_t*);
 bool marvel_product_boot_render_registration_owns_targets(void*,uint64_t);
 bool marvel_product_boot_render_registration_derived(void*,uint64_t*);
 bool marvel_product_boot_render_registration_owns_derived(void*,uint64_t audio_class,uint64_t derived);
+bool marvel_product_boot_render_registration_menu_shared(MarvelProductBootRenderRegistration*,uint64_t actual_context,uint64_t *receipt);
+bool marvel_product_boot_render_registration_owns_menu_shared(const MarvelProductBootRenderRegistration*,uint64_t receipt);
 const MarvelProductCRTShaderData *marvel_product_boot_render_registration_crt(const MarvelProductBootRenderRegistration*);
 #endif

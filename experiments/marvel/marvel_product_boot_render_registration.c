@@ -64,7 +64,7 @@ static bool debug(void*u,C3D_RenderTarget*a,uint64_t c,bool b){return marvel_ori
 bool marvel_product_boot_render_registration_prepare(MarvelProductBootRenderRegistration*r,const MarvelProductBootRenderRegistrationOps*o,
  MarvelProductGlobalServices*g,MarvelStage01NativeBootRuntime*b,MarvelProductMultiDashOwner*d,const uint8_t sha[32],const char*msfx){
  if(!r||r->prepared||!o||!g||!b||!d||!sha||!msfx||!o->read_actual_settings_display||!o->owns_actual_native_fullscreen||!o->owns_actual_outer_visit||
-    !o->owns_actual_source_effect_invocation||!o->init_actual_multidash)return false;
+    !o->owns_actual_source_effect_invocation||!o->init_actual_multidash||!o->owns_actual_menu_context_ctor)return false;
  *r=(MarvelProductBootRenderRegistration){.ops=o,.globals=g,.boot=b,.dash=d,.prepared=true};
  if(!live(r)||!g->engine.data||g->step_live)return fail(r);
  size_t n=0;void*m=dataReadFile("manifest/OriginalBootTextures.mbtx",&n);
@@ -118,4 +118,27 @@ bool marvel_product_boot_render_registration_owns_derived(void*u,uint64_t a,uint
     !crt_owns(r)||!marvel_product_multidash_owns(r->dash))return false;
  for(size_t i=0;i<4;i++)if(!effect_owns(r,derived[i],r->derived_effect[i]))return false;
  return true;
+}
+
+bool marvel_product_boot_render_registration_owns_menu_shared(const MarvelProductBootRenderRegistration*r,uint64_t id){
+ return live((MarvelProductBootRenderRegistration*)r)&&id&&id==r->menu_shared&&r->menu_first_context&&r->menu_secondary&&
+  r->menu_secondary!=r->renderer.post&&r->menu_secondary!=r->renderer.display&&r->menu_secondary->depth&&r->menu_secondary->frameBuf.colorBuf&&
+  marvel_native_boot_texture_live(&r->textures,MARVEL_BOOT_TRANSPARENT_PIXEL)&&
+  r->textures.entries[MARVEL_BOOT_TRANSPARENT_PIXEL].source==&r->raw.content&&
+  r->textures.entries[MARVEL_BOOT_TRANSPARENT_PIXEL].generation==r->globals->generation;
+}
+bool marvel_product_boot_render_registration_menu_shared(MarvelProductBootRenderRegistration*r,uint64_t c,uint64_t*out){
+ if(!live(r)||!c||!out||*out||!r->renderer.original_context_targets||!r->ops->owns_actual_menu_context_ctor(r->ops->ctx,c))return fail(r);
+ if(r->menu_shared){
+  if(!marvel_product_boot_render_registration_owns_menu_shared(r,r->menu_shared))return fail(r);
+  *out=r->menu_shared;return true;
+ }
+ /* Actual first original MenuContext constructor loads global source
+  * transparentpixel, then separate static SecondaryTarget; later reuse. */
+ if(!marvel_native_boot_texture_load(&r->textures,MARVEL_BOOT_TRANSPARENT_PIXEL,&r->raw.content,r->globals->serial))return fail(r);
+ r->menu_secondary=C3D_RenderTargetCreate(480,270,GPU_RB_RGBA8,0);
+ if(!r->menu_secondary||*r->globals->serial==UINT64_MAX)return fail(r);
+ r->menu_first_context=c;r->menu_shared=++*r->globals->serial;
+ if(!marvel_product_boot_render_registration_owns_menu_shared(r,r->menu_shared))return fail(r);
+ *out=r->menu_shared;return true;
 }

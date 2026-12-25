@@ -1,0 +1,187 @@
+--- a/experiments/marvel/marvel_stage01_basic_class_frame_preflight.c
++++ b/experiments/marvel/marvel_stage01_basic_class_frame_preflight.c
+@@ -2,6 +2,10 @@
+ #include "data.h"
+ #include "marvel_level01_shared_material_owner.h"
+ #include "marvel_stage01_instanced_group_pool.h"
++#ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
++#include "marvel_level01_class_repeat_visuals.h"
++#include "marvel_stage01_joint_full_repeat.h"
++#endif
+ #ifdef MARVEL_AUTHORED_SCENE_REFRESH_BUILD
+ #include "marvel_stage01_authored_scene_refresh.h"
+ #endif
+@@ -45,6 +49,13 @@
+ #endif
+ #if defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD)
+     MarvelLevel01TextureResetOwner texture_reset;
++#ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
++    MarvelLevel01ClassRepeatVisuals repeat_visual;
++    MarvelStage01JointFullRepeat repeat;
++    MarvelStage01JointRepeatVisualOps repeat_visual_ops;
++    MarvelStage01SourceRegistryRow repeat_scratch[432];
++    MarvelLevel01FullVisibilityRecord repeat_visibility;
++#endif
+ #endif
+     bool proof_ready,local_ready,unexpected_contact,source_preparing,complete;
+ } Scope;
+@@ -322,6 +333,14 @@
+     if(s->in->progress)s->in->progress[1]=0x50001u;
+     if(!marvel_level01_source_class_rng_prepare(&s->rng,&s->scene,&s->guid,s,owns_rng_scene))return trouble(s,"actual source independent class RNG prepare");
+     if(s->in->progress)s->in->progress[1]=0x50002u;
++#ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
++    if(s->in->joint&&s->in->joint->repeat_room){
++      MarvelStage01ClassCollisionSession*c=s->in->joint->repeat_collision;
++      if(!c||c->scope!=&s->local||c->joint!=s->in->joint->repeat_room||!c->prepared||
++         !marvel_level01_class_repeat_visuals_prepare(&s->repeat_visual,&s->local,s->in->visual,&s->basic,&s->texture_reset,&s->guid,
++            s->in->durable_serial,&c->logical.cache))return trouble(s,"actual original Playfield overlay insertion and Init");
++    }
++#endif
+ #if defined(MARVEL_AUTHORED_TEXTURE_INIT_BUILD) && defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD) && defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD)
+     if(s->in->joint&&s->in->joint->run_original_layer_visibility&&
+        !marvel_level01_texture_init_begin(&s->texture_reset,&s->local,s->in->visual))
+@@ -471,6 +490,69 @@
+     const MarvelLevel01JointHeroClassInput*j=s->in->joint;
+     return j&&j->read_actual_dynamic_particle&&j->read_actual_dynamic_particle(j->ctx,b,out)&&*out&&b==&(*out)->native.obj;
+ }
++#ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
++static bool repeat_first(void*u,const MarvelStage01ClassLocalScope*l,const MarvelLevel01FullVisibilityRecord*v)
++{
++    Scope*s=u;MarvelLevel01ClassRepeatVisuals*q=&s->repeat_visual;
++    return l==&s->local&&q->scope==l&&q->first_ready&&q->overlay_inits==2&&q->overlay_resets==2&&
++      q->overlay_postresets==2&&q->overlay_visibility==2&&s->basic.resets==60&&s->basic.inits==60&&s->texture_reset.init_count==5&&s->texture_reset.count==5&&
++      v==&s->record->original_layer_visibility&&v->completed&&v->actual_proof==&s->proof&&v->registry_generation==l->registry.generation;
++}
++static bool repeat_clear(void*u,const MarvelStage01SourceRegistry*r,uint64_t g){Scope*s=u;return r==&s->local.registry&&marvel_level01_class_repeat_visuals_clear(&s->repeat_visual,r,g);}
++static bool repeat_set(void*u,const MarvelStage01SourceRegistry*r,size_t i,uint64_t g){Scope*s=u;return r==&s->local.registry&&marvel_level01_class_repeat_visuals_set(&s->repeat_visual,r,i,g);}
++static bool repeat_begin(void*u,MarvelStage01ClassLocalScope*l,MarvelStage01ClassRepeatReset*r){Scope*s=u;return l==&s->local&&marvel_level01_class_repeat_visuals_begin(&s->repeat_visual,r);}
++static bool repeat_texture(void*u,MarvelStage01ClassLocalScope*l,size_t i){Scope*s=u;return l==&s->local&&marvel_level01_class_repeat_visuals_texture(&s->repeat_visual,i);}
++static bool repeat_overlay(void*u,MarvelStage01ClassLocalScope*l,size_t i){Scope*s=u;return l==&s->local&&marvel_level01_class_repeat_visuals_overlay_reset(&s->repeat_visual,i);}
++static bool repeat_finish(void*u,MarvelStage01ClassLocalScope*l){Scope*s=u;return l==&s->local&&marvel_level01_class_repeat_visuals_finish(&s->repeat_visual,s->batch.constructed);}
++static bool repeat_post_empty(void*u,MarvelStage01ClassLocalScope*l,size_t i,const SceneObject*b)
++{
++    Scope*s=u;if(l!=&s->local||i>=s->in->visual->catalog->object_count||
++       !marvel_stage01_class_repeat_owns_reset(&s->repeat.actual,l,2))return false;
++    const MarvelStage01TypedActor*a=s->in->visual->catalog->objects+i;
++    /* Caller is actual FullPostReset and already proves class chain
++       inherits literal empty. Independently verify current material/lifetime. */
++    if(a->is_texture)return !b&&marvel_level01_texture_reset_owns(&s->texture_reset,l,s->in->visual,i);
++    const MarvelStage01SourceRegistryRow*r=NULL;SceneObject*actual=NULL;
++    if(!b||!b->initialized||!marvel_stage01_source_registry_read(&l->registry,a->common.id,&actual)||actual!=b||
++       !marvel_stage01_source_registry_find_body(&l->registry,b,&r)||!r||r->source!=a||r->external||r->pooled)return false;
++    if(b->kind==OBJ_BASICANIM)return marvel_level01_class_basic_verify_reset(&s->basic,&s->proof,b);
++    return true;
++}
++static bool repeat_overlay_pp(void*u,MarvelStage01ClassLocalScope*l,size_t i){Scope*s=u;return l==&s->local&&marvel_level01_class_repeat_visuals_overlay_postreset(&s->repeat_visual,i);}
++static bool repeat_visibility(void*u,MarvelStage01ClassLocalScope*l,size_t*count)
++{
++    Scope*s=u;const MarvelLevel01FullVisibilityOps ops={s,visibility_actual_postreset,visibility_actual_particle};
++    if(l!=&s->local||!count||!marvel_level01_class_repeat_visuals_visibility(&s->repeat_visual)||
++       !marvel_level01_full_visibility(l,s->in->visual,&s->batch,&s->texture_reset,&s->basic,&ops,&s->repeat_visibility))return false;
++    *count=s->repeat_visibility.visited+2;return true;
++}
++static bool run_repeat(Scope*s)
++{
++    const MarvelLevel01JointHeroClassInput*j=s->in->joint;
++    s->repeat_visual_ops=(MarvelStage01JointRepeatVisualOps){s,repeat_first,repeat_clear,repeat_set,repeat_begin,repeat_texture,repeat_overlay,repeat_finish,
++       repeat_post_empty,repeat_overlay_pp,repeat_visibility};
++    s->repeat.actual.progress=j->repeat_progress;
++    MarvelStage01JointRoomScope*r=j->repeat_room;
++    if(!r||j->repeat_collision->joint!=r||!r->post_reset_owner||
++       !marvel_stage01_joint_full_repeat_run(&s->repeat,&s->local,&s->batch,r,r->post_reset_owner,
++       &s->newspapers,j->repeat_collision,&s->record->original_layer_visibility,&s->repeat_visual_ops,s->repeat_scratch,432))return false;
++    s->record->repeat_basic_resets=s->basic.repeat_resets;
++    s->record->repeat_texture_resets=s->texture_reset.count;
++    s->record->repeat_overlay_inits=s->repeat_visual.overlay_inits;
++    s->record->repeat_overlay_resets=s->repeat_visual.overlay_resets;
++    s->record->repeat_overlay_postresets=s->repeat_visual.overlay_postresets;
++    s->record->repeat_overlay_visibility=s->repeat_visual.overlay_visibility;
++    s->record->repeat_dynamic_unspawn=s->repeat.actual.transient_unspawns;
++    s->record->repeat_visibility_visits=s->repeat.actual.visibility_visits;
++    s->record->repeat_collision_reset_visits=s->repeat.actual.collision_reset_visits;
++    s->record->repeat_registry_generation=s->repeat.actual.generation;
++    s->record->actual_repeat_completed=s->repeat.completed&&s->basic.repeat_resets==60&&s->texture_reset.count==5&&
++      s->repeat_visual.overlay_inits==2&&s->repeat_visual.overlay_resets==4&&s->repeat_visual.overlay_postresets==4&&s->repeat_visual.overlay_visibility==4;
++    if(!s->record->actual_repeat_completed)return false;
++    s->record->original_layer_visibility=s->repeat_visibility;return true;
++}
++#endif
++
+ #endif
+ static bool sound_play(void*u,const MarvelStage01SoundTriggerSource*a,int channel)
+ {Scope*s=u;(void)a;(void)channel;s->unexpected_contact=true;return trouble(s,"unexpected source sound contact during class Reset");}
+@@ -555,6 +637,11 @@
+            (j->prepare_actual_full_draw&&(j->lifecycle_only||!j->run_original_layer_visibility||!j->draw_actual_camera_world||!j->collect_actual_extra_draw))||
+            (!j->prepare_actual_dynamic&&(j->verify_actual_dynamic||j->read_actual_dynamic_guid||j->animation_can))||
+            (!!j->prepare_actual_collision!=!!j->finish_actual_collision)||
++#ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
++           (!!j->repeat_room!=!!j->repeat_collision)||
++           (j->repeat_room&&(!j->lifecycle_only||j->attach_hero||!j->run_original_layer_visibility||
++              j->ctx!=j->repeat_room||j->collision_ctx!=j->repeat_collision||!j->prepare_actual_collision||!j->finish_actual_collision))||
++#endif
+            (j->prepare_actual_collision&&(!j->collision_ctx||!j->run_original_layer_visibility||!j->record_actual_texture_invalidation))||
+            ((j->bind_actual_attached_hero_collision||j->tick_actual_collision_with_hero)&&
+             (!j->attach_hero||!j->prepare_actual_collision||!j->bind_actual_attached_hero_collision))||
+@@ -692,6 +779,10 @@
+     for(size_t j=0;j<MARVEL_NEWSPAPER_POOL_SIZE;j++)if(s->newspapers.spawn.members[j].identity)out->newspaper_pool_members++;
+     for(size_t j=0;j<s->common.link_count;j++)if(s->common.links[j].message==18&&!s->common.links[j].actor)out->source_message18_links++;
+     if(out->newspaper_pool_members!=5||out->source_message18_links!=1+s->extra_dynamic_links)goto fail;
++#ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
++    if(i->joint&&i->joint->repeat_room&&!marvel_level01_class_repeat_visuals_first_reset_tail(&s->repeat_visual,&s->batch)){
++       trouble(s,"actual first reverse ColorOverlay.Reset tail");goto fail;}
++#endif
+ #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
+     if(i->joint&&i->joint->post_reset_actual_classes&&
+        !i->joint->post_reset_actual_classes(i->joint->ctx,&s->local)){
+@@ -702,6 +793,10 @@
+         out->original_physical_refreshes=s->texture_reset.physical_refreshes;
+         out->original_static_texture_resets=s->texture_reset.count;
+         out->original_static_texture_invalidations=s->texture_reset.invalidated_count;
++#ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
++        if(i->joint->repeat_room&&(!marvel_level01_class_repeat_visuals_first_postreset_tail(&s->repeat_visual)||
++           !marvel_level01_class_repeat_visuals_visibility(&s->repeat_visual))){trouble(s,"original ColorOverlay PostReset and forward visibility");goto fail;}
++#endif
+         const MarvelLevel01FullVisibilityOps ops={s,visibility_actual_postreset,visibility_actual_particle};
+         if(!marvel_level01_full_visibility(&s->local,i->visual,&s->batch,&s->texture_reset,&s->basic,&ops,&out->original_layer_visibility)){
+             trouble(s,"original full GameObjectLayer.Reset final visibility");goto fail;
+--- a/experiments/marvel/marvel_stage01_basic_class_frame_preflight.h
++++ b/experiments/marvel/marvel_stage01_basic_class_frame_preflight.h
+@@ -64,6 +64,12 @@
+ #ifdef MARVEL_FULL_LAYER_VISIBILITY_BUILD
+     MarvelLevel01FullVisibilityRecord original_layer_visibility;
+     size_t original_static_texture_inits,original_physical_refreshes,original_static_texture_resets,original_static_texture_invalidations;
++#ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
++    size_t repeat_basic_resets,repeat_texture_resets,repeat_overlay_inits,repeat_overlay_resets,repeat_overlay_postresets,repeat_overlay_visibility;
++    size_t repeat_dynamic_unspawn,repeat_visibility_visits,repeat_collision_reset_visits;
++    uint64_t repeat_registry_generation;
++    bool actual_repeat_completed;
++#endif
+ #endif
+     void *retained_joint;
+ #endif
+--- a/experiments/marvel/marvel_level01_joint_hero_class_input.h
++++ b/experiments/marvel/marvel_level01_joint_hero_class_input.h
+@@ -12,6 +12,9 @@
+ #include "marvel_stage01_native_sound_trigger.h"
+ typedef struct MarvelClassHeroPeerGuidOps MarvelClassHeroPeerGuidOps;
+ typedef struct MarvelLevel01FullVisibilityRecord MarvelLevel01FullVisibilityRecord;
++#ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
++typedef struct MarvelStage01ClassCollisionSession MarvelStage01ClassCollisionSession;
++#endif
+ typedef struct MarvelLevel01JointHeroAttachReceipt {
+     MarvelStage01BodyOwner *assets;
+     uint64_t canonical_character,actual_template;
+@@ -51,6 +54,13 @@
+     /* Source full GameObjectLayer.Reset final visibility follows the
+      * complete original saveable reverse PostReset, never class subset. */
+     bool run_original_layer_visibility;
++#ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
++    /* Explicit same real full class scope and CollisionManager second Reset.
++     * Both are actual retained first-lifecycle owners, no new source room. */
++    void *repeat_room; /* actual complete Mission JointRoomScope, cross-header cycle */
++    MarvelStage01ClassCollisionSession *repeat_collision;
++    volatile uint32_t *repeat_progress;
++#endif
+     /* Separately retained actual CollisionManager scope. Prepare after
+      * Eager and real loose/ordinary source owners, before Construct.
+      * Finish after true original full layer visibility, before Loading

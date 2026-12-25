@@ -1,0 +1,154 @@
+#include "marvel_original_product_audio_app.h"
+#include "marvel_source_sha256.h"
+#include <math.h>
+#include <string.h>
+static bool fail(MarvelOriginalProductAudioApp*a){if(a)a->failed=true;return false;}
+static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){return a.data&&b.data&&a.size==b.size&&!memcmp(a.data,b.data,a.size);}
+static bool str_eq(MarvelCookedBytes a,const char*b){return b&&a.data&&a.size==strlen(b)&&!memcmp(a.data,b,a.size);}
+static bool live(MarvelOriginalProductAudioApp*a)
+{return a&&a->prepared&&!a->failed&&a->app&&a->app->prepared&&!a->app->failed&&a->app->source&&
+ a->physical_source_lock&&a->app->source->actual_product_audio==a->audio&&a->app->globals==a->globals&&a->app->generation==a->generation&&
+ a->globals&&a->globals->constructed&&!a->globals->failed&&a->globals->generation==a->generation&&
+ a->app->source->owns_actual_application(a->app->source->ctx,a->generation);}
+static bool epoch(void*u,const MarvelProductGlobalServices*g,uint64_t n){MarvelOriginalProductAudioApp*a=u;return live(a)&&a->globals==g&&n==a->generation;}
+static bool class_selected(void*u,const MarvelProductGlobalServices*g,uint64_t id){MarvelOriginalProductAudioApp*a=u;return epoch(a,g,g->generation)&&id&&
+ marvel_product_global_services_step_current(g,MARVEL_GLOBAL_CONTEXT_MANAGER_INIT)&&a->source.owns_actual_event_class(a->source.ctx,g,id);}
+static bool native_epoch(void*u,uint64_t g){MarvelOriginalProductAudioApp*a=u;return epoch(a,a->globals,g)&&a->audio&&a->audio->activated&&a->app->boot==a->audio->boot;}
+static bool manifest(void*u,const char*k,MarvelCookedBytes b,uint64_t g){
+ const char*keys[]={"manifest/OriginalAudio.maud","manifest/OriginalAudioMix.mvca","manifest/OriginalAudioLayers.mly","manifest/OriginalAudioVoiceCurves.mcv",
+ "manifest/OriginalAudioIdentity.maio","manifest/OriginalAudioDescription.madp","manifest/OriginalLogoOrder.mlgo"};
+ MarvelOriginalProductAudioApp*a=u;if(!live(a)||g!=a->generation||!k||!b.data||!b.size)return false;
+ for(unsigned i=0;i<7;i++)if(!strcmp(keys[i],k)){
+   uint8_t h[32];marvel_source_sha256(b.data,b.size,h);return !memcmp(h,a->package.sha[i],32)&&a->audio->manifest[i].data==b.data&&a->audio->manifest[i].size==b.size;}
+ return false;
+}
+bool marvel_original_product_audio_app_bind_menu(MarvelOriginalProductAudioApp*a){
+ if(!live(a)||a->menu_bound||!a->app->source->actual_main_flow)return false;
+ MarvelFrontendFlow*f=a->app->source->actual_main_flow;
+ if(f->failed||f->audio_pending_setting||f->audio_occurrence_serial||f->audio_source_occurrence_required||f->main_items_initialized)return false;
+ f->audio_source_occurrence_required=true;a->menu_bound=true;return true;
+}
+static bool menu(void*u,const char*k,bool music,MarvelCookedBytes actual){
+ MarvelOriginalProductAudioApp*a=u;MarvelCookedBytes source;bool source_music;uint64_t visit=0;
+ if(!live(a)||!a->menu_bound||!marvel_original_frontend_audio_setting(&a->audio->frontend,k,&source_music,&source)||
+    music!=source_music||!eq(actual,source)||!marvel_frontend_flow_claim_source_audio(a->app->source->actual_main_flow,k,music,&visit)||
+    visit!=a->menu_occurrences+1)return false;
+ a->menu_occurrences=visit;return true;
+}
+static bool cine(void*u,MarvelCookedBytes n,bool m,bool l,bool r,int32_t i){MarvelOriginalProductAudioApp*a=u;return live(a)&&a->app->handed_off&&
+ a->source.reached_cinematic_request&&a->source.reached_cinematic_request(a->source.ctx,n,m,l,r,i);}
+static bool stop_music(void*u,uint64_t id,const MarvelOriginalAudioEvent*e,const MarvelOriginalAudioPlan*p,float d){MarvelOriginalProductAudioApp*a=u;return live(a)&&
+ a->source.reached_music_stop&&a->source.reached_music_stop(a->source.ctx,id,e,p,d);}
+static bool qualify_replacement(void*u,const MarvelOriginalAudioEvent*e,MarvelCookedBytes n,float d){
+ MarvelOriginalProductAudioApp*a=u;return live(a)&&a->source.qualify_music_replacement&&a->source.qualify_music_replacement(a->source.ctx,e,n,d);}
+static bool replacement(void*u,const MarvelOriginalAudioEvent*e,const MarvelOriginalAudioPlan*p,MarvelCookedBytes n,float d,uint64_t*id){
+ MarvelOriginalProductAudioApp*a=u;return live(a)&&a->source.reached_music_replacement&&a->source.reached_music_replacement(a->source.ctx,e,p,n,d,id);}
+static bool source_message(void*u,const MarvelOriginalAudioSourceMessage*m){
+ MarvelOriginalProductAudioApp*a=u;if(!live(a)||!m||!a->audio->frontend.pending_live||m->source_event_ordinal>=MARVEL_ORIGINAL_PUBLIC_EVENTS)return false;
+ const MarvelOriginalAudioSourceInstance*x=a->audio->instances+m->source_event_ordinal;
+ if(m->source_event_ordinal>=atomic_load_explicit(&a->audio->manager.published_events,memory_order_acquire)||x->ordinal!=m->source_event_ordinal||
+    !x->game_sound_instance||!x->parse_info_complete||!eq(x->source_name,m->sound)||!eq(a->audio->frontend.pending,m->sound))return false;
+ if(m->id==25)return !a->audio->message_pending&&!x->onplay_pending;
+ if(m->id==29)return a->audio->message_pending&&a->audio->pending_source_ordinal==x->ordinal&&x->onplay_pending&&
+    x->duration==m->original_duration&&(eq(x->source_character_name,m->character)||(!x->source_character_name.size&&!m->character.size))&&eq(x->source_bubble_loc,m->loc);
+ return false;
+}
+static bool message(void*u,const MarvelOriginalAudioSourceMessage*m){
+ MarvelOriginalProductAudioApp*a=u;if(!source_message(a,m))return false;
+ if(!a->app->handed_off)return a->messages_bound&&marvel_original_boot_send_audio_message(&a->global_messages,m);
+ return a->source.send_actual_postboot_audio_message&&a->source.send_actual_postboot_audio_message(a->source.ctx,m);
+}
+/* Preserve actual source bus recipients and source tail ownership from
+ * caller; only source audio message occurrence itself is direct Wave-owned. */
+static bool msg_owns(void*u,uint64_t id){MarvelOriginalProductAudioApp*a=u;return live(a)&&a->actual_message_ops.owns_actual_message_system(a->actual_message_ops.ctx,id);}
+static bool msg_link(void*u,const MarvelOriginalGlobalAudioLink*l,bool remove){MarvelOriginalProductAudioApp*a=u;return live(a)&&a->actual_message_ops.owns_actual_link_visit(a->actual_message_ops.ctx,l,remove);}
+static bool msg_state(void*u,const MarvelOriginalGlobalAudioLink*l,bool*f,bool*d){MarvelOriginalProductAudioApp*a=u;return live(a)&&a->actual_message_ops.read_actual_link_state(a->actual_message_ops.ctx,l,f,d);}
+static bool msg_should(void*u,const MarvelOriginalGlobalAudioLink*l,const MarvelOriginalAudioSourceMessage*m,bool*out){MarvelOriginalProductAudioApp*a=u;return live(a)&&a->actual_message_ops.source_should_process(a->actual_message_ops.ctx,l,m,out);}
+static bool msg_process(void*u,const MarvelOriginalGlobalAudioLink*l,const MarvelOriginalAudioSourceMessage*m){MarvelOriginalProductAudioApp*a=u;return live(a)&&a->actual_message_ops.source_process(a->actual_message_ops.ctx,l,m);}
+static bool msg_context(void*u,const MarvelStage01NativeBootRuntime*b,const MarvelStage01NativeBootContextInfo*c){MarvelOriginalProductAudioApp*a=u;return live(a)&&b==a->app->boot&&a->actual_message_ops.owns_actual_context_tail(a->actual_message_ops.ctx,b,c);}
+static bool msg_dash(void*u,uint64_t id){MarvelOriginalProductAudioApp*a=u;return live(a)&&a->actual_message_ops.owns_actual_multidash_tail(a->actual_message_ops.ctx,id);}
+static bool msg_game(void*u,uint64_t id){MarvelOriginalProductAudioApp*a=u;return live(a)&&a->actual_message_ops.owns_actual_gameinfo_tail(a->actual_message_ops.ctx,id);}
+static bool msg_achievement(void*u,uint64_t id){MarvelOriginalProductAudioApp*a=u;return live(a)&&a->actual_message_ops.owns_actual_achievement_tail(a->actual_message_ops.ctx,id);}
+bool marvel_original_product_audio_app_bind_messages(MarvelOriginalProductAudioApp*a,uint64_t id,MarvelOriginalBootAudioMessageOps actual){
+ if(!live(a)||a->messages_bound||!a->app->boot||!a->app->boot->prepared||!id||
+ !actual.owns_actual_message_system||!actual.owns_actual_link_visit||!actual.read_actual_link_state||!actual.source_should_process||!actual.source_process||
+ !actual.owns_actual_context_tail||!actual.owns_actual_multidash_tail||!actual.owns_actual_gameinfo_tail||!actual.owns_actual_achievement_tail)return false;
+ a->actual_message_ops=actual;
+ MarvelOriginalBootAudioMessageOps bound={.ctx=a,.owns_actual_message_system=msg_owns,.owns_actual_link_visit=msg_link,.owns_actual_source_message=source_message,
+ .read_actual_link_state=msg_state,.source_should_process=msg_should,.source_process=msg_process,.owns_actual_context_tail=msg_context,
+ .owns_actual_multidash_tail=msg_dash,.owns_actual_gameinfo_tail=msg_game,.owns_actual_achievement_tail=msg_achievement};
+ if(!marvel_original_boot_audio_messages_prepare(&a->global_messages,a->globals,a->app->boot,id,bound))return fail(a);
+ a->messages_bound=true;return true;
+}
+static bool outer(void*u,uint64_t visit,float dt,bool active,bool frame){
+ MarvelOriginalProductAudioApp*a=u;return live(a)&&marvel_product_paris_tick_owns_audio_visit(a->paris,visit,dt,active,frame);}
+static bool in_outer(MarvelOriginalProductAudioApp*a){return live(a)&&a->paris&&marvel_product_paris_tick_owns_audio_visit(a->paris,a->paris->last_outer,a->paris->audio_dt,a->paris->audio_game_active,a->paris->audio_frame_changed)&&
+ a->audio->outer.updating&&a->audio->outer.outer==a->paris->last_outer;}
+static bool bus(void*u,bool ready,bool changed,float gain){
+ MarvelOriginalProductAudioApp*a=u;if(!in_outer(a)||gain!=(a->paris->audio_game_active?1.f:0.f)||a->root_bus_attempts==UINT64_MAX)return false;
+ ++a->root_bus_attempts;
+ if(!ready){++a->root_bus_unavailable;return true;} /* actual source getBus unavailable before physical prefix */
+#ifdef TMNX_MARVEL_AUDIO_EXCLUSIVE_SOURCE_ENDPOINT
+ bool physical=false;if(!tmnxAudioProductEndpointRead(&a->audio->frontend,&physical)||!physical)return false;
+ if(changed){if(!tmnxAudioProductEndpointRootGain(&a->audio->frontend,gain!=0.f))return false;++a->root_bus_writes;}
+ return true;
+#else
+ return false;
+#endif
+}
+static bool loops(void*u,const MarvelOriginalAudioSourceInstance*x){
+ MarvelOriginalProductAudioApp*a=u;return in_outer(a)&&x&&x->is_loop&&!x->is_music&&x->physical_requested&&!x->play_called_this_update&&
+ a->source.stop_actual_unreplayed_loop&&a->source.stop_actual_unreplayed_loop(a->source.ctx,x);}
+static bool update(void*u,uint64_t visit){
+ MarvelOriginalProductAudioApp*a=u;if(!in_outer(a)||visit!=a->paris->last_outer)return false;
+ /* Same source update owns actual native PCM service; repeated release
+  * callbacks in this synchronous update reprove, not count a second update. */
+ if(a->audio->outer.studio_update_inflight)return a->scalar_updates==a->audio->outer.studio_updates;
+ if(a->scalar_updates!=a->audio->outer.studio_updates||a->scalar_updates==UINT64_MAX)return false;
+ ++a->scalar_updates;return true;
+}
+static bool parameter(void*u,const MarvelOriginalAudioSourceParameter*p,float v,bool initial){
+ MarvelOriginalProductAudioApp*a=u;if(!live(a)||!p||!isfinite(v)||!a->audio->manager.initialized)return false;
+ bool actual=false;for(size_t i=0;i<a->audio->manager.global_count;i++)if(p==&a->audio->manager.globals[i].source)actual=true;
+ if(!actual||v<p->minimum||v>p->maximum)return false;
+ if(initial){
+   MarvelOriginalAudioVolumes x;if(!marvel_original_audio_init_read_volumes(&a->audio->manager,&x))return false;
+   if(str_eq(p->name,"Vol_Master"))return v==x.master;
+   if(str_eq(p->name,"Vol_SFX"))return v==x.sfx;
+   if(str_eq(p->name,"Vol_VO"))return v==x.vo;
+   return false;
+ }
+ return a->source.owns_actual_noninitial_parameter&&a->source.owns_actual_noninitial_parameter(a->source.ctx,p,v);
+}
+bool marvel_original_product_audio_app_prepare(MarvelOriginalProductAudioApp*a,MarvelStage01ProductApplicationOwner*app,MarvelProductParisTick*paris,
+ MarvelOriginalProductAudio*audio,const MarvelOriginalProductAudioConfig*package,MarvelOriginalProductAudioAppOps source,
+ const MarvelStage01NativeBootRuntimeConfig*incoming,MarvelStage01NativeBootRuntimeConfig*out){
+ if(!a||a->prepared||!app||!app->prepared||!app->globals||!app->globals->constructed||!app->source||
+    app->source->actual_product_audio!=audio||!audio||audio->prepared||!paris||!package||!incoming||!out||!source.owns_actual_event_class)return false;
+ *a=(MarvelOriginalProductAudioApp){.app=app,.globals=app->globals,.paris=paris,.audio=audio,.source=source,.package=*package,.generation=app->generation,.prepared=true};
+ a->physical_source_lock=SDL_CreateMutex();if(!a->physical_source_lock)return fail(a);
+ MarvelOriginalProductAudioOps ops={.ctx=a,.owns_actual_boot_epoch=epoch,.owns_actual_audio_class_selection=class_selected,.owns_actual_native_endpoint=native_epoch,
+   .owns_actual_manifest=manifest,.reached_menu_request=menu,.reached_cinematic_request=cine,.reached_music_stop=stop_music,.reached_music_replacement=replacement,
+   .qualify_music_replacement=qualify_replacement,.send_actual_audio_message=message,.owns_outer_visit=outer,.attempt_actual_root_bus=bus,
+   .stop_actual_unreplayed_loop=loops,.owns_actual_scalar_update=update,.owns_actual_global_parameter=parameter};
+ if(!live(a)||!marvel_original_product_audio_prepare(audio,a->globals,a->globals->preload,package,ops)||!marvel_original_product_audio_app_bind_menu(a))return fail(a);
+ *out=*incoming;out->audio=&audio->frontend;out->audio_init=&audio->manager;out->logo_order=&audio->logo_order;
+ return true;
+}
+bool marvel_original_product_audio_app_select_class(void*u,uint64_t*out){MarvelOriginalProductAudioApp*a=u;return live(a)&&marvel_original_product_audio_select_class(a->audio,out);}
+bool marvel_original_product_audio_app_owns_class(void*u,uint64_t id){MarvelOriginalProductAudioApp*a=u;return live(a)&&marvel_original_product_audio_owns_class(a->audio,id);}
+bool marvel_original_product_audio_app_worker_init(void*u,uint64_t*out){MarvelOriginalProductAudioApp*a=u;return live(a)&&marvel_original_product_audio_init_worker(a->audio,out);}
+bool marvel_original_product_audio_app_worker_owns(void*u,uint64_t id){MarvelOriginalProductAudioApp*a=u;return live(a)&&marvel_original_product_audio_owns_worker(a->audio,id);}
+static bool menu_call(MarvelOriginalProductAudioApp*a,const char*k,bool music){
+ if(!live(a)||!a->menu_bound||SDL_LockMutex(a->physical_source_lock))return false;
+ bool ok=music?marvel_original_frontend_audio_menu_music(&a->audio->frontend,k):marvel_original_frontend_audio_menu_sound(&a->audio->frontend,k);
+ if(SDL_UnlockMutex(a->physical_source_lock))ok=false;return ok||fail(a);
+}
+bool marvel_original_product_audio_app_menu_music(void*u,const char*k){return menu_call(u,k,true);}
+bool marvel_original_product_audio_app_menu_sound(void*u,const char*k){return menu_call(u,k,false);}
+bool marvel_original_product_audio_app_outer_tick(void*u,uint64_t visit,float dt,bool active,bool frame){
+ MarvelOriginalProductAudioApp*a=u;if(!outer(a,visit,dt,active,frame)||visit<=a->last_outer||SDL_LockMutex(a->physical_source_lock))return fail(a);
+ bool ok=marvel_original_product_audio_outer_tick(a->audio,visit,dt,active,frame);
+ if(SDL_UnlockMutex(a->physical_source_lock))ok=false;if(!ok)return fail(a);
+ a->last_outer=visit;return true;
+}

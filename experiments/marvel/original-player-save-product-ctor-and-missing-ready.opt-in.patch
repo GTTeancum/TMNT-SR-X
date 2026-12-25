@@ -1,0 +1,90 @@
+--- a/experiments/marvel/marvel_stage01_source_save_owner.h
++++ b/experiments/marvel/marvel_stage01_source_save_owner.h
+@@ -52,4 +52,8 @@
+     MarvelSourceSaveGame save;
+     bool live,failed,visual_readonly,pending_source_load;
++    /* Actual original SaveGame ctor before StageList.Load, separate
++     * source disk-load completion and source Loaded vs Ready. */
++    bool source_product_ctor,source_ctor_complete,source_load_complete;
++    unsigned source_version;
+ } MarvelSourceSaveOwner;
+ /* Native absent slot only, actual source constructor/reset/default
+@@ -62,4 +66,7 @@
+  * SaveSystem.PlayerSaves request. Do not infer that the load already
+  * completed simply because Paris.FinishInit returned. */
++bool marvel_source_save_product_ctor_begin(MarvelSourceSaveOwner*,const MarvelSourceSaveOps*,uint64_t*,uint64_t,uint64_t,unsigned,unsigned,const MarvelSourceSaveSettings*);
++bool marvel_source_save_product_ctor_finish(MarvelSourceSaveOwner*,uint64_t*,const MarvelSourceCharacterCatalog*,void*,bool(*)(void*,const MarvelSourceCharacterCatalog*));
++bool marvel_source_save_product_request(MarvelSourceSaveOwner*,const MarvelStageDataCatalogOwner*);
+ bool marvel_source_save_request_new(MarvelSourceSaveOwner *,const MarvelSourceSaveOps *,uint64_t *serial,uint64_t storage,
+     uint64_t generation,unsigned player_index,unsigned save_slot,
+--- a/experiments/marvel/marvel_stage01_source_save_owner.c
++++ b/experiments/marvel/marvel_stage01_source_save_owner.c
+@@ -70,4 +70,48 @@
+  uint64_t gen,unsigned player,unsigned slot,const MarvelSourceCharacterCatalog*c,const MarvelStageDataCatalogOwner*stages,const MarvelSourceSaveSettings*settings)
+ {return create(o,ops,serial,storage,gen,player,slot,c,stages,settings,false,true);}
++/* Actual SaveGame(playerIndex) -> PlayerSave(base) -> virtual Reset:
++ * allocation before nested CharacterManager.GetSingleton. Source version7,
++ * source IsLocal=true, source PlayerName KING; no StageList or file read. */
++bool marvel_source_save_product_ctor_begin(MarvelSourceSaveOwner*o,const MarvelSourceSaveOps*ops,uint64_t*serial,
++ uint64_t storage,uint64_t gen,unsigned player,unsigned slot,const MarvelSourceSaveSettings*settings)
++{
++    if(!o||o->live||o->failed||o->save.id||!ops||!ops->owns_missing_native_slot||!ops->owns_catalog||
++       !ops->send_original_done_loading9||!ops->read_cheat_active||!ops->read_original_dlc_unlocked||
++       !serial||*serial==UINT64_MAX||!storage||!gen||player>=MARVEL_SOURCE_MAX_PLAYERS||slot||!settings||!settings->ready)return false;
++    *o=(MarvelSourceSaveOwner){.ops=ops,.source_product_ctor=true,.source_version=7};
++    o->save=(MarvelSourceSaveGame){.id=++*serial,.generation=gen,.storage=storage,.player_index=player,.save_slot=slot,
++       .settings=settings,.player_name={player_name,sizeof player_name-1},.is_local=true};
++    return true;
++}
++bool marvel_source_save_product_ctor_finish(MarvelSourceSaveOwner*o,uint64_t*serial,const MarvelSourceCharacterCatalog*c,
++ void*ctx,bool(*owns)(void*,const MarvelSourceCharacterCatalog*))
++{
++    if(!o||o->failed||o->live||!o->source_product_ctor||o->source_ctor_complete||o->source_version!=7||!o->save.id||
++       !serial||!c||!c->sealed||c->failed||!c->count||c->count>MARVEL_SOURCE_MAX_CHARACTERS||
++       *serial>UINT64_MAX-c->count||!owns||!owns(ctx,c))return false;
++    MarvelSourceSaveGame*s=&o->save;s->catalog=c;s->vibration=true;
++    for(size_t i=0;i<c->count;++i){
++        const MarvelStage01CharacterInfo*r=c->rows[i];const MarvelCookedRoleField*u=marvel_stage01_character_info_field(r,"UnlockCondition");
++        if(!u||u->kind!=MARVEL_ROLE_STRING||u->width!=1){o->failed=true;return false;}
++        s->heroes[i]=(MarvelSourceSaveHero){.id=++*serial,.character=r->character_info,.lock_state=u->value.text[0].size?0:1};
++        ++s->hero_count;
++    }
++    /* Original ResetStory empties StoryStageProgress, SaveDisabled=true.
++     * Native stage projection can be attached only at actual later StageList. */
++    s->save_disabled=true;o->live=true;o->source_ctor_complete=true;return true;
++}
++bool marvel_source_save_product_request(MarvelSourceSaveOwner*o,const MarvelStageDataCatalogOwner*stages)
++{
++    if(!o||!o->live||o->failed||!o->source_product_ctor||!o->source_ctor_complete||o->source_load_complete||
++       o->visual_readonly||o->pending_source_load||o->save.stages||o->save.stage_count||!stages||!stages->live||stages->count>64||
++       !o->ops->owns_catalog(o->ops->ctx,o->save.catalog,stages,o->save.settings)||o->save.request_load||
++       o->save.loaded||o->save.accepted_eula)return false;
++    o->save.stages=stages;
++    /* Native read-only projection of actual StageList. Original story
++     * progress remains empty; no completed source row is invented. */
++    for(size_t i=0;i<stages->count;++i){o->save.stage[i].stage=marvel_stage_data_catalog_at(stages,i);if(!o->save.stage[i].stage){o->failed=true;return false;}}
++    o->save.stage_count=stages->count;o->save.save_disabled=true;o->save.request_load=true;o->save.ready=false;o->pending_source_load=true;
++    return true;
++}
+ bool marvel_source_save_finish_missing(MarvelSourceSaveOwner*o)
+ {
+@@ -75,4 +119,12 @@
+         o->save.loaded||o->save.ready||o->save.accepted_eula||
+         !o->ops->owns_missing_native_slot(o->ops->ctx,o->save.storage,o->save.generation,o->save.player_index,o->save.save_slot))return false;
++    if(o->source_product_ctor){
++        /* Original SaveSystem.Load missing path: success=false -> Loaded
++         * remains false; DoneLoading type9, THEN RequestLoad=false. Source
++         * SaveBase.Ready is request flags only (NOT Loaded). */
++        if(!o->source_ctor_complete||o->source_load_complete||!o->ops->send_original_done_loading9(o->ops->ctx,o->save.id)){o->failed=true;return false;}
++        o->save.request_load=false;o->pending_source_load=false;o->source_load_complete=true;
++        o->save.ready=!o->save.request_save&&!o->save.request_merge&&!o->save.request_delete;return true;
++    }
+     o->save.request_load=false;o->save.loaded=true;o->save.ready=true;o->pending_source_load=false;
+     if(!o->ops->send_original_done_loading9(o->ops->ctx,o->save.id)){o->failed=true;return false;}
+@@ -91,5 +143,5 @@
+     if(!live(o,id)||o->visual_readonly||!ready||!accepted)return false;
+     const MarvelSourceSaveGame*s=&o->save;
+-    *ready=s->loaded&&!s->request_load&&!s->request_save&&!s->request_merge&&!s->request_delete;
++    *ready=(o->source_product_ctor||s->loaded)&&!s->request_load&&!s->request_save&&!s->request_merge&&!s->request_delete;
+     *accepted=s->accepted_eula;return true;
+ }

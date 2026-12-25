@@ -28,6 +28,11 @@ typedef struct MarvelStage01JointFullRepeat {
     MarvelLevel01FullVisibilityRecord first_visibility_receipt;
     const MarvelStage01JointRepeatVisualOps*visual;
     MarvelStage01ClassCinematicCompleteReceipt first_casts,second_casts;
+    const MarvelParticleFXNative *persistent_bodies[10];
+    uint64_t persistent_allocations[10];
+    size_t first_particle_uninits,first_particle_recreates,first_particle_resets;
+    size_t repeated_particle_uninits,repeated_particle_recreates,repeated_particle_resets;
+    size_t repeated_dynamic_members,repeated_dynamic_links;
     bool prepared,actual_owners_begun,actual_owners_finished,completed,failed;
 } MarvelStage01JointFullRepeat;
 bool marvel_stage01_joint_full_repeat_run(MarvelStage01JointFullRepeat*,MarvelStage01ClassLocalScope*,

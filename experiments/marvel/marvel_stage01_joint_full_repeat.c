@@ -11,20 +11,44 @@ static bool live(const MarvelStage01JointFullRepeat*o,const MarvelStage01ClassLo
  !s->proof->room.scene_id&&s->entered_loading&&gContextLoading&&
  o->collision&&o->collision->scope==s&&o->collision->joint==o->joint&&o->collision->completed&&!o->collision->failed;
 }
+static bool particle_lifetimes(MarvelStage01JointFullRepeat*o,bool again)
+{
+    size_t uninit=0,recreate=0,reset=0;
+    for(size_t i=0;i<10;++i){
+        const MarvelParticleFXNative*p=NULL;uint64_t allocation=0,spawn=0,unspawn=0;
+        if(i<5){const MarvelStage01NewspaperMember*m=o->actual.newspaper->spawn.members+i;
+            p=m->particle;allocation=m->allocation_generation;spawn=m->spawn_visits;unspawn=m->unspawn_visits;
+        }else{const MarvelStage01DumpsterMember*m=o->joint->dumpsters.members+i-5;
+            p=m->particle;allocation=m->allocation;spawn=m->spawn_visits;unspawn=m->unspawn_visits;
+        }
+        if(!p||!allocation||!marvel_particle_fx_native_is_live(p)||!p->native.obj.pooled||
+           spawn!=unspawn+(!p->native.obj.disposed?1u:0u)||p->instances_released!=p->native.obj.disposed||
+           p->uninit_visits!=unspawn+1u||p->recreate_visits!=spawn||p->reset_visits!=spawn||
+           p->instance_incarnation!=spawn+1u)return false;
+        if(again){if(p!=o->persistent_bodies[i]||allocation!=o->persistent_allocations[i])return false;}
+        else{o->persistent_bodies[i]=p;o->persistent_allocations[i]=allocation;}
+        for(size_t j=0;j<i;++j)if(p==o->persistent_bodies[j]||allocation==o->persistent_allocations[j])return false;
+        uninit+=p->uninit_visits;recreate+=p->recreate_visits;reset+=p->reset_visits;
+    }
+    if(again){o->repeated_particle_uninits=uninit;o->repeated_particle_recreates=recreate;o->repeated_particle_resets=reset;
+       return uninit==15&&recreate==10&&reset==10;}
+    o->first_particle_uninits=uninit;o->first_particle_recreates=recreate;o->first_particle_resets=reset;
+    return uninit==10&&recreate==5&&reset==5;
+}
 static bool first(void*u,const MarvelStage01ClassLocalScope*s)
 {
  MarvelStage01JointFullRepeat*o=u;size_t n=0,m=0,l=0;
  const MarvelLevel01FullVisibilityRecord*v=o?o->first_visibility:NULL;
  if(!live(o,s)||!v||!v->completed||v->actual_scene!=s->proof->room.scene||v->actual_proof!=s->proof||
-    v->registry_generation!=s->registry.generation||v->authored_physical!=412||v->authored_textures!=5||v->dynamic!=5||
+    v->registry_generation!=s->registry.generation||v->actual_camera_runtime!=s->camera_runtime||v->authored_physical!=412||v->authored_textures!=5||v->dynamic!=5||
     !o->joint->camera.verified_while_loading||!o->joint->camera.cast_receipt.exact_source_complete||
     o->joint->camera.cast_receipt.controllers!=30||o->joint->camera.cast_receipt.casts!=140||o->joint->camera.cast_receipt.source_reset_visits!=1||
-    !o->joint->post_reset_owner||!o->joint->post_reset_owner->receipt.complete||o->joint->post_reset_owner->reset_pass!=1||
+    !o->joint->post_reset_owner||o->joint->post_reset_owner!=o->actual.post||!o->joint->post_reset_owner->receipt.complete||o->joint->post_reset_owner->reset_pass!=1||
     s->common->active_scene_stores!=2||o->collision->hero_bound||o->collision->hero_tick_complete||
     o->collision->bodies.cache.reset_visits!=1||o->collision->logical.cache.reset_visits!=1||
     !marvel_stage01_newspaper_product_verify_spawn(o->actual.newspaper,&n)||n!=1||
     !marvel_stage01_dumpster_scene_verify(&o->joint->dumpsters,&m,&l)||m!=4||l!=4||
-    !o->visual->owns_first_visuals(o->visual->ctx,s,v))return false;
+    !o->visual->owns_first_visuals(o->visual->ctx,s,v)||!particle_lifetimes(o,false))return false;
  o->first_casts=o->joint->camera.cast_receipt;o->first_visibility_receipt=*v;return true;
 }
 static bool prefix_owns(void*u,const MarvelStage01RoomOwner*r,uint64_t visit)
@@ -63,6 +87,7 @@ static bool overlay(void*u,MarvelStage01ClassLocalScope*s,size_t i)
 {MarvelStage01JointFullRepeat*o=u;return live(o,s)&&o->actual_owners_begun&&o->visual->overlay_reset(o->visual->ctx,s,i);}
 static bool finish(void*u,MarvelStage01ClassLocalScope*s,uint64_t visit)
 {
+ size_t newspaper=0,dumpster=0,links=0;
  MarvelStage01JointFullRepeat*o=u;MarvelStage01JointCameraCinematicScope*c=o?&o->joint->camera:NULL;
  if(!live(o,s)||visit!=2||!o->actual_owners_begun||o->actual_owners_finished||!marvel_stage01_class_repeat_owns_reset(&o->actual,s,visit)||
     !marvel_stage01_class_cinematics_finish_repeat(&c->cinematics)||
@@ -70,7 +95,11 @@ static bool finish(void*u,MarvelStage01ClassLocalScope*s,uint64_t visit)
     !o->second_casts.exact_source_complete||o->second_casts.controllers!=30||o->second_casts.casts!=140||o->second_casts.source_reset_visits!=2||
     c->camera.camera.camera.productResetCount!=2||c->camera.starting_permission_visits!=2||
     !marvel_stage01_class_camera_runtime_verify_reset(&c->camera,s->proof,&c->camera.camera.camera.obj)||
-    !o->visual->finish_visual_repeat(o->visual->ctx,s))return false;
+    !o->visual->finish_visual_repeat(o->visual->ctx,s)||
+    !marvel_stage01_newspaper_product_verify_spawn(o->actual.newspaper,&newspaper)||newspaper!=1||
+    !marvel_stage01_dumpster_scene_verify(&o->joint->dumpsters,&dumpster,&links)||dumpster!=4||links!=4||
+    s->registry.count!=422||s->proof->room.scene->objectCount!=417||!particle_lifetimes(o,true))return false;
+ o->repeated_dynamic_members=newspaper+dumpster;o->repeated_dynamic_links=newspaper+links;
  c->cast_receipt=o->second_casts;o->actual_owners_finished=true;return true;
 }
 static bool pp(void*u,MarvelStage01ClassLocalScope*s,size_t i,const SceneObject*b)

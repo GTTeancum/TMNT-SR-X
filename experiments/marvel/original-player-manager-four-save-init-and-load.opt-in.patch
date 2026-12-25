@@ -1,0 +1,125 @@
+--- a/experiments/marvel/marvel_stage01_product_global_data.h
++++ b/experiments/marvel/marvel_stage01_product_global_data.h
+@@ -89,4 +89,5 @@
+     MarvelSourceSaveSettings save_settings;
+     MarvelSourceSaveOwner save;
++    struct MarvelProductPlayerSaveRegistry *player_saves;
+     MarvelSourceSaveOps save_ops;
+     MarvelSourceInputRegistry input;
+@@ -109,4 +110,7 @@
+ bool marvel_stage01_product_global_players_prepare(MarvelStage01ProductGlobalData*,uint64_t actual_player_manager);
+ /* Original Paris.LoadAllSaves request only, no synchronous Ready. */
++bool marvel_stage01_product_global_prepare_save_ops(MarvelStage01ProductGlobalData*);
++bool marvel_stage01_product_global_bind_player_saves(MarvelStage01ProductGlobalData*,struct MarvelProductPlayerSaveRegistry*);
++bool marvel_stage01_product_global_save_requests_owns(MarvelStage01ProductGlobalData*);
+ bool marvel_stage01_product_global_request_save(MarvelStage01ProductGlobalData*);
+ /* Actual later native SaveSystem completion with real source absence. */
+--- a/experiments/marvel/marvel_stage01_product_global_data.c
++++ b/experiments/marvel/marvel_stage01_product_global_data.c
+@@ -1,3 +1,4 @@
+ #include "marvel_stage01_product_global_data.h"
++#include "marvel_product_player_save_registry.h"
+ #include "marvel_owned_files.h"
+ #include "marvel_source_sha256.h"
+@@ -199,10 +200,21 @@
+ static bool missing_save(void*u,uint64_t storage,uint64_t gen,unsigned p,unsigned slot){
+     MarvelStage01ProductGlobalData*d=u;unsigned long err=0;
+-    return live(d)&&storage==d->storage&&gen==d->generation&&p==0&&slot==0&&d->ops->owns_storage(d->ops->ctx,storage,gen)&&
+-        marvel_cooked_string_equals(d->engine.save_filename,"gamesave.sav")&&tmnxOriginalSaveSlotProbe("gamesave.sav",p,slot,&err)==0&&err==ERROR_FILE_NOT_FOUND;
++    /* Actual original ShareSavePerAccount and SaveSlots1 yield the same
++     * literal gamesave.sav for each of four actual PlayerSaves. Native
++     * readonly probe checks this one real shared path, not fake seat files. */
++    return live(d)&&storage==d->storage&&gen==d->generation&&p<(unsigned)d->engine.max_players&&slot==0&&
++        (p==0||(d->player_saves&&d->engine.share_save_per_account))&&d->ops->owns_storage(d->ops->ctx,storage,gen)&&
++        marvel_cooked_string_equals(d->engine.save_filename,"gamesave.sav")&&tmnxOriginalSaveSlotProbe("gamesave.sav",0,slot,&err)==0&&err==ERROR_FILE_NOT_FOUND;
+ }
+ static bool save_done(void*u,uint64_t id){
+-    MarvelStage01ProductGlobalData*d=u;return live(d)&&d->save.live&&!d->save.visual_readonly&&id==d->save.save.id&&
+-        d->save.save.loaded&&!d->save.save.accepted_eula&&d->ops->send_save_done_loading9(d->ops->ctx,&d->save.save);
++    MarvelStage01ProductGlobalData*d=u;
++    if(!live(d)||!id)return false;
++    if(d->player_saves){
++        MarvelSourceSaveOwner*o=marvel_product_player_saves_find(d->player_saves,id);
++        return o&&o->source_product_ctor&&o->pending_source_load&&o->save.request_load&&!o->save.loaded&&!o->save.accepted_eula&&
++            marvel_product_player_saves_owns_load(d->player_saves,&o->save)&&d->ops->send_save_done_loading9(d->ops->ctx,&o->save);
++    }
++    return d->save.live&&!d->save.visual_readonly&&id==d->save.save.id&&d->save.save.loaded&&!d->save.save.accepted_eula&&
++        d->ops->send_save_done_loading9(d->ops->ctx,&d->save.save);
+ }
+ static bool cheat(void*u,unsigned id,bool*out){
+@@ -212,8 +224,23 @@
+ }
+ static bool dlc(void*u,MarvelCookedBytes id,bool*out){MarvelStage01ProductGlobalData*d=u;return live(d)&&d->ops->read_source_dlc_unlocked(d->ops->ctx,id,out);}
++bool marvel_stage01_product_global_prepare_save_ops(MarvelStage01ProductGlobalData*d){
++    if(!live(d)||d->save_ops.ctx||d->save.save.id||!d->ops->owns_missing_save_completion)return false;
++    d->save_ops=(MarvelSourceSaveOps){d,missing_save,marvel_stage01_product_global_owns_save_catalog,save_done,cheat,dlc};return true;
++}
++bool marvel_stage01_product_global_bind_player_saves(MarvelStage01ProductGlobalData*d,MarvelProductPlayerSaveRegistry*r){
++    if(!live(d)||d->player_saves||d->players_constructed||d->save.save.id||!r||!r->prepared||r->failed||r->globals->data!=d)return false;
++    d->player_saves=r;return true;
++}
++bool marvel_stage01_product_global_save_requests_owns(MarvelStage01ProductGlobalData*d){
++    return live(d)&&d->save_requested&&d->save.live&&(d->player_saves?marvel_product_player_saves_owns_requests(d->player_saves):true);
++}
+ bool marvel_stage01_product_global_request_save(MarvelStage01ProductGlobalData*d){
+     if(!live(d)||d->save_requested||d->save_ready||!d->ops->owns_source_visit(d->ops->ctx,MARVEL_GLOBAL_LOAD_ALL_SAVES)||
+-       !d->stage_loaded||!d->characters_loaded||!d->ops->owns_initial_player_save_request(d->ops->ctx,0,0))return fail(d);
+-    d->save_ops=(MarvelSourceSaveOps){d,missing_save,marvel_stage01_product_global_owns_save_catalog,save_done,cheat,dlc};
++       !d->stage_loaded||!d->characters_loaded)return fail(d);
++    if(d->player_saves){
++        if(!marvel_product_player_saves_request(d->player_saves))return fail(d);
++        d->save_requested=true;return true;
++    }
++    if(!d->ops->owns_initial_player_save_request(d->ops->ctx,0,0)||!marvel_stage01_product_global_prepare_save_ops(d))return fail(d);
+     if(!marvel_source_save_request_new(&d->save,&d->save_ops,d->serial,d->storage,d->generation,0,0,&d->catalog,&d->stage_catalog,&d->save_settings)||
+        !d->save.pending_source_load||!d->save.save.request_load||d->save.save.loaded||d->save.save.ready)return fail(d);
+@@ -221,5 +248,11 @@
+ }
+ bool marvel_stage01_product_global_load_save(MarvelStage01ProductGlobalData*d){
+-    if(!live(d)||!d->save_requested||d->save_ready||!d->save.pending_source_load||
++    if(!live(d)||!d->save_requested||d->save_ready)return fail(d);
++    if(d->player_saves){
++        if(!marvel_product_player_saves_finish_missing(d->player_saves)||d->player_saves->completed!=4||d->save.save.loaded||
++           !d->save.save.ready||d->save.save.accepted_eula)return fail(d);
++        d->save_ready=true;return true;
++    }
++    if(!d->save.pending_source_load||
+        !d->ops->owns_missing_save_completion(d->ops->ctx,&d->save.save)||
+        !marvel_source_save_finish_missing(&d->save))return fail(d);
+@@ -275,5 +308,5 @@
+ bool marvel_stage01_product_global_ready(const MarvelStage01ProductGlobalData*d){
+     return live(d)&&d->menu_source.data&&d->input_loaded&&d->settings_ready&&d->stage_loaded&&d->characters_loaded&&
+-        d->players_ready&&d->save_ready&&!d->players.failed&&!d->input.failed&&!d->save.failed&&!d->input.visual_readonly&&!d->save.visual_readonly;
++        d->players_ready&&d->save_ready&&(!d->player_saves||marvel_product_player_saves_owns(d->player_saves))&&!d->players.failed&&!d->input.failed&&!d->save.failed&&!d->input.visual_readonly&&!d->save.visual_readonly;
+ }
+ bool marvel_stage01_product_global_set_current_stage(void*u,const MarvelStageDataObject*stage){
+--- a/experiments/marvel/marvel_stage01_product_global_services.c
++++ b/experiments/marvel/marvel_stage01_product_global_services.c
+@@ -1,3 +1,4 @@
+ #include "marvel_stage01_product_global_services.h"
++#include "marvel_product_player_save_registry.h"
+ #include "marvel_product_boot_overlays.h"
+ #include "marvel_product_debug_owner.h"
+@@ -80,7 +81,12 @@
+     if(!live(s)||!s->constructed||!marvel_product_global_services_identity_begin(s))return fail(s);
+     uint64_t actual=0;bool ok=s->ops->player_singleton(s->ops->ctx,&actual)&&actual;
+-    if(ok&&!s->data->players_constructed)ok=marvel_stage01_product_global_players_prepare(s->data,actual);
+-    else if(ok)ok=actual==s->data->player_manager&&marvel_source_players_owns_constructor(&s->data->players,actual,false)&&
+-        s->data->players_ready==s->data->characters_loaded;
++    if(ok&&!s->data->players_constructed){
++        /* Original GetSingleton publishes actual ctor before virtual Init,
++         * then SaveGame(i).Reset reaches nested CharacterManager. */
++        ok=marvel_stage01_product_global_players_prepare(s->data,actual)&&s->data->player_saves&&
++           marvel_product_player_saves_init(s->data->player_saves);
++    }else if(ok)ok=actual==s->data->player_manager&&marvel_source_players_owns_constructor(&s->data->players,actual,false)&&
++        s->data->players_ready==s->data->characters_loaded&&s->data->player_saves&&
++        (s->data->player_saves->initializing||marvel_product_player_saves_owns(s->data->player_saves));
+     if(!marvel_product_global_services_identity_end(s))ok=false;return ok||fail(s);
+ }
+@@ -112,5 +118,5 @@
+     case MARVEL_GLOBAL_CHARACTER_MANAGER:return s->data->characters_loaded&&s->character_singleton&&
+         s->ops->owns_character_init(s->ops->ctx,s->character_singleton,s->character_init);
+-    case MARVEL_GLOBAL_LOAD_ALL_SAVES:return s->data->save_requested&&s->data->save.live&&receipt==s->data->save.save.id;
++    case MARVEL_GLOBAL_LOAD_ALL_SAVES:return marvel_stage01_product_global_save_requests_owns(s->data)&&receipt==s->data->save.save.id;
+     default:break;
+     }

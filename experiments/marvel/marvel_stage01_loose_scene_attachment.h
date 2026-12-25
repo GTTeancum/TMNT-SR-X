@@ -43,4 +43,17 @@ bool marvel_stage01_loose_scene_live(const MarvelStage01LooseSceneAttachment*);
 /* Actual Scene.Reset ClearAll source forward same-scene SetScene; the
  * combined repeat registry owner will insert the exact current row after this setter. */
 bool marvel_stage01_loose_scene_rebind_current(MarvelStage01LooseSceneAttachment*);
+/* Exact original pooled ordinary GameObject2d.Unspawn virtual order:
+ * Active=false, Disposed true, unlink all messages, SetScene null,
+ * Creator=null, actual DisposedTime, explicit base SetScene null,
+ * then actual layer RemoveAt. ParticleFX adds its separate instance
+ * disposal and uses its own concrete path. */
+typedef struct MarvelStage01LooseSceneUnspawnOps {
+    void*ctx;
+    bool(*set_inactive)(void*,SceneObject*);
+    bool(*unlink_messages)(void*,SceneObject*);
+    bool(*clear_creator)(void*,SceneObject*);
+    bool(*record_disposed_time)(void*,SceneObject*);
+} MarvelStage01LooseSceneUnspawnOps;
+bool marvel_stage01_loose_scene_unspawn(MarvelStage01LooseSceneAttachment*,const MarvelStage01LooseSceneUnspawnOps*);
 #endif

@@ -45,7 +45,16 @@ static bool actual_manager(void*u,const MarvelOriginalAudioInitOwner*o,uint64_t 
 static bool manager_identity(void*u,const MarvelOriginalAudioInitOwner*o,uint64_t*out)
 {MarvelOriginalProductAudio*p=u;if(!out||!actual_manager(p,o,p->generation,p->globals->engine))return false;*out=p->identity;return true;}
 static bool actual_worker(void*u,const MarvelOriginalAudioInitOwner*o){MarvelOriginalProductAudio*p=u;return live(p)&&marvel_original_audio_product_preload_current(&p->preload,o);}
-static bool owns_endpoint_epoch(void*u,uint64_t g){MarvelOriginalProductAudio*p=u;return live(p)&&g==p->generation&&p->activated&&p->ops.owns_actual_native_endpoint(p->ops.ctx,g);}
+static bool owns_endpoint_epoch(void*u,uint64_t g){
+ MarvelOriginalProductAudio*p=u;
+ if(!live(p)||g!=p->generation||!p->activated||!p->ops.owns_actual_native_endpoint(p->ops.ctx,g))return false;
+#ifdef TMNX_MARVEL_AUDIO_EXCLUSIVE_SOURCE_ENDPOINT
+ if(p->frontend.backend){bool physical=false;return tmnxAudioProductEndpointRead(&p->frontend,&physical)&&physical;}
+ return actual_worker(p,&p->manager)&&tmnxAudioProductEndpointAvailable();
+#else
+ return false;
+#endif
+}
 static bool owns_menu(void*u,MarvelCookedBytes m,uint64_t g){MarvelOriginalProductAudio*p=u;return live(p)&&g==p->generation&&same(m,p->globals->data->menu_source)&&
  marvel_stage01_product_global_content_owns(p->globals->content,KEY("Global/MenuSettings"),m,g);}
 static bool volumes(void*u,MarvelOriginalAudioVolumes*v){MarvelOriginalProductAudio*p=u;return marvel_original_audio_init_read_volumes(&p->manager,v);}
@@ -151,7 +160,7 @@ bool marvel_original_product_audio_prepare(MarvelOriginalProductAudio*p,MarvelPr
  p->init_ops=(MarvelOriginalAudioInitOps){.ctx=p,.owns_prepared_storage=storage,.owns_actual_source_manager=actual_manager,
    .owns_actual_init_visit=actual_worker,.load_actual_sound_settings=load_settings,.prepare_actual_endpoint=prepare_endpoint,
    .owns_actual_endpoint=endpoint,.owns_actual_global_write=global_parameter,.init_actual_game_sound_instance=init_game,.read_actual_playback_state=read_state};
- p->frontend_ops=(MarvelOriginalFrontendAudioOps){.ctx=p,.owns_audio_session=owns_endpoint_epoch,.owns_menu_source=owns_menu,.owns_native_endpoint=owns_endpoint_epoch,
+ p->frontend_ops=(MarvelOriginalFrontendAudioOps){.ctx=p,.exclusive_source_endpoint=true,.owns_audio_session=owns_endpoint_epoch,.owns_menu_source=owns_menu,.owns_native_endpoint=owns_endpoint_epoch,
    .read_actual_source_volumes=volumes,.reached_menu_request=menu_reached,.reached_cinematic_request=cinematic_reached,.reached_logo_request=logo_reached,
    .reached_logo_release_update=release_logo,.reached_music_stop=music_stop,.reached_music_release_update=release_music,
    .before_source_sound=before_sound,.after_source_sound=after_sound,.qualify_music_replacement=replacement,.reached_music_replacement=reached_replacement,

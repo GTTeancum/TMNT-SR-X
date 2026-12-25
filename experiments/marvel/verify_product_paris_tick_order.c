@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <string.h>
 #include <stdint.h>
-typedef struct T{unsigned n;int v[80];bool initialized,initializing,changed,debug,exit;float elapsed;uint64_t fixed;} T;
+typedef struct T{unsigned n;int v[80];bool initialized,initializing,changed,debug,exit;float elapsed;uint64_t fixed;MarvelProductParisTick*actual;} T;
 static void mark(T*t,int v){t->v[t->n++]=v;}
 static bool outer(void*p,uint64_t id,float dt){T*t=p;assert(id&&dt>=0);t->elapsed=dt;return true;}
 static bool init(void*p,bool*a,bool*b){T*t=p;*a=t->initialized;*b=t->initializing;return true;}
@@ -24,7 +24,7 @@ static bool visit(void*p,MarvelParisTickVisit v,uint64_t o,uint64_t fixed,float 
     }else assert(!fixed);
     mark(t,v);return true;
 }
-static bool audio(void*p,uint64_t o,float dt,bool a,bool c){T*t=p;assert(o&&dt<=.05f&&a&&c==t->changed);mark(t,103);return true;}
+static bool audio(void*p,uint64_t o,float dt,bool a,bool c){T*t=p;assert(o&&dt<=.05f&&a&&c==t->changed);assert(marvel_product_paris_tick_owns_audio_visit(t->actual,o,dt,a,c));assert(!marvel_product_paris_tick_owns_audio_visit(t->actual,o+1,dt,a,c)&&!marvel_product_paris_tick_owns_audio_visit(t->actual,o,dt,!a,c));mark(t,103);return true;}
 static bool debug(void*p,bool*b){*b=((T*)p)->debug;return true;}
 static bool pressed(void*p,unsigned c,unsigned b,bool*v){assert(!c&&b==11);*v=true;mark(p,104);return true;}
 static bool clear(void*p){mark(p,105);return true;}
@@ -32,7 +32,7 @@ static bool exiting(void*p,bool*b){*b=((T*)p)->exit;return true;}
 static bool uninit(void*p){mark(p,106);return true;}
 static bool quit(void*p){mark(p,107);return true;}
 int main(void){
-    T t={0};MarvelProductParisTick p={0};
+    T t={0};MarvelProductParisTick p={0};t.actual=&p;
     MarvelProductParisTickOps o={&t,outer,init,start,finish,step,active,overlay,input,setchanged,getchanged,
         visit,audio,debug,pressed,clear,exiting,uninit,quit};
     assert(marvel_product_paris_tick_prepare(&p,&o));
@@ -40,11 +40,11 @@ int main(void){
     assert(marvel_product_paris_tick(&p,2,.1f)&&t.n==2&&t.v[1]==91);
     t.n=0;assert(marvel_product_paris_tick(&p,3,.001f));
     int zero[]={0,1,2,100,101,9,103,10,11};
-    assert(t.n==sizeof(zero)/sizeof(*zero)&&!memcmp(t.v,zero,sizeof(zero)));
+    assert(t.n==sizeof(zero)/sizeof(*zero)&&!memcmp(t.v,zero,sizeof(zero)));assert(!marvel_product_paris_tick_owns_audio_visit(&p,3,.001f,true,false));
     t.n=0; t.exit=true;t.debug=true;
     assert(marvel_product_paris_tick(&p,4,.1f)&&p.next_fixed==3&&p.exited);
     int three[]={0,1,2,100,101,102,3,4,5,6,7,8,102,3,4,5,6,7,8,102,3,4,5,6,7,8,9,103,104,105,10,11,106,107};
-    assert(t.n==sizeof(three)/sizeof(*three)&&!memcmp(t.v,three,sizeof(three)));
+    assert(t.n==sizeof(three)/sizeof(*three)&&!memcmp(t.v,three,sizeof(three)));assert(!marvel_product_paris_tick_owns_audio_visit(&p,4,.05f,true,true));
     assert(!marvel_product_paris_tick(&p,4,.1f)&&p.failed);
     return 0;
 }

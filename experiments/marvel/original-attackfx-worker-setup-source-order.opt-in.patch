@@ -1,0 +1,136 @@
+--- a/experiments/marvel/marvel_attack_fx_runtime.c
++++ b/experiments/marvel/marvel_attack_fx_runtime.c
+@@ -176,22 +176,34 @@
+  for(size_t i=0;i<o->registered_count;i++)if(o->registered[i]&&equal(k,o->registered[i]->key))return o->registered[i];
+  return NULL;
+ }
+-static bool source_pool_add(MarvelAttackFXRuntime*o,MarvelCookedBytes k,int32_t n,bool persistent)
++static bool source_pool_add_count(MarvelAttackFXRuntime*o,MarvelCookedBytes k,int32_t n,bool persistent,size_t*counter,bool attack_scope)
+ {
+- if(!o||!o->prepared||o->failed)return false;
++ if(!o||!o->prepared)return false;
+  const MarvelAttackFXRuntimeGlobalPools*g=o->global_pools;
+  if(g&&!g->begin(g->ctx))return false;
+- bool ok=marvel_stage01_attack_fx_pool_add(&o->pools,k,n,persistent);
++ bool ok=!o->failed,scope=false;uint64_t receipt=0;
++ const MarvelAttackFXRuntimeAllocationOps*a=o->allocation_ops;
++ if(ok&&attack_scope&&a&&!registered_key(o,k)){
++   scope=a->begin(a->ctx,k,n,persistent,&receipt);
++   ok=scope&&receipt;
++ }
++ if(ok)ok=marvel_stage01_attack_fx_pool_add(&o->pools,k,n,persistent);
+  if(ok&&g){
+     const MarvelStage01AttackFXPool*p=registered_key(o,k);
+-    /* Publication after exact class allocation. Existing idempotent
+-     * AddPool must retain the same actual owner/dictionary entry. */
+     ok=p&&g->register_pool(g->ctx,(ScenePool*)&p->native_pool,p->pool_generation)&&
+         g->owns_pool(g->ctx,&p->native_pool,p->pool_generation);
+  }
++ if(scope&&!a->end(a->ctx,receipt,ok))ok=false;
++ /* Actual source AddPool visits are counted inside the same recursive
++  * global dictionary lock. Native owner separately counts Load.Init vs
++  * Setup/GetAttack occurrences, including genuine idempotent requests. */
++ if(ok&&counter)++*counter;
++ if(!ok)o->failed=true;
+  if(g&&!g->end(g->ctx))ok=false;
+- if(!ok)o->failed=true;return ok;
++ return ok;
+ }
++static bool source_pool_add(MarvelAttackFXRuntime*o,MarvelCookedBytes k,int32_t n,bool persistent)
++{return source_pool_add_count(o,k,n,persistent,NULL,false);}
+ static bool source_pool_owns(MarvelAttackFXRuntime*o,MarvelCookedBytes k,int32_t n,bool persistent)
+ {
+  if(!o||!o->prepared||o->failed)return false;
+@@ -202,8 +214,7 @@
+  if(g&&!g->end(g->ctx))ok=false;return ok;
+ }
+ static bool add(void*u,MarvelCookedBytes k,int32_t n,bool persistent){
+- MarvelAttackFXRuntime*o=u;if(!source_pool_add(o,k,n,persistent))return false;
+- ++o->add_visits;return true;
++ MarvelAttackFXRuntime*o=u;return source_pool_add_count(o,k,n,persistent,&o->add_visits,true);
+ }
+ static bool owns(void*u,MarvelCookedBytes k,int32_t n,bool persistent)
+ {return source_pool_owns(u,k,n,persistent);}
+@@ -244,6 +255,18 @@
+     !g->begin||!g->end||!g->register_pool||!g->owns_pool)return false;
+  o->global_pools=g;return true;
+ }
++bool marvel_attack_fx_runtime_bind_source_allocation(MarvelAttackFXRuntime*o,const MarvelAttackFXRuntimeAllocationOps*a)
++{
++ if(!o||!o->prepared||o->failed||!o->global_pools||o->allocation_ops||
++    o->attack.ops||!a||!a->begin||!a->end)return false;
++ o->allocation_ops=a;return true;
++}
++bool marvel_attack_fx_runtime_publish_attack_source(MarvelAttackFXRuntime*o)
++{
++ if(!o||!o->prepared||o->failed||!o->attack_catalog_attached||!o->global_pools||
++    !o->allocation_ops||!o->immutable_source)return false;
++ return marvel_native_attack_owner_publish_source(&o->attack,&o->attack_ops,o->source_generation);
++}
+ bool marvel_attack_fx_runtime_add_gameinfo_pool(MarvelAttackFXRuntime*o,MarvelCookedBytes k,int32_t n,bool persistent)
+ {
+  return o&&o->global_pools&&n==16&&persistent&&
+@@ -255,7 +278,7 @@
+     (equal(k,"FX\\SlowFX")||equal(k,"FX\\Webbed")||equal(k,"FX\\CosmicHold"))&&source_pool_owns(o,k,n,persistent);
+ }
+ bool marvel_attack_fx_runtime_bind_immutable_source(MarvelAttackFXRuntime*o,const MarvelAttackFXImmutableSourceOps*ops){
+- if(!o||!o->prepared||o->failed||!o->attack_catalog_attached||o->attack.init_complete||o->immutable_source||!ops||
++ if(!o||!o->prepared||o->failed||!o->attack_catalog_attached||o->attack.ops||o->immutable_source||!ops||
+     !immutable_globals(ops,o->attack.catalog.source,o->attack.settings_source,o->source_generation)||
+     !hash(o->attack.catalog.source,o->attack_sha)||!hash(o->attack.settings_source,o->settings_sha)||
+     !marvel_attack_fx_assets_bind_immutable_source(&o->assets,ops))return false;
+@@ -271,7 +294,7 @@
+  if(!o||!o->prepared||o->failed||!o->attack_catalog_attached)return false;
+  for(size_t i=0;i<MARVEL_ATTACK_FX_EAGER_COUNT;i++)if(!o->assets.rows[i].native_live)return false;
+  if(!marvel_native_attack_owner_init(&o->attack,&o->attack_ops,o->source_generation))return false;
+- return o->registered_count==MARVEL_ATTACK_FX_EAGER_COUNT&&o->pools.count==MARVEL_ATTACK_FX_EAGER_COUNT&&o->add_visits==43&&marvel_attack_fx_runtime_still_live(o);
++ return o->registered_count==MARVEL_ATTACK_FX_EAGER_COUNT&&o->pools.count==MARVEL_ATTACK_FX_EAGER_COUNT&&o->attack.load_init_pool_visits==43&&marvel_attack_fx_runtime_still_live(o);
+ }
+ bool marvel_attack_fx_runtime_still_live(MarvelAttackFXRuntime*o){
+  return o&&o->prepared&&!o->failed&&o->attack_catalog_attached&&o->registered_count>=MARVEL_ATTACK_FX_EAGER_COUNT&&o->pools.count==o->registered_count&&
+@@ -296,8 +319,7 @@
+ 
+ bool marvel_attack_fx_runtime_add_character_pool(MarvelAttackFXRuntime*o,MarvelCookedBytes key,int32_t size,bool persistent){
+  if(!marvel_attack_fx_runtime_still_live(o)||!equal(key,"FX\\HealthRegen")||size!=5||!persistent)return false;
+- if(!source_pool_add(o,key,size,persistent))return false;
+- ++o->character_add_visits;return true;
++ return source_pool_add_count(o,key,size,persistent,&o->character_add_visits,false);
+ }
+ bool marvel_attack_fx_runtime_owns_character_pool(MarvelAttackFXRuntime*o,MarvelCookedBytes key,int32_t size,bool persistent){
+  return marvel_attack_fx_runtime_still_live(o)&&equal(key,"FX\\HealthRegen")&&size==5&&persistent&&
+--- a/experiments/marvel/marvel_attack_fx_runtime.h
++++ b/experiments/marvel/marvel_attack_fx_runtime.h
+@@ -28,6 +28,14 @@
+     bool (*register_pool)(void*,ScenePool*,uint64_t);
+     bool (*owns_pool)(void*,const ScenePool*,uint64_t);
+ } MarvelAttackFXRuntimeGlobalPools;
++/* Source AddPoolInternal allocation scope only on actually missing keys
++ * reached by AttackStats.Init/GetAttack. GameInfo and Character source
++ * callers already own their own outer source allocation boundary. */
++typedef struct MarvelAttackFXRuntimeAllocationOps {
++    void *ctx;
++    bool (*begin)(void*,MarvelCookedBytes,int32_t,bool,uint64_t *receipt);
++    bool (*end)(void*,uint64_t receipt,bool succeeded);
++} MarvelAttackFXRuntimeAllocationOps;
+ struct MarvelAttackFXRuntime {
+     MarvelAttackFXAssets assets;
+     MarvelStage01AttackFXPoolOwner pools;
+@@ -44,6 +52,7 @@
+     uint64_t source_generation;
+     MarvelCookedBytes pool_settings_source;
+     const MarvelAttackFXRuntimeGlobalPools *global_pools;
++    const MarvelAttackFXRuntimeAllocationOps *allocation_ops;
+     bool attack_catalog_attached;
+     size_t registered_count,add_visits,character_add_visits;
+     bool failed,prepared;
+@@ -62,6 +71,10 @@
+     uint64_t actual_content_generation,const MarvelAttackFXRuntimeMessageSystem *);
+ bool marvel_attack_fx_runtime_attach_attack_catalog(MarvelAttackFXRuntime *,MarvelCookedBytes attacks,MarvelCookedBytes exact_settings);
+ bool marvel_attack_fx_runtime_bind_global_pools(MarvelAttackFXRuntime *,const MarvelAttackFXRuntimeGlobalPools *);
++bool marvel_attack_fx_runtime_bind_source_allocation(MarvelAttackFXRuntime *,const MarvelAttackFXRuntimeAllocationOps *);
++/* Bind actual source operations BEFORE original singleton publication.
++ * Production caller may only publish after genuine source preparation. */
++bool marvel_attack_fx_runtime_publish_attack_source(MarvelAttackFXRuntime *);
+ bool marvel_attack_fx_runtime_add_gameinfo_pool(MarvelAttackFXRuntime *,MarvelCookedBytes,int32_t,bool);
+ bool marvel_attack_fx_runtime_owns_gameinfo_pool(MarvelAttackFXRuntime *,MarvelCookedBytes,int32_t,bool);
+ /* Optional genuine retained XISO/source ContentManager owner. Bind before

@@ -1,0 +1,166 @@
+--- a/xbox/sound/ndsp_xbox.c
++++ b/xbox/sound/ndsp_xbox.c
+@@ -49,6 +49,8 @@
+  * its callback with this device lock. Neither old buffers nor statistics
+  * survive a logical scene close/reopen. */
+ static bool logical_live;
++/* Product-only exclusive logical source AudioManager ownership. */
++static atomic_uintptr_t product_owner;
+ #ifndef TMNX_NDSP_TEST
+ static SDL_AudioDeviceID dev;
+ static bool own_audio;
+@@ -296,7 +298,7 @@
+     v->poly = true;
+ }
+ 
+-int ndspInit(void)
++static int init_endpoint(void)
+ {
+ #ifndef TMNX_NDSP_TEST
+     bool first = !dev;
+@@ -343,7 +345,7 @@
+     return 0;
+ }
+ 
+-void ndspExit(void)
++static void exit_endpoint(void)
+ {
+     audio_lock();
+     if (logical_live) {
+@@ -354,9 +356,80 @@
+     audio_unlock();
+ }
+ 
++int ndspInit(void)
++{
++    if (atomic_load_explicit(&product_owner,memory_order_acquire)) return -1;
++    return init_endpoint();
++}
++
++void ndspExit(void)
++{
++    if (!atomic_load_explicit(&product_owner,memory_order_acquire)) exit_endpoint();
++}
++
++bool tmnxAudioProductEndpointAvailable(void)
++{
++    if (atomic_load_explicit(&product_owner,memory_order_acquire)) return false;
++    audio_lock();
++    bool available=!logical_live;
++#ifndef TMNX_NDSP_TEST
++    /* Normal original startup cannot inherit a physical stock endpoint. */
++    available=available&&!dev;
++#endif
++    audio_unlock();
++    return available;
++}
++
++bool tmnxAudioProductEndpointRead(const void *owner,bool *physical)
++{
++    if (!owner||!physical||atomic_load_explicit(&product_owner,memory_order_acquire)!=(uintptr_t)owner) return false;
++    audio_lock();
++    bool ready=logical_live && atomic_load_explicit(&product_owner,memory_order_relaxed)==(uintptr_t)owner;
++#ifndef TMNX_NDSP_TEST
++    *physical=ready&&dev&&stats.physical_opens==1&&stats.callback_frames!=0;
++#else
++    *physical=false; /* host logical test is not a native physical endpoint */
++#endif
++    audio_unlock();
++    return ready;
++}
++
++int tmnxAudioProductEndpointInit(const void *owner)
++{
++    if (!owner||!tmnxAudioProductEndpointAvailable()) return -1;
++    uintptr_t empty=0;
++    if (!atomic_compare_exchange_strong_explicit(&product_owner,&empty,(uintptr_t)owner,memory_order_acq_rel,memory_order_acquire)) return -1;
++    if(init_endpoint()!=0){
++        atomic_store_explicit(&product_owner,0,memory_order_release);
++        return -1;
++    }
++    return 0;
++}
++
++bool tmnxAudioProductEndpointExit(const void *owner)
++{
++    bool physical;
++    if(!tmnxAudioProductEndpointRead(owner,&physical))return false;
++    exit_endpoint();
++    atomic_store_explicit(&product_owner,0,memory_order_release);
++    return true;
++}
++
++bool tmnxAudioProductEndpointRootGain(const void *owner,bool active)
++{
++    bool physical;
++    if(!tmnxAudioProductEndpointRead(owner,&physical))return false;
++    audio_lock();
++    master=active?GAIN_ONE:0;
++    bool applied=logical_live&&master==(active?GAIN_ONE:0);
++    audio_unlock();
++    return applied;
++}
++
+ void tmnxAudioPlatformShutdown(void)
+ {
+     /* Called once when the app leaves, never at a scene boundary. */
++    if(atomic_load_explicit(&product_owner,memory_order_acquire))return;
+     ndspExit();
+ #ifndef TMNX_NDSP_TEST
+     if (dev) { SDL_CloseAudioDevice(dev); dev = 0; }
+--- a/xbox/sound/ndsp_xbox.h
++++ b/xbox/sound/ndsp_xbox.h
+@@ -43,3 +43,12 @@
+ } TmnxSourcePCMRelease;
+ bool tmnxAudioScheduleSourcePCMRelease(int channel,uint64_t source_update_clock,uint64_t natural_source_frames,TmnxSourcePCMRelease*);
+ bool tmnxAudioReadSourcePCMRelease(int channel,TmnxSourcePCMRelease*);
++
++#define TMNX_MARVEL_AUDIO_EXCLUSIVE_SOURCE_ENDPOINT 1
++/* Native logical lease from actual source AudioManager.Init through actual
++ * retirement, never share a stock live logical/physical endpoint. */
++bool tmnxAudioProductEndpointAvailable(void);
++int tmnxAudioProductEndpointInit(const void *owner);
++bool tmnxAudioProductEndpointRead(const void *owner,bool *actual_physical);
++bool tmnxAudioProductEndpointExit(const void *owner);
++bool tmnxAudioProductEndpointRootGain(const void *owner,bool active);
+--- a/experiments/marvel/marvel_original_frontend_audio_owner.c
++++ b/experiments/marvel/marvel_original_frontend_audio_owner.c
+@@ -162,7 +162,13 @@
+     memset(a,0,sizeof *a);a->catalog=c;a->mix=m;a->layers=l;a->curves=v;a->ops=o;a->menu_source=menu;a->menu=settings;
+     if(!marvel_original_audio_smart_random_prepare(&a->title_random,l,settings.press_any_button_sound)||!load_layer_samples(a))return false;
+     if(!load_music_files(a)){release_layer_samples(a);return false;}
+-    if(ndspInit()!=0){release_music_files(a);release_layer_samples(a);return false;}
++    int native_result;
++#ifdef TMNX_MARVEL_AUDIO_EXCLUSIVE_SOURCE_ENDPOINT
++    native_result=o->exclusive_source_endpoint?tmnxAudioProductEndpointInit(a):ndspInit();
++#else
++    native_result=o->exclusive_source_endpoint?-1:ndspInit();
++#endif
++    if(native_result!=0){release_music_files(a);release_layer_samples(a);return false;}
+     a->backend=true;a->voice_mask=1u<<2;
+     a->music_ops=(MarvelOriginalScopedMusicOps){.ctx=a,.observed_original_play_music=observed_music,.read_actual_source_volumes=volumes,.owns_shared_native_audio=backend,
+         .borrow_actual_music_file=borrow_music,.owns_actual_music_file=owns_music_file,
+@@ -435,5 +441,12 @@
+     for(size_t i=0;i<MARVEL_FRONTEND_AUDIO_SLOTS;i++)if(!retire_slot(a->sounds+i))return false;
+     if((a->music.active&&!music_close(a,&a->music))||(a->music_alt.active&&!music_close(a,&a->music_alt))||
+        a->voice_mask!=(1u<<2)||!release_music_files(a))return false;
+-    ndspExit();if(!release_layer_samples(a))return false;memset(a,0,sizeof *a);return true;
++    if(a->ops->exclusive_source_endpoint){
++#ifdef TMNX_MARVEL_AUDIO_EXCLUSIVE_SOURCE_ENDPOINT
++      if(!tmnxAudioProductEndpointExit(a))return false;
++#else
++      return false;
++#endif
++    }else ndspExit();
++    if(!release_layer_samples(a))return false;memset(a,0,sizeof *a);return true;
+ }
+--- a/experiments/marvel/marvel_original_frontend_audio_owner.h
++++ b/experiments/marvel/marvel_original_frontend_audio_owner.h
+@@ -13,6 +13,7 @@
+ enum {MARVEL_FRONTEND_AUDIO_SLOTS=12,MARVEL_FRONTEND_SOURCE_LAYER_SAMPLES=32,MARVEL_FRONTEND_SOURCE_LAYER_BYTES=4*1024*1024};
+ typedef struct {
+     void *ctx;
++    bool exclusive_source_endpoint; /* actual normal global source owner only */
+     bool (*owns_audio_session)(void*,uint64_t);
+     bool (*owns_menu_source)(void*,MarvelCookedBytes,uint64_t);
+     bool (*owns_native_endpoint)(void*,uint64_t);

@@ -113,10 +113,34 @@ static bool class_matches(void*u,const void*p,MarvelCookedAttackClass c,bool*ok)
  *ok=(a->cls==native_class(c));return true;}
 void marvel_native_attack_owner_release(MarvelNativeAttackOwner*o){
  if(!o)return;
- free(o->emitted);free(o->mounted);free(o->append);free(o->rows);free(o->damages);free(o->knockdowns);free(o->fx_requirements);
+ free(o->emitted);free(o->mounted);free(o->append);free(o->rows);free(o->damages);free(o->knockdowns);free(o->fx_requirements);free(o->setup_steps);
  memset(o,0,sizeof *o);
 }
 static bool build_requirements(MarvelNativeAttackOwner*o);
+static bool build_setup_steps(MarvelNativeAttackOwner*o)
+{
+ size_t total=0;
+ for(size_t i=0;i<o->catalog.count;i++){
+  const MarvelCookedAttackRow*r=&o->rows[i].row;
+  if(r->projectile_count>SIZE_MAX-total)return false;
+  total+=r->projectile_count;
+ }
+ if(total>SIZE_MAX/sizeof *o->setup_steps)return false;
+ o->setup_steps=calloc(total?total:1,sizeof *o->setup_steps);if(!o->setup_steps)return false;
+ size_t at=0;
+ for(size_t i=0;i<o->catalog.count;i++){
+  const MarvelCookedAttackRow*r=&o->rows[i].row;
+  MarvelCookedReader rd={r->projectile_steps,0};
+  for(size_t j=0;j<r->projectile_count;j++){
+   MarvelCookedProjectileStep step;size_t begin=rd.at;
+   if(!marvel_cooked_attack_projectile_step(&rd,&step))return false;
+   o->setup_steps[at++]=(MarvelOriginalProjectileSetupStep){.source_row=i,.source_step=j,
+       .exact_source={rd.bytes.data+begin,rd.at-begin},.final_id=step.derived_id,.found_ordinal=SIZE_MAX};
+  }
+  if(rd.at!=rd.bytes.size)return false;
+ }
+ o->setup_step_count=at;return at==total;
+}
 bool marvel_native_attack_owner_prepare(MarvelNativeAttackOwner*o,MarvelCookedBytes a,MarvelCookedBytes g){
  if(!o||o->rows||o->mounted||!a.data||!g.data)return false;
  o->rows=calloc(4096,sizeof *o->rows);o->damages=calloc(4096,sizeof *o->damages);o->knockdowns=calloc(4096,sizeof *o->knockdowns);
@@ -148,7 +172,7 @@ bool marvel_native_attack_owner_prepare(MarvelNativeAttackOwner*o,MarvelCookedBy
   MarvelAttackEmissionObservation edge;
   if(marvel_attack_lineage_verify_occurrence(&o->lineage,i,&o->list.attacks[i],&edge)!=MARVEL_ATTACK_LINEAGE_OK)goto fail;
  }
- if(!build_requirements(o))goto fail;
+ if(!build_requirements(o)||!build_setup_steps(o))goto fail;
  o->mounted_exact=true;return true;
 fail:marvel_native_attack_owner_release(o);return false;
 }
@@ -158,11 +182,11 @@ static const MarvelCookedDamageType*damage_type(const MarvelNativeAttackOwner*o,
  for(size_t i=0;i<o->damage_count;i++)if(bytes_eq(key,o->damages[i].name))match=o->damages+i;
  return match;
 }
-static bool init_row(const MarvelNativeAttackOwner*o,const MarvelCookedAttackOccurrence*a){
+static bool init_row_count(const MarvelNativeAttackOwner*o,const MarvelCookedAttackOccurrence*a,size_t*visits){
  const MarvelCookedDamageType*d=damage_type(o,a->row.damage_type);
  if(!d)return true; /* Original empty or missing type returns null. */
- if(d->slowed_fx.size&&!o->ops->add_original_fx_pool(o->ops->ctx,d->slowed_fx,d->slowed_fx_pool,true))return false;
- if(d->cosmic_hold_fx.size&&!o->ops->add_original_fx_pool(o->ops->ctx,d->cosmic_hold_fx,d->cosmic_hold_fx_pool,true))return false;
+ if(d->slowed_fx.size){if(!o->ops->add_original_fx_pool(o->ops->ctx,d->slowed_fx,d->slowed_fx_pool,true))return false;if(visits)++*visits;}
+ if(d->cosmic_hold_fx.size){if(!o->ops->add_original_fx_pool(o->ops->ctx,d->cosmic_hold_fx,d->cosmic_hold_fx_pool,true))return false;if(visits)++*visits;}
  return true;
 }
 static bool require_pool(MarvelNativeAttackOwner*o,MarvelCookedBytes key,int32_t size){
@@ -185,15 +209,25 @@ static bool build_requirements(MarvelNativeAttackOwner*o){
  }
  return true;
 }
-bool marvel_native_attack_owner_init(MarvelNativeAttackOwner*o,const MarvelNativeAttackOwnerOps*ops,uint64_t g){
+static bool published_live(const MarvelNativeAttackOwner*o){
+ return o&&o->mounted_exact&&o->ops&&o->source_generation&&
+  o->ops->owns_original_globals(o->ops->ctx,o->catalog.source,o->settings_source,o->source_generation);
+}
+bool marvel_native_attack_owner_publish_source(MarvelNativeAttackOwner*o,const MarvelNativeAttackOwnerOps*ops,uint64_t g){
  if(!o||!o->mounted_exact||o->ops||!g||!ops||!ops->owns_original_globals||
     !ops->add_original_fx_pool||!ops->owns_registered_fx_pool||
-    !ops->owns_original_globals(ops->ctx,o->catalog.source,o->settings_source,g))return false;
- if(!o->fx_requirements||o->fx_requirement_count>o->fx_requirement_capacity)return false;
- o->ops=ops;o->source_generation=g;
- /* Every original source row Init/ordered AddPool still executes. Only
-  * subsequent live-proof visits use unique exact source requirements. */
- for(size_t i=0;i<o->catalog.count;i++)if(!init_row(o,o->rows+i))return false;
+    !ops->owns_original_globals(ops->ctx,o->catalog.source,o->settings_source,g)||
+    !o->fx_requirements||o->fx_requirement_count>o->fx_requirement_capacity||!o->setup_steps)return false;
+ o->ops=ops;o->source_generation=g;return true;
+}
+bool marvel_native_attack_owner_init(MarvelNativeAttackOwner*o,const MarvelNativeAttackOwnerOps*ops,uint64_t g){
+ if(!o||o->init_started)return false;
+ if(!o->ops&&!marvel_native_attack_owner_publish_source(o,ops,g))return false;
+ if(o->ops!=ops||o->source_generation!=g||!published_live(o))return false;
+ /* Original Load.Init and independently reachable Setup may interleave.
+  * Visit proof belongs to this pass, not every shared AddPool callback. */
+ o->init_started=true;
+ for(size_t i=0;i<o->catalog.count;i++)if(!init_row_count(o,o->rows+i,&o->load_init_pool_visits))return false;
  o->init_complete=true;
  if(!marvel_native_attack_owner_still_live(o)){o->init_complete=false;return false;}
  return true;
@@ -217,7 +251,84 @@ static bool peek_occurrence(const MarvelNativeAttackOwner*o,const MarvelCookedAt
  *ord=i;*row=p;return true;
 }
 static bool get_occurrence(const MarvelNativeAttackOwner*o,const MarvelCookedAttackOccurrence*a,size_t*ord,const AttackStats**row){
- return peek_occurrence(o,a,ord,row)&&init_row(o,a);
+ return peek_occurrence(o,a,ord,row)&&init_row_count(o,a,NULL);
+}
+static bool empty_guid(MarvelCookedGuid id){MarvelCookedGuid z={{0}};return guid_eq(id,z);}
+static const MarvelCookedAttackOccurrence*setup_target(const MarvelNativeAttackOwner*o,MarvelCookedGuid id){
+ if(empty_guid(id))return NULL;
+ for(size_t i=0;i<o->catalog.count;i++)if(guid_eq(id,o->rows[i].row.id))return o->rows+i;
+ return NULL;
+}
+static bool melee(const MarvelCookedAttackRow*r){
+ return r->kind==MARVEL_ATTACK_MELEE||r->kind==MARVEL_ATTACK_ENEMY||r->kind==MARVEL_ATTACK_PLAYER;
+}
+bool marvel_native_attack_owner_setup_live(const MarvelNativeAttackOwner*o,const MarvelOriginalAttackSetupReceipt*r){
+ if(!published_live(o)||!o->setup_loaded||r!=&o->setup_receipt||r->owner!=o||r->source_generation!=o->source_generation||
+    r->row_visits!=o->catalog.count||r->step_visits!=o->setup_step_count)return false;
+ size_t at=0,melees=0,nonempty=0,resolved=0,pools=0;
+ for(size_t i=0;i<o->catalog.count;i++){
+  const MarvelCookedAttackRow*a=&o->rows[i].row;
+  if(melee(a))melees++;
+  if(a->projectile_count)nonempty++;
+  MarvelCookedReader rd={a->projectile_steps,0};
+  for(size_t j=0;j<a->projectile_count;j++){
+   if(at>=o->setup_step_count)return false;
+   const MarvelOriginalProjectileSetupStep*s=o->setup_steps+at++;
+   size_t begin=rd.at;MarvelCookedProjectileStep step;
+   if(!marvel_cooked_attack_projectile_step(&rd,&step)||!s->setup_visited||s->source_row!=i||s->source_step!=j||
+      s->exact_source.data!=rd.bytes.data+begin||s->exact_source.size!=rd.at-begin||!guid_eq(s->final_id,step.derived_id))return false;
+   const MarvelCookedAttackOccurrence*t=setup_target(o,step.derived_id);
+   size_t ord=SIZE_MAX;const AttackStats*p=NULL;
+   if(t){
+    if(!peek_occurrence(o,t,&ord,&p))return false;
+    const MarvelCookedDamageType*d=damage_type(o,t->row.damage_type);
+    if(d){if(d->slowed_fx.size){pools++;if(!o->ops->owns_registered_fx_pool(o->ops->ctx,d->slowed_fx,d->slowed_fx_pool,true))return false;}
+      if(d->cosmic_hold_fx.size){pools++;if(!o->ops->owns_registered_fx_pool(o->ops->ctx,d->cosmic_hold_fx,d->cosmic_hold_fx_pool,true))return false;}}
+    if(t->row.kind!=MARVEL_ATTACK_PROJECTILE)p=NULL;
+   }
+   if(s->found_ordinal!=ord||s->projectile!=p)return false;
+   if(p)resolved++;
+  }
+  if(rd.at!=rd.bytes.size)return false;
+ }
+ return at==o->setup_step_count&&r->melee_rows==melees&&r->nonempty_rows==nonempty&&r->resolved==resolved&&r->pool_visits==pools;
+}
+bool marvel_native_attack_owner_setup(MarvelNativeAttackOwner*o,const MarvelOriginalAttackSetupOps*ops,bool force,const MarvelOriginalAttackSetupReceipt**out){
+ if(!out||!published_live(o)||!ops||!ops->owns_reached_setup||force||
+    !ops->owns_reached_setup(ops->ctx,o,force))return false;
+ if(o->setup_loaded){
+  if(o->setup_ops!=ops||!marvel_native_attack_owner_setup_live(o,&o->setup_receipt))return false;
+  *out=&o->setup_receipt;return true;
+ }
+ if(o->setup_started)return false;
+ o->setup_started=true;o->setup_ops=ops;
+ MarvelOriginalAttackSetupReceipt r={.owner=o,.source_generation=o->source_generation};
+ /* Actual base AttackStats.Setup is empty, Melee/Enemy/Player
+  * enumerate projectile children. The exact typed wrapper is already
+  * present. GetAttack first GUID executes Init, then original isinst. */
+ size_t at=0;
+ for(size_t i=0;i<o->catalog.count;i++){
+  const MarvelCookedAttackRow*a=&o->rows[i].row;r.row_visits++;
+  if(!melee(a)&&a->projectile_count)return false;
+  if(melee(a))r.melee_rows++;
+  if(a->projectile_count)r.nonempty_rows++;
+  for(size_t j=0;j<a->projectile_count;j++){
+   if(at>=o->setup_step_count)return false;
+   MarvelOriginalProjectileSetupStep*s=o->setup_steps+at++;
+   if(s->source_row!=i||s->source_step!=j||s->setup_visited)return false;
+   const MarvelCookedAttackOccurrence*t=setup_target(o,s->final_id);
+   if(t){const AttackStats*p=NULL;size_t ord;
+    if(!peek_occurrence(o,t,&ord,&p)||!init_row_count(o,t,&r.pool_visits))return false;
+    s->found_ordinal=ord;
+    if(t->row.kind==MARVEL_ATTACK_PROJECTILE){s->projectile=p;r.resolved++;}
+   }
+   s->setup_visited=true;r.step_visits++;
+  }
+ }
+ if(at!=o->setup_step_count)return false;
+ o->setup_receipt=r;o->setup_loaded=true;
+ if(!marvel_native_attack_owner_setup_live(o,&o->setup_receipt)){o->setup_loaded=false;return false;}
+ *out=&o->setup_receipt;return true;
 }
 bool marvel_native_attack_owner_peek_named(const MarvelNativeAttackOwner*o,MarvelCookedBytes name,size_t*ord,const AttackStats**row){
  if(!ord||!row||!marvel_native_attack_owner_still_live(o))return false;

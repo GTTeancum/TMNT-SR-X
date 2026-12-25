@@ -22,6 +22,25 @@ typedef struct MarvelNativeAttackOwnerOps {
 
 typedef struct MarvelAttackFXRequirement {MarvelCookedBytes key;int32_t size;bool persistent;} MarvelAttackFXRequirement;
 
+typedef struct MarvelOriginalProjectileSetupStep {
+    size_t source_row,source_step;
+    MarvelCookedBytes exact_source;
+    MarvelCookedGuid final_id;
+    size_t found_ordinal;
+    const AttackStats *projectile; /* actual isinst result, not stock execution permission */
+    bool setup_visited;
+} MarvelOriginalProjectileSetupStep;
+typedef struct MarvelOriginalAttackSetupReceipt {
+    const MarvelNativeAttackOwner *owner;
+    uint64_t source_generation;
+    size_t row_visits, melee_rows, nonempty_rows, step_visits, resolved, pool_visits;
+} MarvelOriginalAttackSetupReceipt;
+typedef struct MarvelOriginalAttackSetupOps {
+    void *ctx;
+    /* Genuine AttackListPreload worker, already published same singleton. */
+    bool (*owns_reached_setup)(void*,const MarvelNativeAttackOwner*,bool force);
+} MarvelOriginalAttackSetupOps;
+
 struct MarvelNativeAttackOwner {
     MarvelCookedAttackCatalog catalog;
     MarvelCookedAttackOccurrence *rows;
@@ -41,7 +60,11 @@ struct MarvelNativeAttackOwner {
     uint64_t source_generation;
     MarvelAttackFXRequirement *fx_requirements;
     size_t fx_requirement_count,fx_requirement_capacity; /* immutable source closure after Init */
-    bool mounted_exact,init_complete;
+    MarvelOriginalProjectileSetupStep *setup_steps;
+    size_t setup_step_count,load_init_pool_visits;
+    const MarvelOriginalAttackSetupOps *setup_ops;
+    MarvelOriginalAttackSetupReceipt setup_receipt;
+    bool mounted_exact,init_complete,init_started,setup_started,setup_loaded;
 };
 
 /* Host/guest source preparation: create actual native class/name/direct
@@ -57,6 +80,15 @@ void marvel_native_attack_owner_release(MarvelNativeAttackOwner *);
  * AttackStats.Init #983 resolves exact final DamageType and adds reached
  * SlowedFX then CosmicHoldFX pool. No rollback of actual prior AddPool;
  * on failure owner stays uninitialized, do not retry without source owner. */
+/* Source LoadContent publishes this same immutable owner BEFORE original
+ * Init. Worker can enter original Setup(false) as soon as singleton is visible.
+ * No source _loaded flag is set by publication or Init. */
+bool marvel_native_attack_owner_publish_source(MarvelNativeAttackOwner *,
+    const MarvelNativeAttackOwnerOps *,uint64_t actual_source_generation);
+bool marvel_native_attack_owner_setup(MarvelNativeAttackOwner *,
+    const MarvelOriginalAttackSetupOps *,bool force,const MarvelOriginalAttackSetupReceipt **);
+bool marvel_native_attack_owner_setup_live(const MarvelNativeAttackOwner *,
+    const MarvelOriginalAttackSetupReceipt *);
 bool marvel_native_attack_owner_init(MarvelNativeAttackOwner *,
     const MarvelNativeAttackOwnerOps *,uint64_t actual_source_generation);
 bool marvel_native_attack_owner_still_live(const MarvelNativeAttackOwner *);

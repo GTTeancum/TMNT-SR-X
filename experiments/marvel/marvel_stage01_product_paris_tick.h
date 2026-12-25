@@ -36,11 +36,13 @@ typedef struct MarvelProductParisTickOps {
 } MarvelProductParisTickOps;
 typedef struct MarvelProductParisTick {
     const MarvelProductParisTickOps *ops;
-    float frame_accumulator;
+    float frame_accumulator,audio_dt;
     uint64_t last_outer,next_fixed;
-    bool prepared,failed,exited;
+    bool prepared,failed,exited,audio_visit_live,audio_game_active,audio_frame_changed;
 } MarvelProductParisTick;
 /* Source CLR fresh _frameAccumulator=0, before actual StartInit. */
 bool marvel_product_paris_tick_prepare(MarvelProductParisTick*,const MarvelProductParisTickOps*);
 bool marvel_product_paris_tick(MarvelProductParisTick*,uint64_t,float elapsed);
+/* Genuine synchronous original AudioManager.Tick source occurrence. */
+bool marvel_product_paris_tick_owns_audio_visit(const MarvelProductParisTick*,uint64_t,float,bool,bool);
 #endif

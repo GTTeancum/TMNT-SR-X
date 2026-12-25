@@ -4,6 +4,8 @@
 #include <hal/xbox.h>
 #include <xboxkrnl/xboxkrnl.h>
 #include <string.h>
+#include <SDL.h>
+#include "tmnx-original-pad.h"
 static bool fail(MarvelProductNativePlatformCtor*p){if(p)p->failed=true;return false;}
 static bool live(const MarvelProductNativePlatformCtor*p){
  return p&&p->prepared&&!p->failed&&p->globals&&p->globals->prepared&&!p->globals->failed&&p->generation==p->globals->generation&&
@@ -60,4 +62,27 @@ bool marvel_product_native_platform_read_display(void*u,uint64_t id,int*mode){
 }
 bool marvel_product_native_platform_owns_fullscreen(void*u,int mode,unsigned w,unsigned h){
  MarvelProductNativePlatformCtor*p=u;int current;return geometry(p)&&p->renderer&&p->flags&&marvel_product_settings_display_mode(&p->settings,&current)&&mode==current&&mode!=0&&w==p->device_width&&h==p->device_height;
+}
+
+bool marvel_product_native_platform_owns_init(const MarvelProductNativePlatformCtor*p,uint64_t id){
+ unsigned slots=0;bool xid=false;
+ return live(p)&&id&&p->platform_initialized&&id==p->platform_init&&p->controllers&&p->controllers->prepared&&!p->controllers->failed&&
+  p->controllers->last_visit>=id&&p->controllers->ops->owns_source_paris(p->controllers->ops->ctx,p->controllers->paris)&&
+  (SDL_WasInit(SDL_INIT_GAMECONTROLLER|SDL_INIT_TIMER)&(SDL_INIT_GAMECONTROLLER|SDL_INIT_TIMER))==(SDL_INIT_GAMECONTROLLER|SDL_INIT_TIMER)&&
+  tmnxOriginalPadTopology(&slots,&xid)&&slots==4&&xid;
+}
+bool marvel_product_native_platform_init(MarvelProductNativePlatformCtor*p,MarvelProductPlatformController*c,uint64_t*out){
+ unsigned slots=0;bool xid=false;
+ if(!live(p)||p->platform_init||!c||!c->prepared||c->failed||!out||*out||!p->renderer||!p->flags||
+  !marvel_product_global_services_step_current(p->globals,MARVEL_GLOBAL_PLATFORM_INIT)||
+  (SDL_WasInit(SDL_INIT_GAMECONTROLLER|SDL_INIT_TIMER)&(SDL_INIT_GAMECONTROLLER|SDL_INIT_TIMER))!=(SDL_INIT_GAMECONTROLLER|SDL_INIT_TIMER)||
+  !tmnxOriginalPadTopology(&slots,&xid)||slots!=4||!xid||*p->serial==UINT64_MAX)return false;
+ /* Source native Xbox is not Win32NT desktop; original VC registry check
+  * is not reached. Native SDK has no SetThreadExecutionState; original
+  * try/catch accepts that unsupported API, not a fake success. */
+ p->controllers=c;p->platform_init=++*p->serial;
+ if(!marvel_product_platform_controller_visit(c,MARVEL_PLATFORM_INITIALIZE,p->platform_init))return fail(p);
+ p->platform_initialized=true;
+ if(!marvel_product_native_platform_owns_init(p,p->platform_init))return fail(p);
+ *out=p->platform_init;return true;
 }

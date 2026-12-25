@@ -1,0 +1,75 @@
+--- a/experiments/marvel/marvel_stage01_product_global_services.h
++++ b/experiments/marvel/marvel_stage01_product_global_services.h
+@@ -77,4 +77,5 @@
+     struct MarvelProductBootOverlays *overlays;
+     struct MarvelProductAchievementOwner *achievements;
++    struct MarvelProductSourceSingletons *source_singletons;
+     struct MarvelProductAttackLoadOwner *attack_load;
+     struct MarvelProductDebugOwner *debug;
+@@ -103,4 +104,5 @@
+ bool marvel_product_global_services_bind_local(MarvelProductGlobalServices*,MarvelProductLocalServices*);
+ bool marvel_product_global_services_bind_source_extras(MarvelProductGlobalServices*,struct MarvelProductBootOverlays*,struct MarvelProductAchievementOwner*);
++bool marvel_product_global_services_bind_singletons(MarvelProductGlobalServices*,struct MarvelProductSourceSingletons*);
+ bool marvel_product_global_services_bind_attack_load(MarvelProductGlobalServices*,struct MarvelProductAttackLoadOwner*);
+ bool marvel_product_global_services_bind_debug_animation(MarvelProductGlobalServices*,struct MarvelProductDebugOwner*,
+--- a/experiments/marvel/marvel_stage01_product_global_services.c
++++ b/experiments/marvel/marvel_stage01_product_global_services.c
+@@ -4,4 +4,5 @@
+ #include "marvel_product_debug_owner.h"
+ #include "marvel_product_attack_load_owner.h"
++#include "marvel_product_source_singletons.h"
+ #include "marvel_product_animation_message_owner.h"
+ #include "marvel_product_achievement_owner.h"
+@@ -11,4 +12,8 @@
+ static bool live(const MarvelProductGlobalServices*s){return s&&s->prepared&&!s->failed&&s->ops&&
+     s->ops->owns_epoch(s->ops->ctx,s->generation);}
++bool marvel_product_global_services_bind_singletons(MarvelProductGlobalServices*s,MarvelProductSourceSingletons*a){
++ if(!live(s)||s->step_live||s->source_singletons||!a||!a->prepared||a->failed||a->globals!=s||a->player||a->character||a->game_info)return false;
++ s->source_singletons=a;return true;
++}
+ bool marvel_product_global_services_bind_attack_load(MarvelProductGlobalServices*s,MarvelProductAttackLoadOwner*a){
+  if(!live(s)||s->step_live||s->attack_load||!a||!a->prepared||a->failed||a->globals!=s||a->singleton||SDL_AtomicGet(&a->published))return false;
+@@ -68,5 +73,5 @@
+ {
+     if(!live(s)||!s->constructed||SDL_LockMutex(s->character_lock))return false;
+-    uint64_t actual=0;bool ok=s->ops->character_singleton(s->ops->ctx,&actual)&&actual;
++    uint64_t actual=0;bool ok=(s->source_singletons?marvel_product_source_character_singleton(s->source_singletons,&actual):s->ops->character_singleton(s->ops->ctx,&actual))&&actual;
+     if(ok&&!s->character_singleton){
+         /* Actual GetSingleton constructor loads complete folder, may be
+@@ -80,5 +85,5 @@
+ {
+     if(!live(s)||!s->constructed||!marvel_product_global_services_identity_begin(s))return fail(s);
+-    uint64_t actual=0;bool ok=s->ops->player_singleton(s->ops->ctx,&actual)&&actual;
++    uint64_t actual=0;bool ok=(s->source_singletons?marvel_product_source_player_singleton(s->source_singletons,&actual):s->ops->player_singleton(s->ops->ctx,&actual))&&actual;
+     if(ok&&!s->data->players_constructed){
+         /* Original GetSingleton publishes actual ctor before virtual Init,
+@@ -111,4 +116,6 @@
+         if(s->debug){uint64_t actual=0;return marvel_product_debug_owns_step(s->debug,v,&actual)&&actual==receipt;}break;
+     case MARVEL_GLOBAL_ANIMATION_MESSAGE_INIT:if(s->animation_message)return marvel_product_animation_message_owns(s->animation_message)&&s->animation_message->singleton==receipt;break;
++    case MARVEL_GLOBAL_GAMEINFO_INIT:if(s->source_singletons)return marvel_product_source_game_info_owns(s->source_singletons,receipt);break;
++    case MARVEL_GLOBAL_PRELOADED_NAMES:if(s->source_singletons){uint64_t actual=0;return marvel_product_source_preloaded_names_owns(s->source_singletons,&actual)&&actual==receipt;}break;
+     case MARVEL_GLOBAL_LOC_INIT:return marvel_product_frontend_loc_owns(s->frontend,receipt);
+     case MARVEL_GLOBAL_FONTS:return marvel_product_frontend_fonts_owns(s->frontend,receipt);
+@@ -117,5 +124,5 @@
+     case MARVEL_GLOBAL_ATTACK_LIST:if(s->attack_load)return marvel_product_attack_load_owns(s->attack_load,receipt);break;
+     case MARVEL_GLOBAL_CHARACTER_MANAGER:return s->data->characters_loaded&&s->character_singleton&&
+-        s->ops->owns_character_init(s->ops->ctx,s->character_singleton,s->character_init);
++        (s->source_singletons?marvel_product_source_character_owns_init(s->source_singletons,s->character_singleton,s->character_init):s->ops->owns_character_init(s->ops->ctx,s->character_singleton,s->character_init));
+     case MARVEL_GLOBAL_LOAD_ALL_SAVES:return marvel_stage01_product_global_save_requests_owns(s->data)&&receipt==s->data->save.save.id;
+     default:break;
+@@ -145,4 +152,8 @@
+         ok=s->animation_message?(s->read_actual_animation_message_singleton(s->ops->ctx,&actual)&&actual&&
+             marvel_product_animation_message_init(s->animation_message,s->animation_message_ops,actual)):s->ops->visit_external(s->ops->ctx,v,&actual);break;
++    case MARVEL_GLOBAL_GAMEINFO_INIT:
++        ok=s->source_singletons?marvel_product_source_game_info_init(s->source_singletons,&actual):(s->local?marvel_product_local_services_visit(s->local,v,&actual):s->ops->visit_external(s->ops->ctx,v,&actual));break;
++    case MARVEL_GLOBAL_PRELOADED_NAMES:
++        ok=s->source_singletons?(s->overlays&&marvel_product_source_preloaded_names(s->source_singletons,s->overlays->manager,&actual)):s->ops->visit_external(s->ops->ctx,v,&actual);break;
+     case MARVEL_GLOBAL_LOC_INIT:ok=marvel_product_frontend_loc_init(s->frontend,&actual);break;
+     case MARVEL_GLOBAL_FONTS:ok=marvel_product_frontend_fonts_init(s->frontend,s->font_specs,s->font_count,s->font_cache,&actual);break;
+@@ -159,5 +170,5 @@
+     case MARVEL_GLOBAL_CHARACTER_MANAGER:
+         ok=marvel_product_global_services_character_singleton(s)&&
+-            s->ops->character_noneditor_init(s->ops->ctx,s->character_singleton,&s->character_init);
++            (s->source_singletons?marvel_product_source_character_init(s->source_singletons,s->character_singleton,&s->character_init):s->ops->character_noneditor_init(s->ops->ctx,s->character_singleton,&s->character_init));
+         actual=s->character_init;break;
+     case MARVEL_GLOBAL_LOAD_ALL_SAVES:

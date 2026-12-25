@@ -30,7 +30,7 @@ bool marvel_stage01_product_application_prepare(MarvelStage01ProductApplicationO
        stage->global!=g->data||stage->story!=s||stage->contexts!=c||!frame||!h||!h->ctx||!h->owns_actual_application||
        !h->context.read_active||!h->context.fade_original_music||!h->context.switch_active||!h->context.owns_frontend_switch||
        !h->enter_actual_frontend||!h->owns_actual_fixed_context_visit||!h->tick_actual_frontend||!h->tick_actual_illustration_prefix||
-       !h->tick_postboot_manager||!h->actual_main_flow||h->actual_main_flow->contexts!=c||!h->prepare_global_source_bindings||!h->prepare_boot_after_constructor||!serial||!h->owns_actual_application(h->ctx,g->generation)||so->room_intro||
+       !h->tick_postboot_manager||!h->actual_product_audio||!h->actual_main_flow||h->actual_main_flow->contexts!=c||!h->prepare_global_source_bindings||!h->prepare_boot_after_constructor||!serial||!h->owns_actual_application(h->ctx,g->generation)||so->room_intro||
        (so->product_stage&&so->product_stage!=&stage->ops))return false;
     *o=(MarvelStage01ProductApplicationOwner){.globals=g,.boot=b,.contexts=c,.story=s,.story_ops=so,.story_buffers=sb,.frontend=f,
        .stage=stage,.stage_frame=frame,.source=h,.generation=g->generation,.serial=serial,.prepared=true};
@@ -41,7 +41,8 @@ bool marvel_stage01_product_application_prepare(MarvelStage01ProductApplicationO
     o->boot_ops=*boot;o->boot_ops.global=g->boot_ops;
     o->context_ops=(MarvelNYNativeContextOps){o,read_active,fade,switch_ctx,reached,switch_owns};
     return (marvel_stage01_native_boot_runtime_prepare(b,&o->boot_ops,&o->boot_config,
-       g->engine,g->game,g->generation,serial))||fail(o);
+       g->engine,g->game,g->generation,serial)&&
+       marvel_original_product_audio_bind_boot(h->actual_product_audio,b))||fail(o);
 }
 bool marvel_stage01_product_application_read_init(void*u,bool*out,bool*initializing)
 {MarvelStage01ProductApplicationOwner*o=u;if(!live(o)||!out||!initializing)return false;*out=o->boot->global.initialized;*initializing=o->boot->global.initializing;return true;}

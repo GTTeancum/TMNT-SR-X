@@ -9,13 +9,28 @@ static bool pool_class(void*u,const ScenePool*p,uint64_t g)
     MarvelStage01ActorParticleSources*o=u;
     return o&&o->prepared&&
        ((p==&o->dumpster->pool.native_pool&&marvel_stage01_actor_particle_pool_class(o->dumpster,p,g))||
-        (p==&o->cube->pool.native_pool&&marvel_stage01_actor_particle_pool_class(o->cube,p,g)));
+        (p==&o->cube->pool.native_pool&&marvel_stage01_actor_particle_pool_class(o->cube,p,g))||
+        (o->ordinary&&p==&o->ordinary->pool.native_pool&&o->ordinary_pool_class&&o->ordinary_pool_class(o->ordinary,p,g)));
 }
 bool marvel_stage01_actor_particle_sources_guid(void*u,MarvelCookedGuid id,bool*out)
 {
-    MarvelStage01ActorParticleSources*o=u;bool first=false,second=false;
+    MarvelStage01ActorParticleSources*o=u;bool first=false,second=false,ordinary=false;
     if(!o||!o->prepared||!out||!marvel_stage01_dumpster_scene_guid(o->dumpster,id,&first)||!marvel_stage01_dumpster_scene_guid(o->cube,id,&second))return false;
-    *out=first||second;return true;
+    if(o->ordinary&&(!o->ordinary_guid_exists||!o->ordinary_guid_exists(o->ordinary,id,&ordinary)))return false;
+    *out=first||second||ordinary;return true;
+}
+bool marvel_stage01_actor_particle_sources_attach_ordinary(MarvelStage01ActorParticleSources*o,MarvelStage01OrdinaryFXSceneOwner*fx,
+    bool(*pool)(void*,const ScenePool*,uint64_t),bool(*guid)(void*,MarvelCookedGuid,bool*))
+{
+    if(!o||!o->prepared||!o->dumpster||!o->cube||o->ordinary||!fx||!fx->prepared||fx->failed||
+       !fx->scope||fx->scope!=o->dumpster->scope||fx->scope!=o->cube->scope||
+       fx->global!=o->dumpster->global||fx->global!=o->cube->global||
+       fx->guid_owner!=o->dumpster->guid_owner||!fx->pool.prepared||fx->pool.failed||fx->pool.registered||fx->delivered||
+       pool!=marvel_stage01_ordinary_fx_pool_class||guid!=marvel_stage01_ordinary_fx_guid_exists)return false;
+    /* Existing same authoritative global dictionary callback multiplexes
+       this actual source class. No new global registration before actual
+       authored frame3 CubePickupSparks Spawn. */
+    o->ordinary=fx;o->ordinary_pool_class=pool;o->ordinary_guid_exists=guid;return true;
 }
 bool marvel_stage01_actor_particle_sources_prepare(MarvelStage01ActorParticleSources*o,MarvelStage01DumpsterSceneOwner*d,MarvelStage01DumpsterSceneOwner*c,
     MarvelStage01ClassLocalScope*s,MarvelOriginalGlobalPoolRuntime*g,MarvelSourceNewGuidOwner*guid,MarvelParticleRuntimeOwner*p,MarvelRetainedAnimOwner*extra,
@@ -48,6 +63,7 @@ bool marvel_stage01_actor_particle_sources_verify_initial(const MarvelStage01Act
      * be ready but source pool is not allocated prematurely. */
     return o&&o->prepared&&o->cube&&o->cube->prepared&&!o->cube->failed&&o->cube->pool.prepared&&!o->cube->pool.failed&&
        !o->cube->pool.registered&&!o->cube->delivered&&!o->links.count&&
+       (!o->ordinary||(o->ordinary->prepared&&!o->ordinary->failed&&o->ordinary->pool.prepared&&!o->ordinary->pool.failed&&!o->ordinary->pool.registered&&!o->ordinary->delivered))&&
        marvel_stage01_dumpster_scene_verify(o->dumpster,members,links);
 }
 
@@ -66,8 +82,17 @@ bool marvel_stage01_actor_particle_sources_prepare_product(MarvelStage01ActorPar
 bool marvel_stage01_actor_particle_sources_allocation(void*u,const SceneObject*b,uint64_t*out,bool*found)
 {
     MarvelStage01ActorParticleSources*o=u;
-    return o&&o->prepared&&out&&found&&marvel_stage01_actor_particle_read_allocation(o->dumpster,b,out,found)&&
-        marvel_stage01_actor_particle_read_allocation(o->cube,b,out,found);
+    if(!o||!o->prepared||!out||!found||!marvel_stage01_actor_particle_read_allocation(o->dumpster,b,out,found)||
+        !marvel_stage01_actor_particle_read_allocation(o->cube,b,out,found))return false;
+    if(o->ordinary){
+        for(size_t i=0;i<MARVEL_LOOSE_FX_POOL_SIZE;++i){
+            const MarvelStage01OrdinaryFXMember*m=o->ordinary->members+i;
+            if(!m->fx||&m->fx->native.obj!=b)continue;
+            if(*found||!m->identity||!m->allocation||!marvel_loose_fx_pool_owns_member(&o->ordinary->pool,m->fx))return false;
+            *found=true;*out=m->allocation;break;
+        }
+    }
+    return true;
 }
 bool marvel_stage01_actor_particle_sources_read_body(void*u,const SceneObject*b,const MarvelParticleFXNative**out)
 {
