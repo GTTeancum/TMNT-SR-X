@@ -40,7 +40,7 @@
  #if defined(MARVEL_AUTHORED_TEXTURE_INIT_BUILD) && defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD) && defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD)
      if(s->in->joint&&s->in->joint->run_original_layer_visibility&&
         !marvel_level01_texture_init_begin(&s->texture_reset,&s->local,s->in->visual))
-@@ -471,6 +490,69 @@
+@@ -471,6 +490,72 @@
      const MarvelLevel01JointHeroClassInput*j=s->in->joint;
      return j&&j->read_actual_dynamic_particle&&j->read_actual_dynamic_particle(j->ctx,b,out)&&*out&&b==&(*out)->native.obj;
  }
@@ -87,9 +87,12 @@
 +       repeat_post_empty,repeat_overlay_pp,repeat_visibility};
 +    s->repeat.actual.progress=j->repeat_progress;
 +    MarvelStage01JointRoomScope*r=j->repeat_room;
-+    if(!r||j->repeat_collision->joint!=r||!r->post_reset_owner||
-+       !marvel_stage01_joint_full_repeat_run(&s->repeat,&s->local,&s->batch,r,r->post_reset_owner,
-+       &s->newspapers,j->repeat_collision,&s->record->original_layer_visibility,&s->repeat_visual_ops,s->repeat_scratch,432))return false;
++    const uint64_t before_rng=s->rng.draws,before_basic=s->rng.basic_reset_draws;
++    if(!r||j->repeat_collision->joint!=r||!r->post_reset_owner)return false;
++    bool ok=marvel_stage01_joint_full_repeat_run(&s->repeat,&s->local,&s->batch,r,r->post_reset_owner,
++       &s->newspapers,j->repeat_collision,&s->record->original_layer_visibility,&s->repeat_visual_ops,s->repeat_scratch,432);
++    s->record->repeat_phase=(uint32_t)s->repeat.actual.phase;s->record->repeat_ordinal_plus_one=(uint32_t)(s->repeat.actual.current_ordinal+1);
++    s->record->repeat_source_random_draws=s->rng.draws-before_rng;s->record->repeat_basic_random_draws=s->rng.basic_reset_draws-before_basic;
 +    s->record->repeat_basic_resets=s->basic.repeat_resets;
 +    s->record->repeat_texture_resets=s->texture_reset.count;
 +    s->record->repeat_overlay_inits=s->repeat_visual.overlay_inits;
@@ -100,7 +103,7 @@
 +    s->record->repeat_visibility_visits=s->repeat.actual.visibility_visits;
 +    s->record->repeat_collision_reset_visits=s->repeat.actual.collision_reset_visits;
 +    s->record->repeat_registry_generation=s->repeat.actual.generation;
-+    s->record->actual_repeat_completed=s->repeat.completed&&s->basic.repeat_resets==60&&s->texture_reset.count==5&&
++    s->record->actual_repeat_completed=ok&&s->repeat.completed&&s->basic.repeat_resets==60&&s->texture_reset.count==5&&
 +      s->repeat_visual.overlay_inits==2&&s->repeat_visual.overlay_resets==4&&s->repeat_visual.overlay_postresets==4&&s->repeat_visual.overlay_visibility==4;
 +    if(!s->record->actual_repeat_completed)return false;
 +    s->record->original_layer_visibility=s->repeat_visibility;return true;
@@ -110,7 +113,7 @@
  #endif
  static bool sound_play(void*u,const MarvelStage01SoundTriggerSource*a,int channel)
  {Scope*s=u;(void)a;(void)channel;s->unexpected_contact=true;return trouble(s,"unexpected source sound contact during class Reset");}
-@@ -555,6 +637,11 @@
+@@ -555,6 +640,11 @@
             (j->prepare_actual_full_draw&&(j->lifecycle_only||!j->run_original_layer_visibility||!j->draw_actual_camera_world||!j->collect_actual_extra_draw))||
             (!j->prepare_actual_dynamic&&(j->verify_actual_dynamic||j->read_actual_dynamic_guid||j->animation_can))||
             (!!j->prepare_actual_collision!=!!j->finish_actual_collision)||
@@ -122,7 +125,7 @@
             (j->prepare_actual_collision&&(!j->collision_ctx||!j->run_original_layer_visibility||!j->record_actual_texture_invalidation))||
             ((j->bind_actual_attached_hero_collision||j->tick_actual_collision_with_hero)&&
              (!j->attach_hero||!j->prepare_actual_collision||!j->bind_actual_attached_hero_collision))||
-@@ -692,6 +779,10 @@
+@@ -692,6 +782,10 @@
      for(size_t j=0;j<MARVEL_NEWSPAPER_POOL_SIZE;j++)if(s->newspapers.spawn.members[j].identity)out->newspaper_pool_members++;
      for(size_t j=0;j<s->common.link_count;j++)if(s->common.links[j].message==18&&!s->common.links[j].actor)out->source_message18_links++;
      if(out->newspaper_pool_members!=5||out->source_message18_links!=1+s->extra_dynamic_links)goto fail;
@@ -133,7 +136,7 @@
  #ifdef MARVEL_JOINT_HERO_CLASS_FRAME_BUILD
      if(i->joint&&i->joint->post_reset_actual_classes&&
         !i->joint->post_reset_actual_classes(i->joint->ctx,&s->local)){
-@@ -702,6 +793,10 @@
+@@ -702,6 +796,10 @@
          out->original_physical_refreshes=s->texture_reset.physical_refreshes;
          out->original_static_texture_resets=s->texture_reset.count;
          out->original_static_texture_invalidations=s->texture_reset.invalidated_count;
@@ -146,14 +149,15 @@
              trouble(s,"original full GameObjectLayer.Reset final visibility");goto fail;
 --- a/experiments/marvel/marvel_stage01_basic_class_frame_preflight.h
 +++ b/experiments/marvel/marvel_stage01_basic_class_frame_preflight.h
-@@ -64,6 +64,12 @@
+@@ -64,6 +64,13 @@
  #ifdef MARVEL_FULL_LAYER_VISIBILITY_BUILD
      MarvelLevel01FullVisibilityRecord original_layer_visibility;
      size_t original_static_texture_inits,original_physical_refreshes,original_static_texture_resets,original_static_texture_invalidations;
 +#ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
 +    size_t repeat_basic_resets,repeat_texture_resets,repeat_overlay_inits,repeat_overlay_resets,repeat_overlay_postresets,repeat_overlay_visibility;
 +    size_t repeat_dynamic_unspawn,repeat_visibility_visits,repeat_collision_reset_visits;
-+    uint64_t repeat_registry_generation;
++    uint64_t repeat_registry_generation,repeat_source_random_draws,repeat_basic_random_draws;
++    uint32_t repeat_phase,repeat_ordinal_plus_one;
 +    bool actual_repeat_completed;
 +#endif
  #endif

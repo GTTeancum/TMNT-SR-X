@@ -1,9 +1,27 @@
 #include "marvel_stage01_product_application_owner.h"
 #include <math.h>
 static bool fail(MarvelStage01ProductApplicationOwner*o){if(o)o->failed=true;return false;}
+/* Independent same-instance proof; never allocate a second BootRuntime or
+ * use the diagnostic boot source owner as a substitute for actual workers. */
+static bool owners(const MarvelStage01ProductApplicationOwner*o)
+{
+    if(!o||!o->globals||!o->source)return false;
+    const MarvelStage01ProductApplicationSourceOps*h=o->source;
+    const MarvelProductGlobalServices*g=o->globals;
+    const MarvelProductBootWorkerOwner*w=h->actual_boot_workers;
+    const MarvelProductPreloadLeaves*l=h->actual_preload_leaves;
+    const MarvelProductGlobalProvider*p=h->actual_global_provider;
+    return p&&p->source_bound&&!p->failed&&p->globals==g&&w&&w->prepared&&!w->failed&&
+       w->globals==g&&w->generation==g->generation&&w->leaves==l&&l&&l->ready&&
+       l->workers==&w->source&&g->preload==&w->source&&
+       l->ops&&l->ops->complete_character_setup&&l->ops->owns_character_setup_completion&&
+       g->local&&g->local==p->local&&g->overlays&&g->overlays==p->overlays&&
+       g->achievements&&g->achievements==p->achievements;
+}
 static bool live(const MarvelStage01ProductApplicationOwner*o)
 {return o&&o->prepared&&!o->failed&&o->globals&&o->globals->prepared&&o->globals->constructed&&!o->globals->failed&&
-    o->boot&&o->boot->prepared&&!SDL_AtomicGet(&o->boot->failed)&&o->globals->generation==o->generation&&o->source->owns_actual_application(o->source->ctx,o->generation);}
+    o->boot&&o->boot->prepared&&!SDL_AtomicGet(&o->boot->failed)&&o->globals->generation==o->generation&&owners(o)&&o->source->actual_product_audio&&
+    o->source->actual_product_audio->boot==o->boot&&o->source->owns_actual_application(o->source->ctx,o->generation);}
 static bool read_active(void*u,MarvelNYNativeCurrentContext*out)
 {MarvelStage01ProductApplicationOwner*o=u;return live(o)&&o->source->context.read_active(o->source->context.ctx,out);}
 static bool fade(void*u,float dt)
@@ -30,14 +48,20 @@ bool marvel_stage01_product_application_prepare(MarvelStage01ProductApplicationO
        stage->global!=g->data||stage->story!=s||stage->contexts!=c||!frame||!h||!h->ctx||!h->owns_actual_application||
        !h->context.read_active||!h->context.fade_original_music||!h->context.switch_active||!h->context.owns_frontend_switch||
        !h->enter_actual_frontend||!h->owns_actual_fixed_context_visit||!h->tick_actual_frontend||!h->tick_actual_illustration_prefix||
-       !h->tick_postboot_manager||!h->actual_product_audio||!h->actual_main_flow||h->actual_main_flow->contexts!=c||!h->prepare_global_source_bindings||!h->prepare_boot_after_constructor||!serial||!h->owns_actual_application(h->ctx,g->generation)||so->room_intro||
+       !h->tick_postboot_manager||!h->actual_product_audio||!h->actual_global_provider||
+       !h->actual_boot_workers||!h->actual_preload_leaves||h->actual_boot_workers->prepared||h->actual_preload_leaves->ready||
+       !h->actual_global_provider->prepared||h->actual_global_provider->failed||h->actual_global_provider->globals!=g||
+       h->actual_global_provider->audio!=h->actual_product_audio||g->ops!=&h->actual_global_provider->ops||
+       h->actual_global_provider->ctor_bound||h->actual_global_provider->source_bound||!h->actual_main_flow||h->actual_main_flow->contexts!=c||!h->prepare_global_source_bindings||!h->prepare_boot_after_constructor||!serial||!h->owns_actual_application(h->ctx,g->generation)||so->room_intro||
        (so->product_stage&&so->product_stage!=&stage->ops))return false;
     *o=(MarvelStage01ProductApplicationOwner){.globals=g,.boot=b,.contexts=c,.story=s,.story_ops=so,.story_buffers=sb,.frontend=f,
        .stage=stage,.stage_frame=frame,.source=h,.generation=g->generation,.serial=serial,.prepared=true};
     so->product_stage=&stage->ops;
     if(!h->prepare_global_source_bindings(h->ctx,g)||g->constructed||
+       !marvel_product_global_provider_bind_ctors(h->actual_global_provider)||
        !marvel_product_global_services_construct(g)||!g->constructed||
-       !h->prepare_boot_after_constructor(h->ctx,g,config,&o->boot_config))return fail(o);
+       !h->prepare_boot_after_constructor(h->ctx,g,config,&o->boot_config)||
+       !marvel_product_global_provider_bind_source(h->actual_global_provider)||!owners(o))return fail(o);
     o->boot_ops=*boot;o->boot_ops.global=g->boot_ops;
     o->context_ops=(MarvelNYNativeContextOps){o,read_active,fade,switch_ctx,reached,switch_owns};
     return (marvel_stage01_native_boot_runtime_prepare(b,&o->boot_ops,&o->boot_config,

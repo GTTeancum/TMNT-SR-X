@@ -100,7 +100,8 @@ static bool resolve_source(void*u,const void*p,MarvelCookedGuid id,size_t*first,
  size_t matches=0;for(size_t i=0;i<o->catalog.count;i++)if(guid_eq(id,o->rows[i].row.id)){
   if(!matches)*first=i;
   matches++;
- }*unique=matches==1;return matches!=0;}
+ }
+ *unique=matches==1;return matches!=0;}
 static bool emitted_row(void*u,const void*p,size_t i,MarvelAttackEmissionObservation*a){
  MarvelNativeAttackOwner*o=u;if(p!=o||i>=o->catalog.count)return false;*a=o->append[i];return true;}
 static bool reverse(void*u,const void*p,size_t source,size_t*ord,bool*unique){

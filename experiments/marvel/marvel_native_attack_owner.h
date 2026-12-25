@@ -64,7 +64,8 @@ struct MarvelNativeAttackOwner {
     size_t setup_step_count,load_init_pool_visits;
     const MarvelOriginalAttackSetupOps *setup_ops;
     MarvelOriginalAttackSetupReceipt setup_receipt;
-    bool mounted_exact,init_complete,init_started,setup_started,setup_loaded;
+    bool mounted_exact,init_started,setup_started;
+    _Atomic bool init_complete,setup_loaded;
 };
 
 /* Host/guest source preparation: create actual native class/name/direct

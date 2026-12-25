@@ -72,7 +72,8 @@ static bool external(void*u,MarvelSourceGlobalBootStep s,uint64_t*out){
  case MARVEL_GLOBAL_SPAWN_SEQUENCE_LIST:
     if(p->spawn->lease||!marvel_stage01_product_global_content_read(p->globals->content,skey(),4u*1024u*1024u,&p->spawn_source)||
        !marvel_native_spawn_sequence_load_source(p->spawn,p->spawn_ops,skey(),p->spawn_source,p->globals->generation,p->globals->serial))return false;
-    *out=p->spawn->lease;return spawn_owns(p,*out);
+    *out=p->spawn->lease;if(!spawn_owns(p,*out))return fail(p);
+    SDL_AtomicSet(&p->spawn_published,1);return true;
  default:return false; /* no service catch-all */
  }
 }
@@ -114,17 +115,17 @@ bool marvel_product_global_provider_bind_source(MarvelProductGlobalProvider*p){
  !p->singletons->prepared||p->singletons->globals!=p->globals||!p->saves->prepared||p->saves->globals!=p->globals||
  !p->render->prepared||p->render->globals!=p->globals||!p->audio->prepared||p->audio->globals!=p->globals||
  !p->overlays->source_order||!p->attack->prepared||p->attack->globals!=p->globals||
- !marvel_product_global_services_bind_local(p->globals,p->local)||
- !marvel_product_global_services_bind_source_extras(p->globals,p->overlays,p->achievements)||
- !marvel_product_global_services_bind_debug_animation(p->globals,p->debug,p->animation_message,p->animation_ops,animation_id)||
- !marvel_product_global_services_bind_singletons(p->globals,p->singletons)||
- !marvel_stage01_product_global_bind_player_saves(p->globals->data,p->saves)||
- !marvel_product_global_services_bind_attack_load(p->globals,p->attack))return fail(p);
+ (p->globals->local?p->globals->local!=p->local:!marvel_product_global_services_bind_local(p->globals,p->local))||
+ ((p->globals->overlays||p->globals->achievements)?(p->globals->overlays!=p->overlays||p->globals->achievements!=p->achievements):!marvel_product_global_services_bind_source_extras(p->globals,p->overlays,p->achievements))||
+ ((p->globals->debug||p->globals->animation_message)?(p->globals->debug!=p->debug||p->globals->animation_message!=p->animation_message||p->globals->animation_message_ops!=p->animation_ops||p->globals->read_actual_animation_message_singleton!=animation_id):!marvel_product_global_services_bind_debug_animation(p->globals,p->debug,p->animation_message,p->animation_ops,animation_id))||
+ (p->globals->source_singletons?p->globals->source_singletons!=p->singletons:!marvel_product_global_services_bind_singletons(p->globals,p->singletons))||
+ (p->globals->data->player_saves?p->globals->data->player_saves!=p->saves:!marvel_stage01_product_global_bind_player_saves(p->globals->data,p->saves))||
+ (p->globals->attack_load?p->globals->attack_load!=p->attack:!marvel_product_global_services_bind_attack_load(p->globals,p->attack)))return fail(p);
  p->source_bound=true;return true;
 }
 bool marvel_product_global_provider_read_singleton(void*u,MarvelOriginalPreloadRole role,bool*out){
  MarvelProductGlobalProvider*p=u;if(!live(p)||!p->source_bound||!out)return false;
  if(role==MARVEL_PRELOAD_ATTACK_LIST)return marvel_product_attack_load_read_published(p->attack,out);
- if(role==MARVEL_PRELOAD_SPAWN_SEQUENCE_LIST){*out=p->spawn->lease!=0;return !*out||spawn_owns(p,p->spawn->lease);}
+ if(role==MARVEL_PRELOAD_SPAWN_SEQUENCE_LIST){*out=SDL_AtomicGet(&p->spawn_published)!=0;return !*out||spawn_owns(p,p->spawn->lease);}
  return false;
 }

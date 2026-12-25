@@ -97,3 +97,76 @@ Source decoder streaming repeated into corrected BT709 limited-to-full
 frames, guessed holds, synthetic sound or forced EOF. Native package still
 pending completion and independent every-frame native codec readback at
 this initial note. No claim native opening video playback/EOF in guest.
+
+### R29 freeze additions
+
+Actual original source EngineSettings.GameCursor typed ordinal53 from Max
+proved distinct Animations/HUD/Cursor/Cursor, not Menu cursor. Actual v4
+source/native host parser/sheet decode PASS: Reticule and Reticulemouse,
+14 frames,1 variant, no palette/messages/once/loop,64x32 format10 sheet1024
+decoded B. Single source MANB264 B SHA
+be6ac2fd11b194b02dba63e3bec03ca9345e9fe368fc5886101d230cbdd0ec21.
+Independent full source/native 100 canonical master join 276 actual native
+physical files,1,918,837 ANM bytes/61,602,432 logical texture bytes all-resident
+(not eager). 42,643B MANB SHA
+99913b9c51427ae4ac1933319783f8016056b739b5dbbcbad268bed964f2247d.
+Separate previous master99/H60 proof retained unchanged.
+
+Mission actual native TLVL host reseal byte-identical source344,168B SHA
+9a673b7ddedbb57c734695026d7a5d66feab1fab342e6c8ba5387d899c31a822.
+NoHero room overlay v3 with TLVL, actual six extra diagnostic preflight
+art sets, existing Shadow, original SoundSettings and exact MAUD (no audio
+playback):263 verified files/6,874,262 bytes, inventory SHA
+f30adfe105e7c55154671a75ff637995066561c7a709628d3bc4ef55eb5ab507.
+Actual scoped native guest test remains separate.
+
+Product100 boot static source/native private package full physical rehash:
+577 original files/371,385,616B, 1254 native files/714,705,608B,
+inventory SHA6e7a03b42bcffddaa784c84a1ed745272d6ebbc90b8a7459f843749a3efb6e7f.
+Includes exact MPRF and TLVL, actual original global cursor, prior complete
+source original media and all other native source assets. Native original
+opening video remains in progress until every actual frame/native source
+hash and independent codec readback accepted; intentionally excluded
+from product100 boot-static. No normal source video playback claim.
+
+### Lost R28 original AttackList independent Setup worker owner reconstructed
+
+Source-only marvel_native_attack_owner.[ch],
+verify_original_attack_setup_worker.c, and
+original-attackfx-worker-setup-source-order.opt-in.patch (apply AFTER
+original-attackfx-source-pool-singleton-order.opt-in.patch).
+Actual native NXDK i386 COFF compile PASS both modified owner and actual
+patched FX runtime with recovered native headers. Native product ABI must
+be rebuilt coherently.
+
+Original source LoadContent publishes actual immutable AttackList singleton
+with original Init operations bound before source publication. Source
+Load.Init calls original row Init in order and separately records actual43
+AddPool visits. AttackListPreload.Setup(false) may enter after actual
+singleton publication without requiring whole Load.Init completion.
+Original virtual Setup iterates every row, plain base literal return,
+Melee/Enemy/Player derived enumerate typed ProjectileAttackStep records.
+Original step uses actual third derived final GUID, first exact source
+match, original GetAttack Init before isinst ProjectileAttackStats;
+retains genuine native row pointer or source null. No unsupported derived
+combat execution, forced source readiness or rewritten original ID.
+Actual source worker receipt independently checks source generation,
+per-parent/step cursor extent, exact typed source row lineage, cached
+pointer, actual source pool owners, native class. Separate source
+setup_loaded and init_complete atomics, source product runtime aggregate
+AddPool count serialized by same actual recursive dictionary mutex;
+original Load pass count remains independent of worker/getter visits.
+Actual source creation only at missing Attack.Init/GetAttack pool path
+requires genuine product allocation begin/end callback; repeated existing
+keys do not assert new global-content/invalidation scopes. Existing
+GameInfo/Character source callers own independent actual source boundary.
+
+Host UBSan actual original741,160B Attacks and64,595B GameSettings:
+576 rows/450 melee-derived/106 nonempty lists/156 actual final typed child
+projectile resolutions/21 actual source AddPool callback occurrences during
+Setup BEFORE independent Load.Init43, repeated Setup(false) no added
+occurrences, force=true fail closed for unimplemented source branch,
+mutated cached row rejected. Explicit host pool callbacks are fixture
+adapters, NOT genuine native global registry/physical pools or actual
+concurrent worker. Native source Setup receipt/real source loader/worker
+awaits genuine normal boot integration and actual native guest execution.

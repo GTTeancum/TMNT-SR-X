@@ -12,6 +12,7 @@
 #include "marvel_product_animation_message_owner.h"
 #include "marvel_product_attack_load_owner.h"
 #include "marvel_native_spawn_sequence_owner.h"
+#include <SDL_atomic.h>
 /* Actual source GlobalServices registration. Explicit remaining source
  * ctor leaf owners are individually bound; no catch-all external success. */
 typedef struct MarvelProductCtorLeaf {
@@ -53,6 +54,7 @@ typedef struct MarvelProductGlobalProvider {
  MarvelCookedBytes cursor_key,spawn_source;
  Animator cursor;
  uint64_t cursor_id;
+ SDL_atomic_t spawn_published;
  bool prepared,failed,ctor_bound,source_bound,cursor_ready;
 } MarvelProductGlobalProvider;
 bool marvel_product_global_provider_prepare(MarvelProductGlobalProvider*,const MarvelProductGlobalProviderOps*,MarvelProductGlobalServices*,MarvelProductNativePlatformCtor*,MarvelProductSettingsCtor*,MarvelProductPlatformController*,MarvelProductBootRenderRegistration*,MarvelOriginalProductAudio*,MarvelProductSourceSingletons*,MarvelProductPlayerSaveRegistry*,MarvelProductLocalServices*,MarvelProductBootOverlays*,MarvelProductAchievementOwner*,MarvelProductDebugOwner*,MarvelProductAnimationMessageOwner*,const MarvelProductAnimationMessageOwnerOps*,MarvelProductAttackLoadOwner*,MarvelNativeSpawnSequenceOwner*,const MarvelNativeSpawnSequenceOps*);

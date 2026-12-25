@@ -7,6 +7,8 @@
 #include "marvel_stage01_source_story_frontend.h"
 #include "marvel_stage01_source_frontend_flow.h"
 #include "marvel_original_product_audio.h"
+#include "marvel_product_global_provider.h"
+#include "marvel_product_boot_worker_owner.h"
 /* Real backend registration seam for outer original Paris.Tick. Native
  * BootRuntime/GlobalServices are the actual same process; after the real
  * Main fade completion it hands off the same native current Context.
@@ -28,6 +30,14 @@ typedef struct MarvelStage01ProductApplicationSourceOps {
     /* Same actual MainMenu source Flow initialized inside boot Reset. */
     MarvelFrontendFlow *actual_main_flow;
     MarvelOriginalProductAudio *actual_product_audio;
+    /* Same actual Max source global provider (ops installed before
+       GlobalServices.prepare). Constructor and source registration each
+       occur once in original order, no parallel singleton registry. */
+    MarvelProductGlobalProvider *actual_global_provider;
+    /* Original ContextManager owns these same workers/leaves; callback
+       prepares them once after the real global constructor. */
+    MarvelProductBootWorkerOwner *actual_boot_workers;
+    MarvelProductPreloadLeaves *actual_preload_leaves;
     /* Bind actual original local platform and source extras BEFORE the
        source global ctor leaves; construct once. The actual AudioInit
        owner/catalog is available only AFTER source global construction. */
