@@ -2,7 +2,7 @@
 #define MARVEL_NATIVE_INITIAL_PLAYER_H
 #include "marvel_product_native_platform_input.h"
 #include "marvel_product_player_save_registry.h"
-#include "marvel_product_player_type_authority.h"
+#include "marvel_product_original_type_registry.h"
 typedef struct MarvelNativeInitialPlayerOps {
  void *ctx;
  bool (*owns_actual_update_players)(void*,uint64_t,float);
@@ -14,7 +14,7 @@ typedef struct MarvelNativeInitialPlayer {
  MarvelNativePlatformInput *platform;
  MarvelProductNativeCoreServices *core;
  MarvelProductPlayerSaveRegistry *saves;
- MarvelProductPlayerTypeAuthority *types;
+ MarvelProductOriginalTypeRegistry *types;
  MarvelSourceControllerOwner controller;
  MarvelSourceGameplayController gameplay;
  MarvelSourceControllerOwnerOps menu_ops;
@@ -24,7 +24,7 @@ typedef struct MarvelNativeInitialPlayer {
  float tick_dt;
  bool prepared,adding,ready,ticking,failed,active_menu;
 } MarvelNativeInitialPlayer;
-bool marvel_native_initial_player_prepare(MarvelNativeInitialPlayer*,const MarvelNativeInitialPlayerOps*,MarvelNativePlatformInput*,MarvelProductNativeCoreServices*,MarvelProductPlayerSaveRegistry*,MarvelProductPlayerTypeAuthority*);
+bool marvel_native_initial_player_prepare(MarvelNativeInitialPlayer*,const MarvelNativeInitialPlayerOps*,MarvelNativePlatformInput*,MarvelProductNativeCoreServices*,MarvelProductPlayerSaveRegistry*,MarvelProductOriginalTypeRegistry*);
 bool marvel_native_initial_player_add(void*,int32_t,uint64_t,bool,uint64_t*);
 bool marvel_native_initial_player_owns(void*,uint64_t,int32_t,uint64_t);
 bool marvel_native_initial_player_owns_added3(void*,const MarvelSourcePlayer*);

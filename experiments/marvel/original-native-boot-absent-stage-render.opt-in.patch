@@ -1,0 +1,59 @@
+--- a/experiments/marvel/marvel_original_boot_composition_root.c
++++ b/experiments/marvel/marvel_original_boot_composition_root.c
+@@ -68,13 +68,37 @@
+         renderer->outer_live&&renderer->outer_lock&&renderer->outer_visit==visit&&
+         marvel_product_native_outer_owns_frame(r->outer,visit,r->outer->elapsed);
+ }
++/* Before the actual Main handoff, the original boot context owns no
++ * StageContext/Scene. The native AppOwner deliberately leaves its later
++ * postboot StageOwner unbound. Authenticate the real source ContextInfo
++ * snapshot and registry, rather than fabricate a StageOwner just so the
++ * source renderer can observe the original null scene. */
++static bool owns_no_stage_scene(const MarvelOriginalBootCompositionRoot*r){
++    if(!r||!r->app||!r->app->globals||!r->app->globals->data||
++       r->app->globals->data->current_stage)return false;
++    if(r->app->stage)return !r->app->stage->mounted;
++    if(r->app->postboot_bound||r->app->handed_off||!r->process||!r->app->boot||
++       r->process->source_context_state.boot!=r->app->boot||
++       r->process->source_context_state.globals!=r->app->globals)return false;
++    MarvelProductContextSnapshot source={0};
++    const MarvelStage01NativeBootRegistry*registry=&r->app->boot->registry;
++    if(!marvel_product_context_state_read(&r->process->source_context_state,&source)||
++       source.generation!=r->generation||source.manager!=r->manager||source.handed_off||
++       !registry->prepared||registry->failed||registry->generation!=r->generation||
++       registry->manager!=&r->app->boot->manager||registry->session!=&r->app->boot->session)return false;
++    const MarvelStage01NativeBootContextInfo*c=registry->current;
++    if(!source.context)return !source.actual_source_object&&!c;
++    return c&&c->id==source.context&&c->ticket==source.ticket&&c->kind==source.kind&&
++       c->actual_source_object==source.actual_source_object&&
++       marvel_stage01_native_boot_registry_owns_context((void*)registry,source.kind,source.context);
++}
+ static bool ordinary(void*u,const MarvelStage01NativeBootRuntime*b,bool*noneditor,bool*custom){
+     MarvelOriginalBootCompositionRoot*r=u;bool editor=true;
+     if(!ready(r)||!noneditor||!custom||b!=r->app->boot||!r->provider->singletons||
+        !r->provider->singletons->prepared||r->provider->singletons->failed||
+        !r->provider->singletons->ops->read_actual_editor_mode(r->provider->singletons->ops->ctx,&editor)||editor||
+        r->process->post_shader||r->process->post_data||r->process->display_shader||r->process->display_data||
+-       (!r->app->stage||r->app->stage->mounted))return false;
++       !owns_no_stage_scene(r))return false;
+     /* Source ordinary ContextManager.HasCustomRenderPass false; original
+      * Logo/Video/Main route uses normal logical source display target. */
+     if(r->app->handed_off&&(!r->app->contexts||r->app->contexts->current.kind!=MARVEL_NY_NATIVE_MAIN_MENU))return false;
+@@ -82,7 +106,7 @@
+ }
+ static bool offset(void*u,const MarvelStage01NativeBootRuntime*b){
+     MarvelOriginalBootCompositionRoot*r=u;if(!r||!r->render)return false;const MarvelProductBootRenderer*renderer=&r->render->renderer;
+-    if(!ready(r)||b!=r->app->boot||(!r->app->stage||r->app->stage->mounted)||!outer(r,renderer,renderer->outer_visit)||
++    if(!ready(r)||b!=r->app->boot||!owns_no_stage_scene(r)||!outer(r,renderer,renderer->outer_visit)||
+        r->offset_visit>=renderer->outer_visit)return false;
+     /* Original no Active Scene/current camera during these boot contexts;
+      * Renderer.Offset = Vector2.Zero is still a reached source write.
+@@ -101,7 +125,7 @@
+     r->offset_visit=renderer->outer_visit;return true;
+ }
+ static bool logical(MarvelOriginalBootCompositionRoot*r,uint64_t id){
+-    if(!ready(r)||(!r->app->stage||r->app->stage->mounted))return false;
++    if(!ready(r)||!owns_no_stage_scene(r))return false;
+     const MarvelProductBootRenderer*b=&r->render->renderer;
+     bool open=false;const C3D_RenderTarget*target=NULL,*completed=NULL;
+     return outer(r,b,b->outer_visit)&&r->render->composition.planned&&r->render->composition.context==id&&

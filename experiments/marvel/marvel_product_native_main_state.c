@@ -28,7 +28,8 @@ static bool press(void*u,uint64_t id,float a,float b){MarvelProductNativeMainSta
  if(!n->boot->main.title_entered){if(n->boot->menu.state!=255||!n->boot->main.reset)return false;n->boot->menu.state=1;}
  return marvel_product_menu_controls_set_colors(&n->overlays->registered_main.controls,q,(c&0xffffffu)|((uint32_t)(a*255.f)<<24),(o&0xffffffu)|((uint32_t)(b*255.f)<<24));
 }
+static bool id_source(void*u,uint64_t*out){MarvelProductNativeMainState*n=u;MarvelProductGlobalServices*g=n->overlays->globals;if(!out||*out||!initialized(n,n->boot->context,&n->boot->tree)||!marvel_product_global_services_identity_begin(g))return false;bool ok=*g->serial<UINT64_MAX;if(ok)*out=++*g->serial;return marvel_product_global_services_identity_end(g)&&ok;}
 bool marvel_product_native_main_state_prepare(MarvelProductNativeMainState*n,const MarvelProductNativeMainSourceOps*o,MarvelProductNativeOverlayBoot*b,MarvelProductMainBootOwner*m){
  if(!n||n->prepared||!o||!b||!m||!o->set_multidash_creation_disabled||!o->load_actual_arrow||!o->owns_actual_arrow||!o->read_actual_options||!o->read_actual_version||!b->prepared||b->registered_main.main_owner!=m)return false;
- n->source=o;n->overlays=b;n->boot=m;n->ops=(MarvelProductMainMenuInitOps){n,owns,initialized,disable,arrow,arrow_owns,option,language,style,button,reset,saved,version,text,fade,press};n->prepared=true;return true;
+ n->source=o;n->overlays=b;n->boot=m;n->ops=(MarvelProductMainMenuInitOps){n,owns,initialized,disable,arrow,arrow_owns,option,language,style,button,reset,saved,version,text,fade,press,id_source};n->prepared=true;return true;
 }

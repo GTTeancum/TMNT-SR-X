@@ -60,8 +60,8 @@ bool marvel_native_initial_player_owns_added3(void*u,const MarvelSourcePlayer*p)
 }
 bool marvel_native_initial_player_add(void*u,int32_t t,uint64_t uid,bool initial,uint64_t*out){
  MarvelNativeInitialPlayer*n=u;MarvelStage01ProductGlobalData*d=data(n);MarvelProductPlatformController*p=n->platform->controller;
- if(!live(n)||n->adding||n->ready||!out||*out||t!=6||uid||!initial||p->input_retry||p->initialized||!p->last_visit||n->platform->type!=-1||!hardware(n)||!marvel_product_player_saves_owns(n->saves)||!marvel_product_player_type_authority_owns_manager(n->types)||d->players.count||d->input.controller||d->input.gameplay||!d->players_ready||!d->settings_ready)return false;
- const MarvelProductOriginalType*ctor=NULL,*info=NULL;if(!marvel_product_original_types_lookup(n->types->types,MARVEL_TYPE_LOCAL_CONTROLLER,&ctor)||!marvel_product_original_types_lookup(n->types->types,MARVEL_TYPE_PLAYER_INFO,&info)||!ctor||!info)return false;
+ if(!live(n)||n->adding||n->ready||!out||*out||t!=6||uid||!initial||p->input_retry||p->initialized||!p->last_visit||n->platform->type!=-1||!hardware(n)||!marvel_product_player_saves_owns(n->saves)||d->players.count||d->input.controller||d->input.gameplay||!d->players_ready||!d->settings_ready)return false;
+ const MarvelProductOriginalType*ctor=NULL,*info=NULL;if(!marvel_product_original_types_lookup(n->types,MARVEL_TYPE_LOCAL_CONTROLLER,&ctor)||!marvel_product_original_types_lookup(n->types,MARVEL_TYPE_PLAYER_INFO,&info)||!ctor||!info)return false;
  n->visit=p->last_visit;n->adding=true;n->active_menu=true;unsigned ids=(unsigned)d->input.menu.action_count+1+18;uint64_t local=0;
  if(!reserve(n,ids,&local))return fail(n);uint64_t end=local+ids;
  n->menu_ops=(MarvelSourceControllerOwnerOps){n,menu,count,over,priority,visit,marvel_stage01_xbox_fna_virtual_buttons,marvel_stage01_xbox_fna_axis_just,held,hardware};
@@ -75,7 +75,7 @@ bool marvel_native_initial_player_owns_player(void*u,const MarvelSourcePlayerMan
  MarvelNativeInitialPlayer*n=u;return live(n)&&n->ready&&!n->adding&&p&&p==n->player&&m==&data(n)->players&&m->count==1&&p==m->rows&&marvel_source_players_owns_unselected(m,m->id)&&p->controller==n->controller.id&&p->save==data(n)->save.save.id&&n->controller.logical_keyboard&&n->gameplay.controller==p->controller&&data(n)->save.save.used&&data(n)->save.save.owner==p->id;
 }
 bool marvel_native_initial_player_owns(void*u,uint64_t id,int32_t t,uint64_t uid){MarvelNativeInitialPlayer*n=u;return n&&t==6&&!uid&&n->player&&n->player->id==id&&marvel_native_initial_player_owns_player(n,&data(n)->players,n->player);}
-bool marvel_native_initial_player_prepare(MarvelNativeInitialPlayer*n,const MarvelNativeInitialPlayerOps*o,MarvelNativePlatformInput*p,MarvelProductNativeCoreServices*c,MarvelProductPlayerSaveRegistry*s,MarvelProductPlayerTypeAuthority*t){
+bool marvel_native_initial_player_prepare(MarvelNativeInitialPlayer*n,const MarvelNativeInitialPlayerOps*o,MarvelNativePlatformInput*p,MarvelProductNativeCoreServices*c,MarvelProductPlayerSaveRegistry*s,MarvelProductOriginalTypeRegistry*t){
  if(!n||n->prepared||!o||!o->owns_actual_update_players||!o->owns_actual_reset_ready||!o->owns_actual_ready_up||!p||!c||!s||!t||!c->prepared)return false;
  *n=(MarvelNativeInitialPlayer){.source=o,.platform=p,.core=c,.saves=s,.types=t,.prepared=true};return live(n);
 }
