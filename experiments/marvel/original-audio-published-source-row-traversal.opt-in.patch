@@ -1,0 +1,95 @@
+--- a/experiments/marvel/marvel_original_audio_init_owner.c
++++ b/experiments/marvel/marvel_original_audio_init_owner.c
+@@ -166,15 +166,25 @@
+ {return storage(o);}
+ bool marvel_original_audio_init_endpoint_ready(MarvelOriginalAudioInitOwner*o)
+ {return o&&atomic_load_explicit(&o->endpoint_ready,memory_order_acquire)&&endpoint(o);}
+-bool marvel_original_audio_init_current_sfx(MarvelOriginalAudioInitOwner*o,int32_t index,const MarvelOriginalAudioSourceInstance**out)
++/* Only internal traversal within the already authenticated actual
++ * source manager occurrence. Public single-row requests still do the
++ * complete source ownership check. Keep exact category ordinal, atomic
++ * append publication, initialized state and callback-mask rules for every
++ * actual row; do not perform a second process/storage ownership syscall
++ * for every member of one synchronous source loop. */
++static bool current_sfx_row(MarvelOriginalAudioInitOwner*o,unsigned count,int32_t index,const MarvelOriginalAudioSourceInstance**out)
+ {
+-    if(!out||!source(o)||index<0||(unsigned)index>=atomic_load_explicit(&o->published_sfx,memory_order_acquire))return false;
++    if(!out||!o||count>MARVEL_ORIGINAL_SFX_EVENTS||index<0||(unsigned)index>=count)return false;
+     size_t ordinal=o->descriptions->identities->sfx_rows[index];
+     if(ordinal>=atomic_load_explicit(&o->published_events,memory_order_acquire))return false;
+     MarvelOriginalAudioSourceInstance*x=o->instances+ordinal;
+     if(!x->initialized||x->is_music||x->category_index!=index||x->ordinal!=ordinal||x->callback_mask!=2080)return false;
+     *out=x;return true;
+ }
++bool marvel_original_audio_init_current_sfx(MarvelOriginalAudioInitOwner*o,int32_t index,const MarvelOriginalAudioSourceInstance**out)
++{
++    return source(o)&&current_sfx_row(o,atomic_load_explicit(&o->published_sfx,memory_order_acquire),index,out);
++}
+ bool marvel_original_audio_init_find_current_sfx_bytes(MarvelOriginalAudioInitOwner*o,MarvelCookedBytes name,int32_t*out)
+ {
+     if(!out||!source(o)||!name.data)return false;*out=-1;
+@@ -186,21 +196,25 @@
+     unsigned count=atomic_load_explicit(&o->published_sfx,memory_order_acquire);
+     for(unsigned j=0;j<count;j++){
+       const MarvelOriginalAudioSourceInstance*x;
+-      if(!marvel_original_audio_init_current_sfx(o,(int32_t)j,&x))return false;
+-      if(eq(x->source_name,name)){*out=(int32_t)j;return true;}
+-    }return true;
++      if(!current_sfx_row(o,count,(int32_t)j,&x))return false;
++      if(eq(x->source_name,name)){*out=(int32_t)j;return source(o);}
++    }return source(o);
+ }
+ bool marvel_original_audio_init_find_current_sfx(MarvelOriginalAudioInitOwner*o,const char*n,int32_t*out)
+ {return n&&marvel_original_audio_init_find_current_sfx_bytes(o,(MarvelCookedBytes){(const uint8_t*)n,strlen(n)},out);}
+-bool marvel_original_audio_init_current_music(MarvelOriginalAudioInitOwner*o,int32_t index,const MarvelOriginalAudioSourceInstance**out)
++static bool current_music_row(MarvelOriginalAudioInitOwner*o,unsigned count,int32_t index,const MarvelOriginalAudioSourceInstance**out)
+ {
+-    if(!out||!source(o)||index<0||(unsigned)index>=atomic_load_explicit(&o->published_music,memory_order_acquire))return false;
++    if(!out||!o||count>MARVEL_ORIGINAL_MUSIC_EVENTS||index<0||(unsigned)index>=count)return false;
+     size_t ordinal=o->descriptions->identities->music_rows[index];
+     if(ordinal>=atomic_load_explicit(&o->published_events,memory_order_acquire))return false;
+     const MarvelOriginalAudioSourceInstance*x=o->instances+ordinal;
+     if(!x->initialized||!x->is_music||x->category_index!=index||x->ordinal!=ordinal||x->callback_mask)return false;
+     *out=x;return true;
+ }
++bool marvel_original_audio_init_current_music(MarvelOriginalAudioInitOwner*o,int32_t index,const MarvelOriginalAudioSourceInstance**out)
++{
++    return source(o)&&current_music_row(o,atomic_load_explicit(&o->published_music,memory_order_acquire),index,out);
++}
+ bool marvel_original_audio_init_find_current_music(MarvelOriginalAudioInitOwner*o,MarvelCookedBytes name,int32_t*out)
+ {
+     if(!out||!source(o)||!name.data||!name.size||name.size>=128||memchr(name.data,0,name.size))return false;
+@@ -211,12 +225,12 @@
+     unsigned count=atomic_load_explicit(&o->published_music,memory_order_acquire);
+     for(unsigned i=0;i<count;i++){
+         const MarvelOriginalAudioSourceInstance*x;
+-        if(!marvel_original_audio_init_current_music(o,(int32_t)i,&x))return false;
++        if(!current_music_row(o,count,(int32_t)i,&x))return false;
+         if(x->source_name.size<name.size+(mus?0u:1u)||memcmp(x->source_name.data+x->source_name.size-name.size,name.data,name.size))continue;
+         if(!mus&&x->source_name.data[x->source_name.size-name.size-1]!='/')continue;
+         if(*out>=0)return false;*out=(int32_t)i;
+     }
+-    return true;
++    return source(o);
+ }
+ bool marvel_original_audio_init_prefix_endpoint(MarvelOriginalAudioInitOwner*o)
+ {return marvel_original_audio_init_endpoint_ready(o);}
+@@ -381,7 +395,10 @@
+     unsigned count=atomic_load_explicit(&o->published_sfx,memory_order_acquire);
+     if(count!=2746||p->inspected||p->writes)return false;
+     for(unsigned i=0;i<count;i++){
+-        const MarvelOriginalAudioSourceInstance*x;if(!marvel_original_audio_init_current_sfx(o,(int32_t)i,&x))return false;
++        /* read_manager above authenticated the actual source manager and
++         * full published source list for InitializeSoundProperties. Still
++         * visit and validate every one of the 2746 actual rows here. */
++        const MarvelOriginalAudioSourceInstance*x;if(!current_sfx_row(o,count,(int32_t)i,&x))return false;
+         if(contains(x->source_name,"VOBubble",8)){
+             /* Source AudioManager.SetSFXPausedOnStart writes the actual
+              * existing instance property, no event creation or playback. */
+@@ -389,5 +406,6 @@
+         }
+         p->inspected++;
+     }
++    if(!source(o))return false;
+     p->initialized_sound_properties=true;return true;
+ }
