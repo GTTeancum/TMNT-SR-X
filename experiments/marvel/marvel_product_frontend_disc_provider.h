@@ -4,6 +4,7 @@
 #include "marvel_product_process_ctor.h"
 #include "marvel_product_frontend_content_owner.h"
 #include "marvel_product_context_state.h"
+#include "marvel_stage01_native_menu_owner.h"
 /* Concrete original native disc/cache owner. Root supplies only actual
  * reached source ContextManager selection and event/renderer boundaries;
  * no callback may substitute a synthetic ContextInfo or resource lease. */
@@ -59,6 +60,15 @@ typedef struct MarvelProductFontReadOccurrence {
   * explicit override is independently identified by kind. */
  bool default_use_global,accepted;
 } MarvelProductFontReadOccurrence;
+typedef enum MarvelProductEarlyMenuKind {
+ MARVEL_EARLY_MENU_SAVING=0,MARVEL_EARLY_MENU_POPUP=1,MARVEL_EARLY_MENU_DLC=2,
+ MARVEL_EARLY_MENU_MULTIDASH=3,MARVEL_EARLY_MENU_COUNT=4
+} MarvelProductEarlyMenuKind;
+typedef struct MarvelProductEarlyMenuRead {
+ MarvelCookedBytes source;
+ const MarvelFrontendMenu *typed;
+ uint64_t identity,manager;
+} MarvelProductEarlyMenuRead;
 struct MarvelProductFrontendDiscProvider {
  const MarvelProductFrontendDiscSourceOps *source;
  MarvelProductProcessCtor *process;
@@ -66,9 +76,14 @@ struct MarvelProductFrontendDiscProvider {
  MarvelProductGlobalServices *globals;
  MarvelProductFrontendContentOwner *frontend;
  MarvelProductFrontendContentOps ops;
+ MarvelProductFrontendSharedLock frontend_lock;
  MarvelFrontendFontSourceRoute font_route;
  MarvelProductFontReadOccurrence font_files[32],font_pending;
  size_t font_count;
+ MarvelProductEarlyMenuRead early_menu[MARVEL_EARLY_MENU_COUNT];
+ const MarvelNativeMenuControl *early_control;
+ MarvelProductEarlyMenuKind early_kind;
+ char early_pending[192];
  MarvelRetainedAnimOwner master;
  MarvelCookedBytes controller_manifest;
  uint8_t master_sha[32],controller_sha[32];
@@ -94,4 +109,15 @@ bool marvel_product_frontend_disc_retire_context(MarvelProductFrontendDiscProvid
 bool marvel_product_frontend_disc_read_context(void*,MarvelProductContentContext*);
 bool marvel_product_frontend_disc_lock(void*);
 bool marvel_product_frontend_disc_unlock(void*);
+/* Original pre-CurrentContextInfo source GameMenu loads and exact typed
+ * control resource occurrences through the actual process Global manager.
+ * Root content load callback may delegate only the exact current pending
+ * actual key to owns_early_global_load. */
+bool marvel_product_frontend_disc_read_early_menu(MarvelProductFrontendDiscProvider*,MarvelProductEarlyMenuKind,const char*,uint64_t*,MarvelCookedBytes*);
+bool marvel_product_frontend_disc_bind_early_typed(MarvelProductFrontendDiscProvider*,MarvelProductEarlyMenuKind,uint64_t,const MarvelFrontendMenu*);
+bool marvel_product_frontend_disc_begin_early_control(MarvelProductFrontendDiscProvider*,MarvelProductEarlyMenuKind,const MarvelNativeMenuControl*);
+bool marvel_product_frontend_disc_end_early_control(MarvelProductFrontendDiscProvider*,const MarvelNativeMenuControl*);
+bool marvel_product_frontend_disc_owns_early_global_load(MarvelProductFrontendDiscProvider*,uint64_t,MarvelCookedBytes);
+bool marvel_product_frontend_disc_owns_early_raw(void*,const MarvelProductContentContext*,MarvelCookedBytes);
+
 #endif

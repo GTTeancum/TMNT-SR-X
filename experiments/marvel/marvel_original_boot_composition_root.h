@@ -22,14 +22,14 @@ typedef struct {
     const MarvelOriginalBootCompositionRootSourceOps *source;
     MarvelOriginalBootCompositionOps ops;
     uint64_t generation,manager;
-    uint64_t offset_visit,ui_visit,debug_visit,splash_counter_visits,splash_hide_visits,effect_visits;
+    uint64_t offset_visit,ui_visit,debug_visit,splash_counter_visits,splash_hide_visits,effect_visits,source_filter_visits;
     float source_renderer_offset[2];
     const MarvelOriginalEffectSourceOperands *effect_operands;
     const MarvelOriginalEffectSourceOperandOps *effect_operand_ops;
     const MarvelSourceShaderInvocation *effect_invocation;
     const char *effect_key;
     uint64_t effect_identity,effect_outer;
-    bool effect_pixel,prepared,failed,filter_bound;
+    bool effect_pixel,prepared,failed,filter_bound,filter_adopting,early_filter_adopted;
 } MarvelOriginalBootCompositionRoot;
 /* Before true render_registration_prepare; ops pointer stays actual root. */
 bool marvel_original_boot_composition_root_prepare(MarvelOriginalBootCompositionRoot*,MarvelStage01ProductApplicationOwner*,

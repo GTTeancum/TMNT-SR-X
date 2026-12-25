@@ -11,6 +11,7 @@
 typedef struct MarvelProductNativeBootSource {
     void*ctx;
     bool (*owns_application)(void*,const MarvelStage01ProductApplicationOwner*);
+    bool (*before_actual_load)(void*,const MarvelBootContextRequest*);
     bool (*tick_debug_prefix)(void*,float);
     bool (*tick_loading_overlays)(void*,float);
     bool (*tick_popup_gates)(void*,float,MarvelBootContextTickGates*);

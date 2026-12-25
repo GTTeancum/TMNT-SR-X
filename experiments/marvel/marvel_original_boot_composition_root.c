@@ -23,7 +23,7 @@ static bool manager(void*u,const MarvelStage01NativeBootRuntime*b,const MarvelPr
         renderer->boot==b&&renderer->services==r->app->globals&&renderer->generation==r->generation;
 }
 static bool ready(MarvelOriginalBootCompositionRoot*r){
-    return root(r)&&r->app->boot&&r->app->boot->prepared&&manager(r,r->app->boot,&r->render->renderer)&&r->filter_bound;
+    return root(r)&&r->app->boot&&r->app->boot->prepared&&manager(r,r->app->boot,&r->render->renderer)&&r->filter_bound&&r->source_filter_visits==1;
 }
 static bool current_row(const MarvelOriginalBootCompositionRoot*r,uint64_t id,const MarvelStage01NativeBootContextInfo**out){
     const MarvelStage01NativeBootRuntime*b=r->app->boot;
@@ -52,10 +52,14 @@ static bool source_filter(void*u,unsigned mode){
     /* Actual initial original Settings.ApplyFilter was already reached by
      * this process before StartInit. Supported fresh source filter0 only;
      * do not set an unimplemented CRT physical renderer to identity. */
-    return root(r)&&r->process->initial_filter_applied&&r->process->early_filter==mode&&
-        marvel_product_process_initial_filter_owns(r->process)&&r->provider->platform&&
-        marvel_product_settings_display_filter(&r->provider->platform->settings,&filter)&&
-        mode==0&&filter==0;
+    if(!root(r)||!r->process->initial_filter_applied||r->process->early_filter!=mode||
+       !marvel_product_process_initial_filter_owns(r->process)||!r->provider->platform||
+       !marvel_product_settings_display_filter(&r->provider->platform->settings,&filter)||mode!=0||filter!=0)return false;
+    if(r->filter_adopting)return !r->early_filter_adopted&&!r->source_filter_visits&&
+       !r->app->globals->step_live; /* adopt existing constructor state */
+    if(r->source_filter_visits||!marvel_product_global_services_step_current(r->app->globals,MARVEL_GLOBAL_APPLY_DISPLAY_FILTER))return false;
+    ++r->source_filter_visits;r->filter_bound=true;return true;
+
 }
 static bool outer(void*u,const MarvelProductBootRenderer*renderer,uint64_t visit){
     MarvelOriginalBootCompositionRoot*r=u;
@@ -162,9 +166,13 @@ bool marvel_original_boot_composition_root_prepare(MarvelOriginalBootComposition
     return root(r)||fail(r);
 }
 bool marvel_original_boot_composition_root_adopt_initial_filter(MarvelOriginalBootCompositionRoot*r){
-    if(!root(r)||r->filter_bound||!r->render->prepared||r->render->composition.ops.ctx!=r||
-       !marvel_original_boot_display_filter(&r->render->composition,r->process->early_filter))return false;
-    r->filter_bound=true;return true;
+    if(!root(r)||r->filter_bound||r->filter_adopting||r->early_filter_adopted||!r->render->prepared||
+       r->render->composition.ops.ctx!=r||r->app->globals->step_live)return false;
+    r->filter_adopting=true;
+    bool ok=marvel_original_boot_display_filter(&r->render->composition,r->process->early_filter);
+    r->filter_adopting=false;r->early_filter_adopted=ok;
+    return ok;
+
 }
 bool marvel_original_boot_composition_root_display_shader(void*u,uint64_t id,bool enable){
     MarvelOriginalBootCompositionRoot*r=u;return ready(r)&&marvel_original_boot_display_toggle(&r->render->composition,id,enable);

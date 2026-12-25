@@ -1,0 +1,44 @@
+--- a/experiments/marvel/marvel_original_product_message_system.h
++++ b/experiments/marvel/marvel_original_product_message_system.h
+@@ -65,6 +65,12 @@
+ bool marvel_original_product_messages_bind_achievement(MarvelOriginalProductMessageSystem*,MarvelProductAchievementOwner*);
+ bool marvel_original_product_messages_link(MarvelOriginalProductMessageSystem*,const MarvelOriginalGlobalAudioLink*);
+ bool marvel_original_product_messages_unlink(MarvelOriginalProductMessageSystem*,const MarvelOriginalGlobalAudioLink*);
++/* Actual ParisObject.UnlinkAllMessages #9718 -> MessageSystem.UnlinkAll
++ * #13797, ascending all current source channel lists. Exact live native
++ * source object/allocation proof independent of any existing link. */
++bool marvel_original_product_messages_unlink_all(MarvelOriginalProductMessageSystem*,const void*,uint64_t,bool,
++ void*,bool(*owns_original_subject)(void*,const void*,uint64_t));
++
+ bool marvel_original_product_messages_owns_link(const MarvelOriginalProductMessageSystem*,const MarvelOriginalGlobalAudioLink*,size_t count);
+ /* Original direct GameHUD/PlayerManager source LinkMessage callbacks,
+  * after real ParisObject base Init writes and before their source tails. */
+--- a/experiments/marvel/marvel_original_product_message_system.c
++++ b/experiments/marvel/marvel_original_product_message_system.c
+@@ -96,6 +96,26 @@
+  for(size_t i=0;i<m->link_count;){if(same(m->links+i,l)){memmove(m->links+i,m->links+i+1,(m->link_count-i-1)*sizeof *m->links);--m->link_count;}else ++i;}
+  ++m->unlink_visits;return !SDL_UnlockMutex(m->native_transport_lock);
+ }
++bool marvel_original_product_messages_unlink_all(MarvelOriginalProductMessageSystem*m,const void*object,uint64_t identity,bool game_object,
++ void*u,bool(*owns)(void*,const void*,uint64_t))
++{
++ if(!live(m)||!object||!identity||!owns||!owns(u,object,identity)||SDL_LockMutex(m->native_transport_lock))return false;
++ bool ok=get_singleton(m)&&m->list_count<=MARVEL_PRODUCT_MESSAGE_ID_CAP&&UINT64_MAX-m->unlink_visits>=m->list_count;
++ /* Source reference equality must not match a stale native incarnation.
++  * Authenticate all existing rows for this exact physical object before
++  * removing. Original channel iteration uses current list count. */
++ for(size_t i=0;ok&&i<m->link_count;i++)if(m->links[i].object==object&&
++    (m->links[i].identity!=identity||m->links[i].game_object!=game_object||m->links[i].id>=m->list_count))ok=false;
++ for(size_t id=0;ok&&id<m->list_count;id++){
++    MarvelOriginalGlobalAudioLink l={object,identity,(unsigned)id,game_object};
++    for(size_t i=0;i<m->link_count;){
++       if(same(m->links+i,&l)){memmove(m->links+i,m->links+i+1,(m->link_count-i-1)*sizeof *m->links);--m->link_count;}
++       else ++i;
++    }
++    ++m->unlink_visits; /* one genuine source Unlink per existing channel */
++ }
++ return SDL_UnlockMutex(m->native_transport_lock)==0&&ok;
++}
+ bool marvel_original_product_messages_owns_link(const MarvelOriginalProductMessageSystem*m,const MarvelOriginalGlobalAudioLink*l,size_t n)
+ {
+  if(!live(m)||!m->constructed||!l||!l->object||!l->identity||l->id>=MARVEL_PRODUCT_MESSAGE_ID_CAP)return false;

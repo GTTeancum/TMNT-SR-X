@@ -14,6 +14,8 @@ typedef struct MarvelSourceHeroRuntime MarvelSourceHeroRuntime;
 typedef struct MarvelSourceHeroRuntimeEntry {
     MarvelStage01DetachedBody *body;
     uint64_t allocation,member,repeat_scene_sets,unspawn_visits;
+    int64_t ctor_disposed_field_time,ctor_disposed_set_time;
+    size_t global_unlink_visits;
     MarvelCookedGuid source_guid;
     MarvelSourceHero *health_source;
     const MarvelStage01FixedHealth *health_stat;
@@ -88,6 +90,10 @@ typedef struct MarvelSourceHeroRuntimeHooks {
     bool (*owns_late_state)(void *,MarvelStage01BodyClass,unsigned);
     bool (*source_show_slow)(void *,MarvelStage01DetachedBody *);
     bool (*safe_uninit)(void *,MarvelStage01DetachedBody *);
+    /* Actual normal product original ParisObject.UnlinkAllMessages,
+     * same root process MessageSystem. Detached constructor and final
+     * Disposed(true) each make the real source visit. */
+    bool (*unlink_global_original_messages)(void*,MarvelStage01DetachedBody*,bool ctor);
     void (*fault)(void *,MarvelStage01DetachedBody *,const char *);
 } MarvelSourceHeroRuntimeHooks;
 struct MarvelSourceHeroRuntime {

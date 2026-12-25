@@ -60,6 +60,11 @@ static bool loading(void*u,bool visible){MarvelProductNativeBootRouter*r=u;retur
 static bool done14(void*u){MarvelProductNativeBootRouter*r=u;return fixed(r,r->outer->fixed_dt)&&marvel_original_product_messages_boot_done14(r->messages);}
 static bool cutscene_done(void*u,uint64_t id,bool*out){MarvelProductNativeBootRouter*r=u;return out&&current(r,id)&&r->source->tick_cutscene_finished(r->source->ctx,id,out);}
 static bool channel(void*u,unsigned v){MarvelProductNativeBootRouter*r=u;return actual_worker(r)&&marvel_product_local_network_set_channel(r->network,v);}
+static bool before_load(void*u,const MarvelBootContextRequest*q)
+{
+    MarvelProductNativeBootRouter*r=u;
+    return q&&fixed(r,r->outer->fixed_dt)&&r->source->before_actual_load(r->source->ctx,q);
+}
 static bool worker_enter(void*u,uint64_t id)
 {
     MarvelProductNativeBootRouter*r=u;
@@ -133,7 +138,7 @@ bool marvel_product_native_boot_router_prepare(MarvelProductNativeBootRouter*r,c
     MarvelProductFrontendDiscProvider*disc,MarvelProductLocalServices*local,MarvelProductLocalNetwork*network,MarvelOriginalProductMessageSystem*messages,
     MarvelOriginalProductAudioAppRoot*audio,MarvelProductMainBootOwner*main)
 {
-    if(!r||r->prepared||!s||!s->ctx||!s->owns_application||!s->tick_debug_prefix||!s->tick_loading_overlays||!s->tick_popup_gates||
+    if(!r||r->prepared||!s||!s->ctx||!s->owns_application||!s->before_actual_load||!s->tick_debug_prefix||!s->tick_loading_overlays||!s->tick_popup_gates||
        !s->tick_dlc||!s->pause_context||!s->loading_animation_visible||!s->tick_cutscene_finished||!s->reload_actual_asset_packs||
        !s->set_received_game_sync||!s->finish_source_load||!s->display_shader||!s->video_sampler||!s->save_loading||
        !s->read_original_button_type||!a||!outer||!render||!workers||!disc||!local||!network||!messages||!audio||!main)return false;
@@ -143,7 +148,7 @@ bool marvel_product_native_boot_router_prepare(MarvelProductNativeBootRouter*r,c
     r->ops=(MarvelStage01NativeBootRuntimeOps){.ctx=r,.global=a->globals->boot_ops,.fade_music=fade,.tick_debug_prefix=debug,
        .tick_loading_overlays=overlays,.tick_popup_gates=gates,.tick_dlc=dlc,.pause_context=pause_,.owns_frame=frame,
        .loading_animation_visible=loading,.send_message14=done14,.tick_cutscene_finished=cutscene_done,.network_set_channel=channel,
-       .source_worker_enter=worker_enter,.suspend_global_loading=suspend,.reload_asset_packs_if_needed=reload,.set_received_game_sync=sync_,
+       .before_actual_load=before_load,.source_worker_enter=worker_enter,.suspend_global_loading=suspend,.reload_asset_packs_if_needed=reload,.set_received_game_sync=sync_,
        .create_context_content=content,.finish_source_load=load_finish,.display_shader=shader,.video_sampler=sampler,.save_loading=save,
        .video_mix=video_mix,.read_original_button_type=input,.owns_texture_update=tex_update,.owns_texture_retired=tex_retire,
        .logo_geometry=logo_geom,.video_geometry=video_geom,.draw_context_clear=clear,.read_completed_frame=completed,

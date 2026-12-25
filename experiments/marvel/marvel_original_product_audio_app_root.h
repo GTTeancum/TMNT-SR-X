@@ -21,7 +21,7 @@ typedef struct MarvelOriginalProductAudioAppRoot {
     const char *source_class;
     unsigned source_class_type_def,source_context_init_method;
     uint64_t generation,messages_identity,class_identity,first_source_manager;
-    bool prepared,class_assigned,failed;
+    bool prepared,class_assigned,failed,context_prefix_storage,boot_config_bound;
 } MarvelOriginalProductAudioAppRoot;
 
 /* Invoke inside actual AppOwner.prepare_boot_after_constructor, with the
@@ -30,11 +30,18 @@ typedef struct MarvelOriginalProductAudioAppRoot {
  * MessageSystem/Audio to the same BootRuntime. */
 bool marvel_original_product_audio_app_root_prepare(MarvelOriginalProductAudioAppRoot*,MarvelStage01ProductApplicationOwner*,
     MarvelProductParisTick*,const MarvelStage01NativeBootRuntimeConfig*,MarvelStage01NativeBootRuntimeConfig*);
+/* Actual original Initialize ContextManager prefix after genuine Renderer
+ * prefix, no BootRuntime/endpoint or MainMenu tree constructed yet. */
+bool marvel_original_product_audio_app_root_prepare_context_prefix(MarvelOriginalProductAudioAppRoot*,MarvelStage01ProductApplicationOwner*,MarvelProductParisTick*);
+bool marvel_original_product_audio_app_root_resume_context_prefix(MarvelOriginalProductAudioAppRoot*,
+ const MarvelStage01NativeBootRuntimeConfig*,MarvelStage01NativeBootRuntimeConfig*);
 /* Exact root leaf adapters for parent context-owning callbacks. */
 bool marvel_original_product_audio_app_root_worker_init(void*,uint64_t*);
 bool marvel_original_product_audio_app_root_worker_owns(void*,uint64_t);
 bool marvel_original_product_audio_app_root_menu_music(void*,const char*);
 bool marvel_original_product_audio_app_root_menu_sound(void*,const char*);
+/* Original SoundID.GetIndex -> actual current SFX.IsLoop, even pre-Init. */
+bool marvel_original_product_audio_app_root_read_sound_looped(void*,MarvelCookedBytes,bool*);
 bool marvel_original_product_audio_app_root_fade_music(void*,float);
 bool marvel_original_product_audio_app_root_outer_tick(void*,uint64_t,float,bool,bool);
 bool marvel_original_product_audio_app_root_derived_tick(void*,uint64_t,float,const MarvelProductMultiDashOwner*);

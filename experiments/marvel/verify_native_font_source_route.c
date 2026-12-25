@@ -64,8 +64,8 @@ int main(int argc,char**argv){
  "manifest/ScopeFontPommeTiltThin.mfnb","manifest/ScopeFontRivet.mfnb","manifest/ScopeFontVirtue.mfnb","manifest/ScopeFontDebug.mfnb"};
  MarvelFrontendFontManifestSpec spec[9];for(size_t i=0;i<9;i++)spec[i]=(MarvelFrontendFontManifestSpec){paths[i],argv[i+2],4u*1024u*1024u,1048576u};
  MarvelFrontendFontStreamOwner o={0};RouteFixture route={.live=true};
- MarvelFrontendFontSourceRoute source={&route,begin_route,accept_route,owns_route};
- assert(marvel_frontend_font_stream_bind_source_route(&o,&source));
+ MarvelFrontendFontSourceRoute source_route={&route,begin_route,accept_route,owns_route};
+ assert(marvel_frontend_font_stream_bind_source_route(&o,&source_route));
  assert(marvel_frontend_font_stream_prepare(&o,key("Global\\Fonts"),1,spec,8,9u*1048576u));
  assert(o.manager.authored_list_count==8&&o.manager.capacity==8&&!o.manager.debug_added);
  const MarvelNativePagedFont *old=o.manager.fonts;

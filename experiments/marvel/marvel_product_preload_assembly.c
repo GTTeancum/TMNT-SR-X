@@ -2,6 +2,7 @@
 #include "marvel_product_source_singletons.h"
 #include <string.h>
 static MarvelCookedBytes k(const char*s){return(MarvelCookedBytes){(const uint8_t*)s,strlen(s)};}
+typedef struct MarvelPreloadAssetVisit {MarvelCookedBytes key;bool native,paged;} MarvelPreloadAssetVisit;
 static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){
  if(!a.data||!b.data||!a.size||a.size!=b.size)return false;
  for(size_t i=0;i<a.size;i++)if((a.data[i]=='\\'?'/':a.data[i])!=(b.data[i]=='\\'?'/':b.data[i]))return false;
@@ -64,8 +65,13 @@ static bool owns_fx_identity(void*u,const MarvelAttackFXRuntime*r,const MarvelSt
  for(int i=0;i<b->allocated_count;i++)if(x==b->bodies+i)member=true;
  if(!member||!eq(k(b->key),res->input->actor_key)||
     !reached_attack_alloc(p,r,res->input->actor_key,b->allocated_count,b->persistent)||
-    !marvel_attack_fx_assets_owns_resource(&r->assets,res))return false;
+    !marvel_attack_fx_assets_owns_resource(&p->ordinary.assets,res))return false;
  return disposed?(x->obj.initialized&&x->obj.disposed&&x->obj.pooled):!x->obj.initialized;
+}
+static bool unlink_fx_global(void*u,const MarvelAttackFXRuntime*r,const MarvelStage01AttackFXPoolResource*res,FX*x,uint64_t id,bool ctor){
+ MarvelProductPreloadAssembly*p=u;
+ return owns_fx_identity(p,r,res,x,!ctor)&&id&&p->source->unlink_fx_global_messages&&
+    p->source->unlink_fx_global_messages(p->source->ctx,r,res,x,id,ctor);
 }
 bool marvel_product_preload_assembly_owns_global_write(MarvelProductPreloadAssembly*p,bool value){
  (void)value;
@@ -73,16 +79,27 @@ bool marvel_product_preload_assembly_owns_global_write(MarvelProductPreloadAssem
 }
 bool marvel_product_preload_assembly_owns_reached_asset(MarvelProductPreloadAssembly*p,uint64_t gen,MarvelCookedBytes key){
  if(!live(p)||gen!=p->globals->generation||!key.data||!key.size)return false;
- const MarvelCookedBytes *current=SDL_TLSGet(p->asset_tls);
- if(current&&eq(key,*current))return true;
+ const MarvelPreloadAssetVisit *current=SDL_TLSGet(p->asset_tls);
+ if(current&&eq(key,current->key))return true;
  return role(p,MARVEL_PRELOAD_CHARACTER_MANAGER)&&marvel_product_hero_preload_owns_reached_asset(&p->characters.session,key);
+}
+bool marvel_product_preload_assembly_owns_native_asset_visit(MarvelProductPreloadAssembly*p,uint64_t gen,MarvelCookedBytes key,bool paged){
+ if(!live(p)||gen!=p->globals->generation)return false;
+ const MarvelPreloadAssetVisit*v=SDL_TLSGet(p->asset_tls);
+ if(v&&eq(key,v->key))return v->native&&v->paged==paged;
+ return role(p,MARVEL_PRELOAD_CHARACTER_MANAGER)&&marvel_product_hero_preload_owns_native_asset_visit(&p->characters.session,key,paged);
+}
+bool marvel_product_preload_assembly_current_worker(MarvelProductPreloadAssembly*p,uint64_t gen){
+ if(!live(p)||gen!=p->globals->generation)return false;
+ for(unsigned i=0;i<MARVEL_PRELOAD_ROLE_COUNT;i++)if(role(p,(MarvelOriginalPreloadRole)i))return true;
+ return false;
 }
 static bool read_fx(void*u,MarvelCookedBytes template_key,MarvelCookedBytes key,uint64_t gen,MarvelCookedBytes*out){
  MarvelProductPreloadAssembly*p=u;MarvelProductContextSnapshot s={0};bool disable=false;
  if(!live(p)||!pool_scope(p)||!template_key.data||!template_key.size||!out||gen!=p->globals->generation||
     SDL_TLSGet(p->asset_tls)||!marvel_product_context_state_read(p->context,&s)||!s.use_global_content||
     !marvel_product_collision_flags_read(&p->collision,&disable)||!disable)return false;
- if(SDL_TLSSet(p->asset_tls,&key,NULL))return false;
+ MarvelPreloadAssetVisit visit={.key=key};if(SDL_TLSSet(p->asset_tls,&visit,NULL))return false;
  bool ok=marvel_stage01_product_global_content_read(p->globals->content,key,65536,out)&&owns_asset(p,key,*out,gen);
  return SDL_TLSSet(p->asset_tls,NULL,NULL)==0&&ok;
 }
@@ -90,7 +107,7 @@ static bool attack_read(void*u,const char*key,MarvelCookedBytes*out,uint64_t*id)
  MarvelProductPreloadAssembly*p=u;
  if(!live(p)||SDL_ThreadID()!=p->game_thread||!eq(k(key),k("Attacks/Attacks"))||SDL_TLSGet(p->asset_tls)||
     !marvel_product_global_services_step_current(p->globals,MARVEL_GLOBAL_ATTACK_LIST))return false;
- MarvelCookedBytes actual=k(key);if(SDL_TLSSet(p->asset_tls,&actual,NULL))return false;
+ MarvelPreloadAssetVisit actual={.key=k(key)};if(SDL_TLSSet(p->asset_tls,&actual,NULL))return false;
  bool ok=marvel_stage01_product_global_content_read(p->globals->content,k(key),2u*1024u*1024u,out)&&
     owns_asset(p,k(key),*out,p->globals->generation)&&next(p,id);
  return SDL_TLSSet(p->asset_tls,NULL,NULL)==0&&ok;
@@ -192,12 +209,12 @@ static bool end_game(MarvelProductPreloadAssembly*p,const MarvelGameInfoPreloadV
 }
 bool marvel_product_preload_assembly_read_game_asset(MarvelProductPreloadAssembly*p,MarvelCookedBytes key,size_t cap,MarvelCookedBytes*out){
  if(!p||!p->scope||!game_visit(p,p->game_visit)||SDL_TLSGet(p->asset_tls))return false;
- if(SDL_TLSSet(p->asset_tls,&key,NULL))return false;bool ok=marvel_stage01_product_global_content_read(p->globals->content,key,cap,out)&&owns_asset(p,key,*out,p->globals->generation);
+ MarvelPreloadAssetVisit visit={.key=key};if(SDL_TLSSet(p->asset_tls,&visit,NULL))return false;bool ok=marvel_stage01_product_global_content_read(p->globals->content,key,cap,out)&&owns_asset(p,key,*out,p->globals->generation);
  return SDL_TLSSet(p->asset_tls,NULL,NULL)==0&&ok;
 }
 const MarvelRetainedAnimAsset*marvel_product_preload_assembly_load_game_anim(MarvelProductPreloadAssembly*p,MarvelCookedBytes key){
  if(!p||!p->scope||!game_visit(p,p->game_visit)||SDL_TLSGet(p->asset_tls))return NULL;
- if(SDL_TLSSet(p->asset_tls,&key,NULL))return NULL;const MarvelRetainedAnimAsset*a=marvel_product_frontend_anim_require_strict(p->globals->frontend,key,0);
+ MarvelPreloadAssetVisit visit={.key=key,.native=true,.paged=false};if(SDL_TLSSet(p->asset_tls,&visit,NULL))return NULL;const MarvelRetainedAnimAsset*a=marvel_product_frontend_anim_require_strict(p->globals->frontend,key,0);
  return SDL_TLSSet(p->asset_tls,NULL,NULL)==0?a:NULL;
 }
 static bool game_actor(MarvelProductPreloadAssembly*p,const MarvelGameInfoPreloadVisit*v,MarvelCookedBytes*out){
@@ -258,7 +275,7 @@ bool marvel_product_preload_assembly_prepare(MarvelProductPreloadAssembly*p,cons
  MarvelStage01NativeBootRuntime*b,MarvelProductBootRenderer*r,MarvelProductLocalNetwork*n,MarvelProductAttackLoadOwner*a,
  MarvelNativeSpawnSequenceOwner*s,MarvelOriginalProductAudioApp*audioapp,MarvelCookedBytes mfxb,MarvelCookedBytes refl,const uint8_t sha[32]){
  if(!p||p->prepared||!o||!o->workers||!o->characters||!o->fx_messages||!o->fallen_source||
-    !o->fallen_source->unlink_original||!o->fallen_source->fault||!o->owns_admitted_hit||
+    !o->unlink_fx_global_messages||!o->fallen_source->unlink_original||!o->fallen_source->fault||!o->owns_admitted_hit||
     !o->read_spawn_published||!o->owns_reflection_manifest||!g||!g->constructed||!w||!l||!c||!b||!r||!n||!a||!s||!audioapp||
     !g->character_lock||!g->serial||g->preload!=&w->source||w->prepared||l->ready||!g->frontend||!g->frontend->master)return false;
  p->source=o;p->globals=g;p->workers=w;p->leaves=l;p->context=c;p->attack=a;p->spawn=s;p->audio=audioapp;p->game_thread=SDL_ThreadID();p->asset_tls=SDL_TLSCreate();if(!p->asset_tls)return false;p->prepared=true;
@@ -289,7 +306,7 @@ bool marvel_product_preload_assembly_prepare(MarvelProductPreloadAssembly*p,cons
     .attack_setup=setup_run,.owns_attack_setup=setup_owns,.prepare_character_setup=char_setup,.complete_character_setup=char_complete,.owns_character_setup_completion=char_owns};
  if(ok)ok=marvel_product_preload_leaves_prepare(l,&p->leaves_ops,&w->source,&p->global,&p->ordinary,&p->hits,&p->fallen,&p->characters.session.setup,s,&p->reflection,g->engine,g->game,g->generation);
  p->hit_guid=(MarvelSourceNewGuidOwner){.source_session=g->generation,.durable_serial=g->serial,.ctx=&p->characters,.guid_exists=marvel_product_character_worker_service_guid_peer};
- p->fx_identity=(MarvelAttackFXRuntimeIdentityOps){p,&p->hit_guid,owns_fx_identity};
+ p->fx_identity=(MarvelAttackFXRuntimeIdentityOps){p,&p->hit_guid,owns_fx_identity,unlink_fx_global};
  if(ok)ok=marvel_attack_fx_runtime_bind_source_identity(&p->ordinary,&p->fx_identity)&&marvel_gameinfo_hit_owner_reserve(&p->hits,&l->plan,&p->global,&p->hit_guid,g->serial,g->frontend->master,p,owns_asset,admitted)&&
     marvel_product_boot_worker_owner_prepare(w,o->workers,g,l,c->manager,g->generation,g->serial);
  if(!ok)p->failed=true;return ok;

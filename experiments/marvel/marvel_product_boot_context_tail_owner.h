@@ -1,0 +1,48 @@
+#ifndef MARVEL_PRODUCT_BOOT_CONTEXT_TAIL_OWNER_H
+#define MARVEL_PRODUCT_BOOT_CONTEXT_TAIL_OWNER_H
+#include "marvel_product_native_boot_router.h"
+#include "marvel_product_boot_overlay_runtime.h"
+/* Actual original ContextManager Load/Tick leaves joined to the same
+ * product AppOwner and native source Root. No selected Stage or player
+ * is inferred. The empty original boot-player branch is explicit. */
+typedef struct MarvelProductBootContextTailOps {
+    void*ctx;
+    bool (*owns_actual_root)(void*,const MarvelStage01ProductApplicationOwner*);
+    /* Executes original four debug menu Tick visits in order on actual
+       closed/retail state, or refuses if a reached unsupported branch. */
+    bool (*tick_actual_debug_menus)(void*,MarvelProductDebugOwner*,float);
+    bool (*read_actual_save_loading)(void*,bool*);
+    bool (*read_actual_button_type)(void*,unsigned,const TmnxOriginalPadSample*,unsigned*,bool*);
+    bool (*complete_actual_pack_reload)(void*);
+    /* Actual native renderer's original forced sampler state. Source
+       AnisotropicClamp vs null, not a fabricated visual effect. */
+    bool (*set_actual_forced_sampler)(void*,const MarvelProductBootRenderer*,uint64_t,bool);
+    bool (*owns_actual_forced_sampler)(void*,const MarvelProductBootRenderer*,uint64_t,bool);
+    /* Actual UpdatePlayers visit and source no-party/no pending sync
+       before consuming the source ReadyUp in original PlayerManager.Tick. */
+    bool (*owns_actual_empty_player_tick)(void*,const MarvelSourcePlayerManager*,uint64_t,float);
+    bool (*owns_actual_load_tail)(void*,const MarvelBootContextRequest*,uint64_t);
+} MarvelProductBootContextTailOps;
+typedef struct MarvelProductBootContextTailOwner {
+    const MarvelProductBootContextTailOps*source;
+    MarvelStage01ProductApplicationOwner*app;
+    MarvelProductNativeOuterFrame*outer;
+    MarvelProductBootOverlayRuntime*overlays;
+    MarvelProductBootRenderRegistration*render;
+    MarvelProductLocalServices*local;
+    MarvelSourcePlayerManager*players;
+    MarvelProductNativeBootSource ops;
+    float display_shader_timer;
+    uint64_t last_ready_outer,last_reset_ticket,last_load_context,last_sampler_context;
+    unsigned debug_ticks,pause_visits,ready_resets,load_tails,ready_up_visits,display_writes,sampler_writes;
+    bool prepared,failed,forced_sampler;
+} MarvelProductBootContextTailOwner;
+bool marvel_product_boot_context_tail_prepare(MarvelProductBootContextTailOwner*,const MarvelProductBootContextTailOps*,
+    MarvelStage01ProductApplicationOwner*,MarvelProductNativeOuterFrame*,MarvelProductBootOverlayRuntime*,
+    MarvelProductBootRenderRegistration*,MarvelProductLocalServices*);
+const MarvelProductNativeBootSource*marvel_product_boot_context_tail_ops(const MarvelProductBootContextTailOwner*);
+bool marvel_product_boot_context_tail_before_load(void*,const MarvelBootContextRequest*);
+bool marvel_product_boot_context_tail_player_tick(MarvelProductBootContextTailOwner*,uint64_t,float);
+bool marvel_product_boot_context_tail_owns_display_toggle(void*,uint64_t,bool);
+bool marvel_product_boot_context_tail_read_shader_timer(const MarvelProductBootContextTailOwner*,float*);
+#endif

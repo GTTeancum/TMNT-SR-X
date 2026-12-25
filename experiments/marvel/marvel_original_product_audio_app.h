@@ -43,13 +43,20 @@ typedef struct MarvelOriginalProductAudioApp {
  SDL_mutex *physical_source_lock; /* serialize actual source Loader music and outer mixer operations */
  uint64_t generation,menu_occurrences,last_outer,root_bus_attempts,root_bus_writes,root_bus_unavailable,scalar_updates,boot_null_music_stops,menu_unpublished_music,menu_unpublished_sfx,initial_music_volume_visits,initial_music_volume_song_writes,source_music_volume_updates;
  bool source_current_song_loop,music_volume_inflight,music_volume_initial;
- bool prepared,menu_bound,messages_bound,failed;
+ bool prepared,menu_bound,messages_bound,failed,context_prefix_storage,boot_config_bound;
 } MarvelOriginalProductAudioApp;
 /* Call from actual AppOwner prepare_boot_after_constructor, before actual
  * native BootRuntime prepare. The AppOwner later binds same audio eagerly
  * prepared storage to the actual boot (not a separate source singleton). */
 bool marvel_original_product_audio_app_prepare(MarvelOriginalProductAudioApp*,MarvelStage01ProductApplicationOwner*,MarvelProductParisTick*,
  MarvelOriginalProductAudio*,const MarvelOriginalProductAudioConfig*,MarvelOriginalProductAudioAppOps,
+ const MarvelStage01NativeBootRuntimeConfig*,MarvelStage01NativeBootRuntimeConfig*);
+/* Source-only actual original Initialize context-prefix storage after the
+ * real Renderer.Init prefix. No BootRuntime or actual MainFlow/worker is
+ * manufactured. Later bind same source manager once to actual boot config. */
+bool marvel_original_product_audio_app_prepare_context_prefix(MarvelOriginalProductAudioApp*,MarvelStage01ProductApplicationOwner*,
+ MarvelProductParisTick*,MarvelOriginalProductAudio*,const MarvelOriginalProductAudioConfig*,MarvelOriginalProductAudioAppOps);
+bool marvel_original_product_audio_app_resume_context_prefix(MarvelOriginalProductAudioApp*,
  const MarvelStage01NativeBootRuntimeConfig*,MarvelStage01NativeBootRuntimeConfig*);
 /* Before actual original Main.Reset title music source claim, not a
  * preview/context guess. May be prepared before first actual Flow entry. */

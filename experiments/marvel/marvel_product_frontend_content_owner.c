@@ -173,22 +173,22 @@ static MarvelProductFrontendLeaseRecord*lease(MarvelProductFrontendContentOwner*
  }
  return NULL;
 }
-bool marvel_product_frontend_anim_acquire(void*u,MarvelCookedBytes key,MarvelCookedBytes texture,int32_t palette,MarvelFrontendAnimLease*out){
+static bool marvel_product_frontend_anim_acquire_locked(void*u,MarvelCookedBytes key,MarvelCookedBytes texture,int32_t palette,MarvelFrontendAnimLease*out){
  MarvelProductFrontendContentOwner*o=u;MarvelProductContentContext c;
  if(!out||!current(o,&c))return false;
  MarvelProductFrontendLeaseRecord*r=NULL;for(size_t i=0;i<o->lease_count;i++)if(!o->leases[i].live){r=o->leases+i;break;}
  if(!r||!resolve(o,&c,key,true)||!marvel_frontend_retained_anim_acquire(&o->views,key,texture,palette,out))return false;
  r->lease=*out;r->consumer=c;r->live=true;return true;
 }
-bool marvel_product_frontend_anim_owns(void*u,MarvelCookedBytes key,const MarvelFrontendAnimLease*l){
+static bool marvel_product_frontend_anim_owns_locked(void*u,MarvelCookedBytes key,const MarvelFrontendAnimLease*l){
  MarvelProductFrontendContentOwner*o=u;MarvelProductFrontendLeaseRecord*r=lease(o,l);
  return r&&o->ops->owns_context(o->ops->ctx,&r->consumer)&&marvel_frontend_retained_anim_owns(&o->views,key,l);
 }
-bool marvel_product_frontend_anim_prepare_clip(void*u,const MarvelFrontendAnimLease*l,unsigned clip){
+static bool marvel_product_frontend_anim_prepare_clip_locked(void*u,const MarvelFrontendAnimLease*l,unsigned clip){
  MarvelProductFrontendContentOwner*o=u;MarvelProductFrontendLeaseRecord*r=lease(o,l);
  return r&&o->ops->owns_context(o->ops->ctx,&r->consumer)&&marvel_frontend_retained_anim_prepare_clip(&o->views,l,clip);
 }
-bool marvel_product_frontend_anim_release(void*u,const MarvelFrontendAnimLease*l){
+static bool marvel_product_frontend_anim_release_locked(void*u,const MarvelFrontendAnimLease*l){
  MarvelProductFrontendContentOwner*o=u;MarvelProductFrontendLeaseRecord*r=lease(o,l);
  if(!r||!o->ops->owns_view_release(o->ops->ctx,&r->consumer,l)||!marvel_frontend_retained_anim_release(&o->views,l))return false;
  memset(r,0,sizeof *r);return true;
@@ -208,12 +208,12 @@ static MarvelProductAnimatorRecord*owned_metadata(MarvelProductFrontendContentOw
    !(a->paged?marvel_retained_anim_owns_paged(o->master,a):marvel_retained_anim_owns(o->master,a)))return NULL;
  return r;
 }
-bool marvel_product_frontend_anim_owns_metadata_identity(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key,const MarvelRetainedAnimAsset*a){
+static bool marvel_product_frontend_anim_owns_metadata_identity_locked(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key,const MarvelRetainedAnimAsset*a){
  MarvelProductAnimatorRecord*r=owned_metadata(o,key,a);
  return r&&r->metadata_parse==a->parse_generation&&r->metadata_artifact==a->native_artifact&&r->metadata_lease==a->lease&&
    r->metadata_hdr==a->base.hdr&&r->metadata_anims==a->base.anims;
 }
-bool marvel_product_frontend_anim_owns_metadata(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key,const MarvelRetainedAnimAsset*a){
+static bool marvel_product_frontend_anim_owns_metadata_locked(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key,const MarvelRetainedAnimAsset*a){
  MarvelProductAnimatorRecord*r=owned_metadata(o,key,a);if(!r)return false;
  /* Original Animator2dData.Init builds complete case-insensitive name
   * index in authored Animation.Init order, not texture residency. The
@@ -226,12 +226,12 @@ bool marvel_product_frontend_anim_owns_metadata(MarvelProductFrontendContentOwne
  r->metadata_hdr=a->base.hdr;r->metadata_anims=a->base.anims;
  return true;
 }
-const MarvelRetainedAnimAsset*marvel_product_frontend_anim_require_paged_metadata(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key){
+static const MarvelRetainedAnimAsset* marvel_product_frontend_anim_require_paged_metadata_locked(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key){
  MarvelProductContentContext c;if(!current(o,&c))return NULL;
  MarvelProductAnimatorRecord*r=resolve(o,&c,key,true);
  return r&&marvel_product_frontend_anim_owns_metadata(o,key,r->asset)?r->asset:NULL;
 }
-const MarvelRetainedAnimAsset*marvel_product_frontend_anim_require_strict(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key,uint64_t frame){
+static const MarvelRetainedAnimAsset* marvel_product_frontend_anim_require_strict_locked(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key,uint64_t frame){
  MarvelProductContentContext c;if(!current(o,&c))return NULL;
  MarvelProductAnimatorRecord*r=resolve(o,&c,key,false);if(!r)return NULL;
  if(r->asset->paged&&(!completed(o,frame)||!marvel_retained_anim_promote_paged(o->master,key,r->source.decoded,r->source.source_generation,o,promotion,o,frame,completed)))return NULL;
@@ -241,7 +241,7 @@ static bool retired(void*u,const MarvelRetainedAnimAsset*a){
  MarvelProductFrontendContentOwner*o=u;MarvelProductAnimatorRecord*r=a&&live(o)?record(o,(MarvelCookedBytes){(const uint8_t*)a->source_key,strlen(a->source_key)}):NULL;
  return r&&r->live&&r->asset==a&&o->ops->owns_context_retired(o->ops->ctx,&r->source.owner,a);
 }
-bool marvel_product_frontend_retire_context(MarvelProductFrontendContentOwner*o,const MarvelProductContentContext*c,uint64_t frame){
+static bool marvel_product_frontend_retire_context_locked(MarvelProductFrontendContentOwner*o,const MarvelProductContentContext*c,uint64_t frame){
  if(!live(o)||!c||!context_valid(*c)||c->global||!completed(o,frame))return false;
  for(size_t i=0;i<o->lease_count;i++)if(o->leases[i].live&&context_equal(o->leases[i].consumer,*c))return false;
  for(size_t i=0;i<o->asset_count;i++){
@@ -256,14 +256,14 @@ bool marvel_product_frontend_retire_context(MarvelProductFrontendContentOwner*o,
  }
  return true;
 }
-bool marvel_product_frontend_trim_completed(MarvelProductFrontendContentOwner*o,uint64_t frame){
+static bool marvel_product_frontend_trim_completed_locked(MarvelProductFrontendContentOwner*o,uint64_t frame){
  if(!live(o)||!completed(o,frame))return false;
  /* Retain real global/font metadata. Native paged art/cache bytes retire
   * only after actual completed render fence; strict room art never trimmed. */
  return (!o->fonts_ready||marvel_frontend_font_stream_trim_completed(&o->fonts,o,frame,completed))&&
   marvel_retained_anim_trim_paged_after_frame(o->master,0,o,frame,completed);
 }
-bool marvel_product_frontend_content_release(MarvelProductFrontendContentOwner*o,uint64_t frame){
+static bool marvel_product_frontend_content_release_locked(MarvelProductFrontendContentOwner*o,uint64_t frame){
  if(!live(o)||!completed(o,frame)||!o->ops->owns_global_retired(o->ops->ctx,o->generation))return false;
  for(size_t i=0;i<o->lease_count;i++)if(o->leases[i].live)return false;
  for(size_t i=0;i<o->asset_count;i++)if(o->assets[i].live&&(!retired(o,o->assets[i].asset)||o->assets[i].asset->active_views))return false;
@@ -285,19 +285,19 @@ static bool menu_texture_prepare(MarvelProductMenuTextureContent*o,MarvelProduct
  }
  o->global=g;o->context=*c;o->global_lifetime=global;o->prepared=true;return true;
 }
-bool marvel_product_menu_texture_prepare(MarvelProductMenuTextureContent*o,MarvelProductFrontendContentOwner*g,const MarvelProductContentContext*c,MarvelCookedBytes m,const uint8_t sha[32]){
+static bool marvel_product_menu_texture_prepare_locked(MarvelProductMenuTextureContent*o,MarvelProductFrontendContentOwner*g,const MarvelProductContentContext*c,MarvelCookedBytes m,const uint8_t sha[32]){
  return menu_texture_prepare(o,g,c,m,sha,false);
 }
-bool marvel_product_menu_texture_prepare_global(MarvelProductMenuTextureContent*o,MarvelProductFrontendContentOwner*g,const MarvelProductContentContext*c,MarvelCookedBytes m,const uint8_t sha[32],void*u,bool(*owns)(void*,const MarvelProductContentContext*,MarvelCookedBytes)){
+static bool marvel_product_menu_texture_prepare_global_locked(MarvelProductMenuTextureContent*o,MarvelProductFrontendContentOwner*g,const MarvelProductContentContext*c,MarvelCookedBytes m,const uint8_t sha[32],void*u,bool(*owns)(void*,const MarvelProductContentContext*,MarvelCookedBytes)){
  if(!owns||!c||!c->global||c->context||!menu_texture_prepare(o,g,c,m,sha,true))return false;
  o->source_route_ctx=u;o->owns_reached_global_raw=owns;return true;
 }
-bool marvel_product_menu_texture_load(MarvelProductMenuTextureContent*o,MarvelCookedBytes k,const MarvelNativeControllerTexture**out){
+static bool marvel_product_menu_texture_load_locked(MarvelProductMenuTextureContent*o,MarvelCookedBytes k,const MarvelNativeControllerTexture**out){
  return o&&o->prepared&&!o->failed&&live(o->global)&&o->global->ops->owns_context(o->global->ops->ctx,&o->context)&&
   (!o->global_lifetime||(o->owns_reached_global_raw&&o->owns_reached_global_raw(o->source_route_ctx,&o->context,k)))&&
   marvel_native_menu_texture_load(&o->textures,&o->raw.content,k,out);
 }
-bool marvel_product_menu_texture_retire(MarvelProductMenuTextureContent*o,uint64_t frame){
+static bool marvel_product_menu_texture_retire_locked(MarvelProductMenuTextureContent*o,uint64_t frame){
  if(!o||!o->prepared||o->failed||o->global_lifetime||!live(o->global)||!completed(o->global,frame)||
     !o->global->ops->owns_context_retired(o->global->ops->ctx,&o->context,NULL))return false;
  marvel_native_menu_texture_release(&o->textures);
@@ -305,10 +305,122 @@ bool marvel_product_menu_texture_retire(MarvelProductMenuTextureContent*o,uint64
  memset(o,0,sizeof *o);return true;
 }
 
-bool marvel_product_menu_texture_retire_global(MarvelProductMenuTextureContent*o,uint64_t frame){
+static bool marvel_product_menu_texture_retire_global_locked(MarvelProductMenuTextureContent*o,uint64_t frame){
  if(!o||!o->prepared||o->failed||!o->global_lifetime||!o->context.global||!live(o->global)||!completed(o->global,frame)||
     !o->global->ops->owns_global_retired(o->global->ops->ctx,o->global->generation))return false;
  marvel_native_menu_texture_release(&o->textures);
  if(!marvel_frontend_raw_content_release(&o->raw)){o->failed=true;return false;}
  memset(o,0,sizeof *o);return true;
+}
+
+/* Product source shared master and record operations are one actual
+ * recursive asset registry scope across source read, parser, native lease,
+ * promotion and retirement. Scoped host tests may leave lock unbound.
+ * Process-global identity allocation is never performed in these paths. */
+bool marvel_product_frontend_bind_shared_lock(MarvelProductFrontendContentOwner*o,const MarvelProductFrontendSharedLock*l){
+ if(!live(o)||o->shared_lock||!l||!l->begin||!l->end)return false;
+ for(size_t i=0;i<o->asset_count;i++)if(o->assets[i].live)return false;
+ for(size_t i=0;i<o->lease_count;i++)if(o->leases[i].live)return false;
+ o->shared_lock=l;return true;
+}
+static bool take_lock(MarvelProductFrontendContentOwner*o,const MarvelProductFrontendSharedLock**out){
+ if(!o||!out)return false;
+ *out=o->shared_lock;return !*out||(*out)->begin((*out)->ctx);
+}
+static bool drop_lock(const MarvelProductFrontendSharedLock*l){return !l||l->end(l->ctx);}
+
+bool marvel_product_frontend_anim_acquire(void*u,MarvelCookedBytes key,MarvelCookedBytes texture,int32_t palette,MarvelFrontendAnimLease*out){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(u,&scope))return false;
+ bool result=marvel_product_frontend_anim_acquire_locked(u,key,texture,palette,out);
+ return drop_lock(scope)?result:false;
+}
+
+bool marvel_product_frontend_anim_owns(void*u,MarvelCookedBytes key,const MarvelFrontendAnimLease*l){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(u,&scope))return false;
+ bool result=marvel_product_frontend_anim_owns_locked(u,key,l);
+ return drop_lock(scope)?result:false;
+}
+
+bool marvel_product_frontend_anim_prepare_clip(void*u,const MarvelFrontendAnimLease*l,unsigned clip){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(u,&scope))return false;
+ bool result=marvel_product_frontend_anim_prepare_clip_locked(u,l,clip);
+ return drop_lock(scope)?result:false;
+}
+
+bool marvel_product_frontend_anim_release(void*u,const MarvelFrontendAnimLease*l){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(u,&scope))return false;
+ bool result=marvel_product_frontend_anim_release_locked(u,l);
+ return drop_lock(scope)?result:false;
+}
+
+bool marvel_product_frontend_anim_owns_metadata_identity(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key,const MarvelRetainedAnimAsset*a){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(o,&scope))return false;
+ bool result=marvel_product_frontend_anim_owns_metadata_identity_locked(o,key,a);
+ return drop_lock(scope)?result:false;
+}
+
+bool marvel_product_frontend_anim_owns_metadata(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key,const MarvelRetainedAnimAsset*a){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(o,&scope))return false;
+ bool result=marvel_product_frontend_anim_owns_metadata_locked(o,key,a);
+ return drop_lock(scope)?result:false;
+}
+
+const MarvelRetainedAnimAsset* marvel_product_frontend_anim_require_paged_metadata(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(o,&scope))return NULL;
+ const MarvelRetainedAnimAsset* result=marvel_product_frontend_anim_require_paged_metadata_locked(o,key);
+ return drop_lock(scope)?result:NULL;
+}
+
+const MarvelRetainedAnimAsset* marvel_product_frontend_anim_require_strict(MarvelProductFrontendContentOwner*o,MarvelCookedBytes key,uint64_t frame){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(o,&scope))return NULL;
+ const MarvelRetainedAnimAsset* result=marvel_product_frontend_anim_require_strict_locked(o,key,frame);
+ return drop_lock(scope)?result:NULL;
+}
+
+bool marvel_product_frontend_retire_context(MarvelProductFrontendContentOwner*o,const MarvelProductContentContext*c,uint64_t frame){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(o,&scope))return false;
+ bool result=marvel_product_frontend_retire_context_locked(o,c,frame);
+ return drop_lock(scope)?result:false;
+}
+
+bool marvel_product_frontend_trim_completed(MarvelProductFrontendContentOwner*o,uint64_t frame){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(o,&scope))return false;
+ bool result=marvel_product_frontend_trim_completed_locked(o,frame);
+ return drop_lock(scope)?result:false;
+}
+
+bool marvel_product_frontend_content_release(MarvelProductFrontendContentOwner*o,uint64_t frame){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(o,&scope))return false;
+ bool result=marvel_product_frontend_content_release_locked(o,frame);
+ return drop_lock(scope)?result:false;
+}
+
+bool marvel_product_menu_texture_prepare(MarvelProductMenuTextureContent*o,MarvelProductFrontendContentOwner*g,const MarvelProductContentContext*c,MarvelCookedBytes m,const uint8_t sha[32]){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(g,&scope))return false;
+ bool result=marvel_product_menu_texture_prepare_locked(o,g,c,m,sha);
+ return drop_lock(scope)?result:false;
+}
+
+bool marvel_product_menu_texture_prepare_global(MarvelProductMenuTextureContent*o,MarvelProductFrontendContentOwner*g,const MarvelProductContentContext*c,MarvelCookedBytes m,const uint8_t sha[32],void*u,bool(*owns)(void*,const MarvelProductContentContext*,MarvelCookedBytes)){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(g,&scope))return false;
+ bool result=marvel_product_menu_texture_prepare_global_locked(o,g,c,m,sha,u,owns);
+ return drop_lock(scope)?result:false;
+}
+
+bool marvel_product_menu_texture_load(MarvelProductMenuTextureContent*o,MarvelCookedBytes k,const MarvelNativeControllerTexture**out){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(o?o->global:NULL,&scope))return false;
+ bool result=marvel_product_menu_texture_load_locked(o,k,out);
+ return drop_lock(scope)?result:false;
+}
+
+bool marvel_product_menu_texture_retire(MarvelProductMenuTextureContent*o,uint64_t frame){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(o?o->global:NULL,&scope))return false;
+ bool result=marvel_product_menu_texture_retire_locked(o,frame);
+ return drop_lock(scope)?result:false;
+}
+
+bool marvel_product_menu_texture_retire_global(MarvelProductMenuTextureContent*o,uint64_t frame){
+ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(o?o->global:NULL,&scope))return false;
+ bool result=marvel_product_menu_texture_retire_global_locked(o,frame);
+ return drop_lock(scope)?result:false;
 }

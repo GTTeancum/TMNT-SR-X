@@ -72,8 +72,14 @@ typedef struct MarvelProductFrontendLeaseRecord {
  MarvelProductContentContext consumer;
  bool live;
 } MarvelProductFrontendLeaseRecord;
+typedef struct MarvelProductFrontendSharedLock {
+ void *ctx;
+ bool (*begin)(void*);
+ bool (*end)(void*);
+} MarvelProductFrontendSharedLock;
 typedef struct MarvelProductFrontendContentOwner {
  const MarvelProductFrontendContentOps *ops;
+ const MarvelProductFrontendSharedLock *shared_lock;
  uint64_t generation,loc_receipt,font_receipt,button_receipt,*serial;
  MarvelOriginalLocOwner loc;
  MarvelOriginalLocRuntimeOps loc_ops;
@@ -93,6 +99,11 @@ typedef struct MarvelProductFrontendContentOwner {
 bool marvel_product_frontend_content_prepare(MarvelProductFrontendContentOwner*,const MarvelProductFrontendContentOps*,
  uint64_t source_generation,uint64_t *actual_serial,const char* original_root,MarvelRetainedAnimOwner* shared_master,size_t view_capacity,
  MarvelCookedBytes controller_manifest,const uint8_t approved_controller_sha[32]);
+/* Single actual ProcessCtor asset-registry recursive lock for source
+ * lookup + shared master/native view mutations. Source global identity
+ * allocation must occur before acquiring this lock; no source callback
+ * may acquire the global dictionary identity lock in reverse order. */
+bool marvel_product_frontend_bind_shared_lock(MarvelProductFrontendContentOwner*,const MarvelProductFrontendSharedLock*);
 /* Call only at actual reached source boundaries. No SaveGame readonly
  * scope, no source player choice or legal consent is implied. */
 bool marvel_product_frontend_loc_init(MarvelProductFrontendContentOwner*,uint64_t*);

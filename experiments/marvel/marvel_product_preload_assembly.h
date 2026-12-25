@@ -15,6 +15,7 @@ typedef struct MarvelProductPreloadAssemblyOps {
  const MarvelProductCharacterWorkerExternal *characters;
  const MarvelAttackFXRuntimeMessageSystem *fx_messages;
  const MarvelFallenHeroPoolSourceOps *fallen_source;
+ bool (*unlink_fx_global_messages)(void*,const MarvelAttackFXRuntime*,const MarvelStage01AttackFXPoolResource*,FX*,uint64_t,bool ctor);
  bool (*owns_admitted_hit)(void*,const MarvelLooseParticlePoolOwner*,const MarvelParticleFXNative*,const Scene*);
  bool (*read_spawn_published)(void*,bool*);
  bool (*owns_reflection_manifest)(void*,MarvelCookedBytes,uint64_t);
@@ -66,6 +67,8 @@ bool marvel_product_preload_assembly_prepare(MarvelProductPreloadAssembly*,const
 /* Actual source cache authorization for exact currently reached worker key.
  * Root's global cache callback composes this with its separate Main leaves. */
 bool marvel_product_preload_assembly_owns_reached_asset(MarvelProductPreloadAssembly*,uint64_t,MarvelCookedBytes);
+bool marvel_product_preload_assembly_owns_native_asset_visit(MarvelProductPreloadAssembly*,uint64_t,MarvelCookedBytes,bool paged);
+bool marvel_product_preload_assembly_current_worker(MarvelProductPreloadAssembly*,uint64_t);
 bool marvel_product_preload_assembly_read_game_asset(MarvelProductPreloadAssembly*,MarvelCookedBytes,size_t,MarvelCookedBytes*);
 const MarvelRetainedAnimAsset *marvel_product_preload_assembly_load_game_anim(MarvelProductPreloadAssembly*,MarvelCookedBytes);
 bool marvel_product_preload_assembly_owns_global_write(MarvelProductPreloadAssembly*,bool);

@@ -131,7 +131,13 @@ static bool init_visit(void*u,MarvelStage01DetachedBody*b,MarvelStage01BodyInitV
         MarvelCookedGuid guid;
         if(!marvel_source_new_guid(&r->guid_owner,&guid))return false;
         e->source_guid=guid;e->allocated=true;e->ctor_done=true;b->source_instance_guid=guid;
+        if(r->hooks->unlink_global_original_messages&&!marvel_source_local_datetime_ticks(NULL,&e->ctor_disposed_field_time))return false;
         b->player.c.obj.disposed=true; /* original GameObject2d ctor initial Disposed */
+        if(r->hooks->unlink_global_original_messages){
+            if(!r->hooks->unlink_global_original_messages(r->hooks->ctx,b,true)||
+               !marvel_source_local_datetime_ticks(NULL,&e->ctor_disposed_set_time))return false;
+            ++e->global_unlink_visits;b->disposed_time=e->ctor_disposed_set_time;
+        }
         b->player.c.previouslyOnGround=true;b->player.c.equipmentVulnerable=true;
         b->player.cutsceneCollisionsEnabled=true;b->source_delay_next_state=5;
         b->source_state_before_deactivated=255;b->last_show_player_id_time=FLT_MAX;
@@ -152,7 +158,7 @@ static bool init_visit(void*u,MarvelStage01DetachedBody*b,MarvelStage01BodyInitV
                 }}
             if(!found)return false;
         }
-        return marvel_source_local_datetime_ticks(NULL,&b->disposed_time);
+        return r->hooks->unlink_global_original_messages?true:marvel_source_local_datetime_ticks(NULL,&b->disposed_time);
     }
     MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);
     if(!e)return false;
@@ -288,7 +294,14 @@ static bool unlink(void*u,MarvelStage01DetachedBody*b)
 {
     MarvelSourceHeroRuntime*r=u;
     MarvelStage01CommonRuntimeActor*a=marvel_stage01_common_runtime_actor(&r->product->common,&b->player.c);
-    return body(r,b)&&a&&marvel_stage01_product_common_unlink_actor(r->product,a);
+    if(!body(r,b)||!a)return false;
+    MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);
+    if(!e)return false;
+    if(r->hooks->unlink_global_original_messages){
+       if(e->global_unlink_visits==SIZE_MAX||!r->hooks->unlink_global_original_messages(r->hooks->ctx,b,false))return false;
+       ++e->global_unlink_visits;
+    }
+    return marvel_stage01_product_common_unlink_actor(r->product,a);
 }
 static bool creator(void*u,MarvelStage01DetachedBody*b)
 {MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(u,b);if(!e)return false;e->creator=NULL;return true;}

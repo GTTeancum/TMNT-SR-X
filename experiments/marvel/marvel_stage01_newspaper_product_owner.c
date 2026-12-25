@@ -130,10 +130,21 @@ bool marvel_stage01_newspaper_product_verify_repeat_detached(const MarvelStage01
         for(size_t j=0;j<i;++j)if(o->spawn.members[j].allocation_generation==m->allocation_generation)return false;
         const SceneObject*b=&m->particle->native.obj;
         observed(progress,i,0x22);
-        if(m->spawn_complete||m->pending||m->member_id||b->active||!b->disposed||b->index!=-1||
+        if(m->spawn_complete||m->pending||m->member_id||b->active||!b->disposed||
+           b->index!=(m->spawn_visits?-1:0)||
            m->source_scene||m->spawn_visits!=m->unspawn_visits||m->creator_linked||m->spawn_lifecycle||
            m->creator||m->creator_id||m->flip_set||o->receiver.linked_valid[i]||o->receiver.visibility_valid[i]||
            !m->particle->instances_released||m->particle->native.systemCount)return false;
+        /* Original native shell initialization zeroes the carrier index;
+         * never-added detached members remain 0. Actual sceneRemoveObject
+         * writes -1 for the single withdrawn member. The integer alone
+         * does not establish membership: examine the actual physical list
+         * and source registry independently for all five real allocations. */
+        observed(progress,i,0x23);
+        const Scene*scene=o->spawn.registry->room->scene;
+        const MarvelStage01SourceRegistryRow*registered=NULL;
+        if(!scene||marvel_stage01_source_registry_find_body(o->spawn.registry,b,&registered))return false;
+        for(int k=0;k<scene->objectCount;++k)if(scene->objects[k]==b)return false;
         births+=m->spawn_visits;unspawns+=m->unspawn_visits;
     }
     observed(progress,0xfe,0x21);

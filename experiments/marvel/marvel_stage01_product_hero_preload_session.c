@@ -78,9 +78,9 @@ static size_t ordinal(const MarvelProductHeroPreloadSession*s,const MarvelStage0
 static bool read_global(MarvelProductHeroPreloadSession*s,MarvelCookedBytes k,size_t cap,MarvelCookedBytes*out)
 {
  if(!worker(s)||s->reached_asset_key.data||!k.data||!k.size)return false;
- s->reached_asset_key=k;
+ s->reached_asset_key=k;s->reached_asset_mode=1;
  bool ok=marvel_stage01_product_global_content_read(s->data->content,k,cap,out)&&marvel_stage01_product_global_content_owns(s->data->content,k,*out,s->data->generation);
- s->reached_asset_key=(MarvelCookedBytes){0};return ok;
+ s->reached_asset_key=(MarvelCookedBytes){0};s->reached_asset_mode=0;return ok;
 }
 static bool owns_asset(void*u,MarvelCookedBytes k,MarvelCookedBytes raw,uint64_t gen)
 {MarvelProductHeroPreloadSession*s=u;return live(s)&&gen==s->data->generation&&marvel_stage01_product_global_content_owns(s->data->content,k,raw,gen);}
@@ -179,7 +179,7 @@ static bool metadata_key(MarvelProductHeroPreloadSession*s,MarvelCookedBytes k)
  const MarvelRetainedAnimAsset*a=marvel_retained_anim_read_paged(s->frontend->master,k);
  if(!a)a=marvel_retained_anim_read(s->frontend->master,k);
  if(a&&a->source_generation==s->data->generation&&marvel_product_frontend_anim_owns_metadata_identity(s->frontend,k,a))return true;
- s->reached_asset_key=k;a=marvel_product_frontend_anim_require_paged_metadata(s->frontend,k);s->reached_asset_key=(MarvelCookedBytes){0};
+ s->reached_asset_key=k;s->reached_asset_mode=2;a=marvel_product_frontend_anim_require_paged_metadata(s->frontend,k);s->reached_asset_key=(MarvelCookedBytes){0};s->reached_asset_mode=0;
  return a&&a->source_generation==s->data->generation&&marvel_product_frontend_anim_owns_metadata_identity(s->frontend,k,a);
 }
 static bool prepare_rocket(MarvelProductHeroPreloadSession*);
@@ -255,6 +255,12 @@ static bool next_serial(void*u,uint64_t*out)
  MarvelProductHeroPreloadSession*s=u;
  return live(s)&&s->catalog_only&&s->ops->next_identity&&s->ops->next_identity(s->ops->ctx,out);
 }
+static bool unlink_global(void*u,MarvelStage01DetachedBody*b,bool ctor)
+{
+ MarvelProductHeroPreloadSession*s=u;
+ return s&&s->prepared&&s->catalog_only&&s->ops&&s->ops->unlink_global_original_messages&&
+    s->ops->unlink_global_original_messages(s->ops->ctx,b,ctor);
+}
 static bool prepare_body_owners(MarvelProductHeroPreloadSession*);
 static bool prepare_bridge(MarvelProductHeroPreloadSession*);
 static bool add_hero(void*u,const MarvelProductCharacterRow*r,int32_t n,bool p)
@@ -306,7 +312,7 @@ static bool prepare_rocket(MarvelProductHeroPreloadSession*s)
  /* Genuine original Rocket/Fumes strict small sheets, shared exact master.
   * This is source asset admission before virtual Init, not a Rocket pool. */
  const char*art[]={"Animations\\Players\\Rocket\\Rocket\\Rocket","Animations\\FX\\Fumes\\Fumes"};
- for(size_t i=0;i<2;i++){s->reached_asset_key=bytes(art[i]);const MarvelRetainedAnimAsset*a=marvel_product_frontend_anim_require_strict(s->frontend,s->reached_asset_key,0);s->reached_asset_key=(MarvelCookedBytes){0};if(!a||a->paged||!marvel_retained_anim_owns(s->frontend->master,a))return false;}
+ for(size_t i=0;i<2;i++){s->reached_asset_key=bytes(art[i]);s->reached_asset_mode=3;const MarvelRetainedAnimAsset*a=marvel_product_frontend_anim_require_strict(s->frontend,s->reached_asset_key,0);s->reached_asset_key=(MarvelCookedBytes){0};s->reached_asset_mode=0;if(!a||a->paged||!marvel_retained_anim_owns(s->frontend->master,a))return false;}
  const char*actors[]={"FX\\RocketRacoonRocketAttached","FX\\RocketRacoonRocketDetached"};
  const char*projects[]={"Particles\\RocketRacoonRocketAttached","Particles\\RocketRacoonRocketDetached"};
  MarvelRocketParticleInput in[2]={0};
@@ -339,7 +345,7 @@ static bool prepare_body_owners(MarvelProductHeroPreloadSession*s)
    ok=s->body_rows&&s->runtime_rows&&s->pool_rows;}
  if(ok){s->bodies=(MarvelStage01NativeBodyOwner){.allocations=s->body_rows,.capacity=cap,.allocation_serial=serial,.diagnostic_progress=progress?progress+2:NULL,.serial_ctx=s,.next_allocation_serial=catalog_only?next_serial:NULL};
    s->runtime_hooks=(MarvelSourceHeroRuntimeHooks){.ctx=s,.read_pool_count=pool_count,.read_precontext_difficulty=difficulty,.guid_exists_elsewhere=guid_peer,.fault=body_fault,
-       .exact_subclass={.ctx=s,.add_original_rocket_pool=rocket_add,.owns_original_rocket_pool=rocket_owns,.read_original_renderer_size=renderer_size}};
+       .unlink_global_original_messages=catalog_only?unlink_global:NULL,.exact_subclass={.ctx=s,.add_original_rocket_pool=rocket_add,.owns_original_rocket_pool=rocket_owns,.read_original_renderer_size=renderer_size}};
    ok=(catalog_only?marvel_source_hero_runtime_prepare_catalog(&s->runtime,c,&s->bodies,&d->catalog,s,owns_catalog,&s->runtime_hooks,s->runtime_rows,cap,serial):
       marvel_source_hero_runtime_prepare(&s->runtime,c,&s->bodies,NULL,&d->players,&s->runtime_hooks,s->runtime_rows,cap,serial))&&
       marvel_source_hero_pool_prepare(&s->pools,&s->runtime,&s->assets,s->template_rows,15,s->pool_rows,cap,s,thread)&&
@@ -363,7 +369,7 @@ static bool prepare_session(MarvelProductHeroPreloadSession*s,const MarvelProduc
     c->class_only||c->room||c->active||
     (!catalog_only&&(!c->pre_context||c->common.capacity<cap))||
     (catalog_only&&(!o->worker_common_hooks||!o->worker_common_hooks->read_precontext_engine_flags||
-        !o->worker_common_hooks->read_collision_invalidation||!o->worker_common_hooks->set_collision_invalidation||!o->prepare_reached_common||!o->prepare_reached_body_resources||!o->next_identity))||
+        !o->worker_common_hooks->read_collision_invalidation||!o->worker_common_hooks->set_collision_invalidation||!o->prepare_reached_common||!o->prepare_reached_body_resources||!o->unlink_global_original_messages||!o->next_identity))||
     !o->owns_actual_character_worker||!o->read_original_difficulty||!o->read_actual_renderer_size||!o->guid_exists_other_global||!o->attach_actual_rocket_owner||!o->fault)return false;
  volatile uint32_t*progress=s->progress;
  /* Actual worker stack must not hold a 27KB whole session compound
@@ -495,4 +501,13 @@ bool marvel_product_hero_preload_owns_reached_asset(const MarvelProductHeroPrelo
  size_t i=s->setup.initialized;return s->content_scope&&s->setup.started&&!s->setup.complete&&i<15&&
     s->setup.rows[i].character&&s->setup.rows[i].character==s->data->catalog.rows[i]&&
     equal_key(k,s->setup.rows[i].character->animator);
+}
+
+bool marvel_product_hero_preload_owns_native_asset_visit(const MarvelProductHeroPreloadSession*s,MarvelCookedBytes k,bool paged)
+{
+ if(!marvel_product_hero_preload_owns_reached_asset(s,k))return false;
+ if(equal_key(k,s->reached_asset_key))return s->reached_asset_mode==(paged?2:3);
+ /* Direct CharacterInfo row original native Animator2dData.Init is
+  * metadata-only; raw read marker does not qualify a native loader. */
+ return paged&&!s->reached_asset_key.data;
 }

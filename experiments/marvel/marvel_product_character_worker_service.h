@@ -17,6 +17,7 @@ typedef struct MarvelProductCharacterWorkerExternal {
     bool (*owns_reached_draw)(void*,const MarvelStage01BodyInput*,const AnimSet*,unsigned,unsigned);
     bool (*owns_admitted_rocket)(void*,const MarvelLooseParticlePoolOwner*,const MarvelParticleFXNative*,const Scene*);
     bool (*prepare_actual_body_resources)(void*);
+ bool (*unlink_global_original_messages)(void*,MarvelStage01DetachedBody*,bool ctor);
     void (*fault)(void*,const char*);
 } MarvelProductCharacterWorkerExternal;
 typedef struct MarvelProductCharacterWorkerService {

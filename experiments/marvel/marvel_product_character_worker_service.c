@@ -64,7 +64,7 @@ static bool own_ordinary_guid(MarvelProductCharacterWorkerService*s,const Marvel
           p->members[j]!=&x->fx->obj||x->input.source_descriptor!=p->resource.input||
           !same_guid(x->input.prefix.id,p->resource.input->prefix.id))return false;
        if(a->identity_ops&&(!x->source_identity_ready||!x->source_allocation||x->source_allocation!=x->input.allocation_generation||
-          !x->disposed_time_recorded||!same_guid(x->authored_guid,x->input.prefix.id)||same_guid(x->constructor_guid,(MarvelCookedGuid){0})))return false;
+          !x->ctor_time_recorded||!x->ctor_disposed_recorded||!x->disposed_time_recorded||!same_guid(x->authored_guid,x->input.prefix.id)||same_guid(x->constructor_guid,(MarvelCookedGuid){0})))return false;
        if(same_guid(x->input.prefix.id,id))*out=true;
     }
     *handled=true;
@@ -179,12 +179,17 @@ static bool body_resources(void*u)
     marvel_attack_fx_runtime_published_attack_owner(s->runtime.pools->ordinary)!=NULL&&
     (!s->external->prepare_actual_body_resources||s->external->prepare_actual_body_resources(s->external->ctx));
 }
+static bool unlink_global(void*u,MarvelStage01DetachedBody*b,bool ctor)
+{
+ MarvelProductCharacterWorkerService*s=u;
+ return live(s)&&s->external->unlink_global_original_messages&&s->external->unlink_global_original_messages(s->external->ctx,b,ctor);
+}
 bool marvel_product_character_worker_service_prepare(MarvelProductCharacterWorkerService*s,const MarvelProductCharacterWorkerExternal*o,
    MarvelProductGlobalServices*g,MarvelProductBootWorkerOwner*w,MarvelStage01NativeBootRuntime*b,MarvelProductContextState*c,
    MarvelProductCollisionFlagOwner*f,MarvelProductLocalNetwork*n,MarvelProductBootRenderer*r,MarvelProductPreloadLeaves*l,
    MarvelOriginalGlobalPoolRuntime*p,MarvelGameInfoHitOwner*h,MarvelFallenHeroPoolOwner*fallen)
 {
- if(!s||s->prepared||!o||!o->lifecycle||!o->fault||!g||!w||!b||!c||!f||!n||!r||!l||!p||
+ if(!s||s->prepared||!o||!o->lifecycle||!o->fault||!o->unlink_global_original_messages||!g||!w||!b||!c||!f||!n||!r||!l||!p||
     p!=f->pools||!h||!fallen||l->ready||w->prepared)return false;
  /* Stable source-native storage for the exact 60 persistent hero bodies,
   * 224 authored Level01 Characters and 100 original Boss instanced
@@ -202,7 +207,7 @@ bool marvel_product_character_worker_service_prepare(MarvelProductCharacterWorke
     .message_context=message_context,.message_game_info=message_game_info,.message_achievement=message_achievement,.fault=actor_fault,
     .read_precontext_engine_flags=pre_flags,.read_collision_invalidation=read_collision,.set_collision_invalidation=set_collision};
  s->ops=(MarvelProductCharacterPreloadRuntimeOps){.ctx=s,.read_original_game_info_difficulty=difficulty,.guid_exists_other_global=guid_peer,
-    .attach_actual_rocket_owner=attach_rocket,.owns_reached_draw=draw,.owns_admitted_rocket=admitted,.prepare_actual_body_resources=body_resources,.fault=fault};
+    .attach_actual_rocket_owner=attach_rocket,.owns_reached_draw=draw,.owns_admitted_rocket=admitted,.prepare_actual_body_resources=body_resources,.unlink_global_original_messages=unlink_global,.fault=fault};
  return marvel_product_character_preload_runtime_prepare(&s->runtime,&s->ops,g,w,r,l,&s->common,&s->hooks,p,&s->session,
     s->common_rows,capacity,s->links,links,hero);
 }

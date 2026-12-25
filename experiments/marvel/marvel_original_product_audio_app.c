@@ -165,20 +165,48 @@ static bool parameter(void*u,const MarvelOriginalAudioSourceParameter*p,float v,
  }
  return a->source.owns_actual_noninitial_parameter&&a->source.owns_actual_noninitial_parameter(a->source.ctx,p,v);
 }
-bool marvel_original_product_audio_app_prepare(MarvelOriginalProductAudioApp*a,MarvelStage01ProductApplicationOwner*app,MarvelProductParisTick*paris,
- MarvelOriginalProductAudio*audio,const MarvelOriginalProductAudioConfig*package,MarvelOriginalProductAudioAppOps source,
- const MarvelStage01NativeBootRuntimeConfig*incoming,MarvelStage01NativeBootRuntimeConfig*out){
+static bool prepare_owner(MarvelOriginalProductAudioApp*a,MarvelStage01ProductApplicationOwner*app,MarvelProductParisTick*paris,
+ MarvelOriginalProductAudio*audio,const MarvelOriginalProductAudioConfig*package,MarvelOriginalProductAudioAppOps source,bool prefix){
  if(!a||a->prepared||!app||!app->prepared||!app->globals||!app->globals->constructed||!app->source||
-    app->source->actual_product_audio!=audio||!audio||audio->prepared||!paris||!package||!incoming||!out||!source.owns_actual_event_class||!source.send_actual_global_audio_message)return false;
- *a=(MarvelOriginalProductAudioApp){.app=app,.globals=app->globals,.paris=paris,.audio=audio,.source=source,.package=*package,.generation=app->generation,.prepared=true};
+    app->source->actual_product_audio!=audio||!audio||audio->prepared||!paris||!package||!source.owns_actual_event_class||!source.send_actual_global_audio_message)return false;
+ *a=(MarvelOriginalProductAudioApp){.app=app,.globals=app->globals,.paris=paris,.audio=audio,.source=source,.package=*package,.generation=app->generation,.prepared=true,.context_prefix_storage=prefix};
  a->physical_source_lock=SDL_CreateMutex();if(!a->physical_source_lock)return fail(a);
  MarvelOriginalProductAudioOps ops={.ctx=a,.owns_actual_boot_epoch=epoch,.owns_actual_audio_class_selection=class_selected,.owns_actual_native_endpoint=native_epoch,
    .owns_actual_manifest=manifest,.reached_menu_request=menu,.reached_cinematic_request=cine,.reached_music_stop=stop_music,.reached_music_replacement=replacement,
    .qualify_music_replacement=qualify_replacement,.send_actual_audio_message=message,.owns_outer_visit=outer,.attempt_actual_root_bus=bus,
    .stop_actual_unreplayed_loop=loops,.owns_actual_scalar_update=update,.update_actual_initial_music_volume=initial_music_volume,.owns_actual_global_parameter=parameter};
- if(!live(a)||!marvel_original_product_audio_prepare(audio,a->globals,a->globals->preload,package,ops)||!marvel_original_product_audio_app_bind_menu(a))return fail(a);
- *out=*incoming;out->audio=&audio->frontend;out->audio_init=&audio->manager;out->logo_order=&audio->logo_order;
- return true;
+ return (live(a)&&marvel_original_product_audio_prepare(audio,a->globals,a->globals->preload,package,ops))||fail(a);
+}
+static bool boot_config(MarvelOriginalProductAudioApp*a,const MarvelStage01NativeBootRuntimeConfig*incoming,MarvelStage01NativeBootRuntimeConfig*out){
+ if(!live(a)||a->boot_config_bound||!incoming||!out||!a->audio->prepared||
+    a->audio->boot||a->app->boot_prepared||!a->app->boot||a->app->boot->prepared||
+    !marvel_original_product_audio_app_bind_menu(a))return false;
+ *out=*incoming;out->audio=&a->audio->frontend;out->audio_init=&a->audio->manager;out->logo_order=&a->audio->logo_order;
+ a->boot_config_bound=true;return true;
+}
+bool marvel_original_product_audio_app_prepare(MarvelOriginalProductAudioApp*a,MarvelStage01ProductApplicationOwner*app,MarvelProductParisTick*paris,
+ MarvelOriginalProductAudio*audio,const MarvelOriginalProductAudioConfig*package,MarvelOriginalProductAudioAppOps source,
+ const MarvelStage01NativeBootRuntimeConfig*incoming,MarvelStage01NativeBootRuntimeConfig*out){
+ if(!incoming||!out)return false;
+ return (prepare_owner(a,app,paris,audio,package,source,false)&&boot_config(a,incoming,out))||fail(a);
+}
+bool marvel_original_product_audio_app_prepare_context_prefix(MarvelOriginalProductAudioApp*a,MarvelStage01ProductApplicationOwner*app,
+ MarvelProductParisTick*paris,MarvelOriginalProductAudio*audio,const MarvelOriginalProductAudioConfig*package,MarvelOriginalProductAudioAppOps source){
+ if(!app||!app->constructor_complete||app->boot_prepared||!app->boot||app->boot->prepared||app->boot->manager.prepared||
+    !app->globals||!app->globals->initialize_renderer_prefix_complete||app->globals->step_live||
+    !marvel_source_global_boot_renderer_prefix_owns(&app->boot->global))return false;
+ return prepare_owner(a,app,paris,audio,package,source,true);
+}
+bool marvel_original_product_audio_app_resume_context_prefix(MarvelOriginalProductAudioApp*a,
+ const MarvelStage01NativeBootRuntimeConfig*incoming,MarvelStage01NativeBootRuntimeConfig*out){
+ if(!live(a)||!a->context_prefix_storage||a->boot_config_bound||a->menu_bound||
+    !a->audio->activated||!a->audio->source_class_selected||!a->globals->initialize_context_prefix_complete||
+    a->globals->context_audio_class!=a->audio->event_class_identity||!a->globals->context_targets||!a->globals->context_tail||
+    !a->globals->receipt[MARVEL_GLOBAL_CONTEXT_MANAGER_INIT]||!a->globals->receipt[MARVEL_GLOBAL_APPLY_DISPLAY_FILTER]||
+    !a->globals->receipt[MARVEL_GLOBAL_DLC_INIT]||
+    atomic_load_explicit(&a->audio->manager.endpoint_ready,memory_order_acquire)||
+    atomic_load_explicit(&a->audio->manager.published_events,memory_order_acquire))return false;
+ return boot_config(a,incoming,out)||fail(a);
 }
 bool marvel_original_product_audio_app_select_class(void*u,uint64_t*out){MarvelOriginalProductAudioApp*a=u;return live(a)&&marvel_original_product_audio_select_class(a->audio,out);}
 bool marvel_original_product_audio_app_owns_class(void*u,uint64_t id){MarvelOriginalProductAudioApp*a=u;return live(a)&&marvel_original_product_audio_owns_class(a->audio,id);}
