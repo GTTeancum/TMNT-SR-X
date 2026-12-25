@@ -39,6 +39,25 @@ bool marvel_stage01_product_room_phase_owns_context(void*ctx,const MarvelStage01
     return current.active_scene==r->scene&&current.room_generation==o->room_generation&&
        o->hooks->owns_original_open_scene(o->hooks->ctx,r);
 }
+bool marvel_stage01_product_room_phase_begin_repeat(MarvelStage01ProductRoomPhaseOwner*o,const MarvelStage01RepeatRegistryOps*ops,
+    MarvelStage01SourceRegistryRow*scratch,size_t cap,void*ctx,bool(*owns)(void*,const MarvelStage01RoomOwner*,unsigned))
+{
+    if(!o||!marvel_stage01_product_room_phase_owns_context(o,o->room)||!o->room->repeated_reset_running||
+       o->room->original_scene_reset_visits!=1||o->reset_visits!=1||o->phase_count!=MARVEL_ROOM_RESET_HUD_POSTRESET+1||
+       !o->reset_registry_generation||o->reset_registry_generation!=o->registry->generation||
+       !o->hooks->repeat_original_layer_base_reset||!o->hooks->verify_repeat_original_layer_base_reset||
+       !ops||!scratch||cap<o->registry->count||!ctx||!owns||!owns(ctx,o->room,2))return false;
+    o->first_phase_count=o->phase_count;o->phase_count=MARVEL_ROOM_RESET_SCENE_FLAGS_AND_CACHE;
+    o->prior_reset_registry_generation=o->reset_registry_generation;
+    o->repeat_scratch=scratch;o->repeat_capacity=cap;o->repeat_ops=ops;o->repeat_ctx=ctx;o->owns_repeat=owns;return true;
+}
+static bool collision_reached(void*u,const Scene*s,uint64_t gen,uint64_t visit)
+{
+    MarvelStage01ProductRoomPhaseOwner*o=u;
+    return o&&marvel_stage01_product_room_phase_owns_context(o,o->room)&&o->room->scene==s&&gen==o->room_generation&&
+       o->phase_count==MARVEL_ROOM_RESET_DAMAGE_DISPLAY_AND_COLLISIONS&&o->damage_reset_current&&
+       visit==o->reset_visits+1&&o->hooks->verify_original_damage_display(o->hooks->ctx,o->room);
+}
 static bool remaining(MarvelStage01ProductRoomPhaseOwner*o,MarvelStage01RoomSourcePhase p)
 {
     return o->hooks->visit_actual_remaining(o->hooks->ctx,o->room,p)&&
@@ -47,7 +66,8 @@ static bool remaining(MarvelStage01ProductRoomPhaseOwner*o,MarvelStage01RoomSour
 bool marvel_stage01_product_room_phase_visit(void*ctx,MarvelStage01RoomOwner*r,MarvelStage01RoomSourcePhase p)
 {
     MarvelStage01ProductRoomPhaseOwner*o=ctx;
-    if(!o||o->phase_count!=(size_t)p||!marvel_stage01_product_room_phase_owns_context(o,r))return fail(o);
+    if(!o||o->phase_count!=(size_t)p||!marvel_stage01_product_room_phase_owns_context(o,r)||
+       (r->repeated_reset_running&&(!o->owns_repeat||!o->owns_repeat(o->repeat_ctx,r,2))))return fail(o);
     Scene*s=r->scene;bool skipped=false;
     switch(p){
     case MARVEL_ROOM_INIT_OPEN_ACTIVE_CONTEXT:
@@ -90,10 +110,20 @@ bool marvel_stage01_product_room_phase_visit(void*ctx,MarvelStage01RoomOwner*r,M
            !o->hooks->reset_source_active_fields(o->hooks->ctx,r))return fail(o);
         break;
     case MARVEL_ROOM_RESET_BIND_ALL_SOURCE_SCENE:
-        if(!o->init_registry_generation||o->registry->generation!=o->init_registry_generation||
+        if(r->repeated_reset_running){
+           if(o->registry->generation!=o->prior_reset_registry_generation||
+              !marvel_stage01_repeat_registry_rebind(&o->repeat_registry,o->registry,o->repeat_scratch,o->repeat_capacity,o->repeat_ops)||
+              !o->repeat_registry.done||o->registry->generation==o->prior_reset_registry_generation)return fail(o);
+        }else if(!o->init_registry_generation||o->registry->generation!=o->init_registry_generation||
            !marvel_stage01_source_registry_rebuild_authored(o->registry)||o->registry->count!=417||
            o->registry->generation==o->init_registry_generation)return fail(o);
         o->reset_registry_generation=o->registry->generation;
+        break;
+    case MARVEL_ROOM_RESET_GO_LAYER_BASE_AND_REMOVE_TRANSIENTS:
+        if(r->repeated_reset_running){
+           if(!o->hooks->repeat_original_layer_base_reset(o->hooks->ctx,r)||
+              !o->hooks->verify_repeat_original_layer_base_reset(o->hooks->ctx,r))return fail(o);
+        }else if(!remaining(o,p))return fail(o);
         break;
     case MARVEL_ROOM_RESET_DAMAGE_DISPLAY_AND_COLLISIONS:
         /* Full original CollisionManager.Reset after actual DamageDisplay
@@ -101,11 +131,13 @@ bool marvel_stage01_product_room_phase_visit(void*ctx,MarvelStage01RoomOwner*r,M
          * (noneditor), not merely clearing attack/defender lists. */
         if(!o->collision||o->collision->room!=r||o->collision->common!=o->common||
            !o->hooks->reset_original_damage_display(o->hooks->ctx,r)||
-           !o->hooks->verify_original_damage_display(o->hooks->ctx,r)||
-           !marvel_stage01_product_collision_reset(o->collision))return fail(o);
+           !o->hooks->verify_original_damage_display(o->hooks->ctx,r))return fail(o);
+        o->damage_reset_current=true;
+        if(!marvel_stage01_product_collision_reset_visit(o->collision,o,collision_reached))return fail(o);
+        o->damage_reset_current=false;
         break;
     default:if(!remaining(o,p))return fail(o);break;
     }
-    ++o->phase_count;
+    ++o->phase_count;if(p==MARVEL_ROOM_RESET_HUD_POSTRESET)++o->reset_visits;
     return marvel_stage01_product_room_phase_owns_context(o,r)||fail(o);
 }

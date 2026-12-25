@@ -17,6 +17,9 @@ typedef struct MarvelStage01ProductCameraOwner {
     const LvlObject *row;
     MarvelSceneIdentity member;
     size_t emitted,starting_permission_visits;
+    uint64_t reset_registry_generation;
+    void*repeat_ctx;
+    bool(*owns_repeat)(void*,const MarvelStage01RoomOwner*,unsigned);
     bool prepared,initialized,reset_entered,reset_complete,failed;
 } MarvelStage01ProductCameraOwner;
 bool marvel_stage01_product_camera_qualify_shell(const MarvelStage01RoomOwner*,const MarvelStage01ActorJoin*,const MarvelStage01TypedActor*,const SceneObject*);
@@ -25,6 +28,7 @@ bool marvel_stage01_product_camera_prepare(MarvelStage01ProductCameraOwner*,Marv
 bool marvel_stage01_product_camera_init(MarvelStage01ProductCameraOwner*,SceneObject*,MarvelSceneIdentity);
 /* RoomOps.reset_original_camera reached from actual native CameraObject
  * product Reset callback, with productResetRunning already true. */
+bool marvel_stage01_product_camera_begin_repeat(MarvelStage01ProductCameraOwner*,void*,bool(*)(void*,const MarvelStage01RoomOwner*,unsigned));
 bool marvel_stage01_product_camera_reset(void*,MarvelStage01RoomOwner*,CameraObject*);
 bool marvel_stage01_product_camera_verify(const MarvelStage01ProductCameraOwner*,bool reset_ready);
 /* Initial source camera state reader for actual source Hero Reset / target

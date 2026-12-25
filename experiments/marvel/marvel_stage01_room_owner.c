@@ -232,6 +232,7 @@ static bool intro_marker_member(MarvelStage01RoomOwner *p)
         marvel_stage01_native_cutscene_node_member(p->marker,p->scene,
                                                   &p->identities,p->marker_id);
 }
+static bool all_live(MarvelStage01RoomOwner *);
 static bool publish_live(void *opaque,const void *level,const struct Scene *scene,
                          const void *bytes,size_t extent)
 {
@@ -244,7 +245,13 @@ static bool publish_live(void *opaque,const void *level,const struct Scene *scen
         !cameraObjectProductResetReady(p->camera,p->scene) ||
         !p->intro || cutscenePlayerAuthoredFailed(p->intro) ||
         p->intro->authoredResolveCount!=1 || p->intro->authoredResetCount!=1 ||
-        !p->ops->publish_original_room(p->ops->ctx,p))
+        p->original_scene_reset_visits!=1 || p->repeated_reset_running ||
+        !p->ops->publish_original_room(p->ops->ctx,p) ||
+        p->phase!=MARVEL_STAGE01_ROOM_READY || p->original_scene_reset_visits!=2 || p->repeated_reset_running ||
+        !source_active(p) || !all_live(p) || !intro_marker_member(p) ||
+        !cameraObjectProductResetReady(p->camera,p->scene) || p->camera->productResetCount!=2 ||
+        cutscenePlayerAuthoredFailed(p->intro) || p->intro->authoredResetCount!=2 ||
+        !p->ops->verify_original_cinematics(p->ops->ctx,p,true))
         return reject(p);
     p->phase=MARVEL_STAGE01_ROOM_PUBLISHED;
     return true;
@@ -853,7 +860,7 @@ static bool publish_adopted(void *opaque,const void *native_level,const Scene *s
                             const void *actual,size_t size)
 {
     MarvelStage01RoomOwner *p=opaque;
-    if (!p || p->original_scene_reset_visits!=2 || p->repeated_reset_running || !marvel_product_level_publish(&p->launch,native_level,scene,actual,size))
+    if (!p || p->original_scene_reset_visits!=1 || p->repeated_reset_running || !marvel_product_level_publish(&p->launch,native_level,scene,actual,size))
         return reject(p);
     return p->phase==MARVEL_STAGE01_ROOM_PUBLISHED;
 }

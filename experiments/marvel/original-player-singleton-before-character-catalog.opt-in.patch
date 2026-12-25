@@ -1,14 +1,74 @@
-diff -ruN a/experiments/marvel/marvel_stage01_product_global_data.c b/experiments/marvel/marvel_stage01_product_global_data.c
---- a/experiments/marvel/marvel_stage01_product_global_data.c	2026-12-23 23:27:52.013095252 -0500
-+++ b/experiments/marvel/marvel_stage01_product_global_data.c	2026-12-23 23:27:52.044584334 -0500
-@@ -175,7 +175,14 @@
-     if(!FindClose(h)||!ok||err!=ERROR_NO_MORE_FILES||d->character_count!=15)return fail(d);
+--- a/experiments/marvel/marvel_stage01_source_players.h
++++ b/experiments/marvel/marvel_stage01_source_players.h
+@@ -77,4 +77,9 @@
+     bool (*owns_class_scope)(const void *,uint64_t);
+ } MarvelSourcePlayerManager;
++/* Actual MenuContext.ResetController GetSingleton before original
++ * CharacterManager worker. Separate native constructor from catalog join. */
++bool marvel_source_players_construct_empty(MarvelSourcePlayerManager*,uint64_t,uint64_t*,const MarvelSourcePlayerOps*);
++bool marvel_source_players_attach_catalog(MarvelSourcePlayerManager*,const MarvelSourceCharacterCatalog*);
++bool marvel_source_players_owns_constructor(const MarvelSourcePlayerManager*,uint64_t,bool require_empty);
+ bool marvel_source_players_init(MarvelSourcePlayerManager *,uint64_t manager,uint64_t *durable_serial,
+     const MarvelSourceCharacterCatalog *,const MarvelSourcePlayerOps *);
+--- a/experiments/marvel/marvel_stage01_source_players.c
++++ b/experiments/marvel/marvel_stage01_source_players.c
+@@ -107,13 +107,31 @@
+     return false;
+ }
+-bool marvel_source_players_init(MarvelSourcePlayerManager *m,uint64_t manager,uint64_t *serial,
+-    const MarvelSourceCharacterCatalog *c,const MarvelSourcePlayerOps *ops)
+-{
+-    if(!m||m->id||!manager||!serial||!c||!c->sealed||c->failed||!ops||!ops->owns_catalog||
+-        !ops->owns_catalog(ops->ctx,c)||!ops->owns_join||!ops->player_added_message||!ops->read_settings||
+-        !ops->read_game_mode||!ops->read_rank_rewards||!ops->energy_bar_filled||!ops->write_player_packet10)return false;
+-    *m=(MarvelSourcePlayerManager){.id=manager,.serial=serial,.catalog=c,.ops=ops};
++bool marvel_source_players_construct_empty(MarvelSourcePlayerManager*m,uint64_t manager,uint64_t*serial,const MarvelSourcePlayerOps*ops)
++{
++    if(!m||m->id||m->failed||!manager||!serial||!ops||!ops->owns_catalog||!ops->owns_join||!ops->player_added_message||
++       !ops->read_settings||!ops->read_game_mode||!ops->read_rank_rewards||!ops->energy_bar_filled||!ops->write_player_packet10)return false;
++    /* Actual ctor: original _playerInfo and _playerNetSync empty; delayRequestSave=3. */
++    *m=(MarvelSourcePlayerManager){.id=manager,.serial=serial,.ops=ops,.class_delay_request_save=3.f};
+     m->selected=(MarvelStage01SelectedTemplateOwner){m,spawn_view,roster_shape,roster_slot,roster_char,default_template,template_identity,retains};
+     m->characters=(MarvelStage01CharacterInfoOwner){m,loaded,selected};return true;
++}
++bool marvel_source_players_owns_constructor(const MarvelSourcePlayerManager*m,uint64_t identity,bool empty)
++{
++    if(!m||!identity||m->id!=identity||m->failed||m->class_empty_only||!m->serial||!m->ops||
++       (m->catalog&&!catalog_current(m)))return false;
++    if(!empty)return true;
++    if(m->count||m->last_join||m->class_net_sync_count||m->class_delay_request_save!=3.f)return false;
++    for(unsigned i=0;i<MARVEL_SOURCE_MAX_PLAYERS;++i)if(m->rows[i].live||m->rows[i].id||m->rows[i].controller||m->rows[i].save)return false;
++    return true;
++}
++bool marvel_source_players_attach_catalog(MarvelSourcePlayerManager*m,const MarvelSourceCharacterCatalog*c)
++{
++    if(!m||!marvel_source_players_owns_constructor(m,m->id,true)||m->catalog||!c||!c->sealed||c->failed||!m->ops->owns_catalog(m->ops->ctx,c))return false;
++    m->catalog=c;return catalog_current(m);
++}
++bool marvel_source_players_init(MarvelSourcePlayerManager*m,uint64_t manager,uint64_t*serial,const MarvelSourceCharacterCatalog*c,const MarvelSourcePlayerOps*ops)
++{
++    if(!c||!c->sealed||c->failed||!ops||!ops->owns_catalog||!ops->owns_catalog(ops->ctx,c))return false;
++    return marvel_source_players_construct_empty(m,manager,serial,ops)&&marvel_source_players_attach_catalog(m,c);
+ }
+ bool marvel_source_players_init_class_empty(MarvelSourcePlayerManager*m,uint64_t manager,uint64_t*serial,
+--- a/experiments/marvel/marvel_stage01_product_global_data.h
++++ b/experiments/marvel/marvel_stage01_product_global_data.h
+@@ -89,5 +89,5 @@
+     MarvelSourcePlayerManager players;
+     MarvelSourcePlayerOps player_ops;
+-    bool prepared,failed,input_loaded,settings_ready,stage_loaded,characters_loaded,players_ready,save_requested,save_ready,inventory_complete;
++    bool prepared,failed,input_loaded,settings_ready,stage_loaded,characters_loaded,players_constructed,players_ready,save_requested,save_ready,inventory_complete;
+ } MarvelStage01ProductGlobalData;
+ /* Exact retained original Engine/Game source from actual global cache.
+--- a/experiments/marvel/marvel_stage01_product_global_data.c
++++ b/experiments/marvel/marvel_stage01_product_global_data.c
+@@ -168,5 +168,12 @@
      d->inventory_complete=true;
      if(!marvel_source_character_catalog_load(&d->catalog,d->character_manager,d->generation,d->ordered,d->character_count,folder,d))return fail(d);
 -    d->characters_loaded=true;return true;
 +    d->characters_loaded=true;
-+    /* Existing actual early MenuContext.ResetController singleton keeps its
-+     * identity; attach only the newly reached canonical source catalog. */
++    /* Original earlier MenuContext.ResetController singleton remains the
++     * same native owner. Attach only actual newly loaded canonical catalog. */
 +    if(d->players_constructed){
 +        if(d->players_ready||!marvel_source_players_attach_catalog(&d->players,&d->catalog))return fail(d);
 +        d->players_ready=true;
@@ -16,9 +76,7 @@ diff -ruN a/experiments/marvel/marvel_stage01_product_global_data.c b/experiment
 +    return true;
  }
  bool marvel_stage01_product_global_owns_catalog(void*u,const MarvelSourceCharacterCatalog*c){
-     MarvelStage01ProductGlobalData*d=u;
-@@ -253,11 +260,17 @@
-     return d->ops->resolve_template_identity(d->ops->ctx,c,k,beyond,out)&&*out;
+@@ -246,9 +253,15 @@
  }
  bool marvel_stage01_product_global_players_prepare(MarvelStage01ProductGlobalData*d,uint64_t actual){
 -    if(!live(d)||d->players_ready||!actual||!d->characters_loaded)return fail(d);
@@ -37,24 +95,9 @@ diff -ruN a/experiments/marvel/marvel_stage01_product_global_data.c b/experiment
 +    return true;
  }
  bool marvel_stage01_product_global_ready(const MarvelStage01ProductGlobalData*d){
-     return live(d)&&d->menu_source.data&&d->input_loaded&&d->settings_ready&&d->stage_loaded&&d->characters_loaded&&
-diff -ruN a/experiments/marvel/marvel_stage01_product_global_data.h b/experiments/marvel/marvel_stage01_product_global_data.h
---- a/experiments/marvel/marvel_stage01_product_global_data.h	2026-12-23 23:27:52.013126027 -0500
-+++ b/experiments/marvel/marvel_stage01_product_global_data.h	2026-12-23 23:27:52.044454502 -0500
-@@ -93,7 +93,7 @@
-     MarvelSourceInputRegistryOps input_ops;
-     MarvelSourcePlayerManager players;
-     MarvelSourcePlayerOps player_ops;
--    bool prepared,failed,input_loaded,settings_ready,stage_loaded,characters_loaded,players_ready,save_requested,save_ready,inventory_complete;
-+    bool prepared,failed,input_loaded,settings_ready,stage_loaded,characters_loaded,players_constructed,players_ready,save_requested,save_ready,inventory_complete;
- } MarvelStage01ProductGlobalData;
- /* Exact retained original Engine/Game source from actual global cache.
-  * Menu source is separately admitted at the actual original MenuSettings
-diff -ruN a/experiments/marvel/marvel_stage01_product_global_services.c b/experiments/marvel/marvel_stage01_product_global_services.c
---- a/experiments/marvel/marvel_stage01_product_global_services.c	2026-12-23 23:27:52.017421149 -0500
-+++ b/experiments/marvel/marvel_stage01_product_global_services.c	2026-12-23 23:27:52.044668117 -0500
-@@ -70,11 +70,11 @@
- }
+--- a/experiments/marvel/marvel_stage01_product_global_services.c
++++ b/experiments/marvel/marvel_stage01_product_global_services.c
+@@ -71,9 +71,9 @@
  bool marvel_product_global_services_player_singleton(MarvelProductGlobalServices*s)
  {
 -    if(!live(s)||!s->constructed||!s->data->characters_loaded||
@@ -68,66 +111,3 @@ diff -ruN a/experiments/marvel/marvel_stage01_product_global_services.c b/experi
 +        s->data->players_ready==s->data->characters_loaded;
      if(!marvel_product_global_services_identity_end(s))ok=false;return ok||fail(s);
  }
- static bool settings(void*u,MarvelCookedBytes e,MarvelCookedBytes g,uint64_t gen){
-diff -ruN a/experiments/marvel/marvel_stage01_source_players.c b/experiments/marvel/marvel_stage01_source_players.c
---- a/experiments/marvel/marvel_stage01_source_players.c	2026-12-23 23:27:52.009920702 -0500
-+++ b/experiments/marvel/marvel_stage01_source_players.c	2026-12-23 23:27:52.044402715 -0500
-@@ -106,16 +106,37 @@
-     for(unsigned i=0;i<p->hero_limit;++i)if(p->heroes[i].id==hero)return marvel_source_player_character(m,p,i)==c;
-     return false;
- }
--bool marvel_source_players_init(MarvelSourcePlayerManager *m,uint64_t manager,uint64_t *serial,
--    const MarvelSourceCharacterCatalog *c,const MarvelSourcePlayerOps *ops)
-+bool marvel_source_players_construct_empty(MarvelSourcePlayerManager*m,uint64_t manager,uint64_t*serial,const MarvelSourcePlayerOps*ops)
- {
--    if(!m||m->id||!manager||!serial||!c||!c->sealed||c->failed||!ops||!ops->owns_catalog||
--        !ops->owns_catalog(ops->ctx,c)||!ops->owns_join||!ops->player_added_message||!ops->read_settings||
--        !ops->read_game_mode||!ops->read_rank_rewards||!ops->energy_bar_filled||!ops->write_player_packet10)return false;
--    *m=(MarvelSourcePlayerManager){.id=manager,.serial=serial,.catalog=c,.ops=ops};
-+    if(!m||m->id||m->failed||!manager||!serial||!ops||!ops->owns_catalog||!ops->owns_join||!ops->player_added_message||
-+       !ops->read_settings||!ops->read_game_mode||!ops->read_rank_rewards||!ops->energy_bar_filled||!ops->write_player_packet10)return false;
-+    /* Original PlayerManager ctor: actual _playerInfo list and _playerNetSync
-+     * dictionary empty, delayRequestSave=3; no source CharacterManager read.
-+     * Retain actual manager identity and same callback objects throughout. */
-+    *m=(MarvelSourcePlayerManager){.id=manager,.serial=serial,.ops=ops,.class_delay_request_save=3.f};
-     m->selected=(MarvelStage01SelectedTemplateOwner){m,spawn_view,roster_shape,roster_slot,roster_char,default_template,template_identity,retains};
-     m->characters=(MarvelStage01CharacterInfoOwner){m,loaded,selected};return true;
- }
-+bool marvel_source_players_owns_constructor(const MarvelSourcePlayerManager*m,uint64_t identity,bool empty)
-+{
-+    if(!m||!identity||m->id!=identity||m->failed||m->class_empty_only||!m->serial||!m->ops||
-+       (m->catalog&&!catalog_current(m)))return false;
-+    if(!empty)return true;
-+    if(m->count||m->last_join||m->class_net_sync_count||m->class_delay_request_save!=3.f)return false;
-+    for(unsigned i=0;i<MARVEL_SOURCE_MAX_PLAYERS;++i)if(m->rows[i].live||m->rows[i].id||m->rows[i].controller||m->rows[i].save)return false;
-+    return true;
-+}
-+bool marvel_source_players_attach_catalog(MarvelSourcePlayerManager*m,const MarvelSourceCharacterCatalog*c)
-+{
-+    if(!m||!marvel_source_players_owns_constructor(m,m->id,true)||m->catalog||!c||!c->sealed||c->failed||
-+       !m->ops->owns_catalog(m->ops->ctx,c))return false;
-+    m->catalog=c;return catalog_current(m);
-+}
-+bool marvel_source_players_init(MarvelSourcePlayerManager*m,uint64_t manager,uint64_t*serial,const MarvelSourceCharacterCatalog*c,const MarvelSourcePlayerOps*ops)
-+{
-+    if(!c||!c->sealed||c->failed||!ops||!ops->owns_catalog||!ops->owns_catalog(ops->ctx,c))return false;
-+    return marvel_source_players_construct_empty(m,manager,serial,ops)&&marvel_source_players_attach_catalog(m,c);
-+}
- bool marvel_source_players_init_class_empty(MarvelSourcePlayerManager*m,uint64_t manager,uint64_t*serial,
-     const MarvelSourceCharacterCatalog*c,const MarvelSourcePlayerOps*ops,uint64_t scope,
-     const void*scope_owner,bool(*owns_scope)(const void*,uint64_t))
-diff -ruN a/experiments/marvel/marvel_stage01_source_players.h b/experiments/marvel/marvel_stage01_source_players.h
---- a/experiments/marvel/marvel_stage01_source_players.h	2026-12-23 23:27:52.009957687 -0500
-+++ b/experiments/marvel/marvel_stage01_source_players.h	2026-12-23 23:27:52.044262407 -0500
-@@ -76,6 +76,11 @@
-     const void *class_scope_owner;
-     bool (*owns_class_scope)(const void *,uint64_t);
- } MarvelSourcePlayerManager;
-+/* Actual source MenuContext.ResetController reaches this singleton before
-+ * CharacterManager preload. No catalog read, no participant, no selection. */
-+bool marvel_source_players_construct_empty(MarvelSourcePlayerManager*,uint64_t,uint64_t*,const MarvelSourcePlayerOps*);
-+bool marvel_source_players_attach_catalog(MarvelSourcePlayerManager*,const MarvelSourceCharacterCatalog*);
-+bool marvel_source_players_owns_constructor(const MarvelSourcePlayerManager*,uint64_t,bool require_empty);
- bool marvel_source_players_init(MarvelSourcePlayerManager *,uint64_t manager,uint64_t *durable_serial,
-     const MarvelSourceCharacterCatalog *,const MarvelSourcePlayerOps *);
- bool marvel_source_players_init_class_empty(MarvelSourcePlayerManager *,uint64_t manager,uint64_t *serial,

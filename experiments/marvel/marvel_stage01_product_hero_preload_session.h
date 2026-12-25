@@ -21,6 +21,12 @@ typedef struct MarvelProductHeroPreloadOps {
  bool (*owns_reached_draw)(void*,const MarvelStage01BodyInput*,const AnimSet*,unsigned,unsigned);
  bool (*owns_admitted_rocket)(void*,const MarvelLooseParticlePoolOwner*,const MarvelParticleFXNative*,const Scene*);
  void (*fault)(void*,const char*);
+ /* For normal actual catalog-only worker: metadata source does not need
+  * AttackList, CommonRuntime, GrabMenu or actor pools. At first real
+  * PreloadActors.AddPool authenticate reached global Load/Init and
+  * prepare actual common owner. Never wait on an invented worker order. */
+ const MarvelProductCommonHooks *worker_common_hooks;
+ bool (*prepare_reached_common)(void*,MarvelStage01ProductCommonOwner*);
 } MarvelProductHeroPreloadOps;
 typedef struct MarvelNativeHeroSourceID {
  const MarvelCookedRoleField *typed;
@@ -72,7 +78,7 @@ typedef struct MarvelProductHeroPreloadSession {
  MarvelNativeHeroCharacterRecord records[MARVEL_SOURCE_HERO_PRELOAD_CLASSES];
  MarvelNativeHeroTemplateRecord templates[MARVEL_SOURCE_HERO_PRELOAD_CLASSES];
  size_t capacity;uint64_t *serial;
- bool prepared,running,finished,failed,content_scope,old_global,catalog_only,player_manager_attached,binding_player_manager;
+ bool prepared,running,finished,failed,content_scope,old_global,catalog_only,player_manager_attached,binding_player_manager,body_owners_ready;
  volatile uint32_t *progress; /* optional stage/class/allocation/source-native substep */
  MarvelProductHeroPreloadReceipt receipt;
 } MarvelProductHeroPreloadSession;
@@ -97,3 +103,4 @@ bool marvel_product_hero_preload_run(MarvelProductHeroPreloadSession*,MarvelProd
 bool marvel_product_hero_preload_finish_actual_setup(MarvelProductHeroPreloadSession*,MarvelProductHeroPreloadReceipt*);
 bool marvel_product_hero_preload_still_live(MarvelProductHeroPreloadSession*,MarvelProductHeroPreloadReceipt*);
 #endif
+

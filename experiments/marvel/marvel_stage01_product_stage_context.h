@@ -62,7 +62,7 @@ typedef struct MarvelStage01ProductStageContextOwner {
     MarvelStage01ProductFocusRef*focus_rows;size_t focus_capacity,focus_count;
     MarvelStage01Id context,ticket;
     size_t stage_steps,entrances,regain_visits,post_regain_visits;
-    bool prepared,entering,room_attached,scene_init_done,focus_in_progress,focused,mounted,failed;
+    bool prepared,entering,room_attached,scene_init_done,repeat_in_progress,focus_in_progress,focused,mounted,failed;
 } MarvelStage01ProductStageContextOwner;
 /* Prepare once for actual retained normal source Story. Set
  * StoryOps.product_stage to &owner.ops before global_prepare_story. */
@@ -77,5 +77,6 @@ bool marvel_stage01_product_stage_reached_entry(MarvelStage01ProductStageContext
 bool marvel_stage01_product_stage_attach_room(MarvelStage01ProductStageContextOwner*,MarvelStage01RoomOwner*);
 /* After complete actual source Scene.Init/Reset and actor visits, before
  * the native RoomOwner publishes the room or first source frame. */
+bool marvel_stage01_product_stage_owns_repeat(void*,const MarvelStage01RoomOwner*,unsigned);
 bool marvel_stage01_product_stage_finish_scene(MarvelStage01ProductStageContextOwner*,MarvelStage01RoomOwner*);
 #endif

@@ -20,6 +20,11 @@ typedef struct MarvelProductCommonHooks {
      * No class diagnostic, current Context/Scene null authentically. */
     bool (*owns_precontext_globals)(void*,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
     bool (*owns_precontext_worker)(void*);
+    /* Original global CharacterManager worker can overlap an actual
+     * Logo/Opening/MainMenu frontend Context. ActiveScene must be null;
+     * independent real current frontend registry must own this nonzero
+     * context. Never translate an active frontend Context to null. */
+    bool (*owns_precontext_frontend)(void*,uint64_t actual_context);
     /* Exact source custom/string handler already associated with actual
      * source class and animation event registry. No generic stock message.
      * Source character classes share the common registration below; only
@@ -129,6 +134,7 @@ bool marvel_stage01_product_common_pool_end(MarvelStage01ProductCommonOwner *,Ma
 bool marvel_stage01_product_common_disable_anim_messages(MarvelStage01ProductCommonOwner *,Scene *,bool);
 bool marvel_stage01_product_common_read_active(void *,MarvelStage01Id *);
 bool marvel_stage01_product_common_read_context(void *,MarvelCommonContext *);
+bool marvel_stage01_product_common_precontext_engine_flags(const MarvelStage01ProductCommonOwner*,MarvelProductEngineFlags*);
 bool marvel_stage01_product_common_owns_globals(void *,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
 /* Original Link/UnlinkAll from a concrete non-Character object's
  * source lifecycle with real current scene membership. Repeated source
@@ -148,3 +154,4 @@ bool marvel_stage01_product_common_unlink_actor(MarvelStage01ProductCommonOwner 
  * other common class channels dispatch reverse actual link order. */
 bool marvel_stage01_product_common_send(MarvelStage01ProductCommonOwner *,SceneObject *,int32_t,const void *);
 #endif
+

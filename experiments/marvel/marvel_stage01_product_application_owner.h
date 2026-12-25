@@ -4,6 +4,7 @@
 #include "marvel_stage01_product_global_services.h"
 #include "marvel_stage01_product_stage_frame.h"
 #include "marvel_stage01_source_story_frontend.h"
+#include "marvel_stage01_source_frontend_flow.h"
 /* Real backend registration seam for outer original Paris.Tick. Native
  * BootRuntime/GlobalServices are the actual same process; after the real
  * Main fade completion it hands off the same native current Context.
@@ -22,6 +23,8 @@ typedef struct MarvelStage01ProductApplicationSourceOps {
        and tail owner. At reached source current context dispatch call
        ...dispatch_current below; do not tick a second time. */
     bool(*tick_postboot_manager)(void*,MarvelNYNativeContextOwner*,uint64_t,float);
+    /* Same actual MainMenu source Flow initialized inside boot Reset. */
+    MarvelFrontendFlow *actual_main_flow;
     /* Bind actual original local platform and source extras BEFORE the
        source global ctor leaves; construct once. The actual AudioInit
        owner/catalog is available only AFTER source global construction. */

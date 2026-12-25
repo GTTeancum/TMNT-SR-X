@@ -13,7 +13,7 @@
 typedef struct MarvelSourceHeroRuntime MarvelSourceHeroRuntime;
 typedef struct MarvelSourceHeroRuntimeEntry {
     MarvelStage01DetachedBody *body;
-    uint64_t allocation,member;
+    uint64_t allocation,member,repeat_scene_sets,unspawn_visits;
     MarvelCookedGuid source_guid;
     MarvelSourceHero *health_source;
     const MarvelStage01FixedHealth *health_stat;
@@ -111,6 +111,14 @@ struct MarvelSourceHeroRuntime {
     MarvelSourceHeroRuntimeEntry *entries;size_t capacity;
     bool prepared,failed;
 };
+/* Actual repeat Registry.ClearAll then same source Scene setter.
+ * Outer source repeat registry appends the actual same logical GUID row. */
+bool marvel_source_hero_runtime_rebind_current(MarvelSourceHeroRuntime*,const MarvelStage01SourceRegistryRow*);
+/* Actual original GameObject2d.Unspawn + native source layer RemoveAt.
+ * Same persistent physical pool allocation; optional actual participant
+ * mapping removal only for independently observed bound actor. */
+bool marvel_source_hero_runtime_unspawn_for_repeat(MarvelSourceHeroRuntime*,SceneObject*,void*,
+ bool(*retire_actual_participant_member)(void*,MarvelStage01RoomOwner*,const MarvelSceneBinding*));
 bool marvel_source_hero_runtime_bind_product_room(MarvelSourceHeroRuntime*,MarvelStage01SourceRegistry*);
 bool marvel_source_hero_runtime_prepare(MarvelSourceHeroRuntime *,MarvelStage01ProductCommonOwner *,
     MarvelStage01NativeBodyOwner *,MarvelStage01SourceRegistry *,MarvelSourcePlayerManager *,
@@ -136,3 +144,4 @@ bool marvel_source_hero_runtime_bind_damage_counter(MarvelSourceHeroRuntime *,Ma
 bool marvel_source_hero_runtime_guid_exists(void *,MarvelCookedGuid,bool *);
 MarvelSourceHeroRuntimeEntry *marvel_source_hero_runtime_entry(MarvelSourceHeroRuntime *,MarvelStage01DetachedBody *);
 #endif
+

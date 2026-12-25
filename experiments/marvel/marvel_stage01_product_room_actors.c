@@ -250,6 +250,8 @@ bool marvel_stage01_product_room_actor_verify_visit(void*u,MarvelStage01RoomOwne
         o->visibility[i]=true;++o->visibility_count;return true;
     }
     if(!verify_physical(o,j,a,b,v))return fail(o);
+    if(v==MARVEL_SOURCE_ACTOR_RESET&&a->type==MARVEL_COOKED_STAGE_BEATEMUP_CAMERA&&r->repeated_reset_running&&
+       !marvel_stage01_product_camera_runtime_rebind_targets(o->camera))return fail(o);
     if(v==MARVEL_SOURCE_ACTOR_INIT){if(o->init[i])return fail(o);o->init[i]=true;++o->init_count;}
     else if(v==MARVEL_SOURCE_ACTOR_RESET){
         if(!o->init[i]||o->reset[i])return fail(o);

@@ -6,6 +6,19 @@
 #include "marvel_stage01_product_actor_frame_router.h"
 #include "marvel_stage01_logical_invalidation_owner.h"
 typedef struct MarvelStage01ProductRoomSession MarvelStage01ProductRoomSession;
+typedef struct MarvelStage01ProductRepeatResetReceipt MarvelStage01ProductRepeatResetReceipt;
+typedef struct MarvelStage01ProductRoomRepeatSource {
+    void*ctx;
+    bool(*owns_outer_stage_reset)(void*,const MarvelStage01RoomOwner*,unsigned);
+    bool(*owns_layer_base_reset)(void*,const MarvelStage01RoomOwner*);
+    bool(*read_saveable)(void*,const MarvelStage01RoomOwner*,const MarvelStage01SourceRegistryRow*,bool*);
+    bool(*unspawn_pooled)(void*,MarvelStage01RoomOwner*,const MarvelStage01SourceRegistryRow*);
+    bool(*uninit_nonpooled)(void*,MarvelStage01RoomOwner*,const MarvelStage01SourceRegistryRow*);
+    bool(*finish_transient_removal)(void*,MarvelStage01RoomOwner*);
+    bool(*read_overlay_visits)(void*,const MarvelStage01RoomOwner*,uint64_t,size_t*,size_t*,size_t*);
+    const MarvelStage01RepeatRegistryOps *registry_ops;
+    MarvelStage01SourceRegistryRow *registry_scratch;size_t registry_capacity;
+} MarvelStage01ProductRoomRepeatSource;
 typedef struct MarvelStage01ProductRoomSessionServices {
     void*ctx;
     /* Actual selected source Scene instance identity, not Active store. */
@@ -41,6 +54,9 @@ struct MarvelStage01ProductRoomSession {
     const MarvelStage01OriginalStartingWaveOps *starting_wave;
     const MarvelStage01ProductRoomPhaseHooks *phase_source;
     const MarvelStage01ProductRoomSessionServices *services;
+    const MarvelStage01ProductRoomRepeatSource *repeat_source;
+    size_t repeated_unspawns,repeated_uninits;
+    bool repeat_done;
     MarvelClassCameraTarget *target_rows;
     size_t target_capacity;
     bool configured,resources_bound,typed_bound,lifecycle_done,published,revoked,failed;
@@ -54,4 +70,7 @@ bool marvel_stage01_product_room_session_configure(MarvelStage01ProductRoomSessi
     MarvelClassCameraTarget*,size_t);
 /* Register the one actual collision owner after configure, before launch.run. */
 bool marvel_stage01_product_room_session_bind_collision(MarvelStage01ProductRoomSession*,MarvelStage01ProductCollisionSession*);
+bool marvel_stage01_product_room_session_bind_repeat(MarvelStage01ProductRoomSession*,const MarvelStage01ProductRoomRepeatSource*);
+bool marvel_stage01_product_room_session_repeat_context_reset(void*,MarvelStage01RoomOwner*,MarvelStage01ProductRepeatResetReceipt*);
+bool marvel_stage01_product_room_session_verify_repeat(void*,const MarvelStage01RoomOwner*,const MarvelStage01ProductRepeatResetReceipt*);
 #endif

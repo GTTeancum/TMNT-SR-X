@@ -3,7 +3,7 @@
 #include <string.h>
 static bool fail(MarvelSourceGameObjectCollisionCache*c){if(c)c->failed=true;return false;}
 static bool same(MarvelSourceGameObjectRef a,MarvelSourceGameObjectRef b){
- return a.physical==b.physical&&a.texture==b.texture&&a.lifetime==b.lifetime&&a.room_generation==b.room_generation;
+ return a.physical==b.physical&&a.texture==b.texture&&a.overlay==b.overlay&&a.lifetime==b.lifetime&&a.room_generation==b.room_generation;
 }
 static size_t find(const MarvelSourceGameObjectList*l,MarvelSourceGameObjectRef r){for(size_t i=0;i<l->count;i++)if(same(l->rows[i],r))return i;return l->count;}
 static bool add(MarvelSourceGameObjectList*l,MarvelSourceGameObjectRef r){if(find(l,r)!=l->count)return true;if(l->count>=l->capacity)return false;l->rows[l->count++]=r;return true;}
@@ -57,6 +57,19 @@ static bool texture(const MarvelSourceGameObjectCollisionCache*c,size_t i,const 
  }
  if(matches!=1)return false;*out=a;return true;
 }
+bool marvel_source_gameobject_collision_bind_overlays(MarvelSourceGameObjectCollisionCache*c,const MarvelSourceOverlayCollisionOps*o)
+{
+ if(!live(c)||c->overlay_ops||!o||!o->ctx||!o->owns_actual_overlay||(!c->reset_only&&!o->read_active_authority))return false;
+ c->overlay_ops=o;return true;
+}
+bool marvel_source_gameobject_invalidate_overlay(MarvelSourceGameObjectCollisionCache*c,const ColorOverlay*o,uint64_t life,bool disable)
+{
+ if(!live(c)||c->updating)return false;
+ if(disable)return true; /* original early DisableInvalidate */
+ if(!active(c)||!o||!life||!c->overlay_ops||
+    !c->overlay_ops->owns_actual_overlay(c->overlay_ops->ctx,c->registry,o,life))return fail(c);
+ return add(&c->invalidated,(MarvelSourceGameObjectRef){.lifetime=life,.room_generation=c->room_generation,.overlay=o})||fail(c);
+}
 bool marvel_source_gameobject_invalidate_physical(MarvelSourceGameObjectCollisionCache*c,SceneObject*o,bool disable){
  if(!live(c)||c->updating)return false;if(disable)return true;
  uint64_t life;
@@ -78,12 +91,17 @@ bool marvel_source_gameobject_collision_reset_lists(MarvelSourceGameObjectCollis
 static bool read_state(MarvelSourceGameObjectCollisionCache*c,const MarvelSourceGameObjectRef*r,MarvelSourceGameObjectState*out){
  if(!r||!out||r->room_generation!=c->room_generation)return false;
  memset(out,0,sizeof(*out));
+ if(r->overlay){
+  return !r->physical&&!r->texture&&r->lifetime&&c->overlay_ops&&c->overlay_ops->read_active_authority&&
+    c->overlay_ops->owns_actual_overlay(c->overlay_ops->ctx,c->registry,r->overlay,r->lifetime)&&
+    c->overlay_ops->read_active_authority(c->overlay_ops->ctx,c->registry,r->overlay,r->lifetime,&out->active,&out->authority);
+ }
  if(r->texture){
   const MarvelStage01TypedActor*a=NULL;
   /* Actual original TextureGameObject inherits GameObject2d non-body,
    * no dynamic boxes and base Attack/VulnerabilityBoxCount returns0.
    * Actual retained logical source state still supplies Active/authority. */
-  return !r->physical&&r->lifetime==c->room_generation&&texture(c,r->texture_ordinal,&a)&&a==r->texture&&
+  return !r->physical&&!r->overlay&&r->lifetime==c->room_generation&&texture(c,r->texture_ordinal,&a)&&a==r->texture&&
     c->ops->read_texture_active_authority(c->ops->ctx,r,&out->active,&out->authority);
  }
  uint64_t life;
@@ -93,7 +111,7 @@ static bool read_state(MarvelSourceGameObjectCollisionCache*c,const MarvelSource
 static bool boxes(MarvelSourceGameObjectCollisionCache*c,const MarvelSourceGameObjectRef*r,const MarvelSourceGameObjectState*s,bool attack,uint32_t*type,bool*empty){
  *type=0;*empty=true;
  if(!s->authority&&(!s->local_players_authoritative||s->is_player))return true;
- if(r->texture)return true; /* actual inherited base count0 */
+ if(r->texture||r->overlay)return true; /* actual inherited base count0, non-body */
  if(s->has_dynamic_boxes){*empty=false;return c->ops->default_type(c->ops->ctx,r,attack,type);}
  size_t n;
  if(!c->ops->box_count(c->ops->ctx,r,attack,&n)||n>INT32_MAX)return false;
@@ -135,3 +153,4 @@ bool marvel_source_gameobject_update_attack_cache(MarvelSourceGameObjectCollisio
  c->invalidated.count=0;c->updating=false;++c->update_visits;return true;
 }
 void marvel_source_gameobject_collision_release(MarvelSourceGameObjectCollisionCache*c){if(c){free(c->storage);memset(c,0,sizeof(*c));}}
+

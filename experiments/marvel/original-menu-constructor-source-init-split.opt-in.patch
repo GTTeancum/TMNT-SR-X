@@ -1,57 +1,48 @@
-diff -ruN a/experiments/marvel/marvel_stage01_native_menu_owner.c b/experiments/marvel/marvel_stage01_native_menu_owner.c
---- a/experiments/marvel/marvel_stage01_native_menu_owner.c	2026-12-23 23:30:22.525824185 -0500
-+++ b/experiments/marvel/marvel_stage01_native_menu_owner.c	2026-12-23 23:30:22.560169833 -0500
-@@ -21,7 +21,7 @@
-         if(t->node[k].parent==c->id&&!init_node(t,k,o))return false;
-     return o->init_control_derived(o->ctx,c)&&o->owns_control(o->ctx,c);
- }
--bool marvel_native_menu_tree_init(MarvelNativeMenuTree *t,const MarvelFrontendMenu *m,uint64_t content,
-+bool marvel_native_menu_tree_construct(MarvelNativeMenuTree *t,const MarvelFrontendMenu *m,uint64_t content,
-     uint64_t *serial,const MarvelNativeMenuArtOps *o)
- {
-     if(!t||t->id||!m||!m->source.data||!m->count||m->count>MARVEL_NATIVE_MENU_NODES||!content||!serial||
-@@ -35,9 +35,20 @@
-             .menu=t->id,.source=n,.typed=m,.ordinal=i,.x=n->base.x,.y=n->base.y,.z=n->base.z,.visible=n->base.starts_active,.live=true};
-     }
-     t->live=true;
-+    return true;
-+}
-+bool marvel_native_menu_tree_source_init(MarvelNativeMenuTree*t,const MarvelNativeMenuArtOps*o)
-+{
-+    if(!t||!t->live||t->failed||t->source_initialized||!t->typed||!o||
-+       !o->owns_loaded_menu||!o->init_control_base||!o->init_control_derived||!o->owns_control||
-+       !o->owns_loaded_menu(o->ctx,t->content_owner,t->typed))return false;
-     for(size_t i=0;i<t->count;++i)
-         if(!t->node[i].parent&&!init_node(t,i,o)){t->failed=true;return false;}
--    return true;
-+    t->source_initialized=true;return true;
-+}
-+bool marvel_native_menu_tree_init(MarvelNativeMenuTree*t,const MarvelFrontendMenu*m,uint64_t content,uint64_t*serial,const MarvelNativeMenuArtOps*o)
-+{
-+    return marvel_native_menu_tree_construct(t,m,content,serial,o)&&marvel_native_menu_tree_source_init(t,o);
- }
- static size_t named(const MarvelFrontendMenu *m,const char *name)
- {
-diff -ruN a/experiments/marvel/marvel_stage01_native_menu_owner.h b/experiments/marvel/marvel_stage01_native_menu_owner.h
---- a/experiments/marvel/marvel_stage01_native_menu_owner.h	2026-12-23 23:30:22.525914448 -0500
-+++ b/experiments/marvel/marvel_stage01_native_menu_owner.h	2026-12-23 23:30:22.560091667 -0500
-@@ -16,7 +16,7 @@
-     const MarvelFrontendMenu *typed;
+--- a/experiments/marvel/marvel_stage01_native_menu_owner.h
++++ b/experiments/marvel/marvel_stage01_native_menu_owner.h
+@@ -17,5 +17,5 @@
      MarvelNativeMenuControl node[MARVEL_NATIVE_MENU_NODES];
      size_t count;
 -    bool live,failed;
 +    bool live,failed,source_initialized;
  } MarvelNativeMenuTree;
  typedef struct MarvelNativeHeroGridItem {
-     uint64_t item,bg,hero,lock;
-@@ -63,6 +63,10 @@
-     size_t count;
+@@ -64,4 +64,6 @@
      bool live,failed;
  } MarvelNativeHeroGrid;
-+/* Actual source constructor LoadContent creates original typed controls;
-+ * original GameMenu.Init visits these same controls later. */
 +bool marvel_native_menu_tree_construct(MarvelNativeMenuTree*,const MarvelFrontendMenu*,uint64_t,uint64_t*,const MarvelNativeMenuArtOps*);
 +bool marvel_native_menu_tree_source_init(MarvelNativeMenuTree*,const MarvelNativeMenuArtOps*);
  bool marvel_native_menu_tree_init(MarvelNativeMenuTree *,const MarvelFrontendMenu *,uint64_t content,
      uint64_t *durable_serial,const MarvelNativeMenuArtOps *);
- MarvelNativeMenuControl *marvel_native_menu_control(MarvelNativeMenuTree *,uint64_t id);
+--- a/experiments/marvel/marvel_stage01_native_menu_owner.c
++++ b/experiments/marvel/marvel_stage01_native_menu_owner.c
+@@ -22,5 +22,5 @@
+     return o->init_control_derived(o->ctx,c)&&o->owns_control(o->ctx,c);
+ }
+-bool marvel_native_menu_tree_init(MarvelNativeMenuTree *t,const MarvelFrontendMenu *m,uint64_t content,
++bool marvel_native_menu_tree_construct(MarvelNativeMenuTree *t,const MarvelFrontendMenu *m,uint64_t content,
+     uint64_t *serial,const MarvelNativeMenuArtOps *o)
+ {
+@@ -33,10 +33,17 @@
+         if(n->parent!=SIZE_MAX&&n->parent>=i){t->failed=true;return false;}
+         t->node[i]=(MarvelNativeMenuControl){.id=++*serial,.parent=n->parent==SIZE_MAX?0:t->node[n->parent].id,
+-            .menu=t->id,.source=n,.typed=m,.ordinal=i,.x=n->base.x,.y=n->base.y,.z=n->base.z,.visible=n->base.starts_active,.live=true};
++            .menu=t->id,.source=n,.typed=m,.ordinal=i,.x=n->base.x,.y=n->base.y,.z=n->base.z,/* Original MenuObject._visible=true, separate GameObject2d.StartActive. */
++            .visible=true,.live=true};
+     }
+-    t->live=true;
+-    for(size_t i=0;i<t->count;++i)
+-        if(!t->node[i].parent&&!init_node(t,i,o)){t->failed=true;return false;}
+-    return true;
++    t->live=true;return true;
++}
++bool marvel_native_menu_tree_source_init(MarvelNativeMenuTree*t,const MarvelNativeMenuArtOps*o){
++    if(!t||!t->live||t->failed||t->source_initialized||!t->typed||!o||!o->owns_loaded_menu||
++       !o->init_control_base||!o->init_control_derived||!o->owns_control||!o->owns_loaded_menu(o->ctx,t->content_owner,t->typed))return false;
++    for(size_t i=0;i<t->count;++i)if(!t->node[i].parent&&!init_node(t,i,o)){t->failed=true;return false;}
++    t->source_initialized=true;return true;
++}
++bool marvel_native_menu_tree_init(MarvelNativeMenuTree*t,const MarvelFrontendMenu*m,uint64_t content,uint64_t*serial,const MarvelNativeMenuArtOps*o){
++    return marvel_native_menu_tree_construct(t,m,content,serial,o)&&marvel_native_menu_tree_source_init(t,o);
+ }
+ static size_t named(const MarvelFrontendMenu *m,const char *name)

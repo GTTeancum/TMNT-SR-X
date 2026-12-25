@@ -46,14 +46,24 @@ static bool room_live(const MarvelStage01ProductCommonOwner*o,MarvelNYNativeCurr
         current_context->actual_context==v.stage_context&&
         marvel_ny_native_context_owns(o->contexts,MARVEL_NY_STORY_STAGE,v.stage_ticket,v.stage_context);
 }
+static bool precontext_flags(const MarvelProductCommonHooks*h,MarvelProductEngineFlags*f)
+{
+    return h&&f&&h->owns_precontext_worker&&h->owns_precontext_worker(h->ctx)&&h->read_engine_flags&&
+        h->read_engine_flags(h->ctx,f)&&(!f->context||(h->owns_precontext_frontend&&h->owns_precontext_frontend(h->ctx,f->context)))&&
+        !f->editor&&!f->network_connected&&gContextLoading==f->loading;
+}
+bool marvel_stage01_product_common_precontext_engine_flags(const MarvelStage01ProductCommonOwner*o,MarvelProductEngineFlags*f)
+{
+    return o&&o->prepared&&!o->failed&&o->pre_context&&!o->class_only&&!o->contexts&&!o->catalog&&!o->room&&!o->active&&
+        precontext_flags(o->hooks,f);
+}
 bool marvel_stage01_product_common_read_context(void*u,MarvelCommonContext*out)
 {
     MarvelStage01ProductCommonOwner*o=u;MarvelNYNativeCurrentContext c;
     MarvelProductEngineFlags f;
     if(o&&o->pre_context){
         if(!out||!o->prepared||o->failed||o->class_only||o->catalog||o->contexts||o->room||o->active||!o->hooks||
-           !o->hooks->owns_precontext_worker||!o->hooks->owns_precontext_worker(o->hooks->ctx)||!o->hooks->read_engine_flags||
-           !o->hooks->read_engine_flags(o->hooks->ctx,&f)||f.context||f.editor||f.network_connected||gContextLoading!=f.loading||
+           !marvel_stage01_product_common_precontext_engine_flags(o,&f)||
            !marvel_stage01_product_common_owns_globals(o,o->pre_engine,o->pre_game,o->source_generation))return false;
         *out=(MarvelCommonContext){.source_generation=o->source_generation,.scene_is3d=o->common.settings.engine_typed.default_3d_scenes,
           .scene_messages_disabled=o->messages_disabled,.collision_invalidation_disabled=o->collision_invalidation_disabled};return true;
@@ -231,8 +241,7 @@ bool marvel_stage01_product_common_prepare_precontext(MarvelStage01ProductCommon
     MarvelStage01CommonRuntimeActor*actors,size_t cap,uint64_t*serial,MarvelProductCommonLink*links,size_t link_cap)
 {
  const MarvelNativeAttackOwner*a=marvel_attack_fx_runtime_attack_owner(fx);MarvelProductEngineFlags flags;
- if(!o||o->prepared||!h||!h->owns_precontext_globals||!h->owns_precontext_worker||!h->owns_precontext_worker(h->ctx)||
-    !h->read_engine_flags||!h->read_engine_flags(h->ctx,&flags)||flags.context||flags.editor||flags.network_connected||
+ if(!o||o->prepared||!h||!h->owns_precontext_globals||!precontext_flags(h,&flags)||
     !a||!span(a->settings_source,game)||!engine.data||!engine.size||!links||!link_cap)return false;
  *o=(MarvelStage01ProductCommonOwner){.hooks=h,.links=links,.link_capacity=link_cap,.source_generation=a->source_generation,
     .pre_context=true,.pre_engine=engine,.pre_game=game};
@@ -342,7 +351,7 @@ bool marvel_stage01_product_common_pool_begin(MarvelStage01ProductCommonOwner*o,
     MarvelNYNativeCurrentContext c;MarvelProductEngineFlags f;
     if(o&&o->pre_context){
         MarvelCommonContext cx;if(!s||s->entered||!marvel_stage01_product_common_read_context(o,&cx)||cx.active_scene||
-           !o->hooks->set_use_global_content||!o->hooks->read_engine_flags(o->hooks->ctx,&f)||f.context)return false;
+           !o->hooks->set_use_global_content||!marvel_stage01_product_common_precontext_engine_flags(o,&f))return false;
         *s=(MarvelProductPoolScope){o->collision_invalidation_disabled,f.use_global_content,true};
         o->collision_invalidation_disabled=true;return o->hooks->set_use_global_content(o->hooks->ctx,global);
     }
@@ -411,3 +420,4 @@ bool marvel_stage01_product_common_send(MarvelStage01ProductCommonOwner*o,SceneO
     return o->hooks->message_context(o->hooks->ctx,sender,id,p)&&
         o->hooks->message_game_info(o->hooks->ctx,sender,id,p)&&o->hooks->message_achievement(o->hooks->ctx,sender,id,p);
 }
+

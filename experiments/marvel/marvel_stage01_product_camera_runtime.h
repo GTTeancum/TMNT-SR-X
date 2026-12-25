@@ -25,6 +25,7 @@ typedef struct MarvelStage01ProductCameraRuntime {
     MarvelSourcePlayerManager*players;
     const MarvelStage01ProductCameraRuntimeHooks*hooks;
     const MarvelStage01ProductCameraBaseSource*base_source;
+    MarvelStage01ProductCameraBaseSource actual_base_ops;
     uint64_t*serial;
     MarvelStage01ClassCamBlocks blocks;
     MarvelStage01ProductCameraOwner camera;
@@ -37,6 +38,7 @@ typedef struct MarvelStage01ProductCameraRuntime {
     MarvelStage01ProductCameraTargetSource target_ops;
     const SceneObject*post_reset_block;
     size_t post_reset_ordinal,post_reset_blocks,active_writes,message35_visits,starting_permission_visits;
+    size_t first_post_reset_blocks,first_active_writes,first_message35_visits;
     bool prepared,factory_bound,targets_bound,failed;
 } MarvelStage01ProductCameraRuntime;
 /* Actual RoomOwner STAGED, before any physical shell. */
@@ -54,8 +56,10 @@ bool marvel_stage01_product_camera_runtime_init(MarvelStage01ProductCameraRuntim
     const MarvelStage01ActorJoin*,SceneObject*,MarvelSceneIdentity,bool*handled);
 bool marvel_stage01_product_camera_runtime_visit(MarvelStage01ProductCameraRuntime*,MarvelStage01RoomOwner*,
     const MarvelStage01ActorJoin*,SceneObject*,MarvelSceneIdentity,MarvelStage01SourceActorVisit,bool*handled);
+bool marvel_stage01_product_camera_runtime_begin_repeat(MarvelStage01ProductCameraRuntime*,void*,bool(*)(void*,const MarvelStage01RoomOwner*,unsigned));
 bool marvel_stage01_product_camera_runtime_reset(void*,MarvelStage01RoomOwner*,CameraObject*);
 bool marvel_stage01_product_camera_runtime_verify(MarvelStage01ProductCameraRuntime*);
+bool marvel_stage01_product_camera_runtime_rebind_targets(MarvelStage01ProductCameraRuntime*);
 bool marvel_stage01_product_camera_runtime_targets(MarvelStage01ProductCameraRuntime*,MarvelClassCameraTarget*,size_t);
 bool marvel_stage01_product_camera_runtime_visible(void*,const Scene*,Rect,bool*);
 #endif

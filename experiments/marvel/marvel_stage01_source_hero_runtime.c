@@ -177,6 +177,59 @@ static bool unregister_scene(void*u,MarvelStage01DetachedBody*b,Scene*s)
     if(!e->registered||!marvel_stage01_source_registry_unregister_external(r->registry,e->source_guid,&b->player.c.obj,e->member))return false;
     e->registered=false;e->member=0;return true;
 }
+bool marvel_source_hero_runtime_rebind_current(MarvelSourceHeroRuntime*r,const MarvelStage01SourceRegistryRow*v)
+{
+    MarvelCommonContext c;SceneObject*actual=NULL;uint64_t life=0;
+    if(!r||!v||!v->external||v->pending||v->external_owner!=r||v->owns_external!=own_member||
+       !v->body||v->body->kind!=OBJ_PLAYER||!v->member_id||!r->registry||!r->registry->generation||
+       v->registration_generation==r->registry->generation||!context(r,&c)||c.active_scene!=r->registry->room->scene)return false;
+    MarvelStage01DetachedBody*b=NULL;
+    if(!marvel_stage01_native_materialized_body(r->bodies,(Player*)v->body,&b)||!b)return false;
+    MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);
+    if(!e||!e->registered||e->pending||e->member!=v->member_id||!eq(e->source_guid,v->id)||e->repeat_scene_sets==UINT64_MAX||
+       b->player.c.scene!=c.active_scene||!b->player.c.obj.pooled||b->player.c.obj.disposed||
+       !marvel_scene_identity_resolve(&r->registry->room->identities,e->member,&actual)||actual!=v->body||
+       !sceneNativeMembershipRead(c.active_scene->nativeMembership,c.active_scene,actual,&life)||!life)return false;
+    bool occupied=true;
+    if(!marvel_stage01_source_registry_guid_exists(r->registry,e->source_guid,&occupied)||occupied)return false;
+    /* Original old key unregister after ClearAll is absent/no-op. Actual
+     * same source Scene reference written; outer registry owns new append. */
+    b->player.c.scene=c.active_scene;++e->repeat_scene_sets;return true;
+}
+bool marvel_source_hero_runtime_unspawn_for_repeat(MarvelSourceHeroRuntime*r,SceneObject*object,void*u,
+ bool(*retire_participant)(void*,MarvelStage01RoomOwner*,const MarvelSceneBinding*))
+{
+    MarvelCommonContext c;const MarvelStage01SourceRegistryRow*v=NULL;uint64_t life=0;
+    if(!r||!object||object->kind!=OBJ_PLAYER||!r->registry||!context(r,&c)||c.active_scene!=r->registry->room->scene||
+       !marvel_stage01_source_registry_find_body(r->registry,object,&v)||!v||!v->external||v->pending||
+       v->external_owner!=r||v->owns_external!=own_member||!v->member_id||
+       !sceneNativeMembershipRead(c.active_scene->nativeMembership,c.active_scene,object,&life)||!life)return false;
+    MarvelStage01DetachedBody*b=NULL;
+    if(!marvel_stage01_native_materialized_body(r->bodies,(Player*)object,&b)||!b)return false;
+    MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);
+    MarvelStage01RoomOwner*room=r->registry->room;
+    if(!e||!e->registered||e->pending||!e->repeat_scene_sets||e->unspawn_visits==UINT64_MAX||e->member!=v->member_id||
+       b->base_scene_object||!object->pooled||!object->transient||object->disposed||b->player.c.scene!=c.active_scene)return false;
+    MarvelSceneBinding binding={0};bool bound=marvel_scene_actor_binding(&room->participants,e->member,&binding);
+    if(bound&&(!retire_participant||binding.participant!=b->player_info||binding.hero_index!=b->player.marvelPlayerIndex))return false;
+    const MarvelSceneIdentity member=e->member;const int count=c.active_scene->objectCount;
+    /* Original virtual Active(false), Disposed(true) (unlink, Scene null,
+     * creator null, DateTime.Now), final base SetScene(null). */
+    if(!marvel_stage01_native_body_active(r->bodies,&b->player,false)||
+       !marvel_stage01_native_body_set_disposed(r->bodies,&b->player,true)||
+       !marvel_stage01_native_body_attach_scene(r->bodies,&b->player,NULL)||
+       e->registered||e->pending||e->member||!object->disposed||object->active||b->player.c.scene)return false;
+    sceneRemoveObject(c.active_scene,object);
+    if(c.active_scene->objectCount!=count-1||object->index!=-1||
+       !marvel_scene_identity_retire(&room->identities,object,life)||c.active_scene->nativeMembership->fault)return false;
+    SceneObject*after=NULL;
+    if(marvel_scene_identity_resolve(&room->identities,member,&after)||
+       (bound&&(!retire_participant(u,room,&binding)||marvel_scene_actor_binding(&room->participants,member,NULL))))return false;
+    int64_t disposed_time;
+    if(!marvel_stage01_native_body_recorded_disposed_time(r->bodies,&b->player,&disposed_time)||disposed_time<0)return false;
+    ++e->unspawn_visits;
+    return b->phase==MARVEL_NATIVE_BODY_READY&&object->initialized&&b->allocation_generation==e->allocation;
+}
 static bool unlink(void*u,MarvelStage01DetachedBody*b)
 {
     MarvelSourceHeroRuntime*r=u;
@@ -1167,3 +1220,4 @@ bool marvel_source_hero_runtime_bind_product_room(MarvelSourceHeroRuntime*r,Marv
  }
  r->registry=x;return true;
 }
+

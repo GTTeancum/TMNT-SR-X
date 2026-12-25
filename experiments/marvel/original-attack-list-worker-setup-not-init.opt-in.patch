@@ -1,0 +1,36 @@
+--- a/experiments/marvel/marvel_product_preload_leaves.h
++++ b/experiments/marvel/marvel_product_preload_leaves.h
+@@ -29,4 +29,7 @@
+  bool (*end_add_scope)(void*,const MarvelGameInfoPreloadVisit*);
+  bool (*read_singleton)(void*,MarvelOriginalPreloadRole,bool*);
++ /* Source worker Setup(false), not original global Load.Init. */
++ bool (*attack_setup)(void*,uint64_t*);
++ bool (*owns_attack_setup)(void*,uint64_t);
+  /* Actual source CharacterManager.Setup owns complete global singleton
+   * before creating its actual source palette/body class owner. */
+--- a/experiments/marvel/marvel_product_preload_leaves.c
++++ b/experiments/marvel/marvel_product_preload_leaves.c
+@@ -60,5 +60,5 @@
+     !o->owns_worker||!o->owns_globals||!o->bind_json_cache||!o->owns_json_cache||!o->owns_empty_global_names||
+     !o->visit_dlc_load||!o->owns_dlc_load||!o->audio_init||!o->owns_audio_init||!o->ensure_gameinfo_dependencies||
+-    !o->begin_add_scope||!o->end_add_scope||!o->read_singleton||!o->prepare_character_setup||
++    !o->begin_add_scope||!o->end_add_scope||!o->read_singleton||!o->attack_setup||!o->owns_attack_setup||!o->prepare_character_setup||
+     (!!o->complete_character_setup!=!!o->owns_character_setup_completion)||
+     !g->prepared||!g->source_product_mode||!marvel_gameinfo_preload_plan_read(engine,game,gen,&p->plan))return false;
+@@ -92,6 +92,8 @@
+     p->gameinfo_worker=w;ok=marvel_gameinfo_preload_run(&p->gameinfo,&p->plan,&p->gameinfo_ops);p->gameinfo_worker=NULL;id=w->id;break;
+  case MARVEL_PRELOAD_ATTACK_LIST:
++    /* Source global AttackList.Load publishes before original Init;
++     * worker can observe published source singleton and Setup now. */
+     ok=p->ordinary->global_pools&&p->ordinary->attack_catalog_attached&&
+-       marvel_attack_fx_runtime_init(p->ordinary);id=p->ordinary->source_generation;break;
++       p->ops->attack_setup(p->ops->ctx,&id)&&id&&p->ops->owns_attack_setup(p->ops->ctx,id);break;
+  case MARVEL_PRELOAD_CHARACTER_MANAGER:
+     ok=p->ops->prepare_character_setup(p->ops->ctx,p->characters)&&marvel_product_character_setup_run(p->characters);
+@@ -116,5 +118,5 @@
+  case MARVEL_PRELOAD_GLOBAL_CONTENT:{uint64_t names=0;return p->ops->owns_empty_global_names(p->ops->ctx,&names)&&names==p->names_receipt&&p->ops->owns_dlc_load(p->ops->ctx,id);}
+  case MARVEL_PRELOAD_GAME_INFO:return id==w->id&&marvel_gameinfo_preload_still_live(&p->gameinfo);
+- case MARVEL_PRELOAD_ATTACK_LIST:return id==p->ordinary->source_generation&&marvel_attack_fx_runtime_still_live(p->ordinary);
++ case MARVEL_PRELOAD_ATTACK_LIST:return p->ops->owns_attack_setup(p->ops->ctx,id);
+  case MARVEL_PRELOAD_CHARACTER_MANAGER:return p->characters->catalog&&id==p->characters->catalog->manager&&marvel_product_character_setup_still_live(p->characters)&&
+     (!p->ops->owns_character_setup_completion||(p->character_completion&&p->ops->owns_character_setup_completion(p->ops->ctx,p->characters,p->character_completion)));

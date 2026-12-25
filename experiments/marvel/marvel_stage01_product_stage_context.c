@@ -187,6 +187,14 @@ static bool owns_focus(void*u,const MarvelNYStoryStartup*s,MarvelStage01Id id)
     return live(o,s,id)&&o->entering&&o->scene_init_done&&o->focused&&!o->focus_in_progress&&
        o->repeated_reset.actual_complete&&o->regain_visits>=419&&o->post_regain_visits>=419&&o->session->room.phase==MARVEL_STAGE01_ROOM_READY;
 }
+bool marvel_stage01_product_stage_owns_repeat(void*u,const MarvelStage01RoomOwner*r,unsigned visit)
+{
+    MarvelStage01ProductStageContextOwner*o=u;
+    return visit==2&&o&&live(o,o->story,o->context)&&o->entering&&o->contexts->ticking&&o->room_attached&&
+       o->scene_init_done&&o->repeat_in_progress&&!o->focused&&!o->focus_in_progress&&r==&o->session->room&&
+       r->selection.original_story_handoff&&r->scene_id&&r->original_scene_reset_visits==1&&
+       (r->phase==MARVEL_STAGE01_ROOM_READY||r->phase==MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED);
+}
 bool marvel_stage01_product_stage_finish_scene(MarvelStage01ProductStageContextOwner*o,MarvelStage01RoomOwner*r)
 {
     if(!o||!live(o,o->story,o->context)||!o->entering||!o->room_attached||o->scene_init_done||r!=&o->session->room||
@@ -201,7 +209,11 @@ bool marvel_stage01_product_stage_finish_scene(MarvelStage01ProductStageContextO
        Before source LoseFocus, independently enforce complete real repeat
        lifecycle and registry generation on the same physical scene. */
     uint64_t previous=o->registry->generation;const size_t original_dynamic=o->registry->count>=417?o->registry->count-417:SIZE_MAX;
-    if(original_dynamic==SIZE_MAX||!o->source->reset_first_original_scene_again(o->source->ctx,r,&o->repeated_reset)||
+    if(original_dynamic==SIZE_MAX||!o->session->repeat_source)return fail(o);
+    o->repeat_in_progress=true;
+    bool repeated=marvel_stage01_product_room_session_repeat_context_reset(o->session,r,&o->repeated_reset);
+    o->repeat_in_progress=false;
+    if(!repeated||
        !o->repeated_reset.actual_complete||o->repeated_reset.room_generation!=r->room_generation||
        o->repeated_reset.previous_registry_generation!=previous||o->repeated_reset.registry_generation==previous||
        o->repeated_reset.registry_generation!=o->registry->generation||o->repeated_reset.set_scene_visits<419+original_dynamic||
@@ -209,7 +221,7 @@ bool marvel_stage01_product_stage_finish_scene(MarvelStage01ProductStageContextO
        o->repeated_reset.overlay_resets!=2||o->repeated_reset.overlay_postresets!=2||
        o->repeated_reset.transient_unspawns+o->repeated_reset.transient_uninits<original_dynamic||
        o->repeated_reset.visibility_visits<419||o->repeated_reset.original_collision_reset_visits<2||
-       !o->source->verify_repeat_reset(o->source->ctx,r,&o->repeated_reset)||
+       !marvel_stage01_product_room_session_verify_repeat(o->session,r,&o->repeated_reset)||
        !step(o,MARVEL_NY_LOSE_FOCUS)||!step(o,MARVEL_NY_SWITCH_ACTIVE_NO_FOCUS)||
        !step(o,MARVEL_NY_REGAIN_FOCUS_PREFIX))return fail(o);
     o->focus_in_progress=true;
@@ -229,7 +241,7 @@ bool marvel_stage01_product_stage_context_prepare(MarvelStage01ProductStageConte
     MarvelStage01SourceRegistry*registry,const MarvelStage01ProductStageSourceOps*h,MarvelStage01ProductFocusRef*rows,size_t cap)
 {
     if(!o||o->prepared||!g||!c||!s||!r||!l||!registry||!h||!h->ctx||!h->owns_actual_stage_context||
-       !h->source_stage_step||!h->verify_source_stage_step||!h->reset_first_original_scene_again||!h->verify_repeat_reset||!h->register_actual_entrance||!h->verify_actual_entrance||
+       !h->source_stage_step||!h->verify_source_stage_step||!h->register_actual_entrance||!h->verify_actual_entrance||
        !h->read_original_overlays||!h->owns_overlay||!h->owns_dynamic||!h->focus_visit||!h->verify_focus_visit||
        !h->read_actual_story_carrier||!rows||cap<432)return false;
     *o=(MarvelStage01ProductStageContextOwner){.global=g,.contexts=c,.story=s,.session=r,.launch=l,.registry=registry,.source=h,

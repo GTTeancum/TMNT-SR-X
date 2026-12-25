@@ -1,0 +1,51 @@
+--- a/experiments/marvel/marvel_stage01_source_frontend_flow.h
++++ b/experiments/marvel/marvel_stage01_source_frontend_flow.h
+@@ -103,4 +103,9 @@
+      * A title/menu sound request is consumable only during its real
+      * synchronous source call, never simply because state happens to match. */
++    /* Original MainMenu.Reset enters title music inside actual boot
++     * ContextInfo, before paired postboot ContextFade handoff. */
++    void *boot_main_owner;
++    bool (*owns_boot_main)(void*,uint64_t,const MarvelNativeMenuTree*);
++    bool boot_main_bound,boot_main_handed_off;
+     const char *audio_pending_setting;
+     uint64_t audio_occurrence_serial,audio_pending_context,audio_pending_visit;
+@@ -112,4 +117,6 @@
+ /* Production original Init/Reset already created all dynamic items.
+  * Source title entry owns actual music occurrence and no duplicate Add. */
++bool marvel_frontend_flow_bind_boot_main(MarvelFrontendFlow*,void*,bool(*)(void*,uint64_t,const MarvelNativeMenuTree*));
++bool marvel_frontend_flow_handoff_boot_main(MarvelFrontendFlow*);
+ bool marvel_frontend_flow_main_bind_initialized(MarvelFrontendFlow*,MarvelProductMainMenuInit*);
+ bool marvel_frontend_flow_title_tick(MarvelFrontendFlow *,uint64_t visit,float dt);
+--- a/experiments/marvel/marvel_stage01_source_frontend_flow.c
++++ b/experiments/marvel/marvel_stage01_source_frontend_flow.c
+@@ -23,6 +23,22 @@
+ {
+     MarvelNYNativeCurrentContext n={0};
+-    return f&&!f->failed&&f->contexts&&f->contexts->ops&&f->contexts->ops->read_active&&f->current.kind==kind&&
++    if(!f||f->failed||f->current.kind!=kind)return false;
++    if(f->boot_main_bound&&!f->boot_main_handed_off)
++        return kind==MARVEL_NY_NATIVE_MAIN_MENU&&f->owns_boot_main&&f->boot_main_owner&&
++            f->owns_boot_main(f->boot_main_owner,f->current.actual_context,f->tree);
++    return f->contexts&&f->contexts->ops&&f->contexts->ops->read_active&&
+         f->contexts->ops->read_active(f->contexts->ops->ctx,&n)&&n.actual_context==f->current.actual_context&&n.kind==kind;
++}
++bool marvel_frontend_flow_bind_boot_main(MarvelFrontendFlow*f,void*owner,bool(*owns)(void*,uint64_t,const MarvelNativeMenuTree*)){
++    if(!f||f->failed||f->boot_main_bound||f->main_items_initialized||!owner||!owns||!f->contexts||f->contexts->live)return false;
++    f->boot_main_owner=owner;f->owns_boot_main=owns;f->boot_main_bound=true;return true;
++}
++bool marvel_frontend_flow_handoff_boot_main(MarvelFrontendFlow*f){
++    MarvelNYNativeCurrentContext n={0};
++    if(!f||f->failed||!f->boot_main_bound||f->boot_main_handed_off||!f->main_items_initialized||
++       !f->contexts||!f->contexts->live||!f->contexts->ops||!f->contexts->ops->read_active||
++       !current(f,MARVEL_NY_NATIVE_MAIN_MENU)||!f->contexts->ops->read_active(f->contexts->ops->ctx,&n)||
++       n.kind!=MARVEL_NY_NATIVE_MAIN_MENU||n.actual_context!=f->current.actual_context)return false;
++    f->boot_main_handed_off=true;return current(f,MARVEL_NY_NATIVE_MAIN_MENU);
+ }
+ bool marvel_frontend_flow_claim_source_audio(MarvelFrontendFlow*f,const char*setting,bool music,uint64_t*serial)
+@@ -59,4 +75,5 @@
+ static bool request(MarvelFrontendFlow *f,MarvelNYNativeContextKind target,bool fade_music)
+ {
++    if(f->boot_main_bound&&!f->boot_main_handed_off)return fail(f);
+     f->requested=(MarvelNYNativeFrontendSwitch){.target=target,.source_context=f->current.actual_context,.source_visit=f->visit,
+         .duration=1,.rgba={0,0,0,255},.transition_flag=false,.fade_out_music=fade_music};

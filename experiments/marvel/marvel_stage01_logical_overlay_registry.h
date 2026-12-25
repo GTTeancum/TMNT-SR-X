@@ -33,5 +33,6 @@ bool marvel_stage01_logical_overlay_owns_insert(void*,const MarvelStage01RoomOwn
 bool marvel_stage01_logical_overlay_clear(void*,const MarvelStage01SourceRegistry*,uint64_t old_generation,uint64_t new_generation);
 bool marvel_stage01_logical_overlay_set_scene(void*,const MarvelStage01SourceRegistry*,const ColorOverlay*,uint64_t,MarvelCookedGuid,uint64_t);
 bool marvel_stage01_logical_overlay_guid_exists(void*,MarvelCookedGuid,bool*);
+bool marvel_stage01_logical_overlay_owns_registered(void*,const MarvelStage01SourceRegistry*,const ColorOverlay*,uint64_t);
 bool marvel_stage01_logical_overlay_read_active(void*,const MarvelStage01RoomOwner*,uint64_t,bool*);
 #endif

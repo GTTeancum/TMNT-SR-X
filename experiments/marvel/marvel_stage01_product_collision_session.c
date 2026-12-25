@@ -169,6 +169,30 @@ bool marvel_stage01_product_collision_prepare(MarvelStage01ProductCollisionSessi
        .linked_children=links,.body_stats=&o->stats};
     o->prepared=true;return prepared(o)||fail(o);
 }
+static bool owns_overlay(void*u,const MarvelStage01SourceRegistry*r,const ColorOverlay*n,uint64_t a)
+{MarvelStage01ProductCollisionSession*o=u;return prepared(o)&&r==o->registry&&o->overlay_registry&&
+    marvel_stage01_logical_overlay_owns_registered(o->overlay_registry,r,n,a);}
+static bool overlay_active_authority(void*u,const MarvelStage01SourceRegistry*r,const ColorOverlay*n,uint64_t a,bool*active,bool*authority)
+{
+    MarvelStage01ProductCollisionSession*o=u;
+    MarvelSourceGameObjectRef v={.overlay=(ColorOverlay*)n,.lifetime=a,.room_generation=r->room->room_generation};
+    bool local=false,dynamic=false;
+    return owns_overlay(u,r,n,a)&&active&&authority&&
+       marvel_stage01_logical_overlay_read_active(o->overlay_registry,r->room,a,active)&&
+       o->source->read_original_object_flags(o->source->ctx,&v,authority,&local,&dynamic)&&!dynamic;
+}
+bool marvel_stage01_product_collision_bind_overlays(MarvelStage01ProductCollisionSession*o,MarvelStage01LogicalOverlayRegistry*logical)
+{
+    if(!prepared(o)||o->overlay_registry||!logical||logical->registry!=o->registry||!logical->prepared||logical->failed)return false;
+    o->overlay_registry=logical;o->overlay_ops=(MarvelSourceOverlayCollisionOps){o,owns_overlay,overlay_active_authority};
+    return marvel_source_gameobject_collision_bind_overlays(&o->logical.cache,&o->overlay_ops)||fail(o);
+}
+bool marvel_stage01_product_collision_overlay(void*u,const MarvelStage01RoomOwner*r,uint64_t a,const ColorOverlay*n)
+{
+    MarvelStage01ProductCollisionSession*o=u;
+    return o&&r==o->room&&current(o,r->scene)&&owns_overlay(o,o->registry,n,a)&&
+       marvel_source_gameobject_invalidate_overlay(&o->logical.cache,(ColorOverlay*)n,a,o->common->collision_invalidation_disabled);
+}
 bool marvel_stage01_product_collision_texture(void*u,const MarvelStage01RoomOwner*r,size_t ordinal)
 {MarvelStage01ProductCollisionSession*o=u;return o&&r==o->room&&current(o,r->scene)&&marvel_stage01_logical_invalidation_texture_original(&o->logical,ordinal);}
 static bool equal_ref(MarvelSourceCollisionBodyRef a,MarvelSourceCollisionBodyRef b)
@@ -180,12 +204,17 @@ static bool pending_body(MarvelStage01ProductCollisionSession*o,MarvelSourceColl
     if(hits!=1||!marvel_source_collision_cache_read(&o->bodies.cache,&r,&state)||state.owner_scene!=o->room->scene)return false;
     ++o->body_count;if(state.enabled){++o->active_count;if(state.mask)++o->need_test_count;}return true;
 }
-bool marvel_stage01_product_collision_reset(MarvelStage01ProductCollisionSession*o)
+bool marvel_stage01_product_collision_reset_visit(MarvelStage01ProductCollisionSession*o,void*ctx,
+   bool(*owns)(void*,const Scene*,uint64_t,uint64_t))
 {
-    if(!o||!current(o,o->room->scene)||o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||o->reset_done||
-       !marvel_stage01_source_registry_ready(o->registry)||o->logical.cache.reset_only||o->logical.texture_visits!=5||
-       o->bodies.pickup_count!=9||o->triggers.count!=3||o->bodies.cache.reset_visits||o->bodies.cache.update_visits||
-       o->bodies.cache.active.count||o->bodies.cache.need_test.count)return fail(o);
+    const bool again=o&&o->room&&o->room->repeated_reset_running;
+    const uint64_t visit=again?2u:1u;
+    if(!o||!current(o,o->room->scene)||o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||o->reset_done!=again||!ctx||!owns||
+       o->reset_visits!=visit-1||!owns(ctx,o->room->scene,o->room->room_generation,visit)||
+       !marvel_stage01_source_registry_ready(o->registry)||o->logical.cache.reset_only||!o->overlay_registry||o->logical.texture_visits!=5u*visit||
+       o->bodies.pickup_count!=9||o->triggers.count!=3||o->bodies.cache.reset_visits!=visit-1||
+       (!again&&(o->bodies.cache.update_visits||o->bodies.cache.active.count||o->bodies.cache.need_test.count))||
+       (again&&(!o->original_reset.prepared||o->original_reset.source_ctx!=ctx||o->original_reset.owns_reached_reset!=owns)))return fail(o);
     const MarvelSourceGameObjectList*l=&o->logical.cache.invalidated;
     /* All actual authored + currently registered native source births
        must have exact pending original GameObject invalidation. Real
@@ -196,12 +225,21 @@ bool marvel_stage01_product_collision_reset(MarvelStage01ProductCollisionSession
            if((r->texture&&v->texture==r->source&&!v->physical)||(!r->texture&&r->body&&v->physical==r->body&&!v->texture))++hits;}
         if(hits!=1)return fail(o);
     }
+    size_t overlay_count=0;
     for(size_t i=0;i<l->count;++i){const MarvelSourceGameObjectRef*v=l->rows+i;bool known=false;
+        if(v->overlay){
+            if(v->physical||v->texture||!owns_overlay(o,o->registry,v->overlay,v->lifetime))return fail(o);
+            ++overlay_count;continue;
+        }
         for(size_t j=0;j<o->registry->count;++j){const MarvelStage01SourceRegistryRow*r=o->registry->rows+j;
           if((r->texture&&v->texture==r->source)||(!r->texture&&r->body&&v->physical==r->body)){known=true;break;}}
-        if(!known&&!o->source->owns_inserted_overlay(o->source->ctx,v))return fail(o);
+        if(!known&&!o->source->owns_inserted_overlay(o->source->ctx,v)){
+          uint64_t life=0;
+          if(!again||!v->physical||v->texture||!dynamic_life(o,v->physical,&life)||life!=v->lifetime)return fail(o);
+        }
     }
-    o->logical_pending=l->count;
+    if(overlay_count!=2)return fail(o);
+    o->logical_pending=l->count;o->body_count=o->active_count=o->need_test_count=0;
     MarvelStage01CommonRuntime*c=&o->common->common;
     for(size_t i=0;i<c->capacity;++i){
         MarvelStage01CommonRuntimeActor*a=c->actors+i;
@@ -217,23 +255,26 @@ bool marvel_stage01_product_collision_reset(MarvelStage01ProductCollisionSession
         if(!t||!pending_body(o,(MarvelSourceCollisionBodyRef){&t->rigid,&t->obj,t->rigid.allocation}))return fail(o);
     }
     MarvelSourceCollisionCache*b=&o->bodies.cache;
-    if(o->body_count<236||b->invalidated.count!=o->body_count||
-       !marvel_source_collision_frame_reset(c,o->room->scene,o->room->room_generation,&o->frame)||
-       b->reset_visits!=1||b->update_visits!=1||b->invalidated.count||b->active.count!=o->active_count||
-       b->need_test.count!=o->need_test_count||b->body_collision_tests!=o->stats.tests||b->body_collision_count!=o->stats.contacts||
-       o->logical.cache.reset_visits!=1||o->logical.cache.update_visits||o->logical.cache.invalidated.count!=o->logical_pending)return fail(o);
+    if(o->body_count<236||(!again&&b->invalidated.count!=o->body_count)||
+       (!again&&!marvel_stage01_collision_reset_prepare(&o->original_reset,c,o->room->scene,o->room->room_generation,&o->frame,ctx,owns))||
+       !marvel_stage01_collision_reset_visit(&o->original_reset,o->room->scene,o->room->room_generation,visit,&o->reset_receipt)||
+       b->reset_visits!=visit||o->logical.cache.reset_visits!=visit||
+       !o->reset_receipt.completed||o->reset_receipt.tests!=o->stats.tests||o->reset_receipt.contacts!=o->stats.contacts||
+       (!again&&(b->update_visits!=1||b->invalidated.count||b->active.count!=o->active_count||
+        b->need_test.count!=o->need_test_count||o->logical.cache.update_visits||o->logical.cache.invalidated.count!=o->logical_pending)))return fail(o);
+    o->active_count=o->reset_receipt.active;o->need_test_count=o->reset_receipt.need_test;
     o->reset_generation=o->room->room_generation;o->reset_done=true;++o->reset_visits;return true;
 }
 bool marvel_stage01_product_collision_body_tick(MarvelStage01ProductCollisionSession*o,float dt)
 {
-    if(!o||!current(o,o->room->scene)||o->room->phase!=MARVEL_STAGE01_ROOM_PUBLISHED||!o->reset_done||
+    if(!o||!current(o,o->room->scene)||o->room->phase!=MARVEL_STAGE01_ROOM_PUBLISHED||!o->reset_done||o->reset_visits!=2||
        o->reset_generation!=o->room->room_generation||!isfinite(dt)||dt<0||
        !marvel_source_collision_frame_tick(&o->common->common,o->room->scene,o->room->room_generation,dt,&o->frame))return fail(o);
     ++o->tick_visits;return true;
 }
 bool marvel_stage01_product_collision_attack_tick(MarvelStage01ProductCollisionSession*o,float dt)
 {
-    if(!o||!current(o,o->room->scene)||o->room->phase!=MARVEL_STAGE01_ROOM_PUBLISHED||!o->reset_done||
+    if(!o||!current(o,o->room->scene)||o->room->phase!=MARVEL_STAGE01_ROOM_PUBLISHED||!o->reset_done||o->reset_visits!=2||
        o->attack_visits>=o->tick_visits||!isfinite(dt)||dt<0||!marvel_source_gameobject_update_attack_cache(&o->logical.cache)||
        !o->source->test_original_attack_contacts(o->source->ctx,o->room->scene,&o->logical.cache,dt))return fail(o);
     ++o->attack_visits;return true;

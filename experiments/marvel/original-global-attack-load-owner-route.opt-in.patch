@@ -1,0 +1,44 @@
+--- a/experiments/marvel/marvel_stage01_product_global_services.h
++++ b/experiments/marvel/marvel_stage01_product_global_services.h
+@@ -77,4 +77,5 @@
+     struct MarvelProductBootOverlays *overlays;
+     struct MarvelProductAchievementOwner *achievements;
++    struct MarvelProductAttackLoadOwner *attack_load;
+     struct MarvelProductDebugOwner *debug;
+     struct MarvelProductAnimationMessageOwner *animation_message;
+@@ -102,4 +103,5 @@
+ bool marvel_product_global_services_bind_local(MarvelProductGlobalServices*,MarvelProductLocalServices*);
+ bool marvel_product_global_services_bind_source_extras(MarvelProductGlobalServices*,struct MarvelProductBootOverlays*,struct MarvelProductAchievementOwner*);
++bool marvel_product_global_services_bind_attack_load(MarvelProductGlobalServices*,struct MarvelProductAttackLoadOwner*);
+ bool marvel_product_global_services_bind_debug_animation(MarvelProductGlobalServices*,struct MarvelProductDebugOwner*,
+     struct MarvelProductAnimationMessageOwner*,const struct MarvelProductAnimationMessageOwnerOps*,bool(*)(void*,uint64_t*));
+--- a/experiments/marvel/marvel_stage01_product_global_services.c
++++ b/experiments/marvel/marvel_stage01_product_global_services.c
+@@ -2,4 +2,5 @@
+ #include "marvel_product_boot_overlays.h"
+ #include "marvel_product_debug_owner.h"
++#include "marvel_product_attack_load_owner.h"
+ #include "marvel_product_animation_message_owner.h"
+ #include "marvel_product_achievement_owner.h"
+@@ -9,4 +10,8 @@
+ static bool live(const MarvelProductGlobalServices*s){return s&&s->prepared&&!s->failed&&s->ops&&
+     s->ops->owns_epoch(s->ops->ctx,s->generation);}
++bool marvel_product_global_services_bind_attack_load(MarvelProductGlobalServices*s,MarvelProductAttackLoadOwner*a){
++ if(!live(s)||s->step_live||s->attack_load||!a||!a->prepared||a->failed||a->globals!=s||a->singleton||SDL_AtomicGet(&a->published))return false;
++ s->attack_load=a;return true;
++}
+ bool marvel_product_global_services_ctor_current(const MarvelProductGlobalServices*s,MarvelProductCtorStep v)
+ {return live(s)&&s->constructor_live&&s->ctor_current==v;}
+@@ -104,4 +109,5 @@
+     case MARVEL_GLOBAL_PRELOAD_START:return marvel_source_preload_owns_start(s->preload,receipt);
+     case MARVEL_GLOBAL_STAGE_LIST:return s->data->stage_loaded&&s->data->stage_catalog.live&&receipt==s->data->stage_catalog.generation;
++    case MARVEL_GLOBAL_ATTACK_LIST:if(s->attack_load)return marvel_product_attack_load_owns(s->attack_load,receipt);break;
+     case MARVEL_GLOBAL_CHARACTER_MANAGER:return s->data->characters_loaded&&s->character_singleton&&
+         s->ops->owns_character_init(s->ops->ctx,s->character_singleton,s->character_init);
+@@ -143,4 +149,6 @@
+         if(!marvel_product_global_services_identity_end(s))ok=false;
+         if(ok)actual=s->data->stage_catalog.generation;break;
++    case MARVEL_GLOBAL_ATTACK_LIST:
++        ok=s->attack_load?marvel_product_attack_load_visit(s->attack_load,&actual):s->ops->visit_external(s->ops->ctx,v,&actual);break;
+     case MARVEL_GLOBAL_CHARACTER_MANAGER:
+         ok=marvel_product_global_services_character_singleton(s)&&

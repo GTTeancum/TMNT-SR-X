@@ -30,7 +30,7 @@ bool marvel_stage01_product_application_prepare(MarvelStage01ProductApplicationO
        stage->global!=g->data||stage->story!=s||stage->contexts!=c||!frame||!h||!h->ctx||!h->owns_actual_application||
        !h->context.read_active||!h->context.fade_original_music||!h->context.switch_active||!h->context.owns_frontend_switch||
        !h->enter_actual_frontend||!h->owns_actual_fixed_context_visit||!h->tick_actual_frontend||!h->tick_actual_illustration_prefix||
-       !h->tick_postboot_manager||!h->prepare_global_source_bindings||!h->prepare_boot_after_constructor||!serial||!h->owns_actual_application(h->ctx,g->generation)||so->room_intro||
+       !h->tick_postboot_manager||!h->actual_main_flow||h->actual_main_flow->contexts!=c||!h->prepare_global_source_bindings||!h->prepare_boot_after_constructor||!serial||!h->owns_actual_application(h->ctx,g->generation)||so->room_intro||
        (so->product_stage&&so->product_stage!=&stage->ops))return false;
     *o=(MarvelStage01ProductApplicationOwner){.globals=g,.boot=b,.contexts=c,.story=s,.story_ops=so,.story_buffers=sb,.frontend=f,
        .stage=stage,.stage_frame=frame,.source=h,.generation=g->generation,.serial=serial,.prepared=true};
@@ -63,7 +63,9 @@ bool marvel_stage01_product_application_context_tick(MarvelStage01ProductApplica
            prepare Story without choosing Stage, participant or legal state. */
         if(!marvel_stage01_product_global_prepare_story(o->globals->data,o->story,o->story_ops,o->story_buffers)||
            !marvel_ny_native_context_attach(o->contexts,o->story,&o->context_ops,o->serial)||
-           !marvel_stage01_native_boot_runtime_handoff_main(o->boot,o->contexts))return fail(o);
+           !marvel_stage01_native_boot_runtime_handoff_main(o->boot,o->contexts)||
+           o->source->actual_main_flow->contexts!=o->contexts||
+           !marvel_frontend_flow_handoff_boot_main(o->source->actual_main_flow))return fail(o);
         o->handed_off=true;return true;
     }
     o->in_context_visit=true;

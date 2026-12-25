@@ -11,6 +11,7 @@ typedef struct MarvelSourceGameObjectRef {
  const MarvelStage01TypedActor *texture;
  size_t texture_ordinal;
  uint64_t lifetime,room_generation;
+ const ColorOverlay *overlay; /* exact native logical carrier, not SceneObject */
 } MarvelSourceGameObjectRef;
 typedef struct MarvelSourceGameObjectState {
  bool active,authority,is_player,local_players_authoritative,has_dynamic_boxes,has_body;
@@ -31,6 +32,11 @@ typedef struct MarvelSourceGameObjectCacheOps {
  bool (*box_type)(void*,const MarvelSourceGameObjectRef*,bool attack,size_t,uint32_t*);
  bool (*box_empty)(void*,const MarvelSourceGameObjectRef*,bool attack,size_t,bool original_true,bool*);
 } MarvelSourceGameObjectCacheOps;
+typedef struct MarvelSourceOverlayCollisionOps {
+ void *ctx;
+ bool (*owns_actual_overlay)(void*,const MarvelStage01SourceRegistry*,const ColorOverlay*,uint64_t);
+ bool (*read_active_authority)(void*,const MarvelStage01SourceRegistry*,const ColorOverlay*,uint64_t,bool*,bool*);
+} MarvelSourceOverlayCollisionOps;
 typedef struct MarvelSourceGameObjectList {
  MarvelSourceGameObjectRef *rows;
  size_t count,capacity;
@@ -40,6 +46,7 @@ typedef struct MarvelSourceGameObjectCollisionCache {
  const Scene *scene;
  uint64_t room_generation,update_visits,reset_visits;
  const MarvelSourceGameObjectCacheOps *ops;
+ const MarvelSourceOverlayCollisionOps *overlay_ops;
  MarvelSourceCollisionCache *bodies;
  MarvelSourceGameObjectRef *storage;
  MarvelSourceGameObjectList invalidated,defender,enemy,friendly,attacker;
@@ -53,6 +60,8 @@ bool marvel_source_gameobject_collision_prepare(MarvelSourceGameObjectCollisionC
 bool marvel_source_gameobject_collision_prepare_reset_only(MarvelSourceGameObjectCollisionCache*,const MarvelStage01SourceRegistry*,
  const MarvelSourceGameObjectCacheOps*,size_t capacity);
 bool marvel_source_gameobject_collision_bind_bodies(MarvelSourceGameObjectCollisionCache*,MarvelSourceCollisionCache*);
+bool marvel_source_gameobject_collision_bind_overlays(MarvelSourceGameObjectCollisionCache*,const MarvelSourceOverlayCollisionOps*);
+bool marvel_source_gameobject_invalidate_overlay(MarvelSourceGameObjectCollisionCache*,const ColorOverlay*,uint64_t actual_allocation,bool disable);
 /* Original InvalidateGameObject early DisableInvalidate exit. All actual
  * Stage01 scene classes inherit source CanBeTreatedByCollisionManager=true
  * (MenuObject override is not a room class). */
@@ -65,3 +74,4 @@ bool marvel_source_gameobject_collision_reset_lists(MarvelSourceGameObjectCollis
 bool marvel_source_gameobject_update_attack_cache(MarvelSourceGameObjectCollisionCache*);
 void marvel_source_gameobject_collision_release(MarvelSourceGameObjectCollisionCache*);
 #endif
+

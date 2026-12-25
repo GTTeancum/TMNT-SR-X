@@ -103,6 +103,16 @@ static bool block_message(void*u,SceneObject*sender,SceneObject*b,int32_t id)
 }
 static bool link_camera(void*u,CameraObject*c,MarvelSceneIdentity id,int32_t message)
 {MarvelStage01ProductCameraRuntime*o=u;return current(o)&&marvel_stage01_product_camera_message_link(&o->messages,c,id,message);}
+static bool base_renderer(void*u,const Scene*s,const MarvelCookedBootEngineSettings*e,float*w,float*h)
+{MarvelStage01ProductCameraRuntime*o=u;return current(o)&&s==o->room->scene&&o->base_source->read_renderer(o->base_source->ctx,s,e,w,h);}
+static bool base_forced(void*u,const MarvelStage01RoomOwner*r,Vec3*out)
+{MarvelStage01ProductCameraRuntime*o=u;return current(o)&&r==o->room&&o->base_source->read_forced_spawn_position(o->base_source->ctx,r,out);}
+static bool base_clear_targets(void*u,const MarvelStage01RoomOwner*r,CameraObject*c,uint64_t prior)
+{
+    MarvelStage01ProductCameraRuntime*o=u;
+    return current(o)&&r==o->room&&o->targets_bound&&c==o->camera.camera&&
+       marvel_stage01_product_camera_targets_clear_for_reset(&o->targets,r,c,prior);
+}
 static bool reset_base(void*u,CameraObject*c,Scene*s,MarvelStage01ClassCameraState*x)
 {MarvelStage01ProductCameraRuntime*o=u;return current(o)&&marvel_stage01_product_camera_base_reset(&o->base,c,s,x);}
 static bool owns_base(void*u,const CameraObject*c,const Scene*s,const MarvelStage01ClassCameraState*x)
@@ -110,9 +120,9 @@ static bool owns_base(void*u,const CameraObject*c,const Scene*s,const MarvelStag
 static bool permission(void*u,SceneObject*b,MarvelSceneIdentity id)
 {
     MarvelStage01ProductCameraRuntime*o=u;const MarvelStage01SourceRegistryRow*r=NULL;
-    if(!current(o)||o->starting_permission_visits||id!=o->room->intro_id||b!=&o->room->intro->proxy.obj||
+    if(!current(o)||o->starting_permission_visits!=o->camera.camera->productResetCount||id!=o->room->intro_id||b!=&o->room->intro->proxy.obj||
        !marvel_stage01_source_registry_find_body(o->registry,b,&r)||!r||r->source!=o->room->plan->catalog->objects+74)return false;
-    MarvelStage01ProductCinematicActor*a=cp(o,b,id);if(!a||!a->driver.controller->authoredOwner||
+    MarvelStage01ProductCinematicActor*a=cp(o,b,id);if(!a||a->driver.controller->authoredResetCount!=o->camera.camera->productResetCount+1u||!a->driver.controller->authoredOwner||
        !cutscenePlayerSourceAllowStartWithoutAuthority(a->driver.controller,o->room->scene,a->driver.controller->authoredOwner))return false;
     ++o->starting_permission_visits;return true;
 }
@@ -132,12 +142,14 @@ bool marvel_stage01_product_camera_runtime_prepare(MarvelStage01ProductCameraRun
     MarvelStage01ProductCinematicOwner*cinematics,MarvelSourcePlayerManager*p,const MarvelStage01ProductCameraBaseSource*source,
     const MarvelStage01ProductCameraRuntimeHooks*h,uint64_t*serial)
 {
-    if(!o||o->prepared||!r||!reg||!common||!eager||!cinematics||!p||!source||!h||!h->owns_selected_players||!serial||
+    if(!o||o->prepared||!r||!reg||!common||!eager||!cinematics||!p||!source||!source->read_renderer||!source->read_forced_spawn_position||!h||!h->owns_selected_players||!serial||
        r->phase!=MARVEL_STAGE01_ROOM_STAGED||cinematics->room!=r)return false;
     *o=(MarvelStage01ProductCameraRuntime){.room=r,.registry=reg,.common=common,.eager=eager,.cinematics=cinematics,
        .players=p,.hooks=h,.base_source=source,.serial=serial,.prepared=true};
     o->block_ops=(MarvelStage01ClassCamBlockOps){.ctx=o,.read_engine_geometry=engine,.read_original_difficulty_inputs=difficulty,
        .read_original_authority=block_authority,.set_original_active=block_active,.send_original_message=block_message};
+    o->actual_base_ops=(MarvelStage01ProductCameraBaseSource){.ctx=o,.read_renderer=base_renderer,
+       .read_forced_spawn_position=base_forced,.clear_original_targets=base_clear_targets};
     o->camera_ops=(MarvelStage01ClassCameraOps){.ctx=o,.link_original_camera=link_camera,.reset_original_base=reset_base,
        .owns_original_base_reset=owns_base,.allow_start_without_authority=permission};
     o->target_ops=(MarvelStage01ProductCameraTargetSource){.ctx=o,.owns_players=owns_players,.read_camera=target_state,.update_original_position=target_update};
@@ -163,7 +175,7 @@ bool marvel_stage01_product_camera_runtime_bind(MarvelStage01ProductCameraRuntim
 {
     if(!live(o)||o->factory_bound||o->room->phase!=MARVEL_STAGE01_ROOM_FACTORY_BOUND||!o->cinematics->bus||
        !marvel_stage01_product_camera_prepare(&o->camera,o->room,o->registry,&o->blocks,&o->camera_ops)||
-       !marvel_stage01_product_camera_base_prepare(&o->base,&o->camera,o->common,o->base_source,o->serial)||
+       !marvel_stage01_product_camera_base_prepare(&o->base,&o->camera,o->common,&o->actual_base_ops,o->serial)||
        !marvel_stage01_product_camera_messages_prepare(&o->messages,&o->camera,o->common,o->cinematics->bus,
           o->serial,marvel_stage01_cinematic_link_camera_message))return fail(o);
     o->lifecycle=(MarvelStage01ProductCameraLifecycle){&o->camera,&o->blocks};o->factory_bound=true;return true;
@@ -184,14 +196,32 @@ bool marvel_stage01_product_camera_runtime_visit(MarvelStage01ProductCameraRunti
     }
     return marvel_stage01_product_camera_lifecycle_visit(&o->lifecycle,r,j,b,id,v,handled);
 }
+bool marvel_stage01_product_camera_runtime_begin_repeat(MarvelStage01ProductCameraRuntime*o,void*ctx,bool(*owns)(void*,const MarvelStage01RoomOwner*,unsigned))
+{
+    if(!current(o)||!o->room->repeated_reset_running||o->post_reset_block||o->post_reset_blocks!=16||
+       o->starting_permission_visits!=1||o->camera.camera->productResetCount!=1||o->first_post_reset_blocks||
+       !ctx||!owns||!owns(ctx,o->room,2)||
+       !marvel_stage01_product_camera_begin_repeat(&o->camera,ctx,owns))return fail(o);
+    o->first_post_reset_blocks=o->post_reset_blocks;o->first_active_writes=o->active_writes;o->first_message35_visits=o->message35_visits;
+    o->post_reset_blocks=o->post_reset_ordinal=o->active_writes=o->message35_visits=0;return true;
+}
 bool marvel_stage01_product_camera_runtime_reset(void*u,MarvelStage01RoomOwner*r,CameraObject*c)
 {MarvelStage01ProductCameraRuntime*o=u;return current(o)&&r==o->room&&marvel_stage01_product_camera_reset(&o->camera,r,c);}
 bool marvel_stage01_product_camera_runtime_verify(MarvelStage01ProductCameraRuntime*o)
-{return current(o)&&o->post_reset_blocks==16&&o->starting_permission_visits==1&&
+{return current(o)&&o->post_reset_blocks==16&&o->starting_permission_visits==o->camera.camera->productResetCount&&
     marvel_stage01_product_camblocks_verify(&o->blocks,true)&&marvel_stage01_product_camera_verify(&o->camera,true)&&
     marvel_stage01_product_camera_messages_ready(&o->messages);}
+bool marvel_stage01_product_camera_runtime_rebind_targets(MarvelStage01ProductCameraRuntime*o)
+{
+    if(!current(o)||!o->room->repeated_reset_running||!o->targets_bound||
+       !marvel_stage01_product_camera_verify(&o->camera,true)||o->camera.camera->productResetCount!=2)return false;
+    return marvel_stage01_product_camera_targets_rebind_after_reset(&o->targets,o->room,o->camera.camera,o->targets.reset_generation)||fail(o);
+}
 bool marvel_stage01_product_camera_runtime_targets(MarvelStage01ProductCameraRuntime*o,MarvelClassCameraTarget*rows,size_t cap)
 {
+    if(o&&o->room->repeated_reset_running)
+      return current(o)&&o->targets_bound&&o->targets.rows==rows&&o->targets.capacity==cap&&
+        o->targets.reset_generation==o->camera.state.reset_generation&&marvel_stage01_product_camera_runtime_verify(o);
     if(!current(o)||o->targets_bound||!marvel_stage01_product_camera_runtime_verify(o)||
        !marvel_stage01_product_camera_targets_prepare(&o->targets,o->room,o->registry,o->common,o->players,&o->target_ops,rows,cap))return fail(o);
     o->targets_bound=true;return true;

@@ -58,14 +58,32 @@ bool marvel_stage01_product_camera_init(MarvelStage01ProductCameraOwner*o,SceneO
     for(size_t i=0;i<5;++i)if(!o->ops->link_original_camera(o->ops->ctx,o->camera,o->member,ids[i]))return fail(o);
     o->initialized=true;return true;
 }
+static bool authorize_repeat(void*u,const CameraObject*a,const Scene*s,unsigned visit)
+{
+    MarvelStage01ProductCameraOwner*o=u;
+    return live(o)&&a==o->camera&&s==o->room->scene&&visit==2&&o->room->repeated_reset_running&&
+       o->owns_repeat&&o->owns_repeat(o->repeat_ctx,o->room,visit);
+}
+bool marvel_stage01_product_camera_begin_repeat(MarvelStage01ProductCameraOwner*o,void*ctx,bool(*owns)(void*,const MarvelStage01RoomOwner*,unsigned))
+{
+    if(!live(o)||!o->room->repeated_reset_running||o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||
+       !o->reset_complete||!ctx||!owns||o->owns_repeat||o->camera->productResetCount!=1||
+       o->reset_registry_generation==o->registry->generation||!owns(ctx,o->room,2))return false;
+    o->repeat_ctx=ctx;o->owns_repeat=owns;
+    return cameraObjectAllowOriginalRepeatReset(o->camera,o->room->scene,o,authorize_repeat)||fail(o);
+}
 bool marvel_stage01_product_camera_reset(void*u,MarvelStage01RoomOwner*r,CameraObject*a)
 {
     MarvelStage01ProductCameraOwner*o=u;
-    if(!live(o)||r!=o->room||r->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||!o->initialized||o->reset_entered||
+    if(!live(o)||r!=o->room||r->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||!o->initialized||
        a!=o->camera||!a->productResetRunning||a->cutscene||r->scene->cameraInCutscene||
        !marvel_stage01_source_registry_active_scene(o->registry,r->scene)||!o->waypoints||
        !marvel_stage01_native_waypoint_matches_camera(o->waypoints,r->scene->camera))return fail(o);
-    Scene*s=r->scene;StageCamera*k=s->camera;o->reset_entered=true;
+    const bool again=o->reset_entered;
+    if(again&&(!o->reset_complete||!o->owns_repeat||!r->repeated_reset_running||a->productResetCount!=1||
+       o->reset_registry_generation==o->registry->generation||!o->owns_repeat(o->repeat_ctx,r,2)))return fail(o);
+    if(!again&&a->productResetCount)return fail(o);
+    Scene*s=r->scene;StageCamera*k=s->camera;o->reset_entered=true;o->reset_complete=false;
     if(a->obj.pos.x!=a->obj.initialPos.x||a->obj.pos.y!=a->obj.initialPos.y||a->obj.pos.z!=a->obj.initialPos.z||
        !o->ops->reset_original_base(o->ops->ctx,a,s,&o->state)||!o->ops->owns_original_base_reset(o->ops->ctx,a,s,&o->state)||
        !o->state.reset_generation||o->state.width!=480.f||o->state.height!=270.f||o->state.zoom!=1.f||
@@ -88,13 +106,13 @@ bool marvel_stage01_product_camera_reset(void*u,MarvelStage01RoomOwner*r,CameraO
                 if(!marvel_stage01_source_registry_read(o->registry,cat->members[g->first_member+j],&receiver)||!receiver)return fail(o);
                 if(receiver->kind!=OBJ_CUTSCENE)continue;
                 if(!marvel_stage01_source_registry_find_body(o->registry,receiver,&v)||!v||v->source!=cat->objects+74||
-                   receiver!=&r->intro->proxy.obj||v->member_id!=r->intro_id||o->starting_permission_visits||
+                   receiver!=&r->intro->proxy.obj||v->member_id!=r->intro_id||o->starting_permission_visits!=a->productResetCount||
                    !o->ops->allow_start_without_authority(o->ops->ctx,receiver,v->member_id))return fail(o);
                 ++o->starting_permission_visits;
             }
         }
     }
-    if(n!=16||o->starting_permission_visits!=1||!marvel_stage01_room_reset_camera_queue(r,a))return fail(o);
+    if(n!=16||o->starting_permission_visits!=a->productResetCount+1u||!marvel_stage01_room_reset_camera_queue(r,a))return fail(o);
     float tx=0.f,ty=0.f;size_t count=0;
     for(int i=0;i<s->objectCount;++i){
         SceneObject*body=s->objects[i];if(body->kind!=OBJ_MARVEL_PLAYER_SPAWN_POINT)continue;
@@ -112,13 +130,13 @@ bool marvel_stage01_product_camera_reset(void*u,MarvelStage01RoomOwner*r,CameraO
     k->forceReset=true;k->targetX=tx;k->targetY=ty;cameraSetPosition(k,wx-hx,wy-hy);
     a->obj.pos=(Vec3){k->x,k->y,0};
     if(!marvel_stage01_source_registry_set_initial_position(o->registry,&a->obj,a->obj.pos))return fail(o);
-    k->destX=k->x;k->destY=k->y;o->reset_complete=true;return true;
+    k->destX=k->x;k->destY=k->y;o->reset_registry_generation=o->registry->generation;o->reset_complete=true;return true;
 }
 bool marvel_stage01_product_camera_verify(const MarvelStage01ProductCameraOwner*o,bool reset_ready)
 {
     if(!live(o)||!o->initialized||!o->camera->obj.initialized||!o->base.has_focus||!o->waypoints)return false;
     if(!reset_ready)return !o->reset_entered;
-    return o->reset_complete&&o->starting_permission_visits==1&&o->camera->productQueueReady&&
+    return o->reset_complete&&o->starting_permission_visits==o->camera->productResetCount&&o->camera->productQueueReady&&
         o->room->intro&&o->room->intro->sourceCanStartWithoutAuthority&&cameraObjectProductResetReady(o->camera,o->room->scene)&&
         o->ops->owns_original_base_reset(o->ops->ctx,o->camera,o->room->scene,&o->state);
 }

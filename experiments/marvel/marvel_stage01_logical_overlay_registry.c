@@ -85,3 +85,11 @@ bool marvel_stage01_logical_overlay_read_active(void*u,const MarvelStage01RoomOw
       if(x->allocation==a&&x->source_scene==r->scene&&x->registration_generation==o->generation){*out=x->source_active;return true;}
     }return false;
 }
+
+bool marvel_stage01_logical_overlay_owns_registered(void*u,const MarvelStage01SourceRegistry*r,const ColorOverlay*n,uint64_t a)
+{
+    MarvelStage01LogicalOverlayRegistry*o=u;
+    if(!o||r!=o->registry||o->registered!=2||o->generation!=r->generation)return false;
+    const MarvelStage01LogicalOverlayEntry*x=by_native(o,r->room,n,a);
+    return x&&x->source_scene==r->room->scene&&x->registration_generation==o->generation;
+}

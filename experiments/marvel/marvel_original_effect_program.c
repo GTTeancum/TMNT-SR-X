@@ -6,6 +6,24 @@
 static uint32_t u32(const uint8_t*p){return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;}
 static uint16_t u16(const uint8_t*p){return (uint16_t)p[0]|(uint16_t)p[1]<<8;}
 static float f32(uint32_t u){float f;memcpy(&f,&u,4);return f;}
+/* Shader EXP is 2^x. NXDK pdclib exp2f is an unimplemented assert
+ * stub. x87 F2XM1 on a fractional exponent plus FSCALE on its integer
+ * part evaluates mathematical base2, without an exp(x*ln2) substitute.
+ * Proprietary GPU approximation bits are not claimed. */
+static float shader_exp2(float x)
+{
+#if (defined(TMNX_XBOX) && defined(__i386__)) || defined(TMNX_MARVEL_TEST_X87_EXP2)
+    if(!isfinite(x))return x<0?0.f:x;
+    if(x>=128.f)return INFINITY;if(x<=-150.f)return 0.f;
+    int i=(int)x;if((float)i>x)i--;
+    float exponent=(float)i,frac=x-exponent,result;
+    __asm__ volatile("flds %2\n\tflds %1\n\tf2xm1\n\tfld1\n\tfaddp\n\tfscale\n\tfstp %%st(1)\n\tfstps %0"
+       : "=m"(result) : "m"(frac),"m"(exponent) : "st");
+    return result;
+#else
+    return exp2f(x);
+#endif
+}
 static unsigned type(uint32_t u){return ((u>>28)&7)|((u>>8)&24);}
 static unsigned index(uint32_t u){return u&2047;}
 static unsigned mask(uint32_t u){return (u>>16)&15;}
@@ -195,7 +213,7 @@ bool marvel_source_shader_execute(const MarvelSourceShaderProgram*p,const Marvel
             for(unsigned k=0;k<4;k++)v.c[k]=dot;
         }else if(op==6||op==14||op==32){
             float s,t=0;if(!read(x,&r,a[1],0,&s)||(op==32&&!read(x,&r,a[2],0,&t)))return false;
-            float value=op==6?1.f/s:op==14?exp2f(s):powf(fabsf(s),t);
+            float value=op==6?1.f/s:op==14?shader_exp2(s):powf(fabsf(s),t);
             for(unsigned k=0;k<4;k++)v.c[k]=value;
         }else{
             for(unsigned k=0;k<4;k++)if(dm&(1u<<k)){
