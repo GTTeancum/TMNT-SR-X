@@ -36,8 +36,18 @@ static bool current(const MarvelProductNativeBootRouter*r,uint64_t id)
     const MarvelStage01NativeBootContextInfo*c=r->app->boot->registry.current;
     return c&&c->id==id&&c->actual_source_object&&(actual_worker(r)||fixed(r,r->outer->fixed_dt));
 }
-static bool fade(void*u,float dt){MarvelProductNativeBootRouter*r=u;return live(r)&&fixed(r,r->outer->fixed_dt)&&
-    marvel_original_product_audio_app_root_fade_music(r->audio,dt);}
+static bool fade(void*u,float dt)
+{
+    MarvelProductNativeBootRouter*r=u;MarvelBootContextRequest q={0};bool switching=false;
+    if(!live(r)||!marvel_boot_context_manager_owns_music_visit(&r->app->boot->manager,dt,&q,&switching))return false;
+    /* Actual source Paris.StartInit queues initial Logo outside any outer
+       fixed Tick; later switches are source actual ContextManager.Tick. */
+    if(q.initial){
+        if(!switching||!r->app->boot->global.queue_in_flight||r->app->boot->queued||
+           r->outer->fixed_live||r->outer->thread!=SDL_ThreadID())return false;
+    }else if(!fixed(r,r->outer->fixed_dt))return false;
+    return marvel_original_product_audio_app_root_fade_music(r->audio,dt);
+}
 #define FIXED_WRAP(name,member) static bool name(void*u,float dt){MarvelProductNativeBootRouter*r=u;return fixed(r,dt)&&r->source->member(r->source->ctx,dt);}
 FIXED_WRAP(debug,tick_debug_prefix)
 FIXED_WRAP(overlays,tick_loading_overlays)

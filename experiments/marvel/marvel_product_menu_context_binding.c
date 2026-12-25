@@ -30,7 +30,7 @@ static bool reset(void*u,MarvelProductMenuContext*m,MarvelNativeMenuControl*n){
 }
 static bool focus(void*u,MarvelProductMenuContext*m){MarvelProductMenuContextBinding*b=u;return live(b,m)&&marvel_source_input_registry_menu_set_reset(&b->globals->data->input);}
 static bool notice(void*u,const MarvelProductMenuContext*m){MarvelProductMenuContextBinding*b=u;return live(b,m)&&b->source->owns_actual_language_notice(b->source->ctx,m);}
-static bool language(void*u,MarvelProductMenuContext*m,const MarvelNativeMenuControl*n,bool dialog){MarvelProductMenuContextBinding*b=u;return live(b,m)&&marvel_product_menu_controls_language(b->controls,n,dialog);}
+static bool language(void*u,MarvelProductMenuContext*m,MarvelNativeMenuControl*n,bool dialog){MarvelProductMenuContextBinding*b=u;return live(b,m)&&marvel_product_menu_controls_language(b->controls,n,dialog);}
 static bool tick_state(void*u,MarvelProductMenuContext*m,float dt){MarvelProductMenuContextBinding*b=u;return live(b,m)&&m->state<m->state_count&&state_owns(b,m,m->state,b->delegate_name[m->state],m->states[m->state])&&b->source->tick_actual_state(b->source->ctx,m,dt);}
 static bool tick_menu(void*u,MarvelProductMenuContext*m,float dt){MarvelProductMenuContextBinding*b=u;return live(b,m)&&m->tree==b->presenter->tree&&marvel_product_menu_presenter_tick(b->presenter,dt);}
 bool marvel_product_menu_context_binding_prepare(MarvelProductMenuContextBinding*b,const MarvelProductMenuContextBindingOps*o,MarvelProductMenuContext*m,MarvelProductGlobalServices*g,MarvelProductBootRenderRegistration*r,MarvelProductMenuPresenterOwner*p,MarvelProductMenuControlRuntime*c){
