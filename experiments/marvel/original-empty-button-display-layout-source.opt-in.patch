@@ -1,0 +1,43 @@
+--- a/experiments/marvel/marvel_product_native_overlay_boot.c
++++ b/experiments/marvel/marvel_product_native_overlay_boot.c
+@@ -153,7 +153,25 @@
+ static bool base_init(void*u,const MarvelProductMenuContext*m){MarvelProductNativeOverlayMenu*r=u;if(!owns_init(r,m)||r->base_initialized)return false;if(r->kind==MAIN&&!marvel_stage01_native_boot_registry_base_init(r->main_owner->registry,r->context))return false;r->base_initialized=true;return true;/* source Context.Init literal ret */}
+ static bool base_reset(void*u,const MarvelProductMenuContext*m){MarvelProductNativeOverlayMenu*r=u;if(!ctx_current(r,m)||!r->base_initialized||r->phase!=RESET)return false;if(r->kind==MAIN&&!marvel_stage01_native_boot_registry_base_reset(r->main_owner->registry,r->context))return false;r->base_reset=true;return true;/* source Context.Reset literal ret */}
+ static bool button_read(void*u,uint64_t*out){MarvelProductNativeOverlayMenu*r=u;if(!live(r->root)||!out)return false;*out=r->root->button_controller;return true;}
+-static bool button_layout(void*u,MarvelProductMenuContext*m){(void)u;(void)m;return false;/* actual active layout not reached source initial no controller */}
++static bool button_layout(void*u,MarvelProductMenuContext*m){
++ MarvelProductNativeOverlayMenu*r=u;MarvelProductNativeOverlayBoot*b=r?r->root:NULL;
++ if(!ctx_current(r,m)||!b->button_controller||m->button.active)return false;
++ /* Actual ButtonDisplay.RefreshLayout #14630 nonnull CurrentController,
++  * zero active mask: reset Size, visit all actual menu button flags (none
++  * active), apply typed EngineSettings ButtonOffset.X+TextOffset.X and
++  * horizontal width = Origin.X-Start.X. The source ctor's IsVertical,
++  * Centered, Background are CLR defaults; these early Popup/DLC/hidden Dash/Main
++  * states do not change them. No font or key lookup is reached. */
++ if(b->button_controller!=b->default_controller.identity&&
++    (!b->initial_player||!marvel_native_initial_player_no_menu_input(b->initial_player,b->button_controller)))return false;
++ if(b->button_controller==b->default_controller.identity&&!b->default_controller.created)return false;
++ float offset=b->ui.button_offset[0]+b->ui.button_text_offset[0];if(!isfinite(offset))return false;
++ m->button.size[0]=m->button.size[1]=0.f;
++ m->button.start[0]=m->button.origin[0]+offset;
++ m->button.start[1]=m->button.origin[1];
++ m->button.size[0]=m->button.origin[0]-m->button.start[0];
++ m->button.layout_dirty=false;return true;
++}
+ static bool delegate(void*u,const MarvelProductMenuContext*m,unsigned index,const char*name){MarvelProductNativeOverlayMenu*r=u;return ctx_current(r,m)&&name&&((r->kind==DASH&&index<13)||(r->kind==MARVEL_BOOT_OVERLAY_DLC&&index<3)||(r->kind==MAIN&&index<10));}
+ static bool state_tick(void*u,MarvelProductMenuContext*m,float dt){MarvelProductNativeOverlayMenu*r=u;return ctx_current(r,m)&&isfinite(dt)&&dt>=0&&m->state==0&&(r->kind==DASH||r->kind==MARVEL_BOOT_OVERLAY_DLC);/* source idle state Tick literal ret */}
+ static bool language_visit(void*u,const MarvelProductMenuContext*m){MarvelProductNativeOverlayMenu*r=u;return ctx_current(r,m)&&r->language_live&&r->root->source->owns_original_language_notice(r->root->source->ctx);}
+--- a/experiments/marvel/marvel_product_menu_context_binding.c
++++ b/experiments/marvel/marvel_product_menu_context_binding.c
+@@ -13,9 +13,8 @@
+ static bool active_player(void*u,const MarvelSourcePlayer*p){MarvelProductMenuContextBinding*b=u;return b&&b->prepared&&b->source->activate_actual_player_menu&&b->source->activate_actual_player_menu(b->source->ctx,p);}
+ static bool keyboard(void*u,uint64_t id){MarvelProductMenuContextBinding*b=u;return b&&b->prepared&&b->source->owns_logical_keyboard_idle&&b->source->owns_logical_keyboard_idle(b->source->ctx,id);}
+ static bool layout(void*u,MarvelProductMenuContext*m){MarvelProductMenuContextBinding*b=u;if(!live(b,m))return false;
+- /* Original RefreshLayout with grounded controller and zero active buttons
+-  * loops no visible text/button runs, resets actual screen origin/start. */
+- if(!m->button.active){m->button.start[0]=m->button.origin[0];m->button.start[1]=m->button.origin[1];m->button.size[0]=m->button.size[1]=0;m->button.layout_dirty=false;return true;}
++ /* Original RefreshLayout still applies source EngineSettings offsets
++  * even with no active buttons. Route both through actual source owner. */
+  return b->source->layout_actual_active_buttons(b->source->ctx,m);
+ }
+ static bool state(void*u,MarvelProductMenuContext*m,unsigned i,const char*name,uint64_t*out){

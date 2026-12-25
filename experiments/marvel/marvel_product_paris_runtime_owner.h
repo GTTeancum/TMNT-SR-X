@@ -47,4 +47,14 @@ bool marvel_product_paris_runtime_owns_player_getter(const MarvelProductParisRun
 bool marvel_product_paris_runtime_owns_platform_visit(const MarvelProductParisRuntimeOwner*,MarvelPlatformControllerCaller,uint64_t);
 bool marvel_product_paris_runtime_owns_empty_player_tick(void*,const MarvelSourcePlayerManager*,uint64_t,uint64_t,float);
 bool marvel_product_paris_runtime_button_type(void*,unsigned,const TmnxOriginalPadSample*,unsigned*,bool*);
+/* Readonly actual post-outer completed frame receipt. Distinct from
+ * source in-flight renderer retirement fence; verifies real target pixels. */
+bool marvel_product_paris_runtime_read_completed(MarvelProductParisRuntimeOwner*,uint64_t context,uint64_t*,uint32_t*,uint32_t*);
+/* Exact source ButtonRender.DetectButton/KeyFlash for genuine logical
+ * initial keyboard controller on the native XID-only backend. No fake key
+ * state; refuses an actual physical controller (separate raw owner). */
+bool marvel_product_paris_runtime_keyboard_flash(void*,const MarvelSourcePlayerManager*,unsigned,unsigned,bool,bool*);
+/* Actual original UpdatePlayers empty monitor/list branch. Distinct from
+ * actual nonempty local PlayerInfo/Controller source tick. */
+bool marvel_product_paris_runtime_update_empty(void*,MarvelSourcePlayerManager*,uint64_t,uint64_t,float);
 #endif

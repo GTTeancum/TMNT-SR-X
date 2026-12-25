@@ -8,6 +8,9 @@ typedef struct Fixture{
     MarvelSourcePreloadOwner owner;
     SDL_atomic_t json,pool,attack,spawn,release_failure;
     bool fail_character_visit;
+    SDL_mutex *proof_lock;
+    SDL_atomic_t holding_source,proof_entered;
+    SDL_threadID holding_thread;
 } Fixture;
 static bool owns(void*u,uint64_t m,uint64_t g){return u&&m==4&&g==7;}
 static bool inventory(void*u,const MarvelOriginalPreloadRole*r,size_t n){
@@ -48,9 +51,42 @@ static bool result(void*u,const MarvelSourcePreloadWorker*w,size_t i,MarvelOrigi
 }
 static bool complete(void*u,const MarvelSourcePreloadWorker*w,size_t i,uint64_t rec){
     size_t n=w->role==MARVEL_PRELOAD_AUDIO||w->role==MARVEL_PRELOAD_JSON?0:2;
-    return u&&i==n&&rec==w->id*100+i+1;
+    Fixture*f=u;bool ok=f&&i==n&&rec==w->id*100+i+1;
+    if(f&&f->proof_lock){
+        /* This is the independent source-pool/content lock acquired by
+         * actual ownership proof. It may be held by a different source
+         * worker reading the original PreloadState getter. */
+        if(SDL_ThreadID()!=f->holding_thread)SDL_AtomicSet(&f->proof_entered,1);
+        if(SDL_LockMutex(f->proof_lock))return false;
+        if(SDL_UnlockMutex(f->proof_lock))return false;
+    }
+    return ok;
 }
 static bool suspend(void*u,uint64_t m,bool b){(void)b;return u&&m==4;}
+static int source_holder(void*u)
+{
+    Fixture*f=u;assert(!SDL_LockMutex(f->proof_lock));f->holding_thread=SDL_ThreadID();
+    SDL_AtomicSet(&f->holding_source,1);
+    while(!SDL_AtomicGet(&f->proof_entered))SDL_Delay(1);
+    unsigned bits=0;assert(marvel_source_preload_read(&f->owner,&bits)&&bits==63);
+    assert(!SDL_UnlockMutex(f->proof_lock));return 0;
+}
+static int independent_reader(void*u)
+{
+    Fixture*f=u;unsigned bits=0;assert(marvel_source_preload_read(&f->owner,&bits)&&bits==63);return 0;
+}
+static void test_source_lock_order(Fixture*f)
+{
+    /* Actual worker bits already published. Two real native host threads
+     * establish the lock inversion schedule. Source holder must be able
+     * to read PreloadState while reader verifies an immutable receipt. */
+    assert((f->proof_lock=SDL_CreateMutex())!=NULL);
+    SDL_Thread*a=SDL_CreateThread(source_holder,"source-holder",f);assert(a);
+    while(!SDL_AtomicGet(&f->holding_source))SDL_Delay(1);
+    SDL_Thread*b=SDL_CreateThread(independent_reader,"source-proof",f);assert(b);
+    int ac=1,bc=1;SDL_WaitThread(a,&ac);SDL_WaitThread(b,&bc);assert(!ac&&!bc);
+    SDL_DestroyMutex(f->proof_lock);f->proof_lock=NULL;
+}
 static void success(void){
     Fixture f={0};uint64_t serial=10;
     MarvelSourcePreloadOps ops={&f,owns,owns,inventory,enter,worker,singleton,visit,result,complete,suspend};
@@ -71,6 +107,7 @@ static void success(void){
         assert(SDL_AtomicGet(&w->started)&&SDL_AtomicGet(&w->finished)&&!SDL_AtomicGet(&w->failed));
         assert(SDL_AtomicGet(&w->diagnostic_phase)==100);
     }
+    test_source_lock_order(&f);
     SDL_DestroyMutex(f.owner.lock);
 }
 
@@ -97,6 +134,6 @@ static void actual_callback_refusal(void)
 int main(void)
 {
     for(unsigned i=0;i<10;i++){success();actual_callback_refusal();}
-    puts("host actual SDL worker scheduler: 10 complete paths; 10 actual refused visits retain phase6 and no custom completion");
+    puts("host actual SDL worker scheduler: 10 complete paths and source-lock interleaves; 10 actual refused visits retain phase6 and no custom completion");
     return 0;
 }

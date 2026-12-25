@@ -1,0 +1,139 @@
+--- a/experiments/marvel/marvel_stage01_native_boot_audio_bridge.h
++++ b/experiments/marvel/marvel_stage01_native_boot_audio_bridge.h
+@@ -12,6 +12,12 @@
+     MarvelOriginalFrontendAudio *endpoint;
+     MarvelOriginalAudioInitOwner *init;
+     int32_t source_index[3]; /* exact original SoundID caches, -1 retries */
++    /* Actual original source Play/Stop visits, distinct from an event
++     * being published or a physical voice starting. The original FMOD
++     * static logo's empty SoundID and early missing index remain -1. */
++    int32_t logo_play_index[3],logo_stop_index[3];
++    uint32_t logo_play_visits[3],logo_stop_visits[3];
++    bool logo_play_dispatched[3],logo_stop_dispatched[3];
+     const MarvelOriginalLogoOrder *order;
+     const MarvelStage01OpeningVideoProofOwner *video_proof;
+     MarvelOriginalVideoAudioOps video_ops;
+--- a/experiments/marvel/marvel_stage01_native_boot_audio_bridge.c
++++ b/experiments/marvel/marvel_stage01_native_boot_audio_bridge.c
+@@ -40,14 +40,18 @@
+ bool marvel_stage01_native_boot_audio_logo_play(void*u,uint64_t id,const char*key,int32_t player){
+     MarvelStage01NativeBootAudioBridge*b=u;int32_t source=-1;
+     if(!logo(b,id,key,false)||player!=-1||!resolve_logo(b,key,&source))return fail(b);
+-    if(source<0)return true; /* original GetIndex negative, no Play */
+-    return (endpoint(b)&&marvel_original_frontend_audio_logo_play(b->endpoint,b->order,id,key,player))||fail(b);
++    const unsigned i=b->session->logo.logo;
++    bool ok=source<0||(endpoint(b)&&marvel_original_frontend_audio_logo_play(b->endpoint,b->order,id,key,player));
++    if(ok){++b->logo_play_visits[i];b->logo_play_index[i]=source;b->logo_play_dispatched[i]=source>=0;}
++    return ok||fail(b);
+ }
+ bool marvel_stage01_native_boot_audio_logo_stop(void*u,uint64_t id,const char*key,bool fade){
+     MarvelStage01NativeBootAudioBridge*b=u;int32_t source=-1;
+     if(!logo(b,id,key,true)||!fade||!resolve_logo(b,key,&source))return fail(b);
+-    if(source<=0)return true; /* original StopSound source index>0 */
+-    return (endpoint(b)&&marvel_original_frontend_audio_logo_stop(b->endpoint,b->order,id,key,fade))||fail(b);
++    const unsigned i=b->session->logo.logo;
++    bool ok=source<=0||(endpoint(b)&&marvel_original_frontend_audio_logo_stop(b->endpoint,b->order,id,key,fade));
++    if(ok){++b->logo_stop_visits[i];b->logo_stop_index[i]=source;b->logo_stop_dispatched[i]=source>0;}
++    return ok||fail(b);
+ }
+ static bool video(MarvelStage01NativeBootAudioBridge*b,uint64_t id){
+     return current(b,MARVEL_BOOT_VIDEO,id)&&endpoint(b)&&b->video_proof&&b->video_proof->source.verified&&
+@@ -81,7 +85,7 @@
+     MarvelOriginalAudioInitOwner*a,const MarvelOriginalLogoOrder*o,uint64_t gen){
+     if(!b||b->prepared||b->failed||!s||!a||!o||!gen||!marvel_original_audio_init_owns_prepared(a)||a->generation!=gen||
+        !o->accepted||o->catalog!=a->descriptions->identities->catalog||!a->frontend)return false;
+-    *b=(MarvelStage01NativeBootAudioBridge){.session=s,.endpoint=a->frontend,.init=a,.order=o,.source_index={-1,-1,-1},.generation=gen,.prepared=true};
++    *b=(MarvelStage01NativeBootAudioBridge){.session=s,.endpoint=a->frontend,.init=a,.order=o,.source_index={-1,-1,-1},.logo_play_index={-1,-1,-1},.logo_stop_index={-1,-1,-1},.generation=gen,.prepared=true};
+     b->video_ops=(MarvelOriginalVideoAudioOps){.ctx=b,.owns_video_context=owns_video,.verify_original_track=verify,
+         .owns_actual_gain=gain,.owns_actual_mute=mute,.reached_actual_play=play,.reached_actual_stop=stop,.reached_actual_dispose=dispose};
+     return true;
+--- a/experiments/marvel/marvel_original_frontend_audio_owner.h
++++ b/experiments/marvel/marvel_original_frontend_audio_owner.h
+@@ -62,6 +62,16 @@
+     bool playing;
+     uint64_t logo_stop_context; /* exact source occurrence retained through next outer update */
+ } MarvelOriginalFrontendSoundSlot;
++/* Independent live native unit-rate mixer receipt for the two original
++ * audible Logo events; row2 is genuine empty FMOD Logo SoundID. Kept
++ * across source video transition even after finite/released slot retires.
++ * A dispatch alone is NOT actual physical source sample output. */
++typedef struct {
++    uint64_t context,rendered_source_frames;
++    uint32_t source_frames,native_observations;
++    int32_t source_index,opaque_handle;
++    bool dispatched,playing,source_release_scheduled,source_release_completed;
++} MarvelOriginalFrontendLogoAudioReceipt;
+ typedef struct {
+     const MarvelOriginalAudioCatalog *catalog;
+     const MarvelOriginalAudioScalarMix *mix;
+@@ -79,6 +89,7 @@
+     MarvelOriginalScopedSfxOps sfx_ops;
+     MarvelOriginalSmartRandom title_random;
+     MarvelOriginalFrontendSoundSlot sounds[MARVEL_FRONTEND_AUDIO_SLOTS];
++    MarvelOriginalFrontendLogoAudioReceipt logo_receipts[2]; /* exact Tribute, Dotemu source order */
+     uint32_t voice_mask;
+     uint64_t music_stop_context; /* original logical StopMusic; physical release may remain */
+     /* Actual source layered UI sample data admitted before music starts;
+--- a/experiments/marvel/marvel_original_frontend_audio_owner.c
++++ b/experiments/marvel/marvel_original_frontend_audio_owner.c
+@@ -306,6 +306,7 @@
+ }
+ const MarvelOriginalScopedMusic*marvel_original_frontend_audio_current_music(const MarvelOriginalFrontendAudio*a)
+ {return live(a)?a->current_music:NULL;}
++static int logo_receipt_index(int32_t source){return source==5?0:source==2?1:-1;}
+ bool marvel_original_frontend_audio_logo_play(MarvelOriginalFrontendAudio*a,const MarvelOriginalLogoOrder*order,uint64_t ctx,const char*name,int32_t player)
+ {
+     int32_t source,handle;
+@@ -315,7 +316,23 @@
+     if(source<0)return !*name&&handle==-1; /* genuine empty FMOD SoundID */
+     MarvelCookedBytes n={(const uint8_t*)name,strlen(name)};
+     if(!pending(a,n,false,false,false,player))return fail(a);
+-    bool ok=sound_play(a,n,player);a->pending_live=false;return ok||fail(a);
++    bool ok=sound_play(a,n,player);a->pending_live=false;
++    /* On a successful actual source event dispatch record only its
++     * known native PCM lease. The mixer output counter is read during
++     * the existing actual scalar update, never by a second audio tick. */
++    int i=logo_receipt_index(source);
++    if(ok&&i>=0){
++        for(size_t z=0;z<MARVEL_FRONTEND_AUDIO_SLOTS;z++){
++            const MarvelOriginalFrontendSoundSlot*x=a->sounds+z;
++            if(x->handle==handle&&x->simple&&x->simple->active){
++                const MarvelOriginalScopedSfx*q=x->simple;
++                a->logo_receipts[i]=(MarvelOriginalFrontendLogoAudioReceipt){.context=ctx,.source_index=source,.opaque_handle=handle,.dispatched=true,
++                    .source_frames=q->variant.end-q->variant.first};
++                break;
++            }
++        }
++    }
++    return ok||fail(a);
+ }
+ bool marvel_original_frontend_audio_logo_stop(MarvelOriginalFrontendAudio*a,const MarvelOriginalLogoOrder*order,uint64_t ctx,const char*name,bool fade)
+ {
+@@ -404,7 +421,26 @@
+     MarvelOriginalAudioEvent e;if(!marvel_original_audio_event_by_handle(a->catalog,h,&e)||e.kind&1)return false;
+     for(size_t i=0;i<MARVEL_FRONTEND_AUDIO_SLOTS;i++)if(a->sounds[i].handle==h){MarvelOriginalFrontendSoundSlot*x=a->sounds+i;
+       if(x->layer){MarvelOriginalLayeredRecord r;if(!marvel_original_layered_tick(x->layer,&r))return fail(a);x->playing=r.playing;}
+-      else if(x->simple){MarvelOriginalScopedSfxRecord r;if(!marvel_original_scoped_sfx_tick(x->simple,&r))return fail(a);x->playing=r.playing;}
++      else if(x->simple){MarvelOriginalScopedSfxRecord r;if(!marvel_original_scoped_sfx_tick(x->simple,&r))return fail(a);x->playing=r.playing;
++#ifdef TMNX_MARVEL_UNIT_PCM_OUTPUT_CLOCK
++        /* This is readback only: no extra source Tick, no synthetic
++         * per-event clock, and no gameplay/music status inference from
++         * the aggregate mixer counter. Capture while the exact voice
++         * remains owned, before the existing finite-event retirement. */
++        for(size_t z=0;z<2;z++){
++            MarvelOriginalFrontendLogoAudioReceipt*q=a->logo_receipts+z;
++            if(!q->dispatched||q->opaque_handle!=h||q->source_frames!=x->simple->variant.end-x->simple->variant.first)continue;
++            uint64_t frames=0;bool playing=false;
++            if(tmnxAudioReadUnitPCMProgress(x->simple->channel,&frames,&playing)&&
++               frames>=q->rendered_source_frames&&frames<=q->source_frames){
++                q->rendered_source_frames=frames;q->playing=playing;
++                q->source_release_scheduled=r.source_release_scheduled;
++                q->source_release_completed=r.source_release_completed;
++                ++q->native_observations;
++            }
++        }
++#endif
++      }
+       *out=x->playing;return true;}return true;
+ }
+ bool marvel_original_frontend_audio_tick(MarvelOriginalFrontendAudio*a,MarvelOriginalFrontendAudioRecord*r)

@@ -1,5 +1,6 @@
 #include "marvel_product_paris_runtime_owner.h"
 #include <3ds.h>
+#include "render.h"
 #include <math.h>
 #include <string.h>
 static bool root(const MarvelProductParisRuntimeOwner*r)
@@ -184,4 +185,57 @@ bool marvel_product_paris_runtime_step(MarvelProductParisRuntimeOwner*r)
 {
  if(!live(r)||!r->outer->prepared||(r->app->boot->global.start_prefix_complete&&!r->app->boot->global.start_returned))return false;
  return marvel_product_native_outer_step(r->outer);
+}
+
+
+bool marvel_product_paris_runtime_read_completed(MarvelProductParisRuntimeOwner*r,uint64_t context,uint64_t*out,uint32_t*checksum,uint32_t*pixels)
+{
+ if(!live(r)||!out||!checksum||!pixels||!context||!r->outer->prepared||r->outer->outer_live||r->outer->fixed_live||
+    r->outer->thread!=SDL_ThreadID()||!r->outer->actual_draws||r->app->boot->manager.worker)return false;
+ MarvelProductBootRenderer*b=&r->outer->render->renderer;
+ if(!b->mutex||SDL_LockMutex(b->mutex))return false;
+ bool ok=false,open=true;const C3D_RenderTarget*current=NULL,*completed=NULL;const uint32_t*p=NULL;
+ unsigned w=0,h=0;
+ if(!b->failed&&!b->worker_live&&!b->outer_live&&!b->outer_lock&&!b->in_frame&&
+    b->completed_frame&&b->completed_context==context&&b->completed_pixels==480u*270u&&
+    b->outer_visit==r->outer->outer&&
+    tmnxRenderOriginalFrameState(&open,&current,&completed)&&!open&&completed==b->display&&
+    tmnxRenderCompletedOriginalTargetPixels(b->display,&p,&w,&h)&&p&&w==480&&h==270){
+    uint32_t hash=2166136261u;for(size_t i=0;i<(size_t)w*h;++i)
+       for(unsigned j=0;j<4;++j){hash^=(p[i]>>(8*j))&255u;hash*=16777619u;}
+    if(hash==b->completed_checksum){*out=b->completed_frame;*checksum=hash;*pixels=b->completed_pixels;ok=true;}
+ }
+ return SDL_UnlockMutex(b->mutex)==0&&ok;
+}
+
+bool marvel_product_paris_runtime_keyboard_flash(void*u,const MarvelSourcePlayerManager*list,unsigned i,unsigned j,bool key,bool*out)
+{
+ MarvelProductParisRuntimeOwner*r=u;
+ if(!out||!live(r)||!list||list!=&r->app->globals->data->players||i>=list->count||
+    !marvel_product_paris_tick_owns_source_visit(r->paris,MARVEL_PARIS_RENDERER_TICK,r->outer->outer,0,r->paris->source_dt)||
+    j>=(key?256u:28u))return false;
+ const MarvelSourcePlayer*p=list->rows+i;const MarvelSourceControllerOwner*c=r->app->globals->data->input.controller;
+ unsigned slots=0;bool xid=false;
+ if(!p->live||!p->local||!p->controller||!c||!c->live||c->failed||!c->logical_keyboard||c->id!=p->controller||
+    !c->ops||!c->ops->owns_keyboard_without_backend||!c->ops->owns_keyboard_without_backend(c->ops->ctx)||
+    !tmnxOriginalPadTopology(&slots,&xid)||slots!=4||!xid||
+    !marvel_product_input_ctor_owns(r->core->input,MARVEL_CTOR_INPUT_INIT,r->core->input->input_manager))return false;
+ /* Source #16043 ControllerType6 returns false for button;
+    #16044 actual native keyboard IsKeyJustPressed(...,true) cannot
+    report a key from this proven XID-only source backend. */
+ *out=false;return true;
+}
+
+bool marvel_product_paris_runtime_update_empty(void*u,MarvelSourcePlayerManager*p,uint64_t outer,uint64_t fixed,float dt)
+{
+ MarvelProductParisRuntimeOwner*r=u;bool connected=true;
+ if(!live(r)||!p||p!=&r->app->globals->data->players||p->failed||p->class_empty_only||!p->source_player_lock||
+    !marvel_product_paris_tick_owns_source_visit(r->paris,MARVEL_PARIS_PLAYER_TICK,outer,fixed,dt)||
+    !marvel_product_local_network_connected(r->app->globals->local->network,&connected)||connected||
+    SDL_LockMutex(p->source_player_lock))return false;
+ /* Original #10337 enters actual _playermutex, reverse loop starts
+    Count-1. Genuine count0 visits no PlayerInfo or Controller. Original
+    disconnected network tail and remote/need-sync flags remain absent. */
+ bool empty=!p->count;
+ return SDL_UnlockMutex(p->source_player_lock)==0&&empty;
 }

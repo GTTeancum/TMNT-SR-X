@@ -1,0 +1,133 @@
+--- a/experiments/marvel/marvel_level01_joint_hero_class_input.h
++++ b/experiments/marvel/marvel_level01_joint_hero_class_input.h
+@@ -31,6 +31,7 @@
+     bool draw_actual_camera_world; /* genuine current source Camera.Reset projection */
+     bool present_actual_camera_raw; /* explicitly labelled raw world diagnostic */
+     bool require_hero_pixels; /* only explicit raw visual diagnostic, not normal camera visibility */
++    bool present_authored_hero_spectator; /* actual Player0Spawn-anchored raw diagnostic, not current Camera */
+     bool compare_actual_enemies; /* actual eligible Enemy incremental world pixel proof */
+     bool lifecycle_only; /* explicit scoped actual admitted classes, no framebuffer claim */
+     const MarvelStage01ClassBatchExtra *extra;
+--- a/experiments/marvel/marvel_stage01_basic_class_frame_preflight.c
++++ b/experiments/marvel/marvel_stage01_basic_class_frame_preflight.c
+@@ -660,6 +660,8 @@
+            (!!j->animation_can!=!!j->animation_deliver)||
+            (j->prepare_actual_dynamic&&(!j->verify_actual_dynamic||!j->read_actual_dynamic_guid||(!j->lifecycle_only&&!j->prepare_actual_full_draw)))||
+            (j->prepare_actual_full_draw&&(j->lifecycle_only||!j->run_original_layer_visibility||!j->draw_actual_camera_world||!j->collect_actual_extra_draw))||
++           (j->present_authored_hero_spectator&&(!j->attach_hero||!j->require_hero_pixels||!j->prepare_actual_full_draw||j->present_actual_camera_raw||
++              j->compare_actual_enemies||!j->draw_actual_camera_world))||
+            (!j->prepare_actual_dynamic&&(j->verify_actual_dynamic||j->read_actual_dynamic_guid||j->animation_can))||
+            (!!j->prepare_actual_collision!=!!j->finish_actual_collision)||
+ #ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
+@@ -906,7 +908,10 @@
+       if(i->joint->attach_hero)draw.actual_attached_hero=&s->hero.spawn.body->player.c.obj;
+       if(i->joint->attach_hero&&(i->joint->require_hero_pixels||(!i->joint->resolve_actual_hero&&!i->joint->draw_actual_camera_world)))
+           draw.required_actual_hero=draw.actual_attached_hero;
+-      if(i->joint->draw_actual_camera_world){draw.source_camera_renderer=&s->source_renderer;draw.present_source_camera_raw=i->joint->present_actual_camera_raw;}
++      if(i->joint->present_authored_hero_spectator){
++          if(!s->hero.passed||!s->hero.spawn.complete||!out->joint_hero_attached||!draw.required_actual_hero)goto fail;
++          draw.authored_hero_spectator=&s->hero;
++      }else if(i->joint->draw_actual_camera_world){draw.source_camera_renderer=&s->source_renderer;draw.present_source_camera_raw=i->joint->present_actual_camera_raw;}
+ #ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
+       if(i->joint->present_repeat_composed_frame){
+           if(!out->actual_repeat_completed||!s->repeat.completed)goto fail;
+--- a/experiments/marvel/marvel_level01_scoped_basic_draw.h
++++ b/experiments/marvel/marvel_level01_scoped_basic_draw.h
+@@ -3,6 +3,7 @@
+ #include "marvel_level01_original_draw_owner.h"
+ #include "viewers.h"
+ #include "marvel_level01_actual_camera_frame.h"
++#include "marvel_stage01_class_hero_session.h"
+ typedef struct {
+     void*ctx;
+     /* Actual source class Init/Reset/PostReset and genuine reached
+@@ -21,6 +22,7 @@
+     bool compare_actual_enemies;
+     const MarvelLevel01ClassRendererLease*source_camera_renderer;
+     const SceneObject*actual_attached_hero;
++    const MarvelStage01ClassHeroSession*authored_hero_spectator; /* actual completed SpawnObject lease */
+     bool present_source_camera_raw;
+     const MarvelStage01JointFullRepeat*actual_repeat_camera;
+ } MarvelLevel01ScopedBasicDrawOps;
+@@ -33,6 +35,7 @@
+     bool source_class_frame,drawn,live_changed,joint_hero_requested,joint_hero_changed,route_derived_segment;
+     uint32_t physical_enemies,active_enemies,drawn_enemies,route_intersecting_enemies,without_enemies_checksum;
+     bool enemy_comparison,enemy_pixels_changed;
++    bool authored_hero_spectator,spectator_source_camera_unchanged;uint32_t spectator_marker_ordinal;
+     /* Raw source world readback, NEVER normal composed camera/Intro.
+      * Keep actual source fader untouched, including authored Reset black. */
+     uint8_t original_fader_state,original_fader_color[4];
+--- a/experiments/marvel/marvel_level01_scoped_basic_draw.c
++++ b/experiments/marvel/marvel_level01_scoped_basic_draw.c
+@@ -114,6 +114,45 @@
+     r->route_derived_segment=true;r->route_viewpoint_index=UINT32_MAX;r->route_segment_index=(uint32_t)segment;
+     r->route_segment_t=bestt;r->route_intersecting_basics=best_score;r->route_intersecting_enemies=best_enemy;r->route_center_x=bestx;r->route_center_y=besty;return true;
+ }
++/* Explicit actual source marker view, not source GameCamera movement.
++ * The real native original Player has already been SpawnObject-attached
++ * at original Player0Spawn, still in source WaitPlayerInfo. Derive only
++ * diagnostic projection from that exact registered authored marker;
++ * require actual hero native sprite intersection and later pixel delta.
++ * Never shift the actor, actual Scene camera or current source Fader. */
++static bool authored_hero_spectator(const MarvelLevel01OriginalDrawOwner*o,const Stage*view,
++    const StageActor*rows,size_t n,const StageActor*hero,const MarvelStage01ClassHeroSession*s,MarvelLevel01ScopedBasicDrawRecord*r)
++{
++    if(!o||!view||!rows||!hero||!s||!s->passed||s->failed||!s->scope||
++       !s->spawn.complete||s->spawn.failed||!s->spawn.body||s->actual_initialized!=5||
++       !s->actual_hero_posttick_visits||s->scope->proof->room.scene!=o->room||
++       s->spawn.registry!=&s->scope->registry||!marvel_stage01_source_registry_class_ready(&s->scope->registry)||
++       !s->spawn.member||!s->spawn.incarnation)return false;
++    const MarvelStage01DetachedBody*b=s->spawn.body;
++    const SceneObject*obj=&b->player.c.obj;
++    const MarvelStage01SourceRegistryRow*hr=NULL,*mr=NULL;
++    MarvelStage01NativeCutsceneNode*marker=NULL;MarvelSceneIdentity member=0;
++    uint64_t incarnation=0;
++    if(hero->marvelActualObject!=obj||hero->hidden||!obj->active||obj->disposed||!obj->initialized||
++       b->player_info||b->player.c.bodyEnabled||b->player.c.state!=MARVEL_NATIVE_SOURCE_WAIT_PLAYER_INFO||
++       o->room->started||o->room->playerCount||
++       !sceneNativeMembershipRead(o->room->nativeMembership,o->room,obj,&incarnation)||incarnation!=s->spawn.incarnation||
++       !marvel_stage01_source_registry_find_body(&s->scope->registry,obj,&hr)||!hr||hr->member_id!=s->spawn.member||
++       !marvel_stage01_class_player0spawn(s->scope,&marker,&member)||!marker||!member||
++       !marvel_stage01_source_registry_find_body(&s->scope->registry,&marker->obj,&mr)||!mr||mr->member_id!=member||
++       !mr->source||!marvel_cooked_string_equals(mr->source->common.name,"Player0Spawn")||
++       marker->source_ordinal>=o->placed->catalog->object_count||
++       mr->source!=o->placed->catalog->objects+marker->source_ordinal||
++       obj->initialPos.x!=marker->obj.pos.x||obj->initialPos.y!=marker->obj.pos.y||
++       obj->pos.x!=marker->obj.pos.x||obj->pos.y!=marker->obj.pos.y||
++       hero->x!=obj->pos.x||hero->y!=obj->pos.y)return false;
++    float x=marker->obj.pos.x,y=marker->obj.pos.y;uint32_t basic=0,enemy=0;bool eligible=false;
++    if(!score_view(view,rows,n,hero,x,y,&basic,&enemy,&eligible)||!eligible)return false;
++    r->authored_hero_spectator=true;r->spectator_marker_ordinal=(uint32_t)marker->source_ordinal;
++    r->route_viewpoint_index=UINT32_MAX;r->route_center_x=x;r->route_center_y=y;
++    r->route_intersecting_basics=basic;r->route_intersecting_enemies=enemy;
++    return true;
++}
+ static bool framebuffer(const uint8_t bg[4],uint32_t*sum,uint32_t*nonclear)
+ {
+     u16 w=0,h=0;const uint8_t*p=gfxGetFramebuffer(GFX_TOP,GFX_LEFT,&w,&h);
+@@ -224,7 +263,13 @@
+           r->actual_camera.black_fader_composited)&&
+           (!r->joint_hero_requested||r->joint_hero_changed);
+     }
+-    if(!authored_viewpoint(&view,draw,n,hero,ops->compare_actual_enemies,r))return false;
++    const StageCamera*actual_source_camera=NULL;float actual_camera_x=0,actual_camera_y=0;
++    if(ops->authored_hero_spectator){
++        if(ops->source_camera_renderer||ops->present_source_camera_raw||ops->actual_repeat_camera||
++           !ops->required_actual_hero||!o->room->camera||
++           !authored_hero_spectator(o,&view,draw,n,hero,ops->authored_hero_spectator,r))return false;
++        actual_source_camera=o->room->camera;actual_camera_x=actual_source_camera->x;actual_camera_y=actual_source_camera->y;
++    }else if(!authored_viewpoint(&view,draw,n,hero,ops->compare_actual_enemies,r))return false;
+     uint32_t clear=0;
+     if(!frame(&view,top,r->route_center_x,r->route_center_y,NULL,0,&r->static_checksum,&clear))return false;
+     if(hero){
+@@ -246,5 +291,10 @@
+     r->enemy_pixels_changed=r->enemy_comparison&&r->without_enemies_checksum!=r->live_checksum;
+     r->drawn=true;r->live_changed=r->static_checksum!=r->live_checksum;
+     r->joint_hero_changed=hero&&r->without_hero_checksum!=r->live_checksum;
++    if(actual_source_camera){
++        r->spectator_source_camera_unchanged=o->room->camera==actual_source_camera&&
++           actual_source_camera->x==actual_camera_x&&actual_source_camera->y==actual_camera_y;
++        if(!r->spectator_source_camera_unchanged)return false;
++    }
+     return r->fader_unchanged&&r->live_changed&&r->live_nonclear>0&&(!r->joint_hero_requested||r->joint_hero_changed)&&(!r->enemy_comparison||r->enemy_pixels_changed);
+ }

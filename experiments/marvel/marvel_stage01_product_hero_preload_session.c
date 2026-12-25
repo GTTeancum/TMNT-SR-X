@@ -7,6 +7,13 @@ static MarvelCookedBytes bytes(const char*s){return(MarvelCookedBytes){(const ui
 static bool same(MarvelCookedBytes a,MarvelCookedBytes b){return a.data&&a.data==b.data&&a.size&&a.size==b.size;}
 static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){return a.size==b.size&&(!a.size||(a.data&&b.data&&!memcmp(a.data,b.data,a.size)));}
 static void mark(MarvelProductHeroPreloadSession*s,uint32_t step,size_t i){if(s&&s->progress){s->progress[0]=step;s->progress[1]=(uint32_t)i;}}
+/* Optional guest mailbox, read only by external native observation. The
+ * normal source worker writes actual attempted operations. Neither this
+ * marker nor a missing diagnostic sink ever qualifies source success.
+ * Existing isolated H60 marker behavior is unchanged. */
+static void trace_normal(MarvelProductHeroPreloadSession*s,uint32_t step,size_t row,uint32_t detail)
+{if(s&&s->catalog_only&&s->progress){s->progress[6]=detail;mark(s,step,row);}}
+
 static bool fail(MarvelProductHeroPreloadSession*s,const char*why){if(s&&!s->failed){s->failed=true;if(s->ops&&s->ops->fault)s->ops->fault(s->ops->ctx,why);}return false;}
 static bool source_manager(const MarvelProductHeroPreloadSession*s)
 {
@@ -114,7 +121,17 @@ static bool begin_global(void*u)
 static bool end_global(void*u)
 {MarvelProductHeroPreloadSession*s=u;const MarvelProductCommonHooks*h=worker_hooks(s);if(!s||!s->content_scope||!h||!h->set_use_global_content)return false;bool ok=h->set_use_global_content(h->ctx,s->old_global);s->content_scope=false;return ok;}
 static bool resolve_animator(void*u,const MarvelStage01CharacterInfo*c,MarvelCookedBytes*out,uint64_t*gen)
-{MarvelProductHeroPreloadSession*s=u;if(!out||!gen||!owns_character(s,c)||!s->content_scope||!read_global(s,c->animator,4u*1024u*1024u,out))return false;*gen=s->data->generation;return true;}
+{
+ MarvelProductHeroPreloadSession*s=u;trace_normal(s,11,ordinal(s,c),1);
+ /* Independent original Animator census: max decoded 54,526 bytes
+  * across actual shared master99, all15 Player primary total 520,122.
+  * Normal exact source inputs fit this bounded read; changed/truncated
+  * files still fail closed. Do not reserve a transient 4MiB scratch for
+  * each small original CharacterInfo.Animator source read. */
+ size_t cap=s&&s->catalog_only?65536u:4u*1024u*1024u;
+ if(!out||!gen||!owns_character(s,c)||!s->content_scope||!read_global(s,c->animator,cap,out))return false;
+ *gen=s->data->generation;return true;
+}
 static bool metadata(const MarvelProductHeroPreloadSession*s,const MarvelCharacterPaletteSourceRow*p,const MarvelRetainedAnimAsset*a)
 {
  if(!s||!p||!p->live||!p->character||!a||!a->base.hdr||!a->base.anims||p->source_generation!=s->data->generation||
@@ -126,7 +143,7 @@ static bool metadata(const MarvelProductHeroPreloadSession*s,const MarvelCharact
 }
 static bool initialize_animator(void*u,const MarvelCharacterPaletteSourceRow*p,const AnimSet**out)
 {
- MarvelProductHeroPreloadSession*s=u;size_t i=p?ordinal(s,p->character):15;
+ MarvelProductHeroPreloadSession*s=u;size_t i=p?ordinal(s,p->character):15;trace_normal(s,12,i,0);
  if(!worker(s)||i>=15||!out||s->records[i].native_initialized||!s->content_scope)return false;
  /* Actual CharacterSetup row just performed original source metadata
   * load and full native name-index verification. Recheck exact qualified
@@ -139,7 +156,7 @@ static bool owns_animator(void*u,const MarvelCharacterPaletteSourceRow*p,const A
 {MarvelProductHeroPreloadSession*s=u;size_t i=p?ordinal(s,p->character):15;return live(s)&&i<15&&s->records[i].native_initialized&&s->records[i].palette==p&&s->records[i].native_asset&&a==&s->records[i].native_asset->base&&metadata(s,p,s->records[i].native_asset);}
 static bool assign_id(void*u,const MarvelProductCharacterRow*r,unsigned j,const MarvelProductCharacterBinding*b)
 {
- MarvelProductHeroPreloadSession*s=u;size_t i=r?ordinal(s,r->character):15;
+ MarvelProductHeroPreloadSession*s=u;size_t i=r?ordinal(s,r->character):15;trace_normal(s,13,i,j);
  if(!worker(s)||i>=15||j>=MARVEL_CHARACTER_SOURCE_ANIM_IDS||!b||b!=r->animation+j||!b->typed_id||b->source_data!=r->animator||b->native_metadata!=r->native_metadata||
     !owns_animator(s,r->animator,r->native_metadata)||s->records[i].animation[j].source_assigned)return false;
  /* Original BaseAnimationCollectionID.set_SourceData on fresh typed ID:
@@ -158,13 +175,13 @@ static bool owns_id(void*u,const MarvelProductCharacterRow*r,unsigned j,const Ma
 }
 static bool assign_rank(void*u,const MarvelProductCharacterRow*r)
 {
- MarvelProductHeroPreloadSession*s=u;size_t i=r?ordinal(s,r->character):15;
+ MarvelProductHeroPreloadSession*s=u;size_t i=r?ordinal(s,r->character):15;trace_normal(s,14,i,0);
  if(!worker(s)||i>=15||!r->rank_palette||!r->rank_character_id||s->records[i].rank_assigned||!owns_animator(s,r->animator,r->native_metadata))return false;
  s->records[i].rank_palette=r->rank_palette;s->records[i].rank_source_id=r->rank_character_id;s->records[i].rank_assigned=true;return true;
 }
 static bool set_id(void*u,const MarvelProductCharacterRow*r)
 {
- MarvelProductHeroPreloadSession*s=u;size_t i=r?ordinal(s,r->character):15;
+ MarvelProductHeroPreloadSession*s=u;size_t i=r?ordinal(s,r->character):15;trace_normal(s,15,i,0);
  if(!worker(s)||i>=15||!r->character->character_info||!eq(r->internal_id,r->character->internal_name)||s->records[i].internal_assigned||!s->records[i].rank_assigned)return false;
  s->records[i].actual_character_id=r->character->character_info;s->records[i].internal_id=r->internal_id;s->records[i].internal_assigned=true;return true;
 }
@@ -223,28 +240,34 @@ static bool ready_body_resources(MarvelProductHeroPreloadSession*s,const MarvelS
  size_t cap=MARVEL_STAGE01_BODY_RESOURCES*8;MarvelCookedRoleField*fields=calloc(cap,sizeof *fields);MarvelStage01BodyInput d={0};if(!fields)return false;
  MarvelStage01BodySource src={.character_info=c->character_info,.template_id=id,.content_owner=s->data->generation,
    .actor_template_key=c->actor_template,.character_animator_key=c->animator,.payload=raw};
- bool ok=marvel_stage01_body_input_decode(&src,fields,cap,&d)&&marvel_native_hero_class_spec(&d)&&
-    metadata_key(s,d.animator_key)&&metadata_key(s,s->assets.globals_special_hud)&&metadata_key(s,bytes("Animations\\HUD\\Players\\Players"))&&
-    metadata_key(s,bytes("Animations\\FX\\Swap\\Swap"))&&
-    ((d.shadow_type?d.shadow_type:s->assets.globals_shadow)!=2||metadata_key(s,bytes("Animations\\Shadow\\Shadow")))&&
-    (!d.has_web_rope||metadata_key(s,d.web_rope_key));
+ size_t row=ordinal(s,c);bool ok=true;
+#define BODY_RESOURCE_VISIT(n,call) do{if(ok){trace_normal(s,33,row,n);ok=(call);}}while(0)
+ BODY_RESOURCE_VISIT(1,marvel_stage01_body_input_decode(&src,fields,cap,&d)&&marvel_native_hero_class_spec(&d));
+ BODY_RESOURCE_VISIT(2,metadata_key(s,d.animator_key));
+ BODY_RESOURCE_VISIT(3,metadata_key(s,s->assets.globals_special_hud));
+ BODY_RESOURCE_VISIT(4,metadata_key(s,bytes("Animations\\HUD\\Players\\Players")));
+ BODY_RESOURCE_VISIT(5,metadata_key(s,bytes("Animations\\FX\\Swap\\Swap")));
+ BODY_RESOURCE_VISIT(6,(d.shadow_type?d.shadow_type:s->assets.globals_shadow)!=2||metadata_key(s,bytes("Animations\\Shadow\\Shadow")));
+ BODY_RESOURCE_VISIT(7,!d.has_web_rope||metadata_key(s,d.web_rope_key));
+#undef BODY_RESOURCE_VISIT
  if(ok&&s->catalog_only&&d.regen_fx.size){
+    trace_normal(s,33,row,8);
     MarvelOriginalCharacterResourceVisitOps ops={s,reached_regen_resource};MarvelStage01AttackFXPoolResource resource={0};
     ok=marvel_attack_fx_runtime_qualify_reached_character_resource(s->common->common.fx,d.regen_fx,&d,&ops,&resource);
  }
- if(ok&&s->catalog_only&&d.type==MARVEL_BODY_TEMPLATE_ROCKET_RACOON&&!s->rocket.prepared)ok=prepare_rocket(s);
+ if(ok&&s->catalog_only&&d.type==MARVEL_BODY_TEMPLATE_ROCKET_RACOON&&!s->rocket.prepared){trace_normal(s,33,row,9);ok=prepare_rocket(s);}
  bool empty=!d.equipment_key.size;free(fields);return ok&&empty; /* actual all15 source has none; genuine future class owner required */
 }
 static bool read_template(void*u,const MarvelStage01CharacterInfo*c,uint64_t*id,MarvelCookedBytes*raw)
 {
  MarvelProductHeroPreloadSession*s=u;size_t i=ordinal(s,c);if(!worker(s)||!s->content_scope||i>=15||!id||!raw||!owns_character(s,c)||s->templates[i].ready)return false;
- mark(s,30,i);MarvelNativeHeroTemplateRecord*t=s->templates+i;
+ mark(s,30,i);trace_normal(s,30,i,1);MarvelNativeHeroTemplateRecord*t=s->templates+i;
  bool lock=s->catalog_only;
  if(lock&&!marvel_original_global_pool_runtime_begin(s->global))return false;
  bool ok=template_path(c->actor_template,t->source_path)&&read_global(s,bytes(t->source_path),65536,&t->raw)&&s->data->ops->resolve_template_identity&&
     s->data->ops->resolve_template_identity(s->data->ops->ctx,c->character_info,c->actor_template,false,&t->template_id)&&t->template_id;
  if(ok){for(size_t j=0;j<15;j++)if(j!=i&&s->templates[j].ready&&s->templates[j].template_id==t->template_id)ok=false;}
- if(ok){t->character=c;t->ready=true;ok=ready_body_resources(s,c,t->template_id,t->raw);}
+ if(ok){trace_normal(s,30,i,2);t->character=c;t->ready=true;ok=ready_body_resources(s,c,t->template_id,t->raw);}
  if(lock&&!marvel_original_global_pool_runtime_end(s->global))ok=false;
  if(!ok)return false;*id=t->template_id;*raw=t->raw;return true;
 }
@@ -291,20 +314,23 @@ static bool add_hero(void*u,const MarvelProductCharacterRow*r,int32_t n,bool p)
  /* Source #12987 actual outer AddPool lock remains across the original
   * #12991 inner lock release, template construction, Init and append.
   * No other source worker enters while this outer lock is retained. */
+ trace_normal(s,21,s->setup.pools,0);
  if(!marvel_original_global_pool_runtime_begin(s->global))return false;
+ trace_normal(s,22,s->setup.pools,1);
  bool ok=marvel_original_global_pool_runtime_ensure_source_singleton(s->global,MARVEL_POOL_GETTER_HERO_ADD);
  const bool first=!s->body_owners_ready;
- if(ok&&first)ok=s->setup.initialized==15&&!s->setup.pools&&!s->setup.complete&&r==s->setup.rows&&n==4&&p&&
-    s->ops->prepare_reached_common&&s->ops->prepare_reached_common(s->ops->ctx,s->common)&&s->common->hooks==s->ops->worker_common_hooks;
+ if(ok&&first){trace_normal(s,22,s->setup.pools,2);ok=s->setup.initialized==15&&!s->setup.pools&&!s->setup.complete&&r==s->setup.rows&&n==4&&p&&
+    s->ops->prepare_reached_common&&s->ops->prepare_reached_common(s->ops->ctx,s->common)&&s->common->hooks==s->ops->worker_common_hooks;}
  MarvelProductPoolScope scope={0};
  if(ok){
+    trace_normal(s,23,s->setup.pools,0);
     /* Actual inner source flags before any source actor template/resource
      * read. Release inner only; original outer AddPool retained. */
     bool inner=marvel_original_global_pool_runtime_begin(s->global);
     ok=inner&&marvel_stage01_product_common_pool_begin(s->common,true,&scope);
     if(inner&&!marvel_original_global_pool_runtime_end(s->global))ok=false;
  }
- if(ok&&first)ok=s->ops->prepare_reached_body_resources&&s->ops->prepare_reached_body_resources(s->ops->ctx)&&prepare_body_owners(s)&&prepare_bridge(s);
+ if(ok&&first){trace_normal(s,24,s->setup.pools,0);ok=s->ops->prepare_reached_body_resources&&s->ops->prepare_reached_body_resources(s->ops->ctx)&&prepare_body_owners(s)&&prepare_bridge(s);}
  if(ok){
     if(s->pools.preload_source_scope)ok=false;
     else {
@@ -332,11 +358,11 @@ static bool prepare_rocket(MarvelProductHeroPreloadSession*s)
  /* Genuine original Rocket/Fumes strict small sheets, shared exact master.
   * This is source asset admission before virtual Init, not a Rocket pool. */
  const char*art[]={"Animations\\Players\\Rocket\\Rocket\\Rocket","Animations\\FX\\Fumes\\Fumes"};
- for(size_t i=0;i<2;i++){s->reached_asset_key=bytes(art[i]);s->reached_asset_mode=3;const MarvelRetainedAnimAsset*a=marvel_product_frontend_anim_require_strict(s->frontend,s->reached_asset_key,0);s->reached_asset_key=(MarvelCookedBytes){0};s->reached_asset_mode=0;if(!a||a->paged||!marvel_retained_anim_owns(s->frontend->master,a))return false;}
+ for(size_t i=0;i<2;i++){trace_normal(s,34,s->setup.pools,(uint32_t)(1+i));s->reached_asset_key=bytes(art[i]);s->reached_asset_mode=3;const MarvelRetainedAnimAsset*a=marvel_product_frontend_anim_require_strict(s->frontend,s->reached_asset_key,0);s->reached_asset_key=(MarvelCookedBytes){0};s->reached_asset_mode=0;if(!a||a->paged||!marvel_retained_anim_owns(s->frontend->master,a))return false;}
  const char*actors[]={"FX\\RocketRacoonRocketAttached","FX\\RocketRacoonRocketDetached"};
  const char*projects[]={"Particles\\RocketRacoonRocketAttached","Particles\\RocketRacoonRocketDetached"};
  MarvelRocketParticleInput in[2]={0};
- for(size_t i=0;i<2;i++){char path[192];in[i].actor_key=bytes(actors[i]);in[i].project_key=bytes(projects[i]);
+ for(size_t i=0;i<2;i++){trace_normal(s,34,s->setup.pools,(uint32_t)(3+i));char path[192];in[i].actor_key=bytes(actors[i]);in[i].project_key=bytes(projects[i]);
    if(!template_path(in[i].actor_key,path)||!read_global(s,bytes(path),4096,&in[i].actor)||!read_global(s,in[i].project_key,4096,&in[i].project))return false;}
  s->rocket_guid=(MarvelSourceNewGuidOwner){s->data->generation,s->serial,s,rocket_guid_exists,s->catalog_only?next_serial:NULL};
  if(!marvel_rocket_particle_owner_prepare(&s->rocket,s->global,&s->rocket_guid,s->serial,s->frontend->master,in,s,rocket_asset,owns_body_input,rocket_reached,rocket_admitted))return false;
