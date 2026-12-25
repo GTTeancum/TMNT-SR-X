@@ -1,0 +1,72 @@
+--- a/experiments/marvel/marvel_original_audio_init_owner.h
++++ b/experiments/marvel/marvel_original_audio_init_owner.h
+@@ -83,6 +83,9 @@
+  * before any Audio.Init source bank row. No fake global audio wait. */
+ bool marvel_original_audio_init_find_current_sfx(MarvelOriginalAudioInitOwner*,const char*,int32_t*);
+ bool marvel_original_audio_init_find_current_sfx_bytes(MarvelOriginalAudioInitOwner*,MarvelCookedBytes,int32_t*);
++/* Original PlayMusic source current appended list, exact unique suffix. */
++bool marvel_original_audio_init_find_current_music(MarvelOriginalAudioInitOwner*,MarvelCookedBytes,int32_t*);
++bool marvel_original_audio_init_current_music(MarvelOriginalAudioInitOwner*,int32_t,const MarvelOriginalAudioSourceInstance**);
+ bool marvel_original_audio_init_current_sfx(MarvelOriginalAudioInitOwner*,int32_t,const MarvelOriginalAudioSourceInstance**);
+ bool marvel_original_audio_init_endpoint_ready(MarvelOriginalAudioInitOwner*);
+ bool marvel_original_audio_init_prefix_endpoint(MarvelOriginalAudioInitOwner*);
+--- a/experiments/marvel/marvel_original_audio_init_owner.c
++++ b/experiments/marvel/marvel_original_audio_init_owner.c
+@@ -175,6 +175,32 @@
+ }
+ bool marvel_original_audio_init_find_current_sfx(MarvelOriginalAudioInitOwner*o,const char*n,int32_t*out)
+ {return n&&marvel_original_audio_init_find_current_sfx_bytes(o,(MarvelCookedBytes){(const uint8_t*)n,strlen(n)},out);}
++bool marvel_original_audio_init_current_music(MarvelOriginalAudioInitOwner*o,int32_t index,const MarvelOriginalAudioSourceInstance**out)
++{
++    if(!out||!source(o)||index<0||(unsigned)index>=atomic_load_explicit(&o->published_music,memory_order_acquire))return false;
++    size_t ordinal=o->descriptions->identities->music_rows[index];
++    if(ordinal>=atomic_load_explicit(&o->published_events,memory_order_acquire))return false;
++    const MarvelOriginalAudioSourceInstance*x=o->instances+ordinal;
++    if(!x->initialized||!x->is_music||x->category_index!=index||x->ordinal!=ordinal||x->callback_mask)return false;
++    *out=x;return true;
++}
++bool marvel_original_audio_init_find_current_music(MarvelOriginalAudioInitOwner*o,MarvelCookedBytes name,int32_t*out)
++{
++    if(!out||!source(o)||!name.data||!name.size||name.size>=128||memchr(name.data,0,name.size))return false;
++    *out=-1;bool mus=name.size>=3&&!memcmp(name.data,"MUS",3);
++    /* Source #20356 reads current _musicEvents only. Original starts each
++     * suffix match, so an ambiguous current prefix must fail closed in the
++     * native scalar single-song route rather than invent one choice. */
++    unsigned count=atomic_load_explicit(&o->published_music,memory_order_acquire);
++    for(unsigned i=0;i<count;i++){
++        const MarvelOriginalAudioSourceInstance*x;
++        if(!marvel_original_audio_init_current_music(o,(int32_t)i,&x))return false;
++        if(x->source_name.size<name.size+(mus?0u:1u)||memcmp(x->source_name.data+x->source_name.size-name.size,name.data,name.size))continue;
++        if(!mus&&x->source_name.data[x->source_name.size-name.size-1]!='/')continue;
++        if(*out>=0)return false;*out=(int32_t)i;
++    }
++    return true;
++}
+ bool marvel_original_audio_init_prefix_endpoint(MarvelOriginalAudioInitOwner*o)
+ {return marvel_original_audio_init_endpoint_ready(o);}
+ bool marvel_original_audio_init_read_play_settings(MarvelOriginalAudioInitOwner*o,const MarvelOriginalAudioSourceInstance*x,float*chance,float*cooldown)
+--- a/experiments/marvel/marvel_original_frontend_audio_owner.h
++++ b/experiments/marvel/marvel_original_frontend_audio_owner.h
+@@ -99,6 +99,7 @@
+     const MarvelOriginalLayerCatalog*,const MarvelOriginalVoiceCurves*,MarvelCookedBytes menu,const MarvelOriginalFrontendAudioOps*);
+ /* Direct adapters for actual MarvelFrontendFlowOps. Caller forwards its
+  * real broader context to this source-owned audio subobject. */
++bool marvel_original_frontend_audio_setting_source(MarvelCookedBytes,const char*,bool*,MarvelCookedBytes*);
+ bool marvel_original_frontend_audio_setting(const MarvelOriginalFrontendAudio*,const char*,bool*,MarvelCookedBytes*);
+ bool marvel_original_frontend_audio_menu_music(void*,const char*exact_source_setting);
+ bool marvel_original_frontend_audio_menu_sound(void*,const char*exact_source_setting);
+--- a/experiments/marvel/marvel_original_frontend_audio_owner.c
++++ b/experiments/marvel/marvel_original_frontend_audio_owner.c
+@@ -65,6 +65,12 @@
+     if(!strcmp(setting,"MenuExitSound"))return m->menu_exit;
+     return (MarvelCookedBytes){0};
+ }
++bool marvel_original_frontend_audio_setting_source(MarvelCookedBytes menu,const char*setting,bool*music,MarvelCookedBytes*out)
++{
++    MarvelCookedBootMenuSettings m;
++    if(!menu.data||!menu.size||!music||!out||!marvel_cooked_boot_menu_settings(menu,&m))return false;
++    *out=menu_name(&m,setting,music);return out->data&&out->size;
++}
+ bool marvel_original_frontend_audio_setting(const MarvelOriginalFrontendAudio*a,const char*setting,bool*music,MarvelCookedBytes*out)
+ {
+     if(!live(a)||!music||!out)return false;

@@ -41,7 +41,8 @@ typedef struct MarvelOriginalProductAudioApp {
  MarvelOriginalProductAudioAppOps source;
  MarvelOriginalProductAudioConfig package;
  SDL_mutex *physical_source_lock; /* serialize actual source Loader music and outer mixer operations */
- uint64_t generation,menu_occurrences,last_outer,root_bus_attempts,root_bus_writes,root_bus_unavailable,scalar_updates,boot_null_music_stops;
+ uint64_t generation,menu_occurrences,last_outer,root_bus_attempts,root_bus_writes,root_bus_unavailable,scalar_updates,boot_null_music_stops,menu_unpublished_music,menu_unpublished_sfx;
+ bool source_current_song_loop;
  bool prepared,menu_bound,messages_bound,failed;
 } MarvelOriginalProductAudioApp;
 /* Call from actual AppOwner prepare_boot_after_constructor, before actual

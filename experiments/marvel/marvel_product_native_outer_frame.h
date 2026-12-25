@@ -21,7 +21,8 @@ typedef struct MarvelProductNativeOuterFrame {
  uint64_t frequency,last_counter,outer,fixed;
  float elapsed,fixed_dt;
  size_t outer_visits,actual_draws,worker_blocked_draws;
- bool prepared,failed,outer_live,fixed_live,worker_render;
+ SDL_atomic_t failed;
+ bool prepared,outer_live,fixed_live,worker_render;
 } MarvelProductNativeOuterFrame;
 bool marvel_product_native_outer_prepare(MarvelProductNativeOuterFrame*,const MarvelProductNativeOuterFrameOps*,MarvelStage01ProductApplicationOwner*,MarvelProductParisTick*,MarvelProductBootRenderRegistration*,MarvelProductBootWorkerOwner*);
 bool marvel_product_native_outer_step(MarvelProductNativeOuterFrame*);

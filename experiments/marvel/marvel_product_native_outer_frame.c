@@ -2,8 +2,8 @@
 #include <SDL.h>
 #include <math.h>
 #include <float.h>
-static bool fail(MarvelProductNativeOuterFrame*f){if(f)f->failed=true;return false;}
-static bool live(const MarvelProductNativeOuterFrame*f){return f&&f->prepared&&!f->failed&&f->source&&f->app&&f->app->prepared&&f->app->constructor_complete&&f->app->boot_prepared&&!f->app->failed&&
+static bool fail(MarvelProductNativeOuterFrame*f){if(f)SDL_AtomicSet(&f->failed,1);return false;}
+static bool live(const MarvelProductNativeOuterFrame*f){return f&&f->prepared&&!SDL_AtomicGet((SDL_atomic_t*)&f->failed)&&f->source&&f->app&&f->app->prepared&&f->app->constructor_complete&&f->app->boot_prepared&&!f->app->failed&&
  f->paris&&f->paris->prepared&&!f->paris->failed&&f->render&&f->render->prepared&&!f->render->failed&&f->render->globals==f->app->globals&&f->render->boot==f->app->boot&&
  f->workers&&f->workers->prepared&&!f->workers->failed&&f->workers->globals==f->app->globals&&f->source->owns_running_application(f->source->ctx,f->app);}
 bool marvel_product_native_outer_prepare(MarvelProductNativeOuterFrame*f,const MarvelProductNativeOuterFrameOps*o,MarvelStage01ProductApplicationOwner*a,MarvelProductParisTick*p,MarvelProductBootRenderRegistration*r,MarvelProductBootWorkerOwner*w){

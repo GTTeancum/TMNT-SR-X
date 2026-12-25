@@ -1,0 +1,145 @@
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.h
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.h
+@@ -1,20 +1,11 @@
+ #ifndef MARVEL_PRODUCT_FRONTEND_DISC_PROVIDER_H
+ #define MARVEL_PRODUCT_FRONTEND_DISC_PROVIDER_H
+-#define MARVEL_PRODUCT_DISC_LOAD_ROUTE_V2 1
+ #include "marvel_product_process_ctor.h"
+ #include "marvel_product_frontend_content_owner.h"
+-#include "marvel_product_context_state.h"
+ /* Concrete original native disc/cache owner. Root supplies only actual
+  * reached source ContextManager selection and event/renderer boundaries;
+  * no callback may substitute a synthetic ContextInfo or resource lease. */
+ typedef struct MarvelProductFrontendDiscProvider MarvelProductFrontendDiscProvider;
+-typedef struct MarvelProductFrontendLoadRoute {
+- /* Actual original overload arguments, not inferred from key. The
+-  * single-arg source overload reads UseGlobalContentManager into
+-  * force_global; explicit overload can override it. */
+- bool force_global,use_global,uses_default_overload,force_reload;
+- bool preloaded_names_present,named_global,is_actual_global_loading_thread;
+-} MarvelProductFrontendLoadRoute;
+ typedef struct MarvelProductFrontendDiscSourceOps {
+  void *ctx;
+  /* Actual original source global worker thread, not arbitrary native worker.
+@@ -23,7 +14,7 @@
+  /* Actual reached ContextManager.LoadContent call and authored route flags.
+   * Provider resolves actual current context, ForceGlobal, source-global
+   * preloaded dictionary and current source UseGlobalContentManager. */
+- bool (*read_actual_load_route)(void*,const MarvelProductContentContext*,MarvelCookedBytes,MarvelProductFrontendLoadRoute*);
++ bool (*read_actual_load_route)(void*,const MarvelProductContentContext*,MarvelCookedBytes,bool *force_global,bool *preloaded_global,bool *use_global);
+  bool (*owns_actual_language_change)(void*,int);
+  bool (*set_actual_japanese)(void*,bool);
+  bool (*send_actual_language_changed)(void*);
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.c
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.c
+@@ -47,7 +47,7 @@
+  MarvelProductProcessCtor*c=p?p->process:NULL;
+  return p&&epoch(p,p->generation)&&p->global_active&&p->global_manager&&c->context&&c->content_root&&
+    !strcmp(c->content_root,"Content")&&c->asset_registry_lock&&c->content->prepared&&c->content->ops==&c->content_ops&&
+-   c->content->generation==p->generation&&marvel_product_context_state_owns_boot(&c->source_context_state,p->boot,p->globals);
++   c->content->generation==p->generation;
+ }
+ static MarvelProductContentContext global_context(const MarvelProductFrontendDiscProvider*p){
+  return (MarvelProductContentContext){.manager=p->global_manager,.global=true};
+@@ -81,42 +81,32 @@
+ }
+ static bool record_live(MarvelProductFrontendDiscProvider*p,const MarvelProductFrontendDiscContext*r){
+  const MarvelStage01NativeBootContextInfo*c=r?r->record:NULL;
+- MarvelProductContextSnapshot s={0};
+- return p&&r&&r->allocated&&r->attached&&!r->retired&&c&&
+-   marvel_product_context_state_read(&p->process->source_context_state,&s)&&s.context==r->source.context&&s.ticket==r->ticket&&
+-   s.actual_source_object==c->actual_source_object&&s.kind==c->kind&&c==p->boot->registry.current&&
+-   c->registered&&!c->retired&&c->id==r->source.context&&c->worker==r->worker&&c->ticket==r->ticket;
++ return p&&r&&r->allocated&&r->attached&&!r->retired&&c&&c==p->boot->registry.current&&
++   c->registered&&!c->retired&&c->id==r->source.context&&c->worker==r->worker&&c->ticket==r->ticket&&
++   marvel_stage01_native_boot_registry_owns_registered(&p->boot->registry,c->kind,c->id,c->ticket);
+ }
+ bool marvel_product_frontend_disc_create_context(void*u,const MarvelBootContextRequest*q){
+  MarvelProductFrontendDiscProvider*p=u;
+  if(!global_active(p)||!q||!q->ticket||!loader(p)||
+     !marvel_stage01_native_boot_load_on_worker(&p->boot->worker,p->boot->worker.worker,q)||
+-    p->contexts_used>=sizeof p->contexts/sizeof p->contexts[0])return false;
+- /* Allocate original ContentManager identity under the actual short global
+-  * identity lock BEFORE acquiring asset registry lock. Character preload
+-  * holds the shared dictionary/identity lock while resolving source art;
+-  * inverse nesting here could deadlock the genuine original worker. */
+- uint64_t manager=0;if(!source_id(p,&manager)||!marvel_product_frontend_disc_lock(p))return false;
++    p->contexts_used>=sizeof p->contexts/sizeof p->contexts[0]||!marvel_product_frontend_disc_lock(p))return false;
+  bool ok=false;
+  for(size_t i=0;i<p->contexts_used;i++)if(p->contexts[i].allocated&&!p->contexts[i].retired)goto done;
+  MarvelProductFrontendDiscContext*r=p->contexts+p->contexts_used;
+- if(r->allocated||r->source.manager)goto done;
+- r->source.manager=manager;
++ if(r->allocated||!source_id(p,&r->source.manager))goto done;
+  r->capacity=p->master.count;r->files=calloc(r->capacity,sizeof *r->files);
+  if(!r->files){r->source.manager=0;goto done;}
+  r->worker=p->boot->worker.worker;r->ticket=q->ticket;r->allocated=true;p->contexts_used++;ok=true;
+ done:return marvel_product_frontend_disc_unlock(p)&&ok;
+ }
+ static MarvelProductFrontendDiscContext*attach(MarvelProductFrontendDiscProvider*p){
+- MarvelProductContextSnapshot s={0};
+- if(!marvel_product_context_state_read(&p->process->source_context_state,&s)||!s.context||!s.ticket||!s.actual_source_object)return NULL;
+  const MarvelStage01NativeBootContextInfo*c=p->boot->registry.current;
+- if(!c||!c->registered||c->retired||c->id!=s.context||c->ticket!=s.ticket||c->actual_source_object!=s.actual_source_object)return NULL;
++ if(!c||!c->registered||c->retired||!c->id||!c->actual_source_object)return NULL;
+  for(size_t i=0;i<p->contexts_used;i++){
+   MarvelProductFrontendDiscContext*r=p->contexts+i;
+   if(!r->allocated||r->retired||r->ticket!=c->ticket||r->worker!=c->worker)continue;
+   if(!r->attached){
+-   if(r->source.context||!marvel_stage01_native_boot_registry_owns_registered(&p->boot->registry,c->kind,c->id,c->ticket))return NULL;
++   if(!loader(p)||r->source.context||!marvel_stage01_native_boot_registry_owns_registered(&p->boot->registry,c->kind,c->id,c->ticket))return NULL;
+    r->record=c;r->source.context=c->id;r->attached=true;
+   }
+   return record_live(p,r)?r:NULL;
+@@ -128,15 +118,12 @@
+  bool worker=loader(p),main=p->process->thread==SDL_ThreadID(),ok=false;
+  bool global_worker=!worker&&!main&&p->source->owns_current_global_worker(p->source->ctx,p->generation);
+  if(!worker&&!main&&!global_worker)goto done;
+- /* Source get_CurrentContextInfo returns last registered ContextInfo,
+-  * not a special per-thread consumer. Actual loader registration can
+-  * precede manager.current; actual global-loading-thread affects the
+-  * later LoadContent selection rather than this source getter. */
+- MarvelProductContextSnapshot s={0};
+- if(!marvel_product_context_state_read(&p->process->source_context_state,&s))goto done;
+- if(!s.context){*out=global_context(p);ok=true;goto done;}
++ /* An actual installed ContextInfo on original loader thread takes
++  * precedence over the older manager.current (set after Init/Load).
++  * A separate real global preload worker supplies its global scope. */
++ if(global_worker||!p->boot->registry.current){*out=global_context(p);ok=true;goto done;}
+  MarvelProductFrontendDiscContext*r=attach(p);
+- if(!r||r->source.context!=s.context||(!worker&&!global_worker&&(!main||s.worker_alive||s.loading_state==0||!r->record->loaded)))goto done;
++ if(!r||(!worker&&(!main||p->boot->manager.current!=r->source.context||!r->record->loaded)))goto done;
+  *out=r->source;ok=true;
+ done:return marvel_product_frontend_disc_unlock(p)&&ok;
+ }
+@@ -199,27 +186,14 @@
+  else {MarvelProductFrontendDiscContext*c=context(p,&s->owner);MarvelProductFrontendDiscFile*f=c?file(c,n):NULL;ok=record_live(p,c)&&f&&span(f->decoded,s->decoded);}
+  return marvel_product_frontend_disc_unlock(p)&&ok;
+ }
+-static bool global_loaded(MarvelProductFrontendDiscProvider*p,const char*n,bool*out){
+- MarvelStage01ProductGlobalContent*c=p->process->content;
+- if(!c||!c->lock||!out||SDL_LockMutex(c->lock))return false;
+- bool found=false;for(size_t i=0;i<c->count;i++)if(!strcmp(n,c->files[i].key)){found=true;break;}
+- *out=found;return SDL_UnlockMutex(c->lock)==0;
+-}
+ static bool resolve_anim(void*u,const MarvelProductContentContext*c,MarvelCookedBytes k,MarvelProductAnimatorSource*out){
+  MarvelProductFrontendDiscProvider*p=u;char n[192];MarvelProductContentContext current;
+  if(!global_active(p)||!c||!out||!normalize(k,n)||!marvel_product_frontend_disc_read_context(p,&current)||!same(*c,current)||
+     !marvel_product_frontend_disc_lock(p))return false;
+- bool ok=false,loaded=false;MarvelProductFrontendLoadRoute route={0};
++ bool ok=false,force=false,preloaded=false,global=false;
+  MarvelRetainedAnimAsset*a=asset(p,n);MarvelCookedBytes b={0};MarvelProductContentContext target=*c;
+- if(!a||!p->source->read_actual_load_route(p->source->ctx,c,key(n),&route)||
+-    route.force_reload||(route.uses_default_overload&&route.force_global!=route.use_global)||
+-    (!route.preloaded_names_present&&route.named_global))goto done;
+- /* Source #20055: if names dictionary exists, ContainsKey(original) OR
+-  * actual GlobalContentManager.IsAssetLoaded; explicit force argument
+-  * OR that result OR exact _globalLoadingThread switches the manager.
+-  * Otherwise use current ContextInfo.Content or global when none. */
+- if(route.preloaded_names_present&&!route.named_global&&!global_loaded(p,n,&loaded))goto done;
+- if(c->global||route.force_global||(route.preloaded_names_present&&(route.named_global||loaded))||route.is_actual_global_loading_thread)target=global_context(p);
++ if(!a||!p->source->read_actual_load_route(p->source->ctx,c,key(n),&force,&preloaded,&global))goto done;
++ if(c->global||force||preloaded||global)target=global_context(p);
+  if(target.global){
+   if(!marvel_stage01_product_global_content_read(p->process->content,key(n),512u*1024u,&b)||
+      !marvel_stage01_product_global_content_owns(p->process->content,key(n),b,p->generation))goto done;

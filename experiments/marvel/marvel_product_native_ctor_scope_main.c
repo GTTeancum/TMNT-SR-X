@@ -136,7 +136,11 @@ static bool context_ctor(void*u,MarvelProductCtorStep s,MarvelCookedBytes b,uint
  marvel_original_product_message_tails_bind_context_ctor(&a->tails,*out);}
 static bool context_ctor_owns(void*u,MarvelProductCtorStep s,uint64_t id){NativeApp*a=u;return root(a)&&s==MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT&&marvel_product_process_ctor_owns(&a->process,s,id)&&a->disc.global_active&&a->tails.context_identity==id;}
 static bool later_worker(void*u,uint64_t g){(void)u;(void)g;return false;}
+#ifdef MARVEL_PRODUCT_DISC_LOAD_ROUTE_V2
+static bool later_route(void*u,const MarvelProductContentContext*c,MarvelCookedBytes k,MarvelProductFrontendLoadRoute*out){(void)u;(void)c;(void)k;(void)out;return false;}
+#else
 static bool later_route(void*u,const MarvelProductContentContext*c,MarvelCookedBytes k,bool*f,bool*p,bool*w){(void)u;(void)c;(void)k;(void)f;(void)p;(void)w;return false;}
+#endif
 static bool later_language_change(void*u,int i){(void)u;(void)i;return false;}
 static bool later_japanese(void*u,bool v){(void)u;(void)v;return false;}
 static bool later_lang_send(void*u){(void)u;return false;}

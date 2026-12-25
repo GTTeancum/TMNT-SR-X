@@ -13,6 +13,7 @@ typedef struct MarvelProductMenuDefaultController {
 typedef struct MarvelProductMenuDialogOps {
  void *ctx;
  bool (*owns_actual_control)(void*,const MarvelNativeMenuControl*);
+ bool (*owns_actual_constructor)(void*,const MarvelNativeMenuTree*,const MarvelNativeMenuControl*);
  bool (*owns_actual_init)(void*,const MarvelNativeMenuControl*);
  bool (*owns_actual_reset_text)(void*,const MarvelNativeMenuControl*);
  bool (*read_actual_button_family)(void*,uint64_t,int32_t*,int32_t*,bool*);
@@ -33,10 +34,12 @@ typedef struct MarvelProductMenuDialogOwner {
  uint64_t actual_controller;
  int32_t controller_type,button_family,current_line,current_letter,current_block;
  float text_width,lines_per_box;
- bool dual_stick,looped_sound,initialized,played,done,wait_for_next,early_empty,failed;
+ bool dual_stick,looped_sound,initialized,played,done,wait_for_next,early_empty,clear_on_done,failed;
 } MarvelProductMenuDialogOwner;
 bool marvel_product_menu_default_get(MarvelProductMenuDefaultController*,MarvelProductGlobalServices*,uint64_t*);
+bool marvel_product_menu_dialog_ctor_getters(MarvelProductMenuDefaultController*,MarvelProductGlobalServices*,const MarvelProductMenuDialogOps*,const MarvelNativeMenuTree*,const MarvelNativeMenuControl*);
 bool marvel_product_menu_dialog_init(MarvelProductMenuDialogOwner*,const MarvelProductMenuDialogOps*,MarvelProductMenuDefaultController*,const MarvelNativeMenuControl*);
+bool marvel_product_menu_dialog_set_clear_on_done(MarvelProductMenuDialogOwner*,bool);
 bool marvel_product_menu_dialog_reset(MarvelProductMenuDialogOwner*);
 bool marvel_product_menu_dialog_read_state(const MarvelProductMenuDialogOwner*,MarvelNativeFrontendTextState*);
 #endif

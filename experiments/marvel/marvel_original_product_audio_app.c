@@ -31,7 +31,7 @@ bool marvel_original_product_audio_app_bind_menu(MarvelOriginalProductAudioApp*a
 }
 static bool menu(void*u,const char*k,bool music,MarvelCookedBytes actual){
  MarvelOriginalProductAudioApp*a=u;MarvelCookedBytes source;bool source_music;uint64_t visit=0;
- if(!live(a)||!a->menu_bound||!marvel_original_frontend_audio_setting(&a->audio->frontend,k,&source_music,&source)||
+ if(!live(a)||!a->menu_bound||!marvel_original_frontend_audio_setting_source(a->globals->data->menu_source,k,&source_music,&source)||
     music!=source_music||!eq(actual,source)||!marvel_frontend_flow_claim_source_audio(a->app->source->actual_main_flow,k,music,&visit)||
     visit!=a->menu_occurrences+1)return false;
  a->menu_occurrences=visit;return true;
@@ -143,7 +143,45 @@ bool marvel_original_product_audio_app_worker_init(void*u,uint64_t*out){MarvelOr
 bool marvel_original_product_audio_app_worker_owns(void*u,uint64_t id){MarvelOriginalProductAudioApp*a=u;return live(a)&&marvel_original_product_audio_owns_worker(a->audio,id);}
 static bool menu_call(MarvelOriginalProductAudioApp*a,const char*k,bool music){
  if(!live(a)||!a->menu_bound||SDL_LockMutex(a->physical_source_lock))return false;
- bool ok=music?marvel_original_frontend_audio_menu_music(&a->audio->frontend,k):marvel_original_frontend_audio_menu_sound(&a->audio->frontend,k);
+ bool source_music=false;MarvelCookedBytes n={0};int32_t index=-1,known=-1;
+ bool ok=marvel_original_frontend_audio_setting_source(a->globals->data->menu_source,k,&source_music,&n)&&source_music==music;
+ if(ok){
+    /* Proven known source event in immutable complete original catalog
+     * is not permission to play it before original category publication. */
+    ok=music?marvel_original_scoped_music_resolve_name(&a->audio->catalog,n,&known):
+             marvel_original_audio_find_event(&a->audio->catalog,n,false,&known);
+    ok=ok&&known>0;
+ }
+ if(ok)ok=music?marvel_original_audio_init_find_current_music(&a->audio->manager,n,&index):
+                 marvel_original_audio_init_find_current_sfx_bytes(&a->audio->manager,n,&index);
+ if(ok&&index<0){
+    /* Only genuine early frontend first requests have source current-song
+     * null and no physical previous release. Original PlayMusic .2 Stop
+     * checks null; sets currentSongLoop, then no matching currently
+     * appended row means no Play/Message25/CurrentMusicName. SFX negative
+     * original SoundID.GetIndex similarly never calls PlaySound. */
+    bool early=!a->app->handed_off&&((music&&!strcmp(k,"PressAnyButtonMusic")&&!a->menu_occurrences)||
+        (!music&&!strcmp(k,"PressAnyButtonSound")));
+    if(music&&atomic_load_explicit(&a->audio->manager.endpoint_ready,memory_order_acquire)){
+       const MarvelOriginalFrontendAudio*f=&a->audio->frontend;
+       early=early&&f->prepared&&f->backend&&!f->failed&&!f->current_music&&!f->retiring_music&&!f->pending_live;
+    }
+    ok=early&&menu(a,k,music,n);
+    if(ok){if(music){a->source_current_song_loop=true;++a->menu_unpublished_music;}else ++a->menu_unpublished_sfx;}
+ }else if(ok){
+    const MarvelOriginalAudioSourceInstance*x=NULL;
+    ok=(music?marvel_original_audio_init_current_music(&a->audio->manager,index,&x):marvel_original_audio_init_current_sfx(&a->audio->manager,index,&x))&&
+       x&&x->native_handle==known&&eq(x->source_name,n)&&marvel_original_audio_init_prefix_endpoint(&a->audio->manager);
+    /* If actual music row is present but full Init not yet published, the
+     * original concurrent Init.UpdateMusicVolume-on-current branch needs
+     * its actual native owner; cannot report a false missing or silent cue.
+     * The current normal scalar backend supports this after Init complete. */
+    if(ok&&music)ok=marvel_original_audio_init_owns(&a->audio->manager);
+    if(ok){
+       ok=music?marvel_original_frontend_audio_menu_music(&a->audio->frontend,k):marvel_original_frontend_audio_menu_sound(&a->audio->frontend,k);
+       if(ok&&music)a->source_current_song_loop=true;
+    }
+ }
  if(SDL_UnlockMutex(a->physical_source_lock))ok=false;return ok||fail(a);
 }
 bool marvel_original_product_audio_app_menu_music(void*u,const char*k){return menu_call(u,k,true);}

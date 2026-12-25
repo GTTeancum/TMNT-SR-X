@@ -27,7 +27,7 @@ bool marvel_product_context_state_read(const MarvelProductContextState*cs,Marvel
  MarvelProductContextState*s=(MarvelProductContextState*)cs;if(!out||!begin(s))return false;
  const bool loading=source_loading(s);
  /* Direct snapshot cannot lie about source native Animator gate. */
- bool ok=gContextLoading==loading;
+ bool ok=s->handed_off||gContextLoading==loading;
  if(ok)*out=(MarvelProductContextSnapshot){.context=s->context,.ticket=s->ticket,.worker=s->worker,.manager=s->manager,.generation=s->generation,.kind=s->kind,.loading_state=s->loading_state,.loading=loading,.use_global_content=SDL_AtomicGet(&s->use_global_content)!=0,.worker_alive=s->worker_alive,.just_done=s->just_done,.handed_off=s->handed_off,.actual_source_object=s->actual_source_object};
  return SDL_UnlockMutex(s->mutex)==0&&ok;
 }

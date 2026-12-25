@@ -14,6 +14,9 @@ typedef struct MarvelProductNativeCoreSourceOps {
  bool (*owns_actual_network_outer_tick)(void*,uint64_t,uint64_t,float);
  bool (*owns_actual_network_login)(void*,uint64_t,bool);
  bool (*owns_actual_packet_request)(void*,uint64_t,uint64_t,unsigned,const void*,bool,const void*);
+ /* After actual Main fade handoff the real postboot ContextManager owns
+  * Loading; preboot snapshot is not promoted to a later source context. */
+ bool (*read_actual_postboot_loading)(void*,bool*);
 } MarvelProductNativeCoreSourceOps;
 typedef struct MarvelProductNativeCoreServices {
  const MarvelProductNativeCoreSourceOps *source;
