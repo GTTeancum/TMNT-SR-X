@@ -1,0 +1,165 @@
+--- a/experiments/marvel/marvel_product_preload_assembly.h
++++ b/experiments/marvel/marvel_product_preload_assembly.h
+@@ -9,6 +9,10 @@
+  * are borrowed; neither a diagnostic source worker nor another singleton
+  * is created. This reservation executes after Paris ctor, before StartInit. */
+ typedef struct MarvelProductPreloadAssembly MarvelProductPreloadAssembly;
++#ifdef TMNX_MARVEL_POSTBOOT_STAGE_POOL_SCOPE
++struct MarvelProductPostbootLoader;
++struct MarvelProductPostbootRegistry;
++#endif
+ typedef struct MarvelProductPreloadAssemblyOps {
+  void *ctx;
+  const MarvelProductBootWorkerOwnerOps *workers;
+@@ -25,6 +29,10 @@
+ } MarvelProductPreloadAssemblyOps;
+ typedef struct MarvelProductPreloadAssembly {
+  const MarvelProductPreloadAssemblyOps *source;
++#ifdef TMNX_MARVEL_POSTBOOT_STAGE_POOL_SCOPE
++ const struct MarvelProductPostbootLoader *stage_loader;
++ const struct MarvelProductPostbootRegistry *stage_loader_registry;
++#endif
+  MarvelProductGlobalServices *globals;
+  MarvelProductBootWorkerOwner *workers;
+  MarvelProductPreloadLeaves *leaves;
+@@ -74,4 +82,11 @@
+ bool marvel_product_preload_assembly_read_game_asset(MarvelProductPreloadAssembly*,MarvelCookedBytes,size_t,MarvelCookedBytes*);
+ const MarvelRetainedAnimAsset *marvel_product_preload_assembly_load_game_anim(MarvelProductPreloadAssembly*,MarvelCookedBytes);
+ bool marvel_product_preload_assembly_owns_global_write(MarvelProductPreloadAssembly*,bool);
++#ifdef TMNX_MARVEL_POSTBOOT_STAGE_POOL_SCOPE
++/* Bind the identical actual source postboot loader/registry already owned
++ * by the same application. Never grants arbitrary thread or source class
++ * authorization. Root calls before actual Story handoff/Stage request. */
++bool marvel_product_preload_assembly_bind_stage_loader(MarvelProductPreloadAssembly*,
++ const struct MarvelProductPostbootLoader*,const struct MarvelProductPostbootRegistry*);
++#endif
+ #endif
+--- a/experiments/marvel/marvel_product_preload_assembly.c
++++ b/experiments/marvel/marvel_product_preload_assembly.c
+@@ -1,6 +1,10 @@
+ #include "marvel_product_preload_assembly.h"
+ #include "marvel_product_source_singletons.h"
+ #include "marvel_stage01_native_boot_runtime.h"
++#ifdef TMNX_MARVEL_POSTBOOT_STAGE_POOL_SCOPE
++#include "marvel_product_postboot_loader.h"
++#include "marvel_product_postboot_registry.h"
++#endif
+ #include <string.h>
+ static MarvelCookedBytes k(const char*s){return(MarvelCookedBytes){(const uint8_t*)s,strlen(s)};}
+ typedef struct MarvelPreloadAssetVisit {MarvelCookedBytes key;bool native,paged;} MarvelPreloadAssetVisit;
+@@ -9,7 +13,7 @@
+  for(size_t i=0;i<a.size;i++)if((a.data[i]=='\\'?'/':a.data[i])!=(b.data[i]=='\\'?'/':b.data[i]))return false;
+  return true;
+ }
+-static bool live(MarvelProductPreloadAssembly*p){return p&&p->prepared&&!p->failed&&p->source&&p->globals&&p->globals->constructed&&!p->globals->failed&&p->context&&p->context->generation==p->globals->generation;}
++static bool live(const MarvelProductPreloadAssembly*p){return p&&p->prepared&&!p->failed&&p->source&&p->globals&&p->globals->constructed&&!p->globals->failed&&p->context&&p->context->generation==p->globals->generation;}
+ static bool role(MarvelProductPreloadAssembly*p,MarvelOriginalPreloadRole r){return live(p)&&marvel_product_boot_worker_owner_current_role(p->workers,r);}
+ static bool next(MarvelProductPreloadAssembly*p,uint64_t*out){
+  if(!live(p)||!out||!marvel_product_global_services_identity_begin(p->globals))return false;
+@@ -39,6 +43,86 @@
+        marvel_product_context_state_owns_loader_wait(c,b,b->worker.worker,b->worker.request.ticket,
+            b->worker.request.source_context,b->worker.request.target);
+ }
++#ifdef TMNX_MARVEL_POSTBOOT_STAGE_POOL_SCOPE
++/* Distinct genuine threaded Illustration->Stage ContextManager source
++ * occurrence. Same real global dictionary/flags as CharacterManager.Init,
++ * not an invented additional preload worker or room fixture. */
++static bool bound_stage_loader(const MarvelProductPreloadAssembly*p,
++ const MarvelProductPostbootLoader*l,const MarvelProductPostbootRegistry*r)
++{
++ const MarvelStage01ProductApplicationOwner*a=l?l->app:NULL;
++ return p&&p->prepared&&p->globals&&p->workers&&p->context&&l&&l->prepared&&r&&r->prepared&&
++   l->state==p->context&&r->loader==l&&r->state==p->context&&r->app==a&&a&&
++   a->prepared&&a->constructor_complete&&a->boot_prepared&&a->postboot_bound&&
++   a->globals==p->globals&&a->boot==p->context->boot&&a->generation==p->context->generation&&
++   a->generation==p->globals->generation&&a->source&&a->source->actual_boot_workers==p->workers&&
++   p->globals->preload==&p->workers->source&&a->contexts&&a->stage&&a->story&&
++   a->stage->story==a->story&&a->stage->contexts==a->contexts&&
++   l->main_thread==p->game_thread&&l->ops.ctx==l&&l->ops.owns_actual_loader&&
++   a->context_ops.actual_async==&l->ops;
++}
++bool marvel_product_preload_assembly_bind_stage_loader(MarvelProductPreloadAssembly*p,
++ const MarvelProductPostbootLoader*l,const MarvelProductPostbootRegistry*r)
++{
++ if(!live(p)||p->stage_loader||p->stage_loader_registry||SDL_ThreadID()!=p->game_thread||
++    !bound_stage_loader(p,l,r)||l->app->handed_off||l->thread||l->worker||l->ticket||
++    SDL_AtomicGet((SDL_atomic_t*)&l->status)||r->current||r->count||
++    SDL_AtomicGet((SDL_atomic_t*)&r->failed))return false;
++ p->stage_loader=l;p->stage_loader_registry=r;return true;
++}
++static bool postboot_stage_thread(const MarvelProductPreloadAssembly*p,uint64_t current,bool unwind)
++{
++ const MarvelProductPostbootLoader*l=p?p->stage_loader:NULL;
++ const MarvelProductPostbootRegistry*r=p?p->stage_loader_registry:NULL;
++ if(!current||!bound_stage_loader(p,l,r)||current!=SDL_ThreadID()||current==p->game_thread||
++    l->native_thread!=current||!l->ticket||!l->worker||SDL_AtomicGet((SDL_atomic_t*)&l->status)!=1||
++    l->target!=MARVEL_NY_NATIVE_STAGE||l->old.kind!=MARVEL_NY_NATIVE_ILLUSTRATION||!l->old.actual_context)return false;
++ if(unwind){
++    /* Only the already-held actual dictionary scope can unwind after
++       an independent source failure. No new foreign operation. */
++    return p->global.dictionary.scope_depth&&p->global.dictionary.scope_thread==current;
++ }
++ const MarvelStage01ProductApplicationOwner*a=l->app;
++ const MarvelStage01ProductStageContextOwner*stage=a->stage;
++ unsigned phase=(unsigned)SDL_AtomicGet((SDL_atomic_t*)&l->diagnostic_phase);
++ const MarvelProductPostbootInfo*i=r->current;
++ if(!r->count||r->count>sizeof r->rows/sizeof r->rows[0])return false;
++ bool member=false;for(size_t j=0;j<r->count;++j)if(i==r->rows+j)member=true;
++ MarvelProductContextSnapshot s={0};
++ MarvelStageDataLiveSelection selected={0};
++ if(!live(p)||!a->handed_off||!a->boot->handed_off||a->failed||!a->preloaded_players_bound||
++    a->contexts->story!=a->story||
++    SDL_AtomicGet((SDL_atomic_t*)&r->failed)||SDL_AtomicGet((SDL_atomic_t*)&p->workers->source.suspended)!=1||
++    (phase!=30&&phase!=41)||!stage->prepared||stage->failed||
++    (phase==30?!stage->entering:!stage->mounted)||stage->ticket!=l->ticket||
++    !l->created.context||stage->context!=l->created.context||a->story->context!=l->created.context||
++    a->story->ticket!=l->ticket||!l->created.actual_source_object||!member||!i||
++    !i->appended||i->retired||!i->constructed||!i->content_ready||!i->path_assigned||i->base_uninit||
++    i->kind!=MARVEL_NY_NATIVE_STAGE||i->context!=l->created.context||i->ticket!=l->ticket||i->worker!=l->worker||
++    i->object!=l->created.actual_source_object||
++    !marvel_product_postboot_loader_owns_worker(l,l->ticket,l->worker)||
++    !marvel_product_context_state_read(p->context,&s)||!s.handed_off||!s.postboot_bound||!s.worker_alive||
++    s.worker!=l->worker||s.ticket!=l->ticket||s.context!=i->context||s.postboot_kind!=MARVEL_NY_NATIVE_STAGE||
++    s.actual_source_object!=i->object||s.postboot_type.data!=i->path.data||s.postboot_type.size!=i->path.size||
++    s.manager!=p->workers->source.manager||s.generation!=p->globals->generation||s.loading_state!=0||!s.loading||
++    !a->story->seat||!p->globals->data||!marvel_stage_data_read_live_selection(&p->globals->data->stage_catalog,&selected)||
++    !selected.original_story_handoff||selected.stage_context!=i->context||selected.stage_ticket!=l->ticket)return false;
++ MarvelSourcePlayerManager*m=&p->globals->data->players;
++ const MarvelSourcePlayer*seat=marvel_source_player(m,a->story->seat);
++ bool ready=false,accepted=false;
++ if(!seat||!seat->live||!seat->local||!seat->save||seat->hero_limit!=2||m->class_empty_only||
++    !marvel_source_save_read_ready(&p->globals->data->save,seat->save,&ready,&accepted)||!accepted)return false;
++ /* The real Story launch proved SaveReady; a later actual save request
++    is not an invented legal or profile change. Read actual selection. */
++ (void)ready;
++ for(unsigned j=0;j<seat->hero_limit;j++)
++    if(!seat->heroes[j].id||seat->heroes[j].owner!=seat->id||
++       !marvel_source_player_character(m,seat,j))return false;
++ /* Actual destination Context object authority; the provider is read-only
++    and must not acquire the global pool dictionary recursively here. */
++ return r->source&&r->source->owns_actual_context_object&&r->source->owns_actual_context_object(r->source->ctx,i);
++}
++#endif
+ static bool retire_thread(const MarvelProductPreloadAssembly*p,uint64_t current)
+ {
+  /* A root/worker source fault must not strand the actual native pool
+@@ -50,6 +134,9 @@
+  if(!p||!p->prepared||!current||!p->global.dictionary.scope_depth||
+     p->global.dictionary.scope_thread!=current)return false;
+  if(current==p->game_thread||loader_thread(p,true))return true;
++#ifdef TMNX_MARVEL_POSTBOOT_STAGE_POOL_SCOPE
++ if(postboot_stage_thread(p,current,true))return true;
++#endif
+  MarvelProductBootWorkerOwner*w=p->workers;
+  if(!w||!w->prepared||w->globals!=p->globals||!w->registry||
+     w->source.generation!=p->globals->generation||SDL_LockMutex(w->registry))return false;
+@@ -67,6 +154,9 @@
+  bool ok=false;
+  if(live(p)){
+     ok=current==p->game_thread||loader_thread(p,false);
++#ifdef TMNX_MARVEL_POSTBOOT_STAGE_POOL_SCOPE
++    if(!ok)ok=postboot_stage_thread(p,current,false);
++#endif
+     for(unsigned i=0;!ok&&i<MARVEL_PRELOAD_ROLE_COUNT;i++)ok=role(p,(MarvelOriginalPreloadRole)i);
+  }
+  if(!ok)ok=retire_thread(p,current);

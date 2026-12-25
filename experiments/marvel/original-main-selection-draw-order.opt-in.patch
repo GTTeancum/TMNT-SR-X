@@ -1,0 +1,47 @@
+--- a/experiments/marvel/marvel_stage01_native_frontend_presenter.c
++++ b/experiments/marvel/marvel_stage01_native_frontend_presenter.c
+@@ -235,13 +235,14 @@
+     }else if(type(n,T(NinePatchControl))){
+         if(!p->ops->draw_ninepatch(p->ops->ctx,n,x,y,depth))return false;
+     }else if(type(n,T(GameSelectionMenuControl))||type(n,T(MultiDirectionSelectionMenuControl))){
+-        if(!p->ops->draw_selection(p->ops->ctx,n,x,y,depth))return false;
++        if(p->ops->prepare_selection_draw){ if(!p->ops->prepare_selection_draw(p->ops->ctx,n,x,y,depth))return false; }else if(!p->ops->draw_selection(p->ops->ctx,n,x,y,depth))return false;
+     }else if(type(n,T(RenderStepControl))){
+         if(!p->ops->draw_render_step(p->ops->ctx,n,x,y,depth))return false;
+     }else if(!type(n,T(GroupControl))&&!type(n,T(SubMenuControl)))return false;
+     if(!p->ops->render_children_scope(p->ops->ctx,n,true))return false;
+     for(size_t k=i+1;k<p->tree->count;++k)if(p->tree->node[k].parent==n->id&&!draw_node(p,k,ox,oy))return false;
+     if(!p->ops->render_children_scope(p->ops->ctx,n,false))return false;
++    if(p->ops->prepare_selection_draw&&(type(n,T(GameSelectionMenuControl))||type(n,T(MultiDirectionSelectionMenuControl)))&&!p->ops->draw_selection(p->ops->ctx,n,x,y,depth))return false;
+     /* SubMenuControl.Render #14416: base MenuObject.Render first, THEN
+      * Renderer.Offset += source Position and actual nested GameMenu.Render. */
+     return !type(n,T(SubMenuControl))||p->ops->draw_submenu(p->ops->ctx,n,x,y,depth);
+--- a/experiments/marvel/marvel_stage01_native_frontend_presenter.h
++++ b/experiments/marvel/marvel_stage01_native_frontend_presenter.h
+@@ -38,6 +38,7 @@
+     /* Actual source MenuObject.Render scoped inherited force-color and
+      * flashing settings, no hidden control side effects. */
+     bool (*render_children_scope)(void *,const MarvelNativeMenuControl *,bool enter);
++    bool (*prepare_selection_draw)(void *,const MarvelNativeMenuControl *,float,float,float);
+ } MarvelFrontendPresenterOps;
+ typedef struct MarvelFrontendPresentedControl {
+     const MarvelNativeMenuControl *node;
+--- a/experiments/marvel/marvel_product_menu_presenter_owner.c
++++ b/experiments/marvel/marvel_product_menu_presenter_owner.c
+@@ -13,6 +13,7 @@
+ #define DRAW(name,method) static bool name(void*u,const MarvelNativeMenuControl*n,float x,float y,float z){MarvelProductMenuPresenterOwner*p=u;return member(p,n)&&p->ops->draw->method(p->ops->draw->ctx,n,x,y,z);}
+ DRAW(nine,draw_ninepatch)
+ DRAW(selection,draw_selection)
++DRAW(prepare_selection,prepare_selection_draw)
+ DRAW(submenu,draw_submenu)
+ DRAW(renderstep,draw_render_step)
+ static bool ticksource(void*u,const MarvelNativeMenuControl*n,float dt){MarvelProductMenuPresenterOwner*p=u;return member(p,n)&&p->ops->tick_actual_subtype(p->ops->ctx,n,dt);}
+@@ -47,7 +48,7 @@
+  if(!p||p->prepared||!o||!c||!c->prepared||!t||t->live||!o->owns_actual_loaded_menu||(!!o->begin_actual_source_control!=!!o->end_actual_source_control)||!o->construct_actual_control||!o->init_actual_base||!o->owns_actual_base||!o->init_actual_subtype||!o->owns_actual_subtype||!o->reset_actual_subtype||!o->tick_actual_subtype||!o->set_actual_position||!o->actual_animator_messages||!o->draw||!o->text||!o->draw->resolve_depth||!o->draw->draw_ninepatch||!o->draw->draw_selection||!o->draw->draw_submenu||!o->draw->tick_submenu||!o->draw->read_box_rgba||!o->draw->draw_render_step||!o->draw->render_children_scope)return false;
+  *p=(MarvelProductMenuPresenterOwner){.ops=o,.content=c,.tree=t,.prepared=true};
+  p->art=(MarvelNativeMenuArtOps){.ctx=p,.owns_loaded_menu=loaded,.init_control_base=base,.init_control_derived=derived,.owns_control=owns_control,.set_control_position=position,.construct_source_control=construct_control,.allocate_source_identity=o->allocate_source_identity?source_identity:NULL};
+- p->presenter_ops=(MarvelFrontendPresenterOps){.ctx=p,.acquire_animation=acquire,.owns_animation=owns,.release_animation=release,.prepare_clip=clip,.bind_animator=bind,.resolve_depth=depth,.draw_text=draw_text,.draw_ninepatch=nine,.draw_selection=selection,.draw_submenu=submenu,.tick_source_control=ticksource,.tick_submenu=ticksub,.read_box_rgba=box,.draw_render_step=renderstep,.render_children_scope=children};return true;
++ p->presenter_ops=(MarvelFrontendPresenterOps){.ctx=p,.acquire_animation=acquire,.owns_animation=owns,.release_animation=release,.prepare_clip=clip,.bind_animator=bind,.resolve_depth=depth,.draw_text=draw_text,.draw_ninepatch=nine,.draw_selection=selection,.draw_submenu=submenu,.tick_source_control=ticksource,.tick_submenu=ticksub,.read_box_rgba=box,.draw_render_step=renderstep,.render_children_scope=children,.prepare_selection_draw=o->draw->prepare_selection_draw?prepare_selection:NULL};return true;
+ }
+ bool marvel_product_menu_presenter_finish(MarvelProductMenuPresenterOwner*p){if(!live(p)||p->ready||!marvel_frontend_presenter_ordered_finish(&p->presenter))return fail(p);p->ready=true;return true;}
+ bool marvel_product_menu_presenter_reset_control(MarvelProductMenuPresenterOwner*p,const MarvelNativeMenuControl*n){

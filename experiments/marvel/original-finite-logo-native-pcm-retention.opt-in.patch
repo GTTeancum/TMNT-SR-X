@@ -1,0 +1,214 @@
+--- a/experiments/marvel/marvel_original_pcm_stream.h
++++ b/experiments/marvel/marvel_original_pcm_stream.h
+@@ -70,6 +70,10 @@
+ } MarvelOriginalPcmBlock;
+ typedef struct MarvelOriginalPcmStream {
+     FILE *file;
++    /* Only two exact original finite Logo source waveforms may own this
++     * individually authenticated immutable whole WAV until native close. */
++    uint8_t *whole_logo_wave;
++    size_t whole_logo_extent;
+     const MarvelOriginalPcmResident *resident;
+     MarvelOriginalPcmFileLease *file_lease;
+     const MarvelOriginalPcmProof *proof;
+@@ -104,6 +108,10 @@
+  * is separately performed by tmnxAudioStartPCMGroup. */
+ bool marvel_original_pcm_open_paused(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,const MarvelOriginalPcmOps*,
+     int channel,uint32_t first,uint32_t end,float rate,float left,float right);
++/* Two original finite Logo cues only: full authenticated Master PCM
++ * held immutable through exact native callback consumption. No refill
++ * dependency on source main renderer stalls; no timing/event changes. */
++bool marvel_original_pcm_open_logo_finite(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,const MarvelOriginalPcmOps*,int channel,float left,float right);
+ /* Sole separate original loose user-owned video soundtrack route.
+  * Source event FSB APIs keep their strict canonical namespace. */
+ bool marvel_original_pcm_open_video_paused(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,const MarvelOriginalPcmOps*,
+--- a/experiments/marvel/marvel_original_pcm_stream.c
++++ b/experiments/marvel/marvel_original_pcm_stream.c
+@@ -133,11 +133,26 @@
+     for(unsigned i=0;i<2;i++)if(r->borrower[i]==s){r->borrower[i]=NULL;return true;}
+     return false;
+ }
++/* The sole two authored Logo finite Master waves. Source event owner
++ * separately checks original bank, event kind, scalar plan, full range,
++ * actual occurrence and physical channel. This independent artifact gate
++ * authorizes neither any other Master sample nor a generic whole stream. */
++static bool whole_logo_proof(const MarvelOriginalPcmProof*p)
++{
++    static const uint8_t tribute[32]={0x0c,0x9c,0xdb,0x71,0x03,0x9c,0x5b,0xc9,0x47,0x1d,0x6d,0x8a,0x22,0xd5,0x0e,0x10,0x36,0xb3,0x8b,0x05,0x3f,0xd6,0x6c,0xbb,0xc4,0x8a,0xd4,0x2f,0x9b,0x4b,0xa4,0x23};
++    static const uint8_t dotemu[32]={0x32,0x2c,0xe8,0xc8,0xa4,0x59,0xa0,0x5e,0x2f,0xfb,0x6b,0x15,0xc9,0x0c,0x55,0x31,0xfd,0x29,0x31,0x76,0x55,0x5f,0x95,0x24,0x83,0x36,0xb9,0xfc,0x49,0x92,0xa7,0x32};
++    if(!p||!p->key||!p->source_generation||p->channels!=2||p->sample_rate!=48000u||
++       p->extent>1048576u||p->extent!=44+(size_t)p->frames*4u)return false;
++    if(!strcmp(p->key,"audio/Original/FSB/Master/00005.wav"))return p->frames==158391u&&!memcmp(p->sha256,tribute,32);
++    if(!strcmp(p->key,"audio/Original/FSB/Master/00001.wav"))return p->frames==248000u&&!memcmp(p->sha256,dotemu,32);
++    return false;
++}
+ bool marvel_original_pcm_source_live(const MarvelOriginalPcmStream*s)
+-{return s&&(s->file||s->resident);}
++{return s&&(s->file||s->resident||s->whole_logo_wave);}
+ static bool owns(const MarvelOriginalPcmStream*s)
+ {return marvel_original_pcm_source_live(s)&&s->proof&&s->ops&&s->ops->owns_channel&&
+     s->ops->owns_channel(s->ops->ctx,s->proof->source_generation,s->channel)&&
++    (!s->whole_logo_wave||(s->file&&!s->resident&&!s->file_lease&&s->whole_logo_extent==s->proof->extent&&whole_logo_proof(s->proof)))&&
+     (!s->resident||(s->ops->owns_resident&&marvel_original_pcm_resident_matches(s->resident,s->proof)&&
+       s->ops->owns_resident(s->ops->ctx,s->resident,s->proof)))&&
+     (!s->file_lease||(s->ops->owns_file_lease&&file_member(s->file_lease,s)&&marvel_original_pcm_file_lease_matches(s->file_lease,s->proof)&&
+@@ -145,13 +160,14 @@
+ static void stage(const MarvelOriginalPcmOps*ops,uint32_t v){if(ops&&ops->diagnostic_stage)*ops->diagnostic_stage=v;}
+ static bool open_native(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
+     const MarvelOriginalPcmOps*ops,int channel,uint32_t first,uint32_t physical_end,uint32_t end,bool loop,uint32_t loop_first,
+-    float rate,float left,float right,bool paused,bool video)
++    float rate,float left,float right,bool paused,bool video,bool whole_logo)
+ {
+     stage(ops,1);
+     if(!s||marvel_original_pcm_source_live(s)||s->started||!p||!ops||!ops->verify_actual_file||!ops->owns_channel||
+        (!!ops->borrow_resident!=!!ops->owns_resident)||(!!ops->borrow_file_lease!=!!ops->owns_file_lease)||
+        (ops->borrow_resident&&ops->borrow_file_lease)||
+        channel<2||channel>=24||!p->source_generation||
++       (whole_logo&&(!whole_logo_proof(p)||video||paused||first||physical_end!=p->frames||end!=p->frames||loop||loop_first||rate!=48000.f||ops->borrow_resident||ops->borrow_file_lease||ops->transform_pcm))||
+        (video?(!p->key||strcmp(p->key,"video/MCI_IntroAnimation.wav")||p->channels!=2||loop||first||physical_end!=p->frames||rate!=48000.f||ops->borrow_resident||ops->borrow_file_lease||ops->transform_pcm):!canonical(p->key))||
+        (p->channels!=1&&p->channels!=2)||p->sample_rate!=48000||!p->frames||
+        first>=physical_end||physical_end>p->frames||end<physical_end||
+@@ -161,7 +177,7 @@
+        left<0||left>8||right<0||right>8||
+        !ops->owns_channel(ops->ctx,p->source_generation,channel))return false;
+     stage(ops,2);
+-    FILE*f=NULL;const MarvelOriginalPcmResident*r=NULL;MarvelOriginalPcmFileLease*l=NULL;uint32_t offset=0;
++    FILE*f=NULL;const MarvelOriginalPcmResident*r=NULL;MarvelOriginalPcmFileLease*l=NULL;uint32_t offset=0;uint8_t*whole=NULL;
+     if(ops->borrow_resident){
+         r=ops->borrow_resident(ops->ctx,p);stage(ops,3);
+         if(!marvel_original_pcm_resident_matches(r,p)||!ops->owns_resident(ops->ctx,r,p))return false;
+@@ -176,11 +192,21 @@
+         source_scan_buffer(f,p->extent);
+         uint8_t digest[32];
+         if(!ops->verify_actual_file(ops->ctx,p,f)){fclose(f);return false;}stage(ops,4);
+-        if(!marvel_native_artifact_sha256_file(f,p->extent,digest)){fclose(f);return false;}stage(ops,5);
+-        if(memcmp(digest,p->sha256,32)){fclose(f);return false;}stage(ops,6);
+-        if(!exact_wave(f,p,&offset)){fclose(f);return false;}stage(ops,7);
++        if(whole_logo){
++            /* Hash the actual immutable allocation that the native audio
++             * callback will read, not an echo of a separately read file.
++             * exact_wave below independently checks same open file geometry
++             * and EOF. No source audio bytes changed or synthesized. */
++            whole=malloc(p->extent);
++            if(!whole||fseek(f,0,SEEK_SET)||fread(whole,1,p->extent,f)!=p->extent){free(whole);fclose(f);return false;}
++            marvel_product_sha256(whole,p->extent,digest);
++        }else if(!marvel_native_artifact_sha256_file(f,p->extent,digest)){fclose(f);return false;}
++        stage(ops,5);
++        if(memcmp(digest,p->sha256,32)){free(whole);fclose(f);return false;}stage(ops,6);
++        if(!exact_wave(f,p,&offset)||(whole&&offset!=44)){free(whole);fclose(f);return false;}stage(ops,7);
+     }
+     memset(s,0,sizeof *s);s->file=f;s->resident=r;s->file_lease=l;s->proof=p;s->ops=ops;s->channel=channel;
++    s->whole_logo_wave=whole;s->whole_logo_extent=whole?p->extent:0;
+     s->data_offset=offset;s->first=s->current=s->completed_cursor=first;s->end=end;s->physical_end=physical_end;s->loop=loop;s->loop_first=loop_first;
+     ndspChnReset(channel);if(paused)ndspChnSetPaused(channel,true);ndspChnSetRate(channel,rate);
+     /* Unit-rate source PCM does not need resampling; use existing exact
+@@ -194,18 +220,23 @@
+ bool marvel_original_pcm_open_timeline(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
+     const MarvelOriginalPcmOps*ops,int ch,uint32_t first,uint32_t physical_end,uint32_t event_end,bool loop,uint32_t loop_first,
+     float rate,float left,float right)
+-{return open_native(s,p,ops,ch,first,physical_end,event_end,loop,loop_first,rate,left,right,false,false);}
++{return open_native(s,p,ops,ch,first,physical_end,event_end,loop,loop_first,rate,left,right,false,false,false);}
+ bool marvel_original_pcm_open_timeline_paused(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
+     const MarvelOriginalPcmOps*ops,int ch,uint32_t first,uint32_t physical_end,uint32_t event_end,bool loop,uint32_t loop_first,
+     float rate,float left,float right)
+-{return open_native(s,p,ops,ch,first,physical_end,event_end,loop,loop_first,rate,left,right,true,false);}
++{return open_native(s,p,ops,ch,first,physical_end,event_end,loop,loop_first,rate,left,right,true,false,false);}
+ bool marvel_original_pcm_open_paused(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
+     const MarvelOriginalPcmOps*ops,int ch,uint32_t first,uint32_t end,float rate,float left,float right)
+-{return open_native(s,p,ops,ch,first,end,end,false,0,rate,left,right,true,false);}
++{return open_native(s,p,ops,ch,first,end,end,false,0,rate,left,right,true,false,false);}
++bool marvel_original_pcm_open_logo_finite(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,const MarvelOriginalPcmOps*ops,
++    int ch,float left,float right)
++{
++    return p&&open_native(s,p,ops,ch,0,p->frames,p->frames,false,0,48000.f,left,right,false,false,true);
++}
+ bool marvel_original_pcm_open_video_paused(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,const MarvelOriginalPcmOps*ops,
+     int ch,float left,float right)
+ {
+-    return p&&open_native(s,p,ops,ch,0,p->frames,p->frames,false,0,48000.f,left,right,true,true);
++    return p&&open_native(s,p,ops,ch,0,p->frames,p->frames,false,0,48000.f,left,right,true,true,false);
+ }
+ bool marvel_original_pcm_open(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
+     const MarvelOriginalPcmOps*ops,int channel,uint32_t first,uint32_t end,bool loop,uint32_t loop_first,
+@@ -255,6 +286,30 @@
+     if(s->submitted&&!s->exhausted){bool playing=ndspChnIsPlaying(s->channel);marvel_audio_pcm_diagnostic_playing=playing;if(!playing){s->failed=true;return false;}}
+     marvel_audio_pcm_diagnostic_phase=4;
+     const size_t stride=s->proof->channels*2u;
++    if(s->whole_logo_wave){
++        /* Whole, finite, no-transform, exact original unit PCM. Native
++         * backend accepts a frame-sized immutable buffer; it owns this
++         * pointer until actual callback DONE or source Stop clears it.
++         * Never refill, replay, pad, or report producer length as rendered. */
++        if(s->submitted){
++            if(!s->exhausted||s->current!=s->end||s->submitted_serial!=1)return s->failed=true,false;
++            pcm_observation(s);marvel_audio_pcm_diagnostic_phase=100;return true;
++        }
++        MarvelOriginalPcmBlock*b=s->blocks;
++        unsigned status=atomic_load_explicit(&b->native.status,memory_order_acquire);
++        size_t bytes=(size_t)s->end*stride;
++        if(s->first||s->current||s->completed_serial||s->submitted_serial||s->loop||s->physical_end!=s->end||
++           s->end!=s->proof->frames||s->data_offset!=44||s->data_offset>s->whole_logo_extent||
++           bytes!=s->whole_logo_extent-s->data_offset||status==NDSP_WBUF_PLAYING||status==NDSP_WBUF_QUEUED||b->submission)
++            return s->failed=true,false;
++        marvel_audio_pcm_diagnostic_phase=6;
++        if(!tmnxAudioQueuePCM16(s->channel,&b->native,s->whole_logo_wave+s->data_offset,bytes,s->end,s->proof->channels,false)){
++            s->failed=true;ndspChnWaveBufClear(s->channel);return false;
++        }
++        b->source_first=0;b->source_frames=s->end;b->tail_frames=0;b->submission=1;
++        s->submitted_serial=1;s->current=s->end;s->submitted=true;s->exhausted=true;
++        pcm_observation(s);marvel_audio_pcm_diagnostic_phase=100;return true;
++    }
+     /* Native owner marks DONE only after actual callback finished reading.
+      * Fill/submit at most four bounded buffers per actual source tick. */
+     for(unsigned i=0;i<MARVEL_PCM_QUEUE_COUNT;i++){
+@@ -312,6 +367,7 @@
+         else return; /* actual stream remains pinned until real lease resolved */
+         if(s->file_lease){if(!file_return(s->file_lease,s))return;}
+         else if(s->file)fclose(s->file);
++        free(s->whole_logo_wave); /* native device lock already cleared all callback ownership */
+     }
+     memset(s,0,sizeof *s);
+ }
+--- a/experiments/marvel/marvel_original_audio_scoped_sfx.c
++++ b/experiments/marvel/marvel_original_audio_scoped_sfx.c
+@@ -17,6 +17,23 @@
+     if(!s->ops->read_actual_source_volumes(s->ops->ctx,&v)||!marvel_original_audio_scalar_project(s->scalar,&s->event,&s->plan,&v,&p)||!p.scalar_only)return false;
+     *out=p.scalar_gain*powf(10.f,s->variant.volume_db/20.f);return isfinite(*out)&&*out>=0&&*out<=8;
+ }
++/* Original two actual Logo source events only. Keep genuine source Play
++ * observation, exact event identity/variant, gain, callbacks and claimed
++ * voice in the existing order. Finite full native PCM merely removes the
++ * outer renderer scheduling deadline from these two known source cues. */
++static unsigned full_logo_kind(MarvelCookedBytes n){
++    static const char tribute[]="LogoScreen/TributeLogoSFX",dotemu[]="LogoScreen/DotemuLogoSFX";
++    if(n.data&&n.size==sizeof tribute-1&&!memcmp(n.data,tribute,n.size))return 1;
++    if(n.data&&n.size==sizeof dotemu-1&&!memcmp(n.data,dotemu,n.size))return 2;
++    return 0;
++}
++static bool full_logo_plan(const MarvelOriginalScopedSfx*s,unsigned k){
++    if(!s||!k||s->event.bank||s->event.kind||s->player!=-1||s->plan.source_flags!=0x1c41u||
++       s->plan.variants!=1||s->plan.selection||s->plan.loop_kind||s->plan.automation||s->curve.accepted||s->variant.pitch!=0.f||
++       s->variant.pcm.sample_rate!=48000u||s->variant.pcm.channels!=2||s->variant.first||s->variant.end!=s->variant.pcm.frames||!s->variant.pcm.key)return false;
++    return k==1?(s->variant.end==158391u&&!strcmp(s->variant.pcm.key,"audio/Original/FSB/Master/00005.wav")):
++           k==2&&(s->variant.end==248000u&&!strcmp(s->variant.pcm.key,"audio/Original/FSB/Master/00001.wav"));
++}
+ bool marvel_original_scoped_sfx_start(MarvelOriginalScopedSfx*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,const MarvelOriginalVoiceCurves*curves,
+     const MarvelOriginalScopedSfxOps*ops,MarvelCookedBytes name,int32_t player)
+ {
+@@ -28,10 +45,14 @@
+     memset(s,0,sizeof *s);s->catalog=c;s->scalar=m;s->curves=curves;s->ops=ops;s->event=e;s->plan=p;s->player=player;
+     if(!marvel_original_audio_read_variant(c,&e,&p,0,&s->variant)||(p.automation==1&&(!curves||!curves->accepted||curves->catalog!=c||
+        !marvel_original_voice_curve_bind(curves,&e,&p,&s->variant,&s->curve))))return false;
++    unsigned logo=full_logo_kind(s->event.name);
++    if(logo&&!full_logo_plan(s,logo))return false;
+     float g;if(!gain(s,&g)||!ops->before_source_start(ops->ctx,&e,player)||!ops->claim_voice(ops->ctx,c->generation,&s->channel))return false;
+     s->claimed=true;s->pcm_ops=(MarvelOriginalPcmOps){.ctx=s,.verify_actual_file=file,.owns_channel=owns,.transform_pcm=s->curve.accepted?transform:NULL};
+-    if(!owns(s,c->generation,s->channel)||!marvel_original_pcm_open(&s->stream,&s->variant.pcm,&s->pcm_ops,s->channel,s->variant.first,s->variant.end,false,0,
+-       s->variant.pcm.sample_rate*powf(2.f,s->variant.pitch/12.f),g,g)){(void)marvel_original_scoped_sfx_close(s);return false;}
++    if(!owns(s,c->generation,s->channel)||!(logo?
++       marvel_original_pcm_open_logo_finite(&s->stream,&s->variant.pcm,&s->pcm_ops,s->channel,g,g):
++       marvel_original_pcm_open(&s->stream,&s->variant.pcm,&s->pcm_ops,s->channel,s->variant.first,s->variant.end,false,0,
++       s->variant.pcm.sample_rate*powf(2.f,s->variant.pitch/12.f),g,g))){(void)marvel_original_scoped_sfx_close(s);return false;}
+     s->active=true;uint32_t duration=p.timeline_end?p.timeline_end:s->variant.end-s->variant.first;
+     if(!ops->after_source_start(ops->ctx,&e,player,duration)){s->failed=true;(void)marvel_original_scoped_sfx_close(s);return false;}return true;
+ }
