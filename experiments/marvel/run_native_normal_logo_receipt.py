@@ -112,7 +112,9 @@ def main():
     a.add_argument('--record-words',type=int,required=True);a.add_argument('--run-dir',required=True)
     a.add_argument('--boot-screen-after',type=int,default=0,help='attempt one advertised actual display capture if no native entry after this many seconds');a.add_argument('--timeout',type=int,default=300);a.add_argument('--actual-art-record',type=int);a.add_argument('--actual-ui-record',action='store_true');a.add_argument('--actual-logo-record',action='store_true');a.add_argument('--actual-video-record',action='store_true')
     a.add_argument('--actual-normal-main-record',action='store_true',help='validate opt-in natural normal route through actual video EOF and fully faded Main title; retain real intermediate receipt without screenshot detour')
+    a.add_argument('--normal-stall-stack-sampling',action='store_true',help='read actual guest stack using the sole existing QMP connection after repeated identical source records; no guest state change')
     p=a.parse_args()
+    if p.normal_stall_stack_sampling and not p.actual_normal_main_record:a.error('stack sampling requires actual normal continuation')
     if p.actual_normal_main_record and p.record_words!=560:a.error('natural Main route requires exact 560-word native root record')
     inputs={k:verify(getattr(p,k),getattr(p,k+'_sha256')) for k in ('bootrom','bios','eeprom','hdd','iso')}
     if inputs['bootrom'].stat().st_size!=512 or inputs['eeprom'].stat().st_size!=256 or inputs['bios'].stat().st_size not in (262144,524288,1048576):raise ValueError('invalid authorized firmware input geometry')
@@ -135,11 +137,26 @@ def main():
             if 'QMP' not in first:raise RuntimeError('QMP handshake missing')
             q.ask('qmp_capabilities')
             (run/'query-block.json').write_text(json.dumps(q.ask('query-block'),indent=2))
-            started=time.monotonic();end=started+p.timeout;last=None;boot_screen_attempted=False
+            started=time.monotonic();end=started+p.timeout;last=None;boot_screen_attempted=False;stagnant=0
             while time.monotonic()<end:
                 try:r=q.words(addr,p.record_words,virtual=True)
                 except (ValueError,RuntimeError):r=[0]*p.record_words
+                stagnant=stagnant+1 if r==last and r[0]==0x4d415256 and r[1]==0x424f4f54 and r[3]>=25 else 0
                 last=r
+                if p.normal_stall_stack_sampling and stagnant>=20 and stagnant%20==0:
+                    # Same sole QMP stream. Stack addresses are actual sampled
+                    # guest registers; the CPU is not stopped or modified.
+                    # Reads are sequential, not an atomic thread snapshot.
+                    regs=q.hmp('info registers')
+                    sample={'repeat_count':stagnant+1,'source_elapsed':r[379],'registers':regs,'sequential_stack_reads':{}}
+                    for reg in ('ESP','EBP'):
+                        match=re.search(r'\b'+reg+r'=([0-9a-fA-F]{8})',regs)
+                        if match:
+                            ptr=int(match.group(1),16)
+                            if 0x1000<=ptr<=0xffffffe0:
+                                try:sample['sequential_stack_reads'][reg]={'virtual':ptr,'words':q.hmp(f'x /24wx 0x{ptr:x}')}
+                                except (RuntimeError,ValueError,TimeoutError) as e:sample['sequential_stack_reads'][reg]={'virtual':ptr,'error':str(e)}
+                    with (run/'normal-stall-observed-stacks.jsonl').open('a') as f:f.write(json.dumps(sample)+'\n')
                 if p.actual_normal_main_record and r[0]==0x4d415256 and r[2]==0x4e424c31:
                     # Observe immutable, completed intermediate fields from the
                     # same running guest. These are not terminal claims or

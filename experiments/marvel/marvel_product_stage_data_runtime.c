@@ -127,11 +127,19 @@ bool marvel_product_stage_data_runtime_load_setup(MarvelProductStageDataRuntime*
  if(!c->live||c->count!=16||!c->generation||o->children->catalog!=c)return fail(o);
  o->catalog_generation=c->generation;o->count=c->count;
  /* Actual initial source StageData ctor #10732 owns empty List objects.
-    IsDebugOnly CLR false, not serialized in this exact strict 16-row typed
-    source. Original #10757 reverse check makes no removals. */
+    Exact StageData.get_IsDebugOnly #10721 reads Name.StartsWith("Test").
+    Current source names ASCII Stage01..15/Prologue have no such row, so
+    original #10757 reverse check makes no removals. If a future source
+    contains a debug row this fixed exact catalog path refuses it. */
  for(size_t i=0;i<o->count;++i){MarvelProductStageDataRuntimeRow*r=o->rows+i;r->actual=marvel_stage_data_catalog_at(c,i);
     if(!r->actual||!next(o,&r->initial_next_list)||!next(o,&r->initial_prerequisite_list))return fail(o);}
- for(size_t i=o->count;i-->0;){if(o->rows[i].is_debug_only)return fail(o);++o->debug_checks;}
+ for(size_t i=o->count;i-->0;){
+    MarvelProductStageDataRuntimeRow*r=o->rows+i;
+    MarvelCookedBytes name=r->actual->occurrence.row.name;
+    if(!name.data)return fail(o);
+    r->is_debug_only=name.size>=4&&!memcmp(name.data,"Test",4);
+    if(r->is_debug_only)return fail(o);++o->debug_checks;
+ }
  for(size_t i=0;i<o->count;++i){if(!init(o,o->rows+i,true))return fail(o);++o->initial_inits;}
  for(size_t i=0;i<o->count;++i){if(!setup(o,o->rows+i))return fail(o);++o->initial_setups;}
  o->first_complete=true;return marvel_product_stage_data_runtime_owns_loaded(o)||fail(o);

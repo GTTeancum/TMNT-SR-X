@@ -4,14 +4,16 @@ Requires independently verified private staged source and already compiled
 platform SDK objects from build_copied_marvel_resource_gate.sh. No asset
 fetch, generated substitute, or Git write. Artifacts stay private."""
 from pathlib import Path
-import argparse,concurrent.futures,os,subprocess
+import argparse,concurrent.futures,hashlib,os,subprocess
 def main():
  a=argparse.ArgumentParser()
  a.add_argument('--source-root',required=True);a.add_argument('--stage',required=True);a.add_argument('--objects',required=True);a.add_argument('--output',required=True)
  a.add_argument('--mvis-sha',required=True);a.add_argument('--mart-sha',required=True);a.add_argument('--joint',action='store_true');a.add_argument('--audio-catalog-sha');a.add_argument('--joint-draw',action='store_true');a.add_argument('--joint-expanded',choices=['102','187']);a.add_argument('--wave17',action='store_true');a.add_argument('--wave17-enemy-postreset',action='store_true');a.add_argument('--shared-master',action='store_true');a.add_argument('--boss',action='store_true');a.add_argument('--camera',action='store_true');a.add_argument('--camera-hero',action='store_true');a.add_argument('--remaining',action='store_true');a.add_argument('--dumpster',action='store_true');a.add_argument('--full-room',action='store_true');a.add_argument('--full-postreset',action='store_true');a.add_argument('--full-visibility',action='store_true');a.add_argument('--full-hero',action='store_true');a.add_argument('--full-collision-reset',action='store_true');a.add_argument('--full-hero-collision',action='store_true');a.add_argument('--full-room-draw',action='store_true');a.add_argument('--product-shell-compile',action='store_true');a.add_argument('--product-boot-compile',action='store_true');a.add_argument('--camera-draw',action='store_true');a.add_argument('--all-enemy-postreset',action='store_true')
  a.add_argument('--original-ctor',action='store_true');a.add_argument('--original-renderer-prefix',action='store_true');a.add_argument('--original-context-prefix',action='store_true')
  a.add_argument('--original-normal-continuation',action='store_true',help='same real original normal root continues through natural Video EOF to actual Main title')
+ a.add_argument('--native-sdl-atomics',action='store_true',help='opt in to actual pinned SDL Clang/i386 native atomics instead of emulated CAS hash locks')
  p=a.parse_args()
+ if p.native_sdl_atomics and not p.original_normal_continuation:a.error('native SDL atomics require original normal startup continuation')
  if p.original_normal_continuation and not (p.original_ctor and p.original_context_prefix and p.product_boot_compile):a.error('normal continuation requires original native context root and product boot')
  root=Path(p.source_root);s=Path(p.stage);obj=Path(p.objects);out=Path(p.output);x=root/'xbox';n=Path(os.environ['NXDK_DIR']);exp=root/'experiments/marvel/owned-load-local';prod=s/'experiments/marvel'
  flags=['-std=gnu11','-ffunction-sections','-fdata-sections','-fno-fast-math','-O1','-D__3DS__','-DTMNX_XBOX','-DTMNX_LOCAL_COOP','-DZ_SOLO','-Werror=implicit-function-declaration'] 
@@ -175,6 +177,16 @@ def main():
   for source,k,more in [(x/'src/xbox_fs.c','xbox_fs',[]),(x/'src/runtime.c','runtime',['-I'+str(n/'lib/usb/libusbohci/inc'),'-I'+str(n/'lib/usb/libusbohci_xbox'),'-DUSBH_USE_EXTERNAL_CONFIG="usbh_config_xbox.h"','-O1','-DTMNX_ADAPTIVE_SCANOUT'])]:
    subprocess.run(['nxdk-cc',*platform,*more,'-c',str(source),'-o',str(obj/(k+'.obj'))],check=True)
  obj.mkdir(parents=True,exist_ok=True)
+ # Actual pinned SDK implementation, compiled separately with its existing
+ # native compiler-atomic branch. Never modify the shared SDK or archive.
+ sdk_atomic_obj=obj/'marvel_native_sdl_atomic_sdk.obj'
+ if p.native_sdl_atomics:
+  sdk_sdl=n/'lib/sdl/SDL2'; sdk_atomic_src=sdk_sdl/'src/atomic/SDL_atomic.c'
+  if hashlib.sha256(sdk_atomic_src.read_bytes()).hexdigest()!='6f54a70806f6b565d726a048d4e247b7e21e8c5b841d65b9cd1a749e4cf52ac1':raise ValueError('unexpected original pinned SDK atomics source')
+  subprocess.run(['nxdk-cc','-std=gnu11','-O2','-DXBOX','-D__XBOX__','-DHAVE_GCC_ATOMICS=1','-I'+str(sdk_sdl/'include'),'-c',str(sdk_atomic_src),'-o',str(sdk_atomic_obj)],check=True)
+  # This explicit object defines the whole original SDL_atomic.c API;
+  # archive resolution must not extract its fallback SDL_atomic.obj.
+ elif sdk_atomic_obj.exists():raise ValueError('native atomics object from opt-in build in default object directory; use a clean default object seed')
  if p.original_normal_continuation:
   k='marvel_product_native_context_main'
   if k not in work:raise ValueError('normal source root missing')
