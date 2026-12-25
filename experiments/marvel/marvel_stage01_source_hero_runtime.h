@@ -96,6 +96,8 @@ typedef struct MarvelSourceHeroRuntimeHooks {
      * Disposed(true) each make the real source visit. */
     bool (*unlink_global_original_messages)(void*,MarvelStage01DetachedBody*,bool ctor);
     void (*fault)(void *,MarvelStage01DetachedBody *,const char *);
+    /* Actual original CharacterInfo.SpawnSound, called only if source SpawnIn reaches it. */
+    bool (*play_original_spawn_sound)(void*,MarvelStage01DetachedBody*,const MarvelStage01CharacterInfo*);
 } MarvelSourceHeroRuntimeHooks;
 struct MarvelSourceHeroRuntime {
     MarvelStage01ProductCommonOwner *product;
@@ -107,6 +109,9 @@ struct MarvelSourceHeroRuntime {
     bool (*owns_canonical_catalog)(void*,const MarvelSourceCharacterCatalog*);
     bool catalog_only_origin;
     const MarvelSourceHeroRuntimeHooks *hooks;
+    /* Stable original pre-context constructor hooks remain intact; the later
+     * independently authenticated product Scene owner supplies reached room methods. */
+    const MarvelSourceHeroRuntimeHooks *room_hooks;
     MarvelSourceNewGuidOwner guid_owner;
     MarvelStage01NativeBodySourceOps body_ops;
     MarvelStage01NativeFirstLiveOps first_ops;
@@ -127,6 +132,7 @@ bool marvel_source_hero_runtime_rebind_current(MarvelSourceHeroRuntime*,const Ma
 bool marvel_source_hero_runtime_unspawn_for_repeat(MarvelSourceHeroRuntime*,SceneObject*,void*,
  bool(*retire_actual_participant_member)(void*,MarvelStage01RoomOwner*,const MarvelSceneBinding*));
 bool marvel_source_hero_runtime_bind_product_room(MarvelSourceHeroRuntime*,MarvelStage01SourceRegistry*);
+bool marvel_source_hero_runtime_bind_product_room_hooks(MarvelSourceHeroRuntime*,MarvelStage01SourceRegistry*,const MarvelSourceHeroRuntimeHooks*);
 bool marvel_source_hero_runtime_prepare(MarvelSourceHeroRuntime *,MarvelStage01ProductCommonOwner *,
     MarvelStage01NativeBodyOwner *,MarvelStage01SourceRegistry *,MarvelSourcePlayerManager *,
     const MarvelSourceHeroRuntimeHooks *,MarvelSourceHeroRuntimeEntry *,size_t,uint64_t *guid_serial);

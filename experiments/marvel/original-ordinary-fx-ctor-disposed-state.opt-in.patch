@@ -1,0 +1,44 @@
+--- a/experiments/marvel/marvel_attack_fx_runtime.c
++++ b/experiments/marvel/marvel_attack_fx_runtime.c
+@@ -126,6 +126,13 @@
+   * Only afterward does loose source reader assign serialized prefab GUID. */
+  x->source_ctor_time=(uint64_t)ticks;x->ctor_time_recorded=true;
+  x->source_allocation=++*i->guid->durable_serial;
++ /* Ordinary FX and AnimatedGameObject have no Disposed override.
++  * Original GameObject2d #9358 stores true BEFORE UnlinkAll, then
++  * clears Scene/Creator and records DateTime.Now. Physical native
++  * shell is detached and internal carrier initialization must not
++  * erase this actual already-reached source setter. */
++ if(fx->obj.initialized||fx->obj.link||fx->link)return false;
++ fx->obj.index=-1;fx->obj.disposed=true;
+  if(!i->unlink_original_messages(i->ctx,o,r,fx,x->source_allocation,true)||
+     !marvel_source_local_datetime_ticks(NULL,&ticks)||ticks<0)return false;
+  x->source_ctor_disposed_time=(uint64_t)ticks;x->ctor_disposed_recorded=true;
+@@ -156,7 +163,7 @@
+  size_t i;for(i=0;i<(size_t)p->allocated_count&&p->bodies+i!=fx;i++){}if(i>=(size_t)p->allocated_count)return false;
+  MarvelAttackFXRuntimeBody*x=&o->body[pool][i];
+  if(x->source_bound||(!o->identity_ops&&o->next_generation==UINT64_MAX)||
+-    (o->identity_ops&&(!x->source_identity_ready||!x->source_allocation||
++    (o->identity_ops&&(!fx->obj.disposed||!x->source_identity_ready||!x->source_allocation||
+        !guid_equal(x->authored_guid,r->input->prefix.id))))return false;
+  const MarvelStage01AttackFXInput*in=r->input;
+  /* Actual detached source body has not been appended to any Scene. */
+--- a/experiments/marvel/marvel_stage01_attack_fx_pool.c
++++ b/experiments/marvel/marvel_stage01_attack_fx_pool.c
+@@ -71,8 +71,15 @@
+     if(len<0||(size_t)len>=sizeof row->name)goto fail;
+     row->flags=LVL_OBJ_POOLED;row->startActive=f->prefix.starts_active;
+     row->pos[0]=f->prefix.x;row->pos[1]=f->prefix.y;row->pos[2]=f->prefix.z;
+-    if(o->prepare_member_identity&&!o->prepare_member_identity(o->ops->ctx,&p->resource,x))goto fail;
++    if(o->prepare_member_identity&&(!o->prepare_member_identity(o->ops->ctx,&p->resource,x)||!x->obj.disposed))goto fail;
++    bool source_ctor_disposed=o->prepare_member_identity&&x->obj.disposed;
+     if(!fxInitOriginalCarrier(x,&p->data,row))goto fail; /* no Init, Reset, SceneAdd */
++    if(source_ctor_disposed){
++        /* Internal native carrier memset initializes typed render fields;
++         * preserve the actual source constructor Disposed state until
++         * original GameObject2d.Init's virtual Disposed(false) visit. */
++        x->obj.disposed=true;x->obj.index=-1;
++    }
+     if(!o->ops->complete_original_fx_init(o->ops->ctx,&p->resource,x)||
+        !x->obj.initialized||!x->obj.pooled||x->anim.set!=p->resource.native_anim)goto fail;
+     /* Original AddPoolInternal sets Disposed=true and Active=false only

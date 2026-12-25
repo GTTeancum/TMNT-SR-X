@@ -1,0 +1,79 @@
+--- a/experiments/marvel/marvel_native_initial_player.h
++++ b/experiments/marvel/marvel_native_initial_player.h
+@@ -20,9 +20,9 @@
+  MarvelSourceControllerOwnerOps menu_ops;
+  MarvelSourceGameplayControllerOps game_ops;
+  MarvelSourcePlayer *player,*constructing;
+- uint64_t visit,context,source_tick;
++ uint64_t visit,context,source_tick,retired_player_identity,remove_visit;
+  float tick_dt;
+- bool prepared,adding,ready,ticking,failed,active_menu;
++ bool prepared,adding,ready,ticking,failed,active_menu,removing,retired;
+ } MarvelNativeInitialPlayer;
+ bool marvel_native_initial_player_prepare(MarvelNativeInitialPlayer*,const MarvelNativeInitialPlayerOps*,MarvelNativePlatformInput*,MarvelProductNativeCoreServices*,MarvelProductPlayerSaveRegistry*,MarvelProductOriginalTypeRegistry*);
+ bool marvel_native_initial_player_add(void*,int32_t,uint64_t,bool,uint64_t*);
+@@ -35,4 +35,12 @@
+ bool marvel_native_initial_player_button_family(void*,uint64_t,int32_t*,int32_t*,bool*);
+ bool marvel_native_initial_player_set_menu(void*,const MarvelSourcePlayer*);
+ bool marvel_native_initial_player_no_menu_input(void*,uint64_t);
++/* Actual original title RemoveAllPlayers consumes the real initial
++ * local row, not a controller slot guess. Original PlayerInfo.Dispose
++ * clears Save only; old logical Controller can remain referenced by
++ * already-existing MenuContexts. Actual pending RequestSave retained. */
++bool marvel_native_initial_player_remove_for_title(MarvelNativeInitialPlayer*,uint64_t,void*,
++ bool(*owns_actual_title_remove)(void*,uint64_t,const MarvelSourcePlayer*),
++ bool(*send_actual_removed5)(void*,const MarvelSourcePlayer*));
++bool marvel_native_initial_player_owns_removed5(const MarvelNativeInitialPlayer*,const MarvelSourcePlayer*);
+ #endif
+--- a/experiments/marvel/marvel_native_initial_player.c
++++ b/experiments/marvel/marvel_native_initial_player.c
+@@ -98,4 +98,48 @@
+ }
+ bool marvel_native_initial_player_set_menu(void*u,const MarvelSourcePlayer*p){MarvelNativeInitialPlayer*n=u;if(!marvel_native_initial_player_owns_player(n,&data(n)->players,p)||!n->controller.logical_keyboard)return false;n->active_menu=true;return true;}
+ 
+-bool marvel_native_initial_player_no_menu_input(void*u,uint64_t id){MarvelNativeInitialPlayer*n=u;if(!hardware(n)||!n->active_menu||id!=n->controller.id||!marvel_native_initial_player_owns_player(n,&data(n)->players,n->player))return false;TmnxOriginalPadSample q[4];for(unsigned i=0;i<4;i++)if(!tmnxOriginalPadRead(i,q+i)||q[i].attached||!q[i].scan_epoch||q[i].scan_epoch!=q[0].scan_epoch)return false;return true;}
++bool marvel_native_initial_player_no_menu_input(void*u,uint64_t id){
++ MarvelNativeInitialPlayer*n=u;if(!hardware(n)||!n->active_menu||id!=n->controller.id||!n->controller.logical_keyboard||!n->controller.live||n->controller.failed||
++ data(n)->engine.allows_controller_hotswap_on_pc||
++ !(n->retired?(n->retired_player_identity&&n->remove_visit&&!n->player&&!n->ready&&data(n)->input.controller!=&n->controller):
++ marvel_native_initial_player_owns_player(n,&data(n)->players,n->player)))return false;
++ /* Source typed AllowHotswappingInputsOnPC=false. Native XID-only
++  * backend has no physical keyboard keyboard input; plugged gamepads
++  * do not become keys on this retained logical keyboard object. A
++  * real XID edge remains independently visible to Title raw polling. */
++ TmnxOriginalPadSample q[4];for(unsigned i=0;i<4;i++)if(!tmnxOriginalPadRead(i,q+i)||!q[i].scan_epoch||q[i].scan_epoch!=q[0].scan_epoch||(q[i].attached&&!q[i].attachment_generation))return false;return true;
++}
++bool marvel_native_initial_player_owns_removed5(const MarvelNativeInitialPlayer*n,const MarvelSourcePlayer*p){
++ return n&&n->removing&&!n->retired&&n->remove_visit&&marvel_native_initial_player_owns_player((void*)n,&data(n)->players,p)&&p->save==data(n)->save.save.id;
++}
++bool marvel_native_initial_player_remove_for_title(MarvelNativeInitialPlayer*n,uint64_t visit,void*ctx,
++ bool(*owns)(void*,uint64_t,const MarvelSourcePlayer*),bool(*send5)(void*,const MarvelSourcePlayer*)){
++ if(!live(n)||!visit||!ctx||!owns||!send5||n->retired||n->removing||n->ticking||n->controller.frame_active||
++ !marvel_native_initial_player_owns_player(n,&data(n)->players,n->player)||!owns(ctx,visit,n->player))return false;
++ MarvelStage01ProductGlobalData*d=data(n);MarvelSourcePlayerManager*m=&d->players;MarvelSourceSaveGame*s=&d->save.save;MarvelSourcePlayer*p=n->player;
++ if(!m->source_player_lock||!n->core->saves->lock||SDL_LockMutex(m->source_player_lock))return fail(n);
++ bool ok=false;n->removing=true;n->remove_visit=visit;
++ /* Original PlayerManager.RemovePlayer # source actual type5 occurs
++  * while the real row, Save and Controller still live in collection. */
++ if(!marvel_native_initial_player_owns_removed5(n,p)||!send5(ctx,p))goto end;
++ if(SDL_LockMutex(n->core->saves->lock))goto end;
++ if(!s->used||s->owner!=p->id||s->save_disabled||
++    s->accepted_eula||m->count!=1||p!=m->rows||d->input.controller!=&n->controller||d->input.gameplay!=&n->gameplay){
++    SDL_UnlockMutex(n->core->saves->lock);goto end;
++ }
++ /* Original RequestSave=true setter while !SaveDisabled. Then
++  * MarkSaveUsed(false) on the actual unshared source save. No write
++  * completion here; the real source SaveSystem request must remain
++  * outstanding for an actual supported later save worker. */
++ s->request_save=true;s->ready=false;s->save_disabled=true;s->used=false;s->owner=0;
++ if(SDL_UnlockMutex(n->core->saves->lock))goto end;
++ /* Original PlayerInfo.Dispose(true) sets Save=null only. The logical
++  * Controller object itself can remain referenced by existing menus.
++  * Rebinding the native current-action registry is explicit on real
++  * later AddPlayer; this does not fabricate any replacement controller. */
++ n->retired_player_identity=p->id;p->save=0;p->live=false;
++ d->input.controller=NULL;d->input.gameplay=NULL;
++ --m->count;*p=(MarvelSourcePlayer){0};n->player=NULL;n->ready=false;n->retired=true;ok=true;
++ end:n->removing=false;if(SDL_UnlockMutex(m->source_player_lock))ok=false;
++ return ok||fail(n);
++}

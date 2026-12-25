@@ -5,6 +5,8 @@
 #include <float.h>
 #include <limits.h>
 #include <math.h>
+static const MarvelSourceHeroRuntimeHooks *room_ops(const MarvelSourceHeroRuntime*r)
+{return r->room_hooks?r->room_hooks:r->hooks;}
 static bool eq(MarvelCookedGuid a,MarvelCookedGuid b){return !memcmp(a.identity,b.identity,16);}
 static bool body(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b)
 {
@@ -401,7 +403,7 @@ static bool force_sync(void*u,MarvelStage01DetachedBody*b,bool v)
 static bool clear_refs(void*u,MarvelStage01DetachedBody*b)
 {return body(u,b); /* retained references cleared by materializer itself; external old fixed health remains through common Reset */}
 static bool safe_uninit(void*u,MarvelStage01DetachedBody*b)
-{MarvelSourceHeroRuntime*r=u;MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);return e&&!e->registered&&!e->pending&&r->hooks->safe_uninit&&r->hooks->safe_uninit(r->hooks->ctx,b);}
+{MarvelSourceHeroRuntime*r=u;MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);return e&&!e->registered&&!e->pending&&room_ops(r)->safe_uninit&&room_ops(r)->safe_uninit(room_ops(r)->ctx,b);}
 static bool date(void*u,int64_t*t){(void)u;return marvel_source_local_datetime_ticks(NULL,t);}
 static bool read_difficulty(void*u,int32_t*out)
 {
@@ -422,7 +424,7 @@ static bool trail_init(void*u,MarvelStage01DetachedBody*b,bool indexed)
 static bool stage_present(void*u,bool*out)
 {MarvelSourceHeroRuntime*r=u;MarvelCommonContext c;if(!out||!context(r,&c))return false;*out=!r->product->class_only&&r->product->catalog&&r->product->catalog->selected!=0;return true;}
 static bool stage_prologue(void*u,bool*out)
-{MarvelSourceHeroRuntime*r=u;return r&&r->hooks->read_stage_prologue&&r->hooks->read_stage_prologue(r->hooks->ctx,out);}
+{MarvelSourceHeroRuntime*r=u;return r&&room_ops(r)->read_stage_prologue&&room_ops(r)->read_stage_prologue(room_ops(r)->ctx,out);}
 #define ROSTER(name,fn,args,pass) static bool name args{MarvelSourceHeroRuntime*r=u;return r&&fn pass;}
 ROSTER(fixed,marvel_hero_roster_fixed,(void*u,uint64_t p,unsigned i,uint64_t*out),(&r->roster,p,i,out))
 ROSTER(selected,marvel_hero_roster_character,(void*u,uint64_t p,uint64_t h,MarvelStage01BodySelectedRequest*out),(&r->roster,p,h,out))
@@ -456,8 +458,15 @@ static bool owns_health(void*u,MarvelStage01DetachedBody*b,const MarvelStage01Fi
     MarvelSourcePlayer*p=NULL;unsigned i;MarvelSourceHero*src=h?marvel_hero_roster_find(&r->roster,h->hero_info,&p,&i):NULL;
     return e&&src&&e->health_source==src&&e->health_stat==h&&h==&b->fixed_health&&p->id==h->participant&&i==h->fixed_index;
 }
+static bool source_spawn_sound(void*u,MarvelStage01DetachedBody*b,MarvelSceneIdentity character)
+{
+    MarvelSourceHeroRuntime*r=u;const MarvelStage01CharacterInfo*c=NULL;
+    if(!actor_live(r,b)||!b->player_info||!b->fixed_hero||!character||b->character_info!=character||
+       !char_info(r,b,&c)||!c||c->character_info!=character||!room_ops(r)->play_original_spawn_sound)return false;
+    return room_ops(r)->play_original_spawn_sound(room_ops(r)->ctx,b,c)&&actor_live(r,b);
+}
 static bool camera_horizontal(void*u,MarvelStage01DetachedBody*b,int32_t*out)
-{MarvelSourceHeroRuntime*r=u;return actor_live(r,b)&&r->hooks->read_camera_horizontal&&r->hooks->read_camera_horizontal(r->hooks->ctx,b,out);}
+{MarvelSourceHeroRuntime*r=u;return actor_live(r,b)&&room_ops(r)->read_camera_horizontal&&room_ops(r)->read_camera_horizontal(room_ops(r)->ctx,b,out);}
 static bool settings(void*u,MarvelStage01DetachedBody*b,const MarvelStage01FirstLiveSettings*s)
 {
     MarvelSourceHeroRuntime*r=u;
@@ -473,7 +482,7 @@ static bool status_slow(void*u,MarvelStage01DetachedBody*b,bool*out)
     *out=false;return true; /* actual source empty list */
 }
 static bool show_slow(void*u,MarvelStage01DetachedBody*b)
-{MarvelSourceHeroRuntime*r=u;return body(r,b)&&r->hooks->source_show_slow&&r->hooks->source_show_slow(r->hooks->ctx,b);}
+{MarvelSourceHeroRuntime*r=u;return body(r,b)&&room_ops(r)->source_show_slow&&room_ops(r)->source_show_slow(room_ops(r)->ctx,b);}
 static bool stop_trail(void*u,MarvelStage01DetachedBody*b)
 {MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(u,b);return e&&marvel_source_hero_trail_stop(&e->trail);}
 bool marvel_source_hero_runtime_update_backbuffers(MarvelSourceHeroRuntime*r,
@@ -522,10 +531,10 @@ static bool player_action(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,
     if(!raw){
         if(!just){if(!source_control(r,b,&active,&control))return false;if(!active)return true;}
         if(b->player.c.scene){
-            if(!r->hooks->main_hud_paused||!r->hooks->main_hud_paused(r->hooks->ctx,b->player.c.scene,&paused))return false;
+            if(!room_ops(r)->main_hud_paused||!room_ops(r)->main_hud_paused(room_ops(r)->ctx,b->player.c.scene,&paused))return false;
             if(paused)return true;}
     }
-    return r->hooks->controller_action&&r->hooks->controller_action(r->hooks->ctx,controller,action,just,out);
+    return room_ops(r)->controller_action&&room_ops(r)->controller_action(room_ops(r)->ctx,controller,action,just,out);
 }
 typedef struct SourceBufferAdapter {MarvelSourceHeroRuntime*r;MarvelStage01DetachedBody*b;} SourceBufferAdapter;
 static bool buffer_operands(void*u,MarvelSourceBackBufferOperands*out)
@@ -604,7 +613,7 @@ static bool source_hero_ready(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBod
 static bool source_energy(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,int32_t*out)
 {
     bool cheat;MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);
-    if(!out||!e||!e->health_source||!r->hooks->cheat_active||!r->hooks->cheat_active(r->hooks->ctx,36,&cheat))return false;
+    if(!out||!e||!e->health_source||!room_ops(r)->cheat_active||!room_ops(r)->cheat_active(room_ops(r)->ctx,36,&cheat))return false;
     *out=cheat?e->health_source->max_energy:e->health_source->energy;return true;
 }
 static bool launcher_cost(const MarvelStage01CharacterInfo*c,int32_t*out)
@@ -634,7 +643,7 @@ static bool predicate(void*u,MarvelStage01DetachedBody*b,MarvelStage01InputPredi
     case MARVEL_PLAYER_SPRINT_FAILED:{
         bool flick;
         if(b->player.sprintDigitalDoubleTapTimer>0){*out=false;return true;}
-        if(!r->hooks->sprint_analog_flick||!r->hooks->sprint_analog_flick(r->hooks->ctx,&flick))return false;
+        if(!room_ops(r)->sprint_analog_flick||!room_ops(r)->sprint_analog_flick(room_ops(r)->ctx,&flick))return false;
         *out=flick||!(b->player.sprintAnalogDoubleTapTimer>0);return true;}
     case MARVEL_PLAYER_SWAP:{
         unsigned count;if(!b->player_info||!limit(r,b->player_info,&count))return false;
@@ -698,7 +707,7 @@ static bool predicate(void*u,MarvelStage01DetachedBody*b,MarvelStage01InputPredi
         *out=e->backbuffers.attack_hold>=f->value.floatv[0];return true;}
     default:break;
     }
-    return r->hooks->input_predicate&&r->hooks->input_predicate(r->hooks->ctx,b,p,out);
+    return room_ops(r)->input_predicate&&room_ops(r)->input_predicate(room_ops(r)->ctx,b,p,out);
 }
 static bool direction(void*u,MarvelStage01DetachedBody*b,MarvelSourceDirection*out)
 {
@@ -706,15 +715,15 @@ static bool direction(void*u,MarvelStage01DetachedBody*b,MarvelSourceDirection*o
     uint64_t controller;bool active,control,paused,auth;
     if(!e||!out||!actor_live(r,b))return false;
     *out=(MarvelSourceDirection){0,0};
-    if(b->player.roomExit)return r->hooks->input_direction&&r->hooks->input_direction(r->hooks->ctx,b,out);
+    if(b->player.roomExit)return room_ops(r)->input_direction&&room_ops(r)->input_direction(room_ops(r)->ctx,b,out);
     if(!player_controller(r,b,&controller)||!source_control(r,b,&active,&control))return false;
     if(!controller||!b->player.c.scene||b->source_current_cutscene||!active)return true;
     MarvelSourcePlayer*p=marvel_source_player(r->roster.players,b->player_info);
     if(!p)return false;
     if(p->local){
-        if(!r->hooks->main_hud_paused||!r->hooks->main_hud_paused(r->hooks->ctx,b->player.c.scene,&paused))return false;
+        if(!room_ops(r)->main_hud_paused||!room_ops(r)->main_hud_paused(room_ops(r)->ctx,b->player.c.scene,&paused))return false;
         if(paused)return true;}
-    if(!r->hooks->input_direction||!r->hooks->input_direction(r->hooks->ctx,b,out)||!isfinite(out->x)||!isfinite(out->y))return false;
+    if(!room_ops(r)->input_direction||!room_ops(r)->input_direction(room_ops(r)->ctx,b,out)||!isfinite(out->x)||!isfinite(out->y))return false;
     if(out->x||out->y)return true;
     if(!authority(r,b,&auth))return false;
     if(auth)*out=e->bot_direction;
@@ -732,7 +741,7 @@ static bool movement_factor(void*u,MarvelStage01DetachedBody*b,float*out)
 static bool sprint_direction(void*u,MarvelStage01DetachedBody*b,float*out)
 {if(!body(u,b)||!out)return false;*out=b->player.sprintDir;return true;}
 static bool flying(void*u,MarvelStage01DetachedBody*b,float a,bool moving,float dt)
-{MarvelSourceHeroRuntime*r=u;return actor_live(r,b)&&r->hooks->flying_movement&&r->hooks->flying_movement(r->hooks->ctx,b,a,moving,dt);}
+{MarvelSourceHeroRuntime*r=u;return actor_live(r,b)&&room_ops(r)->flying_movement&&room_ops(r)->flying_movement(room_ops(r)->ctx,b,a,moving,dt);}
 static bool locomotion(void*u,MarvelStage01DetachedBody*b,MarvelStage01LocomotionVisit v,float dt,bool arg,MarvelSourceDirection d,bool*out)
 {
     MarvelSourceHeroRuntime*r=u;
@@ -742,7 +751,7 @@ static bool locomotion(void*u,MarvelStage01DetachedBody*b,MarvelStage01Locomotio
         b->player.sprintAnalogCheckDoubleTap=b->player.sprintDigitalCheckDoubleTap=false;*out=true;return true;}
     if(v==MARVEL_PLAYER_SPRINT_UPDATE){
         bool flick;Player*p=&b->player;
-        if(!r->hooks->sprint_analog_flick||!r->hooks->sprint_analog_flick(r->hooks->ctx,&flick))return false;
+        if(!room_ops(r)->sprint_analog_flick||!room_ops(r)->sprint_analog_flick(room_ops(r)->ctx,&flick))return false;
         /* Original PlayerSprint.Update #9826. Decrement timers without
          * clamping; arm double-tap check only when movement ceases. */
         if(flick&&p->sprintAnalogFlickTimer>0)p->sprintAnalogFlickTimer-=dt;
@@ -754,21 +763,21 @@ static bool locomotion(void*u,MarvelStage01DetachedBody*b,MarvelStage01Locomotio
             if(p->sprintDigitalDoubleTapTimer<=0&&p->sprintDigitalCheckDoubleTap)p->sprintDigitalCheckDoubleTap=false;}
         if(!arg){
             if(p->sprintDigitalDoubleTapTimer>0&&!p->sprintDigitalCheckDoubleTap)p->sprintDigitalCheckDoubleTap=true;
-            if(!r->hooks->sprint_analog_flick(r->hooks->ctx,&flick))return false;
+            if(!room_ops(r)->sprint_analog_flick(room_ops(r)->ctx,&flick))return false;
             if(!flick&&p->sprintAnalogDoubleTapTimer>0&&!p->sprintAnalogCheckDoubleTap)p->sprintAnalogCheckDoubleTap=true;}
         *out=true;return true;
     }
     if(v==MARVEL_PLAYER_SPRINT_START){
         bool flick;Player*p=&b->player;MarvelSourceDirection analog,digital;float duration;
-        if(!r->hooks->sprint_raw_direction||!r->hooks->sprint_raw_direction(r->hooks->ctx,b,true,true,&analog)||
-           !r->hooks->sprint_analog_flick||!r->hooks->sprint_analog_flick(r->hooks->ctx,&flick)||
+        if(!room_ops(r)->sprint_raw_direction||!room_ops(r)->sprint_raw_direction(room_ops(r)->ctx,b,true,true,&analog)||
+           !room_ops(r)->sprint_analog_flick||!room_ops(r)->sprint_analog_flick(room_ops(r)->ctx,&flick)||
            !isfinite(analog.x)||!isfinite(analog.y))return false;
         if(fabsf(analog.x)>fabsf(analog.y)){
             if(!marvel_stage01_first_live_settings_read(&r->first_settings,flick?"SprintAnalogFlickTime":"SprintAnalogDoubleTapTime",&duration))return false;
             if(flick)p->sprintAnalogFlickTimer=duration;else p->sprintAnalogDoubleTapTimer=duration;
             p->sprintDir=analog.x>0?1:-1;
         }
-        if(!r->hooks->sprint_raw_direction(r->hooks->ctx,b,false,true,&digital)||!isfinite(digital.x)||!isfinite(digital.y))return false;
+        if(!room_ops(r)->sprint_raw_direction(room_ops(r)->ctx,b,false,true,&digital)||!isfinite(digital.x)||!isfinite(digital.y))return false;
         if(fabsf(digital.x)>fabsf(digital.y)){
             if(!marvel_stage01_first_live_settings_read(&r->first_settings,"SprintDigitalDoubleTapTime",&duration))return false;
             p->sprintDigitalDoubleTapTimer=duration;p->sprintDir=digital.x>0?1:-1;}
@@ -778,17 +787,17 @@ static bool locomotion(void*u,MarvelStage01DetachedBody*b,MarvelStage01Locomotio
         bool auth,flick,trigger=false,grounded;Player*p=&b->player;
         if(!authority(r,b,&auth))return false;
         *out=false;if(!auth)return true;
-        if(p->roomExit)return r->hooks->locomotion_visit&&r->hooks->locomotion_visit(r->hooks->ctx,b,v,dt,arg,d,out);
+        if(p->roomExit)return room_ops(r)->locomotion_visit&&room_ops(r)->locomotion_visit(room_ops(r)->ctx,b,v,dt,arg,d,out);
         if(arg){
             MarvelSourceDirection digital,analog;
-            if(!r->hooks->sprint_raw_direction||!r->hooks->sprint_raw_direction(r->hooks->ctx,b,false,false,&digital)||
-               !r->hooks->sprint_raw_direction(r->hooks->ctx,b,true,false,&analog)||
+            if(!room_ops(r)->sprint_raw_direction||!room_ops(r)->sprint_raw_direction(room_ops(r)->ctx,b,false,false,&digital)||
+               !room_ops(r)->sprint_raw_direction(room_ops(r)->ctx,b,true,false,&analog)||
                !isfinite(digital.x)||!isfinite(digital.y)||!isfinite(analog.x)||!isfinite(analog.y))return false;
             float ds=(digital.x>0)-(digital.x<0),as=(analog.x>0)-(analog.x<0);
             trigger=(p->sprintDigitalCheckDoubleTap&&p->sprintDigitalDoubleTapTimer>0&&ds==p->sprintDir&&fabsf(digital.x)>fabsf(digital.y))||
                 (p->sprintAnalogCheckDoubleTap&&p->sprintAnalogDoubleTapTimer>0&&as==p->sprintDir&&fabsf(analog.x)>fabsf(analog.y));
         }else{
-            if(!r->hooks->sprint_analog_flick||!r->hooks->sprint_analog_flick(r->hooks->ctx,&flick))return false;
+            if(!room_ops(r)->sprint_analog_flick||!room_ops(r)->sprint_analog_flick(room_ops(r)->ctx,&flick))return false;
             trigger=flick&&p->sprintAnalogFlickTimer>0;
         }
         if(!trigger)return true;
@@ -814,20 +823,20 @@ static bool locomotion(void*u,MarvelStage01DetachedBody*b,MarvelStage01Locomotio
         /* Actual positive heavy attack still requires original attack
          * phase/damage HasHit, exact StartAttack and native typed state. */
     }
-    return r->hooks->locomotion_visit&&r->hooks->locomotion_visit(r->hooks->ctx,b,v,dt,arg,d,out);
+    return room_ops(r)->locomotion_visit&&room_ops(r)->locomotion_visit(room_ops(r)->ctx,b,v,dt,arg,d,out);
 }
 static bool late_owns(void*u,MarvelStage01BodyClass t,unsigned s)
-{MarvelSourceHeroRuntime*r=u;return r->hooks->owns_late_state&&r->hooks->owns_late_state(r->hooks->ctx,t,s);}
+{MarvelSourceHeroRuntime*r=u;return room_ops(r)->owns_late_state&&room_ops(r)->owns_late_state(room_ops(r)->ctx,t,s);}
 static bool late_state(void*u,MarvelStage01DetachedBody*b,Scene*s,uint8_t st,int step,float dt)
-{MarvelSourceHeroRuntime*r=u;return body(r,b)&&r->hooks->source_late_state&&r->hooks->source_late_state(r->hooks->ctx,b,s,st,step,dt);}
+{MarvelSourceHeroRuntime*r=u;return body(r,b)&&room_ops(r)->source_late_state&&room_ops(r)->source_late_state(room_ops(r)->ctx,b,s,st,step,dt);}
 static bool external_visit(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,Scene*s,MarvelStage01BodyActorVisit visit,float dt,SceneObject*sender,int msg,const void*param)
-{return r->hooks->source_actor_visit&&r->hooks->source_actor_visit(r->hooks->ctx,b,s,visit,dt,sender,msg,param);}
+{return room_ops(r)->source_actor_visit&&room_ops(r)->source_actor_visit(room_ops(r)->ctx,b,s,visit,dt,sender,msg,param);}
 typedef struct HeroVisibilityCamera {MarvelSourceHeroRuntime*r;MarvelStage01DetachedBody*b;} HeroVisibilityCamera;
 static bool hero_visible_rect(void*u,const Scene*s,Rect rect,bool*out)
 {
     HeroVisibilityCamera*c=u;
-    return c&&c->b->player.c.scene==s&&c->r->hooks->scene_visible_rect&&
-        c->r->hooks->scene_visible_rect(c->r->hooks->ctx,c->b,rect,out);
+    return c&&c->b->player.c.scene==s&&room_ops(c->r)->scene_visible_rect&&
+        room_ops(c->r)->scene_visible_rect(room_ops(c->r)->ctx,c->b,rect,out);
 }
 static bool recompute_visibility(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b)
 {
@@ -904,7 +913,7 @@ static bool fly_double_tap(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b
     return true;
 }
 static bool custom(MarvelSourceHeroRuntime*r,int32_t id,bool*out)
-{return r->hooks->custom_config_active&&r->hooks->custom_config_active(r->hooks->ctx,id,out);}
+{return room_ops(r)->custom_config_active&&room_ops(r)->custom_config_active(room_ops(r)->ctx,id,out);}
 static bool health_tick(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,float dt)
 {
     MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);bool vampire,disabled;
@@ -1017,7 +1026,7 @@ static bool tick_player(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,Ma
     }
     b->source_time_since_attack+=dt;b->source_hero_swap_cancel_window-=dt;
     if(e->team_swap_timer>0)e->team_swap_timer-=dt;else if(e->team_swap_target)e->team_swap_target=NULL;
-    if(!r->hooks->current_camera_zone||!r->hooks->current_camera_zone(r->hooks->ctx,c->scene,&camera,&beat,&zone))return false;
+    if(!room_ops(r)->current_camera_zone||!room_ops(r)->current_camera_zone(room_ops(r)->ctx,c->scene,&camera,&beat,&zone))return false;
     if(camera&&beat){
         bool clear=c->state==38||c->state==1||c->state==39||
             ((c->state==9||c->state==30)&&c->obj.pos.z<0&&c->speed.z<0)||p->roomExit;
@@ -1029,7 +1038,7 @@ static bool tick_player(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,Ma
     if(!authority(r,b,&auth))return false;
     if(auth&&alive){
         int32_t cheat;float duration;
-        if(!r->hooks->cheat_value||!r->hooks->cheat_value(r->hooks->ctx,34,&cheat))return false;
+        if(!room_ops(r)->cheat_value||!room_ops(r)->cheat_value(room_ops(r)->ctx,34,&cheat))return false;
         if(cheat==2||cheat==3){
             if(!marvel_stage01_first_live_settings_read(&r->first_settings,"InputBackBufferDuration",&duration))return false;
             if(cheat==2&&b->action_back_buffers[0]<=0)b->action_back_buffers[0]=duration;
@@ -1084,7 +1093,7 @@ static bool tick_after_common(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBod
 static bool source_ammo(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,int32_t*out)
 {
     MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);bool cheat;
-    if(!e||!e->health_source||!out||!r->hooks->cheat_active||!r->hooks->cheat_active(r->hooks->ctx,37,&cheat))return false;
+    if(!e||!e->health_source||!out||!room_ops(r)->cheat_active||!room_ops(r)->cheat_active(room_ops(r)->ctx,37,&cheat))return false;
     *out=cheat?e->health_source->max_ammo:e->health_source->ammo;return true;
 }
 static bool player_post_tick(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b,MarvelSourceHeroRuntimeEntry*e,float dt)
@@ -1179,7 +1188,7 @@ static bool actor_visit(void*u,MarvelStage01DetachedBody*b,Scene*s,MarvelStage01
         e->finish_celebration=false;p->shouldCelebrate=p->shouldCelebrateWithVO=false;p->specialSparkFX=NULL;
         p->specialActivationFreezeFramePending=p->specialActivationFreezeFrameActive=p->specialActivationCanHoldFrame=false;
         p->specialActivationFreezeFrameTimer=0;
-        if(!r->hooks->add_camera_target||!r->hooks->add_camera_target(r->hooks->ctx,b))return false;
+        if(!room_ops(r)->add_camera_target||!room_ops(r)->add_camera_target(room_ops(r)->ctx,b))return false;
         c->collideWithBoundaryX=true;e->death_completed=e->special_held=e->special_was_held=e->special_released=false;
         if(!e->special_waiting_ids||!e->special_activated_ids)return false;
         e->special_waiting_count=0; /* original List.Clear; retained backing */
@@ -1271,7 +1280,7 @@ static bool prepare_runtime(MarvelSourceHeroRuntime*r,MarvelStage01ProductCommon
         .cleanup_original_linked_children=cleanup,.reset_original_prediction=reset_prediction,.read_original_authority=authority,
         .read_original_editor=editor,.detect_original_cutscene_lock=cutscene_lock,.set_original_force_network_sync=force_sync,
         .read_actual_fixed_hero_ref=fixed,.read_actual_hero_character=selected,.read_actual_hero_palette=palette,
-        .read_actual_hero_limit=limit,.read_original_player_id=player_id,.set_original_just_swapped=swapped,
+        .read_actual_hero_limit=limit,.read_original_player_id=player_id,.set_original_just_swapped=swapped,.play_original_spawn_sound=source_spawn_sound,
         .owns_safe_uninit=safe_uninit,.clear_original_player_references=clear_refs,.report_product_failure=fault};
     r->first_ops=(MarvelStage01NativeFirstLiveOps){.ctx=r,.character_owner=players?&players->characters:NULL,.owns_detached_catalog=owns_detached_catalog,.read_character_info=char_info,
         .read_attack_owner=attack_owner,.read_fixed_hero=fixed,.read_hero_hp=read_hp,.read_hero_max_hp=read_max,
@@ -1353,3 +1362,15 @@ bool marvel_source_hero_runtime_bind_product_room(MarvelSourceHeroRuntime*r,Marv
  r->registry=x;return true;
 }
 
+
+bool marvel_source_hero_runtime_bind_product_room_hooks(MarvelSourceHeroRuntime*r,MarvelStage01SourceRegistry*x,const MarvelSourceHeroRuntimeHooks*h)
+{
+    if(!r||r->room_hooks||!r->catalog_only_origin||!h||!h->ctx||h==r->hooks||
+       !h->add_camera_target||!h->read_camera_horizontal||!h->scene_visible_rect||
+       !h->read_stage_prologue||!h->input_direction||!h->controller_action||!h->main_hud_paused||
+       !h->sprint_raw_direction||!h->sprint_analog_flick||!h->current_camera_zone||
+       !h->cheat_value||!h->cheat_active||!h->custom_config_active||
+       !h->source_actor_visit||!h->play_original_spawn_sound)return false;
+    if(!marvel_source_hero_runtime_bind_product_room(r,x))return false;
+    r->room_hooks=h;return true;
+}
