@@ -22,7 +22,9 @@ typedef struct MarvelStage01ProductHeroClipSourceOps {
        Character.Render, FlashFX.Render, ShadowRenderer.Render or
        WebUsingPlayer.Render
        occurrence before native clip/variant acquisition. In particular,
-       merely Visible=true does not prove a source overlay or flash pass. */
+       merely Visible=true does not prove a source overlay or flash pass.
+       Read-only occurrence qualification; may be repeated synchronously
+       around asset preparation, never execute a second source Render. */
     bool (*owns_actual_source_pass)(void*,const MarvelStage01RoomOwner*,
         uint64_t render_visit,const MarvelStage01DetachedBody*,
         MarvelStage01ProductHeroClipPass,const Animator*);
@@ -43,7 +45,7 @@ typedef struct MarvelStage01ProductHeroClipOwner {
     MarvelStage01RoomOwner*room;
     MarvelStage01SourceRegistry*registry;
     const MarvelStage01ProductHeroClipSourceOps*source;
-    const MarvelStage01DetachedBody*subject;
+    MarvelStage01DetachedBody*subject;
     const MarvelStage01BodyOwnerSlot*slot;
     const Animator*animator;
     SDL_threadID thread;

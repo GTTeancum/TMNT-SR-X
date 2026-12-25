@@ -180,7 +180,7 @@ bool marvel_stage01_product_hero_clip_owns_reached_draw(void*u,const MarvelStage
        palette authority. */
     return o&&o->inflight&&o->subject&&o->slot&&d==&o->slot->input&&a==o->scope.actual&&
        clip==o->scope.clip&&variant==o->scope.variant&&
-       subject(o,(MarvelStage01DetachedBody*)o->subject,o->scope.render_visit,o->scope.pass,&q)&&
+       subject(o,o->subject,o->scope.render_visit,o->scope.pass,&q)&&
        same_subject(o,&q);
 }
 
@@ -199,6 +199,6 @@ bool marvel_stage01_product_hero_clip_prepare(MarvelStage01ProductHeroClipOwner*
        animRequiredVariantClipReady((AnimSet*)q.record.actual,q.record.clip,q.record.variant)&&
        subject(o,b,visit,pass,&again)&&same_subject(o,&again);
     o->inflight=false;o->subject=NULL;o->slot=NULL;o->animator=NULL;memset(&o->scope,0,sizeof o->scope);
-    if(!ok)return false;
+    if(!ok){o->failed=true;return false;}
     *out=q.record;return true;
 }

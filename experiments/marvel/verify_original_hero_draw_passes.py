@@ -24,7 +24,9 @@ def main(game,engine):
     swap=method(g,9625,'RenderHeroSwapFX');symbol(g,swap[0x25],'_silhouettePaletteID')
     symbol(g,swap[0x30],'_heroSwapTrail');symbol(g,swap[0x36],'Render')
     # Independent swap-out animation is not a direct draw in this method.
-    assert all('swapOut' not in str(a.operand) for a in swap.values())
+    names=[str(g.net.mdtables.tables[x.operand.value>>24].rows[(x.operand.value&0xffffff)-1].Name)
+           for x in swap.values() if x.opcode.name in ('call','callvirt','ldfld')]
+    assert names.count('Render')==1 and '_heroSwapTrail' in names and not any('swapout' in n.lower() for n in names)
     c=method(g,5391,'Render')
     symbol(g,c[0x14],'get_ShouldRenderAnimator');symbol(g,c[0x5e],'Render')
     symbol(g,c[0x64],'get_ShouldRenderAnimator');symbol(g,c[0x6f],'get_IsVisibleOnScreen')
