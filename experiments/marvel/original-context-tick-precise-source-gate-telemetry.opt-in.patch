@@ -1,0 +1,154 @@
+--- a/experiments/marvel/marvel_stage01_product_application_owner.c
++++ b/experiments/marvel/marvel_stage01_product_application_owner.c
+@@ -2,6 +2,7 @@
+ #include "marvel_original_product_message_system.h"
+ #include "marvel_stage01_product_scene_info.h"
+ #include <math.h>
++unsigned marvel_product_app_context_diagnostic,marvel_product_app_derived_diagnostic;
+ static bool fail(MarvelStage01ProductApplicationOwner*o){if(o)o->failed=true;return false;}
+ /* Independent same-instance proof; never allocate a second BootRuntime or
+  * use the diagnostic boot source owner as a substitute for actual workers. */
+@@ -212,18 +213,29 @@
+     /* Original GameContextManager.Tick #145: after actual base Tick,
+        noneditor _multiDash.Context.Tick, then AudioManager.IsInitialized
+        and one-shot InitializeSoundProperties. No extra fixed Tick. */
+-    return live(o)&&p&&p->singletons&&p->singletons->ops&&p->singletons->ops->read_actual_editor_mode&&
+-       p->singletons->ops->read_actual_editor_mode(p->singletons->ops->ctx,&editor)&&!editor&&
+-       p->render&&p->render->dash==h->actual_multidash&&
+-       marvel_product_multidash_tick_closed(h->actual_multidash,visit,dt)&&
+-       marvel_original_product_audio_app_derived_tick(h->actual_audio_app,visit,dt,h->actual_multidash);
++    marvel_product_app_derived_diagnostic=1;
++    if(!live(o)||!p||!p->singletons||!p->singletons->ops||!p->singletons->ops->read_actual_editor_mode)return false;
++    marvel_product_app_derived_diagnostic=2;
++    if(!p->singletons->ops->read_actual_editor_mode(p->singletons->ops->ctx,&editor)||editor)return false;
++    marvel_product_app_derived_diagnostic=3;
++    if(!p->render||p->render->dash!=h->actual_multidash)return false;
++    marvel_product_app_derived_diagnostic=4;
++    if(!marvel_product_multidash_tick_closed(h->actual_multidash,visit,dt))return false;
++    marvel_product_app_derived_diagnostic=5;
++    if(!marvel_original_product_audio_app_derived_tick(h->actual_audio_app,visit,dt,h->actual_multidash))return false;
++    marvel_product_app_derived_diagnostic=100;return true;
+ }
+ bool marvel_stage01_product_application_context_tick(MarvelStage01ProductApplicationOwner*o,uint64_t v,float dt)
+ {
++    marvel_product_app_context_diagnostic=1;marvel_product_app_derived_diagnostic=0;
+     if(!live(o)||o->in_context_visit||!v||v<=o->last_context||!isfinite(dt)||dt<0)return fail(o);
+     o->last_context=v;
+     if(!o->handed_off){
+-        if(!marvel_stage01_native_boot_runtime_tick(o->boot,v,dt)||!derived_context(o,v,dt))return fail(o);
++        marvel_product_app_context_diagnostic=2;
++        if(!marvel_stage01_native_boot_runtime_tick(o->boot,v,dt))return fail(o);
++        marvel_product_app_context_diagnostic=3;
++        if(!derived_context(o,v,dt))return fail(o);
++        marvel_product_app_context_diagnostic=4;
+         if(!ready_main(o->boot)||!o->postboot_bound)return true;
+         /* The current original Main stays with the native boot owner
+            until actual same Context/Story/Stage providers are registered.
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.c
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.c
+@@ -4,6 +4,7 @@
+ #include <SDL_timer.h>
+ #include "marvel_product_context_state.h"
+ #include "marvel_stage01_product_global_services.h"
++unsigned marvel_native_boot_tick_diagnostic;
+ static bool fail(MarvelStage01NativeBootRuntime*r){if(r)SDL_AtomicSet(&r->failed,1);return false;}
+ static bool live(MarvelStage01NativeBootRuntime*r){return r&&r->prepared&&!SDL_AtomicGet(&r->failed)&&r->ops&&r->generation&&r->serial;}
+ static bool global(void*u,const MarvelSourceBootFrontendFields*f,MarvelCookedBytes e,uint64_t g){
+@@ -334,9 +335,15 @@
+ bool marvel_stage01_native_boot_runtime_start(MarvelStage01NativeBootRuntime*r){return (live(r)&&marvel_source_global_boot_start(&r->global)&&r->queued)||fail(r);}
+ bool marvel_stage01_native_boot_runtime_finish_init(MarvelStage01NativeBootRuntime*r,bool*out){return (live(r)&&marvel_source_global_boot_finish_init(&r->global,out))||fail(r);}
+ bool marvel_stage01_native_boot_runtime_tick(MarvelStage01NativeBootRuntime*r,uint64_t v,float dt){
+-    if(!live(r)||!r->queued||r->handed_off||!r->fade_mutex||SDL_LockMutex(r->fade_mutex))return false;
++    marvel_native_boot_tick_diagnostic=1;
++    if(!live(r)||!r->queued||r->handed_off||!r->fade_mutex)return false;
++    marvel_native_boot_tick_diagnostic=2;
++    if(SDL_LockMutex(r->fade_mutex))return false;
++    marvel_native_boot_tick_diagnostic=3;
+     bool ok=marvel_boot_context_manager_tick(&r->manager,v,dt);
+-    if(SDL_UnlockMutex(r->fade_mutex))ok=false;
++    int unlock=SDL_UnlockMutex(r->fade_mutex);
++    if(unlock){if(ok)marvel_native_boot_tick_diagnostic=4;ok=false;}
++    if(ok)marvel_native_boot_tick_diagnostic=100;
+     return ok||fail(r);
+ }
+ bool marvel_stage01_native_boot_runtime_draw_context(MarvelStage01NativeBootRuntime*r){
+--- a/experiments/marvel/marvel_stage01_source_boot_context_manager.c
++++ b/experiments/marvel/marvel_stage01_source_boot_context_manager.c
+@@ -4,6 +4,7 @@
+ #include "marvel_product_boot_shared_identity.h"
+ #include <math.h>
+ #include <string.h>
++unsigned marvel_boot_manager_tick_diagnostic;
+ static const uint8_t black[4]={0,0,0,255};
+ static const char video_type[]="Paris.Engine.Cutscenes.VideoContext, ParisEngine, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null";
+ static bool fail(MarvelBootContextManager*m){if(m)m->failed=true;return false;}
+@@ -127,43 +128,62 @@
+     m->should_render_loading=false;return m->ops->source_send_message14(m->ops->ctx);
+ }
+ bool marvel_boot_context_manager_tick(MarvelBootContextManager*m,uint64_t visit,float dt){
+-    if(!live(m)||m->ticking||!visit||visit<=m->last_visit||!isfinite(dt)||dt<0||
+-       !m->ops->owns_frame_visit(m->ops->ctx,visit,dt))return fail(m);
++    marvel_boot_manager_tick_diagnostic=1;
++    if(!live(m)||m->ticking||!visit||visit<=m->last_visit||!isfinite(dt)||dt<0)return fail(m);
++    marvel_boot_manager_tick_diagnostic=2;
++    if(!m->ops->owns_frame_visit(m->ops->ctx,visit,dt))return fail(m);
+     m->last_visit=visit;m->ticking=true;
+     const MarvelBootContextManagerOps*o=m->ops;bool ok=false;
++    marvel_boot_manager_tick_diagnostic=3;
+     if(!o->tick_debug_prefix(o->ctx,dt))goto end;
+     if(m->just_done_loading){
++        marvel_boot_manager_tick_diagnostic=4;
+         if(m->loading_state!=4)goto end;
++        marvel_boot_manager_tick_diagnostic=5;
+         m->just_done_loading=false;ok=!o->source_context_state||marvel_product_context_state_clear_done(o->source_context_state);goto end;
+     }
++    marvel_boot_manager_tick_diagnostic=6;
+     if(!o->tick_loading_overlays(o->ctx,dt))goto end;
+     if(m->worker){
+         MarvelBootContextLoadObservation v={0};
+-        if(!o->observe_actual_load(o->ctx,m->worker,&v)||v.worker!=m->worker||v.alive==v.stopped)goto end;
+-        if(v.stopped&&v.source_tick_cutscene_finished){ok=done(m,&v);goto end;}
++        marvel_boot_manager_tick_diagnostic=7;
++        if(!o->observe_actual_load(o->ctx,m->worker,&v))goto end;
++        marvel_boot_manager_tick_diagnostic=8;
++        if(v.worker!=m->worker||v.alive==v.stopped)goto end;
++        if(v.stopped&&v.source_tick_cutscene_finished){marvel_boot_manager_tick_diagnostic=9;ok=done(m,&v);goto end;}
+     }
++    marvel_boot_manager_tick_diagnostic=10;
+     if(gContextFade.changed){
+         if(gContextFade.state==FADER_FADED_OUT&&!gContextFade.requestFadeOut&&m->loading_state==0){
++            marvel_boot_manager_tick_diagnostic=11;
+             if(!m->request_pending||m->worker||!m->ops->owns_switch_occurrence(m->ops->ctx,&m->next))goto end;
+             m->should_render_loading=true;
++            marvel_boot_manager_tick_diagnostic=12;
+             if(!o->begin_actual_load(o->ctx,&m->next,&m->worker)||!m->worker)goto end;
+         }else if(gContextFade.state==FADER_FADED_IN){
+             gContextFade.requestFadeOut=false;
+-            if(m->loading_state==4){m->loading_state=5;ok=!o->source_context_state||marvel_product_context_state_faded(o->source_context_state);goto end;}
++            if(m->loading_state==4){marvel_boot_manager_tick_diagnostic=13;m->loading_state=5;ok=!o->source_context_state||marvel_product_context_state_faded(o->source_context_state);goto end;}
+         }
+     }
++    marvel_boot_manager_tick_diagnostic=14;
+     contextFadeTick(dt);
+     MarvelBootContextTickGates g={0};
++    marvel_boot_manager_tick_diagnostic=15;
+     if(!o->tick_popup_and_read_gates(o->ctx,dt,&g)||g.editor||g.network_connected)goto end;
+     bool tick=(!g.popup_visible||g.popup_tick_base)&&!g.cheat_visible&&!g.debug_level_visible&&!g.debug_save_visible&&
+         !g.debug_multiplayer_paused&&!g.freeze_context&&m->current&&!m->worker&&
+         (m->loading_state==0||m->loading_state==5)&&!m->should_render_loading;
+     if(tick){
+-        if(!marvel_boot_context_manager_owns_context(m,m->current_kind,m->current)||
+-           !o->tick_registered_context(o->ctx,m->current_kind,m->current,visit,dt))goto end;
++        marvel_boot_manager_tick_diagnostic=16;
++        if(!marvel_boot_context_manager_owns_context(m,m->current_kind,m->current))goto end;
++        marvel_boot_manager_tick_diagnostic=17;
++        if(!o->tick_registered_context(o->ctx,m->current_kind,m->current,visit,dt))goto end;
++        marvel_boot_manager_tick_diagnostic=18;
+         if(!g.game_active&&g.have_local_host&&!o->source_pause_current_context(o->ctx))goto end;
+     }
++    marvel_boot_manager_tick_diagnostic=19;
+     ok=o->tick_dlc_tail(o->ctx,dt);
+ end:
++    if(ok)marvel_boot_manager_tick_diagnostic=100;
+     m->ticking=false;return ok||fail(m);
+ }
