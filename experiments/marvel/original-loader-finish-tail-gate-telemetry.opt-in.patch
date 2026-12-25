@@ -1,0 +1,77 @@
+--- a/experiments/marvel/marvel_product_native_boot_router.c
++++ b/experiments/marvel/marvel_product_native_boot_router.c
+@@ -1,6 +1,7 @@
+ #include "marvel_product_native_boot_router.h"
+ #include <math.h>
+ #include <string.h>
++SDL_atomic_t marvel_boot_router_finish_diagnostic;
+ static bool root(const MarvelProductNativeBootRouter*r)
+ {
+     if(!r||!r->prepared||!r->app||!r->app->prepared||!r->app->constructor_complete||r->app->failed||
+@@ -128,10 +129,15 @@
+ static bool load_finish(void*u,uint64_t id,const MarvelBootContextRequest*q)
+ {
+     MarvelProductNativeBootRouter*r=u;MarvelProductContentContext c={0};
+-    if(!q||!actual_worker(r)||!r->worker_suspended||!current(r,id)||!r->app->boot->registry.current->loaded||
+-       !marvel_product_frontend_disc_read_context(r->disc,&c)||c.global||c.context!=id||
+-       !r->source->finish_source_load(r->source->ctx,id,q))return false;
+-    ++r->load_finishes;return true;
++    SDL_AtomicSet(&marvel_boot_router_finish_diagnostic,1);
++    if(!q||!actual_worker(r)||!r->worker_suspended)return false;
++    SDL_AtomicSet(&marvel_boot_router_finish_diagnostic,2);
++    if(!current(r,id)||!r->app->boot->registry.current->loaded)return false;
++    SDL_AtomicSet(&marvel_boot_router_finish_diagnostic,3);
++    if(!marvel_product_frontend_disc_read_context(r->disc,&c)||c.global||c.context!=id)return false;
++    SDL_AtomicSet(&marvel_boot_router_finish_diagnostic,4);
++    if(!r->source->finish_source_load(r->source->ctx,id,q))return false;
++    ++r->load_finishes;SDL_AtomicSet(&marvel_boot_router_finish_diagnostic,100);return true;
+ }
+ static bool shader(void*u,uint64_t id,bool v){MarvelProductNativeBootRouter*r=u;return current(r,id)&&r->source->display_shader(r->source->ctx,id,v);}
+ static bool sampler(void*u,uint64_t id,bool v){MarvelProductNativeBootRouter*r=u;return current(r,id)&&r->source->video_sampler(r->source->ctx,id,v);}
+--- a/experiments/marvel/marvel_product_boot_context_tail_owner.c
++++ b/experiments/marvel/marvel_product_boot_context_tail_owner.c
+@@ -3,6 +3,7 @@
+ #include "render.h"
+ #include <math.h>
+ #include <string.h>
++SDL_atomic_t marvel_boot_context_finish_diagnostic;
+ static bool root(const MarvelProductBootContextTailOwner*t)
+ {return t&&t->prepared&&!t->failed&&t->source&&t->app&&t->app->constructor_complete&&!t->app->failed&&
+  t->source->owns_actual_root(t->source->ctx,t->app)&&t->app->globals&&t->app->globals->constructed&&!t->app->globals->failed&&
+@@ -129,23 +130,31 @@
+ static bool finish(void*u,uint64_t id,const MarvelBootContextRequest*q)
+ {
+  MarvelProductBootContextTailOwner*t=u;bool connected=true;unsigned channel=0;
+- if(!loader(t,q)||!id||t->last_load_context==id||t->last_reset_ticket!=q->ticket||
+-    !t->source->owns_actual_load_tail(t->source->ctx,q,id)||!actual_players(t))return false;
++ SDL_AtomicSet(&marvel_boot_context_finish_diagnostic,1);
++ if(!loader(t,q)||!id||t->last_load_context==id||t->last_reset_ticket!=q->ticket)return false;
++ SDL_AtomicSet(&marvel_boot_context_finish_diagnostic,2);
++ if(!t->source->owns_actual_load_tail(t->source->ctx,q,id))return false;
++ SDL_AtomicSet(&marvel_boot_context_finish_diagnostic,3);
++ if(!actual_players(t))return false;
+  const MarvelStage01NativeBootContextInfo*c=t->app->boot->registry.current;
+  const char*name=c?type_name(c->kind):NULL;
+- if(!c||!name||c->id!=id||c->ticket!=q->ticket||c->kind!=q->target||!c->loaded||c->source_load!=1||c->regain_focus!=1||
+-    !marvel_product_local_network_connected(t->local->network,&connected)||connected||
++ SDL_AtomicSet(&marvel_boot_context_finish_diagnostic,4);
++ if(!c||!name||c->id!=id||c->ticket!=q->ticket||c->kind!=q->target||!c->loaded||c->source_load!=1||c->regain_focus!=1)return false;
++ SDL_AtomicSet(&marvel_boot_context_finish_diagnostic,5);
++ if(!marvel_product_local_network_connected(t->local->network,&connected)||connected||
+     !marvel_product_local_network_source_channel(t->local->network,name,&channel))return false;
+  /* LoadContext #20079 0x26b..2d4: waitForGameSync=false on genuine
+     disconnect, DelayContextValidation, exact Context.NetworkChannel
+     getter, then actual PlayerManager.ReadyUp backing field. */
++ SDL_AtomicSet(&marvel_boot_context_finish_diagnostic,6);
+  if(!marvel_product_local_network_delay_context_validation(t->local->network)||t->channel_write_live)return false;
+  t->channel_write_live=true;t->channel_value=channel;
++ SDL_AtomicSet(&marvel_boot_context_finish_diagnostic,7);
+  bool stored=marvel_product_local_network_set_channel(t->local->network,channel);
+  t->channel_write_live=false;t->channel_value=0;
+  if(!stored)return false;
+  SDL_AtomicSet(&t->players->source_do_ready_up,1);++t->ready_up_visits;
+- t->last_load_context=id;++t->load_tails;return true;
++ t->last_load_context=id;++t->load_tails;SDL_AtomicSet(&marvel_boot_context_finish_diagnostic,100);return true;
+ }
+ bool marvel_product_boot_context_tail_player_tick(MarvelProductBootContextTailOwner*t,uint64_t outer,uint64_t fixed_visit,float dt)
+ {
