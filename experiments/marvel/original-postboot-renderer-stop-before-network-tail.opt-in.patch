@@ -1,0 +1,136 @@
+--- a/experiments/marvel/marvel_product_postboot_loader.h
++++ b/experiments/marvel/marvel_product_postboot_loader.h
+@@ -19,7 +19,12 @@
+     /* Original derived SwitchToContext/thread start source leaves. */
+     bool(*before_actual_load)(void*,const MarvelNYNativeCurrentContext*,MarvelNYNativeContextKind,uint64_t);
+     bool(*enter_actual_loader)(void*,uint64_t,SDL_threadID); /* source culture and affinity */
+-    bool(*suspend_actual_global_loading)(void*,bool); /* actual original pool + native renderer owner */
++    /* Original #20079 _suspendGlobalLoading=true before actual Renderer.Start,
++       Renderer.Stop just after source RegainFocus; suspend remains through
++       the subsequent GC/log/WaitForGameSync/network/ReadyUp source tail. */
++    bool(*suspend_actual_global_loading)(void*,bool);
++    bool(*begin_actual_renderer_loading)(void*);
++    bool(*end_actual_renderer_loading)(void*);
+     bool(*kill_actual_current)(void*,const MarvelNYNativeCurrentContext*); /* actual Uninit/content retire */
+     bool(*reload_actual_asset_packs_if_needed)(void*);
+     bool(*clear_actual_received_sync)(void*);
+@@ -27,9 +32,11 @@
+        path, actual Context ctor/assignment in that order. Must publish
+        to shared state via exact staged source calls; no subtype Init yet. */
+     bool(*create_actual_registered)(void*,MarvelNYNativeContextKind,uint64_t,uint64_t,MarvelProductPostbootCreated*);
+-    /* After exact subtype Init/Reset entry: real Load, RegainFocus, network
+-       channel and actual PlayerManager.ReadyUp source tail. */
++    /* After exact subtype Init/Reset entry: real Load and RegainFocus. */
+     bool(*finish_actual_load)(void*,MarvelNYNativeContextKind,uint64_t,uint64_t);
++    /* After real Renderer.Stop, original remaining source cleanup/log and
++       network channel + actual PlayerManager.ReadyUp. No second Load. */
++    bool(*finish_actual_load_tail)(void*,MarvelNYNativeContextKind,uint64_t,uint64_t);
+     bool(*read_actual_loading_finished)(void*,uint64_t,bool*);
+     /* Actual source DoneLoading selected branch, not assuming boot-empty
+        controller/save branch. Executes source Context virtual FadeIn,
+--- a/experiments/marvel/marvel_product_postboot_loader.c
++++ b/experiments/marvel/marvel_product_postboot_loader.c
+@@ -69,9 +69,12 @@
+  }while(true);
+  SDL_AtomicSet(&o->diagnostic_phase,3);
+  if(!o->source->suspend_actual_global_loading(o->source->ctx,true))goto failed;
+- /* Actual same original worker holds current source render/content
+-    scope while retiring and constructing; no fake CurrentContext. */
+- bool ok=false;
++ bool ok=false,renderer_started=false;
++ SDL_AtomicSet(&o->diagnostic_phase,4);
++ if(!o->source->begin_actual_renderer_loading(o->source->ctx))goto unsuspend;
++ renderer_started=true;
++ /* Exact source Renderer.Start covers retirement, construction and
++    source Load/RegainFocus only, not later network tail. */
+  SDL_AtomicSet(&o->diagnostic_phase,11);
+  if(!o->source->kill_actual_current(o->source->ctx,&o->old)||!marvel_product_context_state_postboot_retire(o->state,o->old.actual_context))goto release;
+  SDL_AtomicSet(&o->diagnostic_phase,20);
+@@ -92,6 +95,16 @@
+  if(!o->source->finish_actual_load(o->source->ctx,o->target,o->ticket,o->created.context))goto release;
+  ok=true;
+ release:
++ if(renderer_started){
++    if(ok)SDL_AtomicSet(&o->diagnostic_phase,42);
++    if(!o->source->end_actual_renderer_loading(o->source->ctx))ok=false;
++ }
++ if(ok){
++    SDL_AtomicSet(&o->diagnostic_phase,43);
++    ok=o->source->finish_actual_load_tail(o->source->ctx,o->target,o->ticket,o->created.context);
++ }
++unsuspend:
++ if(ok)SDL_AtomicSet(&o->diagnostic_phase,44);
+  if(!o->source->suspend_actual_global_loading(o->source->ctx,false))ok=false;
+  if(!ok||!marvel_product_context_state_postboot_worker_end(o->state,o->worker))goto failed;
+  SDL_AtomicSet(&o->diagnostic_phase,100);SDL_AtomicSet(&o->status,2);return 0;
+@@ -138,8 +151,9 @@
+ bool marvel_product_postboot_loader_prepare(MarvelProductPostbootLoader*o,MarvelStage01ProductApplicationOwner*a,MarvelProductContextState*s,const MarvelProductPostbootSourceOps*h)
+ {
+  if(!o||o->prepared||!a||!a->boot_prepared||!s||!h||!h->ctx||!h->owns_actual_root||!h->owns_actual_fixed_visit||
+-    !h->before_actual_load||!h->enter_actual_loader||!h->suspend_actual_global_loading||!h->kill_actual_current||
+-    !h->reload_actual_asset_packs_if_needed||!h->clear_actual_received_sync||!h->create_actual_registered||!h->finish_actual_load||
++    !h->before_actual_load||!h->enter_actual_loader||!h->suspend_actual_global_loading||
++    !h->begin_actual_renderer_loading||!h->end_actual_renderer_loading||!h->kill_actual_current||
++    !h->reload_actual_asset_packs_if_needed||!h->clear_actual_received_sync||!h->create_actual_registered||!h->finish_actual_load||!h->finish_actual_load_tail||
+     !h->read_actual_loading_finished||!h->finish_actual_done_loading||!h->tick_actual_debug_prefix||!h->tick_actual_loading_overlays||
+     !h->tick_actual_popup_and_read_gates||!h->pause_actual_current||!h->tick_actual_dlc_tail)return false;
+  *o=(MarvelProductPostbootLoader){.source=h,.app=a,.state=s,.main_thread=SDL_ThreadID(),.prepared=true};
+--- a/experiments/marvel/marvel_product_postboot_registry.h
++++ b/experiments/marvel/marvel_product_postboot_registry.h
+@@ -10,7 +10,7 @@
+  MarvelNYNativeContextKind kind;
+  MarvelCookedBytes path;
+  const void *content_object,*object;
+- unsigned base_init,base_reset,base_uninit,source_load,regain_focus;
++ unsigned base_init,base_reset,base_uninit,source_load,regain_focus,source_tail;
+  bool appended,content_ready,path_assigned,constructed,loaded,retired;
+ } MarvelProductPostbootInfo;
+ typedef struct MarvelProductPostbootRegistryOps {
+@@ -67,6 +67,7 @@
+ bool marvel_product_postboot_registry_create(void*,MarvelNYNativeContextKind,uint64_t ticket,uint64_t worker,MarvelProductPostbootCreated*);
+ bool marvel_product_postboot_registry_kill(void*,const MarvelNYNativeCurrentContext*);
+ bool marvel_product_postboot_registry_finish_load(void*,MarvelNYNativeContextKind,uint64_t ticket,uint64_t context);
++bool marvel_product_postboot_registry_finish_load_tail(void*,MarvelNYNativeContextKind,uint64_t ticket,uint64_t context);
+ /* Actual source subtype base occurrences (1=Init,2=Reset,3=Uninit).
+  * Init/Reset only new actual own loader source; Uninit includes actual Main.
+  * Base receipt is granted only at independent actual subtype virtual site. */
+--- a/experiments/marvel/marvel_product_postboot_registry.c
++++ b/experiments/marvel/marvel_product_postboot_registry.c
+@@ -132,7 +132,7 @@
+     b->current->registered=false;b->current->retired=true;b->current=NULL;r->main_retired=true;return true;
+  }
+  MarvelProductPostbootInfo*i=r->current;
+- if(!current_info(r,&s,i)||!i->loaded||!i->constructed||i->object!=s.actual_source_object||i->base_uninit||
++ if(!current_info(r,&s,i)||!i->loaded||i->source_tail!=1||!i->constructed||i->object!=s.actual_source_object||i->base_uninit||
+     !r->source->owns_actual_content_manager(r->source->ctx,i)||!r->source->owns_actual_context_object(r->source->ctx,i)||
+     !RUN_PHASE(r,3,id,r->source->uninit_actual_context(r->source->ctx,i))||i->base_uninit!=1||
+     !RUN_PHASE(r,4,id,r->source->dispose_actual_context(r->source->ctx,i))||
+@@ -152,8 +152,17 @@
+     !RUN_PHASE(r,7,id,r->source->load_actual_context(r->source->ctx,i)))return fail(r);
+  i->source_load=1;
+  if(!RUN_PHASE(r,8,id,r->source->regain_actual_context_focus(r->source->ctx,i)))return fail(r);
+- i->regain_focus=1;i->loaded=true;
+- return r->source->finish_actual_load_tail(r->source->ctx,i)||fail(r);
++ i->regain_focus=1;i->loaded=true;return true;
++}
++bool marvel_product_postboot_registry_finish_load_tail(void*u,MarvelNYNativeContextKind k,uint64_t ticket,uint64_t id)
++{
++ MarvelProductPostbootRegistry*r=u;MarvelProductContextSnapshot s={0};MarvelProductPostbootInfo*i=r?r->current:NULL;
++ if(!r||!i||!worker(r,ticket,r->loader->worker)||i->kind!=k||i->context!=id||i->ticket!=ticket||!i->loaded||
++    i->source_load!=1||i->regain_focus!=1||i->source_tail||i->base_uninit||r->inflight||
++    SDL_AtomicGet(&r->loader->diagnostic_phase)!=43||
++    !marvel_product_context_state_read(r->state,&s)||!current_info(r,&s,i)||s.actual_source_object!=i->object||
++    !r->source->finish_actual_load_tail(r->source->ctx,i))return fail(r);
++ i->source_tail=1;return true;
+ }
+ bool marvel_product_postboot_registry_read(const MarvelProductPostbootRegistry*r,MarvelProductPostbootRegistrySnapshot*out)
+ {
+@@ -178,7 +187,7 @@
+  if(!current_info(r,&s,i)||i->object!=s.actual_source_object)return false;
+  if(!i->object)return true; /* exact source ContextInfo ctor / disposal window */
+  if(!i->constructed||!r->source->owns_actual_context_object(r->source->ctx,i))return false;
+- out->loaded=i->loaded&&i->source_load==1&&i->regain_focus==1&&i->base_init==1&&i->base_reset==1&&!i->base_uninit;
++ out->loaded=i->loaded&&i->source_load==1&&i->regain_focus==1&&i->source_tail==1&&i->base_init==1&&i->base_reset==1&&!i->base_uninit;
+  return true;
+ }
+ bool marvel_product_postboot_registry_read_active(void*u,MarvelNYNativeCurrentContext*out)
