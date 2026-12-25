@@ -74,6 +74,10 @@ typedef struct MarvelStage01ProductApplicationOwner {
  * later normal boot/Stage. Same retained source application/global/provider
  * and actual BootRuntime storage; no fabricated Story/Stage callbacks. */
 bool marvel_stage01_product_application_construct_original(MarvelStage01ProductApplicationOwner*,MarvelProductGlobalServices*,MarvelStage01NativeBootRuntime*,const MarvelStage01ProductApplicationSourceOps*,uint64_t*);
+/* Exact actual original Paris.Initialize prefix through Renderer.Init
+ * from same constructor-complete root before later Context/StartInit.
+ * Actual renderer/native local source provider must already be prepared. */
+bool marvel_stage01_product_application_initialize_renderer_prefix(MarvelStage01ProductApplicationOwner*);
 /* Actual normal Logo/Video/Main boot can prepare before later Story/Stage
  * source providers are ready. The actual same Main remains under the native
  * boot context owner until explicit genuine postboot binding. */

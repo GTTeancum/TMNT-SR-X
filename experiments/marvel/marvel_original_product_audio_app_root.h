@@ -38,6 +38,7 @@ bool marvel_original_product_audio_app_root_menu_sound(void*,const char*);
 bool marvel_original_product_audio_app_root_fade_music(void*,float);
 bool marvel_original_product_audio_app_root_outer_tick(void*,uint64_t,float,bool,bool);
 bool marvel_original_product_audio_app_root_derived_tick(void*,uint64_t,float,const MarvelProductMultiDashOwner*);
+bool marvel_original_product_audio_app_root_video_mix(void*,bool*,float*,float*,float*);
 bool marvel_original_product_audio_app_root_language0(void*);
 bool marvel_original_product_audio_app_root_boot_done14(void*);
 bool marvel_original_product_audio_app_root_saving_hud0(void*,const MarvelProductBootOverlays*,const MarvelBootOverlayTree*);

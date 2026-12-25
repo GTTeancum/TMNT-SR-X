@@ -109,6 +109,25 @@ static bool update(void*u,uint64_t visit){
  if(a->scalar_updates!=a->audio->outer.studio_updates||a->scalar_updates==UINT64_MAX)return false;
  ++a->scalar_updates;return true;
 }
+/* Original UpdateMusicVolume #20350 updates actual _musicVolParameter
+ * Vol_MUS only if current song and initialized; CheatManager.IsActive(3)
+ * #13970 in the actual retail assembly is literal false. Master is a
+ * separate global parameter. Native scalar projection updates the real
+ * same physical voice from these exact logical source volumes. */
+static bool current_music_volume(MarvelOriginalProductAudioApp*a,MarvelOriginalScopedMusic*m,bool initial){
+ if(!live(a)||!m||a->music_volume_inflight||m!=a->audio->frontend.current_music||
+    (m!=&a->audio->frontend.music&&m!=&a->audio->frontend.music_alt)||m==a->audio->frontend.retiring_music)return false;
+ MarvelOriginalAudioVolumes v;bool initialized,active;
+ if(!marvel_original_audio_init_read_manager(&a->audio->manager,&initialized,&active)||
+    !marvel_original_audio_init_read_volumes(&a->audio->manager,&v)||v.game_active!=active)return false;
+ if(!initialized)return !initial; /* exact original initialized gate */
+ a->music_volume_inflight=true;a->music_volume_initial=initial;
+ bool ok=marvel_original_audio_init_write_music_volume(&a->audio->manager,v.music,initial)&&
+     marvel_original_scoped_music_update_volume(m);
+ a->music_volume_inflight=false;a->music_volume_initial=false;
+ if(ok)++a->source_music_volume_updates;
+ return ok;
+}
 static bool initial_music_volume(void*u,const MarvelOriginalAudioInitOwner*owner){
  MarvelOriginalProductAudioApp*a=u;
  if(!live(a)||owner!=&a->audio->manager||!owner->initialized||!owner->initializing||owner->initial_volume_writes!=1||
@@ -119,7 +138,7 @@ static bool initial_music_volume(void*u,const MarvelOriginalAudioInitOwner*owner
  if(ok&&f->current_music){
     MarvelOriginalScopedMusic*m=f->current_music;
     ok=(m==&f->music||m==&f->music_alt)&&m!=f->retiring_music&&
-       marvel_original_scoped_music_update_volume(m);
+       current_music_volume(a,m,true);
     if(ok)++a->initial_music_volume_song_writes;
  }
  if(ok)++a->initial_music_volume_visits;
@@ -130,6 +149,13 @@ static bool parameter(void*u,const MarvelOriginalAudioSourceParameter*p,float v,
  MarvelOriginalProductAudioApp*a=u;if(!live(a)||!p||!isfinite(v)||!a->audio->manager.initialized)return false;
  bool actual=false;for(size_t i=0;i<a->audio->manager.global_count;i++)if(p==&a->audio->manager.globals[i].source)actual=true;
  if(!actual||v<p->minimum||v>p->maximum)return false;
+ if(str_eq(p->name,"Vol_MUS")){
+   MarvelOriginalAudioVolumes x;
+   return a->music_volume_inflight&&a->music_volume_initial==initial&&
+      a->audio->frontend.current_music&&marvel_original_audio_init_read_volumes(&a->audio->manager,&x)&&v==x.music&&
+      (initial?a->audio->manager.initial_volume_writes==1:
+       a->app->source->actual_main_flow&&a->app->source->actual_main_flow->audio_pending_claimed&&a->app->source->actual_main_flow->audio_pending_music);
+ }
  if(initial){
    MarvelOriginalAudioVolumes x;if(!marvel_original_audio_init_read_volumes(&a->audio->manager,&x))return false;
    if(str_eq(p->name,"Vol_Master"))return v==x.master;
@@ -193,8 +219,15 @@ static bool menu_call(MarvelOriginalProductAudioApp*a,const char*k,bool music){
      * without an invented complete Audio.Init wait. Any subsequent actual
      * worker UpdateMusicVolume reads same current slot under same lock. */
     if(ok){
+       MarvelOriginalScopedMusic*old=music?a->audio->frontend.current_music:NULL;
+       bool same=music&&old&&marvel_original_scoped_music_same_request(old,n);
        ok=music?marvel_original_frontend_audio_menu_music(&a->audio->frontend,k):marvel_original_frontend_audio_menu_sound(&a->audio->frontend,k);
-       if(ok&&music)a->source_current_song_loop=true;
+       if(ok&&music){
+          a->source_current_song_loop=true;
+          /* Source same-name + resume branch returns without source
+           * UpdateMusicVolume; new original song calls it after field write. */
+          if(!same)ok=current_music_volume(a,a->audio->frontend.current_music,false);
+       }
     }
  }
  if(SDL_UnlockMutex(a->physical_source_lock))ok=false;return ok||fail(a);

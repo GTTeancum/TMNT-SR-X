@@ -22,12 +22,31 @@ static bool normalize(MarvelCookedBytes k,char out[256]){
  return true;
 }
 static bool prefix(const char*s,const char*p){return !strncmp(s,p,strlen(p));}
-static bool remember(MarvelFrontendFontStreamOwner*o,MarvelCookedBytes source_key,MarvelCookedBytes bytes,bool decoded){
+static MarvelFrontendFontSourceKind source_kind(MarvelCookedBytes k,bool decoded){
+ char n[256];
+ if(!normalize(k,n))return 0;
+ if(!decoded)return MARVEL_FONT_SOURCE_TEXTURE_DEFAULT;
+ return !strcmp(n,"Global/Fonts")?MARVEL_FONT_SOURCE_LIST_FORCE_GLOBAL:MARVEL_FONT_SOURCE_GAME_DEFAULT;
+}
+bool marvel_frontend_font_stream_bind_source_route(MarvelFrontendFontStreamOwner*o,const MarvelFrontendFontSourceRoute*r){
+ if(!o||o->source_route||o->preparing||o->ready||o->failed||o->receipts||!r||!r->begin_file||!r->accept_file||!r->owns_file)return false;
+ o->source_route=r;return true;
+}
+static bool begin_file(MarvelFrontendFontStreamOwner*o,MarvelCookedBytes k,bool decoded,uint64_t*manager){
+ MarvelFrontendFontSourceKind kind=source_kind(k,decoded);
+ if(!o||!o->preparing||!kind||!manager)return false;
+ *manager=0;
+ return !o->source_route||(o->source_route->begin_file(o->source_route->ctx,k,kind,o->generation,manager)&&*manager);
+}
+static bool remember(MarvelFrontendFontStreamOwner*o,MarvelCookedBytes source_key,MarvelCookedBytes bytes,bool decoded,uint64_t manager){
  char k[256];if(!o||!o->preparing||!normalize(source_key,k)||!bytes.data||!bytes.size||o->count>=o->capacity)return false;
  if(strcmp(k,"Global/Fonts")&&!prefix(k,"Fonts/"))return false;
  for(size_t i=0;i<o->count;i++)if(o->receipts[i].decoded==decoded&&!strcmp(k,o->receipts[i].key))return false;
  MarvelFrontendFontSourceReceipt*r=o->receipts+o->count;
- strcpy(r->key,k);r->decoded=decoded;r->source_bytes=bytes.size;
+ MarvelFrontendFontSourceKind kind=source_kind(source_key,decoded);
+ if(!kind||(o->source_route&&(!manager||!o->source_route->accept_file(o->source_route->ctx,source_key,kind,o->generation,manager,bytes)))||
+    (!o->source_route&&manager))return false;
+ strcpy(r->key,k);r->decoded=decoded;r->source_bytes=bytes.size;r->manager=manager;r->kind=kind;
  marvel_source_sha256(bytes.data,bytes.size,r->sha256);++o->count;return true;
 }
 static bool still_owns(void*u,const char*k,const uint8_t sha[32],bool decoded,uint64_t gen){
@@ -35,17 +54,19 @@ static bool still_owns(void*u,const char*k,const uint8_t sha[32],bool decoded,ui
  if(!o||o->failed||(!o->preparing&&!o->ready)||!k||!sha||gen!=o->generation||!normalize(key(k),canonical))return false;
  for(size_t i=0;i<o->count;i++){
   const MarvelFrontendFontSourceReceipt*r=o->receipts+i;
-  if(r->decoded==decoded&&!strcmp(r->key,canonical))return r->source_bytes&&!memcmp(r->sha256,sha,32);
+  if(r->decoded==decoded&&!strcmp(r->key,canonical))return r->source_bytes&&!memcmp(r->sha256,sha,32)&&
+     (!o->source_route||(r->manager&&o->source_route->owns_file(o->source_route->ctx,key(k),r->kind,gen,r->manager,sha,r->source_bytes)));
  }
  return false;
 }
 static bool cooked(MarvelFrontendFontStreamOwner*o,MarvelCookedBytes k,size_t cap,MarvelCookedBytes*out){
  char canonical[256];if(!normalize(k,canonical)||(strcmp(canonical,"Global/Fonts")&&!prefix(canonical,"Fonts/"))||!cap||cap>16u*1024u*1024u)return false;
+ uint64_t manager=0;if(!begin_file(o,k,true,&manager))return false;
  uint8_t*b=malloc(cap);if(!b)return false;
  MarvelXboxOwnedFiles file={.compressed_limit=cap};
  MarvelCookedFileOps ops=marvel_xbox_owned_file_ops(&file);MarvelCookedBytes actual={0};
  if(marvel_cooked_open_typed(k,&ops,o->path,sizeof o->path,b,cap,o->window,sizeof o->window,&actual)!=MARVEL_COOKED_CONTENT_OK||
-    !actual.size||actual.data!=b||!remember(o,k,actual,true)){free(b);return false;}
+    !actual.size||actual.data!=b||!remember(o,k,actual,true,manager)){free(b);return false;}
  /* No source consumer has observed this decoded storage yet. Retain
   * only its exact accepted extent, without invalidating any borrowed row. */
  void*exact=realloc(b,actual.size);if(exact)actual.data=exact;
@@ -53,6 +74,7 @@ static bool cooked(MarvelFrontendFontStreamOwner*o,MarvelCookedBytes k,size_t ca
 }
 static bool raw_page(MarvelFrontendFontStreamOwner*o,const char*k,MarvelCookedBytes*out){
  char name[256];if(!k||!normalize(key(k),name)||!prefix(name,"Fonts/"))return false;
+ uint64_t manager=0;if(!begin_file(o,key(k),false,&manager))return false;
  char path[512];int n=snprintf(path,sizeof path,"D:/Marvel/%s.zxnb",name);
  if(n<0||(size_t)n>=sizeof path)return false;
  FILE*f=tmnx_fopen(path,"rb");if(!f)return false;
@@ -62,7 +84,7 @@ static bool raw_page(MarvelFrontendFontStreamOwner*o,const char*k,MarvelCookedBy
  uint8_t*b=malloc((size_t)size);if(!b){fclose(f);return false;}
  bool read=fread(b,1,(size_t)size,f)==(size_t)size&&fgetc(f)==EOF&&!ferror(f);
  bool closed=fclose(f)==0;MarvelCookedBytes v={b,(size_t)size};
- if(!read||!closed||!remember(o,key(k),v,false)){free(b);return false;}
+ if(!read||!closed||!remember(o,key(k),v,false,manager)){free(b);return false;}
  *out=v;return true;
 }
 static bool digest(const char*h,uint8_t out[32]){

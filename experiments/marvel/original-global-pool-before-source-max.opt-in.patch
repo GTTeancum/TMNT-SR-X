@@ -1,0 +1,40 @@
+--- a/experiments/marvel/marvel_original_global_pool_runtime.h
++++ b/experiments/marvel/marvel_original_global_pool_runtime.h
+@@ -48,6 +48,8 @@
+  uint64_t source_singleton_identity;
+  void*source_ctor_ctx;
+  bool (*construct_source_singleton)(void*,MarvelOriginalPoolGetterVisit,uint64_t*);
++ void *source_max_ctx;
++ bool (*before_source_max)(void*,const ScenePool*,uint64_t);
+  bool source_product_mode,source_preload_snapshot,prepared;
+ } MarvelOriginalGlobalPoolRuntime;
+ bool marvel_original_global_pool_runtime_prepare(MarvelOriginalGlobalPoolRuntime*,MarvelAttackFXRuntime*,MarvelParticleRuntimeOwner*,uint64_t generation,void *source_ctx,
+@@ -62,6 +64,7 @@
+ bool marvel_original_global_pool_runtime_reserve_source(MarvelOriginalGlobalPoolRuntime*,uint64_t,void*,
+  bool(*)(void*,uint64_t*),bool(*)(void*,const ScenePool*,uint64_t),
+  void*,bool(*)(void*),bool(*)(void*),void*,bool(*)(void*,MarvelOriginalPoolGetterVisit,uint64_t*));
++bool marvel_original_global_pool_runtime_bind_before_source_max(MarvelOriginalGlobalPoolRuntime*,void*,bool(*)(void*,const ScenePool*,uint64_t));
+ bool marvel_original_global_pool_runtime_ensure_source_singleton(MarvelOriginalGlobalPoolRuntime*,MarvelOriginalPoolGetterVisit);
+ bool marvel_original_global_pool_runtime_attach_source_ordinary(MarvelOriginalGlobalPoolRuntime*,MarvelAttackFXRuntime*);
+ bool marvel_original_global_pool_runtime_attach_source_particle(MarvelOriginalGlobalPoolRuntime*,MarvelParticleRuntimeOwner*);
+--- a/experiments/marvel/marvel_original_global_pool_runtime.c
++++ b/experiments/marvel/marvel_original_global_pool_runtime.c
+@@ -61,6 +61,10 @@
+  r->source_lazy_reserved=true;r->source_ctor_published=false;r->pool_maxes_revision=0;
+  r->source_ctor_ctx=ctor_ctx;r->construct_source_singleton=ctor;return true;
+ }
++bool marvel_original_global_pool_runtime_bind_before_source_max(MarvelOriginalGlobalPoolRuntime*r,void*u,bool(*visit)(void*,const ScenePool*,uint64_t)){
++ if(!r||!r->prepared||!r->source_lazy_reserved||r->source_ctor_published||r->before_source_max||!u||!visit)return false;
++ r->source_max_ctx=u;r->before_source_max=visit;return true;
++}
+ bool marvel_original_global_pool_runtime_ensure_source_singleton(MarvelOriginalGlobalPoolRuntime*r,MarvelOriginalPoolGetterVisit v)
+ {
+  if(!r||!r->prepared||!r->source_product_mode||!r->dictionary.scope_depth||
+@@ -129,6 +133,7 @@
+  size_t before=r->dictionary.count;
+  if(!marvel_original_global_pool_register_mode(&r->dictionary,p,gen,persistent))return false;
+  if(r->source_product_mode&&r->dictionary.count!=before){
++    if(r->before_source_max&&!r->before_source_max(r->source_max_ctx,p,gen))return false;
+     /* Original AddPoolInternal updates _poolMaxes only after actual new
+      * class members finish Init/Dispose/append. Existing AddPool skip
+      * does not rewrite maxes after original standard Preload reset. */

@@ -31,7 +31,7 @@ static bool particle_lifetimes(MarvelStage01JointFullRepeat*o,bool again)
         uninit+=p->uninit_visits;recreate+=p->recreate_visits;reset+=p->reset_visits;
     }
     if(again){o->repeated_particle_uninits=uninit;o->repeated_particle_recreates=recreate;o->repeated_particle_resets=reset;
-       return uninit==15&&recreate==10&&reset==10;}
+       return uninit==15&&recreate==9&&reset==9;}
     o->first_particle_uninits=uninit;o->first_particle_recreates=recreate;o->first_particle_resets=reset;
     return uninit==10&&recreate==5&&reset==5;
 }
@@ -85,22 +85,37 @@ static bool texture(void*u,MarvelStage01ClassLocalScope*s,size_t i)
 {MarvelStage01JointFullRepeat*o=u;return live(o,s)&&o->actual_owners_begun&&o->visual->texture_reset(o->visual->ctx,s,i);}
 static bool overlay(void*u,MarvelStage01ClassLocalScope*s,size_t i)
 {MarvelStage01JointFullRepeat*o=u;return live(o,s)&&o->actual_owners_begun&&o->visual->overlay_reset(o->visual->ctx,s,i);}
+static void finish_progress(MarvelStage01JointFullRepeat*o,uint32_t stage)
+{if(o&&o->actual.progress)*o->actual.progress=0x80000000u|stage;}
 static bool finish(void*u,MarvelStage01ClassLocalScope*s,uint64_t visit)
 {
  size_t newspaper=0,dumpster=0,links=0;
  MarvelStage01JointFullRepeat*o=u;MarvelStage01JointCameraCinematicScope*c=o?&o->joint->camera:NULL;
- if(!live(o,s)||visit!=2||!o->actual_owners_begun||o->actual_owners_finished||!marvel_stage01_class_repeat_owns_reset(&o->actual,s,visit)||
-    !marvel_stage01_class_cinematics_finish_repeat(&c->cinematics)||
-    !marvel_stage01_class_cinematic_runtime_verify_complete(&c->runtime,&c->cinematics,&o->second_casts)||
-    !o->second_casts.exact_source_complete||o->second_casts.controllers!=30||o->second_casts.casts!=140||o->second_casts.source_reset_visits!=2||
-    c->camera.camera.camera.productResetCount!=2||c->camera.starting_permission_visits!=2||
-    !marvel_stage01_class_camera_runtime_verify_reset(&c->camera,s->proof,&c->camera.camera.camera.obj)||
-    !o->visual->finish_visual_repeat(o->visual->ctx,s)||
-    !marvel_stage01_newspaper_product_verify_spawn(o->actual.newspaper,&newspaper)||newspaper!=1||
-    !marvel_stage01_dumpster_scene_verify(&o->joint->dumpsters,&dumpster,&links)||dumpster!=4||links!=4||
-    s->registry.count!=422||s->proof->room.scene->objectCount!=417||!particle_lifetimes(o,true))return false;
+ finish_progress(o,1);
+ if(!live(o,s)||visit!=2||!o->actual_owners_begun||o->actual_owners_finished||!marvel_stage01_class_repeat_owns_reset(&o->actual,s,visit))return false;
+ finish_progress(o,2);
+ if(!marvel_stage01_class_cinematics_finish_repeat(&c->cinematics))return false;
+ finish_progress(o,3);
+ if(!marvel_stage01_class_cinematic_runtime_verify_complete(&c->runtime,&c->cinematics,&o->second_casts)){
+    finish_progress(o,0x30000u|((uint32_t)o->second_casts.failed_check&0xffffu));return false;}
+ finish_progress(o,4);
+ if(!o->second_casts.exact_source_complete||o->second_casts.controllers!=30||o->second_casts.casts!=140||o->second_casts.source_reset_visits!=2)return false;
+ finish_progress(o,5);
+ if(c->camera.camera.camera.productResetCount!=2||c->camera.starting_permission_visits!=2)return false;
+ finish_progress(o,6);
+ if(!marvel_stage01_class_camera_runtime_verify_reset(&c->camera,s->proof,&c->camera.camera.camera.obj))return false;
+ finish_progress(o,7);
+ if(!o->visual->finish_visual_repeat(o->visual->ctx,s))return false;
+ finish_progress(o,8);
+ if(!marvel_stage01_newspaper_product_verify_repeat_detached(o->actual.newspaper,o->actual.progress))return false;
+ finish_progress(o,9);
+ if(!marvel_stage01_dumpster_scene_verify(&o->joint->dumpsters,&dumpster,&links)||dumpster!=4||links!=4)return false;
+ finish_progress(o,10);
+ if(s->registry.count!=421||s->proof->room.scene->objectCount!=416)return false;
+ finish_progress(o,11);
+ if(!particle_lifetimes(o,true))return false;
  o->repeated_dynamic_members=newspaper+dumpster;o->repeated_dynamic_links=newspaper+links;
- c->cast_receipt=o->second_casts;o->actual_owners_finished=true;return true;
+ c->cast_receipt=o->second_casts;o->actual_owners_finished=true;finish_progress(o,12);return true;
 }
 static bool pp(void*u,MarvelStage01ClassLocalScope*s,size_t i,const SceneObject*b)
 {MarvelStage01JointFullRepeat*o=u;return live(o,s)&&o->actual_owners_finished&&o->visual->record_inherited_postreset(o->visual->ctx,s,i,b);}

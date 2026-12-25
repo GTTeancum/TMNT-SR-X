@@ -410,14 +410,22 @@ bool marvel_stage01_product_common_pool_begin(MarvelStage01ProductCommonOwner*o,
     if(!o->hooks->set_use_global_content(o->hooks->ctx,global)){(void)set_disable(o,invalid);return false;}
     *s=(MarvelProductPoolScope){invalid,f.use_global_content,true};return true;
 }
+bool marvel_stage01_product_common_pool_restore_global(MarvelStage01ProductCommonOwner*o,MarvelProductPoolScope*s)
+{
+    if(!o||!s||!s->entered||s->global_restored)return false;
+    if(o->class_only)o->class_global_content=s->old_global;
+    else if(!o->hooks||!o->hooks->set_use_global_content||!o->hooks->set_use_global_content(o->hooks->ctx,s->old_global))return false;
+    s->global_restored=true;return true;
+}
 bool marvel_stage01_product_common_pool_end(MarvelStage01ProductCommonOwner*o,MarvelProductPoolScope*s)
 {
     if(o&&o->class_only){
         if(!s||!s->entered||!(o->class_local_scene?marvel_stage01_product_common_class_scene_live(o):marvel_stage01_product_common_class_only_live(o)))return false;
-        o->class_global_content=s->old_global;o->collision_invalidation_disabled=s->old_invalid;s->entered=false;return true;
+        if(!s->global_restored&&!marvel_stage01_product_common_pool_restore_global(o,s))return false;
+        o->collision_invalidation_disabled=s->old_invalid;s->entered=false;return true;
     }
     if(!o||!s||!s->entered||!o->hooks||!o->hooks->set_use_global_content)return false;
-    bool global=o->hooks->set_use_global_content(o->hooks->ctx,s->old_global);
+    bool global=s->global_restored||marvel_stage01_product_common_pool_restore_global(o,s);
     bool invalid=set_disable(o,s->old_invalid);
     if(!global||!invalid)return false;s->entered=false;return true;
 }

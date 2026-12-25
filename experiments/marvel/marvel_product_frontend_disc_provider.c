@@ -149,6 +149,61 @@ static bool reached(void*u,MarvelProductResourceStep s){
  MarvelProductFrontendDiscProvider*p=u;return global_active(p)&&p->globals->frontend==p->frontend&&
    p->process->thread==SDL_ThreadID()&&marvel_product_global_services_resource_current(p->globals,s);
 }
+static bool font_key_kind(const char*k,MarvelFrontendFontSourceKind kind){
+ if(kind==MARVEL_FONT_SOURCE_LIST_FORCE_GLOBAL)return !strcmp(k,"Global/Fonts");
+ if(kind!=MARVEL_FONT_SOURCE_GAME_DEFAULT&&kind!=MARVEL_FONT_SOURCE_TEXTURE_DEFAULT)return false;
+ return !strncmp(k,"Fonts/",6)&&k[6];
+}
+static bool font_context(MarvelProductFrontendDiscProvider*p,MarvelProductContextSnapshot*out){
+ /* Original FontList.Get LoadContent explicit (true,false) #16144;
+  * GameFontInfo #16106 and ReloadableTexture #15450 use default overload
+  * #20057. At actual StartInit Renderer.LoadFonts there is no registered
+  * local source ContextInfo: both routes select the real Global manager,
+  * irrespective of the independently observed live UseGlobal flag. */
+ MarvelProductContentContext actual;
+ return reached(p,MARVEL_PRODUCT_RESOURCE_RENDERER_LOAD_FONTS)&&
+   marvel_product_frontend_disc_read_context(p,&actual)&&same(actual,global_context(p))&&
+   marvel_product_context_state_read(&p->process->source_context_state,out)&&!out->context;
+}
+static bool font_begin(void*u,MarvelCookedBytes k,MarvelFrontendFontSourceKind kind,uint64_t generation,uint64_t*out){
+ MarvelProductFrontendDiscProvider*p=u;char n[192];MarvelProductContextSnapshot state={0};
+ if(!p||!out||*out||generation!=p->generation||!normalize(k,n)||!font_key_kind(n,kind)||
+   !font_context(p,&state)||!marvel_product_frontend_disc_lock(p))return false;
+ bool ok=false;
+ if(p->font_pending.key[0]||p->font_count>=sizeof p->font_files/sizeof p->font_files[0]||
+     (!p->font_count)!=(kind==MARVEL_FONT_SOURCE_LIST_FORCE_GLOBAL))goto done;
+ for(size_t i=0;i<p->font_count;i++)if(!strcmp(p->font_files[i].key,n))goto done;
+ p->font_pending=(MarvelProductFontReadOccurrence){.manager=p->global_manager,.generation=generation,.kind=kind,.default_use_global=state.use_global_content};
+ memcpy(p->font_pending.key,n,strlen(n)+1);*out=p->global_manager;ok=true;
+done:return marvel_product_frontend_disc_unlock(p)&&ok;
+}
+static bool font_accept(void*u,MarvelCookedBytes k,MarvelFrontendFontSourceKind kind,uint64_t generation,uint64_t manager,MarvelCookedBytes actual){
+ MarvelProductFrontendDiscProvider*p=u;char n[192];MarvelProductContextSnapshot state={0};
+ if(!p||!actual.data||!actual.size||!normalize(k,n)||!font_key_kind(n,kind)||generation!=p->generation||
+   manager!=p->global_manager||!font_context(p,&state)||!marvel_product_frontend_disc_lock(p))return false;
+ bool ok=false;MarvelProductFontReadOccurrence*q=&p->font_pending;
+ if(q->accepted||strcmp(q->key,n)||q->kind!=kind||q->generation!=generation||q->manager!=manager||
+   p->font_count>=sizeof p->font_files/sizeof p->font_files[0])goto done;
+ /* This is the actual file loader's source byte occurrence; its exact
+  * compact typed GameFont and original page-backed native owner validates
+  * the independent MFNB separately. Keep only the compact native source
+  * owner plus this occurrence receipt, not a duplicate entire font cache. */
+ marvel_source_sha256(actual.data,actual.size,q->sha);q->extent=actual.size;q->accepted=true;
+ p->font_files[p->font_count++]=*q;memset(q,0,sizeof *q);ok=true;
+done:return marvel_product_frontend_disc_unlock(p)&&ok;
+}
+static bool font_owns(void*u,MarvelCookedBytes k,MarvelFrontendFontSourceKind kind,uint64_t generation,uint64_t manager,const uint8_t sha[32],size_t extent){
+ MarvelProductFrontendDiscProvider*p=u;char n[192];
+ if(!p||!sha||!extent||generation!=p->generation||manager!=p->global_manager||!normalize(k,n)||
+   !font_key_kind(n,kind)||!global_active(p)||!marvel_product_frontend_disc_lock(p))return false;
+ bool ok=false;
+ for(size_t i=0;i<p->font_count;i++){const MarvelProductFontReadOccurrence*r=p->font_files+i;
+  if(strcmp(r->key,n))continue;
+  ok=r->accepted&&r->kind==kind&&r->manager==manager&&r->generation==generation&&r->extent==extent&&!memcmp(r->sha,sha,32);
+  break;
+ }
+ return marvel_product_frontend_disc_unlock(p)&&ok;
+}
 static bool read_cooked(void*u,const char*k,MarvelCookedBytes*out,uint64_t*g){
  MarvelProductFrontendDiscProvider*p=u;
  if(!out||!g||!k||!reached(p,MARVEL_PRODUCT_RESOURCE_LOC_INIT)||!marvel_product_frontend_disc_lock(p))return false;
@@ -280,6 +335,8 @@ bool marvel_product_frontend_disc_prepare(MarvelProductFrontendDiscProvider*p,co
    .owns_native_manifest=owns_manifest,.read_actual_context=marvel_product_frontend_disc_read_context,.resolve_animator=resolve_anim,.owns_animator=owns_anim,
    .owns_adopted_master=adopted,.owns_native_load_boundary=boundary,.owns_context=owns_context,.owns_view_release=release_view,
    .owns_context_retired=retired,.owns_completed_frame=completed,.owns_promotion=promote,.owns_global_retired=global_retired};
- if(marvel_product_frontend_content_prepare(f,&p->ops,p->generation,c->serial,"D:/Marvel",&p->master,cap,p->controller_manifest,p->controller_sha))return true;
+ p->font_route=(MarvelFrontendFontSourceRoute){p,font_begin,font_accept,font_owns};
+ if(marvel_product_frontend_content_prepare(f,&p->ops,p->generation,c->serial,"D:/Marvel",&p->master,cap,p->controller_manifest,p->controller_sha)&&
+    marvel_product_frontend_bind_font_source_route(f,&p->font_route))return true;
 fail:free((void*)m.data);free((void*)p->controller_manifest.data);marvel_retained_anim_owner_release(&p->master);p->failed=true;return false;
 }

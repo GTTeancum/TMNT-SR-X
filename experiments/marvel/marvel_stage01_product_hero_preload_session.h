@@ -27,6 +27,7 @@ typedef struct MarvelProductHeroPreloadOps {
   * prepare actual common owner. Never wait on an invented worker order. */
  const MarvelProductCommonHooks *worker_common_hooks;
  bool (*prepare_reached_common)(void*,MarvelStage01ProductCommonOwner*);
+ bool (*prepare_reached_body_resources)(void*); /* actual first source AddPool before class metadata */
  bool (*next_identity)(void*,uint64_t*); /* actual shared source identity mutex */
 } MarvelProductHeroPreloadOps;
 typedef struct MarvelNativeHeroSourceID {
@@ -80,6 +81,7 @@ typedef struct MarvelProductHeroPreloadSession {
  MarvelNativeHeroTemplateRecord templates[MARVEL_SOURCE_HERO_PRELOAD_CLASSES];
  size_t capacity;uint64_t *serial;
  bool prepared,running,finished,failed,content_scope,old_global,catalog_only,player_manager_attached,binding_player_manager,body_owners_ready;
+ MarvelCookedBytes reached_asset_key; /* synchronous reached source content request */
  volatile uint32_t *progress; /* optional stage/class/allocation/source-native substep */
  MarvelProductHeroPreloadReceipt receipt;
 } MarvelProductHeroPreloadSession;
@@ -103,5 +105,6 @@ bool marvel_product_hero_preload_run(MarvelProductHeroPreloadSession*,MarvelProd
 /* Actual production preload leaf already invoked original Setup once. */
 bool marvel_product_hero_preload_finish_actual_setup(MarvelProductHeroPreloadSession*,MarvelProductHeroPreloadReceipt*);
 bool marvel_product_hero_preload_still_live(MarvelProductHeroPreloadSession*,MarvelProductHeroPreloadReceipt*);
+bool marvel_product_hero_preload_owns_reached_asset(const MarvelProductHeroPreloadSession*,MarvelCookedBytes);
 #endif
 

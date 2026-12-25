@@ -140,8 +140,9 @@ bool marvel_stage01_product_common_phase(MarvelStage01ProductCommonOwner *,Marve
  * inferred from a native camera/cutscene flag. */
 /* Real original AddPoolInternal saves and sets CollisionManager.DisableInvalidate
  * and ContextManager.UseGlobalContentManager; restore exact previous values. */
-typedef struct MarvelProductPoolScope {bool old_invalid,old_global,entered;} MarvelProductPoolScope;
+typedef struct MarvelProductPoolScope {bool old_invalid,old_global,entered,global_restored;} MarvelProductPoolScope;
 bool marvel_stage01_product_common_pool_begin(MarvelStage01ProductCommonOwner *,bool global,MarvelProductPoolScope *);
+bool marvel_stage01_product_common_pool_restore_global(MarvelStage01ProductCommonOwner*,MarvelProductPoolScope*);
 bool marvel_stage01_product_common_pool_end(MarvelStage01ProductCommonOwner *,MarvelProductPoolScope *);
 bool marvel_stage01_product_common_disable_anim_messages(MarvelStage01ProductCommonOwner *,Scene *,bool);
 bool marvel_stage01_product_common_read_active(void *,MarvelStage01Id *);

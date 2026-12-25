@@ -49,6 +49,16 @@ typedef struct MarvelProductFrontendDiscContext {
  size_t count,capacity;
  bool allocated,attached,retired;
 } MarvelProductFrontendDiscContext;
+typedef struct MarvelProductFontReadOccurrence {
+ char key[192];
+ uint8_t sha[32];
+ uint64_t manager,generation;
+ size_t extent;
+ MarvelFrontendFontSourceKind kind;
+ /* Actual source default-overload UseGlobalContentManager read. List
+  * explicit override is independently identified by kind. */
+ bool default_use_global,accepted;
+} MarvelProductFontReadOccurrence;
 struct MarvelProductFrontendDiscProvider {
  const MarvelProductFrontendDiscSourceOps *source;
  MarvelProductProcessCtor *process;
@@ -56,6 +66,9 @@ struct MarvelProductFrontendDiscProvider {
  MarvelProductGlobalServices *globals;
  MarvelProductFrontendContentOwner *frontend;
  MarvelProductFrontendContentOps ops;
+ MarvelFrontendFontSourceRoute font_route;
+ MarvelProductFontReadOccurrence font_files[32],font_pending;
+ size_t font_count;
  MarvelRetainedAnimOwner master;
  MarvelCookedBytes controller_manifest;
  uint8_t master_sha[32],controller_sha[32];

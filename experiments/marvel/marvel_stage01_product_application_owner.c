@@ -91,6 +91,18 @@ bool marvel_stage01_product_application_construct_original(MarvelStage01ProductA
        !marvel_product_original_types_owns(h->actual_type_registry,MARVEL_CTOR_SCENE_TYPES,g->ctor[MARVEL_CTOR_SCENE_TYPES]))return fail(o);
     o->constructor_complete=true;return true;
 }
+bool marvel_stage01_product_application_initialize_renderer_prefix(MarvelStage01ProductApplicationOwner*o)
+{
+    MarvelProductGlobalServices*g=o?o->globals:NULL;const MarvelStage01ProductApplicationSourceOps*h=o?o->source:NULL;
+    if(!o||!o->prepared||!o->constructor_complete||o->failed||o->boot_prepared||!g||!g->constructed||g->failed||
+       !h||!h->actual_global_provider||!h->owns_actual_application(h->ctx,o->generation)||!o->boot||o->boot->prepared||
+       o->boot->global.prepared||g->initialize_renderer_prefix_complete)return false;
+    if(!marvel_product_global_provider_bind_renderer_prefix(h->actual_global_provider)||
+       !marvel_source_global_boot_prepare(&o->boot->global,&g->boot_ops,g->engine,g->game,g->generation)||
+       !marvel_source_global_boot_initialize_renderer_prefix(&o->boot->global)||
+       !marvel_product_global_services_commit_renderer_prefix(g,&o->boot->global))return fail(o);
+    return true;
+}
 bool marvel_stage01_product_application_prepare_native_boot(MarvelStage01ProductApplicationOwner*o,
     const MarvelStage01NativeBootRuntimeOps*boot,const MarvelStage01NativeBootRuntimeConfig*config)
 {

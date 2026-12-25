@@ -1,0 +1,44 @@
+--- a/experiments/marvel/marvel_attack_fx_runtime.c
++++ b/experiments/marvel/marvel_attack_fx_runtime.c
+@@ -182,6 +182,7 @@
+  const MarvelAttackFXRuntimeGlobalPools*g=o->global_pools;
+  if(g&&!g->begin(g->ctx))return false;
+  bool ok=!o->failed,scope=false;uint64_t receipt=0;
++ if(ok&&o->ensure_original_singleton)ok=g&&o->ensure_original_singleton(g->ctx);
+  const MarvelAttackFXRuntimeAllocationOps*a=o->allocation_ops;
+  if(ok&&attack_scope&&a&&!registered_key(o,k)){
+    scope=a->begin(a->ctx,k,n,persistent,&receipt);
+@@ -257,6 +258,12 @@
+     !g->begin||!g->end||!g->register_pool||!g->owns_pool)return false;
+  o->global_pools=g;return true;
+ }
++bool marvel_attack_fx_runtime_bind_singleton_ensure(MarvelAttackFXRuntime*o,bool(*ensure)(void*))
++{
++ if(!o||!o->prepared||o->failed||!o->global_pools||!ensure||o->ensure_original_singleton||
++    o->pools.count||o->registered_count||o->add_visits||o->character_add_visits)return false;
++ o->ensure_original_singleton=ensure;return true;
++}
+ bool marvel_attack_fx_runtime_bind_source_allocation(MarvelAttackFXRuntime*o,const MarvelAttackFXRuntimeAllocationOps*a)
+ {
+  if(!o||!o->prepared||o->failed||!o->global_pools||o->allocation_ops||
+--- a/experiments/marvel/marvel_attack_fx_runtime.h
++++ b/experiments/marvel/marvel_attack_fx_runtime.h
+@@ -55,6 +55,7 @@
+     uint64_t source_generation;
+     MarvelCookedBytes pool_settings_source;
+     const MarvelAttackFXRuntimeGlobalPools *global_pools;
++    bool (*ensure_original_singleton)(void *);
+     const MarvelAttackFXRuntimeAllocationOps *allocation_ops;
+     bool attack_catalog_attached;
+     size_t registered_count,add_visits,character_add_visits;
+@@ -75,6 +76,10 @@
+     uint64_t actual_content_generation,const MarvelAttackFXRuntimeMessageSystem *);
+ bool marvel_attack_fx_runtime_attach_attack_catalog(MarvelAttackFXRuntime *,MarvelCookedBytes attacks,MarvelCookedBytes exact_settings);
+ bool marvel_attack_fx_runtime_bind_global_pools(MarvelAttackFXRuntime *,const MarvelAttackFXRuntimeGlobalPools *);
++/* Reserve native lock separately from original GameObjectPoolManager first-use ctor.
++ * Bind actual manager ensure before any reached AddPool. Its callback runs
++ * under this same native recursive dictionary lock; binding is not ctor. */
++bool marvel_attack_fx_runtime_bind_singleton_ensure(MarvelAttackFXRuntime *,bool (*)(void*));
+ bool marvel_attack_fx_runtime_bind_source_allocation(MarvelAttackFXRuntime *,const MarvelAttackFXRuntimeAllocationOps *);
+ /* Bind actual source operations BEFORE original singleton publication.
+  * Production caller may only publish after genuine source preparation. */

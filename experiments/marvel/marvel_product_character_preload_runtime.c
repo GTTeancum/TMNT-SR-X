@@ -46,6 +46,10 @@ static bool prepare_reached_common(void*u,MarvelStage01ProductCommonOwner*c)
     r->pools->ordinary,r->pools->particle,r->globals->frontend->master,r->common_rows,r->common_capacity,r->globals->serial,r->links,r->link_capacity))return false;
  return c->prepared&&!c->failed&&c->pre_context&&!c->class_only&&!c->room&&!c->active&&c->hooks==r->common_hooks;
 }
+static bool body_resources(void*u){
+ MarvelProductCharacterPreloadRuntime*r=u;return marvel_product_character_preload_runtime_owns_current(r)&&
+    r->ops->prepare_actual_body_resources&&r->ops->prepare_actual_body_resources(r->ops->ctx);
+}
 static bool next_identity(void*u,uint64_t*out)
 {
  MarvelProductCharacterPreloadRuntime*r=u;
@@ -61,7 +65,7 @@ bool marvel_product_character_preload_runtime_prepare(MarvelProductCharacterPrel
  MarvelStage01ProductCommonOwner*c,const MarvelProductCommonHooks*h,MarvelOriginalGlobalPoolRuntime*p,MarvelProductHeroPreloadSession*s,
  MarvelStage01CommonRuntimeActor*rows,size_t cap,MarvelProductCommonLink*links,size_t link_cap,size_t hero_cap)
 {
- if(!r||r->prepared||!o||!o->read_original_game_info_difficulty||!o->guid_exists_other_global||!o->attach_actual_rocket_owner||!o->fault||
+ if(!r||r->prepared||!o||!o->read_original_game_info_difficulty||!o->guid_exists_other_global||!o->attach_actual_rocket_owner||!o->prepare_actual_body_resources||!o->fault||
     !g||!w||!renderer||!l||!c||!h||!p||!s||s->prepared||!rows||cap<hero_cap||hero_cap<60||!links||!link_cap)return false;
  *r=(MarvelProductCharacterPreloadRuntime){.ops=o,.globals=g,.workers=w,.renderer=renderer,.leaves=l,.common=c,.common_hooks=h,
     .pools=p,.session=s,.common_rows=rows,.common_capacity=cap,.links=links,.link_capacity=link_cap,.hero_capacity=hero_cap,
@@ -69,7 +73,7 @@ bool marvel_product_character_preload_runtime_prepare(MarvelProductCharacterPrel
  r->session_ops=(MarvelProductHeroPreloadOps){.ctx=r,.owns_actual_character_worker=worker,.owns_actual_game_thread=main_thread,
    .read_original_difficulty=difficulty,.read_actual_renderer_size=renderer_size,.guid_exists_other_global=peers,
    .attach_actual_rocket_owner=attach_rocket,.owns_reached_draw=owns_draw,.owns_admitted_rocket=rocket_admitted,.fault=fault,
-   .worker_common_hooks=h,.prepare_reached_common=prepare_reached_common,.next_identity=next_identity};
+   .worker_common_hooks=h,.prepare_reached_common=prepare_reached_common,.prepare_reached_body_resources=body_resources,.next_identity=next_identity};
  return r->main_thread!=0;
 }
 bool marvel_product_character_preload_runtime_setup(void*u,MarvelProductCharacterSetup*s)

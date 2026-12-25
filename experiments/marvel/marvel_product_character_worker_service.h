@@ -16,6 +16,7 @@ typedef struct MarvelProductCharacterWorkerExternal {
     bool (*guid_current_scene)(void*,const Scene*,MarvelCookedGuid,bool*);
     bool (*owns_reached_draw)(void*,const MarvelStage01BodyInput*,const AnimSet*,unsigned,unsigned);
     bool (*owns_admitted_rocket)(void*,const MarvelLooseParticlePoolOwner*,const MarvelParticleFXNative*,const Scene*);
+    bool (*prepare_actual_body_resources)(void*);
     void (*fault)(void*,const char*);
 } MarvelProductCharacterWorkerExternal;
 typedef struct MarvelProductCharacterWorkerService {
@@ -42,4 +43,5 @@ bool marvel_product_character_worker_service_complete(void*,MarvelProductCharact
 bool marvel_product_character_worker_service_owns_complete(void*,const MarvelProductCharacterSetup*,uint64_t);
 bool marvel_product_character_worker_service_attach_players(MarvelProductCharacterWorkerService*);
 bool marvel_product_character_worker_service_owns_rocket_pool(void*,const ScenePool*,uint64_t);
+bool marvel_product_character_worker_service_guid_peer(void*,MarvelCookedGuid,bool*);
 #endif

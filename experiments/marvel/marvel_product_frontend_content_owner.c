@@ -92,8 +92,11 @@ bool marvel_product_frontend_loc_change(MarvelProductFrontendContentOwner*o,int 
  if(!live(o)||!o->loc_ready||!o->ops->owns_actual_language_change(o->ops->ctx,index))return false;
  return marvel_original_loc_select(&o->loc,index,&o->loc_ops)||fail(o);
 }
+bool marvel_product_frontend_bind_font_source_route(MarvelProductFrontendContentOwner*o,const MarvelFrontendFontSourceRoute*r){
+ return live(o)&&!o->fonts_ready&&marvel_frontend_font_stream_bind_source_route(&o->fonts,r);
+}
 bool marvel_product_frontend_fonts_init_with_debug(MarvelProductFrontendContentOwner*o,const MarvelFrontendFontManifestSpec*s,size_t n,const MarvelFrontendFontManifestSpec*debug,size_t budget,uint64_t*out){
- if(!live(o)||o->fonts_ready||!debug||!out||!o->ops->owns_reached_resource_step(o->ops->ctx,MARVEL_PRODUCT_RESOURCE_RENDERER_LOAD_FONTS))return false;
+ if(!live(o)||o->fonts_ready||!o->fonts.source_route||!debug||!out||!o->ops->owns_reached_resource_step(o->ops->ctx,MARVEL_PRODUCT_RESOURCE_RENDERER_LOAD_FONTS))return false;
  if(!marvel_frontend_font_stream_prepare(&o->fonts,KEY("Global\\Fonts"),o->generation,s,n,budget)||
     !marvel_frontend_font_stream_live(&o->fonts)||
     !marvel_frontend_font_stream_add_debug(&o->fonts,debug)||

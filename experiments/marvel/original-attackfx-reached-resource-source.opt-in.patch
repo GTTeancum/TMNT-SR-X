@@ -1,0 +1,117 @@
+--- a/experiments/marvel/marvel_attack_fx_runtime.c
++++ b/experiments/marvel/marvel_attack_fx_runtime.c
+@@ -1,6 +1,7 @@
+ #include "marvel_attack_fx_runtime.h"
+ #include "marvel_source_sha256.h"
+ #include <string.h>
++#include <stdio.h>
+ 
+ static bool same(MarvelCookedBytes a,MarvelCookedBytes b){return a.data==b.data&&a.size==b.size;}
+ static bool hash(MarvelCookedBytes x,const uint8_t want[32]){
+@@ -72,7 +73,27 @@
+  (void)b;(void)why;((MarvelAttackFXRuntime*)u)->failed=true;
+ }
+ static bool read_resource(void*u,MarvelCookedBytes key,MarvelStage01AttackFXPoolResource*out){
+- return marvel_attack_fx_assets_read_resource(&((MarvelAttackFXRuntime*)u)->assets,key,out);
++ MarvelAttackFXRuntime*o=u;
++ if(marvel_attack_fx_assets_read_resource(&o->assets,key,out))return true;
++ /* Read and qualify only this actual new source pool resource, after
++  * actual AddPool flags are owned. No preload of another FX template. */
++ if(!o->reached_loader||!o->immutable_source||!o->global_pools||!o->prepared||o->failed)return false;
++ MarvelAttackFXAsset*a=NULL;
++ for(size_t i=0;i<o->assets.receipt_count;i++)if(equal(key,o->assets.rows[i].receipt.actor_key)){a=o->assets.rows+i;break;}
++ if(!a||a->source_exact||a->native_live)return false;
++ char actor_key[272];int n=snprintf(actor_key,sizeof actor_key,"Actor2d\\%s",a->receipt.actor_key);
++ if(n<0||(size_t)n>=sizeof actor_key)return false;
++ MarvelCookedBytes actor={0},animator={0};MarvelStage01AttackFXInput typed;
++ /* Load actual loose source Actor2d key, parse exact authored Animator
++  * key, then make the second real source content lookup by that value.
++  * The conversion receipt is an independent check, not the source key. */
++ if(!o->reached_loader->read_reached(o->reached_loader->ctx,key,
++      (MarvelCookedBytes){(const uint8_t*)actor_key,(size_t)n},o->source_generation,&actor)||
++    !marvel_stage01_attack_fx_input_read(actor,key,&typed)||
++    !o->reached_loader->read_reached(o->reached_loader->ctx,key,typed.animator_key,o->source_generation,&animator)||
++    !marvel_attack_fx_assets_register_source(&o->assets,key,actor,animator,o->source_generation)||
++    !marvel_attack_fx_assets_load_native(&o->assets,key))return false;
++ return marvel_attack_fx_assets_read_resource(&o->assets,key,out);
+ }
+ static bool owns_resource(void*u,const MarvelStage01AttackFXPoolResource*r){
+  return marvel_attack_fx_assets_owns_resource(&((MarvelAttackFXRuntime*)u)->assets,r);
+@@ -299,22 +320,34 @@
+  return o&&o->global_pools&&n==16&&persistent&&
+     (equal(k,"FX\\SlowFX")||equal(k,"FX\\Webbed")||equal(k,"FX\\CosmicHold"))&&source_pool_owns(o,k,n,persistent);
+ }
++bool marvel_attack_fx_runtime_bind_immutable_pool_source(MarvelAttackFXRuntime*o,const MarvelAttackFXImmutableSourceOps*ops){
++ if(!o||!o->prepared||o->failed||o->attack.ops||o->immutable_source||!ops||!ops->owns_immutable_decoded||
++    !ops->owns_immutable_decoded(ops->ctx,"Global\\GameSettings",o->pool_settings_source,o->source_generation)||
++    !hash(o->pool_settings_source,o->settings_sha)||!marvel_attack_fx_assets_bind_immutable_source(&o->assets,ops))return false;
++ o->immutable_source=ops;return true;
++}
++bool marvel_attack_fx_runtime_bind_reached_source_loader(MarvelAttackFXRuntime*o,const MarvelAttackFXReachedSourceLoader*l){
++ if(!o||!o->prepared||o->failed||!o->global_pools||!o->immutable_source||o->reached_loader||o->attack.ops||
++    o->pools.count||o->registered_count||!l||!l->read_reached)return false;
++ for(size_t i=0;i<o->assets.receipt_count;i++)if(o->assets.rows[i].source_exact||o->assets.rows[i].native_live)return false;
++ o->reached_loader=l;return true;
++}
+ bool marvel_attack_fx_runtime_bind_immutable_source(MarvelAttackFXRuntime*o,const MarvelAttackFXImmutableSourceOps*ops){
+- if(!o||!o->prepared||o->failed||!o->attack_catalog_attached||o->attack.ops||o->immutable_source||!ops||
++ if(!o||!o->prepared||o->failed||!o->attack_catalog_attached||o->attack.ops||!ops||
+     !immutable_globals(ops,o->attack.catalog.source,o->attack.settings_source,o->source_generation)||
+-    !hash(o->attack.catalog.source,o->attack_sha)||!hash(o->attack.settings_source,o->settings_sha)||
+-    !marvel_attack_fx_assets_bind_immutable_source(&o->assets,ops))return false;
+- o->immutable_source=ops;return true;
++    !hash(o->attack.catalog.source,o->attack_sha)||!hash(o->attack.settings_source,o->settings_sha))return false;
++ return o->immutable_source?o->immutable_source==ops&&o->assets.immutable_source==ops:
++    marvel_attack_fx_runtime_bind_immutable_pool_source(o,ops);
+ }
+ bool marvel_attack_fx_runtime_load(MarvelAttackFXRuntime*o,MarvelCookedBytes key,
+  MarvelCookedBytes actor,MarvelCookedBytes animator){
+- return o&&o->prepared&&!o->failed&&
++ return o&&o->prepared&&!o->failed&&!o->reached_loader&&
+     marvel_attack_fx_assets_register_source(&o->assets,key,actor,animator,o->source_generation)&&
+     marvel_attack_fx_assets_load_native(&o->assets,key);
+ }
+ bool marvel_attack_fx_runtime_init(MarvelAttackFXRuntime*o){
+  if(!o||!o->prepared||o->failed||!o->attack_catalog_attached)return false;
+- for(size_t i=0;i<MARVEL_ATTACK_FX_EAGER_COUNT;i++)if(!o->assets.rows[i].native_live)return false;
++ if(!o->reached_loader)for(size_t i=0;i<MARVEL_ATTACK_FX_EAGER_COUNT;i++)if(!o->assets.rows[i].native_live)return false;
+  if(!marvel_native_attack_owner_init(&o->attack,&o->attack_ops,o->source_generation))return false;
+  return o->attack.load_init_pool_visits==43&&marvel_attack_fx_runtime_still_live(o);
+ }
+--- a/experiments/marvel/marvel_attack_fx_runtime.h
++++ b/experiments/marvel/marvel_attack_fx_runtime.h
+@@ -39,6 +39,14 @@
+     bool (*restore_content_before_register)(void*,uint64_t receipt);
+     bool (*end)(void*,uint64_t receipt,bool succeeded);
+ } MarvelAttackFXRuntimeAllocationOps;
++/* Product original AddPool lookup only. Input source owner must return
++ * independently retained actual ContentManager decoded actor+animator spans
++ * for these exact reached keys, same actual source generation. */
++typedef struct MarvelAttackFXReachedSourceLoader {
++ void *ctx;
++ bool (*read_reached)(void*,MarvelCookedBytes actor_template_key,MarvelCookedBytes original_content_key,
++                      uint64_t generation,MarvelCookedBytes *actual_source);
++} MarvelAttackFXReachedSourceLoader;
+ struct MarvelAttackFXRuntime {
+     MarvelAttackFXAssets assets;
+     MarvelStage01AttackFXPoolOwner pools;
+@@ -52,6 +60,7 @@
+     uint8_t attack_sha[32],settings_sha[32];
+     const MarvelAttackFXRuntimeMessageSystem *message_system;
+     const MarvelAttackFXImmutableSourceOps *immutable_source;
++    const MarvelAttackFXReachedSourceLoader *reached_loader;
+     uint64_t source_generation;
+     MarvelCookedBytes pool_settings_source;
+     const MarvelAttackFXRuntimeGlobalPools *global_pools;
+@@ -88,6 +97,11 @@
+ bool marvel_attack_fx_runtime_owns_gameinfo_pool(MarvelAttackFXRuntime *,MarvelCookedBytes,int32_t,bool);
+ /* Optional genuine retained XISO/source ContentManager owner. Bind before
+  * original Init. Old strict SHA rechecks remain if no immutable owner. */
++/* GameInfo can reach actual pool creation before AttackList singleton
++ * publication. Qualify only exact accepted GameSettings and source cache
++ * now; Attach/Bind AttackList later validates both same source occurrences. */
++bool marvel_attack_fx_runtime_bind_immutable_pool_source(MarvelAttackFXRuntime*,const MarvelAttackFXImmutableSourceOps*);
++bool marvel_attack_fx_runtime_bind_reached_source_loader(MarvelAttackFXRuntime*,const MarvelAttackFXReachedSourceLoader*);
+ bool marvel_attack_fx_runtime_bind_immutable_source(MarvelAttackFXRuntime*,const MarvelAttackFXImmutableSourceOps*);
+ bool marvel_attack_fx_runtime_load(MarvelAttackFXRuntime *,MarvelCookedBytes key,
+     MarvelCookedBytes actor,MarvelCookedBytes animator);

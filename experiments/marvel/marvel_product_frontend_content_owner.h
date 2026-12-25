@@ -98,6 +98,9 @@ bool marvel_product_frontend_content_prepare(MarvelProductFrontendContentOwner*,
 bool marvel_product_frontend_loc_init(MarvelProductFrontendContentOwner*,uint64_t*);
 bool marvel_product_frontend_loc_change(MarvelProductFrontendContentOwner*,int actual_index);
 bool marvel_product_frontend_fonts_init(MarvelProductFrontendContentOwner*,const MarvelFrontendFontManifestSpec*,size_t,size_t,uint64_t*);
+/* Actual normal source FontList forced-global and default-overload
+ * GameFontInfo/ReloadableTexture source manager occurrences. */
+bool marvel_product_frontend_bind_font_source_route(MarvelProductFrontendContentOwner*,const MarvelFrontendFontSourceRoute*);
 bool marvel_product_frontend_fonts_init_with_debug(MarvelProductFrontendContentOwner*,const MarvelFrontendFontManifestSpec*,size_t,const MarvelFrontendFontManifestSpec*,size_t,uint64_t*);
 /* Invoke at actual Renderer.Init -> ButtonRender.Init, before later source Renderer.LoadFonts. */
 bool marvel_product_frontend_buttons_init(MarvelProductFrontendContentOwner*,uint64_t*);

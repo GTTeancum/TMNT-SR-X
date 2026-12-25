@@ -11,6 +11,15 @@
      bool (*read_actual_playback_state)(void*,const MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioSourceInstance*,uint32_t*);
  } MarvelOriginalAudioInitOps;
  struct MarvelOriginalAudioInitOwner {
+@@ -61,7 +65,7 @@
+     MarvelOriginalAudioSourceInstance *instances;
+     size_t capacity,created,sfx,music,callbacks,settings_rows,settings_writes,parameter_rows,bank_visits,game_instances,bubble_instances;
+     MarvelOriginalAudioSourceGlobal globals[8];
+-    size_t global_count,initial_volume_writes;
++    size_t global_count,initial_volume_writes,music_volume_writes;
+     MarvelOriginalAudioVolumes volumes;
+     /* Audio.Init runs the actual source worker while initial Logo may
+      * read the currently appended SFX prefix. Publish only completed
 @@ -83,6 +87,9 @@
   * before any Audio.Init source bank row. No fake global audio wait. */
  bool marvel_original_audio_init_find_current_sfx(MarvelOriginalAudioInitOwner*,const char*,int32_t*);
@@ -21,9 +30,26 @@
  bool marvel_original_audio_init_current_sfx(MarvelOriginalAudioInitOwner*,int32_t,const MarvelOriginalAudioSourceInstance**);
  bool marvel_original_audio_init_endpoint_ready(MarvelOriginalAudioInitOwner*);
  bool marvel_original_audio_init_prefix_endpoint(MarvelOriginalAudioInitOwner*);
+@@ -117,5 +124,6 @@
+     bool initialized_sound_properties;
+ } MarvelOriginalAudioContextSoundProperties;
+ bool marvel_original_audio_context_sound_properties_tick(MarvelOriginalAudioContextSoundProperties*,uint64_t);
++bool marvel_original_audio_init_write_music_volume(MarvelOriginalAudioInitOwner*,float,bool initial);
+ bool marvel_original_audio_init_global(MarvelOriginalAudioInitOwner*,MarvelCookedBytes,float);
+ #endif
 --- a/experiments/marvel/marvel_original_audio_init_owner.c
 +++ b/experiments/marvel/marvel_original_audio_init_owner.c
-@@ -124,12 +124,14 @@
+@@ -101,7 +101,8 @@
+     for(size_t i=0;i<o->global_count;i++){
+       MarvelOriginalAudioSourceGlobal*g=o->globals+i;if(!eq(g->source.name,name))continue;
+       if(value<g->source.minimum||value>g->source.maximum||!o->ops->owns_actual_global_write(o->ops->ctx,o,&g->source,value,initial))return false;
+-      g->value=value;if(initial)o->initial_volume_writes++;return true;
++      g->value=value;
++      if(eq(name,KEY("Vol_MUS")))++o->music_volume_writes;else if(initial)++o->initial_volume_writes;return true;
+     }return false;
+ }
+ bool marvel_original_audio_init_worker(void*u)
+@@ -124,12 +125,14 @@
          o->globals[o->global_count++]=(MarvelOriginalAudioSourceGlobal){p,p.default_value};
      }
      if(o->global_count!=8||(o->ops->load_actual_sound_settings&&!o->ops->load_actual_sound_settings(o->ops->ctx,o,o->descriptions->identities->catalog->source_sound_settings))||!settings(o)||o->created!=2790||o->sfx!=2746||o->music!=44||o->callbacks!=2746||o->parameter_rows!=180)return fail(o);
@@ -42,7 +68,7 @@
         !global_write(o,KEY("Vol_SFX"),o->volumes.sfx,true)||!global_write(o,KEY("Vol_VO"),o->volumes.vo,true))return fail(o);
      o->initializing=false;atomic_store_explicit(&o->manager_ready,1,memory_order_release);
      return marvel_original_audio_init_owns(o)||fail(o);
-@@ -175,6 +177,32 @@
+@@ -175,6 +178,32 @@
  }
  bool marvel_original_audio_init_find_current_sfx(MarvelOriginalAudioInitOwner*o,const char*n,int32_t*out)
  {return n&&marvel_original_audio_init_find_current_sfx_bytes(o,(MarvelCookedBytes){(const uint8_t*)n,strlen(n)},out);}
@@ -75,6 +101,19 @@
  bool marvel_original_audio_init_prefix_endpoint(MarvelOriginalAudioInitOwner*o)
  {return marvel_original_audio_init_endpoint_ready(o);}
  bool marvel_original_audio_init_read_play_settings(MarvelOriginalAudioInitOwner*o,const MarvelOriginalAudioSourceInstance*x,float*chance,float*cooldown)
+@@ -194,6 +223,12 @@
+     if(!o->ops->read_actual_playback_state(o->ops->ctx,o,x,&state)||state>4)return false;
+     *out=state==MARVEL_SOURCE_AUDIO_PLAYING;return true;
+ }
++bool marvel_original_audio_init_write_music_volume(MarvelOriginalAudioInitOwner*o,float value,bool initial)
++{
++    if(!source(o)||!atomic_load_explicit(&o->source_initialized,memory_order_acquire)||o->global_count!=8||
++       !isfinite(value)||(initial&&(!o->initializing||o->initial_volume_writes!=1)))return false;
++    return global_write(o,KEY("Vol_MUS"),value,initial);
++}
+ bool marvel_original_audio_init_global(MarvelOriginalAudioInitOwner*o,MarvelCookedBytes name,float value)
+ {return marvel_original_audio_init_owns(o)&&global_write(o,name,value,false);}
+ 
 --- a/experiments/marvel/marvel_original_frontend_audio_owner.h
 +++ b/experiments/marvel/marvel_original_frontend_audio_owner.h
 @@ -99,6 +99,7 @@

@@ -163,6 +163,20 @@ static bool draw(void*u,const MarvelStage01BodyInput*b,const AnimSet*a,unsigned 
 {MarvelProductCharacterWorkerService*s=u;return live(s)&&s->external->owns_reached_draw&&s->external->owns_reached_draw(s->external->ctx,b,a,v,c);}
 static bool admitted(void*u,const MarvelLooseParticlePoolOwner*p,const MarvelParticleFXNative*b,const Scene*x)
 {MarvelProductCharacterWorkerService*s=u;return live(s)&&s->external->owns_admitted_rocket&&s->external->owns_admitted_rocket(s->external->ctx,p,b,x);}
+static bool body_resources(void*u)
+{
+ MarvelProductCharacterWorkerService*s=u;MarvelProductEngineFlags f={0};bool disabled=false;
+ /* Actual first Hero AddPool scope: independent backing qualification
+  * happens on exact decoded BodyInput below, not before its source key
+  * is reached. This verifies real shared settings/flags and ownership. */
+ return live(s)&&s->common.prepared&&s->common.pre_context&&
+    marvel_product_common_precontext_owns_worker(&s->precontext)&&
+    marvel_product_collision_flags_owns_pool_scope(s->precontext.collision)&&
+    marvel_stage01_product_common_read_disable_invalidation(&s->common,&disabled)&&disabled&&
+    marvel_product_common_precontext_read_flags(&s->precontext,&f)&&f.use_global_content&&
+    marvel_attack_fx_runtime_published_attack_owner(s->runtime.pools->ordinary)!=NULL&&
+    (!s->external->prepare_actual_body_resources||s->external->prepare_actual_body_resources(s->external->ctx));
+}
 bool marvel_product_character_worker_service_prepare(MarvelProductCharacterWorkerService*s,const MarvelProductCharacterWorkerExternal*o,
    MarvelProductGlobalServices*g,MarvelProductBootWorkerOwner*w,MarvelStage01NativeBootRuntime*b,MarvelProductContextState*c,
    MarvelProductCollisionFlagOwner*f,MarvelProductLocalNetwork*n,MarvelProductBootRenderer*r,MarvelProductPreloadLeaves*l,
@@ -186,7 +200,7 @@ bool marvel_product_character_worker_service_prepare(MarvelProductCharacterWorke
     .message_context=message_context,.message_game_info=message_game_info,.message_achievement=message_achievement,.fault=actor_fault,
     .read_precontext_engine_flags=pre_flags,.read_collision_invalidation=read_collision,.set_collision_invalidation=set_collision};
  s->ops=(MarvelProductCharacterPreloadRuntimeOps){.ctx=s,.read_original_game_info_difficulty=difficulty,.guid_exists_other_global=guid_peer,
-    .attach_actual_rocket_owner=attach_rocket,.owns_reached_draw=draw,.owns_admitted_rocket=admitted,.fault=fault};
+    .attach_actual_rocket_owner=attach_rocket,.owns_reached_draw=draw,.owns_admitted_rocket=admitted,.prepare_actual_body_resources=body_resources,.fault=fault};
  return marvel_product_character_preload_runtime_prepare(&s->runtime,&s->ops,g,w,r,l,&s->common,&s->hooks,p,&s->session,
     s->common_rows,capacity,s->links,links,hero);
 }
@@ -198,3 +212,16 @@ bool marvel_product_character_worker_service_owns_complete(void*u,const MarvelPr
 {MarvelProductCharacterWorkerService*s=u;return live(s)&&marvel_product_character_preload_runtime_owns_completed(&s->runtime,p,id);}
 bool marvel_product_character_worker_service_attach_players(MarvelProductCharacterWorkerService*s)
 {return live(s)&&marvel_product_character_attach_early_players(&s->runtime);}
+
+bool marvel_product_character_worker_service_guid_peer(void*u,MarvelCookedGuid id,bool*out)
+{
+ MarvelProductCharacterWorkerService*s=u;bool peer=false,hero=false,rocket=false;
+ /* Non-Hero/non-Rocket caller: include both domains, unlike the
+  * original Hero-specific peer callback. One real lock proves all. */
+ if(!live(s)||!out||!marvel_original_global_pool_runtime_begin(s->runtime.pools))return false;
+ bool ok=guid_peer(s,id,&peer);
+ if(ok&&s->session.pools.prepared)ok=marvel_source_hero_pool_own_guid_exists(&s->session.pools,id,&hero);
+ if(ok&&s->session.rocket.prepared)ok=marvel_rocket_particle_owner_guid_exists(&s->session.rocket,id,&rocket);
+ bool end=marvel_original_global_pool_runtime_end(s->runtime.pools);if(!ok||!end)return false;
+ *out=peer||hero||rocket;return true;
+}

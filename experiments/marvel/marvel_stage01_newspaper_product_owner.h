@@ -25,6 +25,8 @@ bool marvel_stage01_newspaper_product_prepare(MarvelStage01NewspaperProductOwner
     void*camera_owner,bool(*actual_scene_visible_rect)(void*,const Scene*,Rect,bool*));
 const MarvelLevel01BasicSpawnOps*marvel_stage01_newspaper_product_spawn_ops(MarvelStage01NewspaperProductOwner*);
 /* Exact scoped transient source identity proof after reverse Reset. */
+bool marvel_stage01_newspaper_product_verify_repeat_detached(const MarvelStage01NewspaperProductOwner*,volatile uint32_t*);
+bool marvel_stage01_newspaper_product_verify_spawn_observed(const MarvelStage01NewspaperProductOwner*,size_t*,volatile uint32_t*);
 bool marvel_stage01_newspaper_product_verify_spawn(const MarvelStage01NewspaperProductOwner*,size_t*actual_spawned);
 /* Successful isolated local scope teardown only: source SetDisposed(true)
  * unlinks actual receiver/Scene/Creator, records actual time, removes

@@ -16,7 +16,7 @@ typedef struct {
     MarvelOriginalVoiceCurves *curves;
     MarvelOriginalFrontendAudioOps frontend_ops;
     MarvelCookedBytes engine;
-    size_t writes,volume_visits,song_writes;
+    size_t writes,volume_visits,song_writes,music_global_writes;
     bool early_music;
 } InitFixture;
 static bool idauth(void*u,const MarvelOriginalAudioCatalog*c,MarvelCookedBytes b){return c&&c->accepted&&hashed(b,((InitFixture*)u)->identity);}
@@ -31,6 +31,10 @@ static bool actual_prepare(void*u,MarvelOriginalAudioInitOwner*o,MarvelOriginalF
 static bool global(void*u,const MarvelOriginalAudioInitOwner*o,const MarvelOriginalAudioSourceParameter*p,float v,bool initial)
 {
     InitFixture*f=u;if(f->owner!=o||!initial||f->writes>=3)return false;
+    if(marvel_cooked_string_equals(p->name,"Vol_MUS")){
+        if(!f->early_music||f->writes!=1||f->music_global_writes||v!=o->volumes.music)return false;
+        ++f->music_global_writes;return true;
+    }
     const char*names[]={"Vol_Master","Vol_SFX","Vol_VO"};float values[]={1,o->volumes.sfx,o->volumes.vo};
     bool ok=marvel_cooked_string_equals(p->name,names[f->writes])&&v==values[f->writes];if(ok)f->writes++;return ok;
 }
@@ -55,7 +59,7 @@ static bool initial_music_volume(void*u,const MarvelOriginalAudioInitOwner*owner
     ++f->volume_visits;
     MarvelOriginalScopedMusic*m=owner->frontend->current_music;
     if(!f->early_music)return m==NULL;
-    if(!m||!m->active||!marvel_original_scoped_music_update_volume(m))return false;
+    if(!m||!m->active||!marvel_original_audio_init_write_music_volume(f->owner,owner->volumes.music,true)||!marvel_original_scoped_music_update_volume(m))return false;
     ++f->song_writes;
     MarvelOriginalScopedMusicRecord q;
     return marvel_original_scoped_music_query(m,&q)&&q.actual_native_playing&&q.scalar_only;
@@ -116,7 +120,7 @@ int main(int argc,char**argv)
        marvel_original_audio_init_is_playing(&owner,2,&playing)&&!playing);
     assert(marvel_original_audio_init_sfx(&owner,2301,&x)&&x->ordinal==2344&&x->is_loop&&!x->physical_requested&&
        marvel_original_audio_init_is_playing(&owner,2301,&playing)&&!playing);
-    assert(owner.created==2790&&owner.settings_rows==2709&&owner.callbacks==2746&&f.writes==3&&f.volume_visits==1&&f.song_writes==(size_t)f.early_music);
+    assert(owner.created==2790&&owner.settings_rows==2709&&owner.callbacks==2746&&f.writes==3&&f.volume_visits==1&&f.song_writes==(size_t)f.early_music&&owner.music_volume_writes==(size_t)f.early_music&&f.music_global_writes==(size_t)f.early_music);
     printf("Actual original MainMenu source current music prefix before Init absent, after Init exact category identity %d, opaque physical plan %d. ",music_index,known_handle);
     printf("Actual source logical native audio Init fixture %zu event instances, %zu source SoundSettings writes over %zu rows, %zu nonmusic callbacks, %zu global writes, actual endpoint initialized; source initial music volume visits=%zu current song writes=%zu (HOST fixture; no product occurrence).\n",owner.created,owner.settings_writes,owner.settings_rows,owner.callbacks,f.writes,f.volume_visits,f.song_writes);
     assert(marvel_original_frontend_audio_retire(&frontend));return 0;

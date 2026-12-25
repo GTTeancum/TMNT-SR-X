@@ -1,0 +1,128 @@
+--- a/experiments/marvel/marvel_stage01_native_frontend_presenter.h
++++ b/experiments/marvel/marvel_stage01_native_frontend_presenter.h
+@@ -31,4 +31,5 @@
+     bool (*draw_selection)(void *,const MarvelNativeMenuControl *,float,float,float);
+     bool (*draw_submenu)(void *,const MarvelNativeMenuControl *,float,float,float);
++    bool (*tick_source_control)(void *,const MarvelNativeMenuControl *,float); /* product exact subtype after children */
+     bool (*tick_submenu)(void *,const MarvelNativeMenuControl *,float);
+     /* Original ColoredBoxControl.OverrideColor runtime and outline. */
+@@ -53,4 +54,5 @@
+     MarvelFrontendPresentedControl nodes[MARVEL_NATIVE_MENU_NODES];
+     bool ready,failed,ordered_source;
++    size_t source_controls_constructed;
+     size_t source_controls_initialized;
+ } MarvelFrontendPresenter;
+@@ -58,4 +60,5 @@
+  * original MenuContext.Reset per-control subtype. Never adopt scoped view. */
+ bool marvel_frontend_presenter_ordered_begin(MarvelFrontendPresenter*,MarvelNativeMenuTree*,const MarvelFrontendPresenterOps*);
++bool marvel_frontend_presenter_ordered_construct_control(MarvelFrontendPresenter*,const MarvelNativeMenuControl*);
+ bool marvel_frontend_presenter_ordered_init_control(MarvelFrontendPresenter*,const MarvelNativeMenuControl*);
+ bool marvel_frontend_presenter_ordered_finish(MarvelFrontendPresenter*);
+--- a/experiments/marvel/marvel_stage01_native_frontend_presenter.c
++++ b/experiments/marvel/marvel_stage01_native_frontend_presenter.c
+@@ -64,5 +64,5 @@
+ bool marvel_frontend_presenter_ordered_begin(MarvelFrontendPresenter*p,MarvelNativeMenuTree*t,const MarvelFrontendPresenterOps*o)
+ {
+-    if(!p||p->ready||p->failed||p->tree||!t||!t->live||t->failed||t->source_initialized||
++    if(!p||p->ready||p->failed||p->tree||!t||!t->constructing_source||t->live||t->failed||t->source_initialized||
+        !o||!o->acquire_animation||!o->owns_animation||!o->release_animation||!o->prepare_clip||
+        !o->bind_animator||!o->resolve_depth||!o->draw_text||!o->draw_ninepatch||!o->draw_selection||
+@@ -72,7 +72,7 @@
+ static bool ordered_member(MarvelFrontendPresenter*p,const MarvelNativeMenuControl*n)
+ {return p&&p->ordered_source&&!p->failed&&p->tree&&p->tree->live&&!p->tree->failed&&n&&n->live&&n->ordinal<p->tree->count&&n==p->tree->node+n->ordinal;}
+-bool marvel_frontend_presenter_ordered_init_control(MarvelFrontendPresenter*p,const MarvelNativeMenuControl*n)
+-{
+-    if(!ordered_member(p,n)||p->ready||p->tree->source_initialized||p->source_controls_initialized>=p->tree->count)return fail(p);
++bool marvel_frontend_presenter_ordered_construct_control(MarvelFrontendPresenter*p,const MarvelNativeMenuControl*n)
++{
++    if(!p||!p->ordered_source||p->failed||!p->tree||!p->tree->constructing_source||p->tree->live||p->tree->failed||!n||n->ordinal!=p->source_controls_constructed||n!=p->tree->node+n->ordinal||p->source_controls_constructed>=p->tree->count)return fail(p);
+     MarvelFrontendPresentedControl*c=p->nodes+n->ordinal;
+     if(c->node||c->ready)return fail(p);c->node=n;
+@@ -83,12 +83,13 @@
+            !exact(clip,MARVEL_FRONTEND_ANIMATION)||!exact(scale,MARVEL_FRONTEND_F32)||!exact(col,MARVEL_FRONTEND_RGBA)||
+            !exact(flip,MARVEL_FRONTEND_FLAG)||!isfinite(scale->value.f[0])||scale->value.f[0]<=0||
+-           !a->value.text.size||!p->ops->acquire_animation(p->ops->ctx,a->value.text,v->value.text,palette->value.i[0],&c->animation)||
++           !a->value.text.size||v->value.text.size||palette->value.i[0]!=0||!p->ops->acquire_animation(p->ops->ctx,a->value.text,v->value.text,palette->value.i[0],&c->animation)||
+            !c->animation.view||!c->animation.view->hdr||!p->ops->owns_animation(p->ops->ctx,a->value.text,&c->animation))return fail(p);
+         c->source_anim=a->value.text;c->animated=true;
+         c->scale=scale->value.f[0];c->color=rgba(col);c->flip=flip->value.flag;
+-        /* Original AnimationSetPath setter loads source data, audio
+-         * temporarily disabled. Original AnimatedObjectControl.Init
+-         * initializes Animator2dData and binds source IDs; StartAnim
+-         * is applied by original Reset, not attached at this Init. */
++        /* Actual deserialized AnimationPath setter loads source data with
++         * audio disabled and invokes Animator.Init. Original initial
++         * palette/texture are default. Nondefault authored variant requires
++         * a second native source view at original Reset, not implemented
++         * in this product initial-boot tree route. */
+         animatorInit(&c->animator,c->animation.view);
+         if(!p->ops->bind_animator(p->ops->ctx,&c->animation,&c->animator)||
+@@ -96,4 +97,17 @@
+         c->animator.audioOff=true;animatorSetData(&c->animator,c->animation.view);c->animator.audioOff=false;
+         if(animatorMarvelMessageFault(&c->animator))return fail(p);
++    }
++    ++p->source_controls_constructed;return true;
++}
++bool marvel_frontend_presenter_ordered_init_control(MarvelFrontendPresenter*p,const MarvelNativeMenuControl*n)
++{
++    if(!ordered_member(p,n)||p->ready||p->tree->source_initialized||p->source_controls_constructed!=p->tree->count||p->source_controls_initialized>=p->tree->count)return fail(p);
++    MarvelFrontendPresentedControl*c=p->nodes+n->ordinal;
++    if(c->node!=n||c->ready)return fail(p);
++    if(c->animated){
++        if(!p->ops->owns_animation(p->ops->ctx,c->source_anim,&c->animation)||animatorMarvelMessageFault(&c->animator))return fail(p);
++        /* Actual second Animator.Init resets visibility/blink/audio fields,
++         * retains same source data and its current animation. */
++        c->animator.visible=true;c->animator.reversed=false;c->animator.audioOff=false;
+     }
+     c->ready=true;++p->source_controls_initialized;return true;
+@@ -159,5 +173,8 @@
+     for(size_t k=i+1;k<p->tree->count;++k)
+         if(p->tree->node[k].parent==c->node->id&&!tick_node(p,k,dt))return false;
+-    if(!c->animated)return !type(c->node,T(SubMenuControl))||p->ops->tick_submenu(p->ops->ctx,c->node,dt);
++    if(!c->animated){
++        if(p->ordered_source&&p->ops->tick_source_control&&!p->ops->tick_source_control(p->ops->ctx,c->node,dt))return false;
++        return !type(c->node,T(SubMenuControl))||p->ops->tick_submenu(p->ops->ctx,c->node,dt);
++    }
+     if(!p->ops->owns_animation(p->ops->ctx,c->source_anim,&c->animation))return false;
+     animatorTick(&c->animator,dt);return !animatorMarvelMessageFault(&c->animator);
+--- a/experiments/marvel/marvel_product_menu_presenter_owner.c
++++ b/experiments/marvel/marvel_product_menu_presenter_owner.c
+@@ -16,4 +16,5 @@
+ DRAW(submenu,draw_submenu)
+ DRAW(renderstep,draw_render_step)
++static bool ticksource(void*u,const MarvelNativeMenuControl*n,float dt){MarvelProductMenuPresenterOwner*p=u;return member(p,n)&&p->ops->tick_actual_subtype(p->ops->ctx,n,dt);}
+ static bool ticksub(void*u,const MarvelNativeMenuControl*n,float dt){MarvelProductMenuPresenterOwner*p=u;return member(p,n)&&p->ops->draw->tick_submenu(p->ops->draw->ctx,n,dt);}
+ static bool box(void*u,const MarvelNativeMenuControl*n,uint32_t*a,uint32_t*b){MarvelProductMenuPresenterOwner*p=u;return member(p,n)&&p->ops->draw->read_box_rgba(p->ops->draw->ctx,n,a,b);}
+@@ -21,9 +22,11 @@
+ static bool construct_control(void*u,MarvelNativeMenuTree*t,const MarvelNativeMenuControl*n){
+  MarvelProductMenuPresenterOwner*p=u;
+- if(!live(p)||t!=p->tree||!t->constructing_source||t->live||t->failed||!n||n->ordinal>=t->count||n!=t->node+n->ordinal||n->ordinal!=t->source_constructed||p->constructed[n->ordinal]||!p->ops->construct_actual_control(p->ops->ctx,t,n))return fail(p);
++ if(!live(p)||t!=p->tree||!t->constructing_source||t->live||t->failed||!n||n->ordinal>=t->count||n!=t->node+n->ordinal||n->ordinal!=t->source_constructed||p->constructed[n->ordinal]||
++ (!p->presenter.ordered_source&&!marvel_frontend_presenter_ordered_begin(&p->presenter,t,&p->presenter_ops))||
++ !p->ops->construct_actual_control(p->ops->ctx,t,n)||!marvel_frontend_presenter_ordered_construct_control(&p->presenter,n))return fail(p);
+  p->constructed[n->ordinal]=true;return true;
+ }
+ static bool base(void*u,const MarvelNativeMenuControl*n){MarvelProductMenuPresenterOwner*p=u;if(!member(p,n)||!p->constructed[n->ordinal]||p->base[n->ordinal]||
+- (!p->presenter.ordered_source&&!marvel_frontend_presenter_ordered_begin(&p->presenter,p->tree,&p->presenter_ops))||
++ !p->presenter.ordered_source||
+  !p->ops->init_actual_base(p->ops->ctx,n)||!p->ops->owns_actual_base(p->ops->ctx,n))return fail(p);p->base[n->ordinal]=true;return true;}
+ static bool derived(void*u,const MarvelNativeMenuControl*n){
+@@ -35,8 +38,8 @@
+ static bool position(void*u,const MarvelNativeMenuControl*n,float x,float y){MarvelProductMenuPresenterOwner*p=u;return member(p,n)&&p->ops->set_actual_position(p->ops->ctx,n,x,y);}
+ bool marvel_product_menu_presenter_prepare(MarvelProductMenuPresenterOwner*p,const MarvelProductMenuPresenterOps*o,MarvelProductFrontendContentOwner*c,MarvelNativeMenuTree*t){
+- if(!p||p->prepared||!o||!c||!c->prepared||!t||t->live||!o->owns_actual_loaded_menu||!o->construct_actual_control||!o->init_actual_base||!o->owns_actual_base||!o->init_actual_subtype||!o->owns_actual_subtype||!o->reset_actual_subtype||!o->set_actual_position||!o->actual_animator_messages||!o->draw||!o->text||!o->draw->resolve_depth||!o->draw->draw_ninepatch||!o->draw->draw_selection||!o->draw->draw_submenu||!o->draw->tick_submenu||!o->draw->read_box_rgba||!o->draw->draw_render_step||!o->draw->render_children_scope)return false;
++ if(!p||p->prepared||!o||!c||!c->prepared||!t||t->live||!o->owns_actual_loaded_menu||!o->construct_actual_control||!o->init_actual_base||!o->owns_actual_base||!o->init_actual_subtype||!o->owns_actual_subtype||!o->reset_actual_subtype||!o->tick_actual_subtype||!o->set_actual_position||!o->actual_animator_messages||!o->draw||!o->text||!o->draw->resolve_depth||!o->draw->draw_ninepatch||!o->draw->draw_selection||!o->draw->draw_submenu||!o->draw->tick_submenu||!o->draw->read_box_rgba||!o->draw->draw_render_step||!o->draw->render_children_scope)return false;
+  *p=(MarvelProductMenuPresenterOwner){.ops=o,.content=c,.tree=t,.prepared=true};
+  p->art=(MarvelNativeMenuArtOps){.ctx=p,.owns_loaded_menu=loaded,.init_control_base=base,.init_control_derived=derived,.owns_control=owns_control,.set_control_position=position,.construct_source_control=construct_control};
+- p->presenter_ops=(MarvelFrontendPresenterOps){.ctx=p,.acquire_animation=acquire,.owns_animation=owns,.release_animation=release,.prepare_clip=clip,.bind_animator=bind,.resolve_depth=depth,.draw_text=draw_text,.draw_ninepatch=nine,.draw_selection=selection,.draw_submenu=submenu,.tick_submenu=ticksub,.read_box_rgba=box,.draw_render_step=renderstep,.render_children_scope=children};return true;
++ p->presenter_ops=(MarvelFrontendPresenterOps){.ctx=p,.acquire_animation=acquire,.owns_animation=owns,.release_animation=release,.prepare_clip=clip,.bind_animator=bind,.resolve_depth=depth,.draw_text=draw_text,.draw_ninepatch=nine,.draw_selection=selection,.draw_submenu=submenu,.tick_source_control=ticksource,.tick_submenu=ticksub,.read_box_rgba=box,.draw_render_step=renderstep,.render_children_scope=children};return true;
+ }
+ bool marvel_product_menu_presenter_finish(MarvelProductMenuPresenterOwner*p){if(!live(p)||p->ready||!marvel_frontend_presenter_ordered_finish(&p->presenter))return fail(p);p->ready=true;return true;}
+--- a/experiments/marvel/marvel_product_menu_presenter_owner.h
++++ b/experiments/marvel/marvel_product_menu_presenter_owner.h
+@@ -14,4 +14,5 @@
+  bool (*init_actual_subtype)(void*,const MarvelNativeMenuControl*);
+  bool (*owns_actual_subtype)(void*,const MarvelNativeMenuControl*);
++ bool (*tick_actual_subtype)(void*,const MarvelNativeMenuControl*,float);
+  bool (*reset_actual_subtype)(void*,const MarvelNativeMenuControl*);
+  bool (*set_actual_position)(void*,const MarvelNativeMenuControl*,float,float);

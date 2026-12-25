@@ -1,0 +1,47 @@
+--- a/experiments/marvel/marvel_product_menu_context.h
++++ b/experiments/marvel/marvel_product_menu_context.h
+@@ -9,5 +9,5 @@
+  const char *loc[28],*font;
+  uint32_t text,outline,gradient,shadow;
+- float shadow_offset[2];
++ float shadow_offset[2],held_button_timer[28];
+  unsigned active,text_case;
+  bool layout_dirty;
+@@ -38,4 +38,6 @@
+  /* Actual source virtual subtype Reset after children, actual resources. */
+  bool (*reset_control_subtype)(void*,struct MarvelProductMenuContext*,MarvelNativeMenuControl*);
++ bool (*source_tick_actual_state)(void*,struct MarvelProductMenuContext*,float);
++ bool (*source_tick_actual_menu)(void*,struct MarvelProductMenuContext*,float);
+  bool (*source_regain_focus_reset_menu_actions)(void*,struct MarvelProductMenuContext*);
+  /* Actual synchronous original Message0 occurrence. Only ButtonControl
+@@ -63,4 +65,5 @@
+ bool marvel_product_menu_context_reset_controls(MarvelProductMenuContext*);
+ bool marvel_product_menu_context_reset(MarvelProductMenuContext*);
++bool marvel_product_menu_context_tick_no_controller(MarvelProductMenuContext*,float);
+ bool marvel_product_menu_context_regain_focus(MarvelProductMenuContext*);
+ bool marvel_product_menu_context_owns(const MarvelProductMenuContext*,bool reset);
+--- a/experiments/marvel/marvel_product_menu_context.c
++++ b/experiments/marvel/marvel_product_menu_context.c
+@@ -98,4 +98,22 @@
+  m->disable_input=false;++m->reset_visits;return true;
+ }
++bool marvel_product_menu_context_tick_no_controller(MarvelProductMenuContext*m,float dt){
++ if(!live(m)||!m->initialized||!m->reset_visits||m->controller||m->button.controller||m->game_menu_controller||!m->tree||
++    !isfinite(dt)||dt<0||!m->ops->source_tick_actual_menu||!m->ops->source_tick_actual_state||
++    m->globals->data->engine.menu_allow_mouse)return fail(m);
++ /* Original FSM.PreTick then Context.Tick literal ret, actual State.Tick.
++  * State255 (not entered) has no delegate. No synthetic state/input. */
++ if(m->state!=255&&(!m->ops->source_tick_actual_state(m->ops->ctx,m,dt)||m->controller))return fail(m);
++ /* Original ButtonDisplay.Tick visits menu button order and clears
++  * held timer for inactive or null controller; source MenuAllowMouse
++  * false returns before mouse hit tests/layout. */
++ for(unsigned i=0;i<28;i++)m->button.held_button_timer[i]=0.f;
++ if(!m->ops->source_tick_actual_menu(m->ops->ctx,m,dt))return fail(m);
++ /* Exact final null-controller branch calls ResetController. Actual two
++  * source PlayerManager.GetSingleton visits for empty Players list. */
++ if(!marvel_product_global_services_player_singleton(m->globals)||
++    m->globals->data->players.count||!marvel_product_global_services_player_singleton(m->globals))return fail(m);
++ return true;
++}
+ bool marvel_product_menu_context_regain_focus(MarvelProductMenuContext*m){
+  if(!live(m)||!m->reset_visits||m->regained_focus||!m->ops->source_regain_focus_reset_menu_actions(m->ops->ctx,m))return fail(m);

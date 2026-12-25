@@ -1,0 +1,131 @@
+--- a/experiments/marvel/marvel_product_menu_dialog_owner.h
++++ b/experiments/marvel/marvel_product_menu_dialog_owner.h
+@@ -28,4 +28,5 @@
+  const MarvelProductMenuDialogOps *ops;
+  MarvelProductMenuDefaultController *controller;
++ MarvelProductGlobalServices *globals;
+  const MarvelNativeMenuControl *node;
+  MarvelNativeDialogOrdinary plan;
+@@ -35,8 +36,10 @@
+  int32_t controller_type,button_family,current_line,current_letter,current_block;
+  float text_width,lines_per_box;
+- bool dual_stick,looped_sound,initialized,played,done,wait_for_next,early_empty,clear_on_done,failed;
++ unsigned constructor_reset_visits;
++ bool source_constructed,dual_stick,looped_sound,initialized,played,done,wait_for_next,early_empty,clear_on_done,failed;
+ } MarvelProductMenuDialogOwner;
+ bool marvel_product_menu_default_get(MarvelProductMenuDefaultController*,MarvelProductGlobalServices*,uint64_t*);
+ bool marvel_product_menu_dialog_ctor_getters(MarvelProductMenuDefaultController*,MarvelProductGlobalServices*,const MarvelProductMenuDialogOps*,const MarvelNativeMenuTree*,const MarvelNativeMenuControl*);
++bool marvel_product_menu_dialog_construct(MarvelProductMenuDialogOwner*,const MarvelProductMenuDialogOps*,MarvelProductMenuDefaultController*,MarvelProductGlobalServices*,const MarvelNativeMenuTree*,const MarvelNativeMenuControl*);
+ bool marvel_product_menu_dialog_init(MarvelProductMenuDialogOwner*,const MarvelProductMenuDialogOps*,MarvelProductMenuDefaultController*,const MarvelNativeMenuControl*);
+ bool marvel_product_menu_dialog_set_clear_on_done(MarvelProductMenuDialogOwner*,bool);
+--- a/experiments/marvel/marvel_product_menu_dialog_owner.c
++++ b/experiments/marvel/marvel_product_menu_dialog_owner.c
+@@ -42,5 +42,5 @@
+ }
+ bool marvel_product_menu_dialog_init(MarvelProductMenuDialogOwner*p,const MarvelProductMenuDialogOps*o,MarvelProductMenuDefaultController*d,const MarvelNativeMenuControl*n){
+- if(!p||p->initialized||!o||!d||!d->globals||!n||!marvel_cooked_string_equals(n->source->base.reader_name,"ParisSerializer.DialogControlReadWriter")||
++ if(!p||p->initialized||!p->source_constructed||p->constructor_reset_visits!=7||p->ops!=o||p->controller!=d||p->node!=n||!o||!d||!d->globals||!n||!marvel_cooked_string_equals(n->source->base.reader_name,"ParisSerializer.DialogControlReadWriter")||
+  !o->owns_actual_control||!o->owns_actual_init||!o->owns_actual_reset_text||!o->read_actual_button_family||!o->set_actual_button_render_controller||!o->read_actual_font_count||!o->read_actual_localized||!o->read_actual_font||!o->read_actual_text_sound_looped||!o->update_actual_parent_size||!o->owns_actual_init(o->ctx,n))return false;
+  const MarvelFrontendField *box,*off,*line,*sound,*arrow;
+@@ -54,33 +54,32 @@
+  /* Original Dialog.Init priority1, empty more-arrow aligned screen,
+   * actual UpdateTextWidth and early current source AudioManager IsLooped. */
+- *p=(MarvelProductMenuDialogOwner){.ops=o,.controller=d,.node=n,.text_width=w,.lines_per_box=(float)lines,.looped_sound=looped,.initialized=true,.clear_on_done=true};return true;
++ p->text_width=w;p->lines_per_box=(float)lines;p->looped_sound=looped;p->initialized=true;return true;
+ }
+-static bool raw(MarvelProductMenuDialogOwner*p,MarvelCookedBytes*out){
+- const MarvelFrontendField*over,*loc;if(!typed(p->node,"OverrideString",MARVEL_FRONTEND_STRING,&over)||!typed(p->node,"Text",MARVEL_FRONTEND_STRING,&loc))return false;
+- if(over->value.text.size){*out=over->value.text;return true;}
+- if(!loc->value.text.size){*out=(MarvelCookedBytes){0};return true;}
+- if(p->ops->read_actual_localized(p->ops->ctx,loc->value.text,out))return true;
++static bool raw(MarvelProductMenuDialogOwner*p,MarvelCookedBytes over,MarvelCookedBytes loc,MarvelCookedBytes*out){
++ if(over.size){*out=over;return true;}
++ if(!loc.size){*out=(MarvelCookedBytes){0};return true;}
++ if(p->ops->read_actual_localized(p->ops->ctx,loc,out))return true;
+  /* Before original Loc.Init the actual retained list is empty; LocID
+   * GetStringIndex returns -1, GetString emits literal invalid prefix.
+   * No fallback after actual original Loc Init or while tables populated. */
+- MarvelProductFrontendContentOwner*f=p->controller->globals->frontend;
++ MarvelProductFrontendContentOwner*f=p->globals->frontend;
+  if(!f||f->loc.loaded||f->loc_ready||f->loc.initialized)return false;
+- static const char prefix[]="INVALID STRING: ";size_t k=loc->value.text.size;if(!loc->value.text.data||k>1000)return false;
+- p->text=malloc(sizeof prefix-1+k+1);if(!p->text)return false;memcpy(p->text,prefix,sizeof prefix-1);memcpy(p->text+sizeof prefix-1,loc->value.text.data,k);p->text[sizeof prefix-1+k]=0;
++ static const char prefix[]="INVALID STRING: ";size_t k=loc.size;if(!loc.data||k>1000)return false;
++ p->text=malloc(sizeof prefix-1+k+1);if(!p->text)return false;memcpy(p->text,prefix,sizeof prefix-1);memcpy(p->text+sizeof prefix-1,loc.data,k);p->text[sizeof prefix-1+k]=0;
+  *out=(MarvelCookedBytes){(const uint8_t*)p->text,sizeof prefix-1+k};return true;
+ }
+ bool marvel_product_menu_dialog_set_clear_on_done(MarvelProductMenuDialogOwner*p,bool b){if(!live(p))return false;p->clear_on_done=b;return true;}
+-bool marvel_product_menu_dialog_reset(MarvelProductMenuDialogOwner*p){
+- if(!live(p)||!p->ops->owns_actual_reset_text(p->ops->ctx,p->node))return fail(p);
+- MarvelProductGlobalServices*g=p->controller->globals;uint64_t ctl=0;
++static bool reset_text(MarvelProductMenuDialogOwner*p,MarvelCookedBytes over,MarvelCookedBytes loc,MarvelCookedBytes font,unsigned mode,bool resize,bool ctor){
++ if(!p||!p->ops||(!ctor&&(!live(p)||!p->ops->owns_actual_reset_text(p->ops->ctx,p->node))))return fail(p);
++ MarvelProductGlobalServices*g=p->globals;uint64_t ctl=0;
+  if(!marvel_product_menu_default_get(p->controller,g,&ctl)||!marvel_product_global_services_player_singleton(g))return fail(p);
+  MarvelSourcePlayerManager*m=&g->data->players;
+  if(m->count){if(!marvel_product_global_services_player_singleton(g)||!m->rows[0].live)return fail(p);if(m->rows[0].controller)ctl=m->rows[0].controller;}
+- if(!p->ops->read_actual_button_family(p->ops->ctx,ctl,&p->controller_type,&p->button_family,&p->dual_stick))return fail(p);p->actual_controller=ctl;
+- free(p->text);p->text=NULL;p->text_size=0;MarvelCookedBytes text={0};if(!raw(p,&text))return fail(p);
++ /* Original DialogControl only stores player controller type/button/dual
++  * fields when actual first Player controller exists. DefaultController
++  * still supplies actual Dialog.Play parse/controller. */
++ if(m->count&&m->rows[0].controller&&!p->ops->read_actual_button_family(p->ops->ctx,ctl,&p->controller_type,&p->button_family,&p->dual_stick))return fail(p);p->actual_controller=ctl;
++ free(p->text);p->text=NULL;p->text_size=0;MarvelCookedBytes text={0};if(!raw(p,over,loc,&text))return fail(p);
+  if(text.size&&!p->text){p->text=malloc(text.size+1);if(!p->text)return fail(p);memcpy(p->text,text.data,text.size);p->text[text.size]=0;}p->text_size=text.size;
+- const MarvelFrontendField *resize,*font,*mode;
+- if(!typed(p->node,"ResizeParentBoxVertical",MARVEL_FRONTEND_FLAG,&resize)||
+- !typed(p->node,"TextFont",MARVEL_FRONTEND_FONT,&font)||!typed(p->node,"Case",MARVEL_FRONTEND_I32,&mode))return fail(p);
+  size_t font_count=0;if(!p->ops->read_actual_font_count(p->ops->ctx,&font_count))return fail(p);
+  if(p->plan.ready)marvel_native_dialog_ordinary_release(&p->plan);
+@@ -94,7 +93,7 @@
+    p->current_line=-1;p->wait_for_next=true;p->early_empty=true;
+   }else{
+-   MarvelNativePagedFont*f=p->ops->read_actual_font(p->ops->ctx,font->value.text);
++   MarvelNativePagedFont*f=p->ops->read_actual_font(p->ops->ctx,font);
+    if(!f||!p->ops->set_actual_button_render_controller(p->ops->ctx,ctl)||
+-      !marvel_native_dialog_ordinary_parse(&p->plan,f,(MarvelCookedBytes){(const uint8_t*)p->text,p->text_size},p->text_width,(unsigned)mode->value.i[0]))return fail(p);
++      !marvel_native_dialog_ordinary_parse(&p->plan,f,(MarvelCookedBytes){(const uint8_t*)p->text,p->text_size},p->text_width,mode))return fail(p);
+    size_t n=p->plan.count,limit=(size_t)p->lines_per_box,line=n<limit?n:limit;
+    p->current_line=(int32_t)line-1;
+@@ -103,6 +102,40 @@
+   }
+  }
+- if(resize->value.flag&&!p->ops->update_actual_parent_size(p->ops->ctx,p->node,&p->plan,p->early_empty))return fail(p);
++ if(resize&&!ctor&&!p->ops->update_actual_parent_size(p->ops->ctx,p->node,&p->plan,p->early_empty))return fail(p);
+  return true;
++}
++bool marvel_product_menu_dialog_reset(MarvelProductMenuDialogOwner*p){
++ const MarvelFrontendField *over,*loc,*font,*mode,*resize;
++ if(!live(p)||!typed(p->node,"OverrideString",MARVEL_FRONTEND_STRING,&over)||!typed(p->node,"Text",MARVEL_FRONTEND_STRING,&loc)||
++ !typed(p->node,"TextFont",MARVEL_FRONTEND_FONT,&font)||!typed(p->node,"Case",MARVEL_FRONTEND_I32,&mode)||
++ !typed(p->node,"ResizeParentBoxVertical",MARVEL_FRONTEND_FLAG,&resize))return fail(p);
++ return reset_text(p,over->value.text,loc->value.text,font->value.text,(unsigned)mode->value.i[0],resize->value.flag,false);
++}
++static bool geometry(MarvelProductMenuDialogOwner*p,float w,float h,float ox,float oy,float dy){
++ w-=2.f*ox;h-=2.f*oy;if(!isfinite(w)||w<=0||!isfinite(h)||!isfinite(dy)||dy<=0||(double)h/dy>(double)INT_MAX||(double)h/dy<(double)INT_MIN)return false;
++ int lines=(int)(h/dy);p->text_width=w;p->lines_per_box=(float)(lines<1?1:lines);return true;
++}
++bool marvel_product_menu_dialog_construct(MarvelProductMenuDialogOwner*p,const MarvelProductMenuDialogOps*o,MarvelProductMenuDefaultController*d,MarvelProductGlobalServices*g,const MarvelNativeMenuTree*t,const MarvelNativeMenuControl*n){
++ if(!p||p->source_constructed||!o||!o->owns_actual_constructor||!o->read_actual_font_count||!o->read_actual_localized||!o->read_actual_font||!o->set_actual_button_render_controller||!d||!g||!t||!t->constructing_source||t->live||!n||n->ordinal!=t->source_constructed||n!=t->node+n->ordinal||
++ !marvel_cooked_string_equals(n->source->base.reader_name,"ParisSerializer.DialogControlReadWriter")||!o->owns_actual_constructor(o->ctx,t,n))return false;
++ const MarvelFrontendField *box,*line,*textoff,*over,*loc,*font,*mode;
++ if(!typed(n,"BoxSize",MARVEL_FRONTEND_F32,&box)||box->count!=2||!typed(n,"LineOffset",MARVEL_FRONTEND_F32,&line)||line->count!=2||
++ !typed(n,"TextOffset",MARVEL_FRONTEND_F32,&textoff)||textoff->count!=2||!typed(n,"OverrideString",MARVEL_FRONTEND_STRING,&over)||
++ !typed(n,"Text",MARVEL_FRONTEND_STRING,&loc)||!typed(n,"TextFont",MARVEL_FRONTEND_FONT,&font)||!typed(n,"Case",MARVEL_FRONTEND_I32,&mode))return false;
++ *p=(MarvelProductMenuDialogOwner){.ops=o,.controller=d,.globals=g,.node=n,.controller_type=11,.clear_on_done=true};
++ MarvelCookedBytes e={0};
++ /* Original DialogControl ctor BoxSize, then typed serialized property
++  * order BoxSize, LineOffset, OverrideString, Text, TextFont, TextOffset.
++  * Each calls ResetText synchronously on its actual partially populated
++  * source state. Source parent not yet attached during these constructors. */
++ if(!geometry(p,208,48,0,0,16)||!reset_text(p,e,e,e,0,false,true))return fail(p);++p->constructor_reset_visits;
++ if(!geometry(p,box->value.f[0],box->value.f[1],0,0,16)||!reset_text(p,e,e,e,0,false,true))return fail(p);++p->constructor_reset_visits;
++ if(!geometry(p,box->value.f[0],box->value.f[1],0,0,line->value.f[1])||!reset_text(p,e,e,e,(unsigned)mode->value.i[0],false,true))return fail(p);++p->constructor_reset_visits;
++ if(!reset_text(p,over->value.text,e,e,(unsigned)mode->value.i[0],false,true))return fail(p);++p->constructor_reset_visits;
++ if(!reset_text(p,over->value.text,loc->value.text,e,(unsigned)mode->value.i[0],false,true))return fail(p);++p->constructor_reset_visits;
++ if(!reset_text(p,over->value.text,loc->value.text,font->value.text,(unsigned)mode->value.i[0],false,true))return fail(p);++p->constructor_reset_visits;
++ if(!geometry(p,box->value.f[0],box->value.f[1],textoff->value.f[0],textoff->value.f[1],line->value.f[1])||
++ !reset_text(p,over->value.text,loc->value.text,font->value.text,(unsigned)mode->value.i[0],false,true))return fail(p);++p->constructor_reset_visits;
++ p->source_constructed=true;return true;
+ }
+ bool marvel_product_menu_dialog_read_state(const MarvelProductMenuDialogOwner*p,MarvelNativeFrontendTextState*out){

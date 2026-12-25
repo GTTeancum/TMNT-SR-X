@@ -13,6 +13,7 @@ typedef struct MarvelProductCharacterPreloadRuntimeOps {
  bool (*attach_actual_rocket_owner)(void*,MarvelOriginalGlobalPoolRuntime*,MarvelRocketParticleOwner*);
  bool (*owns_reached_draw)(void*,const MarvelStage01BodyInput*,const AnimSet*,unsigned,unsigned);
  bool (*owns_admitted_rocket)(void*,const MarvelLooseParticlePoolOwner*,const MarvelParticleFXNative*,const Scene*);
+ bool (*prepare_actual_body_resources)(void*);
  void (*fault)(void*,const char*);
 } MarvelProductCharacterPreloadRuntimeOps;
 typedef struct MarvelProductCharacterPreloadRuntime {

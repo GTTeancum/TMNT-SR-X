@@ -55,39 +55,89 @@ bool marvel_stage01_newspaper_product_prepare(MarvelStage01NewspaperProductOwner
 }
 const MarvelLevel01BasicSpawnOps*marvel_stage01_newspaper_product_spawn_ops(MarvelStage01NewspaperProductOwner*o)
 {return o&&o->prepared&&!o->failed?marvel_stage01_newspaper_spawn_ops(&o->spawn):NULL;}
-bool marvel_stage01_newspaper_product_verify_spawn(const MarvelStage01NewspaperProductOwner*o,size_t*out)
+static void observed(volatile uint32_t*progress,size_t i,uint32_t step)
+{if(progress)*progress=0x81000000u|((uint32_t)i<<8)|step;}
+bool marvel_stage01_newspaper_product_verify_spawn_observed(const MarvelStage01NewspaperProductOwner*o,size_t*out,volatile uint32_t*progress)
 {
-    if(!o||!o->prepared||o->failed||o->spawn.failed||o->receiver.failed||!out||
-       !marvel_newspaper_particle_owns_pool(&o->spawn.particles))return false;
+    observed(progress,0xff,1);
+    if(!o||!o->prepared||o->failed||o->spawn.failed||o->receiver.failed||!out)return false;
+    observed(progress,0xff,2);
+    if(!marvel_newspaper_particle_owns_pool(&o->spawn.particles))return false;
     size_t count=0,detached=0;
     for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;++i){
         const MarvelStage01NewspaperMember*m=o->spawn.members+i;
+        observed(progress,i,1);
         if(!m->particle||!m->allocation_generation||!m->identity||!m->disposed_time_valid||
-            memcmp(m->guid.identity,o->spawn.particles.actor.prefix.id.identity,16)||
-            !marvel_newspaper_particle_owns_member(&o->spawn.particles,m->particle))return false;
+            memcmp(m->guid.identity,o->spawn.particles.actor.prefix.id.identity,16))return false;
+        observed(progress,i,2);
+        if(!marvel_newspaper_particle_owns_member(&o->spawn.particles,m->particle))return false;
+        observed(progress,i,3);
         for(size_t j=0;j<i;++j)if(o->spawn.members[j].allocation_generation==m->allocation_generation)return false;
         const SceneObject*b=&m->particle->native.obj;
         if(m->spawn_complete){
             const MarvelStage01SourceRegistryRow*r=NULL,*creator=NULL;
             bool visible=false,audible=false;
-            if(!m->member_id||m->pending||m->source_scene!=o->spawn.registry->room->scene||m->spawn_visits!=m->unspawn_visits+1||!m->spawn_lifecycle||!m->has_focus||!m->creator_linked||!m->flip_set||
-               !m->creator||!m->creator_id||b->disposed||!b->active||!b->transient||!b->pooled||
-               !marvel_stage01_source_registry_find_body(o->spawn.registry,b,&r)||r->member_id!=m->member_id||
-               memcmp(r->id.identity,o->spawn.particles.actor.prefix.id.identity,16)||
-               !marvel_stage01_source_registry_find_body(o->spawn.registry,m->creator,&creator)||creator->member_id!=m->creator_id||
-               creator->source!=o->spawn.registry->room->plan->catalog->objects+332||
-               b->pos.x!=1318.f||b->pos.y!=770.1f||b->pos.z!=0||b->flipped||
-               !marvel_level01_newspaper_source_visibility((MarvelLevel01NewspaperReceiverBridge*)&o->receiver,b,&visible,&audible)||
-               m->particle->native.systemCount!=1||!m->particle->native.systems[0].marvelStartPending||
+            observed(progress,i,4);
+            if(!m->member_id||m->pending||m->source_scene!=o->spawn.registry->room->scene||m->spawn_visits!=m->unspawn_visits+1||!m->spawn_lifecycle||!m->has_focus||!m->creator_linked||!m->flip_set)return false;
+            observed(progress,i,5);
+            if(!m->creator||!m->creator_id||b->disposed||!b->active||!b->transient||!b->pooled)return false;
+            observed(progress,i,6);
+            if(!marvel_stage01_source_registry_find_body(o->spawn.registry,b,&r)||r->member_id!=m->member_id||
+               memcmp(r->id.identity,o->spawn.particles.actor.prefix.id.identity,16))return false;
+            observed(progress,i,7);
+            if(!marvel_stage01_source_registry_find_body(o->spawn.registry,m->creator,&creator)||creator->member_id!=m->creator_id||
+               creator->source!=o->spawn.registry->room->plan->catalog->objects+332)return false;
+            observed(progress,i,8);
+            if(b->pos.x!=1318.f||b->pos.y!=770.1f||b->pos.z!=0||b->flipped)return false;
+            observed(progress,i,9);
+            if(!marvel_level01_newspaper_source_visibility((MarvelLevel01NewspaperReceiverBridge*)&o->receiver,b,&visible,&audible))return false;
+            observed(progress,i,10);
+            if(m->particle->native.systemCount!=1||!m->particle->native.systems[0].marvelStartPending||
                m->particle->native.systems[0].emitterCount||m->particle->native.systems[0].particleCount)return false;
             ++count;
         }else{
+            observed(progress,i,11);
             if(m->pending||m->member_id||b->active||!b->disposed||m->source_scene||m->spawn_visits!=m->unspawn_visits||m->creator_linked||m->spawn_lifecycle)return false;
             ++detached;
         }
     }
+    observed(progress,0xfe,(uint32_t)count);
     if(count!=1||detached!=4)return false;
     *out=count;return true;
+}
+bool marvel_stage01_newspaper_product_verify_spawn(const MarvelStage01NewspaperProductOwner*o,size_t*out)
+{return marvel_stage01_newspaper_product_verify_spawn_observed(o,out,NULL);}
+
+/* BasicAnimatedGameObject.Reset #17857 calls Animator.Reset #16900
+ * (messages disabled around retained clip), then CurrentAnimationID setter
+ * #16854. Same ID returns at 0xac..0xb3; frame setter #16871 does not
+ * fire messages. After original Scene.Reset unspawns the first Newspaper,
+ * repeating the already-selected same clip creates no second Newspaper.
+ * Require the actual original single birth/Unspawn and all five actual
+ * retained physical pool bodies; never manufacture a second source event. */
+bool marvel_stage01_newspaper_product_verify_repeat_detached(const MarvelStage01NewspaperProductOwner*o,volatile uint32_t*progress)
+{
+    observed(progress,0xff,0x21);
+    if(!o||!o->prepared||o->failed||o->spawn.failed||o->receiver.failed||
+       !marvel_newspaper_particle_owns_pool(&o->spawn.particles))return false;
+    size_t births=0,unspawns=0;
+    for(size_t i=0;i<MARVEL_NEWSPAPER_POOL_SIZE;++i){
+        const MarvelStage01NewspaperMember*m=o->spawn.members+i;
+        observed(progress,i,0x21);
+        if(!m->particle||!m->allocation_generation||!m->identity||!m->disposed_time_valid||
+           memcmp(m->guid.identity,o->spawn.particles.actor.prefix.id.identity,16)||
+           !marvel_newspaper_particle_owns_member(&o->spawn.particles,m->particle))return false;
+        for(size_t j=0;j<i;++j)if(o->spawn.members[j].allocation_generation==m->allocation_generation)return false;
+        const SceneObject*b=&m->particle->native.obj;
+        observed(progress,i,0x22);
+        if(m->spawn_complete||m->pending||m->member_id||b->active||!b->disposed||b->index!=-1||
+           m->source_scene||m->spawn_visits!=m->unspawn_visits||m->creator_linked||m->spawn_lifecycle||
+           m->creator||m->creator_id||m->flip_set||o->receiver.linked_valid[i]||o->receiver.visibility_valid[i]||
+           !m->particle->instances_released||m->particle->native.systemCount)return false;
+        births+=m->spawn_visits;unspawns+=m->unspawn_visits;
+    }
+    observed(progress,0xfe,0x21);
+    return births==1&&unspawns==1;
 }
 
 bool marvel_stage01_newspaper_product_retire_local(MarvelStage01NewspaperProductOwner*o)

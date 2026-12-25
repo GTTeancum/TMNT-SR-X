@@ -32,6 +32,8 @@ typedef struct MarvelSourceHeroPoolOwner {
     uint64_t qualified_pool_generation;
     bool prepared,failed;
     volatile uint32_t *diagnostic_stage;
+    /* Actual normal worker AddPool outer scope owns original prior flags. */
+    MarvelProductPoolScope *preload_source_scope;
 } MarvelSourceHeroPoolOwner;
 bool marvel_source_hero_pool_prepare(MarvelSourceHeroPoolOwner *,MarvelSourceHeroRuntime *,MarvelStage01BodyOwner *,
     MarvelStage01PoolTemplateRow *,size_t,MarvelStage01PoolBodyRow *,size_t,void *,bool(*)(void*));

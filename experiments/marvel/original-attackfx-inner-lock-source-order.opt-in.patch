@@ -1,0 +1,41 @@
+--- a/experiments/marvel/marvel_attack_fx_runtime.c
++++ b/experiments/marvel/marvel_attack_fx_runtime.c
+@@ -181,21 +181,34 @@
+  if(!o||!o->prepared)return false;
+  const MarvelAttackFXRuntimeGlobalPools*g=o->global_pools;
+  if(g&&!g->begin(g->ctx))return false;
+- bool ok=!o->failed,scope=false;uint64_t receipt=0;
++ bool ok=!o->failed,scope=false,inner=false;uint64_t receipt=0;
+  if(ok&&o->ensure_original_singleton)ok=g&&o->ensure_original_singleton(g->ctx);
+  const MarvelAttackFXRuntimeAllocationOps*a=o->allocation_ops;
+  if(ok&&attack_scope&&a&&!registered_key(o,k)){
+-   scope=a->begin(a->ctx,k,n,persistent,&receipt);
+-   ok=scope&&receipt;
++   /* Original AddPool #12987 retains outer recursive lock. New-key
++    * AddPoolInternal #12991 obtains inner lock while storing actual source
++    * flags, then releases only inner before virtual class Init. */
++   inner=g&&g->begin(g->ctx);
++   ok=inner;
++   if(ok){scope=a->begin(a->ctx,k,n,persistent,&receipt);ok=scope&&receipt;}
++   if(inner){if(!g->end(g->ctx))ok=false;inner=false;}
+  }
+  if(ok)ok=marvel_stage01_attack_fx_pool_add(&o->pools,k,n,persistent);
+- if(scope&&!a->restore_content_before_register(a->ctx,receipt))ok=false;
++ if(scope){
++   /* Actual class Init completed (or failed closed). Reacquire inner for
++    * source GlobalContent restoration and actual dictionary publication.
++    * The same outer lock has been held continuously. */
++   inner=g&&g->begin(g->ctx);
++   if(!inner)ok=false;
++   if(!a->restore_content_before_register(a->ctx,receipt))ok=false;
++ }
+  if(ok&&g){
+     const MarvelStage01AttackFXPool*p=registered_key(o,k);
+     ok=p&&g->register_pool(g->ctx,(ScenePool*)&p->native_pool,p->pool_generation)&&
+         g->owns_pool(g->ctx,&p->native_pool,p->pool_generation);
+  }
+  if(scope&&!a->end(a->ctx,receipt,ok))ok=false;
++ if(inner&&!g->end(g->ctx))ok=false;
+  /* Actual source AddPool visits are counted inside the same recursive
+   * global dictionary lock. Native owner separately counts Load.Init vs
+   * Setup/GetAttack occurrences, including genuine idempotent requests. */

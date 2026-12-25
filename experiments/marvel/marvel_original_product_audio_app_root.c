@@ -1,5 +1,6 @@
 #include "marvel_original_product_audio_app_root.h"
 #include <string.h>
+#include <math.h>
 static const char original_game_sound_class[]="Paris.Game.System.Audio.GameSoundEventInstance";
 enum { ORIGINAL_GAME_SOUND_TYPE_DEF=0x02000081u, ORIGINAL_GAME_CONTEXT_INIT_METHOD=0x0600008fu };
 static bool fail(MarvelOriginalProductAudioAppRoot*r){if(r)r->failed=true;return false;}
@@ -122,4 +123,28 @@ bool marvel_original_product_audio_app_root_player_2_1(void*u,const MarvelProduc
 }
 bool marvel_original_product_audio_app_root_owns_player_2_1(void*u,const MarvelProductPlayerSaveRegistry*s,const MarvelSourcePlayerManager*p,uint64_t id){
     MarvelOriginalProductAudioAppRoot*r=u;return bound(r)&&s==r->provider->saves&&marvel_original_product_messages_owns_player_2_1(r->messages,s,p,id);
+}
+/* Original AudioManagerBase .cctor sets NoSound=false. The only source
+ * explicit writes in the actual assemblies are ParamManager.ParseParams
+ * (not reached with the proved empty dashboard source launch arguments)
+ * and AudioManager.InternalInitialize backend failure. The native source
+ * owner does not claim a muted fallback after an actual backend failure.
+ * Source getters are MusicVolume * MasterVolume and stored _gameActive. */
+bool marvel_original_product_audio_app_root_video_mix(void*u,bool*no_sound,float*final_music,float*factor,float*app_volume){
+    MarvelOriginalProductAudioAppRoot*r=u;
+    if(!selected(r)||r->app->handed_off||!no_sound||!final_music||!factor||!app_volume||
+       !r->provider->platform||!r->provider->platform->prepared||r->provider->platform->failed||
+       !r->provider->platform->no_startup_args||r->provider->platform->globals!=r->app->globals||
+       !marvel_product_native_platform_ctor_owns(r->provider->platform,MARVEL_CTOR_RENDERER_FLAGS,r->provider->platform->flags)||
+       atomic_load_explicit(&r->audio->manager.failed_ready,memory_order_acquire))return false;
+    MarvelStage01NativeBootRuntime*b=r->app->boot;
+    if(b->session.kind!=MARVEL_BOOT_VIDEO||!b->session.context||b->session.context!=b->session.video_context||
+       !b->session.opening.live||b->session.opening.failed||b->session.opening.context!=b->session.context||
+       !marvel_boot_context_manager_owns_context(&b->manager,MARVEL_BOOT_VIDEO,b->session.context))return false;
+    MarvelOriginalAudioVolumes v;MarvelCookedBytes raw={0};float f;
+    if(!marvel_original_audio_init_read_volumes(&r->audio->manager,&v)||
+       !marvel_cooked_boot_engine_video_volume_factor(r->app->globals->engine,&f,&raw)||!raw.data||raw.size!=4||
+       !isfinite(v.music)||!isfinite(v.master)||!isfinite(f)||v.music<0||v.master<0||f<0)return false;
+    *no_sound=false;*final_music=v.music*v.master;*factor=f;*app_volume=v.game_active?1.f:0.f;
+    return isfinite(*final_music);
 }

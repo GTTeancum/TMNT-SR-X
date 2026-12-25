@@ -292,7 +292,9 @@ static bool grow(void*u,uint64_t id,int32_t number,bool persistent,bool existing
      * current count for original source POOLED_*_D3 name. Per-body Init
      * -> Disposed true/Active false then append, actual generation proof. */
     MarvelProductPoolScope scope={0};
-    if(!publish(o,s)||!marvel_stage01_product_common_pool_begin(o->runtime->product,true,&scope)){
+    MarvelProductPoolScope*actual_scope=preload&&o->preload_source_scope?o->preload_source_scope:&scope;
+    bool borrowed=actual_scope!=&scope;
+    if(!publish(o,s)||(borrowed?(!actual_scope->entered||actual_scope->global_restored):!marvel_stage01_product_common_pool_begin(o->runtime->product,true,actual_scope))){
         o->failed=true;return false;}
     /* Original AddPoolInternal releases its inner source dictionary lock
      * around original detached virtual Init. Production worker may retain
@@ -309,10 +311,13 @@ static bool grow(void*u,uint64_t id,int32_t number,bool persistent,bool existing
     }
     if(inner_released&&!marvel_original_global_pool_runtime_begin(o->global))ok=false;
     if(ok&&o->global){
+        /* Original AddPoolInternal restores UseGlobalContentManager
+         * before the real _poolMaxes write, DisableInvalidate after. */
+        if(borrowed&&!marvel_stage01_product_common_pool_restore_global(o->runtime->product,actual_scope))ok=false;
         if(!s->global_generation&&*o->global_serial!=UINT64_MAX)s->global_generation=++*o->global_serial;
-        ok=s->global_generation&&marvel_original_global_pool_runtime_register(o->global,&s->pool,s->global_generation);
+        ok=ok&&s->global_generation&&marvel_original_global_pool_runtime_register(o->global,&s->pool,s->global_generation);
     }
-    bool ended=marvel_stage01_product_common_pool_end(o->runtime->product,&scope);
+    bool ended=borrowed||marvel_stage01_product_common_pool_end(o->runtime->product,actual_scope);
     s->growing=false;
     if(!ended||!ok){o->failed=true;return false;}
     s->registered_max=s->pool.count;return true;
