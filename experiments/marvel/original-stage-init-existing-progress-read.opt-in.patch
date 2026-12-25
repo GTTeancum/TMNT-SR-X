@@ -1,0 +1,28 @@
+--- a/experiments/marvel/marvel_source_save_progress_owner.h
++++ b/experiments/marvel/marvel_source_save_progress_owner.h
+@@ -43,6 +43,8 @@
+  * allocate the genuine original empty StageCompletionInfo even if no
+  * challenge completed; completed is independent from StageList presence. */
+ bool marvel_source_save_progress_check(MarvelSourceSaveProgressOwner*,const MarvelStageDataObject*,uint64_t source_visit,MarvelCookedGuid,bool*completed);
++/* Original ChallengeInfo.Init GetStageProgressInfo: read existing only. */
++bool marvel_source_save_progress_check_existing(MarvelSourceSaveProgressOwner*,const MarvelStageDataObject*,uint64_t source_visit,MarvelCookedGuid,bool*completed);
+ /* Called only after original ChallengeInfo.CheckAlreadyCompleted has
+  * actually set Completed=true and RemainingCount=0. */
+ bool marvel_source_save_progress_unlock_checked(MarvelSourceSaveProgressOwner*,const MarvelStageDataObject*,uint64_t source_visit,MarvelCookedGuid,MarvelCookedBytes actual_reward);
+--- a/experiments/marvel/marvel_source_save_progress_owner.c
++++ b/experiments/marvel/marvel_source_save_progress_owner.c
+@@ -73,3 +73,14 @@
+  bool ok=r&&contains(r,id)&&cube(p,reward);
+  if(SDL_UnlockMutex(p->source_save_lock))ok=false;return ok||fail(p);
+ }
++
++/* Exact original ChallengeInfo.Init #539 calls GetStageProgressInfo,
++   not GetOrCreate. A genuinely absent dictionary row is false without
++   allocating or mutating progress. */
++bool marvel_source_save_progress_check_existing(MarvelSourceSaveProgressOwner*p,const MarvelStageDataObject*s,uint64_t v,MarvelCookedGuid id,bool*out)
++{
++ if(!out||!stage_live(p,s)||!v||!p->ops->owns_actual_stage_visit(p->ops->ctx,p->save_owner,s,v,id)||
++    SDL_LockMutex(p->source_save_lock))return false;
++ const MarvelSourceStageCompletion*r=marvel_source_save_progress_find(p,s);
++ *out=r&&contains(r,id);return SDL_UnlockMutex(p->source_save_lock)==0;
++}

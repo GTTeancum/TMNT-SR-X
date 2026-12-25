@@ -1,0 +1,23 @@
+--- a/experiments/marvel/marvel_product_postboot_loader.c
++++ b/experiments/marvel/marvel_product_postboot_loader.c
+@@ -1,4 +1,5 @@
+ #include "marvel_product_postboot_loader.h"
++#include "marvel_product_stage_data_runtime.h"
+ #include "marvel_product_boot_shared_identity.h"
+ #include "marvel_stage01_source_preload_worker.h"
+ #include "scene.h"
+@@ -114,8 +115,12 @@
+ static bool begin_loader(void*u,const MarvelNYNativeCurrentContext*old,MarvelNYNativeContextKind target,uint64_t ticket,uint64_t worker)
+ {
+  MarvelProductPostbootLoader*o=u;
+- if(!live(o)||!o->source_inflight||o->main_thread!=SDL_ThreadID()||!old||!worker||!ticket||o->thread||o->worker||SDL_AtomicGet(&o->status)||
+-    !o->source->before_actual_load(o->source->ctx,old,target,ticket))return false;
++ if(!live(o)||!o->source_inflight||o->main_thread!=SDL_ThreadID()||!old||!worker||!ticket||o->thread||o->worker||SDL_AtomicGet(&o->status))return false;
++ /* Original #20091 Stage target invokes current StageData.Init before
++    actual ResetReady, source thread creation, and Context object ctor. */
++ if(target==MARVEL_NY_NATIVE_STAGE&&(!o->app->globals->stage_data_runtime||
++    !marvel_product_stage_data_runtime_switch_init(o->app->globals->stage_data_runtime,o,old,target,ticket)))return false;
++ if(!o->source->before_actual_load(o->source->ctx,old,target,ticket))return false;
+  o->old=*old;o->target=target;o->ticket=ticket;o->worker=worker;o->observed_stopped=false;
+  o->created=(MarvelProductPostbootCreated){0};o->native_thread=0;
+  if(!marvel_product_context_state_postboot_worker_begin(o->state,worker,ticket))return false;

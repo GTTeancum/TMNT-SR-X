@@ -1,0 +1,71 @@
+--- a/experiments/marvel/marvel_stage01_product_global_services.h
++++ b/experiments/marvel/marvel_stage01_product_global_services.h
+@@ -23,6 +23,8 @@
+ } MarvelProductCtorStep;
+ struct MarvelProductBootOverlays;
+ struct MarvelProductAchievementOwner;
++struct MarvelStage01ProductChallengeOwner;
++struct MarvelProductStageDataRuntime;
+ typedef struct MarvelProductGlobalServicesOps {
+     void *ctx;
+     bool (*owns_epoch)(void*,uint64_t);
+@@ -77,6 +79,8 @@
+     MarvelProductLocalServices *local;
+     struct MarvelProductBootOverlays *overlays;
+     struct MarvelProductAchievementOwner *achievements;
++    struct MarvelStage01ProductChallengeOwner *stage_challenges;
++    struct MarvelProductStageDataRuntime *stage_data_runtime;
+     struct MarvelProductSourceSingletons *source_singletons;
+     struct MarvelProductAttackLoadOwner *attack_load;
+     struct MarvelProductDebugOwner *debug;
+@@ -130,4 +134,7 @@
+ bool marvel_product_global_services_resource_current(void*,MarvelProductResourceStep);
+ bool marvel_product_global_services_bind_debug_font(MarvelProductGlobalServices*,const MarvelFrontendFontManifestSpec*);
+ bool marvel_product_global_services_save_complete(MarvelProductGlobalServices*);
++/* Actual original StageList.Setup source owner, including only the
++   mandatory retained GameStageData child Init/Setup lifecycle. */
++bool marvel_product_global_services_bind_stage_data_runtime(MarvelProductGlobalServices*,struct MarvelStage01ProductChallengeOwner*,struct MarvelProductStageDataRuntime*);
+ #endif
+--- a/experiments/marvel/marvel_stage01_product_global_services.c
++++ b/experiments/marvel/marvel_stage01_product_global_services.c
+@@ -1,4 +1,5 @@
+ #include "marvel_stage01_product_global_services.h"
++#include "marvel_product_stage_data_runtime.h"
+ #include "marvel_product_player_save_registry.h"
+ #include "marvel_product_boot_overlays.h"
+ #include "marvel_product_debug_owner.h"
+@@ -172,7 +173,8 @@
+     case MARVEL_GLOBAL_LOC_INIT:return marvel_product_frontend_loc_owns(s->frontend,receipt);
+     case MARVEL_GLOBAL_FONTS:return marvel_product_frontend_fonts_owns(s->frontend,receipt);
+     case MARVEL_GLOBAL_PRELOAD_START:return marvel_source_preload_owns_start(s->preload,receipt);
+-    case MARVEL_GLOBAL_STAGE_LIST:return s->data->stage_loaded&&s->data->stage_catalog.live&&receipt==s->data->stage_catalog.generation;
++    case MARVEL_GLOBAL_STAGE_LIST:return s->data->stage_loaded&&s->data->stage_catalog.live&&receipt==s->data->stage_catalog.generation&&
++        (!s->stage_data_runtime?(!s->stage_challenges):marvel_product_stage_data_runtime_owns_loaded(s->stage_data_runtime));
+     case MARVEL_GLOBAL_ATTACK_LIST:if(s->attack_load)return marvel_product_attack_load_owns(s->attack_load,receipt);break;
+     case MARVEL_GLOBAL_CHARACTER_MANAGER:return s->data->characters_loaded&&s->character_singleton&&
+         (s->source_singletons?marvel_product_source_character_owns_init(s->source_singletons,s->character_singleton,s->character_init):s->ops->owns_character_init(s->ops->ctx,s->character_singleton,s->character_init));
+@@ -216,6 +218,11 @@
+         if(!marvel_product_global_services_identity_begin(s))return fail(s);
+         ok=marvel_stage01_product_global_stage_list(s->data);
+         if(!marvel_product_global_services_identity_end(s))ok=false;
++        /* Actual source StageList.Load -> Setup under same global owner.
++           Real source child ctor visits and original reverse debug/forward
++           Init/forward Setup occur before this source step completes. */
++        if(ok&&s->stage_data_runtime)ok=s->stage_challenges&&marvel_stage01_product_challenges_capture(s->stage_challenges)&&
++            marvel_product_stage_data_runtime_load_setup(s->stage_data_runtime);
+         if(ok)actual=s->data->stage_catalog.generation;break;
+     case MARVEL_GLOBAL_ATTACK_LIST:
+         ok=s->attack_load?marvel_product_attack_load_visit(s->attack_load,&actual):s->ops->visit_external(s->ops->ctx,v,&actual);break;
+@@ -331,3 +338,12 @@
+  !m||m->initialized||m->failed||!o||!read)return false;
+  s->debug=d;s->animation_message=m;s->animation_message_ops=o;s->read_actual_animation_message_singleton=read;return true;
+ }
++
++bool marvel_product_global_services_bind_stage_data_runtime(MarvelProductGlobalServices*s,MarvelStage01ProductChallengeOwner*q,MarvelProductStageDataRuntime*r)
++{
++ if(!s||!s->prepared||!s->constructed||s->failed||s->step_live||s->stage_challenges||s->stage_data_runtime||
++    s->data->stage_loaded||s->receipt[MARVEL_GLOBAL_STAGE_LIST]||!q||!q->prepared||q->captured||q->failed||
++    q->globals!=s||q->generation!=s->generation||!r||!r->prepared||r->failed||r->first_complete||r->count||
++    r->globals!=s||r->children!=q)return false;
++ s->stage_challenges=q;s->stage_data_runtime=r;return true;
++}

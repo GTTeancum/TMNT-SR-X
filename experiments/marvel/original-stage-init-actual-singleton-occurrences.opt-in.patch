@@ -1,0 +1,59 @@
+--- a/experiments/marvel/marvel_stage01_product_stage_challenges.h
++++ b/experiments/marvel/marvel_stage01_product_stage_challenges.h
+@@ -50,6 +50,9 @@
+  size_t count,capacity;
+  uint64_t generation,stage_generation;
+  unsigned stage_load_visits,reset_stage_visits,data_init_visits,data_setup_visits;
++ const MarvelStage01ProductChallenge*data_init_child;
++ uint64_t data_init_visit;
++ unsigned data_init_getter; /* 1 actual PlayerManager getter,2 actual GameInfo getter */
+  bool prepared,captured,failed;
+ } MarvelStage01ProductChallengeOwner;
+ bool marvel_stage01_product_challenges_prepare(MarvelStage01ProductChallengeOwner*,MarvelProductGlobalServices*,const MarvelStage01ProductChallengeOps*);
+@@ -58,4 +61,5 @@
+ bool marvel_stage01_product_challenges_reset_stage(MarvelStage01ProductChallengeOwner*,const MarvelStage01ProductStageContextOwner*);
+ bool marvel_stage01_product_challenges_data_init(MarvelStage01ProductChallengeOwner*,const MarvelStageDataObject*,uint64_t visit,bool initial_stage_list);
+ bool marvel_stage01_product_challenges_data_setup(MarvelStage01ProductChallengeOwner*,const MarvelStageDataObject*,uint64_t visit);
++bool marvel_stage01_product_challenges_owns_data_init_getter(const MarvelStage01ProductChallengeOwner*,unsigned getter);
+ #endif
+--- a/experiments/marvel/marvel_stage01_product_stage_challenges.c
++++ b/experiments/marvel/marvel_stage01_product_stage_challenges.c
+@@ -145,12 +145,17 @@
+        is a non-creating read. Prior Completed is retained if no match. */
+     r->challenge_id=(uint32_t)n;
+     const MarvelSourceSaveGame*save=NULL;
+-    if(!o->source->read_actual_local_host_save(o->source->ctx,m,&save))return fail(o);
++    o->data_init_child=r;o->data_init_visit=visit;o->data_init_getter=1;
++    bool actual=o->source->read_actual_local_host_save(o->source->ctx,m,&save);
++    o->data_init_getter=0;
++    if(!actual){o->data_init_child=NULL;o->data_init_visit=0;return fail(o);}
+     if(save){
+        const MarvelStageDataObject*current=NULL;
+-       if(!o->source->owns_actual_host_save(o->source->ctx,m,save)||save->stages!=o->catalog||
+-          !o->source->read_actual_current_stage_data(o->source->ctx,&current)||current!=o->globals->data->current_stage)return fail(o);
++       if(!o->source->owns_actual_host_save(o->source->ctx,m,save)){o->data_init_child=NULL;o->data_init_visit=0;return fail(o);}
++       o->data_init_getter=2;actual=o->source->read_actual_current_stage_data(o->source->ctx,&current);o->data_init_getter=0;
++       if(!actual||current!=o->globals->data->current_stage){o->data_init_child=NULL;o->data_init_visit=0;return fail(o);}
+        if(current){
++          if(save->stages!=o->catalog){o->data_init_child=NULL;o->data_init_visit=0;return fail(o);}
+           bool completed=false;
+           if(!o->source->check_existing_save_completion(o->source->ctx,save,current,visit,r->source.id,&completed))return fail(o);
+           ++r->init_save_check_visits;
+@@ -158,6 +163,7 @@
+              if(!o->source->unlock_actual_cube_reward(o->source->ctx,save,r->source.cosmic_cube_reward))return fail(o);}
+        }
+     }
++    o->data_init_child=NULL;o->data_init_visit=0;
+     r->failed=false;++r->init_visits;++n;
+  }
+  if(n!=d->occurrence.row.challenge_count||o->data_init_visits==UINT_MAX)return fail(o);
+@@ -178,3 +184,9 @@
+  if(n!=d->occurrence.row.challenge_count||o->data_setup_visits==UINT_MAX)return fail(o);
+  ++o->data_setup_visits;return true;
+ }
++
++bool marvel_stage01_product_challenges_owns_data_init_getter(const MarvelStage01ProductChallengeOwner*o,unsigned k)
++{
++ return live(o)&&o->captured&&o->data_init_child&&o->data_init_visit&&
++    (k==1||k==2)&&o->data_init_getter==k&&o->data_init_child>=o->rows&&o->data_init_child<o->rows+o->count;
++}

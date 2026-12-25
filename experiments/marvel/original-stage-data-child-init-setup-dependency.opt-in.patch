@@ -1,0 +1,101 @@
+--- a/experiments/marvel/marvel_stage01_product_stage_challenges.h
++++ b/experiments/marvel/marvel_stage01_product_stage_challenges.h
+@@ -13,7 +13,8 @@
+  uint64_t allocation;
+  size_t ordinal,tracked_count;
+  int32_t count,remaining,last_damage,last_special;
+- unsigned reset_visits,save_check_visits;
++ unsigned reset_visits,save_check_visits,init_visits,init_save_check_visits;
++ uint32_t challenge_id; /* original Init writes source ordinal */
+  bool completed,failed,went_desired_path;
+ } MarvelStage01ProductChallenge;
+ typedef struct MarvelStage01ProductChallengeOps {
+@@ -33,6 +34,13 @@
+  /* Reached source ChallengeInfo.UnlockCosmicCube only on actual prior
+     save completion; no new completion flag or save write is synthesized. */
+  bool(*unlock_actual_cube_reward)(void*,const MarvelSourceSaveGame*,MarvelCookedBytes);
++ /* Only original GameStageData.Init/Setup startup dependency, distinct
++    from actual later OnBeforeResetStage. Init checks existing progress
++    (never creates one), ResetChallenges is genuine source Setup. */
++ bool(*owns_actual_data_init)(void*,const MarvelStageDataObject*,uint64_t,bool initial_stage_list);
++ bool(*owns_actual_data_setup)(void*,const MarvelStageDataObject*,uint64_t);
++ bool(*read_actual_current_stage_data)(void*,const MarvelStageDataObject**);
++ bool(*check_existing_save_completion)(void*,const MarvelSourceSaveGame*,const MarvelStageDataObject*,uint64_t,MarvelCookedGuid,bool*);
+ } MarvelStage01ProductChallengeOps;
+ typedef struct MarvelStage01ProductChallengeOwner {
+  const MarvelStage01ProductChallengeOps *source;
+@@ -41,11 +49,13 @@
+  MarvelStage01ProductChallenge*rows;
+  size_t count,capacity;
+  uint64_t generation,stage_generation;
+- unsigned stage_load_visits,reset_stage_visits;
++ unsigned stage_load_visits,reset_stage_visits,data_init_visits,data_setup_visits;
+  bool prepared,captured,failed;
+ } MarvelStage01ProductChallengeOwner;
+ bool marvel_stage01_product_challenges_prepare(MarvelStage01ProductChallengeOwner*,MarvelProductGlobalServices*,const MarvelStage01ProductChallengeOps*);
+ bool marvel_stage01_product_challenges_capture(MarvelStage01ProductChallengeOwner*);
+ bool marvel_stage01_product_challenges_owns(const MarvelStage01ProductChallengeOwner*);
+ bool marvel_stage01_product_challenges_reset_stage(MarvelStage01ProductChallengeOwner*,const MarvelStage01ProductStageContextOwner*);
++bool marvel_stage01_product_challenges_data_init(MarvelStage01ProductChallengeOwner*,const MarvelStageDataObject*,uint64_t visit,bool initial_stage_list);
++bool marvel_stage01_product_challenges_data_setup(MarvelStage01ProductChallengeOwner*,const MarvelStageDataObject*,uint64_t visit);
+ #endif
+--- a/experiments/marvel/marvel_stage01_product_stage_challenges.c
++++ b/experiments/marvel/marvel_stage01_product_stage_challenges.c
+@@ -124,3 +124,57 @@
+  }
+  ++o->reset_stage_visits;return true;
+ }
++
++/* These are required source StageList.Setup and later StageData.Init
++ * lifecycle leaves only. No extra achievement/challenge gameplay. */
++bool marvel_stage01_product_challenges_data_init(MarvelStage01ProductChallengeOwner*o,const MarvelStageDataObject*d,uint64_t visit,bool initial)
++{
++ if(!marvel_stage01_product_challenges_owns(o)||!d||!d->occurrence.row.game_stage||!visit||
++    !o->source->owns_actual_data_init||!o->source->owns_actual_data_init(o->source->ctx,d,visit,initial)||
++    !o->source->read_actual_current_stage_data||!o->source->check_existing_save_completion||
++    (initial?!marvel_product_global_services_step_current(o->globals,MARVEL_GLOBAL_STAGE_LIST):
++      (o->globals->data->current_stage!=d||!o->globals->data->story)))return fail(o);
++ const MarvelSourcePlayerManager*m=&o->globals->data->players;
++ if(!o->globals->data->players_constructed||m->class_empty_only||m->failed)return fail(o);
++ size_t n=0;
++ for(size_t i=0;i<o->count;++i){
++    MarvelStage01ProductChallenge*r=o->rows+i;if(r->stage!=d)continue;
++    if(r->ordinal!=n||n>UINT32_MAX||r->init_visits!=(initial?0u:1u))return fail(o);
++    /* Original ChallengeInfo.Init #539: ChallengeID ordinal, actual
++       LocalHostPlayer?.Save and CurrentStageData; GetStageProgressInfo
++       is a non-creating read. Prior Completed is retained if no match. */
++    r->challenge_id=(uint32_t)n;
++    const MarvelSourceSaveGame*save=NULL;
++    if(!o->source->read_actual_local_host_save(o->source->ctx,m,&save))return fail(o);
++    if(save){
++       const MarvelStageDataObject*current=NULL;
++       if(!o->source->owns_actual_host_save(o->source->ctx,m,save)||save->stages!=o->catalog||
++          !o->source->read_actual_current_stage_data(o->source->ctx,&current)||current!=o->globals->data->current_stage)return fail(o);
++       if(current){
++          bool completed=false;
++          if(!o->source->check_existing_save_completion(o->source->ctx,save,current,visit,r->source.id,&completed))return fail(o);
++          ++r->init_save_check_visits;
++          if(completed){r->completed=true;
++             if(!o->source->unlock_actual_cube_reward(o->source->ctx,save,r->source.cosmic_cube_reward))return fail(o);}
++       }
++    }
++    r->failed=false;++r->init_visits;++n;
++ }
++ if(n!=d->occurrence.row.challenge_count||o->data_init_visits==UINT_MAX)return fail(o);
++ ++o->data_init_visits;return true;
++}
++bool marvel_stage01_product_challenges_data_setup(MarvelStage01ProductChallengeOwner*o,const MarvelStageDataObject*d,uint64_t visit)
++{
++ if(!marvel_stage01_product_challenges_owns(o)||!d||!d->occurrence.row.game_stage||!visit||
++    !marvel_product_global_services_step_current(o->globals,MARVEL_GLOBAL_STAGE_LIST)||
++    !o->source->owns_actual_data_setup||!o->source->owns_actual_data_setup(o->source->ctx,d,visit))return fail(o);
++ size_t n=0;
++ for(size_t i=0;i<o->count;++i){MarvelStage01ProductChallenge*r=o->rows+i;
++    if(r->stage!=d)continue;
++    /* Original GameStageData.Setup #624 reaches ResetChallenges only
++       after StageList's complete forward Init pass. */
++    if(r->ordinal!=n||r->init_visits!=1||r->reset_visits||!reset(r))return fail(o);++n;
++ }
++ if(n!=d->occurrence.row.challenge_count||o->data_setup_visits==UINT_MAX)return fail(o);
++ ++o->data_setup_visits;return true;
++}
