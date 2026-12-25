@@ -1,0 +1,95 @@
+--- a/experiments/marvel/marvel_original_audio_init_owner.h
++++ b/experiments/marvel/marvel_original_audio_init_owner.h
+@@ -72,6 +72,7 @@
+      * individual native logical source instances, not whole-catalog
+      * presence, and keep the shared physical endpoint distinct. */
+     atomic_uint published_events,published_sfx,published_music,endpoint_ready,source_initialized,manager_ready,failed_ready,game_active;
++    atomic_uint diagnostic_phase; /* read-only actual worker reached boundary; no source readiness semantics */
+     bool prepared,initializing,initialized,failed;
+ };
+ /* Source AudioManagerBase ctor. Caller allocates stable actual native
+--- a/experiments/marvel/marvel_original_audio_init_owner.c
++++ b/experiments/marvel/marvel_original_audio_init_owner.c
+@@ -27,7 +27,7 @@
+     o->instances=instances;o->capacity=capacity;
+     o->volumes=(MarvelOriginalAudioVolumes){1,music,sound,voice,true};
+     atomic_init(&o->published_events,0);atomic_init(&o->published_sfx,0);atomic_init(&o->published_music,0);
+-    atomic_init(&o->endpoint_ready,0);atomic_init(&o->source_initialized,0);atomic_init(&o->manager_ready,0);atomic_init(&o->failed_ready,0);atomic_init(&o->game_active,1);o->prepared=true;
++    atomic_init(&o->endpoint_ready,0);atomic_init(&o->source_initialized,0);atomic_init(&o->manager_ready,0);atomic_init(&o->failed_ready,0);atomic_init(&o->game_active,1);atomic_init(&o->diagnostic_phase,0);o->prepared=true;
+     return storage(o)||fail(o);
+ }
+ static bool create(MarvelOriginalAudioInitOwner*o,size_t j,unsigned bank)
+@@ -111,31 +111,45 @@
+     if(!source(o)||!o->ops->owns_actual_init_visit(o->ops->ctx,o)||o->initializing)return false;
+     if(o->initialized)return marvel_original_audio_init_owns(o);
+     o->initializing=true;
++    atomic_store_explicit(&o->diagnostic_phase,1,memory_order_release);
+     if(!o->ops->prepare_actual_endpoint(o->ops->ctx,o,o->frontend)||!endpoint(o))return fail(o);
+     atomic_store_explicit(&o->endpoint_ready,1,memory_order_release);
++    atomic_store_explicit(&o->diagnostic_phase,2,memory_order_release);
+     const size_t ends[3]={8,54,MARVEL_ORIGINAL_PUBLIC_EVENTS};
+     for(unsigned bank=0;bank<3;bank++){
++        atomic_store_explicit(&o->diagnostic_phase,10u+bank,memory_order_release);
+         while(o->created<ends[bank])if(!create(o,o->created,bank))return fail(o);
+         o->bank_visits++;
+     }
++    atomic_store_explicit(&o->diagnostic_phase,20,memory_order_release);
+     for(size_t j=0;j<o->descriptions->parameter_count;j++){
+         MarvelOriginalAudioSourceParameter p;if(!marvel_original_audio_description_source_parameter(o->descriptions,j,&p))return fail(o);
+         if(!(p.bank_mask&1)||!(p.source_flags&1))continue;
+         if(o->global_count>=8)return fail(o);
+         o->globals[o->global_count++]=(MarvelOriginalAudioSourceGlobal){p,p.default_value};
+     }
+-    if(o->global_count!=8||(o->ops->load_actual_sound_settings&&!o->ops->load_actual_sound_settings(o->ops->ctx,o,o->descriptions->identities->catalog->source_sound_settings))||!settings(o)||o->created!=2790||o->sfx!=2746||o->music!=44||o->callbacks!=2746||o->parameter_rows!=180)return fail(o);
++    if(o->global_count!=8)return fail(o);
++    atomic_store_explicit(&o->diagnostic_phase,21,memory_order_release);
++    if(o->ops->load_actual_sound_settings&&!o->ops->load_actual_sound_settings(o->ops->ctx,o,o->descriptions->identities->catalog->source_sound_settings))return fail(o);
++    atomic_store_explicit(&o->diagnostic_phase,22,memory_order_release);
++    if(!settings(o)||o->created!=2790||o->sfx!=2746||o->music!=44||o->callbacks!=2746||o->parameter_rows!=180)return fail(o);
+     /* Original InternalInitialize publishes initialized before calls
+      * UpdateMasterVolume, UpdateMusicVolume, UpdateSFXVolume, UpdateVO.
+      * Original source concurrent lower-level music can already be current
+      * if its category row was published. Native product queries that same
+      * logical song under its actual shared endpoint/source lock. */
+     o->initialized=true;atomic_store_explicit(&o->source_initialized,1,memory_order_release);
+-    if(!global_write(o,KEY("Vol_Master"),o->volumes.master,true)||
+-       (o->ops->update_actual_initial_music_volume?!o->ops->update_actual_initial_music_volume(o->ops->ctx,o):o->frontend->current_music!=NULL)||
+-       !global_write(o,KEY("Vol_SFX"),o->volumes.sfx,true)||!global_write(o,KEY("Vol_VO"),o->volumes.vo,true))return fail(o);
++    atomic_store_explicit(&o->diagnostic_phase,23,memory_order_release);
++    if(!global_write(o,KEY("Vol_Master"),o->volumes.master,true))return fail(o);
++    atomic_store_explicit(&o->diagnostic_phase,24,memory_order_release);
++    if(o->ops->update_actual_initial_music_volume?!o->ops->update_actual_initial_music_volume(o->ops->ctx,o):o->frontend->current_music!=NULL)return fail(o);
++    atomic_store_explicit(&o->diagnostic_phase,25,memory_order_release);
++    if(!global_write(o,KEY("Vol_SFX"),o->volumes.sfx,true))return fail(o);
++    atomic_store_explicit(&o->diagnostic_phase,26,memory_order_release);
++    if(!global_write(o,KEY("Vol_VO"),o->volumes.vo,true))return fail(o);
+     o->initializing=false;atomic_store_explicit(&o->manager_ready,1,memory_order_release);
+-    return marvel_original_audio_init_owns(o)||fail(o);
++    if(!marvel_original_audio_init_owns(o))return fail(o);
++    atomic_store_explicit(&o->diagnostic_phase,100,memory_order_release);return true;
+ }
+ bool marvel_original_audio_init_owns(void*u)
+ {
+--- a/experiments/marvel/marvel_original_product_audio_app_root.h
++++ b/experiments/marvel/marvel_original_product_audio_app_root.h
+@@ -47,7 +47,7 @@
+  const MarvelProductGlobalServices*,const MarvelStage01NativeBootRuntimeConfig*,MarvelStage01NativeBootRuntimeConfig*);
+ typedef struct MarvelOriginalProductAudioBootReceipt {
+     uint64_t source_class,manager,worker,worker_completion;
+-    uint32_t published_source_events,outer_source_updates;
++    uint32_t published_source_events,outer_source_updates,worker_audio_phase;
+     bool endpoint_ready,source_initialized,worker_finished,worker_source_complete,physical_endpoint,failed;
+ } MarvelOriginalProductAudioBootReceipt;
+ /* Snapshot actual source state from normal root only, never a source
+--- a/experiments/marvel/marvel_original_product_audio_app_root.c
++++ b/experiments/marvel/marvel_original_product_audio_app_root.c
+@@ -155,7 +155,8 @@
+     const MarvelSourcePreloadWorker*w=r->audio->preload.workers->workers+MARVEL_PRELOAD_AUDIO;
+     MarvelOriginalProductAudioBootReceipt x={.source_class=r->class_identity,.manager=r->audio->identity,
+        .published_source_events=atomic_load_explicit(&m->published_events,memory_order_acquire),
+-       .outer_source_updates=(uint32_t)r->audio->outer.studio_updates};
++       .outer_source_updates=(uint32_t)r->audio->outer.studio_updates,
++       .worker_audio_phase=atomic_load_explicit(&m->diagnostic_phase,memory_order_acquire)};
+     x.source_initialized=atomic_load_explicit(&m->source_initialized,memory_order_acquire)!=0;
+     x.endpoint_ready=atomic_load_explicit(&m->endpoint_ready,memory_order_acquire)!=0;
+     x.failed=atomic_load_explicit(&m->failed_ready,memory_order_acquire)!=0||SDL_AtomicGet((SDL_atomic_t*)&w->failed);

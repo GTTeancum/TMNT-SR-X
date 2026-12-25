@@ -224,12 +224,14 @@ static bool reached_regen_resource(void*u,const MarvelAttackFXRuntime*fx,const v
 {
  MarvelProductHeroPreloadSession*s=u;const MarvelStage01BodyInput*d=descriptor;
  bool disabled=false;MarvelProductEngineFlags flags={0};
- if(!worker(s)||!s->catalog_only||!s->body_owners_ready||fx!=s->common->common.fx||!d||!d->decoded||
-    !eq(key,d->regen_fx)||!eq(key,bytes("FX\\HealthRegen"))||!s->pools.preload_source_scope||
-    !s->pools.preload_source_scope->entered||s->pools.preload_source_scope->global_restored||
-    !marvel_stage01_product_common_read_disable_invalidation(s->common,&disabled)||!disabled||
-    !worker_flags(s,&flags)||!flags.use_global_content||s->setup.pools>=15)return false;
+ if(!worker(s)){trace_normal(s,33,s?s->setup.pools:0,81);return false;}
+ if(!s->catalog_only||!s->body_owners_ready||fx!=s->common->common.fx||!d||!d->decoded){trace_normal(s,33,s->setup.pools,82);return false;}
+ if(!eq(key,d->regen_fx)||!eq(key,bytes("FX\\HealthRegen"))){trace_normal(s,33,s->setup.pools,83);return false;}
+ if(!s->pools.preload_source_scope||!s->pools.preload_source_scope->entered||s->pools.preload_source_scope->global_restored){trace_normal(s,33,s->setup.pools,84);return false;}
+ if(!marvel_stage01_product_common_read_disable_invalidation(s->common,&disabled)||!disabled){trace_normal(s,33,s->setup.pools,85);return false;}
+ if(!worker_flags(s,&flags)||!flags.use_global_content||s->setup.pools>=15){trace_normal(s,33,s->setup.pools,86);return false;}
  const MarvelStage01CharacterInfo*c=s->setup.rows[s->setup.pools].character;
+ trace_normal(s,33,s->setup.pools,87);
  return c&&c->character_info==d->source.character_info&&
     owns_template(s,c->character_info,d->source.template_id,d->source.actor_template_key,d->source.payload,d->source.content_owner);
 }

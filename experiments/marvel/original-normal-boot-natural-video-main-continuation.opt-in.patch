@@ -1,0 +1,102 @@
+--- a/experiments/marvel/marvel_product_native_context_main.c
++++ b/experiments/marvel/marvel_product_native_context_main.c
+@@ -510,11 +510,73 @@
+  marvel_smoke_record[3]=24;
+  if(!marvel_product_paris_runtime_prepare_outer(&a->paris_runtime)||!marvel_product_paris_runtime_resume_startinit(&a->paris_runtime))return false;
+  marvel_smoke_record[3]=25;
+- /* Actual normal outer native clock source. Stop at first genuine source Logo draw after actual loader completion and real source Fader fade-in. No input injection. */
+- const uint32_t start=SDL_GetTicks();while((uint32_t)(SDL_GetTicks()-start)<240000){
++ /* Actual normal outer native clock source. The continuation is the same
++  * running source app/worker/context/clock, not a separate Logo or Video
++  * fixture. No input injection, no synthetic EOF or altered fade. */
++#ifdef TMNX_MARVEL_NORMAL_BOOT_CONTINUE_VIDEO
++ const uint32_t budget=480000;
++ uint32_t expected_video_frames=0;
++ uint64_t expected_video_pcm=0;
++#else
++ const uint32_t budget=240000;
++#endif
++ const uint32_t start=SDL_GetTicks();while((uint32_t)(SDL_GetTicks()-start)<budget){
+   a->native_game_active=aptMainLoop();if(!a->native_game_active||!marvel_product_paris_runtime_step(&a->paris_runtime))return false;
+   MarvelStage01NativeLogoVisual*v=a->boot.session.logo_visual;uint64_t completed=0;uint32_t hash=0,pixels=0;
+-  if(a->boot.manager.current_kind==MARVEL_BOOT_LOGO&&a->boot.manager.current&&!a->boot.manager.worker&&!a->boot.manager.request_pending&&a->boot.session.logo.live&&v&&v->draws>0&&gContextFade.state==FADER_FADED_IN&&marvel_product_paris_runtime_read_completed(&a->paris_runtime,a->boot.manager.current,&completed,&hash,&pixels)&&completed&&pixels&&a->outer.actual_draws){marvel_smoke_record[3]=26;return true;}
++  if(a->boot.manager.current_kind==MARVEL_BOOT_LOGO&&a->boot.manager.current&&!a->boot.manager.worker&&!a->boot.manager.request_pending&&a->boot.session.logo.live&&v&&v->draws>0&&gContextFade.state==FADER_FADED_IN&&marvel_product_paris_runtime_read_completed(&a->paris_runtime,a->boot.manager.current,&completed,&hash,&pixels)&&completed&&pixels&&a->outer.actual_draws){
++#ifdef TMNX_MARVEL_NORMAL_BOOT_CONTINUE_VIDEO
++   if(!marvel_smoke_record[472]){
++    marvel_smoke_record[472]=1;marvel_smoke_record[473]=(uint32_t)completed;marvel_smoke_record[474]=hash;marvel_smoke_record[475]=pixels;
++    marvel_smoke_record[476]=(uint32_t)a->boot.session.logo.logo;marvel_smoke_record[477]=v->draws;
++    marvel_smoke_record[3]=26;
++   }
++#else
++   marvel_smoke_record[3]=26;return true;
++#endif
++  }
++#ifdef TMNX_MARVEL_NORMAL_BOOT_CONTINUE_VIDEO
++  /* The native decoder owns all frame and original PCM counters. Read them
++   * only outside the actual loading worker, from the same live context.
++   * A frame upload is not a completed source renderer frame. */
++  MarvelStage01NativeBootSession*s=&a->boot.session;
++  if(!a->boot.manager.worker&&a->boot.manager.current_kind==MARVEL_BOOT_VIDEO&&
++     a->boot.manager.current==s->video_context&&s->video.prepared&&s->video.source&&
++     s->video.source==s->video_source&&s->video.source->verified&&s->video.source->proof){
++   const MarvelStage01OriginalVideoProof*p=s->video.source->proof;
++   expected_video_frames=p->frame_count;expected_video_pcm=p->audio.frames;
++   marvel_smoke_record[478]=expected_video_frames;marvel_smoke_record[479]=(uint32_t)expected_video_pcm;
++   marvel_smoke_record[480]=(uint32_t)(expected_video_pcm>>32);
++   if(!marvel_smoke_record[481]&&s->video.render_visits&&s->video.frames_uploaded&&s->video.clock.output_frames&&
++      marvel_product_paris_runtime_read_completed(&a->paris_runtime,s->video_context,&completed,&hash,&pixels)&&completed&&pixels){
++    marvel_smoke_record[481]=1;marvel_smoke_record[482]=(uint32_t)completed;marvel_smoke_record[483]=hash;
++    marvel_smoke_record[484]=pixels;marvel_smoke_record[3]=27;
++   }
++  }
++  /* A genuine fixed-step outer update may already have entered the next
++   * loader before the main thread can sample DONE. The decoder's original
++   * counters survive disposal, so authenticate completion on either side
++   * of the worker, but never read its mutable state while it is running. */
++  if(!a->boot.manager.worker&&expected_video_frames&&expected_video_pcm&&
++     !marvel_smoke_record[485]&&s->video.natural_end&&s->opening.phase==MARVEL_VIDEO_DONE&&
++      s->opening.transition_requested&&s->video.source_stop_visits&&s->video.file_verified&&
++      s->video.frames_read==expected_video_frames&&s->video.clock.natural_end&&!s->video.clock.native_playing&&
++      s->video.clock.output_frames==expected_video_pcm&&s->video.clock.completed_source_frames==expected_video_pcm){
++   marvel_smoke_record[485]=1;marvel_smoke_record[3]=28;
++  }
++  /* Main must be the actual boot-registered original MainMenu in title
++   * state with its real source lifecycle, after natural Video retirement.
++   * No fabricated title input, legal consent or new standalone render. */
++  if(marvel_smoke_record[472]&&marvel_smoke_record[481]&&marvel_smoke_record[485]&&
++     !a->boot.manager.worker&&!a->boot.manager.request_pending&&s->video_retired&&s->main_entered&&
++     a->boot.manager.current_kind==MARVEL_BOOT_MAIN&&a->boot.manager.current==a->main_boot.context&&
++     a->boot.registry.current&&a->boot.registry.current->actual_source_object==&a->main_boot&&
++     a->main_boot.entered&&a->main_boot.faded&&!a->main_boot.failed&&
++     a->main_flow.main_state==MARVEL_MAIN_TITLE&&!a->main_flow.failed&&gContextFade.state==FADER_FADED_IN&&
++     marvel_product_paris_runtime_read_completed(&a->paris_runtime,a->main_boot.context,&completed,&hash,&pixels)&&completed&&pixels){
++   marvel_smoke_record[486]=1;marvel_smoke_record[487]=(uint32_t)completed;marvel_smoke_record[488]=hash;
++   marvel_smoke_record[489]=pixels;marvel_smoke_record[3]=29;return true;
++  }
++#endif
+   Sleep(12);
+  }
+  return false;
+@@ -601,6 +663,22 @@
+  marvel_smoke_record[410]=SDL_AtomicGet((SDL_atomic_t*)&a->boot.source_loader_progress);
+  const char*why=atomic_load_explicit(&a->preload.first_fault,memory_order_acquire);
+  if(why==a->preload.first_fault_text){marvel_smoke_record[411]=1;for(unsigned i=0;i<32;++i)memcpy((void*)&marvel_smoke_record[412+i],a->preload.first_fault_text+4*i,4);}
++#ifdef TMNX_MARVEL_NORMAL_BOOT_CONTINUE_VIDEO
++ if(a->boot.manager.worker)marvel_smoke_record[510]=1; /* no read of mutable loader-owned subtype */
++ else {
++ const MarvelStage01NativeOpeningVideo*video=&a->boot.session.video;
++ marvel_smoke_record[490]=video->frames_read;marvel_smoke_record[491]=video->frames_uploaded;
++ marvel_smoke_record[492]=video->render_visits;marvel_smoke_record[493]=video->source_stop_visits;
++ marvel_smoke_record[494]=video->file_verified;marvel_smoke_record[495]=video->natural_end;
++ marvel_smoke_record[496]=(uint32_t)video->clock.output_frames;marvel_smoke_record[497]=(uint32_t)(video->clock.output_frames>>32);
++ marvel_smoke_record[498]=(uint32_t)video->clock.completed_source_frames;marvel_smoke_record[499]=(uint32_t)(video->clock.completed_source_frames>>32);
++ marvel_smoke_record[500]=a->boot.session.logo_retired;marvel_smoke_record[501]=a->boot.session.video_retired;
++ marvel_smoke_record[502]=a->boot.session.main_entered;marvel_smoke_record[503]=a->main_boot.entered;
++ marvel_smoke_record[504]=a->main_boot.faded;marvel_smoke_record[505]=a->main_flow.main_state;
++ marvel_smoke_record[506]=a->main_boot.failed;marvel_smoke_record[507]=a->boot.session.failed;
++ marvel_smoke_record[508]=video->failed;marvel_smoke_record[509]=a->boot.session.opening.failed;
++ }
++#endif
+  MarvelOriginalProductAudioBootReceipt au={0};if(marvel_original_product_audio_app_root_boot_receipt((void*)&a->audio_root,&au)){marvel_smoke_record[444]=1;marvel_smoke_record[445]=au.published_source_events;marvel_smoke_record[446]=au.outer_source_updates;marvel_smoke_record[447]=au.endpoint_ready;marvel_smoke_record[448]=au.source_initialized;marvel_smoke_record[449]=au.worker_finished;marvel_smoke_record[450]=au.worker_source_complete;marvel_smoke_record[451]=au.physical_endpoint;marvel_smoke_record[452]=au.failed;}
+  if(a->boot.global.initialized&&a->app.preloaded_players_bound){MarvelProductNativePreloadReceipt pr={0};if(marvel_product_native_preload_read_initial_receipt((void*)&a->preload,&pr)){marvel_smoke_record[453]=1;marvel_smoke_record[454]=pr.preload_bits;marvel_smoke_record[455]=pr.source_pools;marvel_smoke_record[456]=pr.ordinary_pools;marvel_smoke_record[457]=pr.ordinary_bodies;marvel_smoke_record[458]=pr.hit_pools;marvel_smoke_record[459]=pr.hit_bodies;marvel_smoke_record[460]=pr.fallen_bodies;marvel_smoke_record[461]=pr.hero_bodies;marvel_smoke_record[462]=pr.hero_classes;marvel_smoke_record[463]=pr.hero_states;marvel_smoke_record[464]=pr.rocket_bodies;marvel_smoke_record[465]=pr.attack_init_pool_visits;marvel_smoke_record[466]=pr.attack_setup_rows;marvel_smoke_record[467]=pr.attack_setup_steps;marvel_smoke_record[468]=pr.attack_setup_pool_visits;marvel_smoke_record[469]=pr.initial_participants;marvel_smoke_record[470]=pr.actual_player_manager_bound;marvel_smoke_record[471]=pr.complete;}}
+ 

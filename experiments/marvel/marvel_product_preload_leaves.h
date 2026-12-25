@@ -1,5 +1,6 @@
 #ifndef MARVEL_PRODUCT_PRELOAD_LEAVES_H
 #define MARVEL_PRODUCT_PRELOAD_LEAVES_H
+#include <stdatomic.h>
 #include "marvel_stage01_source_preload_worker.h"
 #include "marvel_product_source_reflection_cache.h"
 #include "marvel_product_character_setup.h"
@@ -28,9 +29,16 @@ typedef struct MarvelProductPreloadLeavesOps {
  bool (*begin_add_scope)(void*,const MarvelGameInfoPreloadVisit*);
  bool (*end_add_scope)(void*,const MarvelGameInfoPreloadVisit*);
  bool (*read_singleton)(void*,MarvelOriginalPreloadRole,bool*);
+ /* Source worker Setup(false), not original global Load.Init. */
+ bool (*attack_setup)(void*,uint64_t*);
+ bool (*owns_attack_setup)(void*,uint64_t);
  /* Actual source CharacterManager.Setup owns complete global singleton
   * before creating its actual source palette/body class owner. */
  bool (*prepare_character_setup)(void*,MarvelProductCharacterSetup*);
+ /* Concrete actual 60 source body receipt, after Setup.run exactly once.
+  * Both callbacks supplied together by actual product HeroPreloadSession. */
+ bool (*complete_character_setup)(void*,MarvelProductCharacterSetup*,uint64_t*);
+ bool (*owns_character_setup_completion)(void*,const MarvelProductCharacterSetup*,uint64_t);
 } MarvelProductPreloadLeavesOps;
 typedef struct MarvelProductPreloadLeaves {
  const MarvelProductPreloadLeavesOps *ops;
@@ -47,8 +55,10 @@ typedef struct MarvelProductPreloadLeaves {
  MarvelGameInfoPreloadOps gameinfo_ops;
  const MarvelSourcePreloadWorker *gameinfo_worker;
  struct {size_t count;uint64_t identity;} json_dictionary;
- uint64_t completion[MARVEL_PRELOAD_ROLE_COUNT],names_receipt;
- bool ready,failed;
+ uint64_t completion[MARVEL_PRELOAD_ROLE_COUNT],names_receipt,character_completion;
+ volatile uint32_t *gameinfo_progress; /* stage, source ordinal, kind, current source state */
+ bool ready;
+ atomic_bool failed; /* sticky across actual source workers */
 } MarvelProductPreloadLeaves;
 /* Concrete actual SDL recursive source dictionary lock. Caller owns real
  * source GameObjectPoolManager ctor and actual source thread identity. */

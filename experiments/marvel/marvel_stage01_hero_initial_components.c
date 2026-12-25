@@ -69,17 +69,20 @@ bool marvel_stage01_hero_initial_components_init(MarvelStage01HeroInitialCompone
     const MarvelCommonRuntimeSettings*s,MarvelGrabMenuRuntime*menu,const MarvelGrabMenuSceneOps*scene_ops,const MarvelHeroInitialOps*ops)
 {
     MarvelStage01DetachedBody*actual=NULL;int32_t d;bool editor;Scene*scene=NULL;
+#define COMPONENT_TRACE(n) do{if(b&&b->owner&&b->owner->diagnostic_progress)b->owner->diagnostic_progress[0]=(n);}while(0)
+    COMPONENT_TRACE(901);
     if(!h||h->initialized||!b||!s||!ops||!ops->read_difficulty||!ops->read_editor||!ops->read_active_scene||
        !marvel_stage01_native_materialized_body(b->owner,&b->player,&actual)||actual!=b||
-       b->phase!=MARVEL_NATIVE_BODY_INITIALIZING||!b->common.initialized||
-       !ops->read_difficulty(ops->ctx,&d)||!ops->read_editor(ops->ctx,&editor)||
-       !ops->read_active_scene(ops->ctx,&scene))return false;
+       b->phase!=MARVEL_NATIVE_BODY_INITIALIZING||!b->common.initialized)return false;
+    COMPONENT_TRACE(902);if(!ops->read_difficulty(ops->ctx,&d))return false;
+    COMPONENT_TRACE(903);if(!ops->read_editor(ops->ctx,&editor))return false;
+    COMPONENT_TRACE(904);if(!ops->read_active_scene(ops->ctx,&scene))return false;
     const MarvelStage01BodyInput*i=b->plan->lease->input;
     const MarvelCookedRoleField*rgba=field(i,"PassiveAbilityCustomFlashColor",MARVEL_ROLE_RGBA),
        *in=field(i,"PassiveAbilityCustomFlashFadeInDuration",MARVEL_ROLE_F32),
        *off=field(i,"PassiveAbilityCustomFlashFadeOutDuration",MARVEL_ROLE_F32),
        *steps=field(i,"PassiveAbilityCustomFlashOpacityStepCount",MARVEL_ROLE_I32);
-    if(!rgba||!in||!off||!steps)return false;
+    COMPONENT_TRACE(905);if(!rgba||!in||!off||!steps)return false;
     h->body=b;h->allocation_generation=b->allocation_generation;
     const uint8_t original[4][4]={{255,255,255,255},{255,238,136,192},{255,204,85,128},{255,136,102,64}};
     memcpy(h->spawn_colors,original,sizeof original);
@@ -88,17 +91,19 @@ bool marvel_stage01_hero_initial_components_init(MarvelStage01HeroInitialCompone
     if(in->value.floatv[0]>0)p.fade_in=in->value.floatv[0];
     if(off->value.floatv[0]>0)p.fade_out=off->value.floatv[0];
     if(steps->value.intv[0])p.steps=steps->value.intv[0];
-    if(!marvel_common_runtime_pulse_native(&p,rgba->value.rgba,&h->passive_flash))return false;
+    COMPONENT_TRACE(906);if(!marvel_common_runtime_pulse_native(&p,rgba->value.rgba,&h->passive_flash))return false;
     h->update_network_frequency=.1f;
-    if(!marvel_source_combat_ring_init(&h->ring,&b->player,&s->common,d))return false;
+    COMPONENT_TRACE(907);if(!marvel_source_combat_ring_init(&h->ring,&b->player,&s->common,d))return false;
     if(!editor){
-        if(!ops->init_original_swap_trail||!ops->init_original_swap_trail(ops->ctx,b,b->common_input.source_has_indexed_shader)||
-           !menu||!marvel_grab_menu_runtime_bind(menu,&h->grab)||
-           b->grab_menu_view.native_object!=&menu->menu||b->grab_button_view.native_object!=&menu->button||
-           !marvel_grab_menu_runtime_init_reset(menu,scene,scene_ops))return false;
+        COMPONENT_TRACE(908);
+        if(!ops->init_original_swap_trail||!ops->init_original_swap_trail(ops->ctx,b,b->common_input.source_has_indexed_shader))return false;
+        COMPONENT_TRACE(909);if(!menu||!marvel_grab_menu_runtime_bind(menu,&h->grab))return false;
+        COMPONENT_TRACE(910);if(b->grab_menu_view.native_object!=&menu->menu||b->grab_button_view.native_object!=&menu->button)return false;
+        COMPONENT_TRACE(911);if(!marvel_grab_menu_runtime_init_reset(menu,scene,scene_ops))return false;
         h->grab_owner=menu;
     }
-    h->initialized=true;return true;
+    h->initialized=true;COMPONENT_TRACE(912);return true;
+#undef COMPONENT_TRACE
 }
 bool marvel_stage01_hero_initial_components_reset_ring(MarvelStage01HeroInitialComponents*h,const MarvelCommonRuntimeSettings*s,const MarvelHeroInitialOps*ops)
 {

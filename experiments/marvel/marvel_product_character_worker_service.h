@@ -35,6 +35,7 @@ typedef struct MarvelProductCharacterWorkerService {
     MarvelGameInfoHitOwner *hits;
     MarvelFallenHeroPoolOwner *fallen;
     size_t common_capacity,link_capacity;
+    MarvelStage01DetachedBody *difficulty_body; /* synchronous actual Player.Init -> CombatRing source read */
     bool prepared,rocket_bound;
 } MarvelProductCharacterWorkerService;
 bool marvel_product_character_worker_service_prepare(MarvelProductCharacterWorkerService*,const MarvelProductCharacterWorkerExternal*,
@@ -47,4 +48,5 @@ bool marvel_product_character_worker_service_owns_complete(void*,const MarvelPro
 bool marvel_product_character_worker_service_attach_players(MarvelProductCharacterWorkerService*);
 bool marvel_product_character_worker_service_owns_rocket_pool(void*,const ScenePool*,uint64_t);
 bool marvel_product_character_worker_service_guid_peer(void*,MarvelCookedGuid,bool*);
+bool marvel_product_character_worker_service_owns_difficulty_read(MarvelProductCharacterWorkerService*);
 #endif

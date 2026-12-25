@@ -1,0 +1,141 @@
+--- a/experiments/marvel/marvel_product_menu_context.h
++++ b/experiments/marvel/marvel_product_menu_context.h
+@@ -58,6 +58,7 @@
+  uint64_t states[13];
+  unsigned state_count,state,reset_visits,language_notices,language_controls;
+  bool prepared,failed,prefix,initialized,disable_input,regained_focus,constructor_live,visible;
++ bool reset_controller_live; /* actual source ResetController getter visits */
+  bool fsm_has_changed; /* actual source FSM.HasChanged backing field */
+ } MarvelProductMenuContext;
+ bool marvel_product_menu_context_construct(MarvelProductMenuContext*,const MarvelProductMenuContextOps*,MarvelProductGlobalServices*,MarvelProductMenuContextKind,uint64_t,MarvelNativeMenuTree*,const MarvelNativeMenuArtOps*);
+@@ -71,6 +72,10 @@
+ bool marvel_product_menu_context_owns(const MarvelProductMenuContext*,bool reset);
+ bool marvel_product_menu_context_language_changed(MarvelProductMenuContext*);
+ bool marvel_product_menu_context_set_visible(MarvelProductMenuContext*,MarvelNativeMenuControl*,bool);
++bool marvel_product_menu_context_reset_controller_actual(MarvelProductMenuContext*);
++bool marvel_product_menu_context_set_button_controller(MarvelProductMenuContext*,uint64_t);
++bool marvel_product_menu_context_refresh_button_layout(MarvelProductMenuContext*);
++bool marvel_product_menu_context_render_empty_buttons(MarvelProductMenuContext*);
+ bool marvel_product_menu_context_set_controller(MarvelProductMenuContext*,uint64_t);
+ bool marvel_product_menu_context_set_focus(MarvelProductMenuContext*,uint64_t);
+ #endif
+--- a/experiments/marvel/marvel_product_menu_context.c
++++ b/experiments/marvel/marvel_product_menu_context.c
+@@ -46,12 +46,9 @@
+   * transparent gradient, shadow black, offset (0,1), uppercase. */
+  m->button.font="PommeTilt";m->button.text=0xffffffffU;m->button.outline=0xff000000U;m->button.gradient=0;
+  m->button.shadow=0xff000000U;m->button.shadow_offset[1]=1;m->button.text_case=2;
+- /* Actual original ResetController calls GetSingleton both even empty. */
+- if(!marvel_product_global_services_player_singleton(m->globals)||!marvel_product_global_services_player_singleton(m->globals))return fail(m);
+- MarvelStage01ProductGlobalData*d=m->globals->data;
+- if(!d->players_constructed||!marvel_source_players_owns_constructor(&d->players,d->player_manager,false))return fail(m);
+- if(d->players.count){m->controller=d->players.rows[0].controller;if(!m->controller)return fail(m);m->button.controller=m->controller;
+- for(size_t i=0;i<d->players.count;++i)if(!d->players.rows[i].live||!m->ops->source_set_player_active_menu(m->ops->ctx,d->players.rows+i))return fail(m);}
++ /* Exact source ResetController: first getter tests Count, conditional
++  * second getter reads first controller, final getter visits all players. */
++ if(!marvel_product_menu_context_reset_controller_actual(m))return fail(m);
+  m->prefix=true;return true;
+ }
+ static bool controls_initialized(MarvelProductMenuContext*m){
+@@ -112,13 +109,10 @@
+   * false returns before mouse hit tests/layout. */
+  for(unsigned i=0;i<28;i++)m->button.held_button_timer[i]=0.f;
+  if(!m->ops->source_tick_actual_menu(m->ops->ctx,m,dt))return fail(m);
+- /* Exact final null-controller branch calls ResetController. Actual two
+-  * source PlayerManager.GetSingleton visits for empty Players list. */
+- if(keyboard&&!m->disable_input)return true; /* original no keys/edges */
+- if(!marvel_product_global_services_player_singleton(m->globals)||!marvel_product_global_services_player_singleton(m->globals))return fail(m);
+- MarvelSourcePlayerManager*p=&m->globals->data->players;
+- if(p->count){if(p->count!=1||!p->rows[0].live||!m->ops->source_owns_logical_keyboard_idle||!m->ops->source_owns_logical_keyboard_idle(m->ops->ctx,p->rows[0].controller)||!m->ops->source_set_player_active_menu(m->ops->ctx,p->rows)||!marvel_product_menu_context_set_controller(m,p->rows[0].controller))return fail(m);}
+- return true;
++ /* Exact final null/disabled/HasChanged source ResetController branch;
++  * logical keyboard has no native keyboard backend. */
++ if(keyboard&&!m->disable_input&&!m->fsm_has_changed)return true;
++ return marvel_product_menu_context_reset_controller_actual(m)||fail(m);
+ }
+ bool marvel_product_menu_context_regain_focus(MarvelProductMenuContext*m){
+  if(!live(m)||!m->reset_visits||m->regained_focus||!m->ops->source_regain_focus_reset_menu_actions(m->ops->ctx,m))return fail(m);
+@@ -165,7 +159,34 @@
+  if(!live(m)||!m->initialized)return false;
+  if(c){bool found=false;MarvelSourcePlayerManager*p=&m->globals->data->players;
+  for(size_t i=0;i<p->count;++i)if(p->rows[i].live&&p->rows[i].controller==c)found=true;if(!found)return false;}
+- m->controller=c;m->button.controller=c;return layout(m);
++ /* Original MenuContext.set_Controller is only the backing-field write.
++  * ButtonDisplay.CurrentController is a separate source setter. */
++ m->controller=c;return true;
++}
++bool marvel_product_menu_context_set_button_controller(MarvelProductMenuContext*m,uint64_t c){
++ if(!live(m))return false;
++ /* Source ButtonDisplay.set_CurrentController marks LayoutDirty only
++  * when the actual Controller reference changes. */
++ if(m->button.controller!=c){m->button.layout_dirty=true;m->button.controller=c;}return true;
++}
++bool marvel_product_menu_context_refresh_button_layout(MarvelProductMenuContext*m){return layout(m);}
++bool marvel_product_menu_context_render_empty_buttons(MarvelProductMenuContext*m){
++ if(!live(m)||!m->initialized||m->button.active)return false;
++ /* Actual original ButtonDisplay.Render checks _layoutDirty before any
++  * active-flag loop. Zero active flags produce no button/text draw. */
++ return !m->button.layout_dirty||layout(m);
++}
++bool marvel_product_menu_context_reset_controller_actual(MarvelProductMenuContext*m){
++ if(!live(m)||m->reset_controller_live)return false;
++ m->reset_controller_live=true;MarvelStage01ProductGlobalData*d=m->globals->data;
++ bool ok=marvel_product_global_services_player_singleton(m->globals)&&d->players_constructed&&marvel_source_players_owns_constructor(&d->players,d->player_manager,false);
++ if(ok&&d->players.count){
++    ok=marvel_product_global_services_player_singleton(m->globals)&&d->players.rows[0].live&&d->players.rows[0].controller;
++    if(ok){m->controller=d->players.rows[0].controller;ok=marvel_product_menu_context_set_button_controller(m,m->controller);}
++ }
++ if(ok)ok=marvel_product_global_services_player_singleton(m->globals);
++ for(size_t i=0;ok&&i<d->players.count;++i)ok=d->players.rows[i].live&&m->ops->source_set_player_active_menu(m->ops->ctx,d->players.rows+i);
++ m->reset_controller_live=false;return ok;
+ }
+ bool marvel_product_menu_context_set_focus(MarvelProductMenuContext*m,uint64_t c){
+  if(!live(m)||!m->initialized||!m->tree||(c&&!marvel_native_menu_control(m->tree,c)))return false;
+--- a/experiments/marvel/marvel_product_native_overlay_boot.c
++++ b/experiments/marvel/marvel_product_native_overlay_boot.c
+@@ -250,9 +250,8 @@
+ bool marvel_product_native_overlay_boot_owns_player_getter(const MarvelProductNativeOverlayBoot*b){
+  if(!live(b))return false;for(unsigned k=0;k<4;k++){const MarvelProductNativeOverlayMenu*r=b->row+k;
+  if((r->phase==CONSTRUCT||r->phase==RESET||r->phase==LANGUAGE||r->phase==TICK)&&type(r->active_control,T(DialogControl)))return true;
+- if(r->phase==PREFIX&&step(b,k))return true;
+- if(r->phase==TICK&&!r->active_control&&r->menu.initialized&&!r->menu.controller)return true;
+- }const MarvelProductNativeOverlayMenu*r=&b->registered_main;return main_registered(r)&&((!r->main_owner->entered&&((r->active_control&&type(r->active_control,T(DialogControl)))||(r->base_initialized&&!r->main_owner->menu.prefix)))||(r->phase==RESET&&type(r->active_control,T(DialogControl)))||r->phase==TICK);
++ if(r->menu.reset_controller_live&&((r->phase==PREFIX&&step(b,k))||(r->phase==TICK&&r->menu.initialized)))return true;
++ }const MarvelProductNativeOverlayMenu*r=&b->registered_main;return main_registered(r)&&((!r->main_owner->entered&&((r->active_control&&type(r->active_control,T(DialogControl)))||(r->base_initialized&&!r->main_owner->menu.prefix&&r->main_owner->menu.reset_controller_live)))||(r->phase==RESET&&type(r->active_control,T(DialogControl)))||(r->phase==TICK&&(r->main_owner->menu.reset_controller_live||type(r->active_control,T(DialogControl)))));
+ }
+ bool marvel_product_native_overlay_boot_owns_menu_ctor(void*u,uint64_t id){MarvelProductNativeOverlayBoot*b=u;if(!live(b)||!id)return false;for(unsigned k=1;k<4;k++)if(b->row[k].context==id&&b->row[k].phase==CTX_CTOR&&step(b,k))return true;return marvel_product_native_overlay_boot_main_menu_ctor(b,id);}
+ static bool anim_key(const MarvelProductNativeOverlayBoot*b,const MarvelNativeMenuControl*n,MarvelCookedBytes key){
+@@ -414,7 +413,7 @@
+  /* State.Tick already reached once in source MainBoot flow; this is the
+   * original following ButtonDisplay.Tick + GameMenu.Tick + ResetController. */
+  for(unsigned i=0;i<28;i++)m->menu.button.held_button_timer[i]=0.f;
+- r->phase=TICK;bool ok=marvel_product_menu_presenter_tick(&r->presenter,dt);if(ok&&(!keyboard||m->menu.disable_input)){ok=marvel_product_global_services_player_singleton(m->globals)&&marvel_product_global_services_player_singleton(m->globals);MarvelSourcePlayerManager*p=&m->globals->data->players;if(ok&&p->count)ok=p->count==1&&keyboard_idle(r,p->rows[0].controller)&&activate_player(r,p->rows)&&marvel_product_menu_context_set_controller(&m->menu,p->rows[0].controller);}r->phase=NONE;return ok;
++ r->phase=TICK;bool ok=marvel_product_menu_presenter_tick(&r->presenter,dt);if(ok&&(!keyboard||m->menu.disable_input||m->menu.fsm_has_changed))ok=marvel_product_menu_context_reset_controller_actual(&m->menu);r->phase=NONE;return ok;
+ }
+ bool marvel_product_native_overlay_boot_main_draw(void*u,const MarvelProductMainBootOwner*m){
+  MarvelProductNativeOverlayBoot*b=u;MarvelProductNativeOverlayMenu*r=&b->registered_main;MarvelProductBootRenderer*v=&b->render->renderer;
+--- a/experiments/marvel/marvel_product_native_main_services.c
++++ b/experiments/marvel/marvel_product_native_main_services.c
+@@ -105,8 +105,20 @@
+  uint8_t rgba[4]={0,0,0,255};if(!marvel_stage01_native_boot_registry_draw_base(m->registry,m->context,rgba))return false;
+  MarvelProductNativeOverlayBoot*b=n->overlays;if(!b->default_controller.created||m->menu.button.active)return false;
+  uint64_t active=b->default_controller.identity;if(m->menu.controller){if(!b->initial_player||!marvel_native_initial_player_no_menu_input(b->initial_player,m->menu.controller))return false;active=m->menu.controller;}
+- b->button_controller=active;n->main->menu.button.controller=active;
+- return marvel_product_native_overlay_boot_main_draw(b,m);
++ /* Actual source ButtonRender.CurrentController then independent
++  * ButtonDisplay setter. Default source controller is button family0;
++  * logical keyboard family9, absent previous source Current=10. */
++ unsigned prior_family=10,new_family=m->menu.controller?9:0;
++ if(b->button_controller){if(b->button_controller==b->default_controller.identity)prior_family=0;
++ else if(b->initial_player&&marvel_native_initial_player_no_menu_input(b->initial_player,b->button_controller))prior_family=9;else return false;}
++ b->button_controller=active;
++ if(!marvel_product_menu_context_set_button_controller(&n->main->menu,active))return false;
++ if(m->menu.controller&&prior_family!=new_family&&!marvel_product_menu_context_refresh_button_layout(&n->main->menu))return false;
++ if(!marvel_product_native_overlay_boot_main_draw(b,m))return false;
++ /* Source MenuContext.Render after GameMenu.Render/FSM.Render calls
++  * ButtonDisplay.Render when no popup and input enabled. No active
++  * button runs in title, but actual dirty layout source still reached. */
++ return (b->popup_queue_count||m->menu.disable_input)||marvel_product_menu_context_render_empty_buttons(&n->main->menu);
+ }
+ bool marvel_product_native_main_services_prepare(MarvelProductNativeMainServices*n,MarvelProductNativeOverlayBoot*b,MarvelProductNativeBootRouter*r,MarvelProductMainBootOwner*m,MarvelOriginalProductAudioAppRoot*a,MarvelProductSourceReflectionCache*f,MarvelFrontendFlow*flow){
+  if(!n||n->prepared||!b||!b->prepared||!r||!m||!a||!f||!flow||!flow->contexts||flow->contexts->live)return false;

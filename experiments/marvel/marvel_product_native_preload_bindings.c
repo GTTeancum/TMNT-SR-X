@@ -32,9 +32,12 @@ static bool role(MarvelProductNativePreloadBindings*p,MarvelOriginalPreloadRole 
 static void fault(void*u,const char*why){
  MarvelProductNativePreloadBindings*p=u;
  if(!p)return;
- const char*expected=NULL;
  const char*reason=why?why:"actual native source preloader fault";
- (void)atomic_compare_exchange_strong(&p->first_fault,&expected,reason);
+ if(SDL_AtomicCAS(&p->first_fault_claimed,0,1)){
+   size_t i=0;while(i+1<sizeof p->first_fault_text&&reason[i]){p->first_fault_text[i]=reason[i];++i;}
+   p->first_fault_text[i]=0;
+   atomic_store_explicit(&p->first_fault,p->first_fault_text,memory_order_release);
+ }
  SDL_AtomicSet(&p->failed,1);
  if(p->future&&p->future->fault)p->future->fault(p->future->ctx,why);
 }
@@ -312,7 +315,7 @@ bool marvel_product_native_preload_bindings_prepare(MarvelProductNativePreloadBi
  if(!p||p->prepared||!c||!d||!g||!m||!w||!l||!n||!audio||!c->globals||!c->globals->constructed||
     g->source_bound||!g->render||!g->attack||!g->spawn||!d->global_active||!m->constructed||m->globals!=c->globals)return false;
  p->future=f;p->process=c;p->disc=d;p->provider=g;p->messages=m;p->generation=c->generation;p->prepared=true;
- atomic_store(&p->first_fault,NULL);SDL_AtomicSet(&p->failed,0);
+ atomic_store(&p->first_fault,NULL);SDL_AtomicSet(&p->first_fault_claimed,0);SDL_AtomicSet(&p->failed,0);
  if(!live(p)||!read_native("manifest/CommonFX.mfxb",1227,fx_sha,&p->fx_manifest)||
    !read_native("manifest/OriginalSourceReflection.mprf",7002,reflection_sha,&p->reflection_manifest)){fault(p,"actual native preload conversion receipts");return false;}
  p->worker_ops=(MarvelProductBootWorkerOwnerOps){p,context,inventory,cpu,suspend};

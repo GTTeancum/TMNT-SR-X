@@ -43,11 +43,44 @@ static void actor_fault(void*u,const SceneObject*b,const char*why)
  MarvelProductCharacterWorkerService*s=u;const MarvelProductCommonHooks*h=s&&s->external?s->external->lifecycle:NULL;
  if(h&&h->fault)h->fault(h->ctx,b,why);else fault(u,why);
 }
+static MarvelStage01DetachedBody *difficulty_subject(MarvelProductCharacterWorkerService*s)
+{
+ if(!live(s)||!s->session.catalog_only||!s->session.body_owners_ready||
+    !s->session.content_scope||!s->session.pools.preload_source_scope||
+    !s->session.pools.preload_source_scope->entered||s->session.pools.preload_source_scope->global_restored||
+    !marvel_product_character_preload_runtime_owns_current(&s->runtime)||
+    !marvel_product_collision_flags_owns_pool_scope(s->precontext.collision)||
+    !s->common.prepared||!s->common.pre_context||s->common.active||s->common.room)return NULL;
+ MarvelStage01DetachedBody*found=NULL;
+ MarvelSourceHeroRuntime*r=&s->session.runtime;
+ for(size_t i=0;i<s->session.bodies.capacity;++i){
+    MarvelStage01DetachedBody*b=s->session.bodies.allocations[i];
+    if(!b||b->phase!=MARVEL_NATIVE_BODY_INITIALIZING)continue;
+    MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);
+    /* Player.Init has allocated the real initial-component instance and
+       reached ring difficulty, before h->body is assigned. No other
+       detached class or current Gameplay source getter is admitted. */
+    if(found||b->owner!=&s->session.bodies||!e||!e->allocated||e->registered||e->pending||
+       b->player.c.scene||b->player_info||!b->common.initialized||!b->hero_components||
+       b->hero_components->initialized||b->hero_components->body)return NULL;
+    found=b;
+ }
+ return found;
+}
+bool marvel_product_character_worker_service_owns_difficulty_read(MarvelProductCharacterWorkerService*s)
+{
+ return s&&s->difficulty_body&&difficulty_subject(s)==s->difficulty_body;
+}
 static bool difficulty(void*u,int32_t*out)
 {
  MarvelProductCharacterWorkerService*s=u;unsigned x;
- return live(s)&&out&&marvel_product_source_game_info_difficulty(s->runtime.globals->source_singletons,&x)&&
-    x<=INT32_MAX&&(*out=(int32_t)x,true);
+ if(!s||!out||s->difficulty_body)return false;
+ MarvelStage01DetachedBody*b=difficulty_subject(s);if(!b)return false;
+ s->difficulty_body=b;
+ bool ok=marvel_product_source_game_info_difficulty(s->runtime.globals->source_singletons,&x)&&
+       x<=INT32_MAX&&marvel_product_character_worker_service_owns_difficulty_read(s);
+ s->difficulty_body=NULL;
+ if(ok)*out=(int32_t)x;return ok;
 }
 static bool own_ordinary_guid(MarvelProductCharacterWorkerService*s,const MarvelOriginalGlobalPoolEntry*e,MarvelCookedGuid id,bool*handled,bool*out)
 {

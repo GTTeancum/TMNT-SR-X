@@ -40,6 +40,8 @@ typedef struct MarvelProductNativePreloadBindings {
  uint64_t template_ids[15],generation,inventory_visits,fallen_unlinks,hero_unlinks,fx_unlinks,hit_unlinks,rocket_unlinks;
  SDL_atomic_t failed;
  _Atomic(const char *) first_fault;
+ SDL_atomic_t first_fault_claimed;
+ char first_fault_text[128];
  bool prepared;
 } MarvelProductNativePreloadBindings;
 /* Call after real Paris constructor, before GlobalProvider.bind_source.

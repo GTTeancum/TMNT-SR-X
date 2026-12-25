@@ -1,0 +1,58 @@
+--- a/experiments/marvel/marvel_stage01_product_global_services.h
++++ b/experiments/marvel/marvel_stage01_product_global_services.h
+@@ -77,6 +77,7 @@
+     MarvelProductLocalServices *local;
+     struct MarvelProductBootOverlays *overlays;
+     struct MarvelProductAchievementOwner *achievements;
++    struct MarvelStage01ProductChallengeOwner *stage_challenges;
+     struct MarvelProductSourceSingletons *source_singletons;
+     struct MarvelProductAttackLoadOwner *attack_load;
+     struct MarvelProductDebugOwner *debug;
+@@ -127,4 +128,7 @@
+ bool marvel_product_global_services_resource_current(void*,MarvelProductResourceStep);
+ bool marvel_product_global_services_bind_debug_font(MarvelProductGlobalServices*,const MarvelFrontendFontManifestSpec*);
+ bool marvel_product_global_services_save_complete(MarvelProductGlobalServices*);
++/* Bind genuine StageData.Challenges child owner before original StageList
++ * source Load; source-only opt-in for normal Stage challenge gameplay. */
++bool marvel_product_global_services_bind_stage_challenges(MarvelProductGlobalServices*,struct MarvelStage01ProductChallengeOwner*);
+ #endif
+--- a/experiments/marvel/marvel_stage01_product_global_services.c
++++ b/experiments/marvel/marvel_stage01_product_global_services.c
+@@ -1,4 +1,5 @@
+ #include "marvel_stage01_product_global_services.h"
++#include "marvel_stage01_product_stage_challenges.h"
+ #include "marvel_product_player_save_registry.h"
+ #include "marvel_product_boot_overlays.h"
+ #include "marvel_product_debug_owner.h"
+@@ -120,7 +121,7 @@
+     case MARVEL_GLOBAL_LOC_INIT:return marvel_product_frontend_loc_owns(s->frontend,receipt);
+     case MARVEL_GLOBAL_FONTS:return marvel_product_frontend_fonts_owns(s->frontend,receipt);
+     case MARVEL_GLOBAL_PRELOAD_START:return marvel_source_preload_owns_start(s->preload,receipt);
+-    case MARVEL_GLOBAL_STAGE_LIST:return s->data->stage_loaded&&s->data->stage_catalog.live&&receipt==s->data->stage_catalog.generation;
++    case MARVEL_GLOBAL_STAGE_LIST:return s->data->stage_loaded&&s->data->stage_catalog.live&&receipt==s->data->stage_catalog.generation&&(!s->stage_challenges||marvel_stage01_product_challenges_owns(s->stage_challenges));
+     case MARVEL_GLOBAL_ATTACK_LIST:if(s->attack_load)return marvel_product_attack_load_owns(s->attack_load,receipt);break;
+     case MARVEL_GLOBAL_CHARACTER_MANAGER:return s->data->characters_loaded&&s->character_singleton&&
+         (s->source_singletons?marvel_product_source_character_owns_init(s->source_singletons,s->character_singleton,s->character_init):s->ops->owns_character_init(s->ops->ctx,s->character_singleton,s->character_init));
+@@ -164,6 +165,10 @@
+         if(!marvel_product_global_services_identity_begin(s))return fail(s);
+         ok=marvel_stage01_product_global_stage_list(s->data);
+         if(!marvel_product_global_services_identity_end(s))ok=false;
++        /* Actual same source Load, construct original typed ChallengeInfo
++           children after source StageData list identities; release source
++           identity lock before children invoke their own genuine ctor. */
++        if(ok&&s->stage_challenges)ok=marvel_stage01_product_challenges_capture(s->stage_challenges);
+         if(ok)actual=s->data->stage_catalog.generation;break;
+     case MARVEL_GLOBAL_ATTACK_LIST:
+         ok=s->attack_load?marvel_product_attack_load_visit(s->attack_load,&actual):s->ops->visit_external(s->ops->ctx,v,&actual);break;
+@@ -278,3 +283,11 @@
+  !m||m->initialized||m->failed||!o||!read)return false;
+  s->debug=d;s->animation_message=m;s->animation_message_ops=o;s->read_actual_animation_message_singleton=read;return true;
+ }
++
++bool marvel_product_global_services_bind_stage_challenges(MarvelProductGlobalServices*s,MarvelStage01ProductChallengeOwner*q)
++{
++ if(!s||!s->prepared||!s->constructed||s->failed||s->step_live||s->stage_challenges||
++    s->data->stage_loaded||s->receipt[MARVEL_GLOBAL_STAGE_LIST]||!q||!q->prepared||q->captured||q->failed||
++    q->globals!=s||q->generation!=s->generation)return false;
++ s->stage_challenges=q;return true;
++}
