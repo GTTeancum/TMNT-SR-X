@@ -96,7 +96,7 @@ bool marvel_product_boot_occurrence_global_load(void*u,uint64_t gen,MarvelCooked
     for(size_t i=0;i<MARVEL_ORIGINAL_LANGUAGE_COUNT;++i)if(path(k,marvel_original_loc_languages[i].source_key))return true;
  }
  if(step(r,MARVEL_GLOBAL_FONTS)&&r->disc->font_pending.key[0]&&path(k,r->disc->font_pending.key))return true;
- if(marvel_product_boot_worker_owner_current_role(r->workers,MARVEL_PRELOAD_AUDIO)&&path(k,"Audio/SoundsSettings"))return true;
+ if(marvel_product_boot_worker_owner_current_role(r->workers,MARVEL_PRELOAD_AUDIO)&&marvel_original_product_audio_owns_sound_settings_read(r->audio->audio,gen,k))return true;
  /* Other original asset/pool/character-worker loads require exact
     separate typed source owner; no key-prefix or arbitrary file access. */
  return false;
@@ -185,4 +185,60 @@ bool marvel_product_boot_occurrence_root_prepare(MarvelProductBootOccurrenceRoot
  if(!r||r->prepared||!a||!p||!t||!d||!f||!w||!audio||!ctx||!owns)return false;
  *r=(MarvelProductBootOccurrenceRoot){.app=a,.process=p,.tail=t,.disc=d,.outer=f,.workers=w,.audio=audio,.actual_root=ctx,.owns_actual_root=owns,.prepared=true};
  r->cursor_messages=(AnimMarvelMessageOps){.ctx=r,.gate=gate,.canDeliver=can};return root(r);
+}
+
+bool marvel_product_boot_occurrence_completed_frame(void*u,uint64_t f)
+{
+ MarvelProductBootOccurrenceRoot*r=u;uint64_t actual=0;
+ if(!root(r)||!r->app->boot_prepared||!r->outer->prepared||!r->outer->render||
+    r->outer->app!=r->app||!f)return false;
+ return marvel_product_boot_renderer_read_completed_frame(&r->outer->render->renderer,&actual)&&actual==f;
+}
+static bool same_source_context(const MarvelProductContentContext*a,const MarvelProductContentContext*b)
+{return a&&b&&!a->global&&!b->global&&a->context&&a->context==b->context&&a->manager&&a->manager==b->manager;}
+bool marvel_product_boot_occurrence_context_retire(void*u,const MarvelProductContentContext*c,const MarvelRetainedAnimAsset*a)
+{
+ MarvelProductBootOccurrenceRoot*r=u;
+ if(!root(r)||!r->app->boot_prepared||!r->outer->prepared||!r->outer->worker_render||!c||c->global||!c->context||!c->manager)return false;
+ const MarvelStage01NativeBootRuntime*b=r->app->boot;const MarvelStage01NativeBootContextInfo*v=b->registry.current;
+ MarvelProductBootRenderer*render=&r->outer->render->renderer;
+ MarvelProductContextSnapshot actual={0};
+ if(!v||v->id!=c->context||!v->registered||!v->loaded||v->retired||v->base_uninit!=1||
+    !marvel_stage01_native_boot_load_on_worker((void*)&b->worker,b->worker.worker,&b->worker.request)||
+    b->worker.request.source_context!=v->id||b->worker.request.from!=v->kind||
+    !marvel_product_context_state_read(&r->process->source_context_state,&actual)||actual.context!=v->id||actual.ticket!=v->ticket||
+    actual.actual_source_object!=v->actual_source_object||actual.kind!=v->kind||
+    !render->worker_live||render->worker_thread!=SDL_ThreadID()||render->completed_context!=v->id||
+    !marvel_product_boot_occurrence_completed_frame(r,render->completed_frame))return false;
+ /* Exact current retained source ContentManager. No synthetic local
+    scope or naked asset/pointer proof. Asset registry lock is already
+    held by provider during this synchronous retirement callback. */
+ const MarvelProductFrontendDiscContext*owner=NULL;
+ for(size_t i=0;i<r->disc->contexts_used;++i){
+    const MarvelProductFrontendDiscContext*z=r->disc->contexts+i;
+    if(z->allocated&&z->attached&&!z->retired&&same_source_context(c,&z->source)){
+       if(owner)return false;owner=z;
+    }
+ }
+ if(!owner||owner->record!=v||owner->ticket!=v->ticket||owner->worker!=v->worker)return false;
+ if(v->kind==MARVEL_BOOT_LOGO){
+    if(v->actual_source_object!=&b->session.logo||!b->session.logo_retired||b->session.logo.live||
+       b->session.logo_visual!=&b->logo_content.visual||b->session.logo_visual->prepared||
+       b->session.logo_visual->animated_owned||r->disc->logo_source.inflight)return false;
+ }else if(v->kind==MARVEL_BOOT_VIDEO){
+    if(v->actual_source_object!=&b->session.opening||!b->session.video_retired||b->session.opening.live||
+       b->session.video.prepared||b->session.video.playing||b->session.video.texture_live||b->session.video.frame_file||
+       b->session.video.audio.prepared||b->session.video.audio.claimed||b->session.video.source||b->session.video_source||b->audio.video_proof)return false;
+ }else return false; /* actual Main/Stage uninitialization requires its own real source leaves. */
+ const MarvelProductFrontendContentOwner*f=r->disc->frontend;
+ if(!f||f!=r->app->globals->frontend||!f->prepared||f->failed)return false;
+ for(size_t i=0;i<f->lease_count;++i)if(f->leases[i].live&&same_source_context(c,&f->leases[i].consumer))return false;
+ if(!a)return true; /* current source local raw/cache retirement after real native consumers gone */
+ if(!a->live||a->active_views||!marvel_retained_anim_owns(f->master,a))return false;
+ const MarvelProductAnimatorRecord*record=NULL;
+ for(size_t i=0;i<f->asset_count;++i){
+    const MarvelProductAnimatorRecord*z=f->assets+i;
+    if(z->live&&z->asset==a&&same_source_context(c,&z->source.owner)){if(record)return false;record=z;}
+ }
+ return record&&record->source.source_generation==r->app->generation;
 }

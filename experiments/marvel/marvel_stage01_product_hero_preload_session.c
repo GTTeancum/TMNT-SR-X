@@ -490,19 +490,29 @@ bool marvel_product_hero_preload_still_live(MarvelProductHeroPreloadSession*s,Ma
     !marvel_product_character_setup_still_live(&s->setup))return false;
  *out=s->receipt;return true;
 }
+typedef struct InitialManagerBinding {
+ MarvelProductHeroPreloadSession*s;void*ctx;
+ bool(*owns)(void*,const MarvelStage01BodyOwner*,const MarvelSourcePlayerManager*);
+} InitialManagerBinding;
+static bool owns_initial_manager(void*u,const MarvelSourcePlayerManager*m)
+{
+ const InitialManagerBinding*q=u;
+ return q&&q->s&&q->owns&&q->owns(q->ctx,&q->s->assets,m);
+}
 bool marvel_product_hero_preload_attach_player_manager(MarvelProductHeroPreloadSession*s,MarvelSourcePlayerManager*m,void*u,
  bool(*owns)(void*,const MarvelStage01BodyOwner*,const MarvelSourcePlayerManager*))
 {
+ InitialManagerBinding proof={s,u,owns};
  if(!live(s)||!s->catalog_only||s->player_manager_attached||s->binding_player_manager||!s->finished||!s->receipt.completed||
     s->receipt.body_count!=60||!s->worker||!SDL_AtomicGet((SDL_atomic_t*)&s->worker->finished)||
     !source_manager(s)||m!=&s->data->players||!owns||!s->common->pre_context||s->pools.publish_batch||s->pools.qualified_pool||
-    !marvel_source_hero_runtime_accepts_player_manager(&s->runtime,m))return false;
+    !marvel_source_hero_runtime_accepts_initial_manager(&s->runtime,m,&proof,owns_initial_manager))return false;
  /* Asset owner authenticates original ctor and same complete 15 slots,
   * no active body resource batches. Update runtime only after asset bind
   * success; all actual BodyPlan/FirstLiveOps storage stays stable. */
  s->binding_player_manager=true;
  bool ok=marvel_stage01_body_owner_attach_player_manager(&s->assets,m,u,owns)&&
-    marvel_source_hero_runtime_attach_player_manager(&s->runtime,m);
+    marvel_source_hero_runtime_attach_initial_manager(&s->runtime,m,&proof,owns_initial_manager);
  s->binding_player_manager=false;
  if(!ok)return fail(s,"actual PlayerManager catalog binding");
  s->player_manager_attached=true;return live(s);

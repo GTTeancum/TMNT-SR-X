@@ -108,6 +108,8 @@ bool marvel_product_preload_assembly_owns_reached_asset(MarvelProductPreloadAsse
  if(!live(p)||gen!=p->globals->generation||!key.data||!key.size)return false;
  const MarvelPreloadAssetVisit *current=SDL_TLSGet(p->asset_tls);
  if(current&&eq(key,current->key))return true;
+ if(role(p,MARVEL_PRELOAD_AUDIO))return p->audio&&p->audio->audio&&
+    marvel_original_product_audio_owns_sound_settings_read(p->audio->audio,gen,key);
  return role(p,MARVEL_PRELOAD_CHARACTER_MANAGER)&&marvel_product_hero_preload_owns_reached_asset(&p->characters.session,key);
 }
 bool marvel_product_preload_assembly_owns_native_asset_visit(MarvelProductPreloadAssembly*p,uint64_t gen,MarvelCookedBytes key,bool paged){
@@ -218,6 +220,9 @@ static bool begin_game(MarvelProductPreloadAssembly*p,const MarvelGameInfoPreloa
 }
 static bool before_max(void*u,const ScenePool*b,uint64_t id){
  MarvelProductPreloadAssembly*p=u;
+ MarvelNativeHeroRocketBridge*rocket=&p->characters.session.rocket_bridge;
+ if(rocket->active_source_scope)return role(p,MARVEL_PRELOAD_CHARACTER_MANAGER)&&pool_scope(p)&&
+    marvel_native_hero_rocket_bridge_restore_before_max(rocket,b,id);
  if(!p->scope)return true;
  if(!pool_scope(p)||!p->game_visit||!b||!id||!eq(k(b->key),p->game_visit->key)||p->global_restored)return false;
  if(!marvel_original_global_pool_runtime_begin(&p->global))return false;

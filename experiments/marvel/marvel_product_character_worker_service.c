@@ -245,17 +245,12 @@ bool marvel_product_character_worker_service_complete(void*u,MarvelProductCharac
 bool marvel_product_character_worker_service_owns_complete(void*u,const MarvelProductCharacterSetup*p,uint64_t id)
 {MarvelProductCharacterWorkerService*s=u;return live(s)&&marvel_product_character_preload_runtime_owns_completed(&s->runtime,p,id);}
 bool marvel_product_character_worker_service_attach_players(MarvelProductCharacterWorkerService*s)
-{return live(s)&&marvel_product_character_attach_early_players(&s->runtime);}
+{return live(s)&&marvel_product_character_attach_initial_players(&s->runtime,s->external->ctx,s->external->owns_initial_unselected_player);}
 
 bool marvel_product_character_worker_service_guid_peer(void*u,MarvelCookedGuid id,bool*out)
 {
- MarvelProductCharacterWorkerService*s=u;bool peer=false,hero=false,rocket=false;
- /* Non-Hero/non-Rocket caller: include both domains, unlike the
-  * original Hero-specific peer callback. One real lock proves all. */
- if(!live(s)||!out||!marvel_original_global_pool_runtime_begin(s->runtime.pools))return false;
- bool ok=guid_peer(s,id,&peer);
- if(ok&&s->session.pools.prepared)ok=marvel_source_hero_pool_own_guid_exists(&s->session.pools,id,&hero);
- if(ok&&s->session.rocket.prepared)ok=marvel_rocket_particle_owner_guid_exists(&s->session.rocket,id,&rocket);
- bool end=marvel_original_global_pool_runtime_end(s->runtime.pools);if(!ok||!end)return false;
- *out=peer||hero||rocket;return true;
+ /* Same complete actual root identity peer scan for loose FX, Hit,
+  * Fallen, Hero and Rocket constructors. The underlying read brackets
+  * all registered and current in-flight identities with one source lock. */
+ return guid_peer(u,id,out);
 }

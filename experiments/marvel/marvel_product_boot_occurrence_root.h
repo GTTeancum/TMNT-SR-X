@@ -38,4 +38,8 @@ const AnimMarvelMessageOps*marvel_product_boot_occurrence_cursor_messages(void*,
 bool marvel_product_boot_occurrence_cursor_route(void*,const MarvelProductContentContext*,MarvelCookedBytes,MarvelProductFrontendLoadRoute*);
 bool marvel_product_boot_occurrence_cursor_native(void*,const MarvelProductAnimatorSource*,bool paged);
 bool marvel_product_boot_occurrence_cursor_existing(void*,const MarvelProductAnimatorSource*,const MarvelRetainedAnimAsset*);
+/* Actual source completed renderer fence and local source ContentManager
+ * retirement authority. No global shutdown or unrelated asset claim. */
+bool marvel_product_boot_occurrence_completed_frame(void*,uint64_t);
+bool marvel_product_boot_occurrence_context_retire(void*,const MarvelProductContentContext*,const MarvelRetainedAnimAsset*);
 #endif

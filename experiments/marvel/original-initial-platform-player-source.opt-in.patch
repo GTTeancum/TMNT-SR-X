@@ -1,0 +1,211 @@
+--- a/experiments/marvel/marvel_stage01_source_players.h
++++ b/experiments/marvel/marvel_stage01_source_players.h
+@@ -33,6 +33,8 @@
+     uint64_t id,controller,save,join_visit;
+     unsigned player_id,current_hero,hero_limit;
+     bool local,started,live,just_swapped;
++    bool initial_platform_player;
++    MarvelCookedBytes source_ready_context;
+     int32_t score,combo_points,longest_streak,enemies_defeated,jumps,dodges,blocks,parries;
+     float time_sprinting,combo_points_expiration_timer;
+     int32_t damage_taken,pickups,swaps,power_attacks;
+@@ -87,6 +89,11 @@
+ bool marvel_source_players_construct_empty(MarvelSourcePlayerManager*,uint64_t,uint64_t*,const MarvelSourcePlayerOps*);
+ bool marvel_source_players_attach_catalog(MarvelSourcePlayerManager*,const MarvelSourceCharacterCatalog*);
+ bool marvel_source_players_owns_constructor(const MarvelSourcePlayerManager*,uint64_t,bool require_empty);
++bool marvel_source_players_owns_unselected(const MarvelSourcePlayerManager*,uint64_t);
++/* Actual original early Paris.InitControllers branch; real native logical
++ * controller and existing SaveGame source ctor, no title input/selection. */
++bool marvel_source_players_add_local_initial(MarvelSourcePlayerManager*,uint64_t,uint64_t,uint64_t,void*,
++    bool(*)(void*,uint64_t,unsigned,uint64_t,uint64_t),bool(*)(void*,MarvelSourcePlayer*),bool(*)(void*,uint64_t*),MarvelSourcePlayer**);
+ bool marvel_source_players_init(MarvelSourcePlayerManager *,uint64_t manager,uint64_t *durable_serial,
+     const MarvelSourceCharacterCatalog *,const MarvelSourcePlayerOps *);
+ bool marvel_source_players_init_class_empty(MarvelSourcePlayerManager *,uint64_t manager,uint64_t *serial,
+--- a/experiments/marvel/marvel_stage01_source_players.c
++++ b/experiments/marvel/marvel_stage01_source_players.c
+@@ -160,21 +160,23 @@
+     return true;
+ }
+ static bool add_local(MarvelSourcePlayerManager *m,uint64_t visit,unsigned player_id,uint64_t controller,
+-    uint64_t save,bool (*before_reset)(void *,MarvelSourcePlayer *),void *ctx,MarvelSourcePlayer **out)
++    uint64_t save,bool (*before_reset)(void *,MarvelSourcePlayer *),void *ctx,bool (*initial_owns)(void*,uint64_t,unsigned,uint64_t,uint64_t),bool (*allocate)(void*,uint64_t*),MarvelSourcePlayer **out)
+ {
+     unsigned max_players,limit;int32_t hp,energy;
+     if(!catalog_current(m)||m->class_empty_only||!out||!visit||visit<=m->last_join||!controller||!save||
+         !m->ops->read_settings(m->ops->ctx,&max_players,&limit,&hp,&energy)||max_players>MARVEL_SOURCE_MAX_PLAYERS||
+         !max_players||limit!=MARVEL_SOURCE_HERO_LIMIT||m->count>=max_players||player_id>=max_players||
+-        *m->serial>UINT64_MAX-3||!m->ops->owns_join(m->ops->ctx,visit,player_id,controller,save))return false;
++        (!allocate&&*m->serial>UINT64_MAX-3)||!(initial_owns?initial_owns(ctx,visit,player_id,controller,save):m->ops->owns_join(m->ops->ctx,visit,player_id,controller,save)))return false;
+     for(size_t i=0;i<m->count;++i)if(m->rows[i].live&&(m->rows[i].player_id==player_id||m->rows[i].controller==controller))return false;
+     MarvelSourcePlayer *p=m->rows+m->count;
+-    *p=(MarvelSourcePlayer){.id=++*m->serial,.controller=controller,.save=save,.join_visit=visit,
+-        .player_id=player_id,.hero_limit=limit,.local=true,.live=true};
++    uint64_t identity=0;if(allocate){if(!allocate(ctx,&identity))return false;}else identity=++*m->serial;
++    *p=(MarvelSourcePlayer){.id=identity,.controller=controller,.save=save,.join_visit=visit,
++        .player_id=player_id,.hero_limit=limit,.local=true,.live=true,.initial_platform_player=initial_owns!=NULL};
+     if(before_reset&&!before_reset(ctx,p)){m->failed=true;return false;}
+     for(unsigned i=0;i<limit;++i){
+         /* ctor #92, then GamePlayerInfo.Reset #608 and Hero.Reset #122 */
+-        p->heroes[i]=(MarvelSourceHero){.id=++*m->serial,.owner=p->id,.character_index=-1,.palette_index=1,
++        identity=0;if(allocate){if(!allocate(ctx,&identity))return false;}else identity=++*m->serial;
++        p->heroes[i]=(MarvelSourceHero){.id=identity,.owner=p->id,.character_index=-1,.palette_index=1,
+             .hp=INT32_MAX,.max_hp=INT32_MAX,.energy=1,.max_energy=1,.ammo=1,.max_ammo=1,.energy_cost=1};
+     }
+     ++m->count;m->last_join=visit;
+@@ -182,10 +184,23 @@
+     *out=p;return true;
+ }
+ bool marvel_source_players_add_local(MarvelSourcePlayerManager*m,uint64_t v,unsigned i,uint64_t c,uint64_t s,MarvelSourcePlayer**p)
+-{return add_local(m,v,i,c,s,NULL,NULL,p);}
++{return add_local(m,v,i,c,s,NULL,NULL,NULL,NULL,p);}
+ bool marvel_source_players_add_local_ordered(MarvelSourcePlayerManager*m,uint64_t v,unsigned i,uint64_t c,uint64_t s,
+     bool (*before_reset)(void*,MarvelSourcePlayer*),void*ctx,MarvelSourcePlayer**p)
+-{return before_reset&&add_local(m,v,i,c,s,before_reset,ctx,p);}
++{return before_reset&&add_local(m,v,i,c,s,before_reset,ctx,NULL,NULL,p);}
++bool marvel_source_players_add_local_initial(MarvelSourcePlayerManager*m,uint64_t v,uint64_t c,uint64_t s,void*ctx,
++ bool(*owns)(void*,uint64_t,unsigned,uint64_t,uint64_t),bool(*before_reset)(void*,MarvelSourcePlayer*),bool(*allocate)(void*,uint64_t*),MarvelSourcePlayer**out){
++ return ctx&&owns&&before_reset&&allocate&&m&&!m->count&&add_local(m,v,0,c,s,before_reset,ctx,owns,allocate,out);
++}
++bool marvel_source_players_owns_unselected(const MarvelSourcePlayerManager*m,uint64_t identity){
++ if(!marvel_source_players_owns_constructor(m,identity,false)||m->count>MARVEL_SOURCE_MAX_PLAYERS)return false;
++ for(size_t i=0;i<m->count;i++){
++  const MarvelSourcePlayer*p=m->rows+i;
++  if(!p->live||!p->local||!p->initial_platform_player||p->started||!p->id||!p->controller||!p->save||p->hero_limit!=2||p->current_hero)return false;
++  for(size_t j=0;j<2;j++)if(!p->heroes[j].id||p->heroes[j].owner!=p->id||p->heroes[j].character_index!=-1)return false;
++ }
++ return true;
++}
+ static int32_t clamp(int32_t x,int32_t max){return x<0?0:x>max?max:x;}
+ bool marvel_source_hero_set_character(MarvelSourcePlayerManager *m,MarvelSourcePlayer *p,unsigned slot,int32_t index)
+ {
+--- a/experiments/marvel/marvel_stage01_source_save_owner.h
++++ b/experiments/marvel/marvel_stage01_source_save_owner.h
+@@ -79,6 +79,7 @@
+     uint64_t generation,unsigned player_index,unsigned save_slot,
+     const MarvelSourceCharacterCatalog *,const MarvelStageDataCatalogOwner *,const MarvelSourceSaveSettings *);
+ bool marvel_source_save_mark_used(MarvelSourceSaveOwner *,uint64_t actual_save,uint64_t participant);
++bool marvel_source_save_mark_initial_used(MarvelSourceSaveOwner*,uint64_t,uint64_t,void*,bool(*)(void*,const MarvelSourceSaveGame*,uint64_t));
+ bool marvel_source_save_read_ready(MarvelSourceSaveOwner *,uint64_t actual_save,bool *ready,bool *accepted_eula);
+ bool marvel_source_save_read_story(MarvelSourceSaveOwner *,uint64_t actual_save,bool *progress,MarvelCookedBytes *last);
+ bool marvel_source_save_hero_locked(MarvelSourceSaveOwner *,uint64_t actual_save,const MarvelStage01CharacterInfo *,bool *);
+--- a/experiments/marvel/marvel_stage01_source_save_owner.c
++++ b/experiments/marvel/marvel_stage01_source_save_owner.c
+@@ -110,7 +110,7 @@
+     /* Native read-only projection of actual StageList. Original story
+      * progress remains empty; no completed source row is invented. */
+     for(size_t i=0;i<stages->count;++i){o->save.stage[i].stage=marvel_stage_data_catalog_at(stages,i);if(!o->save.stage[i].stage){o->failed=true;return false;}}
+-    o->save.stage_count=stages->count;o->save.save_disabled=true;o->save.request_load=true;o->save.ready=false;o->pending_source_load=true;
++    o->save.stage_count=stages->count;/* original request does not clear prior MarkSaveUsed */o->save.request_load=true;o->save.ready=false;o->pending_source_load=true;
+     return true;
+ }
+ bool marvel_source_save_finish_missing(MarvelSourceSaveOwner*o)
+@@ -137,6 +137,10 @@
+ {
+     if(!live(o,id)||o->visual_readonly||!participant||o->save.used)return false;
+     o->save.used=true;o->save.owner=participant;o->save.save_disabled=false;return true;
++}
++bool marvel_source_save_mark_initial_used(MarvelSourceSaveOwner*o,uint64_t id,uint64_t participant,void*ctx,bool(*owns)(void*,const MarvelSourceSaveGame*,uint64_t)){
++ if(!o||!o->live||o->failed||!o->source_product_ctor||!o->source_ctor_complete||o->visual_readonly||!participant||!id||o->save.id!=id||o->save.used||!ctx||!owns||!owns(ctx,&o->save,participant))return false;
++ o->save.used=true;o->save.owner=participant;o->save.save_disabled=false;return true;
+ }
+ bool marvel_source_save_read_ready(MarvelSourceSaveOwner *o,uint64_t id,bool *ready,bool *accepted)
+ {
+--- a/experiments/marvel/marvel_product_player_save_registry.c
++++ b/experiments/marvel/marvel_product_player_save_registry.c
+@@ -93,8 +93,9 @@
+   * native storage path authority for every row. Shared source filename
+   * does not collapse four original instances or their DoneLoading9. */
+  for(unsigned i=0;i<4;++i){MarvelSourceSaveOwner*o=row(r,i);r->current_loading=&o->save;
++ bool used=o->save.used,disabled=o->save.save_disabled;uint64_t owner=o->save.owner;
+  if(!marvel_product_player_saves_owns_load(r,&o->save)||!r->globals->data->ops->owns_missing_save_completion(r->globals->data->ops->ctx,&o->save)||
+- !marvel_source_save_finish_missing(o)||o->save.loaded||!o->save.ready||o->save.accepted_eula||o->save.used)return fail(r);
++ !marvel_source_save_finish_missing(o)||o->save.loaded||!o->save.ready||o->save.accepted_eula||o->save.used!=used||o->save.save_disabled!=disabled||o->save.owner!=owner)return fail(r);
+  ++r->completed;r->current_loading=NULL;}
+  r->load_started=false;return marvel_product_player_saves_owns_requests(r)||fail(r);
+ }
+--- a/experiments/marvel/marvel_stage01_source_controller_owner.h
++++ b/experiments/marvel/marvel_stage01_source_controller_owner.h
+@@ -25,6 +25,7 @@
+     /* Actual source InputAction.IsTriggered (held), same accepted source
+      * input store, including original priority/WasJustReset/GetInputs. */
+     bool (*held_value)(void *,const MarvelXboxMenuInputOwner *,const MarvelSourceMenuAction *,bool just,float *);
++    bool (*owns_keyboard_without_backend)(void*);
+ } MarvelSourceControllerOwnerOps;
+ typedef struct MarvelSourceControllerOwner {
+     uint64_t id,context,visit,attachment_generation;
+@@ -39,12 +40,13 @@
+     uint64_t last_source_tick;
+     MarvelXboxMenuSourceOps source;
+     MarvelXboxMenuInputOwner input;
+-    bool live,failed,frame_active;
++    bool live,failed,frame_active,logical_keyboard;
+ } MarvelSourceControllerOwner;
+ /* Actual original MenuController.Reset #19937 after source local AddPlayer
+  * accepted device, sets retained MenuActionIDs; no controller guessing. */
+ bool marvel_source_controller_create(MarvelSourceControllerOwner *,uint64_t *durable_serial,unsigned native_seat,
+     uint64_t attachment_generation,const MarvelSourceMenuCatalog *,const MarvelSourceControllerOwnerOps *);
++bool marvel_source_controller_create_keyboard(MarvelSourceControllerOwner*,uint64_t*,const MarvelSourceMenuCatalog*,const MarvelSourceControllerOwnerOps*);
+ bool marvel_source_controller_begin(MarvelSourceControllerOwner *,uint64_t context,uint64_t visit);
+ void marvel_source_controller_end(MarvelSourceControllerOwner *);
+ /* Actual source Action.Reset and ActionID.Tick timing; source owner
+--- a/experiments/marvel/marvel_stage01_source_controller_owner.c
++++ b/experiments/marvel/marvel_stage01_source_controller_owner.c
+@@ -42,23 +42,26 @@
+ {MarvelSourceControllerOwner*o=ctx;return o->ops->virtual_buttons(o->ops->ctx,v,r,connected,mask);}
+ static bool axis_just(void *ctx,const MarvelXboxMenuVisit *v,const TmnxOriginalPadSample *r,int32_t id,float deadzone,bool *hit)
+ {MarvelSourceControllerOwner*o=ctx;return o->ops->axis_just(o->ops->ctx,v,r,id,deadzone,hit);}
+-bool marvel_source_controller_create(MarvelSourceControllerOwner *o,uint64_t *serial,unsigned seat,uint64_t gen,
++static bool create(MarvelSourceControllerOwner *o,uint64_t *serial,unsigned seat,uint64_t gen,bool keyboard,
+     const MarvelSourceMenuCatalog *c,const MarvelSourceControllerOwnerOps *ops)
+ {
+-    if(!o||o->id||!serial||!gen||seat>=4||!c||!c->source.data||!c->action_count||c->action_count>MARVEL_SOURCE_MENU_ACTIONS||
++    if(!o||o->id||!serial||(!keyboard&&(!gen||seat>=4))||!c||!c->source.data||!c->action_count||c->action_count>MARVEL_SOURCE_MENU_ACTIONS||
+         *serial>UINT64_MAX-c->action_count-1||!ops||!ops->owns_menu_catalog||!ops->read_custom_input_count||
+-        !ops->read_override_present||!ops->read_priority_absent||!ops->owns_context_visit||!ops->virtual_buttons||!ops->axis_just||!ops->held_value||!ops->owns_menu_catalog(ops->ctx,c))return false;
+-    *o=(MarvelSourceControllerOwner){.id=++*serial,.attachment_generation=gen,.native_seat=seat,.catalog=c,.ops=ops,.live=true};
++        !ops->read_override_present||!ops->read_priority_absent||!ops->owns_context_visit||!ops->virtual_buttons||!ops->axis_just||!ops->held_value||!ops->owns_menu_catalog(ops->ctx,c)||(keyboard&&(!ops->owns_keyboard_without_backend||!ops->owns_keyboard_without_backend(ops->ctx))))return false;
++    *o=(MarvelSourceControllerOwner){.id=++*serial,.attachment_generation=gen,.native_seat=seat,.catalog=c,.ops=ops,.live=true,.logical_keyboard=keyboard};
+     for(size_t i=0;i<c->action_count;++i)o->actions[i]=(MarvelSourceControllerAction){.id=++*serial,.source=c->actions+i};
+     o->source=(MarvelXboxMenuSourceOps){.ctx=o,.read_live_visit=read_visit,.owns_action=owns,.read_gate=gate,
+         .virtual_buttons=virtual_buttons,.axis_just=axis_just};
+     return true;
+ }
++bool marvel_source_controller_create(MarvelSourceControllerOwner*o,uint64_t*s,unsigned seat,uint64_t gen,const MarvelSourceMenuCatalog*c,const MarvelSourceControllerOwnerOps*p){return create(o,s,seat,gen,false,c,p);}
++bool marvel_source_controller_create_keyboard(MarvelSourceControllerOwner*o,uint64_t*s,const MarvelSourceMenuCatalog*c,const MarvelSourceControllerOwnerOps*p){return create(o,s,UINT32_MAX,0,true,c,p);}
+ bool marvel_source_controller_begin(MarvelSourceControllerOwner *o,uint64_t context,uint64_t visit)
+ {
+     if(!o||!o->live||o->failed||o->frame_active||!context||!visit||visit<=o->visit||
+         !o->ops->owns_context_visit(o->ops->ctx,context,visit))return fail(o);
+     o->context=context;o->visit=visit;o->frame_active=true;
++    if(o->logical_keyboard)return o->ops->owns_keyboard_without_backend(o->ops->ctx)||fail(o);
+     if(!marvel_stage01_xbox_menu_input_begin(&o->input,&o->source,o->catalog,o->id))return fail(o);
+     return true;
+ }
+--- a/experiments/marvel/marvel_stage01_source_gameplay_controller.c
++++ b/experiments/marvel/marvel_stage01_source_gameplay_controller.c
+@@ -117,6 +117,7 @@
+ }
+ static bool valid(MarvelSourceGameplayController*o,uint64_t c)
+ {
++    if(o&&o->menu&&o->menu->logical_keyboard)return o->live&&!o->failed&&c==o->controller&&o->menu->frame_active&&!o->menu->failed&&o->menu->id==c&&o->menu->ops->owns_keyboard_without_backend(o->menu->ops->ctx)&&o->ops->owns_actual_controller_visit(o->ops->ctx,c,o->menu->context,o->menu->visit)&&o->ops->owns_original_action_sets(o->ops->ctx,c,o->menu->catalog,o->catalog);
+     if(!o||!o->live||o->failed||c!=o->controller||!o->menu||!o->menu->frame_active||o->menu->failed||
+         o->menu->id!=c||!o->menu->input.live||o->menu->input.active.controller!=c||
+         o->menu->input.active.visit!=o->menu->visit||!o->menu->input.raw.scan_epoch||
+@@ -162,7 +163,7 @@
+ }
+ bool marvel_source_gameplay_controller_action(void*ctx,uint64_t c,MarvelSourceBufferAction a,bool just,bool*out)
+ {
+-    MarvelSourceGameplayController*o=ctx;if(!out||!valid(o,c))return fail(o);
++    MarvelSourceGameplayController*o=ctx;if(!out||!valid(o,c)||o->menu->logical_keyboard)return fail(o);
+     if(a==MARVEL_SOURCE_BUFFER_MENU_PAUSE){
+         /* Player.UpdateBackBuffers #9647 reaches MenuController.MenuPause,
+          * distinct from GamePlayerController.GamePause (PlayerPause). */
+@@ -181,7 +182,7 @@
+ static float discrete(float x){return x>0?ceilf(x):x<0?-ceilf(-x):0;}
+ bool marvel_source_gameplay_raw_direction(MarvelSourceGameplayController*o,uint64_t c,bool analog,bool first,float*x,float*y)
+ {
+-    if(!x||!y||!valid(o,c))return fail(o);
++    if(!x||!y||!valid(o,c)||o->menu->logical_keyboard)return fail(o);
+     const MarvelCookedPlayerInputDirection*d=analog?o->analog.source:o->digital.source;
+     if(!d)return fail(o);
+     /* BaseController.GetDirection #19876 first reads Direction.IsSmooth

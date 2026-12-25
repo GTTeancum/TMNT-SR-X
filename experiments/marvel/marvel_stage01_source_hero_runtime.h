@@ -139,6 +139,10 @@ bool marvel_source_hero_runtime_prepare_catalog(MarvelSourceHeroRuntime*,MarvelS
  * and all retained detached body allocations; no replay of Init or Reset. */
 bool marvel_source_hero_runtime_accepts_player_manager(const MarvelSourceHeroRuntime*,const MarvelSourcePlayerManager*);
 bool marvel_source_hero_runtime_attach_player_manager(MarvelSourceHeroRuntime*,MarvelSourcePlayerManager*);
+/* Actual pre-context source join may precede FinishInit. Independent
+ * initial-platform/manager proof mandatory for any nonempty roster. */
+bool marvel_source_hero_runtime_accepts_initial_manager(const MarvelSourceHeroRuntime*,const MarvelSourcePlayerManager*,void*,bool(*)(void*,const MarvelSourcePlayerManager*));
+bool marvel_source_hero_runtime_attach_initial_manager(MarvelSourceHeroRuntime*,MarvelSourcePlayerManager*,void*,bool(*)(void*,const MarvelSourcePlayerManager*));
 /* Actual shared source process counter initialized once outside the
  * room/hero lifetime. No per-actor or per-scene counter reset. */
 /* Invoke at original Player.Tick offset 056c or TickFreezeFrame offset

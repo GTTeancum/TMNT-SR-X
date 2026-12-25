@@ -1,0 +1,120 @@
+--- a/experiments/marvel/marvel_stage01_product_boot_renderer.h
++++ b/experiments/marvel/marvel_stage01_product_boot_renderer.h
+@@ -51,6 +51,9 @@
+     MarvelProductBootRendererPriority priorities[256];
+     size_t priority_count;
+     C3D_RenderTarget *post,*display,*context_target;
++    /* Actual source Renderer.LoadFonts global manager; pinned through
++     * every reached native subpass of the same original source frame. */
++    MarvelNativeFontManager *font_frame;
+     SDL_mutex *mutex;
+     uint32_t owner_thread,worker_thread;
+     uint64_t generation,*serial,prefix,tail,effect[5],sampler_alpha;
+--- a/experiments/marvel/marvel_stage01_product_boot_renderer.c
++++ b/experiments/marvel/marvel_stage01_product_boot_renderer.c
+@@ -13,6 +13,32 @@
+ static bool backend(bool *open,const C3D_RenderTarget **current,const C3D_RenderTarget **completed){
+     return tmnxRenderOriginalFrameState(open,current,completed);
+ }
++static bool font_frame_begin(MarvelProductBootRenderer*r){
++    bool open;const C3D_RenderTarget *current,*complete;
++    if(!live(r)||r->font_frame||r->in_frame||!backend(&open,&current,&complete)||open)return false;
++    MarvelProductFrontendContentOwner*f=r->services->frontend;
++    if(!f)return false;
++    /* Before actual source LoadFonts the original Debug font and all
++     * GameFont lookups are uninitialized, not a fake empty font frame. */
++    if(!f->fonts_ready)return !f->fonts.manager.frame_open;
++    if(f->generation!=r->generation||!marvel_product_frontend_fonts_owns(f,f->font_receipt)||
++       !marvel_native_font_manager_frame_begin(&f->fonts.manager))return false;
++    r->font_frame=&f->fonts.manager;return true;
++}
++static bool font_frame_end(MarvelProductBootRenderer*r){
++    if(!r||!r->font_frame)return r!=NULL;
++    bool open;const C3D_RenderTarget *current,*complete;
++    MarvelProductFrontendContentOwner*f=r->services?r->services->frontend:NULL;
++    if(!f||r->font_frame!=&f->fonts.manager||r->in_frame||!backend(&open,&current,&complete)||open||
++       !marvel_native_font_manager_frame_end(r->font_frame))return false;
++    r->font_frame=NULL;return true;
++}
++static bool fail_frame(MarvelProductBootRenderer*r){
++    /* Never retire resident slices while real GPU work is open. Failed
++     * source frame remains failed, even when cleanup can safely unpin. */
++    if(r&&!r->in_frame&&r->font_frame)(void)font_frame_end(r);
++    return fail(r);
++}
+ static bool texture(MarvelProductBootRenderer*r,MarvelBootTextureId id){
+     return r->textures&&r->texture_content&&marvel_native_boot_texture_live(r->textures,id)&&
+       r->textures->entries[id].source==r->texture_content&&r->textures->entries[id].generation==r->generation;
+@@ -126,7 +152,7 @@
+     r->outer_visit=v;r->outer_dt=dt;r->outer_live=true;return true;
+ }
+ bool marvel_product_boot_renderer_end_outer(MarvelProductBootRenderer*r){
+-    if(!r||!r->outer_live||r->in_frame||SDL_ThreadID()!=r->owner_thread)return false;
++    if(!r||!r->outer_live||r->in_frame||r->font_frame||SDL_ThreadID()!=r->owner_thread)return false;
+     r->outer_live=false;
+     if(r->outer_lock){r->outer_lock=false;return SDL_UnlockMutex(r->mutex)==0;}
+     return true;
+@@ -191,7 +217,7 @@
+ }
+ bool marvel_product_boot_renderer_begin_context(MarvelProductBootRenderer*r,bool *render_current){
+     uint64_t id=0;bool current=false,post=false,display=false;
+-    if(!render_current||!live(r)||!r->original_context_targets||!r->outer_live||r->in_frame)return false;
++    if(!render_current||!live(r)||!r->original_context_targets||!r->outer_live||r->in_frame||r->font_frame)return false;
+     *render_current=false;
+     /* Worker resource ownership prevents an actual native render submission;
+      * caller retains previous genuine scanout, not a fabricated completed frame. */
+@@ -200,42 +226,44 @@
+       (current&&(!source_context(r,id,true)||r->boot->manager.worker)))return fail(r);
+     r->frame_context=id;r->render_current=current;r->original_post_shader=post;r->original_display_shader=display;
+     r->context_target=post?r->post:r->display;
+-    if(!C3D_FrameBegin(C3D_FRAME_SYNCDRAW))return fail(r);
++    if(!font_frame_begin(r))return fail_frame(r);
++    if(!C3D_FrameBegin(C3D_FRAME_SYNCDRAW))return fail_frame(r);
+     r->in_frame=true;r->display_frame=!post;r->cleared_context=0;
+     C2D_SceneBegin(r->context_target);C2D_Prepare();C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_ALL);
+     *render_current=current;return true;
+ }
+ bool marvel_product_boot_renderer_end_context(MarvelProductBootRenderer*r){
+-    if(!live(r)||!r->in_frame||!exclusive(r)||(r->render_current&&r->cleared_context!=r->frame_context))return fail(r);
++    if(!live(r)||!r->in_frame||!exclusive(r)||(r->render_current&&r->cleared_context!=r->frame_context))return fail_frame(r);
+     /* Without source PostShader the original ContextManager draws
+      * RenderBehindFade/FadeFX/RenderUI directly to display before pop. */
+     if(!r->original_post_shader&&!r->ops->finish_original_context_composition(r->ops->ctx,r->display,r->frame_context,false)){
+-      C3D_FrameEnd(0);r->in_frame=false;return fail(r);
++      C3D_FrameEnd(0);r->in_frame=false;return fail_frame(r);
+     }
+     C3D_FrameEnd(0);r->in_frame=false;
+     const uint32_t*p;unsigned w,h;
+-    return (tmnxRenderCompletedOriginalTargetPixels(r->context_target,&p,&w,&h)&&p&&w==480&&h==270)||fail(r);
++    return (tmnxRenderCompletedOriginalTargetPixels(r->context_target,&p,&w,&h)&&p&&w==480&&h==270)||fail_frame(r);
+ }
+ bool marvel_product_boot_renderer_present(MarvelProductBootRenderer*r){
+-    if(!live(r)||!r->outer_live||!exclusive(r)||r->in_frame||!r->context_target)return fail(r);
++    if(!live(r)||!r->outer_live||!exclusive(r)||r->in_frame||!r->context_target)return fail_frame(r);
+     if(r->original_post_shader){
+         /* Actual source PostShader effect adapter performs true Post→Display
+          * copy/composition, no unshaded substitute. */
+         if(!r->ops->compose_actual_post_shader(r->ops->ctx,r->post,r->display,r->frame_context)||
+-           !C3D_FrameBegin(C3D_FRAME_SYNCDRAW))return fail(r);
++           !C3D_FrameBegin(C3D_FRAME_SYNCDRAW))return fail_frame(r);
+         r->in_frame=true;r->display_frame=true;C2D_SceneBegin(r->display);C2D_Prepare();
+         C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_ALL);
+         bool ok=r->ops->finish_original_context_composition(r->ops->ctx,r->display,r->frame_context,true);
+-        C3D_FrameEnd(0);r->in_frame=false;if(!ok)return fail(r);
++        C3D_FrameEnd(0);r->in_frame=false;if(!ok)return fail_frame(r);
+     }
+-    if(!r->original_display_shader&&!r->ops->owns_display_shader_identity_copy(r->ops->ctx,r->frame_context))return fail(r);
++    if(!r->original_display_shader&&!r->ops->owns_display_shader_identity_copy(r->ops->ctx,r->frame_context))return fail_frame(r);
+     /* Actual source DisplayShader and debug source Render leaves; callback
+      * must execute them for reached original source state, not report a
+      * no-op if source requires a native effect. */
+-    if(!r->ops->finish_original_display_effect_and_debug(r->ops->ctx,r->display,r->frame_context,r->original_display_shader))return fail(r);
++    if(!r->ops->finish_original_display_effect_and_debug(r->ops->ctx,r->display,r->frame_context,r->original_display_shader))return fail_frame(r);
+     const uint32_t*p=NULL;unsigned w,h;
+     if(!tmnxRenderCompletedOriginalTargetPixels(r->display,&p,&w,&h)||!p||w!=480||h!=270||
+-       *r->serial==UINT64_MAX||!tmnxRenderPresentCompletedOriginalTarget(r->display))return fail(r);
++       *r->serial==UINT64_MAX||!tmnxRenderPresentCompletedOriginalTarget(r->display)||
++       !font_frame_end(r))return fail_frame(r);
+     uint32_t hash=2166136261u;for(size_t i=0;i<(size_t)w*h;++i)
+       for(unsigned j=0;j<4;++j){hash^=(p[i]>>(8*j))&255u;hash*=16777619u;}
+     r->completed_checksum=hash;r->completed_pixels=w*h;r->completed_context=r->frame_context;r->completed_frame=++*r->serial;

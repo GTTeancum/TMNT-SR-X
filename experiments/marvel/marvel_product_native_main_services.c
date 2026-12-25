@@ -99,12 +99,13 @@ static bool tail(void*u,MarvelProductMainBootOwner*m){
 }
 static bool draw_owns(void*u,const MarvelProductMainBootOwner*m){MarvelProductNativeMainServices*n=u;MarvelProductBootRenderer*r=&n->overlays->render->renderer;return m==n->main&&current(n,m->context)&&r->in_frame&&r->render_current&&r->frame_context==m->context;}
 static bool draw(void*u,const MarvelProductMainBootOwner*m){
- MarvelProductNativeMainServices*n=u;if(!draw_owns(n,m)||m->menu.controller||m->flow->main_state!=MARVEL_MAIN_TITLE)return false;
+ MarvelProductNativeMainServices*n=u;if(!draw_owns(n,m)||m->flow->main_state!=MARVEL_MAIN_TITLE)return false;
  /* Original Context.ClearColor returns Color.Black then MenuContext.Render
   * no controller selects actual DefaultController, no active buttons. */
  uint8_t rgba[4]={0,0,0,255};if(!marvel_stage01_native_boot_registry_draw_base(m->registry,m->context,rgba))return false;
  MarvelProductNativeOverlayBoot*b=n->overlays;if(!b->default_controller.created||m->menu.button.active)return false;
- b->button_controller=b->default_controller.identity;n->main->menu.button.controller=b->default_controller.identity;
+ uint64_t active=b->default_controller.identity;if(m->menu.controller){if(!b->initial_player||!marvel_native_initial_player_no_menu_input(b->initial_player,m->menu.controller))return false;active=m->menu.controller;}
+ b->button_controller=active;n->main->menu.button.controller=active;
  return marvel_product_native_overlay_boot_main_draw(b,m);
 }
 bool marvel_product_native_main_services_prepare(MarvelProductNativeMainServices*n,MarvelProductNativeOverlayBoot*b,MarvelProductNativeBootRouter*r,MarvelProductMainBootOwner*m,MarvelOriginalProductAudioAppRoot*a,MarvelProductSourceReflectionCache*f,MarvelFrontendFlow*flow){

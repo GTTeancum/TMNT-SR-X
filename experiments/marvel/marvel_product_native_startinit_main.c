@@ -24,7 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <SDL.h>
-volatile uint32_t marvel_smoke_record[268];
+volatile uint32_t marvel_smoke_record[284];
 enum { REC_MARV=0x4d415256,REC_BOOT=0x424f4f54,REC_LOAD=0x4c4f4144,REC_FAIL=0x4641494c };
 typedef struct NativeApp {
  uint64_t serial,generation,storage;
@@ -476,6 +476,9 @@ static void receipt(const NativeApp*a,bool ok){
  marvel_smoke_record[243]=a->platform.platform_initialized;marvel_smoke_record[244]=a->controllers.input_retry;marvel_smoke_record[245]=a->controllers.modifiers;marvel_smoke_record[246]=a->provider.cursor_ready;
  marvel_smoke_record[247]=a->frontend.fonts.manager.prepared_count;marvel_smoke_record[248]=a->workers.prepared;marvel_smoke_record[249]=a->boot.global.initializing;
  for(unsigned i=MARVEL_GLOBAL_LEADERBOARDS;i<=MARVEL_GLOBAL_FONTS&&250+i-MARVEL_GLOBAL_LEADERBOARDS<268;++i)marvel_smoke_record[250+i-MARVEL_GLOBAL_LEADERBOARDS]=(uint32_t)g->receipt[i];
+ marvel_smoke_record[268]=a->frontend.loc.loaded;marvel_smoke_record[269]=(uint32_t)a->frontend.loc.selected;marvel_smoke_record[270]=a->frontend.loc.selecting;marvel_smoke_record[271]=a->frontend.loc.notifying;marvel_smoke_record[272]=a->frontend.loc.initialized;marvel_smoke_record[273]=a->frontend.loc.selection_serial;marvel_smoke_record[274]=a->messages.failed;marvel_smoke_record[275]=a->tails.failed;
+ marvel_smoke_record[276]=a->messages.sends;marvel_smoke_record[277]=a->messages.deliveries;marvel_smoke_record[278]=a->messages.saving_hud_language_visits;
+ marvel_smoke_record[279]=a->tails.context_calls;marvel_smoke_record[280]=a->tails.multidash_calls;marvel_smoke_record[281]=a->overlay_root.row[3].menu.language_controls;marvel_smoke_record[282]=a->overlay_root.row[3].menu.language_notices;marvel_smoke_record[283]=a->overlay_root.row[3].menu.failed;
 
 
 }

@@ -72,7 +72,10 @@ static bool actual_players(MarvelProductBootContextTailOwner*t)
  t->player_getter_live=true;
  bool ok=marvel_product_global_services_player_singleton(t->app->globals);
  t->player_getter_live=false;
- if(!ok||!marvel_source_players_owns_constructor(&g->players,g->player_manager,false)||g->players.class_empty_only||g->players.count)return false;
+ if(!ok||!marvel_source_players_owns_constructor(&g->players,g->player_manager,false)||g->players.class_empty_only||g->players.count>MARVEL_SOURCE_MAX_PLAYERS)return false;
+ for(size_t i=0;i<g->players.count;++i){const MarvelSourcePlayer*p=g->players.rows+i;
+    if(!p->local||!p->live||!t->source->owns_actual_local_player||
+       !t->source->owns_actual_local_player(t->source->ctx,&g->players,p))return false;}
  if(t->players&&t->players!=&g->players)return false;
  t->players=&g->players;return true;
 }
@@ -87,6 +90,9 @@ bool marvel_product_boot_context_tail_before_load(void*u,const MarvelBootContext
     per-player mutations; authored online true still sends Packet2
     reliable/null, native genuine disconnected Write returns no send. */
  if(t->packet_reset_live)return false;
+ for(size_t i=0;i<t->players->count;++i){MarvelSourcePlayer*p=t->players->rows+i;
+    if(!t->source->reset_actual_player_ready||!t->source->reset_actual_player_ready(t->source->ctx,p,q->ticket))return false;
+ }
  t->packet_reset_live=true;t->packet_visit=t->outer->fixed;
  bool sent=marvel_product_local_network_write(t->local->network,t->packet_visit,2,NULL,true,NULL);
  t->packet_reset_live=false;t->packet_visit=0;
@@ -145,12 +151,25 @@ bool marvel_product_boot_context_tail_player_tick(MarvelProductBootContextTailOw
 {
  if(!live(t)||!outer||!fixed_visit||fixed_visit<=t->last_ready_fixed||!isfinite(dt)||dt<0||
     !marvel_product_paris_tick_owns_source_visit(t->outer->paris,MARVEL_PARIS_PLAYER_TICK,outer,fixed_visit,dt)||!actual_players(t)||
-    !t->source->owns_actual_empty_player_tick(t->source->ctx,t->players,outer,fixed_visit,dt))return false;
+    (!t->players->count?!t->source->owns_actual_empty_player_tick(t->source->ctx,t->players,outer,fixed_visit,dt):
+      (!t->source->owns_actual_local_player_tick||!t->source->owns_actual_local_player_tick(t->source->ctx,t->players,outer,fixed_visit,dt))))return false;
  /* Exact source PlayerManager.Tick #10335 after real UpdatePlayers:
-    requestedSave=false; if _doReadyUp, actual empty list iteration then
-    clear flag. Later source networking sync branch owned separately. */
+    requestedSave=false; if _doReadyUp, read current actual path and
+    SetReady for local PlayerInfo, then clear. Source SimplifyContextName
+    #12239 strips only comma suffix; not a fabricated context name.
+    The source NetInfo-null local branch sends no per-player Packet2 and
+    ReadyForOnline is false. Empty list retains earlier no-party branch. */
  t->players->source_requested_save=false;
- SDL_AtomicCAS(&t->players->source_do_ready_up,1,0);t->last_ready_fixed=fixed_visit;return true;
+ if(SDL_AtomicGet(&t->players->source_do_ready_up)){
+    const MarvelStage01NativeBootContextInfo*c=t->app->boot->registry.current;
+    MarvelCookedBytes k=c?c->type:(MarvelCookedBytes){0};
+    if(c&&(!c->registered||c->retired||!c->id||!k.data||!k.size))return false;
+    for(size_t i=0;i<k.size;++i)if(k.data[i]==','){k.size=i;break;}
+    for(size_t i=0;i<t->players->count;++i){MarvelSourcePlayer*p=t->players->rows+i;
+       if(!t->source->set_actual_player_ready||!t->source->set_actual_player_ready(t->source->ctx,p,c?c->id:0,k))return false;}
+    SDL_AtomicCAS(&t->players->source_do_ready_up,1,0);
+ }
+ t->last_ready_fixed=fixed_visit;return true;
 }
 bool marvel_product_boot_context_tail_owns_player_getter(const MarvelProductBootContextTailOwner*t)
 {

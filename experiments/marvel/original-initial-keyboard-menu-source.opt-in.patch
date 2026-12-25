@@ -1,0 +1,179 @@
+--- a/experiments/marvel/marvel_product_menu_context.h
++++ b/experiments/marvel/marvel_product_menu_context.h
+@@ -44,6 +44,7 @@
+   * and DialogControl override source OnLanguageChanged. */
+  bool (*owns_actual_language_notice)(void*,const struct MarvelProductMenuContext*);
+  bool (*source_language_control)(void*,struct MarvelProductMenuContext*,MarvelNativeMenuControl*,bool dialog);
++ bool (*source_owns_logical_keyboard_idle)(void*,uint64_t);
+ } MarvelProductMenuContextOps;
+ typedef struct MarvelProductMenuContext {
+  const MarvelProductMenuContextOps *ops;
+--- a/experiments/marvel/marvel_product_menu_context_binding.h
++++ b/experiments/marvel/marvel_product_menu_context_binding.h
+@@ -17,6 +17,8 @@
+  bool (*owns_actual_state_delegate)(void*,const MarvelProductMenuContext*,unsigned,const char*);
+  bool (*tick_actual_state)(void*,MarvelProductMenuContext*,float);
+  bool (*owns_actual_language_notice)(void*,const MarvelProductMenuContext*);
++ bool (*activate_actual_player_menu)(void*,const MarvelSourcePlayer*);
++ bool (*owns_logical_keyboard_idle)(void*,uint64_t);
+ } MarvelProductMenuContextBindingOps;
+ typedef struct MarvelProductMenuContextBinding{
+  const MarvelProductMenuContextBindingOps *source;
+--- a/experiments/marvel/marvel_product_menu_context_binding.c
++++ b/experiments/marvel/marvel_product_menu_context_binding.c
+@@ -10,7 +10,8 @@
+ static bool base_init(void*u,const MarvelProductMenuContext*m){MarvelProductMenuContextBinding*b=u;return live(b,m)&&b->source->base_init(b->source->ctx,m);}
+ static bool base_reset(void*u,const MarvelProductMenuContext*m){MarvelProductMenuContextBinding*b=u;return live(b,m)&&b->source->base_reset(b->source->ctx,m);}
+ static bool button(void*u,uint64_t*out){MarvelProductMenuContextBinding*b=u;return b&&b->prepared&&b->source->read_actual_button_controller(b->source->ctx,out);}
+-static bool active_player(void*u,const MarvelSourcePlayer*p){(void)u;(void)p;return false;} /* actual selected player is outside this source no-join owner */
++static bool active_player(void*u,const MarvelSourcePlayer*p){MarvelProductMenuContextBinding*b=u;return b&&b->prepared&&b->source->activate_actual_player_menu&&b->source->activate_actual_player_menu(b->source->ctx,p);}
++static bool keyboard(void*u,uint64_t id){MarvelProductMenuContextBinding*b=u;return b&&b->prepared&&b->source->owns_logical_keyboard_idle&&b->source->owns_logical_keyboard_idle(b->source->ctx,id);}
+ static bool layout(void*u,MarvelProductMenuContext*m){MarvelProductMenuContextBinding*b=u;if(!live(b,m))return false;
+  /* Original RefreshLayout with grounded controller and zero active buttons
+   * loops no visible text/button runs, resets actual screen origin/start. */
+@@ -36,7 +37,7 @@
+ bool marvel_product_menu_context_binding_prepare(MarvelProductMenuContextBinding*b,const MarvelProductMenuContextBindingOps*o,MarvelProductMenuContext*m,MarvelProductGlobalServices*g,MarvelProductBootRenderRegistration*r,MarvelProductMenuPresenterOwner*p,MarvelProductMenuControlRuntime*c){
+  if(!b||b->prepared||!o||!m||!g||!r||!p||!c||!o->owns_actual_context||!o->owns_ctor||!o->owns_init||!o->read_noneditor_no_scene||!o->base_init||!o->base_reset||!o->read_actual_button_controller||!o->layout_actual_active_buttons||!o->owns_actual_state_delegate||!o->tick_actual_state||!o->owns_actual_language_notice)return false;
+  *b=(MarvelProductMenuContextBinding){.source=o,.menu=m,.globals=g,.render=r,.presenter=p,.controls=c,.prepared=true};
+- b->ops=(MarvelProductMenuContextOps){.ctx=b,.owns_actual_context=own,.owns_actual_constructor=ctor,.owns_actual_init=init,.read_actual_noneditor_no_scene=scene,.shared_menu_native=shared,.owns_shared_menu_native=shared_owns,.context_base_init=base_init,.context_base_reset=base_reset,.read_button_renderer_controller=button,.source_set_player_active_menu=active_player,.source_button_layout=layout,.source_register_state=state,.source_owns_state=state_owns,.reset_control_subtype=reset,.source_regain_focus_reset_menu_actions=focus,.owns_actual_language_notice=notice,.source_language_control=language,.source_tick_actual_state=tick_state,.source_tick_actual_menu=tick_menu};
++ b->ops=(MarvelProductMenuContextOps){.ctx=b,.owns_actual_context=own,.owns_actual_constructor=ctor,.owns_actual_init=init,.read_actual_noneditor_no_scene=scene,.shared_menu_native=shared,.owns_shared_menu_native=shared_owns,.context_base_init=base_init,.context_base_reset=base_reset,.read_button_renderer_controller=button,.source_set_player_active_menu=active_player,.source_button_layout=layout,.source_register_state=state,.source_owns_state=state_owns,.reset_control_subtype=reset,.source_regain_focus_reset_menu_actions=focus,.owns_actual_language_notice=notice,.source_language_control=language,.source_tick_actual_state=tick_state,.source_tick_actual_menu=tick_menu,.source_owns_logical_keyboard_idle=keyboard};
+  return true;
+ }
+ bool marvel_product_menu_context_binding_finish(MarvelProductMenuContextBinding*b){
+--- a/experiments/marvel/marvel_product_menu_context.c
++++ b/experiments/marvel/marvel_product_menu_context.c
+@@ -98,12 +98,15 @@
+  m->disable_input=false;++m->reset_visits;return true;
+ }
+ bool marvel_product_menu_context_tick_no_controller(MarvelProductMenuContext*m,float dt){
+- if(!live(m)||!m->initialized||!m->reset_visits||m->controller||m->button.controller||m->game_menu_controller||!m->tree||
++ if(!live(m)||!m->initialized||!m->reset_visits||!m->tree||
+     !isfinite(dt)||dt<0||!m->ops->source_tick_actual_menu||!m->ops->source_tick_actual_state||
+     m->globals->data->engine.menu_allow_mouse)return fail(m);
+  /* Original FSM.PreTick then Context.Tick literal ret, actual State.Tick.
+   * State255 (not entered) has no delegate. No synthetic state/input. */
+- if(m->state!=255&&(!m->ops->source_tick_actual_state(m->ops->ctx,m,dt)||m->controller))return fail(m);
++ if(m->state!=255&&!m->ops->source_tick_actual_state(m->ops->ctx,m,dt))return fail(m);
++ bool keyboard=m->controller&&m->ops->source_owns_logical_keyboard_idle&&m->ops->source_owns_logical_keyboard_idle(m->ops->ctx,m->controller);
++ if(m->controller&&!keyboard)return fail(m);
++ if(keyboard){if(m->button.active)return fail(m);m->game_menu_controller=m->disable_input?0:m->controller;}else if(m->game_menu_controller)return fail(m);
+  /* Original ButtonDisplay.Tick visits menu button order and clears
+   * held timer for inactive or null controller; source MenuAllowMouse
+   * false returns before mouse hit tests/layout. */
+@@ -111,8 +114,10 @@
+  if(!m->ops->source_tick_actual_menu(m->ops->ctx,m,dt))return fail(m);
+  /* Exact final null-controller branch calls ResetController. Actual two
+   * source PlayerManager.GetSingleton visits for empty Players list. */
+- if(!marvel_product_global_services_player_singleton(m->globals)||
+-    m->globals->data->players.count||!marvel_product_global_services_player_singleton(m->globals))return fail(m);
++ if(keyboard&&!m->disable_input)return true; /* original no keys/edges */
++ if(!marvel_product_global_services_player_singleton(m->globals)||!marvel_product_global_services_player_singleton(m->globals))return fail(m);
++ MarvelSourcePlayerManager*p=&m->globals->data->players;
++ if(p->count){if(p->count!=1||!p->rows[0].live||!m->ops->source_owns_logical_keyboard_idle||!m->ops->source_owns_logical_keyboard_idle(m->ops->ctx,p->rows[0].controller)||!m->ops->source_set_player_active_menu(m->ops->ctx,p->rows)||!marvel_product_menu_context_set_controller(m,p->rows[0].controller))return fail(m);}
+  return true;
+ }
+ bool marvel_product_menu_context_regain_focus(MarvelProductMenuContext*m){
+--- a/experiments/marvel/marvel_product_native_overlay_boot.h
++++ b/experiments/marvel/marvel_product_native_overlay_boot.h
+@@ -2,6 +2,7 @@
+ #define MARVEL_PRODUCT_NATIVE_OVERLAY_BOOT_H
+ #include "marvel_product_menu_context_binding.h"
+ #include "marvel_product_main_boot_owner.h"
++#include "marvel_native_initial_player.h"
+ #include "marvel_product_boot_overlay_runtime.h"
+ #include "marvel_product_frontend_disc_provider.h"
+ #include "marvel_product_native_core_services.h"
+@@ -52,6 +53,7 @@
+  MarvelProductBootOverlays *overlays;
+  MarvelOriginalProductMessageSystem *messages;
+  MarvelProductMultiDashOwner *dash;
++ MarvelNativeInitialPlayer *initial_player;
+  MarvelProductMenuTextureContent global_textures;
+  MarvelProductMenuDefaultController default_controller;
+  MarvelProductNativeOverlayMenu row[4],registered_main;
+@@ -97,4 +99,5 @@
+ bool marvel_product_native_overlay_boot_main_menu_ctor(void*,uint64_t);
+ bool marvel_product_native_overlay_boot_main_tick_tail(void*,MarvelProductMainBootOwner*,uint64_t,float);
+ bool marvel_product_native_overlay_boot_main_draw(void*,const MarvelProductMainBootOwner*);
++bool marvel_product_native_overlay_boot_bind_initial_player(MarvelProductNativeOverlayBoot*,MarvelNativeInitialPlayer*);
+ #endif
+--- a/experiments/marvel/marvel_product_native_overlay_boot.c
++++ b/experiments/marvel/marvel_product_native_overlay_boot.c
+@@ -104,11 +104,13 @@
+ }
+ static bool read_family(void*u,uint64_t id,int32_t*type,int32_t*family,bool*dual){
+  MarvelProductNativeOverlayMenu*r=u;MarvelProductNativeOverlayBoot*b=r->root;
+- if(!live(b)||!type||!family||!dual||id!=b->default_controller.identity||b->globals->data->players.count)return false;
++ if(!live(b)||!type||!family||!dual)return false;
++ if(b->globals->data->players.count)return b->initial_player&&marvel_native_initial_player_button_family(b->initial_player,id,type,family,dual);
++ if(id!=b->default_controller.identity)return false;
+  /* Source DefaultController display only, no attached device. */
+  (void)type;(void)family;(void)dual;return false;/* original first real Player controller absent; this read is not reached */
+ }
+-static bool set_button(void*u,uint64_t id){MarvelProductNativeOverlayMenu*r=u;MarvelProductNativeOverlayBoot*b=r->root;if(!live(b)||id!=b->default_controller.identity||b->globals->data->players.count)return false;b->button_controller=id;return true;}
++static bool set_button(void*u,uint64_t id){MarvelProductNativeOverlayMenu*r=u;MarvelProductNativeOverlayBoot*b=r->root;if(!live(b))return false;if(b->globals->data->players.count){if(!b->initial_player||!marvel_native_initial_player_no_menu_input(b->initial_player,id))return false;}else if(id!=b->default_controller.identity)return false;b->button_controller=id;return true;}
+ static bool font_count(void*u,size_t*out){MarvelProductNativeOverlayMenu*r=u;MarvelProductFrontendContentOwner*f=r->root->globals->frontend;if(!live(r->root)||!out)return false;*out=f->fonts.manager.prepared_count;return !*out||f->fonts_ready;}
+ static bool loc(void*u,MarvelCookedBytes id,MarvelCookedBytes*out){MarvelProductNativeOverlayMenu*r=u;return live(r->root)&&marvel_product_frontend_read_loc(r->root->globals->frontend,id,out);}
+ static MarvelNativePagedFont*font(void*u,MarvelCookedBytes id){MarvelProductNativeOverlayMenu*r=u;return live(r->root)?marvel_product_frontend_read_font(r->root->globals->frontend,id):NULL;}
+@@ -188,8 +190,10 @@
+  if(!ctx_current(r,m)||!r->language_live)return false;unsigned old=r->phase;r->phase=LANGUAGE;r->active_control=n;
+  bool ok=marvel_product_menu_controls_language(&r->controls,n,dialog);r->active_control=NULL;r->phase=old;return ok;
+ }
++static bool activate_player(void*u,const MarvelSourcePlayer*p){MarvelProductNativeOverlayMenu*r=u;return r&&r->root->initial_player&&marvel_native_initial_player_set_menu(r->root->initial_player,p);}
++static bool keyboard_idle(void*u,uint64_t id){MarvelProductNativeOverlayMenu*r=u;return r&&r->root->initial_player&&marvel_native_initial_player_no_menu_input(r->root->initial_player,id);}
+ static bool menu_ctor(MarvelProductNativeOverlayMenu*r,uint64_t id,MarvelNativeMenuTree*t,const MarvelNativeMenuArtOps*a){
+- MarvelProductNativeOverlayBoot*b=r->root;r->binding_ops=(MarvelProductMenuContextBindingOps){r,owns_ctx,owns_ctor,owns_init,no_scene,base_init,base_reset,button_read,button_layout,delegate,state_tick,language_visit};
++ MarvelProductNativeOverlayBoot*b=r->root;r->binding_ops=(MarvelProductMenuContextBindingOps){r,owns_ctx,owns_ctor,owns_init,no_scene,base_init,base_reset,button_read,button_layout,delegate,state_tick,language_visit,activate_player,keyboard_idle};
+  if(!marvel_product_menu_context_binding_prepare(&r->binding,&r->binding_ops,&r->menu,b->globals,b->render,&r->presenter,&r->controls))return false;
+  r->binding.ops.source_language_control=binding_language;r->phase=CTX_CTOR;bool ok=marvel_product_menu_context_construct(&r->menu,&r->binding.ops,b->globals,r->kind==DASH?MARVEL_PRODUCT_MENU_MULTIDASH:r->kind==MARVEL_BOOT_OVERLAY_POPUP?MARVEL_PRODUCT_MENU_POPUP:MARVEL_PRODUCT_MENU_DLC,id,t,a);r->phase=NONE;return ok;
+ }
+@@ -354,7 +358,7 @@
+ 
+ bool marvel_product_native_overlay_boot_prepare_main(MarvelProductNativeOverlayBoot*b,MarvelProductMainBootOwner*m){
+  if(!live(b)||!m||m->allocated||b->registered_main.main_owner)return false;MarvelProductNativeOverlayMenu*r=&b->registered_main;r->root=b;r->kind=MAIN;r->main_owner=m;
+- r->binding_ops=(MarvelProductMenuContextBindingOps){r,owns_ctx,owns_ctor,owns_init,no_scene,base_init,base_reset,button_read,button_layout,delegate,state_tick,language_visit};
++ r->binding_ops=(MarvelProductMenuContextBindingOps){r,owns_ctx,owns_ctor,owns_init,no_scene,base_init,base_reset,button_read,button_layout,delegate,state_tick,language_visit,activate_player,keyboard_idle};
+  return marvel_product_menu_context_binding_prepare(&r->binding,&r->binding_ops,&m->menu,b->globals,b->render,&r->presenter,&r->controls);
+ }
+ bool marvel_product_native_overlay_boot_main_read(void*u,uint64_t id,const char*k,uint64_t*out,MarvelCookedBytes*src){
+@@ -377,13 +381,17 @@
+ bool marvel_product_native_overlay_boot_main_menu_ctor(void*u,uint64_t id){MarvelProductNativeOverlayBoot*b=u;MarvelProductNativeOverlayMenu*r=&b->registered_main;return main_registered(r)&&id==r->context&&r->main_owner->menu.constructor_live;}
+ bool marvel_product_native_overlay_boot_main_tick_tail(void*u,MarvelProductMainBootOwner*m,uint64_t visit,float dt){
+  MarvelProductNativeOverlayBoot*b=u;MarvelProductNativeOverlayMenu*r=&b->registered_main;
+- if(m!=r->main_owner||!main_registered(r)||!m->entered||!marvel_stage01_native_boot_registry_owns_tick(m->registry,m->context,visit,dt)||m->menu.controller||(m->menu.button.controller&&m->menu.button.controller!=b->default_controller.identity)||m->menu.button.active||m->menu.game_menu_controller||m->globals->data->engine.menu_allow_mouse)return false;
++ if(m!=r->main_owner||!main_registered(r)||!m->entered||!marvel_stage01_native_boot_registry_owns_tick(m->registry,m->context,visit,dt)||m->menu.button.active||m->globals->data->engine.menu_allow_mouse)return false;
++ bool keyboard=m->menu.controller&&keyboard_idle(r,m->menu.controller);if(m->menu.controller&&!keyboard)return false;
++ if(keyboard)m->menu.game_menu_controller=m->menu.disable_input?0:m->menu.controller;else if(m->menu.game_menu_controller||(m->menu.button.controller&&m->menu.button.controller!=b->default_controller.identity))return false;
+  /* State.Tick already reached once in source MainBoot flow; this is the
+   * original following ButtonDisplay.Tick + GameMenu.Tick + ResetController. */
+  for(unsigned i=0;i<28;i++)m->menu.button.held_button_timer[i]=0.f;
+- r->phase=TICK;bool ok=marvel_product_menu_presenter_tick(&r->presenter,dt)&&marvel_product_global_services_player_singleton(m->globals)&&!m->globals->data->players.count&&marvel_product_global_services_player_singleton(m->globals);r->phase=NONE;return ok;
++ r->phase=TICK;bool ok=marvel_product_menu_presenter_tick(&r->presenter,dt);if(ok&&(!keyboard||m->menu.disable_input)){ok=marvel_product_global_services_player_singleton(m->globals)&&marvel_product_global_services_player_singleton(m->globals);MarvelSourcePlayerManager*p=&m->globals->data->players;if(ok&&p->count)ok=p->count==1&&keyboard_idle(r,p->rows[0].controller)&&activate_player(r,p->rows)&&marvel_product_menu_context_set_controller(&m->menu,p->rows[0].controller);}r->phase=NONE;return ok;
+ }
+ bool marvel_product_native_overlay_boot_main_draw(void*u,const MarvelProductMainBootOwner*m){
+  MarvelProductNativeOverlayBoot*b=u;MarvelProductNativeOverlayMenu*r=&b->registered_main;MarvelProductBootRenderer*v=&b->render->renderer;
+  return m==r->main_owner&&main_registered(r)&&v->in_frame&&v->frame_context==m->context&&marvel_product_menu_presenter_draw(&r->presenter,0,0);
+ }
++
++bool marvel_product_native_overlay_boot_bind_initial_player(MarvelProductNativeOverlayBoot*b,MarvelNativeInitialPlayer*n){if(!live(b)||!n||!n->prepared||n->core!=b->core||b->initial_player)return false;b->initial_player=n;return true;}
+--- a/experiments/marvel/marvel_product_menu_dialog_owner.h
++++ b/experiments/marvel/marvel_product_menu_dialog_owner.h
+@@ -23,6 +23,7 @@
+  MarvelNativePagedFont *(*read_actual_font)(void*,MarvelCookedBytes);
+  bool (*read_actual_text_sound_looped)(void*,MarvelCookedBytes,bool*);
+  bool (*update_actual_parent_size)(void*,const MarvelNativeMenuControl*,const MarvelNativeDialogOrdinary*,bool early_empty);
++ bool (*owns_logical_keyboard_no_input)(void*,uint64_t);
+ } MarvelProductMenuDialogOps;
+ typedef struct MarvelProductMenuDialogOwner {
+  const MarvelProductMenuDialogOps *ops;
+--- a/experiments/marvel/marvel_product_menu_control_runtime.c
++++ b/experiments/marvel/marvel_product_menu_control_runtime.c
+@@ -89,7 +89,7 @@
+   /* Actual original DialogControl Tick interactive source getter occurs
+    * even when no actor joins. Original fully displayed block remains
+    * waiting; unsupported typed character progression fails closed. */
+-  if(i->value.flag&&(!marvel_product_global_services_player_singleton(r->globals)||r->globals->data->players.count))return fail(r);
++  if(i->value.flag){if(!marvel_product_global_services_player_singleton(r->globals))return fail(r);const MarvelSourcePlayerManager*p=&r->globals->data->players;if(p->count&&(!r->dialog_ops->owns_logical_keyboard_no_input||p->count!=1||!r->dialog_ops->owns_logical_keyboard_no_input(r->dialog_ops->ctx,p->rows[0].controller)))return fail(r); }
+   return q->dialog->done||q->dialog->wait_for_next||!q->dialog->played;
+  }
+  /* Verified original concrete class inventory: these source subclasses

@@ -1,0 +1,57 @@
+--- a/experiments/marvel/marvel_original_product_audio.h
++++ b/experiments/marvel/marvel_original_product_audio.h
+@@ -53,6 +53,7 @@
+     uint64_t generation,identity,event_class_identity;uint32_t pending_source_ordinal;
+     size_t sound_messages,bubble_messages;
+     bool prepared,failed,activated,source_class_selected,actual_settings_loaded,message_pending;
++    bool actual_sound_settings_read_inflight;
+ } MarvelOriginalProductAudio;
+ bool marvel_original_product_audio_current_config(MarvelOriginalProductAudioConfig*);
+ bool marvel_original_product_audio_prepare(MarvelOriginalProductAudio*,MarvelProductGlobalServices*,MarvelSourcePreloadOwner*,
+@@ -60,6 +61,11 @@
+ bool marvel_original_product_audio_bind_boot(MarvelOriginalProductAudio*,MarvelStage01NativeBootRuntime*);
+ bool marvel_original_product_audio_select_class(void*,uint64_t*);
+ bool marvel_original_product_audio_owns_class(void*,uint64_t);
++/* Actual AudioManager.Init source LoadContent(Audio/SoundsSettings)
++ * occurrence. Only the same true native audio worker at the exact
++ * already-created bank/event/global source phase can authorize the
++ * real global ContentManager file read. */
++bool marvel_original_product_audio_owns_sound_settings_read(MarvelOriginalProductAudio*,uint64_t,MarvelCookedBytes);
+ bool marvel_original_product_audio_init_worker(void*,uint64_t*);
+ bool marvel_original_product_audio_owns_worker(void*,uint64_t);
+ bool marvel_original_product_audio_outer_tick(void*,uint64_t,float,bool,bool);
+--- a/experiments/marvel/marvel_original_product_audio.c
++++ b/experiments/marvel/marvel_original_product_audio.c
+@@ -62,12 +62,28 @@
+ {MarvelOriginalProductAudio*p=u;return actual_worker(p,o)&&a==&p->frontend&&marvel_original_frontend_audio_prepare(a,&p->catalog,&p->mix,&p->layers,&p->curves,p->globals->data->menu_source,&p->frontend_ops);}
+ static bool endpoint(void*u,const MarvelOriginalAudioInitOwner*o,const MarvelOriginalFrontendAudio*a)
+ {MarvelOriginalProductAudio*p=u;return actual_manager(p,o,p->generation,p->globals->engine)&&a==&p->frontend&&marvel_original_frontend_audio_shared_endpoint((void*)a,p->generation);}
++bool marvel_original_product_audio_owns_sound_settings_read(MarvelOriginalProductAudio*p,uint64_t generation,MarvelCookedBytes key){
++ const MarvelOriginalAudioInitOwner*o=p?&p->manager:NULL;
++ return p&&generation==p->generation&&eq(key,KEY("Audio/SoundsSettings"))&&
++    p->actual_sound_settings_read_inflight&&!p->actual_settings_loaded&&actual_worker(p,o)&&
++    o->initializing&&!o->initialized&&o->created==MARVEL_ORIGINAL_PUBLIC_EVENTS&&o->sfx==2746&&o->music==44&&
++    o->bank_visits==3&&o->global_count==8&&!o->settings_rows&&!o->settings_writes&&
++    atomic_load_explicit(&o->endpoint_ready,memory_order_acquire)&&
++    atomic_load_explicit(&o->published_events,memory_order_acquire)==MARVEL_ORIGINAL_PUBLIC_EVENTS;
++}
+ static bool load_settings(void*u,const MarvelOriginalAudioInitOwner*o,MarvelCookedBytes expected){
+  MarvelOriginalProductAudio*p=u;MarvelCookedBytes current={0};
+- if(!actual_worker(p,o)||p->actual_settings_loaded||!same(expected,p->source_settings)||
+-    !marvel_stage01_product_global_content_read(p->globals->content,KEY("Audio/SoundsSettings"),256u*1024u,&current)||
+-    !marvel_stage01_product_global_content_owns(p->globals->content,KEY("Audio/SoundsSettings"),current,p->generation)||!eq(current,expected))return false;
+- p->actual_settings_loaded=true;return true;
++ if(!actual_worker(p,o)||p->actual_settings_loaded||p->actual_sound_settings_read_inflight||!same(expected,p->source_settings))return false;
++ /* The immutable typed package proof is not the source LoadContent
++  * visit. Publish this synchronous actual Audio worker occurrence only
++  * across the real global source read/ownership and exact bytes check. */
++ p->actual_sound_settings_read_inflight=true;
++ bool ok=marvel_original_product_audio_owns_sound_settings_read(p,p->generation,KEY("Audio/SoundsSettings"))&&
++    marvel_stage01_product_global_content_read(p->globals->content,KEY("Audio/SoundsSettings"),256u*1024u,&current)&&
++    marvel_stage01_product_global_content_owns(p->globals->content,KEY("Audio/SoundsSettings"),current,p->generation)&&eq(current,expected);
++ p->actual_sound_settings_read_inflight=false;
++ if(ok)p->actual_settings_loaded=true;
++ return ok;
+ }
+ static bool global_parameter(void*u,const MarvelOriginalAudioInitOwner*o,const MarvelOriginalAudioSourceParameter*a,float f,bool initial)
+ {MarvelOriginalProductAudio*p=u;return actual_manager(p,o,p->generation,p->globals->engine)&&(!initial||actual_worker(p,o))&&p->ops.owns_actual_global_parameter(p->ops.ctx,a,f,initial);}

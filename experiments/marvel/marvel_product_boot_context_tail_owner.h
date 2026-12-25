@@ -26,6 +26,15 @@ typedef struct MarvelProductBootContextTailOps {
     bool (*owns_actual_video_source)(void*,const MarvelStage01OriginalVideoSourceLease*,uint64_t);
     bool (*retire_actual_video_source)(void*,MarvelStage01OpeningVideoProofOwner*,uint64_t,uint64_t);
     bool (*owns_actual_load_tail)(void*,const MarvelBootContextRequest*,uint64_t);
+    /* Optional live local-controller path. Required only on the reached
+       nonempty source list, never fabricated for the boot-empty case.
+       Actual ResetReady and SetReady mutate original ReadyContext on the
+       exact PlayerInfo. NetInfo must be genuinely null, so no per-player
+       Packet2 is generated in SetReady. */
+    bool (*owns_actual_local_player)(void*,const MarvelSourcePlayerManager*,const MarvelSourcePlayer*);
+    bool (*reset_actual_player_ready)(void*,MarvelSourcePlayer*,uint64_t ticket);
+    bool (*set_actual_player_ready)(void*,MarvelSourcePlayer*,uint64_t source_context,MarvelCookedBytes stripped_path);
+    bool (*owns_actual_local_player_tick)(void*,const MarvelSourcePlayerManager*,uint64_t outer,uint64_t fixed,float);
 } MarvelProductBootContextTailOps;
 typedef struct MarvelProductBootContextTailOwner {
     const MarvelProductBootContextTailOps*source;

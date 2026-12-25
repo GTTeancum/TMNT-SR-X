@@ -21,10 +21,43 @@ bool marvel_native_hero_rocket_bridge_reached(void*u,const MarvelStage01BodyInpu
 bool marvel_native_hero_rocket_bridge_add(void*u,MarvelStage01DetachedBody*b,MarvelCookedBytes key,int32_t count,bool persistent)
 {
  MarvelNativeHeroRocketBridge*o=u;if(count!=8||!persistent||!reached(o,b,key)||!marvel_original_global_pool_runtime_begin(o->global))return false;
- bool ok=marvel_rocket_particle_owner_add(o->particles,b->plan->lease->input,key,count,persistent);
+ const MarvelOriginalGlobalPoolEntry*existing=marvel_original_global_pool_find(&o->global->dictionary,key);
+ /* Genuine product nested source AddPoolInternal only for new key.
+  * Existing sufficient persistent pool remains original idempotent
+  * outer AddPool. Legacy isolated Hero fixture has no source max hook. */
+ bool normal=o->global->source_lazy_reserved&&!existing;
+ bool ok=!o->active_source_scope;MarvelProductPoolScope scope={0};
+ if(ok&&normal){
+    bool inner=marvel_original_global_pool_runtime_begin(o->global);
+    ok=inner&&marvel_stage01_product_common_pool_begin(o->runtime->product,true,&scope);
+    if(inner&&!marvel_original_global_pool_runtime_end(o->global))ok=false;
+    if(ok){o->active_source_scope=&scope;o->active_source_body=b;o->active_source_key=key;}
+ }
+ if(ok)ok=marvel_rocket_particle_owner_add(o->particles,b->plan->lease->input,key,count,persistent);
+ if(scope.entered){
+    if(ok&&!scope.global_restored)ok=false;
+    bool inner=marvel_original_global_pool_runtime_begin(o->global);
+    if(!inner||!marvel_stage01_product_common_pool_end(o->runtime->product,&scope))ok=false;
+    if(inner&&!marvel_original_global_pool_runtime_end(o->global))ok=false;
+ }
+ o->active_source_scope=NULL;o->active_source_body=NULL;o->active_source_key=(MarvelCookedBytes){0};
  bool ended=marvel_original_global_pool_runtime_end(o->global);return ok&&ended;
 }
 bool marvel_native_hero_rocket_bridge_owns(void*u,MarvelStage01DetachedBody*b,MarvelCookedBytes key,int32_t count,bool persistent)
 {
  MarvelNativeHeroRocketBridge*o=u;return count==8&&persistent&&reached(o,b,key)&&marvel_rocket_particle_owner_owns(o->particles,b->plan->lease->input,key,count,persistent);
+}
+
+bool marvel_native_hero_rocket_bridge_restore_before_max(MarvelNativeHeroRocketBridge*o,const ScenePool*p,uint64_t generation)
+{
+ if(!live(o)||!p||!p->key||!generation||!o->active_source_scope||!o->active_source_scope->entered||
+    o->active_source_scope->global_restored||!reached(o,o->active_source_body,o->active_source_key)||
+    !eq(o->active_source_key,(MarvelCookedBytes){(const uint8_t*)p->key,strlen(p->key)}))return false;
+ bool found=false;for(size_t i=0;i<2;i++){
+    const MarvelLooseParticlePoolOwner*x=o->particles->pool+i;
+    if(p==&x->native_pool&&generation==x->pool_generation&&p->count==8&&p->objects==x->members)found=true;
+ }
+ if(!found||!marvel_original_global_pool_runtime_begin(o->global))return false;
+ bool ok=marvel_stage01_product_common_pool_restore_global(o->runtime->product,o->active_source_scope);
+ return marvel_original_global_pool_runtime_end(o->global)&&ok;
 }

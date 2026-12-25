@@ -1,0 +1,49 @@
+--- a/experiments/marvel/marvel_stage01_source_players.h
++++ b/experiments/marvel/marvel_stage01_source_players.h
+@@ -4,6 +4,7 @@
+ #include "marvel_stage01_selected_template_provider.h"
+ #include <stdint.h>
+ #include <SDL_atomic.h>
++#include <SDL_mutex.h>
+ 
+ enum { MARVEL_SOURCE_MAX_CHARACTERS=64, MARVEL_SOURCE_MAX_PLAYERS=4, MARVEL_SOURCE_HERO_LIMIT=2 };
+ typedef struct MarvelSourceCharacterCatalog {
+@@ -74,6 +75,7 @@
+      * asynchronous loader visibility, never selects a player. */
+     SDL_atomic_t source_do_ready_up;
+     bool source_requested_save;
++    SDL_mutex *source_player_lock;
+     /* Explicit original fresh _playerInfo and _playerNetSync source
+      * constructor retained for actual class-only scope. Never AddPlayer,
+      * never promote this source manager into a live Story context. */
+--- a/experiments/marvel/marvel_stage01_source_players.c
++++ b/experiments/marvel/marvel_stage01_source_players.c
+@@ -114,6 +114,7 @@
+      * dictionary empty, delayRequestSave=3; no source CharacterManager read.
+      * Retain actual manager identity and same callback objects throughout. */
+     *m=(MarvelSourcePlayerManager){.id=manager,.serial=serial,.ops=ops,.class_delay_request_save=3.f};
++    if(!(m->source_player_lock=SDL_CreateMutex()))return false;
+     m->selected=(MarvelStage01SelectedTemplateOwner){m,spawn_view,roster_shape,roster_slot,roster_char,default_template,template_identity,retains};
+     m->characters=(MarvelStage01CharacterInfoOwner){m,loaded,selected};return true;
+ }
+@@ -179,7 +180,9 @@
+         p->heroes[i]=(MarvelSourceHero){.id=identity,.owner=p->id,.character_index=-1,.palette_index=1,
+             .hp=INT32_MAX,.max_hp=INT32_MAX,.energy=1,.max_energy=1,.ammo=1,.max_ammo=1,.energy_cost=1};
+     }
++    if(initial_owns&&(!m->source_player_lock||SDL_LockMutex(m->source_player_lock)))return false;
+     ++m->count;m->last_join=visit;
++    if(initial_owns&&SDL_UnlockMutex(m->source_player_lock))return false;
+     if(!m->ops->player_added_message(m->ops->ctx,p)){m->failed=true;return false;}
+     *out=p;return true;
+ }
+--- a/experiments/marvel/marvel_stage01_source_controller_owner.c
++++ b/experiments/marvel/marvel_stage01_source_controller_owner.c
+@@ -58,7 +58,7 @@
+ bool marvel_source_controller_create_keyboard(MarvelSourceControllerOwner*o,uint64_t*s,const MarvelSourceMenuCatalog*c,const MarvelSourceControllerOwnerOps*p){return create(o,s,UINT32_MAX,0,true,c,p);}
+ bool marvel_source_controller_begin(MarvelSourceControllerOwner *o,uint64_t context,uint64_t visit)
+ {
+-    if(!o||!o->live||o->failed||o->frame_active||!context||!visit||visit<=o->visit||
++    if(!o||!o->live||o->failed||o->frame_active||(!context&&!o->logical_keyboard)||!visit||visit<=o->visit||
+         !o->ops->owns_context_visit(o->ops->ctx,context,visit))return fail(o);
+     o->context=context;o->visit=visit;o->frame_active=true;
+     if(o->logical_keyboard)return o->ops->owns_keyboard_without_backend(o->ops->ctx)||fail(o);

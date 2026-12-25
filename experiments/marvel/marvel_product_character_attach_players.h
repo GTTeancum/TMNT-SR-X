@@ -6,4 +6,5 @@
  * constructor, user/selection mutation or source worker visit. Called by
  * actual original main source readiness path before any AddPlayer. */
 bool marvel_product_character_attach_early_players(MarvelProductCharacterPreloadRuntime*);
+bool marvel_product_character_attach_initial_players(MarvelProductCharacterPreloadRuntime*,void*,bool(*)(void*,const MarvelSourcePlayerManager*,const MarvelSourcePlayer*));
 #endif

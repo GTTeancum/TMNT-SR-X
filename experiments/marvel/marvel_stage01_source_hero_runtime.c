@@ -1296,10 +1296,18 @@ bool marvel_source_hero_runtime_prepare_catalog(MarvelSourceHeroRuntime*r,Marvel
 {
     return prepare_runtime(r,p,b,NULL,NULL,c,u,owns,h,entries,capacity,serial)&&owns_detached_catalog(r);
 }
-bool marvel_source_hero_runtime_accepts_player_manager(const MarvelSourceHeroRuntime*r,const MarvelSourcePlayerManager*p)
+static bool accepts_manager(const MarvelSourceHeroRuntime*r,const MarvelSourcePlayerManager*p,
+    void*u,bool(*owns_initial)(void*,const MarvelSourcePlayerManager*))
 {
-    if(!r||!p||!owns_detached_catalog((void*)r)||p->failed||p->class_empty_only||!p->id||p->count||p->last_join||
+    if(!r||!p||!owns_detached_catalog((void*)r)||p->failed||p->class_empty_only||!p->id||
        p->catalog!=r->canonical_catalog||!p->ops||!p->ops->owns_catalog||!p->ops->owns_catalog(p->ops->ctx,p->catalog))return false;
+    if(p->count||p->last_join){
+       /* Actual initial logical participant may be created by original
+        * UpdatePlatform before worker FinishInit; no selected HeroInfo
+        * and no physical source Player association. Same real manager
+        * and independent source join proof must both be current. */
+       if(!owns_initial||!marvel_source_players_owns_unselected(p,p->id)||!owns_initial(u,p))return false;
+    }else if(!marvel_source_players_owns_constructor(p,p->id,true))return false;
     size_t actual=0;
     for(size_t i=0;i<r->capacity;i++){
         const MarvelSourceHeroRuntimeEntry*e=r->entries+i;if(!e->allocated)continue;
@@ -1311,12 +1319,20 @@ bool marvel_source_hero_runtime_accepts_player_manager(const MarvelSourceHeroRun
     }
     return actual==60;
 }
-bool marvel_source_hero_runtime_attach_player_manager(MarvelSourceHeroRuntime*r,MarvelSourcePlayerManager*p)
+bool marvel_source_hero_runtime_accepts_player_manager(const MarvelSourceHeroRuntime*r,const MarvelSourcePlayerManager*p)
+{return accepts_manager(r,p,NULL,NULL);}
+bool marvel_source_hero_runtime_accepts_initial_manager(const MarvelSourceHeroRuntime*r,const MarvelSourcePlayerManager*p,
+    void*u,bool(*owns_initial)(void*,const MarvelSourcePlayerManager*))
+{return accepts_manager(r,p,u,owns_initial);}
+bool marvel_source_hero_runtime_attach_initial_manager(MarvelSourceHeroRuntime*r,MarvelSourcePlayerManager*p,
+    void*u,bool(*owns_initial)(void*,const MarvelSourcePlayerManager*))
 {
-    if(!marvel_source_hero_runtime_accepts_player_manager(r,p))return false;
+    if(!accepts_manager(r,p,u,owns_initial))return false;
     r->roster.players=p;r->first_ops.character_owner=&p->characters;
     return marvel_stage01_first_live_dispatch_ready(&r->first_ops);
 }
+bool marvel_source_hero_runtime_attach_player_manager(MarvelSourceHeroRuntime*r,MarvelSourcePlayerManager*p)
+{return marvel_source_hero_runtime_attach_initial_manager(r,p,NULL,NULL);}
 
 bool marvel_source_hero_runtime_bind_damage_counter(MarvelSourceHeroRuntime*r,MarvelOriginalDamageCounter*c,uint64_t process)
 {

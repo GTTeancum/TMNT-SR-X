@@ -19,6 +19,7 @@ typedef struct MarvelProductCharacterWorkerExternal {
     bool (*prepare_actual_body_resources)(void*);
  bool (*unlink_global_original_messages)(void*,MarvelStage01DetachedBody*,bool ctor);
     void (*fault)(void*,const char*);
+    bool (*owns_initial_unselected_player)(void*,const MarvelSourcePlayerManager*,const MarvelSourcePlayer*);
     const MarvelLooseParticleIdentityOps *rocket_identity; /* genuine source ctor/disposed visits */
 } MarvelProductCharacterWorkerExternal;
 typedef struct MarvelProductCharacterWorkerService {

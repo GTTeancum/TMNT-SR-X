@@ -15,7 +15,12 @@ static bool row(const MarvelProductLateSaveWorker*w,unsigned i,const MarvelSourc
 {
  if(!root(w)||i>=4||!s||w->system->player_rows[i]!=s||!w->system->player_receipts[i]||
     !marvel_product_initial_save_owns_player(w->system,i,s,w->players->receipts[i])||
-    s->player_index!=i||s->save_slot||!s->is_local||s->accepted_eula||s->used||s->request_save||s->request_merge||s->request_delete)return false;
+    s->player_index!=i||s->save_slot||!s->is_local||s->accepted_eula||s->request_save||s->request_merge||s->request_delete)return false;
+ /* Used may be set by genuinely reached original initial-controller
+    AddPlayer. Neither LoadAllSaves nor original missing-file completion
+    requires an unclaimed save, and this source worker never selects a
+    participant or changes Used. Original MarkSaveUsed and load share the
+    real SaveSystem lock; no torn participant-owner read here. */
  return true;
 }
 bool marvel_product_late_save_prepare(MarvelProductLateSaveWorker*w,MarvelProductInitialSaveOwner*s,MarvelProductPlayerSaveRegistry*p,MarvelProductParisTick*paris)

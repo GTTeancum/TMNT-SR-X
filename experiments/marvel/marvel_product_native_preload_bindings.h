@@ -20,6 +20,7 @@ typedef struct MarvelProductNativePreloadFutureOps {
  bool (*owns_admitted_rocket)(void*,const MarvelLooseParticlePoolOwner*,const MarvelParticleFXNative*,const Scene*);
  bool (*unlink_hero)(void*,MarvelStage01DetachedBody*,bool);
  void (*fault)(void*,const char*);
+ bool (*owns_initial_unselected_player)(void*,const MarvelSourcePlayerManager*,const MarvelSourcePlayer*);
 } MarvelProductNativePreloadFutureOps;
 typedef struct MarvelProductNativePreloadBindings {
  MarvelProductPreloadAssembly assembly;
@@ -33,9 +34,10 @@ typedef struct MarvelProductNativePreloadBindings {
  MarvelProductCommonHooks common_ops;
  MarvelAttackFXRuntimeMessageSystem fx_ops;
  MarvelFallenHeroPoolSourceOps fallen_ops;
+ MarvelLooseParticleIdentityOps particle_identity;
  MarvelProductPreloadAssemblyOps assembly_ops;
  MarvelCookedBytes fx_manifest,reflection_manifest;
- uint64_t template_ids[15],generation,inventory_visits,fallen_unlinks,hero_unlinks,fx_unlinks;
+ uint64_t template_ids[15],generation,inventory_visits,fallen_unlinks,hero_unlinks,fx_unlinks,hit_unlinks,rocket_unlinks;
  SDL_atomic_t failed;
  _Atomic(const char *) first_fault;
  bool prepared;
@@ -62,7 +64,7 @@ typedef struct MarvelProductNativePreloadReceipt {
  uint32_t preload_bits,source_pools,ordinary_pools,ordinary_bodies,hit_pools,hit_bodies,fallen_bodies;
  uint32_t hero_bodies,hero_classes,hero_states,rocket_bodies;
  uint32_t attack_init_pool_visits,attack_setup_rows,attack_setup_steps,attack_setup_pool_visits;
- uint32_t hero_unlinks,fx_unlinks,fallen_unlinks;
+ uint32_t hero_unlinks,fx_unlinks,fallen_unlinks,hit_unlinks,rocket_unlinks,initial_participants;
  bool actual_player_manager_bound,complete;
 } MarvelProductNativePreloadReceipt;
 /* Read only after genuine normal FinishInit/early PlayerManager binding,

@@ -137,13 +137,64 @@ bool marvel_product_native_preload_resolve_template(void*u,uint64_t character,Ma
  if(ok)*out=p->template_ids[i]=++*p->process->serial;
  return marvel_product_global_services_identity_end(p->process->globals)&&ok;
 }
-enum {SUBJECT_FALLEN,SUBJECT_HERO,SUBJECT_FX};
+/* Direct source subject recognition for the actual two ParticleFX pool
+ * families. No whole pool-class proof reentry while its member is still
+ * in the original ctor/virtual Init window. */
+enum {PARTICLE_HIT,PARTICLE_ROCKET};
+static bool particle_subject(MarvelProductNativePreloadBindings*p,const MarvelLooseParticlePoolOwner*o,
+    const MarvelParticleFXNative*b,size_t member,unsigned*kind,size_t*pool)
+{
+ MarvelProductPreloadAssembly*a=p?&p->assembly:NULL;MarvelProductContextSnapshot c={0};bool disabled=false;
+ if(!live(p)||!o||!b||!kind||!pool||!o->prepared||o->registered||!o->pool||member>=o->configured_count||
+    b!=o->pool+member||b->source!=&o->actor||!b->shell_prepared||!b->native.obj.pooled||
+    b->native.obj.kind!=OBJ_PARTICLEFX||!marvel_product_collision_flags_owns_pool_scope(&a->collision)||
+    !marvel_product_collision_flags_read(&a->collision,&disabled)||!disabled||
+    !marvel_product_context_state_read(a->context,&c)||!c.use_global_content||c.handed_off)return false;
+ if(role(p,MARVEL_PRELOAD_GAME_INFO)&&a->scope&&a->game_visit&&a->hits.prepared&&a->hits.identity_ops==&p->particle_identity&&
+    a->hits.global==&a->global&&equiv(key(o->actor_key),a->game_visit->key)){
+    for(size_t i=0;i<4;i++)if(o==a->hits.pool+i&&member<MARVEL_GLOBAL_HIT_PARTICLE_POOL_SIZE){
+       *kind=PARTICLE_HIT;*pool=i;return true;
+    }
+ }
+ MarvelProductHeroPreloadSession*s=&a->characters.session;
+ if(role(p,MARVEL_PRELOAD_CHARACTER_MANAGER)&&a->characters.rocket_bound&&s->rocket.prepared&&
+    s->rocket.identity_ops==&p->particle_identity&&s->rocket.global==&a->global&&s->common->pre_context){
+    for(size_t i=0;i<2;i++)if(o==s->rocket.pool+i&&member<MARVEL_ROCKET_PARTICLE_POOL_SIZE){
+       /* Original Rocket.Init exact in-flight source AddPool(8,true), not
+        * resource owner membership alone. Current original source class
+        * and native body lease are independently authenticated. */
+       size_t found=0;for(size_t j=0;j<s->runtime.capacity;j++){
+          const MarvelSourceHeroRuntimeEntry*e=s->runtime.entries+j;
+          if(!e->allocated||!e->body||!e->subclass.rocket_add_active||!e->body->plan||!e->body->plan->lease)continue;
+          if(marvel_native_hero_rocket_bridge_reached(&s->rocket_bridge,e->body->plan->lease->input,key(o->actor_key)))++found;
+       }
+       if(found==1){*kind=PARTICLE_ROCKET;*pool=i;return true;}return false;
+    }
+ }
+ return false;
+}
+static bool particle_scope(void*u,const MarvelLooseParticlePoolOwner*o,const MarvelParticleFXNative*b,size_t j,bool disposed)
+{
+ MarvelProductNativePreloadBindings*p=u;unsigned kind=0;size_t i=0;
+ if(!particle_subject(p,o,b,j,&kind,&i)||b->native.obj.link)return false;
+ if(disposed){
+    if(!b->initialized||!b->native.obj.initialized||!b->native.obj.disposed||b->native.obj.index!=-1)return false;
+ }else if(b->initialized||b->native.obj.initialized||b->native.obj.disposed||b->native.systemCount)return false;
+ if(kind==PARTICLE_HIT){const MarvelGameInfoHitMember*m=&p->assembly.hits.member[i][j];return disposed?
+    m->prepared&&!m->constructing&&m->particle==b&&m->allocation&&m->ctor_time_recorded&&m->ctor_disposed_recorded&&!m->disposed_recorded:
+    !m->prepared&&!m->constructing&&!m->allocation;}
+ const MarvelRocketParticleMember*m=&p->assembly.characters.session.rocket.member[i][j];return disposed?
+    m->prepared&&!m->constructing&&m->particle==b&&m->allocation&&m->ctor_time_recorded&&m->ctor_disposed_recorded&&!m->disposed_recorded:
+    !m->prepared&&!m->constructing&&!m->allocation;
+}
+enum {SUBJECT_FALLEN,SUBJECT_HERO,SUBJECT_FX,SUBJECT_PARTICLE};
 typedef struct UnlinkSubject {
  MarvelProductNativePreloadBindings*p;
  unsigned kind;bool ctor;
  const SceneObject *object;uint64_t allocation;
  const MarvelStage01DetachedBody *hero;
  const MarvelAttackFXRuntime *fx;const MarvelStage01AttackFXPoolResource *resource;
+ const MarvelLooseParticlePoolOwner *particle_pool;const MarvelParticleFXNative *particle;size_t particle_ordinal;
 } UnlinkSubject;
 static bool owns_unlink_subject(void*u,const void*object,uint64_t id){
  UnlinkSubject*q=u;MarvelProductNativePreloadBindings*p=q?q->p:NULL;
@@ -161,6 +212,25 @@ static bool owns_unlink_subject(void*u,const void*object,uint64_t id){
     MarvelSourceHeroRuntimeEntry*x=marvel_source_hero_runtime_entry(r,(MarvelStage01DetachedBody*)q->hero);
     return x&&x->allocation==id&&x->allocated&&x->ctor_done&&x->global_unlink_visits==(q->ctor?0u:1u)&&
        (q->ctor||q->object->initialized);
+ }else if(q->kind==SUBJECT_PARTICLE){
+    const MarvelParticleFXNative*b=q->particle;size_t i=0,j=q->particle_ordinal;unsigned kind=0;
+    if(!b||q->object!=&b->native.obj||!b->native.obj.disposed||b->native.obj.index!=-1||b->native.obj.link||
+       !particle_subject(p,q->particle_pool,b,j,&kind,&i))return false;
+    if(q->ctor&&(b->initialized||b->native.obj.initialized||b->native.systemCount))return false;
+    if(!q->ctor&&(!b->initialized||!b->native.obj.initialized))return false;
+    const MarvelCookedGuid zero={0};
+    if(kind==PARTICLE_HIT){
+       const MarvelGameInfoHitMember*m=&p->assembly.hits.member[i][j];
+       return m->particle==b&&m->allocation==id&&m->ctor_time_recorded&&memcmp(m->constructor_guid.identity,zero.identity,16)&&
+          (q->ctor?(m->constructing&&!m->prepared&&!m->ctor_disposed_recorded&&!memcmp(m->authored_guid.identity,zero.identity,16)):
+           (!m->constructing&&m->prepared&&m->ctor_disposed_recorded&&!m->disposed_recorded&&
+            !memcmp(m->authored_guid.identity,q->particle_pool->actor.prefix.id.identity,16)));
+    }
+    const MarvelRocketParticleMember*m=&p->assembly.characters.session.rocket.member[i][j];
+    return m->particle==b&&m->allocation==id&&m->ctor_time_recorded&&memcmp(m->constructor_guid.identity,zero.identity,16)&&
+        (q->ctor?(m->constructing&&!m->prepared&&!m->ctor_disposed_recorded&&!memcmp(m->authored_guid.identity,zero.identity,16)):
+         (!m->constructing&&m->prepared&&m->ctor_disposed_recorded&&!m->disposed_recorded&&
+          !memcmp(m->authored_guid.identity,q->particle_pool->actor.prefix.id.identity,16)));
  }else if(q->kind==SUBJECT_FX){
     const MarvelAttackFXRuntime*r=q->fx;
     if(!r||r!=&p->assembly.ordinary||r->pools.count>=MARVEL_ATTACK_FX_ASSET_COUNT)return false;
@@ -195,6 +265,16 @@ static bool unlink_fx(void*u,const MarvelAttackFXRuntime*r,const MarvelStage01At
  if(!live(p)||!marvel_original_product_messages_unlink_all(p->messages,o,id,true,&q,owns_unlink_subject))return false;
  ++p->fx_unlinks;return true;
 }
+static bool unlink_particle(void*u,const MarvelLooseParticlePoolOwner*o,MarvelParticleFXNative*b,uint64_t id,bool ctor)
+{
+ MarvelProductNativePreloadBindings*p=u;size_t i=0,j=0;unsigned kind=0;bool found=false;
+ if(!o||!b||!o->pool)return false;
+ for(size_t k=0;k<o->configured_count;k++)if(b==o->pool+k){j=k;found=true;break;}
+ if(!found||!particle_subject(p,o,b,j,&kind,&i))return false;
+ UnlinkSubject q={.p=p,.kind=SUBJECT_PARTICLE,.ctor=ctor,.object=&b->native.obj,.allocation=id,.particle_pool=o,.particle=b,.particle_ordinal=j};
+ if(!marvel_original_product_messages_unlink_all(p->messages,q.object,id,true,&q,owns_unlink_subject))return false;
+ if(kind==PARTICLE_HIT)++p->hit_unlinks;else ++p->rocket_unlinks;return true;
+}
 static const MarvelProductCommonHooks*future(MarvelProductNativePreloadBindings*p){return live(p)&&p->future?p->future->common:NULL;}
 #define COMMON(name,sig,args) static bool name sig {MarvelProductNativePreloadBindings*p=u;const MarvelProductCommonHooks*h=future(p);return h&&h->name&&h->name args;}
 COMMON(read_engine_flags,(void*u,MarvelProductEngineFlags*x),(h->ctx,x))
@@ -224,6 +304,7 @@ FUTURE(guid_scene,guid_scene,(void*u,const Scene*s,MarvelCookedGuid g,bool*out),
 FUTURE(draw,owns_draw,(void*u,const MarvelStage01BodyInput*b,const AnimSet*s,unsigned v,unsigned i),(p->future->ctx,b,s,v,i))
 FUTURE(hit,owns_admitted_hit,(void*u,const MarvelLooseParticlePoolOwner*o,const MarvelParticleFXNative*b,const Scene*s),(p->future->ctx,o,b,s))
 FUTURE(rocket,owns_admitted_rocket,(void*u,const MarvelLooseParticlePoolOwner*o,const MarvelParticleFXNative*b,const Scene*s),(p->future->ctx,o,b,s))
+FUTURE(initial_player,owns_initial_unselected_player,(void*u,const MarvelSourcePlayerManager*m,const MarvelSourcePlayer*x),(p->future->ctx,m,x))
 #undef FUTURE
 bool marvel_product_native_preload_bindings_prepare(MarvelProductNativePreloadBindings*p,const MarvelProductNativePreloadFutureOps*f,
  MarvelProductProcessCtor*c,MarvelProductFrontendDiscProvider*d,MarvelProductGlobalProvider*g,MarvelOriginalProductMessageSystem*m,
@@ -239,11 +320,12 @@ bool marvel_product_native_preload_bindings_prepare(MarvelProductNativePreloadBi
    .animation_sound_qualify=animation_sound_qualify,.clear_source_parent_child=clear_source_parent_child,.sender_scene=sender_scene,.class_message=class_message,
    .owns_complete_common_channel=owns_complete_common_channel,.message_context=message_context,.message_game_info=message_game_info,.message_achievement=message_achievement,.fault=body_fault};
  p->character_ops=(MarvelProductCharacterWorkerExternal){.lifecycle=&p->common_ops,.ctx=p,.guid_other_pool=guid_other,.guid_current_scene=guid_scene,
-   .owns_reached_draw=draw,.owns_admitted_rocket=rocket,.unlink_global_original_messages=unlink_hero,.fault=fault};
+   .owns_reached_draw=draw,.owns_admitted_rocket=rocket,.unlink_global_original_messages=unlink_hero,.fault=fault,.owns_initial_unselected_player=initial_player,.rocket_identity=&p->particle_identity};
  p->fx_ops=(MarvelAttackFXRuntimeMessageSystem){p,fx_can,fx_deliver};
  p->fallen_ops=(MarvelFallenHeroPoolSourceOps){.ctx=p,.unlink_original=unlink_fallen,.fault=fault};
+ p->particle_identity=(MarvelLooseParticleIdentityOps){p,particle_scope,unlink_particle};
  p->assembly_ops=(MarvelProductPreloadAssemblyOps){.ctx=p,.workers=&p->worker_ops,.characters=&p->character_ops,.fx_messages=&p->fx_ops,
-   .fallen_source=&p->fallen_ops,.unlink_fx_global_messages=unlink_fx,.owns_admitted_hit=hit,.read_spawn_published=spawn,.owns_reflection_manifest=reflection,.owns_other_pool=other};
+   .fallen_source=&p->fallen_ops,.hit_identity=&p->particle_identity,.unlink_fx_global_messages=unlink_fx,.owns_admitted_hit=hit,.read_spawn_published=spawn,.owns_reflection_manifest=reflection,.owns_other_pool=other};
  if(!marvel_product_preload_assembly_prepare(&p->assembly,&p->assembly_ops,c->globals,w,l,&c->source_context_state,
     c->boot,&g->render->renderer,n,g->attack,g->spawn,audio,p->fx_manifest,p->reflection_manifest,reflection_sha)){
    fault(p,"actual normal source preloader reservation");return false;
@@ -265,8 +347,15 @@ bool marvel_product_native_preload_attach_players(void*u,const MarvelProductGlob
 bool marvel_product_native_preload_read_initial_receipt(MarvelProductNativePreloadBindings*p,MarvelProductNativePreloadReceipt*out)
 {
  if(!live(p)||!out||SDL_ThreadID()!=p->process->thread||!p->process->boot->global.initialized||
-    !p->assembly.characters.session.player_manager_attached||p->assembly.characters.common.active||
-    p->process->globals->data->players.count||p->process->globals->data->players.last_join)return false;
+    !p->assembly.characters.session.player_manager_attached||p->assembly.characters.common.active)return false;
+ const MarvelSourcePlayerManager*m=&p->process->globals->data->players;
+ if(m->count||m->last_join){
+    if(!marvel_source_players_owns_unselected(m,m->id))return false;
+    size_t found=0;for(size_t i=0;i<MARVEL_SOURCE_MAX_PLAYERS;i++)if(m->rows[i].live){
+       if(!initial_player(p,m,m->rows+i))return false;++found;
+    }
+    if(found!=m->count)return false;
+ }else if(!marvel_source_players_owns_constructor(m,m->id,true))return false;
  MarvelProductPreloadAssembly*a=&p->assembly;unsigned bits=0;MarvelProductHeroPreloadReceipt h;
  if(!marvel_source_preload_read(&a->workers->source,&bits)||bits!=63||
     !marvel_product_hero_preload_still_live(&a->characters.session,&h)||!h.completed||
@@ -277,7 +366,8 @@ bool marvel_product_native_preload_read_initial_receipt(MarvelProductNativePrelo
     .rocket_bodies=(uint32_t)h.actual_rocket_bodies,.attack_init_pool_visits=(uint32_t)a->ordinary.attack.load_init_pool_visits,
     .attack_setup_rows=(uint32_t)a->setup_receipt->row_visits,.attack_setup_steps=(uint32_t)a->setup_receipt->step_visits,
     .attack_setup_pool_visits=(uint32_t)a->setup_receipt->pool_visits,.hero_unlinks=(uint32_t)p->hero_unlinks,
-    .fx_unlinks=(uint32_t)p->fx_unlinks,.fallen_unlinks=(uint32_t)p->fallen_unlinks,.actual_player_manager_bound=true};
+    .fx_unlinks=(uint32_t)p->fx_unlinks,.fallen_unlinks=(uint32_t)p->fallen_unlinks,
+    .hit_unlinks=(uint32_t)p->hit_unlinks,.rocket_unlinks=(uint32_t)p->rocket_unlinks,.initial_participants=(uint32_t)m->count,.actual_player_manager_bound=true};
  bool ok=a->global.source_ctor_published&&a->global.source_singleton_identity&&a->global.source_preload_snapshot&&
     a->ordinary.source_singleton_id==a->attack->singleton&&a->ordinary.registered_count==4&&a->fallen.registered;
  for(size_t i=0;ok&&i<a->ordinary.registered_count;i++){
@@ -298,6 +388,6 @@ bool marvel_product_native_preload_read_initial_receipt(MarvelProductNativePrelo
  if(!ok||r.source_pools!=26||r.ordinary_pools!=4||r.ordinary_bodies!=53||r.hit_pools!=4||r.hit_bodies!=80||r.fallen_bodies!=4||
     r.hero_bodies!=60||r.hero_classes!=15||r.hero_states!=2560||r.rocket_bodies!=16||r.attack_init_pool_visits!=43||
     r.attack_setup_rows!=576||r.attack_setup_steps!=156||r.attack_setup_pool_visits!=21||r.hero_unlinks!=120||h.global_unlinks!=120||
-    r.fx_unlinks!=106||r.fallen_unlinks!=8)return false;
+    r.fx_unlinks!=106||r.fallen_unlinks!=8||r.hit_unlinks!=160||r.rocket_unlinks!=32)return false;
  r.complete=true;*out=r;return true;
 }
