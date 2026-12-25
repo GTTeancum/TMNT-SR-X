@@ -204,8 +204,10 @@ bool marvel_stage01_product_application_finish_init(void*u)
 static bool ready_main(const MarvelStage01NativeBootRuntime*b)
 {return b&&b->manager.current_kind==MARVEL_BOOT_MAIN&&b->manager.loading_state==5&&!b->manager.worker&&!b->manager.request_pending&&
        !b->manager.just_done_loading&&gContextFade.state==FADER_FADED_IN&&!gContextFade.requestFadeOut;}
+volatile unsigned marvel_app_context_diagnostic_phase;
 static bool derived_context(MarvelStage01ProductApplicationOwner*o,uint64_t visit,float dt)
 {
+    marvel_app_context_diagnostic_phase=10;
     bool editor=true;
     const MarvelStage01ProductApplicationSourceOps*h=o->source;
     const MarvelProductGlobalProvider*p=h->actual_global_provider;
@@ -215,15 +217,18 @@ static bool derived_context(MarvelStage01ProductApplicationOwner*o,uint64_t visi
     return live(o)&&p&&p->singletons&&p->singletons->ops&&p->singletons->ops->read_actual_editor_mode&&
        p->singletons->ops->read_actual_editor_mode(p->singletons->ops->ctx,&editor)&&!editor&&
        p->render&&p->render->dash==h->actual_multidash&&
-       marvel_product_multidash_tick_closed(h->actual_multidash,visit,dt)&&
-       marvel_original_product_audio_app_derived_tick(h->actual_audio_app,visit,dt,h->actual_multidash);
+       (marvel_app_context_diagnostic_phase=11,marvel_product_multidash_tick_closed(h->actual_multidash,visit,dt))&&
+       (marvel_app_context_diagnostic_phase=12,marvel_original_product_audio_app_derived_tick(h->actual_audio_app,visit,dt,h->actual_multidash));
 }
 bool marvel_stage01_product_application_context_tick(MarvelStage01ProductApplicationOwner*o,uint64_t v,float dt)
 {
+    marvel_app_context_diagnostic_phase=1;
     if(!live(o)||o->in_context_visit||!v||v<=o->last_context||!isfinite(dt)||dt<0)return fail(o);
     o->last_context=v;
     if(!o->handed_off){
+        marvel_app_context_diagnostic_phase=2;
         if(!marvel_stage01_native_boot_runtime_tick(o->boot,v,dt)||!derived_context(o,v,dt))return fail(o);
+        marvel_app_context_diagnostic_phase=100;
         if(!ready_main(o->boot)||!o->postboot_bound)return true;
         /* The current original Main stays with the native boot owner
            until actual same Context/Story/Stage providers are registered.

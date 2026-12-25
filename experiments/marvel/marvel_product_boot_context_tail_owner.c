@@ -126,11 +126,16 @@ static bool video_source_retire(void*u,MarvelStage01OpeningVideoProofOwner*c,uin
  return live(t)&&loader(t,&t->app->boot->worker.request)&&c==&t->app->boot->video_proof&&v&&v->kind==MARVEL_BOOT_VIDEO&&
     v->id==id&&v->base_uninit==1&&frame&&t->source->retire_actual_video_source(t->source->ctx,c,id,frame);
 }
+SDL_atomic_t marvel_tail_finish_diagnostic;
 static bool finish(void*u,uint64_t id,const MarvelBootContextRequest*q)
 {
  MarvelProductBootContextTailOwner*t=u;bool connected=true;unsigned channel=0;
+ SDL_AtomicSet(&marvel_tail_finish_diagnostic,1);
  if(!loader(t,q)||!id||t->last_load_context==id||t->last_reset_ticket!=q->ticket||
-    !t->source->owns_actual_load_tail(t->source->ctx,q,id)||!actual_players(t))return false;
+    !t->source->owns_actual_load_tail(t->source->ctx,q,id))return false;
+ SDL_AtomicSet(&marvel_tail_finish_diagnostic,2);
+ if(!actual_players(t))return false;
+ SDL_AtomicSet(&marvel_tail_finish_diagnostic,3);
  const MarvelStage01NativeBootContextInfo*c=t->app->boot->registry.current;
  const char*name=c?type_name(c->kind):NULL;
  if(!c||!name||c->id!=id||c->ticket!=q->ticket||c->kind!=q->target||!c->loaded||c->source_load!=1||c->regain_focus!=1||
@@ -139,13 +144,15 @@ static bool finish(void*u,uint64_t id,const MarvelBootContextRequest*q)
  /* LoadContext #20079 0x26b..2d4: waitForGameSync=false on genuine
     disconnect, DelayContextValidation, exact Context.NetworkChannel
     getter, then actual PlayerManager.ReadyUp backing field. */
+ SDL_AtomicSet(&marvel_tail_finish_diagnostic,4);
  if(!marvel_product_local_network_delay_context_validation(t->local->network)||t->channel_write_live)return false;
+ SDL_AtomicSet(&marvel_tail_finish_diagnostic,5);
  t->channel_write_live=true;t->channel_value=channel;
  bool stored=marvel_product_local_network_set_channel(t->local->network,channel);
  t->channel_write_live=false;t->channel_value=0;
  if(!stored)return false;
  SDL_AtomicSet(&t->players->source_do_ready_up,1);++t->ready_up_visits;
- t->last_load_context=id;++t->load_tails;return true;
+ t->last_load_context=id;++t->load_tails;SDL_AtomicSet(&marvel_tail_finish_diagnostic,100);return true;
 }
 bool marvel_product_boot_context_tail_player_tick(MarvelProductBootContextTailOwner*t,uint64_t outer,uint64_t fixed_visit,float dt)
 {
@@ -161,12 +168,30 @@ bool marvel_product_boot_context_tail_player_tick(MarvelProductBootContextTailOw
     ReadyForOnline is false. Empty list retains earlier no-party branch. */
  t->players->source_requested_save=false;
  if(SDL_AtomicGet(&t->players->source_do_ready_up)){
-    const MarvelStage01NativeBootContextInfo*c=t->app->boot->registry.current;
-    MarvelCookedBytes k=c?c->type:(MarvelCookedBytes){0};
-    if(c&&(!c->registered||c->retired||!c->id||!k.data||!k.size))return false;
-    for(size_t i=0;i<k.size;++i)if(k.data[i]==','){k.size=i;break;}
+    if(t->ready_capture_live||!t->app->boot->source_context_state||
+       !marvel_product_context_state_read(t->app->boot->source_context_state,&t->ready_context)||
+       t->ready_context.handed_off)return false;
+    MarvelCookedBytes k={0};
+    if(t->ready_context.context){
+       if(t->ready_context.kind>MARVEL_BOOT_MAIN)return false;
+       /* Immutable per-kind BootRegistry row is published before the
+          synchronized context snapshot. Never dereference mutable
+          registry.current, or its concurrently retired flag. */
+       const MarvelStage01NativeBootContextInfo*c=t->app->boot->registry.records+t->ready_context.kind;
+       if(c->id!=t->ready_context.context||c->ticket!=t->ready_context.ticket||
+          c->actual_source_object!=t->ready_context.actual_source_object||
+          c->kind!=t->ready_context.kind||!c->type.data||!c->type.size)return false;
+       k=c->type;
+       for(size_t i=0;i<k.size;++i)if(k.data[i]==','){k.size=i;break;}
+       if(!k.size)return false;
+    }
+    t->ready_name=k;t->ready_fixed=fixed_visit;t->ready_capture_live=true;
+    bool ok=true;
     for(size_t i=0;i<t->players->count;++i){MarvelSourcePlayer*p=t->players->rows+i;
-       if(!t->source->set_actual_player_ready||!t->source->set_actual_player_ready(t->source->ctx,p,c?c->id:0,k))return false;}
+       if(!t->source->set_actual_player_ready||!t->source->set_actual_player_ready(t->source->ctx,p,t->ready_context.context,k)){ok=false;break;}}
+    t->ready_capture_live=false;t->ready_fixed=0;
+    t->ready_context=(MarvelProductContextSnapshot){0};t->ready_name=(MarvelCookedBytes){0};
+    if(!ok)return false;
     SDL_AtomicCAS(&t->players->source_do_ready_up,1,0);
  }
  t->last_ready_fixed=fixed_visit;return true;
@@ -250,3 +275,13 @@ bool marvel_product_boot_context_tail_prepare(MarvelProductBootContextTailOwner*
 }
 const MarvelProductNativeBootSource*marvel_product_boot_context_tail_ops(const MarvelProductBootContextTailOwner*t)
 {return root(t)?&t->ops:NULL;}
+
+bool marvel_product_boot_context_tail_owns_ready_capture(const MarvelProductBootContextTailOwner*t,
+    const MarvelSourcePlayer*p,uint64_t fixed_visit,uint64_t context,MarvelCookedBytes name)
+{
+ if(!live(t)||!t->ready_capture_live||!fixed_visit||fixed_visit!=t->ready_fixed||
+    fixed_visit!=t->outer->fixed||!t->players||!p||!p->local||!p->live||
+    context!=t->ready_context.context||name.data!=t->ready_name.data||name.size!=t->ready_name.size)return false;
+ for(size_t i=0;i<t->players->count;++i)if(t->players->rows+i==p)return true;
+ return false;
+}

@@ -125,13 +125,17 @@ static bool video_source_retire(void*u,MarvelStage01OpeningVideoProofOwner*c,uin
     return actual_worker(r)&&r->worker_suspended&&v&&v->kind==MARVEL_BOOT_VIDEO&&v->id==id&&v->base_uninit==1&&
        c==&r->app->boot->video_proof&&frame&&r->source->retire_actual_video_source(r->source->ctx,c,id,frame);
 }
+SDL_atomic_t marvel_router_finish_diagnostic;
 static bool load_finish(void*u,uint64_t id,const MarvelBootContextRequest*q)
 {
     MarvelProductNativeBootRouter*r=u;MarvelProductContentContext c={0};
-    if(!q||!actual_worker(r)||!r->worker_suspended||!current(r,id)||!r->app->boot->registry.current->loaded||
-       !marvel_product_frontend_disc_read_context(r->disc,&c)||c.global||c.context!=id||
-       !r->source->finish_source_load(r->source->ctx,id,q))return false;
-    ++r->load_finishes;return true;
+    SDL_AtomicSet(&marvel_router_finish_diagnostic,1);
+    if(!q||!actual_worker(r)||!r->worker_suspended||!current(r,id)||!r->app->boot->registry.current->loaded)return false;
+    SDL_AtomicSet(&marvel_router_finish_diagnostic,2);
+    if(!marvel_product_frontend_disc_read_context(r->disc,&c)||c.global||c.context!=id)return false;
+    SDL_AtomicSet(&marvel_router_finish_diagnostic,3);
+    if(!r->source->finish_source_load(r->source->ctx,id,q))return false;
+    ++r->load_finishes;SDL_AtomicSet(&marvel_router_finish_diagnostic,100);return true;
 }
 static bool shader(void*u,uint64_t id,bool v){MarvelProductNativeBootRouter*r=u;return current(r,id)&&r->source->display_shader(r->source->ctx,id,v);}
 static bool sampler(void*u,uint64_t id,bool v){MarvelProductNativeBootRouter*r=u;return current(r,id)&&r->source->video_sampler(r->source->ctx,id,v);}
