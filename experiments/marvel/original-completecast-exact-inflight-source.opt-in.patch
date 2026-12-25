@@ -1,0 +1,63 @@
+--- a/experiments/marvel/marvel_product_achievement_owner.h
++++ b/experiments/marvel/marvel_product_achievement_owner.h
+@@ -41,7 +41,8 @@
+  size_t count,initialized,save_count;
+  SDL_mutex *lock;
+  SDL_Thread *thread;
+- SDL_threadID thread_id;
++ SDL_threadID thread_id,cast_source_thread;
++ bool cast_getter_live;
+  SDL_atomic_t stop,started,thread_failed,wait_visits;
+  bool prepared,validated,added,ready,can_unlock,failed;
+ } MarvelProductAchievementOwner;
+@@ -51,5 +52,6 @@
+ bool marvel_product_achievement_prepare_existing_ctor(MarvelProductAchievementOwner*,const MarvelProductAchievementOps*,MarvelProductGlobalServices*,MarvelProductLocalServices*,MarvelCookedBytes,uint64_t,uint64_t,uint64_t*,SDL_mutex*,void*,bool(*)(void*,uint64_t,SDL_mutex*));
+ bool marvel_product_achievement_visit(void*,MarvelSourceGlobalBootStep,uint64_t*);
+ bool marvel_product_achievement_owns(void*,MarvelSourceGlobalBootStep,uint64_t);
++bool marvel_product_achievement_owns_cast_getter(const MarvelProductAchievementOwner*);
+ bool marvel_product_achievement_shutdown(MarvelProductAchievementOwner*);
+ #endif
+--- a/experiments/marvel/marvel_product_achievement_owner.c
++++ b/experiments/marvel/marvel_product_achievement_owner.c
+@@ -32,7 +32,7 @@
+     !o->initialize_actual_existing_saves||!o->owns_existing_save_initialization||!o->read_actual_character_dlc||!o->register_local_callback||!o->owns_local_callback||
+     !o->owns_native_manager(o->ctx,manager,epoch)||game.data!=g->game.data||game.size!=g->game.size)return false;
+  a->ops=o;a->globals=g;a->local=l;a->game=game;a->manager=manager;a->epoch=epoch;a->serial=serial;
+- a->lock=actual_lock?actual_lock:SDL_CreateMutex();if(!a->lock)return false;a->can_unlock=true;a->prepared=true;return live(a);
++ a->cast_source_thread=SDL_ThreadID();a->lock=actual_lock?actual_lock:SDL_CreateMutex();if(!a->lock)return false;a->can_unlock=true;a->prepared=true;return live(a);
+ }
+ bool marvel_product_achievement_prepare(MarvelProductAchievementOwner*a,const MarvelProductAchievementOps*o,MarvelProductGlobalServices*g,MarvelProductLocalServices*l,MarvelCookedBytes game,uint64_t manager,uint64_t epoch,uint64_t*serial)
+ {return prepare_same(a,o,g,l,game,manager,epoch,serial,NULL);}
+@@ -54,7 +54,10 @@
+ static bool cast(MarvelProductAchievementOwner*a,MarvelProductAchievementRow*r){
+  /* Original CompleteCast.Init getter can construct the actual source
+   * CharacterManager prior to the explicit global CharacterManager.Init. */
+- if(!marvel_product_global_services_character_singleton(a->globals))return false;
++ if(a->cast_getter_live||a->cast_source_thread!=SDL_ThreadID()||r!=a->rows+28||r->kind!=MARVEL_ACH_CAST||r->initialized||a->initialized!=28||a->count!=35||!a->added||
++ !marvel_product_global_services_step_current(a->globals,MARVEL_GLOBAL_ACHIEVEMENTS_INIT))return false;
++ a->cast_getter_live=true;bool obtained=marvel_product_global_services_character_singleton(a->globals);a->cast_getter_live=false;
++ if(!obtained)return false;
+  const MarvelSourceCharacterCatalog*c=&a->globals->data->catalog;
+  if(!c->sealed||c->failed||c->count!=15)return false;
+  r->requirement=0;
+@@ -63,6 +66,9 @@
+     /* Exact catalog constructor already omitted Disabled rows. */
+     if(unlocked)++r->requirement;}
+  return true;
++}
++bool marvel_product_achievement_owns_cast_getter(const MarvelProductAchievementOwner*a){
++ return a&&a->cast_source_thread==SDL_ThreadID()&&live(a)&&a->cast_getter_live&&a->added&&a->count==35&&a->initialized==28&&a->rows[28].kind==MARVEL_ACH_CAST&&!a->rows[28].initialized&&marvel_product_global_services_step_current(a->globals,MARVEL_GLOBAL_ACHIEVEMENTS_INIT);
+ }
+ static int background(void*u){
+  MarvelProductAchievementOwner*a=u;a->thread_id=SDL_ThreadID();unsigned cpu=0;
+--- a/experiments/marvel/marvel_product_native_context_main.c
++++ b/experiments/marvel/marvel_product_native_context_main.c
+@@ -377,7 +377,7 @@
+ /* Same actual source singleton and SaveSystem registrations, no source
+  * participant creation, no LoadAllSaves request or consent in Initialize. */
+ static bool source_manager_type(void*u){NativeApp*a=u;const MarvelProductOriginalType*t=0;return root(a)&&a->types.stores==7&&marvel_product_original_types_lookup(&a->types,MARVEL_TYPE_PLAYER_INFO,&t)&&t;}
+-static bool source_character_getter(void*u){NativeApp*a=u;return root(a)&&((source_step(a,MARVEL_GLOBAL_CONTEXT_MANAGER_INIT)&&a->player_saves.initializing&&a->player_saves.constructing<4&&a->data.players_constructed)||(source_step(a,MARVEL_GLOBAL_ACHIEVEMENTS_INIT)&&a->achievements.added&&a->achievements.count==35&&a->achievements.initialized==28&&a->achievements.rows[28].kind==MARVEL_ACH_CAST&&!a->achievements.rows[28].initialized)||marvel_product_boot_occurrence_character_getter(&a->occurrence));}
++static bool source_character_getter(void*u){NativeApp*a=u;return root(a)&&((source_step(a,MARVEL_GLOBAL_CONTEXT_MANAGER_INIT)&&a->player_saves.initializing&&a->player_saves.constructing<4&&a->data.players_constructed)||marvel_product_achievement_owns_cast_getter(&a->achievements)||marvel_product_boot_occurrence_character_getter(&a->occurrence));}
+ static bool source_player_getter(void*u){NativeApp*a=u;return root(a)&&(marvel_product_native_overlay_boot_owns_player_getter(&a->overlay_root)||marvel_product_boot_occurrence_player_getter(&a->occurrence)||marvel_product_paris_runtime_owns_player_getter(&a->paris_runtime)); }
+ static bool source_gameinfo_getter(void*u){NativeApp*a=u;return root(a)&&(source_step(a,MARVEL_GLOBAL_GAMEINFO_INIT)||marvel_product_boot_occurrence_gameinfo_getter(&a->occurrence));}
+ static bool source_noneditor(void*u,bool*out){NativeApp*a=u;if(!root(a)||!out||!a->platform.no_startup_args)return false;*out=false;return true;}

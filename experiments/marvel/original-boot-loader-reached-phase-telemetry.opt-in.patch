@@ -1,0 +1,118 @@
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.h
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.h
+@@ -98,6 +98,9 @@
+     SDL_mutex *fade_mutex;
+     struct MarvelProductContextState *source_context_state;
+     SDL_atomic_t failed;
++    /* Readonly diagnostic last reached original LoadContext operation;
++       atomic publication by actual worker, no lifecycle authority. */
++    SDL_atomic_t source_loader_progress;
+     bool prepared,queued,handed_off;
+ } MarvelStage01NativeBootRuntime;
+ /* Exact currently independently approved source-native package digests.
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.c
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.c
+@@ -115,17 +115,22 @@
+ static bool cutscene_done(void*u,uint64_t id,bool*out){MarvelStage01NativeBootRuntime*r=u;return live(r)&&r->ops->tick_cutscene_finished(r->ops->ctx,id,out);}
+ static bool worker_load_inner(void*u,const MarvelBootContextRequest*q,uint64_t worker,uint64_t*out){
+     MarvelStage01NativeBootRuntime*r=u;
++    SDL_AtomicSet(&r->source_loader_progress,10);
+     if(!live(r)||!worker_identity(r,worker,q)||!marvel_source_global_boot_loader_allowed(&r->global)||!out)return false;
+     if(q->source_context){
++        SDL_AtomicSet(&r->source_loader_progress,11);
+         uint64_t old=q->source_context;
+         if(q->from==MARVEL_BOOT_LOGO){
+             if(!marvel_stage01_native_boot_session_retire_logo(&r->session))return false;
++            SDL_AtomicSet(&r->source_loader_progress,12);
+             uint64_t frame=0;
+             if(!r->ops->read_completed_frame(r->ops->ctx,&frame)||!frame||
+                !marvel_stage01_native_logo_content_retire(&r->logo_content,r,frame,source_owns_logo_retired))return false;
+         }else if(q->from==MARVEL_BOOT_VIDEO){
++            SDL_AtomicSet(&r->source_loader_progress,13);
+             if(!marvel_stage01_native_boot_session_retire_video(&r->session))return false;
+             if(r->ops->retire_actual_video_source){
++                SDL_AtomicSet(&r->source_loader_progress,14);
+                 uint64_t frame=0;
+                 /* Genuine source native decoder and audio disposed first,
+                    then withdraw the exact source proof borrows, before
+@@ -139,39 +144,56 @@
+                 if(!r->ops->retire_actual_video_source(r->ops->ctx,&r->video_proof,old,frame))return false;
+             }
+         }else return false;
++        SDL_AtomicSet(&r->source_loader_progress,15);
+         if(!marvel_stage01_native_boot_registry_retire(&r->registry,old))return false;
+     }
+     /* Source LoadContext after KillCurrentContext: complete pending actual
+      * source AssetPack reload if reached, clear ReceivedGameSync, create
+      * actual new source ContextInfo.Content owner before subtype Init. */
+-    if(!r->ops->reload_asset_packs_if_needed(r->ops->ctx)||!r->ops->set_received_game_sync(r->ops->ctx,false)||
+-       !r->ops->create_context_content(r->ops->ctx,q))return false;
++    SDL_AtomicSet(&r->source_loader_progress,20);
++    if(!r->ops->reload_asset_packs_if_needed(r->ops->ctx))return false;
++    SDL_AtomicSet(&r->source_loader_progress,21);
++    if(!r->ops->set_received_game_sync(r->ops->ctx,false))return false;
++    SDL_AtomicSet(&r->source_loader_progress,22);
++    if(!r->ops->create_context_content(r->ops->ctx,q))return false;
+     const void*main=NULL;
++    SDL_AtomicSet(&r->source_loader_progress,23);
+     if(q->target==MARVEL_BOOT_MAIN&&(!r->ops->allocate_main(r->ops->ctx,&main)||!main))return false;
++    SDL_AtomicSet(&r->source_loader_progress,24);
+     uint64_t id=0;
+     if(!marvel_stage01_native_boot_registry_register(&r->registry,q,worker,main,&id))return false;
+     const MarvelStage01NativeBootRuntimeConfig*c=&r->config;
+     if(q->target==MARVEL_BOOT_LOGO){
++        SDL_AtomicSet(&r->source_loader_progress,30);
+         if(!(r->ops->prepare_actual_logo_content?
+              r->ops->prepare_actual_logo_content(r->ops->ctx,&r->logo_content,id):
+-             marvel_stage01_native_logo_content_prepare(&r->logo_content,c->logo_anim_manifest,c->logo_anim_sha,c->logo_texture_manifest,c->logo_texture_sha,r->generation))||
+-           !marvel_stage01_native_logo_content_bind(&r->logo_content,&r->logo_ops,id,r->serial)||
+-           !marvel_stage01_native_boot_session_enter_logo(&r->session,&r->logo_content.visual,id,q->ticket))return false;
++             marvel_stage01_native_logo_content_prepare(&r->logo_content,c->logo_anim_manifest,c->logo_anim_sha,c->logo_texture_manifest,c->logo_texture_sha,r->generation)))return false;
++        SDL_AtomicSet(&r->source_loader_progress,31);
++        if(!marvel_stage01_native_logo_content_bind(&r->logo_content,&r->logo_ops,id,r->serial))return false;
++        SDL_AtomicSet(&r->source_loader_progress,32);
++        if(!marvel_stage01_native_boot_session_enter_logo(&r->session,&r->logo_content.visual,id,q->ticket))return false;
+     }else if(q->target==MARVEL_BOOT_VIDEO){
++        SDL_AtomicSet(&r->source_loader_progress,33);
+         if((!r->ops->prepare_actual_video_source&&
+             (!marvel_stage01_opening_video_proof_prepare_disc(&r->video_proof,c->video_manifest,c->video_sha,r->generation)||
+              !marvel_stage01_native_boot_audio_bind_video(&r->audio,&r->video_proof)))||
+            !marvel_stage01_native_boot_session_enter_video(&r->session,&r->video_proof.source,&r->video_ops,c->audio,&r->audio.video_ops,id,q->ticket))return false;
+     }else if(q->target==MARVEL_BOOT_MAIN){
++        SDL_AtomicSet(&r->source_loader_progress,34);
+         if(!marvel_stage01_native_boot_session_enter_main(&r->session,id,q->ticket))return false;
+     }else return false;
+-    if(!marvel_stage01_native_boot_registry_finish_load(&r->registry,id)||
+-       !r->ops->finish_source_load(r->ops->ctx,id,q))return false;
++    SDL_AtomicSet(&r->source_loader_progress,40);
++    if(!marvel_stage01_native_boot_registry_finish_load(&r->registry,id))return false;
++    SDL_AtomicSet(&r->source_loader_progress,41);
++    if(!r->ops->finish_source_load(r->ops->ctx,id,q))return false;
++    SDL_AtomicSet(&r->source_loader_progress,42);
+     *out=id;return true;
+ }
+ static bool worker_load(void*u,const MarvelBootContextRequest*q,uint64_t id,uint64_t*out){
+     MarvelStage01NativeBootRuntime*r=u;
++    if(r)SDL_AtomicSet(&r->source_loader_progress,1);
+     if(!live(r)||!worker_identity(r,id,q)||!r->ops->source_worker_enter(r->ops->ctx,id))return false;
++    SDL_AtomicSet(&r->source_loader_progress,2);
+     /* Exact original ContextManager.LoadContext non-editor source type
+      * waits until actual _preloadingState bit4 is set, 20ms sleep between
+      * actual reads. Never infer readiness from elapsed time. */
+@@ -181,11 +203,15 @@
+         if(state&4u)break;
+         SDL_Delay(20);
+     } while(true);
++    SDL_AtomicSet(&r->source_loader_progress,3);
+     if(!r->ops->suspend_global_loading(r->ops->ctx,true))return false;
+     bool ok=worker_load_inner(r,q,id,out);
+     /* Original source finally clears _suspendGlobalLoading even on failed
+      * native load. Actual provider must perform both state transitions. */
+-    if(!r->ops->suspend_global_loading(r->ops->ctx,false))ok=false;
++    if(!r->ops->suspend_global_loading(r->ops->ctx,false)){
++        if(ok)SDL_AtomicSet(&r->source_loader_progress,98);ok=false;
++    }
++    if(ok)SDL_AtomicSet(&r->source_loader_progress,100);
+     return ok;
+ }
+ static bool worker_begin(void*u,const MarvelBootContextRequest*q,uint64_t*w){MarvelStage01NativeBootRuntime*r=u;return live(r)&&marvel_source_global_boot_loader_allowed(&r->global)&&r->ops->before_actual_load(r->ops->ctx,q)&&marvel_stage01_native_boot_load_begin(&r->worker,q,w);}

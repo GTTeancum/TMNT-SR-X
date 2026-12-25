@@ -1,0 +1,21 @@
+--- a/experiments/marvel/marvel_original_audio_scoped_sfx.c
++++ b/experiments/marvel/marvel_original_audio_scoped_sfx.c
+@@ -89,7 +89,17 @@
+     if(!owns(s,s->catalog->generation,s->channel)||!gain(s,&g)||!marvel_original_pcm_update(&s->stream)||!marvel_original_pcm_is_playing(&s->stream,&playing)||
+        !marvel_original_pcm_progress(&s->stream,&frames,&wraps,&cursor)||wraps)return s->failed=true,false;
+     float mix[12]={g,g};ndspChnSetMix(s->channel,mix);
+-    if(!playing&&frames!=s->variant.end-s->variant.first)return s->failed=true,false;
++    if(!playing&&frames!=s->variant.end-s->variant.first){
++        /* Last real callback may consume the final queued finite source
++         * block between the previous producer-DONE scan and IsPlaying.
++         * Reconcile only genuine already-exhausted production, re-read
++         * actual native DONE and cursor; an underrun or incomplete
++         * original waveform stays a failure, never fabricated EOF. */
++        if(!s->stream.exhausted||!marvel_original_pcm_update(&s->stream)||
++           !marvel_original_pcm_is_playing(&s->stream,&playing)||playing||
++           !marvel_original_pcm_progress(&s->stream,&frames,&wraps,&cursor)||wraps||
++           frames!=s->variant.end-s->variant.first||cursor!=s->variant.end)return s->failed=true,false;
++    }
+     *out=(MarvelOriginalScopedSfxRecord){.opaque_event=s->event.handle,.physical_first=s->variant.first,.physical_end=s->variant.end,.actual_cursor=cursor,
+        .source_duration_frames=s->plan.timeline_end?s->plan.timeline_end:s->variant.end-s->variant.first,.completed_source_frames=frames,.playing=playing,
+        .curve_applied=s->curve.accepted,.scalar_only=true};memcpy(out->event_guid,s->event.guid,16);return true;

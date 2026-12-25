@@ -155,7 +155,7 @@ def main():
                     if p.actual_video_record and len(r)==32 and r[1]==0x4c4f4144 and r[2]==6 and r[3]==0x56494431 and r[19]==480 and r[20]==270 and r[21]>0:
                         try:capture(q,p,run)
                         except Exception as e:(run/'framebuffer-error.txt').write_text(str(e))
-                    if len(r)==380 and r[1]==0x4c4f4144 and r[2]==0x4e424c31 and r[3]==26 and r[299]!=0 and r[300]==0 and r[302]==0 and r[303]==0 and r[305]>0 and r[306]>0 and r[308]==0 and r[366]>0 and r[367]>0 and r[368]==r[299]:
+                    if len(r) in (380,400) and r[1]==0x4c4f4144 and r[2]==0x4e424c31 and r[3]==26 and r[299]!=0 and r[300]==0 and r[302]==0 and r[303]==0 and r[305]>0 and r[306]>0 and r[308]==0 and r[366]>0 and r[367]>0 and r[368]==r[299]:
                         try:capture(q,p,run)
                         except Exception as e:(run/'framebuffer-error.txt').write_text(str(e))
                     print('LOAD' if r[1]==0x4c4f4144 else 'FAIL',str(run/'record.json'));return
