@@ -1,0 +1,64 @@
+--- a/experiments/marvel/marvel_stage01_source_global_boot_order.h
++++ b/experiments/marvel/marvel_stage01_source_global_boot_order.h
+@@ -67,4 +67,7 @@
+  * start only after StartInit returned; not merely from queued prefix. */
+ bool marvel_source_global_boot_owns(void*,const MarvelSourceBootFrontendFields*,MarvelCookedBytes engine,uint64_t generation);
+ bool marvel_source_global_boot_loader_allowed(const MarvelSourceGlobalBootOrder*);
++/* Same strict source gate, exact first failed predicate diagnostic.
++   100 success, 1..10 stage described by implementation. */
++unsigned marvel_source_global_boot_loader_gate(const MarvelSourceGlobalBootOrder*);
+ #endif
+--- a/experiments/marvel/marvel_stage01_source_global_boot_order.c
++++ b/experiments/marvel/marvel_stage01_source_global_boot_order.c
+@@ -146,10 +146,19 @@
+        (b->queue_in_flight||b->initial_request_reached)&&b->receipts[MARVEL_GLOBAL_STAGE_LIST]&&
+        b->ops->owns_step(b->ops->ctx,MARVEL_GLOBAL_STAGE_LIST,b->receipts[MARVEL_GLOBAL_STAGE_LIST]);
+ }
+-bool marvel_source_global_boot_loader_allowed(const MarvelSourceGlobalBootOrder*b){
+-    return live(b)&&b->start_returned&&b->initial_request_reached&&!b->queue_in_flight&&
+-       b->receipts[MARVEL_GLOBAL_ATTACK_LIST]&&b->receipts[MARVEL_GLOBAL_SPAWN_SEQUENCE_LIST]&&b->receipts[MARVEL_GLOBAL_CHARACTER_MANAGER]&&
+-       b->ops->owns_step(b->ops->ctx,MARVEL_GLOBAL_ATTACK_LIST,b->receipts[MARVEL_GLOBAL_ATTACK_LIST])&&
+-       b->ops->owns_step(b->ops->ctx,MARVEL_GLOBAL_SPAWN_SEQUENCE_LIST,b->receipts[MARVEL_GLOBAL_SPAWN_SEQUENCE_LIST])&&
+-       b->ops->owns_step(b->ops->ctx,MARVEL_GLOBAL_CHARACTER_MANAGER,b->receipts[MARVEL_GLOBAL_CHARACTER_MANAGER]);
++unsigned marvel_source_global_boot_loader_gate(const MarvelSourceGlobalBootOrder*b){
++    if(!live(b))return 1;
++    if(!b->start_returned)return 2;
++    if(!b->initial_request_reached)return 3;
++    if(b->queue_in_flight)return 4;
++    if(!b->receipts[MARVEL_GLOBAL_ATTACK_LIST])return 5;
++    if(!b->receipts[MARVEL_GLOBAL_SPAWN_SEQUENCE_LIST])return 6;
++    if(!b->receipts[MARVEL_GLOBAL_CHARACTER_MANAGER])return 7;
++    if(!b->ops->owns_step(b->ops->ctx,MARVEL_GLOBAL_ATTACK_LIST,b->receipts[MARVEL_GLOBAL_ATTACK_LIST]))return 8;
++    if(!b->ops->owns_step(b->ops->ctx,MARVEL_GLOBAL_SPAWN_SEQUENCE_LIST,b->receipts[MARVEL_GLOBAL_SPAWN_SEQUENCE_LIST]))return 9;
++    if(!b->ops->owns_step(b->ops->ctx,MARVEL_GLOBAL_CHARACTER_MANAGER,b->receipts[MARVEL_GLOBAL_CHARACTER_MANAGER]))return 10;
++    return 100;
+ }
++bool marvel_source_global_boot_loader_allowed(const MarvelSourceGlobalBootOrder*b)
++{return marvel_source_global_boot_loader_gate(b)==100;}
++
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.h
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.h
+@@ -104,6 +104,7 @@
+     /* Exact diagnostic inside original LoadContext wait, source
+        context/worker proof and actual Pool preload bit4 getter. */
+     SDL_atomic_t source_loader_wait_gate;
++    SDL_atomic_t source_loader_inner_gate; /* exact phase10 first failed predicate */
+     bool prepared,queued,handed_off;
+ } MarvelStage01NativeBootRuntime;
+ /* Exact currently independently approved source-native package digests.
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.c
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.c
+@@ -117,7 +117,12 @@
+ static bool worker_load_inner(void*u,const MarvelBootContextRequest*q,uint64_t worker,uint64_t*out){
+     MarvelStage01NativeBootRuntime*r=u;
+     SDL_AtomicSet(&r->source_loader_progress,10);
+-    if(!live(r)||!worker_identity(r,worker,q)||!marvel_source_global_boot_loader_allowed(&r->global)||!out)return false;
++    if(!live(r)){SDL_AtomicSet(&r->source_loader_inner_gate,21);return false;}
++    if(!worker_identity(r,worker,q)){SDL_AtomicSet(&r->source_loader_inner_gate,22);return false;}
++    const unsigned allowed=marvel_source_global_boot_loader_gate(&r->global);
++    SDL_AtomicSet(&r->source_loader_inner_gate,(int)allowed);
++    if(allowed!=100)return false;
++    if(!out){SDL_AtomicSet(&r->source_loader_inner_gate,23);return false;}
+     if(q->source_context){
+         SDL_AtomicSet(&r->source_loader_progress,11);
+         uint64_t old=q->source_context;

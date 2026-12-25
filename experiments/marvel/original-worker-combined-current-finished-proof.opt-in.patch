@@ -1,0 +1,64 @@
+--- a/experiments/marvel/marvel_stage01_source_preload_worker.c
++++ b/experiments/marvel/marvel_stage01_source_preload_worker.c
+@@ -72,10 +72,13 @@
+         if(!p->visit(p->ctx,w,w->rows,&res,&receipt)||!receipt||
+             (res!=MARVEL_PRELOAD_ROW&&res!=MARVEL_PRELOAD_FINISHED))return false;
+         SDL_AtomicSet(&w->diagnostic_phase,7);
+-        if(!p->owns_result(p->ctx,w,w->rows,res,receipt))return false;
++        const bool combined=res==MARVEL_PRELOAD_FINISHED&&p->owns_finished_result;
++        if(combined){
++            if(!p->owns_finished_result(p->ctx,w,w->rows,receipt))return false;
++        }else if(!p->owns_result(p->ctx,w,w->rows,res,receipt))return false;
+         if(res==MARVEL_PRELOAD_FINISHED){
+             SDL_AtomicSet(&w->diagnostic_phase,8);
+-            if(!p->owns_completed(p->ctx,w,w->rows,receipt))return false;
++            if(!combined&&!p->owns_completed(p->ctx,w,w->rows,receipt))return false;
+             w->completion_receipt=receipt;SDL_AtomicSet(&w->diagnostic_phase,9);return deposit(w);
+         }
+         /* Actual single visits (Audio.Init and CacheJsonFiles) must return
+--- a/experiments/marvel/marvel_stage01_source_preload_worker.h
++++ b/experiments/marvel/marvel_stage01_source_preload_worker.h
+@@ -50,6 +50,12 @@
+     /* Actual source loader's reached _suspendGlobalLoading true/false
+      * visits only, no generic pause flag. */
+     bool (*owns_suspend_write)(void*,uint64_t manager,bool);
++    /* Optional stronger synchronous production final proof. Must prove
++     * BOTH current worker/result and complete actual leaf receipt in
++     * one visit, with exact same stable source registration. It cannot
++     * cache current body proof across deposit or across source calls.
++     * Legacy independent callbacks stay mandatory and unchanged. */
++    bool (*owns_finished_result)(void*,const struct MarvelSourcePreloadWorker*,size_t rows,uint64_t completion_receipt);
+ } MarvelSourcePreloadOps;
+ typedef struct MarvelSourcePreloadOwner MarvelSourcePreloadOwner;
+ typedef struct MarvelSourcePreloadWorker {
+--- a/experiments/marvel/marvel_product_boot_worker_owner.c
++++ b/experiments/marvel/marvel_product_boot_worker_owner.c
+@@ -51,6 +51,19 @@
+   * stable source worker identity is independent of current executing thread. */
+  return registered(w,q)&&marvel_product_preload_leaves_owns_completed(w->leaves,q,rows,id);
+ }
++/* Concrete leaves_owns_result(FINISHED) invokes the SAME actual
++ * leaves_owns_completed implementation as completed() after proving
++ * current native worker and its exact stable registration. That one
++ * current leaf walk performs the full exact physical/current proof.
++ * Requalify source worker registration afterward, before deposit.
++ * No receipt is cached and later independent current readers still
++ * use completed() on the actual source identity. */
++static bool finished_result(void*u,const MarvelSourcePreloadWorker*q,size_t rows,uint64_t id)
++{
++ MarvelProductBootWorkerOwner*w=u;
++ return result(w,q,rows,MARVEL_PRELOAD_FINISHED,id)&&registered(w,q)&&
++    q->native_thread==SDL_ThreadID()&&!SDL_AtomicGet((SDL_atomic_t*)&q->finished);
++}
+ static bool suspend(void*u,uint64_t manager,bool v){MarvelProductBootWorkerOwner*w=u;
+  return live(w)&&manager==w->manager&&w->ops->owns_suspend_visit(w->ops->ctx,manager,v);}
+ bool marvel_product_boot_worker_owner_suspend(void*u,bool v){
+@@ -64,7 +77,7 @@
+     !o->owns_original_context_manager(o->ctx,manager,gen)||!o->read_native_cpu_count(o->ctx,&cpu)||cpu!=1)return false;
+  w->ops=o;w->globals=g;w->leaves=l;w->manager=manager;w->generation=gen;w->cpu_count=cpu;
+  w->registry=SDL_CreateMutex();if(!w->registry)return false;
+- w->prepared=true;w->source_ops=(MarvelSourcePreloadOps){w,context,start,inventory,enter,marvel_product_boot_worker_owner_current,singleton,visit,result,completed,suspend};
++ w->prepared=true;w->source_ops=(MarvelSourcePreloadOps){w,context,start,inventory,enter,marvel_product_boot_worker_owner_current,singleton,visit,result,completed,suspend,finished_result};
+  if(!marvel_source_preload_prepare(&w->source,&w->source_ops,manager,gen,serial)){w->failed=true;return false;}
+  return true;
+ }

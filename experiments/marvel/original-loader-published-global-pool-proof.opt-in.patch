@@ -1,0 +1,57 @@
+--- a/experiments/marvel/marvel_product_preload_assembly.c
++++ b/experiments/marvel/marvel_product_preload_assembly.c
+@@ -1,5 +1,6 @@
+ #include "marvel_product_preload_assembly.h"
+ #include "marvel_product_source_singletons.h"
++#include "marvel_stage01_native_boot_runtime.h"
+ #include <string.h>
+ static MarvelCookedBytes k(const char*s){return(MarvelCookedBytes){(const uint8_t*)s,strlen(s)};}
+ typedef struct MarvelPreloadAssetVisit {MarvelCookedBytes key;bool native,paged;} MarvelPreloadAssetVisit;
+@@ -15,6 +16,29 @@
+  bool ok=*p->globals->serial!=UINT64_MAX;if(ok)*out=++*p->globals->serial;
+  return marvel_product_global_services_identity_end(p->globals)&&ok;
+ }
++/* worker_load_inner opens the genuine global boot-source ownership
++ * proof before retiring or registering any context. AttackList's
++ * published source owner validates the exact real global dictionary
++ * under its own recursive mutex. Admit only this actual loader
++ * occurrence, not general AddPool mutation or an invented worker role.
++ * The original pool constructors, source writes, and AddPool visits
++ * retain all their independently authenticated occurrence checks. */
++static bool loader_thread(const MarvelProductPreloadAssembly*p,bool unwind)
++{
++    const MarvelProductContextState*c=p?p->context:NULL;
++    const MarvelStage01NativeBootRuntime*b=c?c->boot:NULL;
++    if(!p||!p->prepared||!p->workers||!p->globals||!c||!b||
++       c->globals!=p->globals||p->globals->preload!=&p->workers->source||
++       c->manager!=p->workers->source.manager||c->generation!=b->generation||
++       c->generation!=p->globals->generation||
++       SDL_AtomicGet((SDL_atomic_t*)&b->source_loader_progress)!=10||
++       !b->worker.worker_tls||SDL_TLSGet(b->worker.worker_tls)!=&b->worker||
++       !marvel_stage01_native_boot_load_on_worker((void*)&b->worker,b->worker.worker,&b->worker.request))return false;
++    if(unwind)return true; /* only caller's existing physical scope can exit */
++    return SDL_AtomicGet((SDL_atomic_t*)&p->workers->source.suspended)==1&&
++       marvel_product_context_state_owns_loader_wait(c,b,b->worker.worker,b->worker.request.ticket,
++           b->worker.request.source_context,b->worker.request.target);
++}
+ static bool retire_thread(const MarvelProductPreloadAssembly*p,uint64_t current)
+ {
+  /* A root/worker source fault must not strand the actual native pool
+@@ -25,7 +49,7 @@
+   * thread or a positive result from the now-failed normal live gate. */
+  if(!p||!p->prepared||!current||!p->global.dictionary.scope_depth||
+     p->global.dictionary.scope_thread!=current)return false;
+- if(current==p->game_thread)return true;
++ if(current==p->game_thread||loader_thread(p,true))return true;
+  MarvelProductBootWorkerOwner*w=p->workers;
+  if(!w||!w->prepared||w->globals!=p->globals||!w->registry||
+     w->source.generation!=p->globals->generation||SDL_LockMutex(w->registry))return false;
+@@ -42,7 +66,7 @@
+  MarvelProductPreloadAssembly*p=u;if(!p||!out)return false;uint64_t current=SDL_ThreadID();if(!current)return false;
+  bool ok=false;
+  if(live(p)){
+-    ok=current==p->game_thread;
++    ok=current==p->game_thread||loader_thread(p,false);
+     for(unsigned i=0;!ok&&i<MARVEL_PRELOAD_ROLE_COUNT;i++)ok=role(p,(MarvelOriginalPreloadRole)i);
+  }
+  if(!ok)ok=retire_thread(p,current);

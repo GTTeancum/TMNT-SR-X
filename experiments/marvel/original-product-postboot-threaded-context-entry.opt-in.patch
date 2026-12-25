@@ -1,0 +1,338 @@
+--- a/experiments/marvel/marvel_ny_native_context_owner.h
++++ b/experiments/marvel/marvel_ny_native_context_owner.h
+@@ -1,6 +1,7 @@
+ #ifndef MARVEL_NY_NATIVE_CONTEXT_OWNER_H
+ #define MARVEL_NY_NATIVE_CONTEXT_OWNER_H
+ #include "cooked_story_stage01.h"
++#include <SDL_atomic.h>
+ 
+ typedef enum MarvelNYNativeContextKind {
+     MARVEL_NY_NATIVE_CHARACTER_SELECT,
+@@ -20,6 +21,53 @@
+     uint8_t rgba[4];
+     bool transition_flag,fade_out_music;
+ } MarvelNYNativeFrontendSwitch;
++/* Actual normal product uses original ContextManager threaded loader.
++   These callbacks refer to the SAME source ContextManager/ContentManager
++   and native worker, not a synchronous legacy Story scene fixture. */
++typedef struct MarvelNYNativeAsyncState {
++    uint64_t worker,ticket;
++    unsigned loading_state;
++    bool worker_alive,just_done;
++} MarvelNYNativeAsyncState;
++typedef struct MarvelNYNativeAsyncObservation {
++    uint64_t worker,ticket;
++    bool alive,stopped,source_tick_cutscene_finished;
++} MarvelNYNativeAsyncObservation;
++typedef struct MarvelNYNativeAsyncFader {
++    unsigned state;
++    bool changed,request_fade_out;
++} MarvelNYNativeAsyncFader;
++typedef struct MarvelNYNativeAsyncOps {
++    void*ctx;
++    /* Actual shared source identity allocation under short global lock. */
++    bool(*allocate_actual_identity)(void*,uint64_t*);
++    /* Same actual source ContextManager pending request / LoadingState0,
++       after original fade and optional reached StopMusic. */
++    bool(*queue_actual_request)(void*,const MarvelNYNativeCurrentContext*,MarvelNYNativeContextKind,uint64_t);
++    bool(*read_actual_state)(void*,MarvelNYNativeAsyncState*);
++    /* Same actual existing ContextManager FadeFX/renderer ownership.
++       Root callbacks serialize its original read/tick/request via the
++       retained source Fade mutex, never a second native fader. */
++    bool(*request_actual_fade_out)(void*,float,const uint8_t[4]);
++    bool(*clear_actual_fade_out_request)(void*);
++    bool(*read_actual_fader)(void*,MarvelNYNativeAsyncFader*);
++    bool(*tick_actual_fader)(void*,float);
++    /* Actual source loader native thread creation at reached black edge.
++       Worker must uninit old, install actual registered ContextInfo,
++       then call marvel_ny_native_context_loader_entry on its TLS thread,
++       then actual source Load/RegainFocus/LoadContext tail. */
++    bool(*begin_actual_loader)(void*,const MarvelNYNativeCurrentContext*,MarvelNYNativeContextKind,uint64_t,uint64_t);
++    bool(*owns_actual_loader)(void*,const MarvelNYNativeCurrentContext*,MarvelNYNativeContextKind,uint64_t,uint64_t);
++    bool(*observe_actual_loader)(void*,uint64_t,uint64_t,MarvelNYNativeAsyncObservation*);
++    /* Exact source DoneLoading virtual FadeIn/RequestFadeIn/.3, loading
++       animator hide and Message14, actual state4/justDone set. */
++    bool(*finish_actual_loader)(void*,uint64_t,uint64_t,const MarvelNYNativeCurrentContext*);
++    bool(*clear_actual_done)(void*);
++    bool(*source_faded_in)(void*);
++} MarvelNYNativeAsyncOps;
++typedef struct MarvelNYNativeAsyncTickResult {
++    bool suppress_current,source_return_early,worker_started,load_done;
++} MarvelNYNativeAsyncTickResult;
+ typedef struct MarvelNYNativeContextOps {
+     void *ctx;
+     /* Real current native product/frontend registry, not a queued ID. */
+@@ -42,6 +90,7 @@
+      * black-frame edge. No inferred switch from arbitrary button state. */
+     bool (*owns_frontend_switch)(void *,const MarvelNYNativeCurrentContext *,
+         const MarvelNYNativeFrontendSwitch *,MarvelStage01Id pending_ticket);
++    const MarvelNYNativeAsyncOps*actual_async;
+ } MarvelNYNativeContextOps;
+ typedef struct MarvelNYNativeContextOwner {
+     const MarvelNYNativeContextOps *ops;
+@@ -53,6 +102,15 @@
+     MarvelNYNativeFrontendSwitch pending_frontend;
+     MarvelStage01Id last_frontend_visit;
+     bool pending,pending_is_frontend,live,failed,ticking;
++    uint64_t loader_worker,loader_ticket;
++    MarvelNYNativeCurrentContext loader_old;
++    MarvelNYNativeContextKind loader_target;
++    SDL_atomic_t loader_entry_active,loader_entry_complete,loader_entry_failed;
++    bool async_selected,music_in_flight;
++    MarvelNYNativeContextKind music_target;
++    uint64_t music_ticket;
++    float music_duration;
++
+ } MarvelNYNativeContextOwner;
+ 
+ /* Attach only to actual registered current CharacterSelect context in
+@@ -77,4 +135,14 @@
+ bool marvel_ny_native_context_tick(MarvelNYNativeContextOwner *,float dt,bool *switched);
+ /* Owner must retire before actual source context ownership is destroyed. */
+ void marvel_ny_native_context_retire(MarvelNYNativeContextOwner *);
++/* Product only. Legacy synchronous tick explicitly refuses this owner.
++   Called at actual original postboot ContextManager's source fade/worker
++   occurrence after debug/loading prefix; caller consumes result rather
++   than ticking stale context or replaying source DoneLoading. */
++bool marvel_ny_native_context_async_tick(MarvelNYNativeContextOwner*,float,MarvelNYNativeAsyncTickResult*);
++bool marvel_ny_native_context_loader_entry(MarvelNYNativeContextOwner*,uint64_t,uint64_t,MarvelNYNativeContextKind,uint64_t);
++bool marvel_ny_native_context_loader_current(const MarvelNYNativeContextOwner*,MarvelNYNativeContextKind,uint64_t,uint64_t);
++/* Exact synchronous original StopMusic request inside real product
++   source switch; source Audio owner can qualify this reached visit. */
++bool marvel_ny_native_context_owns_music_visit(const MarvelNYNativeContextOwner*,float,MarvelNYNativeContextKind*,uint64_t*,MarvelNYNativeCurrentContext*);
+ #endif
+--- a/experiments/marvel/marvel_ny_native_context_owner.c
++++ b/experiments/marvel/marvel_ny_native_context_owner.c
+@@ -6,6 +6,8 @@
+ static bool read_same(const MarvelNYNativeContextOwner *o)
+ {
+     MarvelNYNativeCurrentContext actual={0};
++    if(o&&o->async_selected&&o->loader_worker&&
++       (!o->ops->actual_async->owns_actual_loader(o->ops->actual_async->ctx,&o->loader_old,o->loader_target,o->loader_ticket,o->loader_worker)))return false;
+     return o && o->live && !o->failed && o->ops && o->current.actual_context &&
+         o->ops->read_active(o->ops->ctx,&actual) && actual.kind==o->current.kind &&
+         actual.actual_context==o->current.actual_context;
+@@ -27,16 +29,33 @@
+        (current.kind!=MARVEL_NY_NATIVE_CHARACTER_SELECT &&
+         (current.kind!=MARVEL_NY_NATIVE_MAIN_MENU||!ops->owns_frontend_switch)))
+         return false;
+-    *o=(MarvelNYNativeContextOwner){.ops=ops,.story=s,.serial=serial,.current=current,.live=true};
+-    return true;
+-}
+-
++    const MarvelNYNativeAsyncOps*a=ops->actual_async;
++    if(a&&(!a->ctx||!a->allocate_actual_identity||!a->queue_actual_request||!a->read_actual_state||
++       !a->request_actual_fade_out||!a->clear_actual_fade_out_request||!a->read_actual_fader||!a->tick_actual_fader||
++       !a->begin_actual_loader||!a->owns_actual_loader||!a->observe_actual_loader||!a->finish_actual_loader||!a->clear_actual_done||!a->source_faded_in))return false;
++    *o=(MarvelNYNativeContextOwner){.ops=ops,.story=s,.serial=serial,.current=current,.live=true,.async_selected=a!=NULL};
++    return true;
++}
++
++static bool async_music(MarvelNYNativeContextOwner*o,MarvelNYNativeContextKind target,uint64_t ticket,float dt)
++{
++    if(!o||!o->async_selected||o->music_in_flight||o->pending||o->loader_worker||!ticket||!isfinite(dt)||dt<0||!read_same(o))return false;
++    o->music_in_flight=true;o->music_target=target;o->music_ticket=ticket;o->music_duration=dt;
++    bool ok=o->ops->fade_original_music(o->ops->ctx,dt);
++    o->music_in_flight=false;o->music_ticket=0;o->music_duration=0;return ok;
++}
++bool marvel_ny_native_context_owns_music_visit(const MarvelNYNativeContextOwner*o,float dt,MarvelNYNativeContextKind*target,uint64_t*ticket,MarvelNYNativeCurrentContext*old)
++{
++    if(!o||!target||!ticket||!old||!o->async_selected||!o->music_in_flight||o->pending||o->loader_worker||
++       !o->music_ticket||o->music_duration!=dt||!read_same(o))return false;
++    *target=o->music_target;*ticket=o->music_ticket;*old=o->current;return true;
++}
+ bool marvel_ny_native_context_request(MarvelNYNativeContextOwner *o,
+     const MarvelNYStorySwitch *request,MarvelStage01Id *ticket)
+ {
+     const uint8_t black[4]={0,0,0,255};
+-    if (!o || !request || !ticket || !read_same(o) || o->pending || o->ticking ||
+-        !o->story || !o->serial || *o->serial==UINT64_MAX ||
++    if (!o || !request || !ticket || !read_same(o) || o->pending || o->ticking || o->loader_worker ||
++        !o->story || !o->serial || (!o->async_selected&&*o->serial==UINT64_MAX) ||
+         request->duration!=1.f || request->transition_flag ||
+         memcmp(request->rgba,black,sizeof black))
+         return false;
+@@ -55,17 +74,22 @@
+             return false;
+         target=MARVEL_NY_NATIVE_STAGE;
+     } else return false;
+-    if (request->fade_out_music &&
+-        !o->ops->fade_original_music(o->ops->ctx,request->duration))
+-        return fail(o);
+-    /* Actual ContextManager's shared native fade, not wall-clock estimate.
+-     * Switching distinguishes this from ordinary requested FadeOut. */
+-    contextFadeOut(request->duration,request->rgba);
+-    gContextFade.requestFadeOut=false;
+-    o->pending_is_frontend=false;
+-    o->pending_target=target;
+-    o->pending_ticket=++*o->serial;
+-    o->pending=true;
++    uint64_t actual=0;
++    if(o->async_selected){
++        const MarvelNYNativeAsyncOps*a=o->ops->actual_async;
++        if(!a->allocate_actual_identity(a->ctx,&actual)||!actual)return fail(o);
++        /* Exact product original SwitchToContext: fade request first,
++           then optional reached source StopMusic, then pending write. */
++        if(!a->request_actual_fade_out(a->ctx,request->duration,request->rgba)||
++           (request->fade_out_music&&!async_music(o,target,actual,request->duration))||
++           !a->clear_actual_fade_out_request(a->ctx))return fail(o);
++    }else{
++        if(request->fade_out_music&&!o->ops->fade_original_music(o->ops->ctx,request->duration))return fail(o);
++        contextFadeOut(request->duration,request->rgba);actual=++*o->serial;
++    }
++    if(!o->async_selected)gContextFade.requestFadeOut=false;
++    o->pending_is_frontend=false;o->pending_target=target;o->pending_ticket=actual;o->pending=true;
++    if(o->async_selected&&!o->ops->actual_async->queue_actual_request(o->ops->actual_async->ctx,&o->current,target,actual))return fail(o);
+     *ticket=o->pending_ticket;
+     return true;
+ }
+@@ -74,9 +98,9 @@
+     const MarvelNYNativeFrontendSwitch *request,MarvelStage01Id *ticket)
+ {
+     const uint8_t black[4]={0,0,0,255};
+-    if(!o||!request||!ticket||!read_same(o)||o->pending||o->ticking||!o->story||
++    if(!o||!request||!ticket||!read_same(o)||o->pending||o->ticking||o->loader_worker||!o->story||
+         o->story->phase!=MARVEL_NY_STORY_READY||o->story->native_stage||o->story->ticket||o->story->context||
+-        !o->serial||*o->serial==UINT64_MAX||!o->ops->owns_frontend_switch||
++        !o->serial||(!o->async_selected&&*o->serial==UINT64_MAX)||!o->ops->owns_frontend_switch||
+         request->source_context!=o->current.actual_context||!request->source_visit||
+         request->source_visit<=o->last_frontend_visit||request->duration!=1.f||
+         request->transition_flag||memcmp(request->rgba,black,sizeof black))return false;
+@@ -86,10 +110,21 @@
+         if(o->current.kind!=MARVEL_NY_NATIVE_MISSION_SELECT||request->fade_out_music)return false;
+     }else return false;
+     if(!o->ops->owns_frontend_switch(o->ops->ctx,&o->current,request,0))return false;
+-    if(request->fade_out_music&&!o->ops->fade_original_music(o->ops->ctx,request->duration))return fail(o);
+-    contextFadeOut(request->duration,request->rgba);gContextFade.requestFadeOut=false;
+-    o->pending_target=request->target;o->pending_ticket=++*o->serial;
++    uint64_t actual=0;
++    if(o->async_selected){
++        const MarvelNYNativeAsyncOps*a=o->ops->actual_async;
++        if(!a->allocate_actual_identity(a->ctx,&actual)||!actual)return fail(o);
++        if(!a->request_actual_fade_out(a->ctx,request->duration,request->rgba)||
++           (request->fade_out_music&&!async_music(o,request->target,actual,request->duration))||
++           !a->clear_actual_fade_out_request(a->ctx))return fail(o);
++    }else{
++        if(request->fade_out_music&&!o->ops->fade_original_music(o->ops->ctx,request->duration))return fail(o);
++        contextFadeOut(request->duration,request->rgba);actual=++*o->serial;
++    }
++    if(!o->async_selected)gContextFade.requestFadeOut=false;
++    o->pending_target=request->target;o->pending_ticket=actual;
+     o->pending_frontend=*request;o->pending_is_frontend=true;o->pending=true;
++    if(o->async_selected&&!o->ops->actual_async->queue_actual_request(o->ops->actual_async->ctx,&o->current,request->target,actual))return fail(o);
+     o->last_frontend_visit=request->source_visit;*ticket=o->pending_ticket;
+     return true;
+ }
+@@ -106,7 +141,7 @@
+ 
+ bool marvel_ny_native_context_tick(MarvelNYNativeContextOwner *o,float dt,bool *switched)
+ {
+-    if (!switched || !read_same(o) || o->ticking || !isfinite(dt) || dt<0.f)
++    if (!switched || !o || o->async_selected || !read_same(o) || o->ticking || !isfinite(dt) || dt<0.f)
+         return false;
+     *switched=false;
+     if (o->pending && gContextFade.changed && gContextFade.state==FADER_FADED_OUT &&
+@@ -148,6 +183,102 @@
+ 
+ void marvel_ny_native_context_retire(MarvelNYNativeContextOwner *o)
+ {
+-    if (!o || o->ticking) return;
++    if (!o || o->loader_worker || o->ticking) return;
+     memset(o,0,sizeof *o);
+ }
++
++/* Source worker entry, never main-thread simulated Context.Init. The
++   actual ContentManager/ContextInfo registry already contains the real
++   destination. Main source tick does not dereference mutable current
++   while loader active. Atomic completed receipt publishes the entry. */
++bool marvel_ny_native_context_loader_current(const MarvelNYNativeContextOwner*o,MarvelNYNativeContextKind k,uint64_t ticket,uint64_t id)
++{
++    return o&&o->async_selected&&o->live&&!o->failed&&o->loader_worker&&
++       SDL_AtomicGet((SDL_atomic_t*)&o->loader_entry_active)&&o->ticking&&
++       o->loader_ticket==ticket&&o->loader_target==k&&o->entered_ticket==ticket&&
++       o->current.actual_context==id&&o->current.kind==k&&
++       o->ops->actual_async->owns_actual_loader(o->ops->actual_async->ctx,&o->loader_old,k,ticket,o->loader_worker);
++}
++bool marvel_ny_native_context_loader_entry(MarvelNYNativeContextOwner*o,uint64_t worker,uint64_t ticket,MarvelNYNativeContextKind k,uint64_t id)
++{
++    if(!o||!o->async_selected||!o->live||o->failed||!o->pending||o->loader_worker!=worker||
++       o->loader_ticket!=ticket||o->pending_ticket!=ticket||o->loader_target!=k||o->pending_target!=k||
++       !id||id==o->loader_old.actual_context||SDL_AtomicGet(&o->loader_entry_complete)||
++       !o->ops->actual_async->owns_actual_loader(o->ops->actual_async->ctx,&o->loader_old,k,ticket,worker)||
++       !SDL_AtomicCAS(&o->loader_entry_active,0,1))return false;
++    MarvelNYNativeCurrentContext actual={0};
++    bool ok=o->ops->read_active(o->ops->ctx,&actual)&&actual.kind==k&&actual.actual_context==id;
++    if(ok){
++        o->current=actual;o->entered_ticket=ticket;o->pending=false;o->pending_ticket=0;o->pending_is_frontend=false;
++        o->ticking=true;
++        ok=o->ops->reached_entry(o->ops->ctx,k,ticket,id)&&read_same(o);
++        o->ticking=false;
++    }
++    SDL_AtomicSet(&o->loader_entry_active,0);
++    SDL_AtomicSet(ok?&o->loader_entry_complete:&o->loader_entry_failed,1);
++    return ok;
++}
++static bool async_request_owned(MarvelNYNativeContextOwner*o)
++{
++    const uint64_t ticket=o->pending_ticket;const MarvelNYNativeContextKind target=o->pending_target;
++    if(!ticket||!o->story||!o->pending)return false;
++    if(o->pending_is_frontend)return o->story->phase==MARVEL_NY_STORY_READY&&!o->story->native_stage&&!o->story->ticket&&!o->story->context&&
++       o->pending_frontend.target==target&&o->ops->owns_frontend_switch(o->ops->ctx,&o->current,&o->pending_frontend,ticket);
++    return o->story->ticket==ticket&&
++       ((target==MARVEL_NY_NATIVE_ILLUSTRATION&&o->story->phase==MARVEL_NY_STORY_WAIT_ILLUSTRATION)||
++        (target==MARVEL_NY_NATIVE_STAGE&&o->story->phase==MARVEL_NY_STORY_WAIT_STAGE));
++}
++bool marvel_ny_native_context_async_tick(MarvelNYNativeContextOwner*o,float dt,MarvelNYNativeAsyncTickResult*out)
++{
++    if(!o||!o->async_selected||!o->live||!out||!isfinite(dt)||dt<0)return false;
++    const MarvelNYNativeAsyncOps*a=o->ops->actual_async;
++    MarvelNYNativeAsyncState state={0};*out=(MarvelNYNativeAsyncTickResult){0};
++    if(!a->read_actual_state(a->ctx,&state))return false;
++    /* Never read mutable worker-owned NY current or pending fields until
++       the actual worker stopped. Source ContextState read is synchronized. */
++    if(o->loader_worker){
++        const uint64_t worker=o->loader_worker,ticket=o->loader_ticket;
++        MarvelNYNativeAsyncObservation v={0};
++        if(state.worker!=worker||state.ticket!=ticket||state.loading_state!=0||
++           !a->observe_actual_loader(a->ctx,worker,ticket,&v)||v.worker!=worker||v.ticket!=ticket||v.alive==v.stopped||
++           SDL_AtomicGet(&o->loader_entry_failed))return false;
++        out->suppress_current=true;
++        if(v.alive||!v.source_tick_cutscene_finished){
++            MarvelNYNativeAsyncFader fader={0};
++            if(!a->read_actual_fader(a->ctx,&fader)||fader.state>3)return false;
++            if(fader.changed&&fader.state==FADER_FADED_IN&&!a->clear_actual_fade_out_request(a->ctx))return false;
++            if(fader.changed&&fader.state==FADER_FADED_OUT&&!fader.request_fade_out)return false; /* no duplicate actual worker */
++            return a->tick_actual_fader(a->ctx,dt);
++        }
++        if(!SDL_AtomicGet(&o->loader_entry_complete)||SDL_AtomicGet(&o->loader_entry_active)||
++           o->failed||o->ticking||o->pending||o->entered_ticket!=ticket)return fail(o);
++        MarvelNYNativeCurrentContext actual={0};
++        if(!o->ops->read_active(o->ops->ctx,&actual)||actual.kind!=o->current.kind||actual.actual_context!=o->current.actual_context||
++           !a->finish_actual_loader(a->ctx,worker,ticket,&actual))return fail(o);
++        o->loader_worker=0;o->loader_ticket=0;o->loader_old=(MarvelNYNativeCurrentContext){0};
++        out->source_return_early=true;out->load_done=true;return true;
++    }
++    if(!read_same(o)||o->ticking||o->failed||state.worker||state.worker_alive)return fail(o);
++    if(state.just_done){
++        if(state.loading_state!=4||!a->clear_actual_done(a->ctx))return fail(o);
++        out->source_return_early=true;out->suppress_current=true;return true;
++    }
++    MarvelNYNativeAsyncFader fader={0};
++    if(!a->read_actual_fader(a->ctx,&fader)||fader.state>3)return fail(o);
++    if(fader.changed){
++        if(fader.state==FADER_FADED_OUT&&!fader.request_fade_out&&state.loading_state==0){
++            uint64_t worker=0;if(!async_request_owned(o)||!a->allocate_actual_identity(a->ctx,&worker)||!worker)return fail(o);
++            o->loader_worker=worker;o->loader_ticket=o->pending_ticket;o->loader_target=o->pending_target;o->loader_old=o->current;
++            SDL_AtomicSet(&o->loader_entry_complete,0);SDL_AtomicSet(&o->loader_entry_failed,0);
++            if(!a->begin_actual_loader(a->ctx,&o->loader_old,o->loader_target,o->loader_ticket,worker))return fail(o);
++            out->worker_started=true;out->suppress_current=true;
++        }else if(fader.state==FADER_FADED_IN){
++            if(!a->clear_actual_fade_out_request(a->ctx))return fail(o);
++            if(state.loading_state==4){
++                if(!a->source_faded_in(a->ctx))return fail(o);
++                out->source_return_early=true;out->suppress_current=true;return true;
++            }
++        }
++    }
++    return a->tick_actual_fader(a->ctx,dt);
++}

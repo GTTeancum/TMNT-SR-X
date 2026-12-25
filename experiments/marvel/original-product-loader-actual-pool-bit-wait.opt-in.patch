@@ -1,0 +1,89 @@
+--- a/experiments/marvel/marvel_product_context_state.h
++++ b/experiments/marvel/marvel_product_context_state.h
+@@ -45,4 +45,9 @@
+ bool marvel_product_context_state_clear_done(MarvelProductContextState*);
+ bool marvel_product_context_state_faded(MarvelProductContextState*);
+ bool marvel_product_context_state_handoff(MarvelProductContextState*,uint64_t,uint64_t);
++/* Actual original LoadContext worker before retirement or registration.
++   Read source pending identity and Loading under the same mutex; never
++   inspect mutable pending fields outside this synchronized source visit. */
++bool marvel_product_context_state_owns_loader_wait(const MarvelProductContextState*,const struct MarvelStage01NativeBootRuntime*,
++    uint64_t worker,uint64_t ticket,uint64_t prior,MarvelSourceBootKind target);
+ #endif
+--- a/experiments/marvel/marvel_product_context_state.c
++++ b/experiments/marvel/marvel_product_context_state.c
+@@ -90,3 +90,19 @@
+  if(!begin(s))return false;bool ok=!s->handed_off&&!source_loading(s)&&s->loading_state==5&&s->context==id&&id&&s->ticket==ticket&&ticket&&s->kind==MARVEL_BOOT_MAIN&&!s->worker&&!s->pending_ticket;
+  if(ok)s->handed_off=true;return end(s,ok);
+ }
++
++bool marvel_product_context_state_owns_loader_wait(const MarvelProductContextState*cs,const MarvelStage01NativeBootRuntime*b,
++    uint64_t worker,uint64_t ticket,uint64_t prior,MarvelSourceBootKind target)
++{
++    MarvelProductContextState*s=(MarvelProductContextState*)cs;
++    if(!worker||!ticket||target>MARVEL_BOOT_MAIN||!begin(s))return false;
++    /* Source LoadContext has entered its real worker, but has not yet
++       killed old current context / created any new source ContextInfo. */
++    bool ok=s->boot==b&&!s->handed_off&&s->context_initialized&&s->worker_alive&&
++       s->worker==worker&&s->pending_ticket==ticket&&s->pending_kind==target&&
++       s->source_context==prior&&s->context==prior&&s->loading_state==0&&!s->just_done&&
++       source_loading(s)&&gContextLoading&&
++       (prior?(s->ticket&&s->actual_source_object&&target==(MarvelSourceBootKind)(s->kind+1)):
++          (!s->ticket&&!s->actual_source_object&&target==MARVEL_BOOT_LOGO));
++    return SDL_UnlockMutex(s->mutex)==0&&ok;
++}
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.h
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.h
+@@ -101,6 +101,9 @@
+     /* Readonly diagnostic last reached original LoadContext operation;
+        atomic publication by actual worker, no lifecycle authority. */
+     SDL_atomic_t source_loader_progress;
++    /* Exact diagnostic inside original LoadContext wait, source
++       context/worker proof and actual Pool preload bit4 getter. */
++    SDL_atomic_t source_loader_wait_gate;
+     bool prepared,queued,handed_off;
+ } MarvelStage01NativeBootRuntime;
+ /* Exact currently independently approved source-native package digests.
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.c
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.c
+@@ -3,6 +3,7 @@
+ #include "scene.h"
+ #include <SDL_timer.h>
+ #include "marvel_product_context_state.h"
++#include "marvel_stage01_product_global_services.h"
+ static bool fail(MarvelStage01NativeBootRuntime*r){if(r)SDL_AtomicSet(&r->failed,1);return false;}
+ static bool live(MarvelStage01NativeBootRuntime*r){return r&&r->prepared&&!SDL_AtomicGet(&r->failed)&&r->ops&&r->generation&&r->serial;}
+ static bool global(void*u,const MarvelSourceBootFrontendFields*f,MarvelCookedBytes e,uint64_t g){
+@@ -199,8 +200,30 @@
+      * actual reads. Never infer readiness from elapsed time. */
+     unsigned state=0;
+     do {
+-        if(!live(r)||!r->global_ops.read_actual_preload_state(r,&state))return false;
+-        if(state&4u)break;
++        SDL_AtomicSet(&r->source_loader_wait_gate,1);
++        if(!live(r)||!worker_identity(r,id,q)){SDL_AtomicSet(&r->source_loader_wait_gate,11);return false;}
++        if(r->source_context_state){
++            /* Only actual product source ContextManager uses this
++               original LoadContext bit4 getter. FinishInit keeps its
++               independent complete all-nine-read ownership proof. */
++            const MarvelProductContextState*cs=r->source_context_state;
++            const MarvelProductGlobalServices*g=cs->globals;
++            SDL_AtomicSet(&r->source_loader_wait_gate,2);
++            if(!g||!g->prepared||!g->constructed||g->failed||g->generation!=r->generation||
++               !g->preload||g->preload->manager!=cs->manager||g->preload->generation!=r->generation||
++               !marvel_product_context_state_owns_loader_wait(cs,r,id,q->ticket,q->source_context,q->target)){
++                SDL_AtomicSet(&r->source_loader_wait_gate,12);return false;
++            }
++            SDL_AtomicSet(&r->source_loader_wait_gate,3);
++            if(!marvel_source_preload_read_loader_pool(g->preload,&state)){
++                SDL_AtomicSet(&r->source_loader_wait_gate,13);return false;
++            }
++        }else if(!r->global_ops.read_actual_preload_state(r,&state)){
++            /* Earlier independently qualified native diagnostic owners
++               retain their strict existing completion getter. */
++            SDL_AtomicSet(&r->source_loader_wait_gate,14);return false;
++        }
++        if(state&4u){SDL_AtomicSet(&r->source_loader_wait_gate,4);break;}
+         SDL_Delay(20);
+     } while(true);
+     SDL_AtomicSet(&r->source_loader_progress,3);

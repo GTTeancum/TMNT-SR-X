@@ -1,0 +1,167 @@
+#include "marvel_product_postboot_loader.h"
+#include "marvel_product_boot_shared_identity.h"
+#include "marvel_stage01_source_preload_worker.h"
+#include "scene.h"
+#include <SDL_timer.h>
+#include <math.h>
+static bool root(const MarvelProductPostbootLoader*o)
+{
+ return o&&o->prepared&&o->source&&o->app&&o->app->constructor_complete&&o->app->boot_prepared&&!o->app->failed&&
+    o->state&&o->state==o->app->boot->source_context_state&&o->state->boot==o->app->boot&&o->state->globals==o->app->globals&&
+    o->source->owns_actual_root(o->source->ctx,o->app);
+}
+static bool live(const MarvelProductPostbootLoader*o)
+{return root(o)&&o->app->handed_off&&o->app->postboot_bound&&o->app->contexts&&o->app->contexts->ops&&
+ o->app->contexts->ops->actual_async==&o->ops&&o->app->boot->handed_off;}
+static bool identity(void*u,uint64_t*out)
+{MarvelProductPostbootLoader*o=u;return live(o)&&marvel_product_boot_next_identity(o->state,o->app->serial,out);}
+static bool request(void*u,const MarvelNYNativeCurrentContext*old,MarvelNYNativeContextKind target,uint64_t ticket)
+{
+ MarvelProductPostbootLoader*o=u;
+ return live(o)&&o->source_inflight&&o->main_thread==SDL_ThreadID()&&old&&
+    marvel_product_context_state_postboot_request(o->state,old->actual_context,old->kind,target,ticket);
+}
+static bool read_state(void*u,MarvelNYNativeAsyncState*out)
+{MarvelProductPostbootLoader*o=u;return live(o)&&marvel_product_context_state_postboot_read_async(o->state,out);}
+static bool fader_begin(MarvelProductPostbootLoader*o)
+{return live(o)&&o->app->boot->fade_mutex&&!SDL_LockMutex(o->app->boot->fade_mutex);}
+static bool fade_out(void*u,float dt,const uint8_t rgba[4])
+{
+ MarvelProductPostbootLoader*o=u;if(!rgba||!isfinite(dt)||dt<0||!o->source_inflight||o->main_thread!=SDL_ThreadID()||!fader_begin(o))return false;
+ contextFadeOut(dt,rgba);return SDL_UnlockMutex(o->app->boot->fade_mutex)==0;
+}
+static bool clear_fade_out(void*u)
+{
+ MarvelProductPostbootLoader*o=u;if(!o->source_inflight||o->main_thread!=SDL_ThreadID()||!fader_begin(o))return false;
+ gContextFade.requestFadeOut=false;return SDL_UnlockMutex(o->app->boot->fade_mutex)==0;
+}
+static bool read_fader(void*u,MarvelNYNativeAsyncFader*out)
+{
+ MarvelProductPostbootLoader*o=u;if(!out||!o->source_inflight||o->main_thread!=SDL_ThreadID()||!fader_begin(o))return false;
+ *out=(MarvelNYNativeAsyncFader){(unsigned)gContextFade.state,gContextFade.changed,gContextFade.requestFadeOut};
+ return SDL_UnlockMutex(o->app->boot->fade_mutex)==0;
+}
+static bool tick_fader(void*u,float dt)
+{
+ MarvelProductPostbootLoader*o=u;if(!isfinite(dt)||dt<0||!o->source_inflight||o->main_thread!=SDL_ThreadID()||!fader_begin(o))return false;
+ contextFadeTick(dt);return SDL_UnlockMutex(o->app->boot->fade_mutex)==0;
+}
+static bool owns_worker(void*u,const MarvelNYNativeCurrentContext*old,MarvelNYNativeContextKind target,uint64_t ticket,uint64_t worker)
+{
+ MarvelProductPostbootLoader*o=u;
+ return live(o)&&old&&old->kind==o->old.kind&&old->actual_context==o->old.actual_context&&target==o->target&&
+    ticket&&ticket==o->ticket&&worker&&worker==o->worker&&o->native_thread&&o->native_thread==SDL_ThreadID()&&
+    o->native_thread!=o->main_thread&&SDL_AtomicGet(&o->status)==1&&
+    marvel_product_context_state_postboot_owns_loader(o->state,old->actual_context,old->kind,target,ticket,worker);
+}
+static int loader(void*u)
+{
+ MarvelProductPostbootLoader*o=u;o->native_thread=SDL_ThreadID();
+ SDL_AtomicSet(&o->diagnostic_phase,1);
+ if(!owns_worker(o,&o->old,o->target,o->ticket,o->worker)||!o->source->enter_actual_loader(o->source->ctx,o->worker,o->native_thread))goto failed;
+ SDL_AtomicSet(&o->diagnostic_phase,2);
+ unsigned state=0;
+ do{
+    if(!owns_worker(o,&o->old,o->target,o->ticket,o->worker)||!marvel_source_preload_read_loader_pool(o->app->globals->preload,&state))goto failed;
+    if(state&4u)break;SDL_Delay(20);
+ }while(true);
+ SDL_AtomicSet(&o->diagnostic_phase,3);
+ if(!o->source->suspend_actual_global_loading(o->source->ctx,true))goto failed;
+ /* Actual same original worker holds current source render/content
+    scope while retiring and constructing; no fake CurrentContext. */
+ bool ok=false;
+ SDL_AtomicSet(&o->diagnostic_phase,11);
+ if(!o->source->kill_actual_current(o->source->ctx,&o->old)||!marvel_product_context_state_postboot_retire(o->state,o->old.actual_context))goto release;
+ SDL_AtomicSet(&o->diagnostic_phase,20);
+ if(!o->source->reload_actual_asset_packs_if_needed(o->source->ctx))goto release;
+ SDL_AtomicSet(&o->diagnostic_phase,21);
+ if(!o->source->clear_actual_received_sync(o->source->ctx))goto release;
+ SDL_AtomicSet(&o->diagnostic_phase,22);
+ if(!o->source->create_actual_registered(o->source->ctx,o->target,o->ticket,o->worker,&o->created)||
+    !o->created.context||!o->created.actual_source_object||!o->created.actual_type.data||!o->created.actual_type.size||
+    !marvel_product_context_state_postboot_register(o->state,o->created.context,o->ticket,o->worker,o->target,o->created.actual_source_object,o->created.actual_type))goto release;
+ SDL_AtomicSet(&o->diagnostic_phase,30);
+ if(!marvel_ny_native_context_loader_entry(o->app->contexts,o->worker,o->ticket,o->target,o->created.context))goto release;
+ SDL_AtomicSet(&o->diagnostic_phase,41);
+ if(!o->source->finish_actual_load(o->source->ctx,o->target,o->ticket,o->created.context))goto release;
+ ok=true;
+release:
+ if(!o->source->suspend_actual_global_loading(o->source->ctx,false))ok=false;
+ if(!ok||!marvel_product_context_state_postboot_worker_end(o->state,o->worker))goto failed;
+ SDL_AtomicSet(&o->diagnostic_phase,100);SDL_AtomicSet(&o->status,2);return 0;
+failed:
+ SDL_AtomicSet(&o->status,3);return 1;
+}
+static bool begin_loader(void*u,const MarvelNYNativeCurrentContext*old,MarvelNYNativeContextKind target,uint64_t ticket,uint64_t worker)
+{
+ MarvelProductPostbootLoader*o=u;
+ if(!live(o)||!o->source_inflight||o->main_thread!=SDL_ThreadID()||!old||!worker||!ticket||o->thread||o->worker||SDL_AtomicGet(&o->status)||
+    !o->source->before_actual_load(o->source->ctx,old,target,ticket))return false;
+ o->old=*old;o->target=target;o->ticket=ticket;o->worker=worker;o->observed_stopped=false;
+ o->created=(MarvelProductPostbootCreated){0};o->native_thread=0;
+ if(!marvel_product_context_state_postboot_worker_begin(o->state,worker,ticket))return false;
+ SDL_AtomicSet(&o->status,1);
+ o->thread=SDL_CreateThread(loader,"LoadContext",o);return o->thread!=NULL;
+}
+static bool observe(void*u,uint64_t worker,uint64_t ticket,MarvelNYNativeAsyncObservation*out)
+{
+ MarvelProductPostbootLoader*o=u;
+ if(!live(o)||!out||!o->source_inflight||o->main_thread!=SDL_ThreadID()||!worker||worker!=o->worker||ticket!=o->ticket)return false;
+ const int status=SDL_AtomicGet(&o->status);
+ if(status==3)return false;
+ if(status==1){*out=(MarvelNYNativeAsyncObservation){.worker=worker,.ticket=ticket,.alive=true};return true;}
+ if(status!=2)return false;
+ if(!o->observed_stopped){int rc=1;if(!o->thread)return false;SDL_WaitThread(o->thread,&rc);o->thread=NULL;if(rc)return false;o->observed_stopped=true;}
+ bool finished=false;if(!o->source->read_actual_loading_finished(o->source->ctx,o->created.context,&finished))return false;
+ *out=(MarvelNYNativeAsyncObservation){.worker=worker,.ticket=ticket,.stopped=true,.source_tick_cutscene_finished=finished};return true;
+}
+static bool done(void*u,uint64_t worker,uint64_t ticket,const MarvelNYNativeCurrentContext*current)
+{
+ MarvelProductPostbootLoader*o=u;
+ if(!live(o)||!o->source_inflight||o->main_thread!=SDL_ThreadID()||!o->observed_stopped||o->thread||SDL_AtomicGet(&o->status)!=2||
+    !current||current->kind!=o->target||current->actual_context!=o->created.context||worker!=o->worker||ticket!=o->ticket||
+    !marvel_product_context_state_postboot_done(o->state,worker,ticket,current->actual_context)||
+    !o->source->finish_actual_done_loading(o->source->ctx,worker,ticket,current))return false;
+ o->worker=0;o->ticket=0;o->native_thread=0;o->observed_stopped=false;
+ SDL_AtomicSet(&o->status,0);return true;
+}
+static bool clear_done(void*u)
+{MarvelProductPostbootLoader*o=u;return live(o)&&o->source_inflight&&marvel_product_context_state_postboot_clear_done(o->state);}
+static bool faded(void*u)
+{MarvelProductPostbootLoader*o=u;return live(o)&&o->source_inflight&&marvel_product_context_state_postboot_faded(o->state);}
+bool marvel_product_postboot_loader_prepare(MarvelProductPostbootLoader*o,MarvelStage01ProductApplicationOwner*a,MarvelProductContextState*s,const MarvelProductPostbootSourceOps*h)
+{
+ if(!o||o->prepared||!a||!a->boot_prepared||!s||!h||!h->ctx||!h->owns_actual_root||!h->owns_actual_fixed_visit||
+    !h->before_actual_load||!h->enter_actual_loader||!h->suspend_actual_global_loading||!h->kill_actual_current||
+    !h->reload_actual_asset_packs_if_needed||!h->clear_actual_received_sync||!h->create_actual_registered||!h->finish_actual_load||
+    !h->read_actual_loading_finished||!h->finish_actual_done_loading||!h->tick_actual_debug_prefix||!h->tick_actual_loading_overlays||
+    !h->tick_actual_popup_and_read_gates||!h->pause_actual_current||!h->tick_actual_dlc_tail)return false;
+ *o=(MarvelProductPostbootLoader){.source=h,.app=a,.state=s,.main_thread=SDL_ThreadID(),.prepared=true};
+ o->ops=(MarvelNYNativeAsyncOps){.ctx=o,.allocate_actual_identity=identity,.queue_actual_request=request,.read_actual_state=read_state,
+    .request_actual_fade_out=fade_out,.clear_actual_fade_out_request=clear_fade_out,.read_actual_fader=read_fader,.tick_actual_fader=tick_fader,
+    .begin_actual_loader=begin_loader,.owns_actual_loader=owns_worker,.observe_actual_loader=observe,.finish_actual_loader=done,
+    .clear_actual_done=clear_done,.source_faded_in=faded};return root(o);
+}
+bool marvel_product_postboot_context_tick(void*u,MarvelNYNativeContextOwner*c,uint64_t visit,float dt)
+{
+ MarvelProductPostbootLoader*o=u;
+ if(!live(o)||!o->app->in_context_visit||c!=o->app->contexts||o->source_inflight||o->main_thread!=SDL_ThreadID()||
+    !visit||visit<=o->last_visit||!isfinite(dt)||dt<0||!o->source->owns_actual_fixed_visit(o->source->ctx,visit,dt))return false;
+ o->source_inflight=true;o->last_visit=visit;bool ok=false;
+ MarvelNYNativeAsyncState state={0};MarvelNYNativeAsyncTickResult result={0};
+ if(!o->source->tick_actual_debug_prefix(o->source->ctx,dt)||!read_state(o,&state))goto end;
+ if(!state.just_done&&!o->source->tick_actual_loading_overlays(o->source->ctx,dt))goto end;
+ if(!marvel_ny_native_context_async_tick(c,dt,&result))goto end;
+ if(result.source_return_early){ok=true;goto end;}
+ MarvelBootContextTickGates g={0};
+ if(!o->source->tick_actual_popup_and_read_gates(o->source->ctx,dt,&g)||g.editor||g.network_connected||!read_state(o,&state))goto end;
+ bool tick=!result.suppress_current&&!state.worker&&
+    (!g.popup_visible||g.popup_tick_base)&&!g.cheat_visible&&!g.debug_level_visible&&!g.debug_save_visible&&
+    !g.debug_multiplayer_paused&&!g.freeze_context&&(state.loading_state==0||state.loading_state==5);
+ if(tick){
+    if(!marvel_stage01_product_application_dispatch_current(o->app,visit,dt))goto end;
+    if(!g.game_active&&g.have_local_host&&!o->source->pause_actual_current(o->source->ctx))goto end;
+ }
+ ok=o->source->tick_actual_dlc_tail(o->source->ctx,dt);
+end:o->source_inflight=false;return ok;
+}

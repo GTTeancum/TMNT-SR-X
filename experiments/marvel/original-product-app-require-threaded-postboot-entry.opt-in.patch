@@ -1,0 +1,45 @@
+--- a/experiments/marvel/marvel_stage01_product_application_owner.c
++++ b/experiments/marvel/marvel_stage01_product_application_owner.c
+@@ -42,8 +42,12 @@
+ static bool reached(void*u,MarvelNYNativeContextKind k,MarvelStage01Id ticket,MarvelStage01Id id)
+ {
+     MarvelStage01ProductApplicationOwner*o=u;MarvelNYNativeCurrentContext actual;
+-    if(!live(o)||!o->handed_off||!o->in_context_visit||!o->contexts->ticking||
+-       o->contexts->entered_ticket!=ticket||!read_active(o,&actual)||actual.kind!=k||actual.actual_context!=id)return fail(o);
++    /* Product postboot entry occurs on the real source ContextManager
++       loader thread after actual registry installation, not from a main
++       fixed Tick synchronous source substitute. */
++    if(!live(o)||!o->handed_off||!o->contexts||!o->contexts->async_selected||
++       !marvel_ny_native_context_loader_current(o->contexts,k,ticket,id)||
++       !read_active(o,&actual)||actual.kind!=k||actual.actual_context!=id)return fail(o);
+     if(k==MARVEL_NY_NATIVE_STAGE)return marvel_stage01_product_stage_reached_entry(o->stage,ticket,id)||fail(o);
+     if(k==MARVEL_NY_NATIVE_ILLUSTRATION)return (marvel_ny_story_illustration_init(o->story,id)&&marvel_ny_story_illustration_reset(o->story,id))||fail(o);
+     return o->source->enter_actual_frontend(o->source->ctx,k,ticket,id)||fail(o);
+@@ -59,7 +63,7 @@
+     MarvelStage01ProductStageContextOwner*stage,MarvelStage01ProductStageFrame*frame)
+ {
+     return g&&h&&c&&s&&so&&sb&&f&&stage&&stage->prepared&&stage->global==g->data&&stage->story==s&&stage->contexts==c&&frame&&
+-       h->context.read_active&&h->context.fade_original_music&&h->context.switch_active&&h->context.owns_frontend_switch&&
++       h->context.read_active&&h->context.fade_original_music&&h->context.switch_active&&h->context.owns_frontend_switch&&h->context.actual_async&&
+        h->enter_actual_frontend&&h->owns_actual_fixed_context_visit&&h->tick_actual_frontend&&h->tick_actual_illustration_prefix&&
+        h->tick_postboot_manager&&h->actual_main_flow&&h->actual_main_flow->contexts==c&&!so->room_intro&&
+        (!so->product_stage||so->product_stage==&stage->ops);
+@@ -161,7 +165,7 @@
+        !o->source->owns_actual_application(o->source->ctx,o->generation))return false;
+     o->contexts=c;o->story=s;o->story_ops=so;o->story_buffers=sb;o->frontend=f;o->stage=stage;o->stage_frame=frame;
+     so->product_stage=&stage->ops;
+-    o->context_ops=(MarvelNYNativeContextOps){o,read_active,fade,switch_ctx,reached,switch_owns};
++    o->context_ops=(MarvelNYNativeContextOps){.ctx=o,.read_active=read_active,.fade_original_music=fade,.switch_active=switch_ctx,.reached_entry=reached,.owns_frontend_switch=switch_owns,.actual_async=o->source->context.actual_async};
+     o->postboot_bound=true;return true;
+ }
+ bool marvel_stage01_product_application_prepare_after_constructor(MarvelStage01ProductApplicationOwner*o,
+@@ -254,7 +258,8 @@
+ bool marvel_stage01_product_application_dispatch_current(MarvelStage01ProductApplicationOwner*o,uint64_t v,float dt)
+ {
+     MarvelNYNativeCurrentContext c;
+-    if(!live(o)||!o->handed_off||!o->in_context_visit||v!=o->last_context||v<=o->last_dispatch||
++    if(!live(o)||!o->handed_off||!o->in_context_visit||!o->contexts->async_selected||o->contexts->loader_worker||
++       v!=o->last_context||v<=o->last_dispatch||
+        !read_active(o,&c)||c.kind!=o->contexts->current.kind||c.actual_context!=o->contexts->current.actual_context||
+        !o->source->owns_actual_fixed_context_visit(o->source->ctx,&c,v,dt))return fail(o);
+     o->last_dispatch=v;

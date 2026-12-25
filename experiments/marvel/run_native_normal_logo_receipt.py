@@ -113,7 +113,7 @@ def main():
     a.add_argument('--boot-screen-after',type=int,default=0,help='attempt one advertised actual display capture if no native entry after this many seconds');a.add_argument('--timeout',type=int,default=300);a.add_argument('--actual-art-record',type=int);a.add_argument('--actual-ui-record',action='store_true');a.add_argument('--actual-logo-record',action='store_true');a.add_argument('--actual-video-record',action='store_true')
     a.add_argument('--actual-normal-main-record',action='store_true',help='validate opt-in natural normal route through actual video EOF and fully faded Main title; retain real intermediate receipt without screenshot detour')
     p=a.parse_args()
-    if p.actual_normal_main_record and p.record_words!=544:a.error('natural Main route requires exact 544-word native root record')
+    if p.actual_normal_main_record and p.record_words!=560:a.error('natural Main route requires exact 560-word native root record')
     inputs={k:verify(getattr(p,k),getattr(p,k+'_sha256')) for k in ('bootrom','bios','eeprom','hdd','iso')}
     if inputs['bootrom'].stat().st_size!=512 or inputs['eeprom'].stat().st_size!=256 or inputs['bios'].stat().st_size not in (262144,524288,1048576):raise ValueError('invalid authorized firmware input geometry')
     if not 2<=p.record_words<=2048:raise ValueError('invalid diagnostic record extent')
@@ -184,7 +184,7 @@ def main():
                         (run/'normal-main-source-receipt.json').write_text(json.dumps(dict(logo_completed_frame=r[473],video_completed_frame=r[482],video_native_frames=r[490],video_native_pcm_frames=pcm,video_natural_eof=True,main_title_completed_frame=r[487],main_title_checksum=r[488],main_pixels=r[489]),indent=2))
                         try:capture(q,p,run)
                         except Exception as e:(run/'framebuffer-error.txt').write_text(str(e))
-                    if len(r) in (380,400,512,544) and r[1]==0x4c4f4144 and r[2]==0x4e424c31 and r[3]==26 and r[299]!=0 and r[300]==0 and r[302]==0 and r[303]==0 and r[305]>0 and r[306]>0 and r[308]==0 and r[366]>0 and r[367]>0 and r[368]==r[299]:
+                    if len(r) in (380,400,512,544,560) and r[1]==0x4c4f4144 and r[2]==0x4e424c31 and r[3]==26 and r[299]!=0 and r[300]==0 and r[302]==0 and r[303]==0 and r[305]>0 and r[306]>0 and r[308]==0 and r[366]>0 and r[367]>0 and r[368]==r[299]:
                         try:capture(q,p,run)
                         except Exception as e:(run/'framebuffer-error.txt').write_text(str(e))
                     print('LOAD' if r[1]==0x4c4f4144 else 'FAIL',str(run/'record.json'));return

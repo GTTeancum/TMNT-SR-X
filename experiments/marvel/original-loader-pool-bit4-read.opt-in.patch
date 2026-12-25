@@ -1,0 +1,81 @@
+--- a/experiments/marvel/marvel_stage01_source_preload_worker.c
++++ b/experiments/marvel/marvel_stage01_source_preload_worker.c
+@@ -143,7 +143,10 @@
+      * reach PreloadState while holding those native source locks). */
+     for(unsigned i=0;i<MARVEL_PRELOAD_ROLE_COUNT;++i)if(done[i]){
+         MarvelSourcePreloadWorker*w=o->workers+i;
+-        if(!w->completion_receipt||!o->ops->owns_completed(o->ops->ctx,w,w->rows,w->completion_receipt))return fail(o);
++        if(!w->completion_receipt||!o->ops->owns_completed(o->ops->ctx,w,w->rows,w->completion_receipt)){
++            SDL_AtomicCAS(&o->diagnostic_read_failed_role,0,(int)w->role+1);
++            return fail(o);
++        }
+     }
+     *out=bits;return true;
+ }
+@@ -154,7 +157,7 @@
+  * bit still follows execute()->owns_result()->owns_completed()->deposit.
+  * Verify the pending actual pool bit4 independently for LoadContext;
+  * actual all-bits63 remains a strict independent source receipt gate. */
+-bool marvel_source_preload_read_original_state(void*ctx,unsigned*out)
++static bool read_source_state(void*ctx,unsigned*out,bool loader_pool_only)
+ {
+     MarvelSourcePreloadOwner*o=ctx;
+     if(!live(o)||!out||!o->started||SDL_LockMutex(o->lock))return false;
+@@ -175,16 +178,31 @@
+     }
+     if(custom_done)exact|=32;
+     if(SDL_UnlockMutex(o->lock)||!ok||bits!=exact)return fail(o);
+-    if(bits==63)return marvel_source_preload_read(o,out); /* full final current proof */
++    if(bits==63&&!loader_pool_only)return marvel_source_preload_read(o,out); /* main final current proof */
+     if(bits&4u){
+         /* Only this actual completed source service admits LoadContext:
+          * no positive result from an unrelated missing class owner. */
+         MarvelSourcePreloadWorker*w=o->workers+MARVEL_PRELOAD_POOL;
+-        if(!o->ops->owns_completed(o->ops->ctx,w,w->rows,w->completion_receipt))return fail(o);
++        if(!o->ops->owns_completed(o->ops->ctx,w,w->rows,w->completion_receipt)){
++            SDL_AtomicCAS(&o->diagnostic_read_failed_role,0,(int)w->role+1);
++            return fail(o);
++        }
+     }
+     if(!live(o))return false;
+     *out=bits;return true;
+ }
++bool marvel_source_preload_read_original_state(void*ctx,unsigned*out)
++{
++    return read_source_state(ctx,out,false);
++}
++bool marvel_source_preload_read_loader_pool(void*ctx,unsigned*out)
++{
++    /* Do not turn the original bit4 admission into a global live-ownership
++     * test after unrelated source state (e.g. PlayerManager attachment)
++     * legitimately changes. Actual worker deposit always proved receipt;
++     * this caller never publishes bits or qualifies another source role. */
++    return read_source_state(ctx,out,true);
++}
+ bool marvel_source_preload_suspend(MarvelSourcePreloadOwner*o,bool value)
+ {
+     if(!live(o)||!o->started||!!SDL_AtomicGet(&o->suspended)==value||
+--- a/experiments/marvel/marvel_stage01_source_preload_worker.h
++++ b/experiments/marvel/marvel_stage01_source_preload_worker.h
+@@ -69,6 +69,8 @@
+     MarvelSourcePreloadWorker workers[MARVEL_PRELOAD_ROLE_COUNT];
+     SDL_mutex *lock;
+     SDL_atomic_t bits,suspended,failed;
++    /* Strict live receipt read failure: role+1, 0 none. Diagnostic only. */
++    SDL_atomic_t diagnostic_read_failed_role;
+     bool prepared,starting,started,joined;
+ };
+ bool marvel_source_preload_prepare(MarvelSourcePreloadOwner*,const MarvelSourcePreloadOps*,uint64_t manager,uint64_t generation,uint64_t*);
+@@ -78,6 +80,12 @@
+  * all63 final gate are independently qualified. Other completed bits
+  * are the actual already-proven worker publications, not new authority. */
+ bool marvel_source_preload_read_original_state(void*,unsigned*);
++/* Original LoadContext tests only bit4. Caller MUST prove actual native
++ * Context Loader TLS/worker + same original pending source ticket/owner.
++ * Snapshot validates actual deposited worker receipts; only the exact
++ * pool worker's current ownership is needed by this source caller.
++ * Strict main FinishInit and independent final native receipt unchanged. */
++bool marvel_source_preload_read_loader_pool(void*,unsigned*);
+ bool marvel_source_preload_suspend(MarvelSourcePreloadOwner*,bool);
+ bool marvel_source_preload_owns_start(MarvelSourcePreloadOwner*,uint64_t receipt);
+ /* Startup failure wakes waiting workers. Join only real native threads;
