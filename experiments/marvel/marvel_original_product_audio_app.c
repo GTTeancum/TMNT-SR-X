@@ -109,6 +109,23 @@ static bool update(void*u,uint64_t visit){
  if(a->scalar_updates!=a->audio->outer.studio_updates||a->scalar_updates==UINT64_MAX)return false;
  ++a->scalar_updates;return true;
 }
+static bool initial_music_volume(void*u,const MarvelOriginalAudioInitOwner*owner){
+ MarvelOriginalProductAudioApp*a=u;
+ if(!live(a)||owner!=&a->audio->manager||!owner->initialized||!owner->initializing||owner->initial_volume_writes!=1||
+    a->initial_music_volume_visits||!marvel_original_audio_init_prefix_endpoint(&a->audio->manager)||
+    SDL_LockMutex(a->physical_source_lock))return false;
+ MarvelOriginalFrontendAudio*f=&a->audio->frontend;
+ bool ok=f->prepared&&f->backend&&!f->failed;
+ if(ok&&f->current_music){
+    MarvelOriginalScopedMusic*m=f->current_music;
+    ok=(m==&f->music||m==&f->music_alt)&&m!=f->retiring_music&&
+       marvel_original_scoped_music_update_volume(m);
+    if(ok)++a->initial_music_volume_song_writes;
+ }
+ if(ok)++a->initial_music_volume_visits;
+ if(SDL_UnlockMutex(a->physical_source_lock))ok=false;
+ return ok;
+}
 static bool parameter(void*u,const MarvelOriginalAudioSourceParameter*p,float v,bool initial){
  MarvelOriginalProductAudioApp*a=u;if(!live(a)||!p||!isfinite(v)||!a->audio->manager.initialized)return false;
  bool actual=false;for(size_t i=0;i<a->audio->manager.global_count;i++)if(p==&a->audio->manager.globals[i].source)actual=true;
@@ -132,7 +149,7 @@ bool marvel_original_product_audio_app_prepare(MarvelOriginalProductAudioApp*a,M
  MarvelOriginalProductAudioOps ops={.ctx=a,.owns_actual_boot_epoch=epoch,.owns_actual_audio_class_selection=class_selected,.owns_actual_native_endpoint=native_epoch,
    .owns_actual_manifest=manifest,.reached_menu_request=menu,.reached_cinematic_request=cine,.reached_music_stop=stop_music,.reached_music_replacement=replacement,
    .qualify_music_replacement=qualify_replacement,.send_actual_audio_message=message,.owns_outer_visit=outer,.attempt_actual_root_bus=bus,
-   .stop_actual_unreplayed_loop=loops,.owns_actual_scalar_update=update,.owns_actual_global_parameter=parameter};
+   .stop_actual_unreplayed_loop=loops,.owns_actual_scalar_update=update,.update_actual_initial_music_volume=initial_music_volume,.owns_actual_global_parameter=parameter};
  if(!live(a)||!marvel_original_product_audio_prepare(audio,a->globals,a->globals->preload,package,ops)||!marvel_original_product_audio_app_bind_menu(a))return fail(a);
  *out=*incoming;out->audio=&audio->frontend;out->audio_init=&audio->manager;out->logo_order=&audio->logo_order;
  return true;
@@ -172,11 +189,9 @@ static bool menu_call(MarvelOriginalProductAudioApp*a,const char*k,bool music){
     const MarvelOriginalAudioSourceInstance*x=NULL;
     ok=(music?marvel_original_audio_init_current_music(&a->audio->manager,index,&x):marvel_original_audio_init_current_sfx(&a->audio->manager,index,&x))&&
        x&&x->native_handle==known&&eq(x->source_name,n)&&marvel_original_audio_init_prefix_endpoint(&a->audio->manager);
-    /* If actual music row is present but full Init not yet published, the
-     * original concurrent Init.UpdateMusicVolume-on-current branch needs
-     * its actual native owner; cannot report a false missing or silent cue.
-     * The current normal scalar backend supports this after Init complete. */
-    if(ok&&music)ok=marvel_original_audio_init_owns(&a->audio->manager);
+    /* If current event is already published, original Play is reached
+     * without an invented complete Audio.Init wait. Any subsequent actual
+     * worker UpdateMusicVolume reads same current slot under same lock. */
     if(ok){
        ok=music?marvel_original_frontend_audio_menu_music(&a->audio->frontend,k):marvel_original_frontend_audio_menu_sound(&a->audio->frontend,k);
        if(ok&&music)a->source_current_song_loop=true;

@@ -1,6 +1,17 @@
 --- a/experiments/marvel/marvel_original_audio_init_owner.h
 +++ b/experiments/marvel/marvel_original_audio_init_owner.h
-@@ -83,6 +83,9 @@
+@@ -49,6 +49,10 @@
+      * original base event Init and before category append. Optional
+      * only for explicit isolated base service diagnostic. */
+     bool (*init_actual_game_sound_instance)(void*,const MarvelOriginalAudioInitOwner*,MarvelOriginalAudioSourceInstance*);
++    /* Actual original UpdateMusicVolume between Master and SFX volume
++     * writes; product callback must read the current logical song under
++     * shared source physical lock. Optional only isolated no-song fixture. */
++    bool (*update_actual_initial_music_volume)(void*,const MarvelOriginalAudioInitOwner*);
+     bool (*read_actual_playback_state)(void*,const MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioSourceInstance*,uint32_t*);
+ } MarvelOriginalAudioInitOps;
+ struct MarvelOriginalAudioInitOwner {
+@@ -83,6 +87,9 @@
   * before any Audio.Init source bank row. No fake global audio wait. */
  bool marvel_original_audio_init_find_current_sfx(MarvelOriginalAudioInitOwner*,const char*,int32_t*);
  bool marvel_original_audio_init_find_current_sfx_bytes(MarvelOriginalAudioInitOwner*,MarvelCookedBytes,int32_t*);
@@ -12,7 +23,26 @@
  bool marvel_original_audio_init_prefix_endpoint(MarvelOriginalAudioInitOwner*);
 --- a/experiments/marvel/marvel_original_audio_init_owner.c
 +++ b/experiments/marvel/marvel_original_audio_init_owner.c
-@@ -175,6 +175,32 @@
+@@ -124,12 +124,14 @@
+         o->globals[o->global_count++]=(MarvelOriginalAudioSourceGlobal){p,p.default_value};
+     }
+     if(o->global_count!=8||(o->ops->load_actual_sound_settings&&!o->ops->load_actual_sound_settings(o->ops->ctx,o,o->descriptions->identities->catalog->source_sound_settings))||!settings(o)||o->created!=2790||o->sfx!=2746||o->music!=44||o->callbacks!=2746||o->parameter_rows!=180)return fail(o);
+-    /* Original InternalInitialize sets initialized before calls
++    /* Original InternalInitialize publishes initialized before calls
+      * UpdateMasterVolume, UpdateMusicVolume, UpdateSFXVolume, UpdateVO.
+-     * Current song is null at this sole initialization: Music update
+-     * genuinely performs no global write. Source volume backing exists. */
++     * Original source concurrent lower-level music can already be current
++     * if its category row was published. Native product queries that same
++     * logical song under its actual shared endpoint/source lock. */
+     o->initialized=true;atomic_store_explicit(&o->source_initialized,1,memory_order_release);
+-    if(o->frontend->current_music||!global_write(o,KEY("Vol_Master"),o->volumes.master,true)||
++    if(!global_write(o,KEY("Vol_Master"),o->volumes.master,true)||
++       (o->ops->update_actual_initial_music_volume?!o->ops->update_actual_initial_music_volume(o->ops->ctx,o):o->frontend->current_music!=NULL)||
+        !global_write(o,KEY("Vol_SFX"),o->volumes.sfx,true)||!global_write(o,KEY("Vol_VO"),o->volumes.vo,true))return fail(o);
+     o->initializing=false;atomic_store_explicit(&o->manager_ready,1,memory_order_release);
+     return marvel_original_audio_init_owns(o)||fail(o);
+@@ -175,6 +177,32 @@
  }
  bool marvel_original_audio_init_find_current_sfx(MarvelOriginalAudioInitOwner*o,const char*n,int32_t*out)
  {return n&&marvel_original_audio_init_find_current_sfx_bytes(o,(MarvelCookedBytes){(const uint8_t*)n,strlen(n)},out);}
@@ -70,3 +100,74 @@
  bool marvel_original_frontend_audio_setting(const MarvelOriginalFrontendAudio*a,const char*setting,bool*music,MarvelCookedBytes*out)
  {
      if(!live(a)||!music||!out)return false;
+--- a/experiments/marvel/marvel_original_audio_scoped_music.h
++++ b/experiments/marvel/marvel_original_audio_scoped_music.h
+@@ -80,6 +80,8 @@
+ bool marvel_original_scoped_music_boundary_paused(MarvelOriginalScopedMusic*,const MarvelOriginalAudioCatalog*,
+     const MarvelOriginalAudioScalarMix*,const MarvelOriginalScopedMusicOps*,MarvelCookedBytes exact_music);
+ bool marvel_original_scoped_music_resume_diagnostic(MarvelOriginalScopedMusic*);
++/* Exact reached original UpdateMusicVolume only, no fabricated mixer Tick. */
++bool marvel_original_scoped_music_update_volume(MarvelOriginalScopedMusic*);
+ bool marvel_original_scoped_music_tick(MarvelOriginalScopedMusic*);
+ bool marvel_original_scoped_music_query(MarvelOriginalScopedMusic*,MarvelOriginalScopedMusicRecord*);
+ #ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
+--- a/experiments/marvel/marvel_original_audio_scoped_music.c
++++ b/experiments/marvel/marvel_original_audio_scoped_music.c
+@@ -129,6 +129,15 @@
+     s->source_release_pending=false;s->source_release_scheduled=true;return true;
+ }
+ #endif
++bool marvel_original_scoped_music_update_volume(MarvelOriginalScopedMusic*s)
++{
++    if(!s||!s->active||s->diagnostic_paused||!s->shared_backend||!volume(s))return false;
++#ifdef TMNX_MARVEL_SOURCE_DSP_RELEASE
++    if(s->source_release_pending||s->source_release_scheduled)return false;
++#endif
++    float mix[12]={s->projection.scalar_gain,s->projection.scalar_gain};ndspChnSetMix(s->channel,mix);
++    return true;
++}
+ bool marvel_original_scoped_music_tick(MarvelOriginalScopedMusic*s)
+ {
+     if(!s||!s->active||s->diagnostic_paused||!volume(s))return false;
+--- a/experiments/marvel/marvel_original_product_audio.h
++++ b/experiments/marvel/marvel_original_product_audio.h
+@@ -31,6 +31,7 @@
+     bool (*attempt_actual_root_bus)(void*,bool,bool,float);
+     bool (*stop_actual_unreplayed_loop)(void*,const MarvelOriginalAudioSourceInstance*);
+     bool (*owns_actual_scalar_update)(void*,uint64_t);
++    bool (*update_actual_initial_music_volume)(void*,const MarvelOriginalAudioInitOwner*);
+     bool (*owns_actual_global_parameter)(void*,const MarvelOriginalAudioSourceParameter*,float,bool);
+ } MarvelOriginalProductAudioOps;
+ typedef struct {uint8_t sha[7][32],sound_settings_sha[32];} MarvelOriginalProductAudioConfig;
+--- a/experiments/marvel/marvel_original_product_audio.c
++++ b/experiments/marvel/marvel_original_product_audio.c
+@@ -71,6 +71,11 @@
+ }
+ static bool global_parameter(void*u,const MarvelOriginalAudioInitOwner*o,const MarvelOriginalAudioSourceParameter*a,float f,bool initial)
+ {MarvelOriginalProductAudio*p=u;return actual_manager(p,o,p->generation,p->globals->engine)&&(!initial||actual_worker(p,o))&&p->ops.owns_actual_global_parameter(p->ops.ctx,a,f,initial);}
++static bool initial_music_volume(void*u,const MarvelOriginalAudioInitOwner*o){
++ MarvelOriginalProductAudio*p=u;
++ return actual_worker(p,o)&&o==&p->manager&&o->initialized&&o->initializing&&o->initial_volume_writes==1&&
++    p->ops.update_actual_initial_music_volume&&p->ops.update_actual_initial_music_volume(p->ops.ctx,o);
++}
+ static bool source_class(void*u,const MarvelOriginalAudioInitOwner*o,const MarvelOriginalAudioSourceInstance*x)
+ {MarvelOriginalProductAudio*p=u;return actual_worker(p,o)&&x>=p->instances&&x<p->instances+MARVEL_ORIGINAL_PUBLIC_EVENTS&&x->ordinal==(size_t)(x-p->instances)&&x->ordinal==o->created;}
+ static bool player_character(void*u,MarvelCookedBytes lower,MarvelCookedBytes*out){
+@@ -139,7 +144,7 @@
+    !ops.owns_actual_boot_epoch||!ops.owns_actual_audio_class_selection||!ops.owns_actual_native_endpoint||!ops.owns_actual_manifest||
+    !ops.reached_menu_request||!ops.reached_cinematic_request||!ops.reached_music_stop||!ops.reached_music_replacement||!ops.qualify_music_replacement||
+    !ops.send_actual_audio_message||!ops.owns_outer_visit||!ops.attempt_actual_root_bus||!ops.stop_actual_unreplayed_loop||!ops.owns_actual_scalar_update||
+-   !ops.owns_actual_global_parameter)return false;
++   !ops.owns_actual_global_parameter||!ops.update_actual_initial_music_volume)return false;
+  *p=(MarvelOriginalProductAudio){.globals=g,.workers=w,.ops=ops,.config=*c,.generation=g->generation,.prepared=true};
+  if(!live(p)||!marvel_stage01_product_global_content_owns(g->content,KEY("Global/EngineSettings"),g->engine,g->generation)||
+    !owns_menu(p,g->data->menu_source,g->generation))return fail(p);
+@@ -159,7 +164,7 @@
+  p->game_ops=(MarvelOriginalGameSoundInstanceOps){p,source_class,player_character,loc};
+  p->init_ops=(MarvelOriginalAudioInitOps){.ctx=p,.owns_prepared_storage=storage,.owns_actual_source_manager=actual_manager,
+    .owns_actual_init_visit=actual_worker,.load_actual_sound_settings=load_settings,.prepare_actual_endpoint=prepare_endpoint,
+-   .owns_actual_endpoint=endpoint,.owns_actual_global_write=global_parameter,.init_actual_game_sound_instance=init_game,.read_actual_playback_state=read_state};
++   .owns_actual_endpoint=endpoint,.owns_actual_global_write=global_parameter,.init_actual_game_sound_instance=init_game,.update_actual_initial_music_volume=initial_music_volume,.read_actual_playback_state=read_state};
+  p->frontend_ops=(MarvelOriginalFrontendAudioOps){.ctx=p,.exclusive_source_endpoint=true,.owns_audio_session=owns_endpoint_epoch,.owns_menu_source=owns_menu,.owns_native_endpoint=owns_endpoint_epoch,
+    .read_actual_source_volumes=volumes,.reached_menu_request=menu_reached,.reached_cinematic_request=cinematic_reached,.reached_logo_request=logo_reached,
+    .reached_logo_release_update=release_logo,.reached_music_stop=music_stop,.reached_music_release_update=release_music,
