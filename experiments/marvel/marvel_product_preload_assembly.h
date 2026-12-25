@@ -15,6 +15,7 @@ typedef struct MarvelProductPreloadAssemblyOps {
  const MarvelProductCharacterWorkerExternal *characters;
  const MarvelAttackFXRuntimeMessageSystem *fx_messages;
  const MarvelFallenHeroPoolSourceOps *fallen_source;
+ const MarvelLooseParticleIdentityOps *hit_identity;
  bool (*unlink_fx_global_messages)(void*,const MarvelAttackFXRuntime*,const MarvelStage01AttackFXPoolResource*,FX*,uint64_t,bool ctor);
  bool (*owns_admitted_hit)(void*,const MarvelLooseParticlePoolOwner*,const MarvelParticleFXNative*,const Scene*);
  bool (*read_spawn_published)(void*,bool*);
@@ -56,6 +57,7 @@ typedef struct MarvelProductPreloadAssembly {
  const MarvelGameInfoPreloadVisit *game_visit;
  MarvelCookedBytes reached_pool_asset;
  SDL_threadID game_thread;
+ unsigned prepare_step; /* actual reservation operation being attempted; diagnostic only */
  SDL_TLSID asset_tls; /* exact synchronous source request on this native thread */
  bool scope,old_invalid,old_global,global_restored,prepared,failed;
 } MarvelProductPreloadAssembly;

@@ -15,11 +15,38 @@ static bool next(MarvelProductPreloadAssembly*p,uint64_t*out){
  bool ok=*p->globals->serial!=UINT64_MAX;if(ok)*out=++*p->globals->serial;
  return marvel_product_global_services_identity_end(p->globals)&&ok;
 }
+static bool retire_thread(const MarvelProductPreloadAssembly*p,uint64_t current)
+{
+ /* A root/worker source fault must not strand the actual native pool
+  * mutex. This callback is entered with that real mutex held; a failed
+  * assembly may prove only the thread already owning a nonempty source
+  * dictionary scope, never a fresh source operation. Worker ownership
+  * comes from the original stable native worker registry, not a guessed
+  * thread or a positive result from the now-failed normal live gate. */
+ if(!p||!p->prepared||!current||!p->global.dictionary.scope_depth||
+    p->global.dictionary.scope_thread!=current)return false;
+ if(current==p->game_thread)return true;
+ MarvelProductBootWorkerOwner*w=p->workers;
+ if(!w||!w->prepared||w->globals!=p->globals||!w->registry||
+    w->source.generation!=p->globals->generation||SDL_LockMutex(w->registry))return false;
+ bool found=false;
+ for(unsigned i=0;i<MARVEL_PRELOAD_ROLE_COUNT;i++){
+    const MarvelProductBootWorkerRow*r=w->row+i;const MarvelSourcePreloadWorker*q=w->source.workers+i;
+    if(r->registered&&r->worker==q&&r->id&&r->id==q->id&&q->owner==&w->source&&q->role==i&&
+       r->thread==current&&q->native_thread==current&&SDL_AtomicGet((SDL_atomic_t*)&q->started)&&
+       !SDL_AtomicGet((SDL_atomic_t*)&q->finished)){found=true;break;}
+ }
+ return SDL_UnlockMutex(w->registry)==0&&found;
+}
 static bool current_thread(void*u,uint64_t*out){
- MarvelProductPreloadAssembly*p=u;if(!live(p)||!out)return false;
- bool ok=SDL_ThreadID()==p->game_thread;
- for(unsigned i=0;!ok&&i<MARVEL_PRELOAD_ROLE_COUNT;i++)ok=role(p,(MarvelOriginalPreloadRole)i);
- if(ok)*out=SDL_ThreadID();return ok&&*out;
+ MarvelProductPreloadAssembly*p=u;if(!p||!out)return false;uint64_t current=SDL_ThreadID();if(!current)return false;
+ bool ok=false;
+ if(live(p)){
+    ok=current==p->game_thread;
+    for(unsigned i=0;!ok&&i<MARVEL_PRELOAD_ROLE_COUNT;i++)ok=role(p,(MarvelOriginalPreloadRole)i);
+ }
+ if(!ok)ok=retire_thread(p,current);
+ if(ok)*out=current;return ok;
 }
 static bool owns_other(void*u,const ScenePool*b,uint64_t id){
  MarvelProductPreloadAssembly*p=u;return live(p)&&
@@ -276,39 +303,54 @@ bool marvel_product_preload_assembly_prepare(MarvelProductPreloadAssembly*p,cons
  MarvelStage01NativeBootRuntime*b,MarvelProductBootRenderer*r,MarvelProductLocalNetwork*n,MarvelProductAttackLoadOwner*a,
  MarvelNativeSpawnSequenceOwner*s,MarvelOriginalProductAudioApp*audioapp,MarvelCookedBytes mfxb,MarvelCookedBytes refl,const uint8_t sha[32]){
  if(!p||p->prepared||!o||!o->workers||!o->characters||!o->fx_messages||!o->fallen_source||
-    !o->unlink_fx_global_messages||!o->fallen_source->unlink_original||!o->fallen_source->fault||!o->owns_admitted_hit||
+    !o->hit_identity||!o->unlink_fx_global_messages||!o->fallen_source->unlink_original||!o->fallen_source->fault||!o->owns_admitted_hit||
     !o->read_spawn_published||!o->owns_reflection_manifest||!g||!g->constructed||!w||!l||!c||!b||!r||!n||!a||!s||!audioapp||
     !g->character_lock||!g->serial||g->preload!=&w->source||w->prepared||l->ready||!g->frontend||!g->frontend->master)return false;
- p->source=o;p->globals=g;p->workers=w;p->leaves=l;p->context=c;p->attack=a;p->spawn=s;p->audio=audioapp;p->game_thread=SDL_ThreadID();p->asset_tls=SDL_TLSCreate();if(!p->asset_tls)return false;p->prepared=true;
+ p->prepare_step=1;p->source=o;p->globals=g;p->workers=w;p->leaves=l;p->context=c;p->attack=a;p->spawn=s;p->audio=audioapp;p->game_thread=SDL_ThreadID();p->asset_tls=SDL_TLSCreate();if(!p->asset_tls)return false;p->prepared=true;
  uint64_t reflection_id=0;
- bool ok=marvel_product_pool_lock_prepare_shared(&p->lock,g->character_lock)&&
-   marvel_original_global_pool_runtime_reserve_source(&p->global,g->generation,p,current_thread,owns_other,&p->lock,marvel_product_pool_lock_begin,marvel_product_pool_lock_end,p,pool_ctor)&&
-   marvel_product_collision_flags_prepare(&p->collision,g,&p->global)&&
-   marvel_attack_fx_runtime_prepare_pools(&p->ordinary,g->game,mfxb,g->generation,o->fx_messages)&&
-   marvel_original_global_pool_runtime_attach_source_ordinary(&p->global,&p->ordinary);
+ bool ok=true;
+#define PREPARE_STEP(n,visit) do {if(ok){p->prepare_step=(n);ok=(visit);}}while(0)
+ PREPARE_STEP(2,marvel_product_pool_lock_prepare_shared(&p->lock,g->character_lock));
+ PREPARE_STEP(3,marvel_original_global_pool_runtime_reserve_source(&p->global,g->generation,p,current_thread,owns_other,&p->lock,marvel_product_pool_lock_begin,marvel_product_pool_lock_end,p,pool_ctor));
+ PREPARE_STEP(4,marvel_product_collision_flags_prepare(&p->collision,g,&p->global));
+ PREPARE_STEP(5,marvel_attack_fx_runtime_prepare_pools(&p->ordinary,g->game,mfxb,g->generation,o->fx_messages));
+ /* Native reserved owner binding is not an original singleton getter.
+  * The dictionary attach API nevertheless requires current native lock
+  * ownership. No actual source _poolMaxes/identity is constructed here. */
+ if(ok){
+    p->prepare_step=6;
+    bool entered=marvel_original_global_pool_runtime_begin(&p->global);
+    bool attached=entered&&marvel_original_global_pool_runtime_attach_source_ordinary(&p->global,&p->ordinary);
+    bool ended=entered&&marvel_original_global_pool_runtime_end(&p->global);
+    ok=attached&&ended&&!p->global.source_ctor_published&&!p->global.source_singleton_identity;
+ }
  p->fx_pools=(MarvelAttackFXRuntimeGlobalPools){&p->global,marvel_original_global_pool_runtime_begin,marvel_original_global_pool_runtime_end,marvel_original_global_pool_runtime_register,marvel_original_global_pool_runtime_owns};
  p->immutable=(MarvelAttackFXImmutableSourceOps){p,immutable};p->fx_loader=(MarvelAttackFXReachedSourceLoader){p,read_fx};
  p->attack_flags_ops=(MarvelProductAttackAllocationOps){p,reached_attack_alloc};
  p->attack_ops=(MarvelProductAttackLoadOps){p,attack_read,attack_owns,attack_prepare,attack_bind,attack_publish,attack_singleton,attack_allocation,noneditor};
  p->setup_ops=(MarvelOriginalAttackSetupOps){p,owns_setup_visit};
  p->fallen_ops=(MarvelFallenHeroPoolSourceOps){p,fallen_asset,fallen_context,fallen_begin,fallen_end,fallen_unlink,new_guid,fallen_fault};
- if(ok)ok=marvel_attack_fx_runtime_bind_global_pools(&p->ordinary,&p->fx_pools)&&
-    marvel_attack_fx_runtime_bind_singleton_ensure(&p->ordinary,ensure_fx)&&
-    marvel_attack_fx_runtime_bind_immutable_pool_source(&p->ordinary,&p->immutable)&&
-    marvel_attack_fx_runtime_bind_reached_source_loader(&p->ordinary,&p->fx_loader)&&
-    marvel_product_attack_allocation_flags_prepare(&p->attack_flags,&p->attack_flags_ops,&p->global,&p->ordinary,&p->collision,c)&&
-    marvel_product_attack_load_prepare(a,&p->attack_ops,g,&p->ordinary)&&
-    marvel_original_global_pool_runtime_bind_before_source_max(&p->global,p,before_max)&&
-    marvel_product_character_worker_service_prepare(&p->characters,o->characters,g,w,b,c,&p->collision,n,r,l,&p->global,&p->hits,&p->fallen)&&
-    next(p,&reflection_id)&&marvel_product_source_reflection_prepare(&p->reflection,refl,sha,g->generation,reflection_id,p,owns_manifest);
+ PREPARE_STEP(7,marvel_attack_fx_runtime_bind_global_pools(&p->ordinary,&p->fx_pools));
+ PREPARE_STEP(8,marvel_attack_fx_runtime_bind_singleton_ensure(&p->ordinary,ensure_fx));
+ PREPARE_STEP(9,marvel_attack_fx_runtime_bind_immutable_pool_source(&p->ordinary,&p->immutable));
+ PREPARE_STEP(10,marvel_attack_fx_runtime_bind_reached_source_loader(&p->ordinary,&p->fx_loader));
+ PREPARE_STEP(11,marvel_product_attack_allocation_flags_prepare(&p->attack_flags,&p->attack_flags_ops,&p->global,&p->ordinary,&p->collision,c));
+ PREPARE_STEP(12,marvel_product_attack_load_prepare(a,&p->attack_ops,g,&p->ordinary));
+ PREPARE_STEP(13,marvel_original_global_pool_runtime_bind_before_source_max(&p->global,p,before_max));
+ PREPARE_STEP(14,marvel_product_character_worker_service_prepare(&p->characters,o->characters,g,w,b,c,&p->collision,n,r,l,&p->global,&p->hits,&p->fallen));
+ PREPARE_STEP(15,next(p,&reflection_id));
+ PREPARE_STEP(16,marvel_product_source_reflection_prepare(&p->reflection,refl,sha,g->generation,reflection_id,p,owns_manifest));
  p->leaves_ops=(MarvelProductPreloadLeavesOps){.ctx=p,.owns_worker=worker,.owns_globals=globals,.bind_json_cache=json_bind,.owns_json_cache=json_owns,
     .owns_empty_global_names=names,.visit_dlc_load=dlc,.owns_dlc_load=dlc_owns,.audio_init=audio,.owns_audio_init=audio_owns,
     .ensure_gameinfo_dependencies=game_prepare,.begin_add_scope=game_begin,.end_add_scope=game_end,.read_singleton=singleton,
     .attack_setup=setup_run,.owns_attack_setup=setup_owns,.prepare_character_setup=char_setup,.complete_character_setup=char_complete,.owns_character_setup_completion=char_owns};
- if(ok)ok=marvel_product_preload_leaves_prepare(l,&p->leaves_ops,&w->source,&p->global,&p->ordinary,&p->hits,&p->fallen,&p->characters.session.setup,s,&p->reflection,g->engine,g->game,g->generation);
+ PREPARE_STEP(17,marvel_product_preload_leaves_prepare(l,&p->leaves_ops,&w->source,&p->global,&p->ordinary,&p->hits,&p->fallen,&p->characters.session.setup,s,&p->reflection,g->engine,g->game,g->generation));
  p->hit_guid=(MarvelSourceNewGuidOwner){.source_session=g->generation,.durable_serial=g->serial,.ctx=&p->characters,.guid_exists=marvel_product_character_worker_service_guid_peer};
  p->fx_identity=(MarvelAttackFXRuntimeIdentityOps){p,&p->hit_guid,owns_fx_identity,unlink_fx_global};
- if(ok)ok=marvel_attack_fx_runtime_bind_source_identity(&p->ordinary,&p->fx_identity)&&marvel_gameinfo_hit_owner_reserve(&p->hits,&l->plan,&p->global,&p->hit_guid,g->serial,g->frontend->master,p,owns_asset,admitted)&&
-    marvel_product_boot_worker_owner_prepare(w,o->workers,g,l,c->manager,g->generation,g->serial);
- if(!ok)p->failed=true;return ok;
+ PREPARE_STEP(18,marvel_attack_fx_runtime_bind_source_identity(&p->ordinary,&p->fx_identity));
+ PREPARE_STEP(19,marvel_gameinfo_hit_owner_reserve(&p->hits,&l->plan,&p->global,&p->hit_guid,g->serial,g->frontend->master,p,owns_asset,admitted));
+ PREPARE_STEP(21,marvel_gameinfo_hit_owner_bind_identity(&p->hits,o->hit_identity));
+ PREPARE_STEP(22,marvel_product_boot_worker_owner_prepare(w,o->workers,g,l,c->manager,g->generation,g->serial));
+#undef PREPARE_STEP
+ if(!ok)p->failed=true;else p->prepare_step=100;return ok;
 }

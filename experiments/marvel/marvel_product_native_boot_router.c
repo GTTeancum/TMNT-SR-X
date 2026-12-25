@@ -105,6 +105,26 @@ static bool logo_content(void*u,MarvelStage01NativeLogoContent*c,uint64_t id)
     return actual_worker(r)&&r->worker_suspended&&current(r,id)&&v&&v->kind==MARVEL_BOOT_LOGO&&!v->loaded&&
       c==&r->app->boot->logo_content&&r->source->prepare_actual_logo_content(r->source->ctx,c,id);
 }
+static bool video_source_prepare(void*u,MarvelStage01OpeningVideoProofOwner*c,uint64_t id)
+{
+    MarvelProductNativeBootRouter*r=u;const MarvelStage01NativeBootContextInfo*v=r&&r->app?r->app->boot->registry.current:NULL;
+    return actual_worker(r)&&r->worker_suspended&&current(r,id)&&v&&v->kind==MARVEL_BOOT_VIDEO&&!v->loaded&&
+      v->base_init==1&&!v->base_reset&&c==&r->app->boot->video_proof&&r->source->prepare_actual_video_source(r->source->ctx,c,id);
+}
+static bool video_source_owns(void*u,const MarvelStage01OriginalVideoSourceLease*c,uint64_t id)
+{
+    MarvelProductNativeBootRouter*r=u;
+    const MarvelStage01NativeBootContextInfo*v=r&&r->app?r->app->boot->registry.current:NULL;
+    return live(r)&&v&&v->kind==MARVEL_BOOT_VIDEO&&v->id==id&&c==&r->app->boot->video_proof.source&&
+      r->source->owns_actual_video_source(r->source->ctx,c,id);
+}
+static bool video_source_retire(void*u,MarvelStage01OpeningVideoProofOwner*c,uint64_t id,uint64_t frame)
+{
+    MarvelProductNativeBootRouter*r=u;
+    const MarvelStage01NativeBootContextInfo*v=r&&r->app?r->app->boot->registry.current:NULL;
+    return actual_worker(r)&&r->worker_suspended&&v&&v->kind==MARVEL_BOOT_VIDEO&&v->id==id&&v->base_uninit==1&&
+       c==&r->app->boot->video_proof&&frame&&r->source->retire_actual_video_source(r->source->ctx,c,id,frame);
+}
 static bool load_finish(void*u,uint64_t id,const MarvelBootContextRequest*q)
 {
     MarvelProductNativeBootRouter*r=u;MarvelProductContentContext c={0};
@@ -147,7 +167,7 @@ bool marvel_product_native_boot_router_prepare(MarvelProductNativeBootRouter*r,c
 {
     if(!r||r->prepared||!s||!s->ctx||!s->owns_application||!s->before_actual_load||!s->tick_debug_prefix||!s->tick_loading_overlays||!s->tick_popup_gates||
        !s->tick_dlc||!s->pause_context||!s->loading_animation_visible||!s->tick_cutscene_finished||!s->reload_actual_asset_packs||
-       !s->set_received_game_sync||!s->prepare_actual_logo_content||!s->finish_source_load||!s->display_shader||!s->video_sampler||!s->save_loading||
+       !s->set_received_game_sync||!s->prepare_actual_logo_content||!s->prepare_actual_video_source||!s->owns_actual_video_source||!s->retire_actual_video_source||!s->finish_source_load||!s->display_shader||!s->video_sampler||!s->save_loading||
        !s->read_original_button_type||!a||!outer||!render||!workers||!disc||!local||!network||!messages||!audio||!main)return false;
     *r=(MarvelProductNativeBootRouter){.source=s,.app=a,.outer=outer,.render=render,.workers=workers,.disc=disc,.local=local,.network=network,
        .messages=messages,.audio=audio,.main=main,.prepared=true};
@@ -156,7 +176,8 @@ bool marvel_product_native_boot_router_prepare(MarvelProductNativeBootRouter*r,c
        .tick_loading_overlays=overlays,.tick_popup_gates=gates,.tick_dlc=dlc,.pause_context=pause_,.owns_frame=frame,
        .loading_animation_visible=loading,.send_message14=done14,.tick_cutscene_finished=cutscene_done,.network_set_channel=channel,
        .before_actual_load=before_load,.source_worker_enter=worker_enter,.suspend_global_loading=suspend,.reload_asset_packs_if_needed=reload,.set_received_game_sync=sync_,
-       .create_context_content=content,.prepare_actual_logo_content=logo_content,.finish_source_load=load_finish,.display_shader=shader,.video_sampler=sampler,.save_loading=save,
+       .create_context_content=content,.prepare_actual_logo_content=logo_content,.prepare_actual_video_source=video_source_prepare,
+       .owns_actual_video_source=video_source_owns,.retire_actual_video_source=video_source_retire,.finish_source_load=load_finish,.display_shader=shader,.video_sampler=sampler,.save_loading=save,
        .video_mix=video_mix,.read_original_button_type=input,.owns_texture_update=tex_update,.owns_texture_retired=tex_retire,
        .logo_geometry=logo_geom,.video_geometry=video_geom,.draw_context_clear=clear,.read_completed_frame=completed,
        .owns_logo_content_retired=logo_retired,.context_content_retired=retired,.allocate_main=allocate_main,.enter_main=enter_main,

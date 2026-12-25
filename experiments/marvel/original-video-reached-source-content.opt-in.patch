@@ -48,7 +48,43 @@
  #endif
 --- a/experiments/marvel/marvel_product_frontend_disc_provider.c
 +++ b/experiments/marvel/marvel_product_frontend_disc_provider.c
-@@ -658,10 +658,86 @@
+@@ -546,21 +546,26 @@
+ }
+ static bool logo_static_retire(void*u,MarvelNativeLogoTextureOwner*t,uint64_t frame){
+  MarvelProductFrontendDiscProvider*p=u;MarvelProductRegisteredLogoContent*z=p?&p->logo_source:NULL;
+- if(!z||t!=&z->texture||!logo_live(p)||z->inflight||!completed(p,frame))return false;
++ if(!z||t!=&z->texture||!logo_live(p)||z->inflight||!completed(p,frame)||
++   !marvel_product_frontend_disc_lock(p))return false;
++ bool ok=false;
+  if(t->live&&z->static_owner.global){
+   /* Actual original global source texture lives beyond Logo context. No
+    * local retirement of source bytes or native backing. */
+-  z->prepared=false;return true;
++  z->prepared=false;ok=true;goto done;
+  }
+- if(t->live){if(!marvel_native_logo_texture_retire(t,p,frame,logo_texture_retired))return false;}
+- else if(!marvel_native_logo_texture_release_unloaded(t))return false;
+- free((void*)z->raw.data);memset(z,0,sizeof *z);return true;
++ if(t->live){if(!marvel_native_logo_texture_retire(t,p,frame,logo_texture_retired))goto done;}
++ else if(!marvel_native_logo_texture_release_unloaded(t))goto done;
++ free((void*)z->raw.data);memset(z,0,sizeof *z);ok=true;
++done:return marvel_product_frontend_disc_unlock(p)&&ok;
+ }
+ bool marvel_product_frontend_disc_retire_logo_global(MarvelProductFrontendDiscProvider*p,uint64_t frame){
+- if(!p||p->logo_source.prepared||!p->logo_source.texture.live||!p->logo_source.static_owner.global||
+-   !completed(p,frame)||!p->source->owns_actual_global_retired(p->source->ctx,p->generation)||
+-   !marvel_native_logo_texture_retire(&p->logo_source.texture,p,frame,logo_texture_retired))return false;
+- free((void*)p->logo_source.raw.data);memset(&p->logo_source,0,sizeof p->logo_source);return true;
++ if(!p||!marvel_product_frontend_disc_lock(p))return false;
++ bool ok=!p->logo_source.prepared&&p->logo_source.texture.live&&p->logo_source.static_owner.global&&
++   completed(p,frame)&&p->source->owns_actual_global_retired(p->source->ctx,p->generation)&&
++   marvel_native_logo_texture_retire(&p->logo_source.texture,p,frame,logo_texture_retired);
++ if(ok){free((void*)p->logo_source.raw.data);memset(&p->logo_source,0,sizeof p->logo_source);}
++ return marvel_product_frontend_disc_unlock(p)&&ok;
+ }
+ bool marvel_product_frontend_disc_prepare_logo_content(MarvelProductFrontendDiscProvider*p,MarvelStage01NativeLogoContent*c,uint64_t id,uint64_t ticket,const char*am,const uint8_t ah[32],const char*tm,const uint8_t th[32]){
+  MarvelProductContentContext actual;MarvelProductContextSnapshot state={0};MarvelCookedBytes manifest={0};
+@@ -658,10 +663,86 @@
   for(size_t i=0;i<p->contexts_used;i++)if(p->contexts[i].allocated&&!p->contexts[i].retired)return false;
   return p->source->owns_actual_global_retired(p->source->ctx,g);
  }

@@ -103,6 +103,23 @@ static bool logo_content(void*u,MarvelStage01NativeLogoContent*c,uint64_t id)
  return v&&v->kind==MARVEL_BOOT_LOGO&&v->id==id&&!v->loaded&&!v->base_init&&
     t->source->prepare_actual_logo_content(t->source->ctx,c,id);
 }
+static bool video_source_prepare(void*u,MarvelStage01OpeningVideoProofOwner*c,uint64_t id)
+{
+ MarvelProductBootContextTailOwner*t=u;const MarvelStage01NativeBootContextInfo*v=t&&t->app?t->app->boot->registry.current:NULL;
+ return live(t)&&loader(t,&t->app->boot->worker.request)&&c==&t->app->boot->video_proof&&v&&v->kind==MARVEL_BOOT_VIDEO&&
+    v->id==id&&!v->loaded&&v->base_init==1&&!v->base_reset&&t->source->prepare_actual_video_source(t->source->ctx,c,id);
+}
+static bool video_source_owns(void*u,const MarvelStage01OriginalVideoSourceLease*c,uint64_t id)
+{
+ MarvelProductBootContextTailOwner*t=u;
+ return live(t)&&c==&t->app->boot->video_proof.source&&t->source->owns_actual_video_source(t->source->ctx,c,id);
+}
+static bool video_source_retire(void*u,MarvelStage01OpeningVideoProofOwner*c,uint64_t id,uint64_t frame)
+{
+ MarvelProductBootContextTailOwner*t=u;const MarvelStage01NativeBootContextInfo*v=t&&t->app?t->app->boot->registry.current:NULL;
+ return live(t)&&loader(t,&t->app->boot->worker.request)&&c==&t->app->boot->video_proof&&v&&v->kind==MARVEL_BOOT_VIDEO&&
+    v->id==id&&v->base_uninit==1&&frame&&t->source->retire_actual_video_source(t->source->ctx,c,id,frame);
+}
 static bool finish(void*u,uint64_t id,const MarvelBootContextRequest*q)
 {
  MarvelProductBootContextTailOwner*t=u;bool connected=true;unsigned channel=0;
@@ -202,12 +219,13 @@ bool marvel_product_boot_context_tail_prepare(MarvelProductBootContextTailOwner*
 #ifndef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
     !s->set_actual_forced_sampler||!s->owns_actual_forced_sampler||
 #endif
-    !s->owns_actual_empty_player_tick||!s->prepare_actual_logo_content||!s->owns_actual_load_tail||!a||!f||!o||!r||!l)return false;
+    !s->owns_actual_empty_player_tick||!s->prepare_actual_logo_content||!s->prepare_actual_video_source||!s->owns_actual_video_source||!s->retire_actual_video_source||!s->owns_actual_load_tail||!a||!f||!o||!r||!l)return false;
  *t=(MarvelProductBootContextTailOwner){.source=s,.app=a,.outer=f,.overlays=o,.render=r,.local=l,.prepared=true};
  if(!root(t)||a->boot_prepared)return false;
  t->ops=(MarvelProductNativeBootSource){.ctx=t,.owns_application=owner,.tick_debug_prefix=debug,.tick_loading_overlays=loading,.tick_popup_gates=popup,
    .tick_dlc=dlc,.pause_context=pause_,.loading_animation_visible=visible,.tick_cutscene_finished=cutscene_finished,
-   .reload_actual_asset_packs=pack_reload,.set_received_game_sync=sync_,.prepare_actual_logo_content=logo_content,.finish_source_load=finish,.display_shader=display,
+   .reload_actual_asset_packs=pack_reload,.set_received_game_sync=sync_,.prepare_actual_logo_content=logo_content,.prepare_actual_video_source=video_source_prepare,
+    .owns_actual_video_source=video_source_owns,.retire_actual_video_source=video_source_retire,.finish_source_load=finish,.display_shader=display,
    .video_sampler=sampler,.save_loading=save,.read_original_button_type=button,.before_actual_load=marvel_product_boot_context_tail_before_load};
  return true;
 }

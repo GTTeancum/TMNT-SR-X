@@ -1,0 +1,51 @@
+--- a/experiments/marvel/marvel_stage01_full_post_reset.c
++++ b/experiments/marvel/marvel_stage01_full_post_reset.c
+@@ -238,10 +238,29 @@
+     MarvelStage01JointRoomScope*r=u;MarvelStage01FullPostResetOwner*o=r?r->post_reset_owner:NULL;MarvelCommonContext c;
+     return o&&o->room==r&&o->receipt.complete&&!o->running&&live(o,&c)&&r->camera.boss.scope==s&&marvel_stage01_source_registry_class_ready(&s->registry);
+ }
++/* Read-only source dynamic render lease after the real class Loading
++ * scope is restored. Original mutation and PostReset authorities remain
++ * strictly Loading-only. A complete prior receipt from another reset
++ * generation or a different Scene is not permission to read. */
++static bool owns_full_post_readonly(void*u,const MarvelStage01ClassLocalScope*s)
++{
++    MarvelStage01JointRoomScope*r=u;const MarvelStage01FullPostResetOwner*o=r?r->post_reset_owner:NULL;
++    MarvelCommonContext c={0};
++    if(owns_full_post(u,s))return o->completed_registry_generation==s->registry.generation;
++    return o&&o->room==r&&o->prepared&&!o->failed&&!o->running&&o->receipt.complete&&
++       r->prepared&&r->complete_authored&&r->camera.finished&&!r->camera.failed&&
++       s&&s==r->camera.boss.scope&&s==r->remaining.scope&&s->prepared&&!s->failed&&s->reset_active&&
++       !s->entered_loading&&!s->old_loading&&!gContextLoading&&s->proof&&s->proof->constructed==412&&s->proof->initialized==412&&
++       o->receipt.physical_visits==412&&o->receipt.texture_visits==5&&o->reset_pass>=1&&o->reset_pass<=2&&
++       o->completed_registry_generation==s->registry.generation&&
++       marvel_stage01_source_registry_active_scene(&s->registry,s->proof->room.scene)&&
++       marvel_stage01_source_registry_class_ready(&s->registry)&&marvel_stage01_product_common_read_context(s->common,&c)&&
++       c.active_scene==s->proof->room.scene&&!c.editor&&!c.network_connected&&c.room_generation==s->proof->room.room_generation;
++}
+ static bool read_dynamic_pfx(void*u,const SceneObject*b,const MarvelParticleFXNative**out)
+ {
+     MarvelStage01JointRoomScope*r=u;const MarvelStage01ClassLocalScope*s=r?r->camera.boss.scope:NULL;
+-    if(!out||!s||!owns_full_post(u,s)||!b||b->kind!=OBJ_PARTICLEFX)return false;
++    if(!out||!s||!owns_full_post_readonly(u,s)||!b||b->kind!=OBJ_PARTICLEFX)return false;
+     const MarvelStage01DumpsterSceneOwner*owners[]={&r->dumpsters,&r->cube_sparks};
+     for(size_t k=0;k<2;++k)for(size_t i=0;i<MARVEL_LOOSE_PARTICLE_POOL_SIZE;++i){
+       const MarvelStage01DumpsterMember*m=owners[k]->members+i;
+--- a/experiments/marvel/marvel_stage01_basic_class_frame_preflight.c
++++ b/experiments/marvel/marvel_stage01_basic_class_frame_preflight.c
+@@ -591,8 +591,13 @@
+       if(r->external_owner!=&s->newspapers.spawn){
+ #if defined(MARVEL_JOINT_HERO_CLASS_FRAME_BUILD) && defined(MARVEL_FULL_LAYER_VISIBILITY_BUILD) && defined(MARVEL_AUTHORED_SCENE_REFRESH_BUILD)
+           const MarvelLevel01JointHeroClassInput*j=s->in->joint;const MarvelParticleFXNative*p=NULL;
+-          if(j&&j->prepare_actual_full_draw&&s->record->original_layer_visibility.completed&&b->kind==OBJ_PARTICLEFX&&
+-             j->read_actual_dynamic_particle&&j->read_actual_dynamic_particle(j->ctx,b,&p)&&p&&&p->native.obj==b&&pending_empty(p,scene)){
++          if(j&&j->prepare_actual_full_draw&&s->record->original_layer_visibility.completed&&b->kind==OBJ_PARTICLEFX){
++             if(j->extra_draw_progress)*j->extra_draw_progress=400;
++             if(!j->read_actual_dynamic_particle||!j->read_actual_dynamic_particle(j->ctx,b,&p)||!p||&p->native.obj!=b)
++                return trouble(s,"actual dynamic ParticleFX readonly source lease");
++             if(j->extra_draw_progress)*j->extra_draw_progress=401;
++             if(!pending_empty(p,scene))return trouble(s,"actual dynamic ParticleFX pending render content");
++             if(j->extra_draw_progress)*j->extra_draw_progress=402;
+              s->record->pfx_empty_draw++;return true;
+           }
+ #endif

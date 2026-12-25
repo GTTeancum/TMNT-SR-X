@@ -1,0 +1,83 @@
+--- a/experiments/marvel/marvel_product_initial_save_owner.h
++++ b/experiments/marvel/marvel_product_initial_save_owner.h
+@@ -52,6 +52,10 @@
+  int settings_display_mode;
+  float settings_renderer_scale;
+  bool prepared,failed,initialized,loading,joined,loaded,settings_tail,force_mode,settings_vsync;
++ /* Original SettingsSaveGame..cctor source fields; DialogBubble static
++  * constructor is separately reached by the actual subtitles getter. */
++ bool settings_static_defaults,settings_vibration,settings_shaking,settings_damage_numbers;
++ bool subtitles_static_constructed,settings_subtitles;
+ };
+ bool marvel_product_initial_save_prepare(MarvelProductInitialSaveOwner*,const MarvelProductInitialSaveOps*,MarvelProductGlobalServices*);
+ bool marvel_product_initial_save_supports(MarvelProductCtorStep);
+--- a/experiments/marvel/marvel_product_initial_save_owner.c
++++ b/experiments/marvel/marvel_product_initial_save_owner.c
+@@ -77,6 +77,7 @@
+   unsigned i=v==MARVEL_CTOR_UGC_SAVE_REQUEST?0:1;bool steam=true;
+   if(!p->initialized||p->count!=i||!p->ops->read_actual_steam_initialized(p->ops->ctx,&steam)||steam||
+      (i==1&&p->globals->data->engine.save_slots!=1))return fail(p);
++  if(i==MARVEL_INITIAL_SAVE_SETTINGS){p->settings_static_defaults=true;p->settings_vibration=p->settings_shaking=p->settings_damage_numbers=true;}
+   MarvelProductInitialSaveRow*r=p->rows+i;
+   *r=(MarvelProductInitialSaveRow){.version=i?5:1,.player_index=INT_MAX,.local=true,.used=true,.request_load=true,.filename=i?"Settings.cfg":"UGCSave.dat"};
+   if(!next(p,&r->identity))return fail(p);++p->count;*out=r->identity;break;}
+--- a/experiments/marvel/marvel_product_menu_context.h
++++ b/experiments/marvel/marvel_product_menu_context.h
+@@ -57,6 +57,7 @@
+  uint64_t states[13];
+  unsigned state_count,state,reset_visits,language_notices,language_controls;
+  bool prepared,failed,prefix,initialized,disable_input,regained_focus,constructor_live,visible;
++ bool fsm_has_changed; /* actual source FSM.HasChanged backing field */
+ } MarvelProductMenuContext;
+ bool marvel_product_menu_context_construct(MarvelProductMenuContext*,const MarvelProductMenuContextOps*,MarvelProductGlobalServices*,MarvelProductMenuContextKind,uint64_t,MarvelNativeMenuTree*,const MarvelNativeMenuArtOps*);
+ bool marvel_product_menu_context_init_prefix(MarvelProductMenuContext*);
+--- a/experiments/marvel/marvel_product_main_boot_owner.c
++++ b/experiments/marvel/marvel_product_main_boot_owner.c
+@@ -46,8 +46,10 @@
+  r->current->base_init!=1||r->current->base_reset!=1)return fail(b);
+  b->flow->players=&b->globals->data->players;
+  if(!marvel_frontend_flow_bind_boot_main(b->flow,b,marvel_product_main_boot_source_current)||
+- !marvel_frontend_flow_main_bind_initialized(b->flow,&b->main)||
+- !marvel_product_menu_context_regain_focus(&b->menu))return fail(b);
++ !marvel_frontend_flow_main_bind_initialized(b->flow,&b->main))return fail(b);
++ /* Original FSM.SetState sets HasChanged after StateTitleScreen.Enter. */
++ b->menu.fsm_has_changed=true;
++ if(!marvel_product_menu_context_regain_focus(&b->menu))return fail(b);
+  /* Main inherits literal-ret Context.Load; its actual MenuContext
+   * RegainFocus resets only the Menu action set, reached above. */
+  b->entered=true;return marvel_product_main_boot_ready(b,id,b)||fail(b);
+--- a/experiments/marvel/marvel_product_native_overlay_boot.c
++++ b/experiments/marvel/marvel_product_native_overlay_boot.c
+@@ -377,7 +377,7 @@
+ bool marvel_product_native_overlay_boot_main_menu_ctor(void*u,uint64_t id){MarvelProductNativeOverlayBoot*b=u;MarvelProductNativeOverlayMenu*r=&b->registered_main;return main_registered(r)&&id==r->context&&r->main_owner->menu.constructor_live;}
+ bool marvel_product_native_overlay_boot_main_tick_tail(void*u,MarvelProductMainBootOwner*m,uint64_t visit,float dt){
+  MarvelProductNativeOverlayBoot*b=u;MarvelProductNativeOverlayMenu*r=&b->registered_main;
+- if(m!=r->main_owner||!main_registered(r)||!m->entered||!marvel_stage01_native_boot_registry_owns_tick(m->registry,m->context,visit,dt)||m->menu.controller||m->menu.button.controller||m->menu.game_menu_controller||m->globals->data->engine.menu_allow_mouse)return false;
++ if(m!=r->main_owner||!main_registered(r)||!m->entered||!marvel_stage01_native_boot_registry_owns_tick(m->registry,m->context,visit,dt)||m->menu.controller||(m->menu.button.controller&&m->menu.button.controller!=b->default_controller.identity)||m->menu.button.active||m->menu.game_menu_controller||m->globals->data->engine.menu_allow_mouse)return false;
+  /* State.Tick already reached once in source MainBoot flow; this is the
+   * original following ButtonDisplay.Tick + GameMenu.Tick + ResetController. */
+  for(unsigned i=0;i<28;i++)m->menu.button.held_button_timer[i]=0.f;
+--- a/experiments/marvel/marvel_stage01_source_frontend_flow.c
++++ b/experiments/marvel/marvel_stage01_source_frontend_flow.c
+@@ -152,10 +152,10 @@
+ bool marvel_frontend_flow_title_tick(MarvelFrontendFlow *f,uint64_t visit,float dt)
+ {
+     if(!current(f,MARVEL_NY_NATIVE_MAIN_MENU)||!new_visit(f,visit)||!isfinite(dt)||dt<0||
+-        !f->ops->read_title_press||!f->ops->prepare_title_join||!f->ops->controller_ready||!f->ops->play_menu_sound)return fail(f);
++        !f->ops||!f->ops->read_title_press)return fail(f);
+     if(f->main_state==MARVEL_MAIN_WAIT_SAVE){
+         bool loaded=false,eula=false;
+-        if(!f->ops->controller_ready(f->ops->ctx,f->controller,f->save,&loaded,&eula))return fail(f);
++        if(!f->ops->controller_ready||!f->ops->controller_ready(f->ops->ctx,f->controller,f->save,&loaded,&eula))return fail(f);
+         if(!loaded)return true;
+         if(!eula){
+             if(!f->eula_prompt){
+@@ -194,7 +194,7 @@
+     /* Original #1869 RemoveAllPlayers then local AddPlayer from actual
+      * SomeonePressedSomething type; product precursor owns actual reset,
+      * device/controller/save registry. No selected hero on title input. */
+-    if(!r.attachment_generation||!f->ops->prepare_title_join(f->ops->ctx,&r,&player_id,&controller,&save)||
++    if(!r.attachment_generation||!f->ops->prepare_title_join||!f->ops->play_menu_sound||!f->ops->prepare_title_join(f->ops->ctx,&r,&player_id,&controller,&save)||
+         !f->ops->add_actual_title_player||!f->ops->set_title_controller||
+         !f->ops->add_actual_title_player(f->ops->ctx,visit,player_id,controller,save,&p)||!p||
+         !f->ops->set_title_controller(f->ops->ctx,f->current.actual_context,p))return fail(f);

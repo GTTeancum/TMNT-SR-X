@@ -1,0 +1,103 @@
+--- a/experiments/marvel/marvel_stage01_native_boot_load_worker.c
++++ b/experiments/marvel/marvel_stage01_native_boot_load_worker.c
+@@ -1,6 +1,7 @@
+ #include "marvel_stage01_native_boot_load_worker.h"
+ #include <limits.h>
+ #include "marvel_product_context_state.h"
++#include "marvel_product_boot_shared_identity.h"
+ #include <string.h>
+ static bool fail(MarvelStage01NativeBootLoadWorker*w){if(w)w->failed=true;return false;}
+ static int load(void*ctx){
+@@ -27,13 +28,15 @@
+ bool marvel_stage01_native_boot_load_begin(void*ctx,const MarvelBootContextRequest*q,uint64_t*out){
+     MarvelStage01NativeBootLoadWorker*w=ctx;
+     if(!w||!w->prepared||w->failed||!q||!q->ticket||!out||*out||w->thread||!w->serial||
+-       *w->serial==UINT64_MAX||w->completed==UINT_MAX||
++       w->completed==UINT_MAX||
+        (w->worker&&(!w->joined||!w->finished))||!w->ops->owns_actual_request(w->ops->ctx,q))return false;
+     w->request=*q;w->actual_context=0;w->joined=false;w->finished=false;
+     /* Original assigns loading-thread field before Thread.Start. Publish
+      * actual source worker lifetime ID before starting actual SDL thread;
+      * the worker can immediately bind its real registered ContextInfo. */
+-    w->worker=++*w->serial;*out=w->worker;
++    uint64_t identity=0;
++    if(!marvel_product_boot_next_identity(w->ops->source_context_state,w->serial,&identity))return fail(w);
++    w->worker=identity;*out=w->worker;
+     if(w->ops->source_context_state&&!marvel_product_context_state_worker_begin(w->ops->source_context_state,w->worker,q->ticket)){w->worker=0;*out=0;return fail(w);}
+     SDL_AtomicSet(&w->status,1);
+     w->thread=SDL_CreateThread(load,"Context Loader",w);
+--- a/experiments/marvel/marvel_stage01_native_boot_registry.c
++++ b/experiments/marvel/marvel_stage01_native_boot_registry.c
+@@ -1,6 +1,7 @@
+ #include "marvel_stage01_native_boot_registry.h"
+ #include <math.h>
+ #include "marvel_product_context_state.h"
++#include "marvel_product_boot_shared_identity.h"
+ #include <string.h>
+ static bool fail(MarvelStage01NativeBootRegistry*r){if(r)r->failed=true;return false;}
+ static bool live(MarvelStage01NativeBootRegistry*r){
+@@ -28,7 +29,7 @@
+ }
+ bool marvel_stage01_native_boot_registry_register(MarvelStage01NativeBootRegistry*r,const MarvelBootContextRequest*q,
+     uint64_t worker,const void*main,uint64_t*out){
+-    if(!live(r)||!q||!worker||!out||*out||r->current||r->count>=3||*r->serial==UINT64_MAX||
++    if(!live(r)||!q||!worker||!out||*out||r->current||r->count>=3||
+        !r->manager->request_pending||r->manager->worker!=worker||q->ticket!=r->manager->next.ticket||
+        q->target!=r->manager->next.target||q->target!=(MarvelSourceBootKind)r->count||
+        !equal(q->type,r->manager->next.type)||!r->ops->owns_actual_loader_worker(r->ops->ctx,worker,q))return fail(r);
+@@ -47,9 +48,11 @@
+             object=main;
+         }
+     }
++    uint64_t identity=0;
++    if(!marvel_product_boot_next_identity(r->ops->source_context_state,r->serial,&identity))return fail(r);
+     MarvelStage01NativeBootContextInfo*c=r->records+r->count++;
+     *c=(MarvelStage01NativeBootContextInfo){.type=q->type,.actual_source_object=object,.kind=q->target,
+-        .id=++*r->serial,.ticket=q->ticket,.worker=worker,.registered=true};
++        .id=identity,.ticket=q->ticket,.worker=worker,.registered=true};
+     r->current=c;
+     if(r->ops->source_context_state&&!marvel_product_context_state_register(r->ops->source_context_state,c->id,c->ticket,c->worker,c->kind,c->actual_source_object))return fail(r);
+     *out=c->id;return true;
+--- a/experiments/marvel/marvel_stage01_source_boot_context_manager.c
++++ b/experiments/marvel/marvel_stage01_source_boot_context_manager.c
+@@ -1,6 +1,7 @@
+ #include "marvel_stage01_source_boot_context_manager.h"
+ #include "scene.h"
+ #include "marvel_product_context_state.h"
++#include "marvel_product_boot_shared_identity.h"
+ #include <math.h>
+ #include <string.h>
+ static const uint8_t black[4]={0,0,0,255};
+@@ -31,8 +32,8 @@
+     *out=*q;*switching=m->music_is_switch;return true;
+ }
+ static bool request(MarvelBootContextManager*m,MarvelBootContextRequest q){
+-    if(!live(m)||m->request_pending||m->worker||*m->serial==UINT64_MAX||!q.type.data||!q.type.size||!isfinite(q.duration)||q.duration<0)return fail(m);
+-    q.ticket=++*m->serial;
++    if(!live(m)||m->request_pending||m->worker||!q.type.data||!q.type.size||!isfinite(q.duration)||q.duration<0)return fail(m);
++    if(!marvel_product_boot_next_identity(m->ops->source_context_state,m->serial,&q.ticket))return fail(m);
+     if(!m->ops->owns_switch_occurrence(m->ops->ctx,&q))return fail(m);
+     /* Source ContextManager.SwitchToContext setter/StopMusic order. */
+     contextFadeOut(q.duration,q.rgba);
+--- a/experiments/marvel/marvel_stage01_product_boot_renderer.c
++++ b/experiments/marvel/marvel_stage01_product_boot_renderer.c
+@@ -1,4 +1,5 @@
+ #include "marvel_stage01_product_boot_renderer.h"
++#include "marvel_product_boot_shared_identity.h"
+ #include "render.h"
+ #include <math.h>
+ #include <string.h>
+@@ -235,9 +236,11 @@
+     if(!r->ops->finish_original_display_effect_and_debug(r->ops->ctx,r->display,r->frame_context,r->original_display_shader))return fail(r);
+     const uint32_t*p=NULL;unsigned w,h;
+     if(!tmnxRenderCompletedOriginalTargetPixels(r->display,&p,&w,&h)||!p||w!=480||h!=270||
+-       *r->serial==UINT64_MAX||!tmnxRenderPresentCompletedOriginalTarget(r->display))return fail(r);
++       !tmnxRenderPresentCompletedOriginalTarget(r->display))return fail(r);
++    uint64_t identity=0;
++    if(!marvel_product_boot_next_identity(r->boot->source_context_state,r->serial,&identity))return fail(r);
+     uint32_t hash=2166136261u;for(size_t i=0;i<(size_t)w*h;++i)
+       for(unsigned j=0;j<4;++j){hash^=(p[i]>>(8*j))&255u;hash*=16777619u;}
+-    r->completed_checksum=hash;r->completed_pixels=w*h;r->completed_context=r->frame_context;r->completed_frame=++*r->serial;
++    r->completed_checksum=hash;r->completed_pixels=w*h;r->completed_context=r->frame_context;r->completed_frame=identity;
+     r->cleared_context=0;r->frame_context=0;r->context_target=NULL;return true;
+ }

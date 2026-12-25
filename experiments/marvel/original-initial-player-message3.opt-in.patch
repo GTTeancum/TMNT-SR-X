@@ -1,0 +1,140 @@
+--- a/experiments/marvel/marvel_original_product_message_system.h
++++ b/experiments/marvel/marvel_original_product_message_system.h
+@@ -5,7 +5,7 @@
+ #include "marvel_product_player_save_registry.h"
+ #include "marvel_product_achievement_owner.h"
+ typedef struct MarvelProductInitialSaveOwner MarvelProductInitialSaveOwner;
+-typedef enum {MARVEL_SOURCE_MSG_INITIAL_SAVE,MARVEL_SOURCE_MSG_PLAYER_SAVE,MARVEL_SOURCE_MSG_BOOT_DONE,MARVEL_SOURCE_MSG_LANGUAGE,MARVEL_SOURCE_MSG_AUDIO} MarvelOriginalGlobalMessageOrigin;
++typedef enum {MARVEL_SOURCE_MSG_INITIAL_SAVE,MARVEL_SOURCE_MSG_PLAYER_SAVE,MARVEL_SOURCE_MSG_BOOT_DONE,MARVEL_SOURCE_MSG_LANGUAGE,MARVEL_SOURCE_MSG_AUDIO,MARVEL_SOURCE_MSG_PLAYER_ADDED} MarvelOriginalGlobalMessageOrigin;
+ typedef struct {
+  unsigned id;
+  MarvelOriginalGlobalMessageOrigin origin;
+@@ -13,6 +13,8 @@
+  /* Original initial Save9 and Context14 sender/data null, network false.
+   * Audio25/29 are typed original source payloads; actual sender null. */
+  const MarvelOriginalAudioSourceMessage *audio;
++ /* Original source PlayerMessageExtraInfo.PlayerInfo for synchronous ID3. */
++ const MarvelSourcePlayer *player_info;
+ } MarvelOriginalGlobalMessage;
+ typedef struct MarvelOriginalProductMessageSystem MarvelOriginalProductMessageSystem;
+ typedef struct {
+@@ -31,6 +33,9 @@
+   * Context/MultiDash; no fake loaded context. */
+  bool (*context_tail)(void*,const MarvelOriginalGlobalMessage*,bool*actual_present);
+  bool (*gameinfo_tail)(void*,const MarvelOriginalGlobalMessage*,bool*actual_present);
++ /* Independent actual source automatic initial controller AddPlayer
++  * in-flight occurrence, real list append and original payload. */
++ bool (*owns_actual_player_added3)(void*,const MarvelSourcePlayer*);
+ 
+ } MarvelOriginalProductMessageSystemOps;
+ enum {MARVEL_PRODUCT_MESSAGE_ID_CAP=256,MARVEL_PRODUCT_MESSAGE_LINK_CAP=512};
+@@ -47,7 +52,7 @@
+  MarvelProductAchievementOwner *achievement_owner;
+  bool achievement_ctor_can_unlock;
+  uint64_t sends,saves9,player_saves9,done14,source_audio25,source_audio29,language0,last_language_selection,saving_hud_language_visits,context_tail_visits,gameinfo_tail_visits,achievement_tail_visits;
+- uint64_t link_visits,unlink_visits,deliveries;
++ uint64_t link_visits,unlink_visits,deliveries,player_added3,last_added_visit;
+  const MarvelBootOverlayTree *saving_hud;
+  const MarvelSourcePlayerManager *players;uint64_t players_identity;
+  unsigned send_depth;
+@@ -84,4 +89,5 @@
+ bool marvel_original_product_messages_boot_done14(void*);
+ bool marvel_original_product_messages_language_changed0(void*);
+ bool marvel_original_product_messages_audio(void*,const MarvelOriginalAudioSourceMessage*);
++bool marvel_original_product_messages_player_added3(void*,const MarvelSourcePlayer*);
+ #endif
+--- a/experiments/marvel/marvel_original_product_message_system.c
++++ b/experiments/marvel/marvel_original_product_message_system.c
+@@ -159,7 +159,7 @@
+ }
+ static bool achievement_tail(MarvelOriginalProductMessageSystem*m,const MarvelOriginalGlobalMessage*q)
+ {
+- if(!live(m)||!q||(q->id!=0&&q->id!=9&&q->id!=14&&q->id!=25&&q->id!=29))return false;
++ if(!live(m)||!q||(q->id!=0&&q->id!=3&&q->id!=9&&q->id!=14&&q->id!=25&&q->id!=29))return false;
+  if(!m->achievement_identity){
+     /* Original getter #12766 actually constructs AchievementManager
+      * #12760 -> base #12795: empty achievementList, threadLock,
+@@ -177,7 +177,7 @@
+     if(!a||!a->prepared||a->failed||a->manager!=m->achievement_identity||a->lock!=m->achievement_ctor_lock||a->globals!=m->globals)return false;
+  }
+  /* Actual source ProcessMessage #12783 handles only stat-update 19.
+-  * Reached source 9/14/25/29 is the literal no-effect branch of same
++  * Reached source 3/9/14/25/29 is the literal no-effect branch of same
+   * real retained initially-empty/later initialized AchievementManager. */
+  return m->achievement_identity&&m->achievement_ctor_lock&&(!actual_start_prefix_language(m,q)||(m->achievement_ctor_can_unlock&&!m->achievement_owner));
+ }
+@@ -266,6 +266,29 @@
+  if(!send(m,&q))return false;
+  m->last_language_selection=serial;++m->language0;return true;
+ }
++bool marvel_original_product_messages_player_added3(void*u,const MarvelSourcePlayer*p)
++{
++ MarvelOriginalProductMessageSystem*m=u;MarvelStage01ProductGlobalData*d=m&&m->globals?m->globals->data:NULL;
++ /* Original PlayerManager.AddPlayer #10310: real controller Reset and
++  * input-type setter, actual ready/MarkSaveUsed, PlayerInfo.Reset, then
++  * list append at IL020b; IL0239 SendMessage(null,3,
++  * new PlayerMessageExtraInfo(actual PlayerInfo),false,false). The
++  * native initial fallback owner proves that in-flight source occurrence,
++  * not a fake title press/roster or arbitrary existing participant. */
++ if(!live(m)||!d||!p||!m->boot||!m->boot->prepared||m->boot->handed_off||
++    !m->boot->global.start_returned||!m->boot->global.initial_request_reached||
++    !d->players_ready||m->players!=&d->players||m->players_identity!=d->player_manager||
++    !marvel_source_players_owns_constructor(&d->players,d->player_manager,false)||
++    d->players.count!=1||p!=d->players.rows||p!=marvel_source_player(&d->players,p->id)||
++    !p->local||!p->live||p->started||p->player_id||!p->controller||!p->save||
++    p->join_visit!=d->players.last_join||!p->join_visit||p->join_visit<=m->last_added_visit||m->player_added3||
++    p->hero_limit!=MARVEL_SOURCE_HERO_LIMIT||!m->ops->owns_actual_player_added3||
++    !m->ops->owns_actual_player_added3(m->ops->ctx,p))return false;
++ for(unsigned i=0;i<p->hero_limit;++i)if(!p->heroes[i].id||p->heroes[i].owner!=p->id||p->heroes[i].character_index!=-1)return false;
++ MarvelOriginalGlobalMessage q={.id=3,.origin=MARVEL_SOURCE_MSG_PLAYER_ADDED,.actual_origin=m->players,
++    .origin_identity=p->join_visit,.player_info=p};
++ if(!send(m,&q))return false;m->last_added_visit=p->join_visit;++m->player_added3;return true;
++}
+ bool marvel_original_product_messages_audio(void*u,const MarvelOriginalAudioSourceMessage*a)
+ {
+  MarvelOriginalProductMessageSystem*m=u;MarvelOriginalProductAudio*p=m&&m->audio?m->audio->audio:NULL;
+--- a/experiments/marvel/marvel_original_product_message_tails.c
++++ b/experiments/marvel/marvel_original_product_message_tails.c
+@@ -3,7 +3,7 @@
+ static bool live(const MarvelOriginalProductMessageTails*t)
+ {return t&&t->prepared&&!t->failed&&t->app&&t->app->prepared&&!t->app->failed&&t->globals&&t->globals==t->app->globals&&
+  t->generation==t->globals->generation&&t->boot==t->app->boot&&t->process&&t->process->prepared&&!t->process->failed&&t->process->globals==t->globals&&t->process->boot==t->boot&&t->ops&&t->ops->owns_actual_application(t->ops->ctx,t->globals,t->generation);}
+-static bool known(const MarvelOriginalGlobalMessage*q){return q&&(q->id==0||q->id==9||q->id==14||q->id==25||q->id==29);}
++static bool known(const MarvelOriginalGlobalMessage*q){return q&&(q->id==0||q->id==3||q->id==9||q->id==14||q->id==25||q->id==29);}
+ bool marvel_original_product_message_tails_prepare(MarvelOriginalProductMessageTails*t,MarvelStage01ProductApplicationOwner*a,MarvelProductProcessCtor*p,MarvelProductBootRenderRegistration*r,MarvelProductSourceSingletons*s,const MarvelOriginalProductMessageTailOps*o)
+ {
+  if(!t||t->prepared||!a||!a->prepared||!a->globals||!a->globals->prepared||a->globals->constructed||!a->boot||!p||!p->prepared||p->globals!=a->globals||p->boot!=a->boot||!r||!s||!o||
+@@ -69,6 +69,33 @@
+     ++t->multidash_calls;return true;
+  }
+  if(t->globals->overlays==NULL||t->globals->overlays->manager!=t->context_identity)return false;
++ if(q->id==3){
++    /* Actual original initial controller AddPlayer can occur on
++     * Paris.UpdatePlatform while Logo or Video are current or an original
++     * transition has cleared/published the source ContextInfo. Read the
++     * real synchronized original current source state. These exact two
++     * classes inherit Context.ProcessMessage literal ret; no rendering,
++     * no current-context virtual load/tick or user selection is inferred. */
++    const MarvelProductContextState*c=&t->process->source_context_state;MarvelProductContextSnapshot s={0};
++    const MarvelSourcePlayer*p=q->player_info;MarvelStage01ProductGlobalData*d=t->globals->data;
++    if(q->origin!=MARVEL_SOURCE_MSG_PLAYER_ADDED||!p||!d||q->actual_origin!=&d->players||q->origin_identity!=p->join_visit||
++       p!=marvel_source_player(&d->players,p->id)||t->app->handed_off||c->boot!=t->boot||
++       !marvel_product_context_state_read(c,&s)||s.manager!=t->context_identity||s.generation!=t->generation||s.handed_off)return false;
++    if(s.context){
++       const void*actual=s.kind==MARVEL_BOOT_LOGO?(const void*)&t->boot->session.logo:
++                         s.kind==MARVEL_BOOT_VIDEO?(const void*)&t->boot->session.opening:NULL;
++       if(!actual||s.actual_source_object!=actual||!s.ticket)return false;
++       ++t->current_context_calls;
++    }else if(s.actual_source_object)return false;
++    /* Actual GameContextManager.ProcessMessage #148 forwards to
++     * MultiDash. Its override #1968 calls MenuContext.ProcessMessage
++     * #13928, then branches into its _onlineState language/cache tail
++     * only for ID0. ID3 thus reaches the exact no-effect virtual path.
++     * Actual derived GameContextManager extra message branch is ID8. */
++    if(!t->globals->context_tail||!t->render->prepared||t->render->globals!=t->globals||t->render->boot!=t->boot||
++       t->render->derived!=t->globals->context_tail||!t->render->dash||!marvel_product_multidash_owns(t->render->dash))return false;
++    ++t->multidash_calls;return true;
++ }
+  if(!t->app->handed_off){
+     if(!boot_current(t,&current))return false;
+  }else{

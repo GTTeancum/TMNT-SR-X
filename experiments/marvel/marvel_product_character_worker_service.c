@@ -110,7 +110,33 @@ static bool guid_peer(void*u,MarvelCookedGuid id,bool*out)
  MarvelProductCharacterWorkerService*s=u;
  if(!live(s)||!out||!marvel_original_global_pool_runtime_begin(s->runtime.pools))return false;
  MarvelOriginalGlobalPoolRuntime*g=s->runtime.pools;
- bool ok=true,found=false;
+ bool ok=true,found=false,hit=false;
+ /* All normal source constructors share this reader, not just Hero or
+  * Rocket. Include their real current detached allocations alongside
+  * registered slots; a source GUID constructor in FX/Hit/Fallen must
+  * not skip those domains merely because this callback lives here. */
+ if(s->session.pools.prepared){ok=marvel_source_hero_pool_own_guid_exists(&s->session.pools,id,&hit);found|=hit;}
+ if(ok&&s->session.rocket.prepared){ok=marvel_rocket_particle_owner_guid_exists(&s->session.rocket,id,&hit);found|=hit;}
+ if(ok&&s->hits&&s->hits->prepared){ok=marvel_gameinfo_hit_owner_guid_exists(s->hits,id,&hit);found|=hit;}
+ if(ok&&s->fallen&&s->fallen->prepared)for(size_t j=0;j<MARVEL_FALLEN_HERO_POOL_SIZE;j++){
+    const MarvelFallenHeroBody*b=s->fallen->bodies+j;if(!b->allocated)continue;
+    if(b->owner!=s->fallen||!b->allocation){ok=false;break;}found|=same_guid(b->guid,id);
+ }
+ /* An ordinary source pool may be constructing before dictionary
+  * registration. Earlier real members already received original
+  * serialized GUID or still retain ctor GUID during their setter. */
+ MarvelAttackFXRuntime*a=g->ordinary;
+ if(ok&&a&&a->identity_ops&&a->pools.count<MARVEL_ATTACK_FX_ASSET_COUNT){
+    size_t i=a->pools.count;const MarvelStage01AttackFXPool*b=a->pools.pools+i;
+    if(b->bodies){
+       if(b->allocated_count<1||b->allocated_count>16){ok=false;}
+       for(int j=0;ok&&j<b->allocated_count;j++){
+          const MarvelAttackFXRuntimeBody*x=&a->body[i][j];if(!x->source_allocation)continue;
+          if(!x->ctor_time_recorded||same_guid(x->constructor_guid,(MarvelCookedGuid){0})){ok=false;break;}
+          found|=same_guid(x->source_identity_ready?x->authored_guid:x->constructor_guid,id);
+       }
+    }
+ }
  for(size_t i=0;i<g->dictionary.count&&ok;i++){
     const MarvelOriginalGlobalPoolEntry*e=g->dictionary.entries+i;bool handled=false,hit=false;
     if(!e->actual_pool||!e->exact_key||!e->generation){ok=false;break;}
@@ -133,9 +159,9 @@ static bool guid_peer(void*u,MarvelCookedGuid id,bool*out)
           p->pool[j].source!=&p->spawn_bin||!marvel_particle_fx_native_is_live(p->pool+j)){ok=false;break;}
        if(!ok)break;handled=true;found|=same_guid(p->spawn_bin.prefix.id,id);
     }
-    /* Caller is the actual HeroRuntime/Rocket GUID source owner; it
-     * independently scans its own physical allocations. Exclude only
-     * actual exact pool objects in that same stable service. */
+    /* Exact registered slots already covered by direct current owner
+     * scans above. Preserve dictionary domain discrimination and avoid
+     * recursive full native resource requalification here. */
     if(s->session.pools.prepared)for(size_t j=0;j<s->session.pools.slot_capacity;j++)
        if(e->actual_pool==&s->session.pools.slots[j].pool){if(handled){ok=false;break;}handled=true;}
     if(!ok)break;
@@ -156,7 +182,8 @@ static bool attach_rocket(void*u,MarvelOriginalGlobalPoolRuntime*g,MarvelRocketP
  if(!live(s)||s->rocket_bound||g!=s->runtime.pools||p!=&s->session.rocket||!p->prepared||p->failed||p->global!=g)return false;
  /* Actual same global dictionary class route. This source visit
   * occurs under its real original lock before Rocket.Init.AddPool8. */
- if(!marvel_original_global_pool_runtime_attach_rockets(g,s,marvel_product_character_worker_service_owns_rocket_pool))return false;
+ if((s->external->rocket_identity&&!marvel_rocket_particle_owner_bind_identity(p,s->external->rocket_identity))||
+    !marvel_original_global_pool_runtime_attach_rockets(g,s,marvel_product_character_worker_service_owns_rocket_pool))return false;
  s->rocket_bound=true;return true;
 }
 bool marvel_product_character_worker_service_owns_rocket_pool(void*u,const ScenePool*p,uint64_t g)

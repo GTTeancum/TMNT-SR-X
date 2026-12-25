@@ -1,0 +1,57 @@
+--- a/experiments/marvel/marvel_stage01_source_preload_worker.c
++++ b/experiments/marvel/marvel_stage01_source_preload_worker.c
+@@ -53,23 +53,30 @@
+ {
+     MarvelSourcePreloadOwner*o=w->owner;const MarvelSourcePreloadOps*p=o->ops;
+     const bool source_type2=w->role<=MARVEL_PRELOAD_GLOBAL_CONTENT||w->role==MARVEL_PRELOAD_GAME_INFO;
++    SDL_AtomicSet(&w->diagnostic_phase,2);
+     if(!live(o)||!w->native_thread||w->native_thread!=SDL_ThreadID()||
+         !p->enter_worker(p->ctx,w,source_type2)||!p->owns_worker(p->ctx,w))return false;
++    SDL_AtomicSet(&w->diagnostic_phase,3);
+     if((w->role==MARVEL_PRELOAD_POOL||w->role==MARVEL_PRELOAD_GLOBAL_CONTENT)&&!wait_bit(o,1))return false;
+     if(w->role==MARVEL_PRELOAD_GAME_INFO&&!wait_bit(o,4))return false;
++    SDL_AtomicSet(&w->diagnostic_phase,4);
+     if((w->role==MARVEL_PRELOAD_ATTACK_LIST||w->role==MARVEL_PRELOAD_SPAWN_SEQUENCE_LIST)&&!singleton(w))return false;
+     while(live(o)&&p->owns_worker(p->ctx,w)){
++        SDL_AtomicSet(&w->diagnostic_phase,5);
+         /* Source pool enumerator moves first then waits before subsequent
+          * MoveNext; Reflection/global names wait before each source row. */
+         if(w->role==MARVEL_PRELOAD_POOL&&w->rows&&!wait_suspended(o,10))return false;
+         if((w->role==MARVEL_PRELOAD_REFLECTION||w->role==MARVEL_PRELOAD_GLOBAL_CONTENT)&&!wait_suspended(o,50))return false;
+         MarvelOriginalPreloadResult res;uint64_t receipt=0;
++        SDL_AtomicSet(&w->diagnostic_phase,6);
+         if(!p->visit(p->ctx,w,w->rows,&res,&receipt)||!receipt||
+-            (res!=MARVEL_PRELOAD_ROW&&res!=MARVEL_PRELOAD_FINISHED)||
+-            !p->owns_result(p->ctx,w,w->rows,res,receipt))return false;
++            (res!=MARVEL_PRELOAD_ROW&&res!=MARVEL_PRELOAD_FINISHED))return false;
++        SDL_AtomicSet(&w->diagnostic_phase,7);
++        if(!p->owns_result(p->ctx,w,w->rows,res,receipt))return false;
+         if(res==MARVEL_PRELOAD_FINISHED){
++            SDL_AtomicSet(&w->diagnostic_phase,8);
+             if(!p->owns_completed(p->ctx,w,w->rows,receipt))return false;
+-            w->completion_receipt=receipt;return deposit(w);
++            w->completion_receipt=receipt;SDL_AtomicSet(&w->diagnostic_phase,9);return deposit(w);
+         }
+         /* Actual single visits (Audio.Init and CacheJsonFiles) must return
+          * the independently verified completion, not arbitrary row loops. */
+@@ -80,8 +87,8 @@
+ }
+ static int worker(void*ctx)
+ {
+-    MarvelSourcePreloadWorker*w=ctx;w->native_thread=SDL_ThreadID();SDL_AtomicSet(&w->started,1);
+-    if(execute(w))return 0;
++    MarvelSourcePreloadWorker*w=ctx;w->native_thread=SDL_ThreadID();SDL_AtomicSet(&w->diagnostic_phase,1);SDL_AtomicSet(&w->started,1);
++    if(execute(w)){SDL_AtomicSet(&w->diagnostic_phase,100);return 0;}
+     SDL_AtomicSet(&w->failed,1);fail(w->owner);return 1;
+ }
+ bool marvel_source_preload_prepare(MarvelSourcePreloadOwner*o,const MarvelSourcePreloadOps*p,uint64_t manager,uint64_t generation,uint64_t*serial)
+--- a/experiments/marvel/marvel_stage01_source_preload_worker.h
++++ b/experiments/marvel/marvel_stage01_source_preload_worker.h
+@@ -61,6 +61,7 @@
+     size_t rows;
+     uint64_t completion_receipt;
+     SDL_atomic_t started,finished,failed;
++    SDL_atomic_t diagnostic_phase; /* attempted source operation only */
+ } MarvelSourcePreloadWorker;
+ struct MarvelSourcePreloadOwner {
+     const MarvelSourcePreloadOps *ops;

@@ -101,6 +101,26 @@ bool marvel_product_boot_occurrence_global_load(void*u,uint64_t gen,MarvelCooked
     separate typed source owner; no key-prefix or arbitrary file access. */
  return false;
 }
+bool marvel_product_boot_occurrence_video_prepare(void*u,MarvelStage01OpeningVideoProofOwner*c,uint64_t id)
+{
+ MarvelProductBootOccurrenceRoot*r=u;
+ if(!root(r)||!r->app->boot_prepared||!id||!c||c!=&r->app->boot->video_proof)return false;
+ const MarvelStage01NativeBootRuntime*b=r->app->boot;const MarvelStage01NativeBootContextInfo*v=b->registry.current;
+ if(!v||v->id!=id||v->kind!=MARVEL_BOOT_VIDEO||v->loaded||v->base_init!=1||v->base_reset||
+    !marvel_stage01_native_boot_load_on_worker((void*)&b->worker,v->worker,&b->worker.request))return false;
+ return marvel_product_frontend_disc_prepare_video_source(r->disc,c,id,v->ticket,b->global.fields.opening_video,
+    b->config.video_manifest,b->config.video_sha);
+}
+bool marvel_product_boot_occurrence_video_owns(void*u,const MarvelStage01OriginalVideoSourceLease*c,uint64_t id)
+{
+ MarvelProductBootOccurrenceRoot*r=u;
+ return root(r)&&id&&c==&r->app->boot->video_proof.source&&marvel_product_frontend_disc_owns_video_source(r->disc,c,id);
+}
+bool marvel_product_boot_occurrence_video_retire(void*u,MarvelStage01OpeningVideoProofOwner*c,uint64_t id,uint64_t frame)
+{
+ MarvelProductBootOccurrenceRoot*r=u;
+ return root(r)&&id&&frame&&c==&r->app->boot->video_proof&&marvel_product_frontend_disc_retire_video_source(r->disc,c,id,frame);
+}
 bool marvel_product_boot_occurrence_logo(void*u,MarvelStage01NativeLogoContent*c,uint64_t id)
 {
  MarvelProductBootOccurrenceRoot*r=u;

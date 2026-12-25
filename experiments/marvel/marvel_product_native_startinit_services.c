@@ -12,7 +12,14 @@ static bool allocate(MarvelProductNativeStartInitServices*s,uint64_t*out){if(!ou
 static unsigned debug_kind(MarvelSourceGlobalBootStep v){switch(v){case MARVEL_GLOBAL_DEBUG_LEVEL_MENU:return 0;case MARVEL_GLOBAL_DEBUG_SAVE_MENU:return 1;case MARVEL_GLOBAL_DEBUG_NETWORK_MENU:return 2;case MARVEL_GLOBAL_CHEAT_MENU:return 3;default:return 99;}}
 static bool debug_step(const MarvelProductNativeStartInitServices*s){return live(s)&&s->globals->step_live&&debug_kind(s->globals->current)<4&&s->debug_inflight>=1&&s->debug_inflight<=4;}
 bool marvel_product_native_startinit_global_load(const MarvelProductNativeStartInitServices*s,MarvelCookedBytes key){
- return live(s)&&equal(s->cursor_key,key)&&((current(s,MARVEL_GLOBAL_CURSOR)&&s->cursor_requested)||debug_step(s));
+ if(!live(s))return false;
+ if(current(s,MARVEL_GLOBAL_LOC_INIT)){
+  const MarvelOriginalLocOwner*l=&s->globals->frontend->loc;
+  if(l->loaded>=MARVEL_ORIGINAL_LANGUAGE_COUNT)return false;
+  const char*actual=marvel_original_loc_languages[l->loaded].source_key;
+  return actual&&equal((MarvelCookedBytes){(const uint8_t*)actual,strlen(actual)},key);
+ }
+ return equal(s->cursor_key,key)&&((current(s,MARVEL_GLOBAL_CURSOR)&&s->cursor_requested)||debug_step(s));
 }
 bool marvel_product_native_startinit_route(void*u,const MarvelProductContentContext*c,MarvelCookedBytes key,MarvelProductFrontendLoadRoute*out){
  MarvelProductNativeStartInitServices*s=u;MarvelProductContextSnapshot snapshot={0};uint64_t names=0;
