@@ -11,18 +11,20 @@
  typedef struct MarvelProductPreloadAssemblyOps {
   void *ctx;
   const MarvelProductBootWorkerOwnerOps *workers;
-@@ -25,6 +29,10 @@
+@@ -25,6 +29,12 @@
  } MarvelProductPreloadAssemblyOps;
  typedef struct MarvelProductPreloadAssembly {
   const MarvelProductPreloadAssemblyOps *source;
 +#ifdef TMNX_MARVEL_POSTBOOT_STAGE_POOL_SCOPE
 + const struct MarvelProductPostbootLoader *stage_loader;
 + const struct MarvelProductPostbootRegistry *stage_loader_registry;
++ uint64_t postboot_suspend_worker,postboot_suspend_ticket;
++ bool postboot_suspend_inflight,postboot_suspend_value;
 +#endif
   MarvelProductGlobalServices *globals;
   MarvelProductBootWorkerOwner *workers;
   MarvelProductPreloadLeaves *leaves;
-@@ -74,4 +82,11 @@
+@@ -74,4 +84,16 @@
  bool marvel_product_preload_assembly_read_game_asset(MarvelProductPreloadAssembly*,MarvelCookedBytes,size_t,MarvelCookedBytes*);
  const MarvelRetainedAnimAsset *marvel_product_preload_assembly_load_game_anim(MarvelProductPreloadAssembly*,MarvelCookedBytes);
  bool marvel_product_preload_assembly_owns_global_write(MarvelProductPreloadAssembly*,bool);
@@ -32,6 +34,11 @@
 + * authorization. Root calls before actual Story handoff/Stage request. */
 +bool marvel_product_preload_assembly_bind_stage_loader(MarvelProductPreloadAssembly*,
 + const struct MarvelProductPostbootLoader*,const struct MarvelProductPostbootRegistry*);
++/* Actual postboot LoadContext source suspend/finally visit, separate
++ * from native renderer start/stop. Root source callback forwards here. */
++bool marvel_product_preload_assembly_suspend_postboot(void*,bool);
++/* Exact synchronous actual source owner callback; not a public setter. */
++bool marvel_product_preload_assembly_owns_postboot_suspend(const MarvelProductPreloadAssembly*,bool);
 +#endif
  #endif
 --- a/experiments/marvel/marvel_product_preload_assembly.c
@@ -56,7 +63,7 @@
  static bool role(MarvelProductPreloadAssembly*p,MarvelOriginalPreloadRole r){return live(p)&&marvel_product_boot_worker_owner_current_role(p->workers,r);}
  static bool next(MarvelProductPreloadAssembly*p,uint64_t*out){
   if(!live(p)||!out||!marvel_product_global_services_identity_begin(p->globals))return false;
-@@ -39,6 +43,86 @@
+@@ -39,6 +43,125 @@
         marvel_product_context_state_owns_loader_wait(c,b,b->worker.worker,b->worker.request.ticket,
             b->worker.request.source_context,b->worker.request.target);
  }
@@ -87,6 +94,44 @@
 +    SDL_AtomicGet((SDL_atomic_t*)&r->failed))return false;
 + p->stage_loader=l;p->stage_loader_registry=r;return true;
 +}
++static bool postboot_suspend_subject(const MarvelProductPreloadAssembly*p,bool value)
++{
++ const MarvelProductPostbootLoader*l=p?p->stage_loader:NULL;
++ const MarvelProductPostbootRegistry*r=p?p->stage_loader_registry:NULL;
++ if(!bound_stage_loader(p,l,r)||!l->app->handed_off||l->native_thread!=SDL_ThreadID()||
++    l->native_thread==p->game_thread||!l->native_thread||!l->worker||!l->ticket||
++    SDL_AtomicGet((SDL_atomic_t*)&l->status)!=1||
++    (SDL_AtomicGet((SDL_atomic_t*)&p->workers->source.suspended)!=0)==value)return false;
++ if(value)return live(p)&&!l->app->failed&&
++    !p->postboot_suspend_worker&&!p->postboot_suspend_ticket&&
++    SDL_AtomicGet((SDL_atomic_t*)&l->diagnostic_phase)==3&&
++    marvel_product_postboot_loader_owns_worker(l,l->ticket,l->worker);
++ /* Original finally after actual source suspend must clear even if a
++    later subtype visit failed. Same current actual loader identity and
++    prior successful source suspend ledger, never a fresh operation. */
++ unsigned phase=(unsigned)SDL_AtomicGet((SDL_atomic_t*)&l->diagnostic_phase);
++ return p->postboot_suspend_worker==l->worker&&p->postboot_suspend_ticket==l->ticket&&
++    (phase==45||(phase==44&&marvel_product_postboot_loader_owns_worker(l,l->ticket,l->worker)));
++}
++bool marvel_product_preload_assembly_owns_postboot_suspend(const MarvelProductPreloadAssembly*p,bool value)
++{
++ return p&&p->postboot_suspend_inflight&&p->postboot_suspend_value==value&&postboot_suspend_subject(p,value);
++}
++bool marvel_product_preload_assembly_suspend_postboot(void*u,bool value)
++{
++ MarvelProductPreloadAssembly*p=u;
++ if(!p||p->postboot_suspend_inflight||!postboot_suspend_subject(p,value))return false;
++ const MarvelProductPostbootLoader*l=p->stage_loader;
++ p->postboot_suspend_value=value;p->postboot_suspend_inflight=true;
++ bool ok=marvel_product_boot_worker_owner_suspend(p->workers,value)&&
++    (SDL_AtomicGet(&p->workers->source.suspended)!=0)==value;
++ p->postboot_suspend_inflight=false;p->postboot_suspend_value=false;
++ if(ok){
++    p->postboot_suspend_worker=value?l->worker:0;
++    p->postboot_suspend_ticket=value?l->ticket:0;
++ }
++ return ok;
++}
 +static bool postboot_stage_thread(const MarvelProductPreloadAssembly*p,uint64_t current,bool unwind)
 +{
 + const MarvelProductPostbootLoader*l=p?p->stage_loader:NULL;
@@ -110,6 +155,7 @@
 + if(!live(p)||!a->handed_off||!a->boot->handed_off||a->failed||!a->preloaded_players_bound||
 +    a->contexts->story!=a->story||
 +    SDL_AtomicGet((SDL_atomic_t*)&r->failed)||SDL_AtomicGet((SDL_atomic_t*)&p->workers->source.suspended)!=1||
++    p->postboot_suspend_worker!=l->worker||p->postboot_suspend_ticket!=l->ticket||
 +    (phase!=30&&phase!=41)||!stage->prepared||stage->failed||
 +    (phase==30?!stage->entering:!stage->mounted)||stage->ticket!=l->ticket||
 +    !l->created.context||stage->context!=l->created.context||a->story->context!=l->created.context||
@@ -143,7 +189,7 @@
  static bool retire_thread(const MarvelProductPreloadAssembly*p,uint64_t current)
  {
   /* A root/worker source fault must not strand the actual native pool
-@@ -50,6 +134,9 @@
+@@ -50,6 +173,9 @@
   if(!p||!p->prepared||!current||!p->global.dictionary.scope_depth||
      p->global.dictionary.scope_thread!=current)return false;
   if(current==p->game_thread||loader_thread(p,true))return true;
@@ -153,7 +199,7 @@
   MarvelProductBootWorkerOwner*w=p->workers;
   if(!w||!w->prepared||w->globals!=p->globals||!w->registry||
      w->source.generation!=p->globals->generation||SDL_LockMutex(w->registry))return false;
-@@ -67,6 +154,9 @@
+@@ -67,6 +193,9 @@
   bool ok=false;
   if(live(p)){
      ok=current==p->game_thread||loader_thread(p,false);
@@ -163,3 +209,32 @@
      for(unsigned i=0;!ok&&i<MARVEL_PRELOAD_ROLE_COUNT;i++)ok=role(p,(MarvelOriginalPreloadRole)i);
   }
   if(!ok)ok=retire_thread(p,current);
+--- a/experiments/marvel/marvel_product_native_preload_bindings.c
++++ b/experiments/marvel/marvel_product_native_preload_bindings.c
+@@ -70,6 +70,10 @@
+ }
+ static bool suspend(void*u,uint64_t id,bool value){
+  MarvelProductNativePreloadBindings*p=u;MarvelStage01NativeBootRuntime*b=p?p->process->boot:NULL;MarvelProductContextSnapshot s={0};
++#ifdef TMNX_MARVEL_POSTBOOT_STAGE_POOL_SCOPE
++ if(live(p)&&id==p->process->source_context_state.manager&&
++    marvel_product_preload_assembly_owns_postboot_suspend(&p->assembly,value))return true;
++#endif
+  return live(p)&&b&&id==p->process->source_context_state.manager&&
+     marvel_product_context_state_read(&p->process->source_context_state,&s)&&s.worker_alive&&s.worker&&
+     marvel_stage01_native_boot_load_on_worker(&b->worker,s.worker,&b->worker.request)&&
+--- a/experiments/marvel/marvel_product_postboot_loader.c
++++ b/experiments/marvel/marvel_product_postboot_loader.c
+@@ -105,7 +105,13 @@
+     ok=o->source->finish_actual_load_tail(o->source->ctx,o->target,o->ticket,o->created.context);
+  }
+ unsuspend:
++#ifdef TMNX_MARVEL_POSTBOOT_STAGE_POOL_SCOPE
++ /* Actual reached source finally, even after a subtype failure. Allows
++    only the exact same already-deposited original suspension to clear. */
++ SDL_AtomicSet(&o->diagnostic_phase,ok?44:45);
++#else
+  if(ok)SDL_AtomicSet(&o->diagnostic_phase,44);
++#endif
+  if(!o->source->suspend_actual_global_loading(o->source->ctx,false))ok=false;
+  if(!ok||!marvel_product_context_state_postboot_worker_end(o->state,o->worker))goto failed;
+  SDL_AtomicSet(&o->diagnostic_phase,100);SDL_AtomicSet(&o->status,2);return 0;

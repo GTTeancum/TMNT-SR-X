@@ -1,0 +1,75 @@
+--- a/experiments/marvel/marvel_product_main_menu_init.h
++++ b/experiments/marvel/marvel_product_main_menu_init.h
+@@ -13,6 +13,8 @@
+  bool enabled,hidden,values_wrap,select_callback;
+  float position[2];
+  unsigned width;uint64_t tag; /* original WindowMode tag points to resolution */
++ uint64_t notification_receipt;
++ bool has_notification;
+ } MarvelProductMainMenuItem;
+ typedef struct MarvelProductMainMenuStyle {
+  const char *font;
+@@ -25,6 +27,7 @@
+  float game_width,game_height,game_scale,volume[4];
+  bool subtitles,vibration,shaking,damage_numbers,vsync;
+ } MarvelProductMainMenuSettings;
++struct MarvelProductMainMenuInit;
+ typedef struct MarvelProductMainMenuInitOps {
+  void *ctx;
+  bool (*owns_actual_context)(void*,uint64_t,const MarvelNativeMenuTree*);
+@@ -47,6 +50,8 @@
+  bool (*set_fade_color)(void*,uint64_t,uint32_t);
+  bool (*set_press_colors)(void*,uint64_t,float,float);
+  bool (*allocate_source_identity)(void*,uint64_t*);
++ bool (*construct_notification)(void*,struct MarvelProductMainMenuInit*,MarvelProductMainMenuItem*,uint64_t*);
++ bool (*owns_notification)(void*,const struct MarvelProductMainMenuInit*,const MarvelProductMainMenuItem*,uint64_t);
+ } MarvelProductMainMenuInitOps;
+ typedef struct MarvelProductMainMenuInit {
+  const MarvelProductMainMenuInitOps *ops;
+@@ -60,6 +65,7 @@
+  size_t count,main_count,story_count,extras_count,options_count;
+  float title_timer;
+  bool prepared,failed,initialized,reset,title_entered,delay_tick;
++ MarvelProductMainMenuItem *notification_ctor_live;
+ } MarvelProductMainMenuInit;
+ bool marvel_product_main_menu_init(MarvelProductMainMenuInit*,const MarvelProductMainMenuInitOps*,uint64_t,MarvelNativeMenuTree*,uint64_t*);
+ bool marvel_product_main_menu_reset_title(MarvelProductMainMenuInit*);
+--- a/experiments/marvel/marvel_product_main_menu_init.c
++++ b/experiments/marvel/marvel_product_main_menu_init.c
+@@ -16,8 +16,15 @@
+ static MarvelProductMainMenuItem *item(MarvelProductMainMenuInit*m,uint64_t control,const char*loc,unsigned ordinal,MarvelProductSelectionKind type){
+  if(m->count>=MARVEL_MAIN_DYNAMIC_ITEMS||(!m->ops->allocate_source_identity&&*m->serial==UINT64_MAX)||!control||!loc)return 0;
+  uint64_t id=0;if(m->ops->allocate_source_identity){if(!m->ops->allocate_source_identity(m->ops->ctx,&id)||!id)return 0;}else id=++*m->serial;
+- MarvelProductMainMenuItem*i=m->items+m->count++;
+- *i=(MarvelProductMainMenuItem){.id=id,.control=control,.loc=loc,.source_index=ordinal,.type=type,.enabled=true,.values_wrap=true,.width=type==MARVEL_MAIN_OPTION_ITEM?340:0};return i;
++ MarvelProductMainMenuItem*i=m->items+m->count;
++ *i=(MarvelProductMainMenuItem){.id=id,.control=control,.loc=loc,.source_index=ordinal,.type=type,.enabled=true,.values_wrap=true,.width=type==MARVEL_MAIN_OPTION_ITEM?340:0};
++ if(type==MARVEL_MAIN_NOTIFICATION_ITEM&&m->ops->construct_notification){
++  m->notification_ctor_live=i;i->has_notification=true;
++  bool ok=m->ops->construct_notification(m->ops->ctx,m,i,&i->notification_receipt)&&i->notification_receipt&&
++      m->ops->owns_notification(m->ops->ctx,m,i,i->notification_receipt);
++  m->notification_ctor_live=NULL;if(!ok)return NULL;
++ }
++ ++m->count;return i;
+ }
+ static bool choice(MarvelProductMainMenuItem*i,const char*loc,const char*raw){
+  if(!i||i->value_count>=MARVEL_MAIN_OPTIONS_VALUES||(!loc&&!raw))return false;
+@@ -51,7 +58,7 @@
+ }
+ bool marvel_product_main_menu_init(MarvelProductMainMenuInit*m,const MarvelProductMainMenuInitOps*o,uint64_t context,MarvelNativeMenuTree*t,uint64_t*serial){
+  if(!m||m->prepared||m->failed||!o||!context||!t||!t->live||!t->typed||!serial||!marvel_cooked_string_equals(t->typed->key,"Menu\\Project\\MainMenu")||
+-    !o->owns_actual_context||!o->owns_menu_context_init||!o->disable_game_creation||!o->load_arrow_texture||!o->owns_arrow_texture||
++    (!!o->construct_notification!=!!o->owns_notification)||!o->owns_actual_context||!o->owns_menu_context_init||!o->disable_game_creation||!o->load_arrow_texture||!o->owns_arrow_texture||
+     !o->read_actual_option_state||!o->read_actual_language_name||!o->owns_actual_selection_style||!o->owns_button_display_style||
+     !o->menu_context_reset||!o->read_main_save_state||!o->read_actual_version_text||!o->set_version_text||!o->set_fade_color||!o->set_press_colors)return false;
+  *m=(MarvelProductMainMenuInit){.ops=o,.tree=t,.context=context,.serial=serial,.prepared=true};
+@@ -80,6 +87,9 @@
+  if(!options(m)||!hide(m,"ControlsGroup",T(GroupControl))||!named(m,"ControlsSelection",T(GameSelectionMenuControl)))return fail(m);
+  MarvelNativeMenuControl*parent=marvel_native_menu_control(t,m->options_selection->parent);if(!parent)return fail(m);parent->visible=false;m->items[4].hidden=true;
+  if(!o->owns_button_display_style(o->ctx,context,"PommeTilt",U8(255,255,255,255),U8(0,0,0,255),0,0,1,2))return fail(m);
++ if(o->owns_notification){size_t count=0;for(size_t j=0;j<m->count;j++){MarvelProductMainMenuItem*i=m->items+j;if(i->type!=MARVEL_MAIN_NOTIFICATION_ITEM)continue;
++  if(!i->has_notification||!i->notification_receipt||!o->owns_notification(o->ctx,m,i,i->notification_receipt))return fail(m);++count;
++ }if(count!=3)return fail(m);}
+  m->initialized=true;return true;
+ }
+ static float alpha(float timer){double v=cos((double)(timer*4.f))*.5+(double).6f;v=fmin(fmax(v,0),1);return (float)(floor(v*32+.5)/32.);}
