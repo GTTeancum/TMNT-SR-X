@@ -1,0 +1,152 @@
+--- a/experiments/marvel/marvel_stage01_product_paris_tick.c
++++ b/experiments/marvel/marvel_stage01_product_paris_tick.c
+@@ -1,6 +1,7 @@
+ #include "marvel_stage01_product_paris_tick.h"
+ #include <math.h>
+ #include <stddef.h>
++volatile unsigned marvel_paris_tick_diagnostic_phase;
+ static bool fail(MarvelProductParisTick*p){if(p)p->failed=true;return false;}
+ bool marvel_product_paris_tick_prepare(MarvelProductParisTick*p,const MarvelProductParisTickOps*o)
+ {
+@@ -14,6 +15,7 @@
+ }
+ static bool visit(MarvelProductParisTick*p,MarvelParisTickVisit v,uint64_t outer,uint64_t fixed,float dt){
+  if(!p||!p->prepared||p->failed||p->exited||p->source_visit_live||p->audio_visit_live||!outer||outer!=p->last_outer||!isfinite(dt)||dt<0)return false;
++ marvel_paris_tick_diagnostic_phase=100u+(unsigned)v;
+  p->source_visit_live=true;p->source_visit=v;p->source_outer=outer;p->source_fixed=fixed;p->source_dt=dt;
+  bool ok=p->ops->visit(p->ops->ctx,v,outer,fixed,dt);p->source_visit_live=false;return ok;
+ }
+@@ -22,29 +24,36 @@
+ }
+ bool marvel_product_paris_tick(MarvelProductParisTick*p,uint64_t outer,float elapsed)
+ {
++    marvel_paris_tick_diagnostic_phase=1;
+     if(!p||!p->prepared||p->failed||p->exited||p->audio_visit_live||p->source_visit_live||!outer||outer<=p->last_outer||
+        !isfinite(elapsed)||elapsed<0||!p->ops->owns_outer_frame(p->ops->ctx,outer,elapsed))return fail(p);
+     const MarvelProductParisTickOps*o=p->ops;
+     p->last_outer=outer;bool initialized,initializing,active,overlay,changed,debug,pressed,exit;
++    marvel_paris_tick_diagnostic_phase=2;
+     if(!o->read_init_state(o->ctx,&initialized,&initializing))return fail(p);
+     /* #52 0x0c..0x29: return on either preinitialized branch. */
++    marvel_paris_tick_diagnostic_phase=3;
+     if(!initialized)return (initializing?o->finish_init(o->ctx):o->start_init(o->ctx))||fail(p);
++    marvel_paris_tick_diagnostic_phase=4;
+     float dt=elapsed<0.05f?elapsed:0.05f,step;
+     if(!o->read_source_frame_step(o->ctx,&step)||step!=0.01666666753590107f)return fail(p);
++    marvel_paris_tick_diagnostic_phase=5;
+     p->frame_accumulator+=dt;
+     if(!isfinite(p->frame_accumulator)||
+        !visit(p,MARVEL_PARIS_RENDERER_TICK,outer,0,dt)||
+        !visit(p,MARVEL_PARIS_SAVE_TICK,outer,0,elapsed)||
+        !visit(p,MARVEL_PARIS_ACHIEVEMENT_TICK,outer,0,elapsed)||
+-       !o->read_game_active(o->ctx,&active)||!o->read_steam_overlay(o->ctx,&overlay)||
+-       !o->set_input_game_active(o->ctx,active&&!overlay)||!o->set_context_frame_changed(o->ctx,false))return fail(p);
++       (marvel_paris_tick_diagnostic_phase=6,!o->read_game_active(o->ctx,&active))||(marvel_paris_tick_diagnostic_phase=7,!o->read_steam_overlay(o->ctx,&overlay))||
++       (marvel_paris_tick_diagnostic_phase=8,!o->set_input_game_active(o->ctx,active&&!overlay))||(marvel_paris_tick_diagnostic_phase=9,!o->set_context_frame_changed(o->ctx,false)))return fail(p);
+     while(p->frame_accumulator>=step){
+         if(p->next_fixed==UINT64_MAX)return fail(p);
+         uint64_t fixed=++p->next_fixed;
++        marvel_paris_tick_diagnostic_phase=10;
+         if(!o->set_context_frame_changed(o->ctx,true)||
+            !visit(p,MARVEL_PARIS_INPUT_TICK,outer,fixed,step)||
+            !visit(p,MARVEL_PARIS_ACTION_TICK,outer,fixed,step)||
+            !visit(p,MARVEL_PARIS_CONTEXT_TICK,outer,fixed,step))return fail(p);
++        marvel_paris_tick_diagnostic_phase=11;
+         float next=p->frame_accumulator-step;
+         if(next>=p->frame_accumulator)return fail(p);
+         p->frame_accumulator=next;
+@@ -56,17 +65,20 @@
+      * Re-read original Game.IsActive (not Steam-overlay-filtered input),
+      * and actual source ContextManager.FrameChanged AFTER fixed calls. */
+     if(!visit(p,MARVEL_PARIS_IAP_TICK,outer,0,0)||
+-       !o->read_game_active(o->ctx,&active)||!o->read_context_frame_changed(o->ctx,&changed))return fail(p);
++       (marvel_paris_tick_diagnostic_phase=12,!o->read_game_active(o->ctx,&active))||(marvel_paris_tick_diagnostic_phase=13,!o->read_context_frame_changed(o->ctx,&changed)))return fail(p);
++    marvel_paris_tick_diagnostic_phase=14;
+     p->audio_visit_live=true;p->audio_dt=dt;p->audio_game_active=active;p->audio_frame_changed=changed;
+     bool audio_ok=o->audio_tick(o->ctx,outer,dt,active,changed);
+     p->audio_visit_live=false;
+-    if(!audio_ok||!o->read_music_debug_trace(o->ctx,&debug))return fail(p);
++    if(!audio_ok||(marvel_paris_tick_diagnostic_phase=15,!o->read_music_debug_trace(o->ctx,&debug)))return fail(p);
++    marvel_paris_tick_diagnostic_phase=16;
+     if(debug&&(!o->read_button_just_pressed(o->ctx,0,11,&pressed)||
+         (pressed&&!o->clear_music_trace_logs(o->ctx))))return fail(p);
+     if(!visit(p,MARVEL_PARIS_NETWORK_TICK,outer,0,dt)||
+-       !visit(p,MARVEL_PARIS_GAMEINFO_TICK,outer,0,dt)||!o->read_should_exit(o->ctx,&exit))return fail(p);
++       !visit(p,MARVEL_PARIS_GAMEINFO_TICK,outer,0,dt)||(marvel_paris_tick_diagnostic_phase=17,!o->read_should_exit(o->ctx,&exit)))return fail(p);
++    marvel_paris_tick_diagnostic_phase=18;
+     if(exit){if(!o->uninit(o->ctx)||!o->exit_game(o->ctx))return fail(p);p->exited=true;}
+-    return true;
++    marvel_paris_tick_diagnostic_phase=200;return true;
+ }
+ 
+ bool marvel_product_paris_tick_owns_audio_visit(const MarvelProductParisTick*p,uint64_t outer,float dt,bool active,bool changed)
+--- a/experiments/marvel/marvel_product_native_outer_frame.c
++++ b/experiments/marvel/marvel_product_native_outer_frame.c
+@@ -2,6 +2,7 @@
+ #include <SDL.h>
+ #include <math.h>
+ #include <float.h>
++volatile unsigned marvel_native_outer_diagnostic_phase;
+ static bool fail(MarvelProductNativeOuterFrame*f){if(f)SDL_AtomicSet(&f->failed,1);return false;}
+ static bool live(const MarvelProductNativeOuterFrame*f){return f&&f->prepared&&!SDL_AtomicGet((SDL_atomic_t*)&f->failed)&&f->source&&f->app&&f->app->prepared&&f->app->constructor_complete&&f->app->boot_prepared&&!f->app->failed&&
+  f->paris&&f->paris->prepared&&!f->paris->failed&&f->render&&f->render->prepared&&!f->render->failed&&f->render->globals==f->app->globals&&f->render->boot==f->app->boot&&
+@@ -24,30 +25,34 @@
+  return r->outer_live||marvel_product_boot_renderer_begin_outer(r,f->outer,f->elapsed);
+ }
+ bool marvel_product_native_outer_step(MarvelProductNativeOuterFrame*f){
++ marvel_native_outer_diagnostic_phase=1;
+  if(!live(f)||f->outer_live||f->fixed_live||f->thread!=SDL_ThreadID())return fail(f);
++ marvel_native_outer_diagnostic_phase=2;
+  Uint64 now=SDL_GetPerformanceCounter();if(!now||now<f->last_counter||SDL_GetPerformanceFrequency()!=f->frequency)return fail(f);
+  double dt=(double)(now-f->last_counter)/(double)f->frequency;if(!isfinite(dt)||dt<0||dt>FLT_MAX)return fail(f);
+  f->last_counter=now;f->elapsed=(float)dt;
++ marvel_native_outer_diagnostic_phase=3;
+  MarvelProductGlobalServices*g=f->app->globals;if(!marvel_product_global_services_identity_begin(g))return fail(f);
+  bool have=*g->serial<UINT64_MAX;if(have)f->outer=++*g->serial;if(!marvel_product_global_services_identity_end(g)||!have)return fail(f);
+  f->outer_live=true;++f->outer_visits;MarvelProductBootRenderer*r=&f->render->renderer;
+- bool ok=begin_draw_owner(f)&&marvel_product_paris_tick(f->paris,f->outer,f->elapsed);
++ marvel_native_outer_diagnostic_phase=4;
++ bool ok=begin_draw_owner(f)&&(marvel_native_outer_diagnostic_phase=5,marvel_product_paris_tick(f->paris,f->outer,f->elapsed));
+  /* First real source StartInit may create targets during this Paris.Tick.
+   * Enter native draw ownership only after that actual source completion. */
+- if(ok)ok=begin_draw_owner(f);
++ if(ok){marvel_native_outer_diagnostic_phase=6;ok=begin_draw_owner(f);}
+  if(ok&&r->outer_live){
+   if(!r->outer_lock){++f->worker_blocked_draws;}
+   else if(f->app->boot->queued){bool current=false;
+-   ok=marvel_product_boot_renderer_begin_context(r,&current);
+-   if(ok&&current)ok=f->app->handed_off?f->source->draw_actual_postboot_context(f->source->ctx,f->app,r->frame_context):marvel_stage01_native_boot_runtime_draw_context(f->app->boot);
+-   if(ok)ok=marvel_product_boot_renderer_end_context(r)&&marvel_product_boot_renderer_present(r);
++   marvel_native_outer_diagnostic_phase=7;ok=marvel_product_boot_renderer_begin_context(r,&current);
++   if(ok&&current){marvel_native_outer_diagnostic_phase=8;ok=f->app->handed_off?f->source->draw_actual_postboot_context(f->source->ctx,f->app,r->frame_context):marvel_stage01_native_boot_runtime_draw_context(f->app->boot);}
++   if(ok){marvel_native_outer_diagnostic_phase=9;ok=marvel_product_boot_renderer_end_context(r)&&(marvel_native_outer_diagnostic_phase=10,marvel_product_boot_renderer_present(r));}
+    if(ok)++f->actual_draws;
+   }
+  }
+  /* Never report actual completed frame if source draw failed. Native frame
+   * owner ends only real reached source render lease; sticky failure. */
+- if(r->outer_live){if(r->in_frame){C3D_FrameEnd(0);r->in_frame=false;ok=false;}if(!marvel_product_boot_renderer_end_outer(r))ok=false;}
+- f->outer_live=false;return ok||fail(f);
++ if(r->outer_live){if(r->in_frame){if(ok)marvel_native_outer_diagnostic_phase=11;C3D_FrameEnd(0);r->in_frame=false;ok=false;}if(!marvel_product_boot_renderer_end_outer(r)){if(ok)marvel_native_outer_diagnostic_phase=12;ok=false;}}
++ f->outer_live=false;if(ok)marvel_native_outer_diagnostic_phase=100;return ok||fail(f);
+ }
+ bool marvel_product_native_outer_loader_suspend(void*u,bool value){MarvelProductNativeOuterFrame*f=u;
+  if(!live(f)||f->thread==SDL_ThreadID())return false;
+--- a/experiments/marvel/marvel_product_native_context_main.c
++++ b/experiments/marvel/marvel_product_native_context_main.c
+@@ -33,6 +33,7 @@
+ #include <string.h>
+ #include <SDL.h>
+ volatile uint32_t marvel_smoke_record[560];
++extern volatile unsigned marvel_paris_tick_diagnostic_phase,marvel_native_outer_diagnostic_phase;
+ enum { REC_MARV=0x4d415256,REC_BOOT=0x424f4f54,REC_LOAD=0x4c4f4144,REC_FAIL=0x4641494c };
+ typedef struct NativeApp {
+  uint64_t serial,generation,storage;
+@@ -696,6 +697,7 @@
+  marvel_smoke_record[539]=a->data.save.save.accepted_eula;marvel_smoke_record[540]=a->boot.global.initialized;marvel_smoke_record[541]=a->app.preloaded_players_bound;
+  marvel_smoke_record[542]=a->paris.failed;marvel_smoke_record[543]=SDL_AtomicGet((SDL_atomic_t*)&a->outer.failed);
+  marvel_smoke_record[544]=SDL_AtomicGet((SDL_atomic_t*)&a->boot.source_loader_wait_gate);marvel_smoke_record[545]=SDL_AtomicGet((SDL_atomic_t*)&a->workers.source.diagnostic_read_failed_role);marvel_smoke_record[547]=SDL_AtomicGet((SDL_atomic_t*)&a->boot.source_loader_inner_gate);
++ marvel_smoke_record[548]=marvel_paris_tick_diagnostic_phase;marvel_smoke_record[549]=marvel_native_outer_diagnostic_phase;marvel_smoke_record[550]=a->paris.source_visit;marvel_smoke_record[551]=(uint32_t)a->paris.next_fixed;
+ #endif
+  if(a->boot.global.initialized&&a->app.preloaded_players_bound){MarvelProductNativePreloadReceipt pr={0};if(marvel_product_native_preload_read_initial_receipt((void*)&a->preload,&pr)){marvel_smoke_record[453]=1;marvel_smoke_record[454]=pr.preload_bits;marvel_smoke_record[455]=pr.source_pools;marvel_smoke_record[456]=pr.ordinary_pools;marvel_smoke_record[457]=pr.ordinary_bodies;marvel_smoke_record[458]=pr.hit_pools;marvel_smoke_record[459]=pr.hit_bodies;marvel_smoke_record[460]=pr.fallen_bodies;marvel_smoke_record[461]=pr.hero_bodies;marvel_smoke_record[462]=pr.hero_classes;marvel_smoke_record[463]=pr.hero_states;marvel_smoke_record[464]=pr.rocket_bodies;marvel_smoke_record[465]=pr.attack_init_pool_visits;marvel_smoke_record[466]=pr.attack_setup_rows;marvel_smoke_record[467]=pr.attack_setup_steps;marvel_smoke_record[468]=pr.attack_setup_pool_visits;marvel_smoke_record[469]=pr.initial_participants;marvel_smoke_record[470]=pr.actual_player_manager_bound;marvel_smoke_record[471]=pr.complete;}}
+ 
