@@ -1,0 +1,124 @@
+--- a/experiments/marvel/marvel_product_native_context_main.c
++++ b/experiments/marvel/marvel_product_native_context_main.c
+@@ -8,6 +8,7 @@
+ #include "marvel_product_native_core_services.h"
+ #include "marvel_product_native_local_services.h"
+ #include "marvel_product_native_outer_frame.h"
++#include "marvel_product_native_preload_bindings.h"
+ #include "marvel_product_early_settings_services.h"
+ #include "marvel_product_original_type_registry.h"
+ #include "marvel_original_product_message_tails.h"
+@@ -78,6 +79,7 @@
+  MarvelNativeSpawnSequenceOps spawn_ops;
+  MarvelProductBootWorkerOwner workers;
+  MarvelProductPreloadLeaves leaves;
++ MarvelProductNativePreloadBindings preload;
+  MarvelOriginalProductAudio audio;
+  MarvelOriginalProductAudioApp audio_app;
+  MarvelOriginalProductMessageSystem messages;
+@@ -106,6 +108,13 @@
+ static bool global_load(void*u,uint64_t gen,MarvelCookedBytes k){NativeApp*a=u;if(!epoch(a,gen)||!a->process.context)return false;
+  if(marvel_product_global_services_step_current(&a->globals,MARVEL_GLOBAL_RENDERER_INIT))return key(k,"Global/RenderPriorities");
+  if(a->disc.prepared&&marvel_product_frontend_disc_owns_early_global_load(&a->disc,gen,k))return true;
++ /* Actual normal worker or exact original main-thread source Load. No
++  * generic manifest/key allowlist or early resource adoption. */
++ if(a->preload.prepared&&marvel_product_native_preload_owns_global_load(&a->preload,gen,k))return true;
++ if(SDL_ThreadID()==a->process.thread&&marvel_product_global_services_step_current(&a->globals,MARVEL_GLOBAL_STAGE_LIST))
++   return key(k,"Stages/StageData");
++ if(SDL_ThreadID()==a->process.thread&&marvel_product_global_services_step_current(&a->globals,MARVEL_GLOBAL_SPAWN_SEQUENCE_LIST))
++   return key(k,"SpawnSequences/SpawnSequences");
+  /* Reached source SaveGame.ResetHeroProgression nested actual CharacterManager constructor enumerates the exact original directory row. */
+  if(a->player_saves.initializing&&a->player_saves.constructing<4&&a->singletons.character&&a->data.character_manager==a->singletons.character&&!a->data.characters_loaded&&a->data.character_count<64)
+    return key(k,a->data.character_keys[a->data.character_count]);
+@@ -125,7 +134,7 @@
+ static bool initial_filter_apply(void*u,uint64_t*out){NativeApp*a=u;if(!out||!initial_filter(a,a->process.context,0)||!marvel_product_process_early_filter(&a->process,0))return false;*out=a->process.context;return true;}
+ static bool initial_filter_owns(void*u,uint64_t id){NativeApp*a=u;return root(a)&&id==a->process.context&&marvel_product_process_initial_filter_owns(&a->process);}
+ static void source_exit(void*u,uint64_t gen){NativeApp*a=u;if(epoch(a,gen))a->exit_fault=true;/* actual future exit source tear-down is not in this constructor scope */}
+-static bool no_source_global_write(void*u,bool v){(void)u;(void)v;return false;}
++static bool source_global_write(void*u,bool v){NativeApp*a=u;return root(a)&&marvel_product_native_preload_owns_global_write(&a->preload,v);}
+ static bool fresh_settings(void*u,uint64_t id,uint64_t gen){NativeApp*a=u;return epoch(a,gen)&&marvel_product_initial_save_owns_fresh_settings(&a->initial,id,gen);}
+ static bool settings_id(void*u,uint64_t*out){NativeApp*a=u;return root(a)&&marvel_product_initial_save_read_settings(&a->initial,out);}
+ static bool owns_source_character(void*u,uint64_t id){NativeApp*a=u;return root(a)&&marvel_product_source_character_construct_owns(&a->singletons,id);}
+@@ -140,7 +149,7 @@
+ static bool later_player(void*u,const MarvelSourcePlayer*p){(void)u;(void)p;return false;}
+ static bool source_game_mode(void*u,unsigned*out){NativeApp*a=u;return root(a)&&marvel_product_source_game_info_mode(&a->singletons,out);}
+ static bool later_spawn(void*u,uint64_t s,uint64_t p,MarvelStage01EarlierSpawnView*v){(void)u;(void)s;(void)p;(void)v;return false;}
+-static bool later_template(void*u,uint64_t c,MarvelCookedBytes k,bool q,uint64_t*out){(void)u;(void)c;(void)k;(void)q;(void)out;return false;}
++static bool later_template(void*u,uint64_t c,MarvelCookedBytes k,bool q,uint64_t*out){NativeApp*a=u;return root(a)&&marvel_product_native_preload_resolve_template(&a->preload,c,k,q,out);}
+ static bool later_dlc(void*u,MarvelCookedBytes k,bool*out){(void)u;(void)k;(void)out;return false;}
+ static bool later_stage(void*u,const MarvelStageDataObject*r){(void)u;(void)r;return false;}
+ static bool later_anim_id(void*u,uint64_t*out){NativeApp*a=u;if(!root(a)||!out||!a->animation.singleton||!marvel_product_animation_message_owns(&a->animation))return false;*out=a->animation.singleton;return true;}
+@@ -165,17 +174,26 @@
+  marvel_product_process_ctor_visit(&a->process,s,b,out)&&marvel_product_frontend_disc_activate_global(&a->disc)&&
+  marvel_original_product_message_tails_bind_context_ctor(&a->tails,*out);}
+ static bool context_ctor_owns(void*u,MarvelProductCtorStep s,uint64_t id){NativeApp*a=u;return root(a)&&s==MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT&&marvel_product_process_ctor_owns(&a->process,s,id)&&a->disc.global_active&&a->tails.context_identity==id;}
+-static bool later_worker(void*u,uint64_t g){(void)u;(void)g;return false;}
++static bool later_worker(void*u,uint64_t g){NativeApp*a=u;return epoch(a,g)&&marvel_product_native_preload_owns_worker(&a->preload,g);}
+ #ifdef MARVEL_PRODUCT_DISC_LOAD_ROUTE_V2
+-static bool later_route(void*u,const MarvelProductContentContext*c,MarvelCookedBytes k,MarvelProductFrontendLoadRoute*out){NativeApp*a=u;return root(a)&&marvel_product_native_overlay_boot_load_route(&a->overlay_root,c,k,out);}
++static bool later_route(void*u,const MarvelProductContentContext*c,MarvelCookedBytes k,MarvelProductFrontendLoadRoute*out){NativeApp*a=u;
++ if(!root(a))return false;
++ if(marvel_product_native_preload_owns_worker(&a->preload,a->generation))return marvel_product_native_preload_read_route(&a->preload,c,k,out);
++ return marvel_product_native_overlay_boot_load_route(&a->overlay_root,c,k,out);
++}
+ #else
+ static bool later_route(void*u,const MarvelProductContentContext*c,MarvelCookedBytes k,bool*f,bool*p,bool*w){(void)u;(void)c;(void)k;(void)f;(void)p;(void)w;return false;}
+ #endif
+ static bool later_language_change(void*u,int i){(void)u;(void)i;return false;}
+ static bool later_japanese(void*u,bool v){(void)u;(void)v;return false;}
+ static bool later_lang_send(void*u){(void)u;return false;}
+-static bool later_native_load(void*u,const MarvelProductAnimatorSource*s,bool p){NativeApp*a=u;return root(a)&&marvel_product_native_overlay_boot_native_load(&a->overlay_root,s,p);}
+-static bool later_native_existing(void*u,const MarvelProductAnimatorSource*s,const MarvelRetainedAnimAsset*a){(void)u;(void)s;(void)a;return false;}
++static bool later_native_load(void*u,const MarvelProductAnimatorSource*s,bool p){NativeApp*a=u;
++ if(!root(a))return false;
++ if(marvel_product_native_preload_owns_worker(&a->preload,a->generation))return marvel_product_native_preload_owns_native_load(&a->preload,s,p);
++ return marvel_product_native_overlay_boot_native_load(&a->overlay_root,s,p);
++}
++static bool later_native_existing(void*u,const MarvelProductAnimatorSource*s,const MarvelRetainedAnimAsset*b){NativeApp*a=u;return root(a)&&marvel_product_native_preload_owns_existing(&a->preload,s,b);}
++static bool later_native_promotion(void*u,const MarvelProductAnimatorSource*s,const MarvelRetainedAnimAsset*a){(void)u;(void)s;(void)a;return false;}
+ static bool later_view_release(void*u,const MarvelProductContentContext*c,const MarvelFrontendAnimLease*l){NativeApp*a=u;return root(a)&&marvel_product_native_overlay_boot_view_release(&a->overlay_root,c,l);}
+ static bool later_context_retire(void*u,const MarvelProductContentContext*c,const MarvelRetainedAnimAsset*a){(void)u;(void)c;(void)a;return false;}
+ static bool later_frame(void*u,uint64_t f){(void)u;(void)f;return false;}
+@@ -200,11 +218,30 @@
+  a->core_ops=(MarvelProductNativeCoreSourceOps){a,global_epoch,later_network_channel,later_network_tick,later_network_login,later_network_packet};
+  return marvel_product_native_core_services_prepare(&a->core,&a->core_ops,g,&a->process,&a->platform,&a->initial,&a->input,&a->debug_epic,&a->early,&a->network,&a->messages);
+ }
++/* Actual original AppOwner.prepare_boot_after_constructor, not CIP
++ * diagnostic. The existing same ContextManager.Init source prefix,
++ * MenuContext-created PlayerManager/4 saves and selected AudioEvent
++ * source class are already live. The application will bind the same
++ * GlobalProvider and BootRuntime after this callback; no source bit is
++ * written by native preloader reservation. Additional genuine root
++ * MainFlow/Debug/Achievement preparation remains the caller's ownership. */
++static bool prepare_native_boot_after_context(void*u,const MarvelProductGlobalServices*g,
++    const MarvelStage01NativeBootRuntimeConfig*in,MarvelStage01NativeBootRuntimeConfig*out)
++{
++ NativeApp*a=u;
++ if(!root(a)||g!=&a->globals||!in||!out||!a->globals.initialize_context_prefix_complete||
++    !a->overlays.context_initialized||!a->dash.initialized||!a->dash.reset||
++    !a->data.players_constructed||!a->data.characters_loaded||a->data.character_count!=15||
++    !a->player_saves.initialized||a->player_saves.registered!=4||a->data.players.count||
++    a->data.players.last_join)return false;
++ return marvel_original_product_audio_app_root_resume_context_prefix(&a->audio_root,in,out)&&
++    marvel_product_native_preload_bindings_prepare(&a->preload,NULL,&a->process,&a->disc,&a->provider,&a->messages,&a->workers,&a->leaves,&a->network,&a->audio_app);
++}
+ static bool construct(NativeApp*a){
+- a->process_ops=(MarvelProductProcessCtorOps){a,process_epoch,global_load,initial_filter,source_exit,no_source_global_write};
++ a->process_ops=(MarvelProductProcessCtorOps){a,process_epoch,global_load,initial_filter,source_exit,source_global_write};
+  marvel_smoke_record[3]=1;
+  if(!marvel_product_process_ctor_prepare(&a->process,&a->process_ops,&a->globals,&a->boot,&a->content,a->generation,&a->serial))return false;
+- a->disc_ops=(MarvelProductFrontendDiscSourceOps){a,later_worker,later_route,later_language_change,later_japanese,later_lang_send,later_native_load,later_native_existing,later_view_release,later_context_retire,later_frame,later_native_existing,later_frame};
++ a->disc_ops=(MarvelProductFrontendDiscSourceOps){a,later_worker,later_route,later_language_change,later_japanese,later_lang_send,later_native_load,later_native_existing,later_view_release,later_context_retire,later_frame,later_native_promotion,later_frame};
+  marvel_smoke_record[3]=2;
+  if(!marvel_product_frontend_disc_prepare(&a->disc,&a->disc_ops,&a->process,&a->boot,&a->globals,&a->frontend,512))return false;
+  a->provider_ops=(MarvelProductGlobalProviderOps){.ctx=a,.owns_actual_application=epoch,.read_settings_identity=settings_id,.read_actual_animation_message_singleton=later_anim_id,.owns_actual_cursor_visit=later_cursor,.cursor_actual_messages=later_cursor_msg};
+@@ -222,7 +259,8 @@
+  marvel_smoke_record[3]=4;
+  if(!marvel_product_global_services_prepare(&a->globals,&a->provider.ops,&a->data,&a->data_ops,&a->content,&a->frontend,&a->workers.source,fonts,8,39u<<20,a->generation,a->storage,&a->serial))return false;
+  a->app_ops=(MarvelStage01ProductApplicationSourceOps){.ctx=a,.owns_actual_application=epoch,.actual_global_provider=&a->provider,.actual_type_registry=&a->types,.actual_message_system=&a->messages,
+- .actual_product_audio=&a->audio,.actual_boot_workers=&a->workers,.actual_preload_leaves=&a->leaves,.actual_audio_app=&a->audio_app,.prepare_global_source_bindings=bind_source};
++ .actual_product_audio=&a->audio,.actual_boot_workers=&a->workers,.actual_preload_leaves=&a->leaves,.actual_audio_app=&a->audio_app,.actual_multidash=&a->dash,
++ .prepare_global_source_bindings=bind_source,.prepare_boot_after_constructor=prepare_native_boot_after_context};
+  marvel_smoke_record[3]=7;
+  if(!marvel_stage01_product_application_construct_original(&a->app,&a->globals,&a->boot,&a->app_ops,&a->serial))return false;
+  marvel_smoke_record[3]=8;

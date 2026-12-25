@@ -77,5 +77,9 @@ bool marvel_product_native_overlay_boot_view_release(void*,const MarvelProductCo
 const AnimMarvelMessageOps *marvel_product_native_overlay_boot_empty_messages(void*,const MarvelNativeMenuControl*,const MarvelFrontendAnimLease*,const Animator*);
 bool marvel_product_native_overlay_boot_network_settings(void*,bool*,bool*,bool*,bool*,char*);
 bool marvel_product_native_overlay_boot_multidash(void*,MarvelProductMultiDashOwner*);
+bool marvel_product_native_overlay_boot_owns_empty_popup(void*,const MarvelProductBootOverlays*);
+bool marvel_product_native_overlay_boot_owns_empty_loading(void*,const MarvelProductBootOverlays*);
+bool marvel_product_native_overlay_boot_write_loading_visible(void*,MarvelProductBootOverlays*,bool);
+bool marvel_product_native_overlay_boot_tick_idle_dlc(void*,MarvelProductMenuContext*,float);
 bool marvel_product_native_overlay_boot_multidash_language(void*,MarvelProductMultiDashOwner*);
 #endif

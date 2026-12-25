@@ -316,3 +316,23 @@ bool marvel_product_native_overlay_boot_multidash_language(void*u,MarvelProductM
  MarvelProductNativeOverlayBoot*b=u;MarvelProductNativeOverlayMenu*r=b->row+DASH;if(!live(b)||d!=b->dash||!marvel_product_multidash_owns(d)||!b->source->owns_original_language_notice(b->source->ctx))return false;
  r->language_live=true;bool ok=marvel_product_menu_context_language_changed(&r->menu);r->language_live=false;return ok;
 }
+bool marvel_product_native_overlay_boot_owns_empty_popup(void*u,const MarvelProductBootOverlays*o){
+ MarvelProductNativeOverlayBoot*b=u;MarvelProductNativeOverlayMenu*r=b->row+MARVEL_BOOT_OVERLAY_POPUP;
+ return live(b)&&o==b->overlays&&o->context_initialized&&r->menu.context==o->rows[MARVEL_BOOT_OVERLAY_POPUP].context&&
+ marvel_product_menu_context_owns(&r->menu,true)&&b->popup_queue_count==0;
+}
+bool marvel_product_native_overlay_boot_owns_empty_loading(void*u,const MarvelProductBootOverlays*o){
+ MarvelProductNativeOverlayBoot*b=u;return live(b)&&o==b->overlays&&b->empty_loading_created&&!b->process->loading_animation.set&&
+ b->empty_loading_visible==o->loading_visible&&b->process->loading_animation.visible==o->loading_visible&&
+ b->empty_loading_position[0]==o->loading_x&&b->empty_loading_position[1]==o->loading_y;
+}
+bool marvel_product_native_overlay_boot_write_loading_visible(void*u,MarvelProductBootOverlays*o,bool visible){
+ MarvelProductNativeOverlayBoot*b=u;
+ if(!marvel_product_native_overlay_boot_owns_empty_loading(b,o)||!b->process->boot->manager.ticking)return false;
+ b->process->loading_animation.visible=b->empty_loading_visible=visible;o->loading_visible=visible;return true;
+}
+bool marvel_product_native_overlay_boot_tick_idle_dlc(void*u,MarvelProductMenuContext*m,float dt){
+ MarvelProductNativeOverlayBoot*b=u;MarvelProductNativeOverlayMenu*r=b->row+MARVEL_BOOT_OVERLAY_DLC;
+ if(!live(b)||m!=&r->menu||b->overlays->dlc_state!=0||!b->process->boot->manager.ticking)return false;
+ r->phase=TICK;bool ok=marvel_product_menu_context_tick_no_controller(m,dt);r->phase=NONE;return ok;
+}

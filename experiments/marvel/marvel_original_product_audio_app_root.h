@@ -35,6 +35,25 @@ bool marvel_original_product_audio_app_root_prepare(MarvelOriginalProductAudioAp
 bool marvel_original_product_audio_app_root_prepare_context_prefix(MarvelOriginalProductAudioAppRoot*,MarvelStage01ProductApplicationOwner*,MarvelProductParisTick*);
 bool marvel_original_product_audio_app_root_resume_context_prefix(MarvelOriginalProductAudioAppRoot*,
  const MarvelStage01NativeBootRuntimeConfig*,MarvelStage01NativeBootRuntimeConfig*);
+/* Actual current package only, from the same early prefix-created
+ * logical owner. This authenticates the current logo/video manifests
+ * through the original content loaders at each reached visit; no second
+ * owner or SDL endpoint is opened here. */
+bool marvel_original_product_audio_app_root_current_boot_config(MarvelOriginalProductAudioAppRoot*,MarvelStage01NativeBootRuntimeConfig*);
+/* Use during actual AppOwner.prepare_boot_after_constructor, before binding
+ * provider source/BootRuntime and after preparing the same MainFlow. Validates
+ * the source caller passed the identical current approved package. */
+bool marvel_original_product_audio_app_root_resume_current(MarvelOriginalProductAudioAppRoot*,
+ const MarvelProductGlobalServices*,const MarvelStage01NativeBootRuntimeConfig*,MarvelStage01NativeBootRuntimeConfig*);
+typedef struct MarvelOriginalProductAudioBootReceipt {
+    uint64_t source_class,manager,worker,worker_completion;
+    uint32_t published_source_events,outer_source_updates;
+    bool endpoint_ready,source_initialized,worker_finished,worker_source_complete,physical_endpoint,failed;
+} MarvelOriginalProductAudioBootReceipt;
+/* Snapshot actual source state from normal root only, never a source
+ * preload claim. Worker completion is read only after actual SDL worker
+ * publishes its terminal state. */
+bool marvel_original_product_audio_app_root_boot_receipt(MarvelOriginalProductAudioAppRoot*,MarvelOriginalProductAudioBootReceipt*);
 /* Exact root leaf adapters for parent context-owning callbacks. */
 bool marvel_original_product_audio_app_root_worker_init(void*,uint64_t*);
 bool marvel_original_product_audio_app_root_worker_owns(void*,uint64_t);

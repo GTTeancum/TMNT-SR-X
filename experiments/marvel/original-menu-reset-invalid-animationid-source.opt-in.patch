@@ -1,0 +1,54 @@
+--- a/experiments/marvel/marvel_stage01_native_frontend_presenter.h
++++ b/experiments/marvel/marvel_stage01_native_frontend_presenter.h
+@@ -55,5 +55,5 @@
+     bool ready,failed,ordered_source;
+     size_t source_controls_constructed;
+-    size_t source_controls_initialized;
++    size_t source_controls_initialized,source_invalid_start_ids;
+ } MarvelFrontendPresenter;
+ /* Normal product original GameMenu.Init per-control resource visits, then
+--- a/experiments/marvel/marvel_stage01_native_frontend_presenter.c
++++ b/experiments/marvel/marvel_stage01_native_frontend_presenter.c
+@@ -134,6 +134,15 @@
+         char name[128];if(!cstring(clip->value.text,name,sizeof name))return fail(p);
+         int index=animFind(c->animation.view,name);
+-        if(index<0||!animatorRequireMarvelClip(&c->animator,(unsigned)index))return fail(p);
+-        animatorSetAnim(&c->animator,index);
++        /* Original AnimatedObjectControl.Reset tests AnimationID.IsValid:
++         * TryGetAnimID exact source name table misses => false, does not
++         * call CurrentAnimationID. Keep actual Animator.Reset result. The
++         * original MultiplayerDash Dash StartAnim "Overlay" is absent
++         * from its original Panel set (Panelbgl/Panelbgr/Lobbypanel).
++         * This is an authored invalid source ID, not a substituted clip. */
++        if(index<0)++p->source_invalid_start_ids;
++        else{
++            if(!animatorRequireMarvelClip(&c->animator,(unsigned)index))return fail(p);
++            animatorSetAnim(&c->animator,index);
++        }
+     }
+     return !animatorMarvelMessageFault(&c->animator)||fail(p);
+--- a/experiments/marvel/marvel_product_menu_presenter_owner.h
++++ b/experiments/marvel/marvel_product_menu_presenter_owner.h
+@@ -32,5 +32,5 @@
+  MarvelFrontendPresenter presenter;
+  bool constructed[MARVEL_NATIVE_MENU_NODES],base[MARVEL_NATIVE_MENU_NODES],derived[MARVEL_NATIVE_MENU_NODES];
+- unsigned reset_visits[MARVEL_NATIVE_MENU_NODES];
++ unsigned reset_visits[MARVEL_NATIVE_MENU_NODES],reset_trace,reset_ordinal;
+  bool prepared,failed,ready;
+ } MarvelProductMenuPresenterOwner;
+--- a/experiments/marvel/marvel_product_menu_presenter_owner.c
++++ b/experiments/marvel/marvel_product_menu_presenter_owner.c
+@@ -51,7 +51,10 @@
+ bool marvel_product_menu_presenter_finish(MarvelProductMenuPresenterOwner*p){if(!live(p)||p->ready||!marvel_frontend_presenter_ordered_finish(&p->presenter))return fail(p);p->ready=true;return true;}
+ bool marvel_product_menu_presenter_reset_control(MarvelProductMenuPresenterOwner*p,const MarvelNativeMenuControl*n){
+- if(!live(p)||!p->ready||!owns_control(p,n)||p->reset_visits[n->ordinal]==UINT32_MAX||
+- !marvel_frontend_presenter_ordered_reset_control(&p->presenter,n)||!p->ops->reset_actual_subtype(p->ops->ctx,n))return fail(p);
+- ++p->reset_visits[n->ordinal];return true;
++ if(!p)return false;p->reset_trace=1;p->reset_ordinal=n?(unsigned)n->ordinal:UINT32_MAX;
++ if(!live(p)||!p->ready||!n)return fail(p);
++ p->reset_trace=2;if(!owns_control(p,n)||p->reset_visits[n->ordinal]==UINT32_MAX)return fail(p);
++ p->reset_trace=3;if(!marvel_frontend_presenter_ordered_reset_control(&p->presenter,n))return fail(p);
++ p->reset_trace=4;if(!p->ops->reset_actual_subtype(p->ops->ctx,n))return fail(p);
++ ++p->reset_visits[n->ordinal];p->reset_trace=5;return true;
+ }
+ bool marvel_product_menu_presenter_draw(MarvelProductMenuPresenterOwner*p,float x,float y){return live(p)&&p->ready&&marvel_frontend_presenter_draw(&p->presenter,x,y);}
