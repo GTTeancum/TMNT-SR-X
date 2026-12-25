@@ -103,6 +103,20 @@ bool marvel_stage01_product_application_initialize_renderer_prefix(MarvelStage01
        !marvel_product_global_services_commit_renderer_prefix(g,&o->boot->global))return fail(o);
     return true;
 }
+bool marvel_stage01_product_application_initialize_context_prefix(MarvelStage01ProductApplicationOwner*o)
+{
+    MarvelProductGlobalServices*g=o?o->globals:NULL;const MarvelStage01ProductApplicationSourceOps*h=o?o->source:NULL;
+    if(!o||!o->prepared||!o->constructor_complete||o->failed||o->boot_prepared||!g||!g->constructed||g->failed||
+       !h||!h->actual_global_provider||!h->owns_actual_application(h->ctx,o->generation)||!o->boot||o->boot->prepared||
+       !g->initialize_renderer_prefix_complete||g->initialize_context_prefix_complete||
+       !marvel_source_global_boot_renderer_prefix_owns(&o->boot->global)||
+       !h->actual_audio_app||!h->actual_audio_app->prepared||h->actual_audio_app->failed||h->actual_audio_app->app!=o||
+       h->actual_audio_app->globals!=g||h->actual_audio_app->audio!=h->actual_product_audio)return false;
+    if(!marvel_product_global_provider_bind_context_prefix(h->actual_global_provider)||
+       !marvel_source_global_boot_initialize_context_prefix(&o->boot->global)||
+       !marvel_product_global_services_commit_context_prefix(g,&o->boot->global))return fail(o);
+    return true;
+}
 bool marvel_stage01_product_application_prepare_native_boot(MarvelStage01ProductApplicationOwner*o,
     const MarvelStage01NativeBootRuntimeOps*boot,const MarvelStage01NativeBootRuntimeConfig*config)
 {
@@ -112,7 +126,8 @@ bool marvel_stage01_product_application_prepare_native_boot(MarvelStage01Product
        !boot_inputs(h,boot,config)||!h->owns_actual_application(h->ctx,o->generation)||
        !h->actual_global_provider->ctor_bound||h->actual_global_provider->source_bound||
        h->actual_global_provider->audio!=h->actual_product_audio||
-       h->actual_boot_workers->prepared||h->actual_preload_leaves->ready||h->actual_audio_app->prepared||
+       h->actual_boot_workers->prepared||h->actual_preload_leaves->ready||
+       (h->actual_audio_app->prepared!=g->initialize_context_prefix_complete)||
        (o->contexts&&o->contexts!=h->actual_main_flow->contexts))return false;
     o->contexts=h->actual_main_flow->contexts; /* same eventual ContextOwner storage, not prematurely attached */
     if(!h->prepare_boot_after_constructor(h->ctx,g,config,&o->boot_config)||

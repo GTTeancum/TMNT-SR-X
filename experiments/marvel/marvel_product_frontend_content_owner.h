@@ -139,9 +139,16 @@ typedef struct MarvelProductMenuTextureContent {
  MarvelProductContentContext context;
  MarvelNativeMenuTextureOwner textures;
  MarvelFrontendRawContentOwner raw;
- bool prepared,failed;
+ void *source_route_ctx;
+ bool (*owns_reached_global_raw)(void*,const MarvelProductContentContext*,MarvelCookedBytes);
+ bool prepared,failed,global_lifetime;
 } MarvelProductMenuTextureContent;
 bool marvel_product_menu_texture_prepare(MarvelProductMenuTextureContent*,MarvelProductFrontendContentOwner*,const MarvelProductContentContext*,MarvelCookedBytes,const uint8_t approved_sha[32]);
+/* Early original Popup/MultiDash/DLC has no CurrentContextInfo:
+ * default LoadContent selects actual Global manager. Use one retained
+ * global texture owner and never retire it as a local ContextInfo. */
+bool marvel_product_menu_texture_prepare_global(MarvelProductMenuTextureContent*,MarvelProductFrontendContentOwner*,const MarvelProductContentContext*,MarvelCookedBytes,const uint8_t[32],void*,bool(*)(void*,const MarvelProductContentContext*,MarvelCookedBytes));
+bool marvel_product_menu_texture_retire_global(MarvelProductMenuTextureContent*,uint64_t);
 bool marvel_product_menu_texture_load(MarvelProductMenuTextureContent*,MarvelCookedBytes,const MarvelNativeControllerTexture**);
 bool marvel_product_menu_texture_retire(MarvelProductMenuTextureContent*,uint64_t completed_frame);
 #endif

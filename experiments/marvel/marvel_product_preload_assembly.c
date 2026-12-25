@@ -53,6 +53,20 @@ static bool reached_attack_alloc(void*u,const MarvelAttackFXRuntime*r,MarvelCook
    ((SDL_ThreadID()==p->game_thread&&marvel_product_global_services_step_current(p->globals,MARVEL_GLOBAL_ATTACK_LIST))||
      role(p,MARVEL_PRELOAD_ATTACK_LIST)||role(p,MARVEL_PRELOAD_CHARACTER_MANAGER)||role(p,MARVEL_PRELOAD_GAME_INFO))));
 }
+static bool owns_fx_identity(void*u,const MarvelAttackFXRuntime*r,const MarvelStage01AttackFXPoolResource*res,const FX*x,bool disposed)
+{
+ MarvelProductPreloadAssembly*p=u;MarvelProductContextSnapshot s={0};bool disabled=false;
+ if(!pool_scope(p)||!r||r!=&p->ordinary||!res||!res->input||!x||
+    r->pools.count>=MARVEL_ATTACK_FX_ASSET_COUNT||!marvel_product_context_state_read(p->context,&s)||!s.use_global_content||
+    !marvel_product_collision_flags_read(&p->collision,&disabled)||!disabled)return false;
+ const MarvelStage01AttackFXPool*b=r->pools.pools+r->pools.count;
+ bool member=false;if(!b->bodies||b->allocated_count<1||b->allocated_count>16||res!=&b->resource||!b->persistent)return false;
+ for(int i=0;i<b->allocated_count;i++)if(x==b->bodies+i)member=true;
+ if(!member||!eq(k(b->key),res->input->actor_key)||
+    !reached_attack_alloc(p,r,res->input->actor_key,b->allocated_count,b->persistent)||
+    !marvel_attack_fx_assets_owns_resource(&r->assets,res))return false;
+ return disposed?(x->obj.initialized&&x->obj.disposed&&x->obj.pooled):!x->obj.initialized;
+}
 bool marvel_product_preload_assembly_owns_global_write(MarvelProductPreloadAssembly*p,bool value){
  (void)value;
  return live(p)&&(role(p,MARVEL_PRELOAD_CHARACTER_MANAGER)||pool_scope(p));
@@ -275,7 +289,8 @@ bool marvel_product_preload_assembly_prepare(MarvelProductPreloadAssembly*p,cons
     .attack_setup=setup_run,.owns_attack_setup=setup_owns,.prepare_character_setup=char_setup,.complete_character_setup=char_complete,.owns_character_setup_completion=char_owns};
  if(ok)ok=marvel_product_preload_leaves_prepare(l,&p->leaves_ops,&w->source,&p->global,&p->ordinary,&p->hits,&p->fallen,&p->characters.session.setup,s,&p->reflection,g->engine,g->game,g->generation);
  p->hit_guid=(MarvelSourceNewGuidOwner){.source_session=g->generation,.durable_serial=g->serial,.ctx=&p->characters,.guid_exists=marvel_product_character_worker_service_guid_peer};
- if(ok)ok=marvel_gameinfo_hit_owner_reserve(&p->hits,&l->plan,&p->global,&p->hit_guid,g->serial,g->frontend->master,p,owns_asset,admitted)&&
+ p->fx_identity=(MarvelAttackFXRuntimeIdentityOps){p,&p->hit_guid,owns_fx_identity};
+ if(ok)ok=marvel_attack_fx_runtime_bind_source_identity(&p->ordinary,&p->fx_identity)&&marvel_gameinfo_hit_owner_reserve(&p->hits,&l->plan,&p->global,&p->hit_guid,g->serial,g->frontend->master,p,owns_asset,admitted)&&
     marvel_product_boot_worker_owner_prepare(w,o->workers,g,l,c->manager,g->generation,g->serial);
  if(!ok)p->failed=true;return ok;
 }

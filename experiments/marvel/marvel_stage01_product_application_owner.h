@@ -81,6 +81,7 @@ bool marvel_stage01_product_application_initialize_renderer_prefix(MarvelStage01
 /* Actual normal Logo/Video/Main boot can prepare before later Story/Stage
  * source providers are ready. The actual same Main remains under the native
  * boot context owner until explicit genuine postboot binding. */
+bool marvel_stage01_product_application_initialize_context_prefix(MarvelStage01ProductApplicationOwner*);
 bool marvel_stage01_product_application_prepare_native_boot(MarvelStage01ProductApplicationOwner*,
     const MarvelStage01NativeBootRuntimeOps*,const MarvelStage01NativeBootRuntimeConfig*);
 bool marvel_stage01_product_application_bind_postboot_context(MarvelStage01ProductApplicationOwner*,MarvelNYNativeContextOwner*,MarvelNYStoryStartup*,

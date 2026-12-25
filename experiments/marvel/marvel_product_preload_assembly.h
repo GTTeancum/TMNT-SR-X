@@ -42,6 +42,7 @@ typedef struct MarvelProductPreloadAssembly {
  MarvelAttackFXRuntimeGlobalPools fx_pools;
  MarvelAttackFXImmutableSourceOps immutable;
  MarvelAttackFXReachedSourceLoader fx_loader;
+ MarvelAttackFXRuntimeIdentityOps fx_identity;
  MarvelProductAttackLoadOps attack_ops;
  MarvelProductPreloadLeavesOps leaves_ops;
  MarvelOriginalAttackSetupOps setup_ops;

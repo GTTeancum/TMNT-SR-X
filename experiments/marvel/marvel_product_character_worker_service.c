@@ -63,6 +63,8 @@ static bool own_ordinary_guid(MarvelProductCharacterWorkerService*s,const Marvel
        if(!x->source_bound||!x->input.allocation_generation||x->resource!=&p->resource||x->fx!=p->bodies+j||
           p->members[j]!=&x->fx->obj||x->input.source_descriptor!=p->resource.input||
           !same_guid(x->input.prefix.id,p->resource.input->prefix.id))return false;
+       if(a->identity_ops&&(!x->source_identity_ready||!x->source_allocation||x->source_allocation!=x->input.allocation_generation||
+          !x->disposed_time_recorded||!same_guid(x->authored_guid,x->input.prefix.id)||same_guid(x->constructor_guid,(MarvelCookedGuid){0})))return false;
        if(same_guid(x->input.prefix.id,id))*out=true;
     }
     *handled=true;
