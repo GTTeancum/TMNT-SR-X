@@ -21,7 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <SDL.h>
-volatile uint32_t marvel_smoke_record[220];
+volatile uint32_t marvel_smoke_record[228];
 enum { REC_MARV=0x4d415256,REC_BOOT=0x424f4f54,REC_LOAD=0x4c4f4144,REC_FAIL=0x4641494c };
 typedef struct NativeApp {
  uint64_t serial,generation,storage;
@@ -382,6 +382,10 @@ static void receipt(const NativeApp*a,bool ok){
  marvel_smoke_record[211]=a->overlay_root.row[3].menu.failed;marvel_smoke_record[212]=a->dash.failed;marvel_smoke_record[213]=a->dash.prepared;marvel_smoke_record[214]=a->overlay_root.row[3].active_control?a->overlay_root.row[3].active_control->ordinal+1:0;
  marvel_smoke_record[215]=a->overlay_root.row[3].presenter.presenter.source_controls_constructed;marvel_smoke_record[216]=a->overlay_root.row[3].presenter.presenter.source_controls_initialized;
  marvel_smoke_record[217]=a->disc.early_menu[3].source.size;marvel_smoke_record[218]=a->overlays.loading_state;marvel_smoke_record[219]=a->process.source_context_state.loading_state;
+ marvel_smoke_record[220]=a->overlay_root.row[3].presenter.reset_ordinal;marvel_smoke_record[221]=a->overlay_root.row[3].presenter.reset_trace;
+ marvel_smoke_record[222]=a->overlay_root.row[3].presenter.presenter.source_invalid_start_ids;marvel_smoke_record[223]=a->overlay_root.row[2].presenter.reset_ordinal;
+ marvel_smoke_record[224]=a->overlay_root.row[2].presenter.reset_trace;marvel_smoke_record[225]=a->boot.manager.loading_state;
+ marvel_smoke_record[226]=a->overlay_root.row[3].menu.state;marvel_smoke_record[227]=a->dash.state;
 
 
 }

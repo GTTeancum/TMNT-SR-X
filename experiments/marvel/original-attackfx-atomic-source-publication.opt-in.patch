@@ -1,0 +1,98 @@
+--- a/experiments/marvel/marvel_attack_fx_runtime.c
++++ b/experiments/marvel/marvel_attack_fx_runtime.c
+@@ -2,6 +2,7 @@
+ #include "marvel_source_sha256.h"
+ #include <string.h>
+ #include <stdio.h>
++#include <stdatomic.h>
+ 
+ static bool same(MarvelCookedBytes a,MarvelCookedBytes b){return a.data==b.data&&a.size==b.size;}
+ static bool hash(MarvelCookedBytes x,const uint8_t want[32]){
+@@ -359,6 +360,13 @@
+     !o->allocation_ops||!o->immutable_source)return false;
+  return marvel_native_attack_owner_publish_source(&o->attack,&o->attack_ops,o->source_generation);
+ }
++bool marvel_attack_fx_runtime_mark_singleton_published(MarvelAttackFXRuntime*o,uint64_t id,void*u,bool(*owns)(void*,const MarvelNativeAttackOwner*,uint64_t)){
++ if(!o||!o->prepared||o->failed||!o->global_pools||!o->allocation_ops||!o->immutable_source||!o->attack_catalog_attached||
++   !id||o->source_singleton_id||atomic_load_explicit(&o->source_singleton_published,memory_order_acquire)||
++   !owns||!marvel_native_attack_owner_published_live(&o->attack)||!owns(u,&o->attack,id))return false;
++ o->source_singleton_id=id;atomic_store_explicit(&o->source_singleton_published,true,memory_order_release);
++ return true;
++}
+ bool marvel_attack_fx_runtime_add_gameinfo_pool(MarvelAttackFXRuntime*o,MarvelCookedBytes k,int32_t n,bool persistent)
+ {
+  return o&&o->global_pools&&n==16&&persistent&&
+@@ -400,13 +408,17 @@
+     marvel_attack_fx_assets_register_source(&o->assets,key,actor,animator,o->source_generation)&&
+     marvel_attack_fx_assets_load_native(&o->assets,key);
+ }
++static bool still_live_unchecked(MarvelAttackFXRuntime*);
+ bool marvel_attack_fx_runtime_init(MarvelAttackFXRuntime*o){
+- if(!o||!o->prepared||o->failed||!o->attack_catalog_attached)return false;
++ if(!o||!o->prepared||o->failed||!o->attack_catalog_attached||
++   (o->reached_loader&&!atomic_load_explicit(&o->source_singleton_published,memory_order_acquire)))return false;
+  if(!o->reached_loader)for(size_t i=0;i<MARVEL_ATTACK_FX_EAGER_COUNT;i++)if(!o->assets.rows[i].native_live)return false;
+  if(!marvel_native_attack_owner_init(&o->attack,&o->attack_ops,o->source_generation))return false;
+- return o->attack.load_init_pool_visits==43&&marvel_attack_fx_runtime_still_live(o);
++ bool ok=o->attack.load_init_pool_visits==43&&still_live_unchecked(o);
++ if(ok&&o->reached_loader)atomic_store_explicit(&o->source_load_init_complete,true,memory_order_release);
++ return ok;
+ }
+-bool marvel_attack_fx_runtime_still_live(MarvelAttackFXRuntime*o){
++static bool still_live_unchecked(MarvelAttackFXRuntime*o){
+  if(!o||!o->prepared||!o->attack_catalog_attached)return false;
+  const MarvelAttackFXRuntimeGlobalPools*g=o->global_pools;
+  if(g&&!g->begin(g->ctx))return false;
+@@ -415,10 +427,15 @@
+  if(g&&!g->end(g->ctx))ok=false;
+  return ok;
+ }
++bool marvel_attack_fx_runtime_still_live(MarvelAttackFXRuntime*o){
++ if(!o||(o->reached_loader&&!atomic_load_explicit(&o->source_load_init_complete,memory_order_acquire)))return false;
++ return still_live_unchecked(o);
++}
+ const MarvelNativeAttackOwner*marvel_attack_fx_runtime_published_attack_owner(MarvelAttackFXRuntime*o){
+  /* Scoped legacy still_live remains separate. This is only the actual
+   * original published product owner after source allocation authority bound. */
+- if(!o||!o->prepared||!o->global_pools||!o->allocation_ops||!o->immutable_source)return NULL;
++ if(!o||!atomic_load_explicit(&o->source_singleton_published,memory_order_acquire)||
++   !o->source_singleton_id||!o->prepared||!o->global_pools||!o->allocation_ops||!o->immutable_source)return NULL;
+  const MarvelAttackFXRuntimeGlobalPools*g=o->global_pools;
+  if(!g->begin(g->ctx))return NULL;
+  bool ok=!o->failed&&o->attack_catalog_attached&&marvel_native_attack_owner_published_live(&o->attack);
+@@ -426,7 +443,8 @@
+  return ok?&o->attack:NULL;
+ }
+ bool marvel_attack_fx_runtime_qualify_reached_character_resource(MarvelAttackFXRuntime*o,MarvelCookedBytes k,const void*body,const MarvelOriginalCharacterResourceVisitOps*ops,MarvelStage01AttackFXPoolResource*out){
+- if(!o||!o->prepared||!o->reached_loader||!o->global_pools||!body||!out||!equal(k,"FX\\HealthRegen")||
++ if(!o||!atomic_load_explicit(&o->source_singleton_published,memory_order_acquire)||!o->source_singleton_id||
++   !o->prepared||!o->reached_loader||!o->global_pools||!body||!out||!equal(k,"FX\\HealthRegen")||
+     !ops||!ops->owns_reached_body_resource)return false;
+  const MarvelAttackFXRuntimeGlobalPools*g=o->global_pools;
+  /* Same actual original Hero AddPool outer scope remains held. This
+--- a/experiments/marvel/marvel_attack_fx_runtime.h
++++ b/experiments/marvel/marvel_attack_fx_runtime.h
+@@ -85,6 +85,11 @@
+     bool attack_catalog_attached;
+     size_t registered_count,add_visits,character_add_visits;
+     _Atomic bool failed;
++    /* Actual source AttackList singleton becomes visible only after source
++     * root publication. Separate original Load.Init readiness, neither
++     * implied by the other. */
++    uint64_t source_singleton_id;
++    _Atomic bool source_singleton_published,source_load_init_complete;
+     bool prepared;
+ };
+ /* Actual global session source/native owner: full ordered AttackList and
+@@ -109,6 +114,11 @@
+ /* Bind actual source operations BEFORE original singleton publication.
+  * Production caller may only publish after genuine source preparation. */
+ bool marvel_attack_fx_runtime_publish_attack_source(MarvelAttackFXRuntime *);
++/* Called at actual original source singleton publication, AFTER metadata
++ * bind, not at independent source pool preparation or before root identity.
++ * This release publication synchronizes source getters, never waits for
++ * full Load.Init or invents a singleton. */
++bool marvel_attack_fx_runtime_mark_singleton_published(MarvelAttackFXRuntime*,uint64_t,void*,bool(*)(void*,const MarvelNativeAttackOwner*,uint64_t));
+ bool marvel_attack_fx_runtime_add_gameinfo_pool(MarvelAttackFXRuntime *,MarvelCookedBytes,int32_t,bool);
+ bool marvel_attack_fx_runtime_owns_gameinfo_pool(MarvelAttackFXRuntime *,MarvelCookedBytes,int32_t,bool);
+ /* Optional genuine retained XISO/source ContentManager owner. Bind before

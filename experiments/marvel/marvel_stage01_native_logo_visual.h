@@ -17,9 +17,19 @@ typedef struct MarvelStage01NativeLogoVisualOps {
     bool (*read_actual_render_geometry)(void*,uint64_t,MarvelStage01NativeLogoGeometry*);
     bool (*owns_animated_retired)(void*,uint64_t);
 } MarvelStage01NativeLogoVisualOps;
+typedef struct MarvelStage01NativeLogoProductAnimOps {
+ void *ctx;
+ bool (*begin_load)(void*,uint64_t,const MarvelSourceLogoInfo*,unsigned source_ordinal);
+ bool (*end_load)(void*,uint64_t,const MarvelSourceLogoInfo*,unsigned source_ordinal,bool success);
+ bool (*acquire)(void*,MarvelCookedBytes,MarvelFrontendAnimLease*);
+ bool (*owns)(void*,MarvelCookedBytes,const MarvelFrontendAnimLease*);
+ bool (*prepare_clip)(void*,const MarvelFrontendAnimLease*,unsigned);
+ bool (*release)(void*,const MarvelFrontendAnimLease*);
+} MarvelStage01NativeLogoProductAnimOps;
 typedef struct MarvelStage01NativeLogoVisual {
     const MarvelStage01NativeLogoVisualOps *ops;
     MarvelFrontendRetainedAnimOwner *animations;
+    const MarvelStage01NativeLogoProductAnimOps *product;
     MarvelNativeLogoTextureOwner *static_texture;
     const MarvelControllerOriginalContent *static_source;
     const MarvelSourceLogoInfo *current;
@@ -33,6 +43,7 @@ typedef struct MarvelStage01NativeLogoVisual {
 bool marvel_stage01_native_logo_visual_prepare(MarvelStage01NativeLogoVisual *,
     const MarvelStage01NativeLogoVisualOps *,MarvelFrontendRetainedAnimOwner *,
     MarvelNativeLogoTextureOwner *,const MarvelControllerOriginalContent *,uint64_t, uint64_t *);
+bool marvel_stage01_native_logo_visual_prepare_product(MarvelStage01NativeLogoVisual*,const MarvelStage01NativeLogoVisualOps*,const MarvelStage01NativeLogoProductAnimOps*,MarvelNativeLogoTextureOwner*,const MarvelControllerOriginalContent*,uint64_t,uint64_t*);
 bool marvel_stage01_native_logo_visual_clear(MarvelStage01NativeLogoVisual *,uint64_t);
 bool marvel_stage01_native_logo_visual_load(MarvelStage01NativeLogoVisual *,uint64_t,const MarvelSourceLogoInfo*,int);
 bool marvel_stage01_native_logo_visual_tick(MarvelStage01NativeLogoVisual *,uint64_t,float);

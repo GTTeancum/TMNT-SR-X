@@ -21,6 +21,7 @@ typedef struct MarvelProductNativeBootSource {
     bool (*tick_cutscene_finished)(void*,uint64_t,bool*);
     bool (*reload_actual_asset_packs)(void*);
     bool (*set_received_game_sync)(void*,bool);
+    bool (*prepare_actual_logo_content)(void*,MarvelStage01NativeLogoContent*,uint64_t);
     bool (*finish_source_load)(void*,uint64_t,const MarvelBootContextRequest*);
     bool (*display_shader)(void*,uint64_t,bool);
     bool (*video_sampler)(void*,uint64_t,bool);

@@ -88,10 +88,37 @@ bool marvel_stage01_native_logo_content_prepare(MarvelStage01NativeLogoContent*c
     c->static_source=(MarvelControllerOriginalContent){c,raw_read,raw_owns};
     c->phase=4;c->prepared=true;return true;
 }
+bool marvel_stage01_native_logo_content_prepare_product(MarvelStage01NativeLogoContent*c,const char*am,const uint8_t ah[32],MarvelRetainedAnimOwner*master,const MarvelStage01NativeLogoProductAnimOps*a,MarvelNativeLogoTextureOwner*t,const MarvelControllerOriginalContent*source,void*u,bool(*retire)(void*,MarvelNativeLogoTextureOwner*,uint64_t),uint64_t generation){
+ if(!c||c->phase||c->prepared||c->failed||!generation||!master||!master->accepted_manifest||!a||!t||!t->prepared||!source||!retire||
+    t->generation!=generation||t->width!=964||t->height!=253)return false;
+ c->generation=generation;c->phase=1;MarvelCookedBytes v={0};
+ if(!manifest(am,ah,&v))return fail(c);
+ MarvelRetainedAnimOwner subset={0};bool ok=marvel_retained_anim_manifest_read(&subset,v);free((void*)v.data);
+ if(!ok||subset.count!=2){marvel_retained_anim_release_unloaded(&subset);return fail(c);}
+ /* Independent exact subset metadata agrees with the actual source master
+  * receipt, without another parsed ANM/sheet owner. */
+ for(size_t i=0;i<2&&ok;i++){
+  const MarvelRetainedAnimAsset*x=subset.assets+i,*y=NULL;
+  if(!same(key(x->source_key),key(marvel_source_original_logos[i].path))) {ok=false;break;}
+  for(size_t j=0;j<master->count;j++)if(same(key(x->source_key),key(master->assets[j].source_key))){if(y){ok=false;break;}y=master->assets+j;}
+  if(!ok||!y||strcmp(x->native_key,y->native_key)||memcmp(x->source_sha,y->source_sha,32)||memcmp(x->native_sha,y->native_sha,32)||
+    x->backing.blob_bytes!=y->backing.blob_bytes||x->variant_count!=y->variant_count||x->source_palette_rows!=y->source_palette_rows||x->sheet_count!=y->sheet_count){ok=false;break;}
+  for(size_t j=0;j<x->sheet_count;j++){
+   const MarvelRetainedAnimSheet*p=x->sheet+j,*q=y->sheet+j;
+   if(strcmp(p->key,q->key)||memcmp(p->file_sha,q->file_sha,32)||p->file_bytes!=q->file_bytes||
+      p->expected.width!=q->expected.width||p->expected.height!=q->expected.height||p->expected.format!=q->expected.format||p->expected.decoded_bytes!=q->expected.decoded_bytes){ok=false;break;}
+  }
+ }
+ if(!marvel_retained_anim_release_unloaded(&subset)||!ok)return fail(c);
+ c->product_animation=a;c->product_static=t;c->product_static_source=source;c->product_static_ctx=u;c->product_static_retire=retire;
+ c->phase=4;c->prepared=true;return true;
+}
 bool marvel_stage01_native_logo_content_bind(MarvelStage01NativeLogoContent*c,
     const MarvelStage01NativeLogoVisualOps*o,uint64_t id,uint64_t*serial){
     if(!c||!c->prepared||c->failed||c->phase!=4)return fail(c);
-    if(!marvel_stage01_native_logo_visual_prepare(&c->visual,o,&c->animations,&c->static_texture,&c->static_source,id,serial))return fail(c);
+    if(c->product_animation){
+       if(!marvel_stage01_native_logo_visual_prepare_product(&c->visual,o,c->product_animation,c->product_static,c->product_static_source,id,serial))return fail(c);
+    }else if(!marvel_stage01_native_logo_visual_prepare(&c->visual,o,&c->animations,&c->static_texture,&c->static_source,id,serial))return fail(c);
     c->phase=5;return true;
 }
 typedef struct Retirement {
@@ -105,6 +132,10 @@ bool marvel_stage01_native_logo_content_retire(MarvelStage01NativeLogoContent*c,
     void*a,uint64_t frame,bool(*owns)(void*,const MarvelStage01NativeLogoContent*,uint64_t)){
     if(!c||!c->prepared||c->failed||c->phase!=5||c->visual.prepared||c->visual.animated_owned||
        !frame||!owns||!owns(a,c,frame))return fail(c);
+    if(c->product_animation){
+       if(!c->product_static_retire||!c->product_static_retire(c->product_static_ctx,c->product_static,frame))return fail(c);
+       memset(c,0,sizeof *c);return true;
+    }
     Retirement r={c,a,frame,owns};
     if(c->static_texture.live){if(!marvel_native_logo_texture_retire(&c->static_texture,&r,frame,owns_static_retired))return fail(c);}
     else if(!marvel_native_logo_texture_release_unloaded(&c->static_texture))return fail(c);

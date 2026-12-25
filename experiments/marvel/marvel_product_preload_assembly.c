@@ -119,10 +119,11 @@ static bool attack_prepare(void*u,MarvelAttackFXRuntime*r){
  MarvelProductPreloadAssembly*p=u;return live(p)&&r==&p->ordinary&&r->reached_loader==&p->fx_loader&&r->immutable_source==&p->immutable&&r->attack_catalog_attached;
 }
 static bool attack_bind(void*u,MarvelAttackFXRuntime*r){MarvelProductPreloadAssembly*p=u;return attack_prepare(p,r)&&marvel_attack_fx_runtime_bind_immutable_source(r,&p->immutable)&&marvel_attack_fx_runtime_publish_attack_source(r);}
+static bool attack_singleton(void*u,const MarvelNativeAttackOwner*r,uint64_t id);
 static bool attack_publish(void*u,const MarvelNativeAttackOwner*r,uint64_t*out){
  MarvelProductPreloadAssembly*p=u;
  if(!live(p)||r!=&p->ordinary.attack||p->attack_id||!marvel_native_attack_owner_published_live(r)||!next(p,&p->attack_id))return false;
- *out=p->attack_id;return true;
+ *out=p->attack_id;return marvel_attack_fx_runtime_mark_singleton_published(&p->ordinary,p->attack_id,p,attack_singleton);
 }
 static bool attack_singleton(void*u,const MarvelNativeAttackOwner*r,uint64_t id){
  MarvelProductPreloadAssembly*p=u;return live(p)&&id&&id==p->attack_id&&r==&p->ordinary.attack&&marvel_native_attack_owner_published_live(r);

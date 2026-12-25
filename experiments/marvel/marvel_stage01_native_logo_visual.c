@@ -6,11 +6,11 @@ static MarvelCookedBytes key(const char*s){return (MarvelCookedBytes){(const uin
 static bool fail(MarvelStage01NativeLogoVisual*v){if(v)v->failed=true;return false;}
 static bool live(MarvelStage01NativeLogoVisual*v,uint64_t id){
     return v&&v->prepared&&!v->failed&&id&&v->context==id&&v->ops&&v->ops->owns_logo_context(v->ops->ctx,id)&&
-        v->animations&&v->animations->ready&&v->static_texture&&v->static_source&&v->serial;
+        (v->product||(v->animations&&v->animations->ready))&&v->static_texture&&v->static_source&&v->serial;
 }
 static bool owns_animation(MarvelStage01NativeLogoVisual*v){
     return v->animated_owned&&v->animation.view&&v->animation.view==v->animator.set&&
-        marvel_frontend_retained_anim_owns(v->animations,v->animation_key,&v->animation);
+        (v->product?v->product->owns(v->product->ctx,v->animation_key,&v->animation):marvel_frontend_retained_anim_owns(v->animations,v->animation_key,&v->animation));
 }
 bool marvel_stage01_native_logo_visual_prepare(MarvelStage01NativeLogoVisual*v,
     const MarvelStage01NativeLogoVisualOps*o,MarvelFrontendRetainedAnimOwner*a,
@@ -20,20 +20,37 @@ bool marvel_stage01_native_logo_visual_prepare(MarvelStage01NativeLogoVisual*v,
     *v=(MarvelStage01NativeLogoVisual){.ops=o,.animations=a,.static_texture=t,.static_source=source,.context=id,.serial=serial,.prepared=true};
     return true;
 }
+bool marvel_stage01_native_logo_visual_prepare_product(MarvelStage01NativeLogoVisual*v,const MarvelStage01NativeLogoVisualOps*o,const MarvelStage01NativeLogoProductAnimOps*a,MarvelNativeLogoTextureOwner*t,const MarvelControllerOriginalContent*source,uint64_t id,uint64_t*serial){
+ if(!v||v->prepared||v->failed||!o||!o->owns_logo_context||!o->owns_texture_update||!o->read_actual_render_geometry||!o->owns_animated_retired||
+   !a||!a->begin_load||!a->end_load||!a->acquire||!a->owns||!a->prepare_clip||!a->release||!t||!t->prepared||!source||!id||!serial||!o->owns_logo_context(o->ctx,id))return fail(v);
+ *v=(MarvelStage01NativeLogoVisual){.ops=o,.product=a,.static_texture=t,.static_source=source,.context=id,.serial=serial,.prepared=true};return true;
+}
+static bool acquire(MarvelStage01NativeLogoVisual*v,MarvelCookedBytes k,MarvelFrontendAnimLease*out){
+ return v->product?v->product->acquire(v->product->ctx,k,out):marvel_frontend_retained_anim_acquire(v->animations,k,(MarvelCookedBytes){0},0,out);
+}
+static bool owns(MarvelStage01NativeLogoVisual*v,MarvelCookedBytes k,const MarvelFrontendAnimLease*l){
+ return v->product?v->product->owns(v->product->ctx,k,l):marvel_frontend_retained_anim_owns(v->animations,k,l);
+}
+static bool release(MarvelStage01NativeLogoVisual*v,const MarvelFrontendAnimLease*l){
+ return v->product?v->product->release(v->product->ctx,l):marvel_frontend_retained_anim_release(v->animations,l);
+}
+static bool prepare_clip(MarvelStage01NativeLogoVisual*v,const MarvelFrontendAnimLease*l,unsigned clip){
+ return v->product?v->product->prepare_clip(v->product->ctx,l,clip):marvel_frontend_retained_anim_prepare_clip(v->animations,l,clip);
+}
 bool marvel_stage01_native_logo_visual_clear(MarvelStage01NativeLogoVisual*v,uint64_t id){
     if(!live(v,id)||v->loads>=3)return fail(v);
     /* Original LoadNextLogo first clears current Texture2D pointer.
      * Retain previous native Animator until reached animation data replace. */
     v->static_visible=false;return true;
 }
-bool marvel_stage01_native_logo_visual_load(MarvelStage01NativeLogoVisual*v,uint64_t id,const MarvelSourceLogoInfo*l,int animation){
+static bool load_inner(MarvelStage01NativeLogoVisual*v,uint64_t id,const MarvelSourceLogoInfo*l,int animation){
     if(!live(v,id)||v->loads>=3||l!=marvel_source_original_logos+v->loads||
        !v->ops->owns_texture_update(v->ops->ctx,id)||v->static_visible)return fail(v);
     if(l->animated){
         if(animation!=0||l->hd)return fail(v);
         MarvelCookedBytes k=key(l->path);MarvelFrontendAnimLease next={0};
-        if(!marvel_frontend_retained_anim_acquire(v->animations,k,(MarvelCookedBytes){0},0,&next)||
-           !marvel_frontend_retained_anim_owns(v->animations,k,&next)||!next.view||!next.view->hdr||next.view->hdr->animCount!=1||
+        if(!acquire(v,k,&next)||
+           !owns(v,k,&next)||!next.view||!next.view->hdr||next.view->hdr->animCount!=1||
            next.view->hdr->msgCount||next.texture_variant||next.palette)return fail(v);
         /* Original source SetAnimationSetPath temporarily disables audio
          * during SetAnimationData; actual both original logo Animators
@@ -43,7 +60,7 @@ bool marvel_stage01_native_logo_visual_load(MarvelStage01NativeLogoVisual*v,uint
             if(!owns_animation(v))return fail(v);
             MarvelFrontendAnimLease old=v->animation;bool audio=v->animator.audioOff;
             v->animator.audioOff=true;animatorSetData(&v->animator,next.view);v->animator.audioOff=audio;
-            if(!marvel_frontend_retained_anim_release(v->animations,&old))return fail(v);
+            if(!release(v,&old))return fail(v);
         }else animatorInit(&v->animator,next.view);
         v->animation=next;v->animation_key=k;v->animated_owned=true;
         animatorSetAnim(&v->animator,0);
@@ -57,6 +74,14 @@ bool marvel_stage01_native_logo_visual_load(MarvelStage01NativeLogoVisual*v,uint
         v->animator.visible=false;v->static_visible=true;
     }
     v->current=l;++v->loads;return true;
+}
+bool marvel_stage01_native_logo_visual_load(MarvelStage01NativeLogoVisual*v,uint64_t id,const MarvelSourceLogoInfo*l,int animation){
+ if(!live(v,id)||v->loads>=3||l!=marvel_source_original_logos+v->loads||!v->ops->owns_texture_update(v->ops->ctx,id)||v->static_visible)return fail(v);
+ unsigned ordinal=v->loads;
+ if(v->product&&!v->product->begin_load(v->product->ctx,id,l,ordinal))return fail(v);
+ bool ok=load_inner(v,id,l,animation);
+ if(v->product&&!v->product->end_load(v->product->ctx,id,l,ordinal,ok))ok=false;
+ return ok||fail(v);
 }
 bool marvel_stage01_native_logo_visual_tick(MarvelStage01NativeLogoVisual*v,uint64_t id,float dt){
     if(!live(v,id)||!v->current||!isfinite(dt)||dt<0||!owns_animation(v))return fail(v);
@@ -72,7 +97,7 @@ bool marvel_stage01_native_logo_visual_draw(MarvelStage01NativeLogoVisual*v,uint
     const MarvelSourceLogoInfo*l=v->current;
     if(v->animator.visible){
         if(!l->animated||v->static_visible||!owns_animation(v)||v->animator.anim!=0||
-           !marvel_frontend_retained_anim_prepare_clip(v->animations,&v->animation,0))return fail(v);
+           !prepare_clip(v,&v->animation,0))return fail(v);
         animDrawFrameColored(v->animation.view,v->animation.texture_variant,animatorFrame(&v->animator),
             l->position[0],l->position[1],0,false,-1,0xffffffffu);
     }else if(v->static_visible){
@@ -91,7 +116,7 @@ bool marvel_stage01_native_logo_visual_draw(MarvelStage01NativeLogoVisual*v,uint
 }
 bool marvel_stage01_native_logo_visual_retire(MarvelStage01NativeLogoVisual*v,uint64_t id){
     if(!live(v,id)||!v->ops->owns_animated_retired(v->ops->ctx,id))return fail(v);
-    if(v->animated_owned&&(!owns_animation(v)||!marvel_frontend_retained_anim_release(v->animations,&v->animation)))return fail(v);
+    if(v->animated_owned&&(!owns_animation(v)||!release(v,&v->animation)))return fail(v);
     /* Static loaded global source texture owner remains for independent
      * actual completed-frame source context-retirement callback; do not
      * unload an actual shared ContentManager resource behind its owner. */

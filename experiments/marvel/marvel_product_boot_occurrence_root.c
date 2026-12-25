@@ -1,0 +1,149 @@
+#include "marvel_product_boot_occurrence_root.h"
+#include <string.h>
+static bool root(const MarvelProductBootOccurrenceRoot*r)
+{
+ if(!r||!r->prepared||!r->app||!r->app->constructor_complete||r->app->failed||!r->app->source||
+    !r->app->globals||r->app->globals->failed||!r->app->globals->constructed||
+    !r->owns_actual_root(r->actual_root,r->app)||r->process->globals!=r->app->globals||r->process->boot!=r->app->boot||
+    r->disc->globals!=r->app->globals||r->disc->process!=r->process||r->disc->boot!=r->app->boot||
+    r->app->source->actual_boot_workers!=r->workers||r->app->source->actual_audio_app!=r->audio->audio_app)return false;
+ return true;
+}
+static bool step(const MarvelProductBootOccurrenceRoot*r,MarvelSourceGlobalBootStep v)
+{return root(r)&&marvel_product_global_services_step_current(r->app->globals,v);}
+static bool path(MarvelCookedBytes k,const char*s)
+{
+ if(!k.data||!s||k.size!=strlen(s))return false;
+ for(size_t i=0;i<k.size;++i){char a=(char)k.data[i],b=s[i];if(a=='\\')a='/';if(b=='\\')b='/';if(a!=b)return false;}return true;
+}
+static bool path_same(MarvelCookedBytes a,MarvelCookedBytes b)
+{
+ if(!a.data||!b.data||a.size!=b.size)return false;
+ for(size_t i=0;i<a.size;++i){uint8_t x=a.data[i],y=b.data[i];if(x=='\\')x='/';if(y=='\\')y='/';if(x!=y)return false;}return true;
+}
+static bool global_context(const MarvelProductBootOccurrenceRoot*r,const MarvelProductContentContext*c)
+{
+ MarvelProductContextSnapshot s={0};
+ return root(r)&&c&&c->global&&!c->context&&c->manager==r->disc->global_manager&&
+    marvel_product_context_state_read(&r->process->source_context_state,&s)&&!s.context&&
+    s.manager==r->process->context&&s.generation==r->app->generation;
+}
+bool marvel_product_boot_occurrence_network_channel(void*u,uint64_t id,unsigned value)
+{MarvelProductBootOccurrenceRoot*r=u;return root(r)&&marvel_product_boot_context_tail_owns_network_channel(r->tail,id,value);}
+bool marvel_product_boot_occurrence_network_packet(void*u,uint64_t id,uint64_t v,unsigned p,const void*d,bool rel,const void*recipient)
+{MarvelProductBootOccurrenceRoot*r=u;return root(r)&&marvel_product_boot_context_tail_owns_resetready_packet(r->tail,id,v,p,d,rel,recipient);}
+bool marvel_product_boot_occurrence_network_tick(void*u,uint64_t id,uint64_t v,float dt)
+{
+ MarvelProductBootOccurrenceRoot*r=u;
+ return root(r)&&r->app->boot_prepared&&r->outer->prepared&&r->outer->app==r->app&&
+    r->app->globals->local&&r->app->globals->local->network->manager==id&&v==r->outer->outer&&
+    marvel_product_paris_tick_owns_source_visit(r->outer->paris,MARVEL_PARIS_NETWORK_TICK,v,0,dt);
+}
+bool marvel_product_boot_occurrence_player_getter(void*u)
+{MarvelProductBootOccurrenceRoot*r=u;return root(r)&&marvel_product_boot_context_tail_owns_player_getter(r->tail);}
+bool marvel_product_boot_occurrence_global_worker(void*u,uint64_t generation)
+{
+ MarvelProductBootOccurrenceRoot*r=u;
+ if(!root(r)||!r->workers->prepared||r->workers->globals!=r->app->globals||generation!=r->app->generation)return false;
+ for(unsigned i=0;i<MARVEL_PRELOAD_ROLE_COUNT;++i)
+    if(marvel_product_boot_worker_owner_current_role(r->workers,(MarvelOriginalPreloadRole)i))return true;
+ return false;
+}
+bool marvel_product_boot_occurrence_character_getter(void*u)
+{
+ MarvelProductBootOccurrenceRoot*r=u;
+ /* Source original main CharacterManager GetSingleton at StartInit and
+    genuine custom preload/Audio source worker accessing same catalog. */
+ return step(r,MARVEL_GLOBAL_CHARACTER_MANAGER)||(root(r)&&
+    (marvel_product_boot_worker_owner_current_role(r->workers,MARVEL_PRELOAD_CHARACTER_MANAGER)||
+     marvel_product_boot_worker_owner_current_role(r->workers,MARVEL_PRELOAD_AUDIO)));
+}
+bool marvel_product_boot_occurrence_gameinfo_getter(void*u)
+{
+ MarvelProductBootOccurrenceRoot*r=u;
+ if(step(r,MARVEL_GLOBAL_GAMEINFO_INIT))return true;
+ return root(r)&&r->app->globals->source_singletons&&r->app->globals->source_singletons->game_info_initialized&&
+    (marvel_product_boot_worker_owner_current_role(r->workers,MARVEL_PRELOAD_GAME_INFO)||
+     (r->outer->outer_live&&marvel_product_paris_tick_owns_source_visit(r->outer->paris,MARVEL_PARIS_GAMEINFO_TICK,r->outer->outer,0,r->outer->paris->source_dt)));
+}
+bool marvel_product_boot_occurrence_cursor(void*u,uint64_t id,MarvelCookedBytes k)
+{
+ MarvelProductBootOccurrenceRoot*r=u;MarvelCookedBytes typed={0},field={0};
+ return step(r,MARVEL_GLOBAL_CURSOR)&&id==r->app->source->actual_global_provider->platform->renderer&&
+    marvel_cooked_boot_engine_cursor(r->app->globals->engine,&typed,&field)&&field.data&&path_same(k,typed);
+}
+static bool cursor_key(const MarvelProductBootOccurrenceRoot*r,MarvelCookedBytes k)
+{
+ MarvelCookedBytes typed={0},field={0};
+ return step(r,MARVEL_GLOBAL_CURSOR)&&marvel_cooked_boot_engine_cursor(r->app->globals->engine,&typed,&field)&&field.data&&path_same(k,typed);
+}
+bool marvel_product_boot_occurrence_global_load(void*u,uint64_t gen,MarvelCookedBytes k)
+{
+ MarvelProductBootOccurrenceRoot*r=u;
+ if(!root(r)||gen!=r->app->generation||!k.data)return false;
+ if(cursor_key(r,k))return true;
+ if(step(r,MARVEL_GLOBAL_STAGE_LIST)&&path(k,"Stages/StageData"))return true;
+ if(step(r,MARVEL_GLOBAL_ATTACK_LIST)&&path(k,"Attacks/Attacks"))return true;
+ if(step(r,MARVEL_GLOBAL_SPAWN_SEQUENCE_LIST)&&path(k,"SpawnSequences/SpawnSequences"))return true;
+ if(step(r,MARVEL_GLOBAL_LOC_INIT)){
+    for(size_t i=0;i<MARVEL_ORIGINAL_LANGUAGE_COUNT;++i)if(path(k,marvel_original_loc_languages[i].source_key))return true;
+ }
+ if(step(r,MARVEL_GLOBAL_FONTS)&&r->disc->font_pending.key[0]&&path(k,r->disc->font_pending.key))return true;
+ if(marvel_product_boot_worker_owner_current_role(r->workers,MARVEL_PRELOAD_AUDIO)&&path(k,"Audio/SoundsSettings"))return true;
+ /* Other original asset/pool/character-worker loads require exact
+    separate typed source owner; no key-prefix or arbitrary file access. */
+ return false;
+}
+bool marvel_product_boot_occurrence_cursor_route(void*u,const MarvelProductContentContext*c,MarvelCookedBytes k,MarvelProductFrontendLoadRoute*out)
+{
+ MarvelProductBootOccurrenceRoot*r=u;MarvelProductContextSnapshot s={0};
+ if(!out||!cursor_key(r,k)||!global_context(r,c)||!marvel_product_context_state_read(&r->process->source_context_state,&s)||
+    !r->app->globals->source_singletons||!r->app->globals->source_singletons->preloaded_names_initialized)return false;
+ /* Original Renderer.SetCursorPath -> Animator.LoadAnimationData(false)
+    -> source no-current global route, actual UseGlobal separate. */
+ *out=(MarvelProductFrontendLoadRoute){.force_global=s.use_global_content,.use_global=s.use_global_content,
+   .uses_default_overload=true,.preloaded_names_present=true};
+ return true;
+}
+bool marvel_product_boot_occurrence_cursor_native(void*u,const MarvelProductAnimatorSource*s,bool paged)
+{
+ MarvelProductBootOccurrenceRoot*r=u;
+ return s&&cursor_key(r,s->key)&&global_context(r,&s->owner)&&s->source_generation==r->app->generation&&
+    marvel_stage01_product_global_content_owns(r->process->content,s->key,s->decoded,s->source_generation)&&
+    paged; /* actual frontend paged master/source view */
+}
+bool marvel_product_boot_occurrence_cursor_existing(void*u,const MarvelProductAnimatorSource*s,const MarvelRetainedAnimAsset*a)
+{
+ MarvelProductBootOccurrenceRoot*r=u;
+ return s&&a&&cursor_key(r,s->key)&&global_context(r,&s->owner)&&s->source_generation==r->app->generation&&
+    a->live&&a->source_generation==s->source_generation&&a->source_data.data==s->decoded.data&&a->source_data.size==s->decoded.size&&
+    path(s->key,a->source_key)&&marvel_stage01_product_global_content_owns(r->process->content,s->key,s->decoded,s->source_generation);
+}
+static bool source_anim(const MarvelProductBootOccurrenceRoot*r,const Animator*a)
+{
+ if(!root(r)||!a)return false;
+ const MarvelProductGlobalProvider*p=r->app->source->actual_global_provider;
+ return p&&a==&p->cursor&&a->set&&a->set==p->cursor_lease.view&&
+    marvel_product_frontend_anim_owns(r->app->globals->frontend,p->cursor_key,&p->cursor_lease)&&
+    (step(r,MARVEL_GLOBAL_CURSOR)||p->cursor_ready);
+}
+static bool gate(void*u,const Animator*a,bool*out)
+{
+ MarvelProductBootOccurrenceRoot*r=u;
+ if(!out||!source_anim(r,a))return false;
+ /* Actual Animator2d ctor #16808 offsets34..36 EnableAnimationMessages=true;
+    native fireEvents checks its separate reset suppression before gate. */
+ *out=true;return true;
+}
+static bool can(void*u,const Animator*a,const AnimSet*s,uint32_t kind,int32_t type,const char*data)
+{(void)u;(void)a;(void)s;(void)kind;(void)type;(void)data;return false; /* no source cursor message owner for unverified authored events */}
+const AnimMarvelMessageOps*marvel_product_boot_occurrence_cursor_messages(void*u,const Animator*a)
+{MarvelProductBootOccurrenceRoot*r=u;return source_anim(r,a)?&r->cursor_messages:NULL;}
+bool marvel_product_boot_occurrence_root_prepare(MarvelProductBootOccurrenceRoot*r,MarvelStage01ProductApplicationOwner*a,
+ MarvelProductProcessCtor*p,MarvelProductBootContextTailOwner*t,MarvelProductFrontendDiscProvider*d,MarvelProductNativeOuterFrame*f,
+ MarvelProductBootWorkerOwner*w,MarvelOriginalProductAudioAppRoot*audio,void*ctx,bool(*owns)(void*,const MarvelStage01ProductApplicationOwner*))
+{
+ if(!r||r->prepared||!a||!p||!t||!d||!f||!w||!audio||!ctx||!owns)return false;
+ *r=(MarvelProductBootOccurrenceRoot){.app=a,.process=p,.tail=t,.disc=d,.outer=f,.workers=w,.audio=audio,.actual_root=ctx,.owns_actual_root=owns,.prepared=true};
+ r->cursor_messages=(AnimMarvelMessageOps){.ctx=r,.gate=gate,.canDeliver=can};return root(r);
+}

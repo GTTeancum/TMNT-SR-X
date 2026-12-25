@@ -21,6 +21,7 @@ typedef struct MarvelProductBootContextTailOps {
     /* Actual UpdatePlayers visit and source no-party/no pending sync
        before consuming the source ReadyUp in original PlayerManager.Tick. */
     bool (*owns_actual_empty_player_tick)(void*,const MarvelSourcePlayerManager*,uint64_t outer,uint64_t fixed,float);
+    bool (*prepare_actual_logo_content)(void*,MarvelStage01NativeLogoContent*,uint64_t);
     bool (*owns_actual_load_tail)(void*,const MarvelBootContextRequest*,uint64_t);
 } MarvelProductBootContextTailOps;
 typedef struct MarvelProductBootContextTailOwner {

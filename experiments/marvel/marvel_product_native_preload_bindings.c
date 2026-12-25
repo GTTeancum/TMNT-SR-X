@@ -97,11 +97,14 @@ bool marvel_product_native_preload_read_route(void*u,const MarvelProductContentC
  MarvelProductSourceSingletons*ss=p->provider->singletons;uint64_t names=0;
  if(!ss||!ss->preloaded_names_initialized||ss->preloaded_names_count||!marvel_product_source_preloaded_names_owns(ss,&names)||!names)return false;
  /* Original actual source default LoadContent overload reads the live
-  * shared flag. Names dictionary actually constructed and empty. Exact
-  * original _globalLoadingThread role is LoadGlobalContent, not all
-  * custom IPreloadable workers. No artificial ForceGlobal on a false flag. */
+  * shared flag. Names dictionary actually constructed and empty.
+  * Exact original release field ContextManager._globalLoadingThread
+  * (FieldDef 0x2af9) has CLR-null constructor state and its only actual
+  * IL store is ldnull/stfld at LoadGlobalContent #20054 0175-0177.
+  * No worker is that nonexistent source thread reference. Never infer
+  * this flag merely from current native standard global worker role. */
  *out=(MarvelProductFrontendLoadRoute){.force_global=s.use_global_content,.use_global=s.use_global_content,.uses_default_overload=true,
-   .preloaded_names_present=true,.is_actual_global_loading_thread=role(p,MARVEL_PRELOAD_GLOBAL_CONTENT)};
+   .preloaded_names_present=true,.is_actual_global_loading_thread=false};
  return true;
 }
 static bool own_anim_source(MarvelProductNativePreloadBindings*p,const MarvelProductAnimatorSource*s){
@@ -243,4 +246,15 @@ bool marvel_product_native_preload_bindings_prepare(MarvelProductNativePreloadBi
    fault(p,"actual normal source preloader reservation");return false;
  }
  return true;
+}
+
+bool marvel_product_native_preload_attach_players(void*u,const MarvelProductGlobalServices*g)
+{
+ MarvelProductNativePreloadBindings*p=u;unsigned bits=0;
+ if(!live(p)||g!=p->process->globals||SDL_ThreadID()!=p->process->thread||!p->provider->source_bound||
+    !p->process->boot->global.initialized||!p->process->boot->global.receipts[MARVEL_GLOBAL_LOAD_ALL_SAVES]||
+    !p->assembly.characters.runtime.completed||!p->assembly.characters.session.finished||
+    p->assembly.characters.session.player_manager_attached||!g->data->players_ready||
+    !marvel_source_preload_read(&p->assembly.workers->source,&bits)||bits!=63)return false;
+ return marvel_product_character_worker_service_attach_players(&p->assembly.characters);
 }

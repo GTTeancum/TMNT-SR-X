@@ -57,4 +57,5 @@ bool marvel_product_native_preload_read_route(void*,const MarvelProductContentCo
 bool marvel_product_native_preload_owns_native_load(void*,const MarvelProductAnimatorSource*,bool paged);
 bool marvel_product_native_preload_owns_existing(void*,const MarvelProductAnimatorSource*,const MarvelRetainedAnimAsset*);
 bool marvel_product_native_preload_resolve_template(void*,uint64_t,MarvelCookedBytes,bool beyond,uint64_t*);
+bool marvel_product_native_preload_attach_players(void*,const MarvelProductGlobalServices*);
 #endif
