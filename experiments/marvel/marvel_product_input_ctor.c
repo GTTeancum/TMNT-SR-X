@@ -1,6 +1,9 @@
 #include "marvel_product_input_ctor.h"
 #include <SDL.h>
 #include <string.h>
+#ifdef TMNX_MARVEL_PRODUCT_BOOT_INPUT_CTOR
+#include "tmnx-original-process.h"
+#endif
 static bool live(const MarvelProductInputCtor*p){return p&&p->prepared&&!p->failed&&p->ops&&p->globals&&p->globals->prepared&&!p->globals->failed&&p->main_thread;}
 static bool fail(MarvelProductInputCtor*p){if(p)p->failed=true;return false;}
 static bool next(MarvelProductInputCtor*p,uint64_t*out){if(!marvel_product_global_services_identity_begin(p->globals))return false;bool ok=*p->globals->serial<UINT64_MAX;if(ok)*out=++*p->globals->serial;return marvel_product_global_services_identity_end(p->globals)&&ok;}
@@ -39,6 +42,9 @@ bool marvel_product_input_ctor_visit(void*u,MarvelProductCtorStep v,MarvelCooked
     * Snapshot the real latest source scan, no event synthesis. */
    unsigned slots=0;bool xid=false;
    if(p->input_constructed||b.data||b.size||!source(p)||!tmnxOriginalPadTopology(&slots,&xid)||slots!=4||!xid)return fail(p);
+   #ifdef TMNX_MARVEL_PRODUCT_BOOT_INPUT_CTOR
+   if(!tmnxOriginalPreRendererInputScan())return fail(p);
+#endif
    for(unsigned i=0;i<4;++i){if(!tmnxOriginalPadRead(i,p->initial_pad+i)||!p->initial_pad[i].scan_epoch||
        (i&&p->initial_pad[i].scan_epoch!=p->source_scan))return fail(p);p->source_scan=p->initial_pad[i].scan_epoch;}
    if(!next(p,&p->input_manager))return fail(p);p->game_active=true;p->japanese=false;p->input_constructed=true;*out=p->input_manager;break;}
