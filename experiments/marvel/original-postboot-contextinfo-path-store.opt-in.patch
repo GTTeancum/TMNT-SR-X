@@ -1,0 +1,50 @@
+--- a/experiments/marvel/marvel_product_context_state.h
++++ b/experiments/marvel/marvel_product_context_state.h
+@@ -67,7 +67,8 @@
+ /* Actual source ContextInfo is appended BEFORE ContentManager/Context ctor.
+  * The actual Context field is null until original ctor returns; clear again
+  * after actual Uninit+Dispose, before original Content.Unload/Dispose. */
+-bool marvel_product_context_state_postboot_add_info(MarvelProductContextState*,uint64_t id,uint64_t ticket,uint64_t worker,unsigned kind,MarvelCookedBytes actual_path);
++bool marvel_product_context_state_postboot_add_info(MarvelProductContextState*,uint64_t id,uint64_t ticket,uint64_t worker,unsigned kind);
++bool marvel_product_context_state_postboot_set_path(MarvelProductContextState*,uint64_t id,uint64_t worker,MarvelCookedBytes actual_path);
+ bool marvel_product_context_state_postboot_set_object(MarvelProductContextState*,uint64_t id,uint64_t worker,const void* actual_object);
+ bool marvel_product_context_state_postboot_clear_object(MarvelProductContextState*,uint64_t id,uint64_t worker,const void* actual_object);
+ bool marvel_product_context_state_postboot_worker_end(MarvelProductContextState*,uint64_t worker);
+--- a/experiments/marvel/marvel_product_context_state.c
++++ b/experiments/marvel/marvel_product_context_state.c
+@@ -143,7 +143,7 @@
+     MarvelProductContextState*s=(MarvelProductContextState*)cs;if(!begin(s))return false;
+     bool current_valid=(s->context==old&&s->postboot_kind==old_kind&&s->postboot_type.data&&s->postboot_type.size)||
+        (!s->context&&!s->ticket&&!s->actual_source_object&&!s->postboot_type.data&&!s->postboot_type.size)||
+-       (s->context&&s->context!=old&&s->ticket==ticket&&s->postboot_kind==target&&s->postboot_type.data&&s->postboot_type.size);
++       (s->context&&s->context!=old&&s->ticket==ticket&&s->postboot_kind==target&&((s->postboot_type.data&&s->postboot_type.size)||(!s->postboot_type.data&&!s->postboot_type.size&&!s->actual_source_object)));
+     bool ok=postboot(s)&&worker&&old&&ticket&&s->worker==worker&&s->worker_alive&&s->pending_ticket==ticket&&
+        s->source_context==old&&s->postboot_pending_kind==target&&valid_next(old_kind,target)&&s->loading_state==0&&
+        source_loading(s)&&gContextLoading&&current_valid;
+@@ -157,14 +157,22 @@
+     if(ok){s->context=0;s->ticket=0;s->postboot_type=(MarvelCookedBytes){0};}
+     return end(s,ok);
+ }
+-bool marvel_product_context_state_postboot_add_info(MarvelProductContextState*s,uint64_t id,uint64_t ticket,uint64_t worker,unsigned kind,MarvelCookedBytes path)
++bool marvel_product_context_state_postboot_add_info(MarvelProductContextState*s,uint64_t id,uint64_t ticket,uint64_t worker,unsigned kind)
+ {
+     if(!begin(s))return false;
+     bool ok=postboot(s)&&id&&id!=s->source_context&&ticket&&worker&&worker==s->worker&&s->worker_alive&&
+        ticket==s->pending_ticket&&kind==s->postboot_pending_kind&&s->loading_state==0&&
+-       !s->context&&!s->ticket&&!s->actual_source_object&&!s->postboot_type.data&&!s->postboot_type.size&&path.data&&path.size;
+-    if(ok){s->context=id;s->ticket=ticket;s->postboot_kind=kind;s->postboot_type=path;}
+-    return end(s,ok);
++       !s->context&&!s->ticket&&!s->actual_source_object&&!s->postboot_type.data&&!s->postboot_type.size;
++    if(ok){s->context=id;s->ticket=ticket;s->postboot_kind=kind;}
++    return end(s,ok);
++}
++bool marvel_product_context_state_postboot_set_path(MarvelProductContextState*s,uint64_t id,uint64_t worker,MarvelCookedBytes path)
++{
++    if(!begin(s))return false;
++    bool ok=postboot(s)&&id&&s->context==id&&id!=s->source_context&&worker&&s->worker==worker&&s->worker_alive&&
++       s->ticket&&s->ticket==s->pending_ticket&&s->postboot_kind==s->postboot_pending_kind&&!s->actual_source_object&&
++       !s->postboot_type.data&&!s->postboot_type.size&&path.data&&path.size&&s->loading_state==0;
++    if(ok)s->postboot_type=path;return end(s,ok);
+ }
+ bool marvel_product_context_state_postboot_set_object(MarvelProductContextState*s,uint64_t id,uint64_t worker,const void*obj)
+ {

@@ -1,0 +1,224 @@
+--- a/experiments/marvel/marvel_stage01_native_placement.c
++++ b/experiments/marvel/marvel_stage01_native_placement.c
+@@ -590,7 +590,7 @@
+ }
+ 
+ static MarvelNYCutSpawnVisit visit(MarvelStage01NativePlacement *c,
+-    MarvelSceneIdentity participant, MarvelNYPosition requested, bool at_spawn, bool force)
++    MarvelSceneIdentity participant, MarvelNYPosition requested, bool at_spawn, bool force,bool product)
+ {
+     MarvelStage01PlacementRoom r;
+     const MarvelSceneSeat *seat=NULL;
+@@ -598,9 +598,15 @@
+     SceneObject *marker=NULL;
+     MarvelSceneIdentity outer_template=0;
+     bool ready=false;
+-    if (!participant || !at_spawn || !force ||
+-        !isfinite(requested.x) || !isfinite(requested.y) || !isfinite(requested.z) ||
+-        !live_room(c,&r) || !ops->owns_authored_player0spawn ||
++    if (!participant || !isfinite(requested.x) || !isfinite(requested.y) ||
++        !isfinite(requested.z) || !live_room(c,&r) || !ops->earlier_outer_gates)
++        return MARVEL_NY_CUT_SPAWN_UNAVAILABLE;
++    if (product) {
++        if (!ops->owns_actual_product_spawn_player||!ops->read_original_spawn_position||
++            !ops->owns_actual_product_spawn_player(ops->ctx,&r,participant,requested,at_spawn,force)||
++            !retained_room(c,&r))
++            return MARVEL_NY_CUT_SPAWN_UNAVAILABLE;
++    } else if (!at_spawn || !force || !ops->owns_authored_player0spawn ||
+         !marvel_scene_identity_resolve(r.ids,r.player0spawn,&marker) ||
+         !retained_room(c,&r) ||
+         !ops->owns_authored_player0spawn(ops->ctx,&r,marker) ||
+@@ -608,8 +614,7 @@
+         !retained_room(c,&r) || !marker->name || strcmp(marker->name,"Player0Spawn") ||
+         marker->pos.x!=requested.x || marker->pos.y!=requested.y ||
+         marker->pos.z!=requested.z ||
+-        (requested.x==0.f && requested.y==0.f && requested.z==0.f) ||
+-        !ops->earlier_outer_gates)
++        (requested.x==0.f && requested.y==0.f && requested.z==0.f))
+         return MARVEL_NY_CUT_SPAWN_UNAVAILABLE;
+ 
+     const MarvelSpawnOuterResult earlier=ops->earlier_outer_gates(
+@@ -627,13 +632,28 @@
+         return MARVEL_NY_CUT_SPAWN_UNAVAILABLE;
+     if (!ready) return MARVEL_NY_CUT_SPAWN_ORIGINAL_REFUSED;
+ 
+-    /* Source explicit nonzero vector from the live CutsceneNode. The
+-     * original position branch does not read PlayerID here. Request's
+-     * legacy unused metadata field is not a sort key; read actual PlayerID
+-     * later on original new-key publication. Inner reads each template
+-     * anew and preserves sequential side effects. */
++    /* Original Scene2d.SpawnPlayer #13181 position branch after
++     * CanCurrentlySpawn. A real source zero request calls the actual
++     * original GetSpawnPosition with current PlayerInfo.PlayerID.
++     * Even if that source result is zero, it is the returned vector,
++     * not another requested zero/fallback. Explicit authored Intro uses
++     * its verified nonzero Cast result unchanged, as before. */
++    MarvelNYPosition position=requested;
++    if(product){
++        if(!ops->owns_actual_product_spawn_player(ops->ctx,&r,participant,requested,at_spawn,force)||
++           !retained_room(c,&r))return MARVEL_NY_CUT_SPAWN_UNAVAILABLE;
++        if(requested.x==0.f&&requested.y==0.f&&requested.z==0.f){
++            if(!ops->read_original_spawn_position(ops->ctx,&r,participant,at_spawn,&position)||
++               !isfinite(position.x)||!isfinite(position.y)||!isfinite(position.z)||
++               !retained_room(c,&r)||
++               !ops->owns_actual_product_spawn_player(ops->ctx,&r,participant,requested,at_spawn,force)||
++               !retained_room(c,&r))return MARVEL_NY_CUT_SPAWN_UNAVAILABLE;
++        }
++    }
++    /* Inner reads each original fixed template anew and preserves
++     * sequential source side effects and actual PlayerID publication. */
+     const MarvelSpawnRequest req={
+-        .participant=participant,.position={requested.x,requested.y,requested.z},
++        .participant=participant,.position={position.x,position.y,position.z},
+         .at_spawn_point=at_spawn,.forced=force
+     };
+     const MarvelSpawnOps inner={
+@@ -653,9 +673,9 @@
+                                   MARVEL_NY_CUT_SPAWN_INCOMPLETE;
+ }
+ 
+-MarvelNYCutSpawnVisit marvel_stage01_native_visit_spawn_player(
++static MarvelNYCutSpawnVisit visit_entry(
+     void *ctx, MarvelStage01Id scene, MarvelStage01Id participant,
+-    MarvelNYPosition requested, bool at_spawn, bool force)
++    MarvelNYPosition requested, bool at_spawn, bool force,bool product)
+ {
+     MarvelStage01NativePlacement *c=ctx;
+     MarvelStage01PlacementRoom r;
+@@ -669,10 +689,18 @@
+         return MARVEL_NY_CUT_SPAWN_UNAVAILABLE;
+     c->captured=r; c->visiting=true;
+     c->pending_actor=0; c->pending_template=0;
+-    const MarvelNYCutSpawnVisit result=visit(c,participant,requested,at_spawn,force);
++    const MarvelNYCutSpawnVisit result=visit(c,participant,requested,at_spawn,force,product);
+     c->visiting=false;
+     c->pending_actor=0; c->pending_template=0;
+     c->captured=(MarvelStage01PlacementRoom){0};
+     if (result==MARVEL_NY_CUT_SPAWN_INCOMPLETE) c->failed=true;
+     return result;
+ }
++
++
++MarvelNYCutSpawnVisit marvel_stage01_native_visit_spawn_player(
++    void*ctx,MarvelStage01Id scene,MarvelStage01Id participant,MarvelNYPosition p,bool at,bool force)
++{return visit_entry(ctx,scene,participant,p,at,force,false);}
++MarvelNYCutSpawnVisit marvel_stage01_native_visit_product_spawn_player(
++    void*ctx,MarvelStage01Id scene,MarvelStage01Id participant,MarvelNYPosition p,bool at,bool force)
++{return visit_entry(ctx,scene,participant,p,at,force,true);}
+--- a/experiments/marvel/marvel_stage01_native_placement.h
++++ b/experiments/marvel/marvel_stage01_native_placement.h
+@@ -105,6 +105,15 @@
+      * and retention. Not a raw SceneObject.active assignment. */
+     bool (*set_original_virtual_active)(void *, Player *, bool);
+     const MarvelSpawnNoticeOps *notice;
++    /* Optional actual normal product Scene2d.SpawnPlayer source owner.
++     * Separate from exact Intro Cast's authored Player0Spawn guard.
++     * Caller must prove the actual reached source SpawnPlayer request
++     * and same current selected scene. Original zero Position invokes
++     * GetSpawnPosition after the earlier/template/key/currently-spawn
++     * gates; nonzero explicit source vector is retained unchanged. */
++    bool (*owns_actual_product_spawn_player)(void*,const MarvelStage01PlacementRoom*,MarvelSceneIdentity,
++        MarvelNYPosition,bool at_spawn_point,bool forced);
++    bool (*read_original_spawn_position)(void*,const MarvelStage01PlacementRoom*,MarvelSceneIdentity,bool at_spawn_point,MarvelNYPosition*);
+ } MarvelStage01PlacementOps;
+ 
+ typedef struct MarvelStage01NativePlacement {
+@@ -129,6 +138,10 @@
+  * SpawnIn context for the same live actor. This samples the actor's
+  * physical XY against the exact adopted Scene map, not a requested
+  * position, stock body box, cached floor, or constant. No actor move. */
++/* Actual normal product source entry. Same native AddPlayer and
++ * original receipt, no class scope/current marker substitution. */
++MarvelNYCutSpawnVisit marvel_stage01_native_visit_product_spawn_player(
++    void*,MarvelStage01Id,MarvelStage01Id,MarvelNYPosition,bool,bool);
+ bool marvel_stage01_native_spawn_height(void *, MarvelSceneIdentity, float *);
+ 
+ /* Read actual product PlayerIndex written by this placement, not a
+--- a/experiments/marvel/marvel_stage01_native_placement_owner.c
++++ b/experiments/marvel/marvel_stage01_native_placement_owner.c
+@@ -15,7 +15,22 @@
+ static bool room(void *ctx,MarvelStage01PlacementRoom *out)
+ {
+     MarvelStage01NativePlacementOwner *o=ctx;
+-    return ready(o) && marvel_stage01_room_active_placement(o->room,out);
++    if(!ready(o))return false;
++    if(o->product_source_visit)return o->native_lifecycle->active_room&&
++        o->native_lifecycle->active_room(o->native_lifecycle->ctx,out);
++    return marvel_stage01_room_active_placement(o->room,out);
++}
++static bool product_visit(void*ctx,const MarvelStage01PlacementRoom*r,MarvelSceneIdentity p,MarvelNYPosition v,bool at,bool force)
++{
++    MarvelStage01NativePlacementOwner*o=ctx;return ready(o)&&o->product_source_visit&&
++        o->native_lifecycle->owns_actual_product_spawn_player&&
++        o->native_lifecycle->owns_actual_product_spawn_player(o->native_lifecycle->ctx,r,p,v,at,force);
++}
++static bool product_position(void*ctx,const MarvelStage01PlacementRoom*r,MarvelSceneIdentity p,bool at,MarvelNYPosition*out)
++{
++    MarvelStage01NativePlacementOwner*o=ctx;return ready(o)&&o->product_source_visit&&
++        o->native_lifecycle->read_original_spawn_position&&
++        o->native_lifecycle->read_original_spawn_position(o->native_lifecycle->ctx,r,p,at,out);
+ }
+ static bool marker(void *ctx,const MarvelStage01PlacementRoom *view,const SceneObject *object)
+ {
+@@ -163,7 +178,9 @@
+         !life->reset_original || !life->post_reset_original || !life->load_original ||
+         !life->just_spawned_original || !life->owns_ordinary_spawn_in ||
+         !life->typed_spawn_in || !life->post_spawn ||
+-        !life->set_original_virtual_active || !life->notice)
++        !life->set_original_virtual_active || !life->notice||
++        (!!life->owns_actual_product_spawn_player!=!!life->read_original_spawn_position)||
++        (life->owns_actual_product_spawn_player&&!life->active_room))
+         return false;
+     o->room=room_owner; o->roster_source=roster; o->global_pools=pools;
+     o->native_lifecycle=life;
+@@ -187,7 +204,9 @@
+         .post_reset_original=post_reset,.load_original=load,
+         .just_spawned_original=just_spawned,.owns_ordinary_spawn_in=ordinary_spawn_in,
+         .typed_spawn_in=life->typed_spawn_in,.post_spawn=life->post_spawn,
+-        .set_original_virtual_active=active,.notice=life->notice
++        .set_original_virtual_active=active,.notice=life->notice,
++        .owns_actual_product_spawn_player=life->owns_actual_product_spawn_player?product_visit:NULL,
++        .read_original_spawn_position=life->read_original_spawn_position?product_position:NULL
+     };
+     o->placement=(MarvelStage01NativePlacement){.ops=&o->placement_ops};
+     return true;
+@@ -215,3 +234,16 @@
+     MarvelStage01NativePlacementOwner *o=ctx;
+     return ready(o) && marvel_stage01_native_fixed_index(&o->placement,actor,out);
+ }
++
++
++MarvelNYCutSpawnVisit marvel_stage01_native_owner_visit_product_spawn(
++    void*ctx,MarvelStage01Id scene,MarvelStage01Id participant,MarvelNYPosition p,bool at,bool force)
++{
++    MarvelStage01NativePlacementOwner*o=ctx;
++    if(!ready(o)||!o->native_lifecycle->active_room||!o->native_lifecycle->owns_actual_product_spawn_player||
++       !o->native_lifecycle->read_original_spawn_position)return MARVEL_NY_CUT_SPAWN_UNAVAILABLE;
++    if(o->product_source_visit||o->placement.visiting){o->placement.failed=true;return MARVEL_NY_CUT_SPAWN_INCOMPLETE;}
++    o->product_source_visit=true;
++    const MarvelNYCutSpawnVisit result=marvel_stage01_native_visit_product_spawn_player(&o->placement,scene,participant,p,at,force);
++    o->product_source_visit=false;return result;
++}
+--- a/experiments/marvel/marvel_stage01_native_placement_owner.h
++++ b/experiments/marvel/marvel_stage01_native_placement_owner.h
+@@ -19,6 +19,7 @@
+     MarvelStage01SelectedTemplateOwner selected;
+     MarvelStage01PlacementOps placement_ops;
+     MarvelStage01NativePlacement placement;
++    bool product_source_visit; /* exact synchronous normal SpawnPlayer only */
+ } MarvelStage01NativePlacementOwner;
+ 
+ /* Call with fresh stable owner storage, actual Mission room owner, real
+@@ -36,6 +37,12 @@
+ bool marvel_stage01_native_owner_active_scene(void *, MarvelStage01Id *);
+ MarvelNYCutSpawnVisit marvel_stage01_native_owner_visit_spawn(
+     void *, MarvelStage01Id, MarvelStage01Id, MarvelNYPosition, bool, bool);
++/* Explicit normal product source occurrence. Requires actual qualified
++ * lifecycle->active_room, owns_actual_product_spawn_player and
++ * read_original_spawn_position. Legacy Intro uses final published
++ * RoomOwner and authored marker as before. */
++MarvelNYCutSpawnVisit marvel_stage01_native_owner_visit_product_spawn(
++    void*,MarvelStage01Id,MarvelStage01Id,MarvelNYPosition,bool,bool);
+ bool marvel_stage01_native_owner_floor(void *, MarvelSceneIdentity, float *);
+ bool marvel_stage01_native_owner_fixed_index(void *, MarvelSceneIdentity, unsigned *);
+ #endif

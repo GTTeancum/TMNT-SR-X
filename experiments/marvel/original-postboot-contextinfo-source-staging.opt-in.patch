@@ -1,0 +1,120 @@
+--- a/experiments/marvel/marvel_product_context_state.h
++++ b/experiments/marvel/marvel_product_context_state.h
+@@ -64,7 +64,12 @@
+ bool marvel_product_context_state_postboot_worker_begin(MarvelProductContextState*,uint64_t worker,uint64_t ticket);
+ bool marvel_product_context_state_postboot_owns_loader(const MarvelProductContextState*,uint64_t old,unsigned old_kind,unsigned target,uint64_t ticket,uint64_t worker);
+ bool marvel_product_context_state_postboot_retire(MarvelProductContextState*,uint64_t old);
+-bool marvel_product_context_state_postboot_register(MarvelProductContextState*,uint64_t id,uint64_t ticket,uint64_t worker,unsigned kind,const void*actual_object,MarvelCookedBytes actual_type);
++/* Actual source ContextInfo is appended BEFORE ContentManager/Context ctor.
++ * The actual Context field is null until original ctor returns; clear again
++ * after actual Uninit+Dispose, before original Content.Unload/Dispose. */
++bool marvel_product_context_state_postboot_add_info(MarvelProductContextState*,uint64_t id,uint64_t ticket,uint64_t worker,unsigned kind,MarvelCookedBytes actual_path);
++bool marvel_product_context_state_postboot_set_object(MarvelProductContextState*,uint64_t id,uint64_t worker,const void* actual_object);
++bool marvel_product_context_state_postboot_clear_object(MarvelProductContextState*,uint64_t id,uint64_t worker,const void* actual_object);
+ bool marvel_product_context_state_postboot_worker_end(MarvelProductContextState*,uint64_t worker);
+ bool marvel_product_context_state_postboot_done(MarvelProductContextState*,uint64_t worker,uint64_t ticket,uint64_t id);
+ bool marvel_product_context_state_postboot_clear_done(MarvelProductContextState*);
+--- a/experiments/marvel/marvel_product_context_state.c
++++ b/experiments/marvel/marvel_product_context_state.c
+@@ -141,9 +141,9 @@
+ bool marvel_product_context_state_postboot_owns_loader(const MarvelProductContextState*cs,uint64_t old,unsigned old_kind,unsigned target,uint64_t ticket,uint64_t worker)
+ {
+     MarvelProductContextState*s=(MarvelProductContextState*)cs;if(!begin(s))return false;
+-    bool current_valid=(s->context==old&&s->postboot_kind==old_kind&&s->actual_source_object)||
++    bool current_valid=(s->context==old&&s->postboot_kind==old_kind&&s->postboot_type.data&&s->postboot_type.size)||
+        (!s->context&&!s->ticket&&!s->actual_source_object&&!s->postboot_type.data&&!s->postboot_type.size)||
+-       (s->context&&s->context!=old&&s->ticket==ticket&&s->postboot_kind==target&&s->actual_source_object&&s->postboot_type.data&&s->postboot_type.size);
++       (s->context&&s->context!=old&&s->ticket==ticket&&s->postboot_kind==target&&s->postboot_type.data&&s->postboot_type.size);
+     bool ok=postboot(s)&&worker&&old&&ticket&&s->worker==worker&&s->worker_alive&&s->pending_ticket==ticket&&
+        s->source_context==old&&s->postboot_pending_kind==target&&valid_next(old_kind,target)&&s->loading_state==0&&
+        source_loading(s)&&gContextLoading&&current_valid;
+@@ -153,17 +153,34 @@
+ {
+     if(!begin(s))return false;
+     bool ok=postboot(s)&&old&&old==s->context&&old==s->source_context&&s->pending_ticket&&s->worker&&s->worker_alive&&
+-       s->actual_source_object&&s->loading_state==0;
+-    if(ok){s->context=0;s->ticket=0;s->actual_source_object=NULL;s->postboot_type=(MarvelCookedBytes){0};}
+-    return end(s,ok);
+-}
+-bool marvel_product_context_state_postboot_register(MarvelProductContextState*s,uint64_t id,uint64_t ticket,uint64_t worker,unsigned kind,const void*obj,MarvelCookedBytes type)
++       !s->actual_source_object&&s->loading_state==0;
++    if(ok){s->context=0;s->ticket=0;s->postboot_type=(MarvelCookedBytes){0};}
++    return end(s,ok);
++}
++bool marvel_product_context_state_postboot_add_info(MarvelProductContextState*s,uint64_t id,uint64_t ticket,uint64_t worker,unsigned kind,MarvelCookedBytes path)
+ {
+     if(!begin(s))return false;
+     bool ok=postboot(s)&&id&&id!=s->source_context&&ticket&&worker&&worker==s->worker&&s->worker_alive&&
+        ticket==s->pending_ticket&&kind==s->postboot_pending_kind&&s->loading_state==0&&
+-       !s->context&&!s->actual_source_object&&obj&&type.data&&type.size;
+-    if(ok){s->context=id;s->ticket=ticket;s->postboot_kind=kind;s->actual_source_object=obj;s->postboot_type=type;}
++       !s->context&&!s->ticket&&!s->actual_source_object&&!s->postboot_type.data&&!s->postboot_type.size&&path.data&&path.size;
++    if(ok){s->context=id;s->ticket=ticket;s->postboot_kind=kind;s->postboot_type=path;}
++    return end(s,ok);
++}
++bool marvel_product_context_state_postboot_set_object(MarvelProductContextState*s,uint64_t id,uint64_t worker,const void*obj)
++{
++    if(!begin(s))return false;
++    bool ok=postboot(s)&&id&&s->context==id&&id!=s->source_context&&worker&&s->worker==worker&&s->worker_alive&&
++       s->ticket&&s->ticket==s->pending_ticket&&s->postboot_type.data&&s->postboot_type.size&&obj&&
++       s->postboot_kind==s->postboot_pending_kind&&!s->actual_source_object&&s->loading_state==0;
++    if(ok)s->actual_source_object=obj;
++    return end(s,ok);
++}
++bool marvel_product_context_state_postboot_clear_object(MarvelProductContextState*s,uint64_t id,uint64_t worker,const void*obj)
++{
++    if(!begin(s))return false;
++    bool ok=postboot(s)&&id&&s->context==id&&id==s->source_context&&worker&&s->worker==worker&&s->worker_alive&&
++       s->pending_ticket&&obj&&s->actual_source_object==obj&&s->loading_state==0;
++    if(ok)s->actual_source_object=NULL;
+     return end(s,ok);
+ }
+ bool marvel_product_context_state_postboot_worker_end(MarvelProductContextState*s,uint64_t worker)
+--- a/experiments/marvel/marvel_product_postboot_loader.h
++++ b/experiments/marvel/marvel_product_postboot_loader.h
+@@ -23,8 +23,9 @@
+     bool(*kill_actual_current)(void*,const MarvelNYNativeCurrentContext*); /* actual Uninit/content retire */
+     bool(*reload_actual_asset_packs_if_needed)(void*);
+     bool(*clear_actual_received_sync)(void*);
+-    /* Original actual ContentManager ctor + source registered ContextInfo
+-       for destination; must NOT run actual subtype Init yet. */
++    /* Original actual ContextInfo append, ContentManager ctor, source
++       path, actual Context ctor/assignment in that order. Must publish
++       to shared state via exact staged source calls; no subtype Init yet. */
+     bool(*create_actual_registered)(void*,MarvelNYNativeContextKind,uint64_t,uint64_t,MarvelProductPostbootCreated*);
+     /* After exact subtype Init/Reset entry: real Load, RegainFocus, network
+        channel and actual PlayerManager.ReadyUp source tail. */
+@@ -58,4 +59,7 @@
+    h.context.actual_async must point at this exact owner ops. */
+ bool marvel_product_postboot_loader_prepare(MarvelProductPostbootLoader*,MarvelStage01ProductApplicationOwner*,MarvelProductContextState*,const MarvelProductPostbootSourceOps*);
+ bool marvel_product_postboot_context_tick(void*,MarvelNYNativeContextOwner*,uint64_t,float);
++/* Actual current postboot native loader TLS and source ticket, usable by
++   source registry/renderer/content leaves while source worker is live. */
++bool marvel_product_postboot_loader_owns_worker(const MarvelProductPostbootLoader*,uint64_t ticket,uint64_t worker);
+ #endif
+--- a/experiments/marvel/marvel_product_postboot_loader.c
++++ b/experiments/marvel/marvel_product_postboot_loader.c
+@@ -54,6 +54,8 @@
+     o->native_thread!=o->main_thread&&SDL_AtomicGet(&o->status)==1&&
+     marvel_product_context_state_postboot_owns_loader(o->state,old->actual_context,old->kind,target,ticket,worker);
+ }
++bool marvel_product_postboot_loader_owns_worker(const MarvelProductPostbootLoader*o,uint64_t ticket,uint64_t worker)
++{return o&&owns_worker((void*)o,&o->old,o->target,ticket,worker);}
+ static int loader(void*u)
+ {
+  MarvelProductPostbootLoader*o=u;o->native_thread=SDL_ThreadID();
+@@ -77,9 +79,13 @@
+  SDL_AtomicSet(&o->diagnostic_phase,21);
+  if(!o->source->clear_actual_received_sync(o->source->ctx))goto release;
+  SDL_AtomicSet(&o->diagnostic_phase,22);
++ MarvelProductContextSnapshot snapshot={0};
+  if(!o->source->create_actual_registered(o->source->ctx,o->target,o->ticket,o->worker,&o->created)||
+     !o->created.context||!o->created.actual_source_object||!o->created.actual_type.data||!o->created.actual_type.size||
+-    !marvel_product_context_state_postboot_register(o->state,o->created.context,o->ticket,o->worker,o->target,o->created.actual_source_object,o->created.actual_type))goto release;
++    !marvel_product_context_state_read(o->state,&snapshot)||snapshot.context!=o->created.context||
++    snapshot.ticket!=o->ticket||snapshot.worker!=o->worker||!snapshot.worker_alive||
++    snapshot.postboot_kind!=o->target||snapshot.actual_source_object!=o->created.actual_source_object||
++    snapshot.postboot_type.data!=o->created.actual_type.data||snapshot.postboot_type.size!=o->created.actual_type.size)goto release;
+  SDL_AtomicSet(&o->diagnostic_phase,30);
+  if(!marvel_ny_native_context_loader_entry(o->app->contexts,o->worker,o->ticket,o->target,o->created.context))goto release;
+  SDL_AtomicSet(&o->diagnostic_phase,41);

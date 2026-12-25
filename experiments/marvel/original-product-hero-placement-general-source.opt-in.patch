@@ -1,0 +1,139 @@
+--- a/experiments/marvel/marvel_stage01_product_hero_placement.c
++++ b/experiments/marvel/marvel_stage01_product_hero_placement.c
+@@ -18,8 +18,17 @@
+ static bool current(MarvelStage01ProductHeroPlacement*o,MarvelStage01PlacementRoom*v)
+ {
+     MarvelCommonContext c;
+-    return v&&owned(o)&&marvel_stage01_room_active_placement(o->room,v)&&
+-      marvel_stage01_product_common_read_context(o->preload->common,&c)&&!c.editor&&!c.network_connected&&
++    if(!v||!owned(o))return false;
++    if(o->native.product_source_visit){
++      const MarvelStage01RoomOwner*r=o->room;
++      if(!o->source->read_actual_source_spawn_room||
++         !o->source->read_actual_source_spawn_room(o->source->ctx,r,v)||
++         v->scene_id!=r->scene_id||v->player0spawn!=r->marker_id||v->generation!=r->room_generation||
++         v->scene!=r->scene||v->stage!=r->stage||v->stage_extent!=r->stage_extent||
++         v->prepared!=&r->prepared||v->ids!=&r->identities||v->participants!=&r->participants||
++         r->phase<MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||r->phase>MARVEL_STAGE01_ROOM_PUBLISHED)return false;
++    }else if(!marvel_stage01_room_active_placement(o->room,v))return false;
++    return marvel_stage01_product_common_read_context(o->preload->common,&c)&&!c.editor&&!c.network_connected&&
+       c.active_scene==v->scene&&c.room_generation==v->generation&&
+       marvel_stage01_source_registry_active_scene(o->registry,v->scene);
+ }
+@@ -47,8 +56,12 @@
+        v.scene->spawnDisablerCount<0||!isfinite(v.scene->delayEnableSpawn))return false;
+     /* Original Scene2d.SpawnerEnabled #13047 reads all three live fields.
+        PUBLISHED exact original Init plus two Reset visits prove _initialized. */
+-    if(o->room->original_scene_reset_visits!=2||!v.scene->started)return false;
+-    *out=(MarvelStage01EarlierSpawnView){scene,participant,true,joining,
++    bool initialized=true;
++    if(o->native.product_source_visit){
++      if(!o->source->read_original_scene_initialized||
++         !o->source->read_original_scene_initialized(o->source->ctx,o->room,&initialized))return false;
++    }else if(o->room->original_scene_reset_visits!=2||!v.scene->started)return false;
++    *out=(MarvelStage01EarlierSpawnView){scene,participant,initialized,joining,
+         !v.scene->spawnerOff&&v.scene->spawnDisablerCount==0&&v.scene->delayEnableSpawn<=0.f,p->local,p->hero_limit};
+     return true;
+ }
+@@ -140,6 +153,30 @@
+     const MarvelSourcePlayer*p=actual_player(o,id);
+     return p&&o->source->send_original_player_spawned17(o->source->ctx,o->room,p,network,reliable);
+ }
++static bool general_room(void*u,MarvelStage01PlacementRoom*out)
++{
++    MarvelStage01ProductHeroPlacement*o=u;return o&&o->native.product_source_visit&&current(o,out);
++}
++static bool general_request(void*u,const MarvelStage01PlacementRoom*r,MarvelSceneIdentity id,MarvelNYPosition p,bool at,bool forced)
++{
++    MarvelStage01ProductHeroPlacement*o=u;MarvelStage01PlacementRoom v={0};
++    if(!o||!o->native.product_source_visit||!current(o,&v)||r->scene_id!=v.scene_id||r->generation!=v.generation||
++       r->scene!=v.scene||!o->source->owns_actual_source_spawn_player)return false;
++    const MarvelSourcePlayer*x=actual_player(o,id);
++    return x&&o->source->owns_actual_source_spawn_player(o->source->ctx,o->room,x,p,at,forced);
++}
++static bool general_position(void*u,const MarvelStage01PlacementRoom*r,MarvelSceneIdentity id,bool at,MarvelNYPosition*out)
++{
++    MarvelStage01ProductHeroPlacement*o=u;MarvelStage01PlacementRoom v={0};MarvelOriginalSpawnPositionReceipt x;
++    if(!out||!o||!o->native.product_source_visit||!current(o,&v)||r->scene_id!=v.scene_id||r->generation!=v.generation||r->scene!=v.scene||
++       !o->source->spawn_position)return false;
++    const MarvelStage01ProductSpawnPositionOwner*owner=o->source->spawn_position;
++    const MarvelSourcePlayer*p=actual_player(o,id);
++    if(!p||owner->room!=o->room||owner->registry!=o->registry||owner->common!=o->preload->common||
++       owner->bodies!=&o->preload->bodies||owner->players!=&o->preload->data->players||
++       !marvel_stage01_product_get_spawn_position(owner,p,at,&x))return false;
++    *out=(MarvelNYPosition){x.result.x,x.result.y,x.result.z};return true;
++}
+ bool marvel_stage01_product_hero_placement_prepare(MarvelStage01ProductHeroPlacement*o,
+     MarvelProductHeroPreloadSession*s,MarvelStage01RoomOwner*r,MarvelStage01SourceRegistry*x,
+     const MarvelSourceHeroRuntimeHooks*h,const MarvelStage01ProductHeroPlacementSource*source)
+@@ -147,7 +184,11 @@
+     if(!o||o->configured||!s||!s->finished||!s->player_manager_attached||!s->catalog_only||!s->data||
+        !r||r->failed||!r->selection_observed||!r->selection.original_story_handoff||!x||x->room!=r||
+        !source||!source->owns_original_stage||!source->owns_started_selection||!source->read_joining_network_game||
+-       !source->send_original_player_spawned17||!source->owns_original_stage(source->ctx,r,&s->data->players)||
++       !source->send_original_player_spawned17||
++       (!!source->read_actual_source_spawn_room!=!!source->read_original_scene_initialized)||
++       (!!source->read_actual_source_spawn_room!=!!source->owns_actual_source_spawn_player)||
++       (!!source->read_actual_source_spawn_room!=!!source->spawn_position)||
++       !source->owns_original_stage(source->ctx,r,&s->data->players)||
+        !marvel_source_hero_runtime_bind_product_room_hooks(&s->runtime,x,h))return false;
+     *o=(MarvelStage01ProductHeroPlacement){.preload=s,.room=r,.registry=x,.source=source,.room_hooks=h,.configured=true};
+     o->selected=(MarvelStage01SelectedTemplateOwner){.ctx=o,.read_earlier_spawn_view=earlier,.read_roster_shape=shape,
+@@ -159,7 +200,10 @@
+        .read_registered_pool_max=pool_max,.grow_original_pool=grow,.attach_scene=attach,.set_original_base_scene_object=base,
+        .set_original_disposed=disposed,.clear_original_creator=creator,.reset_original=reset,.post_reset_original=postreset,
+        .load_original=load,.just_spawned_original=just_spawned,.owns_ordinary_spawn_in=ordinary_spawn,.typed_spawn_in=&o->spawn.spawn_in,
+-       .post_spawn=&o->spawn.post_body,.set_original_virtual_active=active,.notice=&o->notice};
++       .post_spawn=&o->spawn.post_body,.set_original_virtual_active=active,.notice=&o->notice,
++       .active_room=source->read_actual_source_spawn_room?general_room:NULL,
++       .owns_actual_product_spawn_player=source->read_actual_source_spawn_room?general_request:NULL,
++       .read_original_spawn_position=source->read_actual_source_spawn_room?general_position:NULL};
+     if(!marvel_stage01_native_placement_owner_configure(&o->native,r,&o->selected,&s->pools.registry,&o->lifecycle))goto fail;
+     return true;
+ fail:o->failed=true;return false;
+@@ -168,6 +212,11 @@
+ {MarvelStage01ProductHeroPlacement*o=u;return owned(o)&&marvel_stage01_native_owner_active_scene(&o->native,out);}
+ MarvelNYCutSpawnVisit marvel_stage01_product_hero_placement_spawn(void*u,MarvelStage01Id scene,MarvelStage01Id participant,MarvelNYPosition p,bool at,bool force)
+ {MarvelStage01ProductHeroPlacement*o=u;return owned(o)?marvel_stage01_native_owner_visit_spawn(&o->native,scene,participant,p,at,force):MARVEL_NY_CUT_SPAWN_UNAVAILABLE;}
++MarvelNYCutSpawnVisit marvel_stage01_product_hero_placement_spawn_general(void*u,MarvelStage01Id scene,MarvelStage01Id participant,MarvelNYPosition p,bool at,bool force)
++{
++    MarvelStage01ProductHeroPlacement*o=u;return owned(o)&&o->source->spawn_position?
++        marvel_stage01_native_owner_visit_product_spawn(&o->native,scene,participant,p,at,force):MARVEL_NY_CUT_SPAWN_UNAVAILABLE;
++}
+ bool marvel_stage01_product_hero_placement_floor(void*u,MarvelSceneIdentity id,float*out)
+ {MarvelStage01ProductHeroPlacement*o=u;return owned(o)&&marvel_stage01_native_owner_floor(&o->native,id,out);}
+ bool marvel_stage01_product_hero_placement_fixed_index(void*u,MarvelSceneIdentity id,unsigned*out)
+--- a/experiments/marvel/marvel_stage01_product_hero_placement.h
++++ b/experiments/marvel/marvel_stage01_product_hero_placement.h
+@@ -2,6 +2,7 @@
+ #define MARVEL_STAGE01_PRODUCT_HERO_PLACEMENT_H
+ #include "marvel_stage01_product_hero_preload_session.h"
+ #include "marvel_stage01_native_body_spawn_services.h"
++#include "marvel_stage01_product_spawn_position.h"
+ 
+ /* True normal Stage only. This ties the same original CharacterManager
+  * worker's persistent body allocation table and global pool dictionary to
+@@ -15,6 +16,15 @@
+     /* Original Scene2d.SpawnPlayer #13181 sends #17, null sender,
+        actual PlayerInfoMessageParam, false/false. Same retained source bus. */
+     bool (*send_original_player_spawned17)(void*,const MarvelStage01RoomOwner*,const MarvelSourcePlayer*,bool,bool);
++    /* Optional true general local source SpawnPlayer occurrence. These
++       are separate from authored Intro marker gate; pre-PUBLISHED view
++       valid ONLY after actual Scene.Init's original _initialized latch
++       and the genuine source phase/active-scene visit, not a staged room. */
++    bool (*read_actual_source_spawn_room)(void*,const MarvelStage01RoomOwner*,MarvelStage01PlacementRoom*);
++    bool (*read_original_scene_initialized)(void*,const MarvelStage01RoomOwner*,bool*);
++    bool (*owns_actual_source_spawn_player)(void*,const MarvelStage01RoomOwner*,const MarvelSourcePlayer*,MarvelNYPosition,bool,bool);
++    const MarvelStage01ProductSpawnPositionOwner *spawn_position;
++
+ } MarvelStage01ProductHeroPlacementSource;
+ typedef struct MarvelStage01ProductHeroPlacement {
+     MarvelProductHeroPreloadSession *preload;
+@@ -37,6 +47,7 @@
+     const MarvelSourceHeroRuntimeHooks*,const MarvelStage01ProductHeroPlacementSource*);
+ bool marvel_stage01_product_hero_placement_active_scene(void*,MarvelStage01Id*);
+ MarvelNYCutSpawnVisit marvel_stage01_product_hero_placement_spawn(void*,MarvelStage01Id,MarvelStage01Id,MarvelNYPosition,bool,bool);
++MarvelNYCutSpawnVisit marvel_stage01_product_hero_placement_spawn_general(void*,MarvelStage01Id,MarvelStage01Id,MarvelNYPosition,bool,bool);
+ bool marvel_stage01_product_hero_placement_floor(void*,MarvelSceneIdentity,float*);
+ bool marvel_stage01_product_hero_placement_fixed_index(void*,MarvelSceneIdentity,unsigned*);
+ #endif
