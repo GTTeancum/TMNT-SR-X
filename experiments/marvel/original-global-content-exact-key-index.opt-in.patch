@@ -1,0 +1,81 @@
+--- a/experiments/marvel/marvel_stage01_product_global_data.c
++++ b/experiments/marvel/marvel_stage01_product_global_data.c
+@@ -28,17 +28,34 @@
+     return c&&c->prepared&&!c->failed&&c->ops&&c->generation&&c->ops->owns_global_epoch(c->ops->ctx,c->generation);
+ }
+ /* Same canonical source lookup; this internal helper is used only
+- * beneath the genuine current content mutex and epoch qualification. */
++ * beneath the genuine current content mutex and epoch qualification.
++ * Hash is acceleration only: every colliding candidate is compared to
++ * its exact normalized path; a stored ordinal never qualifies a raw
++ * span or source generation by itself. */
++static uint32_t global_key_hash(const char*k){
++    uint32_t q=UINT32_C(2166136261);while(*k){q^=(uint8_t)*k++;q*=UINT32_C(16777619);}return q;
++}
++static bool global_key_probe(MarvelStage01ProductGlobalContent*c,const char*n,size_t*slot,MarvelStage01ProductGlobalFile**found){
++    if(!c||!n||!*n||!slot||!found||c->count>160)return false;
++    *found=NULL;size_t j=global_key_hash(n)&511u;
++    for(size_t probe=0;probe<512;probe++,j=(j+1)&511u){
++        uint16_t v=c->key_index[j];if(!v){*slot=j;return true;}
++        if(v>c->count||!c->files[v-1].key[0])return false;
++        if(!strcmp(c->files[v-1].key,n)){*slot=j;*found=&c->files[v-1];return true;}
++    }
++    return false;
++}
+ static MarvelStage01ProductGlobalFile*file_retained_locked(MarvelStage01ProductGlobalContent*c,MarvelCookedBytes k){
+-    char n[192];if(!c||!normalize(k,n))return NULL;
+-    for(size_t i=0;i<c->count;i++)if(!strcmp(c->files[i].key,n))return c->files+i;
+-    return NULL;
++    char n[192];size_t slot=0;MarvelStage01ProductGlobalFile*f=NULL;
++    return c&&normalize(k,n)&&global_key_probe(c,n,&slot,&f)?f:NULL;
+ }
+ static MarvelStage01ProductGlobalFile*file(MarvelStage01ProductGlobalContent*c,MarvelCookedBytes k){
+     return content_live(c)?file_retained_locked(c,k):NULL;
+ }
+ bool marvel_stage01_product_global_content_prepare(MarvelStage01ProductGlobalContent*c,const MarvelStage01ProductGlobalContentOps*o,uint64_t g){
+     if(!c||c->prepared||c->failed||!o||!g||!o->owns_global_epoch||!o->owns_global_load||!o->owns_global_epoch(o->ctx,g))return false;
++    if(c->count||c->source_bytes)return false;
++    for(size_t i=0;i<512;i++)if(c->key_index[i])return false;
+     c->ops=o;c->generation=g;c->lock=SDL_CreateMutex();if(!c->lock)return false;c->prepared=true;return true;
+ }
+ bool marvel_stage01_product_global_content_owns(void*u,MarvelCookedBytes k,MarvelCookedBytes b,uint64_t g){
+@@ -50,7 +67,12 @@
+ static bool content_read_locked(void*u,MarvelCookedBytes k,size_t cap,MarvelCookedBytes*out){
+     MarvelStage01ProductGlobalContent*c=u;char n[192];
+     if(!content_live(c)||!out||!cap||cap>4u*1024u*1024u||!normalize(k,n)||!c->ops->owns_global_load(c->ops->ctx,c->generation,key(n)))return false;
+-    MarvelStage01ProductGlobalFile*f=file(c,k);if(f){if(f->bytes.size>cap)return false;*out=f->bytes;return true;}
++    /* The original source epoch is rechecked after the actual load
++     * occurrence callback, and the already-normalized exact key is
++     * resolved under the same mutex. Missing and corrupt differ. */
++    size_t slot=0;MarvelStage01ProductGlobalFile*f=NULL;
++    if(!content_live(c)||!global_key_probe(c,n,&slot,&f))return false;
++    if(f){if(f->bytes.size>cap)return false;*out=f->bytes;return true;}
+     if(c->count>=160)return false;
+     uint8_t*b=malloc(cap);if(!b)return false;
+     MarvelXboxOwnedFiles native={.compressed_limit=cap};MarvelCookedFileOps ops=marvel_xbox_owned_file_ops(&native);
+@@ -58,8 +80,11 @@
+     if(marvel_cooked_open_typed(k,&ops,c->path,sizeof c->path,b,cap,c->window,sizeof c->window,&v)!=MARVEL_COOKED_CONTENT_OK||
+        !v.size||v.data!=b||v.size>SIZE_MAX-c->source_bytes){free(b);return false;}
+     uint8_t*p=realloc(b,v.size);if(p)v.data=p;
+-    f=c->files+c->count++;memcpy(f->key,n,strlen(n)+1);f->bytes=v;marvel_source_sha256(v.data,v.size,f->sha256);
+-    c->source_bytes+=v.size;*out=v;return true;
++    /* Publish the immutable exact source row only after bounded original
++     * decode and its actual SHA. Both index and file count changes are
++     * in the same real source content mutex; no early publish on miss. */
++    f=c->files+c->count;memcpy(f->key,n,strlen(n)+1);f->bytes=v;marvel_source_sha256(v.data,v.size,f->sha256);
++    c->source_bytes+=v.size;++c->count;c->key_index[slot]=(uint16_t)c->count;*out=v;return true;
+ }
+ bool marvel_stage01_product_global_content_read(void*u,MarvelCookedBytes k,size_t cap,MarvelCookedBytes*out){
+     MarvelStage01ProductGlobalContent*c=u;
+--- a/experiments/marvel/marvel_stage01_product_global_data.h
++++ b/experiments/marvel/marvel_stage01_product_global_data.h
+@@ -23,6 +23,9 @@
+     const MarvelStage01ProductGlobalContentOps *ops;
+     SDL_mutex *lock;
+     MarvelStage01ProductGlobalFile files[160];
++    /* Monotonic exact normalized path index, under the same source
++     * cache mutex. Zero means absent; otherwise 1+actual file ordinal. */
++    uint16_t key_index[512];
+     uint64_t generation;
+     size_t count,source_bytes;
+     uint8_t window[4096];

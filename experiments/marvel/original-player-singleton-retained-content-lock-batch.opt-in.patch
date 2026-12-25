@@ -1,0 +1,104 @@
+--- a/experiments/marvel/marvel_stage01_product_global_data.c
++++ b/experiments/marvel/marvel_stage01_product_global_data.c
+@@ -27,10 +27,15 @@
+ static bool content_live(const MarvelStage01ProductGlobalContent*c){
+     return c&&c->prepared&&!c->failed&&c->ops&&c->generation&&c->ops->owns_global_epoch(c->ops->ctx,c->generation);
+ }
+-static MarvelStage01ProductGlobalFile*file(MarvelStage01ProductGlobalContent*c,MarvelCookedBytes k){
+-    char n[192];if(!content_live(c)||!normalize(k,n))return NULL;
++/* Same canonical source lookup; this internal helper is used only
++ * beneath the genuine current content mutex and epoch qualification. */
++static MarvelStage01ProductGlobalFile*file_retained_locked(MarvelStage01ProductGlobalContent*c,MarvelCookedBytes k){
++    char n[192];if(!c||!normalize(k,n))return NULL;
+     for(size_t i=0;i<c->count;i++)if(!strcmp(c->files[i].key,n))return c->files+i;
+     return NULL;
++}
++static MarvelStage01ProductGlobalFile*file(MarvelStage01ProductGlobalContent*c,MarvelCookedBytes k){
++    return content_live(c)?file_retained_locked(c,k):NULL;
+ }
+ bool marvel_stage01_product_global_content_prepare(MarvelStage01ProductGlobalContent*c,const MarvelStage01ProductGlobalContentOps*o,uint64_t g){
+     if(!c||c->prepared||c->failed||!o||!g||!o->owns_global_epoch||!o->owns_global_load||!o->owns_global_epoch(o->ctx,g))return false;
+@@ -68,10 +73,18 @@
+     SDL_mutex*lock=c->lock;memset(c,0,sizeof *c);bool ok=!SDL_UnlockMutex(lock);SDL_DestroyMutex(lock);return ok;
+ }
+ static bool fail(MarvelStage01ProductGlobalData*d){if(d)d->failed=true;return false;}
++static bool data_shape(const MarvelStage01ProductGlobalData*d){
++    return d&&d->prepared&&!d->failed&&content_live(d->content)&&d->generation==d->content->generation&&d->ops&&d->serial&&d->content->lock;
++}
++static bool actual_settings_locked(const MarvelStage01ProductGlobalData*d){
++    if(!data_shape(d))return false;
++    MarvelStage01ProductGlobalFile*e=file_retained_locked(d->content,key("Global/EngineSettings")),*g=file_retained_locked(d->content,key("Global/GameSettings"));
++    return e&&g&&same(e->bytes,d->engine_source)&&same(g->bytes,d->game_source);
++}
+ static bool live(const MarvelStage01ProductGlobalData*d){
+-    return d&&d->prepared&&!d->failed&&content_live(d->content)&&d->generation==d->content->generation&&d->ops&&d->serial&&
+-       marvel_stage01_product_global_content_owns(d->content,key("Global/EngineSettings"),d->engine_source,d->generation)&&
+-       marvel_stage01_product_global_content_owns(d->content,key("Global/GameSettings"),d->game_source,d->generation);
++    if(!data_shape(d)||SDL_LockMutex(d->content->lock))return false;
++    bool ok=actual_settings_locked(d);
++    if(SDL_UnlockMutex(d->content->lock))ok=false;return ok;
+ }
+ static bool read(MarvelStage01ProductGlobalData*d,const char*k,size_t cap,MarvelCookedBytes*out){
+     return live(d)&&marvel_stage01_product_global_content_read(d->content,key(k),cap,out)&&
+@@ -147,10 +160,18 @@
+ }
+ static bool folder(void*u,uint64_t manager,uint64_t content,const MarvelStage01CharacterInfo*const*r,size_t n){
+     MarvelStage01ProductGlobalData*d=u;
+-    if(!live(d)||!d->inventory_complete||manager!=d->character_manager||content!=d->generation||n!=d->character_count)return false;
+-    for(size_t i=0;i<n;i++)if(r[i]!=d->character+i||r[i]!=d->ordered[i]||!same(r[i]->source,d->character_source[i])||
+-       !marvel_stage01_product_global_content_owns(d->content,key(d->character_keys[i]),r[i]->source,d->generation))return false;
+-    return true;
++    if(!data_shape(d)||!r||!d->inventory_complete||manager!=d->character_manager||content!=d->generation||n!=d->character_count||
++       SDL_LockMutex(d->content->lock))return false;
++    /* All original immutable CharacterInfo source objects still joined
++     * to the exact real global content entries. One coherent content
++     * mutex visit, not fifteen independent lock handoffs against active
++     * source preload workers. No cached boolean or omitted source row. */
++    bool ok=actual_settings_locked(d);
++    for(size_t i=0;ok&&i<n;i++){
++        MarvelStage01ProductGlobalFile*f=file_retained_locked(d->content,key(d->character_keys[i]));
++        ok=r[i]==d->character+i&&r[i]==d->ordered[i]&&same(r[i]->source,d->character_source[i])&&f&&same(f->bytes,r[i]->source);
++    }
++    if(SDL_UnlockMutex(d->content->lock))ok=false;return ok;
+ }
+ bool marvel_stage01_product_global_character_manager(MarvelStage01ProductGlobalData*d,uint64_t actual_manager){
+     if(!live(d)||d->characters_loaded||d->inventory_complete||!actual_manager||!d->ops->owns_character_manager_construct(d->ops->ctx,actual_manager)||
+@@ -187,7 +208,7 @@
+ }
+ bool marvel_stage01_product_global_owns_catalog(void*u,const MarvelSourceCharacterCatalog*c){
+     MarvelStage01ProductGlobalData*d=u;
+-    if(!live(d)||!d->characters_loaded||c!=&d->catalog||!c->sealed||c->failed||
++    if(!d||!d->characters_loaded||c!=&d->catalog||!c->sealed||c->failed||
+        c->manager!=d->character_manager||c->content_owner!=d->generation||!folder(d,d->character_manager,d->generation,d->ordered,d->character_count))return false;
+     return c->count==15;
+ }
+--- a/experiments/marvel/marvel_stage01_product_global_services.c
++++ b/experiments/marvel/marvel_stage01_product_global_services.c
+@@ -83,7 +83,26 @@
+ }
+ bool marvel_product_global_services_player_singleton(MarvelProductGlobalServices*s)
+ {
+-    if(!live(s)||!s->constructed||!marvel_product_global_services_identity_begin(s))return fail(s);
++    if(!live(s)||!s->constructed)return fail(s);
++    /* Original PlayerManager getter is read-only after source ctor/Init.
++     * Actual normal source early Popup constructor and four SaveGame
++     * registrations precede all native preload worker publication.
++     * Preserve exact real getter occurrence and same retained complete
++     * catalog/Save authority, without taking the common durable identity
++     * mutex on every Renderer/Popup/Menu/PlayerManager source Tick. */
++    MarvelStage01ProductGlobalData*d=s->data;
++    if(s->source_singletons&&d&&d->players_constructed&&d->players_ready&&d->characters_loaded&&d->player_saves&&d->player_saves->initialized&&!d->player_saves->initializing){
++        MarvelSourcePlayerManager*m=&d->players;uint64_t actual=0;
++        bool ok=s->source_singletons->player&&s->source_singletons->player==d->player_manager&&
++            marvel_product_source_player_singleton(s->source_singletons,&actual)&&actual==d->player_manager&&
++            /* Same constructor structural gates; exact catalog proof
++             * follows once below through actual four Save registry. */
++            m->id==actual&&!m->failed&&!m->class_empty_only&&m->serial==s->serial&&m->catalog==&d->catalog&&
++            m->ops==&d->player_ops&&m->ops->ctx==d&&m->ops->owns_catalog==marvel_stage01_product_global_owns_catalog&&
++            marvel_product_player_saves_owns(d->player_saves);
++        return ok||fail(s);
++    }
++    if(!marvel_product_global_services_identity_begin(s))return fail(s);
+     uint64_t actual=0;bool ok=(s->source_singletons?marvel_product_source_player_singleton(s->source_singletons,&actual):s->ops->player_singleton(s->ops->ctx,&actual))&&actual;
+     if(ok&&!s->data->players_constructed){
+         /* Original GetSingleton publishes actual ctor before virtual Init,

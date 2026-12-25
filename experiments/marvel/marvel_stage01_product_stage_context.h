@@ -2,19 +2,10 @@
 #define MARVEL_STAGE01_PRODUCT_STAGE_CONTEXT_H
 #include "marvel_stage01_product_room_session.h"
 /* Actual selected source Stage Context owns the Stage outer lifecycle.
- * Its Scene.Init/Reset is performed exactly once by native RoomSession;
+ * Its Scene.Init and two original Reset visits are owned by native RoomSession;
  * legacy story world adapter is explicitly not used by this route. */
-typedef enum {MARVEL_STAGE_FOCUS_REGAIN,MARVEL_STAGE_FOCUS_POST_REGAIN} MarvelStage01ProductFocusVisit;
-typedef struct MarvelStage01ProductFocusRef {
-    SceneObject*body;
-    const MarvelStage01TypedActor*source; /* exact authored row or runtime source member */
-    MarvelSceneIdentity member;
-    uint64_t incarnation,room_generation;
-    size_t source_ordinal;
-    const void*native_overlay;
-    uint64_t overlay_allocation;
-    bool texture,overlay,dynamic;
-} MarvelStage01ProductFocusRef;
+typedef enum {MARVEL_STAGE_FOCUS_REGAIN,MARVEL_STAGE_FOCUS_POST_REGAIN,MARVEL_STAGE_FOCUS_LOSE} MarvelStage01ProductFocusVisit;
+typedef MarvelStage01FrameActorRef MarvelStage01ProductFocusRef;
 typedef struct MarvelStage01ProductRepeatResetReceipt {
     uint64_t room_generation,previous_registry_generation,registry_generation;
     size_t set_scene_visits,authored_resets,authored_postresets,overlay_resets,overlay_postresets;
@@ -41,9 +32,27 @@ typedef struct MarvelStage01ProductStageSourceOps {
        Layer order, not guessed native list indices or stock sprites. */
     bool(*read_original_overlays)(void*,const MarvelStage01RoomOwner*,MarvelStage01ProductFocusRef[2]);
     bool(*owns_overlay)(void*,const MarvelStage01RoomOwner*,const MarvelStage01ProductFocusRef*);
+    /* Group repopulation during actual Scene.Reset occurs before current
+       source overlay Reset/PostReset; use real logical registry identity
+       rather than focus-ready receipt. */
+    bool(*read_original_reset_overlays)(void*,const MarvelStage01RoomOwner*,MarvelStage01ProductFocusRef[2]);
+    bool(*owns_reset_overlay)(void*,const MarvelStage01RoomOwner*,const MarvelStage01ProductFocusRef*);
     bool(*owns_dynamic)(void*,const MarvelStage01RoomOwner*,const SceneObject*,uint64_t);
     bool(*focus_visit)(void*,MarvelStage01RoomOwner*,const MarvelStage01ProductFocusRef*,MarvelStage01ProductFocusVisit);
     bool(*verify_focus_visit)(void*,const MarvelStage01RoomOwner*,const MarvelStage01ProductFocusRef*,MarvelStage01ProductFocusVisit);
+    /* Actual Scene2d.FindOpenScene(current real StageRoom SceneInfo)
+       scans original open scene list; same actual logical reference. */
+    bool(*resolve_actual_open_scene)(void*,const MarvelStage01RoomOwner*,Scene**);
+    /* Original Stage.Reset reads static ForcedSpawnPos before each
+       Scene.Reset, restores after LoseFocus; first source room does not
+       write temporary zero. These are the true shared process fields. */
+    bool(*read_actual_forced_spawn_position)(void*,const MarvelStage01RoomOwner*,Vec3*);
+    bool(*restore_actual_forced_spawn_position)(void*,const MarvelStage01RoomOwner*,Vec3);
+    /* Source Scene2d.RepopulateGroupInfo after each actual Active store,
+       exact current original forward layer wrappers (not just authored
+       native objects), same mutable source group dictionary. Visit=2 first Switch; visit=4 second Switch. */
+    bool(*repopulate_actual_groups)(void*,MarvelStage01RoomOwner*,const MarvelStage01ProductFocusRef*,size_t,unsigned);
+    bool(*verify_actual_groups)(void*,const MarvelStage01RoomOwner*,const MarvelStage01ProductFocusRef*,size_t,unsigned);
     /* Actual native source game context carrier and logical Renderer owner;
        selected Stage, save and participant are separately proved by launch. */
     bool(*read_actual_story_carrier)(void*,const MarvelNYStoryStartup*,C3D_RenderTarget**,GameStory**);
@@ -61,7 +70,11 @@ typedef struct MarvelStage01ProductStageContextOwner {
     MarvelStage01ProductRepeatResetReceipt repeated_reset;
     MarvelStage01ProductFocusRef*focus_rows;size_t focus_capacity,focus_count;
     MarvelStage01Id context,ticket;
-    size_t stage_steps,entrances,regain_visits,post_regain_visits;
+    size_t stage_steps,entrances,regain_visits,post_regain_visits,lose_visits[3];
+    unsigned lose_passes,stage_switch_visits;
+    uint64_t switch_registry_generation;
+    Vec3 saved_forced_spawn_position;
+    bool source_adjust_cameras,switch_groups_in_progress,forced_spawn_saved,forced_spawn_restored,frame_layer_borrowed;
     bool prepared,entering,room_attached,scene_init_done,repeat_in_progress,focus_in_progress,focused,mounted,failed;
 } MarvelStage01ProductStageContextOwner;
 /* Prepare once for actual retained normal source Story. Set
@@ -79,4 +92,16 @@ bool marvel_stage01_product_stage_attach_room(MarvelStage01ProductStageContextOw
  * the native RoomOwner publishes the room or first source frame. */
 bool marvel_stage01_product_stage_owns_repeat(void*,const MarvelStage01RoomOwner*,unsigned);
 bool marvel_stage01_product_stage_finish_scene(MarvelStage01ProductStageContextOwner*,MarvelStage01RoomOwner*);
+/* Original reached Scene2d.Tick DEBUG_AND_ADJUST_CAMERAS branch:
+   clear actual _adjustCameras backing before actual UpdateCameras. */
+bool marvel_stage01_product_stage_consume_camera_adjust(MarvelStage01ProductStageContextOwner*,Scene*,
+    void*,bool(*)(void*,const MarvelStage01RoomOwner*),bool(*)(void*,MarvelStage01RoomOwner*));
+/* Actual current published source layer borrowed by the real original
+   frame owner. Includes genuine 5 Texture +2 ColorOverlay carriers. */
+bool marvel_stage01_product_stage_read_frame_layer(void*,Scene*,const MarvelStage01FrameActorRef**,size_t*);
+bool marvel_stage01_product_stage_release_frame_layer(void*,Scene*,const MarvelStage01FrameActorRef*,size_t);
+/* The same original RepopulateGroupInfo also runs before HUD.Reset
+   in both Scene.Reset source visits (index visit 1 and 3). */
+bool marvel_stage01_product_stage_read_reset_group_layer(MarvelStage01ProductStageContextOwner*,MarvelStage01RoomOwner*,
+    const MarvelStage01ProductFocusRef**,size_t*,unsigned*);
 #endif

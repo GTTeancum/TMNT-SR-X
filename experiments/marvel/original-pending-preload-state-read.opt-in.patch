@@ -1,0 +1,71 @@
+--- a/experiments/marvel/marvel_stage01_source_preload_worker.c
++++ b/experiments/marvel/marvel_stage01_source_preload_worker.c
+@@ -147,6 +147,44 @@
+     }
+     *out=bits;return true;
+ }
++/* Original ContextManager.get_PreloadState #19991 is a volatile load
++ * of the published source bits. A pending loader/FinishInit read must
++ * not take an unrelated native completed actor/resource proof lock while
++ * another actual source worker owns its own AddPool scope. Every deposited
++ * bit still follows execute()->owns_result()->owns_completed()->deposit.
++ * Verify the pending actual pool bit4 independently for LoadContext;
++ * actual all-bits63 remains a strict independent source receipt gate. */
++bool marvel_source_preload_read_original_state(void*ctx,unsigned*out)
++{
++    MarvelSourcePreloadOwner*o=ctx;
++    if(!live(o)||!out||!o->started||SDL_LockMutex(o->lock))return false;
++    unsigned bits=(unsigned)SDL_AtomicGet(&o->bits),exact=0;
++    bool custom_done=true,ok=!failed(o);
++    for(unsigned i=0;i<MARVEL_PRELOAD_ROLE_COUNT;++i){
++        MarvelSourcePreloadWorker*w=o->workers+i;
++        bool done=SDL_AtomicGet(&w->finished)!=0;
++        /* Completion receipt is published by that actual source thread
++         * under this mutex; do not inspect unfinished mutable receipts.
++         * Stable worker registration is not another body or pool proof. */
++        if(done){
++            if(w->owner!=o||w->role!=(MarvelOriginalPreloadRole)i||!w->id||
++               !SDL_AtomicGet(&w->started)||SDL_AtomicGet(&w->failed)||
++               !w->native_thread||!w->completion_receipt)ok=false;
++            if(i<5)exact|=sourcebits[i];
++        }else if(i>=5)custom_done=false;
++    }
++    if(custom_done)exact|=32;
++    if(SDL_UnlockMutex(o->lock)||!ok||bits!=exact)return fail(o);
++    if(bits==63)return marvel_source_preload_read(o,out); /* full final current proof */
++    if(bits&4u){
++        /* Only this actual completed source service admits LoadContext:
++         * no positive result from an unrelated missing class owner. */
++        MarvelSourcePreloadWorker*w=o->workers+MARVEL_PRELOAD_POOL;
++        if(!o->ops->owns_completed(o->ops->ctx,w,w->rows,w->completion_receipt))return fail(o);
++    }
++    if(!live(o))return false;
++    *out=bits;return true;
++}
+ bool marvel_source_preload_suspend(MarvelSourcePreloadOwner*o,bool value)
+ {
+     if(!live(o)||!o->started||!!SDL_AtomicGet(&o->suspended)==value||
+--- a/experiments/marvel/marvel_stage01_source_preload_worker.h
++++ b/experiments/marvel/marvel_stage01_source_preload_worker.h
+@@ -74,6 +74,10 @@
+ bool marvel_source_preload_prepare(MarvelSourcePreloadOwner*,const MarvelSourcePreloadOps*,uint64_t manager,uint64_t generation,uint64_t*);
+ bool marvel_source_preload_start(MarvelSourcePreloadOwner*);
+ bool marvel_source_preload_read(void*,unsigned*);
++/* Exact pending source PreloadState read; bit4 source pool and the full
++ * all63 final gate are independently qualified. Other completed bits
++ * are the actual already-proven worker publications, not new authority. */
++bool marvel_source_preload_read_original_state(void*,unsigned*);
+ bool marvel_source_preload_suspend(MarvelSourcePreloadOwner*,bool);
+ bool marvel_source_preload_owns_start(MarvelSourcePreloadOwner*,uint64_t receipt);
+ /* Startup failure wakes waiting workers. Join only real native threads;
+--- a/experiments/marvel/marvel_stage01_product_global_services.c
++++ b/experiments/marvel/marvel_stage01_product_global_services.c
+@@ -186,7 +186,7 @@
+     *v=typed;return true;
+ }
+ static bool packs(void*u,bool*v){MarvelProductGlobalServices*s=u;return live(s)&&(s->local?marvel_product_local_services_read_packs_enabled(s->local,v):s->ops->read_asset_pack_enabled(s->ops->ctx,v));}
+-static bool preload(void*u,unsigned*v){MarvelProductGlobalServices*s=u;return live(s)&&marvel_source_preload_read(s->preload,v);}
++static bool preload(void*u,unsigned*v){MarvelProductGlobalServices*s=u;return live(s)&&marvel_source_preload_read_original_state(s->preload,v);}
+ static bool epoch(void*u,uint64_t g){MarvelProductGlobalServices*s=u;return live(s)&&s->generation==g;}
+ bool marvel_product_global_services_prepare(MarvelProductGlobalServices*s,const MarvelProductGlobalServicesOps*p,
+     MarvelStage01ProductGlobalData*d,const MarvelStage01ProductGlobalDataOps*data_ops,MarvelStage01ProductGlobalContent*c,

@@ -1,0 +1,75 @@
+--- a/experiments/marvel/marvel_stage01_product_global_services.h
++++ b/experiments/marvel/marvel_stage01_product_global_services.h
+@@ -90,6 +90,9 @@
+     uint64_t generation,storage,*serial;
+     uint64_t ctor[MARVEL_CTOR_COUNT],receipt[MARVEL_GLOBAL_BOOT_COUNT],renderer_prefix,renderer_tail,buttons;
+     uint64_t character_singleton,character_init,context_targets,context_audio_class,context_tail;
++    /* Original single source ctor publishes immutable catalog. A true
++     * post-publication getter need not contend on durable identity lock. */
++    atomic_bool character_read_published;
+     MarvelProductCtorStep ctor_current;
+     MarvelSourceGlobalBootStep current;
+     SDL_mutex *character_lock;
+--- a/experiments/marvel/marvel_stage01_product_global_services.c
++++ b/experiments/marvel/marvel_stage01_product_global_services.c
+@@ -69,9 +69,31 @@
+ {return live(s)&&s->character_lock&&!SDL_LockMutex(s->character_lock);}
+ bool marvel_product_global_services_identity_end(MarvelProductGlobalServices*s)
+ {return s&&s->character_lock&&!SDL_UnlockMutex(s->character_lock);}
++static bool immutable_character_catalog(const MarvelProductGlobalServices*s,uint64_t actual)
++{
++    const MarvelStage01ProductGlobalData*d=s?s->data:NULL;
++    return s&&s->source_singletons&&s->source_singletons->globals==s&&
++        s->source_singletons->character==actual&&actual&&s->character_singleton==actual&&
++        d&&d->generation==s->generation&&d->characters_loaded&&d->inventory_complete&&
++        d->character_manager==actual&&d->character_count==15&&d->catalog.sealed&&!d->catalog.failed&&
++        d->catalog.manager==actual&&d->catalog.content_owner==s->generation&&d->catalog.count==15;
++}
+ bool marvel_product_global_services_character_singleton(MarvelProductGlobalServices*s)
+ {
+-    if(!live(s)||!s->constructed||SDL_LockMutex(s->character_lock))return false;
++    if(!live(s)||!s->constructed||!s->character_lock)return false;
++    /* Original source singleton getter must still be reached for each
++     * actual CharacterInfo/VO ParseInfo occurrence. After the exact real
++     * constructor and complete source catalog are released, its identity
++     * and catalog are immutable. Avoid the unrelated durable-ID allocator
++     * mutex on this read; no early construction or synthetic getter. */
++    if(atomic_load_explicit(&s->character_read_published,memory_order_acquire)){
++        uint64_t actual=0;
++        bool ok=immutable_character_catalog(s,s->character_singleton)&&
++            marvel_product_source_character_singleton(s->source_singletons,&actual)&&
++            immutable_character_catalog(s,actual);
++        return ok||fail(s);
++    }
++    if(SDL_LockMutex(s->character_lock))return false;
+     uint64_t actual=0;bool ok=(s->source_singletons?marvel_product_source_character_singleton(s->source_singletons,&actual):s->ops->character_singleton(s->ops->ctx,&actual))&&actual;
+     if(ok&&!s->character_singleton){
+         /* Actual GetSingleton constructor loads complete folder, may be
+@@ -79,7 +101,18 @@
+         ok=marvel_stage01_product_global_character_manager(s->data,actual);
+         if(ok)s->character_singleton=actual;
+     }else if(ok)ok=actual==s->character_singleton;
+-    if(SDL_UnlockMutex(s->character_lock))ok=false;return ok||fail(s);
++    /* Constructor load already checks exact complete source inventory,
++     * sorted source rows and actual retained ContentManager ownership.
++     * Requalify that real immutable authority at publication. */
++    bool publish=ok&&s->source_singletons&&immutable_character_catalog(s,actual);
++    if(SDL_UnlockMutex(s->character_lock))ok=false;
++    if(ok&&publish){
++        /* Complete immutable catalog reproof must not nest an additional
++         * content lock inside the global durable identity lock. */
++        if(!marvel_stage01_product_global_owns_catalog(s->data,&s->data->catalog))return fail(s);
++        atomic_store_explicit(&s->character_read_published,true,memory_order_release);
++    }
++    return ok||fail(s);
+ }
+ bool marvel_product_global_services_player_singleton(MarvelProductGlobalServices*s)
+ {
+@@ -221,6 +254,7 @@
+     s->ops=p;s->data=d;s->data_ops=data_ops;s->content=c;s->frontend=f;s->preload=pre;s->font_specs=fonts;s->font_count=n;
+     s->font_cache=cache;s->generation=gen;s->storage=storage;s->serial=serial;s->character_lock=SDL_CreateMutex();
+     if(!s->character_lock)return fail(s);
++    atomic_init(&s->character_read_published,false);
+     s->boot_ops=(MarvelSourceGlobalBootOps){s,settings,visit,step,branches,packs,preload,epoch};s->prepared=true;return true;
+ }
+ static bool before_later_bind(MarvelProductGlobalServices*s)

@@ -1,0 +1,101 @@
+--- a/experiments/marvel/marvel_original_pcm_stream.c
++++ b/experiments/marvel/marvel_original_pcm_stream.c
+@@ -27,6 +27,19 @@
+     for(unsigned i=0;i<5;i++)if(k[i]<'0'||k[i]>'9')return false;
+     return !strcmp(k+5,".wav");
+ }
++/* Fresh original-source FILE only. NXDK's ordinary PDCLib buffer is
++ * 1 KiB; retain a bounded larger native stdio buffer through the exact
++ * same hash/EOF/seek/lease. The old unused inline buffer remains part of
++ * FILE, and PDCLib fclose releases the actual newly allocated buffer.
++ * An optional allocation failure leaves the original buffer usable. */
++static void source_scan_buffer(FILE*f,size_t extent)
++{
++#if defined(__XBOX__)
++    if(f&&extent>=65536u)(void)setvbuf(f,NULL,_IOFBF,65536u);
++#else
++    (void)f;(void)extent;
++#endif
++}
+ static bool exact_wave(FILE*f,const MarvelOriginalPcmProof*p,uint32_t*offset)
+ {
+     if(p->extent<44||p->extent>LONG_MAX||fseek(f,0,SEEK_END)||ftell(f)!=(long)p->extent||
+@@ -67,6 +80,7 @@
+      * its authenticated source receipt, not a claimed archive filename. */
+     char path[256];dataPath(p->key,path,sizeof path);FILE*f=fopen(path,"rb");
+     if(!f)return false;
++    source_scan_buffer(f,p->extent);
+     size_t n=p->extent;uint8_t*b=NULL,hash[32];
+     if(fseek(f,0,SEEK_END)||ftell(f)!=(long)n||fseek(f,0,SEEK_SET)||(b=malloc(n))==NULL){fclose(f);free(b);return false;}
+     bool read=fread(b,1,n,f)==n;int closed=fclose(f);
+@@ -92,6 +106,7 @@
+        strlen(p->key)>=sizeof r->key||!p->source_generation||p->sample_rate!=48000u||(p->channels!=1&&p->channels!=2)||
+        !p->frames||p->frames>(SIZE_MAX-44)/(2u*p->channels)||p->extent!=44+(size_t)p->frames*2u*p->channels||p->extent>LONG_MAX)return false;
+     char path[256];dataPath(p->key,path,sizeof path);FILE*f=fopen(path,"rb");if(!f)return false;
++    source_scan_buffer(f,p->extent);
+     uint8_t digest[32];uint32_t offset;
+     if(!marvel_native_artifact_sha256_file(f,p->extent,digest)||memcmp(digest,p->sha256,32)||!exact_wave(f,p,&offset)||offset!=44){
+         fclose(f);return false;
+@@ -158,6 +173,7 @@
+         f=l->file;offset=l->offset;stage(ops,7); /* actual same opened authenticated native-disc handle */
+     }else{
+         char path[256];dataPath(p->key,path,sizeof path);f=fopen(path,"rb");if(!f)return false;stage(ops,3);
++        source_scan_buffer(f,p->extent);
+         uint8_t digest[32];
+         if(!ops->verify_actual_file(ops->ctx,p,f)){fclose(f);return false;}stage(ops,4);
+         if(!marvel_native_artifact_sha256_file(f,p->extent,digest)){fclose(f);return false;}stage(ops,5);
+@@ -247,7 +263,15 @@
+             if(s->resident){
+                 read_ok=at<=s->resident->proof.extent&&bytes<=s->resident->proof.extent-at;
+                 if(read_ok)memcpy(b->pcm,s->resident->bytes+(size_t)at,bytes);
+-            }else read_ok=at<=LONG_MAX&&!fseek(s->file,(long)at,SEEK_SET)&&fread(b->pcm,1,bytes,s->file)==bytes;
++            }else if(at<=LONG_MAX){
++                /* The same retained FILE may be used by two true music
++                 * leases. Re-read its actual logical position; only avoid
++                 * a redundant absolute seek if it already equals the exact
++                 * required physical source byte. This preserves buffered
++                 * sequential reads and still seeks on loop/lease changes. */
++                long here=ftell(s->file);
++                read_ok=(here==(long)at||!fseek(s->file,(long)at,SEEK_SET))&&fread(b->pcm,1,bytes,s->file)==bytes;
++            }else read_ok=false;
+             if(read_ok&&s->ops->transform_pcm)read_ok=s->ops->transform_pcm(s->ops->ctx,s->proof,s->current,b->pcm,frames,s->proof->channels);
+         }
+         if(!read_ok||!tmnxAudioQueuePCM16(s->channel,&b->native,b->pcm,bytes,frames,s->proof->channels,false)){
+--- a/experiments/marvel/marvel_stage01_native_opening_video.c
++++ b/experiments/marvel/marvel_stage01_native_opening_video.c
+@@ -27,6 +27,16 @@
+      * authored source hold/repeat, never missing/corrupt frame synthesis. */
+     return p->source_pts[0]==0&&p->source_pts[p->frame_count-1]<p->source_duration_ticks;
+ }
++static void source_scan_buffer(FILE*f,uint64_t extent)
++{
++#if defined(__XBOX__)
++    /* Fresh exact original source/converted frame handle only. Same
++     * bytes, source SHA and per-frame verification, no skipped PTS. */
++    if(f&&extent>=65536u)(void)setvbuf(f,NULL,_IOFBF,65536u);
++#else
++    (void)f;(void)extent;
++#endif
++}
+ static bool source_live(const MarvelStage01OriginalVideoSourceLease*s){
+     return s&&s->verified&&!s->failed&&proof(s->proof)&&s->generation==s->proof->source_generation&&
+        s->owns_source_conversion&&s->owns_source_conversion(s->content_owner,s->proof);
+@@ -36,7 +46,8 @@
+     if(!s||s->verified||s->failed||!proof(p)||!ctx||!owns||!owns(ctx,p))return false;
+     for(size_t i=1;i<p->source_pts_count;++i)if(p->source_pts[i]<=p->source_pts[i-1]||p->source_pts[i]>=p->source_duration_ticks)return false;
+     *s=(MarvelStage01OriginalVideoSourceLease){.proof=p,.content_owner=ctx,.owns_source_conversion=owns,.generation=p->source_generation};
+-    FILE*f=tmnx_fopen(source_path,"rb");uint8_t*buf=malloc(65536);MarvelSourceSHA256 h={0};uint64_t total=0;
++    FILE*f=tmnx_fopen(source_path,"rb");source_scan_buffer(f,p->source_extent);
++    uint8_t*buf=malloc(65536);MarvelSourceSHA256 h={0};uint64_t total=0;
+     bool ok=f&&buf&&marvel_source_sha256_begin(&h);
+     while(ok&&total<p->source_extent){
+         size_t want=p->source_extent-total<65536?(size_t)(p->source_extent-total):65536;
+@@ -64,7 +75,7 @@
+     v->source=s;v->ops=o;v->context=context;
+     const MarvelStage01OriginalVideoProof*p=s->proof;
+     char path[512];dataPath(p->native_key,path,sizeof path);
+-    v->frame_file=tmnx_fopen(path,"rb");
++    v->frame_file=tmnx_fopen(path,"rb");source_scan_buffer(v->frame_file,p->native_extent);
+     if(!v->frame_file||fread(&v->hdr,1,sizeof v->hdr,v->frame_file)!=sizeof v->hdr||ferror(v->frame_file)||
+        v->hdr.magic!=VIDEO_MAGIC||v->hdr.version!=VIDEO_VERSION||v->hdr.width!=p->padded_width||v->hdr.height!=p->padded_height||
+        v->hdr.fps!=p->fps||v->hdr.frameCount!=p->frame_count||v->hdr.frameBytes!=p->frame_bytes||

@@ -18,7 +18,7 @@ typedef enum MarvelStage01RoomSourcePhase {
     MARVEL_ROOM_INIT_PLAYFIELD_POST_GO_LAYER,
     MARVEL_ROOM_INIT_HUD,
     MARVEL_ROOM_INIT_MINIMAP_AND_DEVICE,
-    MARVEL_ROOM_INIT_BASE_CONTEXT_RESET,
+    MARVEL_ROOM_INIT_BASE_CONTEXT_RESET, /* actual callvirt Scene.Reset dispatch entry, no duplicate Context.Reset */
     MARVEL_ROOM_RESET_SCENE_FLAGS_AND_CACHE,
     MARVEL_ROOM_RESET_PLAYER_INFO,
     MARVEL_ROOM_RESET_SPAWNER_POLICY,
@@ -42,7 +42,7 @@ typedef enum MarvelStage01RoomSourcePhase {
     MARVEL_ROOM_RESET_UPDATE_CAMERAS_AND_STARTED,
     MARVEL_ROOM_RESET_HUD_POSTRESET,
     /* Scene2d.Init resumes after its genuine virtual Context.Reset. */
-    MARVEL_ROOM_INIT_CAMERAS_AND_SCENE_INFO,
+    MARVEL_ROOM_INIT_CAMERAS_AND_SCENE_INFO, /* initialized=true; actual UpdateCameras; original SceneInfo.Init */
     MARVEL_ROOM_INIT_DIFFICULTY_MODE_FILTER
 } MarvelStage01RoomSourcePhase;
 typedef enum MarvelStage01SourceActorVisit {

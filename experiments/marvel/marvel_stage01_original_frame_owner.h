@@ -24,6 +24,18 @@ typedef struct MarvelStage01FrameContext {
 typedef struct MarvelStage01ActorFramePredicates {
     bool should_tick,ticked_when_not_ready,should_process,needs_visibility;
 } MarvelStage01ActorFramePredicates;
+/* Original logical source layer reference: physical native body OR
+   genuine retained source Texture/ColorOverlay. No synthetic native body. */
+typedef struct MarvelStage01FrameActorRef {
+    SceneObject*body;
+    const MarvelStage01TypedActor*source;
+    MarvelSceneIdentity member;
+    uint64_t incarnation,room_generation;
+    size_t source_ordinal;
+    const void*native_overlay;
+    uint64_t overlay_allocation;
+    bool texture,overlay,dynamic;
+} MarvelStage01FrameActorRef;
 typedef struct MarvelStage01OriginalFrameOps {
     void *ctx;
     bool (*read_source_context)(void *,const MarvelStage01RoomOwner *,MarvelStage01FrameContext *);
@@ -35,17 +47,22 @@ typedef struct MarvelStage01OriginalFrameOps {
     bool (*predicates)(void *,const Scene *,const SceneObject *,MarvelStage01ActorFramePredicates *);
     bool (*actor_visit)(void *,Scene *,SceneObject *,MarvelStage01ActorFrameVisit,float);
     bool (*actor_verify)(void *,const Scene *,const SceneObject *,MarvelStage01ActorFrameVisit);
+    /* Product actual full source layer in original forward order. The
+       returned source-owned stable list is borrowed for this synchronous
+       pass; any newly appended source members enter the next pass. */
+    bool (*read_original_layer)(void*,Scene*,const MarvelStage01FrameActorRef**,size_t*);
+    bool (*release_original_layer)(void*,Scene*,const MarvelStage01FrameActorRef*,size_t);
+    bool (*read_logical_member)(void*,const Scene*,const MarvelStage01FrameActorRef*,
+        bool*initialized,bool*active,MarvelStage01ActorFramePredicates*);
+    bool (*logical_actor_visit)(void*,Scene*,const MarvelStage01FrameActorRef*,MarvelStage01ActorFrameVisit,float);
+    bool (*logical_actor_verify)(void*,const Scene*,const MarvelStage01FrameActorRef*,MarvelStage01ActorFrameVisit);
     bool (*resume_post_allowed)(void *,const Scene *);
     void (*fault)(void *);
 } MarvelStage01OriginalFrameOps;
-typedef struct MarvelStage01FrameActorRef {
-    SceneObject *body;uint64_t incarnation;
-} MarvelStage01FrameActorRef;
-typedef struct MarvelStage01ProductSceneInfoOwner MarvelStage01ProductSceneInfoOwner;
+
 typedef struct MarvelStage01OriginalFrameOwner {
     MarvelStage01RoomOwner *room;
     MarvelStage01OriginalWaveOwner *wave;
-    MarvelStage01ProductSceneInfoOwner *scene_info;
     const MarvelStage01OriginalFrameOps *source;
     SceneOriginalFrameOps native;
     MarvelStage01FrameActorRef *tick_snapshot;
@@ -54,18 +71,20 @@ typedef struct MarvelStage01OriginalFrameOwner {
     SceneObject *active_actor_visit;
     uint64_t active_actor_incarnation;
     MarvelStage01ActorFrameVisit active_actor_phase;
-    bool actor_visit_in_progress;
+    MarvelStage01FrameActorRef active_logical_visit;
+    bool actor_visit_in_progress,logical_visit_in_progress;
     MarvelStage01FrameVisit active_source_phase;
-    bool source_phase_in_progress;
-    bool configured,failed,in_frame,post_pending;
+    float active_source_delta;
+    bool configured,failed,in_frame,post_pending,source_phase_in_progress;
     float pending_delta;
 } MarvelStage01OriginalFrameOwner;
 bool marvel_stage01_original_frame_owner_prepare(MarvelStage01OriginalFrameOwner *,MarvelStage01RoomOwner *,
     MarvelStage01OriginalWaveOwner *,const MarvelStage01OriginalFrameOps *,MarvelStage01FrameActorRef *,size_t);
-bool marvel_stage01_original_frame_bind_scene_info(MarvelStage01OriginalFrameOwner*,MarvelStage01ProductSceneInfoOwner*);
-bool marvel_stage01_original_frame_phase_current(const MarvelStage01OriginalFrameOwner*,const Scene*,MarvelStage01FrameVisit);
 /* Source concrete actor handler must be reached from current real
  * Scene frame/actor phase, not a direct synthetic Start call. */
 bool marvel_stage01_original_frame_actor_current(const MarvelStage01OriginalFrameOwner*,const Scene*,
     const SceneObject*,MarvelStage01ActorFrameVisit);
+bool marvel_stage01_original_frame_logical_current(const MarvelStage01OriginalFrameOwner*,const Scene*,
+    const MarvelStage01FrameActorRef*,MarvelStage01ActorFrameVisit);
+bool marvel_stage01_original_frame_phase_current(const MarvelStage01OriginalFrameOwner*,const Scene*,MarvelStage01FrameVisit,float);
 #endif

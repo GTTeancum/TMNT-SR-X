@@ -1,0 +1,80 @@
+--- a/experiments/marvel/marvel_frontend_raw_content_owner.c
++++ b/experiments/marvel/marvel_frontend_raw_content_owner.c
+@@ -23,23 +23,51 @@
+  size_t n=strlen(t->source_key);char*k=malloc(n+1);if(!k)return false;memcpy(k,t->source_key,n+1);
+  MarvelFrontendRawContentRow*r=o->rows+o->count++;r->key=k;r->controller_key=controller;memcpy(r->source_sha,t->source_sha,32);return true;
+ }
++/* The index is acceleration only, not source ownership. Every lookup
++ * still checks the actual exact key, stable original owner, source
++ * generation, raw pointer and extent. It never aliases a hash collision. */
++static uint32_t key_hash(const char*k){
++ uint32_t q=UINT32_C(2166136261);
++ while(*k){q^=(uint8_t)*k++;q*=UINT32_C(16777619);}return q;
++}
++static bool build_key_index(MarvelFrontendRawContentOwner*o){
++ if(!o||!o->rows||!o->count||o->count>UINT16_MAX||o->count>SIZE_MAX/2||o->key_index)return false;
++ size_t cap=8;while(cap<2*o->count){if(cap>SIZE_MAX/2)return false;cap*=2;}
++ o->key_index=calloc(cap,sizeof *o->key_index);if(!o->key_index)return false;
++ o->key_index_capacity=cap;
++ for(size_t i=0;i<o->count;i++){
++  const char*k=o->rows[i].key;if(!k)return false;
++  size_t j=key_hash(k)&(cap-1),probe=0;
++  for(;probe<cap;probe++,j=(j+1)&(cap-1)){
++   uint16_t v=o->key_index[j];if(!v){o->key_index[j]=(uint16_t)(i+1);break;}
++   if(v>i||!o->rows[v-1].key||!strcmp(o->rows[v-1].key,k))return false;
++  }
++  if(probe==cap)return false;
++ }
++ return true;
++}
+ bool marvel_frontend_raw_content_prepare(MarvelFrontendRawContentOwner*o,
+  const MarvelNativeControllerOwner*c,const MarvelNativeMenuTextureOwner*m,const char*root,uint64_t gen){
+- if(!o||o->ready||o->rows||!root||!*root||!gen||(!c&&!m)||
++ if(!o||o->ready||o->rows||o->key_index||o->key_index_capacity||!root||!*root||!gen||(!c&&!m)||
+     (c&&(!c->prepared||!c->entries||c->source_generation!=gen||c->initialized||c->live_count||!c->count||c->count>1024))||
+     (m&&(!m->prepared||m->generation!=gen||m->loaded_count)))return false;
+  o->capacity=(c?c->count:0)+(m?4:0);o->rows=calloc(o->capacity,sizeof *o->rows);if(!o->rows)return false;
+  if(c)for(size_t i=0;i<c->count;i++)if(!add(o,c->entries+i,"Global\\Controller\\",true))goto fail;
+  if(m)for(size_t i=0;i<4;i++)if(!add(o,m->entries+i,"Menu\\",false))goto fail;
++ if(!build_key_index(o))goto fail;
+  o->generation=gen;o->source_root=root;o->controller=c;o->menu=m;
+  o->content=(MarvelControllerOriginalContent){o,marvel_frontend_raw_content_read,marvel_frontend_raw_content_owns};
+  o->ready=true;return true;
+-fail:for(size_t i=0;i<o->count;i++)free(o->rows[i].key);free(o->rows);memset(o,0,sizeof *o);return false;
++fail:for(size_t i=0;i<o->count;i++)free(o->rows[i].key);free(o->rows);free(o->key_index);memset(o,0,sizeof *o);return false;
+ }
+ static MarvelFrontendRawContentRow*find(MarvelFrontendRawContentOwner*o,const char*k){
+- if(!o||!o->ready||o->failed||!safe_key(k))return NULL;
+- for(size_t i=0;i<o->count;i++)if(!strcmp(o->rows[i].key,k)){
+-  MarvelFrontendRawContentRow*r=o->rows+i;
++ if(!o||!o->ready||o->failed||!safe_key(k)||!o->rows||!o->key_index||
++    !o->key_index_capacity||o->key_index_capacity>4096||(o->key_index_capacity&(o->key_index_capacity-1))||o->count>o->key_index_capacity/2)return NULL;
++ size_t cap=o->key_index_capacity,j=key_hash(k)&(cap-1);
++ for(size_t probe=0;probe<cap;probe++,j=(j+1)&(cap-1)){
++  uint16_t v=o->key_index[j];if(!v||v>o->count)return NULL;
++  MarvelFrontendRawContentRow*r=o->rows+(v-1);
++  if(!r->key)return NULL;if(strcmp(r->key,k))continue;
+   if(r->controller_key){if(!o->controller||!o->controller->prepared||o->controller->source_generation!=o->generation)return NULL;}
+   else if(!o->menu||!o->menu->prepared||o->menu->generation!=o->generation)return NULL;
+   return r;
+@@ -79,5 +107,5 @@
+  if((o->controller&&(o->controller->initialized||o->controller->live_count))||
+     (o->menu&&o->menu->loaded_count))return false;
+  for(size_t i=0;i<o->count;i++){free((void*)o->rows[i].bytes.data);free(o->rows[i].key);}
+- free(o->rows);memset(o,0,sizeof *o);return true;
++ free(o->rows);free(o->key_index);memset(o,0,sizeof *o);return true;
+ }
+--- a/experiments/marvel/marvel_frontend_raw_content_owner.h
++++ b/experiments/marvel/marvel_frontend_raw_content_owner.h
+@@ -15,6 +15,11 @@
+     const MarvelNativeMenuTextureOwner *menu;
+     MarvelFrontendRawContentRow *rows;
+     size_t capacity,count,loaded,source_bytes,visits;
++    /* Immutable exact original key-to-row lookup, built only after the
++     * existing strict manifest/canonical uniqueness preparation. Slots
++     * are 1+actual row ordinals; zero is the probe-chain terminator. */
++    uint16_t *key_index;
++    size_t key_index_capacity;
+     uint64_t generation;
+     const char *source_root; /* actual retained D:/Marvel on Xbox */
+     MarvelControllerOriginalContent content;

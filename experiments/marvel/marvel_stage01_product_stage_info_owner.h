@@ -53,4 +53,7 @@ bool marvel_stage01_product_stage_info_find_scene(const MarvelStage01ProductStag
 /* Original StageRoom.Entrances.TryGetValue; actual empty/missing name
  * takes real DefaultEntrance only when caller requests original fallback. */
 bool marvel_stage01_product_stage_info_entrance(const MarvelStage01ProductStageInfoOwner*,MarvelCookedBytes,bool fallback,bool*,MarvelStage01ProductEntrance*);
+/* Source FindOpenScene(SceneInfo) identity comparison; actual source
+   StageRoom already attached to same genuine registered open Scene. */
+bool marvel_stage01_product_stage_info_resolve_open(void*,const MarvelStage01RoomOwner*,Scene**);
 #endif

@@ -123,7 +123,7 @@ static bool source_reset_tail(MarvelStage01OriginalRoomLifecycle*l)
     P(RESET_FORCE_CAMERA_POSITION);P(RESET_UPDATE_CAMERAS_AND_STARTED);P(RESET_HUD_POSTRESET);
 #undef P
     if(!r->scene->started||!live(l)||!marvel_stage01_live_factory_ready(f))return fail(l);
-    ++l->original_reset_visits;l->done=true;return true;
+    ++l->original_reset_visits;return true;
 }
 
 bool marvel_stage01_original_room_lifecycle_run(MarvelStage01OriginalRoomLifecycle *l,MarvelStage01RoomOwner *r,
@@ -140,8 +140,11 @@ bool marvel_stage01_original_room_lifecycle_run(MarvelStage01OriginalRoomLifecyc
     if(!rows(l,MARVEL_SOURCE_ACTOR_INIT,&l->init_count))return fail(l);
     P(INIT_PLAYFIELD_POST_GO_LAYER);P(INIT_HUD);P(INIT_MINIMAP_AND_DEVICE);P(INIT_BASE_CONTEXT_RESET);
     /* Actual #13169 callvirt Context.Reset #19971 dispatches the
-       overriding Scene2d.Reset #13172 here. SceneInfo has not been
-       constructed yet and original virtual check may see null. */
+       overriding Scene2d.Reset #13172 here. Scene2d._initialized
+       is still false. Current product Stage.Init already attached the
+       actual StageRoom SceneInfo, whose source Reset is inherited empty;
+       another genuine Scene without that source property could see null.
+       Do not pre-latch initialized or invoke its default factory. */
     if(!source_reset_tail(l))return fail(l);
     P(INIT_CAMERAS_AND_SCENE_INFO);
     /* Original source removes difficulty/type2 or mode/type4 groups only
@@ -151,7 +154,8 @@ bool marvel_stage01_original_room_lifecycle_run(MarvelStage01OriginalRoomLifecyc
         if(r->plan->catalog->groups[i].type==2||r->plan->catalog->groups[i].type==4)return fail(l);
     P(INIT_DIFFICULTY_MODE_FILTER);
 #undef P
-    return l->done&&l->original_reset_visits==1&&l->source_phase_count==MARVEL_ROOM_INIT_DIFFICULTY_MODE_FILTER+1;
+    if(l->original_reset_visits!=1||l->source_phase_count!=MARVEL_ROOM_INIT_DIFFICULTY_MODE_FILTER+1)return fail(l);
+    l->done=true;return true;
 }
 bool marvel_stage01_original_room_lifecycle_repeat(MarvelStage01OriginalRoomLifecycle*l,void*ctx,
     bool(*owns_repeat_source)(void*,const MarvelStage01RoomOwner*,size_t))
@@ -165,5 +169,6 @@ bool marvel_stage01_original_room_lifecycle_repeat(MarvelStage01OriginalRoomLife
     l->source_phase_count=MARVEL_ROOM_RESET_SCENE_FLAGS_AND_CACHE;
     l->reset_count=l->reset_scene_count=l->postreset_count=l->visibility_count=l->dynamic_visibility_count=0;
     l->done=false;
-    return (source_reset_tail(l)&&l->original_reset_visits==2&&owns_repeat_source(ctx,l->room,2))||fail(l);
+    if(!source_reset_tail(l)||l->original_reset_visits!=2||!owns_repeat_source(ctx,l->room,2))return fail(l);
+    l->done=true;return true;
 }

@@ -18,7 +18,7 @@ static bool freeze(void*u,Scene*s,float dt,bool*out)
 static bool phase(void*u,Scene*s,MarvelStage01FrameVisit v,float dt)
 {
     MarvelStage01ProductActorFrameRouter*o=u;
-    if(!live(o,s)||!o->collision||o->collision->room!=o->room)return fail(o);
+    if(!live(o,s)||!o->collision||o->collision->room!=o->room||!marvel_stage01_original_frame_phase_current(o->frame,s,v,dt))return fail(o);
     if(v==MARVEL_FRAME_COLLISION_INVALIDATE_AND_BODY_TICK)return marvel_stage01_product_collision_body_tick(o->collision,dt)||fail(o);
     if(v==MARVEL_FRAME_ATTACK_BOX_COLLISION)return marvel_stage01_product_collision_attack_tick(o->collision,dt)||fail(o);
     return o->other->visit_source(o->other->ctx,s,v,dt);
@@ -27,6 +27,16 @@ static bool member(void*u,const Scene*s,const SceneObject*b,uint64_t id)
 {MarvelStage01ProductActorFrameRouter*o=u;return live(o,s)&&o->other->owns_member(o->other->ctx,s,b,id);}
 static bool predicates(void*u,const Scene*s,const SceneObject*b,MarvelStage01ActorFramePredicates*out)
 {MarvelStage01ProductActorFrameRouter*o=u;return live(o,s)&&o->other->predicates(o->other->ctx,s,b,out);}
+static bool layer(void*u,Scene*s,const MarvelStage01FrameActorRef**rows,size_t*count)
+{MarvelStage01ProductActorFrameRouter*o=u;return live(o,s)&&o->other->read_original_layer(o->other->ctx,s,rows,count);}
+static bool layer_release(void*u,Scene*s,const MarvelStage01FrameActorRef*rows,size_t count)
+{MarvelStage01ProductActorFrameRouter*o=u;return o&&o->other&&o->other->release_original_layer(o->other->ctx,s,rows,count);}
+static bool logical_member(void*u,const Scene*s,const MarvelStage01FrameActorRef*r,bool*i,bool*a,MarvelStage01ActorFramePredicates*p)
+{MarvelStage01ProductActorFrameRouter*o=u;return live(o,s)&&o->other->read_logical_member(o->other->ctx,s,r,i,a,p);}
+static bool logical_actor(void*u,Scene*s,const MarvelStage01FrameActorRef*r,MarvelStage01ActorFrameVisit v,float dt)
+{MarvelStage01ProductActorFrameRouter*o=u;return live(o,s)&&marvel_stage01_original_frame_logical_current(o->frame,s,r,v)&&o->other->logical_actor_visit(o->other->ctx,s,r,v,dt);}
+static bool logical_verify(void*u,const Scene*s,const MarvelStage01FrameActorRef*r,MarvelStage01ActorFrameVisit v)
+{MarvelStage01ProductActorFrameRouter*o=u;return live(o,s)&&marvel_stage01_original_frame_logical_current(o->frame,s,r,v)&&o->other->logical_actor_verify(o->other->ctx,s,r,v);}
 static bool post_allowed(void*u,const Scene*s)
 {MarvelStage01ProductActorFrameRouter*o=u;return live(o,s)&&o->other->resume_post_allowed(o->other->ctx,s);}
 static void fault(void*u)
@@ -78,10 +88,10 @@ bool marvel_stage01_product_actor_frame_router_prepare(MarvelStage01ProductActor
 {
     if(!o||o->prepared||!r||r->failed||r->phase==MARVEL_STAGE01_ROOM_CLASS_PROOF||!frame||frame->configured||
        !actual||!actual->ctx||!actual->read_source_context||!actual->tick_source_freeze_frame||!actual->visit_source||
-       !actual->owns_member||!actual->predicates||!actual->actor_visit||!actual->actor_verify||!actual->resume_post_allowed||!actual->fault)return false;
+       !actual->owns_member||!actual->predicates||!actual->actor_visit||!actual->actor_verify||!actual->read_original_layer||!actual->release_original_layer||!actual->read_logical_member||!actual->logical_actor_visit||!actual->logical_actor_verify||!actual->resume_post_allowed||!actual->fault)return false;
     o->room=r;o->frame=frame;o->other=actual;o->ops=(MarvelStage01OriginalFrameOps){.ctx=o,.read_source_context=context,
        .tick_source_freeze_frame=freeze,.visit_source=phase,.owns_member=member,.predicates=predicates,.actor_visit=actor,
-       .actor_verify=verify,.resume_post_allowed=post_allowed,.fault=fault};o->prepared=true;return true;
+       .actor_verify=verify,.read_original_layer=layer,.release_original_layer=layer_release,.read_logical_member=logical_member,.logical_actor_visit=logical_actor,.logical_actor_verify=logical_verify,.resume_post_allowed=post_allowed,.fault=fault};o->prepared=true;return true;
 }
 const MarvelStage01OriginalFrameOps*marvel_stage01_product_actor_frame_router_ops(const MarvelStage01ProductActorFrameRouter*o)
 {return o&&o->prepared&&!o->failed?&o->ops:NULL;}

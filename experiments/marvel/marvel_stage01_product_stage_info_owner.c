@@ -103,10 +103,10 @@ bool marvel_stage01_product_stage_info_visit(MarvelStage01ProductStageInfoOwner*
    if(count!=1||o->inits||o->resets!=1||r->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED)return fail(o);
    ++o->inits;break;
  case MARVEL_SOURCE_SCENE_INFO_LOSE_FOCUS:
-   if(count!=o->lose_focus+1||count>2||!o->registered_first||o->inits!=1||o->resets!=count)return fail(o);
+   if(count!=o->lose_focus+1||count>3||!o->registered_first||o->inits!=1||o->resets!=(count==1?1u:2u))return fail(o);
    ++o->lose_focus;break;
  case MARVEL_SOURCE_SCENE_INFO_REGAIN_FOCUS:
-   if(count!=1||o->regain_focus||!o->registered_first||o->lose_focus!=2||o->resets!=2)return fail(o);
+   if(count!=1||o->regain_focus||!o->registered_first||o->lose_focus!=3||o->resets!=2)return fail(o);
    ++o->regain_focus;break;
  default:return fail(o);}
  return true;
@@ -138,4 +138,11 @@ bool marvel_stage01_product_stage_info_entrance(const MarvelStage01ProductStageI
     !q->body->initialized||!marvel_stage01_source_registry_find_body(o->stage->registry,q->body,&row)||!row||
     row->source!=q->source||row->member_id!=q->member||row->external||row->pooled||row->pending)return false;
  *out=*q;return true;
+}
+
+bool marvel_stage01_product_stage_info_resolve_open(void*u,const MarvelStage01RoomOwner*r,Scene**out)
+{
+    const MarvelStage01ProductStageInfoOwner*o=u;
+    if(!out||!marvel_stage01_product_stage_info_owns_registered(o,r)||o->room!=r||o->bound_scene!=r->scene)return false;
+    *out=o->bound_scene;return true; /* original FindOpenScene #13199 */
 }

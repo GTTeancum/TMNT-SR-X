@@ -1,0 +1,106 @@
+--- a/experiments/marvel/marvel_original_localization.h
++++ b/experiments/marvel/marvel_original_localization.h
+@@ -13,6 +13,10 @@
+  MarvelOriginalLocLanguage languages[MARVEL_ORIGINAL_LANGUAGE_COUNT];
+  uint64_t generation;
+  size_t loaded;
++ /* Immutable native index over the real original ordered List<string>.
++  * Buckets contain original ordinal+1; zero is unused. No new Loc IDs. */
++ uint32_t *source_index;
++ size_t source_index_capacity;
+  int selected;
+  uint64_t selection_serial;
+  bool initialized,selecting,notifying;
+--- a/experiments/marvel/marvel_original_localization.c
++++ b/experiments/marvel/marvel_original_localization.c
+@@ -20,6 +20,28 @@
+ };
+ static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){return a.size==b.size&&(!a.size||(a.data&&b.data&&!memcmp(a.data,b.data,a.size)));}
+ static bool same(MarvelCookedBytes a,const char*b){return b&&a.size==strlen(b)&&(!a.size||(a.data&&!memcmp(a.data,b,a.size)));}
++/* Original LocManager.GetStringIndex #11565 calls List<string>.IndexOf.
++ * The ordered source rows remain authoritative; this immutable native
++ * accelerator preserves that exact ordinal/byte equality and missing
++ * result on the strict unique first-language source already admitted.
++ * It never normalizes ID bytes or uses hashes as identity. */
++static uint32_t index_hash(MarvelCookedBytes id){
++ uint32_t h=2166136261u;
++ for(size_t i=0;i<id.size;i++){h^=id.data[i];h*=16777619u;}
++ return h;
++}
++static bool valid_index(size_t cap,size_t count){return cap&&!(cap&(cap-1))&&count&&count<=cap/2&&count<=INT_MAX;}
++static bool index_find(const MarvelOriginalLocRow*rows,size_t count,const uint32_t*buckets,size_t cap,MarvelCookedBytes id,int*out,size_t*empty){
++ if(!out||!rows||!buckets||!valid_index(cap,count)||!id.data||!id.size)return false;
++ size_t at=(size_t)index_hash(id)&(cap-1);
++ for(size_t j=0;j<cap;j++,at=(at+1)&(cap-1)){
++  uint32_t slot=buckets[at];
++  if(!slot){*out=-1;if(empty)*empty=at;return true;}
++  if(slot>count)return false;
++  if(eq(rows[slot-1].id,id)){*out=(int)(slot-1);return true;}
++ }
++ return false;
++}
+ bool marvel_original_loc_load(MarvelOriginalLocOwner*o,size_t which,MarvelCookedBytes decoded,uint64_t gen){
+  if(!o||which!=o->loaded||which>=MARVEL_ORIGINAL_LANGUAGE_COUNT||!gen||o->initialized||(o->loaded&&o->generation!=gen))return false;
+  MarvelCookedReader r={.bytes=decoded};MarvelCookedBytes tag;int32_t count;
+@@ -27,21 +49,40 @@
+     !marvel_cooked_i32(&r,&count)||count<=0||count>100000)return false;
+  if(which&&o->languages[0].count!=(size_t)count)return false;
+  MarvelOriginalLocRow*rows=calloc((size_t)count,sizeof *rows);if(!rows)return false;
++ uint32_t*index=NULL;size_t cap=0;
++ if(!which){
++  if(o->source_index||o->source_index_capacity)goto fail;
++  cap=2;while(cap/2<(size_t)count)cap*=2;
++  index=calloc(cap,sizeof *index);if(!index)goto fail;
++ }else if(!o->source_index||!valid_index(o->source_index_capacity,o->languages[0].count))goto fail;
+  for(int32_t i=0;i<count;i++){
+   int32_t n;
+   if(!marvel_cooked_i32(&r,&n)||n!=2||!marvel_cooked_string(&r,&rows[i].id)||!rows[i].id.size||
+     !marvel_cooked_string(&r,&rows[i].value))goto fail;
+   if(which){
+    if(!eq(rows[i].id,o->languages[0].rows[i].id))goto fail;
+-  }else for(int32_t j=0;j<i;j++)if(eq(rows[i].id,rows[j].id))goto fail;
++  }else{
++   int found=-1;size_t empty=0;
++   if(!index_find(rows,(size_t)count,index,cap,rows[i].id,&found,&empty)||found>=0||index[empty])goto fail;
++   index[empty]=(uint32_t)i+1u;
++  }
+  }
+  if(r.at!=decoded.size)goto fail;
++ if(!which){
++  /* Revisit every real admitted row and verify original ordinal, no
++   * accidental collision alias or absent entry. */
++  size_t occupied=0;for(size_t i=0;i<cap;i++)if(index[i])occupied++;
++  if(occupied!=(size_t)count)goto fail;
++  for(int32_t i=0;i<count;i++){int found=-1;if(!index_find(rows,(size_t)count,index,cap,rows[i].id,&found,NULL)||found!=i)goto fail;}
++  o->source_index=index;o->source_index_capacity=cap;
++ }
+  o->languages[which]=(MarvelOriginalLocLanguage){decoded,rows,(size_t)count,gen};o->loaded++;
+  o->generation=gen;o->selected=-1;return true;
+-fail:free(rows);return false;
++fail:free(index);free(rows);return false;
+ }
+ bool marvel_original_loc_source_closure(const MarvelOriginalLocOwner*o){
+- if(!o||o->loaded!=MARVEL_ORIGINAL_LANGUAGE_COUNT||!o->generation||!o->languages[0].count)return false;
++ if(!o||o->loaded!=MARVEL_ORIGINAL_LANGUAGE_COUNT||!o->generation||!o->source_index||
++    !valid_index(o->source_index_capacity,o->languages[0].count))return false;
+  for(size_t i=0;i<o->loaded;i++)if(!o->languages[i].rows||!o->languages[i].source.data||
+     o->languages[i].count!=o->languages[0].count||o->languages[i].source_generation!=o->generation)return false;
+  return true;
+@@ -89,8 +130,8 @@
+ }
+ int marvel_original_loc_index(const MarvelOriginalLocOwner*o,MarvelCookedBytes id){
+  if(!o||!o->loaded||!id.size||!id.data)return -1;
+- for(size_t i=0;i<o->languages[0].count;i++)if(eq(o->languages[0].rows[i].id,id))return i<=INT_MAX?(int)i:-1;
+- return -1;
++ int found=-1;
++ return index_find(o->languages[0].rows,o->languages[0].count,o->source_index,o->source_index_capacity,id,&found,NULL)?found:-1;
+ }
+ bool marvel_original_loc_read(const MarvelOriginalLocOwner*o,const MarvelOriginalLocRuntimeOps*ops,MarvelCookedBytes id,char*missing,size_t cap,MarvelCookedBytes*out){
+  int selected=-1;uint64_t serial=0;
+@@ -108,5 +149,6 @@
+ void marvel_original_loc_release(MarvelOriginalLocOwner*o){
+  if(!o)return;
+  for(size_t i=0;i<o->loaded;i++)free(o->languages[i].rows);
++ free(o->source_index);
+  memset(o,0,sizeof *o);o->selected=-1;
+ }

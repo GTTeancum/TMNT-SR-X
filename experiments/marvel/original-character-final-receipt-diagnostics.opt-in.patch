@@ -1,0 +1,76 @@
+--- a/experiments/marvel/marvel_stage01_product_hero_preload_session.c
++++ b/experiments/marvel/marvel_stage01_product_hero_preload_session.c
+@@ -6,13 +6,19 @@
+ static MarvelCookedBytes bytes(const char*s){return(MarvelCookedBytes){(const uint8_t*)s,strlen(s)};}
+ static bool same(MarvelCookedBytes a,MarvelCookedBytes b){return a.data&&a.data==b.data&&a.size&&a.size==b.size;}
+ static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){return a.size==b.size&&(!a.size||(a.data&&b.data&&!memcmp(a.data,b.data,a.size)));}
+-static void mark(MarvelProductHeroPreloadSession*s,uint32_t step,size_t i){if(s&&s->progress){s->progress[0]=step;s->progress[1]=(uint32_t)i;}}
++static bool source_worker_mailbox(const MarvelProductHeroPreloadSession*s)
++{
++ return s&&s->progress&&(!s->catalog_only||
++   (s->worker&&s->worker->native_thread==SDL_ThreadID()&&!SDL_AtomicGet((SDL_atomic_t*)&s->worker->finished)));
++}
++static void mark(MarvelProductHeroPreloadSession*s,uint32_t step,size_t i)
++{if(source_worker_mailbox(s)&&(!s->catalog_only||!s->finished||step==100)){s->progress[0]=step;s->progress[1]=(uint32_t)i;}}
+ /* Optional guest mailbox, read only by external native observation. The
+  * normal source worker writes actual attempted operations. Neither this
+  * marker nor a missing diagnostic sink ever qualifies source success.
+  * Existing isolated H60 marker behavior is unchanged. */
+ static void trace_normal(MarvelProductHeroPreloadSession*s,uint32_t step,size_t row,uint32_t detail)
+-{if(s&&s->catalog_only&&s->progress){s->progress[6]=detail;mark(s,step,row);}}
++{if(s&&s->catalog_only&&!s->finished&&source_worker_mailbox(s)){s->progress[6]=detail;mark(s,step,row);}}
+ 
+ static bool fail(MarvelProductHeroPreloadSession*s,const char*why){if(s&&!s->failed){s->failed=true;if(s->ops&&s->ops->fault)s->ops->fault(s->ops->ctx,why);}return false;}
+ static bool source_manager(const MarvelProductHeroPreloadSession*s)
+@@ -457,7 +463,8 @@
+  MarvelProductHeroPreloadReceipt r={.metadata_classes=s->setup.initialized,.source_generation=s->data->generation,.worker_id=s->worker->id,.source_content_bytes=s->data->content->source_bytes};
+  if(!marvel_original_global_pool_runtime_begin(s->global))return false;bool ok=true;
+  for(size_t i=0;i<15&&ok;i++){
+-   mark(s,40,i);const MarvelNativeHeroTemplateRecord*t=s->templates+i;const MarvelProductCharacterRow*row=s->setup.rows+i;
++   mark(s,40,i);trace_normal(s,40,i,1);
++   const MarvelNativeHeroTemplateRecord*t=s->templates+i;const MarvelProductCharacterRow*row=s->setup.rows+i;
+    const MarvelStage01BodyOwnerSlot*a=marvel_stage01_body_owner_find(&s->assets,t->character->character_info,t->template_id);
+    const MarvelOriginalGlobalPoolEntry*pool=marvel_original_global_pool_find(&s->global->dictionary,t->character->actor_template);
+    const MarvelNativeHeroClassSpec*spec=a?marvel_native_hero_class_spec(&a->input):NULL;
+@@ -465,33 +472,39 @@
+       !marvel_source_hero_pool_owns_global(&s->pools,pool->actual_pool,pool->generation)){ok=false;break;}
+    ++r.template_count;if(row->native_asset->paged)++r.paged_primary;else ++r.strict_primary;
+    for(int j=0;j<4&&ok;j++){
++     trace_normal(s,40,i,10+(unsigned)j);
+      SceneObject*obj=pool->actual_pool->objects[j];MarvelStage01DetachedBody*b=NULL;
+      if(!obj||obj->kind!=OBJ_PLAYER||!marvel_stage01_native_materialized_body(&s->bodies,(Player*)obj,&b)||!b||b->source_class!=spec||b->plan->lease->input!=&a->input||
+         b->phase!=MARVEL_NATIVE_BODY_READY||b->player.c.scene||obj->index!=-1||!obj->pooled||!obj->initialized||!obj->disposed||obj->active||b->player.c.bodyEnabled||b->player_info||b->fixed_hero||
+         b->fixed_health.installed||b->source_state_count!=spec->state_count||b->common.state_count!=spec->state_count||!marvel_native_hero_owns_states(spec,&b->player,b->source_states,MARVEL_NATIVE_HERO_MAX_STATES)){ok=false;break;}
++     trace_normal(s,40,i,20+(unsigned)j);
+      MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(&s->runtime,b);
+      if(!e||memcmp(e->authored_guid.identity,a->input.prefix.id.identity,16)||memcmp(e->source_guid.identity,e->authored_guid.identity,16)||memcmp(b->source_instance_guid.identity,e->authored_guid.identity,16)||!memcmp(e->constructor_guid.identity,((MarvelCookedGuid){0}).identity,16)||!e->subclass_initialized||!e->subclass.init_complete||!b->hero_components||!b->hero_components->initialized||!e->trail.initialized){ok=false;break;}
+      if(s->catalog_only){
++        trace_normal(s,40,i,30+(unsigned)j);
+         if(e->global_unlink_visits!=2||e->ctor_disposed_field_time<=0||e->ctor_disposed_set_time<=0||b->disposed_time<=0||!b->disposed_time_observed){ok=false;break;}
+         r.global_unlinks+=e->global_unlink_visits;r.ctor_disposed_time_reads+=2;
+      }
+      ++r.per_class[i];r.per_class_states[i]+=spec->state_count;++r.body_count;++r.initialized;++r.disposed;++r.inactive;r.physical_states+=spec->state_count;
++     if(s->catalog_only&&!s->finished&&source_worker_mailbox(s)){s->progress[4]=(uint32_t)r.body_count;s->progress[5]=(uint32_t)r.physical_states;}
+    }
+  }
+  for(size_t i=0;i<2&&ok;i++){
++   trace_normal(s,41,i,1);
+    const MarvelLooseParticlePoolOwner*p=s->rocket.pool+i;
+    if(!p->registered||p->native_pool.count!=8||!marvel_rocket_particle_owner_class(&s->rocket,&p->native_pool,p->pool_generation)||
+       !marvel_original_global_pool_runtime_owns(s->global,&p->native_pool,p->pool_generation)){ok=false;break;}
+    ++r.actual_rocket_pools;r.actual_rocket_bodies+=(size_t)p->native_pool.count;
++   if(s->catalog_only&&!s->finished&&source_worker_mailbox(s))s->progress[7]=(uint32_t)r.actual_rocket_bodies;
+  }
+  if(!marvel_original_global_pool_runtime_end(s->global))ok=false;
+- size_t physical=0;
++ trace_normal(s,42,0,ok?1u:0u);size_t physical=0;
+  for(size_t i=0;i<s->capacity&&ok;i++){MarvelStage01DetachedBody*b=s->body_rows[i];if(!b)continue;++physical;
+    if(!b->allocation_generation)ok=false;for(size_t j=0;j<i;j++)if(s->body_rows[j]&&(s->body_rows[j]==b||s->body_rows[j]->allocation_generation==b->allocation_generation))ok=false;
+  }
+  if(!ok||physical!=60||r.body_count!=60||r.initialized!=60||r.disposed!=60||r.inactive!=60||r.template_count!=15||r.physical_states!=2560||r.actual_rocket_pools!=2||r.actual_rocket_bodies!=16||
+     (s->catalog_only&&(r.global_unlinks!=120||r.ctor_disposed_time_reads!=120)))return false;
+- r.completed=true;*out=r;return true;
++ trace_normal(s,43,15,1);r.completed=true;*out=r;return true;
+ }
+ bool marvel_product_hero_preload_finish_actual_setup(MarvelProductHeroPreloadSession*s,MarvelProductHeroPreloadReceipt*out)
+ {
