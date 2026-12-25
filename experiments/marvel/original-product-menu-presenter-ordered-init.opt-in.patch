@@ -1,0 +1,91 @@
+--- a/experiments/marvel/marvel_stage01_native_frontend_presenter.h
++++ b/experiments/marvel/marvel_stage01_native_frontend_presenter.h
+@@ -51,8 +51,15 @@
+     const MarvelFrontendPresenterOps *ops;
+     MarvelNativeMenuTree *tree;
+     MarvelFrontendPresentedControl nodes[MARVEL_NATIVE_MENU_NODES];
+-    bool ready,failed;
++    bool ready,failed,ordered_source;
++    size_t source_controls_initialized;
+ } MarvelFrontendPresenter;
++/* Normal product original GameMenu.Init per-control resource visits, then
++ * original MenuContext.Reset per-control subtype. Never adopt scoped view. */
++bool marvel_frontend_presenter_ordered_begin(MarvelFrontendPresenter*,MarvelNativeMenuTree*,const MarvelFrontendPresenterOps*);
++bool marvel_frontend_presenter_ordered_init_control(MarvelFrontendPresenter*,const MarvelNativeMenuControl*);
++bool marvel_frontend_presenter_ordered_finish(MarvelFrontendPresenter*);
++bool marvel_frontend_presenter_ordered_reset_control(MarvelFrontendPresenter*,const MarvelNativeMenuControl*);
+ bool marvel_frontend_presenter_bind(MarvelFrontendPresenter *,MarvelNativeMenuTree *,const MarvelFrontendPresenterOps *);
+ bool marvel_frontend_presenter_play(MarvelFrontendPresenter *,uint64_t control,MarvelCookedBytes clip);
+ bool marvel_frontend_presenter_change_animation(MarvelFrontendPresenter *,uint64_t control,MarvelCookedBytes original_key,
+--- a/experiments/marvel/marvel_stage01_native_frontend_presenter.c
++++ b/experiments/marvel/marvel_stage01_native_frontend_presenter.c
+@@ -60,6 +60,69 @@
+         if(!acquire(p,c,a->value.text,v->value.text,palette->value.i[0],clip->value.text))return fail(p);
+     }
+     p->ready=true;return true;
++}
++bool marvel_frontend_presenter_ordered_begin(MarvelFrontendPresenter*p,MarvelNativeMenuTree*t,const MarvelFrontendPresenterOps*o)
++{
++    if(!p||p->ready||p->failed||p->tree||!t||!t->live||t->failed||t->source_initialized||
++       !o||!o->acquire_animation||!o->owns_animation||!o->release_animation||!o->prepare_clip||
++       !o->bind_animator||!o->resolve_depth||!o->draw_text||!o->draw_ninepatch||!o->draw_selection||
++       !o->draw_submenu||!o->tick_submenu||!o->read_box_rgba||!o->draw_render_step||!o->render_children_scope)return fail(p);
++    *p=(MarvelFrontendPresenter){.ops=o,.tree=t,.ordered_source=true};return true;
++}
++static bool ordered_member(MarvelFrontendPresenter*p,const MarvelNativeMenuControl*n)
++{return p&&p->ordered_source&&!p->failed&&p->tree&&p->tree->live&&!p->tree->failed&&n&&n->live&&n->ordinal<p->tree->count&&n==p->tree->node+n->ordinal;}
++bool marvel_frontend_presenter_ordered_init_control(MarvelFrontendPresenter*p,const MarvelNativeMenuControl*n)
++{
++    if(!ordered_member(p,n)||p->ready||p->tree->source_initialized||p->source_controls_initialized>=p->tree->count)return fail(p);
++    MarvelFrontendPresentedControl*c=p->nodes+n->ordinal;
++    if(c->node||c->ready)return fail(p);c->node=n;
++    if(type(n,T(AnimatedObjectControl))){
++        const MarvelFrontendField*a=field(n,"AnimationPath"),*v=field(n,"AnimationTexture"),*palette=field(n,"ShaderPaletteIndex"),
++            *clip=field(n,"StartAnim"),*scale=field(n,"Scale"),*col=field(n,"StartAnimColor"),*flip=field(n,"StartHorizontalFlipped");
++        if(!exact(a,MARVEL_FRONTEND_STRING)||!exact(v,MARVEL_FRONTEND_ANIMATION_TEXTURE)||!exact(palette,MARVEL_FRONTEND_I32)||
++           !exact(clip,MARVEL_FRONTEND_ANIMATION)||!exact(scale,MARVEL_FRONTEND_F32)||!exact(col,MARVEL_FRONTEND_RGBA)||
++           !exact(flip,MARVEL_FRONTEND_FLAG)||!isfinite(scale->value.f[0])||scale->value.f[0]<=0||
++           !a->value.text.size||!p->ops->acquire_animation(p->ops->ctx,a->value.text,v->value.text,palette->value.i[0],&c->animation)||
++           !c->animation.view||!c->animation.view->hdr||!p->ops->owns_animation(p->ops->ctx,a->value.text,&c->animation))return fail(p);
++        c->source_anim=a->value.text;c->animated=true;
++        c->scale=scale->value.f[0];c->color=rgba(col);c->flip=flip->value.flag;
++        /* Original AnimationSetPath setter loads source data, audio
++         * temporarily disabled. Original AnimatedObjectControl.Init
++         * initializes Animator2dData and binds source IDs; StartAnim
++         * is applied by original Reset, not attached at this Init. */
++        animatorInit(&c->animator,c->animation.view);
++        if(!p->ops->bind_animator(p->ops->ctx,&c->animation,&c->animator)||
++           !animatorRequireMarvelClip(&c->animator,0))return fail(p);
++        c->animator.audioOff=true;animatorSetData(&c->animator,c->animation.view);c->animator.audioOff=false;
++        if(animatorMarvelMessageFault(&c->animator))return fail(p);
++    }
++    c->ready=true;++p->source_controls_initialized;return true;
++}
++bool marvel_frontend_presenter_ordered_finish(MarvelFrontendPresenter*p)
++{
++    if(!p||!p->ordered_source||p->ready||p->failed||!p->tree||!p->tree->source_initialized||
++       p->source_controls_initialized!=p->tree->count)return fail(p);
++    for(size_t i=0;i<p->tree->count;++i)if(!p->nodes[i].ready||p->nodes[i].node!=p->tree->node+i)return fail(p);
++    p->ready=true;return true;
++}
++bool marvel_frontend_presenter_ordered_reset_control(MarvelFrontendPresenter*p,const MarvelNativeMenuControl*n)
++{
++    if(!ordered_member(p,n)||!p->ready)return fail(p);
++    MarvelFrontendPresentedControl*c=p->nodes+n->ordinal;
++    if(!c->ready||c->node!=n)return fail(p);
++    if(!c->animated)return true; /* caller owns exact nonanim subtype Reset */
++    const MarvelFrontendField*clip=field(n,"StartAnim");
++    if(!exact(clip,MARVEL_FRONTEND_ANIMATION)||!p->ops->owns_animation(p->ops->ctx,c->source_anim,&c->animation))return fail(p);
++    /* Original Animator2d.Reset suppresses messages for initial restart;
++     * original AnimatedObjectControl.Reset then sets authored StartAnim. */
++    animatorReset(&c->animator);
++    if(clip->value.text.size){
++        char name[128];if(!cstring(clip->value.text,name,sizeof name))return fail(p);
++        int index=animFind(c->animation.view,name);
++        if(index<0||!animatorRequireMarvelClip(&c->animator,(unsigned)index))return fail(p);
++        animatorSetAnim(&c->animator,index);
++    }
++    return !animatorMarvelMessageFault(&c->animator)||fail(p);
+ }
+ static MarvelFrontendPresentedControl *control(MarvelFrontendPresenter*p,uint64_t id)
+ {

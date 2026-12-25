@@ -52,6 +52,8 @@ bool marvel_product_process_ctor_visit(void*u,MarvelProductCtorStep s,MarvelCook
   /* Original constructor owns an empty loading Animator; no ANM data or
    * clip is bound before actual later ContextManager.Init. */
   p->loading_animation=(Animator){.visible=true,.playSpeed=1,.marvelLoopingSound=-1};
+  /* Original FadeFX constructor sets Black, remaining CLR default. */
+  gContextFade=(ContextFade){.color={0,0,0,255}};
   *out=p->context=++*p->serial;return context_idle(p);
  }
  return false;

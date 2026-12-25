@@ -1,19 +1,24 @@
 #include "marvel_original_product_message_tails.h"
 static bool live(const MarvelOriginalProductMessageTails*t)
 {return t&&t->prepared&&!t->failed&&t->app&&t->app->prepared&&!t->app->failed&&t->globals&&t->globals==t->app->globals&&
- t->generation==t->globals->generation&&t->boot==t->app->boot&&t->ops&&t->ops->owns_actual_application(t->ops->ctx,t->globals,t->generation);}
+ t->generation==t->globals->generation&&t->boot==t->app->boot&&t->process&&t->process->prepared&&!t->process->failed&&t->process->globals==t->globals&&t->process->boot==t->boot&&t->ops&&t->ops->owns_actual_application(t->ops->ctx,t->globals,t->generation);}
 static bool known(const MarvelOriginalGlobalMessage*q){return q&&(q->id==9||q->id==14||q->id==25||q->id==29);}
-bool marvel_original_product_message_tails_prepare(MarvelOriginalProductMessageTails*t,MarvelStage01ProductApplicationOwner*a,MarvelProductBootRenderRegistration*r,MarvelProductSourceSingletons*s,const MarvelOriginalProductMessageTailOps*o)
+bool marvel_original_product_message_tails_prepare(MarvelOriginalProductMessageTails*t,MarvelStage01ProductApplicationOwner*a,MarvelProductProcessCtor*p,MarvelProductBootRenderRegistration*r,MarvelProductSourceSingletons*s,const MarvelOriginalProductMessageTailOps*o)
 {
- if(!t||t->prepared||!a||!a->prepared||!a->globals||!a->globals->prepared||a->globals->constructed||!a->boot||!r||!s||!o||
-    !o->owns_actual_application||!o->owns_actual_context_ctor||!o->read_actual_gameinfo_static)return false;
- *t=(MarvelOriginalProductMessageTails){.globals=a->globals,.app=a,.boot=a->boot,.render=r,.singletons=s,.ops=o,.generation=a->generation,.prepared=true};
+ if(!t||t->prepared||!a||!a->prepared||!a->globals||!a->globals->prepared||a->globals->constructed||!a->boot||!p||!p->prepared||p->globals!=a->globals||p->boot!=a->boot||!r||!s||!o||
+    !o->owns_actual_application)return false;
+ *t=(MarvelOriginalProductMessageTails){.globals=a->globals,.app=a,.boot=a->boot,.render=r,.process=p,.singletons=s,.ops=o,.generation=a->generation,.prepared=true};
  return live(t);
+}
+static bool same_context(const MarvelOriginalProductMessageTails*t,uint64_t id)
+{
+ uint64_t actual=0;bool load=false,save=false;
+ return live(t)&&id&&marvel_product_process_context_read(t->process,&actual,&load,&save)&&actual==id&&load&&save;
 }
 bool marvel_original_product_message_tails_bind_context_ctor(MarvelOriginalProductMessageTails*t,uint64_t id)
 {
  if(!live(t)||!id||t->context_identity||!marvel_product_global_services_ctor_current(t->globals,MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT)||
-    !t->ops->owns_actual_context_ctor(t->ops->ctx,t->globals,t->boot,id)||t->boot->prepared||t->boot->registry.current||
+    !same_context(t,id)||t->boot->prepared||t->boot->registry.current||
     t->boot->manager.current||t->boot->manager.loading_state!=5||t->boot->manager.worker||t->boot->manager.request_pending)return false;
  t->context_identity=id;return true;
 }
@@ -40,7 +45,7 @@ bool marvel_original_product_message_context_tail(void*u,const MarvelOriginalGlo
 {
  MarvelOriginalProductMessageTails*t=u;bool current=false;
  if(!live(t)||!known(q)||!present||!t->context_identity||
-    !t->ops->owns_actual_context_ctor(t->ops->ctx,t->globals,t->boot,t->context_identity))return false;
+    !same_context(t,t->context_identity))return false;
  *present=true;++t->context_calls;
  if(!t->globals->constructed){
     /* Paris constructed GameContextManager before loading the initial saves.
@@ -74,9 +79,13 @@ bool marvel_original_product_message_context_tail(void*u,const MarvelOriginalGlo
 }
 bool marvel_original_product_message_gameinfo_tail(void*u,const MarvelOriginalGlobalMessage*q,bool*present)
 {
- MarvelOriginalProductMessageTails*t=u;uint64_t id=0;
- if(!live(t)||!known(q)||!present||!t->ops->read_actual_gameinfo_static(t->ops->ctx,t->globals,&id))return false;
- if(!id){if(t->singletons->game_info)return false;*present=false;++t->gameinfo_null;return true;}
+ MarvelOriginalProductMessageTails*t=u;
+ if(!live(t)||!known(q)||!present||
+    (t->globals->source_singletons&&t->globals->source_singletons!=t->singletons))return false;
+ /* Actual GameInfoBase getter #18638 is a static read, not a lazy
+  * derived GameInfo.GetSingleton. Same process source slot, initially NULL. */
+ uint64_t id=t->singletons->game_info;
+ if(!id){if(t->globals->receipt[MARVEL_GLOBAL_GAMEINFO_INIT])return false;*present=false;++t->gameinfo_null;return true;}
  if(!t->singletons->prepared||t->singletons->failed||t->singletons->globals!=t->globals||
     id!=t->singletons->game_info)return false;
  /* Actual source GameInfoBase.ProcessMessage is empty; GameInfo #172
