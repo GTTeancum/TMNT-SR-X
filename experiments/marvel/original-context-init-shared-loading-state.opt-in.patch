@@ -1,0 +1,134 @@
+--- a/experiments/marvel/marvel_product_context_state.h
++++ b/experiments/marvel/marvel_product_context_state.h
+@@ -27,7 +27,7 @@
+  void *source;
+  bool (*owns_actual_use_global_write)(void*,bool);
+  unsigned loading_state;
+- bool ready,worker_alive,just_done,handed_off;
++ bool ready,context_initialized,worker_alive,just_done,handed_off;
+ } MarvelProductContextState;
+ bool marvel_product_context_state_prepare(MarvelProductContextState*,const struct MarvelStage01NativeBootRuntime*,const struct MarvelProductGlobalServices*,uint64_t,uint64_t,void*,bool(*)(void*,bool));
+ bool marvel_product_context_state_owns_boot(const MarvelProductContextState*,const struct MarvelStage01NativeBootRuntime*,const struct MarvelProductGlobalServices*);
+@@ -35,6 +35,7 @@
+ bool marvel_product_context_state_use_global(MarvelProductContextState*,bool);
+ /* Internal hooks called ONLY from actual original corresponding source
+  * request/worker/registry/fade events, workers never infer manager commit. */
++bool marvel_product_context_state_initialize_loading(MarvelProductContextState*,const struct MarvelProductGlobalServices*,uint64_t);
+ bool marvel_product_context_state_request(MarvelProductContextState*,uint64_t,uint64_t,MarvelSourceBootKind);
+ bool marvel_product_context_state_worker_begin(MarvelProductContextState*,uint64_t,uint64_t);
+ bool marvel_product_context_state_worker_end(MarvelProductContextState*,uint64_t);
+--- a/experiments/marvel/marvel_product_context_state.c
++++ b/experiments/marvel/marvel_product_context_state.c
+@@ -36,8 +36,21 @@
+  /* Original source volatile shared field, independent of thread. */
+  SDL_AtomicSet(&s->use_global_content,value?1:0);return SDL_UnlockMutex(s->mutex)==0;
+ }
++bool marvel_product_context_state_initialize_loading(MarvelProductContextState*s,const MarvelProductGlobalServices*g,uint64_t manager)
++{
++ if(!s||!g||s->globals!=g||s->manager!=manager||!manager||
++    !marvel_product_global_services_step_current(g,MARVEL_GLOBAL_CONTEXT_MANAGER_INIT)||!g->context_targets||
++    !g->context_audio_class||!begin(s))return false;
++ /* Exact original ContextManager.Init #20061 0xc2..c4 writes zero
++    after actual context projection and before SavingHUD/Popup Init. */
++ MarvelStage01NativeBootRuntime*b=(MarvelStage01NativeBootRuntime*)s->boot;
++ bool ok=!s->context_initialized&&!s->handed_off&&s->loading_state==5&&!s->context&&!s->pending_ticket&&!s->worker&&
++    b&&!b->manager.prepared&&b->manager.loading_state==5&&!b->registry.current;
++ if(ok){s->context_initialized=true;s->loading_state=0;b->manager.loading_state=0;}
++ return end(s,ok);
++}
+ bool marvel_product_context_state_request(MarvelProductContextState*s,uint64_t ticket,uint64_t prior,MarvelSourceBootKind target){
+- if(!begin(s))return false;bool ok=!s->handed_off&&s->loading_state==5&&!s->pending_ticket&&!s->worker&&!s->just_done&&ticket&&prior==s->context&&target<=MARVEL_BOOT_MAIN&&
++ if(!begin(s))return false;bool ok=!s->handed_off&&s->context_initialized&&(prior?s->loading_state==5:s->loading_state==0)&&!s->pending_ticket&&!s->worker&&!s->just_done&&ticket&&prior==s->context&&target<=MARVEL_BOOT_MAIN&&
+   (prior?(target==(MarvelSourceBootKind)(s->kind+1)):target==MARVEL_BOOT_LOGO);
+  if(ok){s->pending_ticket=ticket;s->source_context=prior;s->pending_kind=target;s->loading_state=0;}
+  return end(s,ok);
+--- a/experiments/marvel/marvel_product_boot_overlays.h
++++ b/experiments/marvel/marvel_product_boot_overlays.h
+@@ -52,6 +52,7 @@
+ } MarvelProductBootOverlayOps;
+ typedef struct MarvelProductBootOverlays {
+  const MarvelProductBootOverlayOps *ops;
++ struct MarvelProductContextState *source_context_state;
+  MarvelProductGlobalServices *globals;
+  MarvelBootOverlayTree rows[MARVEL_BOOT_OVERLAY_COUNT];
+  uint64_t manager,generation,*serial;
+@@ -62,6 +63,7 @@
+  bool source_order,prepared,failed,context_initialized,dlc_initialized,dlc_loaded,should_render_loading,loading_visible;
+ } MarvelProductBootOverlays;
+ bool marvel_product_boot_overlays_prepare(MarvelProductBootOverlays*,const MarvelProductBootOverlayOps*,MarvelProductGlobalServices*,uint64_t,uint64_t,uint64_t*);
++bool marvel_product_boot_overlays_bind_context_state(MarvelProductBootOverlays*,struct MarvelProductContextState*);
+ bool marvel_product_boot_overlays_context_init(MarvelProductBootOverlays*,uint64_t*);
+ bool marvel_product_boot_overlays_dlc_init(MarvelProductBootOverlays*,uint64_t*);
+ bool marvel_product_boot_overlays_context_owns(const MarvelProductBootOverlays*,uint64_t);
+--- a/experiments/marvel/marvel_product_boot_overlays.c
++++ b/experiments/marvel/marvel_product_boot_overlays.c
+@@ -1,4 +1,5 @@
+ #include "marvel_product_boot_overlays.h"
++#include "marvel_product_context_state.h"
+ #include <stdlib.h>
+ #include <string.h>
+ #include <math.h>
+@@ -83,10 +84,20 @@
+  b->dialog_offset[0]=d->x-w->x;b->dialog_offset[1]=d->y-w->y;b->title_offset[0]=t->x-w->x;b->title_offset[1]=t->y-w->y;
+  b->selection_bottom_offset[0]=w->x-s->x;b->selection_bottom_offset[1]=w->y+size->value.i[3]-s->y;return true;
+ }
++bool marvel_product_boot_overlays_bind_context_state(MarvelProductBootOverlays*b,MarvelProductContextState*s)
++{
++ if(!live(b)||b->context_initialized||b->source_context_state||!s||s->globals!=b->globals||s->manager!=b->manager||
++    !marvel_product_context_state_owns_boot(s,s->boot,b->globals))return false;
++ b->source_context_state=s;return true;
++}
+ bool marvel_product_boot_overlays_context_init(MarvelProductBootOverlays*b,uint64_t*out){
+  if(!live(b)||!out||b->context_initialized||!marvel_product_global_services_step_current(b->globals,MARVEL_GLOBAL_CONTEXT_MANAGER_INIT))return fail(b);
+  float w=b->globals->data->engine.logical_resolution[0],h=b->globals->data->engine.logical_resolution[1];
+  if(!isfinite(w)||!isfinite(h)||w<=0||h<=0||!b->ops->owns_render_targets(b->ops->ctx,b->manager,w,h))return fail(b);
++#ifdef TMNX_MARVEL_SOURCE_LOADING_ATOMIC
++ if(!b->source_context_state)return fail(b);
++#endif
++ if(b->source_context_state&&!marvel_product_context_state_initialize_loading(b->source_context_state,b->globals,b->manager))return fail(b);
+  b->loading_state=0;
+  if(!menu(b,MARVEL_BOOT_OVERLAY_SAVE)||!reset_menu(b,MARVEL_BOOT_OVERLAY_SAVE))return fail(b);
+  b->loading_x=w*.5f;b->loading_y=h*.5f;
+--- a/experiments/marvel/marvel_product_global_provider.c
++++ b/experiments/marvel/marvel_product_global_provider.c
+@@ -131,6 +131,8 @@
+  if(p->globals->overlays?p->globals->overlays!=p->overlays:!marvel_product_global_services_bind_context_prefix(p->globals,p->overlays))return fail(p);
+  if(p->globals->source_singletons?p->globals->source_singletons!=p->singletons:!marvel_product_global_services_bind_singletons(p->globals,p->singletons))return fail(p);
+  if(p->globals->data->player_saves?p->globals->data->player_saves!=p->saves:!marvel_stage01_product_global_bind_player_saves(p->globals->data,p->saves))return fail(p);
++ if(!p->overlays->source_context_state&&p->render->boot->source_context_state&&
++    !marvel_product_boot_overlays_bind_context_state(p->overlays,p->render->boot->source_context_state))return fail(p);
+  p->context_prefix_bound=true;return true;
+ }
+ bool marvel_product_global_provider_bind_source(MarvelProductGlobalProvider*p){
+@@ -148,6 +150,8 @@
+  if(p->renderer_prefix_bound){
+     if(!p->globals->initialize_renderer_prefix_complete||!marvel_product_engine_initialize_owns(&p->engine_initialize,p->globals->receipt[MARVEL_GLOBAL_ENGINE_INITIALIZE]))return fail(p);
+  }else if(!marvel_product_engine_initialize_prepare(&p->engine_initialize,p->globals,p->platform))return fail(p);
++ if(!p->overlays->source_context_state&&p->render->boot->source_context_state&&
++    !marvel_product_boot_overlays_bind_context_state(p->overlays,p->render->boot->source_context_state))return fail(p);
+  p->source_bound=true;return true;
+ }
+ bool marvel_product_global_provider_read_singleton(void*u,MarvelOriginalPreloadRole role,bool*out){
+--- a/experiments/marvel/marvel_stage01_source_boot_context_manager.c
++++ b/experiments/marvel/marvel_stage01_source_boot_context_manager.c
+@@ -23,7 +23,7 @@
+     const MarvelBootContextRequest*q=&m->music_request;
+     if(m->music_is_switch){
+         if(!q->ticket||!m->ops->owns_switch_occurrence(m->ops->ctx,q))return false;
+-        if(q->initial){if(m->current||m->loading_state!=5||q->source_context||q->target!=MARVEL_BOOT_LOGO||d!=0)return false;}
++        if(q->initial){if(m->current||m->loading_state!=(m->ops->source_context_state?0u:5u)||q->source_context||q->target!=MARVEL_BOOT_LOGO||d!=0)return false;}
+         else if(!m->ticking||q->source_context!=m->current||q->from!=m->current_kind||
+                 !marvel_boot_context_manager_owns_context((MarvelBootContextManager*)m,q->from,q->source_context))return false;
+     }else if(q->initial||q->ticket||q->source_context!=m->current||q->from!=m->current_kind||
+@@ -53,7 +53,10 @@
+     /* Original GameSettings fields are distinct spans for equal strings.
+      * EntryPoint and Logo context are independently validated by typed
+      * fields reader, so pointer equality isn't required here. */
+-    *m=(MarvelBootContextManager){.ops=o,.fields=f,.serial=serial,.prepared=true,.loading_state=5};
++    const unsigned initial=o->source_context_state?0u:5u;
++    if(o->source_context_state&&(!o->source_context_state->context_initialized||m->loading_state!=initial||
++       o->source_context_state->loading_state!=initial))return false;
++    *m=(MarvelBootContextManager){.ops=o,.fields=f,.serial=serial,.prepared=true,.loading_state=initial};
+     MarvelBootContextRequest q={.target=MARVEL_BOOT_LOGO,.type=f->entry,.initial=true,.fade_music=true};
+     memcpy(q.rgba,black,4);return request(m,q);
+ }

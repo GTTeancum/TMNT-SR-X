@@ -130,7 +130,7 @@ static bool init_visit(void*u,MarvelStage01DetachedBody*b,MarvelStage01BodyInitV
         }
         MarvelCookedGuid guid;
         if(!marvel_source_new_guid(&r->guid_owner,&guid))return false;
-        e->source_guid=guid;e->allocated=true;e->ctor_done=true;b->source_instance_guid=guid;
+        e->constructor_guid=guid;e->source_guid=guid;e->allocated=true;e->ctor_done=true;b->source_instance_guid=guid;
         if(r->hooks->unlink_global_original_messages&&!marvel_source_local_datetime_ticks(NULL,&e->ctor_disposed_field_time))return false;
         b->player.c.obj.disposed=true; /* original GameObject2d ctor initial Disposed */
         if(r->hooks->unlink_global_original_messages){
@@ -158,7 +158,17 @@ static bool init_visit(void*u,MarvelStage01DetachedBody*b,MarvelStage01BodyInitV
                 }}
             if(!found)return false;
         }
-        return r->hooks->unlink_global_original_messages?true:marvel_source_local_datetime_ticks(NULL,&b->disposed_time);
+        if(!r->hooks->unlink_global_original_messages&&!marvel_source_local_datetime_ticks(NULL,&b->disposed_time))return false;
+        /* Actual loose GameObject2dReadWriter.Read #1961 (IL0071-007D)
+         * overwrites ctor Guid with serialized prefab Guid. Pool manager
+         * #12991 never replaces it. Different physical pooled members
+         * deliberately share this original authored Guid; native
+         * allocation generation distinguishes their lifetime. Only an
+         * actual later nonempty requested SpawnObject Guid can replace
+         * it (source #13001 IL0127-0146), never a made-up per-member ID. */
+        MarvelCookedGuid authored=b->plan->lease->input->prefix.id;
+        if(eq(authored,(MarvelCookedGuid){0}))return false;
+        e->authored_guid=authored;e->source_guid=authored;b->source_instance_guid=authored;return true;
     }
     MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);
     if(!e)return false;

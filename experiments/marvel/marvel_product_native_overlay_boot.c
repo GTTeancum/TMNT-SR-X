@@ -65,11 +65,32 @@ static bool tick_sub(void*u,const MarvelNativeMenuControl*n,float dt){MarvelProd
 static bool position(void*u,const MarvelNativeMenuControl*n,float x,float y){MarvelProductNativeOverlayMenu*r=u;if(!node(r,n)||!isfinite(x)||!isfinite(y))return false;MarvelNativeMenuControl*q=r->tree->node+n->ordinal;q->x=x;q->y=y;return true;}
 static bool no_selection(void*u,const MarvelNativeMenuControl*n,int32_t*selected,int32_t*base){
  MarvelProductNativeOverlayMenu*r=u;if(!reset_visit(r,n)||!selected||!base)return false;
- /* Actual initial Popup has empty Items list. MultiDash dynamic list is
-  * installed by source derived owner; initial reset chooses first enabled
-  * authored item, all source initial entries enabled. */
+ MarvelProductMenuSelectionOwner*owner=r->controls.row[n->ordinal].selection;
+ const MarvelFrontendField*offset=field(n,"Offset"),*arrow=field(n,"ArrowOffset"),*max=field(n,"MaxShownItems"),*cursor=field(n,"CursorOffset");
+ if(!owner||!offset||offset->count!=2||!arrow||arrow->count!=2||!max||!cursor||cursor->count!=2)return false;
+ /* Actual source Reset begins BasePosition0/Selection0. Popup owns an
+  * empty source list; MultiDash original initial dynamic items all enabled
+  * and nonhidden before source status/entry. Actual RefreshPositioning
+  * computes each local SelectionItem.Position2D in source insertion order. */
  *selected=*base=0;
- if(r->kind==DASH&&r->root->dash->initialized){for(size_t i=0;i<r->root->dash->count;i++)if(r->root->dash->items[i].control==n->id)return true;}
+ size_t count=0;MarvelProductDashItem*first=NULL;
+ if(r->kind==DASH&&r->root->dash->initialized){
+  for(size_t i=0;i<r->root->dash->count;i++){MarvelProductDashItem*q=r->root->dash->items+i;
+   if(q->control!=n->id)continue;if(!first)first=q;
+   q->position[0]=(float)count*offset->value.f[0];q->position[1]=(float)count*offset->value.f[1];++count;
+  }
+ }
+ int32_t shown=max->value.i[0]>0?max->value.i[0]:(int32_t)count;float h=0;
+ /* Original RefreshPositioning uses actual scroll-arrow texture height
+  * or the current UP Animator frame rectangle. These original source
+  * control roots never supply ScrollArrowPath raw textures. */
+ const MarvelProductSelectionAnimator*up=owner->anim+2;
+ if(up->lease.view){uint32_t frame=animatorFrame(&up->animator);if(frame>=up->lease.view->hdr->frameCount)return false;h=up->lease.view->frames[frame].rectH;}
+ owner->arrow_down[0]=shown*offset->value.f[0]+arrow->value.f[0];
+ owner->arrow_down[1]=shown*offset->value.f[1]-arrow->value.f[1]-h;
+ owner->arrow_up[0]=arrow->value.f[0];owner->arrow_up[1]=arrow->value.f[1]-h;
+ if(first){owner->cursor_position[0]=cursor->value.f[0]+n->x+first->position[0];owner->cursor_position[1]=cursor->value.f[1]+n->y+first->position[1];owner->cursor_position_set=true;}
+ else owner->cursor_position_set=false;
  return true;
 }
 static bool read_family(void*u,uint64_t id,int32_t*type,int32_t*family,bool*dual){
@@ -169,7 +190,8 @@ static bool reset_node(MarvelProductNativeOverlayMenu*r,size_t i){MarvelNativeMe
  for(size_t j=i+1;j<r->tree->count;j++)if(r->tree->node[j].parent==n->id&&!reset_node(r,j))return false;return marvel_product_menu_presenter_reset_control(&r->presenter,n);}
 static bool reset_menu(void*u,MarvelBootOverlayKind k,MarvelNativeMenuTree*t){MarvelProductNativeOverlayBoot*b=u;MarvelProductNativeOverlayMenu*r=b->row+k;if(t!=r->tree||!t->source_initialized)return false;
  if(!r->presenter.ready&&!marvel_product_menu_presenter_finish(&r->presenter))return false;
- for(size_t i=0;i<t->count;i++)if(!t->node[i].parent&&!reset_node(r,i))return false;return true;}
+ for(size_t i=0;i<t->count;i++)if(!t->node[i].parent&&!reset_node(r,i))return false;
+ if(k==MARVEL_BOOT_OVERLAY_DLC){r->menu.state=0;r->menu.button.active=0;}return true;}
 static bool style_repeat(MarvelProductNativeOverlayMenu*r){if(!r->menu.initialized||r->style_repeated)return false;/* Original second ButtonDisplay.SetupStyle writes all seven fields
   * regardless of equality; source does not call RefreshLayout here. */
  r->menu.button.font="PommeTilt";r->menu.button.text=0xffffffffU;r->menu.button.outline=0xff000000U;r->menu.button.gradient=0;
@@ -199,22 +221,27 @@ static bool anim_key(const MarvelProductNativeOverlayBoot*b,const MarvelNativeMe
  if(type(n,T(GameSelectionMenuControl))){MarvelCookedBytes k={0},raw={0};return marvel_cooked_boot_engine_cursor(b->globals->engine,&k,&raw)&&canonical(k,key);}return false;
 }
 bool marvel_product_native_overlay_boot_global_load(const MarvelProductNativeOverlayBoot*b,MarvelCookedBytes key){
- if(!live(b))return false;if(marvel_product_frontend_disc_owns_early_global_load(b->disc,b->globals->generation,key))return true;for(unsigned i=0;i<4;i++){const MarvelProductNativeOverlayMenu*r=b->row+i;
- if(r->phase==READ&&step(b,i)&&canonical(key,bytes(keys[i])))return true;
- const MarvelNativeMenuControl*n=r->active_control;
- if(!n&&r->tree&&r->tree->constructing_source&&r->tree->source_constructed<r->tree->count)n=r->tree->node+r->tree->source_constructed;
- if(step(b,i)&&anim_key(b,n,key))return true;
- }return false;
+ /* Exact Asset provider opened one pending source key, including actual
+  * source menu + control animation properties. No broader typed-key
+  * permission outside the actual file read. */
+ return live(b)&&marvel_product_frontend_disc_owns_early_global_load(b->disc,b->globals->generation,key);
 }
 bool marvel_product_native_overlay_boot_load_route(void*u,const MarvelProductContentContext*c,MarvelCookedBytes key,MarvelProductFrontendLoadRoute*out){
- MarvelProductNativeOverlayBoot*b=u;MarvelProductContextSnapshot s={0};
- if(!out||!live(b)||!context_same(c,&b->global_content)||!marvel_product_native_overlay_boot_global_load(b,key)||!marvel_product_context_state_read(&b->process->source_context_state,&s)||s.context||s.handed_off)return false;
- *out=(MarvelProductFrontendLoadRoute){.uses_default_overload=true,.force_global=s.use_global_content,.use_global=s.use_global_content};return true;
+ (void)u;(void)c;(void)key;(void)out;return false; /* early source routing is owned by concrete Asset provider, other routes not this owner */
 }
-bool marvel_product_native_overlay_boot_native_load(void*u,const MarvelProductAnimatorSource*s,bool paged){MarvelProductNativeOverlayBoot*b=u;return paged&&live(b)&&s&&context_same(&s->owner,&b->global_content)&&marvel_product_native_overlay_boot_global_load(b,s->key);}
+bool marvel_product_native_overlay_boot_native_load(void*u,const MarvelProductAnimatorSource*s,bool paged){
+ MarvelProductNativeOverlayBoot*b=u;
+ if(!paged||!live(b)||!s||!context_same(&s->owner,&b->global_content))return false;
+ for(unsigned i=0;i<4;i++){const MarvelProductNativeOverlayMenu*r=b->row+i;if(step(b,i)&&r->active_control&&anim_key(b,r->active_control,s->key))return true;}return false;
+}
 bool marvel_product_native_overlay_boot_view_release(void*u,const MarvelProductContentContext*c,const MarvelFrontendAnimLease*l){
  MarvelProductNativeOverlayBoot*b=u;if(!live(b)||!context_same(c,&b->global_content)||!l||!l->lease)return false;
- for(unsigned k=0;k<4;k++){MarvelProductNativeOverlayMenu*r=b->row+k;if(r->phase==CONSTRUCT&&type(r->active_control,T(GameSelectionMenuControl)))return true;}return false;
+ for(unsigned k=0;k<4;k++){MarvelProductNativeOverlayMenu*r=b->row+k;if(r->phase!=CONSTRUCT||!type(r->active_control,T(GameSelectionMenuControl)))continue;
+  MarvelProductMenuSelectionOwner*selection=r->controls.row[r->active_control->ordinal].selection;
+  if(!selection)return false;const MarvelProductSelectionAnimator*a=selection->anim;const MarvelFrontendAnimLease*q=&a->lease;
+  MarvelCookedBytes source={0},raw={0};return marvel_cooked_boot_engine_cursor(b->globals->engine,&source,&raw)&&canonical(source,a->path)&&
+   q->resource==l->resource&&q->lease==l->lease&&q->source_generation==l->source_generation&&q->view==l->view&&q->texture_variant==l->texture_variant&&q->palette==l->palette;
+ }return false;
 }
 static bool unexpected_gate(void*u,const Animator*a,bool*out){(void)u;(void)a;(void)out;return false;}
 static bool unexpected_message(void*u,const Animator*a,const AnimSet*s,uint32_t kind,int32_t type,const char*text){(void)u;(void)a;(void)s;(void)kind;(void)type;(void)text;return false;}

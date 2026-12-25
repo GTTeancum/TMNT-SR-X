@@ -3,6 +3,14 @@
 #include "cooked_scene_read.h"
 #include "marvel_native_anim_backing.h"
 
+/* Optional actual ProcessCtor recursive asset registry synchronization.
+ * Bound once before any master/physical view becomes live. It is the
+ * SAME lock used by product source ContentManager, not another mutex. */
+typedef struct MarvelRetainedAnimSharedLock {
+ void *ctx;
+ bool (*begin)(void*);
+ bool (*end)(void*);
+} MarvelRetainedAnimSharedLock;
 typedef struct MarvelRetainedAnimSheet {
     MarvelNativeAnimSheetExpected expected;
     uint8_t file_sha[32];
@@ -25,12 +33,14 @@ typedef struct MarvelRetainedAnimAsset {
     uint64_t *clip_resources,*palette_resources;
     MarvelRetainedAnimView *active_views;
     bool live,paged;
+    const MarvelRetainedAnimSharedLock *shared_lock;
 } MarvelRetainedAnimAsset;
 typedef struct MarvelRetainedAnimOwner {
     MarvelRetainedAnimAsset *assets;
     size_t count;
     uint64_t next_identity;
     bool accepted_manifest;
+    const MarvelRetainedAnimSharedLock *shared_lock;
 } MarvelRetainedAnimOwner;
 struct MarvelRetainedAnimView {
     const MarvelRetainedAnimAsset *asset;
@@ -40,11 +50,13 @@ struct MarvelRetainedAnimView {
     bool live;
     MarvelRetainedAnimAsset *registered_master;
     MarvelRetainedAnimView *next_active;
+    const MarvelRetainedAnimSharedLock *shared_lock;
 };
 /* Exact private generated source-to-native owner receipt. Source bytes
  * come from user original resolver; no stock name alias. Actual native
  * source and physical artifact bytes are checked before parse/load. */
 bool marvel_retained_anim_manifest_read(MarvelRetainedAnimOwner *,MarvelCookedBytes);
+bool marvel_retained_anim_bind_shared_lock(MarvelRetainedAnimOwner*,const MarvelRetainedAnimSharedLock*);
 bool marvel_retained_anim_load(MarvelRetainedAnimOwner *,MarvelCookedBytes original_key,
     MarvelCookedBytes actual_decoded_animator,uint64_t actual_source_generation);
 /* Frontend-only source metadata owner; verified exact native artifact
@@ -95,6 +107,7 @@ bool marvel_retained_anim_create_view(const MarvelRetainedAnimOwner *,
     const MarvelRetainedAnimAsset *,int32_t source_palette,int32_t variant,
     MarvelRetainedAnimView *);
 bool marvel_retained_anim_owns_view(const MarvelRetainedAnimOwner *,const MarvelRetainedAnimView *);
+bool marvel_retained_anim_release_view_checked(MarvelRetainedAnimView *);
 void marvel_retained_anim_release_view(MarvelRetainedAnimView *);
 /* Actual unique resident master allocation lower-bound accounting. The
  * original source bytes are borrowed and reported separately, not counted

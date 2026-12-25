@@ -1,0 +1,167 @@
+--- a/experiments/marvel/marvel_level01_actual_camera_frame.h
++++ b/experiments/marvel/marvel_level01_actual_camera_frame.h
+@@ -6,12 +6,14 @@
+  * black Fader. Raw world screenshot is presented only when explicitly
+  * selected for diagnostic; final actual Fader composite remains black.
+  * Not a full gameplay/Intro frame, HUD or source active roster. */
++typedef struct MarvelStage01JointFullRepeat MarvelStage01JointFullRepeat;
+ typedef struct {
+     float x,y,width,height,zoom;
+     uint32_t static_checksum,raw_checksum,without_hero_checksum,final_checksum;
+     uint32_t raw_nonbackground,final_nonblack;
+     bool source_camera,raw_changed,hero_compared,hero_pixels_changed,raw_presented,black_fader_composited;
++    bool repeated_source_camera,clear_fader_composited,final_presented;
+ } MarvelLevel01ActualCameraFrame;
+ bool marvel_level01_actual_camera_frame(MarvelLevel01ActualCameraFrame*,Stage*,const MarvelLevel01ClassRendererLease*,
+-    const Scene*,const StageActor*,size_t,const SceneObject*actual_hero,bool present_raw);
++    const Scene*,const StageActor*,size_t,const SceneObject*actual_hero,bool present_raw,const MarvelStage01JointFullRepeat*actual_repeat);
+ #endif
+--- a/experiments/marvel/marvel_level01_actual_camera_frame.c
++++ b/experiments/marvel/marvel_level01_actual_camera_frame.c
+@@ -1,5 +1,9 @@
+ #include "marvel_level01_actual_camera_frame.h"
+ #include "marvel_stage01_class_camera.h"
++#ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
++#include "marvel_stage01_joint_full_repeat.h"
++#include "marvel_stage01_class_camera_runtime.h"
++#endif
+ #include <citro2d.h>
+ #include <math.h>
+ #include <stdlib.h>
+@@ -28,7 +32,7 @@
+ }
+ #endif
+ bool marvel_level01_actual_camera_frame(MarvelLevel01ActualCameraFrame*r,Stage*view,const MarvelLevel01ClassRendererLease*l,
+-    const Scene*scene,const StageActor*rows,size_t n,const SceneObject*hero,bool present_raw)
++    const Scene*scene,const StageActor*rows,size_t n,const SceneObject*hero,bool present_raw,const MarvelStage01JointFullRepeat*repeat)
+ {
+ #if defined(TMNX_XBOX) && defined(TMNX_MARVEL_SOURCE_VIEWPORT) && defined(TMNX_MARVEL_COMPLETED_SOURCE_TARGET)
+     const MarvelStage01ClassLocalScope*s=l?l->scope:NULL;MarvelStage01ClassCameraState state={0};
+@@ -38,8 +42,33 @@
+        !marvel_level01_class_renderer_owns((void*)l,scene,l->engine)||
+        !marvel_stage01_class_camera_read(s->camera_runtime,s->proof->room.camera,&state)||
+        state.width!=480.f||state.height!=270.f||state.zoom!=1.f||state.movement_taken_over||
+-       (n&&!rows)||scene->started||scene->cameraInCutscene||scene->faderState!=FADER_FADED_OUT||sceneFaderIntensity(scene)!=1.f||
++       (n&&!rows)||scene->started||scene->cameraInCutscene||
+        memcmp(scene->faderColor,(uint8_t[]){0,0,0,255},4))return false;
++    /* No forced opacity. Only the retained exact second Layer.Reset +
++     * collision receipt may claim original Fader.Reset clear output. */
++    if(repeat){
++#ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
++        MarvelStage01ClassCameraFaderReceipt fade={0};
++        if(hero||present_raw||repeat->failed||!repeat->completed||
++           !repeat->actual.complete||repeat->actual.failed||repeat->actual.phase!=MARVEL_REPEAT_COMPLETE||
++           repeat->actual.scope!=s||repeat->actual.joint!=repeat->joint||!repeat->joint||
++           repeat->actual.generation!=s->registry.generation||repeat->actual.plain_and_class_resets!=412||
++           repeat->actual.texture_resets!=5||repeat->actual.overlay_resets!=2||
++           repeat->actual.transient_unspawns!=5||repeat->actual.visibility_visits!=423||
++           repeat->actual.collision_reset_visits!=2||repeat->repeated_dynamic_members!=4||repeat->repeated_dynamic_links!=4||
++           s->camera_runtime!=&repeat->joint->camera.camera.camera||
++           repeat->joint->camera.camera.camera.camera.productResetCount!=2||
++           repeat->joint->camera.camera.base.reset_visits!=2||
++           !marvel_stage01_class_camera_runtime_fader(&repeat->joint->camera.camera,&fade)||
++           fade.state!=FADER_FADED_IN||fade.intensity!=0.f||fade.duration!=0.f||fade.timer!=0.f||
++           fade.force_intensity_present||fade.source_state_changed||
++           memcmp(fade.color,(uint8_t[]){0,0,0,255},4)||
++           scene->backgroundOverlay.output[3]||scene->foregroundOverlay.output[3]||
++           scene->faderState!=FADER_FADED_IN||sceneFaderIntensity(scene)!=0.f)return false;
++#else
++        return false;
++#endif
++    }else if(scene->faderState!=FADER_FADED_OUT||sceneFaderIntensity(scene)!=1.f)return false;
+     const StageCamera*c=scene->camera;const SceneObject*camera=&s->proof->room.camera->obj;
+     if(!isfinite(c->x)||!isfinite(c->y)||camera->pos.x!=c->x||camera->pos.y!=c->y)return false;
+     r->source_camera=true;r->x=c->x;r->y=c->y;r->width=state.width;r->height=state.height;r->zoom=state.zoom;
+@@ -53,6 +82,15 @@
+     }
+     if(!world(view,l->target,r->x,r->y,rows,n,&r->raw_checksum,&r->raw_nonbackground)||!r->raw_nonbackground)return false;
+     r->raw_changed=r->raw_checksum!=r->static_checksum;r->hero_pixels_changed=r->hero_compared&&r->raw_checksum!=r->without_hero_checksum;
++    if(repeat){
++        /* Original ColorFadeFX.Render with FadeState==0 reaches no DrawBox.
++         * Preserve the actual completed world target, then present it. */
++        if(!pixels(l->target,C2D_Color32(0,0,0,255),&r->final_checksum,&r->final_nonblack)||
++           !r->raw_changed||!r->final_nonblack||r->final_checksum!=r->raw_checksum||
++           scene->faderState!=FADER_FADED_IN||sceneFaderIntensity(scene)!=0.f||
++           c->x!=r->x||c->y!=r->y||!tmnxRenderPresentCompletedOriginalTarget(l->target))return false;
++        r->repeated_source_camera=true;r->clear_fader_composited=true;r->final_presented=true;return true;
++    }
+     if(present_raw){if(!tmnxRenderPresentCompletedOriginalTarget(l->target))return false;r->raw_presented=true;}
+     /* Original GameCamera2d.RenderHUD finishes with actual ColorFadeFX
+      * filling the logical viewport. Current source actual FADER_FADED_OUT
+@@ -69,7 +107,7 @@
+        c->x!=r->x||c->y!=r->y)return false;
+     r->black_fader_composited=true;return true;
+ #else
+-    (void)r;(void)view;(void)l;(void)scene;(void)rows;(void)n;(void)hero;(void)present_raw;
++    (void)r;(void)view;(void)l;(void)scene;(void)rows;(void)n;(void)hero;(void)present_raw;(void)repeat;
+     return false; /* native opt-in renderer/viewport patches required */
+ #endif
+ }
+--- a/experiments/marvel/marvel_level01_scoped_basic_draw.h
++++ b/experiments/marvel/marvel_level01_scoped_basic_draw.h
+@@ -22,6 +22,7 @@
+     const MarvelLevel01ClassRendererLease*source_camera_renderer;
+     const SceneObject*actual_attached_hero;
+     bool present_source_camera_raw;
++    const MarvelStage01JointFullRepeat*actual_repeat_camera;
+ } MarvelLevel01ScopedBasicDrawOps;
+ typedef struct {
+     uint32_t physical_basics,active_basics,drawn_basics,blob_rows,flat_rows,other_rows;
+--- a/experiments/marvel/marvel_level01_scoped_basic_draw.c
++++ b/experiments/marvel/marvel_level01_scoped_basic_draw.c
+@@ -210,7 +210,7 @@
+     memcpy(r->original_fader_color,o->room->faderColor,4);r->original_fader_intensity=sceneFaderIntensity(o->room);
+     if(ops->source_camera_renderer){
+         if(!marvel_level01_actual_camera_frame(&r->actual_camera,&view,ops->source_camera_renderer,o->room,draw,n,
+-               ops->actual_attached_hero,ops->present_source_camera_raw))return false;
++               ops->actual_attached_hero,ops->present_source_camera_raw,ops->actual_repeat_camera))return false;
+         r->static_checksum=r->actual_camera.static_checksum;r->live_checksum=r->actual_camera.raw_checksum;
+         r->live_nonclear=r->actual_camera.raw_nonbackground;r->without_hero_checksum=r->actual_camera.without_hero_checksum;
+         r->drawn=true;r->live_changed=r->actual_camera.raw_changed;
+@@ -219,7 +219,9 @@
+         /* Original initial camera may legitimately hide a real attached
+          * Hero or all selected extra classes. Do not move them or invent
+          * required changed pixels unless explicit diagnostic requested. */
+-        return r->fader_unchanged&&r->actual_camera.black_fader_composited&&
++        return r->fader_unchanged&&(ops->actual_repeat_camera?
++          (r->actual_camera.repeated_source_camera&&r->actual_camera.clear_fader_composited&&r->actual_camera.final_presented&&!r->actual_camera.raw_presented):
++          r->actual_camera.black_fader_composited)&&
+           (!r->joint_hero_requested||r->joint_hero_changed);
+     }
+     if(!authored_viewpoint(&view,draw,n,hero,ops->compare_actual_enemies,r))return false;
+--- a/experiments/marvel/marvel_level01_joint_hero_class_input.h
++++ b/experiments/marvel/marvel_level01_joint_hero_class_input.h
+@@ -60,6 +60,7 @@
+     void *repeat_room; /* actual complete Mission JointRoomScope, cross-header cycle */
+     MarvelStage01ClassCollisionSession *repeat_collision;
+     volatile uint32_t *repeat_progress;
++    bool present_repeat_composed_frame; /* true complete second source camera/Fader, never raw substitute */
+ #endif
+     /* Separately retained actual CollisionManager scope. Prepare after
+      * Eager and real loose/ordinary source owners, before Construct.
+--- a/experiments/marvel/marvel_stage01_basic_class_frame_preflight.c
++++ b/experiments/marvel/marvel_stage01_basic_class_frame_preflight.c
+@@ -659,7 +659,9 @@
+            (!!j->prepare_actual_collision!=!!j->finish_actual_collision)||
+ #ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
+            (!!j->repeat_room!=!!j->repeat_collision)||
+-           (j->repeat_room&&(!j->lifecycle_only||j->attach_hero||!j->run_original_layer_visibility||
++           (j->present_repeat_composed_frame&&(!j->repeat_room||j->lifecycle_only||!j->prepare_actual_full_draw||
++              !j->draw_actual_camera_world||j->present_actual_camera_raw))||
++           (j->repeat_room&&((!j->lifecycle_only&&!j->present_repeat_composed_frame)||j->attach_hero||!j->run_original_layer_visibility||
+               j->ctx!=j->repeat_room||j->collision_ctx!=j->repeat_collision||!j->prepare_actual_collision||!j->finish_actual_collision))||
+ #endif
+            (j->prepare_actual_collision&&(!j->collision_ctx||!j->run_original_layer_visibility||!j->record_actual_texture_invalidation))||
+@@ -900,6 +902,12 @@
+       if(i->joint->attach_hero&&(i->joint->require_hero_pixels||(!i->joint->resolve_actual_hero&&!i->joint->draw_actual_camera_world)))
+           draw.required_actual_hero=draw.actual_attached_hero;
+       if(i->joint->draw_actual_camera_world){draw.source_camera_renderer=&s->source_renderer;draw.present_source_camera_raw=i->joint->present_actual_camera_raw;}
++#ifdef MARVEL_FULL_CLASS_REPEAT_BUILD
++      if(i->joint->present_repeat_composed_frame){
++          if(!out->actual_repeat_completed||!s->repeat.completed)goto fail;
++          draw.actual_repeat_camera=&s->repeat;
++      }
++#endif
+     }
+ #endif
+     if(!marvel_level01_scoped_basic_draw(&out->draw,&s->draw.draw,(const LvlObject*)((const uint8_t*)s->proof.profile.header+s->proof.profile.header->objectsOffset),412,&draw,i->target,s->extra_draw_rows?s->extra_draw_rows:s->draw_rows,s->draw_capacity))goto fail;

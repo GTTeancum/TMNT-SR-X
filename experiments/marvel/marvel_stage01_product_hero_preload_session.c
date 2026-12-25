@@ -424,7 +424,11 @@ static bool readback(MarvelProductHeroPreloadSession*s,MarvelProductHeroPreloadR
         b->phase!=MARVEL_NATIVE_BODY_READY||b->player.c.scene||obj->index!=-1||!obj->pooled||!obj->initialized||!obj->disposed||obj->active||b->player.c.bodyEnabled||b->player_info||b->fixed_hero||
         b->fixed_health.installed||b->source_state_count!=spec->state_count||b->common.state_count!=spec->state_count||!marvel_native_hero_owns_states(spec,&b->player,b->source_states,MARVEL_NATIVE_HERO_MAX_STATES)){ok=false;break;}
      MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(&s->runtime,b);
-     if(!e||!e->subclass_initialized||!e->subclass.init_complete||!b->hero_components||!b->hero_components->initialized||!e->trail.initialized){ok=false;break;}
+     if(!e||memcmp(e->authored_guid.identity,a->input.prefix.id.identity,16)||memcmp(e->source_guid.identity,e->authored_guid.identity,16)||memcmp(b->source_instance_guid.identity,e->authored_guid.identity,16)||!memcmp(e->constructor_guid.identity,((MarvelCookedGuid){0}).identity,16)||!e->subclass_initialized||!e->subclass.init_complete||!b->hero_components||!b->hero_components->initialized||!e->trail.initialized){ok=false;break;}
+     if(s->catalog_only){
+        if(e->global_unlink_visits!=2||e->ctor_disposed_field_time<=0||e->ctor_disposed_set_time<=0||b->disposed_time<=0||!b->disposed_time_observed){ok=false;break;}
+        r.global_unlinks+=e->global_unlink_visits;r.ctor_disposed_time_reads+=2;
+     }
      ++r.per_class[i];r.per_class_states[i]+=spec->state_count;++r.body_count;++r.initialized;++r.disposed;++r.inactive;r.physical_states+=spec->state_count;
    }
  }
@@ -439,7 +443,8 @@ static bool readback(MarvelProductHeroPreloadSession*s,MarvelProductHeroPreloadR
  for(size_t i=0;i<s->capacity&&ok;i++){MarvelStage01DetachedBody*b=s->body_rows[i];if(!b)continue;++physical;
    if(!b->allocation_generation)ok=false;for(size_t j=0;j<i;j++)if(s->body_rows[j]&&(s->body_rows[j]==b||s->body_rows[j]->allocation_generation==b->allocation_generation))ok=false;
  }
- if(!ok||physical!=60||r.body_count!=60||r.initialized!=60||r.disposed!=60||r.inactive!=60||r.template_count!=15||r.physical_states!=2560||r.actual_rocket_pools!=2||r.actual_rocket_bodies!=16)return false;
+ if(!ok||physical!=60||r.body_count!=60||r.initialized!=60||r.disposed!=60||r.inactive!=60||r.template_count!=15||r.physical_states!=2560||r.actual_rocket_pools!=2||r.actual_rocket_bodies!=16||
+    (s->catalog_only&&(r.global_unlinks!=120||r.ctor_disposed_time_reads!=120)))return false;
  r.completed=true;*out=r;return true;
 }
 bool marvel_product_hero_preload_finish_actual_setup(MarvelProductHeroPreloadSession*s,MarvelProductHeroPreloadReceipt*out)

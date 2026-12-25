@@ -37,12 +37,12 @@ static void release_receipt(MarvelRetainedAnimOwner*o){
  }
  free(o->assets);memset(o,0,sizeof *o);
 }
-bool marvel_retained_anim_release_unloaded(MarvelRetainedAnimOwner*o){
+static bool marvel_retained_anim_release_unloaded_locked(MarvelRetainedAnimOwner*o){
  if(!o)return false;
  for(size_t i=0;i<o->count;i++)if(o->assets[i].live||o->assets[i].parsed.blob||o->assets[i].base.sheets||o->assets[i].active_views)return false;
  release_receipt(o);return true;
 }
-bool marvel_retained_anim_owner_release_checked(MarvelRetainedAnimOwner*o){
+static bool marvel_retained_anim_owner_release_checked_locked(MarvelRetainedAnimOwner*o){
  if(!o||(o->count&&!o->assets))return false;
  for(size_t i=0;i<o->count;i++)if(o->assets[i].active_views)return false;
  for(size_t i=0;i<o->count;i++){
@@ -159,17 +159,17 @@ fail_view:free(a->clip_resources);free(a->palette_resources);a->clip_resources=a
  memset(&a->base,0,sizeof a->base);
 fail:animDataFree(&a->parsed);return false;
 }
-bool marvel_retained_anim_load(MarvelRetainedAnimOwner*o,MarvelCookedBytes key,MarvelCookedBytes source,uint64_t generation){return load(o,key,source,generation,false);}
-bool marvel_retained_anim_load_paged(MarvelRetainedAnimOwner*o,MarvelCookedBytes key,MarvelCookedBytes source,uint64_t generation){return load(o,key,source,generation,true);}
+static bool marvel_retained_anim_load_locked(MarvelRetainedAnimOwner*o,MarvelCookedBytes key,MarvelCookedBytes source,uint64_t generation){return load(o,key,source,generation,false);}
+static bool marvel_retained_anim_load_paged_locked(MarvelRetainedAnimOwner*o,MarvelCookedBytes key,MarvelCookedBytes source,uint64_t generation){return load(o,key,source,generation,true);}
 static bool owned_identity(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a){
- return member(o,a)&&a->live&&a->source_generation&&a->source_artifact&&a->native_artifact&&a->resource&&a->lease&&a->parse_generation&&
+ return member(o,a)&&a->shared_lock==o->shared_lock&&a->live&&a->source_generation&&a->source_artifact&&a->native_artifact&&a->resource&&a->lease&&a->parse_generation&&
     a->source_data.data&&a->source_data.size&&a->base.blob==a->parsed.blob&&a->clip_resources&&a->palette_resources;
 }
-bool marvel_retained_anim_owns(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a){
+static bool marvel_retained_anim_owns_locked(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a){
  uint32_t bytes;
  return owned_identity(o,a)&&!a->paged&&marvel_native_anim_backing_live(&a->base,a->backing.blob_bytes,a->native_key,&a->backing,&bytes)&&bytes!=0;
 }
-const AnimSet*marvel_retained_anim_resolve_native_exact(const MarvelRetainedAnimOwner*o,const char*k,const void*b,size_t extent){
+static const AnimSet* marvel_retained_anim_resolve_native_exact_locked(const MarvelRetainedAnimOwner*o,const char*k,const void*b,size_t extent){
  if(!o||!o->accepted_manifest||!k||!*k||!b||!extent)return NULL;
  const MarvelRetainedAnimAsset*a=NULL;
  for(size_t i=0;i<o->count;i++)if(o->assets[i].native_key&&!strcmp(o->assets[i].native_key,k)){
@@ -180,14 +180,14 @@ const AnimSet*marvel_retained_anim_resolve_native_exact(const MarvelRetainedAnim
     memcmp(a->parsed.blob,b,extent))return NULL;
  return &a->base;
 }
-bool marvel_retained_anim_owns_paged(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a){
+static bool marvel_retained_anim_owns_paged_locked(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a){
  uint32_t bytes;size_t count;
  return owned_identity(o,a)&&a->paged&&paged_backing(a,&a->base,&bytes,&count);
 }
-const MarvelRetainedAnimAsset*marvel_retained_anim_read_paged(MarvelRetainedAnimOwner*o,MarvelCookedBytes key){
+static const MarvelRetainedAnimAsset* marvel_retained_anim_read_paged_locked(MarvelRetainedAnimOwner*o,MarvelCookedBytes key){
  MarvelRetainedAnimAsset*a=row(o,key);return marvel_retained_anim_owns_paged(o,a)?a:NULL;
 }
-bool marvel_retained_anim_promote_paged(MarvelRetainedAnimOwner*o,MarvelCookedBytes key,
+static bool marvel_retained_anim_promote_paged_locked(MarvelRetainedAnimOwner*o,MarvelCookedBytes key,
  MarvelCookedBytes source,uint64_t generation,void*ctx,
  bool(*owns)(void*,const MarvelRetainedAnimAsset*,MarvelCookedBytes,uint64_t),
  void*renderer,uint64_t frame,bool(*completed)(void*,uint64_t)){
@@ -241,7 +241,7 @@ bool marvel_retained_anim_promote_paged(MarvelRetainedAnimOwner*o,MarvelCookedBy
  }
  return false;
 }
-bool marvel_retained_anim_residency(const MarvelRetainedAnimOwner*o,MarvelRetainedAnimResidency*out){
+static bool marvel_retained_anim_residency_locked(const MarvelRetainedAnimOwner*o,MarvelRetainedAnimResidency*out){
  if(!o||!out||!o->accepted_manifest||!o->assets)return false;
  MarvelRetainedAnimResidency r={.manifest_assets=o->count};
  for(size_t i=0;i<o->count;i++){
@@ -266,10 +266,10 @@ bool marvel_retained_anim_residency(const MarvelRetainedAnimOwner*o,MarvelRetain
  }
  *out=r;return true;
 }
-const MarvelRetainedAnimAsset*marvel_retained_anim_read(MarvelRetainedAnimOwner*o,MarvelCookedBytes key){
+static const MarvelRetainedAnimAsset* marvel_retained_anim_read_locked(MarvelRetainedAnimOwner*o,MarvelCookedBytes key){
  MarvelRetainedAnimAsset*a=row(o,key);return marvel_retained_anim_owns(o,a)?a:NULL;
 }
-int32_t marvel_retained_anim_source_palette_index(const MarvelRetainedAnimAsset*a,MarvelCookedBytes label){
+static int32_t marvel_retained_anim_source_palette_index_locked(const MarvelRetainedAnimAsset*a,MarvelCookedBytes label){
  if(!a||!a->live||(label.size&&!label.data))return -1;
  for(size_t i=0;i<a->source_palette_name_count;i++){
     const char*n=a->source_palette_names[i];
@@ -277,6 +277,7 @@ int32_t marvel_retained_anim_source_palette_index(const MarvelRetainedAnimAsset*
  }
  return -1;
 }
+static bool release_view_locked(MarvelRetainedAnimView*);
 static bool create_view(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a,int32_t requested,int32_t variant,MarvelRetainedAnimView*out,bool paged){
  if(!out||out->live||(paged?!marvel_retained_anim_owns_paged(o,a):!marvel_retained_anim_owns(o,a))||variant<0||(size_t)variant>=a->variant_count)return false;
  int32_t effective=requested<0||(size_t)requested>=a->source_palette_rows?0:requested;
@@ -286,18 +287,18 @@ static bool create_view(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnim
  MarvelRetainedAnimAsset*m=NULL;
  for(size_t i=0;i<o->count;i++)if(o->assets+i==a){m=o->assets+i;break;}
  if(!m){animFreeSheets(&v.native_view);return false;}
- v.live=true;v.registered_master=m;v.next_active=m->active_views;*out=v;m->active_views=out;
+ v.live=true;v.shared_lock=o->shared_lock;v.registered_master=m;v.next_active=m->active_views;*out=v;m->active_views=out;
  if(paged?!marvel_retained_anim_owns_paged_view(o,out):!marvel_retained_anim_owns_view(o,out)){
-  marvel_retained_anim_release_view(out);return false;
+  (void)release_view_locked(out);return false;
  }
  return true;
 }
-bool marvel_retained_anim_create_view(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a,int32_t p,int32_t v,MarvelRetainedAnimView*out){return create_view(o,a,p,v,out,false);}
-bool marvel_retained_anim_create_paged_view(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a,int32_t p,int32_t v,MarvelRetainedAnimView*out){return create_view(o,a,p,v,out,true);}
+static bool marvel_retained_anim_create_view_locked(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a,int32_t p,int32_t v,MarvelRetainedAnimView*out){return create_view(o,a,p,v,out,false);}
+static bool marvel_retained_anim_create_paged_view_locked(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a,int32_t p,int32_t v,MarvelRetainedAnimView*out){return create_view(o,a,p,v,out,true);}
 static bool owns_view(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimView*v,bool paged){
  if(!v||!v->live||(paged?!marvel_retained_anim_owns_paged(o,v->asset):!marvel_retained_anim_owns(o,v->asset)))return false;
  const MarvelRetainedAnimAsset*a=v->asset;uint32_t bytes;size_t count;
- if(v->registered_master!=a)return false;
+ if(v->registered_master!=a||v->shared_lock!=o->shared_lock)return false;
  bool registered=false;
  for(const MarvelRetainedAnimView*p=a->active_views;p;p=p->next_active)if(p==v){registered=true;break;}
  if(!registered)return false;
@@ -308,9 +309,9 @@ static bool owns_view(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimVi
    (paged?paged_backing(a,&v->native_view,&bytes,&count):
    (marvel_native_anim_backing_live(&v->native_view,a->backing.blob_bytes,a->native_key,&a->backing,&bytes)&&bytes!=0));
 }
-bool marvel_retained_anim_owns_view(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimView*v){return owns_view(o,v,false);}
-bool marvel_retained_anim_owns_paged_view(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimView*v){return owns_view(o,v,true);}
-bool marvel_retained_anim_prepare_paged_clip(const MarvelRetainedAnimOwner*o,MarvelRetainedAnimView*v,unsigned clip){
+static bool marvel_retained_anim_owns_view_locked(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimView*v){return owns_view(o,v,false);}
+static bool marvel_retained_anim_owns_paged_view_locked(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimView*v){return owns_view(o,v,true);}
+static bool marvel_retained_anim_prepare_paged_clip_locked(const MarvelRetainedAnimOwner*o,MarvelRetainedAnimView*v,unsigned clip){
  if(!marvel_retained_anim_owns_paged_view(o,v))return false;
  AnimSet*s=&v->native_view;const MarvelRetainedAnimAsset*a=v->asset;
  if(clip>=s->hdr->animCount||!s->hdr->variantCount)return false;
@@ -335,7 +336,7 @@ bool marvel_retained_anim_prepare_paged_clip(const MarvelRetainedAnimOwner*o,Mar
  return animLoadRequiredVariantClip(s,clip,(unsigned)v->variant)&&marvel_retained_anim_owns_paged_view(o,v)&&
     animRequiredVariantClipReady(s,clip,(unsigned)v->variant);
 }
-bool marvel_retained_anim_trim_paged_after_frame(MarvelRetainedAnimOwner*o,uint64_t target,void*renderer,uint64_t frame,bool(*owns_frame)(void*,uint64_t)){
+static bool marvel_retained_anim_trim_paged_after_frame_locked(MarvelRetainedAnimOwner*o,uint64_t target,void*renderer,uint64_t frame,bool(*owns_frame)(void*,uint64_t)){
  if(!o||!o->accepted_manifest||!frame||!owns_frame||!owns_frame(renderer,frame))return false;
  uint64_t total=0;
  for(size_t i=0;i<o->count;i++){
@@ -364,17 +365,18 @@ bool marvel_retained_anim_trim_paged_after_frame(MarvelRetainedAnimOwner*o,uint6
  }
  return true;
 }
-void marvel_retained_anim_release_view(MarvelRetainedAnimView*v){
- if(!v||!v->live||!v->registered_master||v->registered_master!=v->asset)return;
+static bool release_view_locked(MarvelRetainedAnimView*v){
+ if(!v||!v->live||!v->registered_master||v->registered_master!=v->asset||
+   v->shared_lock!=v->registered_master->shared_lock)return false;
  MarvelRetainedAnimAsset*m=v->registered_master;
  MarvelRetainedAnimView**p=&m->active_views;
  while(*p&&*p!=v)p=&(*p)->next_active;
- if(*p!=v)return;
+ if(*p!=v)return false;
  *p=v->next_active;
  if(v->native_view.sheets)animFreeSheets(&v->native_view);
- memset(v,0,sizeof *v);
+ memset(v,0,sizeof *v);return true;
 }
-bool marvel_retained_anim_unload_retired(MarvelRetainedAnimOwner*o,MarvelCookedBytes key,void*ctx,bool(*owns_retirement)(void*,const MarvelRetainedAnimAsset*)){
+static bool marvel_retained_anim_unload_retired_locked(MarvelRetainedAnimOwner*o,MarvelCookedBytes key,void*ctx,bool(*owns_retirement)(void*,const MarvelRetainedAnimAsset*)){
  MarvelRetainedAnimAsset*a=row(o,key);
  if(!owns_retirement||!a||!(a->paged?marvel_retained_anim_owns_paged(o,a):marvel_retained_anim_owns(o,a))||a->active_views||!owns_retirement(ctx,a))return false;
  if(a->active_views||!(a->paged?marvel_retained_anim_owns_paged(o,a):marvel_retained_anim_owns(o,a)))return false;
@@ -387,7 +389,7 @@ bool marvel_retained_anim_unload_retired(MarvelRetainedAnimOwner*o,MarvelCookedB
 }
 
 static unsigned char lower(unsigned char c){return c>='A'&&c<='Z'?(unsigned char)(c+'a'-'A'):c;}
-bool marvel_retained_anim_clip(const MarvelRetainedAnimAsset*a,MarvelCookedBytes key,int32_t*ordinal,uint64_t*resource){
+static bool marvel_retained_anim_clip_locked(const MarvelRetainedAnimAsset*a,MarvelCookedBytes key,int32_t*ordinal,uint64_t*resource){
  if(!a||!a->live||!a->clip_resources||!key.data||!key.size||key.size>=256||!ordinal||!resource)return false;
  char name[256];memcpy(name,key.data,key.size);name[key.size]=0;
  if(memchr(name,0,key.size))return false;
@@ -400,9 +402,174 @@ bool marvel_retained_anim_clip(const MarvelRetainedAnimAsset*a,MarvelCookedBytes
  if(found<0||animFind(&a->base,name)!=found||!a->clip_resources[found])return false;
  *ordinal=found;*resource=a->clip_resources[found];return true;
 }
-bool marvel_retained_anim_palette(const MarvelRetainedAnimAsset*a,MarvelCookedBytes key,int32_t*raw,int32_t*effective,uint64_t*resource){
+static bool marvel_retained_anim_palette_locked(const MarvelRetainedAnimAsset*a,MarvelCookedBytes key,int32_t*raw,int32_t*effective,uint64_t*resource){
  if(!a||!a->live||!a->palette_resources||!a->source_palette_rows||!raw||!effective||!resource)return false;
  int32_t i=marvel_retained_anim_source_palette_index(a,key);
  if(i<0||!a->palette_resources[i])return false;
  *raw=i;*effective=(size_t)i>=a->source_palette_rows?0:i;*resource=a->palette_resources[i];return true;
+}
+
+/* Source owner lock is fixed for master lifetime. Operations that return
+ * borrowed pointers do not extend resource lifetime; existing actual
+ * source/global/context ownership and tracked view requirements remain. */
+bool marvel_retained_anim_bind_shared_lock(MarvelRetainedAnimOwner*o,const MarvelRetainedAnimSharedLock*l){
+ if(!o||!o->accepted_manifest||!o->assets||o->shared_lock||!l||!l->begin||!l->end)return false;
+ for(size_t i=0;i<o->count;i++)if(o->assets[i].live||o->assets[i].active_views||o->assets[i].shared_lock)return false;
+ o->shared_lock=l;for(size_t i=0;i<o->count;i++)o->assets[i].shared_lock=l;return true;
+}
+static bool begin_shared(const MarvelRetainedAnimSharedLock*l){return !l||l->begin(l->ctx);}
+static bool end_shared(const MarvelRetainedAnimSharedLock*l){return !l||l->end(l->ctx);}
+bool marvel_retained_anim_release_view_checked(MarvelRetainedAnimView*v){
+ if(!v||!v->live)return false;
+ const MarvelRetainedAnimSharedLock*l=v->shared_lock;
+ if(!begin_shared(l))return false;
+ bool ok=release_view_locked(v);return end_shared(l)&&ok;
+}
+void marvel_retained_anim_release_view(MarvelRetainedAnimView*v){(void)marvel_retained_anim_release_view_checked(v);}
+
+bool marvel_retained_anim_release_unloaded(MarvelRetainedAnimOwner*o){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_release_unloaded_locked(o);
+ return end_shared(l)?result:false;
+}
+
+bool marvel_retained_anim_owner_release_checked(MarvelRetainedAnimOwner*o){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_owner_release_checked_locked(o);
+ return end_shared(l)?result:false;
+}
+
+bool marvel_retained_anim_load(MarvelRetainedAnimOwner*o,MarvelCookedBytes key,MarvelCookedBytes source,uint64_t generation){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_load_locked(o,key,source,generation);
+ return end_shared(l)?result:false;
+}
+
+bool marvel_retained_anim_load_paged(MarvelRetainedAnimOwner*o,MarvelCookedBytes key,MarvelCookedBytes source,uint64_t generation){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_load_paged_locked(o,key,source,generation);
+ return end_shared(l)?result:false;
+}
+
+bool marvel_retained_anim_owns(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_owns_locked(o,a);
+ return end_shared(l)?result:false;
+}
+
+const AnimSet* marvel_retained_anim_resolve_native_exact(const MarvelRetainedAnimOwner*o,const char*k,const void*b,size_t extent){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return NULL;
+ const AnimSet* result=marvel_retained_anim_resolve_native_exact_locked(o,k,b,extent);
+ return end_shared(l)?result:NULL;
+}
+
+bool marvel_retained_anim_owns_paged(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_owns_paged_locked(o,a);
+ return end_shared(l)?result:false;
+}
+
+const MarvelRetainedAnimAsset* marvel_retained_anim_read_paged(MarvelRetainedAnimOwner*o,MarvelCookedBytes key){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return NULL;
+ const MarvelRetainedAnimAsset* result=marvel_retained_anim_read_paged_locked(o,key);
+ return end_shared(l)?result:NULL;
+}
+
+bool marvel_retained_anim_promote_paged(MarvelRetainedAnimOwner*o,MarvelCookedBytes key,MarvelCookedBytes source,uint64_t generation,void*ctx,bool(*owns)(void*,const MarvelRetainedAnimAsset*,MarvelCookedBytes,uint64_t),void*renderer,uint64_t frame,bool(*completed)(void*,uint64_t)){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_promote_paged_locked(o,key,source,generation,ctx,owns,renderer,frame,completed);
+ return end_shared(l)?result:false;
+}
+
+bool marvel_retained_anim_residency(const MarvelRetainedAnimOwner*o,MarvelRetainedAnimResidency*out){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_residency_locked(o,out);
+ return end_shared(l)?result:false;
+}
+
+const MarvelRetainedAnimAsset* marvel_retained_anim_read(MarvelRetainedAnimOwner*o,MarvelCookedBytes key){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return NULL;
+ const MarvelRetainedAnimAsset* result=marvel_retained_anim_read_locked(o,key);
+ return end_shared(l)?result:NULL;
+}
+
+int32_t marvel_retained_anim_source_palette_index(const MarvelRetainedAnimAsset*a,MarvelCookedBytes label){
+ const MarvelRetainedAnimSharedLock*l=a?a->shared_lock:NULL;
+ if(!begin_shared(l))return -1;
+ int32_t result=marvel_retained_anim_source_palette_index_locked(a,label);
+ return end_shared(l)?result:-1;
+}
+
+bool marvel_retained_anim_create_view(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a,int32_t p,int32_t v,MarvelRetainedAnimView*out){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_create_view_locked(o,a,p,v,out);
+ return end_shared(l)?result:false;
+}
+
+bool marvel_retained_anim_create_paged_view(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimAsset*a,int32_t p,int32_t v,MarvelRetainedAnimView*out){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_create_paged_view_locked(o,a,p,v,out);
+ return end_shared(l)?result:false;
+}
+
+bool marvel_retained_anim_owns_view(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimView*v){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_owns_view_locked(o,v);
+ return end_shared(l)?result:false;
+}
+
+bool marvel_retained_anim_owns_paged_view(const MarvelRetainedAnimOwner*o,const MarvelRetainedAnimView*v){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_owns_paged_view_locked(o,v);
+ return end_shared(l)?result:false;
+}
+
+bool marvel_retained_anim_prepare_paged_clip(const MarvelRetainedAnimOwner*o,MarvelRetainedAnimView*v,unsigned clip){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_prepare_paged_clip_locked(o,v,clip);
+ return end_shared(l)?result:false;
+}
+
+bool marvel_retained_anim_trim_paged_after_frame(MarvelRetainedAnimOwner*o,uint64_t target,void*renderer,uint64_t frame,bool(*owns_frame)(void*,uint64_t)){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_trim_paged_after_frame_locked(o,target,renderer,frame,owns_frame);
+ return end_shared(l)?result:false;
+}
+
+bool marvel_retained_anim_unload_retired(MarvelRetainedAnimOwner*o,MarvelCookedBytes key,void*ctx,bool(*owns_retirement)(void*,const MarvelRetainedAnimAsset*)){
+ const MarvelRetainedAnimSharedLock*l=o?o->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_unload_retired_locked(o,key,ctx,owns_retirement);
+ return end_shared(l)?result:false;
+}
+
+bool marvel_retained_anim_clip(const MarvelRetainedAnimAsset*a,MarvelCookedBytes key,int32_t*ordinal,uint64_t*resource){
+ const MarvelRetainedAnimSharedLock*l=a?a->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_clip_locked(a,key,ordinal,resource);
+ return end_shared(l)?result:false;
+}
+
+bool marvel_retained_anim_palette(const MarvelRetainedAnimAsset*a,MarvelCookedBytes key,int32_t*raw,int32_t*effective,uint64_t*resource){
+ const MarvelRetainedAnimSharedLock*l=a?a->shared_lock:NULL;
+ if(!begin_shared(l))return false;
+ bool result=marvel_retained_anim_palette_locked(a,key,raw,effective,resource);
+ return end_shared(l)?result:false;
 }

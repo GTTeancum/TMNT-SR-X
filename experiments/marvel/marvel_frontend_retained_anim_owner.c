@@ -48,7 +48,7 @@ bool marvel_frontend_retained_anim_acquire(void*u,MarvelCookedBytes key,MarvelCo
  e->source_key=(MarvelCookedBytes){owned,key.size};e->owned_source_key=owned;e->texture_id=texture;e->lease=(MarvelFrontendAnimLease){.resource=a->resource,.lease=++o->source->next_identity,
    .source_generation=a->source_generation,.view=&e->view.native_view,.texture_variant=0,.palette=(unsigned)e->view.effective_source_palette};
  e->used=true;
- if(!marvel_frontend_retained_anim_owns(o,key,&e->lease)){marvel_retained_anim_release_view(&e->view);free(e->owned_source_key);memset(e,0,sizeof *e);return false;}
+ if(!marvel_frontend_retained_anim_owns(o,key,&e->lease)){if(!marvel_retained_anim_release_view_checked(&e->view))return false;free(e->owned_source_key);memset(e,0,sizeof *e);return false;}
  *out=e->lease;return true;
 }
 bool marvel_frontend_retained_anim_prepare_clip(void*u,const MarvelFrontendAnimLease*l,unsigned clip){
@@ -61,7 +61,7 @@ bool marvel_frontend_retained_anim_prepare_clip(void*u,const MarvelFrontendAnimL
 bool marvel_frontend_retained_anim_release(void*u,const MarvelFrontendAnimLease*l){
  MarvelFrontendRetainedAnimOwner*o=u;MarvelFrontendRetainedAnimEntry*e=entry(o,l);
  if(!e)return false;
- marvel_retained_anim_release_view(&e->view);free(e->owned_source_key);memset(e,0,sizeof *e);return true;
+ if(!marvel_retained_anim_release_view_checked(&e->view))return false;free(e->owned_source_key);memset(e,0,sizeof *e);return true;
 }
 bool marvel_frontend_retained_anim_finish(MarvelFrontendRetainedAnimOwner*o){
  if(!o||!o->ready)return false;

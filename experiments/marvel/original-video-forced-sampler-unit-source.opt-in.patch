@@ -1,0 +1,79 @@
+--- a/xbox/render/render.h
++++ b/xbox/render/render.h
+@@ -21,6 +21,13 @@
+ bool tmnxRenderPresentCompletedOriginalTarget(const C3D_RenderTarget*);
+ #define TMNX_MARVEL_COMPLETED_SOURCE_TARGET 1
+ /* Actual native backend resource/frame and physical scanout owner query. */
++/* Exact original source VideoContext ForcedSamplerState scope. Native
++ * one-level texture at unit texel-center placement is sampler-equivalent;
++ * any unsupported transformed texture while forced is a sticky fault. */
++#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
++bool tmnxRenderOriginalSetForcedSampler(uint64_t source_context,bool anisotropic_clamp);
++bool tmnxRenderOriginalOwnsForcedSampler(uint64_t source_context,bool anisotropic_clamp);
++#endif
+ bool tmnxRenderOriginalFrameState(bool*,const C3D_RenderTarget**,const C3D_RenderTarget**);
+ bool tmnxOriginalScanoutGeometry(unsigned,unsigned,unsigned*,unsigned*,unsigned*,unsigned*);
+ 
+--- a/xbox/render/render.c
++++ b/xbox/render/render.c
+@@ -56,6 +56,10 @@
+  * top buffering. No presentation until an actual completed render. */
+ static C3D_RenderTarget *frameTarget,*completedTarget;
+ static bool frameOpen;
++#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
++static uint64_t sourceSamplerContext;
++static bool sourceForcedSampler,sourceSamplerFault;
++#endif
+ static uint8_t topReadback[MAX_SCREEN_W*MAX_SCREEN_H*3];
+ static uint16_t bottomReadback[320*240];
+ static uint64_t frameStart,rasterTicks;
+@@ -306,6 +310,18 @@
+     }
+     if(d->flipX){originX+=ax;originY+=ay;ax=-ax;ay=-ay;}
+     if(d->flipY){originX+=bx;originY+=by;bx=-bx;by=-by;}
++#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
++    /* Source VideoContext.RegainFocus sets AnisotropicClamp. Our native
++     * texture backend has a single source mip level; at exact unit
++     * texel-center placement all filtering samples the same source texel.
++     * Refuse other reached texture placements instead of claiming an
++     * unimplemented anisotropic minification or transformed sample. */
++    if(t&&sourceForcedSampler){
++       float u=originX+d->left,v=originY+d->top;
++       if(rotated||bx!=0.f||ay!=0.f||fabsf(ax)!=d->w||fabsf(by)!=d->h||
++          u!=floorf(u)||v!=floorf(v)){sourceSamplerFault=true;return;}
++    }
++#endif
+     /* Rect/fade hot path avoids transforming or sampling each pixel. */
+     if(!t&&all&&!rotated){
+         unsigned a=d->color>>24;
+@@ -359,6 +375,9 @@
+         decoded=etc;
+     }
+     bool linear=t&&t->filter==GPU_LINEAR;
++#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
++    if(t&&sourceForcedSampler)linear=true;
++#endif
+     if(linear&&!rotated&&bx==0&&ay==0&&fabsf(ax)==d->w&&fabsf(by)==d->h) {
+         float u=originX+d->left,v=originY+d->top;
+         if(u==floorf(u)&&v==floorf(v))linear=false;
+@@ -607,7 +626,20 @@
+     topDirty=false;
+     completedTarget=frameOpen?frameTarget:NULL;frameOpen=false;frameTarget=NULL;
+ }
++#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
++bool tmnxRenderOriginalSetForcedSampler(uint64_t id,bool value)
++{
++    if(!active||!present||!id||frameOpen||queued||sourceSamplerFault||sourceForcedSampler==value||
++       (!value&&sourceSamplerContext!=id))return false;
++    sourceSamplerContext=id;sourceForcedSampler=value;return true;
++}
++bool tmnxRenderOriginalOwnsForcedSampler(uint64_t id,bool value)
++{return active&&present&&id&&sourceSamplerContext==id&&!sourceSamplerFault&&sourceForcedSampler==value;}
++#endif
+ bool tmnxRenderOriginalFrameState(bool*open,const C3D_RenderTarget**current,const C3D_RenderTarget**completed){
++#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
++    if(sourceSamplerFault)return false;
++#endif
+     if(!open||!current||!completed||!active||!present)return false;
+     *open=frameOpen;*current=frameOpen?frameTarget:NULL;*completed=completedTarget;
+     return true;

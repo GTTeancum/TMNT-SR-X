@@ -60,7 +60,7 @@ typedef struct MarvelNativeHeroTemplateRecord {
 typedef struct MarvelProductHeroPreloadReceipt {
  size_t metadata_classes,template_count,body_count,initialized,disposed,inactive,physical_states,actual_rocket_pools,actual_rocket_bodies;
  unsigned per_class[MARVEL_SOURCE_HERO_PRELOAD_CLASSES],per_class_states[MARVEL_SOURCE_HERO_PRELOAD_CLASSES];
- size_t paged_primary,strict_primary,source_content_bytes;
+ size_t paged_primary,strict_primary,source_content_bytes,global_unlinks,ctor_disposed_time_reads;
  uint64_t source_generation,worker_id;
  bool completed;
 } MarvelProductHeroPreloadReceipt;

@@ -21,7 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <SDL.h>
-volatile uint32_t marvel_smoke_record[200];
+volatile uint32_t marvel_smoke_record[220];
 enum { REC_MARV=0x4d415256,REC_BOOT=0x424f4f54,REC_LOAD=0x4c4f4144,REC_FAIL=0x4641494c };
 typedef struct NativeApp {
  uint64_t serial,generation,storage;
@@ -375,6 +375,13 @@ static void receipt(const NativeApp*a,bool ok){
  for(unsigned i=0;i<4;++i){marvel_smoke_record[174+i*4]=a->overlay_root.row[i].phase;marvel_smoke_record[175+i*4]=a->overlay_root.row[i].controls.failed;marvel_smoke_record[176+i*4]=a->overlay_root.row[i].tree?a->overlay_root.row[i].tree->source_constructed:0;marvel_smoke_record[177+i*4]=a->overlay_root.row[i].tree?a->overlay_root.row[i].tree->source_initialized:0;}
  marvel_smoke_record[190]=a->dash.initialized;marvel_smoke_record[191]=a->dash.reset;marvel_smoke_record[192]=a->dash.count;marvel_smoke_record[193]=a->render.derived;marvel_smoke_record[194]=a->render.menu_shared;
  marvel_smoke_record[195]=a->composition_root.source_filter_visits;marvel_smoke_record[196]=a->disc.failed;marvel_smoke_record[197]=a->disc.early_kind;marvel_smoke_record[198]=a->disc.early_control?a->disc.early_control->ordinal+1:0;marvel_smoke_record[199]=a->audio_app.failed;
+ marvel_smoke_record[200]=a->overlay_root.dash_tree.typed.count;marvel_smoke_record[201]=a->overlay_root.dash_tree.typed.field_count;
+ marvel_smoke_record[202]=a->overlay_root.dash_tree.typed.source.size;marvel_smoke_record[203]=a->overlay_root.row[3].source.size;marvel_smoke_record[204]=a->overlay_root.row[3].prepared;
+ marvel_smoke_record[205]=a->overlay_root.dash_tree.context;marvel_smoke_record[206]=a->overlay_root.row[3].content;marvel_smoke_record[207]=a->overlay_root.row[3].menu.prepared;
+ marvel_smoke_record[208]=a->overlay_root.row[3].menu.prefix;marvel_smoke_record[209]=a->overlay_root.row[3].presenter.failed;marvel_smoke_record[210]=a->overlay_root.row[3].binding.failed;
+ marvel_smoke_record[211]=a->overlay_root.row[3].menu.failed;marvel_smoke_record[212]=a->dash.failed;marvel_smoke_record[213]=a->dash.prepared;marvel_smoke_record[214]=a->overlay_root.row[3].active_control?a->overlay_root.row[3].active_control->ordinal+1:0;
+ marvel_smoke_record[215]=a->overlay_root.row[3].presenter.presenter.source_controls_constructed;marvel_smoke_record[216]=a->overlay_root.row[3].presenter.presenter.source_controls_initialized;
+ marvel_smoke_record[217]=a->disc.early_menu[3].source.size;marvel_smoke_record[218]=a->overlays.loading_state;marvel_smoke_record[219]=a->process.source_context_state.loading_state;
 
 
 }

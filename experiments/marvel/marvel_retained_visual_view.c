@@ -36,5 +36,5 @@ const AnimSet*marvel_retained_visual_view_anim(const MarvelRetainedVisualView*v)
 bool marvel_retained_visual_view_retire(MarvelRetainedVisualView*v){
  if(!v||!v->live||!v->ops||!v->ops->owns_retired_consumer(v->ops->ctx,v->consumer,v->allocation_generation)||
     !marvel_retained_anim_owns_view(v->master,&v->view))return false;
- marvel_retained_anim_release_view(&v->view);memset(v,0,sizeof *v);return true;
+ if(!marvel_retained_anim_release_view_checked(&v->view))return false;memset(v,0,sizeof *v);return true;
 }

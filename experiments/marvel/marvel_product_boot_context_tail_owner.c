@@ -1,5 +1,6 @@
 #include "marvel_product_boot_context_tail_owner.h"
 #include "marvel_product_context_state.h"
+#include "render.h"
 #include <math.h>
 #include <string.h>
 static bool root(const MarvelProductBootContextTailOwner*t)
@@ -138,8 +139,13 @@ static bool sampler(void*u,uint64_t id,bool value)
  MarvelStage01NativeOpeningVideo*v=&t->app->boot->session.video;
  if(!c||c->kind!=MARVEL_BOOT_VIDEO||c->id!=id||!v->prepared||!v->texture_live||v->context!=id||
     (value?(c->loaded||c->base_reset!=1||c->base_uninit):(!c->loaded||c->base_uninit!=1||t->last_sampler_context!=id))||
-    !t->source->set_actual_forced_sampler(t->source->ctx,&t->render->renderer,id,value)||
+    !v->source||!v->source->verified)return false;
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+ if(!tmnxRenderOriginalSetForcedSampler(id,value)||!tmnxRenderOriginalOwnsForcedSampler(id,value))return false;
+#else
+ if(!t->source->set_actual_forced_sampler(t->source->ctx,&t->render->renderer,id,value)||
     !t->source->owns_actual_forced_sampler(t->source->ctx,&t->render->renderer,id,value))return false;
+#endif
  t->forced_sampler=value;t->last_sampler_context=id;++t->sampler_writes;return true;
 }
 static bool save(void*u,bool*out){MarvelProductBootContextTailOwner*t=u;return out&&live(t)&&t->source->read_actual_save_loading(t->source->ctx,out);}
@@ -152,7 +158,10 @@ bool marvel_product_boot_context_tail_prepare(MarvelProductBootContextTailOwner*
     MarvelProductBootRenderRegistration*r,MarvelProductLocalServices*l)
 {
  if(!t||t->prepared||!s||!s->ctx||!s->owns_actual_root||!s->tick_actual_debug_menus||!s->read_actual_save_loading||
-    !s->read_actual_button_type||!s->complete_actual_pack_reload||!s->set_actual_forced_sampler||!s->owns_actual_forced_sampler||
+    !s->read_actual_button_type||!s->complete_actual_pack_reload||
+#ifndef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+    !s->set_actual_forced_sampler||!s->owns_actual_forced_sampler||
+#endif
     !s->owns_actual_empty_player_tick||!s->owns_actual_load_tail||!a||!f||!o||!r||!l)return false;
  *t=(MarvelProductBootContextTailOwner){.source=s,.app=a,.outer=f,.overlays=o,.render=r,.local=l,.prepared=true};
  if(!root(t)||a->boot_prepared)return false;
