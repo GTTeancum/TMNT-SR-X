@@ -74,8 +74,8 @@ void marvel_native_paged_font_release(MarvelNativePagedFont*o){
  if(o->tiles)for(size_t i=0;i<o->tile_count;i++)release_tile(o,o->tiles+i);
  release_metadata(o);
 }
-bool marvel_native_paged_font_prepare(MarvelNativePagedFont*o,MarvelCookedBytes manifest,
- MarvelCookedBytes list,MarvelCookedBytes font,uint64_t generation,size_t budget){
+static bool prepare_source(MarvelNativePagedFont*o,MarvelCookedBytes manifest,
+ MarvelCookedBytes list,MarvelCookedBytes font,uint64_t generation,size_t budget,bool explicit_debug){
  if(!o||o->prepared||o->tiles||!generation||budget<MARVEL_FONT_TILE_SIZE*MARVEL_FONT_TILE_SIZE*4u)return false;
  MarvelCookedReader r={.bytes=manifest};uint8_t magic[4];uint32_t ver,pages,glyphs,tile_size,font_size,space;
  if(!raw(&r,magic,4)||memcmp(magic,"MFNB",4)||!u32read(&r,&ver)||ver!=1||
@@ -103,7 +103,10 @@ bool marvel_native_paged_font_prepare(MarvelNativePagedFont*o,MarvelCookedBytes 
   if(found)goto fail;
   o->font_index=i;found=true;
  }
- if(!found)goto fail;
+ if(explicit_debug){
+  if(found||strcmp(o->font_key,"Fonts\\DebugSettings"))goto fail;
+  o->font_index=SIZE_MAX;
+ }else if(!found)goto fail;
  if(o->source.glyph_count!=glyphs||o->source.texture_count!=pages||
     (uint32_t)o->source.font_size!=font_size||(uint32_t)o->source.space_size!=space)goto fail;
  for(size_t i=0;i<65536;i++)o->glyph_index[i]=-1;
@@ -140,6 +143,14 @@ bool marvel_native_paged_font_prepare(MarvelNativePagedFont*o,MarvelCookedBytes 
  if(r.at!=manifest.size)goto fail;
  o->font_list_source=list;o->font_source=font;o->source_generation=generation;o->cache_budget=budget;o->prepared=true;return true;
 fail:release_metadata(o);return false;
+}
+bool marvel_native_paged_font_prepare(MarvelNativePagedFont*o,MarvelCookedBytes manifest,
+ MarvelCookedBytes list,MarvelCookedBytes font,uint64_t generation,size_t budget){
+ return prepare_source(o,manifest,list,font,generation,budget,false);
+}
+bool marvel_native_paged_font_prepare_debug(MarvelNativePagedFont*o,MarvelCookedBytes manifest,
+ MarvelCookedBytes list,MarvelCookedBytes font,uint64_t generation,size_t budget){
+ return prepare_source(o,manifest,list,font,generation,budget,true);
 }
 static bool source_authority(const MarvelNativePagedFont*o){
  return o&&o->source_authority&&o->source_authority->still_owns&&

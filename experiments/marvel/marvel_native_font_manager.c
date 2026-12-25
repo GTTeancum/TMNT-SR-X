@@ -9,8 +9,8 @@ bool marvel_native_font_manager_prepare(MarvelNativeFontManager*m,MarvelCookedBy
  if(!paths)return false;
  bool ok=marvel_original_font_list_read(list,paths,4096,&l);free(paths);
  if(!ok||!l.count||l.count>4096)return false;
- m->fonts=calloc(l.count,sizeof *m->fonts);if(!m->fonts)return false;
- m->capacity=l.count;m->generation=gen;m->list_source=list;m->total_cache_budget=budget;return true;
+ m->fonts=calloc(l.count+1u,sizeof *m->fonts);if(!m->fonts)return false;
+ m->capacity=m->authored_list_count=l.count;m->generation=gen;m->list_source=list;m->total_cache_budget=budget;return true;
 }
 bool marvel_native_font_manager_prepare_next(MarvelNativeFontManager*m,MarvelCookedBytes manifest,MarvelCookedBytes font,size_t budget){
  if(!m||!m->fonts||m->prepared_count>=m->capacity||m->initialized||
@@ -21,6 +21,16 @@ bool marvel_native_font_manager_prepare_next(MarvelNativeFontManager*m,MarvelCoo
   marvel_native_paged_font_release_unloaded(f);return false;
  }
  m->allocated_cache_budget+=budget;m->prepared_count++;return true;
+}
+bool marvel_native_font_manager_add_debug_commit(MarvelNativeFontManager*m,size_t budget){
+ if(!marvel_native_font_manager_live(m)||m->debug_added||m->frame_open||
+    m->capacity!=m->authored_list_count||budget>m->total_cache_budget-m->allocated_cache_budget)return false;
+ MarvelNativePagedFont*f=m->fonts+m->capacity;
+ if(!f->prepared||f->font_index!=SIZE_MAX||!f->font_key||strcmp(f->font_key,"Fonts\\DebugSettings")||
+    f->cache_budget!=budget||f->source_generation!=m->generation||!same(f->font_list_source,m->list_source)||
+    !marvel_native_paged_font_source_closure(f)||!marvel_native_paged_font_init(f))return false;
+ m->debug_added=true;++m->capacity;++m->prepared_count;m->allocated_cache_budget+=budget;
+ return marvel_native_font_manager_live(m);
 }
 bool marvel_native_font_manager_source_closure(MarvelNativeFontManager*m){
  if(!m||!m->fonts||m->prepared_count!=m->capacity||!m->generation)return false;
@@ -33,8 +43,9 @@ bool marvel_native_font_manager_init(MarvelNativeFontManager*m){
  m->initialized=true;return marvel_native_font_manager_live(m);
 }
 bool marvel_native_font_manager_live(const MarvelNativeFontManager*m){
- if(!m||!m->initialized||!m->fonts||m->prepared_count!=m->capacity)return false;
- for(size_t i=0;i<m->prepared_count;i++)if(!marvel_native_paged_font_live(m->fonts+i)||m->fonts[i].font_index!=i||
+ if(!m||!m->initialized||!m->fonts||m->prepared_count!=m->capacity||
+   m->capacity!=m->authored_list_count+(m->debug_added?1u:0u))return false;
+ for(size_t i=0;i<m->prepared_count;i++)if(!marvel_native_paged_font_live(m->fonts+i)||m->fonts[i].font_index!=(i==m->authored_list_count?SIZE_MAX:i)||
     m->fonts[i].source_generation!=m->generation||!same(m->fonts[i].font_list_source,m->list_source))return false;
  return true;
 }

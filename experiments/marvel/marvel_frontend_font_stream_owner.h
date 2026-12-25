@@ -30,6 +30,8 @@ typedef struct MarvelFrontendFontStreamOwner {
 bool marvel_frontend_font_stream_prepare(MarvelFrontendFontStreamOwner *,
  MarvelCookedBytes original_font_list_key,uint64_t source_generation,
  const MarvelFrontendFontManifestSpec *,size_t manifest_count,size_t aggregate_cache_budget);
+/* Separate source AddGameFont visit, after exact authored list Init. */
+bool marvel_frontend_font_stream_add_debug(MarvelFrontendFontStreamOwner*,const MarvelFrontendFontManifestSpec*);
 MarvelNativePagedFont *marvel_frontend_font_stream_read(void *,MarvelCookedBytes);
 bool marvel_frontend_font_stream_live(const MarvelFrontendFontStreamOwner *);
 /* Global original FontManager metadata remains retained on source

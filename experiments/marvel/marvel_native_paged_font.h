@@ -71,6 +71,8 @@ typedef struct MarvelNativePagedFont {
 /* Exact original source FontList row and actual full typed font
  * glyphs. Generated private manifest binds original page hashes and all
  * verified native slices. No stock TFNT substitution or glyph subset. */
+/* Original explicit Renderer.LoadFonts -> AddGameFont DebugSettings; not a FontList row. */
+bool marvel_native_paged_font_prepare_debug(MarvelNativePagedFont *,MarvelCookedBytes,MarvelCookedBytes,MarvelCookedBytes,uint64_t,size_t);
 bool marvel_native_paged_font_prepare(MarvelNativePagedFont *,MarvelCookedBytes manifest,
     MarvelCookedBytes decoded_font_list,MarvelCookedBytes decoded_font,uint64_t actual_source_generation,size_t cache_budget);
 /* Actual original page source bytes from user content resolver (raw

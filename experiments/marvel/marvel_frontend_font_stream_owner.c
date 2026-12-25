@@ -125,6 +125,38 @@ bool marvel_frontend_font_stream_prepare(MarvelFrontendFontStreamOwner*o,MarvelC
  o->ready=true;o->preparing=false;return marvel_frontend_font_stream_live(o);
 fail:cleanup(o);o->failed=true;return false;
 }
+bool marvel_frontend_font_stream_add_debug(MarvelFrontendFontStreamOwner*o,const MarvelFrontendFontManifestSpec*spec){
+ if(!marvel_frontend_font_stream_live(o)||!spec||o->manager.debug_added||o->manager.frame_open||
+   spec->cache_budget>o->manager.total_cache_budget-o->manager.allocated_cache_budget)return false;
+ if(o->count>SIZE_MAX/sizeof *o->receipts-65u)return false;
+ void*expanded=realloc(o->receipts,(o->count+65u)*sizeof *o->receipts);
+ if(!expanded)return false;
+ o->receipts=expanded;o->capacity=o->count+65u;o->preparing=true;
+ MarvelNativePagedFont*f=o->manager.fonts+o->manager.capacity;
+ MarvelCookedBytes font={0},mf={0};
+ if(!cooked(o,key("Fonts\\DebugSettings"),spec->source_decoded_capacity,&font)||
+    !manifest(spec,&mf)||!marvel_native_paged_font_prepare_debug(f,mf,o->actual_list,font,o->generation,spec->cache_budget)){
+  free((void*)font.data);free((void*)mf.data);goto fail;
+ }
+ free((void*)mf.data);
+ bool stream=marvel_native_paged_font_enable_streamed(f,&o->authority);free((void*)font.data);
+ if(!stream)goto fail;
+ for(size_t page=0;page<f->page_count;page++){
+  MarvelCookedBytes raw={0};
+  if(!raw_page(o,f->pages[page].source_key,&raw))goto fail;
+  bool accepted=marvel_native_paged_font_register_page_streamed(f,page,raw);free((void*)raw.data);
+  if(!accepted)goto fail;
+  ++o->verified_pages;
+ }
+ if(!marvel_native_paged_font_compact_source(f)||!marvel_native_font_manager_add_debug_commit(&o->manager,spec->cache_budget))goto fail;
+ ++o->verified_fonts;o->preparing=false;
+ return marvel_frontend_font_stream_live(o);
+fail:
+ /* Failed original explicit load is terminal. A source-loaded but not
+  * committed reserved slot has no GPU allocation and is released exactly. */
+ if(!o->manager.debug_added)marvel_native_paged_font_release_unloaded(f);
+ o->preparing=false;o->failed=true;return false;
+}
 MarvelNativePagedFont*marvel_frontend_font_stream_read(void*u,MarvelCookedBytes id){
  MarvelFrontendFontStreamOwner*o=u;return marvel_frontend_font_stream_live(o)?marvel_native_font_manager_get(&o->manager,id):NULL;
 }

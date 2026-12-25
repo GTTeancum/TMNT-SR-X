@@ -92,11 +92,18 @@ bool marvel_product_frontend_loc_change(MarvelProductFrontendContentOwner*o,int 
  if(!live(o)||!o->loc_ready||!o->ops->owns_actual_language_change(o->ops->ctx,index))return false;
  return marvel_original_loc_select(&o->loc,index,&o->loc_ops)||fail(o);
 }
-bool marvel_product_frontend_fonts_init(MarvelProductFrontendContentOwner*o,const MarvelFrontendFontManifestSpec*s,size_t n,size_t budget,uint64_t*out){
- if(!live(o)||o->fonts_ready||!out||!o->ops->owns_reached_resource_step(o->ops->ctx,MARVEL_PRODUCT_RESOURCE_RENDERER_LOAD_FONTS))return false;
+bool marvel_product_frontend_fonts_init_with_debug(MarvelProductFrontendContentOwner*o,const MarvelFrontendFontManifestSpec*s,size_t n,const MarvelFrontendFontManifestSpec*debug,size_t budget,uint64_t*out){
+ if(!live(o)||o->fonts_ready||!debug||!out||!o->ops->owns_reached_resource_step(o->ops->ctx,MARVEL_PRODUCT_RESOURCE_RENDERER_LOAD_FONTS))return false;
  if(!marvel_frontend_font_stream_prepare(&o->fonts,KEY("Global\\Fonts"),o->generation,s,n,budget)||
+    !marvel_frontend_font_stream_live(&o->fonts)||
+    !marvel_frontend_font_stream_add_debug(&o->fonts,debug)||
     !marvel_frontend_font_stream_live(&o->fonts))return fail(o);
  o->fonts_ready=true;return receipt(o,&o->font_receipt,out);
+}
+/* Old product caller cannot claim original Renderer.LoadFonts completion
+ * without the distinct source explicit Debug AddGameFont operation. */
+bool marvel_product_frontend_fonts_init(MarvelProductFrontendContentOwner*o,const MarvelFrontendFontManifestSpec*s,size_t n,size_t budget,uint64_t*out){
+ (void)o;(void)s;(void)n;(void)budget;(void)out;return false;
 }
 bool marvel_product_frontend_buttons_init(MarvelProductFrontendContentOwner*o,uint64_t*out){
  if(!live(o)||o->buttons_ready||!out||!o->ops->owns_reached_resource_step(o->ops->ctx,MARVEL_PRODUCT_RESOURCE_BUTTON_RENDER_INIT))return false;
@@ -108,7 +115,7 @@ bool marvel_product_frontend_loc_owns(const MarvelProductFrontendContentOwner*o,
  return live(o)&&o->loc_ready&&r&&r==o->loc_receipt&&marvel_original_loc_live(&o->loc,&o->loc_ops);
 }
 bool marvel_product_frontend_fonts_owns(const MarvelProductFrontendContentOwner*o,uint64_t r){
- return live(o)&&o->fonts_ready&&r&&r==o->font_receipt&&o->fonts.generation==o->generation&&marvel_frontend_font_stream_live(&o->fonts);
+ return live(o)&&o->fonts_ready&&o->fonts.manager.debug_added&&r&&r==o->font_receipt&&o->fonts.generation==o->generation&&marvel_frontend_font_stream_live(&o->fonts);
 }
 bool marvel_product_frontend_buttons_owns(const MarvelProductFrontendContentOwner*o,uint64_t r){
  return live(o)&&o->buttons_ready&&r&&r==o->button_receipt&&o->raw_buttons.generation==o->generation&&

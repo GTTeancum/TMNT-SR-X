@@ -1,0 +1,109 @@
+--- a/experiments/marvel/marvel_original_global_pool_runtime.h
++++ b/experiments/marvel/marvel_original_global_pool_runtime.h
+@@ -7,6 +7,9 @@
+ /* Concrete product session global pool manager composing actual retained
+  * class owners. Source Scene/coordinator owns thread identity and any later
+  * independently materialized non-FX class pool extension. */
++typedef enum MarvelOriginalPoolGetterVisit {
++ MARVEL_POOL_GETTER_PRELOAD_ITERATOR=1,MARVEL_POOL_GETTER_ATTACK_ADD,MARVEL_POOL_GETTER_HERO_ADD
++} MarvelOriginalPoolGetterVisit;
+ typedef struct MarvelOriginalGlobalPoolRuntime {
+  MarvelOriginalGlobalPoolOwner dictionary;
+  MarvelOriginalGlobalPoolOps ops;
+@@ -40,6 +43,11 @@
+   * separate same-global class owner, no generic other-pool substitution. */
+  void *rocket_ctx;
+  bool (*owns_rocket_source_pool)(void*,const ScenePool*,uint64_t);
++ /* Native storage reservation is NOT actual source singleton publication. */
++ bool source_lazy_reserved,source_ctor_published;
++ uint64_t source_singleton_identity;
++ void*source_ctor_ctx;
++ bool (*construct_source_singleton)(void*,MarvelOriginalPoolGetterVisit,uint64_t*);
+  bool source_product_mode,source_preload_snapshot,prepared;
+ } MarvelOriginalGlobalPoolRuntime;
+ bool marvel_original_global_pool_runtime_prepare(MarvelOriginalGlobalPoolRuntime*,MarvelAttackFXRuntime*,MarvelParticleRuntimeOwner*,uint64_t generation,void *source_ctx,
+@@ -51,6 +59,10 @@
+  void *native_lock_ctx,bool(*native_lock_enter)(void*),bool(*native_lock_leave)(void*));
+ /* Attach only real source class owners before their first actual pool
+  * allocation, never adopt class-scoped existing physical members. */
++bool marvel_original_global_pool_runtime_reserve_source(MarvelOriginalGlobalPoolRuntime*,uint64_t,void*,
++ bool(*)(void*,uint64_t*),bool(*)(void*,const ScenePool*,uint64_t),
++ void*,bool(*)(void*),bool(*)(void*),void*,bool(*)(void*,MarvelOriginalPoolGetterVisit,uint64_t*));
++bool marvel_original_global_pool_runtime_ensure_source_singleton(MarvelOriginalGlobalPoolRuntime*,MarvelOriginalPoolGetterVisit);
+ bool marvel_original_global_pool_runtime_attach_source_ordinary(MarvelOriginalGlobalPoolRuntime*,MarvelAttackFXRuntime*);
+ bool marvel_original_global_pool_runtime_attach_source_particle(MarvelOriginalGlobalPoolRuntime*,MarvelParticleRuntimeOwner*);
+ /* Actual original GameObjectPoolManager.Preload iterator MoveNext: under
+--- a/experiments/marvel/marvel_original_global_pool_runtime.c
++++ b/experiments/marvel/marvel_original_global_pool_runtime.c
+@@ -46,10 +46,33 @@
+  if(!r||r->prepared||!gen||!current||!lock||!enter||!leave)return false;
+  r->source_ctx=u;r->read_current_game_thread=current;r->owns_other_source_pool=other;
+  r->native_lock_ctx=lock;r->native_lock_enter=enter;r->native_lock_leave=leave;
+- r->source_product_mode=true;r->pool_maxes_revision=1;
++ r->source_product_mode=true;r->source_ctor_published=true;r->pool_maxes_revision=1;
+  r->ops=(MarvelOriginalGlobalPoolOps){r,thread,class_pool};r->prepared=true;
+  if(!marvel_original_global_pool_init(&r->dictionary,gen,&r->ops)){memset(r,0,sizeof*r);return false;}
+  return true;
++}
++bool marvel_original_global_pool_runtime_reserve_source(MarvelOriginalGlobalPoolRuntime*r,uint64_t gen,
++ void*u,bool(*current)(void*,uint64_t*),bool(*other)(void*,const ScenePool*,uint64_t),
++ void*lock,bool(*enter)(void*),bool(*leave)(void*),void*ctor_ctx,bool(*ctor)(void*,MarvelOriginalPoolGetterVisit,uint64_t*))
++{
++ /* Native tables/lock storage only. No original singleton identity,
++  * source constructor or _poolMaxes publication until actual getter. */
++ if(!ctor_ctx||!ctor||!marvel_original_global_pool_runtime_prepare_source_empty(r,gen,u,current,other,lock,enter,leave))return false;
++ r->source_lazy_reserved=true;r->source_ctor_published=false;r->pool_maxes_revision=0;
++ r->source_ctor_ctx=ctor_ctx;r->construct_source_singleton=ctor;return true;
++}
++bool marvel_original_global_pool_runtime_ensure_source_singleton(MarvelOriginalGlobalPoolRuntime*r,MarvelOriginalPoolGetterVisit v)
++{
++ if(!r||!r->prepared||!r->source_product_mode||!r->dictionary.scope_depth||
++    v<MARVEL_POOL_GETTER_PRELOAD_ITERATOR||v>MARVEL_POOL_GETTER_HERO_ADD)return false;
++ uint64_t current=0;if(!thread(r,&current)||current!=r->dictionary.scope_thread)return false;
++ if(!r->source_lazy_reserved)return r->source_ctor_published;
++ if(r->source_ctor_published)return r->source_singleton_identity!=0;
++ if(r->dictionary.count||r->pool_maxes_count||r->pool_maxes_revision||r->source_singleton_identity||
++    !r->construct_source_singleton)return false;
++ uint64_t id=0;
++ if(!r->construct_source_singleton(r->source_ctor_ctx,v,&id)||!id)return false;
++ r->source_singleton_identity=id;r->source_ctor_published=true;r->pool_maxes_revision=1;return true;
+ }
+ bool marvel_original_global_pool_runtime_attach_source_ordinary(MarvelOriginalGlobalPoolRuntime*r,MarvelAttackFXRuntime*a)
+ {
+@@ -73,6 +96,9 @@
+     !marvel_original_global_pool_runtime_begin(r))return false;
+  /* Original _poolMaxes=new Dictionary then ToArray before unlocking.
+   * Existing actual _pools dictionary remains untouched. */
++ if(!marvel_original_global_pool_runtime_ensure_source_singleton(r,MARVEL_POOL_GETTER_PRELOAD_ITERATOR)){
++    (void)marvel_original_global_pool_runtime_end(r);return false;
++ }
+  memset(r->pool_maxes,0,sizeof r->pool_maxes);r->pool_maxes_count=0;++r->pool_maxes_revision;r->source_preload_snapshot=true;
+  return marvel_original_global_pool_runtime_end(r);
+ }
+@@ -89,7 +115,7 @@
+  r->hero_ctx=u;r->owns_hero_source_pool=owns;return true;
+ }
+ bool marvel_original_global_pool_runtime_attach_rockets(MarvelOriginalGlobalPoolRuntime*r,void*u,bool(*owns)(void*,const ScenePool*,uint64_t)){
+- if(!r||!r->prepared||!r->source_product_mode||r->rocket_ctx||!u||!owns||!r->dictionary.scope_depth)return false;
++ if(!r||!r->prepared||!r->source_product_mode||r->rocket_ctx||!u||!owns||!r->dictionary.scope_depth||(r->source_lazy_reserved&&!r->source_ctor_published))return false;
+  uint64_t current=0;if(!thread(r,&current)||current!=r->dictionary.scope_thread)return false;
+  r->rocket_ctx=u;r->owns_rocket_source_pool=owns;return true;
+ }
+@@ -99,7 +125,7 @@
+  r->loose_particle_ctx=u;r->owns_loose_particle_source_pool=owns;r->read_loose_particle_guid=guid;return true;
+ }
+ bool marvel_original_global_pool_runtime_register_mode(void*u,ScenePool*p,uint64_t gen,bool persistent){
+- MarvelOriginalGlobalPoolRuntime*r=u;if(!r||!p||!p->key)return false;
++ MarvelOriginalGlobalPoolRuntime*r=u;if(!r||!p||!p->key||(r->source_lazy_reserved&&!r->source_ctor_published))return false;
+  size_t before=r->dictionary.count;
+  if(!marvel_original_global_pool_register_mode(&r->dictionary,p,gen,persistent))return false;
+  if(r->source_product_mode&&r->dictionary.count!=before){
+@@ -128,7 +154,7 @@
+  MarvelOriginalGlobalPoolRuntime*r=u;if(!r||!r->prepared)return false;
+  if(!r->source_product_mode)return marvel_original_global_pool_owns(&r->dictionary,p,gen);
+  if(!marvel_original_global_pool_runtime_begin(r))return false;
+- bool ok=marvel_original_global_pool_owns(&r->dictionary,p,gen);
++ bool ok=(!r->source_lazy_reserved||r->source_ctor_published)&&marvel_original_global_pool_owns(&r->dictionary,p,gen);
+  return marvel_original_global_pool_runtime_end(r)&&ok;
+ }
+ bool marvel_original_global_pool_runtime_adopt_current(MarvelOriginalGlobalPoolRuntime*r){

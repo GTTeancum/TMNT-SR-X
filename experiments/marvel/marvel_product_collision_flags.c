@@ -40,7 +40,7 @@ bool marvel_product_collision_flags_set(void*u,bool value)
   * reentrant singleton lock. Each original call saves/restores the real
   * old flag independently; not an invented per-thread stack. */
  if(!p->native_lock_enter(p->native_lock_ctx))return false;
- const bool ok=scope_locked(p);
+ const bool ok=scope_locked(p)&&(!p->source_lazy_reserved||p->source_ctor_published);
  if(ok)SDL_AtomicSet(&o->disabled,value?1:0);
  return p->native_lock_leave(p->native_lock_ctx)&&ok;
 }

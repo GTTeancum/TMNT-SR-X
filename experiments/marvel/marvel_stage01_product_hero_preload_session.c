@@ -243,9 +243,10 @@ static bool add_hero(void*u,const MarvelProductCharacterRow*r,int32_t n,bool p)
   /* All original CharacterInfo.Init visits complete before the first
    * actual PreloadActors.AddPool. Only now require Body/Attack/GrabMenu. */
   if(s->setup.initialized!=15||s->setup.pools||s->setup.complete||r!=s->setup.rows||n!=4||!p||
-     !s->ops->prepare_reached_common||!s->ops->prepare_reached_common(s->ops->ctx,s->common)||
-     s->common->hooks!=s->ops->worker_common_hooks||!marvel_original_global_pool_runtime_begin(s->global))return fail(s,"actual reached first original PreloadActors.AddPool");
-  bool prepared=prepare_body_owners(s)&&prepare_bridge(s);
+     !s->ops->prepare_reached_common||!marvel_original_global_pool_runtime_begin(s->global))return fail(s,"actual reached first original PreloadActors.AddPool");
+  bool prepared=marvel_original_global_pool_runtime_ensure_source_singleton(s->global,MARVEL_POOL_GETTER_HERO_ADD)&&
+     s->ops->prepare_reached_common(s->ops->ctx,s->common)&&s->common->hooks==s->ops->worker_common_hooks&&
+     prepare_body_owners(s)&&prepare_bridge(s);
   if(!marvel_original_global_pool_runtime_end(s->global))prepared=false;
   if(!prepared)return fail(s,"actual reached first original body metadata owners");
  }
