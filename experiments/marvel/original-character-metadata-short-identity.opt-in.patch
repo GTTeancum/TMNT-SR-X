@@ -1,0 +1,70 @@
+--- a/experiments/marvel/marvel_product_character_setup.h
++++ b/experiments/marvel/marvel_product_character_setup.h
+@@ -50,6 +50,10 @@
+      * genuine four native source class bodies, same global source owner. */
+     bool (*add_hero_pool)(void*,const MarvelProductCharacterRow*,int32_t,bool);
+     bool (*owns_hero_pool)(void*,const MarvelProductCharacterRow*,int32_t,bool);
++    /* Normal source metadata pass does not yet reach original pool
++     * singleton. Actual short process identity lock for RankReward ID;
++     * no logical AddPool scope or premature source dictionary. */
++    bool (*next_source_identity)(void*,uint64_t*);
+ } MarvelProductCharacterSetupOps;
+ typedef struct MarvelProductCharacterSetup {
+     const MarvelProductCharacterSetupOps *ops;
+--- a/experiments/marvel/marvel_product_character_setup.c
++++ b/experiments/marvel/marvel_product_character_setup.c
+@@ -18,7 +18,8 @@
+     !o->resolve_actual_animator_source||!o->initialize_original_animator||!o->owns_initialized_animator||
+     !o->assign_source_animation_id||!o->owns_source_animation_id||!o->assign_rank_palette_source||!o->set_character_id||
+     !o->owns_initialized_character||!o->add_impact_pool||!o->owns_impact_pool||!o->add_hero_pool||!o->owns_hero_pool||
+-    !o->owns_catalog(o->ctx,c)||c->count!=15||!g->prepared||!g->source_product_mode||g->dictionary.source_generation!=gen)return false;
++    !o->owns_catalog(o->ctx,c)||c->count!=15||!g->prepared||!g->source_product_mode||g->dictionary.source_generation!=gen||
++    (g->source_lazy_reserved&&!o->next_source_identity))return false;
+  s->ops=o;s->catalog=c;s->palettes=p;s->content=content;s->global=g;s->generation=gen;s->serial=serial;s->player_max=max;s->prepared=true;return true;
+ }
+ static bool tagged(const MarvelCookedRoleField*f,const char*tag)
+@@ -26,7 +27,7 @@
+ static bool row_init(MarvelProductCharacterSetup*s,size_t i)
+ {
+  const MarvelProductCharacterSetupOps*o=s->ops;MarvelProductCharacterRow*r=s->rows+i;
+- if(r->character||i>=s->catalog->count||*s->serial==UINT64_MAX)return false;
++ if(r->character||i>=s->catalog->count||(!o->next_source_identity&&*s->serial==UINT64_MAX))return false;
+  r->character=s->catalog->rows[i];
+  MarvelCookedBytes raw={0};uint64_t gen=0;
+  if(!r->character||!r->character->animator.size||
+@@ -42,7 +43,9 @@
+  r->animator_initialized=true;
+  r->rank_palette=marvel_stage01_character_info_field(r->character,"RankRewardPalette");
+  if(!tagged(r->rank_palette,"ParisSerializer.CharacterPaletteIDReadWriter"))return false;
+- r->rank_character_id=++*s->serial;
++ if(o->next_source_identity){
++    if(!o->next_source_identity(o->ctx,&r->rank_character_id)||!r->rank_character_id)return false;
++ }else r->rank_character_id=++*s->serial;
+  if(!o->assign_rank_palette_source(o->ctx,r))return false;r->rank_source_assigned=true;
+  for(unsigned j=0;j<MARVEL_CHARACTER_SOURCE_ANIM_IDS;++j){
+     MarvelProductCharacterBinding*b=r->animation+j;
+@@ -84,11 +87,19 @@
+  bool ok=true;
+  /* Original Setup Init all CharacterInfo BEFORE PreloadActors. */
+  for(size_t i=0;i<15&&ok;++i){
+-    /* Same actual native identity/dictionary recursive lock across source
+-     * workers. No wait for another worker inside one metadata visit. */
+-    if(!marvel_original_global_pool_runtime_begin(s->global)){ok=false;break;}
+-    ok=row_init(s,i);
+-    if(!marvel_original_global_pool_runtime_end(s->global))ok=false;
++    if(s->global->source_lazy_reserved){
++       /* Original CharacterInfo.Init metadata before any PreloadActors
++        * source AddPool. Product retained asset owner has its own actual
++        * source native recursive lock. Only the rank ID uses the short
++        * process identity callback; never enter a source pool scope. */
++       ok=row_init(s,i);
++    }else{
++       /* Previous isolated source diagnostic retains its same native
++        * serial scope. This is not a normal source singleton getter. */
++       if(!marvel_original_global_pool_runtime_begin(s->global)){ok=false;break;}
++       ok=row_init(s,i);
++       if(!marvel_original_global_pool_runtime_end(s->global))ok=false;
++    }
+     if(ok)++s->initialized;
+  }
+  for(size_t i=0;i<15&&ok;++i){

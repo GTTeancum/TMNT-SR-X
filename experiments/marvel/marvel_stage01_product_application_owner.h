@@ -52,6 +52,10 @@ typedef struct MarvelStage01ProductApplicationSourceOps {
     bool(*prepare_global_source_bindings)(void*,MarvelProductGlobalServices*);
     bool(*prepare_boot_after_constructor)(void*,const MarvelProductGlobalServices*,
        const MarvelStage01NativeBootRuntimeConfig*,MarvelStage01NativeBootRuntimeConfig*);
+    /* Native source Hero metadata binding to actual SAME early
+     * PlayerManager after genuine FinishInit preload63 and LoadAllSaves.
+     * A reference join only, no source user/hero selection. */
+    bool (*bind_actual_preloaded_players)(void*,const MarvelProductGlobalServices*);
 } MarvelStage01ProductApplicationSourceOps;
 typedef struct MarvelStage01ProductApplicationOwner {
     MarvelProductGlobalServices*globals;
@@ -68,7 +72,7 @@ typedef struct MarvelStage01ProductApplicationOwner {
     MarvelStage01NativeBootRuntimeConfig boot_config;
     MarvelNYNativeContextOps context_ops;
     uint64_t generation,*serial,last_context,last_dispatch;
-    bool prepared,constructor_complete,boot_prepared,postboot_bound,handed_off,in_context_visit,failed;
+    bool prepared,constructor_complete,boot_prepared,preloaded_players_bound,postboot_bound,handed_off,in_context_visit,failed;
 } MarvelStage01ProductApplicationOwner;
 /* Genuine original Paris constructor prefix can be reached independently of
  * later normal boot/Stage. Same retained source application/global/provider
@@ -82,6 +86,7 @@ bool marvel_stage01_product_application_initialize_renderer_prefix(MarvelStage01
  * source providers are ready. The actual same Main remains under the native
  * boot context owner until explicit genuine postboot binding. */
 bool marvel_stage01_product_application_initialize_context_prefix(MarvelStage01ProductApplicationOwner*);
+bool marvel_stage01_product_application_startinit_fonts_prefix(MarvelStage01ProductApplicationOwner*);
 bool marvel_stage01_product_application_prepare_native_boot(MarvelStage01ProductApplicationOwner*,
     const MarvelStage01NativeBootRuntimeOps*,const MarvelStage01NativeBootRuntimeConfig*);
 bool marvel_stage01_product_application_bind_postboot_context(MarvelStage01ProductApplicationOwner*,MarvelNYNativeContextOwner*,MarvelNYStoryStartup*,

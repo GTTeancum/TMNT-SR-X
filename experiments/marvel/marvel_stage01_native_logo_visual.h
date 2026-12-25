@@ -25,6 +25,7 @@ typedef struct MarvelStage01NativeLogoProductAnimOps {
  bool (*owns)(void*,MarvelCookedBytes,const MarvelFrontendAnimLease*);
  bool (*prepare_clip)(void*,const MarvelFrontendAnimLease*,unsigned);
  bool (*release)(void*,const MarvelFrontendAnimLease*);
+ uint64_t *native_static_serial; /* actual scope-owned native lease identity, not process source singleton serial */
 } MarvelStage01NativeLogoProductAnimOps;
 typedef struct MarvelStage01NativeLogoVisual {
     const MarvelStage01NativeLogoVisualOps *ops;

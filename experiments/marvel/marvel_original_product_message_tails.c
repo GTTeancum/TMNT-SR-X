@@ -1,3 +1,4 @@
+#include "marvel_product_context_state.h"
 #include "marvel_original_product_message_tails.h"
 static bool live(const MarvelOriginalProductMessageTails*t)
 {return t&&t->prepared&&!t->failed&&t->app&&t->app->prepared&&!t->app->failed&&t->globals&&t->globals==t->app->globals&&
@@ -54,7 +55,20 @@ bool marvel_original_product_message_context_tail(void*u,const MarvelOriginalGlo
     return q->id==9&&q->origin==MARVEL_SOURCE_MSG_INITIAL_SAVE&&!t->boot->prepared&&!t->boot->registry.current&&
       !t->boot->manager.current&&!t->boot->manager.request_pending&&!t->render->derived;
  }
- if(!t->boot->prepared||t->globals->overlays==NULL||t->globals->overlays->manager!=t->context_identity)return false;
+ if(!t->boot->prepared){
+    /* Source ContextManager.Init exists and original StartInit synchronously
+     * sends Loc0 before the first context request. Actual derived MultiDash
+     * handles the source language change; static CurrentContextInfo null. */
+    MarvelProductContextSnapshot s={0};const MarvelProductContextState*c=&t->process->source_context_state;
+    if(q->id!=0||q->origin!=MARVEL_SOURCE_MSG_LANGUAGE||!t->globals->initialize_context_prefix_complete||t->globals->start_prefix_complete||
+       !marvel_product_global_services_step_current(t->globals,MARVEL_GLOBAL_LOC_INIT)||!t->globals->overlays||t->globals->overlays->source_context_state!=c||
+       c->boot!=t->boot||!marvel_product_context_state_read(c,&s)||s.manager!=t->context_identity||s.generation!=t->generation||s.loading_state!=0||s.context||s.worker_alive||s.handed_off||
+       t->boot->registry.current||t->boot->manager.current||t->boot->manager.worker||t->boot->manager.request_pending||!t->boot->global.initializing||t->boot->global.initial_request_reached||
+       !t->globals->context_tail||!t->render->prepared||t->render->derived!=t->globals->context_tail||!t->render->dash||!marvel_product_multidash_owns(t->render->dash)||
+       !t->ops->process_multidash_language(t->ops->ctx,t->render->dash))return false;
+    ++t->multidash_calls;return true;
+ }
+ if(t->globals->overlays==NULL||t->globals->overlays->manager!=t->context_identity)return false;
  if(!t->app->handed_off){
     if(!boot_current(t,&current))return false;
  }else{

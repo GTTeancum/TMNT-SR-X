@@ -15,7 +15,8 @@ typedef struct MarvelSourceHeroRuntimeEntry {
     MarvelStage01DetachedBody *body;
     uint64_t allocation,member,repeat_scene_sets,unspawn_visits;
     int64_t ctor_disposed_field_time,ctor_disposed_set_time;
-    size_t global_unlink_visits;
+    size_t global_unlink_visits,registry_duplicate_guid_visits;
+    bool registry_pending_without_insert;
     MarvelCookedGuid constructor_guid,authored_guid,source_guid;
     MarvelSourceHero *health_source;
     const MarvelStage01FixedHealth *health_stat;

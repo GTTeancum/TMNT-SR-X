@@ -1,3 +1,4 @@
+#include "marvel_product_context_state.h"
 #include "marvel_original_product_message_system.h"
 #include "marvel_product_initial_save_owner.h"
 #include <string.h>
@@ -96,6 +97,26 @@ bool marvel_original_product_messages_unlink(MarvelOriginalProductMessageSystem*
  for(size_t i=0;i<m->link_count;){if(same(m->links+i,l)){memmove(m->links+i,m->links+i+1,(m->link_count-i-1)*sizeof *m->links);--m->link_count;}else ++i;}
  ++m->unlink_visits;return !SDL_UnlockMutex(m->native_transport_lock);
 }
+bool marvel_original_product_messages_unlink_all(MarvelOriginalProductMessageSystem*m,const void*object,uint64_t identity,bool game_object,
+ void*u,bool(*owns)(void*,const void*,uint64_t))
+{
+ if(!live(m)||!object||!identity||!owns||!owns(u,object,identity)||SDL_LockMutex(m->native_transport_lock))return false;
+ bool ok=get_singleton(m)&&m->list_count<=MARVEL_PRODUCT_MESSAGE_ID_CAP&&UINT64_MAX-m->unlink_visits>=m->list_count;
+ /* Source reference equality must not match a stale native incarnation.
+  * Authenticate all existing rows for this exact physical object before
+  * removing. Original channel iteration uses current list count. */
+ for(size_t i=0;ok&&i<m->link_count;i++)if(m->links[i].object==object&&
+    (m->links[i].identity!=identity||m->links[i].game_object!=game_object||m->links[i].id>=m->list_count))ok=false;
+ for(size_t id=0;ok&&id<m->list_count;id++){
+    MarvelOriginalGlobalAudioLink l={object,identity,(unsigned)id,game_object};
+    for(size_t i=0;i<m->link_count;){
+       if(same(m->links+i,&l)){memmove(m->links+i,m->links+i+1,(m->link_count-i-1)*sizeof *m->links);--m->link_count;}
+       else ++i;
+    }
+    ++m->unlink_visits; /* one genuine source Unlink per existing channel */
+ }
+ return SDL_UnlockMutex(m->native_transport_lock)==0&&ok;
+}
 bool marvel_original_product_messages_owns_link(const MarvelOriginalProductMessageSystem*m,const MarvelOriginalGlobalAudioLink*l,size_t n)
 {
  if(!live(m)||!m->constructed||!l||!l->object||!l->identity||l->id>=MARVEL_PRODUCT_MESSAGE_ID_CAP)return false;
@@ -123,6 +144,19 @@ bool marvel_original_product_messages_bind_achievement(MarvelOriginalProductMess
     !marvel_original_product_messages_owns_achievement_ctor(m,a->manager,a->lock)||!a->can_unlock||a->count||a->ready)return false;
  m->achievement_owner=a;return true;
 }
+/* Reached original StartInit Loc setter before native BootRuntime prepare.
+ * Same actual ContextManager.Init source owner, no registered/queued context;
+ * the original source Message0 still reaches SavingHUD/derived MultiDash and
+ * the already-constructed source AchievementManager literal no-effect path. */
+static bool actual_start_prefix_language(const MarvelOriginalProductMessageSystem*m,const MarvelOriginalGlobalMessage*q){
+ if(!live(m)||!q||q->id!=0||q->origin!=MARVEL_SOURCE_MSG_LANGUAGE||m->boot||m->audio||
+    !m->globals->initialize_context_prefix_complete||m->globals->start_prefix_complete||
+    !marvel_product_global_services_step_current(m->globals,MARVEL_GLOBAL_LOC_INIT)||!m->globals->overlays||!m->globals->overlays->context_initialized||!m->globals->overlays->dlc_initialized)return false;
+ const MarvelProductContextState*c=m->globals->overlays->source_context_state;MarvelProductContextSnapshot s={0};
+ const MarvelStage01NativeBootRuntime*b=c?c->boot:NULL;
+ return c&&b&&c->globals==m->globals&&c->manager==m->globals->overlays->manager&&marvel_product_context_state_read(c,&s)&&s.generation==m->generation&&s.loading_state==0&&!s.context&&!s.worker_alive&&!s.handed_off&&
+    !b->prepared&&!b->manager.current&&!b->manager.worker&&!b->manager.request_pending&&!b->registry.current&&b->global.initializing&&!b->global.start_returned&&!b->global.initial_request_reached;
+}
 static bool achievement_tail(MarvelOriginalProductMessageSystem*m,const MarvelOriginalGlobalMessage*q)
 {
  if(!live(m)||!q||(q->id!=0&&q->id!=9&&q->id!=14&&q->id!=25&&q->id!=29))return false;
@@ -138,14 +172,14 @@ static bool achievement_tail(MarvelOriginalProductMessageSystem*m,const MarvelOr
     if(!marvel_product_global_services_identity_end(m->globals))ok=false;
     if(!ok)return false;
  }
- if(m->globals->constructed){
+ if(m->globals->constructed&&!actual_start_prefix_language(m,q)){
     const MarvelProductAchievementOwner*a=m->achievement_owner;
     if(!a||!a->prepared||a->failed||a->manager!=m->achievement_identity||a->lock!=m->achievement_ctor_lock||a->globals!=m->globals)return false;
  }
  /* Actual source ProcessMessage #12783 handles only stat-update 19.
   * Reached source 9/14/25/29 is the literal no-effect branch of same
   * real retained initially-empty/later initialized AchievementManager. */
- return m->achievement_identity&&m->achievement_ctor_lock;
+ return m->achievement_identity&&m->achievement_ctor_lock&&(!actual_start_prefix_language(m,q)||(m->achievement_ctor_can_unlock&&!m->achievement_owner));
 }
 static bool send_locked(MarvelOriginalProductMessageSystem*m,const MarvelOriginalGlobalMessage*q)
 {
@@ -167,7 +201,7 @@ static bool send_locked(MarvelOriginalProductMessageSystem*m,const MarvelOrigina
         const MarvelBootOverlayTree*r=m->saving_hud;
         if(l.game_object||l.identity!=r->source_hud_identity||!r->source_hud_initialized||!r->source_hud_message0||
            !r->source_hud_menu_reset||!r->initialized||r->reset_visits!=1||
-           !r->tree.source_initialized||m->boot==NULL||m->boot->registry.current||m->boot->manager.current)goto end;
+           !r->tree.source_initialized||(m->boot?(m->boot->registry.current||m->boot->manager.current):!actual_start_prefix_language(m,q)))goto end;
         if(r->source_hud_has_focus){++m->saving_hud_language_visits;++m->deliveries;}
         continue;
     }

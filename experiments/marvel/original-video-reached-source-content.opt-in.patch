@@ -1,0 +1,137 @@
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.h
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.h
+@@ -6,6 +6,7 @@
+ #include "marvel_product_context_state.h"
+ #include "marvel_stage01_native_menu_owner.h"
+ #include "marvel_stage01_native_logo_content.h"
++#include "marvel_stage01_opening_video_proof_owner.h"
+ /* Concrete original native disc/cache owner. Root supplies only actual
+  * reached source ContextManager selection and event/renderer boundaries;
+  * no callback may substitute a synthetic ContextInfo or resource lease. */
+@@ -90,6 +91,12 @@
+  char global_pending[192];
+  bool prepared;
+ } MarvelProductRegisteredLogoContent;
++typedef struct MarvelProductRegisteredVideoContent {
++ MarvelProductContentContext consumer,owner;
++ MarvelStage01OpeningVideoProofOwner *proof;
++ uint64_t ticket;
++ bool loading,accepted,consumer_retired;
++} MarvelProductRegisteredVideoContent;
+ struct MarvelProductFrontendDiscProvider {
+  const MarvelProductFrontendDiscSourceOps *source;
+  MarvelProductProcessCtor *process;
+@@ -108,6 +115,7 @@
+  char early_pending[192];
+  MarvelProductRegisteredMainMenu main_menu;
+  MarvelProductRegisteredLogoContent logo_source;
++ MarvelProductRegisteredVideoContent video_source;
+  MarvelRetainedAnimOwner master;
+  MarvelCookedBytes controller_manifest;
+  uint8_t master_sha[32],controller_sha[32];
+@@ -161,5 +169,16 @@
+ bool marvel_product_frontend_disc_prepare_logo_content(MarvelProductFrontendDiscProvider*,MarvelStage01NativeLogoContent*,uint64_t actual_context,uint64_t actual_ticket,const char *animation_manifest,const uint8_t[32],const char *static_manifest,const uint8_t[32]);
+ bool marvel_product_frontend_disc_owns_logo_global_load(MarvelProductFrontendDiscProvider*,uint64_t,MarvelCookedBytes);
+ bool marvel_product_frontend_disc_retire_logo_global(MarvelProductFrontendDiscProvider*,uint64_t completed_frame);
++/* Actual VideoContext.Init source LoadContent<Video> after original base
++ * Init and display-shader disable, on actual registered loader. This is
++ * not a preloaded video object or an invented scope. */
++bool marvel_product_frontend_disc_prepare_video_source(MarvelProductFrontendDiscProvider*,MarvelStage01OpeningVideoProofOwner*,
++ uint64_t context,uint64_t ticket,MarvelCookedBytes original_key,const char *manifest,const uint8_t expected_sha[32]);
++bool marvel_product_frontend_disc_owns_video_source(MarvelProductFrontendDiscProvider*,const MarvelStage01OriginalVideoSourceLease*,uint64_t context);
++/* Called only after actual VideoContext.Uninit and VideoPlayer.Dispose,
++ * source native decoder/audio/source borrows detached, before registry
++ * retires this real ContextInfo. Actual global cache remains retained. */
++bool marvel_product_frontend_disc_retire_video_source(MarvelProductFrontendDiscProvider*,MarvelStage01OpeningVideoProofOwner*,uint64_t context,uint64_t completed_frame);
++bool marvel_product_frontend_disc_retire_video_global(MarvelProductFrontendDiscProvider*,uint64_t completed_frame);
+ 
+ #endif
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.c
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.c
+@@ -658,10 +658,86 @@
+  for(size_t i=0;i<p->contexts_used;i++)if(p->contexts[i].allocated&&!p->contexts[i].retired)return false;
+  return p->source->owns_actual_global_retired(p->source->ctx,g);
+ }
++static const char video_key[]="Videos/MCI_IntroAnimation";
++static bool video_context(MarvelProductFrontendDiscProvider*p,uint64_t id,uint64_t ticket,MarvelProductContentContext*out,MarvelProductContextSnapshot*s){
++ if(!p||!id||!ticket||!out||!s||!global_active(p)||!marvel_product_frontend_disc_read_context(p,out)||out->global||out->context!=id||
++   !marvel_product_context_state_read(&p->process->source_context_state,s)||s->context!=id||s->ticket!=ticket||
++   s->kind!=MARVEL_BOOT_VIDEO||s->actual_source_object!=&p->boot->session.opening)return false;
++ MarvelProductFrontendDiscContext*r=context(p,out);return r&&r->ticket==ticket&&record_live(p,r);
++}
++static bool video_lease_matches(MarvelProductFrontendDiscProvider*p,const MarvelStage01OriginalVideoSourceLease*l){
++ MarvelProductRegisteredVideoContent*z=&p->video_source;
++ return z->accepted&&z->proof==&p->boot->video_proof&&l==&z->proof->source&&l->verified&&!l->failed&&
++   l->generation==p->generation&&l->proof==&z->proof->proof&&z->proof->prepared&&!z->proof->failed&&
++   l->owns_source_conversion&&l->owns_source_conversion(l->content_owner,l->proof);
++}
++bool marvel_product_frontend_disc_prepare_video_source(MarvelProductFrontendDiscProvider*p,MarvelStage01OpeningVideoProofOwner*o,
++ uint64_t id,uint64_t ticket,MarvelCookedBytes original,const char*manifest,const uint8_t sha[32]){
++ MarvelProductContentContext c;MarvelProductContextSnapshot state={0};char n[192];
++ if(!p||o!=&p->boot->video_proof||!manifest||strcmp(manifest,"manifest/OriginalOpeningVideo.mvop")||!sha||
++   !normalize(original,n)||strcmp(n,video_key)||!loader(p)||!video_context(p,id,ticket,&c,&state)||!state.worker_alive||
++   !marvel_product_frontend_disc_lock(p))return false;
++ MarvelProductRegisteredVideoContent*z=&p->video_source;MarvelProductFrontendDiscContext*r=context(p,&c);
++ bool loaded=false,ok=false;
++ /* The authorized original preloaded-assets dictionary is empty. This
++  * key's only source LoadContent<Video> is here; a cooked-decoded entry
++  * of the same name would be a wrong resource type, never an alias. */
++ if(!r||r->record->base_init!=1||r->record->base_reset||r->record->base_uninit||r->record->loaded||
++   !p->boot->session.opening.live||p->boot->session.opening.context!=id||p->boot->session.video.prepared||
++   o->prepared||o->failed||z->loading||z->accepted||z->proof||
++   !global_loaded(p,n,&loaded)||loaded)goto done;
++ *z=(MarvelProductRegisteredVideoContent){.consumer=c,.owner=state.use_global_content?global_context(p):c,
++    .proof=o,.ticket=ticket,.loading=true};
++ /* Raw source verification streams actual original OGV, no 153MB
++  * resident allocation. Snapshot metadata/proof and original key are
++  * independent; no source/native bytes published on failed read. */
++ if(!marvel_stage01_opening_video_proof_prepare_disc(o,manifest,sha,p->generation))goto done;
++ z->accepted=true;z->loading=false;
++ ok=video_lease_matches(p,&o->source);
++done:return marvel_product_frontend_disc_unlock(p)&&ok;
++}
++bool marvel_product_frontend_disc_owns_video_source(MarvelProductFrontendDiscProvider*p,const MarvelStage01OriginalVideoSourceLease*l,uint64_t id){
++ MarvelProductContentContext c;MarvelProductContextSnapshot s={0};
++ if(!p||!video_context(p,id,p->video_source.ticket,&c,&s)||!marvel_product_frontend_disc_lock(p))return false;
++ MarvelProductRegisteredVideoContent*z=&p->video_source;
++ bool ok=!z->loading&&!z->consumer_retired&&same(c,z->consumer)&&video_lease_matches(p,l)&&
++   (z->owner.global?same(z->owner,global_context(p)):same(z->owner,c));
++ return marvel_product_frontend_disc_unlock(p)&&ok;
++}
++static bool video_proof_retired(void*u,const MarvelStage01OpeningVideoProofOwner*o){
++ MarvelProductFrontendDiscProvider*p=u;MarvelProductRegisteredVideoContent*z=&p->video_source;
++ return z->proof==o&&z->consumer_retired&&video_lease_matches(p,&o->source)&&
++   retired(p,&z->owner,NULL);
++}
++bool marvel_product_frontend_disc_retire_video_source(MarvelProductFrontendDiscProvider*p,MarvelStage01OpeningVideoProofOwner*o,uint64_t id,uint64_t frame){
++ MarvelProductContentContext c;MarvelProductContextSnapshot s={0};
++ if(!p||o!=&p->boot->video_proof||!loader(p)||!video_context(p,id,p->video_source.ticket,&c,&s)||
++   !marvel_product_frontend_disc_lock(p))return false;
++ MarvelProductRegisteredVideoContent*z=&p->video_source;MarvelProductFrontendDiscContext*r=context(p,&c);
++ MarvelStage01NativeBootSession*b=&p->boot->session;
++ bool ok=r&&r->record->base_uninit==1&&z->proof==o&&!z->loading&&!z->consumer_retired&&same(c,z->consumer)&&
++   video_lease_matches(p,&o->source)&&b->video_retired&&!b->video.prepared&&!b->video.playing&&!b->video.frame_file&&
++   !b->video.frame_buffer&&!b->video.texture_live&&!b->video.audio.prepared&&!b->video.audio.claimed&&
++   !b->video_source&&!b->video.source&&!p->boot->audio.video_proof&&completed(p,frame)&&retired(p,&c,NULL);
++ if(ok){z->consumer_retired=true;if(!z->owner.global){
++   ok=marvel_stage01_opening_video_proof_release(o,p,video_proof_retired);
++   if(ok)memset(z,0,sizeof *z);
++ }}
++ return marvel_product_frontend_disc_unlock(p)&&ok;
++}
++bool marvel_product_frontend_disc_retire_video_global(MarvelProductFrontendDiscProvider*p,uint64_t frame){
++ if(!p||!marvel_product_frontend_disc_lock(p))return false;
++ MarvelProductRegisteredVideoContent*z=&p->video_source;
++ bool ok=z->proof&&z->owner.global&&z->consumer_retired&&completed(p,frame)&&
++   marvel_stage01_opening_video_proof_release(z->proof,p,video_proof_retired);
++ if(ok)memset(z,0,sizeof *z);
++ return marvel_product_frontend_disc_unlock(p)&&ok;
++}
+ bool marvel_product_frontend_disc_retire_context(MarvelProductFrontendDiscProvider*p,uint64_t id,uint64_t frame){
+  if(!global_active(p)||!id||!marvel_product_frontend_disc_lock(p))return false;
+  MarvelProductFrontendDiscContext*r=attach(p);bool current_main=p->main_menu.consumer.context==id;
+  bool ok=r&&r->source.context==id&&r->record->base_uninit==1&&
++   (p->video_source.consumer.context!=id||p->video_source.consumer_retired)&&
+    (!current_main||(!p->main_menu.control&&!p->main_menu.pending[0]&&!p->main_menu.raw_pending[0]))&&
+    completed(p,frame)&&retired(p,&r->source,NULL)&&marvel_product_frontend_retire_context(p->frontend,&r->source,frame);
+  if(ok&&current_main)memset(&p->main_menu,0,sizeof p->main_menu);

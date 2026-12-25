@@ -22,8 +22,8 @@ bool marvel_stage01_native_logo_visual_prepare(MarvelStage01NativeLogoVisual*v,
 }
 bool marvel_stage01_native_logo_visual_prepare_product(MarvelStage01NativeLogoVisual*v,const MarvelStage01NativeLogoVisualOps*o,const MarvelStage01NativeLogoProductAnimOps*a,MarvelNativeLogoTextureOwner*t,const MarvelControllerOriginalContent*source,uint64_t id,uint64_t*serial){
  if(!v||v->prepared||v->failed||!o||!o->owns_logo_context||!o->owns_texture_update||!o->read_actual_render_geometry||!o->owns_animated_retired||
-   !a||!a->begin_load||!a->end_load||!a->acquire||!a->owns||!a->prepare_clip||!a->release||!t||!t->prepared||!source||!id||!serial||!o->owns_logo_context(o->ctx,id))return fail(v);
- *v=(MarvelStage01NativeLogoVisual){.ops=o,.product=a,.static_texture=t,.static_source=source,.context=id,.serial=serial,.prepared=true};return true;
+   !a||!a->begin_load||!a->end_load||!a->acquire||!a->owns||!a->prepare_clip||!a->release||!a->native_static_serial||!t||!t->prepared||!source||!id||!serial||!o->owns_logo_context(o->ctx,id))return fail(v);
+ *v=(MarvelStage01NativeLogoVisual){.ops=o,.product=a,.static_texture=t,.static_source=source,.context=id,.serial=a->native_static_serial,.prepared=true};return true;
 }
 static bool acquire(MarvelStage01NativeLogoVisual*v,MarvelCookedBytes k,MarvelFrontendAnimLease*out){
  return v->product?v->product->acquire(v->product->ctx,k,out):marvel_frontend_retained_anim_acquire(v->animations,k,(MarvelCookedBytes){0},0,out);

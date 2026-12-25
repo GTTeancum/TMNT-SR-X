@@ -1,0 +1,249 @@
+--- a/experiments/marvel/marvel_stage01_source_global_boot_order.h
++++ b/experiments/marvel/marvel_stage01_source_global_boot_order.h
+@@ -47,6 +47,8 @@
+     MarvelCookedBytes engine,game;
+     uint64_t generation,receipts[MARVEL_GLOBAL_BOOT_COUNT];
+     unsigned visits;
++    size_t start_prefix_debug_packs;
++    bool start_prefix_complete,start_prefix_online,start_prefix_packs;
+     bool prepared,failed,renderer_prefix_complete,context_prefix_complete,initial_request_reached,initializing,initialized,start_returned,queue_in_flight;
+ } MarvelSourceGlobalBootOrder;
+ bool marvel_source_global_boot_prepare(MarvelSourceGlobalBootOrder*,const MarvelSourceGlobalBootOps*,MarvelCookedBytes engine,MarvelCookedBytes game,uint64_t generation);
+@@ -56,6 +58,8 @@
+ bool marvel_source_global_boot_initialize_context_prefix(MarvelSourceGlobalBootOrder*);
+ bool marvel_source_global_boot_context_prefix_owns(const MarvelSourceGlobalBootOrder*);
+ bool marvel_source_global_boot_resume_ops(MarvelSourceGlobalBootOrder*,const MarvelSourceGlobalBootOps*,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
++bool marvel_source_global_boot_start_prefix(MarvelSourceGlobalBootOrder*);
++bool marvel_source_global_boot_start_prefix_owns(const MarvelSourceGlobalBootOrder*);
+ bool marvel_source_global_boot_start(MarvelSourceGlobalBootOrder*);
+ bool marvel_source_global_boot_finish_init(MarvelSourceGlobalBootOrder*,bool *finished_this_visit);
+ /* Initial native ContextManager request is reached at exact StartInit
+--- a/experiments/marvel/marvel_stage01_source_global_boot_order.c
++++ b/experiments/marvel/marvel_stage01_source_global_boot_order.c
+@@ -38,7 +38,7 @@
+ bool marvel_source_global_boot_renderer_prefix_owns(const MarvelSourceGlobalBootOrder*b)
+ {return b&&!b->context_prefix_complete&&initialize_prefix_owns(b,MARVEL_GLOBAL_RENDERER_INIT);}
+ bool marvel_source_global_boot_context_prefix_owns(const MarvelSourceGlobalBootOrder*b)
+-{return b&&b->context_prefix_complete&&initialize_prefix_owns(b,MARVEL_GLOBAL_DLC_INIT);}
++{return b&&b->context_prefix_complete&&!b->start_prefix_complete&&initialize_prefix_owns(b,MARVEL_GLOBAL_DLC_INIT);}
+ bool marvel_source_global_boot_initialize_renderer_prefix(MarvelSourceGlobalBootOrder*b)
+ {
+     if(!live(b)||b->renderer_prefix_complete||b->visits||b->initializing||b->initialized||b->start_returned)return fail(b);
+@@ -55,39 +55,71 @@
+     if(!range(b,MARVEL_GLOBAL_CONTEXT_MANAGER_INIT,MARVEL_GLOBAL_DLC_INIT))return false;
+     b->context_prefix_complete=true;return marvel_source_global_boot_context_prefix_owns(b)||fail(b);
+ }
++static bool prefix_expected(const MarvelSourceGlobalBootOrder*b,unsigned i)
++{
++    if(i>MARVEL_GLOBAL_FONTS)return false;
++    if(i==MARVEL_GLOBAL_DEBUG_ASSET_PACKS)return b->start_prefix_debug_packs!=0;
++    if(i>=MARVEL_GLOBAL_DEFAULT_ASSET_PACKS&&i<=MARVEL_GLOBAL_VO_LANGUAGE_PACK)return b->start_prefix_packs;
++    return true;
++}
++bool marvel_source_global_boot_start_prefix_owns(const MarvelSourceGlobalBootOrder*b)
++{
++    bool online=false,packs=false;size_t debug=0;
++    if(!live(b)||!b->renderer_prefix_complete||!b->context_prefix_complete||!b->start_prefix_complete||
++       !b->initializing||b->initialized||b->start_returned||b->initial_request_reached||b->queue_in_flight||
++       !b->ops->read_original_boot_branches(b->ops->ctx,&online,&debug)||online!=b->start_prefix_online||debug!=b->start_prefix_debug_packs||
++       !b->ops->read_actual_asset_packs_enabled(b->ops->ctx,&packs)||packs!=b->start_prefix_packs)return false;
++    unsigned actual=0;
++    for(unsigned i=0;i<MARVEL_GLOBAL_BOOT_COUNT;++i){
++       if(prefix_expected(b,i)){if(!b->receipts[i]||!b->ops->owns_step(b->ops->ctx,(MarvelSourceGlobalBootStep)i,b->receipts[i]))return false;++actual;}
++       else if(b->receipts[i])return false;
++    }
++    return actual==b->visits;
++}
++bool marvel_source_global_boot_start_prefix(MarvelSourceGlobalBootOrder*b)
++{
++    if(!marvel_source_global_boot_context_prefix_owns(b))return fail(b);
++    /* Original StartInit enters _initializing=true then all real source
++       global preparation through Renderer.LoadFonts. Stop BEFORE
++       StartPreLoadingGlobalAssets/StageData/actual initial switch. */
++    b->initializing=true;
++    if(!range(b,MARVEL_GLOBAL_LEADERBOARDS,MARVEL_GLOBAL_ASSET_PACKS_CREATE)||
++       !b->ops->read_original_boot_branches(b->ops->ctx,&b->start_prefix_online,&b->start_prefix_debug_packs)||
++       !visit(b,MARVEL_GLOBAL_ASSET_PACKS_ENABLE))return false;
++    if(b->start_prefix_debug_packs&&!visit(b,MARVEL_GLOBAL_DEBUG_ASSET_PACKS))return false;
++    if(!b->ops->read_actual_asset_packs_enabled(b->ops->ctx,&b->start_prefix_packs))return fail(b);
++    if(b->start_prefix_packs&&!range(b,MARVEL_GLOBAL_DEFAULT_ASSET_PACKS,MARVEL_GLOBAL_VO_LANGUAGE_PACK))return false;
++    if(!range(b,MARVEL_GLOBAL_DEBUG_LEVEL_MENU,MARVEL_GLOBAL_FONTS))return false;
++    b->start_prefix_complete=true;return marvel_source_global_boot_start_prefix_owns(b)||fail(b);
++}
+ bool marvel_source_global_boot_resume_ops(MarvelSourceGlobalBootOrder*b,const MarvelSourceGlobalBootOps*o,
+     MarvelCookedBytes e,MarvelCookedBytes g,uint64_t gen)
+ {
+-    const bool context=b&&b->context_prefix_complete;
+-    if(!(context?marvel_source_global_boot_context_prefix_owns(b):marvel_source_global_boot_renderer_prefix_owns(b))||!o||o==b->ops||e.data!=b->engine.data||e.size!=b->engine.size||
++    const bool start=b&&b->start_prefix_complete,context=b&&b->context_prefix_complete;
++    if(!(start?marvel_source_global_boot_start_prefix_owns(b):context?marvel_source_global_boot_context_prefix_owns(b):marvel_source_global_boot_renderer_prefix_owns(b))||!o||o==b->ops||e.data!=b->engine.data||e.size!=b->engine.size||
+        g.data!=b->game.data||g.size!=b->game.size||gen!=b->generation||
+        !o->owns_original_settings||!o->visit||!o->owns_step||!o->read_original_boot_branches||
+        !o->read_actual_asset_packs_enabled||!o->read_actual_preload_state||!o->owns_live_boot_epoch||
+        !o->owns_original_settings(o->ctx,e,g,gen)||!o->owns_live_boot_epoch(o->ctx,gen))return false;
+-    for(unsigned i=0;i<=(context?MARVEL_GLOBAL_DLC_INIT:MARVEL_GLOBAL_RENDERER_INIT);++i)
+-       if(!o->owns_step(o->ctx,(MarvelSourceGlobalBootStep)i,b->receipts[i]))return false;
+-    b->ops=o;return (context?marvel_source_global_boot_context_prefix_owns(b):marvel_source_global_boot_renderer_prefix_owns(b))||fail(b);
++    for(unsigned i=0;i<=(start?MARVEL_GLOBAL_FONTS:context?MARVEL_GLOBAL_DLC_INIT:MARVEL_GLOBAL_RENDERER_INIT);++i)
++       if((!start||prefix_expected(b,i))&&!o->owns_step(o->ctx,(MarvelSourceGlobalBootStep)i,b->receipts[i]))return false;
++    b->ops=o;return (start?marvel_source_global_boot_start_prefix_owns(b):context?marvel_source_global_boot_context_prefix_owns(b):marvel_source_global_boot_renderer_prefix_owns(b))||fail(b);
+ }
+ bool marvel_source_global_boot_start(MarvelSourceGlobalBootOrder*b){
+-    if(!live(b)||b->initializing||b->initialized||b->start_returned)return fail(b);
+-    /* Full path enters or resumes the same exact source Initialize prefix. */
+-    if(b->context_prefix_complete){if(!marvel_source_global_boot_context_prefix_owns(b))return fail(b);}
++    if(!live(b)||b->initialized||b->start_returned)return fail(b);
++    if(b->start_prefix_complete){if(!marvel_source_global_boot_start_prefix_owns(b))return fail(b);}
+     else{
+-        if(b->renderer_prefix_complete){if(!marvel_source_global_boot_renderer_prefix_owns(b))return fail(b);}
+-        else if(!marvel_source_global_boot_initialize_renderer_prefix(b))return false;
+-        if(!marvel_source_global_boot_initialize_context_prefix(b))return false;
++        if(b->initializing)return fail(b);
++        if(b->context_prefix_complete){if(!marvel_source_global_boot_context_prefix_owns(b))return fail(b);}
++        else{
++            if(b->renderer_prefix_complete){if(!marvel_source_global_boot_renderer_prefix_owns(b))return fail(b);}
++            else if(!marvel_source_global_boot_initialize_renderer_prefix(b))return false;
++            if(!marvel_source_global_boot_initialize_context_prefix(b))return false;
++        }
++        if(!marvel_source_global_boot_start_prefix(b))return false;
+     }
+-    b->initializing=true;
+-    if(!range(b,MARVEL_GLOBAL_LEADERBOARDS,MARVEL_GLOBAL_ASSET_PACKS_CREATE))return false;
+-    bool online,enabled;size_t debug_packs;
+-    if(!b->ops->read_original_boot_branches(b->ops->ctx,&online,&debug_packs))return fail(b);
+-    /* Original platform normal source branch enables AssetPackManager, then
+-     * loads default pack folder and enables selected localized text/VO. */
+-    if(!visit(b,MARVEL_GLOBAL_ASSET_PACKS_ENABLE))return false;
+-    if(debug_packs&&!visit(b,MARVEL_GLOBAL_DEBUG_ASSET_PACKS))return false;
+-    if(!b->ops->read_actual_asset_packs_enabled(b->ops->ctx,&enabled))return fail(b);
+-    if(enabled&&!range(b,MARVEL_GLOBAL_DEFAULT_ASSET_PACKS,MARVEL_GLOBAL_VO_LANGUAGE_PACK))return false;
+-    if(!range(b,MARVEL_GLOBAL_DEBUG_LEVEL_MENU,MARVEL_GLOBAL_STAGE_LIST))return false;
++    const bool online=b->start_prefix_online;
++    if(!range(b,MARVEL_GLOBAL_PRELOAD_START,MARVEL_GLOBAL_STAGE_LIST))return false;
+     /* Source HandleCustomEntryPoint literal returns input, then actual initial
+      * switch request before achievement/combat/character load tail. */
+     b->queue_in_flight=true;
+--- a/experiments/marvel/marvel_stage01_product_global_services.h
++++ b/experiments/marvel/marvel_stage01_product_global_services.h
+@@ -92,7 +92,9 @@
+     MarvelProductCtorStep ctor_current;
+     MarvelSourceGlobalBootStep current;
+     SDL_mutex *character_lock;
+-    bool initialize_renderer_prefix_complete,initialize_context_prefix_complete,prepared,constructor_live,constructed,step_live,failed;
++    size_t start_prefix_debug_packs;
++    bool start_prefix_packs;
++    bool initialize_renderer_prefix_complete,initialize_context_prefix_complete,start_prefix_complete,prepared,constructor_live,constructed,step_live,failed;
+ } MarvelProductGlobalServices;
+ bool marvel_product_global_services_prepare(MarvelProductGlobalServices*,const MarvelProductGlobalServicesOps*,
+     MarvelStage01ProductGlobalData*,const MarvelStage01ProductGlobalDataOps*,MarvelStage01ProductGlobalContent*,
+@@ -102,6 +104,7 @@
+ /* Actual local source platform owner must be bound before source global
+  * StartInit begins. Remaining external desktop services stay guarded. */
+ bool marvel_product_global_services_commit_renderer_prefix(MarvelProductGlobalServices*,const MarvelSourceGlobalBootOrder*);
++bool marvel_product_global_services_commit_start_prefix(MarvelProductGlobalServices*,const MarvelSourceGlobalBootOrder*);
+ bool marvel_product_global_services_commit_context_prefix(MarvelProductGlobalServices*,const MarvelSourceGlobalBootOrder*);
+ bool marvel_product_global_services_bind_context_prefix(MarvelProductGlobalServices*,struct MarvelProductBootOverlays*);
+ bool marvel_product_global_services_bind_local(MarvelProductGlobalServices*,MarvelProductLocalServices*);
+--- a/experiments/marvel/marvel_stage01_product_global_services.c
++++ b/experiments/marvel/marvel_stage01_product_global_services.c
+@@ -208,7 +208,9 @@
+ {
+     if(!live(s)||s->step_live)return false;
+     for(unsigned i=0;i<MARVEL_GLOBAL_BOOT_COUNT;++i){
+-       if(s->initialize_renderer_prefix_complete&&i<=(s->initialize_context_prefix_complete?MARVEL_GLOBAL_DLC_INIT:MARVEL_GLOBAL_RENDERER_INIT)){
++       const bool skip=s->start_prefix_complete&&((i==MARVEL_GLOBAL_DEBUG_ASSET_PACKS&&!s->start_prefix_debug_packs)||
++          (i>=MARVEL_GLOBAL_DEFAULT_ASSET_PACKS&&i<=MARVEL_GLOBAL_VO_LANGUAGE_PACK&&!s->start_prefix_packs));
++       if(s->initialize_renderer_prefix_complete&&!skip&&i<=(s->start_prefix_complete?MARVEL_GLOBAL_FONTS:s->initialize_context_prefix_complete?MARVEL_GLOBAL_DLC_INIT:MARVEL_GLOBAL_RENDERER_INIT)){
+           if(!s->receipt[i]||!step(s,(MarvelSourceGlobalBootStep)i,s->receipt[i]))return false;
+        }else if(s->receipt[i])return false;
+     }
+@@ -229,6 +231,14 @@
+        !marvel_source_global_boot_context_prefix_owns(b))return false;
+     for(unsigned i=0;i<MARVEL_GLOBAL_BOOT_COUNT;++i)if(s->receipt[i]!=b->receipts[i])return false;
+     s->initialize_context_prefix_complete=true;return before_later_bind(s);
++}
++bool marvel_product_global_services_commit_start_prefix(MarvelProductGlobalServices*s,const MarvelSourceGlobalBootOrder*b)
++{
++ if(!live(s)||!s->constructed||s->step_live||!s->initialize_context_prefix_complete||s->start_prefix_complete||
++    !b||b->ops!=&s->boot_ops||b->generation!=s->generation||!marvel_source_global_boot_start_prefix_owns(b))return false;
++ for(unsigned i=0;i<MARVEL_GLOBAL_BOOT_COUNT;++i)if(s->receipt[i]!=b->receipts[i])return false;
++ s->start_prefix_debug_packs=b->start_prefix_debug_packs;s->start_prefix_packs=b->start_prefix_packs;
++ s->start_prefix_complete=true;return before_later_bind(s);
+ }
+ bool marvel_product_global_services_bind_context_prefix(MarvelProductGlobalServices*s,MarvelProductBootOverlays*b)
+ {
+--- a/experiments/marvel/marvel_product_global_provider.h
++++ b/experiments/marvel/marvel_product_global_provider.h
+@@ -56,12 +56,13 @@
+  Animator cursor;
+  uint64_t cursor_id;
+  SDL_atomic_t spawn_published; /* actual source singleton publication */
+- bool prepared,failed,ctor_bound,renderer_prefix_bound,context_prefix_bound,source_bound,cursor_ready;
++ bool prepared,failed,ctor_bound,renderer_prefix_bound,context_prefix_bound,start_prefix_bound,source_bound,cursor_ready;
+ } MarvelProductGlobalProvider;
+ bool marvel_product_global_provider_prepare(MarvelProductGlobalProvider*,const MarvelProductGlobalProviderOps*,MarvelProductGlobalServices*,MarvelProductNativePlatformCtor*,MarvelProductSettingsCtor*,MarvelProductPlatformController*,MarvelProductBootRenderRegistration*,MarvelOriginalProductAudio*,MarvelProductSourceSingletons*,MarvelProductPlayerSaveRegistry*,MarvelProductLocalServices*,MarvelProductBootOverlays*,MarvelProductAchievementOwner*,MarvelProductDebugOwner*,MarvelProductAnimationMessageOwner*,const MarvelProductAnimationMessageOwnerOps*,MarvelProductAttackLoadOwner*,MarvelNativeSpawnSequenceOwner*,const MarvelNativeSpawnSequenceOps*);
+ bool marvel_product_global_provider_bind_ctors(MarvelProductGlobalProvider*);
+ bool marvel_product_global_provider_bind_renderer_prefix(MarvelProductGlobalProvider*);
+ bool marvel_product_global_provider_bind_context_prefix(MarvelProductGlobalProvider*);
++bool marvel_product_global_provider_bind_start_prefix(MarvelProductGlobalProvider*);
+ bool marvel_product_global_provider_bind_source(MarvelProductGlobalProvider*);
+ bool marvel_product_global_provider_read_singleton(void*,MarvelOriginalPreloadRole,bool*);
+ bool marvel_product_global_provider_cursor_hidden(const MarvelProductGlobalProvider*);
+--- a/experiments/marvel/marvel_product_global_provider.c
++++ b/experiments/marvel/marvel_product_global_provider.c
+@@ -29,10 +29,10 @@
+ static bool character_init(void*u,uint64_t id,uint64_t*out){MarvelProductGlobalProvider*p=u;return live(p)&&marvel_product_source_character_init(p->singletons,id,out);}
+ static bool character_owns(void*u,uint64_t id,uint64_t receipt){MarvelProductGlobalProvider*p=u;return live(p)&&marvel_product_source_character_owns_init(p->singletons,id,receipt);}
+ static bool branches(void*u,bool*online,size_t*debug){
+- MarvelProductGlobalProvider*p=u;MarvelCookedBytes raw={0};return live(p)&&p->source_bound&&online&&debug&&
++ MarvelProductGlobalProvider*p=u;MarvelCookedBytes raw={0};return live(p)&&(p->source_bound||p->start_prefix_bound)&&online&&debug&&
+  marvel_cooked_boot_engine_has_online_multiplayer(p->globals->engine,online,&raw)&&raw.size==1&&p->local->ops->source_debug_pack_count(p->local->ops->ctx,debug);
+ }
+-static bool packs(void*u,bool*out){MarvelProductGlobalProvider*p=u;return live(p)&&p->source_bound&&marvel_product_local_services_read_packs_enabled(p->local,out);}
++static bool packs(void*u,bool*out){MarvelProductGlobalProvider*p=u;return live(p)&&(p->source_bound||p->start_prefix_bound)&&marvel_product_local_services_read_packs_enabled(p->local,out);}
+ static bool cursor_load(MarvelProductGlobalProvider*p,uint64_t*out){
+  MarvelCookedBytes raw={0};if(p->cursor_ready||!marvel_cooked_boot_engine_cursor(p->globals->engine,&p->cursor_key,&raw)||!raw.data||!p->cursor_key.size||
+  !p->source->owns_actual_cursor_visit(p->source->ctx,p->platform->renderer,p->cursor_key)||
+@@ -69,7 +69,7 @@
+  p->spawn->catalog.source.data==p->spawn_source.data&&p->spawn->catalog.source.size==p->spawn_source.size&&p->spawn_ops->owns_source(p->spawn_ops->ctx,skey(),p->spawn_source,p->globals->generation);
+ }
+ static bool external(void*u,MarvelSourceGlobalBootStep s,uint64_t*out){
+- MarvelProductGlobalProvider*p=u;if(!live(p)||(!p->source_bound&&!(p->renderer_prefix_bound&&s==MARVEL_GLOBAL_ENGINE_INITIALIZE)&&!(p->context_prefix_bound&&s==MARVEL_GLOBAL_APPLY_DISPLAY_FILTER))||
++ MarvelProductGlobalProvider*p=u;if(!live(p)||(!p->source_bound&&!(p->renderer_prefix_bound&&s==MARVEL_GLOBAL_ENGINE_INITIALIZE)&&!(p->context_prefix_bound&&s==MARVEL_GLOBAL_APPLY_DISPLAY_FILTER)&&!(p->start_prefix_bound&&(s==MARVEL_GLOBAL_PLATFORM_INIT||s==MARVEL_GLOBAL_CURSOR)))||
+  !out||!marvel_product_global_services_step_current(p->globals,s))return false;
+  switch(s){
+  case MARVEL_GLOBAL_ENGINE_INITIALIZE:return marvel_product_engine_initialize_visit(&p->engine_initialize,out);
+@@ -88,7 +88,7 @@
+  }
+ }
+ static bool external_owns(void*u,MarvelSourceGlobalBootStep s,uint64_t id){
+- MarvelProductGlobalProvider*p=u;if(!live(p)||(!p->source_bound&&!(p->renderer_prefix_bound&&s==MARVEL_GLOBAL_ENGINE_INITIALIZE)&&!(p->context_prefix_bound&&s==MARVEL_GLOBAL_APPLY_DISPLAY_FILTER))||!id)return false;
++ MarvelProductGlobalProvider*p=u;if(!live(p)||(!p->source_bound&&!(p->renderer_prefix_bound&&s==MARVEL_GLOBAL_ENGINE_INITIALIZE)&&!(p->context_prefix_bound&&s==MARVEL_GLOBAL_APPLY_DISPLAY_FILTER)&&!(p->start_prefix_bound&&(s==MARVEL_GLOBAL_PLATFORM_INIT||s==MARVEL_GLOBAL_CURSOR)))||!id)return false;
+  switch(s){
+  case MARVEL_GLOBAL_ENGINE_INITIALIZE:return marvel_product_engine_initialize_owns(&p->engine_initialize,id);
+  case MARVEL_GLOBAL_APPLY_DISPLAY_FILTER:{int mode=-1;return id==p->platform->renderer&&p->render->composition.filter_applied&&
+@@ -144,6 +144,16 @@
+     !marvel_product_boot_overlays_bind_context_state(p->overlays,p->render->boot->source_context_state))return fail(p);
+  p->context_prefix_bound=true;return true;
+ }
++bool marvel_product_global_provider_bind_start_prefix(MarvelProductGlobalProvider*p)
++{
++ if(!live(p)||!p->ctor_bound||!p->renderer_prefix_bound||!p->context_prefix_bound||p->start_prefix_bound||p->source_bound||
++    !p->globals->constructed||p->globals->step_live||!p->globals->initialize_context_prefix_complete||p->globals->start_prefix_complete||
++    !p->debug->prepared||p->debug->failed||!p->globals->debug_font_spec||!p->globals->source_singletons||
++    p->globals->source_singletons!=p->singletons||!p->globals->local||!p->globals->overlays||!p->audio->source_class_selected)return fail(p);
++ if(p->globals->debug?p->globals->debug!=p->debug:
++    !marvel_product_global_services_bind_debug_animation(p->globals,p->debug,p->animation_message,p->animation_ops,animation_id))return fail(p);
++ p->start_prefix_bound=true;return true;
++}
+ bool marvel_product_global_provider_bind_source(MarvelProductGlobalProvider*p){
+  if(!live(p)||!p->ctor_bound||p->source_bound||!p->globals->constructed||p->globals->step_live||
+  !p->singletons->prepared||p->singletons->globals!=p->globals||!p->saves->prepared||p->saves->globals!=p->globals||
+@@ -155,6 +165,7 @@
+  (p->globals->source_singletons?p->globals->source_singletons!=p->singletons:!marvel_product_global_services_bind_singletons(p->globals,p->singletons))||
+  (p->globals->data->player_saves?p->globals->data->player_saves!=p->saves:!marvel_stage01_product_global_bind_player_saves(p->globals->data,p->saves))||
+  (p->globals->attack_load?p->globals->attack_load!=p->attack:!marvel_product_global_services_bind_attack_load(p->globals,p->attack)))return fail(p);
++ if(p->start_prefix_bound&&!p->globals->start_prefix_complete)return fail(p);
+  if(p->context_prefix_bound&&!p->globals->initialize_context_prefix_complete)return fail(p);
+  if(p->renderer_prefix_bound){
+     if(!p->globals->initialize_renderer_prefix_complete||!marvel_product_engine_initialize_owns(&p->engine_initialize,p->globals->receipt[MARVEL_GLOBAL_ENGINE_INITIALIZE]))return fail(p);

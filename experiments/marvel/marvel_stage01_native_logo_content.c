@@ -102,8 +102,9 @@ bool marvel_stage01_native_logo_content_prepare_product(MarvelStage01NativeLogoC
   if(!same(key(x->source_key),key(marvel_source_original_logos[i].path))) {ok=false;break;}
   for(size_t j=0;j<master->count;j++)if(same(key(x->source_key),key(master->assets[j].source_key))){if(y){ok=false;break;}y=master->assets+j;}
   if(!ok||!y||strcmp(x->native_key,y->native_key)||memcmp(x->source_sha,y->source_sha,32)||memcmp(x->native_sha,y->native_sha,32)||
-    x->backing.blob_bytes!=y->backing.blob_bytes||x->variant_count!=y->variant_count||x->source_palette_rows!=y->source_palette_rows||x->sheet_count!=y->sheet_count){ok=false;break;}
-  for(size_t j=0;j<x->sheet_count;j++){
+    x->backing.blob_bytes!=y->backing.blob_bytes||x->variant_count!=y->variant_count||x->source_palette_rows!=y->source_palette_rows||x->source_palette_name_count!=y->source_palette_name_count||x->sheet_count!=y->sheet_count){ok=false;break;}
+  for(size_t j=0;j<x->source_palette_name_count;j++)if(strcmp(x->source_palette_names[j],y->source_palette_names[j])){ok=false;break;}
+  for(size_t j=0;j<x->sheet_count&&ok;j++){
    const MarvelRetainedAnimSheet*p=x->sheet+j,*q=y->sheet+j;
    if(strcmp(p->key,q->key)||memcmp(p->file_sha,q->file_sha,32)||p->file_bytes!=q->file_bytes||
       p->expected.width!=q->expected.width||p->expected.height!=q->expected.height||p->expected.format!=q->expected.format||p->expected.decoded_bytes!=q->expected.decoded_bytes){ok=false;break;}

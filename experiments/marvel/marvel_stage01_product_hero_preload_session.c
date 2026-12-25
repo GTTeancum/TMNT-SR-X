@@ -78,6 +78,26 @@ static size_t ordinal(const MarvelProductHeroPreloadSession*s,const MarvelStage0
 static bool read_global(MarvelProductHeroPreloadSession*s,MarvelCookedBytes k,size_t cap,MarvelCookedBytes*out)
 {
  if(!worker(s)||s->reached_asset_key.data||!k.data||!k.size)return false;
+ if(s->catalog_only){
+    MarvelProductEngineFlags f={0};if(!worker_flags(s,&f))return false;
+    /* Actual root original Setup/outer AddPool sets UseGlobal. If
+     * another source operation has genuinely restored it false while
+     * a frontend Context is current, do not prepopulate global cache
+     * and thereby alter the original default-overload manager choice.
+     * A genuinely already-loaded global asset is still selected by
+     * actual PreloadedGlobalAssetsNames dictionary's IsAssetLoaded. */
+    if(!f.use_global_content&&f.context){
+       MarvelStage01ProductGlobalContent*c=s->data->content;bool present=false;
+       if(!c||!c->lock||SDL_LockMutex(c->lock))return false;
+       for(size_t i=0;i<c->count;i++){
+          const char*name=c->files[i].key;size_t n=strlen(name);if(n!=k.size)continue;
+          bool same=true;for(size_t j=0;j<n;j++)if(name[j]!=(k.data[j]=='\\'?'/':k.data[j])){same=false;break;}
+          if(same&&c->files[i].bytes.data&&c->files[i].bytes.size){present=true;break;}
+       }
+       if(SDL_UnlockMutex(c->lock)||!present)return false;
+    }
+ }
+
  s->reached_asset_key=k;s->reached_asset_mode=1;
  bool ok=marvel_stage01_product_global_content_read(s->data->content,k,cap,out)&&marvel_stage01_product_global_content_owns(s->data->content,k,*out,s->data->generation);
  s->reached_asset_key=(MarvelCookedBytes){0};s->reached_asset_mode=0;return ok;
@@ -390,7 +410,7 @@ static bool prepare_session(MarvelProductHeroPreloadSession*s,const MarvelProduc
  if(ok){s->setup_ops=(MarvelProductCharacterSetupOps){.ctx=s,.owns_original_worker=owns_worker,.owns_catalog=owns_catalog,.begin_global_content=begin_global,.end_global_content=end_global,
    .resolve_actual_animator_source=resolve_animator,.initialize_original_animator=initialize_animator,.owns_initialized_animator=owns_animator,
    .assign_source_animation_id=assign_id,.owns_source_animation_id=owns_id,.assign_rank_palette_source=assign_rank,.set_character_id=set_id,.owns_initialized_character=owns_initialized,
-   .add_impact_pool=impact,.owns_impact_pool=impact,.add_hero_pool=add_hero,.owns_hero_pool=owns_hero};
+   .add_impact_pool=impact,.owns_impact_pool=impact,.add_hero_pool=add_hero,.owns_hero_pool=owns_hero,.next_source_identity=catalog_only?next_serial:NULL};
    ok=marvel_product_character_setup_prepare(&s->setup,&s->setup_ops,&d->catalog,&s->palettes,f,g,d->generation,d->engine.max_players,serial)&&
       (catalog_only||prepare_bridge(s));}
  if(!catalog_only&&!end_global(s))ok=false;

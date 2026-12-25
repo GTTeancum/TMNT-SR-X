@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <math.h>
 #include <ctype.h>
+#include <SDL_timer.h>
 static bool live(const MarvelProductNativeStartInitServices*s){return s&&s->prepared&&!s->failed&&s->globals&&s->globals->constructed&&!s->globals->failed&&s->source->owns_actual_application(s->source->ctx,s->globals->generation);}
 static bool fail(MarvelProductNativeStartInitServices*s){if(s)s->failed=true;return false;}
 static bool current(const MarvelProductNativeStartInitServices*s,MarvelSourceGlobalBootStep v){return live(s)&&marvel_product_global_services_step_current(s->globals,v);}
@@ -55,7 +56,7 @@ bool marvel_product_native_startinit_language_notice(void*u){
 }
 static bool debug_actual_step(void*u,MarvelSourceGlobalBootStep v){return current(u,v);}
 static bool debug_resolution(void*u,int32_t*w,int32_t*h){
- MarvelProductNativeStartInitServices*s=u;if(!live(s)||!w||!h)return false;float x=s->globals->data->engine.logical_resolution[0],y=s->globals->data->engine.logical_resolution[1];if(x<=0||y<=0||x>INT32_MAX||y>INT32_MAX)return false;*w=(int32_t)x;*h=(int32_t)y;return true;
+ MarvelProductNativeStartInitServices*s=u;if(!live(s)||!w||!h)return false;float x=s->globals->data->engine.logical_resolution[0],y=s->globals->data->engine.logical_resolution[1];if(x<=0||y<=0||(double)x>INT32_MAX||(double)y>INT32_MAX)return false;*w=(int32_t)x;*h=(int32_t)y;return true;
 }
 static bool debug_font(void*u,uint64_t*out){
  MarvelProductNativeStartInitServices*s=u;MarvelProductFrontendContentOwner*f=s->globals->frontend;

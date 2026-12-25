@@ -117,6 +117,17 @@ bool marvel_stage01_product_application_initialize_context_prefix(MarvelStage01P
        !marvel_product_global_services_commit_context_prefix(g,&o->boot->global))return fail(o);
     return true;
 }
+bool marvel_stage01_product_application_startinit_fonts_prefix(MarvelStage01ProductApplicationOwner*o)
+{
+ MarvelProductGlobalServices*g=o?o->globals:NULL;const MarvelStage01ProductApplicationSourceOps*h=o?o->source:NULL;
+ if(!o||!o->prepared||!o->constructor_complete||o->failed||o->boot_prepared||!g||!g->constructed||g->failed||
+    !h||!h->actual_global_provider||!h->owns_actual_application(h->ctx,o->generation)||!o->boot||o->boot->prepared||
+    !g->initialize_context_prefix_complete||g->start_prefix_complete||!marvel_source_global_boot_context_prefix_owns(&o->boot->global))return false;
+ if(!marvel_product_global_provider_bind_start_prefix(h->actual_global_provider)||
+    !marvel_source_global_boot_start_prefix(&o->boot->global)||
+    !marvel_product_global_services_commit_start_prefix(g,&o->boot->global))return fail(o);
+ return true;
+}
 bool marvel_stage01_product_application_prepare_native_boot(MarvelStage01ProductApplicationOwner*o,
     const MarvelStage01NativeBootRuntimeOps*boot,const MarvelStage01NativeBootRuntimeConfig*config)
 {
@@ -133,7 +144,8 @@ bool marvel_stage01_product_application_prepare_native_boot(MarvelStage01Product
     if(!h->prepare_boot_after_constructor(h->ctx,g,config,&o->boot_config)||
        !h->actual_audio_app->prepared||h->actual_audio_app->failed||h->actual_audio_app->app!=o||
        h->actual_audio_app->globals!=g||h->actual_audio_app->audio!=h->actual_product_audio||
-       !marvel_product_global_provider_bind_source(h->actual_global_provider)||!owners(o))return fail(o);
+       !marvel_product_global_provider_bind_source(h->actual_global_provider)||!owners(o)||
+       (h->actual_preload_leaves->global->source_lazy_reserved&&!h->bind_actual_preloaded_players))return fail(o);
     o->boot_ops=*boot;o->boot_ops.global=g->boot_ops;
     if(!marvel_stage01_native_boot_runtime_prepare(o->boot,&o->boot_ops,&o->boot_config,g->engine,g->game,g->generation,o->serial)||
        !marvel_original_product_audio_bind_boot(h->actual_product_audio,o->boot)||
@@ -170,11 +182,25 @@ bool marvel_stage01_product_application_prepare(MarvelStage01ProductApplicationO
        marvel_stage01_product_application_prepare_after_constructor(o,boot,config,c,s,so,sb,f,stage,frame);
 }
 bool marvel_stage01_product_application_read_init(void*u,bool*out,bool*initializing)
-{MarvelStage01ProductApplicationOwner*o=u;if(!live(o)||!out||!initializing)return false;*out=o->boot->global.initialized;*initializing=o->boot->global.initializing;return true;}
+{
+ MarvelStage01ProductApplicationOwner*o=u;
+ if(!live(o)||!out||!initializing||(o->boot->global.initialized&&o->source->bind_actual_preloaded_players&&!o->preloaded_players_bound))return false;
+ *out=o->boot->global.initialized;*initializing=o->boot->global.initializing;return true;
+}
 bool marvel_stage01_product_application_start_init(void*u)
 {MarvelStage01ProductApplicationOwner*o=u;return (live(o)&&marvel_stage01_native_boot_runtime_start(o->boot))||fail(o);}
 bool marvel_stage01_product_application_finish_init(void*u)
-{MarvelStage01ProductApplicationOwner*o=u;bool done;return (live(o)&&marvel_stage01_native_boot_runtime_finish_init(o->boot,&done))||fail(o);}
+{
+ MarvelStage01ProductApplicationOwner*o=u;bool done=false;
+ if(!live(o)||!marvel_stage01_native_boot_runtime_finish_init(o->boot,&done))return fail(o);
+ if(done&&o->source->bind_actual_preloaded_players){
+    if(o->preloaded_players_bound||!o->boot->global.initialized||
+       !o->boot->global.receipts[MARVEL_GLOBAL_LOAD_ALL_SAVES]||
+       !o->source->bind_actual_preloaded_players(o->source->ctx,o->globals))return fail(o);
+    o->preloaded_players_bound=true;
+ }
+ return true;
+}
 static bool ready_main(const MarvelStage01NativeBootRuntime*b)
 {return b&&b->manager.current_kind==MARVEL_BOOT_MAIN&&b->manager.loading_state==5&&!b->manager.worker&&!b->manager.request_pending&&
        !b->manager.just_done_loading&&gContextFade.state==FADER_FADED_IN&&!gContextFade.requestFadeOut;}

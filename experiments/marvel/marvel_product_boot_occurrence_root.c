@@ -28,6 +28,13 @@ static bool global_context(const MarvelProductBootOccurrenceRoot*r,const MarvelP
     marvel_product_context_state_read(&r->process->source_context_state,&s)&&!s.context&&
     s.manager==r->process->context&&s.generation==r->app->generation;
 }
+bool marvel_product_boot_occurrence_debug_tick(void*u,MarvelProductDebugOwner*d,float dt)
+{
+ MarvelProductBootOccurrenceRoot*r=u;
+ return root(r)&&r->app->boot_prepared&&d&&d==r->app->globals->debug&&r->app->boot->manager.ticking&&
+    marvel_product_native_outer_owns_fixed(r->outer,r->outer->fixed,dt)&&
+    marvel_product_debug_tick_closed(d,r->outer->fixed,dt);
+}
 bool marvel_product_boot_occurrence_network_channel(void*u,uint64_t id,unsigned value)
 {MarvelProductBootOccurrenceRoot*r=u;return root(r)&&marvel_product_boot_context_tail_owns_network_channel(r->tail,id,value);}
 bool marvel_product_boot_occurrence_network_packet(void*u,uint64_t id,uint64_t v,unsigned p,const void*d,bool rel,const void*recipient)
@@ -81,7 +88,7 @@ bool marvel_product_boot_occurrence_global_load(void*u,uint64_t gen,MarvelCooked
 {
  MarvelProductBootOccurrenceRoot*r=u;
  if(!root(r)||gen!=r->app->generation||!k.data)return false;
- if(cursor_key(r,k))return true;
+ if(cursor_key(r,k)||marvel_product_frontend_disc_owns_logo_global_load(r->disc,gen,k))return true;
  if(step(r,MARVEL_GLOBAL_STAGE_LIST)&&path(k,"Stages/StageData"))return true;
  if(step(r,MARVEL_GLOBAL_ATTACK_LIST)&&path(k,"Attacks/Attacks"))return true;
  if(step(r,MARVEL_GLOBAL_SPAWN_SEQUENCE_LIST)&&path(k,"SpawnSequences/SpawnSequences"))return true;
@@ -93,6 +100,18 @@ bool marvel_product_boot_occurrence_global_load(void*u,uint64_t gen,MarvelCooked
  /* Other original asset/pool/character-worker loads require exact
     separate typed source owner; no key-prefix or arbitrary file access. */
  return false;
+}
+bool marvel_product_boot_occurrence_logo(void*u,MarvelStage01NativeLogoContent*c,uint64_t id)
+{
+ MarvelProductBootOccurrenceRoot*r=u;
+ if(!root(r)||!r->app->boot_prepared||!id||!c||c!=&r->app->boot->logo_content)return false;
+ const MarvelStage01NativeBootRuntime*b=r->app->boot;
+ const MarvelStage01NativeBootContextInfo*v=b->registry.current;
+ if(!v||v->id!=id||v->kind!=MARVEL_BOOT_LOGO||v->loaded||v->base_init||
+    !marvel_stage01_native_boot_load_on_worker((void*)&b->worker,v->worker,&b->worker.request))return false;
+ const MarvelStage01NativeBootRuntimeConfig*k=&b->config;
+ return marvel_product_frontend_disc_prepare_logo_content(r->disc,c,id,v->ticket,
+    k->logo_anim_manifest,k->logo_anim_sha,k->logo_texture_manifest,k->logo_texture_sha);
 }
 bool marvel_product_boot_occurrence_cursor_route(void*u,const MarvelProductContentContext*c,MarvelCookedBytes k,MarvelProductFrontendLoadRoute*out)
 {

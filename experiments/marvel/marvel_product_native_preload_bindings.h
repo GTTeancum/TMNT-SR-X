@@ -58,4 +58,16 @@ bool marvel_product_native_preload_owns_native_load(void*,const MarvelProductAni
 bool marvel_product_native_preload_owns_existing(void*,const MarvelProductAnimatorSource*,const MarvelRetainedAnimAsset*);
 bool marvel_product_native_preload_resolve_template(void*,uint64_t,MarvelCookedBytes,bool beyond,uint64_t*);
 bool marvel_product_native_preload_attach_players(void*,const MarvelProductGlobalServices*);
+typedef struct MarvelProductNativePreloadReceipt {
+ uint32_t preload_bits,source_pools,ordinary_pools,ordinary_bodies,hit_pools,hit_bodies,fallen_bodies;
+ uint32_t hero_bodies,hero_classes,hero_states,rocket_bodies;
+ uint32_t attack_init_pool_visits,attack_setup_rows,attack_setup_steps,attack_setup_pool_visits;
+ uint32_t hero_unlinks,fx_unlinks,fallen_unlinks;
+ bool actual_player_manager_bound,complete;
+} MarvelProductNativePreloadReceipt;
+/* Read only after genuine normal FinishInit/early PlayerManager binding,
+ * before any actual player join. Every original worker completion and
+ * current global physical pool ownership is requalified, no synthetic
+ * diagnostic marker. */
+bool marvel_product_native_preload_read_initial_receipt(MarvelProductNativePreloadBindings*,MarvelProductNativePreloadReceipt*);
 #endif

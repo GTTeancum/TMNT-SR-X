@@ -1,0 +1,130 @@
+--- a/experiments/marvel/marvel_stage01_native_boot_session.h
++++ b/experiments/marvel/marvel_stage01_native_boot_session.h
+@@ -18,6 +18,11 @@
+     bool (*draw_original_context_base)(void*,uint64_t context,const uint8_t rgba[4]);
+     /* Actual original full MainMenu.Init/Reset/registration, distinct
+      * from readonly title artwork; no automatic title press or consent. */
++    /* Exact source VideoContext.Init reaches source Video asset after
++       inherited Init and displayShader=false. Normal root defers raw
++       source proof until this actual occurrence. Legacy verified lease
++       diagnostics retain their independent already-verified source. */
++    bool (*prepare_actual_video_source)(void*,uint64_t,const MarvelStage01OriginalVideoSourceLease*);
+     bool (*enter_actual_main_menu)(void*,uint64_t actual,uint64_t original_ticket,MarvelCookedBytes original_type);
+ } MarvelStage01NativeBootAuthority;
+ typedef struct MarvelStage01NativeBootSession {
+--- a/experiments/marvel/marvel_stage01_native_boot_session.c
++++ b/experiments/marvel/marvel_stage01_native_boot_session.c
+@@ -51,7 +51,11 @@
+ }
+ static bool video_create(void*u,uint64_t id,MarvelCookedBytes key){
+     MarvelStage01NativeBootSession*s=u;
+-    return current(s,MARVEL_BOOT_VIDEO,id)&&key.data==s->fields->opening_video.data&&
++    if(!current(s,MARVEL_BOOT_VIDEO,id)||key.data!=s->fields->opening_video.data||
++       key.size!=s->fields->opening_video.size||!s->video_source)return false;
++    if(!s->video_source->verified&&(!s->authority->prepare_actual_video_source||
++       !s->authority->prepare_actual_video_source(s->authority->ctx,id,s->video_source)))return false;
++    return s->video_source->verified&&!s->video_source->failed&&s->video_source->generation==s->generation&&
+        marvel_stage01_native_opening_video_create(&s->video,s->video_source,s->video_ops,s->audio_endpoint,s->video_audio_ops,id);
+ }
+ static bool video_sampler(void*u,uint64_t id,bool b){MarvelStage01NativeBootSession*s=u;return current(s,MARVEL_BOOT_VIDEO,id)&&s->context_ops->video_sampler(s->context_ops->ctx,id,b);}
+@@ -149,7 +153,8 @@
+ bool marvel_stage01_native_boot_session_enter_video(MarvelStage01NativeBootSession*s,const MarvelStage01OriginalVideoSourceLease*v,
+     const MarvelStage01NativeOpeningVideoOps*o,MarvelOriginalFrontendAudio*a,const MarvelOriginalVideoAudioOps*audio,uint64_t id,uint64_t ticket){
+     if(!global(s)||!s->logo_retired||!s->logo.transition_requested||s->kind!=MARVEL_BOOT_LOGO||!id||id==s->logo_context||!ticket||
+-       !v||!v->verified||v->failed||v->generation!=s->generation||!o||!a||!audio||
++       !v||v->failed||(v->verified?v->generation!=s->generation:
++         (!s->authority->prepare_actual_video_source||v->generation||v->proof))||!o||!a||!audio||
+        !s->authority->owns_reached_transition(s->authority->ctx,MARVEL_BOOT_LOGO,s->logo_context,MARVEL_BOOT_VIDEO,id,ticket))return fail(s);
+     s->kind=MARVEL_BOOT_VIDEO;s->context=s->video_context=id;s->video_source=v;s->video_ops=o;s->audio_endpoint=a;s->video_audio_ops=audio;
+     return marvel_source_opening_video_enter(&s->opening,s->fields,&s->source_ops,id)||fail(s);
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.h
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.h
+@@ -40,6 +40,9 @@
+     /* Genuine product shared source Logo resource owner metadata only.
+        Legacy independent native media scope retains its existing path. */
+     bool (*prepare_actual_logo_content)(void*,MarvelStage01NativeLogoContent*,uint64_t);
++    bool (*prepare_actual_video_source)(void*,MarvelStage01OpeningVideoProofOwner*,uint64_t);
++    bool (*owns_actual_video_source)(void*,const MarvelStage01OriginalVideoSourceLease*,uint64_t);
++    bool (*retire_actual_video_source)(void*,MarvelStage01OpeningVideoProofOwner*,uint64_t,uint64_t completed_frame);
+     bool (*finish_source_load)(void*,uint64_t actual_context,const MarvelBootContextRequest*);
+     bool (*display_shader)(void*,uint64_t,bool);
+     bool (*video_sampler)(void*,uint64_t,bool);
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.c
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.c
+@@ -76,7 +76,20 @@
+ static bool texture_retire(void*u,uint64_t id){MarvelStage01NativeBootRuntime*r=u;return live(r)&&r->ops->owns_texture_retired(r->ops->ctx,id);}
+ static bool logo_geom(void*u,uint64_t id,MarvelStage01NativeLogoGeometry*g){MarvelStage01NativeBootRuntime*r=u;return owns_logo(r,id)&&r->ops->logo_geometry(r->ops->ctx,id,g);}
+ static bool owns_video(void*u,uint64_t id,const MarvelStage01OriginalVideoSourceLease*p){
+-    MarvelStage01NativeBootRuntime*r=u;return reg_context(r,MARVEL_BOOT_VIDEO,id)&&p==&r->video_proof.source&&p->verified&&!p->failed;
++    MarvelStage01NativeBootRuntime*r=u;return reg_context(r,MARVEL_BOOT_VIDEO,id)&&p==&r->video_proof.source&&p->verified&&!p->failed&&
++        (!r->ops->owns_actual_video_source||r->ops->owns_actual_video_source(r->ops->ctx,p,id));
++}
++static bool prepare_video_source(void*u,uint64_t id,const MarvelStage01OriginalVideoSourceLease*source)
++{
++    MarvelStage01NativeBootRuntime*r=u;
++    if(!live(r)||!r->ops->prepare_actual_video_source||source!=&r->video_proof.source||r->video_proof.prepared||
++       source->verified||source->failed||source->proof||source->generation||
++       !marvel_stage01_native_boot_load_on_worker(&r->worker,r->worker.worker,&r->worker.request))return false;
++    const MarvelStage01NativeBootContextInfo*c=r->registry.current;
++    if(!c||c->id!=id||c->kind!=MARVEL_BOOT_VIDEO||c->loaded||c->base_init!=1||c->base_reset||
++       r->session.context!=id||r->session.video_source!=source||!r->session.opening.live)return false;
++    return r->ops->prepare_actual_video_source(r->ops->ctx,&r->video_proof,id)&&
++       owns_video(r,id,source)&&marvel_stage01_native_boot_audio_bind_video(&r->audio,&r->video_proof);
+ }
+ static bool video_geom(void*u,uint64_t id,float*w,float*h){MarvelStage01NativeBootRuntime*r=u;return owns_video(r,id,&r->video_proof.source)&&r->ops->video_geometry(r->ops->ctx,id,w,h);}
+ static bool source_owns_logo_retired(void*u,const MarvelStage01NativeLogoContent*c,uint64_t frame){MarvelStage01NativeBootRuntime*r=u;return live(r)&&c==&r->logo_content&&r->ops->owns_logo_content_retired(r->ops->ctx,c,frame);}
+@@ -112,6 +125,19 @@
+                !marvel_stage01_native_logo_content_retire(&r->logo_content,r,frame,source_owns_logo_retired))return false;
+         }else if(q->from==MARVEL_BOOT_VIDEO){
+             if(!marvel_stage01_native_boot_session_retire_video(&r->session))return false;
++            if(r->ops->retire_actual_video_source){
++                uint64_t frame=0;
++                /* Genuine source native decoder and audio disposed first,
++                   then withdraw the exact source proof borrows, before
++                   actual ContentManager/registry retirement. */
++                if(r->audio.video_proof!=&r->video_proof||r->session.video_source!=&r->video_proof.source||
++                   r->session.video.source!=&r->video_proof.source||r->session.video.prepared||r->session.video.texture_live||
++                   r->session.video.frame_file||r->session.video.audio.prepared||r->session.opening.live||
++                   !r->ops->read_completed_frame(r->ops->ctx,&frame)||!frame)return false;
++                r->audio.video_proof=NULL;r->session.video_source=NULL;r->session.video.source=NULL;
++                r->session.video_ops=NULL;r->session.video.ops=NULL;r->session.audio_endpoint=NULL;r->session.video_audio_ops=NULL;
++                if(!r->ops->retire_actual_video_source(r->ops->ctx,&r->video_proof,old,frame))return false;
++            }
+         }else return false;
+         if(!marvel_stage01_native_boot_registry_retire(&r->registry,old))return false;
+     }
+@@ -132,8 +158,9 @@
+            !marvel_stage01_native_logo_content_bind(&r->logo_content,&r->logo_ops,id,r->serial)||
+            !marvel_stage01_native_boot_session_enter_logo(&r->session,&r->logo_content.visual,id,q->ticket))return false;
+     }else if(q->target==MARVEL_BOOT_VIDEO){
+-        if(!marvel_stage01_opening_video_proof_prepare_disc(&r->video_proof,c->video_manifest,c->video_sha,r->generation)||
+-           !marvel_stage01_native_boot_audio_bind_video(&r->audio,&r->video_proof)||
++        if((!r->ops->prepare_actual_video_source&&
++            (!marvel_stage01_opening_video_proof_prepare_disc(&r->video_proof,c->video_manifest,c->video_sha,r->generation)||
++             !marvel_stage01_native_boot_audio_bind_video(&r->audio,&r->video_proof)))||
+            !marvel_stage01_native_boot_session_enter_video(&r->session,&r->video_proof.source,&r->video_ops,c->audio,&r->audio.video_ops,id,q->ticket))return false;
+     }else if(q->target==MARVEL_BOOT_MAIN){
+         if(!marvel_stage01_native_boot_session_enter_main(&r->session,id,q->ticket))return false;
+@@ -179,7 +206,9 @@
+     r->input_ops=(MarvelStage01NativeBootInputOps){r,input_visit,marvel_stage01_native_boot_input_actual_xid_topology,input_type};
+     r->logo_ops=(MarvelStage01NativeLogoVisualOps){r,owns_logo,texture_update,logo_geom,texture_retire};
+     r->video_ops=(MarvelStage01NativeOpeningVideoOps){r,owns_video,texture_update,video_geom,texture_retire};
+-    r->authority=(MarvelStage01NativeBootAuthority){r,global,reg_initial,reg_transition,reg_tick,reg_draw,reg_main};
++    r->authority=(MarvelStage01NativeBootAuthority){.ctx=r,.owns_actual_global_boot=global,.owns_initial_logo_entry=reg_initial,
++       .owns_reached_transition=reg_transition,.owns_actual_tick=reg_tick,.draw_original_context_base=reg_draw,
++       .prepare_actual_video_source=r->ops->prepare_actual_video_source?prepare_video_source:NULL,.enter_actual_main_menu=reg_main};
+     r->source_ops=(MarvelSourceBootFrontendOps){.ctx=r,.owns_fields=fields,.owns_context=reg_context,.context_init=base_init,
+         .context_reset=base_reset,.context_tick=reg_base_tick,.context_uninit=base_uninit,.display_shader=shader,.logo_sound_play=source_logo_play,
+         .logo_sound_stop=source_logo_stop,.read_context_fade=source_fade_read,.fade_in=source_fade_in,.fade_out=source_fade_out,
+@@ -236,8 +265,10 @@
+        !o->save_loading||!o->video_mix||!o->read_original_button_type||!o->owns_texture_update||!o->owns_texture_retired||
+        !o->logo_geometry||!o->video_geometry||!o->draw_context_clear||!o->read_completed_frame||!o->owns_logo_content_retired||
+        !o->context_content_retired||!o->allocate_main||!o->enter_main||!o->owns_main_ready||!o->main_fade_in||!o->main_tick||!o->main_draw)return false;
++if(!!o->prepare_actual_video_source!=!!o->owns_actual_video_source||!!o->prepare_actual_video_source!=!!o->retire_actual_video_source)return false;
+ #ifdef TMNX_MARVEL_SOURCE_LOADING_ATOMIC
+-    if(!o->prepare_actual_logo_content)return false; /* normal root never private eager Logo */
++    if(!o->prepare_actual_logo_content||!o->prepare_actual_video_source||!o->owns_actual_video_source||!o->retire_actual_video_source)
++        return false; /* normal root never private eager Logo/Video */
+     if(!r->source_context_state||r->source_context_state->generation!=gen||
+        !marvel_product_context_state_owns_boot(r->source_context_state,r,r->source_context_state->globals))return false;
+ #endif

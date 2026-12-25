@@ -258,3 +258,43 @@ bool marvel_product_native_preload_attach_players(void*u,const MarvelProductGlob
     !marvel_source_preload_read(&p->assembly.workers->source,&bits)||bits!=63)return false;
  return marvel_product_character_worker_service_attach_players(&p->assembly.characters);
 }
+
+bool marvel_product_native_preload_read_initial_receipt(MarvelProductNativePreloadBindings*p,MarvelProductNativePreloadReceipt*out)
+{
+ if(!live(p)||!out||SDL_ThreadID()!=p->process->thread||!p->process->boot->global.initialized||
+    !p->assembly.characters.session.player_manager_attached||p->assembly.characters.common.active||
+    p->process->globals->data->players.count||p->process->globals->data->players.last_join)return false;
+ MarvelProductPreloadAssembly*a=&p->assembly;unsigned bits=0;MarvelProductHeroPreloadReceipt h;
+ if(!marvel_source_preload_read(&a->workers->source,&bits)||bits!=63||
+    !marvel_product_hero_preload_still_live(&a->characters.session,&h)||!h.completed||
+    !marvel_native_attack_owner_setup_live(&a->ordinary.attack,a->setup_receipt)||
+    !marvel_attack_fx_runtime_still_live(&a->ordinary)||!marvel_original_global_pool_runtime_begin(&a->global))return false;
+ MarvelProductNativePreloadReceipt r={.preload_bits=bits,.source_pools=(uint32_t)a->global.dictionary.count,
+    .hero_bodies=(uint32_t)h.body_count,.hero_classes=(uint32_t)h.template_count,.hero_states=(uint32_t)h.physical_states,
+    .rocket_bodies=(uint32_t)h.actual_rocket_bodies,.attack_init_pool_visits=(uint32_t)a->ordinary.attack.load_init_pool_visits,
+    .attack_setup_rows=(uint32_t)a->setup_receipt->row_visits,.attack_setup_steps=(uint32_t)a->setup_receipt->step_visits,
+    .attack_setup_pool_visits=(uint32_t)a->setup_receipt->pool_visits,.hero_unlinks=(uint32_t)p->hero_unlinks,
+    .fx_unlinks=(uint32_t)p->fx_unlinks,.fallen_unlinks=(uint32_t)p->fallen_unlinks,.actual_player_manager_bound=true};
+ bool ok=a->global.source_ctor_published&&a->global.source_singleton_identity&&a->global.source_preload_snapshot&&
+    a->ordinary.source_singleton_id==a->attack->singleton&&a->ordinary.registered_count==4&&a->fallen.registered;
+ for(size_t i=0;ok&&i<a->ordinary.registered_count;i++){
+    const MarvelStage01AttackFXPool*b=a->ordinary.registered[i];
+    if(!b||!b->pool_generation||!marvel_original_global_pool_runtime_owns(&a->global,&b->native_pool,b->pool_generation))ok=false;
+    else{++r.ordinary_pools;r.ordinary_bodies+=(uint32_t)b->allocated_count;}
+ }
+ for(size_t i=0;ok&&i<4;i++){
+    const MarvelLooseParticlePoolOwner*b=a->hits.pool+i;
+    if(!b->registered||!marvel_gameinfo_hit_owner_class(&a->hits,&b->native_pool,b->pool_generation)||
+       !marvel_original_global_pool_runtime_owns(&a->global,&b->native_pool,b->pool_generation))ok=false;
+    else{++r.hit_pools;r.hit_bodies+=(uint32_t)b->native_pool.count;}
+ }
+ if(ok)ok=marvel_fallen_hero_pool_owns_class(&a->fallen,&a->fallen.pool,a->fallen.pool_generation)&&
+    marvel_original_global_pool_runtime_owns(&a->global,&a->fallen.pool,a->fallen.pool_generation);
+ if(ok)r.fallen_bodies=(uint32_t)a->fallen.count;
+ if(!marvel_original_global_pool_runtime_end(&a->global))ok=false;
+ if(!ok||r.source_pools!=26||r.ordinary_pools!=4||r.ordinary_bodies!=53||r.hit_pools!=4||r.hit_bodies!=80||r.fallen_bodies!=4||
+    r.hero_bodies!=60||r.hero_classes!=15||r.hero_states!=2560||r.rocket_bodies!=16||r.attack_init_pool_visits!=43||
+    r.attack_setup_rows!=576||r.attack_setup_steps!=156||r.attack_setup_pool_visits!=21||r.hero_unlinks!=120||h.global_unlinks!=120||
+    r.fx_unlinks!=106||r.fallen_unlinks!=8)return false;
+ r.complete=true;*out=r;return true;
+}

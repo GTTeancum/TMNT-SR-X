@@ -223,14 +223,39 @@ static bool own_member(const void*u,const SceneObject*o,MarvelCookedGuid guid,Ma
     SceneObject*actual=NULL;
     return own_pending(u,o,guid)&&id&&marvel_scene_identity_resolve(&r->registry->room->identities,id,&actual)&&actual==o;
 }
+/* Original GameObjectRegistry.Register #17882 non-disposed duplicate:
+ * source returns a genuine fresh Guid byref WITHOUT TryAdd for this
+ * occurrence. The following actual repeated set_Scene unregisters the
+ * absent key, then the normal source register adds it. Only a real
+ * different currently registered object qualifies this branch.
+ * Static authored/texture/overlay, pending and disposed-old branches
+ * have separate source semantics and never receive arbitrary IDs here. */
+static bool duplicate_dynamic_guid(MarvelSourceHeroRuntime*r,MarvelSourceHeroRuntimeEntry*e,SceneObject*o){
+ if(!r||!e||!o||e->registry_pending_without_insert||e->registry_duplicate_guid_visits==SIZE_MAX)return false;
+ SceneObject*prior=NULL;const MarvelStage01SourceRegistryRow*row=NULL;
+ if(!marvel_stage01_source_registry_read(r->registry,e->source_guid,&prior)||!prior||prior==o||prior->disposed||
+    !marvel_stage01_source_registry_find_body(r->registry,prior,&row)||!row||row->pending||!row->member_id||
+    !eq(row->id,e->source_guid)||row->body!=prior)return false;
+ MarvelCookedGuid id;bool exists=true;
+ if(!marvel_source_new_guid(&r->guid_owner,&id)||eq(id,e->source_guid)||eq(id,(MarvelCookedGuid){0})||
+    !marvel_stage01_source_registry_guid_exists(r->registry,id,&exists)||exists)return false;
+ /* Same actual allocated physical body + source authored prefab kept
+  * separately. Source mutable id is the output of actual Register. */
+ e->source_guid=id;e->body->source_instance_guid=id;e->body->common_animated_input.prefix.id=id;
+ e->registry_pending_without_insert=true;++e->registry_duplicate_guid_visits;
+ return true;
+}
 static bool register_scene(void*u,MarvelStage01DetachedBody*b,Scene*s)
 {
     MarvelSourceHeroRuntime*r=u;MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);
     uint64_t generation;SceneObject*o=&b->player.c.obj;
-    if(!e||!s||s!=r->registry->room->scene||b->player.c.scene!=s||e->pending||e->registered)return false;
+    if(!e||!s||!r->registry||s!=r->registry->room->scene||b->player.c.scene!=s||e->pending||e->registered||e->registry_pending_without_insert)return false;
     if(!sceneNativeMembershipRead(s->nativeMembership,s,o,&generation)){
+        bool occupied=false;
         if(s->nativeMembership->fault||!o->disposed||!o->pooled||o->index!=-1||
-           !marvel_stage01_source_registry_register_external_pending(r->registry,e->source_guid,o,r,own_pending))return false;
+           !marvel_stage01_source_registry_guid_exists(r->registry,e->source_guid,&occupied))return false;
+        if(occupied)return duplicate_dynamic_guid(r,e,o);
+        if(!marvel_stage01_source_registry_register_external_pending(r->registry,e->source_guid,o,r,own_pending))return false;
         e->pending=true;return true;
     }
     uint64_t id=0;
@@ -241,7 +266,15 @@ static bool register_scene(void*u,MarvelStage01DetachedBody*b,Scene*s)
 static bool unregister_scene(void*u,MarvelStage01DetachedBody*b,Scene*s)
 {
     MarvelSourceHeroRuntime*r=u;MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);
-    if(!e||!s||s!=r->registry->room->scene||b->player.c.scene!=s)return false;
+    if(!e||!s||!r->registry||s!=r->registry->room->scene||b->player.c.scene!=s)return false;
+    if(e->registry_pending_without_insert){
+       bool exists=true;
+       if(e->pending||e->registered||!e->registry_duplicate_guid_visits||
+          !marvel_stage01_source_registry_guid_exists(r->registry,e->source_guid,&exists)||exists)return false;
+       /* Original Unregister absent key is no-op; next actual Register
+        * now inserts the source result Guid on the physical member. */
+       e->registry_pending_without_insert=false;return true;
+    }
     if(e->pending){if(!marvel_stage01_source_registry_unregister_external_pending(r->registry,e->source_guid,&b->player.c.obj))return false;
         e->pending=false;return true;}
     if(!e->registered||!marvel_stage01_source_registry_unregister_external(r->registry,e->source_guid,&b->player.c.obj,e->member))return false;
@@ -256,7 +289,7 @@ bool marvel_source_hero_runtime_rebind_current(MarvelSourceHeroRuntime*r,const M
     MarvelStage01DetachedBody*b=NULL;
     if(!marvel_stage01_native_materialized_body(r->bodies,(Player*)v->body,&b)||!b)return false;
     MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);
-    if(!e||!e->registered||e->pending||e->member!=v->member_id||!eq(e->source_guid,v->id)||e->repeat_scene_sets==UINT64_MAX||
+    if(!e||!e->registered||e->pending||e->registry_pending_without_insert||e->member!=v->member_id||!eq(e->source_guid,v->id)||e->repeat_scene_sets==UINT64_MAX||
        b->player.c.scene!=c.active_scene||!b->player.c.obj.pooled||b->player.c.obj.disposed||
        !marvel_scene_identity_resolve(&r->registry->room->identities,e->member,&actual)||actual!=v->body||
        !sceneNativeMembershipRead(c.active_scene->nativeMembership,c.active_scene,actual,&life)||!life)return false;
@@ -288,7 +321,7 @@ bool marvel_source_hero_runtime_unspawn_for_repeat(MarvelSourceHeroRuntime*r,Sce
     if(!marvel_stage01_native_body_active(r->bodies,&b->player,false)||
        !marvel_stage01_native_body_set_disposed(r->bodies,&b->player,true)||
        !marvel_stage01_native_body_attach_scene(r->bodies,&b->player,NULL)||
-       e->registered||e->pending||e->member||!object->disposed||object->active||b->player.c.scene)return false;
+       e->registered||e->pending||e->registry_pending_without_insert||e->member||!object->disposed||object->active||b->player.c.scene)return false;
     sceneRemoveObject(c.active_scene,object);
     if(c.active_scene->objectCount!=count-1||object->index!=-1||
        !marvel_scene_identity_retire(&room->identities,object,life)||c.active_scene->nativeMembership->fault)return false;

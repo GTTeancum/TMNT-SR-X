@@ -20,6 +20,7 @@ typedef struct MarvelProductBootOccurrenceRoot {
 bool marvel_product_boot_occurrence_root_prepare(MarvelProductBootOccurrenceRoot*,MarvelStage01ProductApplicationOwner*,
  MarvelProductProcessCtor*,MarvelProductBootContextTailOwner*,MarvelProductFrontendDiscProvider*,MarvelProductNativeOuterFrame*,
  MarvelProductBootWorkerOwner*,MarvelOriginalProductAudioAppRoot*,void*,bool(*)(void*,const MarvelStage01ProductApplicationOwner*));
+bool marvel_product_boot_occurrence_debug_tick(void*,MarvelProductDebugOwner*,float);
 bool marvel_product_boot_occurrence_network_channel(void*,uint64_t,unsigned);
 bool marvel_product_boot_occurrence_network_packet(void*,uint64_t,uint64_t,unsigned,const void*,bool,const void*);
 bool marvel_product_boot_occurrence_network_tick(void*,uint64_t,uint64_t,float);
@@ -28,6 +29,7 @@ bool marvel_product_boot_occurrence_character_getter(void*);
 bool marvel_product_boot_occurrence_gameinfo_getter(void*);
 bool marvel_product_boot_occurrence_global_worker(void*,uint64_t);
 bool marvel_product_boot_occurrence_global_load(void*,uint64_t,MarvelCookedBytes);
+bool marvel_product_boot_occurrence_logo(void*,MarvelStage01NativeLogoContent*,uint64_t);
 bool marvel_product_boot_occurrence_cursor(void*,uint64_t,MarvelCookedBytes);
 const AnimMarvelMessageOps*marvel_product_boot_occurrence_cursor_messages(void*,const Animator*);
 bool marvel_product_boot_occurrence_cursor_route(void*,const MarvelProductContentContext*,MarvelCookedBytes,MarvelProductFrontendLoadRoute*);
