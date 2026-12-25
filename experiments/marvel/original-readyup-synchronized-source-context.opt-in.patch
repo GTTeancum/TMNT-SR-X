@@ -1,0 +1,115 @@
+--- a/experiments/marvel/marvel_product_boot_context_tail_owner.h
++++ b/experiments/marvel/marvel_product_boot_context_tail_owner.h
+@@ -2,6 +2,7 @@
+ #define MARVEL_PRODUCT_BOOT_CONTEXT_TAIL_OWNER_H
+ #include "marvel_product_native_boot_router.h"
+ #include "marvel_product_boot_overlay_runtime.h"
++#include "marvel_product_context_state.h"
+ /* Actual original ContextManager Load/Tick leaves joined to the same
+  * product AppOwner and native source Root. No selected Stage or player
+  * is inferred. The empty original boot-player branch is explicit. */
+@@ -49,6 +50,10 @@
+     uint64_t last_ready_fixed,last_reset_ticket,last_load_context,last_sampler_context,packet_visit;
+     unsigned channel_value;
+     unsigned debug_ticks,pause_visits,ready_resets,load_tails,ready_up_visits,display_writes,sampler_writes;
++    MarvelProductContextSnapshot ready_context;
++    MarvelCookedBytes ready_name;
++    uint64_t ready_fixed;
++    bool ready_capture_live;
+     bool prepared,failed,forced_sampler,player_getter_live,packet_reset_live,channel_write_live;
+ } MarvelProductBootContextTailOwner;
+ bool marvel_product_boot_context_tail_prepare(MarvelProductBootContextTailOwner*,const MarvelProductBootContextTailOps*,
+@@ -62,4 +67,7 @@
+ bool marvel_product_boot_context_tail_owns_network_channel(const MarvelProductBootContextTailOwner*,uint64_t,unsigned);
+ bool marvel_product_boot_context_tail_owns_display_toggle(void*,uint64_t,bool);
+ bool marvel_product_boot_context_tail_read_shader_timer(const MarvelProductBootContextTailOwner*,float*);
++/* Exact current original PlayerManager.Tick SetReady snapshot, held
++   through the synchronous source local-player setter only. */
++bool marvel_product_boot_context_tail_owns_ready_capture(const MarvelProductBootContextTailOwner*,const MarvelSourcePlayer*,uint64_t,uint64_t,MarvelCookedBytes);
+ #endif
+--- a/experiments/marvel/marvel_product_boot_context_tail_owner.c
++++ b/experiments/marvel/marvel_product_boot_context_tail_owner.c
+@@ -161,12 +161,30 @@
+     ReadyForOnline is false. Empty list retains earlier no-party branch. */
+  t->players->source_requested_save=false;
+  if(SDL_AtomicGet(&t->players->source_do_ready_up)){
+-    const MarvelStage01NativeBootContextInfo*c=t->app->boot->registry.current;
+-    MarvelCookedBytes k=c?c->type:(MarvelCookedBytes){0};
+-    if(c&&(!c->registered||c->retired||!c->id||!k.data||!k.size))return false;
+-    for(size_t i=0;i<k.size;++i)if(k.data[i]==','){k.size=i;break;}
++    if(t->ready_capture_live||!t->app->boot->source_context_state||
++       !marvel_product_context_state_read(t->app->boot->source_context_state,&t->ready_context)||
++       t->ready_context.handed_off)return false;
++    MarvelCookedBytes k={0};
++    if(t->ready_context.context){
++       if(t->ready_context.kind>MARVEL_BOOT_MAIN)return false;
++       /* Immutable per-kind BootRegistry row is published before the
++          synchronized context snapshot. Never dereference mutable
++          registry.current, or its concurrently retired flag. */
++       const MarvelStage01NativeBootContextInfo*c=t->app->boot->registry.records+t->ready_context.kind;
++       if(c->id!=t->ready_context.context||c->ticket!=t->ready_context.ticket||
++          c->actual_source_object!=t->ready_context.actual_source_object||
++          c->kind!=t->ready_context.kind||!c->type.data||!c->type.size)return false;
++       k=c->type;
++       for(size_t i=0;i<k.size;++i)if(k.data[i]==','){k.size=i;break;}
++       if(!k.size)return false;
++    }
++    t->ready_name=k;t->ready_fixed=fixed_visit;t->ready_capture_live=true;
++    bool ok=true;
+     for(size_t i=0;i<t->players->count;++i){MarvelSourcePlayer*p=t->players->rows+i;
+-       if(!t->source->set_actual_player_ready||!t->source->set_actual_player_ready(t->source->ctx,p,c?c->id:0,k))return false;}
++       if(!t->source->set_actual_player_ready||!t->source->set_actual_player_ready(t->source->ctx,p,t->ready_context.context,k)){ok=false;break;}}
++    t->ready_capture_live=false;t->ready_fixed=0;
++    t->ready_context=(MarvelProductContextSnapshot){0};t->ready_name=(MarvelCookedBytes){0};
++    if(!ok)return false;
+     SDL_AtomicCAS(&t->players->source_do_ready_up,1,0);
+  }
+  t->last_ready_fixed=fixed_visit;return true;
+@@ -250,3 +268,13 @@
+ }
+ const MarvelProductNativeBootSource*marvel_product_boot_context_tail_ops(const MarvelProductBootContextTailOwner*t)
+ {return root(t)?&t->ops:NULL;}
++
++bool marvel_product_boot_context_tail_owns_ready_capture(const MarvelProductBootContextTailOwner*t,
++    const MarvelSourcePlayer*p,uint64_t fixed_visit,uint64_t context,MarvelCookedBytes name)
++{
++ if(!live(t)||!t->ready_capture_live||!fixed_visit||fixed_visit!=t->ready_fixed||
++    fixed_visit!=t->outer->fixed||!t->players||!p||!p->local||!p->live||
++    context!=t->ready_context.context||name.data!=t->ready_name.data||name.size!=t->ready_name.size)return false;
++ for(size_t i=0;i<t->players->count;++i)if(t->players->rows+i==p)return true;
++ return false;
++}
+--- a/experiments/marvel/marvel_native_initial_player.h
++++ b/experiments/marvel/marvel_native_initial_player.h
+@@ -35,4 +35,7 @@
+ bool marvel_native_initial_player_button_family(void*,uint64_t,int32_t*,int32_t*,bool*);
+ bool marvel_native_initial_player_set_menu(void*,const MarvelSourcePlayer*);
+ bool marvel_native_initial_player_no_menu_input(void*,uint64_t);
++struct MarvelProductBootContextTailOwner;
++bool marvel_native_initial_player_ready_up_captured(MarvelNativeInitialPlayer*,uint64_t,
++    const struct MarvelProductBootContextTailOwner*,uint64_t,MarvelCookedBytes);
+ #endif
+--- a/experiments/marvel/marvel_native_initial_player.c
++++ b/experiments/marvel/marvel_native_initial_player.c
+@@ -1,4 +1,5 @@
+ #include "marvel_native_initial_player.h"
++#include "marvel_product_boot_context_tail_owner.h"
+ #include <string.h>
+ #include <math.h>
+ static bool live(const MarvelNativeInitialPlayer*n){return n&&n->prepared&&!n->failed&&n->core&&n->core->prepared&&n->platform&&n->saves&&n->saves->globals==n->core->globals&&n->core->globals->constructed&&!n->core->globals->failed;}
+@@ -99,3 +100,15 @@
+ bool marvel_native_initial_player_set_menu(void*u,const MarvelSourcePlayer*p){MarvelNativeInitialPlayer*n=u;if(!marvel_native_initial_player_owns_player(n,&data(n)->players,p)||!n->controller.logical_keyboard)return false;n->active_menu=true;return true;}
+ 
+ bool marvel_native_initial_player_no_menu_input(void*u,uint64_t id){MarvelNativeInitialPlayer*n=u;if(!hardware(n)||!n->active_menu||id!=n->controller.id||!marvel_native_initial_player_owns_player(n,&data(n)->players,n->player))return false;TmnxOriginalPadSample q[4];for(unsigned i=0;i<4;i++)if(!tmnxOriginalPadRead(i,q+i)||q[i].attached||!q[i].scan_epoch||q[i].scan_epoch!=q[0].scan_epoch)return false;return true;}
++
++/* Original SetReady receives the already reached source current context
++   name; don't take a second independent ContextManager snapshot. */
++bool marvel_native_initial_player_ready_up_captured(MarvelNativeInitialPlayer*n,uint64_t visit,
++ const MarvelProductBootContextTailOwner*t,uint64_t context,MarvelCookedBytes name)
++{
++ if(!marvel_native_initial_player_owns_player(n,&data(n)->players,n->player)||
++    !n->source->owns_actual_ready_up(n->source->ctx,visit)||!t||
++    t->app->boot->source_context_state!=&n->core->process->source_context_state||
++    !marvel_product_boot_context_tail_owns_ready_capture(t,n->player,visit,context,name))return false;
++ n->player->source_ready_context=name;return true;
++}

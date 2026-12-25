@@ -1,0 +1,39 @@
+--- a/experiments/marvel/marvel_stage01_source_players.h
++++ b/experiments/marvel/marvel_stage01_source_players.h
+@@ -109,6 +109,11 @@
+  * retain its existing checked precondition instead of this live route. */
+ bool marvel_source_players_add_local_ordered(MarvelSourcePlayerManager *,uint64_t join_visit,unsigned player_id,
+     uint64_t controller,uint64_t save,bool (*before_reset)(void *,MarvelSourcePlayer *),void *,MarvelSourcePlayer **);
++/* Actual source title AddPlayer normal path: same source join owner,
++ * short durable identity allocator and original append mutex. Unlike
++ * initial platform Add, this requires actual source title occurrence. */
++bool marvel_source_players_add_local_title(MarvelSourcePlayerManager*,uint64_t,unsigned,uint64_t,uint64_t,void*,
++ bool(*before_reset)(void*,MarvelSourcePlayer*),bool(*allocate)(void*,uint64_t*),MarvelSourcePlayer**);
+ MarvelSourcePlayer *marvel_source_player(MarvelSourcePlayerManager *,uint64_t participant);
+ const MarvelStage01CharacterInfo *marvel_source_player_character(const MarvelSourcePlayerManager *,const MarvelSourcePlayer *,unsigned slot);
+ /* Source property, invoked ONLY from reached Panel.SelectCharacter (normal
+--- a/experiments/marvel/marvel_stage01_source_players.c
++++ b/experiments/marvel/marvel_stage01_source_players.c
+@@ -180,9 +180,9 @@
+         p->heroes[i]=(MarvelSourceHero){.id=identity,.owner=p->id,.character_index=-1,.palette_index=1,
+             .hp=INT32_MAX,.max_hp=INT32_MAX,.energy=1,.max_energy=1,.ammo=1,.max_ammo=1,.energy_cost=1};
+     }
+-    if(initial_owns&&(!m->source_player_lock||SDL_LockMutex(m->source_player_lock)))return false;
++    if(allocate&&(!m->source_player_lock||SDL_LockMutex(m->source_player_lock)))return false;
+     ++m->count;m->last_join=visit;
+-    if(initial_owns&&SDL_UnlockMutex(m->source_player_lock))return false;
++    if(allocate&&SDL_UnlockMutex(m->source_player_lock))return false;
+     if(!m->ops->player_added_message(m->ops->ctx,p)){m->failed=true;return false;}
+     *out=p;return true;
+ }
+@@ -194,6 +194,10 @@
+ bool marvel_source_players_add_local_initial(MarvelSourcePlayerManager*m,uint64_t v,uint64_t c,uint64_t s,void*ctx,
+  bool(*owns)(void*,uint64_t,unsigned,uint64_t,uint64_t),bool(*before_reset)(void*,MarvelSourcePlayer*),bool(*allocate)(void*,uint64_t*),MarvelSourcePlayer**out){
+  return ctx&&owns&&before_reset&&allocate&&m&&!m->count&&add_local(m,v,0,c,s,before_reset,ctx,owns,allocate,out);
++}
++bool marvel_source_players_add_local_title(MarvelSourcePlayerManager*m,uint64_t v,unsigned i,uint64_t c,uint64_t s,void*ctx,
++ bool(*before_reset)(void*,MarvelSourcePlayer*),bool(*allocate)(void*,uint64_t*),MarvelSourcePlayer**out){
++ return ctx&&before_reset&&allocate&&m&&!m->count&&add_local(m,v,i,c,s,before_reset,ctx,NULL,allocate,out);
+ }
+ bool marvel_source_players_owns_unselected(const MarvelSourcePlayerManager*m,uint64_t identity){
+  if(!marvel_source_players_owns_constructor(m,identity,false)||m->count>MARVEL_SOURCE_MAX_PLAYERS)return false;

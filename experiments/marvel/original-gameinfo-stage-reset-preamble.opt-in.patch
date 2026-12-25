@@ -1,0 +1,97 @@
+--- a/experiments/marvel/marvel_product_source_singletons.h
++++ b/experiments/marvel/marvel_product_source_singletons.h
+@@ -1,6 +1,8 @@
+ #ifndef MARVEL_PRODUCT_SOURCE_SINGLETONS_H
+ #define MARVEL_PRODUCT_SOURCE_SINGLETONS_H
+ #include "marvel_stage01_product_global_services.h"
++struct MarvelStage01ProductStageContextOwner;
++struct MarvelStage01ProductChallengeOwner;
+ typedef struct MarvelProductSourceSingletonOps {
+  void *ctx;
+  bool (*owns_actual_application)(void*,uint64_t);
+@@ -20,6 +22,13 @@
+  unsigned game_mode,difficulty,main_menu_save_state,arcade_continues_left;
+  size_t randomized_fx_count,preloaded_names_count;
+  bool prepared,failed,character_initialized,game_info_initialized,preloaded_names_initialized;
++ /* Actual GameInfo fields mutated by source Stage.Reset preamble. */
++ float time_in_stage;
++ int32_t enemies_defeated;
++ const void *level_completion_info;
++ const struct MarvelStage01ProductStageContextOwner *stage_reset_owner;
++ unsigned stage_reset_visits,stage_start_level_visits;
++ bool stage_reset_running,stage_base_reset_done,stage_challenges_reset_running;
+ } MarvelProductSourceSingletons;
+ bool marvel_product_source_singletons_prepare(MarvelProductSourceSingletons*,const MarvelProductSourceSingletonOps*,MarvelProductGlobalServices*);
+ bool marvel_product_source_player_singleton(void*,uint64_t*);
+@@ -36,4 +45,11 @@
+ bool marvel_product_source_game_info_set(MarvelProductSourceSingletons*,unsigned property,unsigned actual_value);
+ bool marvel_product_source_preloaded_names(MarvelProductSourceSingletons*,uint64_t context_manager,uint64_t*);
+ bool marvel_product_source_preloaded_names_owns(void*,uint64_t*);
++/* Only actual original selected Stage01 context Stage.Reset preamble.
++   Stage.Init has already completed its first actual Scene.Reset.
++   The caller verifies its exact in-flight original source occurrence;
++   no Prologue roster override, legal consent, progression or fake save. */
++bool marvel_product_source_game_info_stage_reset(MarvelProductSourceSingletons*,
++    struct MarvelStage01ProductStageContextOwner*,struct MarvelStage01ProductChallengeOwner*,
++    void*,bool(*)(void*,const struct MarvelStage01ProductStageContextOwner*));
+ #endif
+--- a/experiments/marvel/marvel_product_source_singletons.c
++++ b/experiments/marvel/marvel_product_source_singletons.c
+@@ -1,4 +1,6 @@
+ #include "marvel_product_source_singletons.h"
++#include "marvel_stage01_product_stage_challenges.h"
++#include "marvel_stage01_product_stage_context.h"
+ static bool live(const MarvelProductSourceSingletons*s){return s&&s->prepared&&!s->failed&&s->globals&&s->globals->prepared&&!s->globals->failed&&
+  s->ops&&s->generation==s->globals->generation&&s->serial==s->globals->serial&&s->ops->owns_actual_application(s->ops->ctx,s->generation);}
+ static bool fail(MarvelProductSourceSingletons*s){if(s)s->failed=true;return false;}
+@@ -87,3 +89,50 @@
+  !s->ops->owns_actual_context_manager(s->ops->ctx,s->context_manager))return false;
+  *out=s->names;return true;
+ }
++
++/* ParisEngine GameInfoBase.OnBeforeResetStage #18664 and Game.exe
++   GameInfo.OnBeforeResetStage #184, normal selected Stage01 only.
++   The original Prologue-specific roster branch is not this room. */
++bool marvel_product_source_game_info_stage_reset(MarvelProductSourceSingletons*s,
++    MarvelStage01ProductStageContextOwner*t,MarvelStage01ProductChallengeOwner*c,
++    void*ctx,bool(*owns)(void*,const MarvelStage01ProductStageContextOwner*))
++{
++ if(!live(s)||!t||!c||!owns||s->stage_reset_running||s->stage_reset_visits||s->stage_reset_owner||
++    !s->game_info_initialized||!s->game_info||s->game_mode!=0||!t->prepared||t->failed||
++    !t->entering||!t->scene_init_done||t->focused||!t->session||!t->global||t->global!=s->globals->data||
++    c->globals!=s->globals||!t->story||t->story!=t->global->story||
++    t->story->phase!=MARVEL_NY_STORY_STAGE_INITIALIZED||!t->context||!t->ticket||
++    !t->global->current_stage||!marvel_cooked_string_equals(t->global->current_stage->occurrence.row.name,"Stage01")||
++    t->session->room.phase!=MARVEL_STAGE01_ROOM_READY||t->session->room.original_scene_reset_visits!=1||
++    !marvel_ny_native_context_owns(t->contexts,MARVEL_NY_STORY_STAGE,t->ticket,t->context)||
++    !owns(ctx,t))return fail(s);
++ MarvelSourcePlayerManager*m=&t->global->players;
++ if(!t->global->players_ready||m->failed||m->class_empty_only||m->count>MARVEL_SOURCE_MAX_PLAYERS||
++    !m->id||m->id!=s->player||m->id!=t->global->player_manager)return fail(s);
++ s->stage_reset_owner=t;s->stage_reset_running=true;
++ uint64_t actual=0;
++ if(!marvel_product_source_game_info_get(s,&actual)||actual!=s->game_info)return fail(s);
++ /* Source original base method resets TimeInStage then reads actual
++    PlayerManager.GetSingleton and traverses the genuine Players list. */
++ s->time_in_stage=0;
++ if(!marvel_product_global_services_player_singleton(s->globals))return fail(s);
++ size_t n=m->count;uint64_t ids[MARVEL_SOURCE_MAX_PLAYERS]={0};
++ for(size_t i=0;i<n;++i){MarvelSourcePlayer*p=m->rows+i;
++    if(!p->id||!p->live||marvel_source_player(m,p->id)!=p||!p->started)return fail(s);
++    ids[i]=p->id;
++ }
++ for(size_t i=0;i<n;++i){MarvelSourcePlayer*p=m->rows+i;
++    if(m->count!=n||p->id!=ids[i]||!marvel_source_player_start_level(m,p)||
++       m->count!=n||p->id!=ids[i])return fail(s);
++    ++s->stage_start_level_visits;
++ }
++ s->stage_base_reset_done=true;
++ s->enemies_defeated=0;s->level_completion_info=NULL;
++ /* Original mode0 StageData.ResetChallenges then host saved progress.
++    No new completion or save write is inferred by the native port. */
++ s->stage_challenges_reset_running=true;
++ bool ok=marvel_stage01_product_challenges_reset_stage(c,t);
++ s->stage_challenges_reset_running=false;
++ if(!ok||!owns(ctx,t)||m->count!=n||s->stage_start_level_visits!=n)return fail(s);
++ s->stage_reset_running=false;++s->stage_reset_visits;return true;
++}
