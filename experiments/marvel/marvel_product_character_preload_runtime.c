@@ -46,6 +46,15 @@ static bool prepare_reached_common(void*u,MarvelStage01ProductCommonOwner*c)
     r->pools->ordinary,r->pools->particle,r->globals->frontend->master,r->common_rows,r->common_capacity,r->globals->serial,r->links,r->link_capacity))return false;
  return c->prepared&&!c->failed&&c->pre_context&&!c->class_only&&!c->room&&!c->active&&c->hooks==r->common_hooks;
 }
+static bool next_identity(void*u,uint64_t*out)
+{
+ MarvelProductCharacterPreloadRuntime*r=u;
+ if(!live(r)||!out||(!marvel_product_character_preload_runtime_owns_current(r)&&SDL_ThreadID()!=r->main_thread)||
+    !marvel_product_global_services_identity_begin(r->globals))return false;
+ bool ok=*r->globals->serial!=UINT64_MAX;
+ if(ok)*out=++*r->globals->serial;
+ return marvel_product_global_services_identity_end(r->globals)&&ok;
+}
 static void fault(void*u,const char*m){fail(u,m);}
 bool marvel_product_character_preload_runtime_prepare(MarvelProductCharacterPreloadRuntime*r,const MarvelProductCharacterPreloadRuntimeOps*o,
  MarvelProductGlobalServices*g,MarvelProductBootWorkerOwner*w,MarvelProductBootRenderer*renderer,MarvelProductPreloadLeaves*l,
@@ -60,7 +69,7 @@ bool marvel_product_character_preload_runtime_prepare(MarvelProductCharacterPrel
  r->session_ops=(MarvelProductHeroPreloadOps){.ctx=r,.owns_actual_character_worker=worker,.owns_actual_game_thread=main_thread,
    .read_original_difficulty=difficulty,.read_actual_renderer_size=renderer_size,.guid_exists_other_global=peers,
    .attach_actual_rocket_owner=attach_rocket,.owns_reached_draw=owns_draw,.owns_admitted_rocket=rocket_admitted,.fault=fault,
-   .worker_common_hooks=h,.prepare_reached_common=prepare_reached_common};
+   .worker_common_hooks=h,.prepare_reached_common=prepare_reached_common,.next_identity=next_identity};
  return r->main_thread!=0;
 }
 bool marvel_product_character_preload_runtime_setup(void*u,MarvelProductCharacterSetup*s)

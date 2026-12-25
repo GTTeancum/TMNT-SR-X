@@ -4,6 +4,7 @@
 #include "marvel_original_boot_audio_messages.h"
 #include "marvel_stage01_product_application_owner.h"
 #include "marvel_stage01_product_paris_tick.h"
+#include "marvel_product_multidash_owner.h"
 /* Concrete normal product audio service composition. Source AppOwner, shared
  * global manager, true SDL preloader, native logical endpoint and exact
  * original outer scheduler must all be the same live product. No independent
@@ -32,11 +33,15 @@ typedef struct MarvelOriginalProductAudioApp {
  MarvelProductParisTick *paris;
  MarvelOriginalProductAudio *audio;
  MarvelOriginalBootAudioMessages global_messages;
+ MarvelOriginalAudioContextSoundProperties sound_properties;
+ const MarvelProductMultiDashOwner *derived_dash;
+ uint64_t derived_visit;
+ float derived_dt;
  MarvelOriginalBootAudioMessageOps actual_message_ops;
  MarvelOriginalProductAudioAppOps source;
  MarvelOriginalProductAudioConfig package;
  SDL_mutex *physical_source_lock; /* serialize actual source Loader music and outer mixer operations */
- uint64_t generation,menu_occurrences,last_outer,root_bus_attempts,root_bus_writes,root_bus_unavailable,scalar_updates;
+ uint64_t generation,menu_occurrences,last_outer,root_bus_attempts,root_bus_writes,root_bus_unavailable,scalar_updates,boot_null_music_stops;
  bool prepared,menu_bound,messages_bound,failed;
 } MarvelOriginalProductAudioApp;
 /* Call from actual AppOwner prepare_boot_after_constructor, before actual
@@ -58,5 +63,8 @@ bool marvel_original_product_audio_app_worker_init(void*,uint64_t*);
 bool marvel_original_product_audio_app_worker_owns(void*,uint64_t);
 bool marvel_original_product_audio_app_menu_music(void*,const char*);
 bool marvel_original_product_audio_app_menu_sound(void*,const char*);
+bool marvel_original_product_audio_app_boot_stop_music(void*,float);
+/* Original derived GameContextManager.Tick, after real base and MultiDash. */
+bool marvel_original_product_audio_app_derived_tick(void*,uint64_t,float,const MarvelProductMultiDashOwner*);
 bool marvel_original_product_audio_app_outer_tick(void*,uint64_t,float,bool,bool);
 #endif

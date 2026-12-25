@@ -56,10 +56,11 @@ bool marvel_source_new_guid(void*u,MarvelCookedGuid*out)
     MarvelSourceNewGuidOwner*o=u;
     if(!o||!out||!o->source_session||!o->durable_serial||!o->guid_exists)return false;
     for(unsigned trial=0;trial<16;++trial){
-        if(*o->durable_serial==UINT64_MAX)return false;
+        uint64_t serial=0;
+        if(o->next_source_serial){if(!o->next_source_serial(o->ctx,&serial)||!serial)return false;}
+        else{if(*o->durable_serial==UINT64_MAX)return false;serial=++*o->durable_serial;}
         uint8_t b[40]={0},sha[32];
         memcpy(b,"MCI-GUID",8);
-        uint64_t serial=++*o->durable_serial;
         memcpy(b+8,&o->source_session,8);memcpy(b+16,&serial,8);
         if(!native_entropy(b+24))return false;
         marvel_source_sha256(b,sizeof b,sha);

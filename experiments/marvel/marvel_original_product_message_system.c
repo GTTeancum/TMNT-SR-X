@@ -125,7 +125,7 @@ bool marvel_original_product_messages_bind_achievement(MarvelOriginalProductMess
 }
 static bool achievement_tail(MarvelOriginalProductMessageSystem*m,const MarvelOriginalGlobalMessage*q)
 {
- if(!live(m)||!q||(q->id!=9&&q->id!=14&&q->id!=25&&q->id!=29))return false;
+ if(!live(m)||!q||(q->id!=0&&q->id!=9&&q->id!=14&&q->id!=25&&q->id!=29))return false;
  if(!m->achievement_identity){
     /* Original getter #12766 actually constructs AchievementManager
      * #12760 -> base #12795: empty achievementList, threadLock,
@@ -156,7 +156,22 @@ static bool send_locked(MarvelOriginalProductMessageSystem*m,const MarvelOrigina
   * per iteration, fail closed if an invalid managed index would occur. */
  for(size_t i=count(m,q->id);i-->0;){
     MarvelOriginalGlobalAudioLink l;bool focus=false,disposed=false,process=false;
-    if(!nth(m,q->id,i,&l)||!m->ops->read_listener_state(m->ops->ctx,&l,&focus,&disposed))goto end;
+    if(!nth(m,q->id,i,&l))goto end;
+    if(q->id==0&&q->origin==MARVEL_SOURCE_MSG_LANGUAGE&&m->language0==0&&
+       marvel_product_global_services_step_current(m->globals,MARVEL_GLOBAL_LOC_INIT)&&l.object==m->saving_hud){
+        /* Authored original GameHUD #13283 -> OnLanguageChanged #13297.
+         * Actual fresh SavingHUD is plain GameHUD; source ctor/Init and
+         * Reset do not create ButtonDisplay. No frame rendered yet.
+         * That original virtual observes its CLR null ButtonDisplay and
+         * returns. Do not suppress nonnull or later source layout actions. */
+        const MarvelBootOverlayTree*r=m->saving_hud;
+        if(l.game_object||l.identity!=r->source_hud_identity||!r->source_hud_initialized||!r->source_hud_message0||
+           !r->source_hud_menu_reset||!r->initialized||r->reset_visits!=1||
+           !r->tree.source_initialized||m->boot==NULL||m->boot->registry.current||m->boot->manager.current)goto end;
+        if(r->source_hud_has_focus){++m->saving_hud_language_visits;++m->deliveries;}
+        continue;
+    }
+    if(!m->ops->read_listener_state(m->ops->ctx,&l,&focus,&disposed))goto end;
     if(!focus||(l.game_object&&disposed))continue;
     if(!m->ops->should_process_listener(m->ops->ctx,&l,q,&process))goto end;
     if(process){if(m->deliveries==UINT64_MAX||!m->ops->process_listener(m->ops->ctx,&l,q))goto end;++m->deliveries;}
@@ -200,6 +215,22 @@ bool marvel_original_product_messages_boot_done14(void*u)
     !marvel_stage01_native_boot_registry_owns_loaded((void*)&b->registry,b->manager.current_kind,b->manager.current,b->manager.entered_ticket))return false;
  MarvelOriginalGlobalMessage q={14,MARVEL_SOURCE_MSG_BOOT_DONE,b,b->manager.current,NULL};
  if(!send(m,&q))return false;++m->done14;return true;
+}
+bool marvel_original_product_messages_language_changed0(void*u)
+{
+ MarvelOriginalProductMessageSystem*m=u;MarvelProductFrontendContentOwner*f=m&&m->globals?m->globals->frontend:NULL;
+ int selected=-1;uint64_t serial=0;
+ if(!live(m)||!f||!f->prepared||f->failed||f->generation!=m->generation||
+    !marvel_original_loc_notification_current(&f->loc,&f->loc_ops,&selected,&serial)||serial!=m->last_language_selection+1)return false;
+ if(!f->loc_ready){
+    if(!marvel_product_global_services_step_current(m->globals,MARVEL_GLOBAL_LOC_INIT)||m->language0||serial!=1||
+       !m->saving_hud||!m->players||m->link_count!=3)return false;
+ }else if(!f->ops->owns_actual_language_change(f->ops->ctx,selected))return false;
+ /* Source setter publishes selected language and actual Japanese mode
+  * before original SendMessage(null,0,null,false,false). */
+ MarvelOriginalGlobalMessage q={0,MARVEL_SOURCE_MSG_LANGUAGE,&f->loc,serial,NULL};
+ if(!send(m,&q))return false;
+ m->last_language_selection=serial;++m->language0;return true;
 }
 bool marvel_original_product_messages_audio(void*u,const MarvelOriginalAudioSourceMessage*a)
 {

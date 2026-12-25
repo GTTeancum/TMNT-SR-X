@@ -229,6 +229,8 @@ struct MarvelStage01NativeBodyOwner {
     /* Optional explicit guest diagnostic words [stage, allocation_low32].
      * Observation only; no change to allocation/source/lifecycle gates. */
     volatile uint32_t *diagnostic_progress;
+    void *serial_ctx;
+    bool (*next_allocation_serial)(void*,uint64_t*);
 };
 typedef enum MarvelNativeBodyDiagnosticStage {
     MARVEL_HERO_DIAG_ENTER=1,MARVEL_HERO_DIAG_LEASE_VALID,

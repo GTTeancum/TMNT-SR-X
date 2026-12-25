@@ -27,6 +27,7 @@ typedef struct MarvelProductHeroPreloadOps {
   * prepare actual common owner. Never wait on an invented worker order. */
  const MarvelProductCommonHooks *worker_common_hooks;
  bool (*prepare_reached_common)(void*,MarvelStage01ProductCommonOwner*);
+ bool (*next_identity)(void*,uint64_t*); /* actual shared source identity mutex */
 } MarvelProductHeroPreloadOps;
 typedef struct MarvelNativeHeroSourceID {
  const MarvelCookedRoleField *typed;

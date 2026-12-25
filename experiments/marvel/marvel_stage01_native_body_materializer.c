@@ -700,7 +700,7 @@ bool marvel_stage01_native_materialize_detached_player(MarvelStage01NativeBodyOw
     MarvelStage01BodyNativeReadBatch init_batch={0};
     body_diagnostic(owner,MARVEL_HERO_DIAG_ENTER,0);
     if (!owner || !out || owner->failed || !owner->allocations || !owner->allocation_serial ||
-        *owner->allocation_serial==UINT64_MAX || !source_lease(p))
+        (!owner->next_allocation_serial&&*owner->allocation_serial==UINT64_MAX) || !source_lease(p))
         return false;
     body_diagnostic(owner,MARVEL_HERO_DIAG_LEASE_VALID,0);
     const MarvelStage01BodyInput *d=p->lease->input;
@@ -716,10 +716,14 @@ bool marvel_stage01_native_materialize_detached_player(MarvelStage01NativeBodyOw
     size_t slot=owner->capacity;
     for (size_t i=0;i<owner->capacity;++i) if (!owner->allocations[i]) { slot=i; break; }
     if (slot==owner->capacity) return false;
+    uint64_t allocation=0;
+    if(owner->next_allocation_serial){
+        if(!owner->next_allocation_serial(owner->serial_ctx,&allocation)||!allocation)return false;
+    }else allocation=++*owner->allocation_serial;
     MarvelStage01DetachedBody *b=sceneObjectsAlloc(1,sizeof *b);
     if (!b) return false;
     owner->allocations[slot]=b;
-    b->owner=owner;b->plan=p;b->allocation_generation=++*owner->allocation_serial;
+    b->owner=owner;b->plan=p;b->allocation_generation=allocation;
     body_diagnostic(owner,MARVEL_HERO_DIAG_ALLOCATED,b->allocation_generation);
     b->phase=MARVEL_NATIVE_BODY_ALLOCATED;b->source_class=spec;b->source_state_count=states;
     b->action_buffer_count=spec->action_buffers;

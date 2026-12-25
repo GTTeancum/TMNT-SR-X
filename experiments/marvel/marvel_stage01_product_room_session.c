@@ -41,6 +41,7 @@ static bool resources(void*u,MarvelStage01RoomOwner*r)
        (!sceneInstallOriginalWaveOps(r->scene,&o->wave->native)||r->membership.originalWaveOps!=&o->wave->native))return fail(o);
     if(r->membership.originalFrameOps!=&o->frame->native&&
        (!sceneInstallOriginalFrameOps(r->scene,&o->frame->native)||r->membership.originalFrameOps!=&o->frame->native))return fail(o);
+    if(!o->scene_info||!marvel_stage01_original_frame_bind_scene_info(o->frame,o->scene_info))return fail(o);
     o->frame_router->collision=o->collision;
     o->resources_bound=true;return true;
 }
@@ -52,15 +53,34 @@ static bool construct(void*u,MarvelStage01RoomOwner*r,const MarvelStage01ActorJo
 {MarvelStage01ProductRoomSession*o=u;return live(o,r)&&o->resources_bound&&marvel_stage01_product_room_actor_construct(o->actors,r,j,a,row,out);}
 static bool qualify(void*u,const MarvelStage01RoomOwner*r,const MarvelStage01ActorJoin*j,const MarvelStage01TypedActor*a,const SceneObject*b)
 {MarvelStage01ProductRoomSession*o=u;return live(o,r)&&o->resources_bound&&marvel_stage01_product_room_actor_qualify(o->actors,r,j,a,b);}
+static bool owns_scene_info_occurrence(void*u,const MarvelStage01RoomOwner*r,MarvelStage01SceneInfoOccurrence occurrence,uint64_t visit,float dt)
+{
+    MarvelStage01ProductRoomSession*o=u;
+    if(!live(o,r)||!o->scene_info||!o->phases.prepared||o->phases.scene_info!=o->scene_info)return false;
+    if(occurrence==MARVEL_SCENE_INFO_POSTTICK)return o->published&&o->frame&&visit==o->frame->frames_completed+1&&
+       marvel_stage01_original_frame_phase_current(o->frame,r->scene,MARVEL_FRAME_SCENE_INFO_POSTTICK);
+    if(dt!=0||!marvel_stage01_product_room_phase_owns_context(&o->phases,r))return false;
+    if(occurrence==MARVEL_SCENE_INFO_INIT)return visit==1&&o->phases.phase_count==MARVEL_ROOM_INIT_CAMERAS_AND_SCENE_INFO&&
+       o->phases.reset_visits==1&&o->original.original_reset_visits==1;
+    return occurrence==MARVEL_SCENE_INFO_RESET&&o->phases.phase_count==MARVEL_ROOM_RESET_SCENE_INFO_AND_GAME_INFO&&
+       visit==o->phases.reset_visits+1;
+}
+static bool owns_scene_info_players(void*u,const MarvelStage01ProductGlobalData*g,const MarvelSourcePlayerManager*m)
+{
+    MarvelStage01ProductRoomSession*o=u;
+    return o&&live(o,&o->room)&&g&&g==o->scene_info_global&&m==&g->players&&g->players_ready&&
+       m->id==g->player_manager&&m->catalog==&g->catalog&&marvel_source_players_owns_constructor(m,m->id,false);
+}
 static bool typed(void*u,MarvelStage01RoomOwner*r)
 {
     MarvelStage01ProductRoomSession*o=u;
-    if(!live(o,r)||!o->resources_bound||o->typed_bound||r->phase!=MARVEL_STAGE01_ROOM_FACTORY_BOUND||
+    if(!live(o,r)||!o->resources_bound||o->typed_bound||r->phase!=MARVEL_STAGE01_ROOM_FACTORY_BOUND||!o->scene_info||
        !o->services->prepare_cinematic_backing(o->services->ctx,o->actors->cinematics,r)||
        !marvel_stage01_product_room_actors_bind(o->actors)||
        !marvel_stage01_product_cinematics_prepare(o->actors->cinematics)||
-       !marvel_stage01_product_room_phase_prepare(&o->phases,r,o->common,o->actors->registry,o->phase_source))return fail(o);
-    o->phases.collision=o->collision;
+       !marvel_stage01_product_room_phase_prepare(&o->phases,r,o->common,o->actors->registry,o->phase_source)||
+       !marvel_stage01_product_scene_info_prepare(o->scene_info,r,o->scene_info_global,o->scene_info_types,&o->scene_info_source,o->scene_info_serial))return fail(o);
+    o->phases.collision=o->collision;o->phases.scene_info=o->scene_info;
     o->typed_bound=true;return true;
 }
 static bool verify_cp(void*u,const MarvelStage01RoomOwner*r,bool ready)
@@ -149,7 +169,7 @@ static bool run_lifecycle(void*u,MarvelStage01RoomOwner*r)
     if(!owns_context(o,r)||o->lifecycle_done||
        !marvel_stage01_original_room_lifecycle_run(&o->original,r,&o->actors->eager->factory,&o->lifecycle_ops)||
        !marvel_stage01_product_room_actors_verify(o->actors)||!o->actors->camera->targets_bound||
-       !o->collision||!o->collision->reset_done||!o->original.done||o->original.init_count!=417||o->original.reset_count!=417||
+       !o->collision||!o->collision->reset_done||!o->original.done||!marvel_stage01_product_scene_info_owns(o->scene_info,r,1)||o->original.init_count!=417||o->original.reset_count!=417||
        o->original.postreset_count!=417||o->original.visibility_count!=417)return fail(o);
     o->lifecycle_done=true;return true;
 }
@@ -197,6 +217,16 @@ bool marvel_stage01_product_room_session_bind_collision(MarvelStage01ProductRoom
     o->collision=c;return true;
 }
 
+bool marvel_stage01_product_room_session_bind_scene_info(MarvelStage01ProductRoomSession*o,MarvelStage01ProductSceneInfoOwner*s,
+    MarvelStage01ProductGlobalData*g,MarvelProductOriginalTypeRegistry*t,uint64_t*serial)
+{
+    if(!o||!o->configured||o->failed||o->resources_bound||o->scene_info||!s||s->prepared||!g||!t||!serial||
+       !t->globals||t->globals->data!=g||t->serial!=serial||g->generation!=t->generation)return false;
+    o->scene_info=s;o->scene_info_global=g;o->scene_info_types=t;o->scene_info_serial=serial;
+    o->scene_info_source=(MarvelStage01ProductSceneInfoSource){o,owns_scene_info_occurrence,owns_scene_info_players};
+    return true;
+}
+
 bool marvel_stage01_product_room_session_bind_repeat(MarvelStage01ProductRoomSession*o,const MarvelStage01ProductRoomRepeatSource*h)
 {
     if(!o||!live(o,&o->room)||o->repeat_source||o->lifecycle_done||!h||!h->ctx||!h->owns_outer_stage_reset||
@@ -210,7 +240,7 @@ static bool run_second(void*u,MarvelStage01RoomOwner*r)
     return owns_inner_repeat(o,r,2)&&marvel_stage01_product_room_phase_begin_repeat(&o->phases,h->registry_ops,
        h->registry_scratch,h->registry_capacity,o,owns_outer_repeat)&&
        marvel_stage01_original_room_lifecycle_repeat(&o->original,o,owns_lifecycle_repeat)&&
-       o->original.done&&o->original.original_reset_visits==2&&o->phases.reset_visits==2&&
+       o->original.done&&o->original.original_reset_visits==2&&o->phases.reset_visits==2&&marvel_stage01_product_scene_info_owns(o->scene_info,r,2)&&
        marvel_stage01_product_room_actors_verify(o->actors)&&o->collision->reset_visits==2&&o->actors->camera->targets_bound;
 }
 bool marvel_stage01_product_room_session_repeat_context_reset(void*u,MarvelStage01RoomOwner*r,MarvelStage01ProductRepeatResetReceipt*out)

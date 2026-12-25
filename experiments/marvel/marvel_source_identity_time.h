@@ -12,6 +12,11 @@ typedef struct MarvelSourceNewGuidOwner {
      * collision and generation retries with new durable ordinal. */
     void *ctx;
     bool (*guid_exists)(void *,MarvelCookedGuid,bool *);
+    /* Actual native normal source workers share durable identity storage.
+     * Short lock only around next identity; never surround virtual Init
+     * or original source dictionary lock release. Legacy class scopes
+     * retain direct isolated counter. */
+    bool (*next_source_serial)(void*,uint64_t*);
 } MarvelSourceNewGuidOwner;
 /* Native equivalent fresh source v4 GUID identity. Host obtains OS
  * random bytes. Xbox lacks Windows crypto RNG: independent identity

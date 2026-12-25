@@ -45,6 +45,15 @@ typedef struct MarvelProductCommonHooks {
     bool (*message_game_info)(void *,SceneObject *,int32_t,const void *);
     bool (*message_achievement)(void *,SceneObject *,int32_t,const void *);
     void (*fault)(void *,const SceneObject *,const char *);
+    /* Normal original worker may overlap the actual frontend loader.
+     * One real source synchronized CurrentContext/Loading snapshot avoids
+     * rejecting a genuine Context switch between separate native reads. */
+    bool (*read_precontext_engine_flags)(void*,MarvelProductEngineFlags*);
+    /* Actual process static CollisionManager.DisableInvalidate, shared
+     * by global Attack/FX/pool and CharacterManager workers BEFORE common
+     * actor construction. Class diagnostics retain isolated local field. */
+    bool (*read_collision_invalidation)(void*,bool*);
+    bool (*set_collision_invalidation)(void*,bool);
 } MarvelProductCommonHooks;
 /* Physical native non-Character receiver. Actual typed source class
  * owner must authenticate the object and current allocation/member and
@@ -137,6 +146,8 @@ bool marvel_stage01_product_common_pool_end(MarvelStage01ProductCommonOwner *,Ma
 bool marvel_stage01_product_common_disable_anim_messages(MarvelStage01ProductCommonOwner *,Scene *,bool);
 bool marvel_stage01_product_common_read_active(void *,MarvelStage01Id *);
 bool marvel_stage01_product_common_read_context(void *,MarvelCommonContext *);
+bool marvel_stage01_product_common_read_precontext_hook_flags(const MarvelProductCommonHooks*,MarvelProductEngineFlags*);
+bool marvel_stage01_product_common_read_disable_invalidation(const MarvelStage01ProductCommonOwner*,bool*);
 bool marvel_stage01_product_common_precontext_engine_flags(const MarvelStage01ProductCommonOwner*,MarvelProductEngineFlags*);
 bool marvel_stage01_product_common_owns_globals(void *,MarvelCookedBytes,MarvelCookedBytes,uint64_t);
 /* Original Link/UnlinkAll from a concrete non-Character object's

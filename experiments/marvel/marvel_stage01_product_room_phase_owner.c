@@ -22,7 +22,7 @@ bool marvel_stage01_product_room_phase_prepare(MarvelStage01ProductRoomPhaseOwne
        !c||!c->prepared||c->failed||c->class_only||c->class_local_scene||c->room!=r||!c->contexts||!c->catalog||!c->cinematics||
        c->active||c->active_scene_stores||!g||!g->prepared||g->failed||g->class_proof||g->room!=r||g->count||g->generation||
        !h||!h->ctx||!h->open_original_scene||!h->owns_original_open_scene||!h->reset_original_object_cache||
-       !h->read_level_start_cutscene_disabled||!h->reset_source_active_fields||!h->reset_original_damage_display||!h->verify_original_damage_display||!h->visit_actual_remaining||!h->verify_actual_remaining)return false;
+       !h->read_level_start_cutscene_disabled||!h->reset_source_active_fields||!h->owns_original_first_virtual_reset||!h->reset_original_damage_display||!h->verify_original_damage_display||!h->visit_actual_remaining||!h->verify_actual_remaining)return false;
     *o=(MarvelStage01ProductRoomPhaseOwner){.room=r,.common=c,.registry=g,.hooks=h,.selection=r->selection,.room_generation=r->room_generation,.prepared=true};
     return selection(o)||fail(o);
 }
@@ -43,7 +43,7 @@ bool marvel_stage01_product_room_phase_begin_repeat(MarvelStage01ProductRoomPhas
     MarvelStage01SourceRegistryRow*scratch,size_t cap,void*ctx,bool(*owns)(void*,const MarvelStage01RoomOwner*,unsigned))
 {
     if(!o||!marvel_stage01_product_room_phase_owns_context(o,o->room)||!o->room->repeated_reset_running||
-       o->room->original_scene_reset_visits!=1||o->reset_visits!=1||o->phase_count!=MARVEL_ROOM_RESET_HUD_POSTRESET+1||
+       o->room->original_scene_reset_visits!=1||o->reset_visits!=1||o->phase_count!=MARVEL_ROOM_INIT_DIFFICULTY_MODE_FILTER+1||
        !o->reset_registry_generation||o->reset_registry_generation!=o->registry->generation||
        !o->hooks->repeat_original_layer_base_reset||!o->hooks->verify_repeat_original_layer_base_reset||
        !ops||!scratch||cap<o->registry->count||!ctx||!owns||!owns(ctx,o->room,2))return false;
@@ -124,6 +124,19 @@ bool marvel_stage01_product_room_phase_visit(void*ctx,MarvelStage01RoomOwner*r,M
            if(!o->hooks->repeat_original_layer_base_reset(o->hooks->ctx,r)||
               !o->hooks->verify_repeat_original_layer_base_reset(o->hooks->ctx,r))return fail(o);
         }else if(!remaining(o,p))return fail(o);
+        break;
+    case MARVEL_ROOM_INIT_BASE_CONTEXT_RESET:
+        if(o->reset_visits||!o->hooks->owns_original_first_virtual_reset(o->hooks->ctx,r))return fail(o);
+        break;
+    case MARVEL_ROOM_INIT_CAMERAS_AND_SCENE_INFO:
+        /* Original source Init resumed after true first virtual Reset:
+           _initialized=true, UpdateCameras, then actual SceneInfo ctor+Init. */
+        if(!o->scene_info||!remaining(o,p)||!marvel_stage01_product_scene_info_init(o->scene_info))return fail(o);
+        break;
+    case MARVEL_ROOM_RESET_SCENE_INFO_AND_GAME_INFO:
+        /* Original get_SceneInfo nullable virtual before GameInfo.SceneReset.
+           First visit proves actual null, second uses actual created type. */
+        if(!o->scene_info||!marvel_stage01_product_scene_info_reset(o->scene_info,(unsigned)o->reset_visits+1)||!remaining(o,p))return fail(o);
         break;
     case MARVEL_ROOM_RESET_DAMAGE_DISPLAY_AND_COLLISIONS:
         /* Full original CollisionManager.Reset after actual DamageDisplay

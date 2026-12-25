@@ -41,9 +41,11 @@ typedef struct MarvelStage01OriginalFrameOps {
 typedef struct MarvelStage01FrameActorRef {
     SceneObject *body;uint64_t incarnation;
 } MarvelStage01FrameActorRef;
+typedef struct MarvelStage01ProductSceneInfoOwner MarvelStage01ProductSceneInfoOwner;
 typedef struct MarvelStage01OriginalFrameOwner {
     MarvelStage01RoomOwner *room;
     MarvelStage01OriginalWaveOwner *wave;
+    MarvelStage01ProductSceneInfoOwner *scene_info;
     const MarvelStage01OriginalFrameOps *source;
     SceneOriginalFrameOps native;
     MarvelStage01FrameActorRef *tick_snapshot;
@@ -53,11 +55,15 @@ typedef struct MarvelStage01OriginalFrameOwner {
     uint64_t active_actor_incarnation;
     MarvelStage01ActorFrameVisit active_actor_phase;
     bool actor_visit_in_progress;
+    MarvelStage01FrameVisit active_source_phase;
+    bool source_phase_in_progress;
     bool configured,failed,in_frame,post_pending;
     float pending_delta;
 } MarvelStage01OriginalFrameOwner;
 bool marvel_stage01_original_frame_owner_prepare(MarvelStage01OriginalFrameOwner *,MarvelStage01RoomOwner *,
     MarvelStage01OriginalWaveOwner *,const MarvelStage01OriginalFrameOps *,MarvelStage01FrameActorRef *,size_t);
+bool marvel_stage01_original_frame_bind_scene_info(MarvelStage01OriginalFrameOwner*,MarvelStage01ProductSceneInfoOwner*);
+bool marvel_stage01_original_frame_phase_current(const MarvelStage01OriginalFrameOwner*,const Scene*,MarvelStage01FrameVisit);
 /* Source concrete actor handler must be reached from current real
  * Scene frame/actor phase, not a direct synthetic Start call. */
 bool marvel_stage01_original_frame_actor_current(const MarvelStage01OriginalFrameOwner*,const Scene*,

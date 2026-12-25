@@ -55,12 +55,22 @@ static bool reset(MarvelStage01BreakableEagerRuntime*o,MarvelStage01SubtypeActor
        *idle=field(s,"Character","IdleAnim",MARVEL_ROLE_STRING,1),*ground=field(s,"Breakable","CanOnlyBreakOnGround",MARVEL_ROLE_BOOL,1);
     if(!v||!v->initialized||v->reset_visits!=a->reset_visits||v->reset_visits==UINT64_MAX||!sp||memcmp(sp->value.guid[0].identity,(MarvelCookedGuid){0}.identity,16)||!playfield||playfield->value.flag||
        !spawn||spawn->value.text[0].size||!fall||fall->value.text[0].size||!idle||!ground||!a->base.body_present||
-       c->state!=255||a->base.state_count!=10||!idle->value.text[0].size||idle->value.text[0].size>=123)return false;
+       ((v->reset_visits==0&&c->state!=255)||(v->reset_visits!=0&&
+          (c->state!=1||v->post_reset_visit!=v->reset_visits||a->post_reset_visit!=a->reset_visits)))||
+       a->base.state_count!=10||!idle->value.text[0].size||idle->value.text[0].size>=123)return false;
     /* Original SetupSpawner sees genuine empty GUID. Original source
      * Breakable.Reset has no spawn/fall clips in these actual rows; exact
      * ChangeState(Idle1) invokes new state Init immediately (not deferred). */
     v->post_death_fx=v->spawner=NULL;
-    c->nextState=1;c->previousState=c->state;c->state=1;
+    /* Source FSM.ChangeState #9758 always visits old valid state Quit
+       (phase4) before storing previous/current, even when same state.
+       Original Breakable.StateIdle #4979 phase4 calls virtual
+       Character.set_CanBeHurt(true) -> DamageTaker.set_CanBeHurt #20138
+       direct backing field. The genuine second pre-tick reset's old Idle1
+       therefore must execute this exact source Quit, not force state255. */
+    c->nextState=1;
+    if(c->state==1)c->canBeHurt=true;
+    c->previousState=c->state;c->state=1;
     char key[128];memcpy(key,idle->value.text[0].data,idle->value.text[0].size);key[idle->value.text[0].size]=0;
     if(c->obj.flipped){char flipped[128];strcpy(flipped,key);strcat(flipped,"flip");
       if(animFind(c->anim.set,flipped)>=0)strcpy(key,flipped);}

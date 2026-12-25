@@ -1182,6 +1182,12 @@ static bool owns_detached_catalog(void*u)
         r->owns_canonical_catalog&&r->owns_canonical_catalog(r->catalog_ctx,r->canonical_catalog)&&
         marvel_stage01_product_common_owns_globals(r->product,r->product->pre_engine,r->product->pre_game,r->product->source_generation);
 }
+static bool guid_next_serial(void*u,uint64_t*out)
+{
+    MarvelSourceHeroRuntime*r=u;
+    return r&&r->prepared&&!r->failed&&r->bodies&&r->bodies->next_allocation_serial&&
+       r->bodies->next_allocation_serial(r->bodies->serial_ctx,out);
+}
 static bool prepare_runtime(MarvelSourceHeroRuntime*r,MarvelStage01ProductCommonOwner*p,
     MarvelStage01NativeBodyOwner*b,MarvelStage01SourceRegistry*registry,MarvelSourcePlayerManager*players,
     const MarvelSourceCharacterCatalog*catalog,void*catalog_ctx,bool(*owns_catalog)(void*,const MarvelSourceCharacterCatalog*),
@@ -1195,7 +1201,7 @@ static bool prepare_runtime(MarvelSourceHeroRuntime*r,MarvelStage01ProductCommon
     *r=(MarvelSourceHeroRuntime){.product=p,.bodies=b,.registry=registry,.roster={players},.canonical_catalog=catalog,
         .catalog_ctx=catalog_ctx,.owns_canonical_catalog=owns_catalog,.catalog_only_origin=players==NULL,.hooks=h,
         .entries=entries,.capacity=capacity,.prepared=true};
-    r->guid_owner=(MarvelSourceNewGuidOwner){p->source_generation,serial,r,marvel_source_hero_runtime_guid_exists};
+    r->guid_owner=(MarvelSourceNewGuidOwner){p->source_generation,serial,r,marvel_source_hero_runtime_guid_exists,b->next_allocation_serial?guid_next_serial:NULL};
     if(!marvel_stage01_first_live_settings_decode(p->common.settings.game,p->source_generation,&r->first_settings)||!marvel_source_hero_tick_settings_decode(p->common.settings.game,&r->tick_settings)){
         r->failed=true;return false;}
     r->initial_ops=(MarvelHeroInitialOps){.ctx=r,.read_difficulty=read_difficulty,.read_editor=editor,

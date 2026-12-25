@@ -2,11 +2,11 @@
 static bool live(const MarvelOriginalProductMessageTails*t)
 {return t&&t->prepared&&!t->failed&&t->app&&t->app->prepared&&!t->app->failed&&t->globals&&t->globals==t->app->globals&&
  t->generation==t->globals->generation&&t->boot==t->app->boot&&t->process&&t->process->prepared&&!t->process->failed&&t->process->globals==t->globals&&t->process->boot==t->boot&&t->ops&&t->ops->owns_actual_application(t->ops->ctx,t->globals,t->generation);}
-static bool known(const MarvelOriginalGlobalMessage*q){return q&&(q->id==9||q->id==14||q->id==25||q->id==29);}
+static bool known(const MarvelOriginalGlobalMessage*q){return q&&(q->id==0||q->id==9||q->id==14||q->id==25||q->id==29);}
 bool marvel_original_product_message_tails_prepare(MarvelOriginalProductMessageTails*t,MarvelStage01ProductApplicationOwner*a,MarvelProductProcessCtor*p,MarvelProductBootRenderRegistration*r,MarvelProductSourceSingletons*s,const MarvelOriginalProductMessageTailOps*o)
 {
  if(!t||t->prepared||!a||!a->prepared||!a->globals||!a->globals->prepared||a->globals->constructed||!a->boot||!p||!p->prepared||p->globals!=a->globals||p->boot!=a->boot||!r||!s||!o||
-    !o->owns_actual_application)return false;
+    !o->owns_actual_application||!o->process_current_language||!o->process_multidash_language)return false;
  *t=(MarvelOriginalProductMessageTails){.globals=a->globals,.app=a,.boot=a->boot,.render=r,.process=p,.singletons=s,.ops=o,.generation=a->generation,.prepared=true};
  return live(t);
 }
@@ -43,7 +43,7 @@ static bool boot_current(MarvelOriginalProductMessageTails*t,bool*present)
 }
 bool marvel_original_product_message_context_tail(void*u,const MarvelOriginalGlobalMessage*q,bool*present)
 {
- MarvelOriginalProductMessageTails*t=u;bool current=false;
+ MarvelOriginalProductMessageTails*t=u;bool current=false;MarvelNYNativeCurrentContext source_context={0};
  if(!live(t)||!known(q)||!present||!t->context_identity||
     !same_context(t,t->context_identity))return false;
  *present=true;++t->context_calls;
@@ -63,16 +63,28 @@ bool marvel_original_product_message_context_tail(void*u,const MarvelOriginalGlo
     if(!x||!x->live||!x->ops||!x->ops->read_active||!x->ops->read_active(x->ops->ctx,&c)||
        c.actual_context!=x->current.actual_context||c.kind!=x->current.kind||!c.actual_context||
        (c.kind!=MARVEL_NY_NATIVE_MAIN_MENU&&c.kind!=MARVEL_NY_NATIVE_MISSION_SELECT&&c.kind!=MARVEL_NY_NATIVE_CHARACTER_SELECT))return false;
-    current=true;
+    current=true;source_context=c;
  }
  /* Actual original Context.ProcessMessage literal ret, MenuContext
   * handles 0; MissionSelect #1890 and CharacterSelect #1642 add 8 only.
   * For exact reached source9/14/25/29 these real classes do no work.
   * GameContextManager #148 calls current and MultiDash, extra ID8 only. */
- if(current)++t->current_context_calls;
+ if(current){
+    if(q->id==0){
+       if(!t->app->handed_off){
+          const MarvelStage01NativeBootContextInfo*c=t->boot->registry.current;
+          /* LogoScreen/VideoContext inherit base Context literal ret;
+           * MainMenu source MenuContext must actually process language. */
+          if(!c)return false;
+          if(c->kind==MARVEL_BOOT_MAIN&&!t->ops->process_current_language(t->ops->ctx,t->boot,NULL))return false;
+       }else if(!t->ops->process_current_language(t->ops->ctx,t->boot,&source_context))return false;
+    }
+    ++t->current_context_calls;
+ }
  if(t->globals->context_tail){
     if(!t->render->prepared||t->render->globals!=t->globals||t->render->boot!=t->boot||
        t->render->derived!=t->globals->context_tail||!t->render->dash||!marvel_product_multidash_owns(t->render->dash))return false;
+    if(q->id==0&&!t->ops->process_multidash_language(t->ops->ctx,t->render->dash))return false;
     ++t->multidash_calls;
  }else if(t->render->derived)return false;
  return true;

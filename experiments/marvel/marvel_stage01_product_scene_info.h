@@ -1,8 +1,7 @@
 #ifndef MARVEL_STAGE01_PRODUCT_SCENE_INFO_H
 #define MARVEL_STAGE01_PRODUCT_SCENE_INFO_H
 #include "marvel_product_original_type_registry.h"
-#include "marvel_stage01_original_room_lifecycle.h"
-#include "marvel_stage01_original_frame_owner.h"
+#include "marvel_stage01_room_owner.h"
 #include "marvel_stage01_product_global_data.h"
 /* Actual original SceneInfo property, not a native SceneObject.
  * GameSceneInfo.TrySpawnPlayer starts/resets first real PlayerInfo;
@@ -31,7 +30,7 @@ struct MarvelStage01ProductSceneInfoOwner {
     const MarvelStage01ProductSceneInfoSource*source;
     MarvelStage01ProductSceneInfo storage,*scene_info;
     uint64_t room_generation,source_generation,*serial,last_post_tick,last_first_player;
-    size_t reset_visits,post_ticks,start_games,start_levels,try_visits;
+    size_t scene_reset_visits,reset_visits,null_reset_visits,post_ticks,start_games,start_levels,try_visits;
     bool prepared,constructing,failed;
 };
 /* Install the exact source GameSceneInfo constructor for the static

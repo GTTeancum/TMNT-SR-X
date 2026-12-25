@@ -1,0 +1,198 @@
+--- a/experiments/marvel/marvel_stage01_source_boot_context_manager.h
++++ b/experiments/marvel/marvel_stage01_source_boot_context_manager.h
+@@ -1,6 +1,7 @@
+ #ifndef MARVEL_STAGE01_SOURCE_BOOT_CONTEXT_MANAGER_H
+ #define MARVEL_STAGE01_SOURCE_BOOT_CONTEXT_MANAGER_H
+ #include "marvel_stage01_source_boot_frontend.h"
++struct MarvelProductContextState;
+ /* Source-only pre-title ContextManager implementation. Own real queued
+  * identity, actual source fade, actual loading worker completion order,
+  * actual source virtual FadeIn and Message14. Native product providers
+@@ -52,6 +53,7 @@
+     bool (*tick_registered_context)(void*,MarvelSourceBootKind,uint64_t,uint64_t visit,float);
+     bool (*source_pause_current_context)(void*);
+     bool (*tick_dlc_tail)(void*,float);
++    struct MarvelProductContextState *source_context_state;
+ } MarvelBootContextManagerOps;
+ typedef struct MarvelBootContextManager {
+     const MarvelBootContextManagerOps *ops;
+--- a/experiments/marvel/marvel_stage01_source_boot_context_manager.c
++++ b/experiments/marvel/marvel_stage01_source_boot_context_manager.c
+@@ -1,5 +1,6 @@
+ #include "marvel_stage01_source_boot_context_manager.h"
+ #include "scene.h"
++#include "marvel_product_context_state.h"
+ #include <math.h>
+ #include <string.h>
+ static const uint8_t black[4]={0,0,0,255};
+@@ -15,7 +16,9 @@
+     contextFadeOut(q.duration,q.rgba);
+     if(q.fade_music&&!m->ops->fade_original_music(m->ops->ctx,q.duration))return fail(m);
+     gContextFade.requestFadeOut=false;
+-    m->loading_state=0;m->next=q;m->request_pending=true;return true;
++    m->loading_state=0;m->next=q;m->request_pending=true;
++    if(m->ops->source_context_state&&!marvel_product_context_state_request(m->ops->source_context_state,q.ticket,q.source_context,q.target))return fail(m);
++    return true;
+ }
+ bool marvel_boot_context_manager_prepare(MarvelBootContextManager*m,const MarvelBootContextManagerOps*o,
+     const MarvelSourceBootFrontendFields*f,uint64_t*serial){
+@@ -84,6 +87,7 @@
+     if(!m->worker||!m->request_pending||!v->actual_context||v->actual_context==m->current||
+        v->worker!=m->worker||v->alive||!v->stopped||!v->source_tick_cutscene_finished||
+        !m->ops->owns_actual_registered(m->ops->ctx,m->next.target,v->actual_context,m->next.ticket))return false;
++    if(m->ops->source_context_state&&!marvel_product_context_state_done(m->ops->source_context_state,m->worker,m->next.ticket,v->actual_context))return false;
+     m->current=v->actual_context;m->current_kind=m->next.target;m->entered_ticket=m->next.ticket;
+     m->worker=0;m->request_pending=false;m->just_done_loading=true;
+     /* Original no-delayed/no-controller/noneditor branch DoneLoading:
+@@ -103,7 +107,7 @@
+     if(!o->tick_debug_prefix(o->ctx,dt))goto end;
+     if(m->just_done_loading){
+         if(m->loading_state!=4)goto end;
+-        m->just_done_loading=false;ok=true;goto end;
++        m->just_done_loading=false;ok=!o->source_context_state||marvel_product_context_state_clear_done(o->source_context_state);goto end;
+     }
+     if(!o->tick_loading_overlays(o->ctx,dt))goto end;
+     if(m->worker){
+@@ -118,7 +122,7 @@
+             if(!o->begin_actual_load(o->ctx,&m->next,&m->worker)||!m->worker)goto end;
+         }else if(gContextFade.state==FADER_FADED_IN){
+             gContextFade.requestFadeOut=false;
+-            if(m->loading_state==4){m->loading_state=5;ok=true;goto end;}
++            if(m->loading_state==4){m->loading_state=5;ok=!o->source_context_state||marvel_product_context_state_faded(o->source_context_state);goto end;}
+         }
+     }
+     contextFadeTick(dt);
+--- a/experiments/marvel/marvel_stage01_native_boot_registry.h
++++ b/experiments/marvel/marvel_stage01_native_boot_registry.h
+@@ -18,6 +18,7 @@
+     bool (*main_context_fade_in)(void*,uint64_t,const void*);
+     /* Actual source Context.Render on actual current native frame. */
+     bool (*draw_context_clear)(void*,uint64_t,const uint8_t[4]);
++    struct MarvelProductContextState *source_context_state;
+ } MarvelStage01NativeBootRegistryOps;
+ typedef struct MarvelStage01NativeBootContextInfo {
+     MarvelCookedBytes type;
+--- a/experiments/marvel/marvel_stage01_native_boot_registry.c
++++ b/experiments/marvel/marvel_stage01_native_boot_registry.c
+@@ -1,5 +1,6 @@
+ #include "marvel_stage01_native_boot_registry.h"
+ #include <math.h>
++#include "marvel_product_context_state.h"
+ #include <string.h>
+ static bool fail(MarvelStage01NativeBootRegistry*r){if(r)r->failed=true;return false;}
+ static bool live(MarvelStage01NativeBootRegistry*r){
+@@ -49,7 +50,9 @@
+     MarvelStage01NativeBootContextInfo*c=r->records+r->count++;
+     *c=(MarvelStage01NativeBootContextInfo){.type=q->type,.actual_source_object=object,.kind=q->target,
+         .id=++*r->serial,.ticket=q->ticket,.worker=worker,.registered=true};
+-    r->current=c;*out=c->id;return true;
++    r->current=c;
++    if(r->ops->source_context_state&&!marvel_product_context_state_register(r->ops->source_context_state,c->id,c->ticket,c->worker,c->kind,c->actual_source_object))return fail(r);
++    *out=c->id;return true;
+ }
+ bool marvel_stage01_native_boot_registry_owns_registered(void*u,MarvelSourceBootKind k,uint64_t id,uint64_t t){
+     MarvelStage01NativeBootRegistry*r=u;MarvelStage01NativeBootContextInfo*c=current(r,id);
+@@ -150,7 +153,8 @@
+     if(!c||!c->loaded||c->base_uninit!=1||c->kind==MARVEL_BOOT_MAIN||
+        (c->kind==MARVEL_BOOT_LOGO?!r->session->logo_retired:!r->session->video_retired)||
+        !r->ops->source_context_content_retired(r->ops->ctx,c->kind,id,c->actual_source_object))return fail(r);
+-    c->registered=false;c->retired=true;r->current=NULL;return true;
++    c->registered=false;c->retired=true;r->current=NULL;
++    return !r->ops->source_context_state||marvel_product_context_state_retire(r->ops->source_context_state,id)||fail(r);
+ }
+ bool marvel_stage01_native_boot_registry_draw_base(void*u,uint64_t id,const uint8_t rgba[4]){
+     MarvelStage01NativeBootRegistry*r=u;MarvelStage01NativeBootContextInfo*c=current(r,id);
+--- a/experiments/marvel/marvel_stage01_native_boot_load_worker.h
++++ b/experiments/marvel/marvel_stage01_native_boot_load_worker.h
+@@ -21,6 +21,7 @@
+     /* Source ContextManager.TickCutsceneFinished evaluated on main
+      * native thread after worker really stops. */
+     bool (*tick_cutscene_finished)(void*,uint64_t actual_context,bool*);
++    struct MarvelProductContextState *source_context_state;
+ } MarvelStage01NativeBootLoadOps;
+ typedef struct MarvelStage01NativeBootLoadWorker {
+     const MarvelStage01NativeBootLoadOps *ops;
+--- a/experiments/marvel/marvel_stage01_native_boot_load_worker.c
++++ b/experiments/marvel/marvel_stage01_native_boot_load_worker.c
+@@ -1,5 +1,6 @@
+ #include "marvel_stage01_native_boot_load_worker.h"
+ #include <limits.h>
++#include "marvel_product_context_state.h"
+ #include <string.h>
+ static bool fail(MarvelStage01NativeBootLoadWorker*w){if(w)w->failed=true;return false;}
+ static int load(void*ctx){
+@@ -10,6 +11,7 @@
+         o->owns_actual_registered(o->ctx,w->request.target,id,w->request.ticket);
+     /* Single publication from actual native worker. SDL atomic barrier +
+      * SDL_WaitThread on main before reading actual ContextInfo identity. */
++    if(o->source_context_state&&!marvel_product_context_state_worker_end(o->source_context_state,w->worker))ok=false;
+     w->actual_context=ok?id:0;
+     if(w->worker_tls)SDL_TLSSet(w->worker_tls,NULL,NULL);
+     SDL_AtomicSet(&w->status,ok?2:3);return ok?0:1;
+@@ -32,9 +34,10 @@
+      * actual source worker lifetime ID before starting actual SDL thread;
+      * the worker can immediately bind its real registered ContextInfo. */
+     w->worker=++*w->serial;*out=w->worker;
++    if(w->ops->source_context_state&&!marvel_product_context_state_worker_begin(w->ops->source_context_state,w->worker,q->ticket)){w->worker=0;*out=0;return fail(w);}
+     SDL_AtomicSet(&w->status,1);
+     w->thread=SDL_CreateThread(load,"Context Loader",w);
+-    if(!w->thread){SDL_AtomicSet(&w->status,3);w->worker=0;*out=0;return fail(w);}
++    if(!w->thread){if(w->ops->source_context_state)(void)marvel_product_context_state_worker_end(w->ops->source_context_state,w->worker);SDL_AtomicSet(&w->status,3);w->worker=0;*out=0;return fail(w);}
+     return true;
+ }
+ bool marvel_stage01_native_boot_load_observe(void*ctx,uint64_t id,MarvelBootContextLoadObservation*out){
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.h
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.h
+@@ -89,6 +89,7 @@
+     MarvelStage01NativeOpeningVideoOps video_ops;
+     uint64_t generation,*serial,initial_ticket;
+     SDL_mutex *fade_mutex;
++    struct MarvelProductContextState *source_context_state;
+     SDL_atomic_t failed;
+     bool prepared,queued,handed_off;
+ } MarvelStage01NativeBootRuntime;
+--- a/experiments/marvel/marvel_stage01_native_boot_runtime.c
++++ b/experiments/marvel/marvel_stage01_native_boot_runtime.c
+@@ -2,6 +2,7 @@
+ #include <string.h>
+ #include "scene.h"
+ #include <SDL_timer.h>
++#include "marvel_product_context_state.h"
+ static bool fail(MarvelStage01NativeBootRuntime*r){if(r)SDL_AtomicSet(&r->failed,1);return false;}
+ static bool live(MarvelStage01NativeBootRuntime*r){return r&&r->prepared&&!SDL_AtomicGet(&r->failed)&&r->ops&&r->generation&&r->serial;}
+ static bool global(void*u,const MarvelSourceBootFrontendFields*f,MarvelCookedBytes e,uint64_t g){
+@@ -172,6 +173,7 @@
+     r->fade_mutex=SDL_CreateMutex();if(!r->fade_mutex)return fail(r);
+     r->registry_ops=(MarvelStage01NativeBootRegistryOps){r,global,worker_identity,network,reg_content_retired,enter_main,main_ready,main_fade,clear};
+     r->worker_ops=(MarvelStage01NativeBootLoadOps){r,owns_request,worker_load,worker_done,cutscene_done};
++    r->worker_ops.source_context_state=r->source_context_state;r->registry_ops.source_context_state=r->source_context_state;
+     r->input_ops=(MarvelStage01NativeBootInputOps){r,input_visit,marvel_stage01_native_boot_input_actual_xid_topology,input_type};
+     r->logo_ops=(MarvelStage01NativeLogoVisualOps){r,owns_logo,texture_update,logo_geom,texture_retire};
+     r->video_ops=(MarvelStage01NativeOpeningVideoOps){r,owns_video,texture_update,video_geom,texture_retire};
+@@ -183,6 +185,7 @@
+         .video_sampler=sampler,.video_mix=mix,.video_a_or_start=source_skip};
+     r->manager_ops=(MarvelBootContextManagerOps){r,manager_global,owns_request,music,worker_begin,worker_observe,reg_registered,
+         fade_virtual,load_visible,message14,frame,debug_tick,overlays,gates,tick_context,pause_,dlc_tick};
++    r->manager_ops.source_context_state=r->source_context_state;
+     if(!marvel_stage01_native_boot_registry_prepare(&r->registry,&r->registry_ops,&r->manager,&r->session,&r->global.fields,r->global.engine,r->generation,r->serial)||
+        !marvel_stage01_native_boot_load_prepare(&r->worker,&r->worker_ops,r->serial)||
+        !marvel_stage01_native_boot_input_prepare(&r->input,&r->input_ops)||
+@@ -231,6 +234,10 @@
+        !o->save_loading||!o->video_mix||!o->read_original_button_type||!o->owns_texture_update||!o->owns_texture_retired||
+        !o->logo_geometry||!o->video_geometry||!o->draw_context_clear||!o->read_completed_frame||!o->owns_logo_content_retired||
+        !o->context_content_retired||!o->allocate_main||!o->enter_main||!o->owns_main_ready||!o->main_fade_in||!o->main_tick||!o->main_draw)return false;
++#ifdef TMNX_MARVEL_SOURCE_LOADING_ATOMIC
++    if(!r->source_context_state||r->source_context_state->generation!=gen||
++       !marvel_product_context_state_owns_boot(r->source_context_state,r,r->source_context_state->globals))return false;
++#endif
+     r->ops=o;r->config=*c;r->generation=gen;r->serial=serial;r->prepared=true;
+     r->global_ops=(MarvelSourceGlobalBootOps){r,g_settings,g_visit,g_step,g_branches,g_packs,g_preload,g_epoch};
+     return marvel_source_global_boot_prepare(&r->global,&r->global_ops,e,g,gen)||fail(r);
+@@ -269,6 +276,7 @@
+         r->ops->owns_main_ready(r->ops->ctx,r->manager.current,r->registry.current->actual_source_object)&&
+         o->current.kind==MARVEL_NY_NATIVE_MAIN_MENU&&o->current.actual_context==r->manager.current&&
+         o->ops->read_active(o->ops->ctx,&actual)&&actual.kind==o->current.kind&&actual.actual_context==o->current.actual_context;
++    if(ok&&r->source_context_state)ok=marvel_product_context_state_handoff(r->source_context_state,r->manager.current,r->manager.entered_ticket);
+     if(ok)r->handed_off=true;
+     if(SDL_UnlockMutex(r->fade_mutex))ok=false;return ok;
+ }

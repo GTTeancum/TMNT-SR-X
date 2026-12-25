@@ -30,7 +30,7 @@ static bool create_reached(void*u,const MarvelProductOriginalType*t,const void*a
 {
     MarvelProductOriginalTypeRegistry*r=u;const MarvelStage01ProductSceneInfoOwner*o=arg;
     return current(o)&&o->types==r&&o->constructing&&!o->scene_info&&!o->storage.identity&&
-       o->room->phase==MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED&&t&&t->slot==MARVEL_TYPE_SCENE_INFO&&
+       o->room->phase==MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED&&o->scene_reset_visits==1&&o->null_reset_visits==1&&t&&t->slot==MARVEL_TYPE_SCENE_INFO&&
        o->source->owns_original_occurrence(o->source->ctx,o->room,MARVEL_SCENE_INFO_INIT,1,0);
 }
 static bool create(void*u,const MarvelProductOriginalType*t,const void*arg,void**out)
@@ -65,7 +65,7 @@ bool marvel_stage01_product_scene_info_prepare(MarvelStage01ProductSceneInfoOwne
 }
 bool marvel_stage01_product_scene_info_init(MarvelStage01ProductSceneInfoOwner*o)
 {
-    if(!current(o)||o->constructing||o->scene_info||o->storage.identity||o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||
+    if(!current(o)||o->constructing||o->scene_info||o->storage.identity||o->scene_reset_visits!=1||o->null_reset_visits!=1||o->reset_visits||o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||
        !o->source->owns_original_occurrence(o->source->ctx,o->room,MARVEL_SCENE_INFO_INIT,1,0))return failed(o);
     void*source_type_instance=NULL;o->constructing=true;
     bool ok=marvel_product_original_types_construct(o->types,MARVEL_TYPE_SCENE_INFO,o,&source_type_instance);
@@ -93,20 +93,29 @@ static bool try_first(MarvelStage01ProductSceneInfoOwner*o)
 }
 bool marvel_stage01_product_scene_info_reset(MarvelStage01ProductSceneInfoOwner*o,unsigned visit)
 {
-    if(!initialized(o)||o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||
-       visit!=o->reset_visits+1||visit!=o->room->original_scene_reset_visits+1||
+    if(!current(o)||o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||
+       visit!=o->scene_reset_visits+1||visit!=o->room->original_scene_reset_visits+1||
        !o->source->owns_original_occurrence(o->source->ctx,o->room,MARVEL_SCENE_INFO_RESET,visit,0))return failed(o);
+    /* Scene2d.Init #13169 callvirt Context.Reset dispatches virtual
+       Scene2d.Reset before SceneInfo property's Activator.CreateInstance.
+       Original first Reset's get_SceneInfo null branch skips this virtual,
+       not GameInfo.SceneReset or any other source Reset operation. */
+    if(visit==1){
+       if(o->scene_info||o->storage.identity||o->null_reset_visits||o->reset_visits)return failed(o);
+       ++o->scene_reset_visits;++o->null_reset_visits;return true;
+    }
+    if(!initialized(o)||o->null_reset_visits!=1||o->reset_visits+1!=visit-1)return failed(o);
     /* Base SceneInfo.Reset empty, then actual GameSceneInfo.TrySpawnPlayer. */
     if(!try_first(o))return failed(o);
-    ++o->reset_visits;return true;
+    ++o->reset_visits;++o->scene_reset_visits;return true;
 }
 bool marvel_stage01_product_scene_info_posttick(MarvelStage01ProductSceneInfoOwner*o,uint64_t visit,float dt)
 {
     if(!initialized(o)||o->room->phase!=MARVEL_STAGE01_ROOM_PUBLISHED||!visit||visit<=o->last_post_tick||!isfinite(dt)||dt<0||
-       !o->reset_visits||!o->source->owns_original_occurrence(o->source->ctx,o->room,MARVEL_SCENE_INFO_POSTTICK,visit,dt))return failed(o);
+       !o->scene_reset_visits||!o->source->owns_original_occurrence(o->source->ctx,o->room,MARVEL_SCENE_INFO_POSTTICK,visit,dt))return failed(o);
     /* Base PostTick empty; source retries only while _spawnedPlayer false. */
     if(!o->storage.spawned_player&&!try_first(o))return failed(o);
     o->last_post_tick=visit;++o->post_ticks;return true;
 }
 bool marvel_stage01_product_scene_info_owns(const MarvelStage01ProductSceneInfoOwner*o,const MarvelStage01RoomOwner*r,unsigned visit)
-{return initialized(o)&&r==o->room&&o->reset_visits==visit;}
+{return initialized(o)&&r==o->room&&visit&&o->scene_reset_visits==visit&&o->null_reset_visits==1&&o->reset_visits==visit-1;}

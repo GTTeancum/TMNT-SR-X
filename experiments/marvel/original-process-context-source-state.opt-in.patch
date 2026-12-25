@@ -1,0 +1,66 @@
+--- a/experiments/marvel/marvel_product_process_ctor.h
++++ b/experiments/marvel/marvel_product_process_ctor.h
+@@ -3,6 +3,7 @@
+ #include "marvel_product_global_provider.h"
+ #include "marvel_stage01_native_boot_runtime.h"
+ #include "tmnx-original-process.h"
++#include "marvel_product_context_state.h"
+ #include <SDL_thread.h>
+ /* Original Paris base/process and early GameContextManager constructor
+  * owner. Its content cache is reserved before global bindings, but source
+@@ -14,6 +15,7 @@
+  bool (*owns_actual_global_load)(void*,uint64_t,MarvelCookedBytes);
+  bool (*owns_actual_initial_filter)(void*,uint64_t,unsigned);
+  void (*actual_exit)(void*,uint64_t);
++ bool (*owns_actual_use_global_write)(void*,bool);
+ } MarvelProductProcessCtorOps;
+ struct MarvelProductProcessCtor {
+  const MarvelProductProcessCtorOps *source;
+@@ -29,7 +31,8 @@
+  const void *display_shader,*display_data,*post_shader,*post_data;
+  int loading_text;
+  unsigned delay_hide_splash,early_filter;
+- bool threaded_load,threaded_save,display_enabled,use_global_content;
++ bool threaded_load,threaded_save,display_enabled;
++ MarvelProductContextState source_context_state;
+  bool prepared,failed,exit_registered,exit_called,initial_filter_applied;
+ };
+ bool marvel_product_process_ctor_prepare(MarvelProductProcessCtor*,const MarvelProductProcessCtorOps*,MarvelProductGlobalServices*,MarvelStage01NativeBootRuntime*,MarvelStage01ProductGlobalContent*,uint64_t,uint64_t*);
+--- a/experiments/marvel/marvel_product_process_ctor.c
++++ b/experiments/marvel/marvel_product_process_ctor.c
+@@ -13,7 +13,7 @@
+  !strcmp(p->content_root,"Content")&&p->source->owns_actual_global_load(p->source->ctx,g,k);}
+ bool marvel_product_process_ctor_prepare(MarvelProductProcessCtor*p,const MarvelProductProcessCtorOps*o,MarvelProductGlobalServices*g,MarvelStage01NativeBootRuntime*b,MarvelStage01ProductGlobalContent*c,uint64_t gen,uint64_t*serial){
+  if(!p||p->prepared||!o||!g||g->prepared||!b||b->prepared||b->manager.prepared||!c||c->prepared||!gen||!serial||
+- !o->owns_application||!o->owns_actual_global_load||!o->owns_actual_initial_filter||!o->actual_exit||!o->owns_application(o->ctx,gen,b))return false;
++ !o->owns_application||!o->owns_actual_global_load||!o->owns_actual_initial_filter||!o->actual_exit||!o->owns_actual_use_global_write||!o->owns_application(o->ctx,gen,b))return false;
+  *p=(MarvelProductProcessCtor){.source=o,.globals=g,.boot=b,.content=c,.generation=gen,.serial=serial,.prepared=true};
+  p->content_ops=(MarvelStage01ProductGlobalContentOps){p,epoch,source_load};
+  /* Mutex/cache storage reservation only, no source activation or load. */
+@@ -48,13 +48,15 @@
+   p->message_lock=SDL_CreateMutex();p->asset_registry_lock=SDL_CreateMutex();
+   if(!p->message_lock||!p->asset_registry_lock||p->message_lock==p->asset_registry_lock)return fail(p);
+   p->content_root="Content";p->boot->manager.loading_state=5;p->loading_text=-1;p->delay_hide_splash=10;
+-  p->threaded_load=p->threaded_save=p->display_enabled=true;p->use_global_content=false;
++  p->threaded_load=p->threaded_save=p->display_enabled=true;
+   /* Original constructor owns an empty loading Animator; no ANM data or
+    * clip is bound before actual later ContextManager.Init. */
+   p->loading_animation=(Animator){.visible=true,.playSpeed=1,.marvelLoopingSound=-1};
+   /* Original FadeFX constructor sets Black, remaining CLR default. */
+   gContextFade=(ContextFade){.color={0,0,0,255}};
+-  *out=p->context=++*p->serial;return context_idle(p);
++  *out=p->context=++*p->serial;
++  if(!marvel_product_context_state_prepare(&p->source_context_state,p->boot,p->globals,p->context,p->generation,p->source->ctx,p->source->owns_actual_use_global_write))return fail(p);
++  p->boot->source_context_state=&p->source_context_state;return context_idle(p);
+  }
+  return false;
+ }
+@@ -64,7 +66,7 @@
+  if(s==MARVEL_CTOR_PROJECT_CULTURE_EXIT)return id==p->project&&exit_owner==p&&p->exit_registered&&p->project_name&&p->culture&&!strcmp(p->project_name,"Game")&&!strcmp(p->culture,"en-US");
+  if(s==MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT)return id==p->context&&p->message_lock&&p->asset_registry_lock&&p->message_lock!=p->asset_registry_lock&&
+   p->content->prepared&&p->content->ops==&p->content_ops&&p->globals->content==p->content&&p->threaded_load&&p->threaded_save&&
+-  !p->use_global_content&&p->content_root&&!strcmp(p->content_root,"Content")&&(p->boot->prepared||context_idle(p));
++  p->boot->source_context_state==&p->source_context_state&&marvel_product_context_state_owns_boot(&p->source_context_state,p->boot,p->globals)&&p->content_root&&!strcmp(p->content_root,"Content")&&(p->boot->prepared||context_idle(p));
+  return false;
+ }
+ bool marvel_product_process_ctor_bind_leaves(MarvelProductProcessCtor*p,MarvelProductGlobalProviderOps*o){

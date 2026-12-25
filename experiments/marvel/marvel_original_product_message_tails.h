@@ -11,6 +11,10 @@
 typedef struct {
  void*ctx;
  bool (*owns_actual_application)(void*,const MarvelProductGlobalServices*,uint64_t);
+ /* Original MenuContext.ProcessMessage0 actual GameMenu.OnLanguageChanged
+  * and ButtonDisplay.RefreshLayout. Must execute real same native owner. */
+ bool (*process_current_language)(void*,const MarvelStage01NativeBootRuntime*,const MarvelNYNativeCurrentContext*);
+ bool (*process_multidash_language)(void*,MarvelProductMultiDashOwner*);
 } MarvelOriginalProductMessageTailOps;
 typedef struct {
  MarvelProductGlobalServices *globals;

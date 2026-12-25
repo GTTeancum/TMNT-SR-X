@@ -9,9 +9,9 @@ bool marvel_stage01_product_common_repeat_reset_active(MarvelStage01ProductCommo
      * begins before non-saveable pooled/transient actor removal. */
     if(!o||!r||o->failed||o->pre_context||o->room!=r||o->active!=r->scene||visit<2||
        visit==UINT64_MAX||o->active_scene_stores!=visit||
-       o->collision_invalidation_disabled||!owns||!owns(ctx,r,visit)||
+       !owns||!owns(ctx,r,visit)||
        !marvel_stage01_product_common_read_context(o,&c)||c.active_scene!=r->scene||c.room_generation!=r->room_generation||
-       c.editor||c.network_connected)return false;
+       c.editor||c.network_connected||c.collision_invalidation_disabled)return false;
     o->messages_disabled=false;
     o->active=r->scene;++o->active_scene_stores;
     return marvel_stage01_product_common_read_context(o,&c)&&c.active_scene==r->scene&&c.room_generation==r->room_generation&&

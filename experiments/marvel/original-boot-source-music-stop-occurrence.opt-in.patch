@@ -1,0 +1,68 @@
+--- a/experiments/marvel/marvel_stage01_source_boot_context_manager.h
++++ b/experiments/marvel/marvel_stage01_source_boot_context_manager.h
+@@ -60,6 +60,9 @@
+     const MarvelSourceBootFrontendFields *fields;
+     uint64_t *serial;
+     MarvelBootContextRequest next;
++    /* Synchronous actual original StopMusic visit, before next publication. */
++    MarvelBootContextRequest music_request;
++    bool music_in_flight, music_is_switch;
+     MarvelSourceBootKind current_kind;
+     uint64_t current,entered_ticket,worker,last_visit;
+     unsigned loading_state; /* original 0 request,4 fade-in,5 normal */
+@@ -79,5 +82,6 @@
+ /* Tick exact source ContextManager order at actual global frame.
+  * Actual Loading state means source context tick gated, not fake EOF.
+  * MainMenu source continues via real registered provider. */
++bool marvel_boot_context_manager_owns_music_visit(const MarvelBootContextManager*,float,MarvelBootContextRequest*,bool*);
+ bool marvel_boot_context_manager_tick(MarvelBootContextManager*,uint64_t visit,float dt);
+ #endif
+--- a/experiments/marvel/marvel_stage01_source_boot_context_manager.c
++++ b/experiments/marvel/marvel_stage01_source_boot_context_manager.c
+@@ -8,13 +8,35 @@
+ static bool fail(MarvelBootContextManager*m){if(m)m->failed=true;return false;}
+ static bool live(MarvelBootContextManager*m){return m&&m->prepared&&!m->failed&&m->ops&&m->fields&&m->fields->ready&&m->serial&&m->ops->owns_global_boot(m->ops->ctx,m->fields);}
+ static bool span(MarvelCookedBytes a,MarvelCookedBytes b){return a.data==b.data&&a.size==b.size&&a.data&&a.size;}
++static bool stop_music(MarvelBootContextManager*m,MarvelBootContextRequest q,bool switching){
++    if(!live(m)||m->music_in_flight||!q.fade_music||!isfinite(q.duration)||q.duration<0)return false;
++    m->music_request=q;m->music_in_flight=true;m->music_is_switch=switching;
++    bool ok=m->ops->fade_original_music(m->ops->ctx,q.duration);
++    m->music_in_flight=false;m->music_is_switch=false;
++    memset(&m->music_request,0,sizeof m->music_request);
++    return ok;
++}
++bool marvel_boot_context_manager_owns_music_visit(const MarvelBootContextManager*m,float d,MarvelBootContextRequest*out,bool*switching){
++    if(!m||!out||!switching||!m->prepared||m->failed||!m->music_in_flight||!m->music_request.fade_music||
++       !isfinite(d)||d<0||m->music_request.duration!=d||m->request_pending||m->worker||
++       !m->ops->owns_global_boot(m->ops->ctx,m->fields))return false;
++    const MarvelBootContextRequest*q=&m->music_request;
++    if(m->music_is_switch){
++        if(!q->ticket||!m->ops->owns_switch_occurrence(m->ops->ctx,q))return false;
++        if(q->initial){if(m->current||m->loading_state!=5||q->source_context||q->target!=MARVEL_BOOT_LOGO||d!=0)return false;}
++        else if(!m->ticking||q->source_context!=m->current||q->from!=m->current_kind||
++                !marvel_boot_context_manager_owns_context((MarvelBootContextManager*)m,q->from,q->source_context))return false;
++    }else if(q->initial||q->ticket||q->source_context!=m->current||q->from!=m->current_kind||
++             !marvel_boot_context_manager_owns_context((MarvelBootContextManager*)m,q->from,q->source_context))return false;
++    *out=*q;*switching=m->music_is_switch;return true;
++}
+ static bool request(MarvelBootContextManager*m,MarvelBootContextRequest q){
+     if(!live(m)||m->request_pending||m->worker||*m->serial==UINT64_MAX||!q.type.data||!q.type.size||!isfinite(q.duration)||q.duration<0)return fail(m);
+     q.ticket=++*m->serial;
+     if(!m->ops->owns_switch_occurrence(m->ops->ctx,&q))return fail(m);
+     /* Source ContextManager.SwitchToContext setter/StopMusic order. */
+     contextFadeOut(q.duration,q.rgba);
+-    if(q.fade_music&&!m->ops->fade_original_music(m->ops->ctx,q.duration))return fail(m);
++    if(q.fade_music&&!stop_music(m,q,true))return fail(m);
+     gContextFade.requestFadeOut=false;
+     m->loading_state=0;m->next=q;m->request_pending=true;
+     if(m->ops->source_context_state&&!marvel_product_context_state_request(m->ops->source_context_state,q.ticket,q.source_context,q.target))return fail(m);
+@@ -77,7 +99,8 @@
+     MarvelBootContextManager*m=u;
+     if(!owns_current(m,id)||!isfinite(d)||d<0||!rgba)return false;
+     contextFadeOut(d,rgba);
+-    if(music&&!m->ops->fade_original_music(m->ops->ctx,d))return fail(m);
++    if(music){MarvelBootContextRequest q={.source_context=id,.from=m->current_kind,.duration=d,.fade_music=true};
++        memcpy(q.rgba,rgba,4);if(!stop_music(m,q,false))return fail(m);}
+     return true;
+ }
+ bool marvel_boot_context_manager_read_fade(void*u,uint64_t id,unsigned*out){

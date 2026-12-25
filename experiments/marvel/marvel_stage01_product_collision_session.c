@@ -189,9 +189,10 @@ bool marvel_stage01_product_collision_bind_overlays(MarvelStage01ProductCollisio
 }
 bool marvel_stage01_product_collision_overlay(void*u,const MarvelStage01RoomOwner*r,uint64_t a,const ColorOverlay*n)
 {
-    MarvelStage01ProductCollisionSession*o=u;
+    MarvelStage01ProductCollisionSession*o=u;bool disable;
     return o&&r==o->room&&current(o,r->scene)&&owns_overlay(o,o->registry,n,a)&&
-       marvel_source_gameobject_invalidate_overlay(&o->logical.cache,(ColorOverlay*)n,a,o->common->collision_invalidation_disabled);
+       marvel_stage01_product_common_read_disable_invalidation(o->common,&disable)&&
+       marvel_source_gameobject_invalidate_overlay(&o->logical.cache,(ColorOverlay*)n,a,disable);
 }
 bool marvel_stage01_product_collision_texture(void*u,const MarvelStage01RoomOwner*r,size_t ordinal)
 {MarvelStage01ProductCollisionSession*o=u;return o&&r==o->room&&current(o,r->scene)&&marvel_stage01_logical_invalidation_texture_original(&o->logical,ordinal);}

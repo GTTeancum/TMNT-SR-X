@@ -51,6 +51,11 @@ struct MarvelStage01ProductRoomSession {
     MarvelStage01ProductActorFrameRouter *frame_router;
     MarvelStage01LogicalInvalidationOwner *invalidation;
     MarvelStage01ProductCollisionSession *collision;
+    MarvelStage01ProductSceneInfoOwner *scene_info;
+    MarvelStage01ProductGlobalData *scene_info_global;
+    MarvelProductOriginalTypeRegistry *scene_info_types;
+    MarvelStage01ProductSceneInfoSource scene_info_source;
+    uint64_t *scene_info_serial;
     const MarvelStage01OriginalStartingWaveOps *starting_wave;
     const MarvelStage01ProductRoomPhaseHooks *phase_source;
     const MarvelStage01ProductRoomSessionServices *services;
@@ -70,6 +75,8 @@ bool marvel_stage01_product_room_session_configure(MarvelStage01ProductRoomSessi
     MarvelClassCameraTarget*,size_t);
 /* Register the one actual collision owner after configure, before launch.run. */
 bool marvel_stage01_product_room_session_bind_collision(MarvelStage01ProductRoomSession*,MarvelStage01ProductCollisionSession*);
+bool marvel_stage01_product_room_session_bind_scene_info(MarvelStage01ProductRoomSession*,MarvelStage01ProductSceneInfoOwner*,
+    MarvelStage01ProductGlobalData*,MarvelProductOriginalTypeRegistry*,uint64_t*);
 bool marvel_stage01_product_room_session_bind_repeat(MarvelStage01ProductRoomSession*,const MarvelStage01ProductRoomRepeatSource*);
 bool marvel_stage01_product_room_session_repeat_context_reset(void*,MarvelStage01RoomOwner*,MarvelStage01ProductRepeatResetReceipt*);
 bool marvel_stage01_product_room_session_verify_repeat(void*,const MarvelStage01RoomOwner*,const MarvelStage01ProductRepeatResetReceipt*);

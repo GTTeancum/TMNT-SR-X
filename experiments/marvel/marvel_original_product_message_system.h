@@ -5,7 +5,7 @@
 #include "marvel_product_player_save_registry.h"
 #include "marvel_product_achievement_owner.h"
 typedef struct MarvelProductInitialSaveOwner MarvelProductInitialSaveOwner;
-typedef enum {MARVEL_SOURCE_MSG_INITIAL_SAVE,MARVEL_SOURCE_MSG_PLAYER_SAVE,MARVEL_SOURCE_MSG_BOOT_DONE,MARVEL_SOURCE_MSG_AUDIO} MarvelOriginalGlobalMessageOrigin;
+typedef enum {MARVEL_SOURCE_MSG_INITIAL_SAVE,MARVEL_SOURCE_MSG_PLAYER_SAVE,MARVEL_SOURCE_MSG_BOOT_DONE,MARVEL_SOURCE_MSG_LANGUAGE,MARVEL_SOURCE_MSG_AUDIO} MarvelOriginalGlobalMessageOrigin;
 typedef struct {
  unsigned id;
  MarvelOriginalGlobalMessageOrigin origin;
@@ -46,7 +46,7 @@ struct MarvelOriginalProductMessageSystem {
  SDL_mutex *achievement_ctor_lock;
  MarvelProductAchievementOwner *achievement_owner;
  bool achievement_ctor_can_unlock;
- uint64_t sends,saves9,player_saves9,done14,source_audio25,source_audio29,context_tail_visits,gameinfo_tail_visits,achievement_tail_visits;
+ uint64_t sends,saves9,player_saves9,done14,source_audio25,source_audio29,language0,last_language_selection,saving_hud_language_visits,context_tail_visits,gameinfo_tail_visits,achievement_tail_visits;
  uint64_t link_visits,unlink_visits,deliveries;
  const MarvelBootOverlayTree *saving_hud;
  const MarvelSourcePlayerManager *players;uint64_t players_identity;
@@ -76,5 +76,6 @@ bool marvel_original_product_messages_owns_player_2_1(void*,const MarvelProductP
 bool marvel_original_product_messages_initial_save_done9(void*,const MarvelProductInitialSaveOwner*,uint64_t);
 bool marvel_original_product_messages_player_save_done9(void*,const MarvelProductPlayerSaveRegistry*,const MarvelSourceSaveGame*);
 bool marvel_original_product_messages_boot_done14(void*);
+bool marvel_original_product_messages_language_changed0(void*);
 bool marvel_original_product_messages_audio(void*,const MarvelOriginalAudioSourceMessage*);
 #endif

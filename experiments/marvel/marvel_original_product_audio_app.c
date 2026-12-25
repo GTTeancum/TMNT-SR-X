@@ -1,5 +1,6 @@
 #include "marvel_original_product_audio_app.h"
 #include "marvel_source_sha256.h"
+#include "marvel_product_global_provider.h"
 #include <math.h>
 #include <string.h>
 static bool fail(MarvelOriginalProductAudioApp*a){if(a)a->failed=true;return false;}
@@ -152,4 +153,68 @@ bool marvel_original_product_audio_app_outer_tick(void*u,uint64_t visit,float dt
  bool ok=marvel_original_product_audio_outer_tick(a->audio,visit,dt,active,frame);
  if(SDL_UnlockMutex(a->physical_source_lock))ok=false;if(!ok)return fail(a);
  a->last_outer=visit;return true;
+}
+
+/* Original LogoScreen and VideoContext fade requests occur before the first
+ * actual MainMenu.Reset music request. AudioManager.StopMusic reads null
+ * _currentMusicInstance and returns. This is distinct from physical video
+ * soundtrack playback and from SFX release. No endpoint readiness wait is
+ * introduced at the original context switch. */
+bool marvel_original_product_audio_app_boot_stop_music(void*u,float d){
+    MarvelOriginalProductAudioApp*a=u;
+    if(!live(a)||a->app->handed_off||!a->audio->activated||a->audio->boot!=a->app->boot||
+       !a->audio->source_class_selected||a->menu_occurrences||!a->audio->boot||SDL_LockMutex(a->physical_source_lock))return false;
+    MarvelStage01NativeBootRuntime*b=a->audio->boot;
+    MarvelBootContextRequest q={0};bool switching=false;
+    bool ok=marvel_boot_context_manager_owns_music_visit(&b->manager,d,&q,&switching);
+    if(ok){
+        if(q.initial)ok=switching&&b->global.queue_in_flight&&!b->queued;
+        else if(q.from==MARVEL_BOOT_LOGO)ok=b->manager.ticking&&
+            (switching?q.target==MARVEL_BOOT_VIDEO&&d==.5f:(d==.5f||d==.1f));
+        else if(q.from==MARVEL_BOOT_VIDEO)ok=b->manager.ticking&&switching&&q.target==MARVEL_BOOT_MAIN&&d==0;
+        else ok=false;
+    }
+    /* On the real worker before release-publishing endpoint_ready the
+     * frontend structure is being initialized; not reading it is required.
+     * The same source app has admitted zero actual music occurrences.
+     * After publication independently check actual stable physical state. */
+    if(ok&&atomic_load_explicit(&a->audio->manager.endpoint_ready,memory_order_acquire)){
+        const MarvelOriginalFrontendAudio*f=&a->audio->frontend;
+        ok=f->prepared&&f->backend&&!f->failed&&!f->current_music&&!f->retiring_music&&
+           !f->music.active&&!f->music_alt.active&&!(f->pending_live&&f->pending_music);
+    }
+    if(ok)++a->boot_null_music_stops;
+    if(SDL_UnlockMutex(a->physical_source_lock))ok=false;
+    return ok||fail(a);
+}
+
+/* Original GameContextManager.InitializeSoundProperties reached after
+ * actual base ContextManager.Tick and the same global MultiDash.Tick.
+ * Its own source IsInitialized test is independent of physical endpoint
+ * readiness; never promote worker prefix into whole Audio.Init. */
+static bool derived_current(MarvelOriginalProductAudioApp*a,uint64_t visit,float dt,const MarvelProductMultiDashOwner*d){
+    if(!live(a)||!d||!visit||a->app->last_context!=visit||!isfinite(dt)||dt<0||
+       !a->app->source->actual_global_provider||!a->app->source->actual_global_provider->render||
+       a->app->source->actual_global_provider->render->dash!=d||
+       !a->globals->context_tail||!marvel_product_multidash_owns(d)||d->last_visit!=visit||
+       !d->ops->owns_actual_derived_visit(d->ops->ctx,visit,dt))return false;
+    /* Before Story handoff, proof is the exact completed base BootManager
+     * Tick. The postboot outer source owns the synchronous context visit. */
+    return (a->app->boot->manager.last_visit==visit&&!a->app->boot->manager.ticking)||
+           (a->app->handed_off&&a->app->in_context_visit);
+}
+static bool owns_derived_sound(void*u,const MarvelOriginalAudioInitOwner*owner,uint64_t visit){
+    MarvelOriginalProductAudioApp*a=u;
+    return a&&owner==&a->audio->manager&&a->derived_visit==visit&&
+           derived_current(a,visit,a->derived_dt,a->derived_dash);
+}
+bool marvel_original_product_audio_app_derived_tick(void*u,uint64_t visit,float dt,const MarvelProductMultiDashOwner*d){
+    MarvelOriginalProductAudioApp*a=u;
+    if(!derived_current(a,visit,dt,d)||a->derived_visit)return false;
+    if(!a->sound_properties.audio)a->sound_properties=(MarvelOriginalAudioContextSoundProperties){
+        .audio=&a->audio->manager,.ctx=a,.owns_actual_visit=owns_derived_sound};
+    a->derived_dash=d;a->derived_visit=visit;a->derived_dt=dt;
+    bool ok=marvel_original_audio_context_sound_properties_tick(&a->sound_properties,visit);
+    a->derived_dash=NULL;a->derived_visit=0;a->derived_dt=0;
+    return ok||fail(a);
 }

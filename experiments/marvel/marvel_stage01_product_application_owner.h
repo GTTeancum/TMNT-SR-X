@@ -10,6 +10,7 @@
 #include "marvel_product_global_provider.h"
 #include "marvel_product_boot_worker_owner.h"
 #include "marvel_product_original_type_registry.h"
+#include "marvel_product_multidash_owner.h"
 typedef struct MarvelOriginalProductMessageSystem MarvelOriginalProductMessageSystem;
 typedef struct MarvelOriginalProductAudioApp MarvelOriginalProductAudioApp;
 /* Real backend registration seam for outer original Paris.Tick. Native
@@ -44,6 +45,7 @@ typedef struct MarvelStage01ProductApplicationSourceOps {
     MarvelProductOriginalTypeRegistry *actual_type_registry;
     MarvelOriginalProductMessageSystem *actual_message_system;
     MarvelOriginalProductAudioApp *actual_audio_app;
+    MarvelProductMultiDashOwner *actual_multidash;
     /* Bind actual original local platform and source extras BEFORE the
        source global ctor leaves; construct once. The actual AudioInit
        owner/catalog is available only AFTER source global construction. */
@@ -66,9 +68,23 @@ typedef struct MarvelStage01ProductApplicationOwner {
     MarvelStage01NativeBootRuntimeConfig boot_config;
     MarvelNYNativeContextOps context_ops;
     uint64_t generation,*serial,last_context,last_dispatch;
-    bool prepared,handed_off,in_context_visit,failed;
+    bool prepared,constructor_complete,boot_prepared,postboot_bound,handed_off,in_context_visit,failed;
 } MarvelStage01ProductApplicationOwner;
-/* Configure at actual Paris startup, before original constructor leaves. */
+/* Genuine original Paris constructor prefix can be reached independently of
+ * later normal boot/Stage. Same retained source application/global/provider
+ * and actual BootRuntime storage; no fabricated Story/Stage callbacks. */
+bool marvel_stage01_product_application_construct_original(MarvelStage01ProductApplicationOwner*,MarvelProductGlobalServices*,MarvelStage01NativeBootRuntime*,const MarvelStage01ProductApplicationSourceOps*,uint64_t*);
+/* Actual normal Logo/Video/Main boot can prepare before later Story/Stage
+ * source providers are ready. The actual same Main remains under the native
+ * boot context owner until explicit genuine postboot binding. */
+bool marvel_stage01_product_application_prepare_native_boot(MarvelStage01ProductApplicationOwner*,
+    const MarvelStage01NativeBootRuntimeOps*,const MarvelStage01NativeBootRuntimeConfig*);
+bool marvel_stage01_product_application_bind_postboot_context(MarvelStage01ProductApplicationOwner*,MarvelNYNativeContextOwner*,MarvelNYStoryStartup*,
+    MarvelNYStoryOps*,MarvelNYStoryBuffers*,MarvelSourceStoryFrontend*,MarvelStage01ProductStageContextOwner*,MarvelStage01ProductStageFrame*);
+bool marvel_stage01_product_application_prepare_after_constructor(MarvelStage01ProductApplicationOwner*,
+    const MarvelStage01NativeBootRuntimeOps*,const MarvelStage01NativeBootRuntimeConfig*,MarvelNYNativeContextOwner*,MarvelNYStoryStartup*,
+    MarvelNYStoryOps*,MarvelNYStoryBuffers*,MarvelSourceStoryFrontend*,MarvelStage01ProductStageContextOwner*,MarvelStage01ProductStageFrame*);
+/* Complete ordinary source path composes same two stages exactly once. */
 bool marvel_stage01_product_application_prepare(MarvelStage01ProductApplicationOwner*,MarvelProductGlobalServices*,MarvelStage01NativeBootRuntime*,
     const MarvelStage01NativeBootRuntimeOps*,const MarvelStage01NativeBootRuntimeConfig*,MarvelNYNativeContextOwner*,MarvelNYStoryStartup*,
     MarvelNYStoryOps*,MarvelNYStoryBuffers*,MarvelSourceStoryFrontend*,MarvelStage01ProductStageContextOwner*,MarvelStage01ProductStageFrame*,

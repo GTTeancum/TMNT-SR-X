@@ -1,8 +1,9 @@
 #include "marvel_stage01_original_frame_owner.h"
+#include "marvel_stage01_product_scene_info.h"
 #include <math.h>
 static bool fail(MarvelStage01OriginalFrameOwner*o)
 { if(o){o->failed=true;if(o->source&&o->source->fault)o->source->fault(o->source->ctx);}return false; }
-static bool live(const MarvelStage01OriginalFrameOwner*o,Scene*s)
+static bool live(const MarvelStage01OriginalFrameOwner*o,const Scene*s)
 {
     return o&&o->configured&&!o->failed&&o->room&&o->room->phase==MARVEL_STAGE01_ROOM_PUBLISHED&&
         o->room->scene==s&&s&&s->started&&s->nativeMembership==&o->room->membership&&!o->room->membership.fault&&
@@ -14,8 +15,20 @@ static bool actual(MarvelStage01OriginalFrameOwner*o,Scene*s,SceneObject*m,uint6
     return live(o,s)&&m&&incarnation&&sceneNativeMembershipRead(&o->room->membership,s,m,&now)&&now==incarnation&&
         o->source->owns_member(o->source->ctx,s,m,incarnation);
 }
+bool marvel_stage01_original_frame_phase_current(const MarvelStage01OriginalFrameOwner*o,const Scene*s,MarvelStage01FrameVisit v)
+{return live(o,s)&&o->source_phase_in_progress&&o->active_source_phase==v&&
+   s->nativeMembership&&s->nativeMembership->inOriginalFrame&&s->nativeMembership->originalFrameOps==&o->native;}
 static bool phase(MarvelStage01OriginalFrameOwner*o,Scene*s,MarvelStage01FrameVisit v,float dt)
-{ return (live(o,s)&&o->source->visit_source(o->source->ctx,s,v,dt)&&live(o,s))||fail(o); }
+{
+    if(!live(o,s)||o->source_phase_in_progress)return fail(o);
+    o->source_phase_in_progress=true;o->active_source_phase=v;
+    bool ok=v==MARVEL_FRAME_SCENE_INFO_POSTTICK?
+       (o->scene_info&&marvel_stage01_original_frame_phase_current(o,s,v)&&
+        marvel_stage01_product_scene_info_posttick(o->scene_info,o->frames_completed+1,dt)):
+       o->source->visit_source(o->source->ctx,s,v,dt);
+    o->source_phase_in_progress=false;
+    return (ok&&live(o,s))||fail(o);
+}
 static bool visit_actor(MarvelStage01OriginalFrameOwner*o,Scene*s,SceneObject*m,uint64_t incarnation,
     MarvelStage01ActorFrameVisit v,float dt)
 {
@@ -146,3 +159,6 @@ bool marvel_stage01_original_frame_owner_prepare(MarvelStage01OriginalFrameOwner
     o->native=(SceneOriginalFrameOps){.ctx=o,.tick_original_scene=tick,.post_tick_original_playfield=post};
     o->configured=true;return true;
 }
+
+bool marvel_stage01_original_frame_bind_scene_info(MarvelStage01OriginalFrameOwner*o,MarvelStage01ProductSceneInfoOwner*s)
+{return o&&o->configured&&!o->failed&&!o->scene_info&&s&&!o->in_frame&&!o->frames_completed&&(o->scene_info=s)!=NULL;}

@@ -1,0 +1,125 @@
+#include "marvel_original_product_audio_app_root.h"
+#include <string.h>
+static const char original_game_sound_class[]="Paris.Game.System.Audio.GameSoundEventInstance";
+enum { ORIGINAL_GAME_SOUND_TYPE_DEF=0x02000081u, ORIGINAL_GAME_CONTEXT_INIT_METHOD=0x0600008fu };
+static bool fail(MarvelOriginalProductAudioAppRoot*r){if(r)r->failed=true;return false;}
+static bool live(const MarvelOriginalProductAudioAppRoot*r){
+    if(!r||!r->prepared||r->failed||!r->app||!r->app->prepared||!r->app->constructor_complete||
+       r->app->failed||!r->app->source||!r->provider||!r->provider->prepared||r->provider->failed||
+       !r->app->globals||!r->app->globals->constructed||r->app->globals->failed||
+       r->provider!=r->app->source->actual_global_provider||r->provider->globals!=r->app->globals||
+       r->audio_app!=r->app->source->actual_audio_app||r->audio!=r->app->source->actual_product_audio||
+       r->provider->audio!=r->audio||r->messages!=r->app->source->actual_message_system||
+       !r->messages||!r->messages->constructed||r->messages->failed||r->messages->saves9!=2||
+       r->messages->identity!=r->messages_identity||r->messages->globals!=r->app->globals||
+       r->messages->generation!=r->generation||r->app->generation!=r->generation||
+       !r->paris||!r->app->source->owns_actual_application(r->app->source->ctx,r->generation))return false;
+    return true;
+}
+static bool bound(const MarvelOriginalProductAudioAppRoot*r){
+    return live(r)&&r->audio_app->prepared&&!r->audio_app->failed&&r->audio_app->app==r->app&&
+        r->audio_app->audio==r->audio&&r->audio_app->paris==r->paris&&
+        r->audio->prepared&&!r->audio->failed&&r->audio->globals==r->app->globals&&
+        r->audio->boot==r->app->boot&&r->messages->boot==r->app->boot&&r->messages->audio==r->audio_app&&
+        r->app->boot&&r->app->boot->prepared;
+}
+static bool class_assignment(void*u,const MarvelProductGlobalServices*g,uint64_t class_id){
+    MarvelOriginalProductAudioAppRoot*r=u;
+    /* Actual original GameContextManager.Init #143 IL 0x11 ldtoken TypeDef
+     * 0x81 -> typeof(GameSoundEventInstance), set SoundEventType immediately
+     * before base ContextManager.Init. The native actual class factory is
+     * the same ProductAudio game_ops that initializes each actual source
+     * event instance in the source worker. New identity already issued by
+     * the actual native owner but not yet published by it. */
+    if(!bound(r)||r->class_assigned||r->class_identity||r->actual_game_sound_factory||
+       g!=r->app->globals||!r->provider->source_bound||
+       !marvel_product_global_services_step_current(g,MARVEL_GLOBAL_CONTEXT_MANAGER_INIT)||
+       g->context_audio_class||g->context_targets||g->context_tail||!class_id||
+       r->audio->event_class_identity!=class_id||!r->audio->identity||r->audio->identity==class_id||
+       r->audio->activated||r->audio->source_class_selected||
+       r->audio->game_ops.ctx!=r->audio||!r->audio->game_ops.owns_actual_source_class||
+       !r->audio->game_ops.find_actual_player_character||!r->audio->game_ops.find_actual_loc||
+       r->audio->manager.created||r->audio->manager.game_instances)return false;
+    r->source_class=original_game_sound_class;
+    r->source_class_type_def=ORIGINAL_GAME_SOUND_TYPE_DEF;
+    r->source_context_init_method=ORIGINAL_GAME_CONTEXT_INIT_METHOD;
+    r->actual_game_sound_factory=&r->audio->game_ops;
+    r->class_identity=class_id;r->first_source_manager=r->audio->identity;
+    r->class_assigned=true;return true;
+}
+static bool selected(const MarvelOriginalProductAudioAppRoot*r){
+    return bound(r)&&r->class_assigned&&r->source_class==original_game_sound_class&&
+        r->source_class_type_def==ORIGINAL_GAME_SOUND_TYPE_DEF&&r->source_context_init_method==ORIGINAL_GAME_CONTEXT_INIT_METHOD&&
+        r->actual_game_sound_factory==&r->audio->game_ops&&r->audio->identity==r->first_source_manager&&
+        r->class_identity==r->audio->event_class_identity&&r->app->globals->context_audio_class==r->class_identity&&
+        marvel_original_product_audio_app_owns_class(r->audio_app,r->class_identity);
+}
+static bool source_audio_message(void*u,const MarvelOriginalAudioSourceMessage*m){
+    MarvelOriginalProductAudioAppRoot*r=u;
+    return selected(r)&&marvel_original_product_messages_audio(r->messages,m);
+}
+bool marvel_original_product_audio_app_root_prepare(MarvelOriginalProductAudioAppRoot*r,MarvelStage01ProductApplicationOwner*app,
+    MarvelProductParisTick*paris,const MarvelStage01NativeBootRuntimeConfig*in,MarvelStage01NativeBootRuntimeConfig*out){
+    if(!r||r->prepared||r->failed||!app||!app->prepared||!app->constructor_complete||app->boot_prepared||
+       !app->source||!app->globals||!app->globals->constructed||app->globals->step_live||
+       !app->source->actual_audio_app||app->source->actual_audio_app->prepared||
+       !app->source->actual_product_audio||app->source->actual_product_audio->prepared||
+       !app->source->actual_message_system||!app->source->actual_message_system->constructed||
+       app->source->actual_message_system->audio||app->source->actual_message_system->boot||
+       !app->source->actual_global_provider||!app->source->actual_global_provider->ctor_bound||
+       app->source->actual_global_provider->source_bound||!app->source->actual_main_flow||
+       !paris||!in||!out||!app->boot||app->boot->prepared)return false;
+    *r=(MarvelOriginalProductAudioAppRoot){.app=app,.provider=app->source->actual_global_provider,
+        .audio_app=app->source->actual_audio_app,.audio=app->source->actual_product_audio,
+        .messages=app->source->actual_message_system,.paris=paris,.generation=app->generation,
+        .messages_identity=app->source->actual_message_system->identity,.prepared=true};
+    if(!live(r)||!marvel_original_product_audio_current_config(&r->config))return fail(r);
+    MarvelOriginalProductAudioAppOps source={.ctx=r,.owns_actual_event_class=class_assignment,
+        .send_actual_global_audio_message=source_audio_message};
+    /* No artificial later cinematic/parameter/replacement playback. Actual
+     * source app fails closed on any unsupported reached source request.
+     * Logo SFX, independent video PCM, first MainMenu music and source
+     * scalar native service have their direct genuine production owners. */
+    if(!marvel_original_product_audio_app_prepare(r->audio_app,app,paris,r->audio,&r->config,source,in,out)||
+       out->audio!=&r->audio->frontend||out->audio_init!=&r->audio->manager||out->logo_order!=&r->audio->logo_order)return fail(r);
+    return live(r);
+}
+bool marvel_original_product_audio_app_root_worker_init(void*u,uint64_t*out){
+    MarvelOriginalProductAudioAppRoot*r=u;return selected(r)&&marvel_original_product_audio_app_worker_init(r->audio_app,out);
+}
+bool marvel_original_product_audio_app_root_worker_owns(void*u,uint64_t id){
+    MarvelOriginalProductAudioAppRoot*r=u;return selected(r)&&marvel_original_product_audio_app_worker_owns(r->audio_app,id);
+}
+bool marvel_original_product_audio_app_root_menu_music(void*u,const char*k){
+    MarvelOriginalProductAudioAppRoot*r=u;return selected(r)&&marvel_original_product_audio_app_menu_music(r->audio_app,k);
+}
+bool marvel_original_product_audio_app_root_menu_sound(void*u,const char*k){
+    MarvelOriginalProductAudioAppRoot*r=u;return selected(r)&&marvel_original_product_audio_app_menu_sound(r->audio_app,k);
+}
+bool marvel_original_product_audio_app_root_fade_music(void*u,float d){
+    MarvelOriginalProductAudioAppRoot*r=u;return selected(r)&&marvel_original_product_audio_app_boot_stop_music(r->audio_app,d);
+}
+bool marvel_original_product_audio_app_root_outer_tick(void*u,uint64_t v,float d,bool active,bool frame){
+    MarvelOriginalProductAudioAppRoot*r=u;return selected(r)&&marvel_original_product_audio_app_outer_tick(r->audio_app,v,d,active,frame);
+}
+bool marvel_original_product_audio_app_root_derived_tick(void*u,uint64_t v,float d,const MarvelProductMultiDashOwner*dash){
+    MarvelOriginalProductAudioAppRoot*r=u;return selected(r)&&marvel_original_product_audio_app_derived_tick(r->audio_app,v,d,dash);
+}
+bool marvel_original_product_audio_app_root_language0(void*u){
+    MarvelOriginalProductAudioAppRoot*r=u;return bound(r)&&marvel_original_product_messages_language_changed0(r->messages);
+}
+bool marvel_original_product_audio_app_root_boot_done14(void*u){
+    MarvelOriginalProductAudioAppRoot*r=u;return selected(r)&&marvel_original_product_messages_boot_done14(r->messages);
+}
+bool marvel_original_product_audio_app_root_saving_hud0(void*u,const MarvelProductBootOverlays*b,const MarvelBootOverlayTree*t){
+    MarvelOriginalProductAudioAppRoot*r=u;return bound(r)&&b==r->provider->overlays&&marvel_original_product_messages_saving_hud0(r->messages,b,t);
+}
+bool marvel_original_product_audio_app_root_owns_saving_hud0(void*u,const MarvelProductBootOverlays*b,const MarvelBootOverlayTree*t){
+    MarvelOriginalProductAudioAppRoot*r=u;return bound(r)&&b==r->provider->overlays&&marvel_original_product_messages_owns_saving_hud0(r->messages,b,t);
+}
+bool marvel_original_product_audio_app_root_player_2_1(void*u,const MarvelProductPlayerSaveRegistry*s,const MarvelSourcePlayerManager*p,uint64_t id){
+    MarvelOriginalProductAudioAppRoot*r=u;return bound(r)&&s==r->provider->saves&&marvel_original_product_messages_player_2_1(r->messages,s,p,id);
+}
+bool marvel_original_product_audio_app_root_owns_player_2_1(void*u,const MarvelProductPlayerSaveRegistry*s,const MarvelSourcePlayerManager*p,uint64_t id){
+    MarvelOriginalProductAudioAppRoot*r=u;return bound(r)&&s==r->provider->saves&&marvel_original_product_messages_owns_player_2_1(r->messages,s,p,id);
+}

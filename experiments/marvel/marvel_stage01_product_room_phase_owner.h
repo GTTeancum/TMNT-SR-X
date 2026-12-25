@@ -4,6 +4,7 @@
 #include "marvel_stage01_source_registry.h"
 #include "marvel_stage01_original_room_lifecycle.h"
 #include "marvel_stage01_repeat_reset_registry.h"
+#include "marvel_stage01_product_scene_info.h"
 /* Distinct genuine selected Story room source phase owner. The actual
  * original class proof diagnostic cannot be passed to this owner. */
 typedef struct MarvelStage01ProductCollisionSession MarvelStage01ProductCollisionSession;
@@ -22,10 +23,17 @@ typedef struct MarvelStage01ProductRoomPhaseHooks {
     bool (*reset_source_active_fields)(void*,MarvelStage01RoomOwner*);
     /* Original DamageDisplay.Reset directly before CollisionManager.Reset. */
     bool (*reset_original_damage_display)(void*,MarvelStage01RoomOwner*);
+    /* Source Init callvirt Context.Reset reached; qualify this call, do
+       not separately invoke base Reset (whole source Reset follows). */
+    bool (*owns_original_first_virtual_reset)(void*,const MarvelStage01RoomOwner*);
     bool (*verify_original_damage_display)(void*,const MarvelStage01RoomOwner*);
     /* All remaining real source phase operations are separately owned
      * (Context, HUD, collision, renderer, pool, actual PlayerManager,
-     * source selected participants, SceneInfo, SpawnPlayers, camera).
+     * source selected participants, SpawnPlayers, camera). For
+     * INIT_CAMERAS_AND_SCENE_INFO execute only actual Init prefix
+     * (_initialized=true + UpdateCameras). For RESET_SCENE_INFO_AND_GAME_INFO
+     * execute only actual GameInfo.SceneReset tail; direct SceneInfo owner
+     * performs the precise nullable virtual source operation. 
      * Never authorizes a source no-op merely from absent stock method. */
     bool (*visit_actual_remaining)(void*,MarvelStage01RoomOwner*,MarvelStage01RoomSourcePhase);
     bool (*verify_actual_remaining)(void*,const MarvelStage01RoomOwner*,MarvelStage01RoomSourcePhase);
@@ -38,6 +46,7 @@ typedef struct MarvelStage01ProductRoomPhaseOwner {
     MarvelStage01SourceRegistry *registry;
     const MarvelStage01ProductRoomPhaseHooks *hooks;
     MarvelStage01ProductCollisionSession *collision;
+    MarvelStage01ProductSceneInfoOwner *scene_info;
     MarvelStage01SelectionVisit selection;
     uint64_t room_generation,init_registry_generation,reset_registry_generation;
     size_t phase_count,first_phase_count,reset_visits;

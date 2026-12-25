@@ -1,0 +1,71 @@
+--- a/experiments/marvel/marvel_product_menu_context.h
++++ b/experiments/marvel/marvel_product_menu_context.h
+@@ -38,6 +38,10 @@
+  /* Actual source virtual subtype Reset after children, actual resources. */
+  bool (*reset_control_subtype)(void*,struct MarvelProductMenuContext*,MarvelNativeMenuControl*);
+  bool (*source_regain_focus_reset_menu_actions)(void*,struct MarvelProductMenuContext*);
++ /* Actual synchronous original Message0 occurrence. Only ButtonControl
++  * and DialogControl override source OnLanguageChanged. */
++ bool (*owns_actual_language_notice)(void*,const struct MarvelProductMenuContext*);
++ bool (*source_language_control)(void*,struct MarvelProductMenuContext*,MarvelNativeMenuControl*,bool dialog);
+ } MarvelProductMenuContextOps;
+ typedef struct MarvelProductMenuContext {
+  const MarvelProductMenuContextOps *ops;
+@@ -49,7 +53,7 @@
+  MarvelProductButtonDisplay button;
+  MarvelProductMenuControlState controls[MARVEL_NATIVE_MENU_NODES];
+  uint64_t states[13];
+- unsigned state_count,state,reset_visits;
++ unsigned state_count,state,reset_visits,language_notices,language_controls;
+  bool prepared,failed,prefix,initialized,disable_input,regained_focus,constructor_live,visible;
+ } MarvelProductMenuContext;
+ bool marvel_product_menu_context_construct(MarvelProductMenuContext*,const MarvelProductMenuContextOps*,MarvelProductGlobalServices*,MarvelProductMenuContextKind,uint64_t,MarvelNativeMenuTree*,const MarvelNativeMenuArtOps*);
+@@ -60,6 +64,7 @@
+ bool marvel_product_menu_context_reset(MarvelProductMenuContext*);
+ bool marvel_product_menu_context_regain_focus(MarvelProductMenuContext*);
+ bool marvel_product_menu_context_owns(const MarvelProductMenuContext*,bool reset);
++bool marvel_product_menu_context_language_changed(MarvelProductMenuContext*);
+ bool marvel_product_menu_context_set_visible(MarvelProductMenuContext*,MarvelNativeMenuControl*,bool);
+ bool marvel_product_menu_context_set_controller(MarvelProductMenuContext*,uint64_t);
+ bool marvel_product_menu_context_set_focus(MarvelProductMenuContext*,uint64_t);
+--- a/experiments/marvel/marvel_product_menu_context.c
++++ b/experiments/marvel/marvel_product_menu_context.c
+@@ -1,6 +1,7 @@
+ #include "marvel_product_menu_context.h"
+ #include <math.h>
+ #include <string.h>
++#include <limits.h>
+ static const char*const main_states[]={"StateFadeToSection","StateTitleScreen","StateWaitForSaveToValidateEULA","StateMainMenu","StateStorySelect","StateExtras","StateOptions","StateButtonConfig","StateWaitForPopup","StateSlideRightPanel"};
+ static const char*const dash_states[]={"StateHidden","StateShow","StateMain","StateSelectMode","StateOnline","StateJoinGame","StateJoining","StateCreating","StateInvite","StateLobbyCodeInput","StateInviteNotificationList","StateHide","StateGameShareMode"};
+ static const char*const dlc_states[]={"StateIdle","StateMissingDLC","StateInstalling"};
+@@ -109,6 +110,30 @@
+  (reset&&!m->controls[i].resets))return false;
+  return true;
+ }
++static bool language_node(MarvelProductMenuContext*m,size_t i){
++ MarvelNativeMenuControl*n=m->tree->node+i;
++ if(!m->art->owns_control(m->art->ctx,n)||!n->live)return false;
++ /* Original GameMenu.RecursiveObjectList SelectMany roots. Actual
++  * GameObject2d.RecursiveChildren = children.SelectMany(...).Concat(self),
++  * therefore forward child-first DFS, not typed preorder. */
++ for(size_t j=i+1;j<m->tree->count;++j)if(m->tree->node[j].parent==n->id&&!language_node(m,j))return false;
++ bool button=marvel_cooked_string_equals(n->source->base.reader_name,"ParisSerializer.ButtonControlReadWriter");
++ bool dialog=marvel_cooked_string_equals(n->source->base.reader_name,"ParisSerializer.DialogControlReadWriter");
++ if((button||dialog)&&(!m->ops->source_language_control||!m->ops->source_language_control(m->ops->ctx,m,n,dialog)))return false;
++ ++m->language_controls;return true;
++}
++bool marvel_product_menu_context_language_changed(MarvelProductMenuContext*m){
++ if(!live(m)||!m->initialized||!m->ops->owns_actual_language_notice||!m->ops->owns_actual_language_notice(m->ops->ctx,m))return fail(m);
++ /* Original MenuContext.ProcessMessage(0): GameMenu nullable -> exact
++  * virtual language visits, then nullable ButtonDisplay.RefreshLayout. */
++ if(m->tree){
++    if(!m->tree->source_initialized)return fail(m);
++    unsigned prior=m->language_controls;
++    for(size_t i=0;i<m->tree->count;++i)if(!m->tree->node[i].parent&&!language_node(m,i))return fail(m);
++    if(m->language_controls-prior!=m->tree->count)return fail(m);
++ }
++ if(!layout(m)||m->language_notices==UINT_MAX)return fail(m);++m->language_notices;return true;
++}
+ bool marvel_product_menu_context_set_visible(MarvelProductMenuContext*m,MarvelNativeMenuControl*n,bool b){
+  if(!live(m)||!m->initialized||!m->tree||!n||n->ordinal>=m->tree->count||n!=m->tree->node+n->ordinal||!m->art->owns_control(m->art->ctx,n))return false;
+  n->visible=b;m->controls[n->ordinal].visible=b;return true;

@@ -36,10 +36,9 @@ static bool worker_flags(const MarvelProductHeroPreloadSession*s,MarvelProductEn
  /* The actual global CharacterManager metadata pass can precede original
   * AttackList.Load; retain authentic worker/global/current frontend source
   * flags, never create a fictitious CommonRuntime or null Context. */
- return s->catalog_only&&!s->body_owners_ready&&h&&h->owns_precontext_worker&&h->owns_precontext_worker(h->ctx)&&
-    h->owns_precontext_globals&&h->owns_precontext_globals(h->ctx,s->data->engine_source,s->data->game_source,s->data->generation)&&
-    h->read_engine_flags&&h->read_engine_flags(h->ctx,f)&&(!f->context||(h->owns_precontext_frontend&&h->owns_precontext_frontend(h->ctx,f->context)))&&
-    !f->editor&&!f->network_connected&&gContextLoading==f->loading;
+ return s->catalog_only&&!s->body_owners_ready&&h&&h->owns_precontext_globals&&
+    h->owns_precontext_globals(h->ctx,s->data->engine_source,s->data->game_source,s->data->generation)&&
+    marvel_stage01_product_common_read_precontext_hook_flags(h,f);
 }
 static bool worker(const MarvelProductHeroPreloadSession*s)
 {
@@ -198,11 +197,14 @@ static bool read_template(void*u,const MarvelStage01CharacterInfo*c,uint64_t*id,
 {
  MarvelProductHeroPreloadSession*s=u;size_t i=ordinal(s,c);if(!worker(s)||!s->content_scope||i>=15||!id||!raw||!owns_character(s,c)||s->templates[i].ready)return false;
  mark(s,30,i);MarvelNativeHeroTemplateRecord*t=s->templates+i;
- if(!template_path(c->actor_template,t->source_path)||!read_global(s,bytes(t->source_path),65536,&t->raw)||!s->data->ops->resolve_template_identity||
-    !s->data->ops->resolve_template_identity(s->data->ops->ctx,c->character_info,c->actor_template,false,&t->template_id)||!t->template_id)return false;
- t->character=c;t->ready=true;
- for(size_t j=0;j<15;j++)if(j!=i&&s->templates[j].ready&&s->templates[j].template_id==t->template_id)return false;
- if(!ready_body_resources(s,c,t->template_id,t->raw))return false;*id=t->template_id;*raw=t->raw;return true;
+ bool lock=s->catalog_only;
+ if(lock&&!marvel_original_global_pool_runtime_begin(s->global))return false;
+ bool ok=template_path(c->actor_template,t->source_path)&&read_global(s,bytes(t->source_path),65536,&t->raw)&&s->data->ops->resolve_template_identity&&
+    s->data->ops->resolve_template_identity(s->data->ops->ctx,c->character_info,c->actor_template,false,&t->template_id)&&t->template_id;
+ if(ok){for(size_t j=0;j<15;j++)if(j!=i&&s->templates[j].ready&&s->templates[j].template_id==t->template_id)ok=false;}
+ if(ok){t->character=c;t->ready=true;ok=ready_body_resources(s,c,t->template_id,t->raw);}
+ if(lock&&!marvel_original_global_pool_runtime_end(s->global))ok=false;
+ if(!ok)return false;*id=t->template_id;*raw=t->raw;return true;
 }
 static bool owns_body_input(void*u,const MarvelStage01BodyInput*d)
 {MarvelProductHeroPreloadSession*s=u;return d&&d->decoded&&owns_template(s,d->source.character_info,d->source.template_id,d->source.actor_template_key,d->source.payload,d->source.content_owner)&&marvel_native_hero_class_spec(d);}
@@ -226,6 +228,11 @@ static bool rocket_add(void*u,MarvelStage01DetachedBody*b,MarvelCookedBytes k,in
 static bool rocket_owns(void*u,MarvelStage01DetachedBody*b,MarvelCookedBytes k,int32_t n,bool p){MarvelProductHeroPreloadSession*s=u;return marvel_native_hero_rocket_bridge_owns(&s->rocket_bridge,b,k,n,p);}
 static bool rocket_admitted(void*u,const MarvelLooseParticlePoolOwner*p,const MarvelParticleFXNative*b,const Scene*scene){MarvelProductHeroPreloadSession*s=u;return live(s)&&!s->common->pre_context&&s->ops->owns_admitted_rocket&&s->ops->owns_admitted_rocket(s->ops->ctx,p,b,scene);}
 static void body_fault(void*u,MarvelStage01DetachedBody*b,const char*why){(void)b;(void)fail(u,why);}
+static bool next_serial(void*u,uint64_t*out)
+{
+ MarvelProductHeroPreloadSession*s=u;
+ return live(s)&&s->catalog_only&&s->ops->next_identity&&s->ops->next_identity(s->ops->ctx,out);
+}
 static bool prepare_body_owners(MarvelProductHeroPreloadSession*);
 static bool prepare_bridge(MarvelProductHeroPreloadSession*);
 static bool add_hero(void*u,const MarvelProductCharacterRow*r,int32_t n,bool p)
@@ -237,7 +244,10 @@ static bool add_hero(void*u,const MarvelProductCharacterRow*r,int32_t n,bool p)
    * actual PreloadActors.AddPool. Only now require Body/Attack/GrabMenu. */
   if(s->setup.initialized!=15||s->setup.pools||s->setup.complete||r!=s->setup.rows||n!=4||!p||
      !s->ops->prepare_reached_common||!s->ops->prepare_reached_common(s->ops->ctx,s->common)||
-     s->common->hooks!=s->ops->worker_common_hooks||!prepare_body_owners(s)||!prepare_bridge(s))return fail(s,"actual reached first original PreloadActors.AddPool");
+     s->common->hooks!=s->ops->worker_common_hooks||!marvel_original_global_pool_runtime_begin(s->global))return fail(s,"actual reached first original PreloadActors.AddPool");
+  bool prepared=prepare_body_owners(s)&&prepare_bridge(s);
+  if(!marvel_original_global_pool_runtime_end(s->global))prepared=false;
+  if(!prepared)return fail(s,"actual reached first original body metadata owners");
  }
  mark(s,31,s->bridge.completed);return marvel_product_character_pool_bridge_add(&s->bridge,r,n,p);
 }
@@ -254,7 +264,7 @@ static bool prepare_rocket(MarvelProductHeroPreloadSession*s)
  MarvelRocketParticleInput in[2]={0};
  for(size_t i=0;i<2;i++){char path[192];in[i].actor_key=bytes(actors[i]);in[i].project_key=bytes(projects[i]);
    if(!template_path(in[i].actor_key,path)||!read_global(s,bytes(path),4096,&in[i].actor)||!read_global(s,in[i].project_key,4096,&in[i].project))return false;}
- s->rocket_guid=(MarvelSourceNewGuidOwner){s->data->generation,s->serial,s,rocket_guid_exists};
+ s->rocket_guid=(MarvelSourceNewGuidOwner){s->data->generation,s->serial,s,rocket_guid_exists,s->catalog_only?next_serial:NULL};
  if(!marvel_rocket_particle_owner_prepare(&s->rocket,s->global,&s->rocket_guid,s->serial,s->frontend->master,in,s,rocket_asset,owns_body_input,rocket_reached,rocket_admitted))return false;
  s->rocket_bridge=(MarvelNativeHeroRocketBridge){&s->runtime,&s->rocket,s->global};
  return s->ops->attach_actual_rocket_owner&&s->ops->attach_actual_rocket_owner(s->ops->ctx,s->global,&s->rocket);
@@ -279,7 +289,7 @@ static bool prepare_body_owners(MarvelProductHeroPreloadSession*s)
  mark(s,3,0);
  if(ok){s->body_rows=calloc(cap,sizeof *s->body_rows);s->runtime_rows=calloc(cap,sizeof *s->runtime_rows);s->pool_rows=calloc(cap,sizeof *s->pool_rows);
    ok=s->body_rows&&s->runtime_rows&&s->pool_rows;}
- if(ok){s->bodies=(MarvelStage01NativeBodyOwner){.allocations=s->body_rows,.capacity=cap,.allocation_serial=serial,.diagnostic_progress=progress?progress+2:NULL};
+ if(ok){s->bodies=(MarvelStage01NativeBodyOwner){.allocations=s->body_rows,.capacity=cap,.allocation_serial=serial,.diagnostic_progress=progress?progress+2:NULL,.serial_ctx=s,.next_allocation_serial=catalog_only?next_serial:NULL};
    s->runtime_hooks=(MarvelSourceHeroRuntimeHooks){.ctx=s,.read_pool_count=pool_count,.read_precontext_difficulty=difficulty,.guid_exists_elsewhere=guid_peer,.fault=body_fault,
        .exact_subclass={.ctx=s,.add_original_rocket_pool=rocket_add,.owns_original_rocket_pool=rocket_owns,.read_original_renderer_size=renderer_size}};
    ok=(catalog_only?marvel_source_hero_runtime_prepare_catalog(&s->runtime,c,&s->bodies,&d->catalog,s,owns_catalog,&s->runtime_hooks,s->runtime_rows,cap,serial):
@@ -304,7 +314,8 @@ static bool prepare_session(MarvelProductHeroPreloadSession*s,const MarvelProduc
     (!catalog_only&&(!d->players_ready||d->players.count||d->players.last_join))||
     c->class_only||c->room||c->active||
     (!catalog_only&&(!c->pre_context||c->common.capacity<cap))||
-    (catalog_only&&(!o->worker_common_hooks||!o->prepare_reached_common))||
+    (catalog_only&&(!o->worker_common_hooks||!o->worker_common_hooks->read_precontext_engine_flags||
+        !o->worker_common_hooks->read_collision_invalidation||!o->worker_common_hooks->set_collision_invalidation||!o->prepare_reached_common||!o->next_identity))||
     !o->owns_actual_character_worker||!o->read_original_difficulty||!o->read_actual_renderer_size||!o->guid_exists_other_global||!o->attach_actual_rocket_owner||!o->fault)return false;
  volatile uint32_t*progress=s->progress;
  /* Actual worker stack must not hold a 27KB whole session compound

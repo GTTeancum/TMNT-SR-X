@@ -1,0 +1,86 @@
+--- a/experiments/marvel/marvel_original_localization.c
++++ b/experiments/marvel/marvel_original_localization.c
+@@ -67,16 +67,25 @@
+  return true;
+ }
+ bool marvel_original_loc_select(MarvelOriginalLocOwner*o,int index,const MarvelOriginalLocRuntimeOps*ops){
+- if(index<0||index>=MARVEL_ORIGINAL_LANGUAGE_COUNT||!owns(o,ops)||!ops->set_japanese||!ops->send_language_changed)return false;
++ if(index<0||index>=MARVEL_ORIGINAL_LANGUAGE_COUNT||!owns(o,ops)||!ops->set_japanese||!ops->send_language_changed||
++    o->selecting||o->notifying||o->selection_serial==UINT64_MAX)return false;
+  if(o->initialized&&o->selected==index)return true;
+- o->selected=index;
+- if(!ops->set_japanese(ops->ctx,index==2)||!ops->send_language_changed(ops->ctx)){
+-  o->initialized=false;return false;
+- }
++ /* Original CurrentLanguage setter #11549 publishes selected value,
++  * writes InputManager Japanese mode, THEN sends Message0. Localized
++  * text acquired by actual listeners must see selected source table. */
++ o->selected=index;o->selecting=true;o->initialized=false;++o->selection_serial;
++ if(!ops->set_japanese(ops->ctx,index==2)){o->selecting=false;return false;}
++ o->notifying=true;bool ok=ops->send_language_changed(ops->ctx);
++ o->notifying=false;o->selecting=false;if(!ok)return false;
+  o->initialized=true;return true;
+ }
+ bool marvel_original_loc_live(const MarvelOriginalLocOwner*o,const MarvelOriginalLocRuntimeOps*ops){
+- return o&&o->initialized&&o->selected>=0&&o->selected<MARVEL_ORIGINAL_LANGUAGE_COUNT&&owns(o,ops);
++ return o&&o->initialized&&!o->selecting&&!o->notifying&&o->selected>=0&&o->selected<MARVEL_ORIGINAL_LANGUAGE_COUNT&&owns(o,ops);
++}
++bool marvel_original_loc_notification_current(const MarvelOriginalLocOwner*o,const MarvelOriginalLocRuntimeOps*ops,int*index,uint64_t*serial){
++ if(!o||!index||!serial||!o->selecting||!o->notifying||o->initialized||o->selected<0||
++    o->selected>=MARVEL_ORIGINAL_LANGUAGE_COUNT||!o->selection_serial||!owns(o,ops))return false;
++ *index=o->selected;*serial=o->selection_serial;return true;
+ }
+ int marvel_original_loc_index(const MarvelOriginalLocOwner*o,MarvelCookedBytes id){
+  if(!o||!o->loaded||!id.size||!id.data)return -1;
+@@ -84,7 +93,8 @@
+  return -1;
+ }
+ bool marvel_original_loc_read(const MarvelOriginalLocOwner*o,const MarvelOriginalLocRuntimeOps*ops,MarvelCookedBytes id,char*missing,size_t cap,MarvelCookedBytes*out){
+- if(!out||!marvel_original_loc_live(o,ops)||(!id.data&&id.size))return false;
++ int selected=-1;uint64_t serial=0;
++ if(!out||(!marvel_original_loc_live(o,ops)&&!marvel_original_loc_notification_current(o,ops,&selected,&serial))||(!id.data&&id.size))return false;
+  /* LocID.GetString empty explicitly returns empty; found indexes use the
+   * actual selected table. Original missing ID includes source literal prefix. */
+  if(!id.size){*out=(MarvelCookedBytes){NULL,0};return true;}
+--- a/experiments/marvel/marvel_original_localization.h
++++ b/experiments/marvel/marvel_original_localization.h
+@@ -14,7 +14,8 @@
+  uint64_t generation;
+  size_t loaded;
+  int selected;
+- bool initialized;
++ uint64_t selection_serial;
++ bool initialized,selecting,notifying;
+ } MarvelOriginalLocOwner;
+ typedef struct MarvelOriginalLocLanguageInfo {const char *id,*name,*locale,*source_key;} MarvelOriginalLocLanguageInfo;
+ extern const MarvelOriginalLocLanguageInfo marvel_original_loc_languages[MARVEL_ORIGINAL_LANGUAGE_COUNT];
+@@ -36,6 +37,9 @@
+  * Japanese mode and emits MessageSystem language-change. */
+ bool marvel_original_loc_select(MarvelOriginalLocOwner*,int actual_index,const MarvelOriginalLocRuntimeOps*);
+ bool marvel_original_loc_live(const MarvelOriginalLocOwner*,const MarvelOriginalLocRuntimeOps*);
++/* Exact selected source table is already readable during synchronous
++ * Message0, even though source Init/selection completion is not. */
++bool marvel_original_loc_notification_current(const MarvelOriginalLocOwner*,const MarvelOriginalLocRuntimeOps*,int*,uint64_t*);
+ int marvel_original_loc_index(const MarvelOriginalLocOwner*,MarvelCookedBytes id);
+ bool marvel_original_loc_read(const MarvelOriginalLocOwner*,const MarvelOriginalLocRuntimeOps*,MarvelCookedBytes id,
+  char *missing_storage,size_t missing_capacity,MarvelCookedBytes*out);
+--- a/experiments/marvel/marvel_product_frontend_content_owner.c
++++ b/experiments/marvel/marvel_product_frontend_content_owner.c
+@@ -116,7 +116,16 @@
+ }
+ bool marvel_product_frontend_read_loc(void*u,MarvelCookedBytes id,MarvelCookedBytes*out){
+  MarvelProductFrontendContentOwner*o=u;
+- return o&&marvel_product_frontend_loc_owns(o,o->loc_receipt)&&marvel_original_loc_read(&o->loc,&o->loc_ops,id,o->missing_loc,sizeof o->missing_loc,out);
++ if(!live(o))return false;
++ bool ready=marvel_product_frontend_loc_owns(o,o->loc_receipt);
++ int selected=-1;uint64_t occurrence=0;
++ if(!ready&&marvel_original_loc_notification_current(&o->loc,&o->loc_ops,&selected,&occurrence)){
++   /* Source setter's real synchronous Message0 before Loc.Init completes.
++    * Later actual source language selections remain same retained owner. */
++   ready=o->loc_ready?o->ops->owns_actual_language_change(o->ops->ctx,selected):
++      o->ops->owns_reached_resource_step(o->ops->ctx,MARVEL_PRODUCT_RESOURCE_LOC_INIT);
++ }
++ return ready&&marvel_original_loc_read(&o->loc,&o->loc_ops,id,o->missing_loc,sizeof o->missing_loc,out);
+ }
+ MarvelNativePagedFont*marvel_product_frontend_read_font(void*u,MarvelCookedBytes id){
+  MarvelProductFrontendContentOwner*o=u;

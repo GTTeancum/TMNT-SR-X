@@ -139,6 +139,10 @@ bool marvel_stage01_original_room_lifecycle_run(MarvelStage01OriginalRoomLifecyc
     P(INIT_BIND_ALL_SOURCE_SCENE);P(INIT_PLAYFIELD_PRE_GO_LAYER);P(INIT_GO_LAYER_BASE_AND_OVERLAYS);
     if(!rows(l,MARVEL_SOURCE_ACTOR_INIT,&l->init_count))return fail(l);
     P(INIT_PLAYFIELD_POST_GO_LAYER);P(INIT_HUD);P(INIT_MINIMAP_AND_DEVICE);P(INIT_BASE_CONTEXT_RESET);
+    /* Actual #13169 callvirt Context.Reset #19971 dispatches the
+       overriding Scene2d.Reset #13172 here. SceneInfo has not been
+       constructed yet and original virtual check may see null. */
+    if(!source_reset_tail(l))return fail(l);
     P(INIT_CAMERAS_AND_SCENE_INFO);
     /* Original source removes difficulty/type2 or mode/type4 groups only
      * after original Init. Actual Stage01 source contains neither. Refuse
@@ -147,13 +151,13 @@ bool marvel_stage01_original_room_lifecycle_run(MarvelStage01OriginalRoomLifecyc
         if(r->plan->catalog->groups[i].type==2||r->plan->catalog->groups[i].type==4)return fail(l);
     P(INIT_DIFFICULTY_MODE_FILTER);
 #undef P
-    return source_reset_tail(l);
+    return l->done&&l->original_reset_visits==1&&l->source_phase_count==MARVEL_ROOM_INIT_DIFFICULTY_MODE_FILTER+1;
 }
 bool marvel_stage01_original_room_lifecycle_repeat(MarvelStage01OriginalRoomLifecycle*l,void*ctx,
     bool(*owns_repeat_source)(void*,const MarvelStage01RoomOwner*,size_t))
 {
     if(!l||!l->done||!l->begun||l->failed||!ctx||!owns_repeat_source||l->original_reset_visits!=1||
-       l->source_phase_count!=MARVEL_ROOM_RESET_HUD_POSTRESET+1||l->init_count!=417||l->reset_count!=417||
+       l->source_phase_count!=MARVEL_ROOM_INIT_DIFFICULTY_MODE_FILTER+1||l->init_count!=417||l->reset_count!=417||
        l->reset_scene_count!=417||l->postreset_count!=417||l->visibility_count!=417||
        !live(l)||!owns_repeat_source(ctx,l->room,2))return false;
     l->repeat_ctx=ctx;l->owns_repeat_source=owns_repeat_source;

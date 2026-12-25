@@ -1,0 +1,44 @@
+--- a/experiments/marvel/marvel_original_global_pool_runtime.h
++++ b/experiments/marvel/marvel_original_global_pool_runtime.h
+@@ -36,6 +36,10 @@
+  uint64_t pool_maxes_revision;
+  size_t pool_maxes_count;
+  struct {const char *key;int count;} pool_maxes[SCENE_MAX_POOLS];
++ /* Actual two original Rocket.Init loose ParticleFX classes. A
++  * separate same-global class owner, no generic other-pool substitution. */
++ void *rocket_ctx;
++ bool (*owns_rocket_source_pool)(void*,const ScenePool*,uint64_t);
+  bool source_product_mode,source_preload_snapshot,prepared;
+ } MarvelOriginalGlobalPoolRuntime;
+ bool marvel_original_global_pool_runtime_prepare(MarvelOriginalGlobalPoolRuntime*,MarvelAttackFXRuntime*,MarvelParticleRuntimeOwner*,uint64_t generation,void *source_ctx,
+@@ -61,6 +65,7 @@
+  * owner and must provide nonrecursive class proof. */
+ bool marvel_original_global_pool_runtime_attach_instances(MarvelOriginalGlobalPoolRuntime*,void*,bool(*)(void*,const ScenePool*,uint64_t));
+ bool marvel_original_global_pool_runtime_attach_heroes(MarvelOriginalGlobalPoolRuntime*,void*,bool(*)(void*,const ScenePool*,uint64_t));
++bool marvel_original_global_pool_runtime_attach_rockets(MarvelOriginalGlobalPoolRuntime*,void*,bool(*)(void*,const ScenePool*,uint64_t));
+ bool marvel_original_global_pool_runtime_attach_loose_particles(MarvelOriginalGlobalPoolRuntime*,void*,
+  bool(*)(void*,const ScenePool*,uint64_t),bool(*)(void*,MarvelCookedGuid,bool*));
+ bool marvel_original_global_pool_runtime_register_mode(void*,ScenePool*,uint64_t,bool persistent);
+--- a/experiments/marvel/marvel_original_global_pool_runtime.c
++++ b/experiments/marvel/marvel_original_global_pool_runtime.c
+@@ -27,6 +27,8 @@
+  if(p->key&&!strncmp(p->key,"SceneInstance:",14))return r->owns_instance_source_pool&&r->owns_instance_source_pool(r->instance_ctx,p,gen);
+  if(p->key&&(!strncmp(p->key,"Player\\",7)||!strncmp(p->key,"Player/",7))&&r->hero_ctx)
+   return r->owns_hero_source_pool&&r->owns_hero_source_pool(r->hero_ctx,p,gen);
++ if(r->rocket_ctx&&p->key&&(!strcmp(p->key,"FX\\RocketRacoonRocketAttached")||!strcmp(p->key,"FX\\RocketRacoonRocketDetached")))
++  return r->owns_rocket_source_pool&&r->owns_rocket_source_pool(r->rocket_ctx,p,gen);
+  if(r->loose_particle_ctx&&r->owns_loose_particle_source_pool&&r->owns_loose_particle_source_pool(r->loose_particle_ctx,p,gen))return true;
+  return r->owns_other_source_pool&&r->owns_other_source_pool(r->source_ctx,p,gen);
+ }
+@@ -86,6 +88,11 @@
+  if(!r||!r->prepared||r->hero_ctx||!u||!owns)return false;
+  r->hero_ctx=u;r->owns_hero_source_pool=owns;return true;
+ }
++bool marvel_original_global_pool_runtime_attach_rockets(MarvelOriginalGlobalPoolRuntime*r,void*u,bool(*owns)(void*,const ScenePool*,uint64_t)){
++ if(!r||!r->prepared||!r->source_product_mode||r->rocket_ctx||!u||!owns||!r->dictionary.scope_depth)return false;
++ uint64_t current=0;if(!thread(r,&current)||current!=r->dictionary.scope_thread)return false;
++ r->rocket_ctx=u;r->owns_rocket_source_pool=owns;return true;
++}
+ bool marvel_original_global_pool_runtime_attach_loose_particles(MarvelOriginalGlobalPoolRuntime*r,void*u,
+  bool(*owns)(void*,const ScenePool*,uint64_t),bool(*guid)(void*,MarvelCookedGuid,bool*)){
+  if(!r||!r->prepared||r->loose_particle_ctx||!u||!owns||!guid)return false;
