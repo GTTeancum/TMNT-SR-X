@@ -263,7 +263,7 @@ static bool prepare_body_owners(MarvelProductHeroPreloadSession*s)
 {
  if(!s||s->body_owners_ready||!worker(s)||!s->content_scope||!s->common->prepared||!s->common->pre_context||
     s->common->class_only||s->common->room||s->common->active||s->common->common.capacity<s->capacity||
-    !marvel_attack_fx_runtime_attack_owner(s->common->common.fx)||s->global->hero_ctx)return false;
+    !(s->catalog_only?marvel_attack_fx_runtime_published_attack_owner(s->common->common.fx):marvel_attack_fx_runtime_attack_owner(s->common->common.fx))||s->global->hero_ctx)return false;
  MarvelStage01ProductGlobalData*d=s->data;MarvelProductFrontendContentOwner*f=s->frontend;
  MarvelStage01ProductCommonOwner*c=s->common;MarvelOriginalGlobalPoolRuntime*g=s->global;
  size_t cap=s->capacity;uint64_t*serial=s->serial;bool catalog_only=s->catalog_only;volatile uint32_t*progress=s->progress;

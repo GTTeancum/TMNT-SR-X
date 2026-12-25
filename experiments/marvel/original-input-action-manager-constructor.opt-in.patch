@@ -1,0 +1,41 @@
+--- a/experiments/marvel/marvel_stage01_source_input_registry.h
++++ b/experiments/marvel/marvel_stage01_source_input_registry.h
+@@ -39,8 +39,10 @@
+     size_t record_count;
+     MarvelSourceControllerOwner *controller;
+     MarvelSourceGameplayController *gameplay;
+-    bool ready,settings_ready,failed,visual_readonly;
++    bool ready,settings_ready,failed,visual_readonly,source_product_ctor;
+ } MarvelSourceInputRegistry;
++/* Actual original InputActionManager ctor before LoadActionSets. */
++bool marvel_source_input_registry_product_ctor(MarvelSourceInputRegistry*,uint64_t,uint64_t*);
+ bool marvel_source_input_registry_load(MarvelSourceInputRegistry *,const MarvelSourceInputRegistryOps *,
+     uint64_t *serial,uint64_t source_generation,const MarvelCookedBootEngineSettings *,MarvelCookedBytes root,
+     MarvelCookedBytes actual_menu,MarvelCookedBytes actual_player);
+--- a/experiments/marvel/marvel_stage01_source_input_registry.c
++++ b/experiments/marvel/marvel_stage01_source_input_registry.c
+@@ -28,10 +28,13 @@
+     for(size_t j=0;j<o->record_count;++j)if(ascii_equal(o->record[j].action->name,a->name))return false;
+     o->record[o->record_count++]=(MarvelSourceInputRecord){.identity=++*serial,.action=a,.menu_action=m};return true;
+ }
++bool marvel_source_input_registry_product_ctor(MarvelSourceInputRegistry*o,uint64_t gen,uint64_t*serial)
++{if(!o||o->ready||o->failed||o->id||o->source_product_ctor||!gen||!serial||*serial==UINT64_MAX)return false;
++ *o=(MarvelSourceInputRegistry){.id=++*serial,.generation=gen,.source_product_ctor=true};return true;}
+ static bool load(MarvelSourceInputRegistry*o,const MarvelSourceInputRegistryOps*p,
+     uint64_t*serial,uint64_t gen,const MarvelCookedBootEngineSettings*engine,MarvelCookedBytes root,MarvelCookedBytes menu,MarvelCookedBytes player,bool visual)
+ {
+-    if(!o||o->ready||o->failed||!p||!p->owns_original_content||!p->owns_missing_settings||!p->owns_settings_input_defaults||
++    if(!o||o->ready||o->failed||(o->source_product_ctor&&(visual||o->generation!=gen||!o->id))||(!o->source_product_ctor&&o->id)||!p||!p->owns_original_content||!p->owns_missing_settings||!p->owns_settings_input_defaults||
+         (!visual&&(!p->owns_controller_visit||!p->owns_controller_tick))||!serial||*serial>UINT64_MAX-37||!gen||!engine||
+         !marvel_cooked_string_equals(engine->action_sets,"Global\\InputActionSets")||
+         !p->owns_original_content(p->ctx,gen,engine->action_sets,root))return fail(o);
+@@ -42,7 +45,8 @@
+         !tag(&r,"ParisSerializer.InputActionSetListItemReadWriter")||!marvel_cooked_string(&r,&pk)||
+         !marvel_cooked_string_equals(pk,"InputActions\\Player")||r.at!=root.size||
+         !p->owns_original_content(p->ctx,gen,mk,menu)||!p->owns_original_content(p->ctx,gen,pk,player))return fail(o);
+-    *o=(MarvelSourceInputRegistry){.ops=p,.generation=gen,.id=++*serial,.root=root,.menu_key=mk,.player_key=pk,.visual_readonly=visual};
++    bool product_ctor=o->source_product_ctor;uint64_t id=product_ctor?o->id:++*serial;
++    *o=(MarvelSourceInputRegistry){.ops=p,.generation=gen,.id=id,.root=root,.menu_key=mk,.player_key=pk,.visual_readonly=visual,.source_product_ctor=product_ctor};
+     o->player=(MarvelCookedPlayerInputCatalog){.actions=o->player_actions,.inputs=o->player_inputs,.directions=o->player_directions,
+         .action_capacity=15,.input_capacity=28,.direction_capacity=2};
+     if(!marvel_source_menu_catalog_read(menu,&o->menu,NULL)||o->menu.action_count!=17||o->menu.direction_count!=2||

@@ -40,19 +40,30 @@ static bool body_global(void*u,const MarvelCookedGlobalField*f){
  }
  return true;
 }
+/* Catalog-only source CharacterManager worker may authenticate immutable
+ * AttackList metadata as soon as the real original singleton is published.
+ * This is not GetAttack Init or a physical full global-pool receipt. All
+ * actual named getters remain distinct class lifecycle source visits.
+ * After source PlayerManager attachment/selection use strict Init owner. */
+static const MarvelNativeAttackOwner*metadata_attack_owner(const MarvelStage01BodyOwner*o){
+ if(!o||!o->attack_fx)return NULL;
+ if(o->catalog_only_origin&&!o->players)return marvel_attack_fx_runtime_published_attack_owner(o->attack_fx);
+ return marvel_attack_fx_runtime_attack_owner(o->attack_fx);
+}
 static bool global_owner_live(const MarvelStage01BodyOwner*o,const MarvelNativeAttackOwner*a){
  return o&&o->globals_ready&&a&&a==o->globals_attack_owner&&a->source_generation==o->generation&&
     a->catalog.source.data==o->globals_attack_source.data&&a->catalog.source.size==o->globals_attack_source.size&&
     a->settings_source.data==o->globals_settings_source.data&&a->settings_source.size==o->globals_settings_source.size;
- /* All callers just acquired a through marvel_attack_fx_runtime_attack_owner,
-  * which already performs actual live global/pool backing check. */
+ /* Actual same immutable source mount. Catalog-only pre-attachment actor
+  * metadata has distinct published authority; strict full pool closure
+  * is still required after actual selected PlayerManager attachment. */
 }
 /* Internal helpers are used only within one synchronous, bracketed
  * complete-source ownership visit. The public callbacks still independently
  * requalify the actual CharacterInfo/ActorTemplate source each time. */
 static bool get_globals_subject(MarvelStage01BodyOwnerSlot*s,const MarvelStage01BodyInput*d,MarvelStage01BodyGlobals*out){
  if(!s||!out||d!=&s->input)return false;
- MarvelStage01BodyOwner*o=s->owner;const MarvelNativeAttackOwner*a=marvel_attack_fx_runtime_attack_owner(o->attack_fx);
+ MarvelStage01BodyOwner*o=s->owner;const MarvelNativeAttackOwner*a=metadata_attack_owner(o);
  if(!global_owner_live(o,a))return false;
  *out=(MarvelStage01BodyGlobals){.game_settings_owner=o->generation,.special_hud_key=o->globals_special_hud,.effective_shadow_type=d->shadow_type?d->shadow_type:o->globals_shadow,.ordinary_non_editor=true};
  return true;
@@ -73,21 +84,22 @@ static bool anim_proof(MarvelStage01BodyOwner*o,const MarvelStage01BodyNativeRes
  return false;
 }
 static bool named(MarvelStage01BodyOwnerSlot*s,size_t i,MarvelStage01BodyNamedAttack*out){
- MarvelStage01BodyOwner*o=s->owner;const MarvelNativeAttackOwner*a=marvel_attack_fx_runtime_attack_owner(o->attack_fx);
+ MarvelStage01BodyOwner*o=s->owner;const MarvelNativeAttackOwner*a=metadata_attack_owner(o);
  if(!a||a->source_generation!=o->generation)return false;
  MarvelStage01BodyResourceRole role=i?MARVEL_BODY_RES_GRAB_DETECTION_ATTACK:MARVEL_BODY_RES_THROWN_ATTACK;
  MarvelCookedBytes key=i?KEY("PlayerGrabDetection"):KEY("PlayerThrownOnOthers");
  size_t ordinal;const AttackStats*row;
- return marvel_native_attack_owner_peek_named(a,key,&ordinal,&row)&&
+ return (o->catalog_only_origin&&!o->players?marvel_native_attack_owner_peek_named_published(a,key,&ordinal,&row):marvel_native_attack_owner_peek_named(a,key,&ordinal,&row))&&
   marvel_stage01_body_named_attack_verify(&a->catalog,&a->lineage,role,key,ordinal,row,out);
 }
 static bool named_live(MarvelStage01BodyOwnerSlot*s,size_t i){
- MarvelStage01BodyOwner*o=s->owner;const MarvelNativeAttackOwner*a=marvel_attack_fx_runtime_attack_owner(o->attack_fx);
+ MarvelStage01BodyOwner*o=s->owner;const MarvelNativeAttackOwner*a=metadata_attack_owner(o);
  if(i>1||!global_owner_live(o,a))return false;
  const MarvelStage01BodyNamedAttack*n=s->named+i;
  /* Initial actual ordered name lookup/lineage verified before publishing.
   * Still verify the same immutable source catalog/row and exact native
-  * mounted occurrence (and actual registered global FX pool backing). */
+  * mounted occurrence. Actual source catalog-only dependency metadata
+  * does not claim source getter Init or all global FX backing. */
  if(!n->present)return i==1&&!n->source&&!n->native_attack&&n->emitted_ordinal==SIZE_MAX;
  if(!n->source||n->source->source_ordinal>=a->catalog.count||n->source!=a->catalog.occurrences+n->source->source_ordinal||
     n->emitted_ordinal>=(size_t)a->list.count||n->native_attack!=a->list.attacks+n->emitted_ordinal||
@@ -190,7 +202,7 @@ static bool selected(void*u,const MarvelStage01BodySelectedRequest*q,const Marve
 }
 static bool prepare_owner(MarvelStage01BodyOwner*o,MarvelSourcePlayerManager*p,const MarvelSourceCharacterCatalog*catalog,
  MarvelRetainedAnimOwner*a,MarvelAttackFXRuntime*f,MarvelGrabMenuRuntime*m,const MarvelStage01BodyOwnerSourceOps*s,uint64_t*serial,bool catalog_only){
- const MarvelNativeAttackOwner*attack=f?marvel_attack_fx_runtime_attack_owner(f):NULL;
+ const MarvelNativeAttackOwner*attack=f?(catalog_only?marvel_attack_fx_runtime_published_attack_owner(f):marvel_attack_fx_runtime_attack_owner(f)):NULL;
  if(!o||o->prepared||!a||!a->accepted_manifest||!f||!attack||!attack->source_generation||
     !m||!marvel_grab_menu_runtime_live(m,false)||!s||!s->owns_template||!s->owns_asset||!serial)return false;
  if(catalog_only){

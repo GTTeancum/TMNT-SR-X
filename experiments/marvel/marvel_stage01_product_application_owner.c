@@ -1,4 +1,5 @@
 #include "marvel_stage01_product_application_owner.h"
+#include "marvel_original_product_message_system.h"
 #include <math.h>
 static bool fail(MarvelStage01ProductApplicationOwner*o){if(o)o->failed=true;return false;}
 /* Independent same-instance proof; never allocate a second BootRuntime or
@@ -11,17 +12,24 @@ static bool owners(const MarvelStage01ProductApplicationOwner*o)
     const MarvelProductBootWorkerOwner*w=h->actual_boot_workers;
     const MarvelProductPreloadLeaves*l=h->actual_preload_leaves;
     const MarvelProductGlobalProvider*p=h->actual_global_provider;
+    const MarvelProductOriginalTypeRegistry*t=h->actual_type_registry;
+    const MarvelOriginalProductMessageSystem*m=h->actual_message_system;
     return p&&p->source_bound&&!p->failed&&p->globals==g&&w&&w->prepared&&!w->failed&&
        w->globals==g&&w->generation==g->generation&&w->leaves==l&&l&&l->ready&&
        l->workers==&w->source&&g->preload==&w->source&&
        l->ops&&l->ops->complete_character_setup&&l->ops->owns_character_setup_completion&&
        g->local&&g->local==p->local&&g->overlays&&g->overlays==p->overlays&&
-       g->achievements&&g->achievements==p->achievements;
+       g->achievements&&g->achievements==p->achievements&&t&&t->prepared&&!t->failed&&t->globals==g&&
+       marvel_product_original_types_owns((void*)t,MARVEL_CTOR_PLAYER_TYPES,g->ctor[MARVEL_CTOR_PLAYER_TYPES])&&
+       marvel_product_original_types_owns((void*)t,MARVEL_CTOR_SCENE_TYPES,g->ctor[MARVEL_CTOR_SCENE_TYPES])&&
+       m&&m->prepared&&!m->failed&&m->globals==g&&m->generation==g->generation;
 }
 static bool live(const MarvelStage01ProductApplicationOwner*o)
 {return o&&o->prepared&&!o->failed&&o->globals&&o->globals->prepared&&o->globals->constructed&&!o->globals->failed&&
     o->boot&&o->boot->prepared&&!SDL_AtomicGet(&o->boot->failed)&&o->globals->generation==o->generation&&owners(o)&&o->source->actual_product_audio&&
-    o->source->actual_product_audio->boot==o->boot&&o->source->owns_actual_application(o->source->ctx,o->generation);}
+    o->source->actual_product_audio->boot==o->boot&&
+    o->source->actual_message_system->boot==o->boot&&o->source->actual_message_system->audio==o->source->actual_audio_app&&
+    o->source->owns_actual_application(o->source->ctx,o->generation);}
 static bool read_active(void*u,MarvelNYNativeCurrentContext*out)
 {MarvelStage01ProductApplicationOwner*o=u;return live(o)&&o->source->context.read_active(o->source->context.ctx,out);}
 static bool fade(void*u,float dt)
@@ -50,23 +58,40 @@ bool marvel_stage01_product_application_prepare(MarvelStage01ProductApplicationO
        !h->enter_actual_frontend||!h->owns_actual_fixed_context_visit||!h->tick_actual_frontend||!h->tick_actual_illustration_prefix||
        !h->tick_postboot_manager||!h->actual_product_audio||!h->actual_global_provider||
        !h->actual_boot_workers||!h->actual_preload_leaves||h->actual_boot_workers->prepared||h->actual_preload_leaves->ready||
-       !h->actual_global_provider->prepared||h->actual_global_provider->failed||h->actual_global_provider->globals!=g||
+       !h->actual_type_registry||h->actual_type_registry->prepared||
+       !h->actual_message_system||!h->actual_audio_app||h->actual_message_system->prepared||
+       h->actual_audio_app->prepared||
+       !h->actual_global_provider->prepared||!h->actual_global_provider->source||h->actual_global_provider->failed||h->actual_global_provider->globals!=g||
        h->actual_global_provider->audio!=h->actual_product_audio||g->ops!=&h->actual_global_provider->ops||
-       h->actual_global_provider->ctor_bound||h->actual_global_provider->source_bound||!h->actual_main_flow||h->actual_main_flow->contexts!=c||!h->prepare_global_source_bindings||!h->prepare_boot_after_constructor||!serial||!h->owns_actual_application(h->ctx,g->generation)||so->room_intro||
+       h->actual_global_provider->ctor_bound||h->actual_global_provider->source_bound||
+       h->actual_global_provider->source->ctor[MARVEL_CTOR_PLAYER_TYPES].ctx!=h->actual_type_registry||
+       h->actual_global_provider->source->ctor[MARVEL_CTOR_PLAYER_TYPES].visit!=marvel_product_original_types_ctor||
+       h->actual_global_provider->source->ctor[MARVEL_CTOR_PLAYER_TYPES].owns!=marvel_product_original_types_owns||
+       h->actual_global_provider->source->ctor[MARVEL_CTOR_SCENE_TYPES].ctx!=h->actual_type_registry||
+       h->actual_global_provider->source->ctor[MARVEL_CTOR_SCENE_TYPES].visit!=marvel_product_original_types_ctor||
+       h->actual_global_provider->source->ctor[MARVEL_CTOR_SCENE_TYPES].owns!=marvel_product_original_types_owns||
+       !h->actual_main_flow||h->actual_main_flow->contexts!=c||!h->prepare_global_source_bindings||!h->prepare_boot_after_constructor||!serial||!h->owns_actual_application(h->ctx,g->generation)||so->room_intro||
        (so->product_stage&&so->product_stage!=&stage->ops))return false;
     *o=(MarvelStage01ProductApplicationOwner){.globals=g,.boot=b,.contexts=c,.story=s,.story_ops=so,.story_buffers=sb,.frontend=f,
        .stage=stage,.stage_frame=frame,.source=h,.generation=g->generation,.serial=serial,.prepared=true};
     so->product_stage=&stage->ops;
-    if(!h->prepare_global_source_bindings(h->ctx,g)||g->constructed||
+    if(!marvel_product_original_types_prepare(h->actual_type_registry,g,g->generation,serial)||
+       !h->prepare_global_source_bindings(h->ctx,g)||g->constructed||
+       !h->actual_message_system->prepared||h->actual_message_system->globals!=g||
+       h->actual_message_system->generation!=g->generation||h->actual_message_system->boot||
+       h->actual_message_system->audio||
        !marvel_product_global_provider_bind_ctors(h->actual_global_provider)||
        !marvel_product_global_services_construct(g)||!g->constructed||
        !h->prepare_boot_after_constructor(h->ctx,g,config,&o->boot_config)||
+       !h->actual_audio_app->prepared||h->actual_audio_app->failed||h->actual_audio_app->app!=o||
+       h->actual_audio_app->globals!=g||h->actual_audio_app->audio!=h->actual_product_audio||
        !marvel_product_global_provider_bind_source(h->actual_global_provider)||!owners(o))return fail(o);
     o->boot_ops=*boot;o->boot_ops.global=g->boot_ops;
     o->context_ops=(MarvelNYNativeContextOps){o,read_active,fade,switch_ctx,reached,switch_owns};
     return (marvel_stage01_native_boot_runtime_prepare(b,&o->boot_ops,&o->boot_config,
        g->engine,g->game,g->generation,serial)&&
-       marvel_original_product_audio_bind_boot(h->actual_product_audio,b))||fail(o);
+       marvel_original_product_audio_bind_boot(h->actual_product_audio,b)&&
+       marvel_original_product_messages_bind_audio(h->actual_message_system,h->actual_audio_app,b))||fail(o);
 }
 bool marvel_stage01_product_application_read_init(void*u,bool*out,bool*initializing)
 {MarvelStage01ProductApplicationOwner*o=u;if(!live(o)||!out||!initializing)return false;*out=o->boot->global.initialized;*initializing=o->boot->global.initializing;return true;}

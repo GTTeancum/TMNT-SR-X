@@ -57,6 +57,49 @@ static bool owns_dispatch(void*u,const MarvelStage01BodyLease*l,const CharacterV
     return r&&r->prepared&&!r->failed&&spec&&v==&hero_dispatch&&states==spec->state_count&&
         marvel_stage01_body_input_lease_matches(l,l->input,l->input->source.template_id,l->template_lease,l->input->source.actor_template_key);
 }
+typedef struct MarvelHeroReachedAttack {
+    MarvelSourceHeroRuntime *runtime;
+    MarvelStage01DetachedBody *body;
+    bool concrete_ctor;
+} MarvelHeroReachedAttack;
+static bool published_hero_source(MarvelSourceHeroRuntime*r,MarvelStage01DetachedBody*b)
+{
+    MarvelProductEngineFlags f;
+    return body(r,b)&&r->catalog_only_origin&&!r->roster.players&&!r->registry&&r->product->pre_context&&
+       r->product->common.published_attack_precontext&&!r->product->room&&!r->product->active&&
+       !b->player.c.scene&&!b->player_info&&!b->fixed_hero&&
+       marvel_stage01_product_common_precontext_engine_flags(r->product,&f)&&f.use_global_content;
+}
+static bool reached_hero_name(void*u,const MarvelNativeAttackOwner*a,MarvelCookedBytes name)
+{
+    MarvelHeroReachedAttack*x=u;if(!x||!x->runtime||!x->body||!name.data||!name.size)return false;
+    MarvelSourceHeroRuntime*r=x->runtime;MarvelStage01DetachedBody*b=x->body;
+    if(!published_hero_source(r,b)||a!=marvel_attack_fx_runtime_published_attack_owner(r->product->common.fx))return false;
+    if(x->concrete_ctor){
+        /* Exact concrete original constructor's field initializer call
+         * site is the NativeHeroSubclass switch, before base GUID/Init. */
+        return b->phase==MARVEL_NATIVE_BODY_ALLOCATED&&b->source_class&&
+           b->source_class==marvel_native_hero_class_spec(b->plan->lease->input)&&!marvel_source_hero_runtime_entry(r,b);
+    }
+    MarvelSourceHeroRuntimeEntry*e=marvel_source_hero_runtime_entry(r,b);
+    return b->phase==MARVEL_NATIVE_BODY_INITIALIZING&&e&&e->subclass.preinit_complete&&!e->reloadable&&
+       b->hero_components&&b->hero_components->initialized&&marvel_cooked_string_equals(name,"PlayerThrownOnOthers");
+}
+static bool reached_init_named_attack(void*u,MarvelStage01DetachedBody*b,MarvelCookedBytes name,const AttackStats**out)
+{
+    MarvelSourceHeroRuntime*r=u;
+    if(!body(r,b)||!out||b->phase!=MARVEL_NATIVE_BODY_INITIALIZING)return false;
+    if(!r->product->common.published_attack_precontext){
+        const MarvelNativeAttackOwner*a=marvel_attack_fx_runtime_attack_owner(r->product->common.fx);size_t ordinal=SIZE_MAX;
+        return a&&marvel_native_attack_owner_read_named(a,name,&ordinal,out);
+    }
+    if(!published_hero_source(r,b))return false;
+    const MarvelNativeAttackOwner*a=marvel_attack_fx_runtime_published_attack_owner(r->product->common.fx);
+    MarvelHeroReachedAttack x={r,b,false};
+    const MarvelOriginalAttackGetterOps reached={.ctx=&x,.owns_reached_name=reached_hero_name};
+    size_t ordinal=SIZE_MAX;
+    return a&&marvel_native_attack_owner_read_named_reached(a,name,&reached,&ordinal,out);
+}
 static bool init_visit(void*u,MarvelStage01DetachedBody*b,MarvelStage01BodyInitVisit visit)
 {
     MarvelSourceHeroRuntime*r=u;
@@ -75,8 +118,16 @@ static bool init_visit(void*u,MarvelStage01DetachedBody*b,MarvelStage01BodyInitV
         *e=(MarvelSourceHeroRuntimeEntry){.body=b,.allocation=b->allocation_generation};
         /* C# concrete field initializers (named AttackID getters/lists) precede
          * Player/Character/GameObject2d base constructor GUID. */
-        const MarvelNativeAttackOwner*original=marvel_attack_fx_runtime_attack_owner(r->product->common.fx);
-        if(!marvel_native_hero_subclass_ctor(&e->subclass,b,original))return false;
+        if(!r->product->common.published_attack_precontext){
+            const MarvelNativeAttackOwner*original=marvel_attack_fx_runtime_attack_owner(r->product->common.fx);
+            if(!original||!marvel_native_hero_subclass_ctor(&e->subclass,b,original))return false;
+        }else {
+            if(!published_hero_source(r,b))return false;
+            const MarvelNativeAttackOwner*original=marvel_attack_fx_runtime_published_attack_owner(r->product->common.fx);
+            MarvelHeroReachedAttack x={r,b,true};
+            const MarvelOriginalAttackGetterOps reached={.ctx=&x,.owns_reached_name=reached_hero_name};
+            if(!original||!marvel_native_hero_subclass_ctor_reached(&e->subclass,b,original,&reached))return false;
+        }
         MarvelCookedGuid guid;
         if(!marvel_source_new_guid(&r->guid_owner,&guid))return false;
         e->source_guid=guid;e->allocated=true;e->ctor_done=true;b->source_instance_guid=guid;
@@ -111,7 +162,10 @@ static bool init_visit(void*u,MarvelStage01DetachedBody*b,MarvelStage01BodyInitV
          * global owner after actual PlayerThrownOnOthers lookup Init.
          * This native owner retains registrations; product forbids changing
          * the source AttackList while these leases/rows are live. */
-        if(e->reloadable||!marvel_attack_fx_runtime_attack_owner(r->product->common.fx))return false;
+        if(e->reloadable)return false;
+        if(r->product->common.published_attack_precontext){
+            if(!published_hero_source(r,b)||!marvel_attack_fx_runtime_published_attack_owner(r->product->common.fx))return false;
+        }else if(!marvel_attack_fx_runtime_attack_owner(r->product->common.fx))return false;
         e->reloadable=true;return true;
     }
     if(visit==MARVEL_NATIVE_BODY_SUBCLASS_INIT){
@@ -1164,7 +1218,7 @@ static bool prepare_runtime(MarvelSourceHeroRuntime*r,MarvelStage01ProductCommon
         .settings=&r->first_settings,.owns_original_settings=settings,.set_flipped=flipped,.read_status_slow=status_slow,
         .show_slow_effect=show_slow,.stop_hero_swap_trail=stop_trail,.read_current_hero_index=current_index,
         .predicate=predicate,.visit=locomotion,.read_direction=direction,.update_flying_movement=flying,
-        .read_sprint_direction=sprint_direction,.read_movement_factor=movement_factor};
+        .read_sprint_direction=sprint_direction,.read_movement_factor=movement_factor,.read_reached_init_named_attack=r->catalog_only_origin?reached_init_named_attack:NULL};
     return true;
 }
 

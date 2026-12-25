@@ -93,6 +93,24 @@ bool marvel_native_attack_owner_setup_live(const MarvelNativeAttackOwner *,
 bool marvel_native_attack_owner_init(MarvelNativeAttackOwner *,
     const MarvelNativeAttackOwnerOps *,uint64_t actual_source_generation);
 bool marvel_native_attack_owner_still_live(const MarvelNativeAttackOwner *);
+/* Actual immutable published singleton, not complete global Load.Init or
+ * a qualified room/combat owner. No AddPool or source getter occurrence. */
+bool marvel_native_attack_owner_published_live(const MarvelNativeAttackOwner *);
+bool marvel_native_attack_owner_peek_named_published(const MarvelNativeAttackOwner *,
+    MarvelCookedBytes name,size_t *emitted_ordinal,const AttackStats **);
+/* A real source Character constructor/Init getter can overlap original
+ * Load.Init. The caller proves the exact reached source subject/reference.
+ * Row-local GetAttack runs original Init before cast, never whole-list fake. */
+typedef struct MarvelOriginalAttackGetterOps {
+    void *ctx;
+    bool (*owns_reached_reference)(void*,const MarvelNativeAttackOwner*,const MarvelCookedRoleField*,MarvelStage01GlobalAttackCast);
+    bool (*owns_reached_name)(void*,const MarvelNativeAttackOwner*,MarvelCookedBytes);
+} MarvelOriginalAttackGetterOps;
+bool marvel_native_attack_owner_read_reached(const MarvelNativeAttackOwner *,
+    const MarvelCookedRoleField *,MarvelStage01GlobalAttackCast,const MarvelOriginalAttackGetterOps *,
+    size_t *,const AttackStats **);
+bool marvel_native_attack_owner_read_named_reached(const MarvelNativeAttackOwner *,
+    MarvelCookedBytes,const MarvelOriginalAttackGetterOps *,size_t *,const AttackStats **);
 
 /* Getter-specific behaviors, exact source ID/name lookup before cast.
  * On successful found real native pointer, original Init ran again.

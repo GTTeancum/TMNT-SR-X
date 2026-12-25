@@ -213,6 +213,103 @@ bool marvel_stage01_class_collision_finish(void*u,MarvelStage01ClassLocalScope*s
     o->reset_stats=o->stats;o->completed=true;progress(o,170,NULL,NULL);return true;
 }
 
+/* The second original Reset does not clear either pending HashSet.
+ * For pooled particles an original unspawn/re-spawn can choose another
+ * physical allocation. Revalidate current native/logical objects exactly,
+ * and allow a withheld reference only when it is a real, still-owned,
+ * disposed particle allocation from the previous source visit. No
+ * source incarnation or queue insertion is synthesized here. */
+static bool repeat_logical_coverage(MarvelStage01ClassCollisionSession*o)
+{
+    const MarvelStage01SourceRegistry*r=&o->scope->registry;
+    const MarvelSourceGameObjectList*l=&o->logical.cache.invalidated;
+    const MarvelSourceOverlayCollisionOps*v=o->logical.cache.overlay_ops;
+    size_t physical=0,textures=0,overlays=0,withdrawn=0;
+    if(!v||!v->owns_actual_overlay||o->logical.texture_visits!=10)return false;
+    for(size_t i=0;i<r->count;i++){
+        const MarvelStage01SourceRegistryRow*a=r->rows+i;
+        size_t matches=0;
+        if(a->pending)return false;
+        for(size_t j=0;j<l->count;j++){
+            const MarvelSourceGameObjectRef*f=l->rows+j;
+            if(f->room_generation!=r->room->room_generation||!f->lifetime)return false;
+            if(a->texture&&a->source&&!a->body&&f->texture==a->source&&!f->physical&&!f->overlay)++matches;
+            else if(!a->texture&&a->body&&f->physical==a->body&&!f->texture&&!f->overlay)++matches;
+        }
+        if(matches!=1)return false;
+        if(a->texture)++textures;else ++physical;
+    }
+    for(size_t i=0;i<l->count;i++){
+        const MarvelSourceGameObjectRef*f=l->rows+i;
+        if(f->overlay){
+            if(f->physical||f->texture||!v->owns_actual_overlay(v->ctx,r,f->overlay,f->lifetime))return false;
+            ++overlays;continue;
+        }
+        if(f->texture){if(f->physical)return false;continue;}
+        if(!f->physical)return false;
+        const MarvelStage01SourceRegistryRow*row=NULL;
+        if(marvel_stage01_source_registry_find_body(r,f->physical,&row)){
+            if(!row||row->pending||row->body!=f->physical)return false;
+            continue;
+        }
+        /* Original dynamic non-saveable particles are retained by their
+         * persistent source pools. Native registry lookup alone is not
+         * a lifetime proof after Unspawn, so use the actual owner. */
+        uint64_t actual=0;
+        if(f->physical->kind!=OBJ_PARTICLEFX||f->physical->index!=-1||f->physical->active||
+           !f->physical->disposed||!f->physical->pooled||
+           !dynamic_lifetime(o,f->physical,&actual)||actual!=f->lifetime)return false;
+        ++withdrawn;
+    }
+    o->repeat_current_physical=physical;o->repeat_withdrawn_logical=withdrawn;
+    return textures==5&&overlays==2&&physical==(size_t)r->room->scene->objectCount&&
+        l->count==physical+textures+overlays+withdrawn;
+}
+static bool repeat_body_ref(MarvelStage01ClassCollisionSession*o,MarvelSourceCollisionBodyRef ref)
+{
+    MarvelSourceCollisionCache*c=&o->bodies.cache;MarvelSourceCollisionBodyState v;
+    if(ref_count(&c->invalidated,ref)!=1||!marvel_source_collision_cache_read(c,&ref,&v)||
+       v.owner_scene!=o->scope->proof->room.scene)return false;
+    ++o->repeat_sources;
+    if(v.enabled){
+        ++o->repeat_expected_active;
+        if(v.mask&&!ref_count(&c->need_test,ref))++o->repeat_expected_need_test;
+        if(v.type&~2047u)return false;
+        for(unsigned k=0;k<MARVEL_SOURCE_COLLISION_TYPE_BITS;k++)
+            if(v.type&(1u<<k))++o->repeat_expected_type[k];
+    }
+    return true;
+}
+static bool repeat_body_coverage(MarvelStage01ClassCollisionSession*o)
+{
+    MarvelStage01CommonRuntime*r=&o->scope->common->common;
+    MarvelSourceCollisionCache*c=&o->bodies.cache;
+    o->repeat_expected_need_test=c->need_test.count;
+    for(size_t i=0;i<r->capacity;i++){
+        MarvelStage01CommonRuntimeActor*e=r->actors+i;
+        if(!e->registered||!e->character||!e->common||!e->common->body_present||
+           e->character->scene!=o->scope->proof->room.scene)continue;
+        progress(o,293,&e->character->obj,e->eager?e->eager->source:NULL);
+        if(!e->eager||!e->eager->admitted||e->hero||
+           !repeat_body_ref(o,(MarvelSourceCollisionBodyRef){e->common,&e->character->obj,e->allocation_generation}))return false;
+    }
+    for(size_t i=0;i<o->bodies.pickup_count;i++){
+        MarvelStage01PickupCollisionEntry*p=o->bodies.pickup+i;
+        progress(o,294,p->pickup?&p->pickup->native.obj:NULL,p->body?p->body->source:NULL);
+        if(!p->prepared||!p->body||!p->pickup||
+           !repeat_body_ref(o,(MarvelSourceCollisionBodyRef){p->body,&p->pickup->native.obj,p->allocation}))return false;
+    }
+    for(size_t i=0;i<o->triggers.count;i++){
+        MarvelStage01NativeSoundTrigger*t=o->triggers.rows[i];
+        progress(o,295,t?&t->obj:NULL,NULL);
+        if(!t||!t->rigid.constructed||
+           !repeat_body_ref(o,(MarvelSourceCollisionBodyRef){&t->rigid,&t->obj,t->rigid.allocation}))return false;
+    }
+    /* Actual repeat diagnostic has only the same saveable authored rigid
+     * sources; dynamic pooled particles have no RigidBody. */
+    return o->repeat_sources==o->source_bodies&&c->invalidated.count==o->repeat_sources;
+}
+
 bool marvel_stage01_class_collision_repeat_reset(MarvelStage01ClassCollisionSession*o,MarvelStage01ClassLocalScope*s,uint64_t visit,
  void*ctx,bool(*owns)(void*,const MarvelStage01ClassLocalScope*,uint64_t),uint64_t*out)
 {
@@ -229,11 +326,16 @@ bool marvel_stage01_class_collision_repeat_reset(MarvelStage01ClassCollisionSess
      * withdrawn source allocations remain valid refs after Unspawn. */
     o->repeat_pending_before=g->invalidated.count;
     o->repeat_body_pending_before=b->invalidated.count;
-    uint64_t prior=b->update_visits;size_t old_need=b->need_test.count;
+    uint64_t prior=b->update_visits;
+    progress(o,296,NULL,NULL);
+    if(!repeat_logical_coverage(o)||!repeat_body_coverage(o))return fail(o);
     progress(o,291,NULL,NULL);
     if(!marvel_source_collision_frame_reset(&s->common->common,s->proof->room.scene,s->proof->room.room_generation,&o->frame)||
        b->reset_visits!=2||g->reset_visits!=2||b->update_visits!=prior+1||g->update_visits||
-       g->invalidated.count<o->repeat_pending_before||b->need_test.count<old_need||!owns(ctx,s,visit))return fail(o);
+       g->invalidated.count!=o->repeat_pending_before||
+       b->active.count!=o->repeat_expected_active||b->need_test.count!=o->repeat_expected_need_test||
+       b->body_collision_tests!=o->stats.tests||b->body_collision_count!=o->stats.contacts||!owns(ctx,s,visit))return fail(o);
+    for(unsigned i=0;i<MARVEL_SOURCE_COLLISION_TYPE_BITS;i++)if(b->type[i].count!=o->repeat_expected_type[i])return fail(o);
     o->repeat_pending_after=g->invalidated.count;o->repeat_body_pending_after=b->invalidated.count;
     o->repeat_active=b->active.count;o->repeat_need_test=b->need_test.count;o->repeat_stats=o->stats;
     o->repeat_reset_visits=b->reset_visits;o->repeat_reset_complete=true;*out=b->reset_visits;

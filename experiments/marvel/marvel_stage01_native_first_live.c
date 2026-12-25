@@ -72,9 +72,14 @@ bool marvel_stage01_first_live_named_attack(MarvelStage01DetachedBody *b,MarvelC
     const MarvelStage01NativeFirstLiveOps *o=ops(b);
     const MarvelNativeAttackOwner *actual=NULL;
     size_t ordinal=SIZE_MAX;
-    return usable(b) && o && out && o->read_attack_owner(o->ctx,b,&actual) &&
-        actual && marvel_native_attack_owner_still_live(actual) &&
-        marvel_native_attack_owner_read_named(actual,name,&ordinal,out) && usable(b);
+    if(!usable(b)||!o||!out)return false;
+    /* Normal source initial detached worker explicitly visits the
+     * published singleton. Don't poll mutable Load.Init completion while
+     * that original pass may be executing on the other source thread. */
+    if(b->phase==MARVEL_NATIVE_BODY_INITIALIZING&&o->read_reached_init_named_attack)
+        return o->read_reached_init_named_attack(o->ctx,b,name,out)&&usable(b);
+    return o->read_attack_owner(o->ctx,b,&actual)&&actual&&marvel_native_attack_owner_still_live(actual)&&
+        marvel_native_attack_owner_read_named(actual,name,&ordinal,out)&&usable(b);
 }
 static bool char_attack(MarvelStage01DetachedBody *b,const MarvelStage01CharacterInfo *c,
     const char *name,const AttackStats **out)

@@ -18,7 +18,10 @@ bool marvel_original_boot_audio_message_link(MarvelOriginalBootAudioMessages*o,c
 }
 bool marvel_original_boot_audio_message_unlink(MarvelOriginalBootAudioMessages*o,const MarvelOriginalGlobalAudioLink*l){
  if(!live(o)||!l||!o->ops.owns_actual_link_visit(o->ops.ctx,l,true))return false;
- for(size_t i=0;i<o->count;i++)if(same(o->rows+i,l)){memmove(o->rows+i,o->rows+i+1,(o->count-i-1)*sizeof *o->rows);--o->count;return true;}return false;
+ /* Actual original MessageSystem.Unlink #13796 removes all matching
+  * entries, not merely the first duplicate. */
+ for(size_t i=0;i<o->count;){if(same(o->rows+i,l)){memmove(o->rows+i,o->rows+i+1,(o->count-i-1)*sizeof *o->rows);--o->count;}else ++i;}
+ return true;
 }
 bool marvel_original_boot_send_audio_message(void*u,const MarvelOriginalAudioSourceMessage*m){
  MarvelOriginalBootAudioMessages*o=u;bool ok=false;

@@ -1,0 +1,35 @@
+--- a/experiments/marvel/marvel_product_achievement_owner.c
++++ b/experiments/marvel/marvel_product_achievement_owner.c
+@@ -27,12 +27,18 @@
+ static bool vault(void*u,const MarvelCookedGlobalField*f){size_t*n=u;if(!f->list&&!strcmp(f->name,"CosmicVaultItems")){if(f->kind!=MARVEL_GLOBAL_LIST_COUNT||*n!=SIZE_MAX)return false;*n=f->u.count;}return true;}
+ static bool collector_requirement(MarvelProductAchievementOwner*a,int32_t*out){size_t n=SIZE_MAX;MarvelCookedGameSettingsOps o={.ctx=&n,.field=vault};MarvelCookedStage01Globals g={0};
+  if(marvel_cooked_game_settings_read(a->game,&o,&g,0)!=MARVEL_GAME_SETTINGS_OK||n==SIZE_MAX||n>INT32_MAX)return false;*out=(int32_t)n;return true;}
+-bool marvel_product_achievement_prepare(MarvelProductAchievementOwner*a,const MarvelProductAchievementOps*o,MarvelProductGlobalServices*g,MarvelProductLocalServices*l,MarvelCookedBytes game,uint64_t manager,uint64_t epoch,uint64_t*serial){
++static bool prepare_same(MarvelProductAchievementOwner*a,const MarvelProductAchievementOps*o,MarvelProductGlobalServices*g,MarvelProductLocalServices*l,MarvelCookedBytes game,uint64_t manager,uint64_t epoch,uint64_t*serial,SDL_mutex*actual_lock){
+  if(!a||a->prepared||a->failed||!o||!g||!l||!manager||!epoch||!serial||!o->owns_native_manager||!o->read_actual_steam_initialized||!o->read_actual_cpu_count||
+     !o->initialize_actual_existing_saves||!o->owns_existing_save_initialization||!o->read_actual_character_dlc||!o->register_local_callback||!o->owns_local_callback||
+     !o->owns_native_manager(o->ctx,manager,epoch)||game.data!=g->game.data||game.size!=g->game.size)return false;
+  a->ops=o;a->globals=g;a->local=l;a->game=game;a->manager=manager;a->epoch=epoch;a->serial=serial;
+- a->lock=SDL_CreateMutex();if(!a->lock)return false;a->can_unlock=true;a->prepared=true;return live(a);
++ a->lock=actual_lock?actual_lock:SDL_CreateMutex();if(!a->lock)return false;a->can_unlock=true;a->prepared=true;return live(a);
++}
++bool marvel_product_achievement_prepare(MarvelProductAchievementOwner*a,const MarvelProductAchievementOps*o,MarvelProductGlobalServices*g,MarvelProductLocalServices*l,MarvelCookedBytes game,uint64_t manager,uint64_t epoch,uint64_t*serial)
++{return prepare_same(a,o,g,l,game,manager,epoch,serial,NULL);}
++bool marvel_product_achievement_prepare_existing_ctor(MarvelProductAchievementOwner*a,const MarvelProductAchievementOps*o,MarvelProductGlobalServices*g,MarvelProductLocalServices*l,MarvelCookedBytes game,uint64_t manager,uint64_t epoch,uint64_t*serial,SDL_mutex*lock,void*ctx,bool(*owns)(void*,uint64_t,SDL_mutex*)){
++ if(!lock||!ctx||!owns||!owns(ctx,manager,lock))return false;
++ return prepare_same(a,o,g,l,game,manager,epoch,serial,lock)&&owns(ctx,manager,lock);
+ }
+ static bool add(MarvelProductAchievementOwner*a){
+  int32_t vault_count;if(!collector_requirement(a,&vault_count)||!marvel_product_global_services_identity_begin(a->globals))return false;
+--- a/experiments/marvel/marvel_product_achievement_owner.h
++++ b/experiments/marvel/marvel_product_achievement_owner.h
+@@ -46,6 +46,9 @@
+  bool prepared,validated,added,ready,can_unlock,failed;
+ } MarvelProductAchievementOwner;
+ bool marvel_product_achievement_prepare(MarvelProductAchievementOwner*,const MarvelProductAchievementOps*,MarvelProductGlobalServices*,MarvelProductLocalServices*,MarvelCookedBytes,uint64_t,uint64_t,uint64_t*);
++/* Normal product: same actual source lazy constructor reached earlier
++ * by SaveBase.DoneLoading9, no second SDL source lock or singleton. */
++bool marvel_product_achievement_prepare_existing_ctor(MarvelProductAchievementOwner*,const MarvelProductAchievementOps*,MarvelProductGlobalServices*,MarvelProductLocalServices*,MarvelCookedBytes,uint64_t,uint64_t,uint64_t*,SDL_mutex*,void*,bool(*)(void*,uint64_t,SDL_mutex*));
+ bool marvel_product_achievement_visit(void*,MarvelSourceGlobalBootStep,uint64_t*);
+ bool marvel_product_achievement_owns(void*,MarvelSourceGlobalBootStep,uint64_t);
+ bool marvel_product_achievement_shutdown(MarvelProductAchievementOwner*);

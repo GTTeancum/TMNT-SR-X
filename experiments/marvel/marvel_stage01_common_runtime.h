@@ -36,6 +36,11 @@ typedef struct MarvelCommonRuntimeOps {
     bool (*source_sound_qualify)(void *,const MarvelStage01CommonRuntimeActor *,const Animator *,const AnimSet *,const char *);
     bool (*source_animation_finished)(void *,MarvelStage01CommonRuntimeActor *,const Animator *);
     void (*fault)(void *,const SceneObject *,const char *);
+    /* Actual product CharacterManager worker may reach exact detached
+     * Character.Init while the published AttackList.Load.Init is still
+     * executing independently. Only this real source scope can supply
+     * published metadata and original row-local/pool visits. */
+    bool (*owns_published_attack_precontext)(void*,const MarvelNativeAttackOwner*);
 } MarvelCommonRuntimeOps;
 
 typedef struct MarvelCommonRuntimeClassOps {
@@ -101,7 +106,7 @@ struct MarvelStage01CommonRuntime {
     MarvelStage01CommonRuntimeActor *actors;
     size_t capacity;
     uint64_t *allocation_serial;
-    bool prepared,failed;
+    bool prepared,failed,published_attack_precontext;
 };
 
 /* Exact original ParisObject/GameObject2d/Character and subtype
@@ -116,6 +121,9 @@ bool marvel_stage01_common_runtime_prepare(MarvelStage01CommonRuntime *,const Ma
     MarvelAttackFXRuntime *,MarvelParticleRuntimeOwner *,MarvelRetainedAnimOwner *,
     MarvelCookedBytes actual_engine,uint64_t actual_source_generation,MarvelStage01CommonRuntimeActor *,size_t,
     uint64_t *allocation_serial);
+bool marvel_stage01_common_runtime_prepare_published(MarvelStage01CommonRuntime *,const MarvelCommonRuntimeOps *,
+    MarvelAttackFXRuntime *,MarvelParticleRuntimeOwner *,MarvelRetainedAnimOwner *,
+    MarvelCookedBytes,uint64_t,MarvelStage01CommonRuntimeActor *,size_t,uint64_t *);
 bool marvel_stage01_common_runtime_attach_room(MarvelStage01CommonRuntime *,const MarvelStage01RoomOwner *);
 bool marvel_stage01_common_runtime_attach_collision_cache(MarvelStage01CommonRuntime *,MarvelSourceCollisionCache *);
 /* Separate original GameObject invalidation HashSet, actual source

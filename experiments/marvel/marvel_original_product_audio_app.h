@@ -19,11 +19,14 @@ typedef struct {
  bool (*reached_music_stop)(void*,uint64_t,const MarvelOriginalAudioEvent*,const MarvelOriginalAudioPlan*,float);
  bool (*reached_music_replacement)(void*,const MarvelOriginalAudioEvent*,const MarvelOriginalAudioPlan*,MarvelCookedBytes,float,uint64_t*);
  bool (*qualify_music_replacement)(void*,const MarvelOriginalAudioEvent*,MarvelCookedBytes,float);
+ /* Same original MessageSystem singleton from early Save9 and
+  * real LinkMessage, for all original source audio sends. */
+ bool (*send_actual_global_audio_message)(void*,const MarvelOriginalAudioSourceMessage*);
  bool (*send_actual_postboot_audio_message)(void*,const MarvelOriginalAudioSourceMessage*);
  bool (*stop_actual_unreplayed_loop)(void*,const MarvelOriginalAudioSourceInstance*);
  bool (*owns_actual_noninitial_parameter)(void*,const MarvelOriginalAudioSourceParameter*,float);
 } MarvelOriginalProductAudioAppOps;
-typedef struct {
+typedef struct MarvelOriginalProductAudioApp {
  MarvelStage01ProductApplicationOwner *app;
  MarvelProductGlobalServices *globals;
  MarvelProductParisTick *paris;

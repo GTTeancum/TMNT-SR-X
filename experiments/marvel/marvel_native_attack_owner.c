@@ -210,7 +210,7 @@ static bool build_requirements(MarvelNativeAttackOwner*o){
  }
  return true;
 }
-static bool published_live(const MarvelNativeAttackOwner*o){
+bool marvel_native_attack_owner_published_live(const MarvelNativeAttackOwner*o){
  return o&&o->mounted_exact&&o->ops&&o->source_generation&&
   o->ops->owns_original_globals(o->ops->ctx,o->catalog.source,o->settings_source,o->source_generation);
 }
@@ -224,7 +224,7 @@ bool marvel_native_attack_owner_publish_source(MarvelNativeAttackOwner*o,const M
 bool marvel_native_attack_owner_init(MarvelNativeAttackOwner*o,const MarvelNativeAttackOwnerOps*ops,uint64_t g){
  if(!o||o->init_started)return false;
  if(!o->ops&&!marvel_native_attack_owner_publish_source(o,ops,g))return false;
- if(o->ops!=ops||o->source_generation!=g||!published_live(o))return false;
+ if(o->ops!=ops||o->source_generation!=g||!marvel_native_attack_owner_published_live(o))return false;
  /* Original Load.Init and independently reachable Setup may interleave.
   * Visit proof belongs to this pass, not every shared AddPool callback. */
  o->init_started=true;
@@ -264,7 +264,7 @@ static bool melee(const MarvelCookedAttackRow*r){
  return r->kind==MARVEL_ATTACK_MELEE||r->kind==MARVEL_ATTACK_ENEMY||r->kind==MARVEL_ATTACK_PLAYER;
 }
 bool marvel_native_attack_owner_setup_live(const MarvelNativeAttackOwner*o,const MarvelOriginalAttackSetupReceipt*r){
- if(!published_live(o)||!o->setup_loaded||r!=&o->setup_receipt||r->owner!=o||r->source_generation!=o->source_generation||
+ if(!marvel_native_attack_owner_published_live(o)||!o->setup_loaded||r!=&o->setup_receipt||r->owner!=o||r->source_generation!=o->source_generation||
     r->row_visits!=o->catalog.count||r->step_visits!=o->setup_step_count)return false;
  size_t at=0,melees=0,nonempty=0,resolved=0,pools=0;
  for(size_t i=0;i<o->catalog.count;i++){
@@ -295,7 +295,7 @@ bool marvel_native_attack_owner_setup_live(const MarvelNativeAttackOwner*o,const
  return at==o->setup_step_count&&r->melee_rows==melees&&r->nonempty_rows==nonempty&&r->resolved==resolved&&r->pool_visits==pools;
 }
 bool marvel_native_attack_owner_setup(MarvelNativeAttackOwner*o,const MarvelOriginalAttackSetupOps*ops,bool force,const MarvelOriginalAttackSetupReceipt**out){
- if(!out||!published_live(o)||!ops||!ops->owns_reached_setup||force||
+ if(!out||!marvel_native_attack_owner_published_live(o)||!ops||!ops->owns_reached_setup||force||
     !ops->owns_reached_setup(ops->ctx,o,force))return false;
  if(o->setup_loaded){
   if(o->setup_ops!=ops||!marvel_native_attack_owner_setup_live(o,&o->setup_receipt))return false;
@@ -331,20 +331,26 @@ bool marvel_native_attack_owner_setup(MarvelNativeAttackOwner*o,const MarvelOrig
  if(!marvel_native_attack_owner_setup_live(o,&o->setup_receipt)){o->setup_loaded=false;return false;}
  *out=&o->setup_receipt;return true;
 }
-bool marvel_native_attack_owner_peek_named(const MarvelNativeAttackOwner*o,MarvelCookedBytes name,size_t*ord,const AttackStats**row){
- if(!ord||!row||!marvel_native_attack_owner_still_live(o))return false;
+static bool peek_named(const MarvelNativeAttackOwner*o,MarvelCookedBytes name,size_t*ord,const AttackStats**row){
+ if(!ord||!row)return false;
  for(size_t i=0;i<o->catalog.count;i++)if(bytes_eq(o->rows[i].row.name,name))return peek_occurrence(o,o->rows+i,ord,row);
  *ord=SIZE_MAX;*row=NULL;return true;
 }
-bool marvel_native_attack_owner_read(const MarvelNativeAttackOwner*o,const MarvelCookedRoleField*f,
+bool marvel_native_attack_owner_peek_named_published(const MarvelNativeAttackOwner*o,MarvelCookedBytes name,size_t*ord,const AttackStats**row){
+ return marvel_native_attack_owner_published_live(o)&&peek_named(o,name,ord,row);
+}
+bool marvel_native_attack_owner_peek_named(const MarvelNativeAttackOwner*o,MarvelCookedBytes name,size_t*ord,const AttackStats**row){
+ return marvel_native_attack_owner_still_live(o)&&peek_named(o,name,ord,row);
+}
+static bool read_reference(const MarvelNativeAttackOwner*o,const MarvelCookedRoleField*f,
  MarvelStage01GlobalAttackCast cast,size_t*ord,const AttackStats**row){
- if(!ord||!row||!marvel_native_attack_owner_still_live(o))return false;
+ if(!ord||!row)return false;
  MarvelStage01GuidAttackSource s;
  MarvelStage01GuidAttackResult r=marvel_stage01_guid_attack_source(&o->catalog,f,cast,&s);
  if(r==MARVEL_GUID_ATTACK_EMPTY||r==MARVEL_GUID_ATTACK_MISSING){*ord=SIZE_MAX;*row=NULL;return true;}
  if(r==MARVEL_GUID_ATTACK_WRONG_CLASS){
-  /* Original performs Init before cast. The failed typed cast may not
-   * silently turn into null. Re-run actual found row side effects. */
+  /* Original performs Init before cast. The unsupported native typed
+   * cast is still a failed product proof, not an invented lookup. */
   if(!f||!f->width||f->width>3)return false;
   MarvelCookedGuid id=f->value.guid[f->width-1];
   for(size_t i=0;i<o->catalog.count;i++)if(guid_eq(id,o->rows[i].row.id)){
@@ -354,9 +360,33 @@ bool marvel_native_attack_owner_read(const MarvelNativeAttackOwner*o,const Marve
  }
  return r==MARVEL_GUID_ATTACK_FOUND&&get_occurrence(o,s.occurrence,ord,row);
 }
-bool marvel_native_attack_owner_read_named(const MarvelNativeAttackOwner*o,MarvelCookedBytes name,
- size_t*ord,const AttackStats**row){
- if(!ord||!row||!marvel_native_attack_owner_still_live(o))return false;
+static bool read_named(const MarvelNativeAttackOwner*o,MarvelCookedBytes name,size_t*ord,const AttackStats**row){
+ if(!ord||!row)return false;
  for(size_t i=0;i<o->catalog.count;i++)if(bytes_eq(o->rows[i].row.name,name))return get_occurrence(o,o->rows+i,ord,row);
  *ord=SIZE_MAX;*row=NULL;return true;
+}
+bool marvel_native_attack_owner_read(const MarvelNativeAttackOwner*o,const MarvelCookedRoleField*f,
+ MarvelStage01GlobalAttackCast cast,size_t*ord,const AttackStats**row){
+ return marvel_native_attack_owner_still_live(o)&&read_reference(o,f,cast,ord,row);
+}
+bool marvel_native_attack_owner_read_named(const MarvelNativeAttackOwner*o,MarvelCookedBytes name,size_t*ord,const AttackStats**row){
+ return marvel_native_attack_owner_still_live(o)&&read_named(o,name,ord,row);
+}
+bool marvel_native_attack_owner_read_reached(const MarvelNativeAttackOwner*o,const MarvelCookedRoleField*f,
+ MarvelStage01GlobalAttackCast cast,const MarvelOriginalAttackGetterOps*ops,size_t*ord,const AttackStats**row){
+ if(!ord||!row||!marvel_native_attack_owner_published_live(o)||!ops||!ops->owns_reached_reference||
+    !ops->owns_reached_reference(ops->ctx,o,f,cast))return false;
+ size_t i;const AttackStats*p=NULL;
+ if(!read_reference(o,f,cast,&i,&p)||!marvel_native_attack_owner_published_live(o)||
+    !ops->owns_reached_reference(ops->ctx,o,f,cast))return false;
+ *ord=i;*row=p;return true;
+}
+bool marvel_native_attack_owner_read_named_reached(const MarvelNativeAttackOwner*o,MarvelCookedBytes n,
+ const MarvelOriginalAttackGetterOps*ops,size_t*ord,const AttackStats**row){
+ if(!ord||!row||!marvel_native_attack_owner_published_live(o)||!ops||!ops->owns_reached_name||
+    !ops->owns_reached_name(ops->ctx,o,n))return false;
+ size_t i;const AttackStats*p=NULL;
+ if(!read_named(o,n,&i,&p)||!marvel_native_attack_owner_published_live(o)||
+    !ops->owns_reached_name(ops->ctx,o,n))return false;
+ *ord=i;*row=p;return true;
 }

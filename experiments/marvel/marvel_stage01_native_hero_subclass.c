@@ -10,11 +10,11 @@ static const MarvelCookedRoleField*field(const MarvelStage01DetachedBody*b,const
   if(!x->depth&&!strcmp(x->owner,owner)&&!strcmp(x->name,name)){if(f)return NULL;f=x;}}
  return f;
 }
-static bool named(MarvelNativeHeroSubclass*s,const char*f,const char*n)
+static bool named(MarvelNativeHeroSubclass*s,const char*f,const char*n,const MarvelOriginalAttackGetterOps*reached)
 {
- if(s->id_count>=sizeof s->ids/sizeof s->ids[0]||!marvel_native_attack_owner_still_live(s->attacks))return false;
+ if(s->id_count>=sizeof s->ids/sizeof s->ids[0]||(reached?!marvel_native_attack_owner_published_live(s->attacks):!marvel_native_attack_owner_still_live(s->attacks)))return false;
  MarvelNativeHeroCtorAttack*x=s->ids+s->id_count;const AttackStats*row=NULL;size_t ordinal=SIZE_MAX;
- if(!marvel_native_attack_owner_read_named(s->attacks,text(n),&ordinal,&row))return false;
+ if(!(reached?marvel_native_attack_owner_read_named_reached(s->attacks,text(n),reached,&ordinal,&row):marvel_native_attack_owner_read_named(s->attacks,text(n),&ordinal,&row)))return false;
  x->field=f;x->name=n;x->actual_row=row;x->native_ordinal=ordinal;
  if(row){
   const MarvelCookedAttackOccurrence*occ=NULL;
@@ -35,12 +35,12 @@ static bool list(MarvelNativeHeroSubclass*s,const char*n,bool serialized)
  }
  ++s->list_count;return true;
 }
-#define N(f,n) if(!named(s,f,n))return false
+#define N(f,n) if(!named(s,f,n,reached))return false
 #define L(f,a) if(!list(s,f,a))return false
-bool marvel_native_hero_subclass_ctor(MarvelNativeHeroSubclass*s,MarvelStage01DetachedBody*b,const MarvelNativeAttackOwner*a)
+static bool ctor(MarvelNativeHeroSubclass*s,MarvelStage01DetachedBody*b,const MarvelNativeAttackOwner*a,const MarvelOriginalAttackGetterOps*reached)
 {
  const MarvelNativeHeroClassSpec*k=b?b->source_class:NULL;
- if(!s||s->ctor_complete||!b||!k||k!=marvel_native_hero_class_spec(b->plan->lease->input)||!a||!marvel_native_attack_owner_still_live(a))return false;
+ if(!s||s->ctor_complete||!b||!k||k!=marvel_native_hero_class_spec(b->plan->lease->input)||!a||(reached?!marvel_native_attack_owner_published_live(a):!marvel_native_attack_owner_still_live(a)))return false;
  s->body=b;s->source=k;s->attacks=a;s->rising_clip=-1;
  switch(k->kind){
  case MARVEL_NATIVE_HERO_NOVA:L("_novaForceAttacks",false);L("NovaForceAttacks",true);break;
@@ -77,6 +77,10 @@ bool marvel_native_hero_subclass_ctor(MarvelNativeHeroSubclass*s,MarvelStage01De
 }
 #undef N
 #undef L
+bool marvel_native_hero_subclass_ctor(MarvelNativeHeroSubclass*s,MarvelStage01DetachedBody*b,const MarvelNativeAttackOwner*a)
+{return ctor(s,b,a,NULL);}
+bool marvel_native_hero_subclass_ctor_reached(MarvelNativeHeroSubclass*s,MarvelStage01DetachedBody*b,const MarvelNativeAttackOwner*a,const MarvelOriginalAttackGetterOps*reached)
+{return reached&&reached->owns_reached_name&&ctor(s,b,a,reached);}
 bool marvel_native_hero_subclass_before_player_init(MarvelNativeHeroSubclass*s)
 {
  if(!s||!s->ctor_complete||s->preinit_complete||!s->body)return false;

@@ -33,6 +33,8 @@ typedef struct MarvelStage01ClassCollisionSession {
     float scoped_tick_dt;
     uint64_t tick_visits,repeat_reset_visits;
     size_t repeat_pending_before,repeat_pending_after,repeat_body_pending_before,repeat_body_pending_after,repeat_active,repeat_need_test;
+    size_t repeat_current_physical,repeat_withdrawn_logical,repeat_sources,repeat_expected_active,repeat_expected_need_test,
+        repeat_expected_type[MARVEL_SOURCE_COLLISION_TYPE_BITS];
     bool configured,prepared,completed,failed,hero_bound,hero_tick_complete,repeat_reset_complete;
 } MarvelStage01ClassCollisionSession;
 /* Configure before real joint preparation; Wave invokes prepare callback

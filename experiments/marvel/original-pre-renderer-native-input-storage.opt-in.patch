@@ -1,0 +1,93 @@
+--- a/xbox/src/runtime.c
++++ b/xbox/src/runtime.c
+@@ -10,6 +10,9 @@
+ #ifdef TMNX_LOCAL_COOP
+ #include "tmnx-pad-state.h"
+ #include "tmnx-original-pad.h"
++#ifdef TMNX_MARVEL_PRODUCT_BOOT_INPUT_CTOR
++#include "tmnx-original-process.h"
++#endif
+ #endif
+ #ifdef TMNX_XBOX
+ #include <windows.h>
+@@ -413,17 +416,51 @@
+  return false;
+ #endif
+ }
++#if defined(TMNX_MARVEL_PRODUCT_BOOT_INPUT_CTOR) && defined(TMNX_XBOX) && defined(TMNX_LOCAL_COOP) && TMNX_CRTC_SCANOUT
++static bool originalEarlyInput;
++static SDL_threadID originalEarlyThread;
++bool tmnxOriginalPreRendererInputReady(void){
++ const Uint32 flags=SDL_INIT_GAMECONTROLLER|SDL_INIT_TIMER;unsigned slots=0;bool xid=false;
++ return originalEarlyInput&&originalEarlyThread==SDL_ThreadID()&&
++  (SDL_WasInit(flags)&flags)==flags&&tmnxOriginalPadTopology(&slots,&xid)&&slots==4&&xid;
++}
++bool tmnxOriginalPreRendererInputStart(void){
++ const Uint32 flags=SDL_INIT_GAMECONTROLLER|SDL_INIT_TIMER;
++ if(init||originalEarlyInput||(SDL_WasInit(flags)&flags))return false;
++ if(SDL_Init(flags))return false;
++ originalEarlyInput=true;originalEarlyThread=SDL_ThreadID();
++ if(!tmnxOriginalPreRendererInputReady()){originalEarlyInput=false;originalEarlyThread=0;SDL_Quit();return false;}
++ return true;
++}
++bool tmnxOriginalPreRendererInputScan(void){
++ if(!tmnxOriginalPreRendererInputReady())return false;
++ hidScanInput();uint64_t epoch=0;for(unsigned i=0;i<4;i++){TmnxOriginalPadSample p;
++ if(!tmnxOriginalPadRead(i,&p)||!p.scan_epoch||(epoch&&epoch!=p.scan_epoch))return false;epoch=p.scan_epoch;}return true;
++}
++#endif
+ void gfxInitDefault(void){
+ #ifdef TMNX_XBOX
+  trace("boot","before XVideoSetMode");if(!setVideoScanout()){trace("presentation error","no attached 640x480x32 nxdk scanout");alive=false;return;}trace("boot","after XVideoSetMode");
+- trace("boot","before tmnxFsStart");if(tmnxFsStart())trace("save","no writable per-title slot; no writes to data or other saves");trace("boot","after tmnxFsStart");
++ trace("boot","before tmnxFsStart");
++#ifdef TMNX_MARVEL_PRODUCT_BOOT_INPUT_CTOR
++ if(!tmnxOriginalStorageOwns()&&tmnxFsStart())
++#else
++ if(tmnxFsStart())
++#endif
++ trace("save","no writable per-title slot; no writes to data or other saves");trace("boot","after tmnxFsStart");
+ #endif
+  Uint32 sdlFlags=SDL_INIT_GAMECONTROLLER|SDL_INIT_TIMER;
+ #if !defined(TMNX_XBOX) || !TMNX_CRTC_SCANOUT
+  SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY,"nearest");
+  sdlFlags|=SDL_INIT_VIDEO;
+ #endif
+- trace("boot","before SDL_Init");if(SDL_Init(sdlFlags)){trace("SDL_Init",SDL_GetError());alive=false;return;}
++ trace("boot","before SDL_Init");
++#if defined(TMNX_MARVEL_PRODUCT_BOOT_INPUT_CTOR) && defined(TMNX_XBOX) && defined(TMNX_LOCAL_COOP) && TMNX_CRTC_SCANOUT
++ if(originalEarlyInput?!tmnxOriginalPreRendererInputReady():SDL_Init(sdlFlags))
++#else
++ if(SDL_Init(sdlFlags))
++#endif
++ {trace("SDL_Init",SDL_GetError());alive=false;return;}
+  if(!tmnxThreadsStart())trace("threads","could not start worker services; upstream synchronous fallback");
+ #if !defined(TMNX_XBOX) || !TMNX_CRTC_SCANOUT
+  trace("boot","SDL_Init done; create window");wnd=SDL_CreateWindow("TMN3DS",SDL_WINDOWPOS_UNDEFINED,SDL_WINDOWPOS_UNDEFINED,640,480,SDL_WINDOW_SHOWN);
+@@ -459,7 +496,11 @@
+      separateScanoutFB=NULL;
+  }
+ #endif
+- tmnxAudioPlatformShutdown();SDL_Quit();}
++ tmnxAudioPlatformShutdown();SDL_Quit();
++#if defined(TMNX_MARVEL_PRODUCT_BOOT_INPUT_CTOR) && defined(TMNX_XBOX) && defined(TMNX_LOCAL_COOP) && TMNX_CRTC_SCANOUT
++ originalEarlyInput=false;originalEarlyThread=0;
++#endif
++}
+ u8 *gfxGetFramebuffer(int s,int side,u16*w,u16*h){return tmnxRenderFramebuffer(s,side,w,h);}
+ int gfxGetScreenFormat(int s){return tmnxRenderFramebufferFormat(s);}
+ void consoleClear(void){current->cursorX=current->cursorY=0;}PrintConsole*consoleInit(int display,PrintConsole*p){(void)display;current=p?p:&console;return current;}
+--- a/xbox/src/xbox_fs.c
++++ b/xbox/src/xbox_fs.c
+@@ -24,6 +24,11 @@
+     have_save=nxMountDrive('U',"\\Device\\Harddisk0\\Partition1\\UDATA\\" TMNX_DIAG_SLOT);
+     return have_save?0:-1;
+ }
++
++#ifdef TMNX_MARVEL_PRODUCT_BOOT_INPUT_CTOR
++bool tmnxOriginalStorageOwns(void){return have_save&&nxIsDriveMounted('E')&&nxIsDriveMounted('U');}
++bool tmnxOriginalStorageStart(void){return !have_save&&!nxIsDriveMounted('U')&&!tmnxFsStart()&&tmnxOriginalStorageOwns();}
++#endif
+ 
+ // Read-only source port save probe. This mount is explicitly the existing
+ // diagnostic slot, not the user's retail/original PC account. Never

@@ -38,11 +38,11 @@ static bool prepare_reached_common(void*u,MarvelStage01ProductCommonOwner*c)
 {
  MarvelProductCharacterPreloadRuntime*r=u;
  if(!marvel_product_character_preload_runtime_owns_current(r)||c!=r->common||
-    !r->pools->ordinary||r->pools->ordinary!=r->leaves->ordinary||!marvel_attack_fx_runtime_attack_owner(r->pools->ordinary))return false;
+    !r->pools->ordinary||r->pools->ordinary!=r->leaves->ordinary||!marvel_attack_fx_runtime_published_attack_owner(r->pools->ordinary))return false;
  MarvelStage01ProductGlobalData*d=r->globals->data;
  /* Exact actual source first PreloadActors.AddPool only. Original
   * CharacterInfo.Init can run while AttackList.Load proceeds separately. */
- if(!c->prepared&&!marvel_stage01_product_common_prepare_precontext(c,d->engine_source,d->game_source,r->common_hooks,
+ if(!c->prepared&&!marvel_stage01_product_common_prepare_precontext_published(c,d->engine_source,d->game_source,r->common_hooks,
     r->pools->ordinary,r->pools->particle,r->globals->frontend->master,r->common_rows,r->common_capacity,r->globals->serial,r->links,r->link_capacity))return false;
  return c->prepared&&!c->failed&&c->pre_context&&!c->class_only&&!c->room&&!c->active&&c->hooks==r->common_hooks;
 }

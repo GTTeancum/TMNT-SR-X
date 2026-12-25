@@ -42,6 +42,7 @@ typedef struct MarvelNativeHeroSubclassOps {
  bool (*read_original_renderer_size)(void*,MarvelStage01DetachedBody*,float*,float*);
 } MarvelNativeHeroSubclassOps;
 bool marvel_native_hero_subclass_ctor(MarvelNativeHeroSubclass*,MarvelStage01DetachedBody*,const MarvelNativeAttackOwner*);
+bool marvel_native_hero_subclass_ctor_reached(MarvelNativeHeroSubclass*,MarvelStage01DetachedBody*,const MarvelNativeAttackOwner*,const MarvelOriginalAttackGetterOps*);
 bool marvel_native_hero_subclass_before_player_init(MarvelNativeHeroSubclass*);
 /* Base/hammer/chain/rocket/surf implementation only. WebUsingPlayer real separate native WebSwing helper caller. */
 bool marvel_native_hero_subclass_after_player_init(MarvelNativeHeroSubclass*,MarvelStage01CommonRuntimeActor*,const MarvelNativeHeroSubclassOps*);

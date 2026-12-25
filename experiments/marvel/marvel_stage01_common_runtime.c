@@ -424,12 +424,32 @@ static bool component_visit(void*u,MarvelStage01NativeCommonActor*a,const void*p
     }
     return false;
 }
+static bool owns_reached_health_pool(void*u,const MarvelAttackFXRuntime*fx,MarvelCookedBytes k,int32_t n,bool persistent)
+{
+    MarvelStage01CommonRuntimeActor*e=u;
+    MarvelCommonContext c;MarvelCookedBytes actual;
+    if(!e||!e->runtime||!e->hero||e->hero->phase!=MARVEL_NATIVE_BODY_INITIALIZING||
+       e->character!=&e->hero->player.c||e->character->scene||e->runtime->room||
+       fx!=e->runtime->fx||!e->runtime->published_attack_precontext||!e->runtime->ops->owns_published_attack_precontext||
+       !owns_actor(e,e->common)||!context(e->runtime,&c)||c.active_scene||
+       !text(e,"Character","HealthRegenFXPath",&actual)||!keyeq(actual,"FX\\HealthRegen")||
+       !keyeq(k,"FX\\HealthRegen")||n!=5||!persistent)return false;
+    const MarvelNativeAttackOwner*a=marvel_attack_fx_runtime_published_attack_owner(e->runtime->fx);
+    return a&&e->runtime->ops->owns_published_attack_precontext(e->runtime->ops->ctx,a);
+}
 static bool pool(void*u,MarvelStage01NativeCommonActor*a,MarvelCookedBytes k,int32_t n,bool persistent)
 {
     MarvelStage01CommonRuntimeActor*e=u;
     if(!owns_actor(u,a)||n!=5||!persistent)return false;
-    if(keyeq(k,"FX\\HealthRegen"))return marvel_attack_fx_runtime_add_character_pool(e->runtime->fx,k,n,persistent)&&
-        marvel_attack_fx_runtime_owns_character_pool(e->runtime->fx,k,n,persistent);
+    if(keyeq(k,"FX\\HealthRegen")){
+        if(e->runtime->published_attack_precontext){
+            const MarvelOriginalCharacterPoolVisitOps reached={e,owns_reached_health_pool};
+            return marvel_attack_fx_runtime_add_character_pool_reached(e->runtime->fx,k,n,persistent,&reached)&&
+                marvel_attack_fx_runtime_owns_character_pool_published(e->runtime->fx,k,n,persistent);
+        }
+        return marvel_attack_fx_runtime_add_character_pool(e->runtime->fx,k,n,persistent)&&
+            marvel_attack_fx_runtime_owns_character_pool(e->runtime->fx,k,n,persistent);
+    }
     if(keyeq(k,"FX\\SpawnBin"))return e->runtime->particles&&
         marvel_particle_runtime_add_spawnbin(e->runtime->particles,k,n,persistent)&&
         marvel_particle_runtime_owns_spawnbin(e->runtime->particles,k,n,persistent);
@@ -571,21 +591,30 @@ static void setup_ops(MarvelStage01CommonRuntimeActor*e)
         .equipment_play=equipment_play,.apply_palette=palette,.add_original_pool=pool,.has_external_health_stat=external_health,
         .overlay_gate=overlay_gate,.overlay_can_deliver=overlay_can,.overlay_qualify_sound=overlay_sound,.overlay_deliver=overlay_deliver,.fault=cfault};
 }
-bool marvel_stage01_common_runtime_prepare(MarvelStage01CommonRuntime*r,const MarvelCommonRuntimeOps*ops,
+static bool prepare_runtime(MarvelStage01CommonRuntime*r,const MarvelCommonRuntimeOps*ops,
     MarvelAttackFXRuntime*fx,MarvelParticleRuntimeOwner*p,MarvelRetainedAnimOwner*anim,
-    MarvelCookedBytes engine,uint64_t gen,MarvelStage01CommonRuntimeActor*actors,size_t count,uint64_t*serial)
+    MarvelCookedBytes engine,uint64_t gen,MarvelStage01CommonRuntimeActor*actors,size_t count,uint64_t*serial,bool published)
 {
-    const MarvelNativeAttackOwner*attack=marvel_attack_fx_runtime_attack_owner(fx);
+    const MarvelNativeAttackOwner*attack=published?marvel_attack_fx_runtime_published_attack_owner(fx):marvel_attack_fx_runtime_attack_owner(fx);
     MarvelCommonRuntimeSettings settings;
     if(!r||r->prepared||!ops||!ops->owns_global_source||!ops->read_context||!attack||!gen||
+        (published&&(!ops->owns_published_attack_precontext||!ops->owns_published_attack_precontext(ops->ctx,attack)))||
         attack->source_generation!=gen||!anim||!anim->accepted_manifest||!actors||!count||!serial||
         !ops->owns_global_source(ops->ctx,engine,attack->settings_source,gen)||
         !marvel_common_runtime_settings_read(engine,attack->settings_source,gen,&settings))return false;
     memset(actors,0,count*sizeof *actors);
     *r=(MarvelStage01CommonRuntime){.ops=ops,.fx=fx,.particles=p,.animations=anim,.settings=settings,
-        .actors=actors,.capacity=count,.allocation_serial=serial,.prepared=true};
+        .actors=actors,.capacity=count,.allocation_serial=serial,.prepared=true,.published_attack_precontext=published};
     return true;
 }
+bool marvel_stage01_common_runtime_prepare(MarvelStage01CommonRuntime*r,const MarvelCommonRuntimeOps*ops,
+    MarvelAttackFXRuntime*fx,MarvelParticleRuntimeOwner*p,MarvelRetainedAnimOwner*anim,
+    MarvelCookedBytes engine,uint64_t gen,MarvelStage01CommonRuntimeActor*actors,size_t count,uint64_t*serial)
+{return prepare_runtime(r,ops,fx,p,anim,engine,gen,actors,count,serial,false);}
+bool marvel_stage01_common_runtime_prepare_published(MarvelStage01CommonRuntime*r,const MarvelCommonRuntimeOps*ops,
+    MarvelAttackFXRuntime*fx,MarvelParticleRuntimeOwner*p,MarvelRetainedAnimOwner*anim,
+    MarvelCookedBytes engine,uint64_t gen,MarvelStage01CommonRuntimeActor*actors,size_t count,uint64_t*serial)
+{return prepare_runtime(r,ops,fx,p,anim,engine,gen,actors,count,serial,true);}
 bool marvel_stage01_common_runtime_attach_room(MarvelStage01CommonRuntime*r,const MarvelStage01RoomOwner*room)
 {
     if(!r||!r->prepared||r->failed||r->room||!room||room->failed||!room->room_generation||

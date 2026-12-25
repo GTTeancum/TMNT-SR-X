@@ -100,6 +100,9 @@ bool marvel_stage01_product_common_prepare(MarvelStage01ProductCommonOwner *,con
 bool marvel_stage01_product_common_prepare_precontext(MarvelStage01ProductCommonOwner*,MarvelCookedBytes,MarvelCookedBytes,
     const MarvelProductCommonHooks*,MarvelAttackFXRuntime*,MarvelParticleRuntimeOwner*,MarvelRetainedAnimOwner*,
     MarvelStage01CommonRuntimeActor*,size_t,uint64_t*,MarvelProductCommonLink*,size_t);
+bool marvel_stage01_product_common_prepare_precontext_published(MarvelStage01ProductCommonOwner*,MarvelCookedBytes,MarvelCookedBytes,
+    const MarvelProductCommonHooks*,MarvelAttackFXRuntime*,MarvelParticleRuntimeOwner*,MarvelRetainedAnimOwner*,
+    MarvelStage01CommonRuntimeActor*,size_t,uint64_t*,MarvelProductCommonLink*,size_t);
 /* Same source globals and actual native Context owner; no class proof promotion. */
 bool marvel_stage01_product_common_enter_context_owner(MarvelStage01ProductCommonOwner*,const MarvelStageDataCatalogOwner*,const MarvelNYNativeContextOwner*);
 bool marvel_stage01_product_common_prepare_class_only(MarvelStage01ProductCommonOwner *,MarvelCookedBytes actual_engine,

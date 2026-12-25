@@ -1,0 +1,117 @@
+--- a/experiments/marvel/marvel_stage01_class_cinematic_assets.h
++++ b/experiments/marvel/marvel_stage01_class_cinematic_assets.h
+@@ -16,6 +16,8 @@
+     MarvelStage01NativeSections projected;
+     MarvelStage01ClassCinematicAssetFile files[30];
+     size_t file_count,visits;
++    /* Passive exact first failing boundary, one-based controller index. */
++    unsigned trace_stage,trace_controller,trace_content_status,trace_issue;
+     MarvelNYCutProgram programs[30];
+     MarvelNYCutBuffers buffers[30];
+     MarvelCookedVoice *voices[30];
+--- a/experiments/marvel/marvel_stage01_class_cinematic_assets.c
++++ b/experiments/marvel/marvel_stage01_class_cinematic_assets.c
+@@ -16,7 +16,10 @@
+     const size_t capacity=16*1024; /* actual original largest decoded occurrence 10,780 bytes */
+     uint8_t*b=malloc(capacity);if(!b)return false;
+     char path[256];uint8_t window[4096];MarvelCookedBytes decoded={0};
+-    if(marvel_cooked_open_typed(key,ops,path,sizeof path,b,capacity,window,sizeof window,&decoded)!=MARVEL_COOKED_CONTENT_OK||
++    a->trace_stage=11;
++    const MarvelCookedContentStatus status=marvel_cooked_open_typed(key,ops,path,sizeof path,b,capacity,window,sizeof window,&decoded);
++    a->trace_content_status=(unsigned)status;
++    if(status!=MARVEL_COOKED_CONTENT_OK||
+        decoded.data!=b||!decoded.size){free(b);return false;}
+     uint8_t*exact=realloc(b,decoded.size);if(exact)decoded.data=exact;
+     size_t i=a->file_count++;a->files[i]=(MarvelStage01ClassCinematicAssetFile){key,decoded,a->generation,1};
+@@ -33,14 +36,17 @@
+ bool marvel_stage01_class_cinematic_assets_prepare_metadata(MarvelStage01ClassCinematicAssets*a,
+     const MarvelStage01TypedCatalog*catalog,const void*level,size_t extent,const MarvelCookedFileOps*ops,uint64_t*serial)
+ {
++    if(a)a->trace_stage=2;
+     if(!a||a->prepared||a->failed||a->generation||!catalog||catalog->staged||catalog->object_count!=417||
+        !catalog->accepted_scene.data||!level||!extent||
+        !marvel_product_level_profile_parse(level,extent,&a->metadata)||
+        !marvel_product_level_match_source_stamp(&a->metadata,MARVEL_PRODUCT_SOURCE_SCENE,catalog->accepted_scene.data,catalog->accepted_scene.size)||
+        !ops||!ops->open_relative||!ops->pull||!ops->close||!serial||*serial==UINT64_MAX)return fail(a);
++    a->trace_stage=3;
+     const LvlHeader*h=a->metadata.header;
+     if(h->cutsceneCount!=30||h->cutscenePlayerCount!=30||h->cutsceneCastCount!=140||
+        h->cutsceneActionCount!=420||h->cutsceneVOCount!=13)return fail(a);
++    a->trace_stage=4;
+     a->catalog=catalog;a->generation=++*serial;
+     MarvelStage01CinematicWriter*w=&a->writer;
+     w->catalog=catalog;w->conversion=a->generation;
+@@ -61,7 +67,7 @@
+     for(size_t i=0;i<w->catalog->object_count;++i){
+         const MarvelStage01TypedActor*actor=w->catalog->objects+i;
+         if(actor->is_texture||actor->type!=MARVEL_COOKED_STAGE_CUTSCENE_PLAYER)continue;
+-        size_t n=w->count;const MarvelCookedRoleField*key=marvel_stage01_typed_scalar(w->catalog,actor,"CutscenePlayer","CutscenePath");
++        size_t n=w->count;a->trace_controller=(unsigned)n+1;a->trace_stage=10;const MarvelCookedRoleField*key=marvel_stage01_typed_scalar(w->catalog,actor,"CutscenePlayer","CutscenePath");
+         if(n>=30||cp[n].cutscene!=(int32_t)n||c[n].castCount<0||c[n].actionCount<0||
+            c[n].firstCast<0||c[n].firstAction<0||
+            (size_t)c[n].firstCast>w->cast_capacity||(size_t)c[n].castCount>w->cast_capacity-(size_t)c[n].firstCast||
+@@ -69,7 +75,7 @@
+            !key||key->kind!=MARVEL_ROLE_STRING||!key->value.text[0].size||
+            !source_file(a,ops,key->value.text[0],a->source_file+n))return fail(a);
+         const MarvelStage01ClassCinematicAssetFile*f=a->files+a->source_file[n];
+-        ++a->visits;
++        a->trace_stage=12;++a->visits;
+         /* One mutable source program per placed source property assignment.
+          * Source chapter storage bounded by actual original 30-source census
+          * exactly one chapter each; not a substituted/empty chapter sequence. */
+@@ -78,33 +84,39 @@
+           .chapters=alloc_rows(1,sizeof *buf->chapters),.actions=alloc_rows(c[n].actionCount?c[n].actionCount:1,sizeof *buf->actions),
+           .casts_size=(size_t)c[n].castCount,.chapters_size=1,.actions_size=(size_t)c[n].actionCount};
+         a->voices[n]=alloc_rows(13,sizeof *a->voices[n]);
+-        MarvelCookedActionIssue error={0};
++        MarvelCookedActionIssue error={0};a->trace_stage=13;
+         if(!buf->casts||!buf->chapters||!buf->actions||!a->voices[n]||
+            !marvel_ny_cut_program_read_complete(f->decoded,buf,a->voices[n],13,a->programs+n,&error))return fail(a);
++        a->trace_stage=14;
+         MarvelStage01CinematicRoomSource s={.room=w->catalog,.scene_payload=w->catalog->accepted_scene,
+           .logical_key=key->value.text[0],.selected_payload=f->decoded,.actor_ordinal=i,.actor_guid=actor->common.id,.program=a->programs+n};
+         if(!marvel_stage01_emit_native_cinematic(w,&a->placed,&s))return fail(a);
++        a->trace_stage=15;
+         const MarvelStage01NativeCinematicSections*section=w->sections+n;
+         if(section->first_vo>13||section->vo_count>13-section->first_vo||
+            !marvel_stage01_native_cinematic_matches_complete(section,c+n,cp+n,cast+c[n].firstCast,c[n].castCount,
+                action+c[n].firstAction,c[n].actionCount,vo+section->first_vo,section->vo_count))return fail(a);
+     }
++    a->trace_stage=16;
+     if(a->visits!=30||w->count!=30||w->cast_count!=140||w->action_count!=h->cutsceneActionCount||w->vo_count!=13||
+        !marvel_stage01_finish_native_cinematics(w,&a->placed,&a->projected))return fail(a);
++    a->trace_stage=17;
+     size_t total=0;
+     for(size_t i=0;i<a->file_count;++i)total+=a->files[i].references;
+     if(total!=30||a->file_count!=29)return fail(a);
+-    a->prepared=true;return live(a);
++    a->trace_stage=18;a->prepared=true;return live(a);
+ }
+ bool marvel_stage01_class_cinematic_assets_prepare(MarvelStage01ClassCinematicAssets*a,
+     const MarvelStage01ClassAdmissionProof*p,const MarvelCookedFileOps*ops,uint64_t*serial)
+ {
++    if(a)a->trace_stage=1;
+     if(!a||!p||!p->prepared||p->failed||p->constructed||!p->profile.header||!p->plan.catalog||
+        p->plan.join_count!=412||p->room.phase!=MARVEL_STAGE01_ROOM_CLASS_PROOF||!p->room.scene)return fail(a);
+     /* Actual class proof retains parsed complete native artifact; derive
+      * extent from its validated source trailer, including its offset. */
+     const uint8_t*base=(const uint8_t*)p->profile.header;
+     const size_t offset=(size_t)((const uint8_t*)p->profile.trailer-base);
++    a->trace_stage=19;
+     if(offset!=p->profile.header->stringsOffset||p->profile.trailer->extent>SIZE_MAX-offset)return fail(a);
+     const size_t extent=offset+p->profile.trailer->extent;
+     if(!marvel_stage01_class_cinematic_assets_prepare_metadata(a,p->plan.catalog,base,extent,ops,serial))return fail(a);
+--- a/experiments/marvel/marvel_stage01_joint_camera_cinematic_scope.c
++++ b/experiments/marvel/marvel_stage01_joint_camera_cinematic_scope.c
+@@ -51,7 +51,10 @@
+     o->finish_step=101;
+     if(o->failed||!b||o->boss.scope!=s)return fail(o);
+     o->finish_step=102;
+-    if(!marvel_stage01_class_cinematic_assets_prepare(&o->assets,s->proof,o->files,o->boss.serial))return fail(o);
++    if(!marvel_stage01_class_cinematic_assets_prepare(&o->assets,s->proof,o->files,o->boss.serial)){
++        o->finish_step=10200000u+o->assets.trace_stage*10000u+o->assets.trace_controller*100u+o->assets.trace_content_status;
++        return fail(o);
++    }
+     o->finish_step=103;
+     if(!marvel_stage01_class_cinematic_actual_owners_prepare(&o->cast_owners,s,&o->boss.eager,&o->boss.players,NULL))return fail(o);
+     o->finish_step=104;

@@ -1,0 +1,140 @@
+--- a/experiments/marvel/marvel_product_boot_overlays.c
++++ b/experiments/marvel/marvel_product_boot_overlays.c
+@@ -12,7 +12,8 @@
+     !o->reset_original_menu||!o->reset_context_prefix||!o->reset_context_tail||!o->setup_popup_dialog_clear||!o->setup_loading_animator_empty||
+     !o->owns_loading_animator_empty||!o->read_actual_steam_initialized||!o->owns_original_dlc_empty_app_ids||!o->owns_original_dlc_load_visit)return false;
+  if((!!o->construct_actual_menu_context!=!!o->attach_actual_dlc_menu)||
+-    (!!o->construct_actual_menu_context!=!!o->reset_full_actual_context))return false;
++    (!!o->construct_actual_menu_context!=!!o->reset_full_actual_context)||
++    (o->construct_actual_menu_context&&(!o->link_actual_saving_hud0||!o->owns_actual_saving_hud0)))return false;
+  *b=(MarvelProductBootOverlays){.ops=o,.globals=g,.manager=id,.generation=gen,.serial=serial,.loading_state=5,.source_order=o->construct_actual_menu_context!=NULL,.prepared=true};
+  return live(b);
+ }
+@@ -32,7 +33,25 @@
+ }
+ static bool menu_init(MarvelProductBootOverlays*b,MarvelBootOverlayKind k){
+  MarvelBootOverlayTree*r=b->rows+k;const MarvelNativeMenuArtOps*a=b->ops->art(b->ops->ctx,k);
+- if(r->initialized||!a||!marvel_native_menu_tree_source_init(&r->tree,a))return false;
++ if(r->initialized||!a)return false;
++ if(k==MARVEL_BOOT_OVERLAY_SAVE&&b->source_order){
++    /* Original GameHUD.Init #13279 calls ParisObject.Init first;
++     * HasFocus, Initialized and actual AddMessageLinks #13282 (0).
++     * SavingHUD has distinct native logical source object identity. */
++    if(r->source_hud_identity||r->source_hud_initialized||r->source_hud_message0||!r->tree.live||r->tree.source_initialized||
++       !marvel_product_global_services_step_current(b->globals,MARVEL_GLOBAL_CONTEXT_MANAGER_INIT)||
++       !marvel_product_global_services_identity_begin(b->globals))return false;
++    bool ok=*b->serial!=UINT64_MAX;if(ok)r->source_hud_identity=++*b->serial;
++    if(!marvel_product_global_services_identity_end(b->globals)||!ok)return false;
++    r->source_hud_initialized=r->source_hud_has_focus=true;
++    if(!b->ops->link_actual_saving_hud0(b->ops->ctx,b,r))return false;
++    r->source_hud_message0=true;r->source_hud_paused=false;
++    /* GameHUD.set_Paused(false) #13270 performs original InputActionSet
++     * Reset("Menu") regardless of Pause value. Same actual source registry. */
++    if(!marvel_source_input_registry_menu_set_reset(&b->globals->data->input))return false;
++    r->source_hud_menu_reset=true;
++ }
++ if(!marvel_native_menu_tree_source_init(&r->tree,a))return false;
+  r->initialized=true;return true;
+ }
+ static bool menu(MarvelProductBootOverlays*b,MarvelBootOverlayKind k){
+@@ -109,7 +128,10 @@
+ }
+ bool marvel_product_boot_overlays_context_owns(const MarvelProductBootOverlays*b,uint64_t id){
+  return live(b)&&id==b->manager&&b->context_initialized&&b->rows[MARVEL_BOOT_OVERLAY_SAVE].initialized&&
+-    b->rows[MARVEL_BOOT_OVERLAY_SAVE].reset_visits==1&&b->rows[MARVEL_BOOT_OVERLAY_POPUP].initialized&&b->rows[MARVEL_BOOT_OVERLAY_POPUP].reset_visits==1&&
++    b->rows[MARVEL_BOOT_OVERLAY_SAVE].reset_visits==1&&
++    (!b->source_order||(b->rows[MARVEL_BOOT_OVERLAY_SAVE].source_hud_initialized&&b->rows[MARVEL_BOOT_OVERLAY_SAVE].source_hud_has_focus&&
++       b->rows[MARVEL_BOOT_OVERLAY_SAVE].source_hud_message0&&b->rows[MARVEL_BOOT_OVERLAY_SAVE].source_hud_menu_reset&&b->ops->owns_actual_saving_hud0(b->ops->ctx,b,b->rows+MARVEL_BOOT_OVERLAY_SAVE)))&&
++    b->rows[MARVEL_BOOT_OVERLAY_POPUP].initialized&&b->rows[MARVEL_BOOT_OVERLAY_POPUP].reset_visits==1&&
+     b->ops->owns_actual_menu_context(b->ops->ctx,MARVEL_BOOT_OVERLAY_POPUP,b->rows[MARVEL_BOOT_OVERLAY_POPUP].context)&&b->warning&&b->info&&b->dialog&&b->title&&b->selection;
+ }
+ bool marvel_product_boot_overlays_dlc_owns(const MarvelProductBootOverlays*b,uint64_t id){
+--- a/experiments/marvel/marvel_product_boot_overlays.h
++++ b/experiments/marvel/marvel_product_boot_overlays.h
+@@ -3,6 +3,7 @@
+ #include "marvel_stage01_product_global_services.h"
+ #include "marvel_stage01_native_menu_owner.h"
+ typedef enum MarvelBootOverlayKind {MARVEL_BOOT_OVERLAY_SAVE,MARVEL_BOOT_OVERLAY_POPUP,MARVEL_BOOT_OVERLAY_DLC,MARVEL_BOOT_OVERLAY_COUNT} MarvelBootOverlayKind;
++struct MarvelProductBootOverlays;
+ typedef struct MarvelBootOverlayTree {
+  MarvelFrontendMenu typed;
+  MarvelFrontendNode *nodes;
+@@ -11,6 +12,10 @@
+  uint64_t content,context;
+  unsigned reset_visits;
+  bool initialized;
++ /* Actual original Saving GameHUD ParisObject base and source Message0
++  * link, distinct from its native menu/content identity. */
++ uint64_t source_hud_identity;
++ bool source_hud_initialized,source_hud_has_focus,source_hud_message0,source_hud_paused,source_hud_menu_reset;
+ } MarvelBootOverlayTree;
+ typedef struct MarvelProductBootOverlayOps {
+  void *ctx;
+@@ -42,6 +47,8 @@
+  bool (*read_actual_steam_initialized)(void*,bool*);
+  bool (*owns_original_dlc_empty_app_ids)(void*);
+  bool (*owns_original_dlc_load_visit)(void*,uint64_t); /* Context.Load literal ret */
++ bool (*link_actual_saving_hud0)(void*,const struct MarvelProductBootOverlays*,const MarvelBootOverlayTree*);
++ bool (*owns_actual_saving_hud0)(void*,const struct MarvelProductBootOverlays*,const MarvelBootOverlayTree*);
+ } MarvelProductBootOverlayOps;
+ typedef struct MarvelProductBootOverlays {
+  const MarvelProductBootOverlayOps *ops;
+--- a/experiments/marvel/marvel_product_player_save_registry.c
++++ b/experiments/marvel/marvel_product_player_save_registry.c
+@@ -22,7 +22,7 @@
+  if(!r||r->prepared||r->failed||!o||!g||!g->constructed||g->failed||!g->data||g->data->engine.max_players!=4||
+  g->data->engine.save_slots!=1||!g->data->engine.share_save_per_account||!o->owns_original_manager_init||
+  !o->owns_original_save_ctor||!o->register_original_save||!o->owns_registered_save||!o->owns_actual_request_visit||
+- !o->owns_actual_missing_load_visit)return false;
++ !o->owns_actual_missing_load_visit||!o->link_actual_manager_2_1||!o->owns_actual_manager_2_1)return false;
+  *r=(MarvelProductPlayerSaveRegistry){.ops=o,.globals=g,.prepared=true};return live(r);
+ }
+ bool marvel_product_player_saves_init(MarvelProductPlayerSaveRegistry*r){
+@@ -32,6 +32,11 @@
+  !r->ops->owns_original_manager_init(r->ops->ctx,d->player_manager,&d->players)||
+  !marvel_stage01_product_global_prepare_save_ops(d))return fail(r);
+  r->initializing=true;
++ /* PlayerManager.Init #10325 invokes ParisObject.Init before creating
++  * any SaveGame. Original AddMessageLinks #10302 registers 2 then 1. */
++ r->source_manager_base_initialized=r->source_manager_has_focus=true;
++ if(!r->ops->link_actual_manager_2_1(r->ops->ctx,r,&d->players,d->player_manager))return fail(r);
++ r->source_manager_messages=true;
+  for(unsigned i=0;i<4;++i){
+     MarvelSourceSaveOwner*o=row(r,i);r->constructing=i;
+     /* Actual SaveGame instance allocation before its virtual Reset reaches
+@@ -49,6 +54,8 @@
+ }
+ bool marvel_product_player_saves_owns(const MarvelProductPlayerSaveRegistry*r){
+  if(!live(r)||!r->initialized||r->initializing||r->registered!=4||!r->globals->data->players_ready||
++ !r->source_manager_base_initialized||!r->source_manager_has_focus||!r->source_manager_messages||
++ !r->ops->owns_actual_manager_2_1(r->ops->ctx,r,&r->globals->data->players,r->globals->data->player_manager)||
+  !marvel_stage01_product_global_owns_catalog(r->globals->data,&r->globals->data->catalog))return false;
+  for(unsigned i=0;i<4;++i)if(!registered(r,i))return false;
+  return true;
+--- a/experiments/marvel/marvel_product_player_save_registry.h
++++ b/experiments/marvel/marvel_product_player_save_registry.h
+@@ -4,6 +4,7 @@
+ /* Original first PlayerManager.GetSingleton publishes actual empty manager,
+  * then Init allocates one SaveGame per MaxPlayers. Each ctor's virtual
+  * ResetHeroProgression reaches actual CharacterManager.GetSingleton. */
++struct MarvelProductPlayerSaveRegistry;
+ typedef struct MarvelProductPlayerSaveRegistryOps {
+  void *ctx;
+  bool (*owns_original_manager_init)(void*,uint64_t,const MarvelSourcePlayerManager*);
+@@ -12,6 +13,8 @@
+  bool (*owns_registered_save)(void*,unsigned,const MarvelSourceSaveGame*,uint64_t);
+  bool (*owns_actual_request_visit)(void*,unsigned,const MarvelSourceSaveGame*);
+  bool (*owns_actual_missing_load_visit)(void*,unsigned,const MarvelSourceSaveGame*);
++ bool (*link_actual_manager_2_1)(void*,const struct MarvelProductPlayerSaveRegistry*,const MarvelSourcePlayerManager*,uint64_t);
++ bool (*owns_actual_manager_2_1)(void*,const struct MarvelProductPlayerSaveRegistry*,const MarvelSourcePlayerManager*,uint64_t);
+ } MarvelProductPlayerSaveRegistryOps;
+ typedef struct MarvelProductPlayerSaveRegistry {
+  const MarvelProductPlayerSaveRegistryOps *ops;
+@@ -21,6 +24,7 @@
+  unsigned constructing,registered,requested,completed;
+  const MarvelSourceSaveGame *current_loading;
+  bool prepared,failed,initializing,initialized,request_started,load_started;
++ bool source_manager_base_initialized,source_manager_has_focus,source_manager_messages;
+ } MarvelProductPlayerSaveRegistry;
+ bool marvel_product_player_saves_prepare(MarvelProductPlayerSaveRegistry*,const MarvelProductPlayerSaveRegistryOps*,MarvelProductGlobalServices*);
+ bool marvel_product_player_saves_init(MarvelProductPlayerSaveRegistry*);

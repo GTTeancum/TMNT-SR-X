@@ -9,6 +9,9 @@
 #include "marvel_original_product_audio.h"
 #include "marvel_product_global_provider.h"
 #include "marvel_product_boot_worker_owner.h"
+#include "marvel_product_original_type_registry.h"
+typedef struct MarvelOriginalProductMessageSystem MarvelOriginalProductMessageSystem;
+typedef struct MarvelOriginalProductAudioApp MarvelOriginalProductAudioApp;
 /* Real backend registration seam for outer original Paris.Tick. Native
  * BootRuntime/GlobalServices are the actual same process; after the real
  * Main fade completion it hands off the same native current Context.
@@ -38,6 +41,9 @@ typedef struct MarvelStage01ProductApplicationSourceOps {
        prepares them once after the real global constructor. */
     MarvelProductBootWorkerOwner *actual_boot_workers;
     MarvelProductPreloadLeaves *actual_preload_leaves;
+    MarvelProductOriginalTypeRegistry *actual_type_registry;
+    MarvelOriginalProductMessageSystem *actual_message_system;
+    MarvelOriginalProductAudioApp *actual_audio_app;
     /* Bind actual original local platform and source extras BEFORE the
        source global ctor leaves; construct once. The actual AudioInit
        owner/catalog is available only AFTER source global construction. */

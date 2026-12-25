@@ -47,12 +47,18 @@ static bool prepare_actual(void*u,MarvelStage01ClassLocalScope*s,MarvelOriginalG
 static bool prepare_cinematics(void*u,MarvelStage01ClassLocalScope*s,MarvelLevel01ClassBasicOwner*b)
 {
     MarvelStage01JointCameraCinematicScope*o=u;
-    if(!o||o->failed||!b||o->boss.scope!=s||
-       !marvel_stage01_class_cinematic_assets_prepare(&o->assets,s->proof,o->files,o->boss.serial)||
-       !marvel_stage01_class_cinematic_actual_owners_prepare(&o->cast_owners,s,&o->boss.eager,&o->boss.players,NULL)||
-       !marvel_stage01_class_cinematic_runtime_prepare(&o->runtime,s,&o->assets,b,&o->boss.players.manager,&o->cast_owners.hooks,o->boss.serial)||
-       !marvel_stage01_class_cinematics_prepare(&o->cinematics,s,&o->assets.writer,o->assets.programs,30,&o->runtime.ops))return fail(o);
-    return true;
+    if(!o)return false;
+    o->finish_step=101;
+    if(o->failed||!b||o->boss.scope!=s)return fail(o);
+    o->finish_step=102;
+    if(!marvel_stage01_class_cinematic_assets_prepare(&o->assets,s->proof,o->files,o->boss.serial))return fail(o);
+    o->finish_step=103;
+    if(!marvel_stage01_class_cinematic_actual_owners_prepare(&o->cast_owners,s,&o->boss.eager,&o->boss.players,NULL))return fail(o);
+    o->finish_step=104;
+    if(!marvel_stage01_class_cinematic_runtime_prepare(&o->runtime,s,&o->assets,b,&o->boss.players.manager,&o->cast_owners.hooks,o->boss.serial))return fail(o);
+    o->finish_step=105;
+    if(!marvel_stage01_class_cinematics_prepare(&o->cinematics,s,&o->assets.writer,o->assets.programs,30,&o->runtime.ops))return fail(o);
+    o->finish_step=0;return true;
 }
 static bool construct(void*u,MarvelStage01ClassAdmissionProof*p,size_t i,const LvlObject*r,SceneObject**out)
 {

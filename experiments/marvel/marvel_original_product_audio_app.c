@@ -55,8 +55,9 @@ static bool source_message(void*u,const MarvelOriginalAudioSourceMessage*m){
 }
 static bool message(void*u,const MarvelOriginalAudioSourceMessage*m){
  MarvelOriginalProductAudioApp*a=u;if(!source_message(a,m))return false;
- if(!a->app->handed_off)return a->messages_bound&&marvel_original_boot_send_audio_message(&a->global_messages,m);
- return a->source.send_actual_postboot_audio_message&&a->source.send_actual_postboot_audio_message(a->source.ctx,m);
+ /* Real normal source path must use same original MessageSystem that
+  * was already reached by Save9, rather than a separate audio-only bus. */
+ return a->source.send_actual_global_audio_message&&a->source.send_actual_global_audio_message(a->source.ctx,m);
 }
 /* Preserve actual source bus recipients and source tail ownership from
  * caller; only source audio message occurrence itself is direct Wave-owned. */
@@ -124,7 +125,7 @@ bool marvel_original_product_audio_app_prepare(MarvelOriginalProductAudioApp*a,M
  MarvelOriginalProductAudio*audio,const MarvelOriginalProductAudioConfig*package,MarvelOriginalProductAudioAppOps source,
  const MarvelStage01NativeBootRuntimeConfig*incoming,MarvelStage01NativeBootRuntimeConfig*out){
  if(!a||a->prepared||!app||!app->prepared||!app->globals||!app->globals->constructed||!app->source||
-    app->source->actual_product_audio!=audio||!audio||audio->prepared||!paris||!package||!incoming||!out||!source.owns_actual_event_class)return false;
+    app->source->actual_product_audio!=audio||!audio||audio->prepared||!paris||!package||!incoming||!out||!source.owns_actual_event_class||!source.send_actual_global_audio_message)return false;
  *a=(MarvelOriginalProductAudioApp){.app=app,.globals=app->globals,.paris=paris,.audio=audio,.source=source,.package=*package,.generation=app->generation,.prepared=true};
  a->physical_source_lock=SDL_CreateMutex();if(!a->physical_source_lock)return fail(a);
  MarvelOriginalProductAudioOps ops={.ctx=a,.owns_actual_boot_epoch=epoch,.owns_actual_audio_class_selection=class_selected,.owns_actual_native_endpoint=native_epoch,

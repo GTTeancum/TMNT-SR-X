@@ -236,28 +236,47 @@ bool marvel_stage01_product_common_prepare(MarvelStage01ProductCommonOwner*o,con
           c->story->globals.engine_source,o->source_generation,actors,capacity,serial))return fail(o,NULL,"original common global owner");
     o->prepared=true;return true;
 }
-bool marvel_stage01_product_common_prepare_precontext(MarvelStage01ProductCommonOwner*o,MarvelCookedBytes engine,MarvelCookedBytes game,
-    const MarvelProductCommonHooks*h,MarvelAttackFXRuntime*fx,MarvelParticleRuntimeOwner*p,MarvelRetainedAnimOwner*anim,
-    MarvelStage01CommonRuntimeActor*actors,size_t cap,uint64_t*serial,MarvelProductCommonLink*links,size_t link_cap)
+static bool owns_published_precontext(void*u,const MarvelNativeAttackOwner*a)
 {
- const MarvelNativeAttackOwner*a=marvel_attack_fx_runtime_attack_owner(fx);MarvelProductEngineFlags flags;
+    MarvelStage01ProductCommonOwner*o=u;MarvelProductEngineFlags f;
+    return o&&o->pre_context&&!o->class_only&&!o->failed&&!o->contexts&&!o->catalog&&!o->room&&!o->active&&
+        precontext_flags(o->hooks,&f)&&a&&marvel_native_attack_owner_published_live(a)&&
+        a->source_generation==o->source_generation&&span(a->settings_source,o->pre_game)&&
+        marvel_stage01_product_common_owns_globals(o,o->pre_engine,o->pre_game,o->source_generation);
+}
+static bool prepare_precontext(MarvelStage01ProductCommonOwner*o,MarvelCookedBytes engine,MarvelCookedBytes game,
+    const MarvelProductCommonHooks*h,MarvelAttackFXRuntime*fx,MarvelParticleRuntimeOwner*p,MarvelRetainedAnimOwner*anim,
+    MarvelStage01CommonRuntimeActor*actors,size_t cap,uint64_t*serial,MarvelProductCommonLink*links,size_t link_cap,bool published)
+{
+ const MarvelNativeAttackOwner*a=published?marvel_attack_fx_runtime_published_attack_owner(fx):marvel_attack_fx_runtime_attack_owner(fx);MarvelProductEngineFlags flags;
  if(!o||o->prepared||!h||!h->owns_precontext_globals||!precontext_flags(h,&flags)||
     !a||!span(a->settings_source,game)||!engine.data||!engine.size||!links||!link_cap)return false;
  *o=(MarvelStage01ProductCommonOwner){.hooks=h,.links=links,.link_capacity=link_cap,.source_generation=a->source_generation,
     .pre_context=true,.pre_engine=engine,.pre_game=game};
  o->common_ops=(MarvelCommonRuntimeOps){.ctx=o,.owns_global_source=marvel_stage01_product_common_owns_globals,
    .read_context=marvel_stage01_product_common_read_context,.link_original_message=link,.clear_original_link=clear_link,
-   .source_message_can=msg_can,.source_message_deliver=msg_deliver,.source_sound_qualify=sound_qualify,.source_animation_finished=anim_finished,.fault=fault};
- if(!marvel_stage01_common_runtime_prepare(&o->common,&o->common_ops,fx,p,anim,engine,o->source_generation,actors,cap,serial))return fail(o,NULL,"actual pre-context common globals");
+   .source_message_can=msg_can,.source_message_deliver=msg_deliver,.source_sound_qualify=sound_qualify,.source_animation_finished=anim_finished,.fault=fault,
+   .owns_published_attack_precontext=published?owns_published_precontext:NULL};
+ bool ok=published?marvel_stage01_common_runtime_prepare_published(&o->common,&o->common_ops,fx,p,anim,engine,o->source_generation,actors,cap,serial):
+   marvel_stage01_common_runtime_prepare(&o->common,&o->common_ops,fx,p,anim,engine,o->source_generation,actors,cap,serial);
+ if(!ok)return fail(o,NULL,"actual pre-context common globals");
  o->prepared=true;return true;
 }
+bool marvel_stage01_product_common_prepare_precontext(MarvelStage01ProductCommonOwner*o,MarvelCookedBytes engine,MarvelCookedBytes game,
+    const MarvelProductCommonHooks*h,MarvelAttackFXRuntime*fx,MarvelParticleRuntimeOwner*p,MarvelRetainedAnimOwner*anim,
+    MarvelStage01CommonRuntimeActor*actors,size_t cap,uint64_t*serial,MarvelProductCommonLink*links,size_t link_cap)
+{return prepare_precontext(o,engine,game,h,fx,p,anim,actors,cap,serial,links,link_cap,false);}
+bool marvel_stage01_product_common_prepare_precontext_published(MarvelStage01ProductCommonOwner*o,MarvelCookedBytes engine,MarvelCookedBytes game,
+    const MarvelProductCommonHooks*h,MarvelAttackFXRuntime*fx,MarvelParticleRuntimeOwner*p,MarvelRetainedAnimOwner*anim,
+    MarvelStage01CommonRuntimeActor*actors,size_t cap,uint64_t*serial,MarvelProductCommonLink*links,size_t link_cap)
+{return prepare_precontext(o,engine,game,h,fx,p,anim,actors,cap,serial,links,link_cap,true);}
 bool marvel_stage01_product_common_enter_context_owner(MarvelStage01ProductCommonOwner*o,const MarvelStageDataCatalogOwner*c,const MarvelNYNativeContextOwner*n)
 {
  if(!o||!o->prepared||o->failed||!o->pre_context||o->class_only||o->active||o->room||o->contexts||o->catalog||
-    o->collision_invalidation_disabled||!c||!c->live||!c->story||!n||!n->live||n->failed||n->story!=c->story||
+    o->collision_invalidation_disabled||!marvel_attack_fx_runtime_attack_owner(o->common.fx)||!c||!c->live||!c->story||!n||!n->live||n->failed||n->story!=c->story||
     !span(o->pre_engine,c->story->globals.engine_source)||!span(o->pre_game,c->story->globals.game_source)||
     !marvel_stage01_product_common_owns_globals(o,o->pre_engine,o->pre_game,o->source_generation))return false;
- o->catalog=c;o->catalog_generation=c->generation;o->contexts=n;o->pre_context=false;
+ o->catalog=c;o->catalog_generation=c->generation;o->contexts=n;o->pre_context=false;o->common.published_attack_precontext=false;
  MarvelCommonContext cx;if(!marvel_stage01_product_common_read_context(o,&cx)||cx.active_scene)return fail(o,NULL,"actual first native product context");
  return true;
 }

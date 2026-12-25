@@ -97,6 +97,10 @@ typedef struct MarvelStage01NativeFirstLiveOps {
     bool (*update_flying_movement)(void *,MarvelStage01DetachedBody *,float accel,bool moving,float dt);
     bool (*read_sprint_direction)(void *,MarvelStage01DetachedBody *,float *);
     bool (*read_movement_factor)(void *,MarvelStage01DetachedBody *,float *);
+    /* Actual detached source Player.Init PlayerThrownOnOthers getter only.
+     * True source global published singleton may still be inside Load.Init.
+     * Selected source/gameplay lookups continue strict complete Init proof. */
+    bool (*read_reached_init_named_attack)(void*,MarvelStage01DetachedBody*,MarvelCookedBytes,const AttackStats**);
 } MarvelStage01NativeFirstLiveOps;
 
 bool marvel_stage01_first_live_setup_attacks(MarvelStage01DetachedBody *);
