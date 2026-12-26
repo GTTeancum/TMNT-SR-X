@@ -1,0 +1,135 @@
+--- a/experiments/marvel/marvel_product_eula_popup_native.h
++++ b/experiments/marvel/marvel_product_eula_popup_native.h
+@@ -24,6 +24,15 @@
+  MarvelSourceMenuButtonSample source;
+  TmnxOriginalPadSample physical;
+ } MarvelProductEulaInputEvidence;
++/* Source callback witness from actual Popup.Accept/Cancel, not legal
++ * authority. Unlike Accept-only presentation evidence this covers all three
++ * original results, while preserving actual source selection semantics. */
++typedef struct MarvelProductPopupCallbackObservation {
++ uint64_t popup,prepare_receipt,context,save,controller,player,join,item,visit,frame;
++ unsigned result,selection;
++ MarvelSourceMenuButtonSample source;
++ TmnxOriginalPadSample physical;
++} MarvelProductPopupCallbackObservation;
+ typedef struct MarvelProductPopupItem {
+  uint64_t id;
+  const char *loc_id;
+@@ -43,6 +52,7 @@
+  uint64_t last_draw_item,last_draw_outer;
+  unsigned last_draw_selection;
+  MarvelProductEulaInputEvidence result_evidence;
++ MarvelProductPopupCallbackObservation callback_observation;
+  const char *sound_key;
+  unsigned result,selected;
+  bool ticking,sound_claimed;
+@@ -72,5 +82,9 @@
+ bool marvel_product_eula_popup_result_edge(const MarvelSourceMenuButtonSample*,const TmnxOriginalPadSample*,bool accept,uint64_t attachment);
+ /* Pure observation consistency check, never emits or dispatches input. */
+ bool marvel_product_eula_popup_accept_evidence_matches(const MarvelProductEulaInputEvidence*,const MarvelSourceMenuButtonSample*,const TmnxOriginalPadSample*);
++/* Pure source observation check and read-only actual synchronous callback.
++ * No result invocation, legal approval, button generation or file write. */
++bool marvel_product_popup_callback_observation_matches(const MarvelProductPopupCallbackObservation*,const MarvelSourceMenuButtonSample*,const TmnxOriginalPadSample*);
++bool marvel_product_eula_popup_native_read_callback_observation(const MarvelProductEulaPopupNative*,const MarvelProductEulaPopupOwner*,uint64_t,unsigned,MarvelProductPopupCallbackObservation*);
+ bool marvel_product_eula_popup_native_result(const MarvelProductEulaPopupNative*,uint64_t,unsigned*,uint64_t*,uint64_t*);
+ #endif
+--- a/experiments/marvel/marvel_product_eula_popup_native.c
++++ b/experiments/marvel/marvel_product_eula_popup_native.c
+@@ -205,15 +205,38 @@
+   (e->source.previous&0x7fffu)==e->physical.previous.buttons&&(e->source.current&0x7fffu)==e->physical.current.buttons&&
+   marvel_product_eula_popup_result_edge(&e->source,&e->physical,true,e->source.attachment_generation);
+ }
++bool marvel_product_popup_callback_observation_matches(const MarvelProductPopupCallbackObservation*o,const MarvelSourceMenuButtonSample*a,const TmnxOriginalPadSample*raw){
++ if(!o||!a||!raw||!o->popup||!o->prepare_receipt||!o->context||!o->save||!o->controller||
++    !o->player||!o->join||!o->item||!o->visit||!o->frame||o->selection>1||
++    o->source.visit!=o->visit||o->source.controller!=o->controller||
++    !same_menu_sample(&o->source,a)||!same_raw_sample(&o->physical,raw)||
++    o->source.connected!=raw->attached||o->source.previous_connected!=raw->previous_attached||
++    raw->port<1||raw->port>4||raw->instance<0||
++    (o->source.previous&0x7fffu)!=(raw->previous_attached?raw->previous.buttons:0)||
++    (o->source.current&0x7fffu)!=raw->current.buttons)return false;
++ /* Original visible two-row Popup.Accept #9833 chooses 32/1;
++  * InputType1 visible Popup.Cancel #9834 chooses 8. No substitute action. */
++ if(o->result==32?o->selection!=0:o->result==1?o->selection!=1:o->result!=8)return false;
++ return marvel_product_eula_popup_result_edge(&o->source,raw,o->result!=8,o->source.attachment_generation);
++}
+ static bool result(MarvelProductEulaPopupNative*p,uint64_t v,bool accept,const MarvelSourceMenuButtonSample*a){
+  MarvelProductNativeTitleInput*t=p->request->title;
+  MarvelProductBootRenderer*r=&p->root->render->renderer;
+  TmnxOriginalPadSample physical={0};
+  /* Actual earlier modal draw must have completed native presentation.
+   * No generic A/B mask, old title edge, held edge, or failed draw receipt. */
+- if(!p->last_draw||p->last_draw_visit>=v||r->completed_context!=p->request->main_context||r->completed_frame<=p->draw_after_frame||
+-    a->visit!=v||a->controller!=t->controller.id||!tmnxOriginalPadRead(t->controller.native_seat,&physical)||
+-    !marvel_product_eula_popup_result_edge(a,&physical,accept,t->controller.attachment_generation))return false;
++ if(!p->ticking||p->tick_visit!=v||p->result_pending||!p->ops->owns_actual_popup_tick(p->ops->ctx,p,v,t->main->router->outer->fixed_dt)||
++    !marvel_product_eula_popup_owns(p->request)||p->request->input_type!=1||!p->selection->visible||
++    !p->last_draw||p->last_draw_visit>=v||r->completed_context!=p->request->main_context||r->completed_frame<=p->draw_after_frame||
++    !t->player||!t->controller.frame_active||t->source_frame!=v||a->visit!=v||a->controller!=t->controller.id||
++    !tmnxOriginalPadRead(t->controller.native_seat,&physical))return false;
++ unsigned raw_result=accept?(p->selected?1:32):8;
++ MarvelProductPopupCallbackObservation o={.popup=p->request->id,.prepare_receipt=p->request->prepare_receipt,
++    .context=p->request->main_context,.save=p->request->save,.controller=t->controller.id,.player=t->player->id,
++    .join=t->player->join_visit,.item=p->items[p->selected].id,.visit=v,.frame=r->completed_frame,
++    .result=raw_result,.selection=p->selected,.source=*a,.physical=physical};
++ if(!marvel_product_popup_callback_observation_matches(&o,&t->controller.input.sample,&t->controller.input.raw))return false;
++ p->callback_observation=o;
+  /* Only capture provenance from the actual source action in this
+   * genuine Popup.Tick. Missing stricter legal evidence cannot turn an
+   * ordinary source action into consent, and does not change its order. */
+@@ -232,13 +255,26 @@
+   if(marvel_product_eula_popup_accept_evidence_matches(&e,&t->controller.input.sample,&t->controller.input.raw))
+    p->result_evidence=e;
+  }
+- p->result=accept?(p->selected?1:32):8;p->result_visit=v;p->result_scan=a->scan_epoch;p->result_attachment=a->attachment_generation;p->result_frame=r->completed_frame;p->result_pending=true;
++ p->result=raw_result;p->result_visit=v;p->result_scan=a->scan_epoch;p->result_attachment=a->attachment_generation;p->result_frame=r->completed_frame;p->result_pending=true;
+  return true;
+ }
++bool marvel_product_eula_popup_native_read_callback_observation(const MarvelProductEulaPopupNative*p,const MarvelProductEulaPopupOwner*q,uint64_t v,unsigned result,MarvelProductPopupCallbackObservation*out){
++ unsigned actual=0;uint64_t scan=0,attachment=0;
++ if(!live(p)||!q||!out||q!=p->request||!p->ticking||p->tick_visit!=v||
++    !p->ops->owns_actual_popup_tick(p->ops->ctx,p,v,q->title->main->router->outer->fixed_dt)||
++    !marvel_product_eula_popup_native_result(p,v,&actual,&scan,&attachment)||actual!=result)return false;
++ const MarvelProductNativeTitleInput*t=q->title;
++ const MarvelProductPopupCallbackObservation*o=&p->callback_observation;
++ TmnxOriginalPadSample raw={0};
++ if(!t->controller.frame_active||t->source_frame!=v||!tmnxOriginalPadRead(t->controller.native_seat,&raw)||
++    !marvel_product_popup_callback_observation_matches(o,&t->controller.input.sample,&raw)||
++    !same_raw_sample(&raw,&t->controller.input.raw))return false;
++ *out=*o;return true;
++}
+ bool marvel_product_eula_popup_native_owns_nonaccept(void*u,const MarvelProductEulaPopupOwner*q,uint64_t visit,unsigned r){
+- MarvelProductEulaPopupNative*p=u;unsigned actual=0;uint64_t scan=0,attachment=0;
+- return p&&q==p->request&&p->ticking&&p->tick_visit==visit&&marvel_product_eula_popup_supports_nonaccept(r)&&
+-    marvel_product_eula_popup_native_result(p,visit,&actual,&scan,&attachment)&&actual==r&&scan&&attachment;
++ MarvelProductPopupCallbackObservation observation={0};
++ return marvel_product_eula_popup_supports_nonaccept(r)&&
++    marvel_product_eula_popup_native_read_callback_observation(u,q,visit,r,&observation);
+ }
+ bool marvel_product_eula_popup_native_dequeue_nonaccept(void*u,const MarvelProductEulaPopupOwner*q,uint64_t v,unsigned r){
+  MarvelProductEulaPopupNative*p=u;
+@@ -341,5 +377,13 @@
+ }
+ bool marvel_product_eula_popup_native_result(const MarvelProductEulaPopupNative*p,uint64_t visit,unsigned*out,uint64_t*scan,uint64_t*attachment){
+  if(!live(p)||!out||!scan||!attachment||!p->result_pending||visit!=p->result_visit||!marvel_product_eula_popup_owns(p->request)||!p->result_scan||!p->result_attachment)return false;
++ const MarvelProductEulaPopupOwner*q=p->request;const MarvelProductNativeTitleInput*t=q->title;
++ const MarvelProductPopupCallbackObservation*o=&p->callback_observation;
++ if(!t->player||o->popup!=q->id||o->prepare_receipt!=q->prepare_receipt||o->context!=q->main_context||
++    o->save!=q->save||o->controller!=q->controller||o->player!=t->player->id||o->join!=t->player->join_visit||
++    o->selection!=p->selected||o->item!=p->items[p->selected].id||o->visit!=p->result_visit||
++    o->frame!=p->result_frame||o->result!=p->result||o->source.scan_epoch!=p->result_scan||
++    o->source.attachment_generation!=p->result_attachment||
++    !marvel_product_popup_callback_observation_matches(o,&o->source,&o->physical))return false;
+  *out=p->result;*scan=p->result_scan;*attachment=p->result_attachment;return true;
+ }
+--- a/experiments/marvel/marvel_product_eula_popup_runtime.c
++++ b/experiments/marvel/marvel_product_eula_popup_runtime.c
+@@ -130,6 +130,7 @@
+  p->receipt=p->last_draw=p->last_draw_visit=p->draw_after_frame=0;
+  p->last_draw_item=p->last_draw_outer=0;p->last_draw_selection=0;
+  p->result_evidence=(MarvelProductEulaInputEvidence){0};
++ p->callback_observation=(MarvelProductPopupCallbackObservation){0};
+  p->result_pending=false;p->result=p->selected=0;p->result_visit=p->result_scan=p->result_attachment=p->result_frame=0;p->ready=false;
+  return true;
+ }
