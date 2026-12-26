@@ -1,0 +1,112 @@
+--- a/experiments/marvel/marvel_product_postboot_native_registry_binding.h
++++ b/experiments/marvel/marvel_product_postboot_native_registry_binding.h
+@@ -2,6 +2,7 @@
+ #define MARVEL_PRODUCT_POSTBOOT_NATIVE_REGISTRY_BINDING_H
+ #include "marvel_product_postboot_frontend.h"
+ #include "marvel_product_postboot_main_lifecycle.h"
++#include "marvel_product_postboot_frontend_lifecycle.h"
+ /* Root registry adapter. Build source callback table before R60 Bind, then
+  * prepare the same actual Main lifecycle and new frontend allocations before
+  * handoff. No native load is performed by configure. Concrete remaining
+@@ -13,13 +14,20 @@
+  MarvelProductPostbootMainLifecycle *old_main;
+  MarvelProductFrontendDiscProvider *disc;
+  MarvelProductPostbootFrontend *mission,*character;
++ MarvelProductPostbootFrontendLifecycle *mission_lifecycle,*character_lifecycle;
+  const MarvelProductPostbootRegistryOps *remaining;
+  MarvelProductPostbootRegistryOps ops;
+- bool configured,content_bound;
++ bool configured,content_bound,frontend_lifecycles_bound;
+ } MarvelProductPostbootNativeRegistryBinding;
+ bool marvel_product_postboot_native_registry_configure(MarvelProductPostbootNativeRegistryBinding*,MarvelStage01ProductApplicationOwner*,MarvelProductPostbootRootBinding*,MarvelProductPostbootMainLifecycle*,MarvelProductPostbootFrontend*,MarvelProductPostbootFrontend*,MarvelProductFrontendDiscProvider*,const MarvelProductPostbootRegistryOps*);
+ /* Call after R60 real bind, before any real source handoff. */
+ bool marvel_product_postboot_native_registry_bind_content(MarvelProductPostbootNativeRegistryBinding*);
++/* Bind actual source typed frontend lifecycle allocations before normal
++ * source handoff. Original old Main remains distinct; other real subtype
++ * registry callbacks remain required for Illustration/Stage. */
++bool marvel_product_postboot_native_registry_bind_frontend_lifecycles(MarvelProductPostbootNativeRegistryBinding*,MarvelProductPostbootFrontendLifecycle*,MarvelProductPostbootFrontendLifecycle*);
++bool marvel_product_postboot_native_registry_owns_channel255(const MarvelProductPostbootNativeRegistryBinding*,uint64_t,unsigned);
++bool marvel_product_postboot_native_registry_owns_content_retirement(void*,const MarvelProductContentContext*,const MarvelRetainedAnimAsset*);
+ bool marvel_product_postboot_native_registry_read_menu(void*,const MarvelProductPostbootInfo*,const char*,uint64_t*,MarvelCookedBytes*);
+ bool marvel_product_postboot_native_registry_bind_typed(void*,const MarvelProductPostbootInfo*,uint64_t,const MarvelFrontendMenu*);
+ /* Direct root source enters the actual new frontend after registry
+--- a/experiments/marvel/marvel_product_postboot_native_registry_binding.c
++++ b/experiments/marvel/marvel_product_postboot_native_registry_binding.c
+@@ -6,6 +6,9 @@
+ static MarvelProductPostbootFrontend*front(MarvelProductPostbootNativeRegistryBinding*b,MarvelNYNativeContextKind k){
+  return k==MARVEL_NY_NATIVE_MISSION_SELECT?b->mission:k==MARVEL_NY_NATIVE_CHARACTER_SELECT?b->character:NULL;
+ }
++static MarvelProductPostbootFrontendLifecycle*life(MarvelProductPostbootNativeRegistryBinding*b,MarvelNYNativeContextKind k){
++ return b&&b->frontend_lifecycles_bound?(k==MARVEL_NY_NATIVE_MISSION_SELECT?b->mission_lifecycle:k==MARVEL_NY_NATIVE_CHARACTER_SELECT?b->character_lifecycle:NULL):NULL;
++}
+ #define B MarvelProductPostbootNativeRegistryBinding*b=u
+ #define R b->remaining
+ static bool app(void*u,const MarvelStage01ProductApplicationOwner*a){B;return current(b)&&b->app==a;}
+@@ -24,18 +27,35 @@
+ static bool main_dispose(void*u,const MarvelStage01NativeBootContextInfo*i){B;return current(b)&&marvel_product_postboot_main_lifecycle_dispose(b->old_main,i);}
+ static bool main_unload(void*u,const MarvelStage01NativeBootContextInfo*i){B;return current(b)&&marvel_product_postboot_main_lifecycle_unload(b->old_main,i);}
+ static bool main_content_dispose(void*u,const MarvelStage01NativeBootContextInfo*i){B;return current(b)&&marvel_product_postboot_main_lifecycle_content_dispose(b->old_main,i);}
+-static bool uninit(void*u,const MarvelProductPostbootInfo*i){B;return current(b)&&R->uninit_actual_context(R->ctx,i);}
+-static bool dispose(void*u,const MarvelProductPostbootInfo*i){B;return current(b)&&R->dispose_actual_context(R->ctx,i);}
+-static bool unload(void*u,const MarvelProductPostbootInfo*i){B;return current(b)&&R->unload_actual_content(R->ctx,i);}
+-static bool dispose_content(void*u,const MarvelProductPostbootInfo*i){B;return current(b)&&R->dispose_actual_content(R->ctx,i);}
++static bool uninit(void*u,const MarvelProductPostbootInfo*i){
++ B;if(!current(b)||!i)return false;MarvelProductPostbootFrontendLifecycle*l=life(b,i->kind);
++ return l?marvel_product_postboot_frontend_lifecycle_uninit(l,i):R->uninit_actual_context(R->ctx,i);
++}
++static bool dispose(void*u,const MarvelProductPostbootInfo*i){
++ B;if(!current(b)||!i)return false;MarvelProductPostbootFrontendLifecycle*l=life(b,i->kind);
++ return l?marvel_product_postboot_frontend_lifecycle_dispose(l,i):R->dispose_actual_context(R->ctx,i);
++}
++static bool unload(void*u,const MarvelProductPostbootInfo*i){
++ B;if(!current(b)||!i)return false;MarvelProductPostbootFrontendLifecycle*l=life(b,i->kind);
++ return l?marvel_product_postboot_frontend_lifecycle_unload(l,i):R->unload_actual_content(R->ctx,i);
++}
++static bool dispose_content(void*u,const MarvelProductPostbootInfo*i){
++ B;if(!current(b)||!i)return false;MarvelProductPostbootFrontendLifecycle*l=life(b,i->kind);
++ return l?marvel_product_postboot_frontend_lifecycle_content_dispose(l,i):R->dispose_actual_content(R->ctx,i);
++}
+ static bool owns_base(void*u,uint64_t id,MarvelNYNativeContextKind k,unsigned v){
+  B;if(!current(b))return false;
+  if(k==MARVEL_NY_NATIVE_MAIN_MENU)return marvel_product_postboot_main_lifecycle_owns_base_visit(b->old_main,id,k,v);
++ MarvelProductPostbootFrontendLifecycle*l=life(b,k);
++ if(l&&v==3)return marvel_product_postboot_frontend_lifecycle_owns_base_visit(l,id,k,v);
+  MarvelProductPostbootFrontend*f=front(b,k);
+  return f&&v!=3?marvel_product_postboot_frontend_owns_base_visit(f,id,k,v):R->owns_actual_base_visit(R->ctx,id,k,v);
+ }
+ static bool channel(void*u,uint64_t id,MarvelNYNativeContextKind k){
+- B;return current(b)&&(k==MARVEL_NY_NATIVE_MAIN_MENU?marvel_product_postboot_main_lifecycle_set_channel255(b->old_main,id,k):R->set_actual_channel255(R->ctx,id,k));
++ B;if(!current(b))return false;
++ if(k==MARVEL_NY_NATIVE_MAIN_MENU)return marvel_product_postboot_main_lifecycle_set_channel255(b->old_main,id,k);
++ MarvelProductPostbootFrontendLifecycle*l=life(b,k);
++ return l?marvel_product_postboot_frontend_lifecycle_set_channel255(l,id,k):R->set_actual_channel255(R->ctx,id,k);
+ }
+ static bool owns_init_reset(void*u,const MarvelProductPostbootInfo*i){
+  B;if(!current(b)||!i)return false;MarvelProductPostbootFrontend*f=front(b,i->kind);
+@@ -80,6 +100,26 @@
+  if(!marvel_product_frontend_disc_bind_postboot(b->disc,&b->binding->registry,b,menu_visit))return false;
+  b->content_bound=true;return true;
+ }
++bool marvel_product_postboot_native_registry_bind_frontend_lifecycles(MarvelProductPostbootNativeRegistryBinding*b,MarvelProductPostbootFrontendLifecycle*m,MarvelProductPostbootFrontendLifecycle*c){
++ if(!current(b)||!b->content_bound||b->frontend_lifecycles_bound||b->app->handed_off||!m||!c||m==c||
++   !m->prepared||m->failed||!c->prepared||c->failed||m->front!=b->mission||c->front!=b->character||
++   m->disc!=b->disc||c->disc!=b->disc||m->old||c->old)return false;
++ b->mission_lifecycle=m;b->character_lifecycle=c;b->frontend_lifecycles_bound=true;return true;
++}
++bool marvel_product_postboot_native_registry_owns_channel255(const MarvelProductPostbootNativeRegistryBinding*b,uint64_t manager,unsigned channel){
++ if(!b||!b->configured||channel!=255)return false;
++ return marvel_product_postboot_main_lifecycle_owns_channel255(b->old_main,manager,channel)||
++   (b->frontend_lifecycles_bound&&
++    (marvel_product_postboot_frontend_lifecycle_owns_channel255(b->mission_lifecycle,manager,channel)||
++     marvel_product_postboot_frontend_lifecycle_owns_channel255(b->character_lifecycle,manager,channel)));
++}
++bool marvel_product_postboot_native_registry_owns_content_retirement(void*u,const MarvelProductContentContext*c,const MarvelRetainedAnimAsset*a){
++ MarvelProductPostbootNativeRegistryBinding*b=u;if(!current(b)||!c||c->global)return false;
++ return marvel_product_postboot_main_lifecycle_owns_content_retirement(b->old_main,c,a)||
++   (b->frontend_lifecycles_bound&&
++    (marvel_product_postboot_frontend_lifecycle_owns_content_retirement(b->mission_lifecycle,c,a)||
++     marvel_product_postboot_frontend_lifecycle_owns_content_retirement(b->character_lifecycle,c,a)));
++}
+ bool marvel_product_postboot_native_registry_read_menu(void*u,const MarvelProductPostbootInfo*i,const char*k,uint64_t*out,MarvelCookedBytes*bytes){
+  MarvelProductPostbootNativeRegistryBinding*b=u;return current(b)&&b->content_bound&&
+    marvel_product_frontend_disc_read_postboot_menu(b->disc,i,k,out,bytes);
