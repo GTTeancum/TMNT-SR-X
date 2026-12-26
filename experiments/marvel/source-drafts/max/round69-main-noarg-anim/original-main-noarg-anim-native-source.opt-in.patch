@@ -1,0 +1,85 @@
+--- a/source/anim.h
++++ b/source/anim.h
+@@ -78,6 +78,12 @@
+ // ...multiplied by a color (Animator.AnimColor; white: as it is), and clipped as above unless clipWidth < 0.
+ void animDrawFrameColored(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX,
+                           float clipWidth, u32 color);
++#ifdef TMNX_MARVEL_ORIGINAL_MENU_ANIM_DRAW
++/* Exact retained original menu Animator2d.Render no-argument numeric depth0,
++ * identity transform/white. Real caller must prepare same source clip and
++ * own actual target; native target clips fractional source pieces. */
++bool animDrawMarvelOriginalMenuFrame(const AnimSet*,unsigned anim,uint32_t frame,float x,float y,float source_depth);
++#endif
+ // animDrawFrameColored (unflipped, unclipped) at each of the n x's in turn: the same draws, set up once (a gauge's
+ // repeated middle).
+ void animDrawFrameRow(const AnimSet* set, int variant, uint32_t frame, const float* xs, int n, float y, float depth,
+--- a/source/anim.c
++++ b/source/anim.c
+@@ -772,6 +772,56 @@
+ 		C2D_SetTintMode(C2D_TintSolid);
+ }
+ 
++#ifdef TMNX_MARVEL_ORIGINAL_MENU_ANIM_DRAW
++#include "marvel_original_menu_anim_position.h"
++/* Independent exact original product menu path, not the stock pixel/cull
++ * renderer. ParisEngine Animator2dData.Render -> SpriteBatch.Draw passes
++ * current source float origin and numeric layerDepth0. Real original
++ * Main target is 480x270; native raster clips to owned logical target.
++ * Source native converted direct/index pieces are nonoverlapping parts
++ * of that same original frame, so no padded image or stock frame cull. */
++bool animDrawMarvelOriginalMenuFrame(const AnimSet* set,unsigned anim,uint32_t frame,float x,float y,float source_depth)
++{
++    if(!set||!set->hdr||set->hdr->version!=4||set->hdr->variantCount!=1||
++       set->hdr->paletteRows||set->hdr->sheetCount!=1||set->hdr->paletteGroups!=1||
++       !set->palettes||!set->sheetGroups||set->sheetGroups[0]!=0||!set->sheets||!set->pieces||!set->frameImages||!set->anims||
++       anim>=set->hdr->animCount||frame>=set->hdr->frameCount||source_depth!=0.f||!isfinite(x)||!isfinite(y)||
++       gFlash||gTrail||gColorFlash||!animRequiredVariantClipReady((AnimSet*)set,anim,0))return false;
++    const TanmAnim* clip=set->anims+anim;
++    if(frame<clip->firstFrame||frame-clip->firstFrame>=clip->frameCount)return false;
++    const TanmFrameImage* fi=set->frameImages+frame;
++    /* Exact source-proven Cursorarrow and Notification native frame has
++     * one piece on its single actual sheet, not a general frame renderer. */
++    if(fi->pieceFirst==TANM_NONE||fi->pieceCount!=1||fi->pieceFirst>=set->hdr->pieceCount)return false;
++    const TanmPiece* pieces=set->pieces+fi->pieceFirst;
++    for(unsigned i=0;i<fi->pieceCount;i++){
++        const TanmPiece* pc=pieces+i;
++        if(pc->sheet>=set->hdr->sheetCount||!pc->w||!pc->h||
++           (set->sheetState&&set->sheetState[pc->sheet]!=1))return false;
++        C3D_Tex* tex=&((C3D_Tex*)set->sheets)[pc->sheet];
++        float left,top;
++        if(!tex->data||tex->fmt!=GPU_L4||!tex->width||!tex->height||pc->x>tex->width||pc->w>tex->width-pc->x||
++           pc->y>tex->height||pc->h>tex->height-pc->y||
++           !marvel_original_menu_anim_position(x,y,pc->offX,pc->offY,source_depth,&left,&top))return false;
++    }
++    /* All actual pieces already ready, no missing-sheet fallback or late
++     * loads. sheetTex records actual retained view usage for eviction. */
++    for(unsigned i=0;i<fi->pieceCount;i++){
++        const TanmPiece* pc=pieces+i;C3D_Tex* tex=sheetTex(set,pc->sheet);
++        float left,top;
++        if(!tex||!marvel_original_menu_anim_position(x,y,pc->offX,pc->offY,source_depth,&left,&top))return false;
++        const uint8_t* palette=sheetPalette(set,pc->sheet);
++        if(palette)palBegin(palette,0,tex);
++        Tex3DS_SubTexture sub=pieceSub(tex,pc,false);
++        C2D_Image im={tex,&sub};
++        bool ok=C2D_DrawImageAt(im,left,top,source_depth,NULL,1.f,1.f);
++        if(palette)palDone();
++        if(!ok)return false;
++    }
++    return true;
++}
++#endif
++
+ void animDrawFrameStrip(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, int n, u32 color)
+ {
+ 	if (n <= 0)
+--- a/experiments/marvel/marvel_product_native_main_services.h
++++ b/experiments/marvel/marvel_product_native_main_services.h
+@@ -21,6 +21,8 @@
+  MarvelFrontendAnimLease lease;
+  Animator animator;
+  AnimMarvelMessageOps messages;
++ float source_position[2]; /* actual reached original notification Animator.SetPosition */
++ bool source_position_set;
+  bool initialized;
+ } MarvelNativeMainNotification;
+ typedef struct MarvelProductNativeMainServices {
