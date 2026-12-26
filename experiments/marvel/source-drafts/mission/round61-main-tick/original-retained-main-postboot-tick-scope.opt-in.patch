@@ -1,0 +1,121 @@
+--- a/experiments/marvel/marvel_stage01_native_boot_registry.c
++++ b/experiments/marvel/marvel_stage01_native_boot_registry.c
+@@ -90,8 +90,31 @@
+     const MarvelStage01NativeBootContextInfo*prior=c-1;
+     return prior->retired&&prior->kind==from&&prior->id==old&&to==(MarvelSourceBootKind)(from+1);
+ }
++static bool postboot_main_tick_row(MarvelStage01NativeBootRegistry*r,uint64_t id,uint64_t visit,float dt){
++    MarvelStage01NativeBootContextInfo*c=current(r,id);MarvelProductContextSnapshot s={0};
++    return c&&c==r->records+MARVEL_BOOT_MAIN&&c->kind==MARVEL_BOOT_MAIN&&c->loaded&&!c->base_uninit&&
++       visit&&isfinite(dt)&&dt>=0&&!r->manager->ticking&&!r->manager->worker&&r->ops->source_context_state&&
++       marvel_product_context_state_read(r->ops->source_context_state,&s)&&s.handed_off&&!s.worker&&
++       s.context==id&&s.ticket==c->ticket&&s.actual_source_object==c->actual_source_object&&s.kind==MARVEL_BOOT_MAIN;
++}
++bool marvel_stage01_native_boot_registry_begin_postboot_main_tick(MarvelStage01NativeBootRegistry*r,uint64_t id,uint64_t v,float dt,void*u,
++    bool(*owns)(void*,const MarvelStage01NativeBootRegistry*,uint64_t,uint64_t,float)){
++    if(!r||r->postboot_main_tick_ctx||r->owns_actual_postboot_main_tick||!u||!owns||
++       !postboot_main_tick_row(r,id,v,dt)||!owns(u,r,id,v,dt))return false;
++    r->postboot_main_tick_ctx=u;r->owns_actual_postboot_main_tick=owns;r->postboot_main_tick_id=id;r->postboot_main_tick_visit=v;r->postboot_main_tick_dt=dt;
++    return true;
++}
++bool marvel_stage01_native_boot_registry_end_postboot_main_tick(MarvelStage01NativeBootRegistry*r,uint64_t id,uint64_t v,float dt,void*u){
++    if(!r||!u||r->postboot_main_tick_ctx!=u||r->postboot_main_tick_id!=id||r->postboot_main_tick_visit!=v||r->postboot_main_tick_dt!=dt)return false;
++    /* Always clear actual synchronous scope, including failed virtual body. */
++    r->postboot_main_tick_ctx=NULL;r->owns_actual_postboot_main_tick=NULL;r->postboot_main_tick_id=r->postboot_main_tick_visit=0;r->postboot_main_tick_dt=0;
++    return true;
++}
+ bool marvel_stage01_native_boot_registry_owns_tick(void*u,uint64_t id,uint64_t visit,float dt){
+     MarvelStage01NativeBootRegistry*r=u;MarvelStage01NativeBootContextInfo*c=current(r,id);
++    if(r&&r->postboot_main_tick_ctx)return r->owns_actual_postboot_main_tick&&r->postboot_main_tick_id==id&&
++       r->postboot_main_tick_visit==visit&&r->postboot_main_tick_dt==dt&&postboot_main_tick_row(r,id,visit,dt)&&
++       r->owns_actual_postboot_main_tick(r->postboot_main_tick_ctx,r,id,visit,dt);
+     return c&&c->loaded&&!c->base_uninit&&r->manager->current==id&&r->manager->current_kind==c->kind&&
+        r->manager->ticking&&r->manager->last_visit==visit&&!r->manager->worker&&isfinite(dt)&&dt>=0;
+ }
+@@ -111,7 +134,7 @@
+ }
+ bool marvel_stage01_native_boot_registry_base_tick(void*u,uint64_t id,float dt){
+     MarvelStage01NativeBootRegistry*r=u;MarvelStage01NativeBootContextInfo*c=current(r,id);
+-    if(!c||!marvel_stage01_native_boot_registry_owns_tick(r,id,r->manager->last_visit,dt)||c->base_tick==UINT32_MAX)return fail(r);
++    if(!c||!marvel_stage01_native_boot_registry_owns_tick(r,id,r->postboot_main_tick_ctx?r->postboot_main_tick_visit:r->manager->last_visit,dt)||c->base_tick==UINT32_MAX)return fail(r);
+     ++c->base_tick;return true; /* exact Context.Tick literal ret */
+ }
+ bool marvel_stage01_native_boot_registry_base_uninit(void*u,uint64_t id){
+--- a/experiments/marvel/marvel_stage01_native_boot_registry.h
++++ b/experiments/marvel/marvel_stage01_native_boot_registry.h
+@@ -39,6 +39,14 @@
+     MarvelStage01NativeBootContextInfo *current;
+     unsigned count;
+     bool prepared,failed,source_uninit_channel_live;
++    /* Explicit actual postboot retained Main virtual Tick, not an old
++       BootContextManager.ticking flag. Source callback verifies same
++       current native registry row and actual reached fixed visit. */
++    void *postboot_main_tick_ctx;
++    bool (*owns_actual_postboot_main_tick)(void*,const struct MarvelStage01NativeBootRegistry*,uint64_t,uint64_t,float);
++    uint64_t postboot_main_tick_id,postboot_main_tick_visit;
++    float postboot_main_tick_dt;
++
+ } MarvelStage01NativeBootRegistry;
+ bool marvel_stage01_native_boot_registry_prepare(MarvelStage01NativeBootRegistry *,
+     const MarvelStage01NativeBootRegistryOps *,MarvelBootContextManager *,
+@@ -65,6 +73,10 @@
+ bool marvel_stage01_native_boot_registry_owns_initial(void*,uint64_t,uint64_t);
+ bool marvel_stage01_native_boot_registry_owns_transition(void*,MarvelSourceBootKind,uint64_t,MarvelSourceBootKind,uint64_t,uint64_t);
+ bool marvel_stage01_native_boot_registry_owns_tick(void*,uint64_t,uint64_t,float);
++bool marvel_stage01_native_boot_registry_begin_postboot_main_tick(MarvelStage01NativeBootRegistry*,uint64_t,uint64_t,float,void*,
++    bool(*)(void*,const MarvelStage01NativeBootRegistry*,uint64_t,uint64_t,float));
++bool marvel_stage01_native_boot_registry_end_postboot_main_tick(MarvelStage01NativeBootRegistry*,uint64_t,uint64_t,float,void*);
++
+ bool marvel_stage01_native_boot_registry_base_init(void*,uint64_t);
+ bool marvel_stage01_native_boot_registry_base_reset(void*,uint64_t);
+ bool marvel_stage01_native_boot_registry_base_tick(void*,uint64_t,float);
+--- a/experiments/marvel/marvel_product_postboot_root_binding.c
++++ b/experiments/marvel/marvel_product_postboot_root_binding.c
+@@ -36,26 +36,28 @@
+ static bool switch_owns(void*u,const MarvelNYNativeCurrentContext*c,const MarvelNYNativeFrontendSwitch*s,MarvelStage01Id t){B;return root(b)&&b->source->owns_frontend_switch(b->source->ctx,c,s,t);}
+ static bool frontend_entry(void*u,MarvelNYNativeContextKind k,MarvelStage01Id t,MarvelStage01Id c){B;return root(b)&&b->source->enter_actual_frontend(b->source->ctx,k,t,c);}
+ static bool frontend_visit(void*u,const MarvelNYNativeCurrentContext*c,uint64_t v,float dt){B;return root(b)&&b->source->owns_actual_fixed_context_visit(b->source->ctx,c,v,dt);}
+-static bool main_tick(MarvelProductPostbootRootBinding*b,const MarvelNYNativeCurrentContext*c,uint64_t v,float dt){
++static bool owns_main_tick(void*u,const MarvelStage01NativeBootRegistry*r,uint64_t id,uint64_t v,float dt){
++ MarvelProductPostbootRootBinding*b=u;if(!root(b))return false;
+  MarvelStage01ProductApplicationOwner*a=b->app;MarvelProductMainBootOwner*m=b->main;
+- MarvelProductPostbootRegistrySnapshot s={0};MarvelStage01NativeBootRegistry*r=m->registry;
+- /* Post-handoff Main is still exactly the old actual source object,
+-    ContextInfo and MenuContext. No fabricated old boot-manager Tick flag. */
+- if(!a->handed_off||!a->in_context_visit||!a->contexts->async_selected||a->contexts->loader_worker||
+-    a->last_context!=v||a->last_dispatch!=v||!b->loader.source_inflight||b->loader.last_visit!=v||
+-    b->loader.main_thread!=SDL_ThreadID()||!fixed(b,v,dt)||!isfinite(dt)||dt<0||
+-    c->kind!=MARVEL_NY_NATIVE_MAIN_MENU||c->actual_context!=m->context||m->last_visit>=v||
+-    !marvel_product_postboot_registry_read(&b->registry,&s)||!s.loaded||!s.source.handed_off||s.source.worker_alive||
+-    s.kind!=MARVEL_NY_NATIVE_MAIN_MENU||s.source.context!=m->context||s.source.ticket!=m->ticket||
+-    s.source.actual_source_object!=m||s.source.loading_state==0||r!=&a->boot->registry||r->current!=r->records+MARVEL_BOOT_MAIN||r->current->base_tick==UINT32_MAX||
+-    !marvel_product_main_boot_ready(m,m->context,m))return false;
+- /* Same original MainMenu.Tick order as boot: FSM.PreTick, inherited
+-    Context.Tick literal ret receipt on same row, actual FSM/body/tail. */
+- if(!m->ops->actual_fsm_pre_tick(m->ops->ctx,m,dt))return false;
+- ++r->current->base_tick;
+- if(!(m->flow->main_state<=MARVEL_MAIN_WAIT_SAVE?marvel_frontend_flow_title_tick(m->flow,v,dt):marvel_frontend_flow_main_tick(m->flow,v,dt))||
+-    !m->ops->actual_menu_tick_tail(m->ops->ctx,m,v,dt)||!m->ops->source_main_tick_tail(m->ops->ctx,m))return false;
+- m->last_visit=v;return true;
++ MarvelProductPostbootRegistrySnapshot s={0};
++ return a->handed_off&&a->in_context_visit&&a->contexts->async_selected&&!a->contexts->loader_worker&&
++    a->last_context==v&&a->last_dispatch==v&&b->loader.source_inflight&&b->loader.last_visit==v&&
++    b->loader.main_thread==SDL_ThreadID()&&fixed(b,v,dt)&&isfinite(dt)&&dt>=0&&id==m->context&&
++    m->last_visit<v&&r==m->registry&&r==&a->boot->registry&&r->current==r->records+MARVEL_BOOT_MAIN&&
++    marvel_product_postboot_registry_read(&b->registry,&s)&&s.loaded&&s.source.handed_off&&!s.source.worker&&
++    s.kind==MARVEL_NY_NATIVE_MAIN_MENU&&s.source.context==id&&s.source.ticket==m->ticket&&s.source.actual_source_object==m;
++}
++static bool main_tick(MarvelProductPostbootRootBinding*b,const MarvelNYNativeCurrentContext*c,uint64_t v,float dt){
++ MarvelProductMainBootOwner*m=b->main;MarvelProductPostbootRegistrySnapshot s={0};
++ /* Exact source old Context tick may issue a new request and change
++    loading_state=0 within this visit. Initial dispatch is nonzero;
++    nested actual menu tail still owns this exact already reached Tick. */
++ if(!c||c->kind!=MARVEL_NY_NATIVE_MAIN_MENU||c->actual_context!=m->context||
++    !marvel_product_postboot_registry_read(&b->registry,&s)||!s.source.loading_state||
++    !marvel_stage01_native_boot_registry_begin_postboot_main_tick(m->registry,m->context,v,dt,b,owns_main_tick))return false;
++ bool ok=marvel_product_main_boot_tick(m,m->context,v,dt,m);
++ if(!marvel_stage01_native_boot_registry_end_postboot_main_tick(m->registry,m->context,v,dt,b))ok=false;
++ return ok;
+ }
+ static bool frontend_tick(void*u,const MarvelNYNativeCurrentContext*c,uint64_t v,float dt){
+  B;return root(b)&&c&&(c->kind==MARVEL_NY_NATIVE_MAIN_MENU?main_tick(b,c,v,dt):b->source->tick_actual_frontend(b->source->ctx,c,v,dt));

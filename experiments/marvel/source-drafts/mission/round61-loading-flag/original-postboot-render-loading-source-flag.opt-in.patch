@@ -1,0 +1,149 @@
+--- a/experiments/marvel/marvel_product_context_state.h
++++ b/experiments/marvel/marvel_product_context_state.h
+@@ -17,7 +17,7 @@
+  const void *actual_source_object;
+  unsigned postboot_kind;
+  MarvelCookedBytes postboot_type;
+- bool postboot_bound;
++ bool postboot_bound,postboot_should_render_loading;
+ } MarvelProductContextSnapshot;
+ typedef struct MarvelProductContextState {
+  const struct MarvelStage01NativeBootRuntime *boot;
+@@ -33,7 +33,7 @@
+  bool ready,context_initialized,worker_alive,just_done,handed_off;
+  unsigned postboot_kind,postboot_pending_kind;
+  MarvelCookedBytes postboot_type;
+- bool postboot_bound;
++ bool postboot_bound,postboot_should_render_loading;
+ } MarvelProductContextState;
+ bool marvel_product_context_state_prepare(MarvelProductContextState*,const struct MarvelStage01NativeBootRuntime*,const struct MarvelProductGlobalServices*,uint64_t,uint64_t,void*,bool(*)(void*,bool));
+ bool marvel_product_context_state_owns_boot(const MarvelProductContextState*,const struct MarvelStage01NativeBootRuntime*,const struct MarvelProductGlobalServices*);
+@@ -73,6 +73,7 @@
+ bool marvel_product_context_state_postboot_clear_object(MarvelProductContextState*,uint64_t id,uint64_t worker,const void* actual_object);
+ bool marvel_product_context_state_postboot_worker_end(MarvelProductContextState*,uint64_t worker);
+ bool marvel_product_context_state_postboot_done(MarvelProductContextState*,uint64_t worker,uint64_t ticket,uint64_t id);
++bool marvel_product_context_state_postboot_clear_render_loading(MarvelProductContextState*,uint64_t,uint64_t);
+ bool marvel_product_context_state_postboot_clear_done(MarvelProductContextState*);
+ bool marvel_product_context_state_postboot_faded(MarvelProductContextState*);
+ struct MarvelNYNativeAsyncState;
+--- a/experiments/marvel/marvel_product_context_state.c
++++ b/experiments/marvel/marvel_product_context_state.c
+@@ -29,7 +29,7 @@
+  const bool loading=source_loading(s);
+  /* Direct snapshot cannot lie about source native Animator gate. */
+  bool ok=s->handed_off||gContextLoading==loading;
+- if(ok)*out=(MarvelProductContextSnapshot){.context=s->context,.ticket=s->ticket,.worker=s->worker,.manager=s->manager,.generation=s->generation,.kind=s->kind,.loading_state=s->loading_state,.loading=loading,.use_global_content=SDL_AtomicGet(&s->use_global_content)!=0,.worker_alive=s->worker_alive,.just_done=s->just_done,.handed_off=s->handed_off,.actual_source_object=s->actual_source_object,.postboot_kind=s->postboot_kind,.postboot_type=s->postboot_type,.postboot_bound=s->postboot_bound};
++ if(ok)*out=(MarvelProductContextSnapshot){.context=s->context,.ticket=s->ticket,.worker=s->worker,.manager=s->manager,.generation=s->generation,.kind=s->kind,.loading_state=s->loading_state,.loading=loading,.use_global_content=SDL_AtomicGet(&s->use_global_content)!=0,.worker_alive=s->worker_alive,.just_done=s->just_done,.handed_off=s->handed_off,.actual_source_object=s->actual_source_object,.postboot_kind=s->postboot_kind,.postboot_type=s->postboot_type,.postboot_bound=s->postboot_bound,.postboot_should_render_loading=s->postboot_should_render_loading};
+  return SDL_UnlockMutex(s->mutex)==0&&ok;
+ }
+ bool marvel_product_context_state_use_global(MarvelProductContextState*s,bool value){
+@@ -128,7 +128,7 @@
+     /* Main remains the same registered source object; no new identity. */
+     const MarvelStage01NativeBootContextInfo*c=s->boot->registry.current;
+     ok=c&&c->id==id&&c->ticket==ticket&&c->kind==MARVEL_BOOT_MAIN&&c->actual_source_object==s->actual_source_object&&c->type.data&&c->type.size;
+-    if(ok){s->handed_off=true;s->postboot_bound=true;s->postboot_kind=MARVEL_NY_NATIVE_MAIN_MENU;s->postboot_type=c->type;}
++    if(ok){s->handed_off=true;s->postboot_bound=true;s->postboot_kind=MARVEL_NY_NATIVE_MAIN_MENU;s->postboot_type=c->type;s->postboot_should_render_loading=s->boot->manager.should_render_loading;}
+  }return end(s,ok);
+ }
+ 
+@@ -169,8 +169,9 @@
+ bool marvel_product_context_state_postboot_worker_begin(MarvelProductContextState*s,uint64_t worker,uint64_t ticket)
+ {
+     if(!begin(s))return false;
+-    bool ok=postboot(s)&&worker&&ticket&&s->pending_ticket==ticket&&!s->worker&&!s->worker_alive&&s->loading_state==0;
+-    if(ok){s->worker=worker;s->worker_alive=true;}
++    bool ok=postboot(s)&&worker&&ticket&&s->pending_ticket==ticket&&!s->worker&&!s->worker_alive&&s->loading_state==0&&!s->postboot_should_render_loading;
++    /* Original #20091 stores true immediately before actual loader creation. */
++    if(ok){s->postboot_should_render_loading=true;s->worker=worker;s->worker_alive=true;}
+     return end(s,ok);
+ }
+ bool marvel_product_context_state_postboot_owns_loader(const MarvelProductContextState*cs,uint64_t old,unsigned old_kind,unsigned target,uint64_t ticket,uint64_t worker)
+@@ -241,6 +242,16 @@
+     if(ok){s->worker=0;s->pending_ticket=0;s->source_context=0;s->just_done=true;s->loading_state=4;}
+     return end(s,ok);
+ }
++/* Reached original #20063 no-delayed/no-loading-controller branch,
++   after virtual FadeIn and actual loading-animation hide, before Message14. */
++bool marvel_product_context_state_postboot_clear_render_loading(MarvelProductContextState*s,uint64_t id,uint64_t ticket)
++{
++    if(!begin(s))return false;
++    bool ok=postboot(s)&&id&&ticket&&s->context==id&&s->ticket==ticket&&s->actual_source_object&&
++       s->loading_state==4&&s->just_done&&!s->worker&&!s->worker_alive&&!s->pending_ticket&&s->postboot_should_render_loading;
++    if(ok)s->postboot_should_render_loading=false;
++    return end(s,ok);
++}
+ bool marvel_product_context_state_postboot_clear_done(MarvelProductContextState*s)
+ {
+     if(!begin(s))return false;
+@@ -257,6 +268,6 @@
+ {
+     MarvelProductContextState*s=u;if(!out||!begin(s))return false;
+     bool ok=postboot(s)&&gContextLoading==source_loading(s);
+-    if(ok)*out=(MarvelNYNativeAsyncState){.worker=s->worker,.ticket=s->pending_ticket,.loading_state=s->loading_state,.worker_alive=s->worker_alive,.just_done=s->just_done};
++    if(ok)*out=(MarvelNYNativeAsyncState){.worker=s->worker,.ticket=s->pending_ticket,.loading_state=s->loading_state,.worker_alive=s->worker_alive,.just_done=s->just_done,.should_render_loading=s->postboot_should_render_loading};
+     return SDL_UnlockMutex(s->mutex)==0&&ok;
+ }
+--- a/experiments/marvel/marvel_ny_native_context_owner.h
++++ b/experiments/marvel/marvel_ny_native_context_owner.h
+@@ -27,7 +27,7 @@
+ typedef struct MarvelNYNativeAsyncState {
+     uint64_t worker,ticket;
+     unsigned loading_state;
+-    bool worker_alive,just_done;
++    bool worker_alive,just_done,should_render_loading;
+ } MarvelNYNativeAsyncState;
+ typedef struct MarvelNYNativeAsyncObservation {
+     uint64_t worker,ticket;
+--- a/experiments/marvel/marvel_product_postboot_loader.h
++++ b/experiments/marvel/marvel_product_postboot_loader.h
+@@ -60,11 +60,13 @@
+     MarvelNYNativeContextKind target;
+     MarvelProductPostbootCreated created;
+     SDL_atomic_t status,diagnostic_phase;
+-    bool prepared,source_inflight,observed_stopped;
++    bool prepared,source_inflight,observed_stopped,done_loading_source;
+ } MarvelProductPostbootLoader;
+ /* Prepare after actual BootRuntime and before product BindPostbootContext.
+    h.context.actual_async must point at this exact owner ops. */
+ bool marvel_product_postboot_loader_prepare(MarvelProductPostbootLoader*,MarvelStage01ProductApplicationOwner*,MarvelProductContextState*,const MarvelProductPostbootSourceOps*);
++/* Actual source DoneLoading after loading animation hides, before Message14. */
++bool marvel_product_postboot_loader_clear_render_loading(MarvelProductPostbootLoader*,uint64_t worker,uint64_t ticket,const MarvelNYNativeCurrentContext*);
+ bool marvel_product_postboot_context_tick(void*,MarvelNYNativeContextOwner*,uint64_t,float);
+ /* Actual current postboot native loader TLS and source ticket, usable by
+    source registry/renderer/content leaves while source worker is live. */
+--- a/experiments/marvel/marvel_product_postboot_loader.c
++++ b/experiments/marvel/marvel_product_postboot_loader.c
+@@ -144,11 +144,22 @@
+  MarvelProductPostbootLoader*o=u;
+  if(!live(o)||!o->source_inflight||o->main_thread!=SDL_ThreadID()||!o->observed_stopped||o->thread||SDL_AtomicGet(&o->status)!=2||
+     !current||current->kind!=o->target||current->actual_context!=o->created.context||worker!=o->worker||ticket!=o->ticket||
+-    !marvel_product_context_state_postboot_done(o->state,worker,ticket,current->actual_context)||
+-    !o->source->finish_actual_done_loading(o->source->ctx,worker,ticket,current))return false;
++    !marvel_product_context_state_postboot_done(o->state,worker,ticket,current->actual_context)||o->done_loading_source)return false;
++ o->done_loading_source=true;
++ bool completed=o->source->finish_actual_done_loading(o->source->ctx,worker,ticket,current);
++ o->done_loading_source=false;
++ MarvelProductContextSnapshot final={0};
++ if(!completed||!marvel_product_context_state_read(o->state,&final)||final.postboot_should_render_loading)return false;
+  o->worker=0;o->ticket=0;o->native_thread=0;o->observed_stopped=false;
+  SDL_AtomicSet(&o->status,0);return true;
+ }
++bool marvel_product_postboot_loader_clear_render_loading(MarvelProductPostbootLoader*o,uint64_t worker,uint64_t ticket,const MarvelNYNativeCurrentContext*c)
++{
++ return live(o)&&o->source_inflight&&o->done_loading_source&&o->main_thread==SDL_ThreadID()&&
++    SDL_AtomicGet(&o->status)==2&&o->observed_stopped&&!o->thread&&worker==o->worker&&ticket==o->ticket&&
++    c&&c->kind==o->target&&c->actual_context==o->created.context&&
++    marvel_product_context_state_postboot_clear_render_loading(o->state,c->actual_context,ticket);
++}
+ static bool clear_done(void*u)
+ {MarvelProductPostbootLoader*o=u;return live(o)&&o->source_inflight&&marvel_product_context_state_postboot_clear_done(o->state);}
+ static bool faded(void*u)
+@@ -184,7 +195,7 @@
+     (!g.popup_visible||g.popup_tick_base)&&!g.cheat_visible&&!g.debug_level_visible&&!g.debug_save_visible&&
+     /* Same original #20065 state gate as the preboot ContextManager:
+        the source branch passes nonzero state, not pending state 0. */
+-    !g.debug_multiplayer_paused&&!g.freeze_context&&state.loading_state!=0;
++    !g.debug_multiplayer_paused&&!g.freeze_context&&state.loading_state!=0&&!state.should_render_loading;
+  if(tick){
+     if(!marvel_stage01_product_application_dispatch_current(o->app,visit,dt))goto end;
+     if(!g.game_active&&g.have_local_host&&!o->source->pause_actual_current(o->source->ctx))goto end;
