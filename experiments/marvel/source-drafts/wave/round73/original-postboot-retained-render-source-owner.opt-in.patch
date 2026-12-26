@@ -1,0 +1,496 @@
+--- a/experiments/marvel/marvel_stage01_product_boot_renderer.c
++++ b/experiments/marvel/marvel_stage01_product_boot_renderer.c
+@@ -1,5 +1,6 @@
+ #include "marvel_stage01_product_boot_renderer.h"
+ #include "marvel_product_boot_shared_identity.h"
++#include "marvel_product_postboot_registry.h"
+ #include "render.h"
+ #include <math.h>
+ #include <string.h>
+@@ -134,8 +135,45 @@
+       !r->post->frameBuf.colorBuf||!r->display->frameBuf.colorBuf)return fail(r);
+     r->original_context_targets=true;return true;
+ }
++bool marvel_product_boot_renderer_bind_postboot(MarvelProductBootRenderer*r,const MarvelProductPostbootRegistry*p){
++    MarvelProductPostbootRegistrySnapshot x={0};
++    if(!live(r)||!r->tail_ready||!r->original_context_targets||r->postboot_registry||r->outer_live||
++       r->worker_live||r->in_frame||r->owner_thread!=SDL_ThreadID()||r->boot->handed_off||
++       !p||!p->prepared||!p->app||p->app->boot!=r->boot||p->app->globals!=r->services||
++       p->state!=r->boot->source_context_state||!p->loader||p->loader->app!=p->app||p->loader->state!=p->state||
++       !marvel_product_postboot_registry_read(p,&x)||!x.loaded||x.source.handed_off||
++       x.source.worker||x.source.worker_alive||x.kind!=MARVEL_NY_NATIVE_MAIN_MENU||
++       x.source.context!=r->boot->manager.current||!x.source.actual_source_object)return false;
++    r->postboot_registry=p;return true;
++}
++bool marvel_product_boot_renderer_read_postboot(const MarvelProductBootRenderer*r,MarvelProductPostbootRegistrySnapshot*out){
++    const MarvelProductPostbootRegistry*p=r?r->postboot_registry:NULL;
++    return out&&r&&r->boot&&r->boot->handed_off&&p&&p->prepared&&p->app&&
++       p->app->boot==r->boot&&p->app->globals==r->services&&p->state==r->boot->source_context_state&&
++       marvel_product_postboot_registry_read(p,out)&&out->source.handed_off&&out->source.generation==r->generation;
++}
++bool marvel_product_boot_renderer_source_worker(const MarvelProductBootRenderer*r,uint64_t*out){
++    if(!r||!r->boot||!out)return false;
++    if(!r->boot->handed_off){*out=r->boot->manager.worker;return true;}
++    MarvelProductPostbootRegistrySnapshot s={0};
++    if(!marvel_product_boot_renderer_read_postboot(r,&s))return false;
++    *out=s.source.worker;return true; /* actual _loadingThread pointer not IsAlive */
++}
++static bool source_worker_owns(MarvelProductBootRenderer*r){
++    if(!r->boot->handed_off)return r->boot->manager.worker&&
++       marvel_stage01_native_boot_load_on_worker(&r->boot->worker,r->boot->manager.worker,&r->boot->manager.next);
++    uint64_t w=0;const MarvelProductPostbootRegistry*p=r->postboot_registry;
++    return p&&p->loader&&marvel_product_boot_renderer_source_worker(r,&w)&&w&&
++       marvel_product_postboot_loader_owns_worker(p->loader,p->loader->ticket,w);
++}
+ static bool source_context(MarvelProductBootRenderer*r,uint64_t id,bool loaded){
+-    if(!live(r)||!id||!r->boot->registry.prepared||r->boot->registry.failed||!r->boot->registry.current)return false;
++    if(!live(r)||!id)return false;
++    if(r->boot->handed_off){
++        MarvelProductPostbootRegistrySnapshot x={0};
++        return marvel_product_boot_renderer_read_postboot(r,&x)&&x.source.context==id&&x.source.actual_source_object&&
++           (!loaded||(!x.source.worker&&x.loaded));
++    }
++    if(!r->boot->registry.prepared||r->boot->registry.failed||!r->boot->registry.current)return false;
+     MarvelStage01NativeBootContextInfo*c=r->boot->registry.current;
+     return c->id==id&&c->actual_source_object&&c->registered&&!c->retired&&(!loaded||c->loaded);
+ }
+@@ -149,7 +187,7 @@
+     if(lock&&lock!=SDL_MUTEX_TIMEDOUT)return fail(r);
+     r->outer_lock=!lock;
+     if(r->outer_lock&&(r->worker_live||r->in_frame)){SDL_UnlockMutex(r->mutex);r->outer_lock=false;return fail(r);}
+-    if(!r->outer_lock&&!r->boot->manager.worker)return fail(r);
++    if(!r->outer_lock){uint64_t worker=0;if(!marvel_product_boot_renderer_source_worker(r,&worker)||!worker)return fail(r);}
+     r->outer_visit=v;r->outer_dt=dt;r->outer_live=true;return true;
+ }
+ bool marvel_product_boot_renderer_end_outer(MarvelProductBootRenderer*r){
+@@ -161,14 +199,15 @@
+ bool marvel_product_boot_renderer_begin_worker(MarvelProductBootRenderer*r){
+     uint32_t tid=SDL_ThreadID();
+     if(!live(r)||!r->original_context_targets||!tid||tid==r->owner_thread||
+-      !r->boot->manager.worker||!marvel_stage01_native_boot_load_on_worker(&r->boot->worker,r->boot->manager.worker,&r->boot->manager.next)||
++      !source_worker_owns(r)||
+       SDL_LockMutex(r->mutex))return false;
+     if(r->worker_live||r->outer_lock||r->in_frame){SDL_UnlockMutex(r->mutex);return fail(r);}
+     r->worker_live=true;r->worker_thread=tid;return true;
+ }
+ bool marvel_product_boot_renderer_end_worker(MarvelProductBootRenderer*r){
+     if(!r||!r->mutex||!r->worker_live||r->worker_thread!=SDL_ThreadID()||r->in_frame)return false;
+-    r->worker_live=false;r->worker_thread=0;return SDL_UnlockMutex(r->mutex)==0;
++    bool source_ok=!r->boot->handed_off||source_worker_owns(r);
++    r->worker_live=false;r->worker_thread=0;return SDL_UnlockMutex(r->mutex)==0&&source_ok;
+ }
+ bool marvel_product_boot_renderer_owns_frame(void*u,uint64_t v,float dt){
+     MarvelProductBootRenderer*r=u;return live(r)&&r->outer_live&&r->owner_thread==SDL_ThreadID()&&
+@@ -191,14 +230,15 @@
+     return live(r)&&r->outer_live&&exclusive(r)&&source_context(r,id,true)&&r->in_frame&&r->render_current&&r->frame_context==id&&
+       backend(&open,&a,&b)&&open&&a==r->context_target;
+ }
++bool marvel_product_boot_renderer_owns_current_draw(MarvelProductBootRenderer*r,uint64_t id){return rendering(r,id);}
+ bool marvel_product_boot_renderer_logo_geometry(void*u,uint64_t id,MarvelStage01NativeLogoGeometry*g){
+     MarvelProductBootRenderer*r=u;
+-    if(!g||!rendering(r,id)||r->boot->registry.current->kind!=MARVEL_BOOT_LOGO)return false;
++    if(!g||!rendering(r,id)||r->boot->handed_off||r->boot->registry.current->kind!=MARVEL_BOOT_LOGO)return false;
+     *g=(MarvelStage01NativeLogoGeometry){480,270,r->game_scale,r->device_width,r->device_height,
+       (int32_t)r->viewport_width,(int32_t)r->viewport_height};return true;
+ }
+ bool marvel_product_boot_renderer_video_geometry(void*u,uint64_t id,float*w,float*h){
+-    MarvelProductBootRenderer*r=u;if(!w||!h||!rendering(r,id)||r->boot->registry.current->kind!=MARVEL_BOOT_VIDEO)return false;
++    MarvelProductBootRenderer*r=u;if(!w||!h||!rendering(r,id)||r->boot->handed_off||r->boot->registry.current->kind!=MARVEL_BOOT_VIDEO)return false;
+     *w=480;*h=270;return true;
+ }
+ bool marvel_product_boot_renderer_clear(void*u,uint64_t id,const uint8_t c[4]){
+@@ -223,8 +263,10 @@
+     /* Worker resource ownership prevents an actual native render submission;
+      * caller retains previous genuine scanout, not a fabricated completed frame. */
+     if(!exclusive(r))return false;
++    uint64_t worker=0;
+     if(!r->ops->read_original_render_plan(r->ops->ctx,&id,&current,&post,&display,&custom)||
+-      (current&&(!source_context(r,id,true)||r->boot->manager.worker)))return fail(r);
++      !marvel_product_boot_renderer_source_worker(r,&worker)||
++      (current&&(!source_context(r,id,true)||worker)))return fail(r);
+     r->frame_context=id;r->render_current=current;r->original_post_shader=post;r->original_display_shader=display;
+     r->original_custom_pass=custom;
+     if(custom){
+@@ -291,5 +333,6 @@
+     uint32_t hash=2166136261u;for(size_t i=0;i<(size_t)w*h;++i)
+       for(unsigned j=0;j<4;++j){hash^=(p[i]>>(8*j))&255u;hash*=16777619u;}
+     r->completed_checksum=hash;r->completed_pixels=w*h;r->completed_context=r->frame_context;r->completed_frame=identity;
++    r->completed_rendered_current=r->render_current;
+     r->cleared_context=0;r->frame_context=0;r->context_target=NULL;return true;
+ }
+--- a/experiments/marvel/marvel_stage01_product_boot_renderer.h
++++ b/experiments/marvel/marvel_stage01_product_boot_renderer.h
+@@ -40,9 +40,12 @@
+     bool (*finish_original_context_composition)(void*,C3D_RenderTarget*,uint64_t,bool);
+     bool (*finish_original_display_effect_and_debug)(void*,C3D_RenderTarget*,uint64_t,bool);
+ } MarvelProductBootRendererOps;
++struct MarvelProductPostbootRegistry;
++struct MarvelProductPostbootRegistrySnapshot;
+ typedef struct MarvelProductBootRenderer {
+     const MarvelProductBootRendererOps *ops;
+     MarvelStage01NativeBootRuntime *boot;
++    const struct MarvelProductPostbootRegistry *postboot_registry;
+     MarvelProductGlobalServices *services;
+     MarvelCookedBytes engine,priorities_source;
+     MarvelCookedBootEngineSettings settings;
+@@ -63,7 +66,7 @@
+     unsigned device_width,device_height,viewport_width,viewport_height;
+     int display_mode,render_target_usage;
+     bool prepared,failed,prefix_ready,tail_ready,outer_live,worker_live,in_frame,display_frame;
+-    bool original_context_targets,outer_lock,original_post_shader,original_display_shader,render_current,original_custom_pass;
++    bool original_context_targets,outer_lock,original_post_shader,original_display_shader,render_current,original_custom_pass,completed_rendered_current;
+     uint64_t frame_context;
+ } MarvelProductBootRenderer;
+ bool marvel_product_boot_renderer_prepare(MarvelProductBootRenderer*,const MarvelProductBootRendererOps*,
+@@ -73,6 +76,12 @@
+ bool marvel_product_boot_renderer_owns_init(void*,uint64_t,uint64_t,uint64_t);
+ bool marvel_product_boot_renderer_context_targets(MarvelProductBootRenderer*);
+ /* Main thread actual source Paris outer visit; no fake source clock. */
++/* Optional R60 shared postboot registry: bind after actual registry prepare
++ * and before the first real source handoff, preserving this renderer. */
++bool marvel_product_boot_renderer_bind_postboot(MarvelProductBootRenderer*,const struct MarvelProductPostbootRegistry*);
++bool marvel_product_boot_renderer_read_postboot(const MarvelProductBootRenderer*,struct MarvelProductPostbootRegistrySnapshot*);
++bool marvel_product_boot_renderer_source_worker(const MarvelProductBootRenderer*,uint64_t*);
++bool marvel_product_boot_renderer_owns_current_draw(MarvelProductBootRenderer*,uint64_t);
+ bool marvel_product_boot_renderer_begin_outer(MarvelProductBootRenderer*,uint64_t,float);
+ bool marvel_product_boot_renderer_end_outer(MarvelProductBootRenderer*);
+ /* Source LoadContext worker acquires exclusive native renderer/resource
+--- a/experiments/marvel/marvel_original_boot_composition.c
++++ b/experiments/marvel/marvel_original_boot_composition.c
+@@ -1,6 +1,7 @@
+ #include "marvel_original_boot_composition.h"
+ #include "render.h"
+ #include "scene.h"
++#include "marvel_product_postboot_registry.h"
+ #include <math.h>
+ static bool fail(MarvelOriginalBootComposition*o){if(o)o->failed=true;return false;}
+ static bool live(MarvelOriginalBootComposition*o)
+@@ -43,6 +44,19 @@
+        !o->ops.read_actual_noneditor_no_custom_render(o->ops.ctx,o->boot,&noneditor,&custom)||!noneditor)return fail(o);
+     MarvelStage01NativeBootFadeSnapshot f;
+     if(!marvel_stage01_native_boot_runtime_read_fade(o->boot,&f)||f.state>FADER_FADING_IN)return fail(o);
++    if(o->boot->handed_off){
++        MarvelProductPostbootRegistrySnapshot x={0};
++        if(custom||!marvel_product_boot_renderer_read_postboot(o->renderer,&x))return fail(o);
++        *id=x.source.context;*post=false;*display=o->crt&&SDL_AtomicGet(&o->display_enabled);
++        *custom_out=false;o->custom=false;
++        /* Original #20067 compares _loadingThread to null even after
++         * thread stopped but before the actual DoneLoading clears it. */
++        *current=!x.source.worker&&x.source.actual_source_object&&f.state!=FADER_FADED_OUT;
++        if(*current&&!x.loaded)return fail(o);
++        o->loading_state=x.source.loading_state;o->context=*id;o->current=*current;
++        o->outer=o->renderer->outer_visit;o->planned=true;o->composed=false;++o->plans;return true;
++    }
++    o->loading_state=o->boot->manager.loading_state;
+     const MarvelStage01NativeBootContextInfo*c=o->boot->registry.current;
+     *id=c?c->id:0;
+     /* Original Render has no PostShader setter callers in Game.exe or
+@@ -79,7 +93,9 @@
+     /* RenderOverDrapes original Context inherited literal ret for all
+      * actual Logo/Video/Main native contexts. Source Continue branch
+      * only loadingState2, before RenderBehindFade/ColorFadeFX/UI. */
+-    if(o->boot->manager.loading_state==2&&!o->ops.draw_original_continue(o->ops.ctx,id))return fail(o);
++    if(o->boot->handed_off&&o->current&&
++       (!o->ops.draw_original_over_drapes||!o->ops.draw_original_over_drapes(o->ops.ctx,id)))return fail(o);
++    if(o->loading_state==2&&!o->ops.draw_original_continue(o->ops.ctx,id))return fail(o);
+     if(!o->ops.draw_original_multidash(o->ops.ctx,id))return fail(o);
+     MarvelStage01NativeBootFadeSnapshot f;
+     if(!marvel_stage01_native_boot_runtime_read_fade(o->boot,&f)||f.state>FADER_FADING_IN||!isfinite(f.intensity)||f.intensity<0||f.intensity>1)return fail(o);
+--- a/experiments/marvel/marvel_original_boot_composition.h
++++ b/experiments/marvel/marvel_original_boot_composition.h
+@@ -17,6 +17,7 @@
+     /* Actual source current Scene2d.Active absent during boot, native
+      * Renderer.Offset=Zero before source RenderOverDrapes. */
+     bool (*restore_actual_renderer_offset)(void*,const MarvelStage01NativeBootRuntime*);
++    bool (*draw_original_over_drapes)(void*,uint64_t); /* actual postboot virtual, before Continue */
+     bool (*draw_original_continue)(void*,uint64_t); /* source loading state2 only */
+     bool (*draw_original_multidash)(void*,uint64_t);
+     bool (*draw_original_ui)(void*,uint64_t); /* Popup/Cursor/Loading/Save/Network */
+@@ -27,7 +28,7 @@
+     MarvelOriginalEffectOwner *effects;
+     MarvelOriginalBootCompositionOps ops;
+     uint64_t context,outer,crt;
+-    unsigned display_filter;
++    unsigned display_filter,loading_state;
+     SDL_atomic_t display_enabled;
+     bool prepared,failed,planned,current,composed,filter_applied,custom;
+     size_t plans,fade_passes,ui_passes,debug_passes;
+--- a/experiments/marvel/marvel_original_boot_composition_root.c
++++ b/experiments/marvel/marvel_original_boot_composition_root.c
+@@ -2,6 +2,7 @@
+ #include "marvel_product_boot_overlays.h"
+ #include "marvel_product_source_singletons.h"
+ #include "marvel_product_debug_owner.h"
++#include "marvel_product_main_boot_owner.h"
+ #include "render.h"
+ #include <math.h>
+ #include <string.h>
+@@ -68,6 +69,46 @@
+         renderer->outer_live&&renderer->outer_lock&&renderer->outer_visit==visit&&
+         marvel_product_native_outer_owns_frame(r->outer,visit,r->outer->elapsed);
+ }
++bool marvel_original_boot_composition_root_bind_postboot(MarvelOriginalBootCompositionRoot*r,
++ const MarvelProductPostbootRegistry*p,const MarvelOriginalPostbootCompositionOps*ops)
++{
++    if(!ready(r)||r->postboot||r->app->handed_off||!r->app->postboot_bound||
++       !p||p->app!=r->app||!ops||!ops->owns_actual_application||
++       !ops->owns_actual_application(ops->ctx,r->app)||!ops->draw_actual_current||
++       !ops->restore_actual_scene_camera_offset||!ops->draw_actual_over_drapes||
++       !ops->draw_actual_continue||!ops->draw_actual_multidash||!ops->draw_actual_ui||
++       !marvel_product_boot_renderer_bind_postboot(&r->render->renderer,p))return false;
++    r->postboot=ops;return true;
++}
++static bool postboot_read(MarvelOriginalBootCompositionRoot*r,MarvelProductPostbootRegistrySnapshot*out)
++{
++    return ready(r)&&r->postboot&&r->app->handed_off&&r->postboot->owns_actual_application(r->postboot->ctx,r->app)&&
++       marvel_product_boot_renderer_read_postboot(&r->render->renderer,out)&&out->source.manager==r->manager;
++}
++bool marvel_original_boot_composition_root_draw_postboot(void*u,const MarvelStage01ProductApplicationOwner*a,uint64_t id)
++{
++    MarvelOriginalBootCompositionRoot*r=u;MarvelProductPostbootRegistrySnapshot x={0};
++    if(!postboot_read(r,&x)||a!=r->app||!id||x.source.context!=id||x.source.worker||
++       !x.loaded||!x.source.actual_source_object||!marvel_product_boot_renderer_owns_current_draw(&r->render->renderer,id)||
++       !r->render->composition.planned||!r->render->composition.current||r->render->composition.context!=id)return false;
++    if(x.kind==MARVEL_NY_NATIVE_MAIN_MENU){
++        /* The actual Main object was retained from original Main.Reset.
++         * Its real original MenuContext.Render still owns the same tree. */
++        MarvelFrontendFlow*f=a->source->actual_main_flow;
++        if(!f||!f->boot_main_handed_off||f->boot_main_owner!=x.source.actual_source_object)return false;
++        MarvelProductMainBootOwner*m=f->boot_main_owner;
++        return m->flow==f&&m->context==id&&m->ticket==x.source.ticket&&
++           m->registry==&a->boot->registry&&marvel_product_main_boot_draw(m,id,m);
++    }
++    switch(x.kind){
++    case MARVEL_NY_NATIVE_MISSION_SELECT:
++    case MARVEL_NY_NATIVE_CHARACTER_SELECT:
++    case MARVEL_NY_NATIVE_ILLUSTRATION:
++    case MARVEL_NY_NATIVE_STAGE:
++        return r->postboot->draw_actual_current(r->postboot->ctx,&x,&r->render->renderer);
++    default:return false;
++    }
++}
+ /* Before the actual Main handoff, the original boot context owns no
+  * StageContext/Scene. The native AppOwner deliberately leaves its later
+  * postboot StageOwner unbound. Authenticate the real source ContextInfo
+@@ -97,13 +138,27 @@
+     if(!ready(r)||!noneditor||!custom||b!=r->app->boot||!r->provider->singletons||
+        !r->provider->singletons->prepared||r->provider->singletons->failed||
+        !r->provider->singletons->ops->read_actual_editor_mode(r->provider->singletons->ops->ctx,&editor)||editor||
+-       r->process->post_shader||r->process->post_data||r->process->display_shader||r->process->display_data||
+-       !owns_no_stage_scene(r))return false;
++       r->process->post_shader||r->process->post_data||r->process->display_shader||r->process->display_data)return false;
++    if(r->app->handed_off){
++        MarvelProductPostbootRegistrySnapshot x={0};
++        if(!postboot_read(r,&x))return false;
++        *noneditor=true;*custom=false;
++        if(!x.source.context)return !x.source.actual_source_object;
++        /* All actual first Story-route contexts inherit Context.#19961.
++         * Source class/type is authenticated by the real registry, never
++         * treat old Logo HD or Video custom as retained Main semantics. */
++        switch(x.kind){
++        case MARVEL_NY_NATIVE_MAIN_MENU:case MARVEL_NY_NATIVE_MISSION_SELECT:
++        case MARVEL_NY_NATIVE_CHARACTER_SELECT:case MARVEL_NY_NATIVE_ILLUSTRATION:
++        case MARVEL_NY_NATIVE_STAGE:return x.source.worker||x.loaded;
++        default:return false;
++        }
++    }
++    if(!owns_no_stage_scene(r))return false;
+     /* #20004 delegates to actual current Context virtual getter.
+      * LogoScreen #1829 returns CurrentLogo.HD, Video #19855 true,
+      * inherited Context #19961 false. Current source object, not requested
+      * next context, owns this render visit. */
+-    if(r->app->handed_off&&(!r->app->contexts||r->app->contexts->current.kind!=MARVEL_NY_NATIVE_MAIN_MENU))return false;
+     const MarvelStage01NativeBootContextInfo*c=b->registry.current;
+     *noneditor=true;*custom=false;
+     if(!c)return !b->manager.current||
+@@ -138,7 +193,7 @@
+ }
+ static bool offset(void*u,const MarvelStage01NativeBootRuntime*b){
+     MarvelOriginalBootCompositionRoot*r=u;if(!r||!r->render)return false;const MarvelProductBootRenderer*renderer=&r->render->renderer;
+-    if(!ready(r)||b!=r->app->boot||!owns_no_stage_scene(r)||!outer(r,renderer,renderer->outer_visit)||
++    if(!ready(r)||b!=r->app->boot||!outer(r,renderer,renderer->outer_visit)||
+        r->offset_visit>=renderer->outer_visit)return false;
+     /* Original no Active Scene/current camera during these boot contexts;
+      * Renderer.Offset = Vector2.Zero is still a reached source write.
+@@ -153,24 +208,60 @@
+         --r->process->delay_hide_splash;++r->splash_counter_visits;
+         if(!r->process->delay_hide_splash)++r->splash_hide_visits;
+     }
++    if(r->app->handed_off){
++        MarvelProductPostbootRegistrySnapshot x={0};
++        if(!postboot_read(r,&x)||x.source.context!=r->render->composition.context||
++           !r->postboot->restore_actual_scene_camera_offset(r->postboot->ctx,&x,&r->render->renderer))return false;
++        /* Source provider reads actual Scene2d.Active/current camera even
++         * when null and executes reached ShakeOffset then unconditional
++         * Offset=Zero. Do not infer null from a menu context or StageData. */
++    }else if(!owns_no_stage_scene(r))return false;
+     r->source_renderer_offset[0]=r->source_renderer_offset[1]=0;
+     r->offset_visit=renderer->outer_visit;return true;
+ }
+ static bool logical(MarvelOriginalBootCompositionRoot*r,uint64_t id){
+-    if(!ready(r)||!owns_no_stage_scene(r))return false;
++    if(!ready(r))return false;
++    if(r->app->handed_off){
++        MarvelProductPostbootRegistrySnapshot x={0};
++        if(!postboot_read(r,&x)||x.source.context!=id)return false;
++    }else if(!owns_no_stage_scene(r))return false;
+     const MarvelProductBootRenderer*b=&r->render->renderer;
+     bool open=false;const C3D_RenderTarget*target=NULL,*completed=NULL;
+     return outer(r,b,b->outer_visit)&&r->render->composition.planned&&r->render->composition.context==id&&
+        r->offset_visit==b->outer_visit&&r->source_renderer_offset[0]==0&&r->source_renderer_offset[1]==0&&
+        tmnxRenderOriginalFrameState(&open,&target,&completed)&&open&&target==b->context_target&&target==(b->original_custom_pass?b->custom_output:b->display);
+ }
++static bool postboot_logical(MarvelOriginalBootCompositionRoot*r,uint64_t id,MarvelProductPostbootRegistrySnapshot*out){
++    return logical(r,id)&&postboot_read(r,out)&&out->source.context==id;
++}
++static bool drapes(void*u,uint64_t id){
++    MarvelOriginalBootCompositionRoot*r=u;MarvelProductPostbootRegistrySnapshot x={0};
++    if(!postboot_logical(r,id,&x)||!x.loaded||x.source.worker||!x.source.actual_source_object||
++       !r->render->composition.current)return false;
++    switch(x.kind){
++    /* Actual inherited Context.RenderOverDrapes #19980 literal ret. */
++    case MARVEL_NY_NATIVE_MAIN_MENU:case MARVEL_NY_NATIVE_MISSION_SELECT:case MARVEL_NY_NATIVE_CHARACTER_SELECT:return true;
++    case MARVEL_NY_NATIVE_ILLUSTRATION:case MARVEL_NY_NATIVE_STAGE:
++        return r->postboot->draw_actual_over_drapes(r->postboot->ctx,&x,&r->render->renderer);
++    default:return false;
++    }
++}
+ static bool cont(void*u,uint64_t id){
+     MarvelOriginalBootCompositionRoot*r=u;
++    if(r&&r->app&&r->app->handed_off){
++        MarvelProductPostbootRegistrySnapshot x={0};
++        return postboot_logical(r,id,&x)&&x.source.loading_state==2&&
++           r->postboot->draw_actual_continue(r->postboot->ctx,&x,&r->render->renderer);
++    }
+     return logical(r,id)&&r->app->boot->manager.loading_state==2&&
+         r->source->draw_actual_continue(r->source->ctx,r->app->boot,r->offset_visit);
+ }
+ static bool dash(void*u,uint64_t id){
+     MarvelOriginalBootCompositionRoot*r=u;
++    if(r&&r->app&&r->app->handed_off){
++        MarvelProductPostbootRegistrySnapshot x={0};
++        return postboot_logical(r,id,&x)&&r->postboot->draw_actual_multidash(r->postboot->ctx,&x,&r->render->renderer);
++    }
+     return logical(r,id)&&r->render->dash==r->provider->render->dash&&
+         marvel_product_multidash_render_closed(r->render->dash);
+ }
+@@ -187,7 +278,10 @@
+      * actual shouldRenderLoading branch, actual SaveHUD timer/presenter,
+      * actual disconnected network SlowPingCount setter. No duplicate
+      * simulated overlay state. */
+-    if(!marvel_product_boot_overlay_render_ui(r->overlays,id))return false;
++    if(r->app->handed_off){
++        MarvelProductPostbootRegistrySnapshot x={0};
++        if(!postboot_logical(r,id,&x)||!r->postboot->draw_actual_ui(r->postboot->ctx,&x,&r->render->renderer))return false;
++    }else if(!marvel_product_boot_overlay_render_ui(r->overlays,id))return false;
+     r->ui_visit=r->offset_visit;return true;
+ }
+ static bool debug(void*u,C3D_RenderTarget*t,uint64_t id,bool display){
+@@ -217,7 +311,7 @@
+        .provider=a->source->actual_global_provider,.overlays=overlays,.source=source,.generation=a->generation,.manager=id,.prepared=true};
+     r->ops=(MarvelOriginalBootCompositionOps){.ctx=r,.owns_actual_manager=manager,.owns_actual_display_toggle=toggle,
+        .owns_actual_filter_apply=source_filter,.owns_actual_outer_render=outer,.read_actual_noneditor_no_custom_render=ordinary,
+-       .restore_actual_renderer_offset=offset,.draw_original_continue=cont,.draw_original_multidash=dash,.draw_original_ui=ui,
++       .restore_actual_renderer_offset=offset,.draw_original_over_drapes=drapes,.draw_original_continue=cont,.draw_original_multidash=dash,.draw_original_ui=ui,
+        .draw_original_debug_tail=debug};
+     return root(r)||fail(r);
+ }
+--- a/experiments/marvel/marvel_original_boot_composition_root.h
++++ b/experiments/marvel/marvel_original_boot_composition_root.h
+@@ -4,6 +4,7 @@
+ #include "marvel_product_process_ctor.h"
+ #include "marvel_original_effect_source_operands.h"
+ #include "marvel_product_boot_overlay_runtime.h"
++#include "marvel_product_postboot_registry.h"
+ /* Concrete root original ContextManager.Render routing, same application,
+  * platform renderer registration and native outer frame. Actual overlay
+  * source leaf state/providers are mandatory; no hidden synthetic screen. */
+@@ -12,6 +13,19 @@
+     /* Source loadingState2 only; not reached by ordinary boot path. */
+     bool (*draw_actual_continue)(void*,const MarvelStage01NativeBootRuntime*,uint64_t outer);
+ } MarvelOriginalBootCompositionRootSourceOps;
++/* Actual later source subtype draw and overlay leaves. Main uses its
++ * retained concrete source object directly; other reached contexts must
++ * supply original source virtual methods (not a placeholder success). */
++typedef struct MarvelOriginalPostbootCompositionOps {
++    void *ctx;
++    bool (*owns_actual_application)(void*,const MarvelStage01ProductApplicationOwner*);
++    bool (*draw_actual_current)(void*,const MarvelProductPostbootRegistrySnapshot*,MarvelProductBootRenderer*);
++    bool (*restore_actual_scene_camera_offset)(void*,const MarvelProductPostbootRegistrySnapshot*,MarvelProductBootRenderer*);
++    bool (*draw_actual_over_drapes)(void*,const MarvelProductPostbootRegistrySnapshot*,MarvelProductBootRenderer*);
++    bool (*draw_actual_continue)(void*,const MarvelProductPostbootRegistrySnapshot*,MarvelProductBootRenderer*);
++    bool (*draw_actual_multidash)(void*,const MarvelProductPostbootRegistrySnapshot*,MarvelProductBootRenderer*);
++    bool (*draw_actual_ui)(void*,const MarvelProductPostbootRegistrySnapshot*,MarvelProductBootRenderer*);
++} MarvelOriginalPostbootCompositionOps;
+ typedef struct {
+     MarvelStage01ProductApplicationOwner *app;
+     MarvelProductBootRenderRegistration *render;
+@@ -20,6 +34,7 @@
+     MarvelProductGlobalProvider *provider;
+     MarvelProductBootOverlayRuntime *overlays;
+     const MarvelOriginalBootCompositionRootSourceOps *source;
++    const MarvelOriginalPostbootCompositionOps *postboot;
+     MarvelOriginalBootCompositionOps ops;
+     uint64_t generation,manager;
+     uint64_t offset_visit,ui_visit,debug_visit,splash_counter_visits,splash_hide_visits,effect_visits,source_filter_visits;
+@@ -37,6 +52,8 @@
+     MarvelProductBootOverlayRuntime*,const MarvelOriginalBootCompositionRootSourceOps*);
+ /* After registration prepared, adopt actual early Settings.ApplyFilter
+  * already performed in original Paris constructor. Not a new source write. */
++bool marvel_original_boot_composition_root_bind_postboot(MarvelOriginalBootCompositionRoot*,const MarvelProductPostbootRegistry*,const MarvelOriginalPostbootCompositionOps*);
++bool marvel_original_boot_composition_root_draw_postboot(void*,const MarvelStage01ProductApplicationOwner*,uint64_t);
+ bool marvel_original_boot_composition_root_adopt_initial_filter(MarvelOriginalBootCompositionRoot*);
+ bool marvel_original_boot_composition_root_owns_ui_render(void*,uint64_t);
+ bool marvel_original_boot_composition_root_display_shader(void*,uint64_t,bool);
+--- a/experiments/marvel/marvel_product_native_outer_frame.c
++++ b/experiments/marvel/marvel_product_native_outer_frame.c
+@@ -32,6 +32,7 @@
+ static bool source_framework_video_streams(MarvelProductNativeOuterFrame*f){
+  MarvelStage01NativeBootRuntime*b=f->app->boot;
+  if(!b||!b->prepared)return false;
++ if(f->app->handed_off)return b->handed_off&&b->session.video_retired&&f->render->renderer.postboot_registry; /* real Video retired */
+  if(b->manager.worker||!b->manager.current||b->manager.current_kind!=MARVEL_BOOT_VIDEO)return true;
+  const MarvelStage01NativeBootContextInfo*c=b->registry.current;
+  MarvelStage01NativeBootSession*s=&b->session;
+@@ -70,7 +71,7 @@
+  if(ok){marvel_native_outer_diagnostic_phase=6;ok=begin_draw_owner(f);}
+  if(ok&&r->outer_live){
+   if(!r->outer_lock){++f->worker_blocked_draws;}
+-  else if(f->app->boot->queued){bool current=false;
++  else if(f->app->handed_off||f->app->boot->queued){bool current=false;
+    marvel_native_outer_diagnostic_phase=7;ok=marvel_product_boot_renderer_begin_context(r,&current);
+    if(ok&&current){marvel_native_outer_diagnostic_phase=8;ok=f->app->handed_off?f->source->draw_actual_postboot_context(f->source->ctx,f->app,r->frame_context):marvel_stage01_native_boot_runtime_draw_context(f->app->boot);}
+    if(ok){marvel_native_outer_diagnostic_phase=9;ok=marvel_product_boot_renderer_end_context(r)&&(marvel_native_outer_diagnostic_phase=10,marvel_product_boot_renderer_present(r));}
+--- a/experiments/marvel/marvel_product_paris_runtime_owner.c
++++ b/experiments/marvel/marvel_product_paris_runtime_owner.c
+@@ -1,6 +1,7 @@
+ #include "marvel_product_paris_runtime_owner.h"
+ #include <3ds.h>
+ #include "render.h"
++#include "marvel_product_postboot_registry.h"
+ #include <math.h>
+ #include <string.h>
+ static bool root(const MarvelProductParisRuntimeOwner*r)
+@@ -191,12 +192,19 @@
+ bool marvel_product_paris_runtime_read_completed(MarvelProductParisRuntimeOwner*r,uint64_t context,uint64_t*out,uint32_t*checksum,uint32_t*pixels)
+ {
+  if(!live(r)||!out||!checksum||!pixels||!context||!r->outer->prepared||r->outer->outer_live||r->outer->fixed_live||
+-    r->outer->thread!=SDL_ThreadID()||!r->outer->actual_draws||r->app->boot->manager.worker)return false;
++    r->outer->thread!=SDL_ThreadID()||!r->outer->actual_draws)return false;
+  MarvelProductBootRenderer*b=&r->outer->render->renderer;
+- if(!b->mutex||SDL_LockMutex(b->mutex))return false;
++ uint64_t worker=0;
++ if(!marvel_product_boot_renderer_source_worker(b,&worker)||worker||!b->mutex||SDL_LockMutex(b->mutex))return false;
++ bool current_source=true;
++ if(r->app->handed_off){
++    MarvelProductPostbootRegistrySnapshot x={0};
++    current_source=marvel_product_boot_renderer_read_postboot(b,&x)&&!x.source.worker&&x.loaded&&
++       x.source.actual_source_object&&x.source.context==context&&b->completed_rendered_current;
++ }
+  bool ok=false,open=true;const C3D_RenderTarget*current=NULL,*completed=NULL;const uint32_t*p=NULL;
+  unsigned w=0,h=0;
+- if(!b->failed&&!b->worker_live&&!b->outer_live&&!b->outer_lock&&!b->in_frame&&
++ if(current_source&&!b->failed&&!b->worker_live&&!b->outer_live&&!b->outer_lock&&!b->in_frame&&
+     b->completed_frame&&b->completed_context==context&&b->outer_visit==r->outer->outer&&
+     tmnxRenderOriginalFrameState(&open,&current,&completed)&&!open&&!current){
+     /* The actual original custom pass bypasses the ordinary logical
