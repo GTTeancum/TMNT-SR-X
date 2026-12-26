@@ -1,0 +1,38 @@
+--- a/experiments/marvel/marvel_product_menu_selection_owner.h
++++ b/experiments/marvel/marvel_product_menu_selection_owner.h
+@@ -32,6 +32,8 @@
+  int32_t selected,base_position;
+  int32_t previous_selection; /* source SelectionMenuControl._previousSelection */
+  unsigned focus_refresh_visits;
++ float source_cursor_offset_x;
++ bool source_cursor_offset_valid,source_ready; /* actual original ctor/setter state */
+  bool cursor_ninepatch,constructed,initialized,reset,changed,scroll_visible,failed;
+ } MarvelProductMenuSelectionOwner;
+ bool marvel_product_menu_selection_construct(MarvelProductMenuSelectionOwner*,const MarvelProductMenuSelectionOps*,MarvelProductGlobalServices*,const MarvelNativeMenuTree*,const MarvelNativeMenuControl*);
+--- a/experiments/marvel/marvel_product_menu_selection_owner.c
++++ b/experiments/marvel/marvel_product_menu_selection_owner.c
+@@ -42,7 +42,11 @@
+  *ci=field(n,"CursorAnimID",MARVEL_FRONTEND_ANIMATION),*oi=field(n,"OffCursorAnimID",MARVEL_FRONTEND_ANIMATION),*ui=field(n,"ScrollUpAnimID",MARVEL_FRONTEND_ANIMATION),*di=field(n,"ScrollDownAnimID",MARVEL_FRONTEND_ANIMATION),
+  *sp=field(n,"ScrollArrowPath",MARVEL_FRONTEND_STRING),*th=field(n,"ScrollThumbPath",MARVEL_FRONTEND_STRING);
+  if(!c||!off||!scroll||!ci||!oi||!ui||!di||!sp||!th||sp->value.text.size||th->value.text.size)return false;
++ const MarvelFrontendField*cursor_offset=field(n,"CursorOffset",MARVEL_FRONTEND_F32);
++ if(!cursor_offset||cursor_offset->count!=2||!isfinite(cursor_offset->value.f[0])||!isfinite(cursor_offset->value.f[1]))return false;
+  *p=(MarvelProductMenuSelectionOwner){.ops=o,.content=g->frontend,.tree=t,.control=n};
++ /* Original #15327 Ready=true before authored CursorOffset setter. */
++ p->source_ready=true;p->source_cursor_offset_x=cursor_offset->value.f[0];p->source_cursor_offset_valid=true;
+  for(unsigned i=0;i<4;i++)empty(p->anim+i);
+  MarvelCookedBytes default_key={0},raw={0};
+  /* Base constructor source default GameCursor before typed CursorAnim
+--- a/experiments/marvel/marvel_product_main_focus_native.c
++++ b/experiments/marvel/marvel_product_main_focus_native.c
+@@ -22,7 +22,9 @@
+  }
+  if(!count||count!=(n==m->main.main_selection?m->main.main_count:m->main.story_count))return false;
+  MarvelOriginalMainFocusPosition pos={0};float position[2]={n->x,n->y};
+- if(!marvel_original_main_focus_position(hidden,count,s->base_position,s->selected,max->value.i[0],offset->value.f,arrow->value.f,cursor->value.f,position,&pos))return false;
++ if(!s->source_cursor_offset_valid||!isfinite(s->source_cursor_offset_x))return false;
++ float actual_cursor[2]={s->source_cursor_offset_x,cursor->value.f[1]};
++ if(!marvel_original_main_focus_position(hidden,count,s->base_position,s->selected,max->value.i[0],offset->value.f,arrow->value.f,actual_cursor,position,&pos))return false;
+  /* #15442 actual SelectionItem.Position2D setter each original item,
+   * actual scroll arrow positions and actual retained cursor local pose. */
+  for(size_t i=0;i<count;i++){item[i]->position[0]=pos.items[i][0];item[i]->position[1]=pos.items[i][1];}
