@@ -1,0 +1,64 @@
+--- a/experiments/marvel/marvel_stage01_product_application_owner.h
++++ b/experiments/marvel/marvel_stage01_product_application_owner.h
+@@ -56,6 +56,9 @@
+      * PlayerManager after genuine FinishInit preload63 and LoadAllSaves.
+      * A reference join only, no source user/hero selection. */
+     bool (*bind_actual_preloaded_players)(void*,const MarvelProductGlobalServices*);
++    /* Optional same-root postboot dispatch adapter context only.
++       Constructor, global and ordinary boot callbacks retain original ctx. */
++    void *postboot_ctx;
+ } MarvelStage01ProductApplicationSourceOps;
+ typedef struct MarvelStage01ProductApplicationOwner {
+     MarvelProductGlobalServices*globals;
+--- a/experiments/marvel/marvel_stage01_product_application_owner.c
++++ b/experiments/marvel/marvel_stage01_product_application_owner.c
+@@ -50,7 +50,7 @@
+        !read_active(o,&actual)||actual.kind!=k||actual.actual_context!=id)return fail(o);
+     if(k==MARVEL_NY_NATIVE_STAGE)return marvel_stage01_product_stage_reached_entry(o->stage,ticket,id)||fail(o);
+     if(k==MARVEL_NY_NATIVE_ILLUSTRATION)return (marvel_ny_story_illustration_init(o->story,id)&&marvel_ny_story_illustration_reset(o->story,id))||fail(o);
+-    return o->source->enter_actual_frontend(o->source->ctx,k,ticket,id)||fail(o);
++    return o->source->enter_actual_frontend(o->source->postboot_ctx?o->source->postboot_ctx:o->source->ctx,k,ticket,id)||fail(o);
+ }
+ static bool boot_inputs(const MarvelStage01ProductApplicationSourceOps*h,const MarvelStage01NativeBootRuntimeOps*boot,
+     const MarvelStage01NativeBootRuntimeConfig*config)
+@@ -234,6 +234,14 @@
+         if(!marvel_stage01_native_boot_runtime_tick(o->boot,v,dt)||!derived_context(o,v,dt))return fail(o);
+         marvel_app_context_diagnostic_phase=100;
+         if(!ready_main(o->boot)||!o->postboot_bound)return true;
++        /* Native private ownership handoff does not stand in for original
++           Main source WAIT_SAVE or user selection; leave the same Main
++           under BootRuntime until genuine source global readiness. */
++        MarvelStage01ProductGlobalData*d=o->globals->data;
++        if(!d||d->failed||d->players.failed||d->input.failed||d->save.failed)return fail(o);
++        if(!o->boot->global.initialized||!d->save_ready)return true;
++        if((o->source->bind_actual_preloaded_players&&!o->preloaded_players_bound)||
++           !marvel_stage01_product_global_ready(d))return fail(o);
+         /* The current original Main stays with the native boot owner
+            until actual same Context/Story/Stage providers are registered.
+            No guessed transition, fake selected roster or forced input. */
+@@ -247,7 +255,7 @@
+         o->handed_off=true;return true;
+     }
+     o->in_context_visit=true;
+-    const bool ok=o->source->tick_postboot_manager(o->source->ctx,o->contexts,v,dt)&&derived_context(o,v,dt);
++    const bool ok=o->source->tick_postboot_manager(o->source->postboot_ctx?o->source->postboot_ctx:o->source->ctx,o->contexts,v,dt)&&derived_context(o,v,dt);
+     o->in_context_visit=false;return ok||fail(o);
+ }
+ bool marvel_stage01_product_application_dispatch_current(MarvelStage01ProductApplicationOwner*o,uint64_t v,float dt)
+@@ -256,13 +264,13 @@
+     if(!live(o)||!o->handed_off||!o->in_context_visit||!o->contexts->async_selected||o->contexts->loader_worker||
+        v!=o->last_context||v<=o->last_dispatch||
+        !read_active(o,&c)||c.kind!=o->contexts->current.kind||c.actual_context!=o->contexts->current.actual_context||
+-       !o->source->owns_actual_fixed_context_visit(o->source->ctx,&c,v,dt))return fail(o);
++       !o->source->owns_actual_fixed_context_visit(o->source->postboot_ctx?o->source->postboot_ctx:o->source->ctx,&c,v,dt))return fail(o);
+     o->last_dispatch=v;
+     if(c.kind==MARVEL_NY_NATIVE_STAGE)return marvel_stage01_product_stage_frame_tick(o->stage_frame,v,dt)||fail(o);
+     if(c.kind==MARVEL_NY_NATIVE_ILLUSTRATION)
+-        return (o->source->tick_actual_illustration_prefix(o->source->ctx,&c,v,dt)&&
++        return (o->source->tick_actual_illustration_prefix(o->source->postboot_ctx?o->source->postboot_ctx:o->source->ctx,&c,v,dt)&&
+            marvel_source_story_frontend_illustration_tail(o->frontend,c.actual_context,v))||fail(o);
+-    return o->source->tick_actual_frontend(o->source->ctx,&c,v,dt)||fail(o);
++    return o->source->tick_actual_frontend(o->source->postboot_ctx?o->source->postboot_ctx:o->source->ctx,&c,v,dt)||fail(o);
+ }
+ bool marvel_stage01_product_application_request_story(MarvelStage01ProductApplicationOwner*o,const MarvelNYStorySwitch*s,MarvelStage01Id*out)
+ {return live(o)&&o->handed_off&&o->in_context_visit&&marvel_ny_native_context_request(o->contexts,s,out);}
