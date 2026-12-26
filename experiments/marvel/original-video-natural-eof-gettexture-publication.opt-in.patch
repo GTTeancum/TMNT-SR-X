@@ -1,0 +1,96 @@
+--- a/experiments/marvel/marvel_stage01_native_opening_video.c
++++ b/experiments/marvel/marvel_stage01_native_opening_video.c
+@@ -1,5 +1,6 @@
+ #include "marvel_stage01_native_opening_video.h"
+ #include "data.h"
++#include "ndsp_xbox.h"
+ #include <stdlib.h>
+ #include <string.h>
+ #include <math.h>
+@@ -129,6 +130,30 @@
+     if(!live(v)||v->playing||v->stopped||v->has_frame||!read_to(v,0)||!marvel_original_video_audio_play(&v->audio))return fail(v);
+     v->playing=true;return true;
+ }
++/* Original FNA VideoPlayer.GetTexture #2450 publishes Stopped only
++ * after actual video EOS and actual audio PendingBufferCount==0 during
++ * this render visit. The backend may have observed both before then;
++ * keep its physical natural completion separate from source MediaState. */
++static bool actual_eof_for_render(MarvelStage01NativeOpeningVideo*v)
++{
++#ifndef TMNX_MARVEL_UNIT_PCM_OUTPUT_CLOCK
++    (void)v;return false;
++#else
++    if(!live(v)||!v->playing||v->natural_end||v->stopped||!v->has_frame||!v->texture_live)return false;
++    const MarvelStage01OriginalVideoProof*p=v->source->proof;
++    if(!v->clock.natural_end||v->clock.native_playing||v->clock.output_frames!=p->audio.frames||
++       v->clock.completed_source_frames!=p->audio.frames||v->frames_read!=p->frame_count||
++       !v->file_verified||v->displayed_frame!=p->frame_count-1u||
++       !v->audio.claimed||!v->audio.started||!v->audio.natural_end||v->audio.stopped||v->audio.failed||
++       v->audio.context!=v->context||v->audio.proof.source_generation!=p->audio.source_generation||
++       v->audio.completed_source_frames!=p->audio.frames||v->audio.output_frames!=p->audio.frames||
++       !marvel_original_frontend_audio_shared_voice(v->audio.endpoint,p->audio.source_generation,v->audio.channel))return false;
++    /* Read current actual native voice again at the source render boundary.
++     * No new audio Tick, queue submission, elapsed clock, or frame data. */
++    uint64_t rendered=0;bool playing=true;
++    return tmnxAudioReadUnitPCMProgress(v->audio.channel,&rendered,&playing)&&!playing&&rendered==p->audio.frames;
++#endif
++}
+ bool marvel_stage01_native_opening_video_tick(MarvelStage01NativeOpeningVideo*v){
+     if(!live(v))return fail(v);
+     if(!v->playing)return true;
+@@ -145,10 +170,9 @@
+     uint32_t due=(uint32_t)(lo-1u);
+     if(due>v->displayed_frame&&!read_to(v,due))return fail(v);
+     if(v->clock.natural_end){
+-        if(v->clock.native_playing||v->clock.output_frames!=p->audio.frames||
+-           v->clock.completed_source_frames!=p->audio.frames||v->frames_read!=p->frame_count||
+-           !v->file_verified||v->displayed_frame!=p->frame_count-1u)return fail(v);
+-        v->natural_end=true;v->playing=false;
++        if(!actual_eof_for_render(v))return fail(v);
++        /* Actual producer/physical EOF is pending MediaState publication.
++         * VideoContext keeps seeing Playing until actual GetTexture. */
+     }
+     return true;
+ }
+@@ -165,9 +189,16 @@
+     const MarvelStage01OriginalVideoProof*p=v->source->proof;
+     float scale=fminf(w/p->visible_width,h/p->visible_height);
+     C2D_Image image={&v->texture,&v->sub};
+-    /* Original VideoContext.Render centered texture, min screen scale. */
++    /* This exact current source render entered the Playing branch.
++     * FNA GetTexture returns the actual final texture even if its EOF
++     * check changes MediaState during the same source call. No draw or
++     * publication is invented when the actual frame cannot be submitted. */
++    bool publish_end=v->clock.natural_end;
++    if(publish_end&&!actual_eof_for_render(v))return fail(v);
+     if(!C2D_DrawImageAt(image,(w-p->visible_width*scale)*.5f,(h-p->visible_height*scale)*.5f,0.f,NULL,scale,scale))return fail(v);
+-    ++v->render_visits;return true;
++    ++v->render_visits;
++    if(publish_end){v->natural_end=true;v->playing=false;}
++    return true;
+ }
+ bool marvel_stage01_native_opening_video_stop(MarvelStage01NativeOpeningVideo*v){
+     if(!live(v))return fail(v);
+--- a/experiments/marvel/marvel_stage01_native_boot_session.c
++++ b/experiments/marvel/marvel_stage01_native_boot_session.c
+@@ -122,14 +122,14 @@
+             marvel_stage01_native_logo_visual_draw(s->logo_visual,s->context))||fail(s);
+     }
+     if(s->kind==MARVEL_BOOT_VIDEO&&!s->video_retired){
++        unsigned state;
+         if(!s->authority->draw_original_context_base(s->authority->ctx,s->context,black)||
++            !marvel_stage01_native_opening_video_state(&s->video,&state)||
+             !marvel_stage01_native_opening_video_draw(&s->video))return fail(s);
+-        /* VideoContext.Render ColorFadeFX only while actual native player
+-         * is Playing and FadeState !=0 with source nonzero alpha. Source
+-         * ColorFadeFX.GetCurrentColor uses source FromNonPremultiplied.
+-         * This source video fade is always original Black. */
+-        unsigned state;
+-        if(!marvel_stage01_native_opening_video_state(&s->video,&state))return fail(s);
++        /* Original VideoContext.Render #19861 tests MediaState.Playing
++         * before GetTexture. GetTexture may publish stopped on the final
++         * genuine frame, but original FadeFX.Render remains in that same
++         * already-entered branch. Use the actual pre-GetTexture state. */
+         if(state==1&&s->video_fade.state&&s->video_fade.rgba[3]){
+             float w,h,t=marvel_ny_cut_fade_intensity(&s->video_fade);
+             if(!s->video_ops->owns_current_render(s->video_ops->ctx,s->context,&w,&h)||!isfinite(t)||t<0||t>1||

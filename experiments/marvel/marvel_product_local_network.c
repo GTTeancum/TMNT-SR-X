@@ -54,6 +54,9 @@ bool marvel_product_local_network_prepare(MarvelProductLocalNetwork*n,const Marv
   * initialized or creating interface. No Steam/EOS call is made by this
   * product when its actual native platform lacks compatible provider.
   * Concrete NetworkManager.Init still assigns original socket/bucket. */
+ /* Original NetworkManagerBase static ctor sets both true; original
+  * PlatformsExtraInfo.CurrentPlatformSupportsCrossPlay returns true. */
+ n->crossplay_enabled=n->lobby_codes_enabled=n->platform_crossplay_supported=true;
  n->bucket_attribute="bucket";n->socket_name="GAME";n->channel=255;n->game_type=2;
  n->member_lock=SDL_CreateMutex();n->friend_lock=SDL_CreateMutex();
  if(!n->member_lock||!n->friend_lock||!packet_data(&n->regular,false)||!packet_data(&n->reliable,true)||
@@ -103,6 +106,36 @@ bool marvel_product_local_network_set_channel(MarvelProductLocalNetwork*n,unsign
  if(!live(n)||c>255||!n->ops->owns_channel_visit(n->ops->ctx,n->manager,c))return fail(n);
  /* Source setter plain byte field, not a network request. */n->channel=(uint8_t)c;return true;
 }
+bool marvel_product_local_network_read_menu_settings(const MarvelProductLocalNetwork*n,bool*supported,bool*crossplay,bool*lobby,bool*platform,char*start){
+ if(!live(n)||!supported||!crossplay||!lobby||!platform||!start)return false;
+ /* Original NetworkManagerBase.IsSupported and PlatformLobbyCodeRangeStart
+  * literal true and 'A'. Source backend availability is independent. */
+ *supported=true;*crossplay=n->crossplay_enabled;*lobby=n->lobby_codes_enabled;*platform=n->platform_crossplay_supported;*start='A';return true;
+}
+bool marvel_product_local_network_set_received_sync(MarvelProductLocalNetwork*n,bool v)
+{
+ bool connected=true;
+ if(!live(n)||!marvel_product_local_network_connected(n,&connected)||connected||v||SDL_LockMutex(n->member_lock))return fail(n);
+ n->received_game_sync=v;return SDL_UnlockMutex(n->member_lock)==0;
+}
+bool marvel_product_local_network_delay_context_validation(MarvelProductLocalNetwork*n)
+{
+ bool connected=true;
+ if(!live(n)||!marvel_product_local_network_connected(n,&connected)||connected||SDL_LockMutex(n->member_lock))return fail(n);
+ n->delay_context_validation=5.f;++n->validate_delay_visits;return SDL_UnlockMutex(n->member_lock)==0;
+}
+bool marvel_product_local_network_source_channel(const MarvelProductLocalNetwork*n,const char*name,unsigned*out)
+{
+ if(!live(n)||!n->channels_assigned||!name||!*name||!out)return false;
+ /* Original NetworkChannelID ctor channel255, GetChannel scans source
+  * NetworkChannels list and stores first exact matching name. */
+ const size_t len=strlen(name);*out=255;
+ for(size_t i=0;i<n->channel_count;++i){const MarvelProductNetworkChannel*r=n->channels+i;
+    if(r->fields!=3||!r->source_name.data)return false;
+    if(r->source_name.size==len&&!memcmp(r->source_name.data,name,len)){*out=r->channel;break;}
+ }
+ return true;
+}
 bool marvel_product_local_network_connected(const MarvelProductLocalNetwork*n,bool*out){
  if(!live(n)||!out)return false;*out=n->current_state==5&&n->eos_logged_in;return true;
 }
@@ -131,6 +164,13 @@ bool marvel_product_local_network_tick(MarvelProductLocalNetwork*n,uint64_t visi
  /* Actual empty member/expired-invite source visits, all registered
   * PacketBase.Tick (none override Tick), UpdateDebugPackets source ret. */
  for(size_t i=0;i<n->packet_count;i++)if(n->read_writers[i].delay_next_request>0)n->read_writers[i].delay_next_request-=dt;
+ /* Original ValidateChannels #11400 before late TryAutoConnect:
+  * positive timer decrements and returns. Otherwise actual local source
+  * state is disconnected (not3/5), so source validation has no effect. */
+ if(SDL_LockMutex(n->member_lock))return fail(n);
+ if(n->delay_context_validation>0)n->delay_context_validation-=dt;
+ bool local_channel_state=n->current_state!=3&&n->current_state!=5;
+ if(SDL_UnlockMutex(n->member_lock)||!local_channel_state)return fail(n);
  if(!loading&&players)++n->auto_connect_visits; /* actual inherited TryAutoConnect literal false */
  if(n->friend_refresh_timer>0)n->friend_refresh_timer-=dt;
  if(SDL_LockMutex(n->friend_lock))return fail(n);

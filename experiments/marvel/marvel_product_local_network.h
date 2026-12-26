@@ -50,12 +50,15 @@ typedef struct MarvelProductLocalNetwork {
     size_t packet_count,channel_count,packet_requests,packet_writes,auto_connect_visits;
     size_t members,remote_users,invites,friends,friend_lobbies,lobbies,guest_requests;
     SDL_mutex *member_lock,*friend_lock;
-    float lobby_search_timer,friend_refresh_timer;
+    float lobby_search_timer,friend_refresh_timer,delay_context_validation;
+ size_t validate_delay_visits;
+ bool received_game_sync;
     uint8_t channel,current_state,last_error,game_type;
     const char *bucket_attribute,*socket_name;
     bool source_online,prepared,initialized,game_packets_added,channels_assigned,
          eos_initialized,eos_logging_in,eos_logged_in,eos_cancelled,host_just_changed,
          auto_join,allow_join,delayed_disconnect,failed;
+    bool crossplay_enabled,lobby_codes_enabled,platform_crossplay_supported;
 } MarvelProductLocalNetwork;
 /* Actual source NetworkManager constructor + Init: authorizes only actual
  * native unavailable EOS interface. Base Init registers 20 packet classes
@@ -66,6 +69,12 @@ bool marvel_product_local_network_add_game_packets(MarvelProductLocalNetwork*);
 bool marvel_product_local_network_assign_channels(MarvelProductLocalNetwork*);
 bool marvel_product_local_network_login(MarvelProductLocalNetwork*,bool source_user_request);
 bool marvel_product_local_network_set_channel(MarvelProductLocalNetwork*,unsigned);
+bool marvel_product_local_network_read_menu_settings(const MarvelProductLocalNetwork*,bool*,bool*,bool*,bool*,char*);
+/* Original source loader reached setters, caller owns actual Context.Load.
+ * Same physical network manager, disconnected branch. */
+bool marvel_product_local_network_set_received_sync(MarvelProductLocalNetwork*,bool);
+bool marvel_product_local_network_delay_context_validation(MarvelProductLocalNetwork*);
+bool marvel_product_local_network_source_channel(const MarvelProductLocalNetwork*,const char*,unsigned*);
 bool marvel_product_local_network_connected(const MarvelProductLocalNetwork*,bool*);
 bool marvel_product_local_network_write(MarvelProductLocalNetwork*,uint64_t source_visit,unsigned packet,
     const void *actual_payload,bool reliable,const void *actual_recipient);

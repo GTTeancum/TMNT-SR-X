@@ -1,0 +1,72 @@
+--- a/experiments/marvel/marvel_product_local_network.h
++++ b/experiments/marvel/marvel_product_local_network.h
+@@ -50,7 +50,9 @@
+     size_t packet_count,channel_count,packet_requests,packet_writes,auto_connect_visits;
+     size_t members,remote_users,invites,friends,friend_lobbies,lobbies,guest_requests;
+     SDL_mutex *member_lock,*friend_lock;
+-    float lobby_search_timer,friend_refresh_timer;
++    float lobby_search_timer,friend_refresh_timer,delay_context_validation;
++ size_t validate_delay_visits;
++ bool received_game_sync;
+     uint8_t channel,current_state,last_error,game_type;
+     const char *bucket_attribute,*socket_name;
+     bool source_online,prepared,initialized,game_packets_added,channels_assigned,
+@@ -68,6 +70,11 @@
+ bool marvel_product_local_network_login(MarvelProductLocalNetwork*,bool source_user_request);
+ bool marvel_product_local_network_set_channel(MarvelProductLocalNetwork*,unsigned);
+ bool marvel_product_local_network_read_menu_settings(const MarvelProductLocalNetwork*,bool*,bool*,bool*,bool*,char*);
++/* Original source loader reached setters, caller owns actual Context.Load.
++ * Same physical network manager, disconnected branch. */
++bool marvel_product_local_network_set_received_sync(MarvelProductLocalNetwork*,bool);
++bool marvel_product_local_network_delay_context_validation(MarvelProductLocalNetwork*);
++bool marvel_product_local_network_source_channel(const MarvelProductLocalNetwork*,const char*,unsigned*);
+ bool marvel_product_local_network_connected(const MarvelProductLocalNetwork*,bool*);
+ bool marvel_product_local_network_write(MarvelProductLocalNetwork*,uint64_t source_visit,unsigned packet,
+     const void *actual_payload,bool reliable,const void *actual_recipient);
+--- a/experiments/marvel/marvel_product_local_network.c
++++ b/experiments/marvel/marvel_product_local_network.c
+@@ -112,6 +112,30 @@
+   * literal true and 'A'. Source backend availability is independent. */
+  *supported=true;*crossplay=n->crossplay_enabled;*lobby=n->lobby_codes_enabled;*platform=n->platform_crossplay_supported;*start='A';return true;
+ }
++bool marvel_product_local_network_set_received_sync(MarvelProductLocalNetwork*n,bool v)
++{
++ bool connected=true;
++ if(!live(n)||!marvel_product_local_network_connected(n,&connected)||connected||v||SDL_LockMutex(n->member_lock))return fail(n);
++ n->received_game_sync=v;return SDL_UnlockMutex(n->member_lock)==0;
++}
++bool marvel_product_local_network_delay_context_validation(MarvelProductLocalNetwork*n)
++{
++ bool connected=true;
++ if(!live(n)||!marvel_product_local_network_connected(n,&connected)||connected||SDL_LockMutex(n->member_lock))return fail(n);
++ n->delay_context_validation=5.f;++n->validate_delay_visits;return SDL_UnlockMutex(n->member_lock)==0;
++}
++bool marvel_product_local_network_source_channel(const MarvelProductLocalNetwork*n,const char*name,unsigned*out)
++{
++ if(!live(n)||!n->channels_assigned||!name||!*name||!out)return false;
++ /* Original NetworkChannelID ctor channel255, GetChannel scans source
++  * NetworkChannels list and stores first exact matching name. */
++ const size_t len=strlen(name);*out=255;
++ for(size_t i=0;i<n->channel_count;++i){const MarvelProductNetworkChannel*r=n->channels+i;
++    if(r->fields!=3||!r->source_name.data)return false;
++    if(r->source_name.size==len&&!memcmp(r->source_name.data,name,len)){*out=r->channel;break;}
++ }
++ return true;
++}
+ bool marvel_product_local_network_connected(const MarvelProductLocalNetwork*n,bool*out){
+  if(!live(n)||!out)return false;*out=n->current_state==5&&n->eos_logged_in;return true;
+ }
+@@ -140,6 +164,13 @@
+  /* Actual empty member/expired-invite source visits, all registered
+   * PacketBase.Tick (none override Tick), UpdateDebugPackets source ret. */
+  for(size_t i=0;i<n->packet_count;i++)if(n->read_writers[i].delay_next_request>0)n->read_writers[i].delay_next_request-=dt;
++ /* Original ValidateChannels #11400 before late TryAutoConnect:
++  * positive timer decrements and returns. Otherwise actual local source
++  * state is disconnected (not3/5), so source validation has no effect. */
++ if(SDL_LockMutex(n->member_lock))return fail(n);
++ if(n->delay_context_validation>0)n->delay_context_validation-=dt;
++ bool local_channel_state=n->current_state!=3&&n->current_state!=5;
++ if(SDL_UnlockMutex(n->member_lock)||!local_channel_state)return fail(n);
+  if(!loading&&players)++n->auto_connect_visits; /* actual inherited TryAutoConnect literal false */
+  if(n->friend_refresh_timer>0)n->friend_refresh_timer-=dt;
+  if(SDL_LockMutex(n->friend_lock))return fail(n);

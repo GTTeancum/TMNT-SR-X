@@ -20,6 +20,7 @@ typedef struct MarvelProductCtorLeaf {
  bool (*visit)(void*,MarvelProductCtorStep,MarvelCookedBytes,uint64_t*);
  bool (*owns)(void*,MarvelProductCtorStep,uint64_t);
 } MarvelProductCtorLeaf;
+#include "marvel_product_engine_initialize.h"
 typedef struct MarvelProductGlobalProviderOps {
  void *ctx;
  bool (*owns_actual_application)(void*,uint64_t);
@@ -50,15 +51,19 @@ typedef struct MarvelProductGlobalProvider {
  MarvelProductAttackLoadOwner *attack;
  MarvelNativeSpawnSequenceOwner *spawn;
  const MarvelNativeSpawnSequenceOps *spawn_ops;
+ MarvelProductEngineInitialize engine_initialize;
  MarvelFrontendAnimLease cursor_lease;
  MarvelCookedBytes cursor_key,spawn_source;
  Animator cursor;
  uint64_t cursor_id;
- SDL_atomic_t spawn_published;
- bool prepared,failed,ctor_bound,source_bound,cursor_ready;
+ SDL_atomic_t spawn_published; /* actual source singleton publication */
+ bool prepared,failed,ctor_bound,renderer_prefix_bound,context_prefix_bound,start_prefix_bound,source_bound,cursor_ready;
 } MarvelProductGlobalProvider;
 bool marvel_product_global_provider_prepare(MarvelProductGlobalProvider*,const MarvelProductGlobalProviderOps*,MarvelProductGlobalServices*,MarvelProductNativePlatformCtor*,MarvelProductSettingsCtor*,MarvelProductPlatformController*,MarvelProductBootRenderRegistration*,MarvelOriginalProductAudio*,MarvelProductSourceSingletons*,MarvelProductPlayerSaveRegistry*,MarvelProductLocalServices*,MarvelProductBootOverlays*,MarvelProductAchievementOwner*,MarvelProductDebugOwner*,MarvelProductAnimationMessageOwner*,const MarvelProductAnimationMessageOwnerOps*,MarvelProductAttackLoadOwner*,MarvelNativeSpawnSequenceOwner*,const MarvelNativeSpawnSequenceOps*);
 bool marvel_product_global_provider_bind_ctors(MarvelProductGlobalProvider*);
+bool marvel_product_global_provider_bind_renderer_prefix(MarvelProductGlobalProvider*);
+bool marvel_product_global_provider_bind_context_prefix(MarvelProductGlobalProvider*);
+bool marvel_product_global_provider_bind_start_prefix(MarvelProductGlobalProvider*);
 bool marvel_product_global_provider_bind_source(MarvelProductGlobalProvider*);
 bool marvel_product_global_provider_read_singleton(void*,MarvelOriginalPreloadRole,bool*);
 bool marvel_product_global_provider_cursor_hidden(const MarvelProductGlobalProvider*);
