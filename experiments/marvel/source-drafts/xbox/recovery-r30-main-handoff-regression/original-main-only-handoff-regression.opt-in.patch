@@ -1,0 +1,204 @@
+--- a/egr-stage/experiments/marvel/marvel_product_native_context_main.c
++++ b/egr-stage/experiments/marvel/marvel_product_native_context_main.c
+@@ -50,7 +50,12 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <SDL.h>
+-#ifdef TMNX_MARVEL_STAGE_SAVE_PROGRESS_JOIN
++#ifdef TMNX_MARVEL_MAIN_ONLY_HANDOFF_REGRESSION
++#if !defined(TMNX_MARVEL_STAGE_SAVE_PROGRESS_JOIN) || !defined(TMNX_MARVEL_PRODUCT_MODAL_SOURCE_BINDING) || defined(TMNX_MARVEL_NATIVE_PORT_SAVE_WRITER)
++#error "Main-only no-write handoff regression requires real Progress and Modal owners, with native Save writer disabled"
++#endif
++volatile uint32_t marvel_smoke_record[656];
++#elif defined(TMNX_MARVEL_STAGE_SAVE_PROGRESS_JOIN)
+ volatile uint32_t marvel_smoke_record[624];
+ #else
+ volatile uint32_t marvel_smoke_record[608];
+@@ -1099,6 +1104,108 @@
+  marvel_smoke_record[379]=(uint32_t)(SDL_GetTicks()-start);marvel_smoke_record[511]=3;
+  return false;
+ }
++#ifdef TMNX_MARVEL_MAIN_ONLY_HANDOFF_REGRESSION
++/* Independent diagnostics of the private native Main ownership transfer.
++ * Actual original Main, current ContextInfo and source render are retained;
++ * a new source Story or Stage is neither requested nor manufactured. */
++static void main_handoff_failure_receipt(NativeApp*a,uint32_t why)
++{
++ marvel_smoke_record[648]=why;
++ if(!a)return;
++ MarvelProductPostbootRootBinding*p=a->modal.postboot;
++ marvel_smoke_record[649]=a->app.handed_off;
++ marvel_smoke_record[650]=a->app.failed||a->render.renderer.failed;
++ marvel_smoke_record[651]=a->modal.failed;
++ marvel_smoke_record[652]=p?SDL_AtomicGet(&p->loader.status):0;
++ marvel_smoke_record[653]=p?SDL_AtomicGet(&p->registry.failed):0;
++ marvel_smoke_record[654]=a->paris.failed||SDL_AtomicGet(&a->outer.failed);
++}
++static bool startup_main_handoff(NativeApp*a)
++{
++ marvel_smoke_record[624]=0x4d484f31; /* MHO1 */
++ main_handoff_failure_receipt(a,1);
++ if(!root(a)||marvel_smoke_record[623]!=1||marvel_smoke_record[607]!=1||
++    marvel_smoke_record[486]!=1||marvel_smoke_record[3]!=29||
++    a->outer.outer_live||a->outer.fixed_live||a->main_flow.main_state!=MARVEL_MAIN_TITLE||
++    a->app.handed_off||a->app.postboot_bound||a->boot.manager.loading_state!=5||
++    a->boot.manager.worker||a->boot.manager.request_pending||a->boot.manager.just_done_loading||
++    !a->main_boot.context||!a->main_boot.ticket||gContextFade.state!=FADER_FADED_IN)return false;
++ const uint64_t old_context=a->main_boot.context,old_ticket=a->main_boot.ticket,old_visit=a->main_boot.last_visit;
++ const uint64_t old_frame=marvel_smoke_record[487];const uint32_t old_draws=a->outer.actual_draws;
++ if(old_context>UINT32_MAX||old_ticket>UINT32_MAX||old_visit>UINT32_MAX||!old_frame||marvel_smoke_record[489]!=480u*270u)return false;
++ marvel_smoke_record[625]=(uint32_t)old_context;marvel_smoke_record[626]=(uint32_t)old_ticket;
++ marvel_smoke_record[627]=(uint32_t)old_frame;marvel_smoke_record[628]=marvel_smoke_record[488];
++ marvel_smoke_record[629]=marvel_smoke_record[489];marvel_smoke_record[630]=(uint32_t)old_visit;
++ main_handoff_failure_receipt(a,2);
++ if(!startup_retained_main_bind(a))return false;
++ MarvelProductPostbootRootBinding*p=a->modal.postboot;
++ if(!p||!p->bound||!p->main_only||p->app!=&a->app||p->main!=&a->main_boot||
++    !a->app.postboot_bound||!a->app.main_only||a->app.handed_off||
++    a->render.renderer.postboot_registry!=&p->registry)return false;
++ marvel_smoke_record[631]=1;
++ const uint32_t start=SDL_GetTicks();
++ while((uint32_t)(SDL_GetTicks()-start)<60000u){
++    main_handoff_failure_receipt(a,3);
++    marvel_smoke_record[655]=(uint32_t)(SDL_GetTicks()-start);
++    a->native_game_active=aptMainLoop();if(!a->native_game_active)return false;
++    if(!marvel_product_paris_runtime_step(&a->paris_runtime)){main_handoff_failure_receipt(a,3);return false;}
++    if(a->main_flow.main_state!=MARVEL_MAIN_TITLE||a->title_input.joined||a->title_input.preparing_join||
++       a->overlay_root.popup_queue_count||a->data.story||a->data.current_stage)return false;
++    if(!a->app.handed_off){Sleep(12);continue;}
++    marvel_smoke_record[632]=a->app.handed_off&&a->boot.handed_off&&a->app.main_only;
++    main_handoff_failure_receipt(a,4);
++    MarvelProductPostbootRegistrySnapshot s={0};
++    if(!marvel_product_postboot_registry_read(&p->registry,&s)||!s.loaded||
++       s.kind!=MARVEL_NY_NATIVE_MAIN_MENU||s.source.kind!=MARVEL_BOOT_MAIN||
++       s.source.context!=old_context||s.source.ticket!=old_ticket||
++       s.source.actual_source_object!=&a->main_boot||s.source.generation!=a->generation||
++       s.source.loading_state!=5||s.source.loading||s.source.worker||s.source.worker_alive||
++       s.source.just_done||!s.source.handed_off||!s.source.postboot_bound||s.source.exiting||
++       s.source.postboot_kind!=MARVEL_NY_NATIVE_MAIN_MENU||a->ny_contexts.pending||
++       a->ny_contexts.loader_worker||p->registry.count||p->registry.current||
++       a->ny_contexts.current.kind!=MARVEL_NY_NATIVE_MAIN_MENU||
++       a->ny_contexts.current.actual_context!=old_context||a->app.story||a->app.stage||a->app.frontend)return false;
++    marvel_smoke_record[633]=(uint32_t)s.source.context;marvel_smoke_record[634]=(uint32_t)s.source.ticket;
++    marvel_smoke_record[635]=1;
++    if(a->main_boot.last_visit<=old_visit||p->loader.last_visit<=old_visit){Sleep(12);continue;}
++    main_handoff_failure_receipt(a,5);
++    if(a->app.in_context_visit||p->loader.source_inflight||a->app.last_dispatch!=a->main_boot.last_visit||
++       a->app.last_context!=p->loader.last_visit||a->app.last_dispatch!=a->app.last_context||
++       a->main_boot.last_visit>UINT32_MAX||p->loader.last_visit>UINT32_MAX)return false;
++    uint64_t frame=0;uint32_t hash=0,pixels=0;main_handoff_failure_receipt(a,6);
++    if(!marvel_product_paris_runtime_read_completed(&a->paris_runtime,old_context,&frame,&hash,&pixels)){Sleep(12);continue;}
++    if(frame<=old_frame||frame>UINT32_MAX||pixels!=480u*270u||a->outer.actual_draws<=old_draws)return false;
++    marvel_smoke_record[636]=(uint32_t)frame;marvel_smoke_record[637]=hash;marvel_smoke_record[638]=pixels;
++    marvel_smoke_record[639]=(uint32_t)a->main_boot.last_visit;
++    main_handoff_failure_receipt(a,7);
++    /* Actual retained source owner reproof under the original same SaveSystem
++     * lock; never prepare or execute an uninvoked SaveGame.Write. */
++    unsigned verified_saves=0,verified_cubes=0;
++    if(!marvel_product_stage_save_read_owns_retained_main(&a->stage_save_read,&p->registry,&verified_saves,&verified_cubes)||
++       verified_saves!=4||verified_cubes!=244)return false;
++    marvel_smoke_record[640]=verified_cubes;marvel_smoke_record[641]=verified_saves;
++    if(a->data.players.count!=1||!initial_unselected(a,&a->data.players,a->data.players.rows)||
++       a->title_input.joined||a->title_input.preparing_join||a->title_input.failed||
++       a->overlay_root.popup_queue_count||a->eula_popup_runtime.request.queued||
++       a->late_saves.write_ops||a->late_saves.save_thread||a->late_saves.save_visits||
++       SDL_AtomicGet(&a->late_saves.save_state)||!marvel_port_save_slot_absent(NULL))return false;
++    marvel_smoke_record[642]=1;
++    marvel_smoke_record[643]=a->outer.actual_draws-old_draws;
++    marvel_smoke_record[644]=(uint32_t)p->loader.last_visit;marvel_smoke_record[645]=1;
++    if(!marvel_product_main_boot_ready(&a->main_boot,old_context,&a->main_boot)||
++       !a->main_boot.faded||a->main_flow.main_state!=MARVEL_MAIN_TITLE||
++       !a->main_flow.boot_main_handed_off||gContextFade.state!=FADER_FADED_IN)return false;
++    marvel_smoke_record[646]=1;
++    /* Prior V26 strict title marker is retained above. The final old
++     * validator still authenticates the actual current completed title
++     * target, now the later same source Main object frame. */
++    marvel_smoke_record[487]=(uint32_t)frame;marvel_smoke_record[488]=hash;marvel_smoke_record[489]=pixels;
++    marvel_smoke_record[647]=1;main_handoff_failure_receipt(a,100);
++    marvel_smoke_record[655]=(uint32_t)(SDL_GetTicks()-start);return true;
++ }
++ main_handoff_failure_receipt(a,9);return false;
++}
++#endif
+ /* Read-only actual original StageList source startup receipt. Source
+  * stage/child identity and lifecycle are independently re-proved, not
+  * inferred from array capacity or a mere completed global step. */
+@@ -1249,6 +1356,9 @@
+ #ifdef TMNX_MARVEL_STAGE_SAVE_PROGRESS_JOIN
+  if(ok)ok=startup_progress_join(a);
+ #endif
++#ifdef TMNX_MARVEL_MAIN_ONLY_HANDOFF_REGRESSION
++ if(ok)ok=startup_main_handoff(a);
++#endif
+  receipt(a,ok);main_worker_diagnostic_receipt();
+  if(ok&&(marvel_smoke_record[584]!=1||marvel_smoke_record[595]!=1||marvel_smoke_record[596]!=1||marvel_smoke_record[607]!=1))ok=false;
+  marvel_smoke_record[1]=ok?REC_LOAD:REC_FAIL;
+--- a/build.py
++++ b/build.py
+@@ -13,7 +13,9 @@
+  a.add_argument('--original-normal-continuation',action='store_true',help='same real original normal root continues through natural Video EOF to actual Main title')
+  a.add_argument('--native-sdl-atomics',action='store_true',help='opt in to actual pinned SDL Clang/i386 native atomics instead of emulated CAS hash locks')
+  a.add_argument('--original-stage-save-progress-join',action='store_true',help='actual original same-4-save source progress root attachment regression only')
++ a.add_argument('--original-main-only-handoff',action='store_true',help='actual same retained Main-only native ownership handoff; no source input or native save writer')
+  p=a.parse_args()
++ if p.original_main_only_handoff and not p.original_stage_save_progress_join:a.error('Main-only handoff requires strict actual source Progress attachment mode')
+  if p.original_stage_save_progress_join and not p.original_normal_continuation:a.error('progress attachment requires original normal continuation')
+  if p.native_sdl_atomics and not p.original_normal_continuation:a.error('native SDL atomics require original normal startup continuation')
+  if p.original_normal_continuation and not (p.original_ctor and p.original_context_prefix and p.product_boot_compile):a.error('normal continuation requires original native context root and product boot')
+@@ -161,6 +163,8 @@
+    if (obj/'marvel_product_native_ctor_scope_main.obj').exists():raise ValueError('remove prior constructor-only main object from the explicit renderer prefix seed')
+    names.discard('marvel_product_native_ctor_scope_main');names.discard('marvel_product_native_startup_main');names.discard('marvel_product_native_context_main');extra_names.add('marvel_product_native_context_main' if p.original_context_prefix else 'marvel_product_native_startup_main')
+   else:extra_names.add('marvel_product_native_ctor_scope_main')
++ if p.original_main_only_handoff:
++  extra_names.update('marvel_product_postboot_root_binding marvel_product_postboot_loader marvel_product_postboot_registry marvel_product_native_title_input marvel_product_context_modal_owner marvel_product_eula_popup_owner marvel_product_eula_popup_native marvel_product_eula_popup_runtime marvel_product_popup_button_display'.split())
+  for k in sorted(extra_names|names):
+   if k in work:continue
+   f=prod/(k+'.c')
+@@ -194,7 +198,8 @@
+   if k not in work:raise ValueError('normal source root missing')
+   f,extra=work[k]
+   if 'TMNX_MARVEL_NORMAL_BOOT_CONTINUE_VIDEO' not in f.read_text():raise ValueError('apply exact source continuation patch first')
+-  work[k]=(f,[*extra,'-DTMNX_MARVEL_NORMAL_BOOT_CONTINUE_VIDEO']+(['-DTMNX_MARVEL_STAGE_SAVE_PROGRESS_JOIN'] if p.original_stage_save_progress_join else []))
++  work[k]=(f,[*extra,'-DTMNX_MARVEL_NORMAL_BOOT_CONTINUE_VIDEO']+(['-DTMNX_MARVEL_STAGE_SAVE_PROGRESS_JOIN'] if p.original_stage_save_progress_join else [])+
++      (['-DTMNX_MARVEL_MAIN_ONLY_HANDOFF_REGRESSION','-DTMNX_MARVEL_PRODUCT_TITLE_INPUT_BINDING','-DTMNX_MARVEL_PRODUCT_MODAL_SOURCE_BINDING'] if p.original_main_only_handoff else []))
+  def compile(item):
+   k,(f,extra)=item
+   # This mode changes the native root only; never reuse an object from the
+--- a/run_native_normal_logo_receipt.py
++++ b/run_native_normal_logo_receipt.py
+@@ -115,13 +115,16 @@
+     a.add_argument('--normal-stall-stack-sampling',action='store_true',help='read actual guest stack using the sole existing QMP connection after repeated identical source records; no guest state change')
+     a.add_argument('--actual-stage-list-startup',action='store_true',help='strict new original StageList and SaveGame ctor regression, no repeated title screenshot')
+     a.add_argument('--actual-stage-save-progress-join',action='store_true',help='strict original retained same SaveGame progress root join, no writes or selection')
++    a.add_argument('--actual-main-only-handoff',action='store_true',help='strict retained same original Main context rendered after native owner handoff, no user input, write or Story')
+     p=a.parse_args()
+-    if p.actual_stage_list_startup and (not p.actual_normal_main_record or p.record_words!=(624 if p.actual_stage_save_progress_join else 608)):
++    if p.actual_stage_list_startup and (not p.actual_normal_main_record or p.record_words!=(656 if p.actual_main_only_handoff else 624 if p.actual_stage_save_progress_join else 608)):
+         a.error('StageList startup requires exact608 or explicit624 progress-join normal source continuation')
+     if p.normal_stall_stack_sampling and not p.actual_normal_main_record:a.error('stack sampling requires actual normal continuation')
+-    if p.actual_stage_save_progress_join and (not p.actual_stage_list_startup or p.record_words!=624):a.error('progress attachment requires strict624 actual StageList and normal source continuation')
++    if p.actual_stage_save_progress_join and (not p.actual_stage_list_startup or p.record_words!=(656 if p.actual_main_only_handoff else 624)):a.error('progress attachment requires strict624 or explicit656 Main-only root')
++    if p.actual_main_only_handoff and (not p.actual_stage_save_progress_join or p.record_words!=656):a.error('Main-only ownership proof requires strict656 actual Progress join')
+     if p.record_words==624 and not p.actual_stage_save_progress_join:a.error('624-word root requires explicit actual progress-join verification')
+-    if p.actual_normal_main_record and p.record_words not in (560,576,608,624):a.error('natural Main route requires exact 560/576/608/624-word native root record')
++    if p.record_words==656 and not p.actual_main_only_handoff:a.error('656-word root requires explicit actual Main-only verification')
++    if p.actual_normal_main_record and p.record_words not in (560,576,608,624,656):a.error('natural Main route requires exact 560/576/608/624-word native root record')
+     inputs={k:verify(getattr(p,k),getattr(p,k+'_sha256')) for k in ('bootrom','bios','eeprom','hdd','iso')}
+     if inputs['bootrom'].stat().st_size!=512 or inputs['eeprom'].stat().st_size!=256 or inputs['bios'].stat().st_size not in (262144,524288,1048576):raise ValueError('invalid authorized firmware input geometry')
+     if not 2<=p.record_words<=2048:raise ValueError('invalid diagnostic record extent')
+@@ -215,6 +218,15 @@
+                                 if r[301]!=5 or r[537]!=4 or r[539] or r[608:624]!=[0x53505231,1,1,4,4,4,4,4,244,4,4,4,1,1,1,1]:
+                                     raise ValueError('LOAD missing exact actual four retained original SaveGame source progress roots')
+                                 (run/'actual-stage-save-progress-root-receipt.json').write_text(json.dumps(dict(progress_root_words=r[608:624],source_actual_no_write=True,source_selected_stage=False),indent=2))
++                            if p.actual_main_only_handoff:
++                                if not (r[624]==0x4d484f31 and r[625]==r[633]==r[299] and r[626] and r[626]==r[634] and
++                                        r[627] and r[629]==r[638]==480*270 and 0<r[630]<r[639]==r[644] and
++                                        r[631]==r[632]==r[635]==r[642]==r[645]==r[646]==r[647]==1 and r[640]==244 and
++                                        r[627]<r[636]==r[487] and r[637]==r[488] and r[638]==r[489] and r[641]==4 and r[643]>0 and
++                                        r[648]==100 and r[649]==1 and not any(r[650:655]) and
++                                        r[453]==1 and r[454]==63 and r[537]==4 and r[538]==1 and not r[539]):
++                                    raise ValueError('LOAD missing exact retained same Main postboot actual source and completed render proof')
++                                (run/'actual-retained-main-handoff-receipt.json').write_text(json.dumps(dict(handoff_words=r[624:656],prior_main_frame=r[627],retained_main_frame=r[636],same_current_source=True,no_input_no_write_no_story=True),indent=2))
+                         else:
+                             try:capture(q,p,run)
+                             except Exception as e:(run/'framebuffer-error.txt').write_text(str(e))
