@@ -1,0 +1,191 @@
+--- a/experiments/marvel/marvel_product_multidash_owner.h
++++ b/experiments/marvel/marvel_product_multidash_owner.h
+@@ -9,3 +9,6 @@
+  bool notification,option,select_callback;
++ uint64_t notification_receipt;
++ bool has_notification;
+ } MarvelProductDashItem;
++struct MarvelProductMultiDashOwner;
+ typedef struct MarvelProductMultiDashOwnerOps {
+@@ -32,2 +35,4 @@
+  bool (*owns_actual_derived_visit)(void*,uint64_t,float);
++ bool (*construct_notification)(void*,struct MarvelProductMultiDashOwner*,MarvelProductDashItem*,uint64_t*);
++ bool (*owns_notification)(void*,const struct MarvelProductMultiDashOwner*,const MarvelProductDashItem*,uint64_t);
+ } MarvelProductMultiDashOwnerOps;
+@@ -46,2 +51,3 @@
+  bool prepared,failed,initialized,reset,visible,disabled,disable_game_creation,need_save_settings,popup_was_visible;
++ MarvelProductDashItem *notification_ctor_live;
+ } MarvelProductMultiDashOwner;
+--- a/experiments/marvel/marvel_product_multidash_owner.c
++++ b/experiments/marvel/marvel_product_multidash_owner.c
+@@ -13,4 +13,11 @@
+ static MarvelProductDashItem*add(MarvelProductMultiDashOwner*d,MarvelNativeMenuControl*c,const char*loc,unsigned ordinal,bool notification){
+- if(!c||!loc||d->count>=16||*d->serial==UINT64_MAX)return 0;MarvelProductDashItem*r=d->items+d->count++;
+- *r=(MarvelProductDashItem){.id=++*d->serial,.control=c->id,.loc=loc,.source_index=ordinal,.notification=notification};return r;
++ if(!c||!loc||d->count>=16||*d->serial==UINT64_MAX)return 0;MarvelProductDashItem*r=d->items+d->count;
++ *r=(MarvelProductDashItem){.id=++*d->serial,.control=c->id,.loc=loc,.source_index=ordinal,.notification=notification};
++ if(notification&&d->ops->construct_notification){
++  d->notification_ctor_live=r;r->has_notification=true;
++  bool ok=d->ops->construct_notification(d->ops->ctx,d,r,&r->notification_receipt)&&r->notification_receipt&&
++    d->ops->owns_notification(d->ops->ctx,d,r,r->notification_receipt);
++  d->notification_ctor_live=NULL;if(!ok)return NULL;
++ }
++ ++d->count;return r;
+ }
+@@ -25,3 +32,3 @@
+  if(!d||d->prepared||d->failed||!o||!n||!context||!t||!t->live||!t->typed||!serial||!marvel_cooked_string_equals(t->typed->key,"Menu\\Project\\MultiplayerDash")||
+-    !o->owns_actual_context||!o->owns_base_menu_init||!o->setup_button_style||!o->read_actual_network_settings||!o->set_override||!o->set_button_status||
++    (!!o->construct_notification!=!!o->owns_notification)||!o->owns_actual_context||!o->owns_base_menu_init||!o->setup_button_style||!o->read_actual_network_settings||!o->set_override||!o->set_button_status||
+     !o->menu_context_reset||!o->read_actual_edit_value||!o->set_actual_edit_value||!o->read_actual_frame_rect||!o->set_actual_position||
+@@ -84,3 +91,10 @@
+ }
+-bool marvel_product_multidash_owns(const MarvelProductMultiDashOwner*d){return live(d)&&d->initialized&&d->reset&&d->count==16&&d->report_count==6&&d->status_count==4&&d->source_state_delegates==13&&!d->disabled;}
++static bool notification_live(const MarvelProductMultiDashOwner*d){
++ if(!d||!d->ops||d->notification_ctor_live)return false;
++ if(!d->ops->owns_notification)return true; /* older scoped source owner */
++ size_t n=0;for(size_t j=0;j<d->count;j++){const MarvelProductDashItem*i=d->items+j;if(!i->notification)continue;
++  if(!i->notification_receipt||!d->ops->owns_notification(d->ops->ctx,d,i,i->notification_receipt))return false;++n;
++ }return n==1;
++}
++bool marvel_product_multidash_owns(const MarvelProductMultiDashOwner*d){return live(d)&&notification_live(d)&&d->initialized&&d->reset&&d->count==16&&d->report_count==6&&d->status_count==4&&d->source_state_delegates==13&&!d->disabled;}
+ bool marvel_product_multidash_disable_game_creation(MarvelProductMultiDashOwner*d,bool value){if(!marvel_product_multidash_owns(d))return fail(d);d->disable_game_creation=value;return true;}
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.h
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.h
+@@ -66,2 +66,5 @@
+ } MarvelProductEarlyMenuKind;
++struct MarvelProductNativeOverlayBoot;
++struct MarvelProductMultiDashOwner;
++struct MarvelProductDashItem;
+ typedef struct MarvelProductEarlyMenuRead {
+@@ -96,2 +99,5 @@
+  const MarvelNativeMenuControl *early_control;
++ const struct MarvelProductNativeOverlayBoot *early_notification_root;
++ const struct MarvelProductMultiDashOwner *early_notification_dash;
++ const struct MarvelProductDashItem *early_notification_item;
+  MarvelProductEarlyMenuKind early_kind;
+@@ -130,2 +136,4 @@
+ bool marvel_product_frontend_disc_bind_early_typed(MarvelProductFrontendDiscProvider*,MarvelProductEarlyMenuKind,uint64_t,const MarvelFrontendMenu*);
++bool marvel_product_frontend_disc_begin_early_dash_notification(MarvelProductFrontendDiscProvider*,const struct MarvelProductNativeOverlayBoot*,const struct MarvelProductMultiDashOwner*,const struct MarvelProductDashItem*);
++bool marvel_product_frontend_disc_end_early_dash_notification(MarvelProductFrontendDiscProvider*,const struct MarvelProductDashItem*);
+ bool marvel_product_frontend_disc_begin_early_control(MarvelProductFrontendDiscProvider*,MarvelProductEarlyMenuKind,const MarvelNativeMenuControl*);
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.c
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.c
+@@ -2,2 +2,4 @@
+ #include "marvel_product_main_boot_owner.h"
++#include "marvel_product_multidash_owner.h"
++#include "marvel_product_native_overlay_boot.h"
+ #include "marvel_owned_files.h"
+@@ -171,3 +173,3 @@
+  if(!p||!out||*out||!b||kind>=MARVEL_EARLY_MENU_COUNT||!normalize(key(k),n)||strcmp(n,early_menu_keys[kind])||
+-   !early_context(p,kind,&state)||p->early_menu[kind].identity||p->early_control||p->early_pending[0])return false;
++   !early_context(p,kind,&state)||p->early_menu[kind].identity||p->early_control||p->early_notification_item||p->early_pending[0])return false;
+  uint64_t id=0;if(!source_id(p,&id)||!marvel_product_frontend_disc_lock(p))return false;
+@@ -198,3 +200,3 @@
+  MarvelProductContextSnapshot state={0};
+- if(!p||p->early_control||p->early_pending[0]||kind>=MARVEL_EARLY_MENU_COUNT||!early_context(p,kind,&state)||
++ if(!p||p->early_control||p->early_notification_item||p->early_pending[0]||kind>=MARVEL_EARLY_MENU_COUNT||!early_context(p,kind,&state)||
+     !early_source_live(p,kind)||!c||!c->live||!c->id||!c->menu||!c->typed||p->early_menu[kind].typed!=c->typed||
+@@ -227,4 +229,37 @@
+ }
++/* MultiplayerDash.Init original mnuInvites dynamic constructor,
++ * distinct from authored InviteNotif AnimatedObjectControl source. */
++static bool early_dash_notification_live(MarvelProductFrontendDiscProvider*p,const MarvelProductNativeOverlayBoot*b,const MarvelProductMultiDashOwner*d,const MarvelProductDashItem*i){
++ MarvelProductContextSnapshot snap={0};
++ if(!p||!b||!d||!i||!b->prepared||b->failed||b->disc!=p||b->globals!=p->globals||
++    b->process!=p->process||b->dash!=d||d->tree!=&b->dash_tree.tree||
++    b->dash_tree.content!=p->early_menu[MARVEL_EARLY_MENU_MULTIDASH].identity||
++    b->dash_tree.context!=d->context||!d->ops||d->ops->ctx!=b||
++    !early_context(p,MARVEL_EARLY_MENU_MULTIDASH,&snap)||
++    !early_source_live(p,MARVEL_EARLY_MENU_MULTIDASH)||!d->prepared||d->initialized||d->failed||
++    !d->ops||!d->tree||!d->tree->live||d->tree->failed||!d->main||!d->main->live||
++    d->tree->typed!=p->early_menu[MARVEL_EARLY_MENU_MULTIDASH].typed||
++    d->tree->content_owner!=p->early_menu[MARVEL_EARLY_MENU_MULTIDASH].identity||
++    !d->ops->owns_actual_context(d->ops->ctx,d->context,d->tree)||
++    !d->ops->owns_base_menu_init(d->ops->ctx,d->context,d->tree))return false;
++ return d->notification_ctor_live==i&&d->count==3&&i==d->items+d->count&&i->id&&
++    i->notification&&i->has_notification&&i->control==d->main->id&&i->source_index==1&&i->loc&&!strcmp(i->loc,"mnuInvites");
++}
++bool marvel_product_frontend_disc_begin_early_dash_notification(MarvelProductFrontendDiscProvider*p,const MarvelProductNativeOverlayBoot*b,const MarvelProductMultiDashOwner*d,const MarvelProductDashItem*i){
++ if(!early_dash_notification_live(p,b,d,i)||p->early_control||p->early_pending[0]||
++    p->early_notification_root||p->early_notification_dash||p->early_notification_item)return false;
++ p->early_kind=MARVEL_EARLY_MENU_MULTIDASH;p->early_notification_root=b;p->early_notification_dash=d;p->early_notification_item=i;return true;
++}
++bool marvel_product_frontend_disc_end_early_dash_notification(MarvelProductFrontendDiscProvider*p,const MarvelProductDashItem*i){
++ if(!p||p->early_notification_item!=i||!early_dash_notification_live(p,p->early_notification_root,p->early_notification_dash,i)||
++    p->early_control||p->early_pending[0])return false;
++ p->early_notification_root=NULL;p->early_notification_dash=NULL;p->early_notification_item=NULL;return true;
++}
+ static bool early_control_key(MarvelProductFrontendDiscProvider*p,MarvelCookedBytes k,bool raw){
+- return p&&p->early_control&&early_stage(p,p->early_kind)&&early_source_live(p,p->early_kind)&&
++ if(!p||!p->process||p->process->thread!=SDL_ThreadID()||!early_stage(p,p->early_kind))return false;
++ if(p->early_notification_item){
++  char n[192];return !raw&&!p->early_control&&early_dash_notification_live(p,p->early_notification_root,p->early_notification_dash,p->early_notification_item)&&
++    normalize(k,n)&&!strcmp(n,"Animations/Menu/Common/Notification/Notification");
++ }
++ return p->early_control&&early_source_live(p,p->early_kind)&&
+    p->early_control->typed==p->early_menu[p->early_kind].typed&&control_key(p,p->early_control,k,raw);
+--- a/experiments/marvel/marvel_product_native_overlay_boot.h
++++ b/experiments/marvel/marvel_product_native_overlay_boot.h
+@@ -41,2 +41,10 @@
+ } MarvelProductNativeOverlayBootOps;
++typedef struct MarvelNativeDashNotification {
++ const MarvelProductDashItem *item;
++ const MarvelRetainedAnimAsset *metadata;
++ MarvelFrontendAnimLease lease;
++ Animator animator;
++ AnimMarvelMessageOps messages;
++ bool initialized;
++} MarvelNativeDashNotification;
+ struct MarvelProductNativeOverlayBoot {
+@@ -57,2 +65,3 @@
+  MarvelProductMultiDashOwnerOps dash_ops;
++ MarvelNativeDashNotification dash_notification;
+  AnimMarvelMessageOps empty_message_ops;
+--- a/experiments/marvel/marvel_product_native_overlay_boot.c
++++ b/experiments/marvel/marvel_product_native_overlay_boot.c
+@@ -276,2 +276,40 @@
+ static bool dash_base(void*u,uint64_t id,const MarvelNativeMenuTree*t){MarvelProductNativeOverlayBoot*b=u;return dash_owns(b,id,t)&&marvel_product_menu_context_owns(&b->row[DASH].menu,false)&&b->row[DASH].presenter.ready;}
++static MarvelCookedBytes dash_notification_key(void){return bytes("Animations\\Menu\\Common\\Notification\\Notification");}
++static bool dash_notification_owns(void*u,const MarvelProductMultiDashOwner*d,const MarvelProductDashItem*i,uint64_t receipt){
++ MarvelProductNativeOverlayBoot*b=u;
++ if(!live(b)||d!=b->dash||!i||!receipt||i->notification_receipt!=receipt||!d->main||
++    !dash_owns(b,d->context,d->tree)||!i->notification||i->control!=d->main->id||i->source_index!=1||!i->loc||strcmp(i->loc,"mnuInvites"))return false;
++ bool member=d->notification_ctor_live==i&&d->count==3&&i==d->items+d->count;
++ for(size_t j=0;j<d->count;j++)if(i==d->items+j)member=true;
++ MarvelNativeDashNotification*r=&b->dash_notification;MarvelProductFrontendContentOwner*f=b->globals->frontend;
++ return member&&r->initialized&&r->item==i&&r->lease.lease==receipt&&r->metadata&&r->lease.view&&
++   r->animator.set==r->lease.view&&r->animator.marvelMessages==&r->messages&&!animatorMarvelMessageFault(&r->animator)&&
++   marvel_product_frontend_anim_owns(f,dash_notification_key(),&r->lease)&&
++   marvel_product_frontend_anim_owns_metadata_identity(f,dash_notification_key(),r->metadata);
++}
++static bool dash_notification_construct(void*u,MarvelProductMultiDashOwner*d,MarvelProductDashItem*i,uint64_t*out){
++ MarvelProductNativeOverlayBoot*b=u;
++ if(!step(b,DASH)||d!=b->dash||!i||!out||out!=&i->notification_receipt||*out||!i->has_notification||
++    d->notification_ctor_live!=i||d->count!=3||i!=d->items+d->count||b->dash_notification.item||
++    !dash_base(b,d->context,d->tree))return false;
++ MarvelNativeDashNotification*r=&b->dash_notification;MarvelProductFrontendContentOwner*f=b->globals->frontend;
++ if(!marvel_product_frontend_disc_begin_early_dash_notification(b->disc,b,d,i))return false;
++ r->item=i;bool ok=marvel_product_frontend_anim_acquire(f,dash_notification_key(),(MarvelCookedBytes){0},0,&r->lease);
++ const AnimSet*a=r->lease.view;
++ if(ok)ok=a&&a->hdr&&a->hdr->version==4&&a->hdr->animCount==1&&a->hdr->frameCount==1&&a->hdr->msgCount==0&&a->frames&&a->frames[0].msgCount==0&&animFind(a,"Notification")==0;
++ if(ok){
++  animatorInit(&r->animator,a);
++  r->messages=(AnimMarvelMessageOps){.ctx=r,.gate=unexpected_gate,.canDeliver=unexpected_message,.deliver=unexpected_message};
++  ok=animatorBindMarvelMessages(&r->animator,&r->messages)&&animatorRequireMarvelClip(&r->animator,0);
++  if(ok){r->animator.audioOff=true;animatorSetData(&r->animator,a);r->animator.audioOff=false;
++   r->animator.visible=true;r->animator.reversed=false;
++   r->metadata=marvel_product_frontend_anim_require_paged_metadata(f,dash_notification_key());
++   ok=r->metadata&&!animatorMarvelMessageFault(&r->animator)&&r->animator.anim==0&&r->animator.frame==0;
++  }
++ }
++ bool ended=marvel_product_frontend_disc_end_early_dash_notification(b->disc,i);
++ if(!ok||!ended||!r->lease.lease)return false;
++ r->initialized=true;*out=r->lease.lease;
++ return dash_notification_owns(u,d,i,*out);
++}
+ static bool dash_style(void*u,uint64_t id){MarvelProductNativeOverlayBoot*b=u;return id==b->row[DASH].context&&style_repeat(b->row+DASH);}
+@@ -311,3 +349,3 @@
+  q->initialized=true;
+- b->dash_ops=(MarvelProductMultiDashOwnerOps){.ctx=b,.owns_actual_context=dash_owns,.owns_base_menu_init=dash_base,.setup_button_style=dash_style,.read_actual_network_settings=dash_settings,.set_override=dash_text,.set_button_status=dash_status,.menu_context_reset=dash_reset,.read_actual_edit_value=dash_edit,.set_actual_edit_value=dash_text,.read_actual_frame_rect=dash_frame,.set_actual_position=dash_pos,.set_active_buttons_none=dash_buttons,.clear_menu_focus=dash_focus,.read_freeze_context=dash_freeze,.menu_context_tick_closed=dash_tick,.read_actual_popup_visible=dash_popup,.owns_original_dlc_focus=dash_dlc_focus,.owns_actual_derived_visit=dash_derived};
++ b->dash_ops=(MarvelProductMultiDashOwnerOps){.ctx=b,.owns_actual_context=dash_owns,.owns_base_menu_init=dash_base,.setup_button_style=dash_style,.read_actual_network_settings=dash_settings,.set_override=dash_text,.set_button_status=dash_status,.menu_context_reset=dash_reset,.read_actual_edit_value=dash_edit,.set_actual_edit_value=dash_text,.read_actual_frame_rect=dash_frame,.set_actual_position=dash_pos,.set_active_buttons_none=dash_buttons,.clear_menu_focus=dash_focus,.read_freeze_context=dash_freeze,.menu_context_tick_closed=dash_tick,.read_actual_popup_visible=dash_popup,.owns_original_dlc_focus=dash_dlc_focus,.owns_actual_derived_visit=dash_derived,.construct_notification=dash_notification_construct,.owns_notification=dash_notification_owns};
+  return (marvel_product_multidash_init(d,&b->dash_ops,b->core->network,q->context,&q->tree,b->globals->serial)&&marvel_product_multidash_reset(d,b->globals->data->engine.logical_resolution[1])&&marvel_product_multidash_owns(d))||fail(b);

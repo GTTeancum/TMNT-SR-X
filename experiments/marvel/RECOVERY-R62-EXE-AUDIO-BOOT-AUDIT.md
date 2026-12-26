@@ -76,3 +76,75 @@ backend producer gap with one immutable verified, actual source-native
 buffer per exact original cue. V16 previously linked this correction and
 began native startup, but its temporary runtime evidence was lost in VM
 reset. Do not assert V16 finished or reached original Video/Main.
+
+## Recovery verification and build-owner handoff
+
+The actual original managed FadeState TypeDef2752
+`Paris.Engine.Graphics.FX.FadeState` constants fields9502–9505 are
+FadedIn0, FadedOut1, FadingIn2, FadingOut3. Both getter signatures
+FadeFX#get#16077 and ContextManager#get#20038 refer to this same exact
+source type (not the separate nested SFX FadeState enum). The source
+native Fader enum has different ordinal values; Mission's independently
+verified narrow source getter mapping must be included in next normal
+candidate after compatible native compile. This exact source ABI change
+was not part of previous V16. No changes to actual fade duration or clock.
+
+The normal replacement route ContextManager.LoadContext #20079 takes
+KillCurrentContext at0x9b vs additive CurrentContext.LoseFocus at0xb1.
+Normal Logo→Video→Main source passes add=false; KillCurrentContext #20096
+Uninit, Dispose and native content retire. VideoContext.Uninit #19857
+calls base, DisplayShaderEnabled=true, ForcedSamplerState=null, clears
+video reference and genuine player Dispose. Duplicate true sampler write
+at RegainFocus must be real; additive LoseFocus and normal Uninit are
+separate source branches. Mission owns original focus correction.
+
+Recovered exact source opt-in manifests and SHA-256 verified using pinned
+Git. Private source projection (unmodified exact base files) applied the
+R45 frontend owner C/H hunks, then exact R47/R48/R56/R61/R62 patches no
+fuzz. Native boot audio bridge R45 C/H require already applied earlier
+original deferred bridge scope, not raw base; the later PCM/SFX source
+chain is fully exact. No fuzzy patch permitted. Exact filenames:
+
+1. `original-native-logo-audio-occurrence-receipt.opt-in.patch`
+2. `original-native-finite-sfx-final-done-reconcile.opt-in.patch`
+3. `original-audio-outer-worker-endpoint-publication.opt-in.patch`
+4. `original-native-verified-source-file-buffer.opt-in.patch`
+5. `original-audio-outer-physical-queue-diagnostic.opt-in.patch`
+6. `original-finite-logo-native-pcm-retention.opt-in.patch`
+
+Native SDK/platform and remaining coherent integration stack must finish
+restoring before actual compile. R62 prior native COFF/pass proof is
+recorded in previous checkpoint; not new native execution or fresh
+normal outcome. No source fallback, media recreation or independent
+format exercise performed during this recovery audit.
+
+## Actual runtime dependency restoration (not new RE format work)
+
+After the method audit, the existing exact prior private conversion recipe
+was restored solely for the next normal runtime. Official vgmstream r2168
+Linux CLI ZIP verified against official release digest
+`2dfdfddda68e0e36e62f20dc050a4e45f4bc3318c7efeadf8a063df646d57c84`;
+actual CLI reports r2168 (Oct25 2026). It is a generic open-source decoder,
+not any source music download. Existing user-authorized archive inputs
+only; no new source event selection, source reconstruction or audio output.
+Run `marvel_stage01_rebuild_private_audio.py CONTENT PRIVATE_OUT DECODER
+--include-boot-logos --include-character-preview`, then existing identity,
+description and Logo-order source producers against actual original
+fmodstudio.dll and prior output. Exact previous 43 PCM files/8 manifests
+were independently restored. The two existing source Master Logo WAVs
+both match R62 pinned original artifact SHA. Principal manifest identities
+match historical native product: MAUD `df577e55995dfcd6f45dc2cc2c6d97b94672d4f3de0885dd074baf86443cd997`,
+MPar `85875553f28aa3aa6f90ff1de188e81efda71adf7b960d810481b824ad783593`.
+This is a private source dependency readback, not native actual source
+AudioManager/Logo playback, no assets or private receipts committed.
+
+Asset requested the previous Video soundtrack dependency; restored with
+the unchanged existing `marvel_original_video_audio_decode.py` using
+actual original authorized OGV and installed FFmpeg 7.1.6, exact input
+SHA `077382a6650bde9127c744575baf94aa2c0742a180629948a4c8a9a9fb721567`.
+Native canonical WAV 19,148,844B, 4,787,200 source frames, stereo48k16,
+SHA `530dd86c6463d3b4de0ce91df3a6ab727aebf1751b5f916efa12ff12131cab0e`
+and actual decoded PCM SHA `34001a033ad1d470b1bc7e2bcb24a07d15b9a8e592f87a1bb34e43c87486d425`
+match exact previous dependency, no extra format work or any generated
+sound. Asset owns same original video frame package. No original media
+output committed; no playback or natural EOF inferred from conversion.
