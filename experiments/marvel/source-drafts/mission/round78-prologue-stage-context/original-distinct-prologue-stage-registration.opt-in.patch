@@ -1,0 +1,231 @@
+--- a/experiments/marvel/marvel_ny_native_context_owner.h
++++ b/experiments/marvel/marvel_ny_native_context_owner.h
+@@ -11,6 +11,7 @@
+     MARVEL_NY_NATIVE_MISSION_SELECT
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+     ,MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE /* distinct actual CutsceneContext */
++    ,MARVEL_NY_NATIVE_PROLOGUE_STAGE /* original Stage with actual Prologue StageData */
+ #endif
+ } MarvelNYNativeContextKind;
+ typedef struct MarvelNYNativeCurrentContext {
+--- a/experiments/marvel/marvel_ny_native_context_owner.c
++++ b/experiments/marvel/marvel_ny_native_context_owner.c
+@@ -124,6 +124,9 @@
+          * occurrence from original Main. Actual owns_frontend_switch
+          * below must independently authenticate that specific source. */
+         if(!o->async_selected||o->current.kind!=MARVEL_NY_NATIVE_MAIN_MENU||!request->fade_out_music)return false;
++    }else if(request->target==MARVEL_NY_NATIVE_PROLOGUE_STAGE){
++        /* Actual original CutsceneContext.End, not Stage01 Story state. */
++        if(!o->async_selected||o->current.kind!=MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE||!o->entered_ticket)return false;
+ #endif
+     }else return false;
+     if(!o->ops->owns_frontend_switch(o->ops->ctx,&o->current,request,0))return false;
+--- a/experiments/marvel/marvel_product_context_state.c
++++ b/experiments/marvel/marvel_product_context_state.c
+@@ -166,8 +166,9 @@
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+     /* The genuine Main->Prologue Cutscene Context request is distinct
+        from Main->Mission and the Stage01 CharacterSelect illustration.
+-       A subsequent actual Prologue Stage is not yet a supported route. */
+-    if(old==MARVEL_NY_NATIVE_MAIN_MENU&&target==MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE)return true;
++       Actual End may request distinct Prologue Stage, never Stage01. */
++    if((old==MARVEL_NY_NATIVE_MAIN_MENU&&target==MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE)||
++       (old==MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE&&target==MARVEL_NY_NATIVE_PROLOGUE_STAGE))return true;
+ #endif
+     return (old==MARVEL_NY_NATIVE_MAIN_MENU&&target==MARVEL_NY_NATIVE_MISSION_SELECT)||
+        (old==MARVEL_NY_NATIVE_MISSION_SELECT&&target==MARVEL_NY_NATIVE_CHARACTER_SELECT)||
+@@ -179,7 +180,14 @@
+     if(!begin(s))return false;
+     bool ok=postboot(s)&&s->context==old&&old&&s->postboot_kind==old_kind&&s->actual_source_object&&
+        s->postboot_type.data&&s->postboot_type.size&&valid_next(old_kind,target)&&
+-       !s->pending_ticket&&!s->worker&&!s->worker_alive&&!s->just_done&&s->loading_state==5&&ticket;
++       !s->pending_ticket&&!s->worker&&!s->worker_alive&&!s->just_done&&
++       (s->loading_state==5
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++        /* #20093 permits Loading with no pending _nextContext. Only
++           actual current Prologue End route; preserve other source gates. */
++        ||(s->loading_state==4&&old_kind==MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE&&target==MARVEL_NY_NATIVE_PROLOGUE_STAGE)
++#endif
++       )&&ticket;
+     if(ok){s->pending_ticket=ticket;s->source_context=old;s->postboot_pending_kind=target;s->loading_state=0;}
+     return end(s,ok);
+ }
+--- a/experiments/marvel/marvel_product_postboot_registry.h
++++ b/experiments/marvel/marvel_product_postboot_registry.h
+@@ -49,6 +49,7 @@
+   * Main retirement, same genuine source ticket, worker and original
+   * typeof(CutsceneContext). Never accept a path string alone. */
+  bool (*owns_actual_prologue_request)(void*,uint64_t ticket,uint64_t worker,MarvelCookedBytes path);
++ bool (*owns_actual_prologue_stage_request)(void*,uint64_t ticket,uint64_t worker,MarvelCookedBytes path);
+ #endif
+ } MarvelProductPostbootRegistryOps;
+ typedef struct MarvelProductPostbootRegistry {
+--- a/experiments/marvel/marvel_product_postboot_registry.c
++++ b/experiments/marvel/marvel_product_postboot_registry.c
+@@ -30,7 +30,7 @@
+ {
+  if(!r||r->prepared||!a||!l||!l->main_only||!h||!h->ctx||!h->owns_actual_application||
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+-    h->owns_actual_prologue_request||
++    h->owns_actual_prologue_request||h->owns_actual_prologue_stage_request||
+ #endif
+     h->read_actual_request_path||h->create_actual_content_manager||h->owns_actual_content_manager||h->construct_actual_context||h->owns_actual_context_object||
+     h->uninit_actual_main||h->dispose_actual_main||h->unload_actual_main_content||h->dispose_actual_main_content||
+@@ -78,12 +78,17 @@
+  if(!out||!worker(r,ticket,w)||r->inflight||!r->main_retired||r->current||r->count>=4||
+     !marvel_product_context_state_read(r->state,&s)||s.context||s.actual_source_object||s.ticket||!s.worker_alive||s.worker!=w)return fail(r);
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+- bool prologue=k==MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE;
+- /* The first registered Prologue Cutscene is its own route. No subsequent
+-  * Stage01/Mission/Character row may be inferred from its count. */
+- if((prologue?(r->count!=0||r->loader->old.kind!=MARVEL_NY_NATIVE_MAIN_MENU||
+-       !r->source->owns_actual_prologue_request):
+-    (k!=order[r->count]||(r->count&&r->rows[0].kind==MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE))))return fail(r);
++ bool prologue=k==MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE,stage=k==MARVEL_NY_NATIVE_PROLOGUE_STAGE;
++ /* Distinct real sequence from Main through Cutscene.End. No ordinary
++    Mission/Character/Stage01 entry can be inferred from this route. */
++ if(prologue){
++   if(r->count||r->loader->old.kind!=MARVEL_NY_NATIVE_MAIN_MENU||
++      !r->source->owns_actual_prologue_request)return fail(r);
++ }else if(stage){
++   if(r->count!=1||r->rows[0].kind!=MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE||!r->rows[0].retired||
++      r->loader->old.kind!=MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE||r->loader->old.actual_context!=r->rows[0].context||
++      !r->source->owns_actual_prologue_stage_request)return fail(r);
++ }else if(k!=order[r->count]||(r->count&&r->rows[0].kind==MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE))return fail(r);
+ #else
+  if(k!=order[r->count])return fail(r);
+ #endif
+@@ -92,6 +97,8 @@
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+  if(prologue&&(!marvel_cooked_string_equals(path,"Paris.Engine.Cutscenes.CutsceneContext, ParisEngine, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null")||
+     !r->source->owns_actual_prologue_request(r->source->ctx,ticket,w,path)))return fail(r);
++ if(stage&&(!marvel_cooked_string_equals(path,"Paris.Engine.Stages.Stage, ParisEngine, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null")||
++    !r->source->owns_actual_prologue_stage_request(r->source->ctx,ticket,w,path)))return fail(r);
+ #endif
+  if(!marvel_product_boot_next_identity(r->state,r->app->serial,&id)||!id)return fail(r);
+  /* #20079 0x10d..0x124: actual ContextInfo ctor+Add before actual
+--- a/experiments/marvel/marvel_product_postboot_loader.h
++++ b/experiments/marvel/marvel_product_postboot_loader.h
+@@ -18,6 +18,11 @@
+     bool(*owns_actual_fixed_visit)(void*,uint64_t,float);
+     /* Original derived SwitchToContext/thread start source leaves. */
+     bool(*before_actual_load)(void*,const MarvelNYNativeCurrentContext*,MarvelNYNativeContextKind,uint64_t);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++    /* Actual #20091 GameInfo.Singleton, get_CurrentStageData, same
++       distinct Prologue object, before virtual Init and ResetReady. */
++    bool(*read_actual_prologue_stage_data)(void*,const MarvelNYNativeCurrentContext*,uint64_t,const MarvelStageDataObject**);
++#endif
+     bool(*enter_actual_loader)(void*,uint64_t,SDL_threadID); /* source culture and affinity */
+     /* Original #20079 _suspendGlobalLoading=true before actual Renderer.Start,
+        Renderer.Stop just after source RegainFocus; suspend remains through
+--- a/experiments/marvel/marvel_product_postboot_loader.c
++++ b/experiments/marvel/marvel_product_postboot_loader.c
+@@ -120,6 +120,14 @@
+     actual ResetReady, source thread creation, and Context object ctor. */
+  if(target==MARVEL_NY_NATIVE_STAGE&&(!o->app->globals->stage_data_runtime||
+     !marvel_product_stage_data_runtime_switch_init(o->app->globals->stage_data_runtime,o,old,target,ticket)))return false;
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ if(target==MARVEL_NY_NATIVE_PROLOGUE_STAGE){
++    const MarvelStageDataObject*d=NULL;
++    if(!o->source->read_actual_prologue_stage_data||!o->app->globals->stage_data_runtime||
++       !o->source->read_actual_prologue_stage_data(o->source->ctx,old,ticket,&d)||
++       !marvel_product_stage_data_runtime_prologue_switch_init(o->app->globals->stage_data_runtime,o,old,ticket,d))return false;
++ }
++#endif
+  if(!o->source->before_actual_load(o->source->ctx,old,target,ticket))return false;
+  o->old=*old;o->target=target;o->ticket=ticket;o->worker=worker;o->observed_stopped=false;
+  o->created=(MarvelProductPostbootCreated){0};o->native_thread=0;
+@@ -168,6 +176,9 @@
+ {
+  if(!o||o->prepared||!a||!a->boot_prepared||!s||!h||!h->ctx||!h->owns_actual_root||!h->owns_actual_fixed_visit||
+     !h->tick_actual_debug_prefix||!h->tick_actual_loading_overlays||!h->tick_actual_popup_and_read_gates||!h->pause_actual_current||!h->tick_actual_dlc_tail||
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++    h->read_actual_prologue_stage_data||
++#endif
+     h->before_actual_load||h->enter_actual_loader||h->suspend_actual_global_loading||h->begin_actual_renderer_loading||
+     h->end_actual_renderer_loading||h->kill_actual_current||h->reload_actual_asset_packs_if_needed||h->clear_actual_received_sync||
+     h->create_actual_registered||h->finish_actual_load||h->finish_actual_load_tail||h->read_actual_loading_finished||h->finish_actual_done_loading)return false;
+--- a/experiments/marvel/marvel_product_postboot_root_binding.c
++++ b/experiments/marvel/marvel_product_postboot_root_binding.c
+@@ -10,6 +10,9 @@
+ static bool owner(void*u,const MarvelStage01ProductApplicationOwner*a){B;return root(b)&&b->app==a&&L.owns_actual_root(L.ctx,a);}
+ static bool fixed(void*u,uint64_t v,float dt){B;return root(b)&&L.owns_actual_fixed_visit(L.ctx,v,dt);}
+ static bool before(void*u,const MarvelNYNativeCurrentContext*c,MarvelNYNativeContextKind k,uint64_t t){B;return root(b)&&L.before_actual_load(L.ctx,c,k,t);}
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++static bool read_prologue_stage(void*u,const MarvelNYNativeCurrentContext*c,uint64_t t,const MarvelStageDataObject**out){B;return root(b)&&L.read_actual_prologue_stage_data&&L.read_actual_prologue_stage_data(L.ctx,c,t,out);}
++#endif
+ static bool enter(void*u,uint64_t w,SDL_threadID th){B;return root(b)&&L.enter_actual_loader(L.ctx,w,th);}
+ static bool suspend(void*u,bool v){B;return root(b)&&L.suspend_actual_global_loading(L.ctx,v);}
+ static bool renderer_begin(void*u){B;return root(b)&&L.begin_actual_renderer_loading(L.ctx);}
+@@ -81,6 +84,9 @@
+  const MarvelProductPostbootSourceOps*l=&p->loader;
+  if(!l->ctx||!l->owns_actual_root||!l->owns_actual_fixed_visit||!l->tick_actual_debug_prefix||!l->tick_actual_loading_overlays||
+     !l->tick_actual_popup_and_read_gates||!l->pause_actual_current||!l->tick_actual_dlc_tail||
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++    l->read_actual_prologue_stage_data||
++#endif
+     l->before_actual_load||l->enter_actual_loader||l->suspend_actual_global_loading||l->begin_actual_renderer_loading||
+     l->end_actual_renderer_loading||l->kill_actual_current||l->reload_actual_asset_packs_if_needed||l->clear_actual_received_sync||
+     l->create_actual_registered||l->finish_actual_load||l->finish_actual_load_tail||l->read_actual_loading_finished||l->finish_actual_done_loading)return false;
+@@ -138,6 +144,9 @@
+  *b=(MarvelProductPostbootRootBinding){.source=p,.app=a,.main=m,.prepared=true};
+  b->loader_ops=(MarvelProductPostbootSourceOps){.ctx=b,.owns_actual_root=owner,.owns_actual_fixed_visit=fixed,
+   .before_actual_load=before,.enter_actual_loader=enter,.suspend_actual_global_loading=suspend,
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++  .read_actual_prologue_stage_data=p->loader.read_actual_prologue_stage_data?read_prologue_stage:NULL,
++#endif
+   .begin_actual_renderer_loading=renderer_begin,.end_actual_renderer_loading=renderer_end,.kill_actual_current=kill_current,
+   .reload_actual_asset_packs_if_needed=reload,.clear_actual_received_sync=clear_sync,.create_actual_registered=create,
+   .finish_actual_load=finish,.finish_actual_load_tail=finish_tail,.read_actual_loading_finished=load_finished,
+--- a/experiments/marvel/marvel_product_stage_data_runtime.h
++++ b/experiments/marvel/marvel_product_stage_data_runtime.h
+@@ -55,6 +55,9 @@
+ /* Original source Stage target SwitchToContext before ResetReady and before
+    any actual loader thread starts. Real selected StageData only. */
+ bool marvel_product_stage_data_runtime_switch_init(MarvelProductStageDataRuntime*,const MarvelProductPostbootLoader*,const MarvelNYNativeCurrentContext*,MarvelNYNativeContextKind,uint64_t ticket);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++bool marvel_product_stage_data_runtime_prologue_switch_init(MarvelProductStageDataRuntime*,const MarvelProductPostbootLoader*,const MarvelNYNativeCurrentContext*,uint64_t,const MarvelStageDataObject*);
++#endif
+ /* Independent source child Init/Setup callbacks authenticate exact reached
+    same StageData and original order; never arbitrary source enum request. */
+ bool marvel_product_stage_data_runtime_owns_init(void*,const MarvelStageDataObject*,uint64_t,bool initial_stage_list);
+--- a/experiments/marvel/marvel_product_stage_data_runtime.c
++++ b/experiments/marvel/marvel_product_stage_data_runtime.c
+@@ -241,6 +241,23 @@
+  MarvelProductStageDataRuntimeRow*r=(MarvelProductStageDataRuntimeRow*)find(o,d);
+  return (r&&init(o,r,false)&&marvel_product_stage_data_runtime_owns_loaded(o))||fail(o);
+ }
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++bool marvel_product_stage_data_runtime_prologue_switch_init(MarvelProductStageDataRuntime*o,const MarvelProductPostbootLoader*l,const MarvelNYNativeCurrentContext*old,uint64_t ticket,const MarvelStageDataObject*d)
++{
++ if(!marvel_product_stage_data_runtime_owns_loaded(o)||!l||!l->prepared||l->main_only||l->app->globals!=o->globals||!l->source_inflight||
++    SDL_ThreadID()!=l->main_thread||!l->app->handed_off||!l->app->in_context_visit||!old||
++    old->kind!=MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE||!ticket||l->thread||l->worker||
++    !d||o->globals->data->current_stage!=d)return false;
++ const MarvelNYNativeContextOwner*c=l->app->contexts;MarvelNYNativeAsyncState state={0};
++ if(!c||!c->live||c->failed||!c->pending||!c->pending_is_frontend||c->pending_target!=MARVEL_NY_NATIVE_PROLOGUE_STAGE||
++    c->pending_ticket!=ticket||c->loader_ticket!=ticket||c->loader_target!=MARVEL_NY_NATIVE_PROLOGUE_STAGE||
++    !c->loader_worker||c->loader_old.actual_context!=old->actual_context||c->loader_old.kind!=old->kind||
++    !c->story||c->story->phase!=MARVEL_NY_STORY_READY||c->story->native_stage||c->story->ticket||c->story->context||
++    !marvel_product_context_state_postboot_read_async(l->state,&state)||state.ticket!=ticket||state.worker||state.worker_alive||state.loading_state!=0)return false;
++ MarvelProductStageDataRuntimeRow*r=(MarvelProductStageDataRuntimeRow*)find(o,d);
++ return (r&&r->is_prologue&&text(d->occurrence.row.name,"Prologue")&&init(o,r,false)&&marvel_product_stage_data_runtime_owns_loaded(o))||fail(o);
++}
++#endif
+ bool marvel_product_stage_data_runtime_get_stage(MarvelProductStageDataRuntime*o,MarvelProductStageIDValue*v,
+     void*ctx,bool(*owns_actual_get)(void*,const MarvelProductStageIDValue*),const MarvelStageDataObject**out)
+ {
+--- a/experiments/marvel/marvel_product_prologue_switch_owner.c
++++ b/experiments/marvel/marvel_product_prologue_switch_owner.c
+@@ -27,7 +27,10 @@
+  !h->preflight||!h->unique_player_save||!h->set_last_stage||!h->set_save_disabled||!h->set_request_save||
+  !h->read_intro||!h->set_cutscene_list||!h->set_next_type||!h->read_actual_statics||!h->read_is_prologue||!h->remove_local_guests||!h->disconnect)return false;
+  MarvelProductPrologueSwitchOwner q={.ops=h,.story=s,.lookup=l,.prepared=true};
+- if(!live(&q))return false;*o=q;return true;
++ if(!live(&q)||!s->binding->registry.source||!s->binding->registry.source->owns_actual_prologue_request||
++ !s->binding->registry.source->owns_actual_prologue_stage_request||
++ !s->binding->loader.source||!s->binding->loader.source->read_actual_prologue_stage_data)return false;
++ *o=q;return true;
+ }
+ bool marvel_product_prologue_switch_visit(void*u,const MarvelProductMainStorySwitch*s,const MarvelStageDataObject*d,bool intro,bool reset_arcade){
+  MarvelProductPrologueSwitchOwner*o=u;
