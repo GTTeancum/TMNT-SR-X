@@ -4,6 +4,8 @@ As of December 23, 2026 at 12:37 a.m. ET, the project owner explicitly grants fu
 
 Every helper must read this file at the beginning of each turn, before starting any project task. If the file cannot be read, stop and tell the lead. Keep work in the cloud VM; never use the user's PC or Codex. Keep source faithful to the original. Work on `dot-b/marvel-re`, avoid stock/main, keep source-only backups private, and never commit original assets, converted assets, binaries, or secrets. One coordinator makes serial nonforce backups; no DRM/protection work. Report progress and verification accurately at each quarter-hour ET.
 
+Reverse engineering of the original Marvel EXE/managed runtime is the primary work: recover exact original methods, IL, source object ownership, and call order. Format work is only a supporting dependency needed by an actual reached original code path; do not pursue independent format discovery.
+
 Normal boot through controllable gameplay is the priority. Capture only visually distinct genuine guest frames that are naturally reached in that work; do not divert development or repeat a run solely for a screenshot. Keep original achievement code required by normal startup, but achievement-specific work is the lowest priority, after every other stretch goal.
 
 For Xemu verification, prefer an actual guest display/framebuffer screenshot for the owner when the above scope is met, accompanied by in-guest diagnostic record or logs. If display capture is unavailable, use supported headless/CLI logging and report the furthest verified in-guest milestone. Never fabricate screenshot proof or conflate emulator initialization, XBE boot, source reads/decode, native stage mount/render, or player movement.
