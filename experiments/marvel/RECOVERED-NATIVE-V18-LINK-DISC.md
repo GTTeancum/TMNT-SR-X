@@ -1,0 +1,9 @@
+# Actual V18 normal source native link and independently verified complete disc
+
+Source-only V18 inventory freeze3a2fa3f15f9dc21e156b3c0012afde533504ccfc0343aef86f715ba97927b54d. Separate exact V17 source clone before actual source patches; independent Wave verifies all six R66 selected source C/H and all R67 renderer files exact, R64 native opening video differs from frozen R67 only exact six original natural retirement lines after genuine render. Mission R52 original source ContextManager.LoadingState !=0 old-current subtype gate applies exact no-fuzz. V17 remains immutable.
+
+20:47 ET Dec25 actual all497/497 selected native source objects recompiled/link PASS, prior ABI object reuse flag disabled. XBE4,333,568B SHA e18410dea61d62a63425861e6e8a898b7d1aac635674ab138b32d94da593485a. Actual link map SHA27c8ead9df25f2de5036c7bf8a6e644336617365cd90751f72e3a4feceee5055. Official XBE section export all success.
+
+20:48 ET same complete independently verified original/native package inventory SHA d921dc4cadddf2f8c67095ffaf69611180bf8b68dd68a2cd6138a1fba39182d5, all1864 exact files/899560989B reread. New private actual XISO created/extracted/independently rehashed1865 files (591 original +1273 native + exact linked XBE), SHA be11c4cb330f100bc297dc2b24437d4498a5d35bd950a603d4e8f4c760190dbf. No original/converted asset, firmware or binary in source backup.
+
+Sole actual normal Xemu guest launched20:48 ET, exact native 576-word diagnostic from original source root. At20:51:42 actual reached live original phase25, Audio source100/2790/init1, aggregate31 pending remaining worker, Hero row8/materializer allocation1017, elapsed99563ms; no source Logo/Video/Main evidence yet. Retain actual guest naturally until terminal or bounded diagnostic timeout, no screenshot-only diversion or user input/EULA simulation.
