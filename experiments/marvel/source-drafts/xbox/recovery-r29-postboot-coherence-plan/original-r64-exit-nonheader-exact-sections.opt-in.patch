@@ -1,0 +1,108 @@
+--- a/experiments/marvel/marvel_product_context_state.h
++++ b/experiments/marvel/marvel_product_context_state.h
+@@ -17,7 +17,7 @@
+  const void *actual_source_object;
+  unsigned postboot_kind;
+  MarvelCookedBytes postboot_type;
+- bool postboot_bound,postboot_should_render_loading;
++ bool postboot_bound,postboot_should_render_loading,exiting;
+ } MarvelProductContextSnapshot;
+ typedef struct MarvelProductContextState {
+  const struct MarvelStage01NativeBootRuntime *boot;
+@@ -33,11 +33,13 @@
+  bool ready,context_initialized,worker_alive,just_done,handed_off;
+  unsigned postboot_kind,postboot_pending_kind;
+  MarvelCookedBytes postboot_type;
+- bool postboot_bound,postboot_should_render_loading;
++ bool postboot_bound,postboot_should_render_loading,exiting;
+ } MarvelProductContextState;
+ bool marvel_product_context_state_prepare(MarvelProductContextState*,const struct MarvelStage01NativeBootRuntime*,const struct MarvelProductGlobalServices*,uint64_t,uint64_t,void*,bool(*)(void*,bool));
+ bool marvel_product_context_state_owns_boot(const MarvelProductContextState*,const struct MarvelStage01NativeBootRuntime*,const struct MarvelProductGlobalServices*);
+ bool marvel_product_context_state_read(const MarvelProductContextState*,MarvelProductContextSnapshot*);
++/* Only actual #20081 after same source RequestFadeOut. */
++bool marvel_product_context_state_mark_exiting(MarvelProductContextState*,uint64_t context,uint64_t ticket,const void*actual_source_object);
+ bool marvel_product_context_state_use_global(MarvelProductContextState*,bool);
+ /* Internal hooks called ONLY from actual original corresponding source
+  * request/worker/registry/fade events, workers never infer manager commit. */
+--- a/experiments/marvel/marvel_product_context_state.c
++++ b/experiments/marvel/marvel_product_context_state.c
+@@ -29,7 +29,18 @@
+  const bool loading=source_loading(s);
+  /* Direct snapshot cannot lie about source native Animator gate. */
+  bool ok=s->handed_off||gContextLoading==loading;
+- if(ok)*out=(MarvelProductContextSnapshot){.context=s->context,.ticket=s->ticket,.worker=s->worker,.manager=s->manager,.generation=s->generation,.kind=s->kind,.loading_state=s->loading_state,.loading=loading,.use_global_content=SDL_AtomicGet(&s->use_global_content)!=0,.worker_alive=s->worker_alive,.just_done=s->just_done,.handed_off=s->handed_off,.actual_source_object=s->actual_source_object,.postboot_kind=s->postboot_kind,.postboot_type=s->postboot_type,.postboot_bound=s->postboot_bound,.postboot_should_render_loading=s->postboot_should_render_loading};
++ if(ok)*out=(MarvelProductContextSnapshot){.context=s->context,.ticket=s->ticket,.worker=s->worker,.manager=s->manager,.generation=s->generation,.kind=s->kind,.loading_state=s->loading_state,.loading=loading,.use_global_content=SDL_AtomicGet(&s->use_global_content)!=0,.worker_alive=s->worker_alive,.just_done=s->just_done,.handed_off=s->handed_off,.actual_source_object=s->actual_source_object,.postboot_kind=s->postboot_kind,.postboot_type=s->postboot_type,.postboot_bound=s->postboot_bound,.postboot_should_render_loading=s->postboot_should_render_loading,.exiting=s->exiting};
++ return SDL_UnlockMutex(s->mutex)==0&&ok;
++}
++bool marvel_product_context_state_mark_exiting(MarvelProductContextState*s,uint64_t context,uint64_t ticket,const void*object)
++{
++ if(!s||!context||!ticket||!object||!begin(s))return false;
++ /* The actual Exit visit is the retained normal MainMenu, no concurrent
++    source load or pending switch. Source exit flag is not LoadingState. */
++ bool ok=!s->exiting&&s->context==context&&s->ticket==ticket&&s->actual_source_object==object&&
++    !s->worker&&!s->worker_alive&&!s->pending_ticket&&!s->just_done&&s->loading_state==5&&
++    s->kind==MARVEL_BOOT_MAIN&&(!s->handed_off||(s->postboot_bound&&s->postboot_kind==MARVEL_NY_NATIVE_MAIN_MENU));
++ if(ok)s->exiting=true;
+  return SDL_UnlockMutex(s->mutex)==0&&ok;
+ }
+ bool marvel_product_context_state_use_global(MarvelProductContextState*s,bool value){
+--- a/experiments/marvel/marvel_stage01_product_paris_tick.h
++++ b/experiments/marvel/marvel_stage01_product_paris_tick.h
+@@ -39,7 +39,7 @@
+     float frame_accumulator,audio_dt;
+     uint64_t last_outer,next_fixed;
+     bool prepared,failed,exited,audio_visit_live,audio_game_active,audio_frame_changed;
+-    bool source_visit_live;
++    bool source_visit_live,exit_query_live;
+     MarvelParisTickVisit source_visit;
+     uint64_t source_outer,source_fixed;
+     float source_dt;
+--- a/experiments/marvel/marvel_stage01_product_paris_tick.c
++++ b/experiments/marvel/marvel_stage01_product_paris_tick.c
+@@ -25,7 +25,7 @@
+ bool marvel_product_paris_tick(MarvelProductParisTick*p,uint64_t outer,float elapsed)
+ {
+     marvel_paris_tick_diagnostic_phase=1;
+-    if(!p||!p->prepared||p->failed||p->exited||p->audio_visit_live||p->source_visit_live||!outer||outer<=p->last_outer||
++    if(!p||!p->prepared||p->failed||p->exited||p->audio_visit_live||p->source_visit_live||p->exit_query_live||!outer||outer<=p->last_outer||
+        !isfinite(elapsed)||elapsed<0||!p->ops->owns_outer_frame(p->ops->ctx,outer,elapsed))return fail(p);
+     const MarvelProductParisTickOps*o=p->ops;
+     p->last_outer=outer;bool initialized,initializing,active,overlay,changed,debug,pressed,exit;
+@@ -75,7 +75,10 @@
+     if(debug&&(!o->read_button_just_pressed(o->ctx,0,11,&pressed)||
+         (pressed&&!o->clear_music_trace_logs(o->ctx))))return fail(p);
+     if(!visit(p,MARVEL_PARIS_NETWORK_TICK,outer,0,dt)||
+-       !visit(p,MARVEL_PARIS_GAMEINFO_TICK,outer,0,dt)||(marvel_paris_tick_diagnostic_phase=17,!o->read_should_exit(o->ctx,&exit)))return fail(p);
++       !visit(p,MARVEL_PARIS_GAMEINFO_TICK,outer,0,dt))return fail(p);
++    marvel_paris_tick_diagnostic_phase=17;p->exit_query_live=true;
++    bool exit_ok=o->read_should_exit(o->ctx,&exit);p->exit_query_live=false;
++    if(!exit_ok)return fail(p);
+     marvel_paris_tick_diagnostic_phase=18;
+     if(exit){if(!o->uninit(o->ctx)||!o->exit_game(o->ctx))return fail(p);p->exited=true;}
+     marvel_paris_tick_diagnostic_phase=200;return true;
+--- a/experiments/marvel/marvel_product_boot_overlay_runtime.c
++++ b/experiments/marvel/marvel_product_boot_overlay_runtime.c
+@@ -35,12 +35,20 @@
+ }
+ bool marvel_product_boot_overlay_tick_popup_gates(void*u,float dt,MarvelBootContextTickGates*out){
+  MarvelProductBootOverlayRuntime*r=u;bool connected=false,active=false,freeze=false,host=false;
+- if(!out||!tick(r,dt)||!r->ops->owns_empty_popup_queue(r->ops->ctx,r->overlays)||
+- !marvel_product_debug_closed(r->globals->debug,0)||!marvel_product_debug_closed(r->globals->debug,1)||!marvel_product_debug_closed(r->globals->debug,2)||!marvel_product_debug_closed(r->globals->debug,3)||
++ bool visible=false,base=true;
++ if(!out||!tick(r,dt))return fail(r);
++ if(r->ops->tick_actual_popup_runtime){
++    if(!r->ops->tick_actual_popup_runtime(r->ops->ctx,dt,&visible,&base))return fail(r);
++ }else if(!r->ops->owns_empty_popup_queue(r->ops->ctx,r->overlays))return fail(r);
++ /* #20065 Popup.Tick/actual TickBaseContext precede debug/current gate.
++    A blocking modal branches directly to DLC tail. Later values are
++    not read or fabricated as original source getters on this branch. */
++ if(visible&&!base){*out=(MarvelBootContextTickGates){.popup_visible=true,.popup_tick_base=false};return true;}
++ if(!marvel_product_debug_closed(r->globals->debug,0)||!marvel_product_debug_closed(r->globals->debug,1)||!marvel_product_debug_closed(r->globals->debug,2)||!marvel_product_debug_closed(r->globals->debug,3)||
+  !marvel_product_local_network_connected(r->network,&connected)||!r->ops->read_actual_game_active(r->ops->ctx,&active)||!r->ops->read_actual_freeze(r->ops->ctx,&freeze)||!r->ops->read_actual_local_host(r->ops->ctx,&host))return fail(r);
+  /* Original Popup.Visible is actual queue.Count>0. Empty means source
+   * Popup.Tick and Render return without touching any candidate choice. */
+- *out=(MarvelBootContextTickGates){.network_connected=connected,.game_active=active,.freeze_context=freeze,.have_local_host=host};return true;
++ *out=(MarvelBootContextTickGates){.popup_visible=visible,.popup_tick_base=base,.network_connected=connected,.game_active=active,.freeze_context=freeze,.have_local_host=host};return true;
+ }
+ bool marvel_product_boot_overlay_tick_dlc(void*u,float dt){
+  MarvelProductBootOverlayRuntime*r=u;if(!tick(r,dt)||r->overlays->dlc_state!=0||!r->ops->tick_idle_dlc_menu(r->ops->ctx,r->dlc,dt))return fail(r);

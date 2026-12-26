@@ -1,0 +1,50 @@
+--- a/experiments/marvel/marvel_stage01_source_boot_context_manager.h
++++ b/experiments/marvel/marvel_stage01_source_boot_context_manager.h
+@@ -66,7 +66,7 @@
+     MarvelSourceBootKind current_kind;
+     uint64_t current,entered_ticket,worker,last_visit;
+     unsigned loading_state; /* original 0 request,4 fade-in,5 normal */
+-    bool prepared,failed,request_pending,just_done_loading,should_render_loading,ticking;
++    bool prepared,failed,request_pending,just_done_loading,should_render_loading,ticking,popup_gate_live;
+ } MarvelBootContextManager;
+ /* At actual original Paris.StartInit request only, before any active
+  * source context. Start initial Logo switch at original zero fade. */
+--- a/experiments/marvel/marvel_stage01_source_boot_context_manager.c
++++ b/experiments/marvel/marvel_stage01_source_boot_context_manager.c
+@@ -175,7 +175,10 @@
+     contextFadeTick(dt);
+     MarvelBootContextTickGates g={0};
+     marvel_base_context_diagnostic_phase=10;
+-    if(!o->tick_popup_and_read_gates(o->ctx,dt,&g)||g.editor||g.network_connected)goto end;
++    m->popup_gate_live=true;
++    bool gates_ok=o->tick_popup_and_read_gates(o->ctx,dt,&g);
++    m->popup_gate_live=false;
++    if(!gates_ok||g.editor||g.network_connected)goto end;
+     bool tick=(!g.popup_visible||g.popup_tick_base)&&!g.cheat_visible&&!g.debug_level_visible&&!g.debug_save_visible&&
+         !g.debug_multiplayer_paused&&!g.freeze_context&&m->current&&!m->worker&&
+         /* Original ContextManager.Tick #20065 IL 0x29c..0x2ac:
+--- a/experiments/marvel/marvel_product_postboot_loader.h
++++ b/experiments/marvel/marvel_product_postboot_loader.h
+@@ -60,7 +60,7 @@
+     MarvelNYNativeContextKind target;
+     MarvelProductPostbootCreated created;
+     SDL_atomic_t status,diagnostic_phase;
+-    bool prepared,source_inflight,observed_stopped,done_loading_source;
++    bool prepared,source_inflight,popup_gate_live,observed_stopped,done_loading_source;
+ } MarvelProductPostbootLoader;
+ /* Prepare after actual BootRuntime and before product BindPostbootContext.
+    h.context.actual_async must point at this exact owner ops. */
+--- a/experiments/marvel/marvel_product_postboot_loader.c
++++ b/experiments/marvel/marvel_product_postboot_loader.c
+@@ -190,7 +190,10 @@
+  if(!marvel_ny_native_context_async_tick(c,dt,&result))goto end;
+  if(result.source_return_early){ok=true;goto end;}
+  MarvelBootContextTickGates g={0};
+- if(!o->source->tick_actual_popup_and_read_gates(o->source->ctx,dt,&g)||g.editor||g.network_connected||!read_state(o,&state))goto end;
++ o->popup_gate_live=true;
++ bool gates_ok=o->source->tick_actual_popup_and_read_gates(o->source->ctx,dt,&g);
++ o->popup_gate_live=false;
++ if(!gates_ok||g.editor||g.network_connected||!read_state(o,&state))goto end;
+  bool tick=!result.suppress_current&&!state.worker&&
+     (!g.popup_visible||g.popup_tick_base)&&!g.cheat_visible&&!g.debug_level_visible&&!g.debug_save_visible&&
+     /* Same original #20065 state gate as the preboot ContextManager:

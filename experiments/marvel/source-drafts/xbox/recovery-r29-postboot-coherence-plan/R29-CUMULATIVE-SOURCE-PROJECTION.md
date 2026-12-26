@@ -1,0 +1,57 @@
+# R29 guarded cumulative source-only V26 Title/Popup/native port writer and retained Main postboot projection
+V26 immutable actual LOAD29 verified state5 and all four actual SaveGame Progress roots attached; source-only next owner wiring project. No actual V27 XBE full link/guest or user input, consent, native save, source Stage/Story switch or duplicate framebuffer. This exact partial projection compiles 43 changed/added actual source C with pinned native i386 COFF, source root with Title/Modal/PortWriter flags; all prior ABI clients still need a clean full build before any runtime activation. Actual Main-only postboot capability exists, but root callback invocation/retained renderer and derived/live scope not yet integrated.
+
+## Ordered exact source projection
+Clone immutable V26 staged source; all patches apply from egr-stage using patch --fuzz=0 -p1, offsets exact where needed. Direct .c/.h named below copy into experiments/marvel at listed point. Nonroot R53 15 exact sections and cumulative final Max V26 root are mutually exclusive with older R53 native-root hunk, Mission R60 title root patch, R26 native writer root patch and older Max modal root patch. R64 exit omit only original header hunk overwritten by explicit additive exact header rebase retaining prior Wave R74 native popup fields. R28 direct owner replaces earlier R26 native codec/storage/write owner, not stacked. Existing V26 already selected logical ctor and StageList/Progress patches; no duplicates. Final direct Mission modal owner is latest R64 same source, Main-only capability. R60 player-postboot tail required for real retained source PlayerManager Tick. No original encrypted existing save work; no source mutation of current V26.
+
+1. marvel-recovered-source/experiments/marvel/original-postboot-stage-init-before-reset-ready.opt-in.patch — 75e5d93ebd7e9272d7a6aa0f412fcf31741d9df958960ce2b5d2ca92e5122e3b
+2. marvel-drafts/mission/round52-postboot/original-postboot-context-tick-loading-state-source.opt-in.patch — 7b2408221e0f3dffb39f4c356ce4ba3a58b50f4f42e00d2e07bca0d5e9a1e6ce
+3. marvel-recovered-source/experiments/marvel/original-postboot-contextinfo-source-staging.opt-in.patch — 6b798176c5aa97f0983a916dedac12232fcb4e1039f385ffa3d594c56e46962d
+4. marvel-recovered-source/experiments/marvel/original-postboot-contextinfo-path-store.opt-in.patch — 164c581ffb34cd77cf598dee706f3b0f1025c27cedd9f8c9a5b53e4194252730
+5. marvel-recovered-source/experiments/marvel/original-postboot-renderer-stop-before-network-tail.opt-in.patch — 0eaee1a20cc2026720c3813195549bfe12899ac835b9da1d4ae48b9465905e69
+6. marvel-recovered-source/experiments/marvel/original-product-app-require-threaded-postboot-entry.opt-in.patch — f4afb3b3a2f045e22024cde1b93e776db81c001cf18242d7813bfef8fbdb0791
+7. marvel-drafts/mission/round60/original-postboot-root-binding-context.opt-in.patch — 3b09f1137bc51d434214f71975733cef40cee6177ab2ab2bdc053210895aff8a
+8. marvel-drafts/mission/round60/marvel_product_postboot_root_binding.c — b9785b33ae38055b6f6b5607eddb4b7b12a5e6076dc6f66a61df0a69e1cbfb70
+9. marvel-drafts/mission/round60/marvel_product_postboot_root_binding.h — 93bd4042074751bb89c3655fe37fc2b1e6bed2b1ae98800cfd062a4e008ed018
+10. marvel-drafts/mission/round61-main-tick/original-retained-main-postboot-tick-scope.opt-in.patch — fef6a753ac3d49781c0900b9dc791026467a2210e8ec8aca214e9208799a7a5c
+11. marvel-drafts/mission/round61-loading-flag/original-postboot-render-loading-source-flag.opt-in.patch — 18073931d670899ac6180d3b360f8c12b3c3a76b501e3bbae8d8051860b69776
+12. marvel-drafts/wave/round73/experiments/marvel/original-postboot-retained-render-source-owner.opt-in.patch — 767329647bb3247e3cccf4705261a9a02a0e58284c58346b2c5a8a30685e3946
+13. marvel-drafts/xbox/recovery-r29-postboot-coherence-plan/original-r53-nonroot-exact-sections.opt-in.patch — 5388188ac6c88d92af9df8a4cbcb1db5b66bf32d3a6b4ace3e56a747282dae8a
+14. marvel-drafts/max/round54/marvel_product_eula_popup_owner.c — f72233614d46ed7eab065e42c8d8112c67276aa0f9f60c2dc55a3851b8a1ed6e
+15. marvel-drafts/max/round54/marvel_product_eula_popup_owner.h — 1177374572ca632c56e3d74fa81c38f1fda75a5caf39a1af3c6e4cd0acbe4019
+16. marvel-drafts/max/round54/original-title-waitsave-popup-receipt.opt-in.patch — e527064ba81ae1fad03a5a2dd1a64ff09b4c0fcba002471e264dd5a9f840a47c
+17. marvel-drafts/max/round55/marvel_product_eula_popup_native.c — 30e9ba6cbc32e139171fb9dfa6cecc3fd1eaafaec259e2e640d231ba15e7adf9
+18. marvel-drafts/max/round55/marvel_product_eula_popup_native.h — 572d4db8a395555e1760bf0f1757849ef16535eb5a7cb3fb16c98845b0b8e8ce
+19. marvel-drafts/max/round55/original-popup-retained-dialog-live-source.opt-in.patch — e0b2ecccf591474294a252b39a6f05d8179524bee0ca0f0801bda7bd7ade64b3
+20. marvel-drafts/max/round56/marvel_product_popup_button_display.c — c74b482faf90305bea0814355e224b4eef8168cf43f3c4f986ecc888938e7dde
+21. marvel-drafts/max/round56/marvel_product_popup_button_display.h — 33da6b6aec9eb3303e244f2dd19a05ad3c31ad68f2987aa5124ba9c9fc331c42
+22. marvel-drafts/max/round56/original-popup-active-tick-source-order.opt-in.patch — a39fcbe812bc997be660787b8f2815b10993f45a4dc9a13b9aa32499637e3531
+23. marvel-drafts/max/round57/marvel_product_eula_popup_runtime.c — 657720530aebd4d590f7f5fe530cd0565d8fee3ad6625958f810ade0f78fafdb
+24. marvel-drafts/max/round57/marvel_product_eula_popup_runtime.h — 0e692a0ba8df61357cd5583e9e95a80ae8e5ee49acee0806f77f0b8818ebdf12
+25. marvel-drafts/max/round57/original-eula-modal-return-title-source.opt-in.patch — 8431bfd4a9749135c2133074ef77d1a9fbed16c6e541468cbf3ae11f93e2c8ef
+26. marvel-drafts/max/round58/original-repeat-title-player-notice-source.opt-in.patch — 6df0d75644d42a7db6ede93c0a7a77fc4fda84e50e74604fc90774e8530f9221
+27. marvel-drafts/mission/round60-title/original-source-save-system-ready.opt-in.patch — 08e3c526e5fb79c0a131f7f3c36d22df9d959309cf393c9efba541821c3cf51a
+28. marvel-drafts/mission/round60-title/original-source-physical-button-flash.opt-in.patch — eb884c37c98c7ad29f1be34ee9b060ad708149ac6bbbb05a081a9966beb52ed6
+29. marvel-drafts/xbox/recovery-r25-save-schedule/original-post-title-native-save-worker-schedule.opt-in.patch — a703b243cc14a64e24bbc4b143a4ace9c365c43ea361d5baf14928895933d3c9
+30. marvel-drafts/xbox/recovery-r28-owned-port-save-storage/experiments/marvel/marvel_port_save_codec.c — d7a878f5066c17e776b90e624ab059e31287547f2c4ba96d4697c698f5abbb0f
+31. marvel-drafts/xbox/recovery-r28-owned-port-save-storage/experiments/marvel/marvel_port_save_codec.h — 52232b1036afd222cbd7196789f1f6b7d5dfa459112d9bdcf9f627b226934862
+32. marvel-drafts/xbox/recovery-r28-owned-port-save-storage/experiments/marvel/marvel_port_save_storage.c — fa48be149c6850c7a57c0619c94c80bcd5d3db2b23de22ce082c1deb47e95bd9
+33. marvel-drafts/xbox/recovery-r28-owned-port-save-storage/experiments/marvel/marvel_product_port_save_owner.c — a512c1ca067672c0b980bc21889aa84ba329655d063da576440ddf83d039f96d
+34. marvel-drafts/xbox/recovery-r28-owned-port-save-storage/experiments/marvel/marvel_product_port_save_owner.h — 9080f83710913253ae5375cf376a766450e1a73ce19ddcd499e292f8fcf58631
+35. marvel-drafts/wave/round72/experiments/marvel/original-main-music-current-name-read.opt-in.patch — a28ab12b25185fab046d0eda611f42844029f748a2c2973ed7e05f3dd8a74723
+36. marvel-drafts/wave/round74/experiments/marvel/original-postboot-main-frame-fence-modal-ui-source.opt-in.patch — a5cc0162b209d524f4d57497b39f83b158a10f726dff28896423f7ed18397700
+37. marvel-drafts/wave/round75/experiments/marvel/original-popup-source-pressed-menu-sound-owner.opt-in.patch — dd8b7dba8d0561b4e2d3c0596cc5c7862fdb0c3c7f9a99da67d31c44ae2834ad
+38. marvel-drafts/wave/round77/experiments/marvel/original-popup-pause-zero-timeline-owner.opt-in.patch — b8600571cf6b62ac3879b3b0cafd3750f073f02907d9e9e6eaac2b042937f4f6
+39. marvel-drafts/mission/round64/marvel_product_context_modal_owner.c — 2b2bdd68b0042ab1f56dc716241f00b84e06bce73be851200fbc1cb1915ddac5
+40. marvel-drafts/mission/round64/marvel_product_context_modal_owner.h — 4711d1aab6775983900230a5863de6e3c173eb2a8f4418a6a0707b14351731ab
+41. marvel-drafts/xbox/recovery-r29-postboot-coherence-plan/original-r64-exit-nonheader-exact-sections.opt-in.patch — 6f1179959d76d99559cced84f5305c22d1d455d40a15b33a31e94c43207655d8
+42. marvel-drafts/xbox/recovery-r29-postboot-coherence-plan/original-r64-modal-overlay-wave-r74-header-rebase.opt-in.patch — 817937bb8336618c9f7a5042804a26fcd14071e3f22f3b3bd3f4e08143232e35
+43. marvel-drafts/mission/round64/original-context-popup-reached-gate.opt-in.patch — 84926d2bff3f6c4a50efed77ddcee1890043876418dfd6829e78a1cbea221cb6
+44. marvel-drafts/max/round58/original-v26-native-root-title-modal-binding-coherent.opt-in.patch — e1eb745b2d6dd4663da579a73b8ad0dd3d51d4f538a6afa96bf0e2421a1bf13b
+45. marvel-drafts/mission/round64/original-retained-main-only-postboot-capability.opt-in.patch — d6d7538dba2defcb60210cdb007d77d08cbf4a37b89dc583cb9d932ae1591546
+46. marvel-drafts/mission/round60-player-postboot/original-postboot-player-ready-source-tail.opt-in.patch — dbc1d155f882f54a884172be9df2ecc15b0607792bc17430843cf0b8acc8066f
+
+## Explicit remaining root/source blockers
+Main-only Mission R64 source capability is independent actual native owner transition, not original Story/context switch. Its exact binder requires actual same loaded/faded registered Main state5, no worker/request, actual source global ready and same Progress roots (V26 proven). It accepts current source actual fixed-visit and debug/loading/Popup/DLC/pause leaves, no future loader/Story/context callbacks: must remain NULL and reject any unsupported new request. Source exact Main-only App owner does NOT prepare Story or fabricate StageContext. Must bind real Root callbacks and actual Modal postboot instance before next genuine outer fixed source handoff. Wave R73/R74 currently require concrete full subtype render and Continue callbacks and postboot no-scene offset requires actual app StageContext/session; Wave owns exact Main-only actual current source variant without synthetic Stage, using real same H60 common source Active=null and actual current native frame context. Preserve source original Fader/UI/MultiDash/old retained Main source tree. Root actual later derived MultiDash Tick must qualify actual postboot loader visit, not fake old boot manager ticking; source native Renderer and actual completed frame proof must be from real current registry. Root actual boot_overlay_tick must route genuine retained source fixed Main scope via Mission actual Modal owner. Actual strict V26 source proof 0..623 retained, future separate real postboot receipt beyond current slots. No actual Main-only root invocation in this projection yet. Full Story/Stage later still requires actual concrete source registry/content/selection/room providers; no fake nil substitutes for full bind.
+
+Max/Wave current modal source owner requires real physical fresh edge, actual real source Popup, actual prior frame, no source consent. Actual R28 native read/rewrite owner source partial compiled; restart existing port logical original #432 field application not yet implemented and native FATX atomic replacement not verified runtime. Wave R75/R77 exact source cue leases missing 3 real source plans; do not replace audio with fabricated cues. Cloud has no permitted genuine interactive user Xemu transport. No actual native save read/write user file nor source EULA acceptance. Actual future source user action requires real supported input path and actual owner/consent; no native guest if incomplete.
