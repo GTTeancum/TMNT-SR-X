@@ -1,0 +1,46 @@
+--- a/experiments/marvel/marvel_product_menu_selection_owner.h
++++ b/experiments/marvel/marvel_product_menu_selection_owner.h
+@@ -33,6 +33,7 @@
+  int32_t previous_selection; /* source SelectionMenuControl._previousSelection */
+  unsigned focus_refresh_visits;
+  float source_cursor_offset_x;
++ uint32_t source_cursor_color;bool source_cursor_color_valid;
+  bool source_cursor_offset_valid,source_ready; /* actual original ctor/setter state */
+  unsigned source_offset_list; /* original #15327 OffsetList=1 */
+  bool cursor_ninepatch,constructed,initialized,reset,changed,scroll_visible,failed;
+--- a/experiments/marvel/marvel_product_menu_selection_owner.c
++++ b/experiments/marvel/marvel_product_menu_selection_owner.c
+@@ -42,11 +42,13 @@
+  *ci=field(n,"CursorAnimID",MARVEL_FRONTEND_ANIMATION),*oi=field(n,"OffCursorAnimID",MARVEL_FRONTEND_ANIMATION),*ui=field(n,"ScrollUpAnimID",MARVEL_FRONTEND_ANIMATION),*di=field(n,"ScrollDownAnimID",MARVEL_FRONTEND_ANIMATION),
+  *sp=field(n,"ScrollArrowPath",MARVEL_FRONTEND_STRING),*th=field(n,"ScrollThumbPath",MARVEL_FRONTEND_STRING);
+  if(!c||!off||!scroll||!ci||!oi||!ui||!di||!sp||!th||sp->value.text.size||th->value.text.size)return false;
+- const MarvelFrontendField*cursor_offset=field(n,"CursorOffset",MARVEL_FRONTEND_F32);
+- if(!cursor_offset||cursor_offset->count!=2||!isfinite(cursor_offset->value.f[0])||!isfinite(cursor_offset->value.f[1]))return false;
++ const MarvelFrontendField*cursor_offset=field(n,"CursorOffset",MARVEL_FRONTEND_F32),*cursor_color=field(n,"CursorColor",MARVEL_FRONTEND_RGBA);
++ if(!cursor_color||cursor_color->count!=1||!cursor_offset||cursor_offset->count!=2||!isfinite(cursor_offset->value.f[0])||!isfinite(cursor_offset->value.f[1]))return false;
+  *p=(MarvelProductMenuSelectionOwner){.ops=o,.content=g->frontend,.tree=t,.control=n};
+  /* Original #15327 Ready=true before authored CursorOffset setter. */
+  p->source_ready=true;p->source_cursor_offset_x=cursor_offset->value.f[0];p->source_cursor_offset_valid=true;p->source_offset_list=1;
++ /* Actual source CursorColor setter #15353 forwards Animator.AnimColor. */
++ for(unsigned i=0;i<4;++i)p->source_cursor_color|=(uint32_t)cursor_color->value.color.rgba[i]<<(i*8);p->source_cursor_color_valid=true;
+  for(unsigned i=0;i<4;i++)empty(p->anim+i);
+  MarvelCookedBytes default_key={0},raw={0};
+  /* Base constructor source default GameCursor before typed CursorAnim
+--- a/experiments/marvel/marvel_product_main_selection_render.c
++++ b/experiments/marvel/marvel_product_main_selection_render.c
+@@ -66,12 +66,12 @@
+     !flag(n,"ShowSelection",true)||!empty(n,"ScrollArrowPath",MARVEL_FRONTEND_STRING)||!empty(n,"ScrollArrowAnimationPath",MARVEL_FRONTEND_STRING)||
+     !empty(n,"ScrollThumbPath",MARVEL_FRONTEND_STRING)||!empty(n,"OffCursorAnimID",MARVEL_FRONTEND_ANIMATION))return false;
+  const MarvelFrontendField*a=field(n,"Alignment",MARVEL_FRONTEND_I32,1),*limit=field(n,"MaxShownItems",MARVEL_FRONTEND_I32,1),
+- *offset=field(n,"CursorOffset",MARVEL_FRONTEND_F32,2),*color=field(n,"CursorColor",MARVEL_FRONTEND_RGBA,1);
+- if(!a||a->value.i[0]!=(n==m->main.main_selection?1:2)||!limit||limit->value.i[0]<=0||!offset||!color||
++ *offset=field(n,"CursorOffset",MARVEL_FRONTEND_F32,2);
++ if(!a||a->value.i[0]!=(n==m->main.main_selection?1:2)||!limit||limit->value.i[0]<=0||!offset||!s->source_cursor_color_valid||
+    !isfinite(s->source_cursor_offset_x)||!isfinite(offset->value.f[1]))return false;
+  SelectionView g={.native=v,.m=m,.r=r,.selection=s,.cursor=c,.cursor_row=cr,.align=(unsigned)a->value.i[0],.shown=limit->value.i[0],
+  .focus=f->has_focus,.all_hidden_disabled=true,.show_selection=true,.cursor_y=offset->value.f[1]};
+- for(unsigned j=0;j<4;j++)g.cursor_color|=(uint32_t)color->value.color.rgba[j]<<(j*8);
++ g.cursor_color=s->source_cursor_color;
+  if(!v->state.style_set||!m->main.style.font||strcmp(m->main.style.font,"Groundhog")||
+     m->main.style.selected!=v->state.style.selected||m->main.style.unselected!=v->state.style.unselected||
+     m->main.style.disabled!=v->state.style.disabled||m->main.style.outline!=v->state.style.outline||
