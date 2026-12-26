@@ -1,0 +1,47 @@
+--- a/experiments/marvel/marvel_product_context_state.c
++++ b/experiments/marvel/marvel_product_context_state.c
+@@ -49,8 +49,43 @@
+  if(ok){s->context_initialized=true;s->loading_state=0;b->manager.loading_state=0;}
+  return end(s,ok);
+ }
++/* Called only under actual shared source ContextState mutex. Source
++ * #20093 checks Loading AND nonempty _nextContext before deferring;
++ * #20079 0x2e4..0x2ea clears that previous source context request.
++ * Original state4 can still Tick the registered Video (see #20065).
++ * Admit the reached Video StateDone->Main source request before reveal
++ * completion, not any arbitrary switch during another active load. */
++static bool owns_video_done_reveal_request(const MarvelProductContextState*s,uint64_t ticket,uint64_t prior,MarvelSourceBootKind target){
++ const MarvelStage01NativeBootRuntime*b=s->boot;
++ const MarvelBootContextManager*m=&b->manager;
++ const MarvelStage01NativeBootSession*v=&b->session;
++ const MarvelStage01NativeBootRegistry*r=&b->registry;
++ const MarvelStage01NativeBootContextInfo*c=r->current;
++ const MarvelBootContextRequest*q=&m->next;
++ return s->loading_state==4&&s->kind==MARVEL_BOOT_VIDEO&&target==MARVEL_BOOT_MAIN&&
++    !s->pending_ticket&&!s->source_context&&!s->worker&&!s->worker_alive&&!s->just_done&&
++    prior&&s->context==prior&&s->ticket&&ticket&&ticket!=s->ticket&&
++    b->prepared&&b->source_context_state==s&&!b->handed_off&&
++    m->prepared&&!m->failed&&m->ticking&&m->last_visit&&m->ops&&m->ops->source_context_state==s&&
++    m->current==prior&&m->current_kind==MARVEL_BOOT_VIDEO&&m->entered_ticket==s->ticket&&
++    m->loading_state==0&&m->request_pending&&!m->worker&&q->ticket==ticket&&q->source_context==prior&&
++    q->from==MARVEL_BOOT_VIDEO&&q->target==MARVEL_BOOT_MAIN&&!q->initial&&q->duration==0&&q->fade_music&&
++    m->fields&&q->type.data==m->fields->main_menu.data&&q->type.size==m->fields->main_menu.size&&q->type.data&&q->type.size&&
++    !q->rgba[0]&&!q->rgba[1]&&!q->rgba[2]&&q->rgba[3]==255&&
++    r->prepared&&!r->failed&&r->manager==m&&r->session==v&&r->count==2&&c==r->records+1&&
++    c->registered&&c->loaded&&!c->retired&&c->kind==MARVEL_BOOT_VIDEO&&c->id==prior&&c->ticket==s->ticket&&
++    c->base_init==1&&c->base_reset==1&&!c->base_uninit&&c->source_load==1&&c->regain_focus==1&&
++    c->actual_source_object==&v->opening&&s->actual_source_object==c->actual_source_object&&
++    v->prepared&&!v->failed&&!v->video_retired&&v->kind==MARVEL_BOOT_VIDEO&&v->context==prior&&v->video_context==prior&&
++    v->last_visit==m->last_visit&&v->opening.live&&!v->opening.failed&&!v->opening.transition_requested&&
++    v->opening.context==prior&&v->opening.phase==MARVEL_VIDEO_DONE&&
++    v->video.prepared&&!v->video.failed&&v->video.context==prior&&v->video.stopped&&!v->video.playing&&
++    v->video.source_stop_visits&&v->video.audio.stopped&&!v->video.audio.claimed;
++}
+ bool marvel_product_context_state_request(MarvelProductContextState*s,uint64_t ticket,uint64_t prior,MarvelSourceBootKind target){
+- if(!begin(s))return false;bool ok=!s->handed_off&&s->context_initialized&&(prior?s->loading_state==5:s->loading_state==0)&&!s->pending_ticket&&!s->worker&&!s->just_done&&ticket&&prior==s->context&&target<=MARVEL_BOOT_MAIN&&
++ if(!begin(s))return false;
++ bool ready=prior?(s->loading_state==5||owns_video_done_reveal_request(s,ticket,prior,target)):s->loading_state==0;
++ bool ok=!s->handed_off&&s->context_initialized&&ready&&!s->pending_ticket&&!s->worker&&!s->just_done&&ticket&&prior==s->context&&target<=MARVEL_BOOT_MAIN&&
+   (prior?(target==(MarvelSourceBootKind)(s->kind+1)):target==MARVEL_BOOT_LOGO);
+  if(ok){s->pending_ticket=ticket;s->source_context=prior;s->pending_kind=target;s->loading_state=0;}
+  return end(s,ok);
