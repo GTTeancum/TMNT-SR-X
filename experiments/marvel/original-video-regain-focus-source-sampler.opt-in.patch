@@ -1,0 +1,51 @@
+--- a/experiments/marvel/marvel_stage01_native_boot_registry.c
++++ b/experiments/marvel/marvel_stage01_native_boot_registry.c
+@@ -135,9 +135,15 @@
+             !s->video.prepared||s->video.failed||c->base_init!=1||c->base_reset!=1)return fail(r);
+     }else if(!s->main_entered||!r->ops->owns_actual_main_ready(r->ops->ctx,id,c->actual_source_object)||
+         c->base_init!=1||c->base_reset!=1)return fail(r);
+-    /* Original source class Logo/Video inherit literal-ret Context.Load
+-     * and Context.RegainFocus. Main actual provider owns full counterparts. */
+-    c->source_load=1;c->regain_focus=1;c->loaded=true;return true;
++    /* Logo/Video inherit literal-ret Context.Load (#19970). Main's
++     * actual provider owns its full load/focus path. Original Video's
++     * RegainFocus #19859 calls literal-ret base #19977 then writes
++     * Renderer.ForcedSamplerState=AnisotropicClamp again, after Reset's
++     * prior source write. This is the actual source worker before Stop. */
++    c->source_load=1;
++    if(c->kind==MARVEL_BOOT_VIDEO&&(!s->source_ops.video_sampler||
++        !s->source_ops.video_sampler(s->source_ops.ctx,id,true)))return fail(r);
++    c->regain_focus=1;c->loaded=true;return true;
+ }
+ bool marvel_stage01_native_boot_registry_fade_in(void*u,uint64_t id){
+     MarvelStage01NativeBootRegistry*r=u;MarvelStage01NativeBootContextInfo*c=current(r,id);
+--- a/experiments/marvel/marvel_product_boot_context_tail_owner.c
++++ b/experiments/marvel/marvel_product_boot_context_tail_owner.c
+@@ -235,14 +235,24 @@
+ static bool sampler(void*u,uint64_t id,bool value)
+ {
+  MarvelProductBootContextTailOwner*t=u;
+- if(!live(t)||!loader(t,&t->app->boot->worker.request)||t->forced_sampler==value)return false;
++ if(!live(t)||!loader(t,&t->app->boot->worker.request))return false;
+  const MarvelStage01NativeBootContextInfo*c=t->app->boot->registry.current;
+  MarvelStage01NativeOpeningVideo*v=&t->app->boot->session.video;
+  if(!c||c->kind!=MARVEL_BOOT_VIDEO||c->id!=id||!v->prepared||!v->texture_live||v->context!=id||
+-    (value?(c->loaded||c->base_reset!=1||c->base_uninit):(!c->loaded||c->base_uninit!=1||t->last_sampler_context!=id))||
+     !v->source||!v->source->verified)return false;
++ /* Source Video.Reset #19858, then genuine Video.RegainFocus #19859
++    after source Load, then Video.Uninit #19857. Never accept a generic
++    duplicate or a write from a different source Context/Renderer. */
++ if(value){
++    if(c->loaded||c->base_init!=1||c->base_reset!=1||c->base_uninit||c->regain_focus)return false;
++    if(c->source_load==0){if(t->forced_sampler||t->last_sampler_context==id||t->sampler_writes!=0)return false;}
++    else if(c->source_load==1){if(!t->forced_sampler||t->last_sampler_context!=id||t->sampler_writes!=1)return false;}
++    else return false;
++ }else if(!t->forced_sampler||!c->loaded||c->source_load!=1||c->regain_focus!=1||
++    c->base_uninit!=1||t->last_sampler_context!=id||t->sampler_writes!=2)return false;
+ #ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+- if(!tmnxRenderOriginalSetForcedSampler(id,value)||!tmnxRenderOriginalOwnsForcedSampler(id,value))return false;
++ bool stored=value&&c->source_load==1?tmnxRenderOriginalReapplyForcedSampler(id):tmnxRenderOriginalSetForcedSampler(id,value);
++ if(!stored||!tmnxRenderOriginalOwnsForcedSampler(id,value))return false;
+ #else
+  if(!t->source->set_actual_forced_sampler(t->source->ctx,&t->render->renderer,id,value)||
+     !t->source->owns_actual_forced_sampler(t->source->ctx,&t->render->renderer,id,value))return false;
