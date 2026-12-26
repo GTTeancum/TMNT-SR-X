@@ -1,0 +1,149 @@
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.h
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.h
+@@ -76,6 +76,20 @@
+ } MarvelProductEarlyMenuRead;
+ struct MarvelProductMainMenuInit;
+ struct MarvelProductMainMenuItem;
++struct MarvelProductMainBootOwner;
++/* Only a synchronous real Main ContentManager.Unload visit, after source
++ * virtual Uninit/Dispose and all detached native consumer references.
++ * The callback proves source phase, exact old ContextInfo and completed
++ * render fence independently; it is never kept beyond this visit. */
++typedef bool (*MarvelProductMainDetachedProof)(void*,const struct MarvelProductMainBootOwner*,uint64_t);
++typedef bool (*MarvelProductMainRetireLocalNative)(void*,const struct MarvelProductMainBootOwner*,uint64_t);
++typedef struct MarvelProductRegisteredMainRetirement {
++ const struct MarvelProductMainBootOwner *actual;
++ void *ctx;
++ MarvelProductMainDetachedProof owns_detached;
++ uint64_t completed_frame;
++ bool live;
++} MarvelProductRegisteredMainRetirement;
+ typedef struct MarvelProductRegisteredMainMenu {
+  MarvelProductContentContext consumer,owner;
+  MarvelCookedBytes source;
+@@ -124,6 +138,7 @@
+  MarvelProductEarlyMenuKind early_kind;
+  char early_pending[192];
+  MarvelProductRegisteredMainMenu main_menu;
++ MarvelProductRegisteredMainRetirement main_retirement;
+  MarvelProductRegisteredLogoContent logo_source;
+  MarvelProductRegisteredVideoContent video_source;
+  MarvelRetainedAnimOwner master;
+@@ -148,6 +163,15 @@
+ /* Call at actual source context retirement, after all native source views
+  * retired and actual completed frame. Releases only this original cache. */
+ bool marvel_product_frontend_disc_retire_context(MarvelProductFrontendDiscProvider*,uint64_t context,uint64_t completed_frame);
++/* Actual postboot Main source ContentManager.Unload (phase5). The
++ * old Context value has been cleared after original Uninit and Dispose;
++ * the boot registry's exact old Main row and local content are retained
++ * until phase6 Dispose. In one scope withdraw exact old consumer views,
++ * retire its actual local raw native UI/arrow textures, unload only its
++ * local native masters and free only its own decoded source cache.
++ * Global masters/raw caches are not retired. The independent lifecycle
++ * proof and local native callback remain mandatory. */
++bool marvel_product_frontend_disc_retire_registered_main_content(MarvelProductFrontendDiscProvider*,const struct MarvelProductMainBootOwner*,uint64_t completed_frame,void*,MarvelProductMainDetachedProof,MarvelProductMainRetireLocalNative);
+ bool marvel_product_frontend_disc_read_context(void*,MarvelProductContentContext*);
+ bool marvel_product_frontend_disc_lock(void*);
+ bool marvel_product_frontend_disc_unlock(void*);
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.c
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.c
+@@ -712,14 +712,88 @@
+  }
+  return marvel_product_frontend_anim_owns(p->frontend,key(marvel_source_original_logos[which].path),l);
+ }
++/* No inference from the main transition request itself. The independent
++ * lifecycle owner must prove real GameMenu/control native references
++ * withdrawn after original Context.Uninit/Dispose and before source
++ * ContentManager.Unload. The cache and typed raw source still exist. */
++static bool main_retirement_current(MarvelProductFrontendDiscProvider*p)
++{
++ if(!p)return false;
++ const MarvelProductRegisteredMainRetirement*z=&p->main_retirement;
++ const MarvelProductRegisteredMainMenu*m=&p->main_menu;
++ const MarvelProductMainBootOwner*b=z->actual;
++ const MarvelStage01NativeBootContextInfo*r=p->boot?p->boot->registry.current:NULL;
++ const MarvelProductFrontendDiscContext*c=context(p,&m->consumer);
++ MarvelProductContextSnapshot snap={0};
++ /* Original postboot KillCurrentContext clears ContextInfo.Context
++  * after Dispose and before Content.Unload. Never pretend its object is
++  * still live, or call the obsolete boot worker getter/attach cursor.
++  * Prove retained exact old registry row and actual postboot worker via
++  * independent lifecycle callback. No general context lookup changes. */
++ return z->live&&z->ctx&&z->owns_detached&&z->completed_frame&&b&&r&&c&&
++   global_active(p)&&!m->consumer.global&&m->identity&&m->source.data&&m->source.size&&
++   b->registry==&p->boot->registry&&b->context==m->consumer.context&&b->ticket==m->ticket&&
++   r->kind==MARVEL_BOOT_MAIN&&r->actual_source_object==b&&r->id==b->context&&r->ticket==b->ticket&&
++   r->registered&&r->loaded&&!r->retired&&r->base_uninit==1&&c->record==r&&c->ticket==r->ticket&&c->worker==r->worker&&
++   !m->control&&!m->notification_main&&!m->notification_item&&!m->pending[0]&&!m->raw_pending[0]&&
++   !p->early_control&&!p->early_notification_item&&!p->early_pending[0]&&
++   marvel_product_context_state_read(&p->process->source_context_state,&snap)&&
++   snap.handed_off&&snap.context==r->id&&snap.ticket==r->ticket&&!snap.actual_source_object&&
++   snap.kind==MARVEL_BOOT_MAIN&&snap.worker_alive&&snap.worker&&snap.loading_state==0&&
++   completed(p,z->completed_frame)&&z->owns_detached(z->ctx,b,z->completed_frame);
++}
++static bool main_detached_view_release(MarvelProductFrontendDiscProvider*p,const MarvelProductContentContext*c,const MarvelFrontendAnimLease*l)
++{
++ if(!p||!c||!l||!l->lease||!l->view||!p->main_retirement.live||!same(*c,p->main_menu.consumer))return false;
++ return main_retirement_current(p);
++}
++bool marvel_product_frontend_disc_retire_registered_main_content(MarvelProductFrontendDiscProvider*p,const MarvelProductMainBootOwner*b,uint64_t frame,void*u,MarvelProductMainDetachedProof proof,MarvelProductMainRetireLocalNative retire_local)
++{
++ if(!p||!b||!frame||!u||!proof||!retire_local||p->main_retirement.live||!marvel_product_frontend_disc_lock(p))return false;
++ p->main_retirement=(MarvelProductRegisteredMainRetirement){b,u,proof,frame,true};
++ bool ok=main_retirement_current(p)&&p->frontend&&p->frontend->prepared&&!p->frontend->failed&&p->frontend->leases;
++ MarvelProductFrontendDiscContext*c=ok?context(p,&p->main_menu.consumer):NULL;
++ if(ok&&c){
++  /* Existing shared native view owner verifies exact resource/lease/
++   * source variant and updates active view counts; this scope changes
++   * no master ownership. Never release another context or global consumer. */
++  for(size_t i=0;ok&&i<p->frontend->lease_count;i++){
++   MarvelProductFrontendLeaseRecord*r=p->frontend->leases+i;
++   if(!r->live||!same(r->consumer,p->main_menu.consumer))continue;
++   MarvelFrontendAnimLease l=r->lease;
++   ok=main_retirement_current(p)&&marvel_product_frontend_anim_release(p->frontend,&l)&&!r->live;
++  }
++  for(size_t i=0;ok&&i<p->frontend->lease_count;i++)
++   if(p->frontend->leases[i].live&&same(p->frontend->leases[i].consumer,p->main_menu.consumer))ok=false;
++  /* Independently source-proved actual old local UI raw owner and arrow
++   * texture release. Root retirement callback sees zero consumer views,
++   * not invented success before actual detachment. */
++  if(ok)ok=main_retirement_current(p)&&retired(p,&c->source,NULL)&&retire_local(u,b,frame)&&main_retirement_current(p);
++  if(ok)ok=marvel_product_frontend_retire_context(p->frontend,&c->source,frame)&&main_retirement_current(p);
++ }else ok=false;
++ if(ok){
++  for(size_t i=0;i<c->count;i++)free((void*)c->files[i].decoded.data);
++  free(c->files);c->files=NULL;c->count=c->capacity=0;c->retired=true;
++  memset(&p->main_menu,0,sizeof p->main_menu);
++ }
++ memset(&p->main_retirement,0,sizeof p->main_retirement);
++ return marvel_product_frontend_disc_unlock(p)&&ok;
++}
+ static bool release_view(void*u,const MarvelProductContentContext*c,const MarvelFrontendAnimLease*l){
+- MarvelProductFrontendDiscProvider*p=u;return owns_context(p,c)&&l&&
++ MarvelProductFrontendDiscProvider*p=u;
++ if(p&&p->main_retirement.live)return main_detached_view_release(p,c,l);
++ return owns_context(p,c)&&l&&
+   (main_default_cursor_release(p,c,l)||logo_view_release(p,c,l)||p->source->owns_actual_view_release(p->source->ctx,c,l));
+ }
+ static bool retired(void*u,const MarvelProductContentContext*c,const MarvelRetainedAnimAsset*a){
+  MarvelProductFrontendDiscProvider*p=u;if(!global_active(p)||!c)return false;
+  if(c->global){if(!same(*c,global_context(p))||!p->source->owns_actual_global_retired(p->source->ctx,p->generation))return false;}
+- else {MarvelProductFrontendDiscContext*r=context(p,c);if(!record_live(p,r)||!r->record->base_uninit)return false;}
++ else {
++  MarvelProductFrontendDiscContext*r=context(p,c);
++  if(p->main_retirement.live){
++   if(!r||!same(*c,p->main_menu.consumer)||!main_retirement_current(p))return false;
++  }else if(!record_live(p,r)||!r->record->base_uninit)return false;
++ }
+  return p->source->owns_actual_context_retirement(p->source->ctx,c,a);
+ }
+ static bool completed(void*u,uint64_t f){MarvelProductFrontendDiscProvider*p=u;return global_active(p)&&p->source->owns_actual_completed_frame(p->source->ctx,f);}
+@@ -807,7 +881,7 @@
+  return marvel_product_frontend_disc_unlock(p)&&ok;
+ }
+ bool marvel_product_frontend_disc_retire_context(MarvelProductFrontendDiscProvider*p,uint64_t id,uint64_t frame){
+- if(!global_active(p)||!id||!marvel_product_frontend_disc_lock(p))return false;
++ if(!global_active(p)||!id||p->main_retirement.live||!marvel_product_frontend_disc_lock(p))return false;
+  MarvelProductFrontendDiscContext*r=attach(p);bool current_main=p->main_menu.consumer.context==id;
+  bool ok=r&&r->source.context==id&&r->record->base_uninit==1&&
+    (p->video_source.consumer.context!=id||p->video_source.consumer_retired)&&
