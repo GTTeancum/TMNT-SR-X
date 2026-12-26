@@ -1,0 +1,161 @@
+--- a/experiments/marvel/marvel_stage01_product_stage_frame.h
++++ b/experiments/marvel/marvel_stage01_product_stage_frame.h
+@@ -22,6 +22,7 @@
+     bool(*owns_player_and_info)(void*,const Scene*,const SceneObject*,bool*has_info);
+     bool(*send_original_intro_vo28)(void*,Scene*,SceneObject*);
+ } MarvelStage01ProductStageFrameOps;
++struct MarvelProductSourceSingletons;
+ typedef struct MarvelStage01ProductStageFrame {
+     MarvelStage01ProductStageContextOwner*stage;
+     const MarvelStage01ProductStageFrameOps*ops;
+@@ -29,9 +30,20 @@
+     float intro_vo_delay,presence_timer;
+     uint64_t last_fixed,scene_ticks,vo_requests,presence_updates;
+     bool prepared,reset_done,played_intro_vo,failed;
++    /* Exact original direct GameInfo.TimeInStage source occurrence owner.
++       No independent GameInfo instance or source selected Stage. */
++    struct MarvelProductSourceSingletons *gameinfo;
++    uint64_t time_visit;
++    float time_dt;
++    unsigned time_getter; /* 1 initial Singleton, 2 compare, 3 clamp */
+ } MarvelStage01ProductStageFrame;
+ bool marvel_stage01_product_stage_frame_prepare(MarvelStage01ProductStageFrame*,MarvelStage01ProductStageContextOwner*,
+     const MarvelStage01ProductStageFrameOps*,SceneObject**,size_t);
++/* Product direct time source owner. Existing legacy callbacks for time
++ * must be NULL (these actual GameInfo backing visits replace them). */
++bool marvel_stage01_product_stage_frame_prepare_gameinfo(MarvelStage01ProductStageFrame*,MarvelStage01ProductStageContextOwner*,
++    const MarvelStage01ProductStageFrameOps*,SceneObject**,size_t,struct MarvelProductSourceSingletons*);
++bool marvel_stage01_product_stage_frame_owns_gameinfo_getter(const MarvelStage01ProductStageFrame*);
+ bool marvel_stage01_product_stage_frame_reset_tail(MarvelStage01ProductStageFrame*);
+ bool marvel_stage01_product_stage_frame_tick(MarvelStage01ProductStageFrame*,uint64_t,float);
+ #endif
+--- a/experiments/marvel/marvel_stage01_product_stage_frame.c
++++ b/experiments/marvel/marvel_stage01_product_stage_frame.c
+@@ -1,27 +1,39 @@
+ #include "marvel_stage01_product_stage_frame.h"
++#include "marvel_product_source_singletons.h"
+ #include <math.h>
+ #include <string.h>
+ static bool fail(MarvelStage01ProductStageFrame*o){if(o)o->failed=true;return false;}
+ static bool ready(const MarvelStage01ProductStageFrame*o)
+ {return o&&o->prepared&&!o->failed&&o->stage&&o->stage->prepared&&!o->stage->failed&&o->stage->global&&o->stage->global->current_stage;}
+-bool marvel_stage01_product_stage_frame_prepare(MarvelStage01ProductStageFrame*o,MarvelStage01ProductStageContextOwner*s,
+-    const MarvelStage01ProductStageFrameOps*h,SceneObject**rows,size_t cap)
++static bool prepare(MarvelStage01ProductStageFrame*o,MarvelStage01ProductStageContextOwner*s,
++    const MarvelStage01ProductStageFrameOps*h,SceneObject**rows,size_t cap,MarvelProductSourceSingletons*g)
+ {
+     if(!o||o->prepared||!s||!s->prepared||!h||!h->ctx||!h->owns_actual_stage_constructor||!h->owns_actual_stage_reset_tail||
+       !h->owns_fixed_context_tick||!h->read_original_host||!h->read_actual_room_exit||!h->read_actual_scene_switch||
+-      !h->read_actual_scene_should_reset||!h->read_actual_paused||!h->read_time_in_stage||!h->set_time_in_stage||
++      !h->read_actual_scene_should_reset||!h->read_actual_paused||
++      (g?(h->read_time_in_stage||h->set_time_in_stage||!g->globals||g->globals->data!=s->global||
++         g->globals->source_singletons!=g||!marvel_product_source_game_info_owns(g,g->game_info)):
++         (!h->read_time_in_stage||!h->set_time_in_stage))||
+       !h->set_presence||!h->read_level_progression||!h->owns_actual_source_rng||!h->read_actual_players||!h->owns_player_and_info||
+       !h->send_original_intro_vo28||!rows||!cap||!h->owns_actual_stage_constructor(h->ctx,s))return false;
+     /* Actual Stage..ctor source _delayLevelIntroVO=.5; timer CLR0. */
+-    *o=(MarvelStage01ProductStageFrame){.stage=s,.ops=h,.targets=rows,.capacity=cap,.intro_vo_delay=.5f,.prepared=true};return true;
++    *o=(MarvelStage01ProductStageFrame){.stage=s,.ops=h,.targets=rows,.capacity=cap,.intro_vo_delay=.5f,.prepared=true,.gameinfo=g};return true;
+ }
++bool marvel_stage01_product_stage_frame_prepare(MarvelStage01ProductStageFrame*o,MarvelStage01ProductStageContextOwner*s,
++    const MarvelStage01ProductStageFrameOps*h,SceneObject**rows,size_t cap)
++{return prepare(o,s,h,rows,cap,NULL);}
++bool marvel_stage01_product_stage_frame_prepare_gameinfo(MarvelStage01ProductStageFrame*o,MarvelStage01ProductStageContextOwner*s,
++    const MarvelStage01ProductStageFrameOps*h,SceneObject**rows,size_t cap,MarvelProductSourceSingletons*g)
++{return g&&prepare(o,s,h,rows,cap,g);}
+ bool marvel_stage01_product_stage_frame_reset_tail(MarvelStage01ProductStageFrame*o)
+ {
+-    bool host;
++    bool host=false;
+     if(!ready(o)||o->reset_done||o->stage->story->phase!=MARVEL_NY_STORY_STAGE_INITIALIZED||
+-       !o->stage->entering||!o->stage->repeated_reset.actual_complete||!o->ops->owns_actual_stage_reset_tail(o->ops->ctx,o->stage)||
+-       !o->ops->read_original_host(o->ops->ctx,&host))return fail(o);
++       !o->stage->entering||!o->stage->repeated_reset.actual_complete||!o->ops->owns_actual_stage_reset_tail(o->ops->ctx,o->stage))return fail(o);
+     const MarvelCookedStageRow*r=&o->stage->global->current_stage->occurrence.row;
++    /* Original #10671 short-circuits before NetworkManager.Singleton
++       when actual StageData.SkipGenericIntroVO is true. */
++    if((!o->gameinfo||!r->skip_generic_intro_vo)&&!o->ops->read_original_host(o->ops->ctx,&host))return fail(o);
+     o->played_intro_vo=r->skip_generic_intro_vo||!host;
+     /* Stage.Reset does not reset delay or periodic presence timer. */
+     if(!o->ops->set_presence(o->ops->ctx,1,r->index,0.f))return fail(o);
+@@ -55,6 +67,58 @@
+     }
+     o->intro_vo_delay=.5f;return true;
+ }
++/* Actual source Stage.Tick #10678 time block after actual Scene.Tick.
++ * #10677 has already proved actual Active and virtual Paused here. */
++static bool time_scope(const MarvelStage01ProductStageFrame*o)
++{
++ const MarvelStage01ProductStageContextOwner*s=o?o->stage:NULL;
++ const MarvelProductSourceSingletons*g=o?o->gameinfo:NULL;
++ const MarvelNYNativeContextOwner*c=s?s->contexts:NULL;
++ MarvelNYNativeCurrentContext current={0};
++ return ready(o)&&o->reset_done&&s->focused&&s->mounted&&s->launch&&s->launch->loading_completed&&!gContextLoading&&
++   o->time_visit>o->last_fixed&&isfinite(o->time_dt)&&o->time_dt>=0.f&&g&&g->globals&&
++   g->globals->data==s->global&&g->globals->source_singletons==g&&
++   marvel_product_source_game_info_owns(g,g->game_info)&&c&&c->live&&!c->failed&&
++   s->story&&c->story==s->story&&s->context&&s->ticket&&c->current.kind==MARVEL_NY_NATIVE_STAGE&&c->current.actual_context==s->context&&
++   c->entered_ticket==s->ticket&&!c->pending&&!c->loader_worker&&c->ops&&c->ops->read_active&&
++   c->ops->read_active(c->ops->ctx,&current)&&current.kind==MARVEL_NY_NATIVE_STAGE&&current.actual_context==s->context&&
++   s->session&&s->session->common&&s->session->common->prepared&&!s->session->common->failed&&
++   !s->session->common->class_only&&!s->session->common->pre_context&&
++   s->session->common->contexts==c&&s->session->common->room==&s->session->room&&
++   s->session->common->active&&s->session->common->active==s->session->room.scene&&
++   o->ops->owns_fixed_context_tick(o->ops->ctx,s,o->time_visit,o->time_dt);
++}
++bool marvel_stage01_product_stage_frame_owns_gameinfo_getter(const MarvelStage01ProductStageFrame*o)
++{return o&&o->time_getter>=1&&o->time_getter<=3&&time_scope(o);}
++static bool time_get(MarvelStage01ProductStageFrame*o,unsigned occurrence)
++{
++ uint64_t id=0;
++ o->time_getter=occurrence;
++ bool ok=time_scope(o)&&marvel_product_source_game_info_get(o->gameinfo,&id)&&id==o->gameinfo->game_info&&time_scope(o);
++ o->time_getter=0;return ok;
++}
++static bool time_step(MarvelStage01ProductStageFrame*o,uint64_t visit,float dt)
++{
++ if(!o||o->time_visit||o->time_getter||!o->gameinfo)return false;
++ MarvelProductSourceSingletons*g=o->gameinfo;
++ o->time_visit=visit;o->time_dt=dt;
++ /* IL0064 singleton once; actual literal #18646 getter and #18647
++    setter on this same backing instance. Do not skip the pre-clamp
++    source store or turn it into an early min. */
++ bool ok=time_get(o,1)&&isfinite(g->time_in_stage)&&g->time_in_stage>=0.f;
++ if(ok){float next=g->time_in_stage+dt;ok=isfinite(next)&&time_scope(o);
++    if(ok)g->time_in_stage=next;}
++ /* IL0076 distinct original Singleton, literal getter and compare. */
++ if(ok)ok=time_get(o,2);
++ const float max=3599.989990234375f;
++ if(ok&&g->time_in_stage>max){
++    /* IL0087 third original Singleton only on actually reached clamp. */
++    ok=time_get(o,3);
++    if(ok)g->time_in_stage=max;
++ }
++ if(ok)ok=time_scope(o);
++ o->time_visit=0;o->time_dt=0.f;o->time_getter=0;return ok;
++}
+ bool marvel_stage01_product_stage_frame_tick(MarvelStage01ProductStageFrame*o,uint64_t visit,float dt)
+ {
+     GameRunProductMountedView m;bool exit,host,paused,should_reset,switching;
+@@ -68,10 +132,18 @@
+        original CamBlock/Camera/CP Idle (which may naturally start Intro). */
+     MarvelStage01OriginalFrameOwner*f=o->stage->session->frame;uint64_t prior=f->frames_completed;
+     sceneTick(m.scene,dt);
+-    if(m.scene->nativeMembership->fault||f->failed||f->frames_completed!=prior+1||
+-       !o->ops->read_actual_paused(o->ops->ctx,m.scene,&paused))return fail(o);
++    if(m.scene->nativeMembership->fault||f->failed||f->frames_completed!=prior+1)return fail(o);
++    if(o->gameinfo){
++        /* Original #10677 reads Scene2d.Active after actual Scene.Tick,
++           then virtual Scene.Paused. Require the same actual source room. */
++        MarvelStage01ProductCommonOwner*c=o->stage->session->common;MarvelStage01Id active=0;
++        if(!c||!marvel_stage01_product_common_read_active(c,&active)||!active||
++           active!=o->stage->session->room.scene_id||c->active!=m.scene)return fail(o);
++    }
++    if(!o->ops->read_actual_paused(o->ops->ctx,m.scene,&paused))return fail(o);
+     ++o->scene_ticks;
+-    if(!paused){
++    if(!paused&&o->gameinfo){if(!time_step(o,visit,dt))return fail(o);}
++    else if(!paused){
+         float time;
+         if(!o->ops->read_time_in_stage(o->ops->ctx,&time)||!isfinite(time)||time<0.f||
+            !o->ops->set_time_in_stage(o->ops->ctx,fminf(time+dt,3599.989990234375f)))return fail(o);
