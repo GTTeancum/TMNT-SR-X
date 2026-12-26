@@ -1,0 +1,140 @@
+--- a/experiments/marvel/marvel_product_retained_main_input_scope.h
++++ b/experiments/marvel/marvel_product_retained_main_input_scope.h
+@@ -18,4 +18,19 @@
+ bool marvel_product_retained_main_input_owns_player_tick(
+  const MarvelProductPostbootRootBinding*,const MarvelProductNativeOuterFrame*,
+  const MarvelProductMainBootOwner*,uint64_t outer,uint64_t visit,float dt);
++/* Independent actual full-root initial retained Main. Requires real
++ * Story/Stage/Frontend providers already joined and no native Stage or
++ * new context pending. Main-only helpers above remain strict. */
++bool marvel_product_retained_main_input_read_full_current(
++ const MarvelProductPostbootRootBinding*,const MarvelProductNativeOuterFrame*,
++ const MarvelProductMainBootOwner*,MarvelProductPostbootRegistrySnapshot*);
++bool marvel_product_retained_main_input_owns_full_context_tick(
++ const MarvelProductPostbootRootBinding*,const MarvelProductNativeOuterFrame*,
++ const MarvelProductMainBootOwner*,uint64_t,float);
++bool marvel_product_retained_main_input_owns_full_popup_tick(
++ const MarvelProductPostbootRootBinding*,const MarvelProductNativeOuterFrame*,
++ const MarvelProductMainBootOwner*,uint64_t,float);
++bool marvel_product_retained_main_input_owns_full_player_tick(
++ const MarvelProductPostbootRootBinding*,const MarvelProductNativeOuterFrame*,
++ const MarvelProductMainBootOwner*,uint64_t,uint64_t,float);
+ #endif
+--- a/experiments/marvel/marvel_product_retained_main_input_scope.c
++++ b/experiments/marvel/marvel_product_retained_main_input_scope.c
+@@ -2,11 +2,11 @@
+ #include "marvel_retained_main_input_phase_guard.h"
+ #include <math.h>
+ #include <string.h>
+-bool marvel_product_retained_main_input_read_current(
++static bool read_initial_main(
+  const MarvelProductPostbootRootBinding*b,const MarvelProductNativeOuterFrame*f,
+- const MarvelProductMainBootOwner*m,MarvelProductPostbootRegistrySnapshot*out)
++ const MarvelProductMainBootOwner*m,MarvelProductPostbootRegistrySnapshot*out,bool main_only)
+ {
+- if(!b||!f||!m||!out||!b->prepared||!b->bound||b->failed||!b->main_only||
++ if(!b||!f||!m||!out||!b->prepared||!b->bound||b->failed||b->main_only!=main_only||
+     !b->app||b->main!=m||!b->source||!b->source->owns_actual_application||
+     !b->source->owns_actual_application(b->source->ctx,b->app))return false;
+  const MarvelStage01ProductApplicationOwner*a=b->app;
+@@ -14,23 +14,43 @@
+  const MarvelProductPostbootRegistry*p=&b->registry;
+  const MarvelProductPostbootLoader*l=&b->loader;
+  if(!a->prepared||!a->constructor_complete||!a->boot_prepared||a->failed||
+-    !a->source||a->source->postboot_ctx!=b||!a->main_only||!a->postboot_bound||!a->handed_off||
++    !a->source||a->source->postboot_ctx!=b||a->main_only!=main_only||!a->postboot_bound||!a->handed_off||
+     !a->globals||!a->globals->data||!r||!r->prepared||!r->handed_off||
+     !f->prepared||f->app!=a||!f->outer_live||f->thread!=SDL_ThreadID()||
+     !f->paris||f->paris->last_outer!=f->outer||
+     !marvel_product_native_outer_owns_frame((void*)f,f->outer,f->elapsed)||
+-    !p->prepared||!p->main_only||p->app!=a||p->loader!=l||p->state!=r->source_context_state||
++    !p->prepared||p->main_only!=main_only||p->app!=a||p->loader!=l||p->state!=r->source_context_state||
+     p->main_retired||p->count||p->current||p->inflight||SDL_AtomicGet((SDL_atomic_t*)&p->failed)||
+-    !l->prepared||!l->main_only||l->app!=a||l->main_thread!=SDL_ThreadID()||
++    !l->prepared||l->main_only!=main_only||l->app!=a||l->main_thread!=SDL_ThreadID()||
+     l->state!=r->source_context_state||l->worker||l->thread||l->ticket||
+-    SDL_AtomicGet((SDL_atomic_t*)&l->status)||!a->contexts||!a->contexts->live||!a->contexts->main_only||
+-    !a->contexts->ops||a->contexts->ops->ctx!=b||a->contexts->ops->actual_async!=&l->ops||
++    SDL_AtomicGet((SDL_atomic_t*)&l->status)||!a->contexts||!a->contexts->live||a->contexts->main_only!=main_only||
++    a->contexts->ops!=&a->context_ops||a->contexts->ops->ctx!=a||
++    a->contexts->ops->actual_async!=&l->ops||
++    a->source->context.ctx!=b||a->source->context.actual_async!=&l->ops||
++    a->contexts->failed||!a->contexts->async_selected||
+     a->contexts->loader_worker||a->contexts->pending||
+     a->contexts->current.kind!=MARVEL_NY_NATIVE_MAIN_MENU||a->contexts->current.actual_context!=m->context||
+     !m->registry||m->registry!=&r->registry||m->globals!=a->globals||!m->flow||
+     m->flow!=a->source->actual_main_flow||m->flow->contexts!=a->contexts||
+     !m->flow->boot_main_handed_off||m->flow->boot_main_owner!=m||!m->faded||
+     !marvel_product_main_boot_ready((void*)m,m->context,m))return false;
++ /* NativeContextOwner stores the actual AppOwner delegate, not the
++  * PostbootRootBinding directly. The latter is the application source
++  * ContextOps delegate. Verify both distinct actual ownership edges.
++  * Explicit full-root proof remains separate from Main-only capability. */
++ if(main_only){
++    if(a->story||a->story_ops||a->story_buffers||a->frontend||a->stage||a->stage_frame||
++       a->contexts->story||a->globals->data->story)return false;
++ }else{
++    const MarvelNYStoryStartup*story=a->story;
++    if(!story||!a->story_ops||!a->story_buffers||!a->frontend||!a->stage||!a->stage_frame||
++       a->contexts->story!=story||a->globals->data->story!=story||
++       story->phase!=MARVEL_NY_STORY_READY||story->native_stage||story->ticket||story->context||
++       !a->source->context.fade_original_music||!a->source->context.switch_active||
++       !a->source->context.owns_frontend_switch||!a->contexts->ops->reached_entry||
++       !a->source->enter_actual_frontend||!a->source->tick_actual_frontend||
++       !a->source->tick_actual_illustration_prefix||a->globals->data->current_stage)return false;
++ }
+  const MarvelStage01NativeBootContextInfo*c=m->registry->current;
+  MarvelProductPostbootRegistrySnapshot s={0};
+  if(!c||c!=m->registry->records+MARVEL_BOOT_MAIN||!c->registered||!c->loaded||
+@@ -51,11 +71,19 @@
+   * join admission must independently require !s.source.exiting. */
+  *out=s;return true;
+ }
++bool marvel_product_retained_main_input_read_current(
++ const MarvelProductPostbootRootBinding*b,const MarvelProductNativeOuterFrame*f,
++ const MarvelProductMainBootOwner*m,MarvelProductPostbootRegistrySnapshot*out)
++{return read_initial_main(b,f,m,out,true);}
++bool marvel_product_retained_main_input_read_full_current(
++ const MarvelProductPostbootRootBinding*b,const MarvelProductNativeOuterFrame*f,
++ const MarvelProductMainBootOwner*m,MarvelProductPostbootRegistrySnapshot*out)
++{return read_initial_main(b,f,m,out,false);}
+ static bool phase(const MarvelProductPostbootRootBinding*b,const MarvelProductNativeOuterFrame*f,
+- const MarvelProductMainBootOwner*m,MarvelRetainedMainInputPhase k,uint64_t visit,float dt){
++ const MarvelProductMainBootOwner*m,MarvelRetainedMainInputPhase k,uint64_t visit,float dt,bool main_only){
+  MarvelProductPostbootRegistrySnapshot s={0};
+  if(!visit||!isfinite(dt)||dt!=0.01666666753590107f||
+-    !marvel_product_retained_main_input_read_current(b,f,m,&s))return false;
++    !read_initial_main(b,f,m,&s,main_only))return false;
+  const MarvelStage01NativeBootRegistry*r=m->registry;
+  const MarvelProductPostbootLoader*l=&b->loader;
+  const MarvelStage01ProductApplicationOwner*a=b->app;
+@@ -76,12 +104,26 @@
+ bool marvel_product_retained_main_input_owns_context_tick(
+  const MarvelProductPostbootRootBinding*b,const MarvelProductNativeOuterFrame*f,
+  const MarvelProductMainBootOwner*m,uint64_t visit,float dt)
+-{return phase(b,f,m,MARVEL_RETAINED_MAIN_INPUT_CONTEXT,visit,dt);}
++{return phase(b,f,m,MARVEL_RETAINED_MAIN_INPUT_CONTEXT,visit,dt,true);}
+ bool marvel_product_retained_main_input_owns_popup_tick(
+  const MarvelProductPostbootRootBinding*b,const MarvelProductNativeOuterFrame*f,
+  const MarvelProductMainBootOwner*m,uint64_t visit,float dt)
+-{return phase(b,f,m,MARVEL_RETAINED_MAIN_INPUT_POPUP,visit,dt);}
++{return phase(b,f,m,MARVEL_RETAINED_MAIN_INPUT_POPUP,visit,dt,true);}
+ bool marvel_product_retained_main_input_owns_player_tick(
+  const MarvelProductPostbootRootBinding*b,const MarvelProductNativeOuterFrame*f,
+  const MarvelProductMainBootOwner*m,uint64_t outer,uint64_t visit,float dt)
+-{return f&&outer==f->outer&&phase(b,f,m,MARVEL_RETAINED_MAIN_INPUT_PLAYER,visit,dt);}
++{return f&&outer==f->outer&&phase(b,f,m,MARVEL_RETAINED_MAIN_INPUT_PLAYER,visit,dt,true);}
++/* Future full root initial retained Main only. No arbitrary destination,
++ * source request, pending continuation or accepted user action proof. */
++bool marvel_product_retained_main_input_owns_full_context_tick(
++ const MarvelProductPostbootRootBinding*b,const MarvelProductNativeOuterFrame*f,
++ const MarvelProductMainBootOwner*m,uint64_t visit,float dt)
++{return phase(b,f,m,MARVEL_RETAINED_MAIN_INPUT_CONTEXT,visit,dt,false);}
++bool marvel_product_retained_main_input_owns_full_popup_tick(
++ const MarvelProductPostbootRootBinding*b,const MarvelProductNativeOuterFrame*f,
++ const MarvelProductMainBootOwner*m,uint64_t visit,float dt)
++{return phase(b,f,m,MARVEL_RETAINED_MAIN_INPUT_POPUP,visit,dt,false);}
++bool marvel_product_retained_main_input_owns_full_player_tick(
++ const MarvelProductPostbootRootBinding*b,const MarvelProductNativeOuterFrame*f,
++ const MarvelProductMainBootOwner*m,uint64_t outer,uint64_t visit,float dt)
++{return f&&outer==f->outer&&phase(b,f,m,MARVEL_RETAINED_MAIN_INPUT_PLAYER,visit,dt,false);}

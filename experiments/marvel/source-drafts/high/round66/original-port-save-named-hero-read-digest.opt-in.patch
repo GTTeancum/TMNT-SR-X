@@ -1,0 +1,162 @@
+diff -ruN base/experiments/marvel/marvel_port_save_reopen_projection.c new/experiments/marvel/marvel_port_save_reopen_projection.c
+--- base/experiments/marvel/marvel_port_save_reopen_projection.c	2026-12-26 02:15:43.356290938 -0500
++++ new/experiments/marvel/marvel_port_save_reopen_projection.c	2026-12-26 02:15:43.479360025 -0500
+@@ -3,13 +3,30 @@
+ #include <string.h>
+ static bool same(MarvelPortSaveText a,MarvelPortSaveText b)
+ {return a.size&&a.data&&b.data&&a.size==b.size&&!memcmp(a.data,b.data,a.size);}
++bool marvel_port_save_reopen_hero_map(const MarvelPortSaveReopenKeys*k,const MarvelPortSaveLogical*q,uint8_t out[MARVEL_PORT_SAVE_HEROES])
++{
++ uint8_t map[MARVEL_PORT_SAVE_HEROES];unsigned seen=0;
++ if(!k||!q||!out||q->hero_count!=MARVEL_PORT_SAVE_HEROES)return false;
++ for(unsigned i=0;i<MARVEL_PORT_SAVE_HEROES;++i){
++    unsigned match=MARVEL_PORT_SAVE_HEROES;
++    for(unsigned j=0;j<MARVEL_PORT_SAVE_HEROES;++j)
++       if(same(q->heroes[i].name,k->heroes[j])){
++          if(match!=MARVEL_PORT_SAVE_HEROES)return false;
++          match=j;
++       }
++    if(match==MARVEL_PORT_SAVE_HEROES||(seen&(1u<<match)))return false;
++    seen|=1u<<match;map[i]=(uint8_t)match;
++ }
++ if(seen!=(1u<<MARVEL_PORT_SAVE_HEROES)-1u)return false;
++ memcpy(out,map,sizeof map);return true;
++}
+ bool marvel_port_save_reopen_projection(const uint8_t*record,size_t size,const MarvelPortSaveReopenKeys*keys,MarvelPortSaveLogical*out)
+ {
+  MarvelPortSaveLogical q={0};
+  if(!keys||!out||!marvel_port_save_decode(record,size,&q)||q.accepted_eula||q.player_index||q.save_slot||
+     q.source_version!=7||q.stats_version!=1||q.profile_version!=1||q.stage_index!=255||q.last_story.size||
+     q.story_count||q.cube_count||q.vault_count||q.corps_count)return false;
+- /* The owned port writer emits these exact retained canonical names/order.
++ /* The owned port writer emits these exact retained canonical names; hero order is not source identity.
+     Original #432 resolves Hero names and base #13324 uses known keys. Do
+     not silently drop a foreign/missing key, map by untrusted ordinal, or
+     treat invalid data as the missing source path. */
+@@ -20,6 +37,7 @@
+     if(!same(keys->stats[i],s->key)||keys->stat_type[i]!=s->type||s->increment)return false;
+     if(s->type==1){float value;memcpy(&value,&s->value,sizeof value);if(!isfinite(value))return false;}
+  }
+- for(unsigned i=0;i<MARVEL_PORT_SAVE_HEROES;++i)if(!same(keys->heroes[i],q.heroes[i].name))return false;
++ uint8_t source_indices[MARVEL_PORT_SAVE_HEROES];
++ if(!marvel_port_save_reopen_hero_map(keys,&q,source_indices))return false;
+  *out=q;return true; /* no publication of Loaded or EULA, no source mutation */
+ }
+diff -ruN base/experiments/marvel/marvel_port_save_reopen_projection.h new/experiments/marvel/marvel_port_save_reopen_projection.h
+--- base/experiments/marvel/marvel_port_save_reopen_projection.h	2026-12-26 02:15:43.338088908 -0500
++++ new/experiments/marvel/marvel_port_save_reopen_projection.h	2026-12-26 02:16:06.253648022 -0500
+@@ -12,5 +12,9 @@
+  uint8_t stat_type[MARVEL_PORT_SAVE_STATS];
+  MarvelPortSaveText heroes[MARVEL_PORT_SAVE_HEROES];
+ } MarvelPortSaveReopenKeys;
++/* Original #1105 String.Equals(...,InvariantCultureIgnoreCase) source lookup.
++ * Our owned-port subset requires the exact canonical source spelling. The
++ * complete owned snapshot must be a bijection, without reordering it. */
++bool marvel_port_save_reopen_hero_map(const MarvelPortSaveReopenKeys*,const MarvelPortSaveLogical*,uint8_t[MARVEL_PORT_SAVE_HEROES]);
+ bool marvel_port_save_reopen_projection(const uint8_t*,size_t,const MarvelPortSaveReopenKeys*,MarvelPortSaveLogical*);
+ #endif
+diff -ruN base/experiments/marvel/marvel_product_native_context_main.c new/experiments/marvel/marvel_product_native_context_main.c
+--- base/experiments/marvel/marvel_product_native_context_main.c	2026-12-26 02:15:43.393861324 -0500
++++ new/experiments/marvel/marvel_product_native_context_main.c	2026-12-26 02:15:43.483075949 -0500
+@@ -1,3 +1,4 @@
++#include "marvel_source_sha256.h"
+ /* Actual original Paris source startup, not a synthetic title or Story.
+  * Same production owner instances are preserved; this scope ends before
+  * original StartInit, until all later native source leaves can be bound.
+@@ -81,7 +82,7 @@
+ volatile uint32_t marvel_smoke_record[656];
+ #endif
+ #elif defined(TMNX_MARVEL_NATIVE_PORT_SAVE_REOPEN_SCOPE)
+-volatile uint32_t marvel_smoke_record[648]; /* separate MRP1 source Read proof, not prior SCT1/SPR1 missing path */
++volatile uint32_t marvel_smoke_record[658]; /* separate MRP1 source Read proof, not prior SCT1/SPR1 missing path */
+ #elif defined(TMNX_MARVEL_STAGE_SAVE_PROGRESS_JOIN)
+ volatile uint32_t marvel_smoke_record[624];
+ #else
+@@ -940,7 +941,10 @@
+        for(unsigned k=0;k<4;++k)for(unsigned z=0;z<15;++z)if(h->id==a->reopen_ctor_hero_ids[k][z])ok=false;
+        for(unsigned k=0;k<=i;++k)for(unsigned z=0;z<(k<i?15:j);++z)if(h->id==current_ids[k][z])ok=false;
+        if(i==0){
+-          const MarvelPortSaveHero*v=q->heroes+j;int32_t max=s->settings->ranks[s->settings->count-1].xp_requirement;
++          unsigned lookup=15;
++          for(unsigned z=0;z<15;++z)if(record->hero_source_index[z]==j){if(lookup!=15)ok=false;lookup=z;}
++          if(!ok||lookup>=15){ok=false;break;}
++          const MarvelPortSaveHero*v=q->heroes+lookup;int32_t max=s->settings->ranks[s->settings->count-1].xp_requirement;
+           if(h->complete!=v->complete||h->total_xp!=(v->xp>max?max:v->xp)||h->lock_state!=v->lock_state||h->score)ok=false;
+           if(ok)++derived;
+        }else{
+@@ -990,7 +994,17 @@
+  marvel_smoke_record[644]=a->main_boot.context!=0&&a->main_boot.ticket!=0&&a->boot.manager.loading_state==5&&!a->boot.manager.just_done_loading;
+  marvel_smoke_record[645]=a->port_save.reopen_profile_only&&!a->data.save.save.accepted_eula;
+  marvel_smoke_record[646]=!a->app.handed_off&&!a->data.story&&!a->data.current_stage;
+- marvel_smoke_record[647]=marvel_smoke_record[644]&&marvel_smoke_record[645]&&marvel_smoke_record[646];return marvel_smoke_record[647]==1;
++ marvel_smoke_record[647]=marvel_smoke_record[644]&&marvel_smoke_record[645]&&marvel_smoke_record[646];
++ /* Passive digest/extent of actual retained open bytes only, verified
++    above against every independently completed original Read. */
++ const MarvelProductPortSaveReopenRow*r=&a->port_reopen.rows[0];
++ if(marvel_smoke_record[647]!=1||!r->size||r->size>UINT32_MAX)return false;
++ uint8_t digest[32];marvel_source_sha256(r->record,r->size,digest);
++ if(memcmp(digest,r->storage.digest,32))return false;
++ marvel_smoke_record[648]=(uint32_t)r->size;
++ for(unsigned j=0;j<8;++j)marvel_smoke_record[650+j]=(uint32_t)digest[j*4]|(uint32_t)digest[j*4+1]<<8|
++     (uint32_t)digest[j*4+2]<<16|(uint32_t)digest[j*4+3]<<24;
++ marvel_smoke_record[649]=1;return true;
+ }
+ #endif
+ #ifdef TMNX_MARVEL_STAGE_SAVE_PROGRESS_JOIN
+diff -ruN base/experiments/marvel/marvel_product_port_save_reopen_owner.c new/experiments/marvel/marvel_product_port_save_reopen_owner.c
+--- base/experiments/marvel/marvel_product_port_save_reopen_owner.c	2026-12-26 02:15:43.384976954 -0500
++++ new/experiments/marvel/marvel_product_port_save_reopen_owner.c	2026-12-26 02:15:43.481863722 -0500
+@@ -66,7 +66,8 @@
+  if(!out||!current(o,s)||o->reads!=s->save.player_index||o->reads>=4)return fail(o);
+  MarvelProductPortSaveReopenRow*r=o->rows+o->reads;MarvelPortSaveReopenKeys k={0};
+  if(r->read||r->source||r->size||!keys(o,s,&k)||!marvel_port_save_open_owned(&r->storage,r->record,sizeof r->record,&r->size)||
+-    !marvel_port_save_reopen_projection(r->record,r->size,&k,&r->logical))return fail(o);
++    !marvel_port_save_reopen_projection(r->record,r->size,&k,&r->logical)||
++    !marvel_port_save_reopen_hero_map(&k,&r->logical,r->hero_source_index))return fail(o);
+  /* ShareSavePerAccount: original Load independently opens same file for
+     each actual registered SaveGame object. Require exact bytes stable for
+     this supported same source batch, not a cache standing in for four reads. */
+@@ -183,8 +184,21 @@
+  for(unsigned i=0;i<15;i++){
+     o->hero_visit=i;
+     if(!character_get(o,2))return false;
+-    const MarvelStage01CharacterInfo*c=x->catalog->rows[i];MarvelSourceSaveHero*h=x->heroes+i;
++    const MarvelProductPortSaveReopenRow*r=o->rows+x->player_index;
+     const MarvelPortSaveHero*v=q->heroes+i;int32_t max=0;
++    /* #432 calls #1105 anew for each serialized name in file order.
++       Require the live canonical manager lookup to agree with the
++       earlier independently qualified complete source-name map. */
++    unsigned index=15;
++    for(unsigned j=0;j<x->catalog->count;++j){
++       const MarvelStage01CharacterInfo*row=x->catalog->rows[j];
++       if(row&&row->internal_name.size==v->name.size&&!memcmp(row->internal_name.data,v->name.data,v->name.size)){
++          if(index!=15)return false;
++          index=j;
++       }
++    }
++    if(index>=15||index!=r->hero_source_index[i])return false;
++    const MarvelStage01CharacterInfo*c=x->catalog->rows[index];MarvelSourceSaveHero*h=x->heroes+index;
+     if(!c||h->character!=c->character_info||!h->id||v->name.size!=c->internal_name.size||
+        memcmp(v->name.data,c->internal_name.data,v->name.size)||!rank_max(o,s,&max))return false;
+     h->complete=v->complete;h->total_xp=v->xp>max?max:v->xp;h->lock_state=v->lock_state;
+@@ -257,6 +271,9 @@
+     r->size!=r->storage.size||!marvel_port_save_record_valid(r->record,r->size))return false;
+  /* Retained exact original native open receipt. No later filesystem read
+     or inference of existing source completion from Loaded alone. */
++ MarvelPortSaveReopenKeys k={0};uint8_t source_indices[MARVEL_PORT_SAVE_HEROES];
++ if(!keys(o,s,&k)||!marvel_port_save_reopen_hero_map(&k,&r->logical,source_indices)||
++    memcmp(source_indices,r->hero_source_index,sizeof source_indices))return false;
+  marvel_source_sha256(r->record,r->size,digest);
+  return !memcmp(digest,r->storage.digest,32)&&r->logical.story_count==0&&r->logical.cube_count==0&&
+     !r->logical.accepted_eula&&r->result==marvel_original_owned_save_read_player_match(r->logical.player_index,s->save.player_index);
+diff -ruN base/experiments/marvel/marvel_product_port_save_reopen_owner.h new/experiments/marvel/marvel_product_port_save_reopen_owner.h
+--- base/experiments/marvel/marvel_product_port_save_reopen_owner.h	2026-12-26 02:15:43.368035575 -0500
++++ new/experiments/marvel/marvel_product_port_save_reopen_owner.h	2026-12-26 02:15:43.480632504 -0500
+@@ -9,6 +9,7 @@
+  uint8_t record[MARVEL_PORT_SAVE_CAP];
+  size_t size;
+  MarvelPortSaveLogical logical;
++ uint8_t hero_source_index[MARVEL_PORT_SAVE_HEROES];
+  const MarvelSourceSaveOwner *source;
+  uint64_t source_save;
+  unsigned reset_visits;
