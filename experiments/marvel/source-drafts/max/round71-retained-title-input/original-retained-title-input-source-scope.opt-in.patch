@@ -1,0 +1,159 @@
+--- a/experiments/marvel/marvel_product_native_title_input.h
++++ b/experiments/marvel/marvel_product_native_title_input.h
+@@ -6,6 +6,13 @@
+  * legal acceptance or selected HeroInfo. The real request from removing
+  * the initial source player remains pending for genuine SaveSystem work. */
+ struct MarvelProductNativeTitleInput;
++struct MarvelProductPostbootRootBinding;
++/* Actual original source input phases, not a retained flag or synthetic edge. */
++typedef enum MarvelRetainedTitleInputPhase {
++ MARVEL_RETAINED_TITLE_MAIN_TICK=1,
++ MARVEL_RETAINED_TITLE_POPUP_TICK,
++ MARVEL_RETAINED_TITLE_PLAYER_TICK
++} MarvelRetainedTitleInputPhase;
+ typedef struct MarvelProductNativeTitleInputOps {
+  void *ctx;
+  bool (*owns_actual_player_manager_tick)(void*,uint64_t visit,float dt);
+@@ -17,6 +24,9 @@
+   * source MessageSystem repeat visits and real port-native Save rewrite.
+   * No first-title change if unbound; fail closed before removing old row. */
+  bool (*owns_actual_repeat_title_route)(void*,const struct MarvelProductNativeTitleInput*);
++ /* Independent same-root source scan authority for posthandoff only;
++  * must authenticate exact actual phase and current fixed input scan. */
++ bool (*owns_retained_source_input)(void*,const struct MarvelProductNativeTitleInput*,const struct MarvelProductPostbootRootBinding*,MarvelRetainedTitleInputPhase,uint64_t,float,uint64_t);
+ 
+ } MarvelProductNativeTitleInputOps;
+ struct MarvelProductEulaPopupOwner;
+@@ -30,6 +40,7 @@
+  MarvelProductNativeMainServices *main;
+  MarvelNativeInitialPlayer *starter;
+  MarvelProductOriginalTypeRegistry *types;
++ const struct MarvelProductPostbootRootBinding *postboot;
+  struct MarvelProductEulaPopupOwner *eula_popup;
+  MarvelProductRetiredTitleController *retired;
+  MarvelSourceControllerOwner controller;
+@@ -47,6 +58,9 @@
+  bool prepared,preparing_join,join_prepared,joining,joined,frame_live,ticking,failed,removing_physical;
+ } MarvelProductNativeTitleInput;
+ bool marvel_product_native_title_input_prepare(MarvelProductNativeTitleInput*,const MarvelProductNativeTitleInputOps*,MarvelProductNativeMainServices*,MarvelNativeInitialPlayer*,MarvelProductOriginalTypeRegistry*);
++/* Bind actual already registered postboot root, before real handoff.
++ * No physical join, modal result, Save mutation or input is generated. */
++bool marvel_product_native_title_input_bind_postboot(MarvelProductNativeTitleInput*,const struct MarvelProductPostbootRootBinding*);
+ /* Exact current actual raw title occurrence, no synthesized edge. */
+ bool marvel_product_native_title_input_prepare_join(void*,const MarvelFrontendTitlePress*,unsigned*,uint64_t*,uint64_t*);
+ bool marvel_product_native_title_input_owns_join(void*,uint64_t,unsigned,uint64_t,uint64_t);
+--- a/experiments/marvel/marvel_product_native_title_input.c
++++ b/experiments/marvel/marvel_product_native_title_input.c
+@@ -1,6 +1,7 @@
+ #include "marvel_product_native_title_input.h"
+ #include "marvel_stage01_native_title_join.h"
+ #include "marvel_product_eula_popup_owner.h"
++#include "marvel_product_postboot_root_binding.h"
+ #include <string.h>
+ #include <math.h>
+ #include <stdlib.h>
+@@ -12,10 +13,29 @@
+  return n&&n->prepared&&!n->failed&&n->source&&n->main&&n->main->prepared&&!n->main->failed&&n->starter&&n->starter->prepared&&n->types&&n->types->prepared&&n->main->overlays&&n->main->overlays->prepared&&!n->main->overlays->failed&&
+  n->main->router&&n->main->router->prepared&&n->main->router->main==n->main->main&&globals(n)&&globals(n)->constructed&&!globals(n)->failed&&n->starter->core->globals==globals(n)&&n->types->globals==globals(n)&&data(n)&&flow(n)&&!flow(n)->failed&&flow(n)->players==&data(n)->players;
+ }
++static bool postboot_current(const MarvelProductNativeTitleInput*n,uint64_t id){
++ const MarvelProductPostbootRootBinding*b=n->postboot;
++ const MarvelStage01ProductApplicationOwner*a=n->main->router->app;
++ MarvelProductPostbootRegistrySnapshot x={0};
++ return b&&b->prepared&&b->bound&&!b->failed&&b->app==a&&b->main==n->main->main&&
++    a->postboot_bound&&a->handed_off&&a->boot->handed_off&&a->source->postboot_ctx==b&&
++    b->registry.app==a&&b->registry.loader==&b->loader&&b->loader.app==a&&
++    b->loader.main_thread==SDL_ThreadID()&&a->contexts&&!a->contexts->pending&&!a->contexts->loader_worker&&
++    marvel_product_postboot_registry_read(&b->registry,&x)&&x.loaded&&x.kind==MARVEL_NY_NATIVE_MAIN_MENU&&
++    x.source.handed_off&&x.source.postboot_bound&&x.source.kind==MARVEL_BOOT_MAIN&&
++    x.source.loading_state==5&&!x.source.loading&&!x.source.worker&&!x.source.worker_alive&&!x.source.just_done&&
++    x.source.context==id&&x.source.ticket==n->main->main->ticket&&x.source.actual_source_object==n->main->main;
++}
++static bool retained_phase(const MarvelProductNativeTitleInput*n,MarvelRetainedTitleInputPhase phase,uint64_t v,float dt,uint64_t scan){
++ if(!n->main->router->app->handed_off)return true;
++ return scan&&postboot_current(n,n->main->main->context)&&n->source->owns_retained_source_input&&
++    n->source->owns_retained_source_input(n->source->ctx,n,n->postboot,phase,v,dt,scan);
++}
+ static bool current(const MarvelProductNativeTitleInput*n,uint64_t id){
+  if(!live(n)||!id||n->main->main->context!=id||!n->main->main->entered||flow(n)->current.actual_context!=id||
+  !n->main->main->registry||!n->main->main->registry->current||n->main->main->registry->current->actual_source_object!=n->main->main)return false;
+- return marvel_stage01_native_boot_registry_owns_registered(n->main->main->registry,MARVEL_BOOT_MAIN,id,n->main->main->ticket);
++ return marvel_stage01_native_boot_registry_owns_registered(n->main->main->registry,MARVEL_BOOT_MAIN,id,n->main->main->ticket)&&
++    (!n->main->router->app->handed_off||postboot_current(n,id));
+ }
+ static bool fixed(const MarvelProductNativeTitleInput*n,uint64_t v,float dt){
+  return current(n,n->main->main->context)&&v&&marvel_product_native_outer_owns_fixed(n->main->router->outer,v,dt);
+@@ -28,7 +48,8 @@
+  flow(n)->main_state!=MARVEL_MAIN_TITLE||flow(n)->visit!=r->visit||n->main->last_tick!=r->visit||n->main->main->menu.disable_input||!r->pressed||!r->attachment_generation||r->native_seat>=4||r->input_type!=(int32_t)r->native_seat)return false;
+  TmnxOriginalPadSample p[4];MarvelFrontendTitlePress actual={0};
+  for(unsigned i=0;i<4;i++)if(!tmnxOriginalPadRead(i,p+i)||p[i].scan_epoch!=n->main->raw_scan)return false;
+- return marvel_source_title_press_from_scan(p,r->visit,&actual)&&press_same(r,&actual);
++ return marvel_source_title_press_from_scan(p,r->visit,&actual)&&press_same(r,&actual)&&
++    retained_phase(n,MARVEL_RETAINED_TITLE_MAIN_TICK,r->visit,n->main->router->outer->fixed_dt,n->main->raw_scan);
+ }
+ static bool reserve(MarvelProductNativeTitleInput*n,unsigned count,uint64_t*out){
+  MarvelProductGlobalServices*g=globals(n);if(!out||!marvel_product_global_services_identity_begin(g))return false;
+@@ -40,10 +61,19 @@
+ static bool custom(void*u,uint64_t id,const MarvelSourceMenuAction*a,size_t*out){MarvelProductNativeTitleInput*n=u;return live(n)&&marvel_source_input_menu_custom_count(&data(n)->input,id,a,out);}
+ static bool over(void*u,uint64_t id,const MarvelSourceMenuAction*a,bool*out){MarvelProductNativeTitleInput*n=u;return live(n)&&marvel_source_input_menu_override_present(&data(n)->input,id,a,out);}
+ static bool priority(void*u,uint64_t id,const MarvelSourceMenuAction*a,bool*out){MarvelProductNativeTitleInput*n=u;return live(n)&&marvel_source_input_menu_priority_absent(&data(n)->input,id,a,out);}
++static bool actual_frame_scan(const MarvelProductNativeTitleInput*,uint64_t*);
++static bool retained_context_frame(const MarvelProductNativeTitleInput*,uint64_t,float);
++static bool retained_player_frame(const MarvelProductNativeTitleInput*n,uint64_t v,float dt){
++ if(!n->main->router->app->handed_off)return true;
++ uint64_t scan=0;return actual_frame_scan(n,&scan)&&retained_phase(n,MARVEL_RETAINED_TITLE_PLAYER_TICK,v,dt,scan);
++}
+ static bool frame(void*u,uint64_t id,uint64_t v){
+  MarvelProductNativeTitleInput*n=u;
+  return live(n)&&n->joined&&n->frame_live&&id==n->context&&v==n->source_frame&&current(n,id)&&
+- (n->ticking?n->source->owns_actual_player_manager_tick(n->source->ctx,v,n->tick_dt):fixed(n,v,n->main->router->outer->fixed_dt));
++ (n->ticking?n->source->owns_actual_player_manager_tick(n->source->ctx,v,n->tick_dt):fixed(n,v,n->main->router->outer->fixed_dt))&&
++ (!n->main->router->app->handed_off||
++  (n->ticking?retained_player_frame(n,v,n->tick_dt):
++    retained_context_frame(n,v,n->main->router->outer->fixed_dt)));
+ }
+ static bool sets(void*u,uint64_t id,const MarvelSourceMenuCatalog*m,const MarvelCookedPlayerInputCatalog*p){MarvelProductNativeTitleInput*n=u;return live(n)&&marvel_source_input_owns_sets(&data(n)->input,id,m,p);}
+ static bool game_frame(void*u,uint64_t id,uint64_t c,uint64_t v){MarvelProductNativeTitleInput*n=u;return id==n->controller.id&&frame(n,c,v);}
+@@ -67,6 +97,27 @@
+  *n=(MarvelProductNativeTitleInput){.source=o,.main=m,.starter=i,.types=t,.prepared=true};
+  return true;
+ }
++bool marvel_product_native_title_input_bind_postboot(MarvelProductNativeTitleInput*n,const MarvelProductPostbootRootBinding*b){
++ if(!live(n)||!b||n->postboot||!n->source->owns_retained_source_input||!b->prepared||!b->bound||b->failed||
++    b->app!=n->main->router->app||b->main!=n->main->main||b->app->handed_off||b->app->boot->handed_off||
++    !b->app->postboot_bound||b->app->source->postboot_ctx!=b||b->registry.app!=b->app||b->loader.app!=b->app||
++    b->loader.main_thread!=SDL_ThreadID()||n->main->router->outer->outer_live||n->main->router->outer->fixed_live||
++    !current(n,n->main->main->context)||n->joining||n->preparing_join||n->frame_live)return false;
++ n->postboot=b;return true;
++}
++static bool actual_frame_scan(const MarvelProductNativeTitleInput*n,uint64_t*out){
++ TmnxOriginalPadSample p={0};
++ if(!out||!n->joined||!tmnxOriginalPadRead(n->controller.native_seat,&p)||!p.attached||
++    p.attachment_generation!=n->controller.attachment_generation||!p.scan_epoch)return false;
++ *out=p.scan_epoch;return true;
++}
++static bool retained_context_frame(const MarvelProductNativeTitleInput*n,uint64_t v,float dt){
++ if(!n->main->router->app->handed_off)return true;
++ uint64_t scan=0;
++ return actual_frame_scan(n,&scan)&&
++    (retained_phase(n,MARVEL_RETAINED_TITLE_MAIN_TICK,v,dt,scan)||
++     retained_phase(n,MARVEL_RETAINED_TITLE_POPUP_TICK,v,dt,scan));
++}
+ static bool remove_physical(MarvelProductNativeTitleInput*n){
+  MarvelStage01ProductGlobalData*d=data(n);MarvelSourcePlayerManager*m=&d->players;MarvelSourcePlayer*p=n->player;MarvelSourceSaveGame*s=&d->save.save;
+  if(!n->joined||!n->preparing_join||n->removing_physical||n->ticking||!n->source->owns_actual_repeat_title_route||
+@@ -212,12 +263,13 @@
+  n->wait_ready=true;n->wait_ready_visit=flow(n)->visit;n->wait_ready_save=s;n->wait_ready_eula=*eula;return true;
+ }
+ bool marvel_product_native_title_input_begin_context(MarvelProductNativeTitleInput*n,uint64_t v,float dt){
+- if(!marvel_product_native_title_input_owns_player(n,&data(n)->players,n->player)||!fixed(n,v,dt)||n->frame_live||v<=n->source_frame)return false;
++ if(!marvel_product_native_title_input_owns_player(n,&data(n)->players,n->player)||!fixed(n,v,dt)||n->frame_live||v<=n->source_frame||!retained_context_frame(n,v,dt))return false;
+  n->source_frame=v;n->frame_live=true;if(!marvel_source_controller_begin(&n->controller,n->context,v))return fail(n);return true;
+ }
+ bool marvel_product_native_title_input_player_tick(MarvelProductNativeTitleInput*n,uint64_t v,float dt){
+  if(!n||!n->active_set||strcmp(n->active_set,"Menu")||!marvel_product_native_title_input_owns_player(n,&data(n)->players,n->player)||!isfinite(dt)||dt<0||n->ticking||v<=n->source_tick||
+  !n->source->owns_actual_player_manager_tick(n->source->ctx,v,dt))return false;
++ if(!retained_player_frame(n,v,dt))return false;
+  n->ticking=true;n->tick_dt=dt;n->source_tick=v;
+  if(!n->frame_live){n->source_frame=v;n->frame_live=true;if(!marvel_source_controller_begin(&n->controller,n->context,v))return fail(n);}
+  if(n->source_frame!=v||!data(n)->players.source_player_lock||SDL_LockMutex(data(n)->players.source_player_lock))return fail(n);
