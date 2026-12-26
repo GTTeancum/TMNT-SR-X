@@ -1,0 +1,372 @@
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.h
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.h
+@@ -8,6 +8,7 @@
+ #include "marvel_stage01_native_logo_content.h"
+ #include "marvel_stage01_opening_video_proof_owner.h"
+ #include "marvel_product_postboot_registry.h"
++#include "marvel_postboot_menu_cache_identity.h"
+ /* Concrete original native disc/cache owner. Root supplies only actual
+  * reached source ContextManager selection and event/renderer boundaries;
+  * no callback may substitute a synthetic ContextInfo or resource lease. */
+@@ -52,26 +53,39 @@
+  uint64_t worker,ticket;
+  MarvelProductFrontendDiscFile *files;
+  size_t count,capacity;
+- bool allocated,attached,retired;
++ bool allocated,attached,retired,disposed;
+ } MarvelProductFrontendDiscContext;
+ /* Distinct actual postboot ContextInfo.ContentManager native caches; the
+  * original three boot slots are never repurposed. The menu source data
+  * lease remains owned by the actual selected global/local cache. */
+ typedef struct MarvelProductPostbootMenuRead {
+  MarvelProductContentContext owner;
+- MarvelCookedBytes source;
++ MarvelCookedBytes source,backing;
+  const MarvelFrontendMenu *typed;
++ const MarvelNativeMenuControl *setter;
+  uint64_t identity;
+  char key[192];
++ bool owns_fresh_bytes;
+ } MarvelProductPostbootMenuRead;
+ typedef struct MarvelProductPostbootDiscContext {
+  MarvelProductFrontendDiscContext cache;
+- MarvelProductPostbootMenuRead menus[2];
++ MarvelProductPostbootMenuRead menus[MARVEL_POSTBOOT_MENU_OBJECTS];
++ MarvelPostbootMenuCacheIndex menu_index;
+  size_t menu_count;
+- const MarvelNativeMenuControl *control;
++ const MarvelNativeMenuControl *control,*parent_control,*forced_setter;
++ uint64_t forced_identity;
+  char pending[192],raw_pending[192];
+ } MarvelProductPostbootDiscContext;
+ typedef bool (*MarvelProductPostbootMenuVisit)(void*,const MarvelProductPostbootInfo*,MarvelCookedBytes);
++typedef bool (*MarvelProductPostbootDetachedProof)(void*,const MarvelProductPostbootInfo*,uint64_t);
++typedef bool (*MarvelProductPostbootRetireLocalNative)(void*,const MarvelProductPostbootInfo*,uint64_t);
++typedef struct MarvelProductPostbootRetirement {
++ const MarvelProductPostbootInfo *info;
++ void *ctx;
++ MarvelProductPostbootDetachedProof owns_detached;
++ uint64_t completed_frame;
++ bool live;
++} MarvelProductPostbootRetirement;
+ typedef struct MarvelProductFontReadOccurrence {
+  char key[192];
+  uint8_t sha[32];
+@@ -172,6 +186,7 @@
+  MarvelProductPostbootMenuVisit owns_postboot_menu_visit;
+  MarvelProductPostbootDiscContext postboot_contexts[4];
+  size_t postboot_contexts_used;
++ MarvelProductPostbootRetirement postboot_retirement;
+  bool prepared,global_active,failed;
+ };
+ /* Resource prequalification only. Reads approved exact Product100 MANB
+@@ -203,12 +218,24 @@
+ bool marvel_product_frontend_disc_create_postboot_content(void*,const MarvelProductPostbootInfo*,uint64_t*,const void**);
+ bool marvel_product_frontend_disc_owns_postboot_content(void*,const MarvelProductPostbootInfo*);
+ bool marvel_product_frontend_disc_read_postboot_menu(MarvelProductFrontendDiscProvider*,const MarvelProductPostbootInfo*,const char*,uint64_t*,MarvelCookedBytes*);
++/* Source #14406 explicit forceGlobal=false, forceReload=true. Old
++ * dictionary row removed without Uninit/Dispose; each actual submenu
++ * retains its independent new GameMenu data/control identity. */
++bool marvel_product_frontend_disc_read_postboot_menu_forced(MarvelProductFrontendDiscProvider*,const MarvelProductPostbootInfo*,const char*,const MarvelNativeMenuControl*,uint64_t*,MarvelCookedBytes*);
++bool marvel_product_frontend_disc_end_postboot_forced_menu(MarvelProductFrontendDiscProvider*,const MarvelProductPostbootInfo*,uint64_t,const MarvelNativeMenuControl*);
+ bool marvel_product_frontend_disc_bind_postboot_typed(MarvelProductFrontendDiscProvider*,const MarvelProductPostbootInfo*,uint64_t,const MarvelFrontendMenu*);
+ bool marvel_product_frontend_disc_owns_postboot_menu(MarvelProductFrontendDiscProvider*,const MarvelProductPostbootInfo*,uint64_t,const MarvelFrontendMenu*);
+ bool marvel_product_frontend_disc_begin_postboot_control(MarvelProductFrontendDiscProvider*,const MarvelProductPostbootInfo*,uint64_t,const MarvelNativeMenuControl*);
+ bool marvel_product_frontend_disc_end_postboot_control(MarvelProductFrontendDiscProvider*,const MarvelNativeMenuControl*);
+ bool marvel_product_frontend_disc_owns_postboot_global_load(MarvelProductFrontendDiscProvider*,uint64_t,MarvelCookedBytes);
+ bool marvel_product_frontend_disc_load_postboot_texture(MarvelProductFrontendDiscProvider*,MarvelProductMenuTextureContent*,MarvelProductMenuTextureContent*,MarvelCookedBytes,const MarvelNativeControllerTexture**);
++/* Actual source phase5 local Content.Unload after old subtype virtual
++ * Uninit/Dispose, ContextInfo.Context=null, source native consumers
++ * independently detached. Phase6 verifies same empty manager and actual
++ * ContentManager.Dispose (which invokes the second empty Unload). */
++bool marvel_product_frontend_disc_retire_postboot_content(MarvelProductFrontendDiscProvider*,const MarvelProductPostbootInfo*,uint64_t,void*,MarvelProductPostbootDetachedProof,MarvelProductPostbootRetireLocalNative);
++bool marvel_product_frontend_disc_postboot_retirement_current(MarvelProductFrontendDiscProvider*,const MarvelProductContentContext*);
++bool marvel_product_frontend_disc_dispose_postboot_content(MarvelProductFrontendDiscProvider*,const MarvelProductPostbootInfo*);
+ bool marvel_product_frontend_disc_read_context(void*,MarvelProductContentContext*);
+ bool marvel_product_frontend_disc_lock(void*);
+ bool marvel_product_frontend_disc_unlock(void*);
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.c
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.c
+@@ -131,7 +131,7 @@
+    !source_id(p,&manager)||!marvel_product_frontend_disc_lock(p))return false;
+  bool ok=false;
+  for(size_t j=0;j<p->contexts_used;j++)if(p->contexts[j].allocated&&!p->contexts[j].retired)goto done;
+- for(size_t j=0;j<p->postboot_contexts_used;j++)if(!p->postboot_contexts[j].cache.retired)goto done;
++ for(size_t j=0;j<p->postboot_contexts_used;j++)if(!p->postboot_contexts[j].cache.retired||!p->postboot_contexts[j].cache.disposed)goto done;
+  MarvelProductPostbootDiscContext*z=p->postboot_contexts+p->postboot_contexts_used;
+  MarvelProductFrontendDiscContext*r=&z->cache;
+  if(r->allocated||r->source.manager||postboot_cache(p,i))goto done;
+@@ -450,14 +450,18 @@
+ static MarvelProductFrontendDiscFile*file(MarvelProductFrontendDiscContext*c,const char*n){
+  for(size_t i=0;i<c->count;i++)if(!strcmp(n,c->files[i].key))return c->files+i;return NULL;
+ }
+-static bool local_read(MarvelProductFrontendDiscContext*c,const char*n,MarvelCookedBytes*out){
+- MarvelProductFrontendDiscFile*f=file(c,n);if(f){*out=f->decoded;return true;}
+- if(c->count>=c->capacity)return false;
++static bool fresh_read(const char*n,MarvelCookedBytes*out){
+  size_t cap=512u*1024u;uint8_t*b=malloc(cap);if(!b)return false;
+  char path[512];uint8_t window[4096];MarvelCookedBytes v={0};
+  MarvelXboxOwnedFiles native={.compressed_limit=cap};MarvelCookedFileOps ops=marvel_xbox_owned_file_ops(&native);
+  if(marvel_cooked_open_typed(key(n),&ops,path,sizeof path,b,cap,window,sizeof window,&v)!=MARVEL_COOKED_CONTENT_OK||!v.size||v.data!=b){free(b);return false;}
+  uint8_t*q=realloc(b,v.size);if(q)v.data=q;
++ *out=v;return true;
++}
++static bool local_read(MarvelProductFrontendDiscContext*c,const char*n,MarvelCookedBytes*out){
++ MarvelProductFrontendDiscFile*f=file(c,n);if(f){*out=f->decoded;return true;}
++ if(c->count>=c->capacity)return false;
++ MarvelCookedBytes v={0};if(!fresh_read(n,&v))return false;
+  f=c->files+c->count++;memcpy(f->key,n,strlen(n)+1);f->decoded=v;*out=v;return true;
+ }
+ static bool owns_anim(void*u,const MarvelProductAnimatorSource*s){
+@@ -527,40 +531,103 @@
+  return NULL;
+ }
+ static bool postboot_menu_live(MarvelProductFrontendDiscProvider*p,MarvelProductPostbootDiscContext*z,const MarvelProductPostbootMenuRead*m){
+- if(!m||!m->identity||!m->source.data||!m->source.size||!postboot_record_live(p,&z->cache))return false;
+- if(m->owner.global)return same(m->owner,global_context(p))&&marvel_stage01_product_global_content_owns(p->process->content,key(m->key),m->source,p->generation);
++ if(!m||!m->identity||!m->source.data||!m->source.size||!m->backing.data||!m->backing.size||
++   z->menu_count!=z->menu_index.count||!postboot_record_live(p,&z->cache)||m<z->menus||m>=z->menus+z->menu_count)return false;
++ const MarvelPostbootMenuCacheIdentity*q=z->menu_index.rows+(m-z->menus);
++ if(q->manager!=m->owner.manager||q->object!=m->identity||q->source_setter!=(m->setter?m->setter->id:0)||strcmp(q->key,m->key))return false;
++ if(m->owns_fresh_bytes){if(m->source.data==m->backing.data||m->source.size!=m->backing.size||memcmp(m->source.data,m->backing.data,m->source.size))return false;}
++ else if(!span(m->source,m->backing))return false;
++ if(m->owner.global)return same(m->owner,global_context(p))&&marvel_stage01_product_global_content_owns(p->process->content,key(m->key),m->backing,p->generation);
+  MarvelProductFrontendDiscFile*f=file(&z->cache,m->key);
+- return same(m->owner,z->cache.source)&&f&&span(f->decoded,m->source);
++ return same(m->owner,z->cache.source)&&f&&span(f->decoded,m->backing);
+ }
+-bool marvel_product_frontend_disc_read_postboot_menu(MarvelProductFrontendDiscProvider*p,const MarvelProductPostbootInfo*i,const char*k,uint64_t*out,MarvelCookedBytes*b){
++static bool postboot_forced_setter(MarvelProductPostbootDiscContext*z,const MarvelNativeMenuControl*c,const char*n){
++ if(!z||!c||!c->live||!c->id||!c->menu||!c->typed||c->ordinal>=c->typed->count||c->source!=c->typed->nodes+c->ordinal||
++    !marvel_cooked_string_equals(c->source->base.reader_name,"ParisSerializer.SubMenuControlReadWriter")||
++    strcmp(n,"Menu/Project/CharacterSelectPanel")||z->cache.postboot_record->kind!=MARVEL_NY_NATIVE_CHARACTER_SELECT)return false;
++ const MarvelFrontendField*f=marvel_cooked_frontend_field(c->typed,c->ordinal,"MenuPath");char path[192];
++ if(!f||f->kind!=MARVEL_FRONTEND_STRING||!normalize(f->value.text,path)||strcmp(path,n))return false;
++ if(c->ordinal!=3&&c->ordinal!=7&&c->ordinal!=11&&c->ordinal!=15)return false;
++ size_t prior=0;for(size_t j=0;j<z->menu_count;j++)if(z->menus[j].setter)prior++;
++ if(prior!=(c->ordinal-3)/4)return false;
++ for(size_t j=0;j<z->menu_count;j++)if(z->menus[j].typed==c->typed&&!strcmp(z->menus[j].key,"Menu/Project/CharacterSelect"))return true;
++ return false;
++}
++static bool read_postboot_menu(MarvelProductFrontendDiscProvider*p,const MarvelProductPostbootInfo*i,const char*k,const MarvelNativeMenuControl*setter,uint64_t*out,MarvelCookedBytes*b){
+  MarvelProductPostbootDiscContext*z=postboot_cache(p,i);MarvelProductContextSnapshot snap={0};char n[192];uint64_t id=0;
+  if(!z||!k||!out||*out||!b||!normalize(key(k),n)||!postboot_menu_key(i,n)||!postboot_menu_worker(p,z,&snap)||
+-    !p->owns_postboot_menu_visit(p->postboot_source,i,key(k)))return false;
+- bool existing=false;for(size_t j=0;j<z->menu_count;j++)if(!strcmp(z->menus[j].key,n))existing=true;
+- if((!existing&&!source_id(p,&id))||!marvel_product_frontend_disc_lock(p))return false;
+- bool ok=false;MarvelCookedBytes actual={0};MarvelProductContentContext target;
+- if(z->pending[0]||z->control||!main_select(p,&z->cache.source,&snap,n,&target))goto done;
+- for(size_t j=0;j<z->menu_count;j++)if(!strcmp(z->menus[j].key,n)){
+-  MarvelProductPostbootMenuRead*m=z->menus+j;
++    !p->owns_postboot_menu_visit(p->postboot_source,i,key(k))||z->forced_setter||z->parent_control||z->pending[0]||
++    (setter?(p->postboot->inflight!=2||!postboot_forced_setter(z,setter,n)||(z->control&&z->control!=setter)):
++       (z->control||!strcmp(n,"Menu/Project/CharacterSelectPanel"))))return false;
++ bool loaded=false;MarvelProductContentContext target;
++ /* Explicit original false,true overload: ignore UseGlobalContentManager
++  * for ForceGlobal; existing actual global cache still selects global. */
++ if(setter){if(!global_loaded(p,n,&loaded))return false;target=loaded?global_context(p):z->cache.source;}
++ else if(!main_select(p,&z->cache.source,&snap,n,&target))return false;
++ size_t found=SIZE_MAX;
++ if(z->menu_count!=z->menu_index.count||!marvel_postboot_menu_index_find(&z->menu_index,target.manager,n,&found)||
++    ((setter||found==SIZE_MAX)&&!source_id(p,&id))||!marvel_product_frontend_disc_lock(p))return false;
++ bool ok=false,own=false;MarvelCookedBytes actual={0},backing={0};
++ if(!setter&&found!=SIZE_MAX){
++  MarvelProductPostbootMenuRead*m=z->menus+found;
+   if(!same(m->owner,target)||!postboot_menu_live(p,z,m))goto done;
+   *out=m->identity;*b=m->source;ok=true;goto done;
+  }
+- if(z->menu_count>=2)goto done;
++ if(z->menu_count>=MARVEL_POSTBOOT_MENU_OBJECTS)goto done;
++ if(setter){
++  if(found!=SIZE_MAX&&!postboot_menu_live(p,z,z->menus+found))goto done;
++  /* A global cache hit must have a known actual typed object owner before
++   * evicting its lookup. No such independent earlier global Panel source
++   * occurs on the normal local source route. */
++  if(target.global&&found==SIZE_MAX)goto done;
++  if(!marvel_postboot_menu_index_force_remove(&z->menu_index,target.manager,n,setter->id))goto done;
++ }
++ /* Immutable raw backing remains an authenticated receipt, separate from
++  * the Paris typed-object cache removed by ForceReload. Actual subsequent
++  * Load reads the source disc again, never aliases prior typed data. */
++ bool prior=target.global?loaded:file(&z->cache,n)!=NULL;
+  if(target.global){
+   memcpy(z->pending,n,strlen(n)+1);
+-  bool read=marvel_stage01_product_global_content_read(p->process->content,key(n),512u*1024u,&actual);
++  bool read=marvel_stage01_product_global_content_read(p->process->content,key(n),512u*1024u,&backing);
+   z->pending[0]=0;
+-  if(!read||!marvel_stage01_product_global_content_owns(p->process->content,key(n),actual,p->generation))goto done;
+- }else if(!same(target,z->cache.source)||!local_read(&z->cache,n,&actual))goto done;
++  if(!read||!marvel_stage01_product_global_content_owns(p->process->content,key(n),backing,p->generation))goto done;
++ }else if(!same(target,z->cache.source)||!local_read(&z->cache,n,&backing))goto done;
++ actual=backing;
++ if(setter&&prior){if(!fresh_read(n,&actual))goto done;own=true;
++  if(actual.data==backing.data||actual.size!=backing.size||memcmp(actual.data,backing.data,actual.size))goto done;
++ }
++ if(!marvel_postboot_menu_index_publish(&z->menu_index,target.manager,n,id,setter?setter->id:0))goto done;
+  MarvelProductPostbootMenuRead*m=z->menus+z->menu_count++;
+- *m=(MarvelProductPostbootMenuRead){.owner=target,.source=actual,.identity=id};memcpy(m->key,n,strlen(n)+1);
++ *m=(MarvelProductPostbootMenuRead){.owner=target,.source=actual,.backing=backing,.identity=id,.setter=setter,.owns_fresh_bytes=own};
++ memcpy(m->key,n,strlen(n)+1);
++ if(setter){z->forced_setter=setter;z->forced_identity=id;}
+  *out=id;*b=actual;ok=true;
+-done:return marvel_product_frontend_disc_unlock(p)&&ok;
++done:if(!ok&&own)free((void*)actual.data);return marvel_product_frontend_disc_unlock(p)&&ok;
++}
++bool marvel_product_frontend_disc_read_postboot_menu(MarvelProductFrontendDiscProvider*p,const MarvelProductPostbootInfo*i,const char*k,uint64_t*out,MarvelCookedBytes*b){
++ return read_postboot_menu(p,i,k,NULL,out,b);
++}
++bool marvel_product_frontend_disc_read_postboot_menu_forced(MarvelProductFrontendDiscProvider*p,const MarvelProductPostbootInfo*i,const char*k,const MarvelNativeMenuControl*setter,uint64_t*out,MarvelCookedBytes*b){
++ return setter&&read_postboot_menu(p,i,k,setter,out,b);
++}
++bool marvel_product_frontend_disc_end_postboot_forced_menu(MarvelProductFrontendDiscProvider*p,const MarvelProductPostbootInfo*i,uint64_t id,const MarvelNativeMenuControl*setter){
++ MarvelProductPostbootDiscContext*z=postboot_cache(p,i);MarvelProductContextSnapshot snap={0};MarvelProductPostbootMenuRead*m=postboot_menu(z,id);
++ if(!z||!m||!setter||z->forced_setter!=setter||z->forced_identity!=id||m->setter!=setter||!m->typed||
++   z->parent_control||(z->control&&z->control!=setter)||z->pending[0]||z->raw_pending[0]||!postboot_menu_worker(p,z,&snap)||
++   !postboot_menu_live(p,z,m))return false;
++ const MarvelFrontendField*f=marvel_cooked_frontend_field(setter->typed,setter->ordinal,"MenuPath");
++ if(!f||f->kind!=MARVEL_FRONTEND_STRING||!p->owns_postboot_menu_visit(p->postboot_source,i,f->value.text))return false;
++ z->forced_setter=NULL;z->forced_identity=0;return true;
+ }
+ bool marvel_product_frontend_disc_bind_postboot_typed(MarvelProductFrontendDiscProvider*p,const MarvelProductPostbootInfo*i,uint64_t id,const MarvelFrontendMenu*m){
+  MarvelProductPostbootDiscContext*z=postboot_cache(p,i);MarvelProductPostbootMenuRead*r=postboot_menu(z,id);MarvelProductContextSnapshot snap={0};char n[192];
+  if(!m||!z||!r||!postboot_menu_worker(p,z,&snap)||!postboot_menu_live(p,z,r)||!m->count||!m->field_count||!m->nodes||!m->fields||
+    m->count>m->capacity||m->field_count>m->field_capacity||!normalize(m->key,n)||strcmp(n,r->key)||!span(m->source,r->source)||(r->typed&&r->typed!=m))return false;
++ if(r->setter&&(z->forced_setter!=r->setter||z->forced_identity!=id))return false;
++ for(size_t j=0;j<z->menu_count;j++)if(z->menus+j!=r&&z->menus[j].typed){
++  const MarvelFrontendMenu*prior=z->menus[j].typed;
++  if(prior==m||prior->nodes==m->nodes||prior->fields==m->fields||prior->source.data==m->source.data)return false;
++ }
+  r->typed=m;return true;
+ }
+ bool marvel_product_frontend_disc_owns_postboot_menu(MarvelProductFrontendDiscProvider*p,const MarvelProductPostbootInfo*i,uint64_t id,const MarvelFrontendMenu*m){
+@@ -569,14 +636,20 @@
+ }
+ bool marvel_product_frontend_disc_begin_postboot_control(MarvelProductFrontendDiscProvider*p,const MarvelProductPostbootInfo*i,uint64_t id,const MarvelNativeMenuControl*c){
+  MarvelProductPostbootDiscContext*z=postboot_cache(p,i);MarvelProductContextSnapshot snap={0};
+- if(!z||!c||!c->live||!c->id||!c->menu||!postboot_menu_worker(p,z,&snap)||z->control||z->pending[0]||z->raw_pending[0]||
++ if(!z||!c||!c->live||!c->id||!c->menu||!postboot_menu_worker(p,z,&snap)||z->parent_control||z->pending[0]||z->raw_pending[0]||
+    !marvel_product_frontend_disc_owns_postboot_menu(p,i,id,c->typed)||c->ordinal>=c->typed->count||c->source!=c->typed->nodes+c->ordinal)return false;
++ MarvelProductPostbootMenuRead*r=postboot_menu(z,id);
++ if(z->forced_setter&&(!r||r->setter!=z->forced_setter||z->forced_identity!=id))return false;
++ if(z->control){
++  if(!r||r->setter!=z->control||z->forced_setter!=z->control||z->forced_identity!=id)return false;
++  z->parent_control=z->control;
++ }
+  z->control=c;return true;
+ }
+ bool marvel_product_frontend_disc_end_postboot_control(MarvelProductFrontendDiscProvider*p,const MarvelNativeMenuControl*c){
+  MarvelProductPostbootDiscContext*z=postboot_current_worker_cache(p);MarvelProductContextSnapshot snap={0};
+  if(!z||!c||z->control!=c||z->pending[0]||z->raw_pending[0]||!postboot_menu_worker(p,z,&snap))return false;
+- z->control=NULL;return true;
++ z->control=z->parent_control;z->parent_control=NULL;return true;
+ }
+ static bool postboot_control_key(MarvelProductFrontendDiscProvider*p,MarvelCookedBytes k,bool raw){
+  MarvelProductPostbootDiscContext*z=postboot_current_worker_cache(p);MarvelProductContextSnapshot snap={0};
+@@ -592,7 +665,7 @@
+ bool marvel_product_frontend_disc_owns_postboot_global_load(MarvelProductFrontendDiscProvider*p,uint64_t g,MarvelCookedBytes k){
+  MarvelProductPostbootDiscContext*z=postboot_current_worker_cache(p);MarvelProductContextSnapshot snap={0};char n[192];
+  return z&&g==p->generation&&z->pending[0]&&normalize(k,n)&&!strcmp(z->pending,n)&&postboot_menu_worker(p,z,&snap)&&
+-   (z->control?postboot_control_key(p,k,false):postboot_menu_key(z->cache.postboot_record,n));
++   (postboot_menu_key(z->cache.postboot_record,n)||(z->control&&postboot_control_key(p,k,false)));
+ }
+ bool marvel_product_frontend_disc_owns_registered_global_load(MarvelProductFrontendDiscProvider*p,uint64_t g,MarvelCookedBytes k){
+  char n[192];MarvelProductContentContext c;MarvelProductContextSnapshot s={0};MarvelProductRegisteredMainMenu*m=p?&p->main_menu:NULL;
+@@ -976,9 +1049,80 @@
+  memset(&p->main_retirement,0,sizeof p->main_retirement);
+  return marvel_product_frontend_disc_unlock(p)&&ok;
+ }
++/* The actual registry has cleared ContextInfo.Context after original
++ * subtype Uninit/Dispose. Only real phase5 loader + independent detached
++ * consumer and completed-frame source proof can withdraw old views. */
++static MarvelProductPostbootDiscContext*postboot_retiring_cache(MarvelProductFrontendDiscProvider*p,const MarvelProductPostbootInfo*i,unsigned phase){
++ if(!postboot_root(p)||!i||!marvel_product_postboot_registry_owns_info(p->postboot,i,phase)||i->object||!i->constructed||
++   !i->loaded||i->base_uninit!=1||!i->content||!i->content_object)return NULL;
++ for(size_t j=0;j<p->postboot_contexts_used;j++){
++  MarvelProductPostbootDiscContext*z=p->postboot_contexts+j;MarvelProductFrontendDiscContext*r=&z->cache;
++  if(r->postboot_record!=i)continue;
++  if(!r->allocated||!r->attached||r->source.context!=i->context||r->source.manager!=i->content||r->ticket!=i->ticket||
++     r->worker!=i->worker||i->content_object!=r||r->disposed||z->control||z->parent_control||z->forced_setter||
++     z->forced_identity||z->pending[0]||z->raw_pending[0])return NULL;
++  return r->retired==(phase==6)?z:NULL;
++ }
++ return NULL;
++}
++bool marvel_product_frontend_disc_postboot_retirement_current(MarvelProductFrontendDiscProvider*p,const MarvelProductContentContext*c){
++ MarvelProductPostbootRetirement*t=p?&p->postboot_retirement:NULL;
++ if(!t||!t->live||!t->info||!t->ctx||!t->owns_detached||!t->completed_frame||!c)return false;
++ MarvelProductPostbootDiscContext*z=postboot_retiring_cache(p,t->info,5);
++ return z&&same(z->cache.source,*c)&&completed(p,t->completed_frame)&&t->owns_detached(t->ctx,t->info,t->completed_frame);
++}
++static bool postboot_detached_view_release(MarvelProductFrontendDiscProvider*p,const MarvelProductContentContext*c,const MarvelFrontendAnimLease*l){
++ return l&&l->lease&&l->view&&marvel_product_frontend_disc_postboot_retirement_current(p,c);
++}
++bool marvel_product_frontend_disc_retire_postboot_content(MarvelProductFrontendDiscProvider*p,const MarvelProductPostbootInfo*i,uint64_t frame,void*u,MarvelProductPostbootDetachedProof proof,MarvelProductPostbootRetireLocalNative retire_local){
++ if(!p||!i||!frame||!u||!proof||!retire_local||p->main_retirement.live||p->postboot_retirement.live||
++   !marvel_product_frontend_disc_lock(p))return false;
++ MarvelProductPostbootDiscContext*z=postboot_retiring_cache(p,i,5);
++ bool ok=z&&p->frontend&&p->frontend->prepared&&!p->frontend->failed&&p->frontend->leases&&z->menu_count==z->menu_index.count;
++ /* Global GameMenu object lifetime is independent of local manager.
++  * An actual globally cached typed object must have its own source owner
++  * before this narrow local subtree retirement may proceed. The reached
++  * normal local MissionSelect/CharacterSelect data path needs no such
++  * object. Shared global native animation/font/raw owners are preserved. */
++ for(size_t j=0;ok&&j<z->menu_count;j++)if(z->menus[j].owner.global)ok=false;
++ p->postboot_retirement=(MarvelProductPostbootRetirement){i,u,proof,frame,true};
++ MarvelProductFrontendDiscContext*r=z?&z->cache:NULL;
++ if(ok)ok=marvel_product_frontend_disc_postboot_retirement_current(p,&r->source);
++ if(ok){
++  for(size_t j=0;ok&&j<p->frontend->lease_count;j++){
++   MarvelProductFrontendLeaseRecord*q=p->frontend->leases+j;if(!q->live||!same(q->consumer,r->source))continue;
++   MarvelFrontendAnimLease l=q->lease;
++   ok=marvel_product_frontend_disc_postboot_retirement_current(p,&r->source)&&marvel_product_frontend_anim_release(p->frontend,&l)&&!q->live;
++  }
++  for(size_t j=0;ok&&j<p->frontend->lease_count;j++)if(p->frontend->leases[j].live&&same(p->frontend->leases[j].consumer,r->source))ok=false;
++  if(ok)ok=retired(p,&r->source,NULL)&&retire_local(u,i,frame)&&marvel_product_frontend_disc_postboot_retirement_current(p,&r->source);
++  if(ok)ok=marvel_product_frontend_retire_context(p->frontend,&r->source,frame)&&marvel_product_frontend_disc_postboot_retirement_current(p,&r->source);
++ }
++ if(ok){
++  for(size_t j=0;j<z->menu_count;j++)if(z->menus[j].owns_fresh_bytes)free((void*)z->menus[j].source.data);
++  memset(z->menus,0,sizeof z->menus);memset(&z->menu_index,0,sizeof z->menu_index);z->menu_count=0;
++  for(size_t j=0;j<r->count;j++)free((void*)r->files[j].decoded.data);
++  free(r->files);r->files=NULL;r->count=r->capacity=0;r->retired=true;
++ }
++ memset(&p->postboot_retirement,0,sizeof p->postboot_retirement);
++ return marvel_product_frontend_disc_unlock(p)&&ok;
++}
++bool marvel_product_frontend_disc_dispose_postboot_content(MarvelProductFrontendDiscProvider*p,const MarvelProductPostbootInfo*i){
++ if(!p||!i||p->postboot_retirement.live||p->main_retirement.live||!marvel_product_frontend_disc_lock(p))return false;
++ MarvelProductPostbootDiscContext*z=postboot_retiring_cache(p,i,6);bool ok=z&&z->menu_count==0&&z->menu_index.count==0&&
++   !z->cache.files&&!z->cache.count&&!z->cache.capacity;
++ if(ok){
++  const MarvelProductContentContext c=z->cache.source;
++  for(size_t j=0;ok&&j<p->frontend->lease_count;j++)if(p->frontend->leases[j].live&&same(p->frontend->leases[j].consumer,c))ok=false;
++  for(size_t j=0;ok&&j<p->frontend->asset_count;j++)if(p->frontend->assets[j].live&&same(p->frontend->assets[j].source.owner,c))ok=false;
++  if(ok)z->cache.disposed=true; /* original Dispose(true) invokes empty Unload again */
++ }
++ return marvel_product_frontend_disc_unlock(p)&&ok;
++}
+ static bool release_view(void*u,const MarvelProductContentContext*c,const MarvelFrontendAnimLease*l){
+  MarvelProductFrontendDiscProvider*p=u;
+  if(p&&p->main_retirement.live)return main_detached_view_release(p,c,l);
++ if(p&&p->postboot_retirement.live)return postboot_detached_view_release(p,c,l);
+  return owns_context(p,c)&&l&&
+   (main_default_cursor_release(p,c,l)||postboot_default_cursor_release(p,c,l)||logo_view_release(p,c,l)||p->source->owns_actual_view_release(p->source->ctx,c,l));
+ }
+@@ -989,6 +1133,8 @@
+   MarvelProductFrontendDiscContext*r=context(p,c);
+   if(p->main_retirement.live){
+    if(!r||!same(*c,p->main_menu.consumer)||!main_retirement_current(p))return false;
++  }else if(p->postboot_retirement.live){
++   if(!r||!r->postboot_record||!marvel_product_frontend_disc_postboot_retirement_current(p,c))return false;
+   }else if(!record_live(p,r)||r->postboot_record||!r->record||!r->record->base_uninit)return false;
+  }
+  return p->source->owns_actual_context_retirement(p->source->ctx,c,a);
+@@ -1000,7 +1146,7 @@
+ static bool global_retired(void*u,uint64_t g){
+  MarvelProductFrontendDiscProvider*p=u;if(!global_active(p)||g!=p->generation)return false;
+  for(size_t i=0;i<p->contexts_used;i++)if(p->contexts[i].allocated&&!p->contexts[i].retired)return false;
+- for(size_t i=0;i<p->postboot_contexts_used;i++)if(!p->postboot_contexts[i].cache.retired)return false;
++ for(size_t i=0;i<p->postboot_contexts_used;i++)if(!p->postboot_contexts[i].cache.retired||!p->postboot_contexts[i].cache.disposed)return false;
+  return p->source->owns_actual_global_retired(p->source->ctx,g);
+ }
+ static const char video_key[]="Videos/MCI_IntroAnimation";
