@@ -1,0 +1,92 @@
+--- a/experiments/marvel/marvel_product_boot_context_tail_owner.c
++++ b/experiments/marvel/marvel_product_boot_context_tail_owner.c
+@@ -14,6 +14,21 @@
+  t->overlays->prepared&&!t->overlays->failed&&t->overlays->overlays==t->app->globals->overlays&&
+  t->overlays->manager==&t->app->boot->manager&&t->overlays->network==t->local->network&&
+  t->app->globals->local==t->local;}
++/* The original process PlayerManager outlives each ContextInfo. Only
++ * the actual main outer PlayerManager.Tick may retain this source tail
++ * after boot handoff. Boot-only loader/overlay/network scopes still use
++ * live(), never this authority. */
++static bool player_live(const MarvelProductBootContextTailOwner*t)
++{
++ if(!root(t)||!t->outer||t->outer->thread!=SDL_ThreadID())return false;
++ if(!t->app->handed_off)return live(t);
++ MarvelProductContextSnapshot snap={0};
++ return t->app->boot_prepared&&t->app->boot->prepared&&t->app->boot->handed_off&&
++    t->app->postboot_bound&&t->app->contexts&&t->app->contexts->live&&t->app->contexts->async_selected&&
++    t->outer->prepared&&t->outer->app==t->app&&t->outer->render==t->render&&
++    t->app->globals->local==t->local&&t->app->boot->source_context_state&&
++    marvel_product_context_state_read(t->app->boot->source_context_state,&snap)&&snap.handed_off&&snap.postboot_bound;
++}
+ static bool fixed(const MarvelProductBootContextTailOwner*t,float dt)
+ {return live(t)&&t->app->boot->manager.ticking&&marvel_product_native_outer_owns_fixed(t->outer,t->outer->fixed,dt);}
+ static bool loader(const MarvelProductBootContextTailOwner*t,const MarvelBootContextRequest*q)
+@@ -156,7 +171,7 @@
+ }
+ bool marvel_product_boot_context_tail_player_tick(MarvelProductBootContextTailOwner*t,uint64_t outer,uint64_t fixed_visit,float dt)
+ {
+- if(!live(t)||!outer||!fixed_visit||fixed_visit<=t->last_ready_fixed||!isfinite(dt)||dt<0||
++ if(!player_live(t)||!outer||!fixed_visit||fixed_visit<=t->last_ready_fixed||!isfinite(dt)||dt<0||
+     !marvel_product_paris_tick_owns_source_visit(t->outer->paris,MARVEL_PARIS_PLAYER_TICK,outer,fixed_visit,dt)||!actual_players(t)||
+     (!t->players->count?!t->source->owns_actual_empty_player_tick(t->source->ctx,t->players,outer,fixed_visit,dt):
+       (!t->source->owns_actual_local_player_tick||!t->source->owns_actual_local_player_tick(t->source->ctx,t->players,outer,fixed_visit,dt))))return false;
+@@ -170,9 +185,16 @@
+  if(SDL_AtomicGet(&t->players->source_do_ready_up)){
+     if(t->ready_capture_live||!t->app->boot->source_context_state||
+        !marvel_product_context_state_read(t->app->boot->source_context_state,&t->ready_context)||
+-       t->ready_context.handed_off)return false;
++       t->ready_context.handed_off!=t->app->handed_off)return false;
+     MarvelCookedBytes k={0};
+-    if(t->ready_context.context){
++    if(t->ready_context.handed_off){
++       /* #20010 last ContextInfo, #20023 current Path (empty when null),
++          #20024 SimplifyContextName: use committed snapshot of source
++          Path even before Context ctor. Never inspect mutable native row. */
++       if(!t->ready_context.postboot_bound)return false;
++       k=t->ready_context.postboot_type;
++       if((!k.data&&k.size)||(!t->ready_context.context&&(k.data||k.size)))return false;
++    }else if(t->ready_context.context){
+        if(t->ready_context.kind>MARVEL_BOOT_MAIN)return false;
+        /* Immutable per-kind BootRegistry row is published before the
+           synchronized context snapshot. Never dereference mutable
+@@ -182,9 +204,11 @@
+           c->actual_source_object!=t->ready_context.actual_source_object||
+           c->kind!=t->ready_context.kind||!c->type.data||!c->type.size)return false;
+        k=c->type;
+-       for(size_t i=0;i<k.size;++i)if(k.data[i]==','){k.size=i;break;}
+-       if(!k.size)return false;
+     }
++    /* Original SimplifyContextName returns substring before first
++       comma, including legitimate empty prefix. Preserve empty Path. */
++    for(size_t i=0;i<k.size;++i)if(k.data[i]==','){k.size=i;break;}
++    if(!t->ready_context.handed_off&&t->ready_context.context&&!k.size)return false;
+     t->ready_name=k;t->ready_fixed=fixed_visit;t->ready_capture_live=true;
+     bool ok=true;
+     for(size_t i=0;i<t->players->count;++i){MarvelSourcePlayer*p=t->players->rows+i;
+@@ -198,11 +222,12 @@
+ }
+ bool marvel_product_boot_context_tail_owns_player_getter(const MarvelProductBootContextTailOwner*t)
+ {
+- if(!live(t)||!t->player_getter_live)return false;
++ if(!t||!t->player_getter_live)return false;
++ if(player_live(t)&&t->outer->outer_live&&
++    marvel_product_paris_tick_owns_source_visit(t->outer->paris,MARVEL_PARIS_PLAYER_TICK,t->outer->outer,t->outer->fixed,t->outer->fixed_dt))return true;
++ if(!live(t))return false;
+  const MarvelStage01NativeBootRuntime*b=t->app->boot;
+- return (fixed(t,t->outer->fixed_dt)&&b->manager.request_pending&&!b->manager.worker)||
+-    loader(t,&b->worker.request)||
+-    (t->outer->outer_live&&marvel_product_paris_tick_owns_source_visit(t->outer->paris,MARVEL_PARIS_PLAYER_TICK,t->outer->outer,t->outer->fixed,t->outer->fixed_dt));
++ return (fixed(t,t->outer->fixed_dt)&&b->manager.request_pending&&!b->manager.worker)||loader(t,&b->worker.request);
+ }
+ bool marvel_product_boot_context_tail_owns_resetready_packet(const MarvelProductBootContextTailOwner*t,uint64_t manager,uint64_t visit,unsigned packet,const void*payload,bool reliable,const void*recipient)
+ {
+@@ -289,7 +314,7 @@
+ bool marvel_product_boot_context_tail_owns_ready_capture(const MarvelProductBootContextTailOwner*t,
+     const MarvelSourcePlayer*p,uint64_t fixed_visit,uint64_t context,MarvelCookedBytes name)
+ {
+- if(!live(t)||!t->ready_capture_live||!fixed_visit||fixed_visit!=t->ready_fixed||
++ if(!player_live(t)||!t->ready_capture_live||!fixed_visit||fixed_visit!=t->ready_fixed||
+     fixed_visit!=t->outer->fixed||!t->players||!p||!p->local||!p->live||
+     context!=t->ready_context.context||name.data!=t->ready_name.data||name.size!=t->ready_name.size)return false;
+  for(size_t i=0;i<t->players->count;++i)if(t->players->rows+i==p)return true;

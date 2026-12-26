@@ -1,0 +1,30 @@
+diff -urN a/experiments/marvel/marvel_product_native_title_input.c b/experiments/marvel/marvel_product_native_title_input.c
+--- a/experiments/marvel/marvel_product_native_title_input.c	2026-12-25 22:55:00.404532497 -0500
++++ b/experiments/marvel/marvel_product_native_title_input.c	2026-12-25 22:55:00.460240677 -0500
+@@ -149,8 +149,13 @@
+  !n->starter->core->saves->lock||SDL_LockMutex(n->starter->core->saves->lock))return false;
+  bool ok=marvel_source_save_read_ready(&data(n)->save,s,ready,eula);
+  if(SDL_UnlockMutex(n->starter->core->saves->lock)||!ok)return false;
++ n->wait_ready=false;n->wait_ready_visit=0;n->wait_ready_save=0;n->wait_ready_eula=false;
+  if(!*ready)return true; /* Original WAIT_SAVE tests Save.Ready first. */
+- return n->source->read_actual_save_system_ready(n->source->ctx,n->context,&context_ready)&&(*ready=context_ready,true);
++ if(!n->source->read_actual_save_system_ready(n->source->ctx,n->context,&context_ready))return false;
++ *ready=context_ready;if(!*ready)return true;
++ /* Exact synchronous #1875 Save.Ready && SaveSystem.Ready observation;
++  * no extra disk action or EULA write. Popup.Show may consume same visit. */
++ n->wait_ready=true;n->wait_ready_visit=flow(n)->visit;n->wait_ready_save=s;n->wait_ready_eula=*eula;return true;
+ }
+ bool marvel_product_native_title_input_begin_context(MarvelProductNativeTitleInput*n,uint64_t v,float dt){
+  if(!marvel_product_native_title_input_owns_player(n,&data(n)->players,n->player)||!fixed(n,v,dt)||n->frame_live||v<=n->source_frame)return false;
+diff -urN a/experiments/marvel/marvel_product_native_title_input.h b/experiments/marvel/marvel_product_native_title_input.h
+--- a/experiments/marvel/marvel_product_native_title_input.h	2026-12-25 22:55:00.396737759 -0500
++++ b/experiments/marvel/marvel_product_native_title_input.h	2026-12-25 22:55:00.460150291 -0500
+@@ -23,6 +23,8 @@
+  MarvelFrontendTitlePress press;
+  MarvelSourcePlayer *constructing,*player;
+  uint64_t context,visit,join_token,scan,source_frame,source_tick;
++ uint64_t wait_ready_visit,wait_ready_save;
++ bool wait_ready,wait_ready_eula;
+  float tick_dt;
+  const char *active_set;
+  unsigned wait_direction_visits,wait_action_visits;
