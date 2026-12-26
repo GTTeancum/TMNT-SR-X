@@ -1,0 +1,344 @@
+diff -urN old/experiments/marvel/marvel_product_eula_popup_native.c new/experiments/marvel/marvel_product_eula_popup_native.c
+--- old/experiments/marvel/marvel_product_eula_popup_native.c	2026-12-25 23:21:22.802822776 -0500
++++ new/experiments/marvel/marvel_product_eula_popup_native.c	2026-12-25 23:22:54.866262376 -0500
+@@ -140,48 +140,161 @@
+  float ax=p->cursor->x-p->selection_owner->cursor_icon_to_ninepatch[0],ay=p->selection->y+i->y+off->value.f[1];
+  animDrawFrameColored(a->lease.view,a->lease.texture_variant,animatorFrame(&a->animator),ax,ay,z,false,-1,color);
+  if(!p->ops->button_draw(p->ops->ctx,p->request->menu))return fail(p);
+- ++p->last_draw;p->last_draw_visit=p->request->title->main->router->outer->fixed;return true;
++ ++p->last_draw;p->last_draw_visit=p->request->title->main->router->outer->fixed;
++ p->draw_after_frame=r->completed_frame;return true;
+ }
+ static bool action(MarvelProductEulaPopupNative*p,uint64_t visit,const char*name,bool*out,MarvelSourceMenuButtonSample*sample){
+  MarvelSourceControllerOwner*c=&p->request->title->controller;const MarvelSourceMenuAction*a=marvel_source_menu_action(c->catalog,name);MarvelSourceControllerAction*r=NULL;
+  for(size_t i=0;i<c->catalog->action_count;i++)if(c->actions[i].source==a)r=c->actions+i;
+  bool just=false;return a&&r&&marvel_source_menu_just_triggered(c->catalog,&c->input.menu,c->id,name,sample,&just)&&sample->visit==visit&&marvel_source_menu_repeat_trigger(a,&r->repeat,just,out);
+ }
++/* #15419/20 MoveUp/Down: only after real selection differs, original
++ * source Move sound, CursorAnimator.Reset and HasChanged=true. */
++static bool source_sound(MarvelProductEulaPopupNative*p,const char*k){
++ uint64_t base=0;
++ if(!p->ticking||p->sound_key||!k||!ids(p,1,&base))return false;
++ p->sound_key=k;p->sound_serial=base+1;p->sound_claimed=false;
++ bool ok=p->ops->source_menu_sound(p->ops->ctx,p,k)&&p->sound_claimed;
++ p->sound_key=NULL;p->sound_serial=0;p->sound_claimed=false;return ok;
++}
++bool marvel_product_eula_popup_native_claim_sound(MarvelProductEulaPopupNative*p,const char*k,uint64_t*out){
++ if(!live(p)||!out||*out||!k||!p->ticking||!p->tick_visit||!p->sound_key||strcmp(k,p->sound_key)||p->sound_claimed||!p->sound_serial)return false;
++ if(strcmp(k,"MenuMoveCursorSound")&&strcmp(k,"MenuConfirmSound")&&strcmp(k,"MenuExitSound"))return false;
++ MarvelProductNativeOuterFrame*f=p->request->title->main->router->outer;
++ if(!marvel_product_native_outer_owns_fixed(f,p->tick_visit,f->fixed_dt))return false;
++ p->sound_claimed=true;*out=p->sound_serial;return true;
++}
++static bool move_choice(MarvelProductEulaPopupNative*p){
++ if(!p->selection_owner||p->selected>1)return false;
++ p->selected^=1;p->selection_owner->selected=(int32_t)p->selected;
++ if(!source_sound(p,"MenuMoveCursorSound"))return false;
++ MarvelProductSelectionAnimator*a=p->selection_owner->anim;
++ if(!a->lease.view)return false;
++ animatorReset(&a->animator);p->selection_owner->changed=true;
++ return !animatorMarvelMessageFault(&a->animator);
++}
++bool marvel_product_eula_popup_result_edge(const MarvelSourceMenuButtonSample*a,const TmnxOriginalPadSample*physical,bool accept,uint64_t attachment){
++ if(!a||!physical||!attachment||!a->connected||!a->visit||!a->controller||!a->scan_epoch||
++    a->attachment_generation!=attachment||!physical->attached||physical->scan_epoch!=a->scan_epoch||
++    physical->attachment_generation!=attachment||a->swap_accept_cancel)return false;
++ uint32_t bit=accept?1u:2u;
++ return (physical->current.buttons&~(physical->previous_attached?physical->previous.buttons:0)&bit)!=0;
++}
++static bool result(MarvelProductEulaPopupNative*p,uint64_t v,bool accept,const MarvelSourceMenuButtonSample*a){
++ MarvelProductNativeTitleInput*t=p->request->title;
++ MarvelProductBootRenderer*r=&p->root->render->renderer;
++ TmnxOriginalPadSample physical={0};
++ /* Actual earlier modal draw must have completed native presentation.
++  * No generic A/B mask, old title edge, held edge, or failed draw receipt. */
++ if(!p->last_draw||p->last_draw_visit>=v||r->completed_context!=p->request->main_context||r->completed_frame<=p->draw_after_frame||
++    a->visit!=v||a->controller!=t->controller.id||!tmnxOriginalPadRead(t->controller.native_seat,&physical)||
++    !marvel_product_eula_popup_result_edge(a,&physical,accept,t->controller.attachment_generation))return false;
++ p->result=accept?(p->selected?1:32):8;p->result_visit=v;p->result_scan=a->scan_epoch;p->result_attachment=a->attachment_generation;p->result_pending=true;
++ return true;
++}
++bool marvel_product_eula_popup_native_owns_nonaccept(void*u,const MarvelProductEulaPopupOwner*q,uint64_t visit,unsigned r){
++ MarvelProductEulaPopupNative*p=u;unsigned actual=0;uint64_t scan=0,attachment=0;
++ return p&&q==p->request&&p->ticking&&p->tick_visit==visit&&marvel_product_eula_popup_supports_nonaccept(r)&&
++    marvel_product_eula_popup_native_result(p,visit,&actual,&scan,&attachment)&&actual==r&&scan&&attachment;
++}
++bool marvel_product_eula_popup_native_dequeue_nonaccept(void*u,const MarvelProductEulaPopupOwner*q,uint64_t v,unsigned r){
++ MarvelProductEulaPopupNative*p=u;
++ if(!marvel_product_eula_popup_native_owns_nonaccept(p,q,v,r)||!q->nonaccept_callback_complete||
++    p->root->popup_queue_count!=1)return false;
++ MarvelProductNativeTitleInput*t=q->title;MarvelSourceInputRegistry*i=&p->root->globals->data->input;
++ const MarvelSourceMenuAction*a=marvel_source_menu_action(t->controller.catalog,r==8?"MenuCancel":"MenuAccept");
++ MarvelSourceInputRecord*rec=NULL;MarvelSourceControllerAction*runtime=NULL;
++ if(!a||i->controller!=&t->controller||q->menu->game_menu_controller!=t->controller.id||!t->controller.frame_active||t->source_frame!=v)return false;
++ for(size_t j=0;j<i->record_count;j++)if(i->record[j].menu_action==a){if(rec)return false;rec=i->record+j;}
++ for(size_t j=0;j<t->controller.catalog->action_count;j++)if(t->controller.actions[j].source==a){if(runtime)return false;runtime=t->controller.actions+j;}
++ if(!rec||!runtime||rec->action!=&a->base)return false;
++ /* Actual DequeueMessage #9832 removes last real PopupMessage then calls
++  * PreparePopup; with Count0 that source immediately returns. Source
++  * #9833/34 then reaches underlying InputAction.Reset (not ActionID
++  * timer reset). Keep genuine physical/action owner unchanged. */
++ p->root->popup_queue_count=0;
++ rec->was_just_reset=true;runtime->just_reset=true;
++ return true;
++}
++bool marvel_product_eula_popup_native_tick_base_context(const MarvelProductEulaPopupNative*p,bool*out){
++ if(!live(p)||!out)return false;
++ if(!p->root->popup_queue_count){
++  if(p->request->queued||p->request->visible)return false;
++  *out=true;return true;
++ }
++ if(!marvel_product_eula_popup_owns(p->request))return false;
++ bool connected=false;
++ if(!marvel_product_local_network_connected(p->request->title->main->router->network,&connected))return false;
++ *out=p->request->tick_base_context||connected;return true;
++}
++static bool query(MarvelProductEulaPopupNative*p,uint64_t v,const char*k,bool*out){
++ MarvelSourceMenuButtonSample a={0};return action(p,v,k,out,&a);
++}
+ bool marvel_product_eula_popup_native_tick(MarvelProductEulaPopupNative*p,uint64_t v,float dt){
+- if(!live(p)||!marvel_product_eula_popup_owns(p->request)||!v||v<=p->last_tick||p->result_pending||!isfinite(dt)||dt<0||
++ if(!live(p)||!marvel_product_eula_popup_owns(p->request)||!v||v<=p->last_tick||p->result_pending||p->ticking||!isfinite(dt)||dt<0||
+     !p->ops->owns_actual_popup_tick(p->ops->ctx,p,v,dt))return false;
+- MarvelProductNativeTitleInput*t=p->request->title;
+- if(t->frame_live?t->source_frame!=v:!marvel_product_native_title_input_begin_context(t,v,dt))return fail(p);
+- if(!p->ops->button_tick(p->ops->ctx,p->request->menu,dt)||!marvel_product_menu_presenter_tick(&p->request->popup->presenter,dt))return fail(p);
+- /* Actual visible focused GameMenu source direction (two horizontal items,
+-  * loop=true), page actions no scroll when max shown0. */
+- float x=0,y=0;bool lb=false,rb=false,accept=false,cancel=false;MarvelSourceMenuButtonSample sm={0},as={0},cs={0};
++ MarvelProductNativeTitleInput*t=p->request->title;MarvelProductMenuContext*m=p->request->menu;
++ if(m->disable_input||!m->controller||m->controller!=m->game_menu_controller||m->focus!=p->selection->id||
++    p->root->globals->data->engine.allows_controller_hotswap_on_pc||p->root->globals->data->engine.menu_allow_mouse||
++    (t->frame_live?t->source_frame!=v:!marvel_product_native_title_input_begin_context(t,v,dt)))return fail(p);
++ p->ticking=true;p->tick_visit=v;
++ /* Popup.Tick #9829 -> MenuContext.Tick #13929:
++  * empty source Popup FSM, base Context.Tick literal ret, then ButtonDisplay
++  * before GameMenu visible-control Tick. No game mouse/hotswap here. */
++ if(!p->ops->button_tick(p->ops->ctx,m,dt)||!marvel_product_menu_presenter_tick(&p->request->popup->presenter,dt))goto error;
++ /* GameMenu #14036: visible descendants already ticked; focused source
++  * TickFocus and SetInputDirection inherit literal ret. Actual held
++  * direction still reached independently of actual just direction. */
++ float x=0,y=0,hx=0,hy=0;
++ bool lb=false,rb=false,accept=false,cancel=false,ignored=false;
++ MarvelSourceMenuButtonSample as={0},cs={0};
+  if(!marvel_product_native_title_input_menu_direction(t,t->controller.id,v,&x,&y)||
+-    !action(p,v,"MenuActionLB",&lb,&sm)||(!lb&&!action(p,v,"MenuActionRB",&rb,&sm)))return fail(p);
+- if(!lb&&!rb&&x!=0){p->selected^=1;p->selection_owner->selected=(int32_t)p->selected;p->selection_owner->changed=true;if(!p->ops->source_menu_sound(p->ops->ctx,p,"MenuMoveCursorSound"))return fail(p);}
+- /* Original GameMenu.Accept first reaches SelectionControl.Accept, then
+-  * MenuContext.Accept reaches Popup.Accept and callback; the actual
+-  * original MenuConfirmSound is first. No action before visible frame
+-  * provenance qualifies the result: do not infer consent from title edge. */
++    !marvel_source_controller_menu_move_held(&t->controller,v,&hx,&hy)||
++    !query(p,v,"MenuActionLB",&lb)||(!lb&&!query(p,v,"MenuActionRB",&rb)))goto error;
++ (void)hx;(void)hy;
++ /* Page left/right actual no scrolling for this two-item horizontal
++  * source control; Y virtual no movement, X moves according to loop. */
++ if(!lb&&!rb&&x!=0&&!move_choice(p))goto error;
+  if(!lb&&!rb&&x==0&&y==0){
+-  if(!action(p,v,"MenuAccept",&accept,&as))return fail(p);
+-  if(accept&&!p->ops->source_menu_sound(p->ops->ctx,p,"MenuConfirmSound"))return fail(p);
++  if(!action(p,v,"MenuAccept",&accept,&as))goto error;
++  if(accept){
++   /* Focus.Accept->SelectionMenuControl.Accept #15427 actual
++    * selected TextSelectionItem.Select (no registered callback), sound. */
++   if(!source_sound(p,"MenuConfirmSound"))goto error;
++  }else{
++   if(!query(p,v,"MenuCancel",&cancel))goto error;
++   if(!cancel){if(!query(p,v,"MenuActionX",&ignored))goto error;if(!ignored&&!query(p,v,"MenuActionY",&ignored))goto error;}
++  }
+  }
+- /* Source outer MenuContext queries actual accept and cancel again.
+-  * This partial owner only qualifies actual result, never executes
+-  * ConfirmEULA(32) or writes acceptance. */
+- if(!action(p,v,"MenuAccept",&accept,&as)||!action(p,v,"MenuCancel",&cancel,&cs))return fail(p);
+- p->last_tick=v;
+- if(accept||cancel){
+-  MarvelSourceMenuButtonSample*a=accept?&as:&cs;
+-  TmnxOriginalPadSample physical={0};
+-  if(!p->last_draw||p->last_draw_visit>=v||!a->connected||!a->scan_epoch||a->attachment_generation!=t->controller.attachment_generation||
+-     !tmnxOriginalPadRead(t->controller.native_seat,&physical)||!physical.attached||physical.scan_epoch!=a->scan_epoch||
+-     physical.attachment_generation!=a->attachment_generation||
+-     !(physical.current.buttons&~(physical.previous_attached?physical.previous.buttons:0)&3u))return false;
+-  p->result=accept?(p->selected?1:32):8;p->result_visit=v;p->result_scan=a->scan_epoch;p->result_attachment=a->attachment_generation;p->result_pending=true;
++ /* Outer MenuContext #13929 calls MenuMove just again, this time
++  * base directional virtuals literal ret, then source actions exact order. */
++ if(!marvel_product_native_title_input_menu_direction(t,t->controller.id,v,&x,&y))goto error;
++ static const char*const prefix[]={"MenuActionX","MenuActionY","MenuActionLB","MenuActionRB"};
++ for(unsigned i=0;i<4;i++)if(!query(p,v,prefix[i],&ignored))goto error;
++ if(!action(p,v,"MenuAccept",&accept,&as))goto error;
++ if(accept){
++  if(!result(p,v,true,&as))goto error;
++  /* Never run ConfirmEULA(32) on its own. The actual source candidate
++   * is held until a separately authorized real-user legal/persistence
++   * provider exists. No fake accepted-eula or Save.Ready. */
++  if(p->result==32){p->last_tick=v;p->ticking=false;p->tick_visit=0;return true;}
++  if(!marvel_product_eula_popup_nonaccept(p->request,v,p->result))goto error;
+  }
+- return true;
++ if(!action(p,v,"MenuCancel",&cancel,&cs))goto error;
++ if(cancel&&p->request->queued){
++  /* Popup.Cancel #9834 uses its actual source CancelSound empty SoundID
++   * (#13895 ctor, no setter in original): no physical sound. Callback,
++   * Dequeue/Reset then outer MenuContext.Tick uses MenuExitSound. */
++  if(!result(p,v,false,&cs)||!marvel_product_eula_popup_nonaccept(p->request,v,8)||
++    !source_sound(p,"MenuExitSound"))goto error;
++ }
++ static const char*const suffix[]={"MenuActionLB","MenuActionRB","MenuBack","MenuPause","MenuStart"};
++ for(unsigned i=0;i<5;i++)if(!query(p,v,suffix[i],&ignored))goto error;
++ /* Actual Popup.Tick reconnect tail only InputType2, EULA InputType1
++  * returns; actual dequeue leaves source Popup.Visible=false. */
++ p->last_tick=v;p->ticking=false;p->tick_visit=0;return true;
++error:
++ p->ticking=false;p->tick_visit=0;return fail(p);
+ }
+ bool marvel_product_eula_popup_native_result(const MarvelProductEulaPopupNative*p,uint64_t visit,unsigned*out,uint64_t*scan,uint64_t*attachment){
+  if(!live(p)||!out||!scan||!attachment||!p->result_pending||visit!=p->result_visit||!marvel_product_eula_popup_owns(p->request)||!p->result_scan||!p->result_attachment)return false;
+diff -urN old/experiments/marvel/marvel_product_eula_popup_native.h new/experiments/marvel/marvel_product_eula_popup_native.h
+--- old/experiments/marvel/marvel_product_eula_popup_native.h	2026-12-25 23:21:22.820160321 -0500
++++ new/experiments/marvel/marvel_product_eula_popup_native.h	2026-12-25 23:22:54.865191603 -0500
+@@ -29,7 +29,10 @@
+  MarvelProductMenuSelectionOwner *selection_owner;
+  MarvelProductPopupItem items[2];
+  uint64_t receipt,last_tick,last_draw,last_draw_visit,result_visit,result_scan,result_attachment;
++ uint64_t draw_after_frame,sound_serial,tick_visit;
++ const char *sound_key;
+  unsigned result,selected;
++ bool ticking,sound_claimed;
+  float spacing;
+  bool result_pending,prepared,ready,failed;
+ };
+@@ -43,5 +46,16 @@
+ /* Read actual result receipt only. No consent or file writes in this module.
+  * A genuine Accept32 requires separate explicit user legal and persistence
+  * authority; do not dispatch the receipt from automated fixtures. */
++/* Synchronous actual source sound occurrence (no Music/TitleFlow fake).
++ * The audio provider consumes this once during source_menu_sound. */
++bool marvel_product_eula_popup_native_claim_sound(MarvelProductEulaPopupNative*,const char*,uint64_t*);
++bool marvel_product_eula_popup_native_owns_nonaccept(void*,const MarvelProductEulaPopupOwner*,uint64_t,unsigned);
++bool marvel_product_eula_popup_native_dequeue_nonaccept(void*,const MarvelProductEulaPopupOwner*,uint64_t,unsigned);
++/* Actual source Popup.TickBaseContext #9814, after actual Popup.Tick.
++ * Local modal blocks Main source Tick, not source rendering or fader. */
++bool marvel_product_eula_popup_native_tick_base_context(const MarvelProductEulaPopupNative*,bool*);
++/* Actual raw edge for exact source face button only, independent of
++ * source action calculation. This is NOT legal acceptance authority. */
++bool marvel_product_eula_popup_result_edge(const MarvelSourceMenuButtonSample*,const TmnxOriginalPadSample*,bool accept,uint64_t attachment);
+ bool marvel_product_eula_popup_native_result(const MarvelProductEulaPopupNative*,uint64_t,unsigned*,uint64_t*,uint64_t*);
+ #endif
+diff -urN old/experiments/marvel/marvel_product_eula_popup_owner.c new/experiments/marvel/marvel_product_eula_popup_owner.c
+--- old/experiments/marvel/marvel_product_eula_popup_owner.c	2026-12-25 23:22:54.421179401 -0500
++++ new/experiments/marvel/marvel_product_eula_popup_owner.c	2026-12-25 23:24:29.122868558 -0500
+@@ -10,10 +10,10 @@
+ bool marvel_product_eula_popup_prepare(MarvelProductEulaPopupOwner*p,const MarvelProductEulaPopupOps*o,MarvelProductNativeTitleInput*t){
+  if(!p||p->prepared||!o||!o->prepare_actual_popup||!o->owns_actual_popup||!o->owns_actual_nonaccept||
+     !o->actual_refuse_exit_black||!o->actual_cancel_return_title_delay||!o->actual_dequeue_and_reset_action||
+-    !t||!t->prepared||!t->main||!t->main->overlays)return false;
++    !t||!t->prepared||t->eula_popup||!t->main||!t->main->overlays)return false;
+  MarvelProductNativeOverlayMenu*r=t->main->overlays->row+MARVEL_BOOT_OVERLAY_POPUP;
+  *p=(MarvelProductEulaPopupOwner){.ops=o,.title=t,.popup=r,.menu=&r->menu,.prepared=true};
+- return live(p);
++ if(!live(p))return false;t->eula_popup=p;return true;
+ }
+ static bool key(const char*a,const char*b){return a&&b&&!strcmp(a,b);}
+ static bool ready_visit(const MarvelProductEulaPopupOwner*p,uint64_t id,uint64_t ctl){
+@@ -60,8 +60,10 @@
+  if(!marvel_product_eula_popup_supports_nonaccept(result)||!visit||!marvel_product_eula_popup_owns(p)||
+     !p->ops->owns_actual_nonaccept(p->ops->ctx,p,visit,result))return false;
+  bool ok=result==8?p->ops->actual_cancel_return_title_delay(p->ops->ctx,p,visit):p->ops->actual_refuse_exit_black(p->ops->ctx,p,visit);
+- if(!ok||!p->ops->actual_dequeue_and_reset_action(p->ops->ctx,p,visit,result))return fail(p);
++ if(!ok||p->nonaccept_callback_complete)return fail(p);
++ p->nonaccept_callback_complete=true;
++ if(!p->ops->actual_dequeue_and_reset_action(p->ops->ctx,p,visit,result))return fail(p);
+  /* Original Popup DequeueMessage has been reached by actual callback. */
+  if(p->title->main->overlays->popup_queue_count!=0)return fail(p);
+- p->queued=false;p->visible=false;return true;
++ p->nonaccept_callback_complete=false;p->queued=false;p->visible=false;return true;
+ }
+diff -urN old/experiments/marvel/marvel_product_eula_popup_owner.h new/experiments/marvel/marvel_product_eula_popup_owner.h
+--- old/experiments/marvel/marvel_product_eula_popup_owner.h	2026-12-25 23:22:54.470482036 -0500
++++ new/experiments/marvel/marvel_product_eula_popup_owner.h	2026-12-25 23:22:54.864892853 -0500
+@@ -32,6 +32,7 @@
+   * centeredText=true. Original two option LocID instances. */
+  unsigned priority,type,input_type;
+  bool tick_base_context,play_warning_sound,centered_text,prepared,queued,visible,failed;
++ bool nonaccept_callback_complete; /* actual #9833/34 synchronous callback before Dequeue */
+ };
+ bool marvel_product_eula_popup_prepare(MarvelProductEulaPopupOwner*,const MarvelProductEulaPopupOps*,MarvelProductNativeTitleInput*);
+ bool marvel_product_eula_popup_show(void*,uint64_t,uint64_t,const char*,const char*,const char*,const char*,uint64_t*);
+diff -urN old/experiments/marvel/marvel_product_native_title_input.c new/experiments/marvel/marvel_product_native_title_input.c
+--- old/experiments/marvel/marvel_product_native_title_input.c	2026-12-25 23:24:29.035694067 -0500
++++ new/experiments/marvel/marvel_product_native_title_input.c	2026-12-25 23:24:29.122791433 -0500
+@@ -1,5 +1,6 @@
+ #include "marvel_product_native_title_input.h"
+ #include "marvel_stage01_native_title_join.h"
++#include "marvel_product_eula_popup_owner.h"
+ #include <string.h>
+ #include <math.h>
+ static bool fail(MarvelProductNativeTitleInput*n){if(n)n->failed=true;return false;}
+@@ -179,7 +180,16 @@
+  if(!live(n)||!m||m!=&n->main->main->menu||!fixed(n,v,dt)||!n->joined||!n->frame_live||n->source_frame!=v||
+    m->state!=MARVEL_MAIN_WAIT_SAVE||flow(n)->main_state!=MARVEL_MAIN_WAIT_SAVE||m->focus||m->button.active||
+    m->disable_input||m->fsm_has_changed||m->controller!=n->controller.id||m->game_menu_controller!=m->controller||
+-   data(n)->engine.allows_controller_hotswap_on_pc||data(n)->engine.menu_allow_mouse||n->main->overlays->popup_queue_count)return false;
++   data(n)->engine.allows_controller_hotswap_on_pc||data(n)->engine.menu_allow_mouse)return false;
++ /* Original WaitSave FSM creates Popup.Show before the same Main
++  * MenuContext.Tick source tail. Only the exact synchronous first
++  * source modal show is allowed here; subsequent ticks use actual
++  * Popup.TickBaseContext and cannot continue Main.Tick while modal. */
++ if(n->main->overlays->popup_queue_count){
++  const MarvelProductEulaPopupOwner*q=n->eula_popup;
++  if(!q||q->title!=n||q->show_visit!=v||q->main_context!=n->context||q->id!=flow(n)->popup||
++     !flow(n)->eula_prompt||!marvel_product_eula_popup_owns(q))return false;
++ }
+  /* ParisEngine #13929 source Context tail reads direction, then exact
+   * ActionID order below (including LB/RB twice). MainMenu WAIT_SAVE
+   * has no focus. Base PressedUp/Down/Left/Right #13938..41 are literal
+diff -urN old/experiments/marvel/marvel_product_native_title_input.h new/experiments/marvel/marvel_product_native_title_input.h
+--- old/experiments/marvel/marvel_product_native_title_input.h	2026-12-25 23:24:29.051369023 -0500
++++ new/experiments/marvel/marvel_product_native_title_input.h	2026-12-25 23:24:29.122507737 -0500
+@@ -11,11 +11,13 @@
+  bool (*send_actual_removed5)(void*,const MarvelSourcePlayer*);
+  bool (*read_actual_save_system_ready)(void*,uint64_t context,bool*);
+ } MarvelProductNativeTitleInputOps;
++struct MarvelProductEulaPopupOwner;
+ typedef struct MarvelProductNativeTitleInput {
+  const MarvelProductNativeTitleInputOps *source;
+  MarvelProductNativeMainServices *main;
+  MarvelNativeInitialPlayer *starter;
+  MarvelProductOriginalTypeRegistry *types;
++ struct MarvelProductEulaPopupOwner *eula_popup;
+  MarvelSourceControllerOwner controller;
+  MarvelSourceGameplayController gameplay;
+  MarvelSourceControllerOwnerOps menu_ops;
+diff -urN old/experiments/marvel/marvel_stage01_source_controller_owner.c new/experiments/marvel/marvel_stage01_source_controller_owner.c
+--- old/experiments/marvel/marvel_stage01_source_controller_owner.c	2026-12-25 23:21:22.854686066 -0500
++++ new/experiments/marvel/marvel_stage01_source_controller_owner.c	2026-12-25 23:21:22.996175677 -0500
+@@ -150,3 +150,18 @@
+     const float dx=v[3]-v[2],dy=v[0]-v[1];
+     *x=dx>0?ceilf(dx):dx<0?-ceilf(-dx):0;*y=dy>0?ceilf(dy):dy<0?-ceilf(-dy):0;return true;
+ }
++
++bool marvel_source_controller_menu_move_held(MarvelSourceControllerOwner*o,uint64_t visit,float*x,float*y)
++{
++ if(!o||!o->frame_active||o->failed||visit!=o->visit||!x||!y)return fail(o);
++ const MarvelCookedPlayerInputDirection*d=NULL;
++ for(size_t i=0;i<o->catalog->direction_count;i++)
++  if(marvel_cooked_string_equals(o->catalog->directions[i].name,"MenuMove"))d=o->catalog->directions+i;
++ if(!d||d->type_value!=0)return fail(o);
++ const unsigned order[]={3,2,0,1};float v[4];
++ for(unsigned i=0;i<4;i++){unsigned k=order[i];
++  if(d->action[k]>=o->catalog->action_count||!o->ops->held_value(o->ops->ctx,&o->input,o->catalog->actions+d->action[k],false,v+k)||!isfinite(v[k]))return fail(o);
++ }
++ const float dx=v[3]-v[2],dy=v[0]-v[1];
++ *x=dx>0?ceilf(dx):dx<0?-ceilf(-dx):0;*y=dy>0?ceilf(dy):dy<0?-ceilf(-dy):0;return true;
++}
+diff -urN old/experiments/marvel/marvel_stage01_source_controller_owner.h new/experiments/marvel/marvel_stage01_source_controller_owner.h
+--- old/experiments/marvel/marvel_stage01_source_controller_owner.h	2026-12-25 23:21:22.869500542 -0500
++++ new/experiments/marvel/marvel_stage01_source_controller_owner.h	2026-12-25 23:21:22.995849115 -0500
+@@ -58,4 +58,7 @@
+  * current ContextManager.Tick. No Tick of source MenuMoveSecondary here. */
+ bool marvel_source_controller_source_tick(MarvelSourceControllerOwner *,uint64_t visit,float dt);
+ bool marvel_source_controller_menu_move(MarvelSourceControllerOwner *,uint64_t visit,float *x,float *y);
++/* Original GameMenu.Tick uses MenuMove.GetDirection(false,false) for
++ * SetInputDirection independently of its earlier just-direction visit. */
++bool marvel_source_controller_menu_move_held(MarvelSourceControllerOwner *,uint64_t visit,float *x,float *y);
+ #endif
