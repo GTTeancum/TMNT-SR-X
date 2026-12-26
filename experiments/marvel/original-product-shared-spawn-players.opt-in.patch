@@ -1,0 +1,397 @@
+--- a/experiments/marvel/cooked_cutscene_actions_live.c
++++ b/experiments/marvel/cooked_cutscene_actions_live.c
+@@ -367,6 +367,15 @@
+     }
+     return o->set_position(o->ctx,q->caster,q->hop_position);
+ }
++bool marvel_ny_cut_source_spawn_batch_current(const MarvelNYCutProgram*p,size_t index)
++{
++    if(!p||p->class_reset_only||!p->initialized||!p->begun||p->failed||p->exhausted||
++       !p->source_spawn_batch_inflight||p->source_spawn_batch_action!=index||
++       index>=p->action_count||p->cursor!=index+1||!p->actions)return false;
++    const MarvelNYCutAction*q=p->actions+index;
++    return q->started&&!q->caster&&q->authored.kind==MARVEL_COOKED_CUT_SPAWN_PLAYER&&
++       all_zero(q->authored.u.place.target_cast)&&!lookup(p,q->authored.base_cast);
++}
+ static bool do_start(MarvelNYCutProgram *p,const MarvelNYCutOps *o,size_t index,bool active_scene)
+ {
+     MarvelNYCutAction *q=p->actions+index;
+@@ -426,7 +435,14 @@
+         if(!c) {
+             if(!all_zero(a->u.place.target_cast)) return true;
+             const float zero[3]={0};
+-            return o->spawn_players(o->ctx,zero,true,true);
++            if(!o->spawn_players_scoped)return o->spawn_players(o->ctx,zero,true,true);
++            if(p->source_spawn_batch_inflight)return false;
++            p->source_spawn_batch_action=index;p->source_spawn_batch_inflight=true;
++            const bool ok=marvel_ny_cut_source_spawn_batch_current(p,index)&&
++                o->spawn_players_scoped(o->ctx,p,index,zero,true,true)&&
++                marvel_ny_cut_source_spawn_batch_current(p,index);
++            p->source_spawn_batch_inflight=false;p->source_spawn_batch_action=0;
++            return ok;
+         }
+         if(c->authored.kind!=MARVEL_COOKED_CAST_PLAYER) return true;
+         MarvelStage01Id seat=0,actor=0;
+--- a/experiments/marvel/cooked_cutscene_actions_live.h
++++ b/experiments/marvel/cooked_cutscene_actions_live.h
+@@ -36,6 +36,10 @@
+     bool class_reset_only; /* irreversible explicit source class lifecycle diagnostic */
+     size_t required_spawn_action; /* valid only with nonzero marker */
+     MarvelStage01Id required_spawn_owner,required_spawn_marker;
++    /* True only synchronously inside the original null-cast SpawnPlayers
++     * source action, never an inferred next/previous cursor. */
++    size_t source_spawn_batch_action;
++    bool source_spawn_batch_inflight;
+     /* Exact accepted decoded asset backing. Source metadata projections and
+      * installation receipts retain this identity, not just equal bytes. */
+     MarvelCookedBytes accepted_payload;
+@@ -86,6 +90,10 @@
+     bool (*resolve_player)(void *,MarvelStage01Id cast,uint8_t player_id,MarvelStage01Id *seat,MarvelStage01Id *actor);
+     bool (*spawn_player)(void *,MarvelStage01Id seat,const float [3],bool at_spawn,bool force);
+     bool (*spawn_players)(void *,const float [3],bool at_spawn,bool force);
++    /* Optional product actual source action authority. Legacy callers
++     * keep their existing callback; the product owner must take this
++     * exact synchronous occurrence if bound. */
++    bool (*spawn_players_scoped)(void*,const MarvelNYCutProgram*,size_t,const float[3],bool,bool);
+ 
+     /* True invocation may represent a legal unresolved null path. Wrong
+      * existing concrete cast/asset type fails; no curve approximation. */
+@@ -152,6 +160,7 @@
+ bool marvel_ny_cut_require_stage01_first_spawn(MarvelNYCutProgram *,
+     MarvelStage01Id room_intro,MarvelStage01Id first_cast_target);
+ bool marvel_ny_cut_program_init(MarvelNYCutProgram *,const MarvelNYCutOps *,MarvelStage01Id owner);
++bool marvel_ny_cut_source_spawn_batch_current(const MarvelNYCutProgram*,size_t);
+ /* Exact original Cutscene.Init/Reset in an explicitly separate native
+  * source class diagnostic. This same program can NEVER Start/Tick or
+  * become production. Only actual reached Reset leaves are required. */
+--- a/experiments/marvel/marvel_stage01_native_cinematic_effects.c
++++ b/experiments/marvel/marvel_stage01_native_cinematic_effects.c
+@@ -220,6 +220,14 @@
+     return (live(e)&&e->product->spawn_players&&
+         e->product->spawn_players(e->product->ctx,e->casts->scene_id,pos,at,force))||fail(e);
+ }
++static bool spawn_players_scoped(void*ctx,const MarvelNYCutProgram*p,size_t action,const float pos[3],bool at,bool force)
++{
++    MarvelStage01NativeCinematicEffects*e=inner(ctx);
++    const MarvelStage01NativeRoomCinematic*d=live(e)?e->casts->room_driver:NULL;
++    return (d&&p&&d->program==p&&d->controller_id==p->owner&&
++       marvel_ny_cut_source_spawn_batch_current(p,action)&&e->product->spawn_players_scoped&&
++       e->product->spawn_players_scoped(e->product->ctx,d,p,action,pos,at,force))||fail(e);
++}
+ static Animator *animator(MarvelStage01NativeCinematicEffects *e,MarvelStage01Id id)
+ {
+     if (!live(e)||!id) return NULL;
+@@ -432,6 +440,7 @@
+     cp->proxy.blocking=source->flags.block_wave_completion;
+     *in=(MarvelNYCutOps){.ctx=casts,.reset_prefix=reset_prefix,.clear_reset_lock_owner=clear_reset_owner,
+         .set_active=set_active,.set_anim_rgba=set_rgba,.spawn_players=spawn_players,
++        .spawn_players_scoped=p->spawn_players_scoped?spawn_players_scoped:NULL,
+         .resolve_animation=animation,.actor_play_animation=actor_animation,.animator_replay=replay,
+         .animator_select=select_animation,.sound_info=sound_info,.sound_request=sound,
+         .loop_sound_request=loop_sound,.sound_playing=sound_playing,.music_request=music,
+--- a/experiments/marvel/marvel_stage01_native_cinematic_effects.h
++++ b/experiments/marvel/marvel_stage01_native_cinematic_effects.h
+@@ -35,6 +35,7 @@
+     /* Original real Scene.SpawnPlayers path if reached (not native
+      * stock single-player fallback). Initial Intro uses individual seats. */
+     bool (*spawn_players)(void *,MarvelStage01Id,const float[3],bool at_spawn,bool force);
++    bool (*spawn_players_scoped)(void*,const MarvelStage01NativeRoomCinematic*,const MarvelNYCutProgram*,size_t,const float[3],bool,bool);
+ 
+     /* Actual retained typed animator instance and native resource owner.
+      * Animator index operations are source-equivalent only after this
+--- a/experiments/marvel/marvel_stage01_product_cinematic_owner.c
++++ b/experiments/marvel/marvel_stage01_product_cinematic_owner.c
+@@ -82,6 +82,14 @@
+ {MarvelStage01ProductCinematicOwner *o=ctx;return live(o)&&marvel_stage01_cinematic_bus_send_unlock(o->bus,s);}
+ static bool spawn_players(void *ctx,MarvelStage01Id s,const float p[3],bool at,bool force)
+ {MarvelStage01ProductCinematicOwner *o=ctx;return live(o)&&o->source->spawn_players&&o->source->spawn_players(o->source->ctx,s,p,at,force);}
++static bool spawn_players_scoped(void*ctx,const MarvelStage01NativeRoomCinematic*d,const MarvelNYCutProgram*p,size_t action,const float pos[3],bool at,bool force)
++{
++    MarvelStage01ProductCinematicOwner*o=ctx;
++    MarvelStage01ProductCinematicActor*a=live(o)&&d?actor(o,d->controller_id):NULL;
++    return a&&d==&a->driver&&d->program==p&&d->scene==o->room->scene&&
++       marvel_ny_cut_source_spawn_batch_current(p,action)&&o->source->spawn_players_scoped&&
++       o->source->spawn_players_scoped(o->source->ctx,d,p,action,pos,at,force);
++}
+ static bool resolve_anim(void *ctx,MarvelStage01Id id,MarvelStage01Id *owner,Animator **a)
+ {MarvelStage01ProductCinematicOwner *o=ctx;return live(o)&&marvel_stage01_product_cast_animator_resolve(o->cast_owner,id,owner,a);}
+ static bool anim_ready(void *ctx,MarvelStage01Id id,Animator *a)
+@@ -138,6 +146,7 @@
+     o->product=(MarvelStage01CinematicProductOps){.ctx=o,.read_mode=mode,.write_step_playing=write_step,
+         .visit_base_reset=base_reset,.visit_base_tick=base_tick,.scene_ready=scene_ready,.set_actor_active=set_active,
+         .send_cinematic_lock=lock,.send_cinematic_unlock=unlock,.spawn_players=spawn_players,
++        .spawn_players_scoped=o->source->spawn_players_scoped?spawn_players_scoped:NULL,
+         .resolve_native_animator=resolve_anim,.native_animator_ready=anim_ready,.prepare_native_clip=prepare_clip,.bind_typed_animation_id=bind_anim,
+         .actor_play_animation=play_anim,.set_animator_rgba=rgba,.sound_is_looped=sound_looped,.sound_index=sound_index,
+         .play_sound_id=play_sound,.play_loop_index=loop_sound,.sound_is_playing=sound_playing,.play_music_id=music,
+--- a/experiments/marvel/marvel_stage01_product_cinematic_owner.h
++++ b/experiments/marvel/marvel_stage01_product_cinematic_owner.h
+@@ -52,6 +52,9 @@
+     bool (*tick_hit_event)(void *,MarvelStage01ProductCinematicActor *,size_t,float);
+     bool (*visit_handoff)(void *,MarvelStage01ProductCinematicActor *,float);
+     bool (*spawn_players)(void *,MarvelStage01Id,const float[3],bool,bool);
++    /* Actual shared Scene.SpawnPlayers owner takes the same concrete
++     * native CP/action; null-cast only, not a selected PlayerCast. */
++    bool (*spawn_players_scoped)(void*,const MarvelStage01NativeRoomCinematic*,const MarvelNYCutProgram*,size_t,const float[3],bool,bool);
+ } MarvelStage01ProductCinematicSourceOps;
+ typedef struct MarvelStage01ProductCinematicOwner {
+     MarvelStage01RoomOwner *room;
+--- a/experiments/marvel/marvel_stage01_product_scene_spawn_players.c
++++ b/experiments/marvel/marvel_stage01_product_scene_spawn_players.c
+@@ -74,13 +74,82 @@
+     BEFORE UpdateCameras/SceneInfo.Init. Never derive from Started. */
+  o->source_initialized=true;++o->initialization_writes;return true;
+ }
+-bool marvel_stage01_product_scene_spawn_players_visit(MarvelStage01ProductSceneSpawnPlayers*o)
++static bool active_batch(const MarvelStage01ProductSceneSpawnPlayers*o)
+ {
+- unsigned v=o?o->reset_visit:0;
+- if(!v||v>2||!phase(o,MARVEL_ROOM_RESET_SPAWN_PLAYERS,v)||!o->reset_entered||o->spawn_done||
+-    o->source_initialized!=(v==2)||o->original->original_reset_visits!=v-1||
+-    o->spawn_players_visits!=v-1||o->cleanup_visits!=v-1||o->players->count>MARVEL_SOURCE_MAX_PLAYERS||
+-    !dictionary(o))return fail(o);
++ if(!owner(o)||o->batch==MARVEL_SPAWN_BATCH_NONE)return false;
++ const MarvelStage01RoomOwner*r=o->room;
++ if(o->batch==MARVEL_SPAWN_BATCH_RESET)
++   return o->reset_entered&&!o->spawn_done&&phase(o,MARVEL_ROOM_RESET_SPAWN_PLAYERS,o->reset_visit);
++ MarvelCommonContext c={0};
++ if(r->phase!=MARVEL_STAGE01_ROOM_PUBLISHED||!r->scene->started||!o->source_initialized||
++    o->reset_entered||!o->spawn_done||o->reset_visit!=2||o->spawn_players_visits!=2||o->cleanup_visits!=2||
++    !marvel_stage01_product_common_read_context(o->common,&c)||c.editor||c.network_connected||
++    c.active_scene!=r->scene||c.room_generation!=o->room_generation||
++    !marvel_stage01_source_registry_active_scene(o->registry,r->scene))return false;
++ if(o->batch==MARVEL_SPAWN_BATCH_FRAME){
++   const MarvelStage01OriginalFrameOwner*f=o->batch_frame;
++   return f&&f->room==r&&f->frames_completed<UINT64_MAX&&f->frames_completed+1>o->last_frame&&
++      marvel_stage01_original_frame_phase_current(f,r->scene,MARVEL_FRAME_SPAWN_PLAYERS,o->batch_dt);
++ }
++ if(o->batch!=MARVEL_SPAWN_BATCH_CINEMATIC)return false;
++ const MarvelStage01NativeRoomCinematic*d=o->batch_driver;
++ const MarvelNYCutProgram*p=o->batch_program;
++ SceneObject*actual=NULL;
++ return d&&p&&d->program==p&&d->ids==&r->identities&&d->scene==r->scene&&d->scene_id==r->scene_id&&
++   d->controller&&d->resolved&&d->player.reset_done&&d->controller_id==p->owner&&
++   marvel_scene_identity_resolve(&r->identities,d->controller_id,&actual)&&actual==&d->controller->proxy.obj&&
++   marvel_stage01_native_room_cinematic_matches(d,d->controller,r->scene)&&cutscenePlayerIsPlaying(d->controller)&&
++   marvel_ny_cut_source_spawn_batch_current(p,o->batch_action);
++}
++bool marvel_stage01_product_scene_spawn_players_owns_current(const MarvelStage01ProductSceneSpawnPlayers*o,
++ const MarvelStage01RoomOwner*r,const MarvelSourcePlayer*p,Vec3 requested,bool at,bool force)
++{
++ return active_batch(o)&&r==o->room&&p&&p==o->batch_player&&p->live&&p->local&&
++   marvel_source_player(o->players,p->id)==p&&o->batch_at==at&&o->batch_force==force&&
++   requested.x==0.f&&requested.y==0.f&&requested.z==0.f;
++}
++bool marvel_stage01_product_scene_spawn_players_read_initialized(const MarvelStage01ProductSceneSpawnPlayers*o,
++ const MarvelStage01RoomOwner*r,bool*out)
++{
++ if(!out||!active_batch(o)||r!=o->room)return false;
++ *out=o->source_initialized;return true;
++}
++static const MarvelSceneSeat*mapped_seat(const MarvelStage01ProductSceneSpawnPlayers*o,uint64_t participant)
++{
++ const MarvelSceneParticipants*m=&o->room->participants;
++ for(unsigned i=0;i<m->count;i++)if(m->seats[i].participant==participant)return m->seats+i;
++ return NULL;
++}
++/* Exact original GamePlayerInfo.GetActorTemplate #610, readiness
++ * #606/#613 and HeroInfo.SlotUsed #94 against actual retained source
++ * manager/catalog. Do not demand a selected/started roster or native pool
++ * to observe its genuine empty-string refusal. */
++static bool actor_template0(const MarvelStage01ProductSceneSpawnPlayers*o,const MarvelSourcePlayer*p,bool*present)
++{
++ const MarvelStage01SelectedTemplateOwner*r=&o->players->selected;
++ MarvelStage01RosterShape shape={0};
++ MarvelStage01RosterSlot first={0};
++ if(!present||!p||!r->read_roster_shape||!r->retains_roster||!r->read_fixed_character_info||
++    !r->read_roster_shape(r->ctx,p->id,&shape)||shape.participant!=p->id||
++    !shape.hero_count||shape.hero_count>MARVEL_SOURCE_HERO_LIMIT||
++    shape.hero_limit!=p->hero_limit||!r->retains_roster(r->ctx,&shape))return false;
++ size_t ready=0;
++ for(size_t i=0;i<shape.hero_count;++i){
++   MarvelStage01RosterSlot slot={0};
++   if(!marvel_stage01_read_retained_hero_slot(r,&shape,i,&slot))return false;
++   if(!i)first=slot;
++   if(slot.slot_used&&slot.character_index>=0&&slot.palette_index>=0)++ready;
++ }
++ if(ready<shape.hero_limit){*present=false;return true;}
++ MarvelStage01SelectedCharacter c={0};
++ if(!r->read_fixed_character_info(r->ctx,&first,&c)||!r->retains_roster(r->ctx,&shape)||
++    c.hero_info!=first.hero_info||c.character_index!=first.character_index||
++    (c.actor_template.size&&(!c.actor_template.data||!c.character_info)))return false;
++ *present=c.character_info&&c.actor_template.size;return true;
++}
++static bool enumerate_batch(MarvelStage01ProductSceneSpawnPlayers*o)
++{
++ if(!active_batch(o)||o->batch_player||o->players->count>MARVEL_SOURCE_MAX_PLAYERS||!dictionary(o))return fail(o);
+  const Vec3 zero={0};bool any=false;const size_t n=o->players->count;uint64_t ids[MARVEL_SOURCE_MAX_PLAYERS]={0};
+  /* Positively observe original actual PlayerManager list in its retained
+     insertion order, including a genuine empty list if original has none. */
+@@ -90,7 +159,7 @@
+    ids[i]=p->id;
+  }
+  for(size_t i=0;i<n;i++){
+-   if(o->players->count!=n||!phase(o,MARVEL_ROOM_RESET_SPAWN_PLAYERS,v))return fail(o);
++   if(o->players->count!=n||!active_batch(o))return fail(o);
+    for(size_t j=0;j<n;j++)if(o->players->rows[j].id!=ids[j]||!o->players->rows[j].live)return fail(o);
+    MarvelSourcePlayer*p=o->players->rows+i;++o->player_visits;
+    /* Original SpawnPlayer #13181 returns false before spawner, source
+@@ -101,14 +170,31 @@
+    if(joining){++o->joining_refusals;continue;}
+    bool enabled=false;
+    if(!spawner(o->room->scene,&enabled))return fail(o);
+-   if(!enabled){++o->disabled_spawner_refusals;continue;}
++   if(!enabled&&!o->batch_force){++o->disabled_spawner_refusals;continue;}
+    /* Actual normal local root; network received-game-sync path has its
+       separate source owner, never converted to a local true outcome. */
+    if(!p->local)return fail(o);
+-   bool spawned=false;++o->positive_calls;
+-   if(!o->source->visit_spawn_after_local_gates(o->source->ctx,o->room,p,true,zero,false,&spawned)||
+-      !phase(o,MARVEL_ROOM_RESET_SPAWN_PLAYERS,v)||!dictionary(o))return fail(o);
+-   if(spawned){any=true;++o->spawned;}
++   bool template_present=false;
++   if(!actor_template0(o,p,&template_present)||!active_batch(o))return fail(o);
++   if(!template_present){++o->empty_template_refusals;continue;}
++   if(mapped_seat(o,p->id)){++o->mapped_refusals;continue;}
++   const unsigned old_count=o->room->participants.count;
++   bool spawned=false;++o->positive_calls;o->batch_player=p;
++   const bool visit=o->source->visit_spawn_after_local_gates(o->source->ctx,o->room,p,o->batch_at,zero,o->batch_force,&spawned)&&
++      active_batch(o)&&dictionary(o);
++   o->batch_player=NULL;
++   if(!visit)return fail(o);
++   const MarvelSceneSeat*after=mapped_seat(o,p->id);
++   /* A normal refusal leaves this participant mapping exactly unchanged.
++      A true original return must publish the actual newly admitted fixed
++      source pair; callback success alone can never stand for a birth. */
++   if(spawned){
++      if(!after||p->hero_limit!=MARVEL_SCENE_HEROES_PER_SEAT||
++         after->count!=p->hero_limit||o->room->participants.count!=old_count+1u)return fail(o);
++      any=true;++o->spawned;
++   }else{
++      if(o->room->participants.count!=old_count||after)return fail(o);
++   }
+  }
+  bool enabled=false;
+  if(o->players->count!=n||!dictionary(o)||
+@@ -139,9 +225,50 @@
+       if(!present)return fail(o);
+    }
+  }
++ return active_batch(o)||fail(o);
++}
++static void clear_batch(MarvelStage01ProductSceneSpawnPlayers*o)
++{
++ o->batch=MARVEL_SPAWN_BATCH_NONE;o->batch_frame=NULL;o->batch_driver=NULL;o->batch_program=NULL;
++ o->batch_player=NULL;o->batch_action=0;o->batch_dt=0;o->batch_at=false;o->batch_force=false;
++}
++bool marvel_stage01_product_scene_spawn_players_visit(MarvelStage01ProductSceneSpawnPlayers*o)
++{
++ unsigned v=o?o->reset_visit:0;
++ if(!v||v>2||o->batch!=MARVEL_SPAWN_BATCH_NONE||
++    !phase(o,MARVEL_ROOM_RESET_SPAWN_PLAYERS,v)||!o->reset_entered||o->spawn_done||
++    o->source_initialized!=(v==2)||o->original->original_reset_visits!=v-1||
++    o->spawn_players_visits!=v-1||o->cleanup_visits!=v-1)return fail(o);
++ o->batch=MARVEL_SPAWN_BATCH_RESET;o->batch_at=true;
++ bool ok=enumerate_batch(o);clear_batch(o);
++ if(!ok)return false;
+  ++o->cleanup_visits;++o->spawn_players_visits;o->spawn_done=true;o->reset_entered=false;
+  return phase(o,MARVEL_ROOM_RESET_SPAWN_PLAYERS,v)||fail(o);
+ }
++bool marvel_stage01_product_scene_spawn_players_frame(MarvelStage01ProductSceneSpawnPlayers*o,
++ const MarvelStage01OriginalFrameOwner*f,float dt)
++{
++ if(!owner(o)||!f||f->room!=o->room||!isfinite(dt)||dt<0||
++    !marvel_stage01_original_frame_phase_current(f,o->room->scene,MARVEL_FRAME_SPAWN_PLAYERS,dt)||
++    o->batch!=MARVEL_SPAWN_BATCH_NONE||f->frames_completed==UINT64_MAX||
++    f->frames_completed+1<=o->last_frame||o->frame_visits==UINT64_MAX||o->live_cleanup_visits==UINT64_MAX)return fail(o);
++ o->batch=MARVEL_SPAWN_BATCH_FRAME;o->batch_frame=f;o->batch_dt=dt;
++ o->batch_at=!o->attempted_to_spawn_once;
++ bool ok=enumerate_batch(o);clear_batch(o);
++ if(!ok)return false;
++ o->last_frame=f->frames_completed+1;++o->frame_visits;++o->live_cleanup_visits;return true;
++}
++bool marvel_stage01_product_scene_spawn_players_cinematic(MarvelStage01ProductSceneSpawnPlayers*o,
++ const MarvelStage01NativeRoomCinematic*d,const MarvelNYCutProgram*p,size_t action,const float xyz[3],bool at,bool force)
++{
++ if(!owner(o)||!d||!p||!xyz||xyz[0]!=0.f||xyz[1]!=0.f||xyz[2]!=0.f||!at||!force||
++    o->batch!=MARVEL_SPAWN_BATCH_NONE||o->cinematic_visits==UINT64_MAX||o->live_cleanup_visits==UINT64_MAX)return fail(o);
++ o->batch=MARVEL_SPAWN_BATCH_CINEMATIC;o->batch_driver=d;o->batch_program=p;o->batch_action=action;
++ o->batch_at=true;o->batch_force=true;
++ bool ok=enumerate_batch(o);clear_batch(o);
++ if(!ok)return false;
++ ++o->cinematic_visits;++o->live_cleanup_visits;return true;
++}
+ bool marvel_stage01_product_scene_spawn_players_verify(const MarvelStage01ProductSceneSpawnPlayers*o,MarvelStage01RoomSourcePhase p)
+ {
+  if(!owner(o))return false;
+--- a/experiments/marvel/marvel_stage01_product_scene_spawn_players.h
++++ b/experiments/marvel/marvel_stage01_product_scene_spawn_players.h
+@@ -2,6 +2,8 @@
+ #define MARVEL_STAGE01_PRODUCT_SCENE_SPAWN_PLAYERS_H
+ #include "marvel_stage01_product_room_phase_owner.h"
+ #include "marvel_stage01_source_players.h"
++#include "marvel_stage01_original_frame_owner.h"
++#include "marvel_stage01_native_room_cinematic.h"
+ 
+ /* Original Scene2d.Init/Reset SpawnPlayers source occurrence for actual
+  * normal Story only. Distinct source _initialized backing, not native
+@@ -14,8 +16,9 @@
+     bool (*owns_original_scene_dictionary)(void*,const MarvelStage01RoomOwner*,const MarvelSceneParticipants*);
+     bool (*read_joining_network_game)(void*,const MarvelStage01RoomOwner*,bool*);
+     bool (*read_can_cleanup_removed_players)(void*,const MarvelStage01RoomOwner*,bool*);
+-    /* Reached after actual initialized/joining/SpawnerEnabled/local gates.
+-     * Actual GetActorTemplate/ContainsKey/CanCurrentlySpawn, authored
++    /* Reached after actual initialized/joining/SpawnerEnabled/local and
++     * GetActorTemplate(0)/ContainsKey refusal gates. Requalify the same
++     * exact source selection and execute CanCurrentlySpawn, authored
+      * GetSpawnPosition on zero requested vector, genuine AddPlayer and
+      * source Message17. True+spawned=false is genuine source refusal;
+      * false means unavailable or incomplete current native effect. */
+@@ -25,6 +28,9 @@
+      * Never use stock scene players or infer an empty map. */
+     bool (*cleanup_removed_players)(void*,MarvelStage01RoomOwner*,const MarvelSceneParticipants*);
+ } MarvelStage01ProductSceneSpawnSource;
++typedef enum MarvelStage01SpawnBatchKind {
++    MARVEL_SPAWN_BATCH_NONE,MARVEL_SPAWN_BATCH_RESET,MARVEL_SPAWN_BATCH_FRAME,MARVEL_SPAWN_BATCH_CINEMATIC
++} MarvelStage01SpawnBatchKind;
+ typedef struct MarvelStage01ProductSceneSpawnPlayers {
+     MarvelStage01RoomOwner *room;
+     MarvelStage01ProductCommonOwner *common;
+@@ -34,8 +40,19 @@
+     const MarvelStage01ProductSceneSpawnSource *source;
+     uint64_t room_generation,participants;
+     unsigned reset_visit,spawn_players_visits,initialization_writes,cleanup_visits;
+-    size_t player_visits,early_uninitialized_refusals,joining_refusals,disabled_spawner_refusals,positive_calls,spawned;
++    size_t player_visits,early_uninitialized_refusals,joining_refusals,disabled_spawner_refusals,positive_calls,spawned,empty_template_refusals,mapped_refusals;
+     bool source_initialized,attempted_to_spawn_once,reset_entered,spawn_done,prepared,failed;
++    /* One actual synchronous original SpawnPlayers enumeration. Neither
++     * actor addition nor detached-body availability can authorize it. */
++    MarvelStage01SpawnBatchKind batch;
++    const MarvelStage01OriginalFrameOwner *batch_frame;
++    const MarvelStage01NativeRoomCinematic *batch_driver;
++    const MarvelNYCutProgram *batch_program;
++    const MarvelSourcePlayer *batch_player;
++    size_t batch_action;
++    float batch_dt;
++    bool batch_at,batch_force;
++    uint64_t last_frame,frame_visits,cinematic_visits,live_cleanup_visits;
+ } MarvelStage01ProductSceneSpawnPlayers;
+ bool marvel_stage01_product_scene_spawn_players_prepare(MarvelStage01ProductSceneSpawnPlayers*,MarvelStage01RoomOwner*,
+     MarvelStage01ProductCommonOwner*,MarvelStage01SourceRegistry*,MarvelStage01OriginalRoomLifecycle*,
+@@ -47,4 +64,16 @@
+ bool marvel_stage01_product_scene_spawn_players_init_latch(MarvelStage01ProductSceneSpawnPlayers*);
+ bool marvel_stage01_product_scene_spawn_players_visit(MarvelStage01ProductSceneSpawnPlayers*);
+ bool marvel_stage01_product_scene_spawn_players_verify(const MarvelStage01ProductSceneSpawnPlayers*,MarvelStage01RoomSourcePhase);
++/* Original Scene2d.Tick #13205, after camera adjustment: every reached
++ * frame, at_spawn=!attemptedToSpawnPlayersOnce, zero, force=false. */
++bool marvel_stage01_product_scene_spawn_players_frame(MarvelStage01ProductSceneSpawnPlayers*,const MarvelStage01OriginalFrameOwner*,float);
++/* Original SpawnPlayerCutsceneAction.Spawn #19368 null-cast/empty target
++ * branch only, exact synchronous source program/action, zero,true,true. */
++bool marvel_stage01_product_scene_spawn_players_cinematic(MarvelStage01ProductSceneSpawnPlayers*,
++ const MarvelStage01NativeRoomCinematic*,const MarvelNYCutProgram*,size_t,const float[3],bool,bool);
++/* Root forwards exact general native placement authority through this
++ * active source row. No authority survives the actual callback. */
++bool marvel_stage01_product_scene_spawn_players_owns_current(const MarvelStage01ProductSceneSpawnPlayers*,
++ const MarvelStage01RoomOwner*,const MarvelSourcePlayer*,Vec3,bool,bool);
++bool marvel_stage01_product_scene_spawn_players_read_initialized(const MarvelStage01ProductSceneSpawnPlayers*,const MarvelStage01RoomOwner*,bool*);
+ #endif
