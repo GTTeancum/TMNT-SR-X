@@ -1,0 +1,63 @@
+--- a/experiments/marvel/marvel_product_menu_selection_owner.h
++++ b/experiments/marvel/marvel_product_menu_selection_owner.h
+@@ -34,6 +34,7 @@
+  unsigned focus_refresh_visits;
+  float source_cursor_offset_x;
+  bool source_cursor_offset_valid,source_ready; /* actual original ctor/setter state */
++ unsigned source_offset_list; /* original #15327 OffsetList=1 */
+  bool cursor_ninepatch,constructed,initialized,reset,changed,scroll_visible,failed;
+ } MarvelProductMenuSelectionOwner;
+ bool marvel_product_menu_selection_construct(MarvelProductMenuSelectionOwner*,const MarvelProductMenuSelectionOps*,MarvelProductGlobalServices*,const MarvelNativeMenuTree*,const MarvelNativeMenuControl*);
+--- a/experiments/marvel/marvel_product_menu_selection_owner.c
++++ b/experiments/marvel/marvel_product_menu_selection_owner.c
+@@ -46,7 +46,7 @@
+  if(!cursor_offset||cursor_offset->count!=2||!isfinite(cursor_offset->value.f[0])||!isfinite(cursor_offset->value.f[1]))return false;
+  *p=(MarvelProductMenuSelectionOwner){.ops=o,.content=g->frontend,.tree=t,.control=n};
+  /* Original #15327 Ready=true before authored CursorOffset setter. */
+- p->source_ready=true;p->source_cursor_offset_x=cursor_offset->value.f[0];p->source_cursor_offset_valid=true;
++ p->source_ready=true;p->source_cursor_offset_x=cursor_offset->value.f[0];p->source_cursor_offset_valid=true;p->source_offset_list=1;
+  for(unsigned i=0;i<4;i++)empty(p->anim+i);
+  MarvelCookedBytes default_key={0},raw={0};
+  /* Base constructor source default GameCursor before typed CursorAnim
+--- a/experiments/marvel/marvel_product_main_menu_init.h
++++ b/experiments/marvel/marvel_product_main_menu_init.h
+@@ -11,6 +11,7 @@
+  unsigned source_index,value_count,value,callback;
+  MarvelProductMenuOptionValue choices[MARVEL_MAIN_OPTIONS_VALUES];
+  bool enabled,hidden,values_wrap,select_callback;
++ bool changed; /* original SelectionItem.Changed backing */
+  float position[2];
+  unsigned width;uint64_t tag; /* original WindowMode tag points to resolution */
+  uint64_t notification_receipt;
+--- a/experiments/marvel/marvel_product_main_focus_native.h
++++ b/experiments/marvel/marvel_product_main_focus_native.h
+@@ -5,4 +5,7 @@
+  * through same retained native Main services. No general-purpose
+  * focus mutation or simulated source event. */
+ bool marvel_product_main_focus_native_clear(void*,const MarvelProductMainStoryPanel*);
++/* Shared actual source RefreshPositioning only under authenticated
++ * source Focus setter or BasePosition setter occurrence. */
++bool marvel_product_main_selection_refresh_actual(MarvelProductMainBootOwner*,MarvelProductMenuSelectionOwner*,MarvelNativeMenuControl*);
+ #endif
+--- a/experiments/marvel/marvel_product_main_focus_native.c
++++ b/experiments/marvel/marvel_product_main_focus_native.c
+@@ -9,7 +9,9 @@
+  const MarvelFrontendField*raw=field(n,"ScrollArrowPath",MARVEL_FRONTEND_STRING,1),*anim=field(n,"ScrollArrowAnimationPath",MARVEL_FRONTEND_STRING,1);
+  return raw&&!raw->value.text.size&&anim&&!anim->value.text.size&&!s->anim[2].lease.view&&!s->anim[3].lease.view;
+ }
+-static bool refresh(MarvelProductMainBootOwner*m,MarvelProductMenuSelectionOwner*s,MarvelNativeMenuControl*n){
++bool marvel_product_main_selection_refresh_actual(MarvelProductMainBootOwner*m,MarvelProductMenuSelectionOwner*s,MarvelNativeMenuControl*n){
++ if(!m||!s||!n||n->ordinal>=m->tree.count||n!=m->tree.node+n->ordinal||s->control!=n||s->tree!=&m->tree||
++    !m->menu.art||!m->menu.art->owns_control(m->menu.art->ctx,n)||!marvel_product_menu_selection_owns(s,true))return false;
+  const MarvelFrontendField*offset=field(n,"Offset",MARVEL_FRONTEND_F32,2),*arrow=field(n,"ArrowOffset",MARVEL_FRONTEND_F32,2),
+  *cursor=field(n,"CursorOffset",MARVEL_FRONTEND_F32,2),*max=field(n,"MaxShownItems",MARVEL_FRONTEND_I32,1),*dropdown=field(n,"DropdownMode",MARVEL_FRONTEND_FLAG,1);
+  if(!offset||!arrow||!cursor||!max||!dropdown||dropdown->value.flag||!no_scroll(s,n)||!s->anim[0].lease.view||!s->anim[0].initialized)return false;
+@@ -58,7 +60,7 @@
+   * original base backing false, then PreviousSelection=current, then
+   * actual RefreshPositioning; #14006 stores new Focus only afterward. */
+  q->has_focus=f->has_focus=false;s->previous_selection=s->selected;
+- if(!refresh(m,s,c))return false;
++ if(!marvel_product_main_selection_refresh_actual(m,s,c))return false;
+  ++s->focus_refresh_visits;
+  g->focus=0;g->just_switched_focus=true;
+  /* Original actual Menu ActionSet.Reset, not all global actions or
