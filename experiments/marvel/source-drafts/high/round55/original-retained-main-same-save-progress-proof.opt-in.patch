@@ -1,0 +1,90 @@
+--- a/experiments/marvel/marvel_product_stage_save_read_owner.h
++++ b/experiments/marvel/marvel_product_stage_save_read_owner.h
+@@ -30,6 +30,12 @@
+ /* Called at genuine loaded/faded current Main, after actual four-save
+  * Load worker join and before global_prepare_story/selection. */
+ bool marvel_product_stage_save_read_prepare(MarvelProductStageSaveReadOwner*,MarvelProductGlobalServices*,MarvelProductInitialSaveOwner*,MarvelProductPlayerSaveRegistry*,MarvelProductLateSaveWorker*,MarvelProductStageDataRuntime*,MarvelStage01NativeBootRuntime*,MarvelProductMainBootOwner*);
++struct MarvelProductPostbootRegistry;
++/* Read-only proof after genuine retained Main-only handoff; no writer,
++ * source method replay, selected Stage, or award. Same four original roots
++ * under the same SaveSystem mutex. Returns complete counts only on success. */
++bool marvel_product_stage_save_read_owns_retained_main(const MarvelProductStageSaveReadOwner*,
++    const struct MarvelProductPostbootRegistry*,unsigned*save_count,unsigned*cube_catalog_count);
+ /* Direct actual ChallengeOps.check_existing_save_completion adapter.
+  * Requires current authentic selected StageData.Init child source visit
+  * and actual same host save. Never reports absent for unavailable owner. */
+--- a/experiments/marvel/marvel_product_stage_save_read_owner.c
++++ b/experiments/marvel/marvel_product_stage_save_read_owner.c
+@@ -1,5 +1,6 @@
+ #include "marvel_product_stage_save_read_owner.h"
+ #include "marvel_product_source_singletons.h"
++#include "marvel_product_postboot_registry.h"
+ #include "scene.h"
+ #include <string.h>
+ static bool fail(MarvelProductStageSaveReadOwner*o){if(o)o->failed=true;return false;}
+@@ -191,6 +192,65 @@
+  if(!ok||o->bound!=4)return fail(o);
+  o->prepared=true;return true;
+ }
++/* Same actual original retained Main registry, not a new Story owner. */
++static bool retained_main(const MarvelProductStageSaveReadOwner*o,const MarvelProductPostbootRegistry*r)
++{
++ const MarvelStage01ProductApplicationOwner*a=r?r->app:NULL;
++ const MarvelNYNativeContextOwner*c=a?a->contexts:NULL;
++ MarvelProductPostbootRegistrySnapshot s={0};
++ return live(o)&&o->prepared&&o->bound==4&&!o->preparing_now&&!o->allocating_reset&&
++   o->system->loaded&&o->system->joined&&!o->system->loading&&!o->system->load_thread&&
++   o->system->player_count==4&&o->saves->completed==4&&!o->saves->load_started&&
++   o->late&&SDL_AtomicGet(&o->late->state)==4&&!o->late->thread&&o->late->joined_visits==1&&
++   o->late->worker_visits==1&&SDL_ThreadID()==o->system->main_thread&&
++   a&&a->globals==o->globals&&a->boot==o->boot&&a->main_only&&a->postboot_bound&&a->handed_off&&
++   !a->failed&&!a->in_context_visit&&!a->story&&!a->stage&&!a->stage_frame&&
++   o->boot->handed_off&&o->boot->source_context_state==r->state&&o->main->globals==o->globals&&
++   o->main->context==o->main_context&&o->main->ticket==o->main_ticket&&o->main->faded&&
++   o->main->flow&&o->main->flow->contexts==c&&o->main->flow->boot_main_handed_off&&
++   o->main->flow->main_state==MARVEL_MAIN_TITLE&&
++   c&&c->live&&!c->failed&&c->main_only&&!c->story&&!c->pending&&!c->ticking&&!c->loader_worker&&!c->loader_ticket&&
++   c->current.kind==MARVEL_NY_NATIVE_MAIN_MENU&&c->current.actual_context==o->main_context&&
++   r->prepared&&r->main_only&&!r->main_retired&&!r->current&&!r->count&&!r->inflight&&
++   r->loader&&r->loader->main_only&&r->loader->app==a&&r->loader->state==r->state&&
++   !r->loader->worker&&!r->loader->thread&&!r->loader->source_inflight&&
++   !o->globals->data->story&&!o->globals->data->current_stage&&
++   marvel_product_postboot_registry_read(r,&s)&&s.loaded&&s.kind==MARVEL_NY_NATIVE_MAIN_MENU&&
++   s.source.handed_off&&s.source.postboot_bound&&s.source.context==o->main_context&&
++   s.source.ticket==o->main_ticket&&s.source.actual_source_object==o->main&&s.source.generation==o->generation&&
++   s.source.loading_state==5&&!s.source.loading&&!s.source.worker&&!s.source.worker_alive&&!s.source.just_done&&!s.source.exiting;
++}
++bool marvel_product_stage_save_read_owns_retained_main(const MarvelProductStageSaveReadOwner*o,const MarvelProductPostbootRegistry*r,unsigned*out_saves,unsigned*out_cubes)
++{
++ if(!out_saves||!out_cubes||out_saves==out_cubes)return false;
++ *out_saves=*out_cubes=0;
++ if(!retained_main(o,r)||!marvel_product_stage_data_runtime_owns_loaded(o->stage)||SDL_LockMutex(o->system->lock))return false;
++ unsigned saves=0,cubes=0;bool ok=true;
++ for(unsigned i=0;i<4&&ok;++i){
++    const MarvelSourceSaveOwner*a=save_row(o,i);
++    const MarvelSourceSaveGame*s=a?&a->save:NULL;
++    const MarvelSourceSaveProgressOwner*p=o->progress+i;
++    if(!s||s->source_progress!=p||p->save_owner!=a||!p->prepared||p->failed||p->ops!=&o->ops||
++       p->save_identity!=s->id||p->generation!=o->generation||p->source_save_lock!=o->system->lock||
++       p->stages!=s->stages||p->stages!=&o->globals->data->stage_catalog||
++       !game((void*)o,p->generation,p->game_source)||p->cube_count!=61||p->dictionary_count||p->cubes_unlocked||
++       !s->ready||s->loaded||s->accepted_eula||s->source_timestamp||s->request_save||s->request_merge||
++       s->request_load||s->request_delete||s->last_story_stage.size){ok=false;break;}
++    for(unsigned j=0;j<i;++j)if(p->save_identity==o->progress[j].save_identity||a==o->progress[j].save_owner)ok=false;
++    for(unsigned j=0;j<64&&ok;++j)if(p->dictionary[j]||p->unlocked_cubes[j].data||p->unlocked_cubes[j].size)ok=false;
++    for(unsigned j=0;j<p->cube_count&&ok;++j){
++       MarvelCookedBytes c=p->cube_catalog[j],first=o->progress[0].cube_catalog[j];
++       uintptr_t b=(uintptr_t)p->game_source.data,x=(uintptr_t)c.data;
++       if(!c.data||!c.size||x<b||x-b>p->game_source.size||c.size>p->game_source.size-(x-b)||
++          c.data!=first.data||c.size!=first.size)ok=false;
++    }
++    if(ok){++saves;cubes+=(unsigned)p->cube_count;}
++ }
++ if(SDL_UnlockMutex(o->system->lock))ok=false;
++ if(!ok||saves!=4||cubes!=244||!retained_main(o,r))return false;
++ *out_saves=saves;*out_cubes=cubes;return true;
++}
++
+ bool marvel_product_stage_save_read_existing(void*u,const MarvelSourceSaveGame*s,const MarvelStageDataObject*d,uint64_t v,MarvelCookedGuid id,bool*out)
+ {
+  MarvelProductStageSaveReadOwner*o=u;
