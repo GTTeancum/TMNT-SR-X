@@ -1,0 +1,96 @@
+--- a/experiments/marvel/marvel_product_stage_data_runtime.h
++++ b/experiments/marvel/marvel_product_stage_data_runtime.h
+@@ -28,7 +28,7 @@
+  MarvelProductStageDataInit init[2]; /* initial source Load and first real Stage entry */
+  uint64_t initial_next_list,initial_prerequisite_list,setup_visit;
+  int32_t episode_number;
+- unsigned init_visits,setup_visits;
++ unsigned init_visits,setup_visits,uninit_visits,base_uninit_visits;
+  bool is_debug_only,is_prologue;
+ } MarvelProductStageDataRuntimeRow;
+ typedef struct MarvelProductStageDataRuntime {
+@@ -45,6 +45,13 @@
+ bool marvel_product_stage_data_runtime_prepare(MarvelProductStageDataRuntime*,MarvelProductGlobalServices*,MarvelStage01ProductChallengeOwner*);
+ bool marvel_product_stage_data_runtime_load_setup(MarvelProductStageDataRuntime*);
+ bool marvel_product_stage_data_runtime_owns_loaded(const MarvelProductStageDataRuntime*);
++/* Actual GameInfoBase.set_CurrentStageData #18650 previous nonnull
++ * virtual Uninit, before replacing the SAME actual source backing.
++ * Base StageData.Uninit #10740 literal ret; GameStageData.Uninit #626
++ * forwards existing original ChallengeInfo.Uninit #540 in source order.
++ */
++bool marvel_product_stage_data_runtime_uninit_for_store(MarvelProductStageDataRuntime*,const MarvelStageDataObject*,uint64_t,void*,bool(*owns_previous)(void*,const MarvelStageDataObject*,uint64_t));
++
+ /* Original source Stage target SwitchToContext before ResetReady and before
+    any actual loader thread starts. Real selected StageData only. */
+ bool marvel_product_stage_data_runtime_switch_init(MarvelProductStageDataRuntime*,const MarvelProductPostbootLoader*,const MarvelNYNativeCurrentContext*,MarvelNYNativeContextKind,uint64_t ticket);
+--- a/experiments/marvel/marvel_product_stage_data_runtime.c
++++ b/experiments/marvel/marvel_product_stage_data_runtime.c
+@@ -173,7 +173,7 @@
+  for(size_t i=0;i<o->count;++i){
+     const MarvelProductStageDataRuntimeRow*r=o->rows+i;
+     if(find(o,r->actual)!=r||r->is_debug_only||r->setup_visits!=1||!r->setup_visit||!r->initial_next_list||!r->initial_prerequisite_list||
+-       !r->init_visits||r->init_visits>2)return false;
++       !r->init_visits||r->init_visits>2||r->uninit_visits!=r->base_uninit_visits)return false;
+     const MarvelProductStageDataInit*v=&r->init[r->init_visits-1];
+     const MarvelCookedStageRow*d=&r->actual->occurrence.row;
+     if(!v->visit||!v->loc_id||v->loc_length!=d->name.size+3||memcmp(v->loc_id,"lvl",3)||
+@@ -185,13 +185,47 @@
+        size_t count=0;
+        for(size_t j=0;j<o->children->count;++j){const MarvelStage01ProductChallenge*c=o->children->rows+j;
+           if(c->stage!=r->actual)continue;
+-          if(c->ordinal!=count||c->challenge_id!=count||c->init_visits!=r->init_visits||!c->reset_visits)return false;
++          if(c->ordinal!=count||c->challenge_id!=count||c->init_visits!=r->init_visits||!c->reset_visits||
++             c->uninit_visits!=r->uninit_visits)return false;
+           ++count;}
+        if(count!=d->challenge_count)return false;
+     }
+  }
+  return o->children->data_setup_visits==children&&o->children->data_init_visits==child_inits;
+ }
++bool marvel_product_stage_data_runtime_uninit_for_store(MarvelProductStageDataRuntime*o,const MarvelStageDataObject*d,uint64_t v,
++ void*ctx,bool(*owns_previous)(void*,const MarvelStageDataObject*,uint64_t))
++{
++ if(!o||!d||!v||!ctx||!owns_previous||o->phase||o->current||o->current_visit||
++    !marvel_product_stage_data_runtime_owns_loaded(o)||o->globals->data->current_stage!=d||
++    !owns_previous(ctx,d,v))return false;
++ MarvelProductStageDataRuntimeRow*r=(MarvelProductStageDataRuntimeRow*)find(o,d);
++ if(!r||r->uninit_visits==UINT_MAX||r->base_uninit_visits!=r->uninit_visits||
++    o->children->data_init_child||o->children->reset_in_progress)return false;
++ /* Independently prove actual retained original list and every inherited
++    source Uninit target before the source method occurrence. All ten
++    authored Challenge subclasses inherit literal ChallengeInfo.Uninit. */
++ size_t n=0;
++ for(size_t j=0;j<o->children->count;++j){const MarvelStage01ProductChallenge*c=o->children->rows+j;if(c->stage!=d)continue;
++    if(!d->occurrence.row.game_stage||c->ordinal!=n||c->uninit_visits!=r->uninit_visits||c->uninit_visits==UINT_MAX||
++       c->source.kind>MARVEL_STAGE_CHALLENGE_PERFORM_HIT)return false;
++    ++n;
++ }
++ if(n!=d->occurrence.row.challenge_count)return false;
++ o->phase=3;o->current=d;o->current_visit=v;
++ bool ok=owns_previous(ctx,d,v);
++ if(ok){
++    /* Original #10740 base literal ret, then #626 forward existing
++       actual ChallengeInfo.Uninit (#540 literal ret). No resets, clears,
++       resource changes or new selection implied by this source method. */
++    ++r->base_uninit_visits;
++    if(d->occurrence.row.game_stage)for(size_t j=0;j<o->children->count;++j){MarvelStage01ProductChallenge*c=o->children->rows+j;
++       if(c->stage==d)++c->uninit_visits;}
++    ++r->uninit_visits;
++ }
++ o->phase=0;o->current=NULL;o->current_visit=0;
++ return (ok&&owns_previous(ctx,d,v)&&marvel_product_stage_data_runtime_owns_loaded(o))||fail(o);
++}
+ bool marvel_product_stage_data_runtime_switch_init(MarvelProductStageDataRuntime*o,const MarvelProductPostbootLoader*l,const MarvelNYNativeCurrentContext*old,MarvelNYNativeContextKind target,uint64_t ticket)
+ {
+  if(!marvel_product_stage_data_runtime_owns_loaded(o)||!l||!l->prepared||l->app->globals!=o->globals||!l->source_inflight||
+--- a/experiments/marvel/marvel_stage01_product_stage_challenges.h
++++ b/experiments/marvel/marvel_stage01_product_stage_challenges.h
+@@ -13,7 +13,7 @@
+  uint64_t allocation;
+  size_t ordinal,tracked_count;
+  int32_t count,remaining,last_damage,last_special;
+- unsigned reset_visits,save_check_visits,init_visits,init_save_check_visits;
++ unsigned reset_visits,save_check_visits,init_visits,init_save_check_visits,uninit_visits;
+  uint32_t challenge_id; /* original Init writes source ordinal */
+  bool completed,failed,went_desired_path;
+ } MarvelStage01ProductChallenge;
