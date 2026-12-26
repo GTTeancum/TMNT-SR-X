@@ -1,0 +1,9 @@
+# V23 original Main source lifecycle verification (no title frame milestone)
+
+Actual sole native normal continuation from R50. Terminal trace 576–583=[100,100,100,120,102,388,6,100], actual loader status2/whole load phase100, current registered Main kind2/context2778, loading state4, worker0 (joined), no pending request. All actual Main source owner/session entry/registry phases100, Main.Reset120, all three Notification Animator constructor leases102, final typed control37 Reset388. Actual main session entered1, main owner entered1, source fade-in callback1, Main flow state1 (TITLE), Main failed0, session failed0. Source current title lifecycle proves R50 getter correction passed the original Reset call and retained actual default source state branch. Native fade state3 is still fading in, and actual completed title-frame milestone word486 remains0; no title screenshot or complete frame acceptance claimed.
+
+Original source complete Video file read5755 images, actual source PCM output and completed4787200 stereo source frames, natural end/Stop1, Logo and Video source owners retired. Main actual entry occurred through same original normal native boot, not alternate isolated scope.
+
+Terminal outer Paris diagnostic14 / Audio.Tick, source audio app failed1; exact audio owner telemetry 560–575=[5,2,0,100,3,100,20480,20480,5,5,0,0,2,282,0,50]. Main source markers do not indicate additional Main lifecycle failure. Wave owner and sole native Xbox builder have been informed. No additional Main patch selected by this audit.
+
+One genuine logical no-device fallback participant, source consent false, no physical input, no chosen HeroInfo or selected Story. Actual user title press and EULA remain unproven and must never be inferred. No active guest mutation, save write, input injection, extra screenshot scope or unrelated feature.
