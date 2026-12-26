@@ -1,0 +1,413 @@
+--- a/experiments/marvel/marvel_product_source_singletons.h
++++ b/experiments/marvel/marvel_product_source_singletons.h
+@@ -28,6 +28,7 @@
+  const void *level_completion_info;
+  const struct MarvelStage01ProductStageContextOwner *stage_reset_owner;
+  unsigned stage_reset_visits,stage_start_level_visits;
++ unsigned stage_reset_getter; /* 1,2 GameInfo; 3 base PlayerManager */
+  bool stage_reset_running,stage_base_reset_done,stage_challenges_reset_running;
+ } MarvelProductSourceSingletons;
+ bool marvel_product_source_singletons_prepare(MarvelProductSourceSingletons*,const MarvelProductSourceSingletonOps*,MarvelProductGlobalServices*);
+@@ -52,4 +53,5 @@
+ bool marvel_product_source_game_info_stage_reset(MarvelProductSourceSingletons*,
+     struct MarvelStage01ProductStageContextOwner*,struct MarvelStage01ProductChallengeOwner*,
+     void*,bool(*)(void*,const struct MarvelStage01ProductStageContextOwner*));
++bool marvel_product_source_game_info_owns_stage_reset_getter(const MarvelProductSourceSingletons*,bool player);
+ #endif
+--- a/experiments/marvel/marvel_product_source_singletons.c
++++ b/experiments/marvel/marvel_product_source_singletons.c
+@@ -110,12 +110,22 @@
+  if(!t->global->players_ready||m->failed||m->class_empty_only||m->count>MARVEL_SOURCE_MAX_PLAYERS||
+     !m->id||m->id!=s->player||m->id!=t->global->player_manager)return fail(s);
+  s->stage_reset_owner=t;s->stage_reset_running=true;
++ /* Game.exe #184 IL000c..0016 checks actual current StageData, then
++    IL0018..001d reads it again. Normal selected Stage01 only; no fallback
++    or Prologue branch. Both original singleton occurrences are real. */
++ const MarvelStageDataObject*d=t->global->current_stage;
+  uint64_t actual=0;
+- if(!marvel_product_source_game_info_get(s,&actual)||actual!=s->game_info)return fail(s);
+- /* Source original base method resets TimeInStage then reads actual
+-    PlayerManager.GetSingleton and traverses the genuine Players list. */
+- s->time_in_stage=0;
+- if(!marvel_product_global_services_player_singleton(s->globals))return fail(s);
++ s->stage_reset_getter=1;
++ bool reached=marvel_product_source_game_info_get(s,&actual)&&actual==s->game_info&&d&&t->global->current_stage==d;
++ s->stage_reset_getter=0;if(!reached)return fail(s);
++ s->stage_reset_getter=2;actual=0;
++ reached=marvel_product_source_game_info_get(s,&actual)&&actual==s->game_info&&t->global->current_stage==d;
++ s->stage_reset_getter=0;if(!reached)return fail(s);
++ /* ParisEngine #18664 resets actual TimeInStage before PlayerManager
++    singleton and actual forward Players.StartLevel traversal. */
++ s->time_in_stage=0;s->stage_reset_getter=3;
++ reached=marvel_product_global_services_player_singleton(s->globals);
++ s->stage_reset_getter=0;if(!reached)return fail(s);
+  size_t n=m->count;uint64_t ids[MARVEL_SOURCE_MAX_PLAYERS]={0};
+  for(size_t i=0;i<n;++i){MarvelSourcePlayer*p=m->rows+i;
+     if(!p->id||!p->live||marvel_source_player(m,p->id)!=p||!p->started)return fail(s);
+@@ -136,3 +146,14 @@
+  if(!ok||!owns(ctx,t)||m->count!=n||s->stage_start_level_visits!=n)return fail(s);
+  s->stage_reset_running=false;++s->stage_reset_visits;return true;
+ }
++
++bool marvel_product_source_game_info_owns_stage_reset_getter(const MarvelProductSourceSingletons*s,bool player)
++{
++ const MarvelStage01ProductStageContextOwner*t=s?s->stage_reset_owner:NULL;
++ return live(s)&&s->stage_reset_running&&!s->stage_base_reset_done&&!s->stage_challenges_reset_running&&t&&
++    t->global==s->globals->data&&t->entering&&t->scene_init_done&&!t->focused&&t->session&&
++    t->session->room.phase==MARVEL_STAGE01_ROOM_READY&&t->session->room.original_scene_reset_visits==1&&
++    t->story==t->global->story&&t->story->phase==MARVEL_NY_STORY_STAGE_INITIALIZED&&
++    t->contexts&&marvel_ny_native_context_loader_current(t->contexts,MARVEL_NY_NATIVE_STAGE,t->ticket,t->context)&&
++    (player?s->stage_reset_getter==3:(s->stage_reset_getter==1||s->stage_reset_getter==2));
++}
+--- a/experiments/marvel/marvel_stage01_product_stage_challenges.h
++++ b/experiments/marvel/marvel_stage01_product_stage_challenges.h
+@@ -53,6 +53,11 @@
+  const MarvelStage01ProductChallenge*data_init_child;
+  uint64_t data_init_visit;
+  unsigned data_init_getter; /* 1 actual PlayerManager getter,2 actual GameInfo getter */
++ const MarvelStage01ProductStageContextOwner*reset_context;
++ const MarvelStage01ProductChallenge*reset_child;
++ uint64_t reset_visit; /* actual retained Stage context identity */
++ unsigned reset_getter; /* 1 actual host PlayerManager,2 actual per-child GameInfo */
++ bool reset_in_progress,reset_check_inflight;
+  bool prepared,captured,failed;
+ } MarvelStage01ProductChallengeOwner;
+ bool marvel_stage01_product_challenges_prepare(MarvelStage01ProductChallengeOwner*,MarvelProductGlobalServices*,const MarvelStage01ProductChallengeOps*);
+@@ -62,4 +67,5 @@
+ bool marvel_stage01_product_challenges_data_init(MarvelStage01ProductChallengeOwner*,const MarvelStageDataObject*,uint64_t visit,bool initial_stage_list);
+ bool marvel_stage01_product_challenges_data_setup(MarvelStage01ProductChallengeOwner*,const MarvelStageDataObject*,uint64_t visit);
+ bool marvel_stage01_product_challenges_owns_data_init_getter(const MarvelStage01ProductChallengeOwner*,unsigned getter);
++bool marvel_stage01_product_challenges_owns_reset_getter(const MarvelStage01ProductChallengeOwner*,unsigned getter);
+ #endif
+--- a/experiments/marvel/marvel_stage01_product_stage_challenges.c
++++ b/experiments/marvel/marvel_stage01_product_stage_challenges.c
+@@ -1,4 +1,5 @@
+ #include "marvel_stage01_product_stage_challenges.h"
++#include "marvel_product_source_singletons.h"
+ #include <stdlib.h>
+ #include <string.h>
+ static bool fail(MarvelStage01ProductChallengeOwner*o){if(o)o->failed=true;return false;}
+@@ -97,32 +98,60 @@
+ }
+ bool marvel_stage01_product_challenges_reset_stage(MarvelStage01ProductChallengeOwner*o,const MarvelStage01ProductStageContextOwner*s)
+ {
+- unsigned mode=UINT_MAX;
+  if(!marvel_stage01_product_challenges_owns(o)||!s||!s->prepared||s->failed||!s->entering||s->global!=o->globals->data||
+-    !s->global->story||s->global->story!=s->story||!s->global->current_stage||
+-    !o->source->owns_actual_reset_stage(o->source->ctx,s)||
+-    !s->global->ops->read_actual_game_mode(s->global->ops->ctx,&mode)||mode!=0)return fail(o);
++    !s->global->story||s->global->story!=s->story||!s->global->current_stage||o->reset_in_progress||o->reset_context||
++    !o->source->owns_actual_reset_stage(o->source->ctx,s))return fail(o);
++ /* Game.exe #184 IL012b..0131 reads GameMode on THIS actual GameInfo,
++    not another Singleton occurrence. Same genuine original Story owner. */
++ const MarvelProductSourceSingletons*g=o->globals->source_singletons;
++ if(!g||!g->stage_reset_running||!g->stage_challenges_reset_running||g->stage_reset_owner!=s||
++    g->game_mode!=0||!marvel_product_source_game_info_owns(g,g->game_info))return fail(o);
+  const MarvelStageDataObject*d=s->global->current_stage;const MarvelSourcePlayerManager*m=&s->global->players;
+- if(m->class_empty_only||!s->context||!s->ticket||!marvel_ny_native_context_owns(s->contexts,MARVEL_NY_STORY_STAGE,s->ticket,s->context))return fail(o);
+- size_t n=0;for(size_t i=0;i<o->count;++i)if(o->rows[i].stage==d){if(!reset(o->rows+i))return fail(o);++n;}
+- if(n!=d->occurrence.row.challenge_count)return fail(o);
+- /* Original OnBeforeResetStage #184 Story branch:
+-    ResetChallenges first; then actual LocalHostPlayer?.Save as SaveGame.
+-    Missing/no-host skip is only from the actual source getter. */
++ if(m->class_empty_only||!s->context||!s->ticket||
++    !marvel_ny_native_context_loader_current(s->contexts,MARVEL_NY_NATIVE_STAGE,s->ticket,s->context))return fail(o);
++ o->reset_context=s;o->reset_visit=s->context;o->reset_in_progress=true;
++ /* #627 source ResetChallenges forward own list, all before host read. */
++ size_t n=0;bool ok=true;
++ for(size_t i=0;ok&&i<o->count;++i)if(o->rows[i].stage==d){ok=reset(o->rows+i);if(ok)++n;}
++ if(ok)ok=n==d->occurrence.row.challenge_count;
+  const MarvelSourceSaveGame*save=NULL;
+- if(!o->source->read_actual_local_host_save(o->source->ctx,m,&save))return fail(o);
+- if(save){
+-    if(save->stages!=o->catalog||!o->source->owns_actual_host_save(o->source->ctx,m,save))return fail(o);
+-    for(size_t i=0;i<o->count;++i){MarvelStage01ProductChallenge*r=o->rows+i;if(r->stage!=d)continue;
+-       bool completed=false;if(!o->source->check_actual_save_completion(o->source->ctx,save,d,r->source.id,&completed))return fail(o);
+-       ++r->save_check_visits;
+-       /* Actual source CheckAlreadyCompleted #543: prior completion
+-          sets completed and remaining, then UnlockCosmicCube. */
+-       if(completed){r->completed=true;r->remaining=0;
+-          if(!o->source->unlock_actual_cube_reward(o->source->ctx,save,r->source.cosmic_cube_reward))return fail(o);}
++ if(ok){
++    o->reset_getter=1;ok=o->source->read_actual_local_host_save(o->source->ctx,m,&save);o->reset_getter=0;
++ }
++ if(ok&&save){
++    ok=save->stages==o->catalog&&o->source->owns_actual_host_save(o->source->ctx,m,save);
++    for(size_t i=0;ok&&i<o->count;++i){MarvelStage01ProductChallenge*r=o->rows+i;if(r->stage!=d)continue;
++       if(r->save_check_visits){ok=false;break;}
++       o->reset_child=r;
++       /* Actual CheckAlreadyCompleted #543 obtains GameInfo.CurrentStageData
++          and Name per real child before GetOrCreateStageCompletionInfo. */
++       const MarvelStageDataObject*current=NULL;o->reset_getter=2;
++       ok=o->source->read_actual_current_stage_data(o->source->ctx,&current)&&current==d;
++       o->reset_getter=0;
++       if(ok){bool completed=false;o->reset_check_inflight=true;
++          ok=o->source->check_actual_save_completion(o->source->ctx,save,current,r->source.id,&completed);
++          o->reset_check_inflight=false;
++          if(ok){++r->save_check_visits;
++             /* Existing original completion branch remains separately
++                guarded; never fabricate a reward or new completion. */
++             if(completed){r->completed=true;r->remaining=0;
++                ok=o->source->unlock_actual_cube_reward(o->source->ctx,save,r->source.cosmic_cube_reward);}
++          }
++       }
++       o->reset_child=NULL;
+     }
+  }
+- ++o->reset_stage_visits;return true;
++ o->reset_getter=0;o->reset_child=NULL;o->reset_context=NULL;o->reset_visit=0;
++ o->reset_check_inflight=false;o->reset_in_progress=false;
++ if(!ok)return fail(o);++o->reset_stage_visits;return true;
++}
++bool marvel_stage01_product_challenges_owns_reset_getter(const MarvelStage01ProductChallengeOwner*o,unsigned getter)
++{
++ const MarvelStage01ProductStageContextOwner*s=o?o->reset_context:NULL;
++ if(!live(o)||!s||!o->reset_in_progress||o->reset_check_inflight||o->reset_visit!=s->context||
++    (getter!=1&&getter!=2)||o->reset_getter!=getter||
++    !o->source->owns_actual_reset_stage(o->source->ctx,s))return false;
++ return getter==1?!o->reset_child:o->reset_child&&o->reset_child->stage==s->global->current_stage;
+ }
+ 
+ /* These are required source StageList.Setup and later StageData.Init
+--- a/experiments/marvel/marvel_product_stage_save_read_owner.h
++++ b/experiments/marvel/marvel_product_stage_save_read_owner.h
+@@ -7,8 +7,9 @@
+ /* Mandatory original ChallengeInfo.Init noncreating existing progress read.
+  * One stable native sidecar for each of the four real SaveGame objects,
+  * joined at genuine completed Main before Story selection, never a new
+- * source SaveGame or arbitrary default dictionary. Actual Stage reset,
+- * GetOrCreate, rewards, progression and achievement paths are not admitted.
++ * source SaveGame or arbitrary default dictionary. Actual Stage Reset
++ * GetOrCreate only during the exact selected Reset child source; rewards,
++ * earned progression and achievement paths are not admitted.
+  */
+ typedef struct MarvelProductStageSaveReadOwner {
+  MarvelProductGlobalServices *globals;
+@@ -22,7 +23,9 @@
+  MarvelSourceSaveProgressOps ops;
+  unsigned bound,preparing;
+  uint64_t main_context,main_ticket,generation;
+- bool preparing_now,prepared,failed;
++ const MarvelSourceSaveOwner*allocating_save;
++ const MarvelStage01ProductChallenge*allocating_child;
++ bool allocating_reset,preparing_now,prepared,failed;
+ } MarvelProductStageSaveReadOwner;
+ /* Called at genuine loaded/faded current Main, after actual four-save
+  * Load worker join and before global_prepare_story/selection. */
+@@ -31,4 +34,13 @@
+  * Requires current authentic selected StageData.Init child source visit
+  * and actual same host save. Never reports absent for unavailable owner. */
+ bool marvel_product_stage_save_read_existing(void*,const MarvelSourceSaveGame*,const MarvelStageDataObject*,uint64_t,MarvelCookedGuid,bool*);
++/* Actual selected GameInfo.Stage.Reset source, after the original
++ * base StartLevel and before the genuine repeat Scene.Reset. No award,
++ * earned completion, or general dictionary write admission. */
++bool marvel_product_stage_save_read_owns_reset(void*,const MarvelStage01ProductStageContextOwner*);
++bool marvel_product_stage_save_read_reset_host(void*,const MarvelSourcePlayerManager*,const MarvelSourceSaveGame**);
++bool marvel_product_stage_save_read_owns_reset_host(void*,const MarvelSourcePlayerManager*,const MarvelSourceSaveGame*);
++bool marvel_product_stage_save_read_reset_stage(void*,const MarvelStageDataObject**);
++bool marvel_product_stage_save_read_reset_check(void*,const MarvelSourceSaveGame*,const MarvelStageDataObject*,MarvelCookedGuid,bool*);
++
+ #endif
+--- a/experiments/marvel/marvel_product_stage_save_read_owner.c
++++ b/experiments/marvel/marvel_product_stage_save_read_owner.c
+@@ -35,9 +35,81 @@
+    o->saves->completed==4&&!o->saves->load_started&&o->late&&SDL_AtomicGet(&o->late->state)==4&&
+    !o->late->thread&&o->late->joined_visits==1&&o->late->worker_visits==1;
+ }
++/* Actual original GameInfo.OnBeforeResetStage #184 Story branch.
++ * Same real selected Stage loader source/TLS and actual current context;
++ * no caller can qualify this with a class preflight or unrelated Save. */
++bool marvel_product_stage_save_read_owns_reset(void*u,const MarvelStage01ProductStageContextOwner*t)
++{
++ MarvelProductStageSaveReadOwner*o=u;
++ const MarvelProductSourceSingletons*s=live(o)?o->globals->source_singletons:NULL;
++ return o&&o->prepared&&o->bound==4&&s&&t&&s->stage_reset_running&&s->stage_base_reset_done&&
++   s->stage_challenges_reset_running&&s->stage_reset_owner==t&&!s->stage_reset_getter&&s->game_mode==0&&
++   marvel_product_source_game_info_owns(s,s->game_info)&&t->prepared&&!t->failed&&t->entering&&t->scene_init_done&&!t->focused&&
++   t->session&&t->session->room.phase==MARVEL_STAGE01_ROOM_READY&&t->session->room.original_scene_reset_visits==1&&
++   t->global==o->globals->data&&t->story==t->global->story&&t->story->phase==MARVEL_NY_STORY_STAGE_INITIALIZED&&
++   t->global->current_stage&&marvel_cooked_string_equals(t->global->current_stage->occurrence.row.name,"Stage01")&&
++   s->player==t->global->player_manager&&s->player==t->global->players.id&&
++   t->contexts&&marvel_ny_native_context_loader_current(t->contexts,MARVEL_NY_NATIVE_STAGE,t->ticket,t->context);
++}
++static bool reset_live(MarvelProductStageSaveReadOwner*o)
++{
++ const MarvelStage01ProductChallengeOwner*c=live(o)?o->stage->children:NULL;
++ return c&&c->reset_in_progress&&c->reset_context&&c->reset_visit==c->reset_context->context&&
++   marvel_product_stage_save_read_owns_reset(o,c->reset_context);
++}
++static bool reset_host(MarvelProductStageSaveReadOwner*o,const MarvelSourcePlayerManager*m,const MarvelSourceSaveGame**out)
++{
++ if(!reset_live(o)||!m||!out||m!=&o->globals->data->players||m->failed||m->class_empty_only||
++   m->count>MARVEL_SOURCE_MAX_PLAYERS)return false;
++ *out=NULL;
++ for(size_t i=0;i<m->count;++i){
++    const MarvelSourcePlayer*p=m->rows+i;
++    if(!p->id||!p->live||!p->started||marvel_source_player((MarvelSourcePlayerManager*)m,p->id)!=p)return false;
++    if(!p->local)continue;
++    if(!p->save)return true; /* actual Save is null */
++    MarvelSourceSaveOwner*r=marvel_product_player_saves_find(o->saves,p->save);
++    if(!r||r->save.player_index>=4||r!=save_row(o,r->save.player_index))return false;
++    *out=&r->save;return true;
++ }
++ return true;
++}
++bool marvel_product_stage_save_read_reset_host(void*u,const MarvelSourcePlayerManager*m,const MarvelSourceSaveGame**out)
++{
++ MarvelProductStageSaveReadOwner*o=u;
++ return reset_live(o)&&marvel_stage01_product_challenges_owns_reset_getter(o->stage->children,1)&&
++   marvel_product_global_services_player_singleton(o->globals)&&reset_host(o,m,out);
++}
++bool marvel_product_stage_save_read_owns_reset_host(void*u,const MarvelSourcePlayerManager*m,const MarvelSourceSaveGame*s)
++{
++ MarvelProductStageSaveReadOwner*o=u;const MarvelSourceSaveGame*actual=NULL;
++ return s&&reset_host(o,m,&actual)&&actual==s;
++}
++bool marvel_product_stage_save_read_reset_stage(void*u,const MarvelStageDataObject**out)
++{
++ MarvelProductStageSaveReadOwner*o=u;uint64_t actual=0;
++ if(!out||!reset_live(o)||!marvel_stage01_product_challenges_owns_reset_getter(o->stage->children,2)||
++   !o->globals->source_singletons||!marvel_product_source_game_info_get(o->globals->source_singletons,&actual)||
++   !marvel_product_source_game_info_owns(o->globals->source_singletons,actual))return false;
++ const MarvelStageDataObject*d=o->globals->data->current_stage;
++ if(!d||d!=o->stage->children->reset_child->stage)return false;*out=d;return true;
++}
++static bool reset_visit(MarvelProductStageSaveReadOwner*o,const MarvelSourceSaveOwner*r,const MarvelStageDataObject*d,uint64_t v,MarvelCookedGuid id)
++{
++ if(!reset_live(o)||!r||r->save.player_index>=4||r!=save_row(o,r->save.player_index)||!d||!v||
++    o->globals->data->current_stage!=d)return false;
++ const MarvelStage01ProductChallengeOwner*c=o->stage->children;
++ const MarvelStage01ProductChallenge*q=c->reset_child;
++ return c->reset_check_inflight&&!c->reset_getter&&c->reset_visit==v&&q&&q->stage==d&&!q->save_check_visits&&
++   !memcmp(q->source.id.identity,id.identity,16)&&
++   marvel_product_stage_save_read_owns_reset_host(o,&o->globals->data->players,&r->save);
++}
+ static bool visit(void*u,const MarvelSourceSaveOwner*r,const MarvelStageDataObject*d,uint64_t v,MarvelCookedGuid id)
+ {
+  MarvelProductStageSaveReadOwner*o=u;
++ if(live(o)&&o->allocating_reset){
++    const MarvelStage01ProductChallenge*q=o->stage->children->reset_child;
++    return o->allocating_save==r&&q&&o->allocating_child==q&&reset_visit(o,r,d,v,id);
++ }
+  if(!live(o)||!o->prepared||o->bound!=4||SDL_ThreadID()!=o->system->main_thread||!r||r->save.player_index>=4||r!=save_row(o,r->save.player_index)||
+     !o->globals->source_singletons||o->globals->source_singletons->player!=o->globals->data->player_manager||
+     !marvel_product_source_game_info_owns(o->globals->source_singletons,o->globals->source_singletons->game_info)||
+@@ -48,14 +120,24 @@
+    q>=c->rows&&q<c->rows+c->count&&!memcmp(q->source.id.identity,id.identity,16)&&
+    marvel_product_stage_data_runtime_owns_init_host_save(o->stage,&o->globals->data->players,&r->save);
+ }
+-/* Read owner deliberately cannot execute later GetOrCreate or reward
+-   source methods. Actual Stage.Reset provider must bind a separate
+-   reached mutation authority to these same real dictionaries. */
++/* No earned source reward/progression mutation admitted. The only
++ * allocation is actual #418 GetOrCreateStageCompletionInfo at the
++ * synchronous original #543 Reset child occurrence on the same Save. */
+ static bool no_reward(void*u,const MarvelStageDataObject*d,MarvelCookedGuid id,MarvelCookedBytes b)
+ {(void)u;(void)d;(void)id;(void)b;return false;}
+ static bool no_unlock(void*u,const MarvelSourceSaveOwner*r,const MarvelStageDataObject*d,uint64_t v,MarvelCookedGuid id)
+ {(void)u;(void)r;(void)d;(void)v;(void)id;return false;}
+-static bool no_allocate(void*u,uint64_t*out){(void)u;(void)out;return false;}
++static bool reset_allocate(void*u,uint64_t*out)
++{
++ MarvelProductStageSaveReadOwner*o=u;
++ const MarvelStage01ProductChallenge*q=live(o)?o->allocating_child:NULL;
++ if(!out||!q||!o->allocating_reset||!o->allocating_save||
++    !reset_visit(o,o->allocating_save,q->stage,o->stage->children->reset_visit,q->source.id)||
++    !marvel_product_global_services_identity_begin(o->globals))return false;
++ bool ok=*o->globals->serial<UINT64_MAX;
++ if(ok)*out=++*o->globals->serial;
++ return marvel_product_global_services_identity_end(o->globals)&&ok;
++}
+ bool marvel_product_stage_save_read_prepare(MarvelProductStageSaveReadOwner*o,MarvelProductGlobalServices*g,MarvelProductInitialSaveOwner*s,MarvelProductPlayerSaveRegistry*r,MarvelProductLateSaveWorker*l,MarvelProductStageDataRuntime*t,MarvelStage01NativeBootRuntime*b,MarvelProductMainBootOwner*m)
+ {
+  if(!o||o->prepared||o->failed||o->bound||!g||!s||!r||!l||!t||!b||!m||
+@@ -80,7 +162,7 @@
+  *o=(MarvelProductStageSaveReadOwner){.globals=g,.system=s,.saves=r,.late=l,.stage=t,.boot=b,.main=m,
+   .main_context=m->context,.main_ticket=m->ticket,.generation=g->generation,.preparing_now=true};
+  o->ops=(MarvelSourceSaveProgressOps){.ctx=o,.owns_actual_fresh_dictionary=fresh,.owns_game_settings=game,
+-  .owns_actual_stage_visit=visit,.owns_actual_reward=no_reward,.owns_actual_unlock_visit=no_unlock,.next_actual_identity=no_allocate};
++  .owns_actual_stage_visit=visit,.owns_actual_reward=no_reward,.owns_actual_unlock_visit=no_unlock,.next_actual_identity=reset_allocate};
+  bool ok=true;
+  for(unsigned i=0;i<4&&ok;i++){
+     o->preparing=i;MarvelSourceSaveOwner*actual=save_row(o,i);
+@@ -102,3 +184,17 @@
+  return r&&(&r->save==s)&&p->prepared&&p->save_owner==r&&p->source_save_lock==o->system->lock&&
+     visit(o,r,d,v,id)&&marvel_source_save_progress_read_existing(p,d,v,id,out);
+ }
++
++bool marvel_product_stage_save_read_reset_check(void*u,const MarvelSourceSaveGame*s,const MarvelStageDataObject*d,MarvelCookedGuid id,bool*out)
++{
++ MarvelProductStageSaveReadOwner*o=u;
++ if(!live(o)||!o->prepared||o->allocating_reset||!s||s->player_index>=4||!out||!reset_live(o))return false;
++ MarvelSourceSaveOwner*r=save_row(o,s->player_index);MarvelSourceSaveProgressOwner*p=&o->progress[s->player_index];
++ const MarvelStage01ProductChallengeOwner*c=o->stage->children;
++ if(!r||&r->save!=s||!p->prepared||p->save_owner!=r||p->source_save_lock!=o->system->lock||
++    !reset_visit(o,r,d,c->reset_visit,id))return false;
++ o->allocating_save=r;o->allocating_child=c->reset_child;o->allocating_reset=true;
++ bool ok=marvel_source_save_progress_check(p,d,c->reset_visit,id,out);
++ o->allocating_reset=false;o->allocating_save=NULL;o->allocating_child=NULL;
++ return ok||fail(o);
++}
+--- a/experiments/marvel/marvel_product_native_context_main.c
++++ b/experiments/marvel/marvel_product_native_context_main.c
+@@ -381,20 +381,26 @@
+ static bool stage_data_setup(void*u,const MarvelStageDataObject*d,uint64_t v)
+ {NativeApp*a=u;return root(a)&&marvel_product_stage_data_runtime_owns_setup(&a->stage_data,d,v);}
+ static bool stage_host_save(void*u,const MarvelSourcePlayerManager*m,const MarvelSourceSaveGame**out)
+-{NativeApp*a=u;return root(a)&&marvel_product_stage_data_runtime_read_local_host_save(&a->stage_data,m,out);}
++{NativeApp*a=u;return root(a)&&(a->stage_children.reset_in_progress?
++  marvel_product_stage_save_read_reset_host(&a->stage_save_read,m,out):
++  marvel_product_stage_data_runtime_read_local_host_save(&a->stage_data,m,out));}
+ static bool stage_owns_host_save(void*u,const MarvelSourcePlayerManager*m,const MarvelSourceSaveGame*s)
+-{NativeApp*a=u;return root(a)&&marvel_product_stage_data_runtime_owns_init_host_save(&a->stage_data,m,s);}
++{NativeApp*a=u;return root(a)&&(a->stage_children.reset_in_progress?
++  marvel_product_stage_save_read_owns_reset_host(&a->stage_save_read,m,s):
++  marvel_product_stage_data_runtime_owns_init_host_save(&a->stage_data,m,s));}
+ static bool stage_current_data(void*u,const MarvelStageDataObject**out)
+-{NativeApp*a=u;return root(a)&&marvel_product_stage_data_runtime_read_current_stage_data(&a->stage_data,out);}
+-/* The present genuine native root ends before a selected Story. Original
+- * StageList.Init has no host save yet (read above by actual getter), and
+- * no CurrentStageData. The later actual SaveProgress and GameInfo Stage
+- * reset providers must be bound to this SAME retained owner; never
+- * synthesize a saved completion, cube unlock, or a source Reset. */
+-static bool stage_unbound_reset(void*u,const MarvelStage01ProductStageContextOwner*t)
+-{(void)u;(void)t;return false;}
+-static bool stage_unbound_save_check(void*u,const MarvelSourceSaveGame*s,const MarvelStageDataObject*d,MarvelCookedGuid id,bool*out)
+-{(void)u;(void)s;(void)d;(void)id;(void)out;return false;}
++{NativeApp*a=u;return root(a)&&(a->stage_children.reset_in_progress?
++  marvel_product_stage_save_read_reset_stage(&a->stage_save_read,out):
++  marvel_product_stage_data_runtime_read_current_stage_data(&a->stage_data,out));}
++/* Initial StageList has no CurrentStageData, and the real source
++ * host getter governs missing Save. Later selected Stage.Init/Reset
++ * uses the SAME real retained per-save owner after actual Main bind,
++ * with exact source child/Stage/ticket proof. No synthetic completed
++ * state, cube unlock, award or source Reset. */
++static bool stage_owns_reset(void*u,const MarvelStage01ProductStageContextOwner*t)
++{NativeApp*a=u;return root(a)&&marvel_product_stage_save_read_owns_reset(&a->stage_save_read,t);}
++static bool stage_save_check(void*u,const MarvelSourceSaveGame*s,const MarvelStageDataObject*d,MarvelCookedGuid id,bool*out)
++{NativeApp*a=u;return root(a)&&marvel_product_stage_save_read_reset_check(&a->stage_save_read,s,d,id,out);}
+ static bool stage_existing(void*u,const MarvelSourceSaveGame*s,const MarvelStageDataObject*d,uint64_t v,MarvelCookedGuid id,bool*out)
+ {NativeApp*a=u;return root(a)&&marvel_product_stage_save_read_existing(&a->stage_save_read,s,d,v,id,out);}
+ static bool stage_unbound_unlock(void*u,const MarvelSourceSaveGame*s,MarvelCookedBytes id)
+@@ -406,8 +412,8 @@
+  a->stage_ctor_guid=(MarvelSourceNewGuidOwner){.source_session=a->generation,.durable_serial=&a->serial,
+     .ctx=a,.guid_exists=stage_ctor_peer,.next_source_serial=stage_ctor_serial};
+  a->stage_child_ops=(MarvelStage01ProductChallengeOps){.ctx=a,.new_actual_constructor_guid=stage_new_guid,
+-    .owns_actual_reset_stage=stage_unbound_reset,.read_actual_local_host_save=stage_host_save,.owns_actual_host_save=stage_owns_host_save,
+-    .check_actual_save_completion=stage_unbound_save_check,.unlock_actual_cube_reward=stage_unbound_unlock,
++    .owns_actual_reset_stage=stage_owns_reset,.read_actual_local_host_save=stage_host_save,.owns_actual_host_save=stage_owns_host_save,
++    .check_actual_save_completion=stage_save_check,.unlock_actual_cube_reward=stage_unbound_unlock,
+     .owns_actual_data_init=stage_data_init,.owns_actual_data_setup=stage_data_setup,
+     .read_actual_current_stage_data=stage_current_data,.check_existing_save_completion=stage_existing};
+  return marvel_stage01_product_challenges_prepare(&a->stage_children,&a->globals,&a->stage_child_ops)&&
+@@ -497,8 +503,8 @@
+  * participant creation, no LoadAllSaves request or consent in Initialize. */
+ static bool source_manager_type(void*u){NativeApp*a=u;const MarvelProductOriginalType*t=0;return root(a)&&a->types.stores==7&&marvel_product_original_types_lookup(&a->types,MARVEL_TYPE_PLAYER_INFO,&t)&&t;}
+ static bool source_character_getter(void*u){NativeApp*a=u;return root(a)&&((source_step(a,MARVEL_GLOBAL_CONTEXT_MANAGER_INIT)&&a->player_saves.initializing&&a->player_saves.constructing<4&&a->data.players_constructed)||(source_step(a,MARVEL_GLOBAL_ACHIEVEMENTS_INIT)&&a->achievements.added&&a->achievements.count==35&&a->achievements.initialized==28&&a->achievements.rows[28].kind==MARVEL_ACH_CAST&&!a->achievements.rows[28].initialized)||marvel_product_boot_occurrence_character_getter(&a->occurrence));}
+-static bool source_player_getter(void*u){NativeApp*a=u;return root(a)&&(marvel_product_native_overlay_boot_owns_player_getter(&a->overlay_root)||marvel_product_boot_occurrence_player_getter(&a->occurrence)||marvel_product_paris_runtime_owns_player_getter(&a->paris_runtime)||marvel_product_stage_data_runtime_owns_player_getter(&a->stage_data)); }
+-static bool source_gameinfo_getter(void*u){NativeApp*a=u;return root(a)&&(source_step(a,MARVEL_GLOBAL_GAMEINFO_INIT)||marvel_product_boot_occurrence_gameinfo_getter(&a->occurrence)||marvel_product_character_worker_service_owns_difficulty_read(&a->preload.assembly.characters)||marvel_product_native_main_services_owns_reset_gameinfo_getter(&a->main_services)||marvel_product_stage_data_runtime_owns_gameinfo_getter(&a->stage_data));}
++static bool source_player_getter(void*u){NativeApp*a=u;return root(a)&&(marvel_product_native_overlay_boot_owns_player_getter(&a->overlay_root)||marvel_product_boot_occurrence_player_getter(&a->occurrence)||marvel_product_paris_runtime_owns_player_getter(&a->paris_runtime)||marvel_product_stage_data_runtime_owns_player_getter(&a->stage_data)||marvel_product_source_game_info_owns_stage_reset_getter(&a->singletons,true)||marvel_stage01_product_challenges_owns_reset_getter(&a->stage_children,1)); }
++static bool source_gameinfo_getter(void*u){NativeApp*a=u;return root(a)&&(source_step(a,MARVEL_GLOBAL_GAMEINFO_INIT)||marvel_product_boot_occurrence_gameinfo_getter(&a->occurrence)||marvel_product_character_worker_service_owns_difficulty_read(&a->preload.assembly.characters)||marvel_product_native_main_services_owns_reset_gameinfo_getter(&a->main_services)||marvel_product_stage_data_runtime_owns_gameinfo_getter(&a->stage_data)||marvel_product_source_game_info_owns_stage_reset_getter(&a->singletons,false)||marvel_stage01_product_challenges_owns_reset_getter(&a->stage_children,2));}
+ static bool source_noneditor(void*u,bool*out){NativeApp*a=u;if(!root(a)||!out||!a->platform.no_startup_args)return false;*out=false;return true;}
+ static bool later_gameinfo_write(void*u,unsigned p,unsigned v){(void)u;(void)p;(void)v;return false;}
+ static bool owns_manager(void*u,uint64_t id){NativeApp*a=u;bool l=false,s=false;uint64_t actual=0;return root(a)&&marvel_product_process_context_read(&a->process,&actual,&l,&s)&&id==actual&&l&&s;}

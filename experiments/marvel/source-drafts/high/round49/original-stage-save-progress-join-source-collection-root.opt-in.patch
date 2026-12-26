@@ -1,0 +1,67 @@
+--- a/experiments/marvel/marvel_product_stage_save_read_owner.c
++++ b/experiments/marvel/marvel_product_stage_save_read_owner.c
+@@ -18,7 +18,9 @@
+  if(!s||!marvel_product_initial_save_owns_player(o->system,i,s,o->saves->receipts[i])||!s->id)return NULL;
+  MarvelSourceSaveOwner*r=marvel_product_player_saves_find(o->saves,s->id);
+  return r&&(&r->save==s)&&r->source_product_ctor&&r->source_ctor_complete&&r->source_load_complete&&
+-  r->live&&!r->failed&&!r->visual_readonly&&!r->pending_source_load&&s->generation==o->generation&&s->stages==&o->globals->data->stage_catalog?r:NULL;
++  r->live&&!r->failed&&!r->visual_readonly&&!r->pending_source_load&&s->generation==o->generation&&s->stages==&o->globals->data->stage_catalog&&
++  s->source_collections_constructed&&s->source_collections_reset&&
++  (!o->prepared||s->source_progress==&o->progress[i])?r:NULL;
+ }
+ static bool game(void*u,uint64_t generation,MarvelCookedBytes game_source)
+ {
+@@ -31,7 +33,9 @@
+ {
+  MarvelProductStageSaveReadOwner*o=u;
+  return live(o)&&o->preparing_now&&!o->prepared&&o->preparing==o->bound&&o->preparing<4&&
+-   r==save_row(o,o->preparing)&&!r->save.loaded&&!r->save.last_story_stage.size&&!r->save.request_load&&
++   r==save_row(o,o->preparing)&&!r->save.source_progress&&
++   !r->save.source_fresh_story_count&&!r->save.source_fresh_cube_count&&
++   !r->save.loaded&&!r->save.last_story_stage.size&&!r->save.request_load&&
+    o->saves->completed==4&&!o->saves->load_started&&o->late&&SDL_AtomicGet(&o->late->state)==4&&
+    !o->late->thread&&o->late->joined_visits==1&&o->late->worker_visits==1;
+ }
+@@ -170,6 +174,18 @@
+       !o->progress[i].dictionary_count&&!o->progress[i].cubes_unlocked;
+     if(ok)++o->bound;
+  }
++ /* Join the already constructed original SaveGame collection roots,
++    rather than keep a second authoritative empty cardinality. Validate
++    all four first, then publish each actual owner under the same lock.
++    Before attachment source_fresh_* counts are ctor/reset values;
++    afterwards solely source_progress owns actual sparse/cube data. */
++ MarvelSourceSaveOwner*actual[4]={0};
++ if(ok&&o->bound==4)for(unsigned i=0;i<4;++i){
++    actual[i]=save_row(o,i);
++    if(!actual[i]||actual[i]->save.source_progress||o->progress[i].save_owner!=actual[i]||
++       actual[i]->save.source_fresh_story_count||actual[i]->save.source_fresh_cube_count){ok=false;break;}
++ }
++ if(ok&&o->bound==4)for(unsigned i=0;i<4;++i)actual[i]->save.source_progress=&o->progress[i];
+  o->preparing_now=false;
+  if(SDL_UnlockMutex(s->lock))ok=false;
+  if(!ok||o->bound!=4)return fail(o);
+--- a/experiments/marvel/marvel_source_save_progress_owner.c
++++ b/experiments/marvel/marvel_source_save_progress_owner.c
+@@ -128,10 +128,10 @@
+ bool marvel_source_save_progress_visit_snapshot(const MarvelSourceSaveProgressOwner*p,const MarvelSourceSaveGame*s,void*ctx,
+     bool(*owns)(void*,const MarvelSourceSaveGame*,const MarvelSourceSaveProgressOwner*),MarvelSourceSaveProgressSnapshotFn visit)
+ {
+- if(!live(p)||!s||s!=&p->save_owner->save||!ctx||!owns||!visit||!owns(ctx,s,p)||
++ if(!live(p)||!s||s!=&p->save_owner->save||s->source_progress!=p||!ctx||!owns||!visit||!owns(ctx,s,p)||
+     SDL_LockMutex(p->source_save_lock))return false;
+  const MarvelSourceStageCompletion*rows[64]={0};
+- bool ok=live(p)&&s==&p->save_owner->save&&owns(ctx,s,p);
++ bool ok=live(p)&&s==&p->save_owner->save&&s->source_progress==p&&owns(ctx,s,p);
+  const size_t n=p->dictionary_count,cubes=p->cubes_unlocked;
+  for(size_t i=0;ok&&i<n;++i){
+     const MarvelSourceStageCompletion*r=p->dictionary[i];
+@@ -145,7 +145,7 @@
+     for(size_t j=0;j<i;++j)if(same(p->unlocked_cubes[i],p->unlocked_cubes[j])){ok=false;break;}
+  }
+  if(ok)ok=visit(ctx,s,rows,n,p->unlocked_cubes,cubes)&&live(p)&&
+-   p->dictionary_count==n&&p->cubes_unlocked==cubes&&owns(ctx,s,p);
++   p->dictionary_count==n&&p->cubes_unlocked==cubes&&s->source_progress==p&&owns(ctx,s,p);
+  if(SDL_UnlockMutex(p->source_save_lock))ok=false;
+  return ok;
+ }

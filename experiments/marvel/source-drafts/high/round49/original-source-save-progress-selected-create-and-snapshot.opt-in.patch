@@ -1,0 +1,134 @@
+--- a/experiments/marvel/marvel_source_save_progress_owner.h
++++ b/experiments/marvel/marvel_source_save_progress_owner.h
+@@ -8,7 +8,7 @@
+  * original in-memory mutations never fake an encrypted disk write. */
+ typedef struct MarvelSourceStageCompletion {
+  const MarvelStageDataObject *stage;
+- uint64_t identity;
++ uint64_t identity,challenge_list_identity; /* original ctor393 independent List<Guid> */
+  int32_t completion_count,best_score;
+  float best_time;
+  MarvelCookedGuid *challenges_completed;
+@@ -53,4 +53,14 @@
+  * actually set Completed=true and RemainingCount=0. */
+ bool marvel_source_save_progress_unlock_checked(MarvelSourceSaveProgressOwner*,const MarvelStageDataObject*,uint64_t source_visit,MarvelCookedGuid,MarvelCookedBytes actual_reward);
+ const MarvelSourceStageCompletion *marvel_source_save_progress_find(const MarvelSourceSaveProgressOwner*,const MarvelStageDataObject*);
++/* Actual original SaveGame logical source projection; caller must prove
++ * the reached native Save worker/write occurrence for this SAME source
++ * SaveGame and retained progress owner. Callback receives exact borrowed
++ * sparse dictionary and unlocked IDs only inside same SaveSystem lock.
++ * No StageList projection, inferred empty state, allocation or mutation. */
++typedef bool(*MarvelSourceSaveProgressSnapshotFn)(void*,const MarvelSourceSaveGame*,const MarvelSourceStageCompletion*const*,size_t,const MarvelCookedBytes*,size_t);
++bool marvel_source_save_progress_visit_snapshot(const MarvelSourceSaveProgressOwner*,const MarvelSourceSaveGame*,void*,
++    bool(*owns_actual_source_save)(void*,const MarvelSourceSaveGame*,const MarvelSourceSaveProgressOwner*),
++    MarvelSourceSaveProgressSnapshotFn);
++
+ #endif
+--- a/experiments/marvel/marvel_source_save_progress_owner.c
++++ b/experiments/marvel/marvel_source_save_progress_owner.c
+@@ -38,14 +38,40 @@
+  if(!stage_live(p,s))return NULL;
+  for(size_t i=0;i<p->dictionary_count;i++){MarvelSourceStageCompletion*r=p->dictionary[i];if(r&&same(r->stage->occurrence.row.name,s->occurrence.row.name))return r->stage==s?r:NULL;}return NULL;
+ }
++static bool row_shape(const MarvelSourceSaveProgressOwner*p,const MarvelSourceStageCompletion*r)
++{
++ return r&&r->identity&&r->challenge_list_identity&&r->identity!=r->challenge_list_identity&&stage_live(p,r->stage)&&
++   r->challenge_count<=r->challenge_capacity&&(!r->challenge_count||r->challenges_completed);
++}
++static bool row_conflicts(const MarvelSourceStageCompletion*a,const MarvelSourceStageCompletion*b)
++{
++ return a->identity==b->identity||a->identity==b->challenge_list_identity||
++   a->challenge_list_identity==b->identity||a->challenge_list_identity==b->challenge_list_identity||
++   same(a->stage->occurrence.row.name,b->stage->occurrence.row.name);
++}
+ static MarvelSourceStageCompletion *get_or_create(MarvelSourceSaveProgressOwner*p,const MarvelStageDataObject*s){
+- MarvelSourceStageCompletion*r=(MarvelSourceStageCompletion*)marvel_source_save_progress_find(p,s);if(r)return r;
+- if(!stage_live(p,s)||p->dictionary_count>=64)return NULL;
+- /* Original constructor creates independent List<Guid>, CLR fields zero;
+-  * original GetOrCreate explicitly sets CompletionCount=0 before Add. */
+- r=calloc(1,sizeof*r);if(!r)return NULL;
+- if(!p->ops->next_actual_identity(p->ops->ctx,&r->identity)||!r->identity){free(r);return NULL;}
+- r->stage=s;r->completion_count=0;p->dictionary[p->dictionary_count++]=r;return r;
++ if(!stage_live(p,s))return NULL;
++ MarvelSourceStageCompletion*found=NULL;
++ for(size_t i=0;i<p->dictionary_count;++i){
++    MarvelSourceStageCompletion*r=p->dictionary[i];if(!row_shape(p,r))return NULL;
++    for(size_t j=0;j<i;++j)if(row_conflicts(p->dictionary[j],r))return NULL;
++    if(same(r->stage->occurrence.row.name,s->occurrence.row.name)){
++       if(found||r->stage!=s)return NULL;found=r;
++    }
++ }
++ if(found)return found;
++ if(p->dictionary_count>=64)return NULL;
++ /* Actual #418 calls #416 first. Only missing key constructs real
++    StageCompletionInfo and its independent List<Guid> (#393), both
++    retain native source identities even with empty list storage.
++    CLR fields zero; original sets CompletionCount=0 and dictionary.Add. */
++ MarvelSourceStageCompletion*r=calloc(1,sizeof*r);if(!r)return NULL;
++ if(!p->ops->next_actual_identity(p->ops->ctx,&r->identity)||!r->identity||
++    !p->ops->next_actual_identity(p->ops->ctx,&r->challenge_list_identity)||!r->challenge_list_identity||
++    r->identity==r->challenge_list_identity){free(r);return NULL;}
++ r->stage=s;r->completion_count=0;
++ for(size_t j=0;j<p->dictionary_count;++j)if(row_conflicts(p->dictionary[j],r)){free(r);return NULL;}
++ p->dictionary[p->dictionary_count++]=r;return r;
+ }
+ static bool contains(const MarvelSourceStageCompletion*r,MarvelCookedGuid id){
+  for(size_t i=0;i<r->challenge_count;i++)if(!memcmp(r->challenges_completed[i].identity,id.identity,16))return true;return false;
+@@ -70,11 +96,9 @@
+     stage key/foreign row is unavailable, never equivalent to empty. */
+  for(size_t i=0;ok&&i<p->dictionary_count;++i){
+     const MarvelSourceStageCompletion*r=p->dictionary[i];
+-    if(!r||!r->identity||!stage_live(p,r->stage)||r->challenge_count>r->challenge_capacity||
+-       (r->challenge_count&&!r->challenges_completed)){ok=false;break;}
++    if(!row_shape(p,r)){ok=false;break;}
+     for(size_t j=0;j<i;++j){
+-       const MarvelSourceStageCompletion*q=p->dictionary[j];
+-       if(q->identity==r->identity||same(q->stage->occurrence.row.name,r->stage->occurrence.row.name)){ok=false;break;}
++       if(row_conflicts(p->dictionary[j],r)){ok=false;break;}
+     }
+     if(!ok)break;
+     if(same(r->stage->occurrence.row.name,s->occurrence.row.name)){
+@@ -87,9 +111,11 @@
+ }
+ bool marvel_source_save_progress_check(MarvelSourceSaveProgressOwner*p,const MarvelStageDataObject*s,uint64_t v,MarvelCookedGuid id,bool*out){
+  if(!out||!stage_live(p,s)||!v||!p->ops->owns_actual_stage_visit(p->ops->ctx,p->save_owner,s,v,id)||SDL_LockMutex(p->source_save_lock))return false;
+- MarvelSourceStageCompletion*r=get_or_create(p,s);bool ok=r!=NULL;
+- if(ok)*out=contains(r,id);
+- if(SDL_UnlockMutex(p->source_save_lock))ok=false;return ok||fail(p);
++ bool ok=stage_live(p,s)&&p->ops->owns_actual_stage_visit(p->ops->ctx,p->save_owner,s,v,id);
++ MarvelSourceStageCompletion*r=ok?get_or_create(p,s):NULL;ok=r&&p->ops->owns_actual_stage_visit(p->ops->ctx,p->save_owner,s,v,id);
++ bool actual=ok&&contains(r,id);
++ if(SDL_UnlockMutex(p->source_save_lock))ok=false;
++ if(ok)*out=actual;return ok||fail(p);
+ }
+ bool marvel_source_save_progress_unlock_checked(MarvelSourceSaveProgressOwner*p,const MarvelStageDataObject*s,uint64_t v,MarvelCookedGuid id,MarvelCookedBytes reward){
+  if(!stage_live(p,s)||!v||!p->ops->owns_actual_reward(p->ops->ctx,s,id,reward)||
+@@ -98,3 +124,28 @@
+  bool ok=r&&contains(r,id)&&cube(p,reward);
+  if(SDL_UnlockMutex(p->source_save_lock))ok=false;return ok||fail(p);
+ }
++
++bool marvel_source_save_progress_visit_snapshot(const MarvelSourceSaveProgressOwner*p,const MarvelSourceSaveGame*s,void*ctx,
++    bool(*owns)(void*,const MarvelSourceSaveGame*,const MarvelSourceSaveProgressOwner*),MarvelSourceSaveProgressSnapshotFn visit)
++{
++ if(!live(p)||!s||s!=&p->save_owner->save||!ctx||!owns||!visit||!owns(ctx,s,p)||
++    SDL_LockMutex(p->source_save_lock))return false;
++ const MarvelSourceStageCompletion*rows[64]={0};
++ bool ok=live(p)&&s==&p->save_owner->save&&owns(ctx,s,p);
++ const size_t n=p->dictionary_count,cubes=p->cubes_unlocked;
++ for(size_t i=0;ok&&i<n;++i){
++    const MarvelSourceStageCompletion*r=p->dictionary[i];
++    if(!row_shape(p,r)){ok=false;break;}
++    for(size_t j=0;j<i;++j)if(row_conflicts(rows[j],r)){ok=false;break;}
++    if(ok)rows[i]=r;
++ }
++ for(size_t i=0;ok&&i<cubes;++i){
++    bool in_source=false;for(size_t j=0;j<p->cube_count;++j)if(same(p->unlocked_cubes[i],p->cube_catalog[j])){in_source=true;break;}
++    if(!in_source){ok=false;break;}
++    for(size_t j=0;j<i;++j)if(same(p->unlocked_cubes[i],p->unlocked_cubes[j])){ok=false;break;}
++ }
++ if(ok)ok=visit(ctx,s,rows,n,p->unlocked_cubes,cubes)&&live(p)&&
++   p->dictionary_count==n&&p->cubes_unlocked==cubes&&owns(ctx,s,p);
++ if(SDL_UnlockMutex(p->source_save_lock))ok=false;
++ return ok;
++}
