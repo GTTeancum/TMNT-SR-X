@@ -1,0 +1,176 @@
+--- a/xbox/render/render.h
++++ b/xbox/render/render.h
+@@ -32,6 +32,13 @@
+ #endif
+ bool tmnxRenderOriginalFrameState(bool*,const C3D_RenderTarget**,const C3D_RenderTarget**);
+ bool tmnxRenderOriginalCustomProjection(C3D_RenderTarget*,unsigned,unsigned,unsigned,unsigned);
++#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
++/* Narrow source VideoContext full-image draw in genuine custom output.
++ * The actual native retained source video level is 480x270. No mip,
++ * minification, rotation, or arbitrary forced sampler fallback. */
++bool tmnxRenderOriginalCustomProjectionLive(void);
++bool tmnxRenderOriginalCustomVideoDraw(uint64_t source_context,C2D_Image);
++#endif
+ bool tmnxRenderCompletedOriginalCustomPixels(const C3D_RenderTarget*,const uint32_t**,unsigned*,unsigned*);
+ bool tmnxRenderPresentCompletedOriginalCustom(const C3D_RenderTarget*);
+ bool tmnxOriginalScanoutGeometry(unsigned,unsigned,unsigned*,unsigned*,unsigned*,unsigned*);
+--- a/xbox/render/render.c
++++ b/xbox/render/render.c
+@@ -21,7 +21,7 @@
+     C2D_ImageTint tint;
+     float left,top,w,h,angle,cx,cy,z;
+     uint32_t color;
+-    bool flipX,flipY;
++    bool flipX,flipY,sourceCustomVideo;
+ } Draw;
+ typedef struct {
+     bool depth,alpha;
+@@ -61,6 +61,8 @@
+ #ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+ static uint64_t sourceSamplerContext;
+ static bool sourceForcedSampler,sourceSamplerFault;
++static const C3D_Tex* sourceCustomVideoTexture;
++static bool sourceCustomVideoSubmitted,sourceCustomVideoPainted;
+ #endif
+ static uint8_t topReadback[MAX_SCREEN_W*MAX_SCREEN_H*3];
+ static uint16_t bottomReadback[320*240];
+@@ -318,7 +320,20 @@
+      * texel-center placement all filtering samples the same source texel.
+      * Refuse other reached texture placements instead of claiming an
+      * unimplemented anisotropic minification or transformed sample. */
+-    if(t&&sourceForcedSampler){
++    if(d->sourceCustomVideo){
++        /* Only the actual synchronous source Video full-image operation.
++         * Uniform native magnification of the already source-qualified
++         * 480x270 ETC1 level, not original 1920x1080 anisotropic parity.
++         * Other source forced draws keep the strict unit rule below. */
++        if(!sourceForcedSampler||!t||t!=sourceCustomVideoTexture||t->fmt!=GPU_ETC1||
++           !frameOpen||target!=customProjectionTarget||customProjectionScale<1.f||
++           rotated||d->flipX||d->flipY||originX!=0.f||originY!=0.f||bx!=0.f||ay!=0.f||
++           ax!=480.f||by!=270.f||d->left!=0.f||d->top!=0.f||
++           d->w!=(float)target->logicalW||d->h!=(float)target->logicalH||
++           !(normal&&all&&!custom&&!weight&&va==255&&!doTest&&writeC)){
++            sourceSamplerFault=true;return;
++        }
++    }else if(t&&sourceForcedSampler){
+        float u=originX+d->left,v=originY+d->top;
+        if(rotated||bx!=0.f||ay!=0.f||fabsf(ax)!=d->w||fabsf(by)!=d->h||
+           u!=floorf(u)||v!=floorf(v)){sourceSamplerFault=true;return;}
+@@ -378,6 +393,13 @@
+     }
+     bool linear=t&&t->filter==GPU_LINEAR;
+ #ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
++    if(d->sourceCustomVideo){
++        if(!decoded||pal||!alignedPaint(d,t,decoded,NULL,color,z,stride,xl,xr,yt,yb,
++            originX,originY,ax,bx,ay,by,true,normal,custom,weight,vDepth,doTest,writeZ,writeC)){
++            sourceSamplerFault=true;return;
++        }
++        sourceCustomVideoPainted=true;return;
++    }
+     if(t&&sourceForcedSampler)linear=true;
+ #endif
+     if(linear&&!rotated&&bx==0&&ay==0&&fabsf(ax)==d->w&&fabsf(by)==d->h) {
+@@ -499,6 +521,30 @@
+     if(a==0)return image(im,x-im.subtex->width*sx*.5f,y-im.subtex->height*sy*.5f,z,0,t,sx,sy);
+     return image(im,x,y,z,a,t,sx,sy);
+ }
++#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
++bool tmnxRenderOriginalCustomProjectionLive(void){
++    return frameOpen&&customProjectionTarget&&target==customProjectionTarget&&frameTarget==target&&customProjectionScale>0.f;
++}
++bool tmnxRenderOriginalCustomVideoDraw(uint64_t id,C2D_Image im){
++    if(!tmnxRenderOriginalCustomProjectionLive()||!id||!sourceForcedSampler||
++       sourceSamplerContext!=id||sourceSamplerFault||sourceCustomVideoSubmitted||
++       sourceCustomVideoTexture||customProjectionScale<1.f||!im.tex||!im.subtex||
++       !im.tex->data||im.tex->fmt!=GPU_ETC1||im.tex->filter!=GPU_LINEAR||
++       im.tex->width<480||im.tex->height<270||im.subtex->width!=480||im.subtex->height!=270||
++       im.subtex->left!=0.f||im.subtex->top!=1.f||
++       im.subtex->right!=480.f/im.tex->width||im.subtex->bottom!=1.f-270.f/im.tex->height)return false;
++    /* Exact existing source image and current native texture lifetime.
++     * C2D main queue flush is synchronous; scope ends before any other
++     * source pass or subsequent texture. */
++    palEnd();C2D_Flush();
++    if(queued||sourceSamplerFault)return false;
++    sourceCustomVideoTexture=im.tex;sourceCustomVideoSubmitted=true;sourceCustomVideoPainted=false;
++    Draw d={.texture=im.tex,.uv=*im.subtex,.w=480.f,.h=270.f,.z=0.f,.sourceCustomVideo=true};
++    C2D_PlainImageTint(&d.tint,0xff000000u,0.f);
++    submit(&d);C2D_Flush();sourceCustomVideoTexture=NULL;
++    return !queued&&!sourceSamplerFault&&sourceCustomVideoPainted;
++}
++#endif
+ bool C2D_DrawRectSolid(float x,float y,float z,float w,float h,u32 color) {
+     if(!active||!target||w<=0||h<=0)return false;
+     palEnd();
+@@ -622,7 +668,11 @@
+ }
+ bool C3D_FrameBegin(int flags){
+     (void)flags;C2D_Flush();rasterTicks=0;frameStart=svcGetSystemTick();
+-    frameOpen=active;frameTarget=completedTarget=NULL;customProjectionTarget=customCompletedTarget=NULL;customProjectionScale=0.f;return active;
++    frameOpen=active;frameTarget=completedTarget=NULL;customProjectionTarget=customCompletedTarget=NULL;customProjectionScale=0.f;
++#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
++    sourceCustomVideoTexture=NULL;sourceCustomVideoSubmitted=sourceCustomVideoPainted=false;
++#endif
++    return active;
+ }
+ void C3D_FrameEnd(int flags){__wrap_C3D_FrameEnd((uint8_t)flags);}
+ static unsigned rgb565(uint32_t rgba){return ((rgba&0xf8)<<8)|((rgba&0xfc00)>>5)|((rgba&0xf80000)>>19);}
+--- a/xbox/render/scanline.inl
++++ b/xbox/render/scanline.inl
+@@ -67,6 +67,12 @@
+     if(n<1||n>1024||n*(yb-yt)<128)return false;
+     bool flippedAtlas=(bx!=0||ay!=0);
+     if(flippedAtlas&&(ax!=0||by!=0))return false;
++    /* Original Clamp addresses the actual visible source video texture.
++     * The accepted native ETC1 level may have power-of-two padding;
++     * never blend padding into the image at the right/bottom edge. */
++    unsigned xlim=d->sourceCustomVideo?d->uv.width:t->width;
++    unsigned ylim=d->sourceCustomVideo?d->uv.height:t->height;
++    if(!xlim||!ylim||xlim>t->width||ylim>t->height)return false;
+     TmnxSampler sam={.tex=t,.decoded=decoded,.pal=pal};
+     const uint32_t tint=d->tint.corners[0].color;
+     const unsigned tintAlpha=tint>>24,alphaRef=(unsigned)s.aRef;
+@@ -75,7 +81,7 @@
+     for(int x=xl;x<xr;x++){
+         const float dx=x+0.5f-(d->left+d->cx);
+         float u=(dx+d->cx)/d->w;
+-        TmnxCoord v=flippedAtlas?coordAt(originY+ay*u,t->height,linear):coordAt(originX+ax*u,t->width,linear);
++        TmnxCoord v=flippedAtlas?coordAt(originY+ay*u,ylim,linear):coordAt(originX+ax*u,xlim,linear);
+         v.a=flippedAtlas?rowAt(&sam,v.a):colAt(&sam,v.a);
+         v.b=flippedAtlas?rowAt(&sam,v.b):colAt(&sam,v.b);
+         xmap[x-xl]=v;
+@@ -84,7 +90,7 @@
+     for(int y=yt;y<yb;y++){
+         const float dy=y+0.5f-(d->top+d->cy);
+         float v=(dy+d->cy)/d->h;
+-        TmnxCoord k=flippedAtlas?coordAt(originX+bx*v,t->width,linear):coordAt(originY+by*v,t->height,linear);
++        TmnxCoord k=flippedAtlas?coordAt(originX+bx*v,xlim,linear):coordAt(originY+by*v,ylim,linear);
+         k.a=flippedAtlas?colAt(&sam,k.a):rowAt(&sam,k.a);
+         k.b=flippedAtlas?colAt(&sam,k.b):rowAt(&sam,k.b);
+         const uint32_t *cachedA=NULL,*cachedB=NULL;
+--- a/experiments/marvel/marvel_stage01_native_opening_video.c
++++ b/experiments/marvel/marvel_stage01_native_opening_video.c
+@@ -1,6 +1,7 @@
+ #include "marvel_stage01_native_opening_video.h"
+ #include "data.h"
+ #include "ndsp_xbox.h"
++#include "render.h"
+ #include <stdlib.h>
+ #include <string.h>
+ #include <math.h>
+@@ -195,6 +196,16 @@
+      * publication is invented when the actual frame cannot be submitted. */
+     bool publish_end=v->clock.natural_end;
+     if(publish_end&&!actual_eof_for_render(v))return fail(v);
++#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
++    if(tmnxRenderOriginalCustomProjectionLive()){
++        /* Actual owner callback above proved this current registered Video
++         * render and retained texture. Source aspect fit of the exact
++         * 16:9 native level fills the source logical display, and backend
++         * applies the independent actual output projection. */
++        if(w!=480.f||h!=270.f||p->visible_width!=480||p->visible_height!=270||
++           scale!=1.f||!tmnxRenderOriginalCustomVideoDraw(v->context,image))return fail(v);
++    }else
++#endif
+     if(!C2D_DrawImageAt(image,(w-p->visible_width*scale)*.5f,(h-p->visible_height*scale)*.5f,0.f,NULL,scale,scale))return fail(v);
+     ++v->render_visits;
+     if(publish_end){v->natural_end=true;v->playing=false;}
