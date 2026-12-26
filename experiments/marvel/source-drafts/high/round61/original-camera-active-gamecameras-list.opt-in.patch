@@ -1,0 +1,71 @@
+--- a/experiments/marvel/marvel_stage01_product_camera_base.h
++++ b/experiments/marvel/marvel_stage01_product_camera_base.h
+@@ -14,6 +14,9 @@
+     /* Original actual same retained Target List.Clear, immediately after
+      * GameObject2d.Reset. Required for each repeat. Callback must retain
+      * real pooled physical allocation authority through previous Unspawn. */
++    /* Source virtual GameCamera2d.set_Active in base Reset, including
++       actual GameCameras List.Contains/Add/Remove, not a direct flag. */
++    bool (*set_original_camera_active)(void*,const MarvelStage01RoomOwner*,CameraObject*,bool);
+     bool (*clear_original_targets)(void*,const MarvelStage01RoomOwner*,CameraObject*,uint64_t prior_reset_generation);
+ } MarvelStage01ProductCameraBaseSource;
+ typedef struct MarvelStage01ProductCameraBase {
+--- a/experiments/marvel/marvel_stage01_product_camera_base.c
++++ b/experiments/marvel/marvel_stage01_product_camera_base.c
+@@ -24,7 +24,7 @@
+     if(!b||b->prepared||!o||!o->prepared||o->failed||o->initialized||!o->room||!o->room->selection_observed||
+        !o->room->selection.original_story_handoff||!c||!c->prepared||c->class_only||c->failed||c->room!=o->room||
+        !c->hooks||!c->hooks->read_engine_flags||!c->hooks->read_engine_flags(c->hooks->ctx,&flags)||
+-       !flags.context||flags.editor||flags.network_connected||!src||!src->ctx||!src->read_renderer||!src->read_forced_spawn_position||!serial)return false;
++       !flags.context||flags.editor||flags.network_connected||!src||!src->ctx||!src->read_renderer||!src->read_forced_spawn_position||!src->set_original_camera_active||!serial)return false;
+     /* Actual original fresh source noneditor GameCamera2d ctor. */
+     *b=(MarvelStage01ProductCameraBase){.owner=o,.common=c,.source=src,.serial=serial,.source_generation=c->source_generation,
+        .start_faded_out=true,.prepared=true};
+@@ -60,7 +60,17 @@
+        (!b->reset_visits&&(a->obj.initialPos.x||a->obj.initialPos.y||a->obj.initialPos.z))||
+        !renderer(b,s,&w,&h)||!b->source->read_forced_spawn_position(b->source->ctx,o->room,&b->forced_spawn_position)||
+        b->forced_spawn_position.x||b->forced_spawn_position.y||b->forced_spawn_position.z||
+-       s->camera->waypointCount!=2||!marvel_stage01_plain_role_base_reset(&a->obj,&o->base,s))return fail(b);
++       s->camera->waypointCount!=2||!b->source->set_original_camera_active)return fail(b);
++    /* Original #9457 Reset is a real camera virtual setter, unlike the
++       placed roles whose base helper has no SetActive override. */
++    o->base.has_focus=true;o->base.activate_by_visibility=false;
++    if(!b->source->set_original_camera_active(b->source->ctx,o->room,a,a->obj.startActive))return fail(b);
++    o->base.activate_by_visibility=false;a->obj.flipped=false;
++    o->base.force_network_sync=false;a->obj.link=NULL;o->base.link_type=0;
++    o->base.render_override_count=0;o->base.hits_processed_count=0;
++    o->base.hand_off_timer=0;o->base.hand_off_reason=0;a->obj.pos=a->obj.initialPos;
++    /* Original #9457 final ActiveScene CollisionManager.InvalidateGameObject. */
++    sceneInvalidate(s,&a->obj);if(o->room->membership.fault)return fail(b);
+     /* Actual original List.Clear at reached Reset. Before first Reset the
+      * true camera ctor list has zero members. Subsequent same source
+      * Target list must be cleared through its actual owner. */
+--- a/experiments/marvel/marvel_stage01_product_camera_runtime.c
++++ b/experiments/marvel/marvel_stage01_product_camera_runtime.c
+@@ -107,6 +107,9 @@
+ {MarvelStage01ProductCameraRuntime*o=u;return current(o)&&s==o->room->scene&&o->base_source->read_renderer(o->base_source->ctx,s,e,w,h);}
+ static bool base_forced(void*u,const MarvelStage01RoomOwner*r,Vec3*out)
+ {MarvelStage01ProductCameraRuntime*o=u;return current(o)&&r==o->room&&o->base_source->read_forced_spawn_position(o->base_source->ctx,r,out);}
++static bool base_active(void*u,const MarvelStage01RoomOwner*r,CameraObject*c,bool value)
++{MarvelStage01ProductCameraRuntime*o=u;return current(o)&&r==o->room&&c==o->camera.camera&&
++ o->base_source->set_original_camera_active(o->base_source->ctx,r,c,value);}
+ static bool base_clear_targets(void*u,const MarvelStage01RoomOwner*r,CameraObject*c,uint64_t prior)
+ {
+     MarvelStage01ProductCameraRuntime*o=u;
+@@ -142,14 +145,14 @@
+     MarvelStage01ProductCinematicOwner*cinematics,MarvelSourcePlayerManager*p,const MarvelStage01ProductCameraBaseSource*source,
+     const MarvelStage01ProductCameraRuntimeHooks*h,uint64_t*serial)
+ {
+-    if(!o||o->prepared||!r||!reg||!common||!eager||!cinematics||!p||!source||!source->read_renderer||!source->read_forced_spawn_position||!h||!h->owns_selected_players||!serial||
++    if(!o||o->prepared||!r||!reg||!common||!eager||!cinematics||!p||!source||!source->read_renderer||!source->read_forced_spawn_position||!source->set_original_camera_active||!h||!h->owns_selected_players||!serial||
+        r->phase!=MARVEL_STAGE01_ROOM_STAGED||cinematics->room!=r)return false;
+     *o=(MarvelStage01ProductCameraRuntime){.room=r,.registry=reg,.common=common,.eager=eager,.cinematics=cinematics,
+        .players=p,.hooks=h,.base_source=source,.serial=serial,.prepared=true};
+     o->block_ops=(MarvelStage01ClassCamBlockOps){.ctx=o,.read_engine_geometry=engine,.read_original_difficulty_inputs=difficulty,
+        .read_original_authority=block_authority,.set_original_active=block_active,.send_original_message=block_message};
+     o->actual_base_ops=(MarvelStage01ProductCameraBaseSource){.ctx=o,.read_renderer=base_renderer,
+-       .read_forced_spawn_position=base_forced,.clear_original_targets=base_clear_targets};
++       .read_forced_spawn_position=base_forced,.set_original_camera_active=base_active,.clear_original_targets=base_clear_targets};
+     o->camera_ops=(MarvelStage01ClassCameraOps){.ctx=o,.link_original_camera=link_camera,.reset_original_base=reset_base,
+        .owns_original_base_reset=owns_base,.allow_start_without_authority=permission};
+     o->target_ops=(MarvelStage01ProductCameraTargetSource){.ctx=o,.owns_players=owns_players,.read_camera=target_state,.update_original_position=target_update};
