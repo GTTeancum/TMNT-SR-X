@@ -1,0 +1,217 @@
+diff -urN old/experiments/marvel/marvel_original_product_message_system.c new/experiments/marvel/marvel_original_product_message_system.c
+--- old/experiments/marvel/marvel_original_product_message_system.c	2026-12-25 23:46:54.604411758 -0500
++++ new/experiments/marvel/marvel_original_product_message_system.c	2026-12-25 23:46:54.818851742 -0500
+@@ -266,11 +266,39 @@
+  if(!send(m,&q))return false;
+  m->last_language_selection=serial;++m->language0;return true;
+ }
++bool marvel_original_title_notice_history_valid(uint64_t added,uint64_t removed,uint64_t title_added,uint64_t last_added,uint64_t last_removed,bool last_initial){
++ /* Scope is actual one local title PlayerInfo; initial platform fallback
++  * may occur once or not at all. Every later Add must follow real Remove
++  * of the immediately preceding live row (not same frozen identity). */
++ if(title_added>added||added-title_added>1||removed>added||added-removed>1)return false;
++ if(!added)return !removed&&!title_added&&!last_added&&!last_removed&&!last_initial;
++ if(!last_added||last_initial!=(title_added==0))return false;
++ if(!removed){if(last_removed)return false;}
++ else if(!last_removed)return false;
++ return added==removed?last_added==last_removed:last_added>last_removed;
++}
++static bool history(const MarvelOriginalProductMessageSystem*m){
++ if(!m||!marvel_original_title_notice_history_valid(m->player_added3,m->player_removed5,m->title_player_added3,m->last_added_visit,m->last_removed_visit,m->last_added_initial))return false;
++ if(!m->player_added3)return !m->last_added_player&&!m->last_added_controller&&!m->last_added_save;
++ return m->last_added_player&&m->last_added_controller&&m->last_added_save;
++}
++static bool prior_player(const MarvelOriginalProductMessageSystem*m,const MarvelSourcePlayer*p){
++ return history(m)&&p&&m->player_added3-m->player_removed5==1&&p->join_visit==m->last_added_visit&&
++ p->id==m->last_added_player&&p->controller==m->last_added_controller&&p->save==m->last_added_save&&p->initial_platform_player==m->last_added_initial;
++}
++static bool successor(const MarvelOriginalProductMessageSystem*m,const MarvelSourcePlayer*p){
++ return history(m)&&p&&!p->initial_platform_player&&m->player_added3==m->player_removed5&&m->player_added3<UINT64_MAX&&
++ m->title_player_added3<UINT64_MAX&&p->join_visit>m->last_added_visit&&p->id!=m->last_added_player&&p->controller!=m->last_added_controller;
++}
++static void added(MarvelOriginalProductMessageSystem*m,const MarvelSourcePlayer*p,bool title){
++ m->last_added_visit=p->join_visit;m->last_added_player=p->id;m->last_added_controller=p->controller;m->last_added_save=p->save;m->last_added_initial=p->initial_platform_player;
++ ++m->player_added3;if(title)++m->title_player_added3;
++}
+ /* This is the original current MainMenu title source, not merely an
+  * actual native pad or a visible title screenshot. The real title leaf
+  * separately proves its precise in-flight RemovePlayer/AddPlayer and
+  * actual unselected PlayerInfo, under original list mutation authority. */
+-bool marvel_original_product_messages_owns_title_player_notice(const MarvelOriginalProductMessageSystem*m,const MarvelOriginalGlobalMessage*q){
++static bool title_source(const MarvelOriginalProductMessageSystem*m,const MarvelOriginalGlobalMessage*q){
+  MarvelStage01ProductGlobalData*d=m&&m->globals?m->globals->data:NULL;
+  const MarvelSourcePlayer*p=q?q->player_info:NULL;
+  const MarvelStage01ProductApplicationOwner*app=m&&m->audio?m->audio->app:NULL;
+@@ -294,22 +322,47 @@
+        actual.kind!=MARVEL_NY_NATIVE_MAIN_MENU||actual.actual_context!=f->current.actual_context||
+        c->current.kind!=actual.kind||c->current.actual_context!=actual.actual_context)return false;
+  }
++ return true;
++}
++bool marvel_original_product_messages_owns_title_player_notice(const MarvelOriginalProductMessageSystem*m,const MarvelOriginalGlobalMessage*q){
++ if(!title_source(m,q)||!history(m)||(m->title_notice_inflight&&m->title_notice_inflight!=q))return false;
++ const MarvelSourcePlayer*p=q->player_info;const MarvelStage01ProductGlobalData*d=m->globals->data;
+  if(q->id==5&&q->origin==MARVEL_SOURCE_MSG_PLAYER_REMOVED)
+-    return !m->player_removed5&&m->player_added3==1&&p->join_visit==m->last_added_visit&&
++    return prior_player(m,p)&&m->player_removed5<UINT64_MAX&&
+        m->ops->owns_actual_title_player_removed5&&m->ops->owns_actual_title_player_removed5(m->ops->ctx,p);
+  if(q->id==3&&q->origin==MARVEL_SOURCE_MSG_TITLE_PLAYER_ADDED)
+-    return !m->title_player_added3&&p->join_visit==d->players.last_join&&p->join_visit>m->last_added_visit&&
+-       ((m->player_added3==1&&m->player_removed5==1&&m->last_removed_visit==m->last_added_visit)||
+-        (!m->player_added3&&!m->player_removed5))&&
++    return successor(m,p)&&p->join_visit==d->players.last_join&&
+        m->ops->owns_actual_title_player_added3&&m->ops->owns_actual_title_player_added3(m->ops->ctx,p);
+  return false;
+ }
++bool marvel_original_product_messages_can_remove_title_player(MarvelOriginalProductMessageSystem*m,const MarvelSourcePlayer*p){
++ /* Read capability at actual TitleInput repeat precursor, before its
++  * reached RemovePlayer begins. Separate callback still strictly authenticates
++  * the in-flight source raw press and real source list for each dispatch. */
++ if(!live(m)||!p||SDL_LockMutex(m->native_transport_lock))return false;
++ MarvelOriginalGlobalMessage q={.id=5,.origin=MARVEL_SOURCE_MSG_PLAYER_REMOVED,.actual_origin=m->players,.origin_identity=p->join_visit,.player_info=p};
++ bool ok=!m->title_notice_inflight&&title_source(m,&q)&&prior_player(m,p)&&
++    m->ops->owns_actual_title_player_removed5&&m->ops->owns_actual_title_player_added3;
++ return SDL_UnlockMutex(m->native_transport_lock)==0&&ok;
++}
++static bool title_send(MarvelOriginalProductMessageSystem*m,const MarvelOriginalGlobalMessage*q,bool add){
++ if(!live(m)||!q||SDL_LockMutex(m->native_transport_lock))return false;
++ bool ok=false;
++ if(!m->title_notice_inflight&&marvel_original_product_messages_owns_title_player_notice(m,q)){
++  /* Prevent same-row recursive resend while real source listeners/tails
++   * run. Actual tails requalify the exact SAME pending typed message. */
++  m->title_notice_inflight=q;
++  ok=send_locked(m,q);
++  m->title_notice_inflight=NULL;
++  if(ok){if(add)added(m,q->player_info,true);else{m->last_removed_visit=q->player_info->join_visit;++m->player_removed5;}}
++ }
++ return SDL_UnlockMutex(m->native_transport_lock)==0&&ok;
++}
+ bool marvel_original_product_messages_player_removed5(void*u,const MarvelSourcePlayer*p){
+  MarvelOriginalProductMessageSystem*m=u;
+  MarvelOriginalGlobalMessage q={.id=5,.origin=MARVEL_SOURCE_MSG_PLAYER_REMOVED,.actual_origin=m?m->players:NULL,
+     .origin_identity=p?p->join_visit:0,.player_info=p};
+- if(!marvel_original_product_messages_owns_title_player_notice(m,&q)||!send(m,&q))return false;
+- m->last_removed_visit=p->join_visit;++m->player_removed5;return true;
++ return title_send(m,&q,false);
+ }
+ bool marvel_original_product_messages_player_added3(void*u,const MarvelSourcePlayer*p)
+ {
+@@ -317,8 +370,7 @@
+  if(m&&p&&m->ops&&m->ops->owns_actual_title_player_added3&&m->ops->owns_actual_title_player_added3(m->ops->ctx,p)){
+     MarvelOriginalGlobalMessage q={.id=3,.origin=MARVEL_SOURCE_MSG_TITLE_PLAYER_ADDED,.actual_origin=m->players,
+       .origin_identity=p->join_visit,.player_info=p};
+-    if(!marvel_original_product_messages_owns_title_player_notice(m,&q)||!send(m,&q))return false;
+-    m->last_added_visit=p->join_visit;++m->player_added3;++m->title_player_added3;return true;
++    return title_send(m,&q,true);
+  }
+  /* Original PlayerManager.AddPlayer #10310: real controller Reset and
+   * input-type setter, actual ready/MarkSaveUsed, PlayerInfo.Reset, then
+@@ -332,13 +384,16 @@
+     !marvel_source_players_owns_constructor(&d->players,d->player_manager,false)||
+     d->players.count!=1||p!=d->players.rows||p!=marvel_source_player(&d->players,p->id)||
+     !p->local||!p->live||p->started||p->player_id||!p->controller||!p->save||
+-    p->join_visit!=d->players.last_join||!p->join_visit||p->join_visit<=m->last_added_visit||m->player_added3||
++    p->join_visit!=d->players.last_join||!p->join_visit||p->join_visit<=m->last_added_visit||m->player_added3||!p->initial_platform_player||!history(m)||
+     p->hero_limit!=MARVEL_SOURCE_HERO_LIMIT||!m->ops->owns_actual_player_added3||
+     !m->ops->owns_actual_player_added3(m->ops->ctx,p))return false;
+  for(unsigned i=0;i<p->hero_limit;++i)if(!p->heroes[i].id||p->heroes[i].owner!=p->id||p->heroes[i].character_index!=-1)return false;
+  MarvelOriginalGlobalMessage q={.id=3,.origin=MARVEL_SOURCE_MSG_PLAYER_ADDED,.actual_origin=m->players,
+     .origin_identity=p->join_visit,.player_info=p};
+- if(!send(m,&q))return false;m->last_added_visit=p->join_visit;++m->player_added3;return true;
++ if(SDL_LockMutex(m->native_transport_lock))return false;
++ bool ok=!m->title_notice_inflight&&history(m)&&!m->player_added3;
++ if(ok){m->title_notice_inflight=&q;ok=send_locked(m,&q);m->title_notice_inflight=NULL;if(ok)added(m,p,false);}
++ return SDL_UnlockMutex(m->native_transport_lock)==0&&ok;
+ }
+ bool marvel_original_product_messages_audio(void*u,const MarvelOriginalAudioSourceMessage*a)
+ {
+diff -urN old/experiments/marvel/marvel_original_product_message_system.h new/experiments/marvel/marvel_original_product_message_system.h
+--- old/experiments/marvel/marvel_original_product_message_system.h	2026-12-25 23:46:54.636143414 -0500
++++ new/experiments/marvel/marvel_original_product_message_system.h	2026-12-25 23:46:54.809419118 -0500
+@@ -58,6 +58,9 @@
+  bool achievement_ctor_can_unlock;
+  uint64_t sends,saves9,player_saves9,done14,source_audio25,source_audio29,language0,last_language_selection,saving_hud_language_visits,context_tail_visits,gameinfo_tail_visits,achievement_tail_visits;
+  uint64_t link_visits,unlink_visits,deliveries,player_added3,last_added_visit,player_removed5,last_removed_visit,title_player_added3;
++ uint64_t last_added_player,last_added_controller,last_added_save;
++ const MarvelOriginalGlobalMessage *title_notice_inflight;
++ bool last_added_initial;
+  const MarvelBootOverlayTree *saving_hud;
+  const MarvelSourcePlayerManager *players;uint64_t players_identity;
+  unsigned send_depth;
+@@ -96,5 +99,10 @@
+ bool marvel_original_product_messages_audio(void*,const MarvelOriginalAudioSourceMessage*);
+ bool marvel_original_product_messages_player_added3(void*,const MarvelSourcePlayer*);
+ bool marvel_original_product_messages_player_removed5(void*,const MarvelSourcePlayer*);
++/* Native one-local source title notice history; pure invariant helper,
++ * not authorization to send or synthesize an actual source message. */
++bool marvel_original_title_notice_history_valid(uint64_t added,uint64_t removed,uint64_t title_added,
++ uint64_t last_added,uint64_t last_removed,bool last_initial);
++bool marvel_original_product_messages_can_remove_title_player(MarvelOriginalProductMessageSystem*,const MarvelSourcePlayer*);
+ bool marvel_original_product_messages_owns_title_player_notice(const MarvelOriginalProductMessageSystem*,const MarvelOriginalGlobalMessage*);
+ #endif
+diff -urN old/experiments/marvel/marvel_product_native_title_input.c new/experiments/marvel/marvel_product_native_title_input.c
+--- old/experiments/marvel/marvel_product_native_title_input.c	2026-12-25 23:48:54.695168917 -0500
++++ new/experiments/marvel/marvel_product_native_title_input.c	2026-12-25 23:48:54.780904618 -0500
+@@ -63,7 +63,7 @@
+      marvel_native_initial_player_owns_removed5(n->starter,p));
+ }
+ bool marvel_product_native_title_input_prepare(MarvelProductNativeTitleInput*n,const MarvelProductNativeTitleInputOps*o,MarvelProductNativeMainServices*m,MarvelNativeInitialPlayer*i,MarvelProductOriginalTypeRegistry*t){
+- if(!n||n->prepared||!o||!o->owns_actual_player_manager_tick||!o->send_actual_removed5||!o->read_actual_save_system_ready||!m||!m->prepared||!i||!i->prepared||!t||!t->prepared)return false;
++ if(!n||n->prepared||!o||!o->owns_actual_player_manager_tick||!o->send_actual_removed5||!o->read_actual_context_ready||!m||!m->prepared||!i||!i->prepared||!t||!t->prepared)return false;
+  *n=(MarvelProductNativeTitleInput){.source=o,.main=m,.starter=i,.types=t,.prepared=true};
+  return true;
+ }
+@@ -183,18 +183,32 @@
+   * reaches same new state/HasChanged for this fixed MenuContext tail. */
+  n->main->main->menu.state=2;n->main->main->menu.fsm_has_changed=true;return true;
+ }
++/* Exact original SaveBase.Ready #13374 (RequestLoad/Save/Merge/Delete)
++ * and separate PlayerSave.AcceptedEULA #13359 backing getter. Original
++ * Game.exe #1875 MemberRef 0x798 SaveBase.Ready, 0x799 ContextManager.Ready
++ * and ONLY THEN 0x79a PlayerSave.AcceptedEULA. */
++static bool same_local_save(const MarvelProductNativeTitleInput*n,uint64_t s){
++ const MarvelSourceSaveOwner*o=&data(n)->save;const MarvelSourcePlayer*p=n->player;
++ return o->live&&!o->failed&&o->source_product_ctor&&o->source_ctor_complete&&!o->visual_readonly&&o->save.id==s&&
++    p&&p->save==s&&o->save.used&&o->save.owner==p->id&&marvel_product_player_saves_find(n->starter->saves,s)==o;
++}
+ bool marvel_product_native_title_input_ready(void*u,uint64_t c,uint64_t s,bool*ready,bool*eula){
+  MarvelProductNativeTitleInput*n=u;bool context_ready=false;
+  if(!ready||!eula||!current(n,n->context)||flow(n)->main_state!=MARVEL_MAIN_WAIT_SAVE||!fixed(n,flow(n)->visit,n->main->router->outer->fixed_dt)||!marvel_product_native_title_input_owns_player(n,&data(n)->players,n->player)||c!=n->controller.id||s!=data(n)->save.save.id||
+  !n->starter->core->saves->lock||SDL_LockMutex(n->starter->core->saves->lock))return false;
+- bool ok=marvel_source_save_read_ready(&data(n)->save,s,ready,eula);
++ bool ok=same_local_save(n,s);
++ const MarvelSourceSaveGame*x=&data(n)->save.save;
++ if(ok)*ready=!x->request_load&&!x->request_save&&!x->request_merge&&!x->request_delete;
++ if(SDL_UnlockMutex(n->starter->core->saves->lock)||!ok)return false;
++ n->wait_ready=false;n->wait_ready_visit=0;n->wait_ready_save=0;n->wait_ready_eula=false;*eula=false;
++ if(!*ready)return true; /* Original LocalHost SaveBase.Ready first */
++ if(!n->source->read_actual_context_ready(n->source->ctx,n->context,&context_ready))return false;
++ *ready=context_ready;if(!*ready)return true; /* Exact actual Fader Ready */
++ /* Original third LocalHost/Save getter then AcceptedEULA, after true
++  * context Ready. Same real player's Save owner/read lock. Never write. */
++ if(!marvel_product_native_title_input_owns_player(n,&data(n)->players,n->player)||SDL_LockMutex(n->starter->core->saves->lock))return false;
++ ok=same_local_save(n,s);if(ok)*eula=x->accepted_eula;
+  if(SDL_UnlockMutex(n->starter->core->saves->lock)||!ok)return false;
+- n->wait_ready=false;n->wait_ready_visit=0;n->wait_ready_save=0;n->wait_ready_eula=false;
+- if(!*ready)return true; /* Original WAIT_SAVE tests Save.Ready first. */
+- if(!n->source->read_actual_save_system_ready(n->source->ctx,n->context,&context_ready))return false;
+- *ready=context_ready;if(!*ready)return true;
+- /* Exact synchronous #1875 Save.Ready && SaveSystem.Ready observation;
+-  * no extra disk action or EULA write. Popup.Show may consume same visit. */
+  n->wait_ready=true;n->wait_ready_visit=flow(n)->visit;n->wait_ready_save=s;n->wait_ready_eula=*eula;return true;
+ }
+ bool marvel_product_native_title_input_begin_context(MarvelProductNativeTitleInput*n,uint64_t v,float dt){
+diff -urN old/experiments/marvel/marvel_product_native_title_input.h new/experiments/marvel/marvel_product_native_title_input.h
+--- old/experiments/marvel/marvel_product_native_title_input.h	2026-12-25 23:48:54.705700917 -0500
++++ new/experiments/marvel/marvel_product_native_title_input.h	2026-12-25 23:48:54.780347828 -0500
+@@ -10,7 +10,9 @@
+  void *ctx;
+  bool (*owns_actual_player_manager_tick)(void*,uint64_t visit,float dt);
+  bool (*send_actual_removed5)(void*,const MarvelSourcePlayer*);
+- bool (*read_actual_save_system_ready)(void*,uint64_t context,bool*);
++ /* Original Game.exe #1875 MemberRef0x799 ContextManager.Ready
++  * (ParisEngine #20039 Fadestate==0), NOT SaveSystem.Ready. */
++ bool (*read_actual_context_ready)(void*,uint64_t context,bool*);
+  /* Optional authenticated capability for the actual repeat-title route:
+   * source MessageSystem repeat visits and real port-native Save rewrite.
+   * No first-title change if unbound; fail closed before removing old row. */

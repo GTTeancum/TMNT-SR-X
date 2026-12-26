@@ -1,0 +1,356 @@
+diff -urN old/experiments/marvel/marvel_product_native_context_main.c new/experiments/marvel/marvel_product_native_context_main.c
+--- old/experiments/marvel/marvel_product_native_context_main.c	2026-12-25 23:52:11.092028533 -0500
++++ new/experiments/marvel/marvel_product_native_context_main.c	2026-12-25 23:53:53.974797053 -0500
+@@ -14,6 +14,21 @@
+ #include "marvel_product_boot_occurrence_root.h"
+ #include "marvel_product_native_startinit_services.h"
+ #include "marvel_product_native_main_services.h"
++#include "marvel_product_native_title_input.h"
++#include "marvel_stage01_native_title_join.h"
++#ifdef TMNX_MARVEL_PRODUCT_MODAL_SOURCE_BINDING
++#ifndef TMNX_MARVEL_PRODUCT_TITLE_INPUT_BINDING
++#error "modal source owner requires real TitleInput binding"
++#endif
++#include "marvel_product_context_modal_owner.h"
++#endif
++#ifdef TMNX_MARVEL_NATIVE_PORT_SAVE_WRITER
++#ifndef TMNX_MARVEL_PRODUCT_TITLE_INPUT_BINDING
++#error "native port save writer requires actual physical title source owner"
++#endif
++#include "marvel_product_port_save_owner.h"
++#include "marvel_source_save_progress_owner.h"
++#endif
+ #include "marvel_product_native_achievement.h"
+ #include "marvel_product_native_platform_input.h"
+ #include "marvel_native_initial_player.h"
+@@ -143,6 +158,18 @@
+  MarvelProductBootOverlayRuntimeOps runtime_overlay_ops;
+  MarvelProductMainBootOwner main_boot;
+  MarvelProductNativeMainServices main_services;
++ MarvelProductNativeTitleInput title_input;
++ MarvelProductNativeTitleInputOps title_input_ops;
++#ifdef TMNX_MARVEL_PRODUCT_MODAL_SOURCE_BINDING
++ MarvelProductContextModalOwner modal;
++ MarvelProductEulaPopupRuntime eula_popup_runtime;
++ MarvelProductEulaPopupRuntimeOps eula_popup_ops;
++ bool repeat_title_capability_live;
++#endif
++#ifdef TMNX_MARVEL_NATIVE_PORT_SAVE_WRITER
++ MarvelProductPortSaveOwner port_save;
++ MarvelProductPortSaveOps port_save_ops;
++#endif
+  MarvelFrontendFlow main_flow;
+  MarvelFrontendFlowOps main_flow_ops;
+  MarvelNYNativeContextOwner ny_contexts;
+@@ -215,9 +242,12 @@
+ static bool later_save_req(void*u,unsigned p,unsigned slot){NativeApp*a=u;return root(a)&&p<4&&!slot&&marvel_product_late_save_request(&a->late_saves,p,a->registered_save[p]);}
+ static bool later_missing_save(void*u,const MarvelSourceSaveGame*s){NativeApp*a=u;return root(a)&&marvel_product_late_save_missing_global(&a->late_saves,s);}
+ static bool later_save_done(void*u,const MarvelSourceSaveGame*s){NativeApp*a=u;return root(a)&&marvel_original_product_messages_player_save_done9(&a->messages,&a->player_saves,s);}
+-static bool later_join(void*u,uint64_t visit,unsigned p,uint64_t c,uint64_t s){(void)u;(void)visit;(void)p;(void)c;(void)s;return false;}
++static bool later_join(void*u,uint64_t visit,unsigned p,uint64_t c,uint64_t s){NativeApp*a=u;return root(a)&&marvel_product_native_title_input_owns_join(&a->title_input,visit,p,c,s);}
+ static bool later_player(void*u,const MarvelSourcePlayer*p){(void)u;(void)p;return false;}
+-static bool added3_owns(void*u,const MarvelSourcePlayer*p){NativeApp*a=u;return root(a)&&marvel_native_initial_player_owns_added3(&a->initial_player,p);}
++static bool added3_owns(void*u,const MarvelSourcePlayer*p){NativeApp*a=u;return root(a)&&(marvel_native_initial_player_owns_added3(&a->initial_player,p)||marvel_product_native_title_input_owns_added3(&a->title_input,p));}
++static bool title_added3_owns(void*u,const MarvelSourcePlayer*p){NativeApp*a=u;return root(a)&&marvel_product_native_title_input_owns_added3(&a->title_input,p);}
++static bool title_removed5_owns(void*u,const MarvelSourcePlayer*p){NativeApp*a=u;return root(a)&&marvel_product_native_title_input_owns_removed5(&a->title_input,p);}
++static bool title_removed5_send(void*u,const MarvelSourcePlayer*p){NativeApp*a=u;return title_removed5_owns(a,p)&&marvel_original_product_messages_player_removed5(&a->messages,p);}
+ static bool added3_send(void*u,const MarvelSourcePlayer*p){NativeApp*a=u;return added3_owns(a,p)&&marvel_original_product_messages_player_added3(&a->messages,p);}
+ static bool source_game_mode(void*u,unsigned*out){NativeApp*a=u;return root(a)&&marvel_product_source_game_info_mode(&a->singletons,out);}
+ static bool later_spawn(void*u,uint64_t s,uint64_t p,MarvelStage01EarlierSpawnView*v){(void)u;(void)s;(void)p;(void)v;return false;}
+@@ -282,7 +312,7 @@
+ static bool later_multidash_language(void*u,MarvelProductMultiDashOwner*d){NativeApp*a=u;return root(a)&&marvel_product_native_overlay_boot_multidash_language(&a->overlay_root,d);}
+ static bool bind_source(void*u,MarvelProductGlobalServices*g){NativeApp*a=u;if(!root(a)||g!=&a->globals||!a->app.prepared)return false;
+  marvel_smoke_record[3]=5;
+- a->messages_ops=(MarvelOriginalProductMessageSystemOps){a,global_epoch,later_message_link,later_message_state,later_message_should,later_message_process,message_context,message_gameinfo};a->messages_ops.owns_actual_player_added3=added3_owns;
++ a->messages_ops=(MarvelOriginalProductMessageSystemOps){a,global_epoch,later_message_link,later_message_state,later_message_should,later_message_process,message_context,message_gameinfo};a->messages_ops.owns_actual_player_added3=added3_owns;a->messages_ops.owns_actual_title_player_removed5=title_removed5_owns;a->messages_ops.owns_actual_title_player_added3=title_added3_owns;
+  a->tails_ops=(MarvelOriginalProductMessageTailOps){a,global_epoch,later_current_language,later_multidash_language};
+  if(!marvel_original_product_messages_prepare(&a->messages,g,&a->messages_ops)||
+     !marvel_original_product_message_tails_prepare(&a->tails,&a->app,&a->process,&a->render,&a->singletons,&a->tails_ops))return false;
+@@ -508,7 +538,11 @@
+  * participant creation, no LoadAllSaves request or consent in Initialize. */
+ static bool source_manager_type(void*u){NativeApp*a=u;const MarvelProductOriginalType*t=0;return root(a)&&a->types.stores==7&&marvel_product_original_types_lookup(&a->types,MARVEL_TYPE_PLAYER_INFO,&t)&&t;}
+ static bool source_character_getter(void*u){NativeApp*a=u;return root(a)&&((source_step(a,MARVEL_GLOBAL_CONTEXT_MANAGER_INIT)&&a->player_saves.initializing&&a->player_saves.constructing<4&&a->data.players_constructed)||(source_step(a,MARVEL_GLOBAL_ACHIEVEMENTS_INIT)&&a->achievements.added&&a->achievements.count==35&&a->achievements.initialized==28&&a->achievements.rows[28].kind==MARVEL_ACH_CAST&&!a->achievements.rows[28].initialized)||marvel_product_boot_occurrence_character_getter(&a->occurrence));}
+-static bool source_player_getter(void*u){NativeApp*a=u;return root(a)&&(marvel_product_native_overlay_boot_owns_player_getter(&a->overlay_root)||marvel_product_boot_occurrence_player_getter(&a->occurrence)||marvel_product_paris_runtime_owns_player_getter(&a->paris_runtime)||marvel_product_stage_data_runtime_owns_player_getter(&a->stage_data)||marvel_product_source_game_info_owns_stage_reset_getter(&a->singletons,true)||marvel_stage01_product_challenges_owns_reset_getter(&a->stage_children,1)); }
++static bool source_player_getter(void*u){NativeApp*a=u;return root(a)&&(marvel_product_native_overlay_boot_owns_player_getter(&a->overlay_root)||marvel_product_boot_occurrence_player_getter(&a->occurrence)||marvel_product_paris_runtime_owns_player_getter(&a->paris_runtime)||marvel_product_stage_data_runtime_owns_player_getter(&a->stage_data)||marvel_product_source_game_info_owns_stage_reset_getter(&a->singletons,true)||marvel_stage01_product_challenges_owns_reset_getter(&a->stage_children,1)
++#ifdef TMNX_MARVEL_NATIVE_PORT_SAVE_WRITER
++ ||marvel_product_port_save_owns_player_getter(&a->port_save)
++#endif
++ ); }
+ static bool source_gameinfo_getter(void*u){NativeApp*a=u;return root(a)&&(source_step(a,MARVEL_GLOBAL_GAMEINFO_INIT)||marvel_product_boot_occurrence_gameinfo_getter(&a->occurrence)||marvel_product_character_worker_service_owns_difficulty_read(&a->preload.assembly.characters)||marvel_product_native_main_services_owns_reset_gameinfo_getter(&a->main_services)||marvel_product_stage_data_runtime_owns_gameinfo_getter(&a->stage_data)||marvel_product_source_game_info_owns_stage_reset_getter(&a->singletons,false)||marvel_stage01_product_challenges_owns_reset_getter(&a->stage_children,2));}
+ static bool source_noneditor(void*u,bool*out){NativeApp*a=u;if(!root(a)||!out||!a->platform.no_startup_args)return false;*out=false;return true;}
+ static bool later_gameinfo_write(void*u,unsigned p,unsigned v){(void)u;(void)p;(void)v;return false;}
+@@ -579,10 +613,38 @@
+ }
+ static bool boot_root(void*u,const MarvelStage01ProductApplicationOwner*o){NativeApp*a=u;return root(a)&&o==&a->app;}
+ static bool boot_active(void*u,bool*out){NativeApp*a=u;if(!root(a)||!out)return false;*out=a->native_game_active;return true;}
+-static bool boot_exit_read(void*u,bool*out){NativeApp*a=u;if(!root(a)||!out)return false;*out=!a->native_game_active;return true;}
++static bool boot_exit_read(void*u,bool*out){NativeApp*a=u;if(!root(a)||!out)return false;
++#ifdef TMNX_MARVEL_PRODUCT_MODAL_SOURCE_BINDING
++ return marvel_product_context_modal_read_should_exit(&a->modal,out);
++#else
++ *out=!a->native_game_active;return true;
++#endif
++}
++static bool boot_owned_player(void*u,const MarvelSourcePlayerManager*p,const MarvelSourcePlayer*q){NativeApp*a=u;
++ if(!root(a)||!p||p!=&a->data.players||!q)return false;
++#ifdef TMNX_MARVEL_PRODUCT_TITLE_INPUT_BINDING
++ if(marvel_product_native_title_input_owns_player(&a->title_input,p,q))return true;
++#endif
++ return initial_unselected(a,p,q);
++}
+ static bool boot_empty_players(void*u,MarvelSourcePlayerManager*p,uint64_t outer,uint64_t fixed,float dt){NativeApp*a=u;bool connected=true;
+- return root(a)&&p==&a->data.players&&marvel_product_local_network_connected(&a->network,&connected)&&!connected&&marvel_product_paris_tick_owns_source_visit(&a->paris,MARVEL_PARIS_PLAYER_TICK,outer,fixed,dt)&&(!p->count?marvel_product_paris_runtime_update_empty(&a->paris_runtime,p,outer,fixed,dt):marvel_native_initial_player_tick(&a->initial_player,fixed,dt));}
+-static bool future_button_flash(void*u,const MarvelSourcePlayerManager*p,unsigned i,unsigned j,bool raw,bool*out){NativeApp*a=u;return root(a)&&p&&i<p->count&&initial_unselected(a,p,p->rows+i)&&marvel_product_paris_runtime_keyboard_flash(&a->paris_runtime,p,i,j,raw,out);}
++ if(!root(a)||p!=&a->data.players||!marvel_product_local_network_connected(&a->network,&connected)||connected||
++    !marvel_product_paris_tick_owns_source_visit(&a->paris,MARVEL_PARIS_PLAYER_TICK,outer,fixed,dt))return false;
++ if(!p->count)return marvel_product_paris_runtime_update_empty(&a->paris_runtime,p,outer,fixed,dt);
++#ifdef TMNX_MARVEL_PRODUCT_TITLE_INPUT_BINDING
++ if(p->count==1&&marvel_product_native_title_input_owns_player(&a->title_input,p,p->rows))
++    return marvel_product_native_title_input_player_tick(&a->title_input,fixed,dt);
++#endif
++ return marvel_native_initial_player_tick(&a->initial_player,fixed,dt);
++}
++static bool future_button_flash(void*u,const MarvelSourcePlayerManager*p,unsigned i,unsigned j,bool raw,bool*out){NativeApp*a=u;
++ if(!root(a)||!p||i>=p->count)return false;
++#ifdef TMNX_MARVEL_PRODUCT_TITLE_INPUT_BINDING
++ if(marvel_product_native_title_input_owns_player(&a->title_input,p,p->rows+i))
++    return marvel_product_paris_runtime_physical_flash(&a->paris_runtime,p,i,j,raw,out);
++#endif
++ return initial_unselected(a,p,p->rows+i)&&marvel_product_paris_runtime_keyboard_flash(&a->paris_runtime,p,i,j,raw,out);
++}
+ static bool boot_debug_trace(void*u,bool*out){
+  NativeApp*a=u;
+  /* Original Paris.Tick #52 reads actual AudioManagerBase.get_MusicDebugTraceEnabled
+@@ -605,13 +667,20 @@
+ static bool future_postboot(void*u,const MarvelStage01ProductApplicationOwner*a,uint64_t f){(void)u;(void)a;(void)f;return false;}
+ static bool boot_overlay_tick(void*u,const MarvelBootContextManager*m){NativeApp*a=u;return root(a)&&m==&a->boot.manager&&m->ticking&&a->outer.fixed_live;}
+ static bool boot_overlay_draw(void*u,uint64_t id){NativeApp*a=u;return root(a)&&marvel_original_boot_composition_root_owns_ui_render(&a->composition_root,id);}
+-static bool boot_freeze(void*u,bool*out){NativeApp*a=u;if(!root(a)||!out||!a->debug.stats_initialized||!a->overlay_root.prepared||a->overlay_root.popup_queue_count)return false;
++static bool boot_freeze(void*u,bool*out){NativeApp*a=u;if(!root(a)||!out||!a->debug.stats_initialized||!a->overlay_root.prepared)return false;
++ if(a->overlay_root.popup_queue_count){
++#ifdef TMNX_MARVEL_PRODUCT_MODAL_SOURCE_BINDING
++  if(!a->modal.prepared||!marvel_product_eula_popup_owns(&a->eula_popup_runtime.request))return false;
++#else
++  return false;
++#endif
++ }
+  for(unsigned i=0;i<4;++i)if(!marvel_product_debug_closed(&a->debug,i))return false;*out=false;return true;}
+ static bool boot_local_host(void*u,bool*out){NativeApp*a=u;bool connected=true;if(!root(a)||!out||!a->data.players_constructed||!marvel_product_local_network_connected(&a->network,&connected)||connected)return false;
+  /* Original PlayerManager.get_LocalHostPlayer enumerates source Players
+   * and returns the first IsLocalPlayer, independently of NetInfo. Only the
+   * actual original keyboard fallback is qualified in this no-user scope. */
+- if(a->data.players.count){if(a->data.players.count!=1||!initial_unselected(a,&a->data.players,a->data.players.rows))return false;*out=true;}
++ if(a->data.players.count){if(a->data.players.count!=1||!boot_owned_player(a,&a->data.players,a->data.players.rows))return false;*out=true;}
+  else *out=false;return true;}
+ static bool boot_save_saving(void*u,const MarvelProductInitialSaveOwner*s,bool*out){NativeApp*a=u;return root(a)&&marvel_product_late_save_saving(&a->late_saves,s,out);}
+ static bool boot_idle_dlc(void*u,MarvelProductMenuContext*m,float dt){NativeApp*a=u;return root(a)&&marvel_product_native_overlay_boot_tick_idle_dlc(&a->overlay_root,m,dt);}
+@@ -625,8 +694,25 @@
+ static bool boot_empty_player_tick(void*u,const MarvelSourcePlayerManager*p,uint64_t o,uint64_t f,float dt){NativeApp*a=u;return root(a)&&marvel_product_paris_runtime_owns_empty_player_tick(&a->paris_runtime,p,o,f,dt);}
+ static bool boot_local_reset(void*u,MarvelSourcePlayer*p,uint64_t ticket){NativeApp*a=u;return ticket&&ticket==a->boot.manager.next.ticket&&initial_unselected(a,&a->data.players,p)&&marvel_native_initial_player_reset_ready(&a->initial_player);}
+ static bool boot_local_ready(void*u,MarvelSourcePlayer*p,uint64_t context,MarvelCookedBytes stripped){NativeApp*a=u;
++#ifdef TMNX_MARVEL_PRODUCT_TITLE_INPUT_BINDING
++ bool connected=true;
++ if(root(a)&&marvel_product_native_title_input_owns_player(&a->title_input,&a->data.players,p)){
++    if(!marvel_product_local_network_connected(&a->network,&connected)||connected||!initial_ready(a,a->outer.fixed)||
++       !marvel_product_boot_context_tail_owns_ready_capture(&a->boot_tail,p,a->outer.fixed,context,stripped))return false;
++    /* Original local NetInfo-null PlayerInfo.SetReady #10276 writes only
++       actual captured name; no source network Packet2 is reached. */
++    p->source_ready_context=stripped;return true;
++ }
++#endif
+  return initial_unselected(a,&a->data.players,p)&&marvel_native_initial_player_ready_up_captured(&a->initial_player,a->outer.fixed,&a->boot_tail,context,stripped);}
+-static bool boot_local_tick(void*u,const MarvelSourcePlayerManager*p,uint64_t outer,uint64_t fixed,float dt){NativeApp*a=u;return p==&a->data.players&&p->count==1&&a->paris_runtime.player_update_inflight&&a->initial_player.source_tick==fixed&&marvel_product_paris_tick_owns_source_visit(&a->paris,MARVEL_PARIS_PLAYER_TICK,outer,fixed,dt);}
++static bool boot_local_tick(void*u,const MarvelSourcePlayerManager*p,uint64_t outer,uint64_t fixed,float dt){NativeApp*a=u;
++ if(!root(a)||p!=&a->data.players||p->count!=1||!a->paris_runtime.player_update_inflight||
++    !marvel_product_paris_tick_owns_source_visit(&a->paris,MARVEL_PARIS_PLAYER_TICK,outer,fixed,dt))return false;
++#ifdef TMNX_MARVEL_PRODUCT_TITLE_INPUT_BINDING
++ if(marvel_product_native_title_input_owns_player(&a->title_input,p,p->rows))return a->title_input.source_tick==fixed&&!a->title_input.ticking;
++#endif
++ return initial_unselected(a,p,p->rows)&&a->initial_player.source_tick==fixed;
++}
+ static bool boot_logo_prepare(void*u,MarvelStage01NativeLogoContent*c,uint64_t id){NativeApp*a=u;return root(a)&&marvel_product_boot_occurrence_logo(&a->occurrence,c,id);}
+ static bool boot_video_prepare(void*u,MarvelStage01OpeningVideoProofOwner*c,uint64_t id){NativeApp*a=u;return root(a)&&marvel_product_boot_occurrence_video_prepare(&a->occurrence,c,id);}
+ static bool boot_video_owns(void*u,const MarvelStage01OriginalVideoSourceLease*c,uint64_t id){NativeApp*a=u;return root(a)&&marvel_product_boot_occurrence_video_owns(&a->occurrence,c,id);}
+@@ -744,26 +830,180 @@
+ }
+ #endif
+ static void stage_startup_receipt(const NativeApp*a);
++/* Direct root dispatch for the real source fixed MainTitle occurrence.
++ * Persistent SaveSystem and PlayerManager adapters must be bound separately
++ * before an interactive retained lifetime is enabled. */
++static bool title_press(void*u,uint64_t id,uint64_t v,MarvelFrontendTitlePress*out){
++ NativeApp*a=u;return root(a)&&a->paris_runtime.last_input_fixed==v&&a->paris_runtime.source_scan&&
++  marvel_product_native_main_services_title_press(&a->main_services,id,v,out)&&a->main_services.raw_scan==a->paris_runtime.source_scan;
++}
++static bool title_join(void*u,const MarvelFrontendTitlePress*p,unsigned*i,uint64_t*c,uint64_t*s){NativeApp*a=u;return root(a)&&marvel_product_native_title_input_prepare_join(&a->title_input,p,i,c,s);}
++static bool title_add(void*u,uint64_t v,unsigned i,uint64_t c,uint64_t s,MarvelSourcePlayer**p){NativeApp*a=u;return root(a)&&marvel_product_native_title_input_add(&a->title_input,v,i,c,s,p);}
++static bool title_controller(void*u,uint64_t id,const MarvelSourcePlayer*p){NativeApp*a=u;return root(a)&&marvel_product_native_title_input_set_controller(&a->title_input,id,p);}
++static bool title_commit_wait(void*u,uint64_t id,const MarvelSourcePlayer*p){NativeApp*a=u;return root(a)&&marvel_product_native_title_input_commit_wait(&a->title_input,id,p);}
++static bool title_ready(void*u,uint64_t c,uint64_t s,bool*r,bool*e){NativeApp*a=u;return root(a)&&marvel_product_native_title_input_ready(&a->title_input,c,s,r,e);}
++static bool title_music(void*u,const char*k){NativeApp*a=u;return root(a)&&marvel_product_native_main_services_music(&a->main_services,k);}
++static bool title_sound(void*u,const char*k){NativeApp*a=u;return root(a)&&marvel_product_native_main_services_sound(&a->main_services,k);}
++static bool title_menu_direction(void*u,uint64_t c,uint64_t v,float*x,float*y){NativeApp*a=u;return root(a)&&marvel_product_native_title_input_menu_direction(&a->title_input,c,v,x,y);}
++#ifdef TMNX_MARVEL_PRODUCT_TITLE_INPUT_BINDING
++static bool title_context_ready(void*u,uint64_t id,bool*out){NativeApp*a=u;
++ if(!root(a)||!out||id!=a->title_input.context||id!=a->main_boot.context||a->main_flow.main_state!=MARVEL_MAIN_WAIT_SAVE||
++    a->main_flow.visit!=a->outer.fixed||!marvel_product_paris_tick_owns_source_visit(&a->paris,MARVEL_PARIS_CONTEXT_TICK,a->outer.outer,a->outer.fixed,a->outer.fixed_dt))return false;
++#ifdef TMNX_MARVEL_PRODUCT_MODAL_SOURCE_BINDING
++ /* Exact #1875 source second Ready is ContextManager.Fadestate==0. */
++ return marvel_product_context_modal_read_context_ready(&a->modal,id,out);
++#else
++ /* No source fake Ready when actual ContextManager modal owner absent. */
++ return false;
++#endif
++}
++#endif
++#ifdef TMNX_MARVEL_PRODUCT_MODAL_SOURCE_BINDING
++static bool root_popup_show(void*u,uint64_t c,uint64_t ctl,const char*t,const char*m,const char*y,const char*n,uint64_t*out){NativeApp*a=u;
++ return root(a)&&marvel_product_eula_popup_runtime_show(&a->eula_popup_runtime,c,ctl,t,m,y,n,out);}
++static bool root_popup_tick(void*u,const MarvelProductEulaPopupNative*p,uint64_t v,float dt){NativeApp*a=u;
++ return root(a)&&marvel_product_context_modal_owns_popup_tick(&a->modal,p,v,dt);}
++static bool root_popup_draw(void*u,const MarvelProductEulaPopupNative*p,uint64_t c){NativeApp*a=u;
++ return root(a)&&marvel_product_boot_overlay_owns_popup_draw(&a->overlay_runtime,p,c);}
++static bool root_popup_gate(void*u,float dt,bool*visible,bool*base){NativeApp*a=u;
++ return root(a)&&marvel_product_context_modal_tick_popup(&a->modal,dt,visible,base);}
++static bool root_popup_sound(void*u,const MarvelProductEulaPopupNative*p,const char*k){NativeApp*a=u;
++ return root(a)&&p==&a->eula_popup_runtime.native&&marvel_original_product_audio_app_root_popup_sound(&a->audio_root,&a->eula_popup_runtime.native,k);}
++static bool root_title_music_matches(void*u,const char*k,bool*out){NativeApp*a=u;
++ return root(a)&&marvel_original_product_audio_app_root_menu_music_matches(&a->audio_root,k,out);}
++static bool root_popup_exit(void*u,uint64_t c,uint64_t v,float dt,const uint8_t color[4],bool music){NativeApp*a=u;
++ return root(a)&&marvel_product_context_modal_request_exit(&a->modal,c,v,dt,color,music);}
++static bool root_popup_exit_owns(void*u,uint64_t c,uint64_t v,float dt,const uint8_t color[4],bool music){NativeApp*a=u;
++ return root(a)&&marvel_product_context_modal_owns_exit(&a->modal,c,v,dt,color,music);}
++static bool root_popup_button_source(NativeApp*a,uint64_t controller){
++ MarvelProductEulaPopupRuntime*r=&a->eula_popup_runtime;const MarvelSourcePlayer*p=a->title_input.player;
++ return root(a)&&r->prepared&&r->request.controller==controller&&marvel_product_eula_popup_owns(&r->request)&&
++   a->main_flow.main_state==MARVEL_MAIN_WAIT_SAVE&&a->main_boot.menu.state==MARVEL_MAIN_WAIT_SAVE&&
++   p&&p->player_id==0&&marvel_product_native_title_input_owns_player(&a->title_input,&a->data.players,p)&&
++   a->paris_runtime.app==&a->app&&a->paris_runtime.renderer_ticks&&
++   a->render.renderer.tail_ready&&a->render.renderer.in_frame&&a->render.renderer.frame_context==r->request.main_context&&
++   marvel_product_boot_overlay_owns_popup_draw(&a->overlay_runtime,&r->native,r->request.main_context);
++}
++static bool root_popup_button_flash(void*u,uint64_t controller,int32_t b,float*t,bool*d,bool*f){NativeApp*a=u;
++ if(!t||!d||!f||b<0||b>=28||!root_popup_button_source(a,controller))return false;
++ /* Exact source #16054 ButtonFlashTimers[button][CurrentPlayerID], real
++  * original one-local PlayerID0. Popup.MenuContext.Render writes its
++  * actual source default DisableButtonFlashing=false; no original Force
++  * setter reached in either assembly. Sprite flash timer is actual. */
++ *t=a->paris_runtime.button_flash[b][0];*d=false;*f=false;return true;
++}
++static bool root_popup_button_keep(void*u,bool*k,float*w,float*h){NativeApp*a=u;
++ if(!k||!w||!h||!root_popup_button_source(a,a->eula_popup_runtime.request.controller))return false;
++ /* Original ButtonRender KeepInView default CLR false; source setter only
++  * actual Stage MainHUD.Render, not reached in genuine current Main. */
++ *k=false;*w=a->data.engine.logical_resolution[0];*h=a->data.engine.logical_resolution[1];return true;
++}
++#ifdef TMNX_MARVEL_NATIVE_PORT_SAVE_WRITER
++static bool root_repeat_title(void*u,const MarvelProductNativeTitleInput*n){NativeApp*a=u;
++ if(!root(a)||n!=&a->title_input||!n->joined||!n->player||a->main_flow.main_state!=MARVEL_MAIN_TITLE||
++    a->late_saves.system!=&a->initial||a->initial.player_rows[0]!=&a->data.save.save||
++    n->player->save!=a->data.save.save.id||!marvel_product_native_title_input_owns_player(n,&a->data.players,n->player))return false;
++ if(a->repeat_title_capability_live||!a->outer.fixed_live||a->main_flow.visit!=a->outer.fixed||
++    a->main_services.last_tick!=a->outer.fixed||a->paris_runtime.last_input_fixed!=a->outer.fixed||
++    !a->main_services.raw_scan||a->main_services.raw_scan!=a->paris_runtime.source_scan)return false;
++ TmnxOriginalPadSample pad[4];MarvelFrontendTitlePress press={0};
++ for(unsigned i=0;i<4;i++)if(!tmnxOriginalPadRead(i,pad+i)||pad[i].scan_epoch!=a->paris_runtime.source_scan)return false;
++ if(!marvel_source_title_press_from_scan(pad,a->outer.fixed,&press)||!press.pressed||!press.attachment_generation)return false;
++ /* Read-only prior-file capability, exact current old participant and
++  * real source message history. Do not widen asynchronous Write scope. */
++ if(!marvel_original_product_messages_can_remove_title_player(&a->messages,n->player))return false;
++ a->repeat_title_capability_live=true;
++ bool ok=marvel_product_port_save_owns_repeat_title(&a->port_save,a->initial.player_rows[0]);
++ a->repeat_title_capability_live=false;return ok;
++}
++#endif
++#endif
++#ifdef TMNX_MARVEL_NATIVE_PORT_SAVE_WRITER
++static bool port_save_root(void*u,const MarvelProductGlobalServices*g){NativeApp*a=u;return root(a)&&g==&a->globals;}
++static bool port_save_player(void*u,const MarvelSourcePlayerManager*m,const MarvelSourcePlayer*p){NativeApp*a=u;
++ if(!root(a)||m!=&a->data.players||!marvel_product_native_title_input_owns_player(&a->title_input,m,p))return false;
++ if(a->main_flow.main_state==MARVEL_MAIN_WAIT_SAVE)return true;
++#ifdef TMNX_MARVEL_PRODUCT_MODAL_SOURCE_BINDING
++ /* Only actual source old-row repeat capability checks outside Write. */
++ return a->repeat_title_capability_live&&a->main_flow.main_state==MARVEL_MAIN_TITLE&&
++    a->outer.fixed_live&&a->main_flow.visit==a->outer.fixed&&p==a->title_input.player;
++#else
++ return false;
++#endif
++}
++typedef struct PortSaveProgressVisit {NativeApp*a;bool observed,empty;} PortSaveProgressVisit;
++static bool port_progress_owns(void*u,const MarvelSourceSaveGame*s,const MarvelSourceSaveProgressOwner*p){
++ PortSaveProgressVisit*v=u;return v&&root(v->a)&&s&&s->source_progress==p&&
++ marvel_product_late_save_owns_native_write(&v->a->late_saves,s);}
++static bool port_progress_visit(void*u,const MarvelSourceSaveGame*s,const MarvelSourceStageCompletion*const*rows,size_t n,const MarvelCookedBytes*cubes,size_t count){
++ PortSaveProgressVisit*v=u;
++ if(!v||v->observed||!rows||!cubes||!s||!s->source_progress||!port_progress_owns(v,s,s->source_progress))return false;
++ v->observed=true;v->empty=!n&&!count;return true;}
++static bool port_progress_empty(void*u,const MarvelSourceSaveOwner*o,const MarvelSourceSaveProgressOwner*p,bool*out){
++ NativeApp*a=u;PortSaveProgressVisit v={.a=a};
++ if(!out||!o||!p||!marvel_source_save_progress_visit_snapshot(p,&o->save,&v,port_progress_owns,port_progress_visit)||!v.observed)return false;
++ *out=v.empty;return true;}
++#endif
+ static bool boot_first_logo(NativeApp*a){
+  marvel_smoke_record[3]=20;
+  if(!marvel_product_native_achievement_prepare(&a->native_achievement,&a->core,&a->achievements,&a->local)||!marvel_product_late_save_prepare(&a->late_saves,&a->initial,&a->player_saves,&a->paris))return false;
+  a->runtime_overlay_ops=(MarvelProductBootOverlayRuntimeOps){a,boot_overlay_tick,boot_overlay_draw,boot_active,boot_freeze,boot_local_host,boot_save_saving,boot_idle_dlc,boot_empty_popup,boot_empty_loading,boot_loading_visible,boot_reset_ping};
++#ifdef TMNX_MARVEL_PRODUCT_MODAL_SOURCE_BINDING
++ a->runtime_overlay_ops.tick_actual_popup_runtime=root_popup_gate;
++#endif
+  if(!marvel_product_boot_overlay_runtime_prepare(&a->overlay_runtime,&a->runtime_overlay_ops,&a->overlays,&a->boot.manager,&a->overlay_root.row[1].menu,&a->overlay_root.row[2].menu,&a->overlay_root.row[0].presenter,&a->provider,&a->initial,&a->network))return false;
+  marvel_smoke_record[3]=21;
+- a->boot_tail_ops=(MarvelProductBootContextTailOps){.ctx=a,.owns_actual_root=boot_root,.tick_actual_debug_menus=boot_debug_menus,.read_actual_save_loading=boot_save_loading,.read_actual_button_type=boot_button,.complete_actual_pack_reload=future_boot_leaf,.owns_actual_empty_player_tick=boot_empty_player_tick,.prepare_actual_logo_content=boot_logo_prepare,.prepare_actual_video_source=boot_video_prepare,.owns_actual_video_source=boot_video_owns,.retire_actual_video_source=boot_video_retire,.owns_actual_load_tail=boot_load_tail,.owns_actual_local_player=initial_unselected,.reset_actual_player_ready=boot_local_reset,.set_actual_player_ready=boot_local_ready,.owns_actual_local_player_tick=boot_local_tick};
++ a->boot_tail_ops=(MarvelProductBootContextTailOps){.ctx=a,.owns_actual_root=boot_root,.tick_actual_debug_menus=boot_debug_menus,.read_actual_save_loading=boot_save_loading,.read_actual_button_type=boot_button,.complete_actual_pack_reload=future_boot_leaf,.owns_actual_empty_player_tick=boot_empty_player_tick,.prepare_actual_logo_content=boot_logo_prepare,.prepare_actual_video_source=boot_video_prepare,.owns_actual_video_source=boot_video_owns,.retire_actual_video_source=boot_video_retire,.owns_actual_load_tail=boot_load_tail,.owns_actual_local_player=boot_owned_player,.reset_actual_player_ready=boot_local_reset,.set_actual_player_ready=boot_local_ready,.owns_actual_local_player_tick=boot_local_tick};
+  if(!marvel_product_boot_context_tail_prepare(&a->boot_tail,&a->boot_tail_ops,&a->app,&a->outer,&a->overlay_runtime,&a->render,&a->local)||
+  !marvel_product_boot_occurrence_root_prepare(&a->occurrence,&a->app,&a->process,&a->boot_tail,&a->disc,&a->outer,&a->workers,&a->audio_root,a,boot_root))return false;
+  marvel_smoke_record[3]=22;
+  a->paris_runtime_ops=(MarvelProductParisRuntimeSourceOps){a,boot_root,boot_active,boot_exit_read,boot_empty_players,future_button_flash,boot_debug_trace,future_debug_button,future_boot_leaf,future_boot_leaf,future_boot_leaf,future_postboot};
+  if(!marvel_product_paris_runtime_prepare(&a->paris_runtime,&a->paris_runtime_ops,&a->app,&a->outer,&a->paris,&a->core,&a->occurrence,&a->late_saves))return false;
++#ifdef TMNX_MARVEL_PRODUCT_TITLE_INPUT_BINDING
++ a->main_flow_ops=(MarvelFrontendFlowOps){.ctx=a,.read_title_press=title_press,.prepare_title_join=title_join,
++   .add_actual_title_player=title_add,.set_title_controller=title_controller,.commit_actual_title_wait=title_commit_wait,
++   .controller_ready=title_ready,.read_menu_direction=title_menu_direction,.ensure_menu_music=title_music,.play_menu_sound=title_sound
++#ifdef TMNX_MARVEL_PRODUCT_MODAL_SOURCE_BINDING
++   ,.show_eula_prompt=root_popup_show
++#endif
++ };
++#else
+  a->main_flow_ops=(MarvelFrontendFlowOps){.ctx=&a->main_services,.read_title_press=marvel_product_native_main_services_title_press,.ensure_menu_music=marvel_product_native_main_services_music,.play_menu_sound=marvel_product_native_main_services_sound};
++#endif
+  a->main_flow=(MarvelFrontendFlow){.ops=&a->main_flow_ops,.players=&a->data.players,.contexts=&a->ny_contexts,.stages=&a->data.stage_catalog};
+  if(!marvel_product_native_main_services_prepare(&a->main_services,&a->overlay_root,&a->boot_router,&a->main_boot,&a->audio_root,&a->preload.assembly.reflection,&a->main_flow)||
+  !marvel_product_native_boot_router_prepare(&a->boot_router,marvel_product_boot_context_tail_ops(&a->boot_tail),&a->app,&a->outer,&a->render,&a->workers,&a->disc,&a->local,&a->network,&a->messages,&a->audio_root,&a->main_boot))return false;
++#ifdef TMNX_MARVEL_PRODUCT_TITLE_INPUT_BINDING
++ a->title_input_ops=(MarvelProductNativeTitleInputOps){a,initial_update,title_removed5_send,title_context_ready};
++#if defined(TMNX_MARVEL_PRODUCT_MODAL_SOURCE_BINDING) && defined(TMNX_MARVEL_NATIVE_PORT_SAVE_WRITER)
++ a->title_input_ops.owns_actual_repeat_title_route=root_repeat_title;
++#endif
++ if(!marvel_product_native_title_input_prepare(&a->title_input,&a->title_input_ops,&a->main_services,&a->initial_player,&a->types)||
++    !marvel_product_native_main_services_bind_title_input(&a->main_services,&a->title_input))return false;
++#endif
+  marvel_smoke_record[3]=23;
+  MarvelStage01NativeBootRuntimeConfig config={0};if(!marvel_original_product_audio_app_root_current_boot_config(&a->audio_root,&config)||!marvel_stage01_product_application_prepare_native_boot(&a->app,marvel_product_native_boot_router_ops(&a->boot_router),&config))return false;
++#ifdef TMNX_MARVEL_NATIVE_PORT_SAVE_WRITER
++ /* Actual same bound GlobalServices, achievement and local managers after
++  * native boot preparation. No writer activation in ordinary V24 proof. */
++ a->port_save_ops=(MarvelProductPortSaveOps){a,port_save_root,port_save_player,port_progress_empty};
++ if(!marvel_product_port_save_prepare(&a->port_save,&a->port_save_ops,&a->late_saves,&a->core,&a->local,&a->achievements))return false;
++#endif
+  marvel_smoke_record[3]=24;
+- if(!marvel_product_paris_runtime_prepare_outer(&a->paris_runtime)||!marvel_product_paris_runtime_resume_startinit(&a->paris_runtime))return false;
++ if(!marvel_product_paris_runtime_prepare_outer(&a->paris_runtime))return false;
++#ifdef TMNX_MARVEL_PRODUCT_MODAL_SOURCE_BINDING
++ /* After actual BootRuntime, Popup Context and native Outer preparation.
++  * Storage and root source callback registration only, no source Show. */
++ a->eula_popup_ops=(MarvelProductEulaPopupRuntimeOps){.ctx=a,.owns_actual_popup_tick=root_popup_tick,.owns_actual_popup_draw=root_popup_draw,
++   .read_actual_button_flash=root_popup_button_flash,.read_actual_button_keep=root_popup_button_keep,.actual_popup_sound=root_popup_sound,
++   .read_actual_title_music_matches=root_title_music_matches,.actual_context_exit=root_popup_exit,.owns_actual_context_exit=root_popup_exit_owns};
++ if(!marvel_product_eula_popup_runtime_prepare(&a->eula_popup_runtime,&a->eula_popup_ops,&a->title_input)||
++    !marvel_product_boot_overlay_bind_popup_native(&a->overlay_runtime,&a->overlay_root,&a->eula_popup_runtime.native)||
++    !marvel_product_context_modal_prepare(&a->modal,&a->app,&a->outer,&a->overlay_runtime,&a->eula_popup_runtime))return false;
++ /* No actual_return_title_music provider for genuine inequality yet;
++  * no accepted-EULA write, no legal provenance provider, no forced edge. */
++#endif
++ if(!marvel_product_paris_runtime_resume_startinit(&a->paris_runtime))return false;
+  /* Actual original StageList.Setup already completed synchronously
+   * in real StartInit before any outer tick. Preserve independent
+   * retained source proof now and again at the exact terminal. */
