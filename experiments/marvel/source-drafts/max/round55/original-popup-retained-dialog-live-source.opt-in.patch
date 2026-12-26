@@ -1,0 +1,182 @@
+diff -urN a/experiments/marvel/marvel_native_frontend_text.c b/experiments/marvel/marvel_native_frontend_text.c
+--- a/experiments/marvel/marvel_native_frontend_text.c	2026-12-25 23:07:09.382808222 -0500
++++ b/experiments/marvel/marvel_native_frontend_text.c	2026-12-25 23:07:09.447617885 -0500
+@@ -85,6 +85,7 @@
+  if(!s->dialog_fully_disclosed)return false;
+  MarvelNativeDialogOrdinaryStyle st={.x=x,.y=y,.depth=z,.source_original_alpha_blend=o->source_original_alpha_blend};float origin[2],off[2],line[2],shadow[2],box[2];
+  if(!fp(n,"BoxSize",box,2)||!fp(n,"Offset",origin,2)||!fp(n,"TextOffset",off,2)||!fp(n,"LineOffset",line,2)||!fp(n,"DropShadowOffset",shadow,2)||!fp(n,"FirstLineOffsetX",&st.first_line_offset_x,1)||!flag(n,"CenterText",&st.center)||!flag(n,"CenterTextVertical",&st.center_vertical)||!flag(n,"AutoPadButtonLinesEnable",&st.auto_pad)||!color(o,n,"TextColor",&st.color)||!color(o,n,"OutlineColor",&st.outline)||!color(o,n,"DropShadowColor",&st.shadow))return false;
++ if(s->has_dialog_center)st.center=s->dialog_center;
+  st.box_width=s->has_box?s->box_width:box[0];st.box_height=s->has_box?s->box_height:box[1];st.offset_x=origin[0];st.offset_y=origin[1];st.text_offset_x=off[0];st.text_offset_y=off[1];st.line_offset_x=line[0];st.line_offset_y=line[1];st.shadow_x=shadow[0];st.shadow_y=shadow[1];
+  if(s->has_color)st.color=s->color;
+  if(s->has_outline)st.outline=s->outline;
+diff -urN a/experiments/marvel/marvel_native_frontend_text.h b/experiments/marvel/marvel_native_frontend_text.h
+--- a/experiments/marvel/marvel_native_frontend_text.h	2026-12-25 23:07:09.377868350 -0500
++++ b/experiments/marvel/marvel_native_frontend_text.h	2026-12-25 23:07:09.447509893 -0500
+@@ -11,6 +11,7 @@
+  uint32_t color,outline,forced_color;
+  float box_width,box_height;
+  bool has_text,has_loc,has_color,has_outline,has_box,has_forced,dialog_fully_disclosed;
++ bool has_dialog_center,dialog_center;
+ } MarvelNativeFrontendTextState;
+ typedef struct MarvelNativeFrontendTextOps {
+  void *ctx;
+diff -urN a/experiments/marvel/marvel_product_menu_control_runtime.c b/experiments/marvel/marvel_product_menu_control_runtime.c
+--- a/experiments/marvel/marvel_product_menu_control_runtime.c	2026-12-25 23:07:09.387350563 -0500
++++ b/experiments/marvel/marvel_product_menu_control_runtime.c	2026-12-25 23:07:21.978467111 -0500
+@@ -105,7 +105,10 @@
+       q->dialog->tick_reset_live=true;bool reset=marvel_product_menu_dialog_reset(q->dialog);q->dialog->tick_reset_live=false;
+       if(!reset||q->dialog->actual_controller!=actual||q->dialog->controller_type!=type||q->dialog->button_family!=family||q->dialog->dual_stick!=dual)return fail(r);
+      }
+-     if(!r->dialog_ops->owns_logical_keyboard_no_input||p->count!=1||!r->dialog_ops->owns_logical_keyboard_no_input(r->dialog_ops->ctx,actual))return fail(r);
++     /* Actual Popup fully disclosed ClearOnDone=false Dialog.Tick
++      * #18175 returns immediately on IsPlaying false. */
++     if(!(q->dialog->popup_runtime&&q->dialog->done&&!q->dialog->clear_on_done&&q->dialog->plan.ready)&&
++        (!r->dialog_ops->owns_logical_keyboard_no_input||p->count!=1||!r->dialog_ops->owns_logical_keyboard_no_input(r->dialog_ops->ctx,actual)))return fail(r);
+     }
+    }
+   }
+diff -urN a/experiments/marvel/marvel_product_menu_dialog_owner.c b/experiments/marvel/marvel_product_menu_dialog_owner.c
+--- a/experiments/marvel/marvel_product_menu_dialog_owner.c	2026-12-25 23:07:09.373454030 -0500
++++ b/experiments/marvel/marvel_product_menu_dialog_owner.c	2026-12-25 23:07:21.978324234 -0500
+@@ -79,6 +79,11 @@
+   * fields when actual first Player controller exists. DefaultController
+   * still supplies actual Dialog.Play parse/controller. */
+  if(m->count&&m->rows[0].controller&&!p->ops->read_actual_button_family(p->ops->ctx,ctl,&p->controller_type,&p->button_family,&p->dual_stick))return fail(p);p->actual_controller=ctl;
++ /* Actual Popup.PreparePopup sets ClearOnDone=false in Popup.Init.
++  * DialogControl.set_BoxSize -> ResetText -> Dialog.Stop #18172 must
++  * keep the existing directly played dialog lines when source LocID
++  * and OverrideString are empty. This is not a new source Play. */
++ if(p->popup_runtime&&!p->clear_on_done&&!over.size&&!loc.size){p->done=true;return true;}
+  free(p->text);p->text=NULL;p->text_size=0;MarvelCookedBytes text={0};if(!raw(p,over,loc,&text))return fail(p);
+  if(text.size&&!p->text){p->text=malloc(text.size+1);if(!p->text)return fail(p);memcpy(p->text,text.data,text.size);p->text[text.size]=0;}p->text_size=text.size;
+  size_t font_count=0;if(!p->ops->read_actual_font_count(p->ops->ctx,&font_count))return fail(p);
+@@ -138,9 +143,49 @@
+  !reset_text(p,over->value.text,loc->value.text,font->value.text,(unsigned)mode->value.i[0],false,true))return fail(p);++p->constructor_reset_visits;
+  p->source_constructed=true;return true;
+ }
++bool marvel_product_menu_dialog_popup_box(MarvelProductMenuDialogOwner*p,float w,float h){
++ const MarvelFrontendField *off,*line,*center,*loc,*over;
++ if(!live(p)||p->clear_on_done||!p->ops->owns_actual_reset_text(p->ops->ctx,p->node)||
++    !typed(p->node,"TextOffset",MARVEL_FRONTEND_F32,&off)||off->count!=2||
++    !typed(p->node,"LineOffset",MARVEL_FRONTEND_F32,&line)||line->count!=2||
++    !typed(p->node,"CenterText",MARVEL_FRONTEND_FLAG,&center)||
++    !typed(p->node,"Text",MARVEL_FRONTEND_STRING,&loc)||loc->value.text.size||
++    !typed(p->node,"OverrideString",MARVEL_FRONTEND_STRING,&over)||over->value.text.size||
++    !geometry(p,w,h,off->value.f[0],off->value.f[1],line->value.f[1]))return false;
++ if(!p->popup_runtime)p->popup_center=center->value.flag;
++ p->popup_runtime=true;p->popup_box[0]=w;p->popup_box[1]=h;
++ /* Source DialogControl.set_BoxSize #14663 -> actual ResetText;
++  * owner scope verifies real Popup and actual control. */
++ return marvel_product_menu_dialog_reset(p);
++}
++bool marvel_product_menu_dialog_popup_play(MarvelProductMenuDialogOwner*p,MarvelCookedBytes text,bool center){
++ const MarvelFrontendField *font,*mode,*box,*off,*line;
++ if(!live(p)||p->clear_on_done||!text.data||!text.size||
++    !p->ops->owns_actual_reset_text(p->ops->ctx,p->node)||
++    !typed(p->node,"TextFont",MARVEL_FRONTEND_FONT,&font)||!typed(p->node,"Case",MARVEL_FRONTEND_I32,&mode)||
++    !typed(p->node,"BoxSize",MARVEL_FRONTEND_F32,&box)||!typed(p->node,"TextOffset",MARVEL_FRONTEND_F32,&off)||
++    !typed(p->node,"LineOffset",MARVEL_FRONTEND_F32,&line))return false;
++ if(!p->popup_runtime){
++  if(!geometry(p,box->value.f[0],box->value.f[1],off->value.f[0],off->value.f[1],line->value.f[1]))return false;
++  p->popup_box[0]=box->value.f[0];p->popup_box[1]=box->value.f[1];p->popup_runtime=true;
++ }
++ /* Source Popup.PreparePopup direct Dlg.Play(text,null)->ParseText and
++  * GoToEndOfBlock. Caller executes original null ButtonRender setter
++  * on exact actual source popup dialog scope. LocID/override unchanged. */
++ MarvelNativePagedFont*f=p->ops->read_actual_font(p->ops->ctx,font->value.text);
++ if(!f)return false;MarvelNativeDialogOrdinary plan={0};
++ if(!marvel_native_dialog_ordinary_parse(&plan,f,text,p->text_width,(unsigned)mode->value.i[0])||
++    !plan.count||plan.count>(size_t)p->lines_per_box){marvel_native_dialog_ordinary_release(&plan);return false;}
++ char*copy=malloc(text.size+1);if(!copy){marvel_native_dialog_ordinary_release(&plan);return false;}
++ memcpy(copy,text.data,text.size);copy[text.size]=0;free(p->text);marvel_native_dialog_ordinary_release(&p->plan);
++ p->text=copy;p->text_size=text.size;p->plan=plan;p->popup_center=center;p->played=true;p->done=true;
++ p->current_block=0;p->current_line=(int32_t)plan.count-1;p->current_letter=(int32_t)plan.lines[plan.count-1].code_units;
++ p->wait_for_next=false;p->early_empty=false;return true;
++}
+ bool marvel_product_menu_dialog_read_state(const MarvelProductMenuDialogOwner*p,MarvelNativeFrontendTextState*out){
+  if(!out||!live(p))return false;
+  /* Native ordinary source display only once actual parsed full block exists.
+   * A real early empty parse produces no rendered text, not a fabricated line. */
+- *out=(MarvelNativeFrontendTextState){.has_text=true,.raw_text={(const uint8_t*)p->text,p->early_empty?0:p->text_size},.dialog_fully_disclosed=p->done||!p->played||p->early_empty||(p->wait_for_next&&p->plan.ready&&p->plan.count<=(size_t)p->lines_per_box)};return true;
++ *out=(MarvelNativeFrontendTextState){.has_text=true,.raw_text={(const uint8_t*)p->text,p->early_empty?0:p->text_size},.dialog_fully_disclosed=p->done||!p->played||p->early_empty||(p->wait_for_next&&p->plan.ready&&p->plan.count<=(size_t)p->lines_per_box)};
++ if(p->popup_runtime){out->has_box=out->has_dialog_center=true;out->box_width=p->popup_box[0];out->box_height=p->popup_box[1];out->dialog_center=p->popup_center;}return true;
+ }
+diff -urN a/experiments/marvel/marvel_product_menu_dialog_owner.h b/experiments/marvel/marvel_product_menu_dialog_owner.h
+--- a/experiments/marvel/marvel_product_menu_dialog_owner.h	2026-12-25 23:07:09.368350757 -0500
++++ b/experiments/marvel/marvel_product_menu_dialog_owner.h	2026-12-25 23:07:09.447692227 -0500
+@@ -35,7 +35,8 @@
+  size_t text_size;
+  uint64_t actual_controller;
+  int32_t controller_type,button_family,current_line,current_letter,current_block;
+- float text_width,lines_per_box;
++ float text_width,lines_per_box,popup_box[2];
++ bool popup_runtime,popup_center;
+  unsigned constructor_reset_visits;
+  bool tick_reset_live; /* exact source DialogControl.Tick ResetText branch */
+  bool source_constructed,dual_stick,looped_sound,initialized,played,done,wait_for_next,early_empty,clear_on_done,failed;
+@@ -46,5 +47,7 @@
+ bool marvel_product_menu_dialog_init(MarvelProductMenuDialogOwner*,const MarvelProductMenuDialogOps*,MarvelProductMenuDefaultController*,const MarvelNativeMenuControl*);
+ bool marvel_product_menu_dialog_set_clear_on_done(MarvelProductMenuDialogOwner*,bool);
+ bool marvel_product_menu_dialog_reset(MarvelProductMenuDialogOwner*);
++bool marvel_product_menu_dialog_popup_box(MarvelProductMenuDialogOwner*,float,float);
++bool marvel_product_menu_dialog_popup_play(MarvelProductMenuDialogOwner*,MarvelCookedBytes,bool);
+ bool marvel_product_menu_dialog_read_state(const MarvelProductMenuDialogOwner*,MarvelNativeFrontendTextState*);
+ #endif
+diff -urN a/experiments/marvel/marvel_product_native_overlay_boot.c b/experiments/marvel/marvel_product_native_overlay_boot.c
+--- a/experiments/marvel/marvel_product_native_overlay_boot.c	2026-12-25 23:07:09.401359104 -0500
++++ b/experiments/marvel/marvel_product_native_overlay_boot.c	2026-12-25 23:10:41.772754964 -0500
+@@ -1,5 +1,6 @@
+ #include "marvel_product_native_overlay_boot.h"
+ #include "marvel_product_native_title_input.h"
++#include "marvel_product_eula_popup_owner.h"
+ #include <stdlib.h>
+ #include <string.h>
+ #include <math.h>
+@@ -503,3 +504,21 @@
+     n->main->main!=b->registered_main.main_owner||n->main->main->allocated)return false;
+  b->title_input=n;return true;
+ }
++
++bool marvel_product_native_overlay_boot_popup_dialog(MarvelProductNativeOverlayBoot*b,MarvelProductEulaPopupOwner*p,MarvelNativeMenuControl*n,bool play,MarvelCookedBytes text,float w,float h,bool center){
++ if(!live(b)||!p||p->title!=b->title_input||!p->queued||p->visible||p->failed||
++    p->prepare_receipt||p->popup!=b->row+MARVEL_BOOT_OVERLAY_POPUP||p->menu!=&p->popup->menu||
++    b->popup_queue_count!=1||!n||!node(p->popup,n)||!type(n,T(DialogControl))||
++    (n->ordinal!=3&&n->ordinal!=4)||p->popup->phase!=NONE||p->popup->active_control||
++    !p->title->frame_live||p->title->source_frame!=p->show_visit||p->title->wait_ready_visit!=p->show_visit||
++    !p->title->wait_ready||p->title->wait_ready_eula)return false;
++ MarvelCookedBytes expected=n->ordinal==3?p->localized_title:p->localized_message;
++ if(play&&(!text.data||text.data!=expected.data||text.size!=expected.size||
++    (n->ordinal==4&&center!=p->centered_text)))return false;
++ MarvelProductNativeOverlayMenu*r=p->popup;MarvelProductMenuDialogOwner*d=r->controls.row[n->ordinal].dialog;
++ if(!d||!d->initialized||d->clear_on_done)return false;
++ r->phase=RESET;r->active_control=n;
++ if(play)b->button_controller=0; /* direct Dlg.Play(text,null), ParseText #18171 */
++ bool ok=play?marvel_product_menu_dialog_popup_play(d,text,center):marvel_product_menu_dialog_popup_box(d,w,h);
++ r->active_control=NULL;r->phase=NONE;return ok;
++}
+diff -urN a/experiments/marvel/marvel_product_native_overlay_boot.h b/experiments/marvel/marvel_product_native_overlay_boot.h
+--- a/experiments/marvel/marvel_product_native_overlay_boot.h	2026-12-25 23:07:09.393153490 -0500
++++ b/experiments/marvel/marvel_product_native_overlay_boot.h	2026-12-25 23:07:21.978518408 -0500
+@@ -83,6 +83,8 @@
+  bool empty_loading_created,empty_loading_visible,prepared,failed;
+ };
+ bool marvel_product_native_overlay_boot_prepare(MarvelProductNativeOverlayBoot*,const MarvelProductNativeOverlayBootOps*,MarvelProductGlobalServices*,MarvelProductProcessCtor*,MarvelProductNativeCoreServices*,MarvelProductFrontendDiscProvider*,MarvelProductBootRenderRegistration*,MarvelProductBootOverlays*,MarvelOriginalProductMessageSystem*,MarvelProductMultiDashOwner*,MarvelCookedBytes,const uint8_t sha[32]);
++struct MarvelProductEulaPopupOwner;
++bool marvel_product_native_overlay_boot_popup_dialog(MarvelProductNativeOverlayBoot*,struct MarvelProductEulaPopupOwner*,MarvelNativeMenuControl*,bool,MarvelCookedBytes,float,float,bool);
+ bool marvel_product_native_overlay_boot_bind_title_input(MarvelProductNativeOverlayBoot*,struct MarvelProductNativeTitleInput*);
+ bool marvel_product_native_overlay_boot_retained_button_family(MarvelProductNativeOverlayBoot*,uint64_t,unsigned*);
+ bool marvel_product_native_overlay_boot_owns_player_getter(const MarvelProductNativeOverlayBoot*);
+diff -urN a/experiments/marvel/marvel_stage01_source_frontend_flow.c b/experiments/marvel/marvel_stage01_source_frontend_flow.c
+--- a/experiments/marvel/marvel_stage01_source_frontend_flow.c	2026-12-25 23:07:09.409834223 -0500
++++ b/experiments/marvel/marvel_stage01_source_frontend_flow.c	2026-12-25 23:07:21.978830090 -0500
+@@ -163,6 +163,10 @@
+                     "eulaTitle","eulaMessage","mnuAccept","mnuRefuse",&f->popup)||!f->popup)return fail(f);
+                 f->eula_prompt=true;
+             }
++            /* Actual product Popup.Tick owns modal input and original
++             * ConfirmEULA callback; Main.WaitSave cannot drive another
++             * cursor/Accept from the same fixed source visit. */
++            if(f->original_main)return true;
+             /* Actual prompt navigates normal source input. Legal consent
+              * is not inferred from a diagnostic button edge. */
+             bool accepted;
