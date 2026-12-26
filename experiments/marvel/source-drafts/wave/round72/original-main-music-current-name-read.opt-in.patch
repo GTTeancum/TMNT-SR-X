@@ -1,0 +1,61 @@
+--- a/experiments/marvel/marvel_original_product_audio_app_root.c
++++ b/experiments/marvel/marvel_original_product_audio_app_root.c
+@@ -196,6 +196,47 @@
+ bool marvel_original_product_audio_app_root_menu_sound(void*u,const char*k){
+     MarvelOriginalProductAudioAppRoot*r=u;return selected(r)&&marvel_original_product_audio_app_menu_sound(r->audio_app,k);
+ }
++/* Original #20261 CurrentMusicName is the logical stored string, not
++ * IsPlaying. #20356 stores the actual request only after source Play;
++ * #20357 clears it with the song pointer. Read the retained same owner
++ * under the existing physical/source serialization, without dispatching
++ * a new source request or restarting the title stream. */
++bool marvel_original_product_audio_app_root_menu_music_matches(void*u,const char*k,bool*out){
++    MarvelOriginalProductAudioAppRoot*r=u;
++    if(!out||!k||(strcmp(k,"PressAnyButtonMusic")&&strcmp(k,"MainMenuMusic"))||
++       !selected(r)||!r->audio_app->menu_bound||!r->audio_app->physical_source_lock||
++       SDL_LockMutex(r->audio_app->physical_source_lock))return false;
++    MarvelOriginalFrontendAudio*f=&r->audio->frontend;
++    MarvelCookedBytes target={0};bool is_music=false,match=false;
++    bool ok=marvel_original_frontend_audio_setting(f,k,&is_music,&target)&&is_music&&
++        !f->pending_live&&!r->audio->message_pending&&
++        f->menu_source.data==r->app->globals->data->menu_source.data&&
++        f->menu_source.size==r->app->globals->data->menu_source.size;
++    const MarvelOriginalScopedMusic*m=f->current_music;
++    if(ok&&m){
++        /* Current logical song must be the actual stable source slot;
++         * retiring physical DSP release is not CurrentMusicName. */
++        ok=(m==&f->music||m==&f->music_alt)&&m!=f->retiring_music&&
++           m->active&&!m->diagnostic_boundary&&!m->diagnostic_paused&&m->shared_backend&&
++           m->catalog==f->catalog&&m->scalar==f->mix&&m->ops==&f->music_ops;
++        if(ok){
++            const char*end=memchr(m->requested_name,0,sizeof m->requested_name);
++            ok=end&&end!=m->requested_name;
++            if(ok){
++                MarvelCookedBytes actual={(const uint8_t*)m->requested_name,(size_t)(end-m->requested_name)};
++                int32_t index=-1;const MarvelOriginalAudioSourceInstance*x=NULL;
++                ok=marvel_original_audio_init_find_current_music(&r->audio->manager,actual,&index)&&index>=0&&
++                    marvel_original_audio_init_current_music(&r->audio->manager,index,&x)&&x&&x->is_music&&
++                    x->native_handle==m->event.handle&&x->game_sound_instance&&x->parse_info_complete&&
++                    x->physical_requested&&!x->onplay_pending&&x->source_name.data&&m->event.name.data&&
++                    x->source_name.size==m->event.name.size&&!memcmp(x->source_name.data,m->event.name.data,x->source_name.size);
++                if(ok)match=actual.size==target.size&&!memcmp(actual.data,target.data,actual.size);
++            }
++        }
++    }
++    if(SDL_UnlockMutex(r->audio_app->physical_source_lock))ok=false;
++    if(ok)*out=match;return ok;
++}
+ bool marvel_original_product_audio_app_root_read_sound_looped(void*u,MarvelCookedBytes n,bool*out){
+     MarvelOriginalProductAudioAppRoot*r=u;
+     /* Original SoundID.GetIndex #20433 caches only a nonnegative
+--- a/experiments/marvel/marvel_original_product_audio_app_root.h
++++ b/experiments/marvel/marvel_original_product_audio_app_root.h
+@@ -59,6 +59,8 @@
+ bool marvel_original_product_audio_app_root_worker_owns(void*,uint64_t);
+ bool marvel_original_product_audio_app_root_menu_music(void*,const char*);
+ bool marvel_original_product_audio_app_root_menu_sound(void*,const char*);
++/* MainMenu source CurrentMusicName inequality; read only, no playback occurrence. */
++bool marvel_original_product_audio_app_root_menu_music_matches(void*,const char*,bool*);
+ /* Original SoundID.GetIndex -> actual current SFX.IsLoop, even pre-Init. */
+ bool marvel_original_product_audio_app_root_read_sound_looped(void*,MarvelCookedBytes,bool*);
+ bool marvel_original_product_audio_app_root_fade_music(void*,float);
