@@ -1,0 +1,88 @@
+--- a/experiments/marvel/marvel_native_initial_player.c
++++ b/experiments/marvel/marvel_native_initial_player.c
+@@ -1,5 +1,7 @@
+ #include "marvel_native_initial_player.h"
+ #include "marvel_product_boot_context_tail_owner.h"
++#include "marvel_product_postboot_root_binding.h"
++#include "marvel_initial_retained_main_visit.h"
+ #include <string.h>
+ #include <math.h>
+ static bool live(const MarvelNativeInitialPlayer*n){return n&&n->prepared&&!n->failed&&n->core&&n->core->prepared&&n->platform&&n->saves&&n->saves->globals==n->core->globals&&n->core->globals->constructed&&!n->core->globals->failed;}
+@@ -80,17 +82,49 @@
+  if(!n||n->prepared||!o||!o->owns_actual_update_players||!o->owns_actual_reset_ready||!o->owns_actual_ready_up||!p||!c||!s||!t||!c->prepared)return false;
+  *n=(MarvelNativeInitialPlayer){.source=o,.platform=p,.core=c,.saves=s,.types=t,.prepared=true};return live(n);
+ }
+-bool marvel_native_initial_player_tick(MarvelNativeInitialPlayer*n,uint64_t v,float dt){
+- if(!live(n)||!n->ready||n->ticking||!v||v<=n->source_tick||!isfinite(dt)||dt<0||!n->source->owns_actual_update_players(n->source->ctx,v,dt)||!marvel_native_initial_player_owns_player(n,&data(n)->players,n->player))return false;
+- MarvelProductContextSnapshot s={0};if(!marvel_product_context_state_read(&n->core->process->source_context_state,&s)||s.handed_off)return false;
+- n->source_tick=v;n->tick_dt=dt;n->context=s.context;n->ticking=true;
++static bool tick_owner(MarvelNativeInitialPlayer*n,uint64_t v,float dt){
++ return live(n)&&n->ready&&!n->ticking&&v&&v>n->source_tick&&isfinite(dt)&&dt>=0&&
++    n->source->owns_actual_update_players(n->source->ctx,v,dt)&&marvel_native_initial_player_owns_player(n,&data(n)->players,n->player);
++}
++static bool tick_at(MarvelNativeInitialPlayer*n,uint64_t v,float dt,const MarvelProductContextSnapshot*s){
++ n->source_tick=v;n->tick_dt=dt;n->context=s->context;n->ticking=true;
+  /* Actual PlayerInfo.Tick NetInfo null; BaseController.Tick source
+   * ActivateSet base literal ret on backend without Steam. InputType6
+   * IsDisconnected original >5 branch returns false. */
+  if(!data(n)->players.source_player_lock||SDL_LockMutex(data(n)->players.source_player_lock)){n->ticking=false;return fail(n);}
+- bool ok=hardware(n)&&marvel_source_controller_begin(&n->controller,s.context,v)&&marvel_source_controller_source_tick(&n->controller,v,dt)&&marvel_source_gameplay_controller_tick(&n->gameplay,v,dt);
++ bool ok=hardware(n)&&marvel_source_controller_begin(&n->controller,s->context,v)&&marvel_source_controller_source_tick(&n->controller,v,dt)&&marvel_source_gameplay_controller_tick(&n->gameplay,v,dt);
+  marvel_source_controller_end(&n->controller);if(SDL_UnlockMutex(data(n)->players.source_player_lock))ok=false;n->ticking=false;return ok||fail(n);
+ }
++bool marvel_native_initial_player_tick(MarvelNativeInitialPlayer*n,uint64_t v,float dt){
++ MarvelProductContextSnapshot s={0};
++ return tick_owner(n,v,dt)&&marvel_product_context_state_read(&n->core->process->source_context_state,&s)&&!s.handed_off&&tick_at(n,v,dt,&s);
++}
++bool marvel_native_initial_player_tick_retained_main(MarvelNativeInitialPlayer*n,uint64_t v,float dt,const MarvelProductPostbootRootBinding*p){
++ if(!tick_owner(n,v,dt)||!p||!p->bound||p->failed||!p->main_only||!p->app||!p->main||
++    p->loader.main_thread!=SDL_ThreadID()||p->loader.source_inflight||p->loader.popup_gate_live||
++    p->registry.app!=p->app||p->registry.loader!=&p->loader||p->registry.state!=&n->core->process->source_context_state||
++    p->app->globals!=n->core->globals||p->app->boot!=n->core->process->boot)return false;
++ const MarvelStage01ProductApplicationOwner*a=p->app;
++ const MarvelStage01NativeBootRuntime*b=a->boot;
++ const MarvelProductMainBootOwner*m=p->main;
++ MarvelProductPostbootRegistrySnapshot s={0};
++ if(!a->main_only||!a->postboot_bound||!a->handed_off||a->in_context_visit||!a->contexts||!a->contexts->main_only||
++    !a->contexts->live||!a->contexts->async_selected||a->contexts->pending||a->contexts->loader_worker||
++    !b->handed_off||b->manager.worker||b->manager.request_pending||b->manager.current_kind!=MARVEL_BOOT_MAIN||
++    !marvel_initial_retained_main_visit(v,a->last_context,a->last_dispatch,b->manager.last_visit,p->loader.last_visit)||
++    !marvel_product_postboot_registry_read(&p->registry,&s)||!s.loaded||s.kind!=MARVEL_NY_NATIVE_MAIN_MENU||
++    !s.source.handed_off||!s.source.postboot_bound||s.source.postboot_kind!=MARVEL_NY_NATIVE_MAIN_MENU||
++    s.source.kind!=MARVEL_BOOT_MAIN||s.source.loading_state!=5||s.source.loading||s.source.worker||s.source.worker_alive||
++    s.source.just_done||s.source.exiting||s.source.context!=m->context||s.source.ticket!=m->ticket||
++    s.source.actual_source_object!=m||s.source.generation!=n->core->globals->generation||
++    s.source.context!=b->manager.current||a->contexts->current.actual_context!=m->context||
++    a->contexts->current.kind!=MARVEL_NY_NATIVE_MAIN_MENU||!marvel_product_main_boot_ready((void*)m,m->context,m))return false;
++ /* Original PlayerManager.UpdatePlayers actual local logical Keyboard
++  * survives the same Main ContextInfo transfer. Source fixed observation
++  * above is either the handoff's boot tick or later postboot tick. Only
++  * this explicit Main-only path; no changed controller or selected Hero. */
++ return tick_at(n,v,dt,&s.source);
++}
+ bool marvel_native_initial_player_reset_ready(MarvelNativeInitialPlayer*n){if(!marvel_native_initial_player_owns_player(n,&data(n)->players,n->player)||!n->source->owns_actual_reset_ready(n->source->ctx))return false;n->player->source_ready_context=(MarvelCookedBytes){0};return true;}
+ bool marvel_native_initial_player_ready_up(MarvelNativeInitialPlayer*n,uint64_t v){if(!marvel_native_initial_player_owns_player(n,&data(n)->players,n->player)||!n->source->owns_actual_ready_up(n->source->ctx,v))return false;bool ok=false;n->player->source_ready_context=ready_name(n,&ok);return ok;}
+ bool marvel_native_initial_player_button_family(void*u,uint64_t id,int32_t*t,int32_t*f,bool*d){
+--- a/experiments/marvel/marvel_native_initial_player.h
++++ b/experiments/marvel/marvel_native_initial_player.h
+@@ -30,6 +30,8 @@
+ bool marvel_native_initial_player_owns_added3(void*,const MarvelSourcePlayer*);
+ bool marvel_native_initial_player_owns_player(void*,const MarvelSourcePlayerManager*,const MarvelSourcePlayer*);
+ bool marvel_native_initial_player_tick(MarvelNativeInitialPlayer*,uint64_t,float);
++struct MarvelProductPostbootRootBinding;
++bool marvel_native_initial_player_tick_retained_main(MarvelNativeInitialPlayer*,uint64_t,float,const struct MarvelProductPostbootRootBinding*);
+ bool marvel_native_initial_player_reset_ready(MarvelNativeInitialPlayer*);
+ bool marvel_native_initial_player_ready_up(MarvelNativeInitialPlayer*,uint64_t);
+ bool marvel_native_initial_player_button_family(void*,uint64_t,int32_t*,int32_t*,bool*);
+--- a/experiments/marvel/marvel_product_native_context_main.c
++++ b/experiments/marvel/marvel_product_native_context_main.c
+@@ -666,6 +666,9 @@
+  if(p->count==1&&marvel_product_native_title_input_owns_player(&a->title_input,p,p->rows))
+     return marvel_product_native_title_input_player_tick(&a->title_input,fixed,dt);
+ #endif
++#ifdef TMNX_MARVEL_MAIN_ONLY_HANDOFF_REGRESSION
++ if(a->app.handed_off)return marvel_native_initial_player_tick_retained_main(&a->initial_player,fixed,dt,&a->retained_main);
++#endif
+  return marvel_native_initial_player_tick(&a->initial_player,fixed,dt);
+ }
+ static bool future_button_flash(void*u,const MarvelSourcePlayerManager*p,unsigned i,unsigned j,bool raw,bool*out){NativeApp*a=u;
