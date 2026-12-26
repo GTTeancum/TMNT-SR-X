@@ -1,6 +1,6 @@
 --- a/experiments/marvel/marvel_product_late_save_worker.h
 +++ b/experiments/marvel/marvel_product_late_save_worker.h
-@@ -6,6 +6,22 @@
+@@ -6,6 +6,23 @@
  /* Same actual SaveSystemBase singleton/list/lock as original ctor.
   * Original SaveSystem.Tick -> DoLoad -> one true SDL worker, no saves
   * written or accepted legal prompt in this fresh missing-file route. */
@@ -9,7 +9,8 @@
 + void*ctx;
 + /* Actual source SaveSystem Disabled/MasterSaveDisabled, and original
 +  * ContextManager.Loading in real source outer Tick. No inferred Ready. */
-+ bool(*read_actual_system_flags)(void*,const struct MarvelProductLateSaveWorker*,bool*,bool*);
++ bool(*read_actual_system_disabled)(void*,const struct MarvelProductLateSaveWorker*,bool*);
++ bool(*read_actual_master_save_disabled)(void*,const struct MarvelProductLateSaveWorker*,bool*);
 + bool(*read_actual_context_loading)(void*,const struct MarvelProductLateSaveWorker*,bool*);
 + /* Native port-owned fresh/save-owned platform storage only. Require full
 +  * actual original logical field serialization and independent persisted
@@ -23,7 +24,7 @@
  typedef struct MarvelProductLateSaveWorker {
   MarvelProductInitialSaveOwner*system;
   MarvelProductPlayerSaveRegistry*players;
-@@ -16,6 +32,12 @@
+@@ -16,6 +33,12 @@
   SDL_threadID worker_thread;
   uint64_t last_outer;
   size_t worker_visits,joined_visits;
@@ -36,7 +37,7 @@
   bool prepared;
  } MarvelProductLateSaveWorker;
  bool marvel_product_late_save_prepare(MarvelProductLateSaveWorker*,MarvelProductInitialSaveOwner*,MarvelProductPlayerSaveRegistry*,MarvelProductParisTick*);
-@@ -27,4 +49,8 @@
+@@ -27,4 +50,8 @@
  bool marvel_product_late_save_saving(void*,const MarvelProductInitialSaveOwner*,bool*);
  /* Actual SaveSystemBase.get_Ready #13415, read only same six source rows. */
  bool marvel_product_late_save_ready(void*,bool*);
@@ -69,14 +70,14 @@
   /* Used may be set by genuinely reached original initial-controller
      AddPlayer. Neither LoadAllSaves nor original missing-file completion
      requires an unclaimed save, and this source worker never selects a
-@@ -69,6 +73,117 @@
+@@ -69,6 +73,124 @@
   }
   SDL_AtomicSet(&w->state,ok?2:3);return ok?0:-1;
  }
 +bool marvel_product_late_save_bind_native_write(MarvelProductLateSaveWorker*w,const MarvelProductNativeSaveWriteOps*o)
 +{
 + if(!root(w)||w->write_ops||w->last_outer||w->thread||w->save_thread||!o||!o->ctx||
-+ !o->read_actual_system_flags||!o->read_actual_context_loading||!o->write_actual_native_port_save||!o->owns_actual_native_port_write)return false;
++ !o->read_actual_system_disabled||!o->read_actual_master_save_disabled||!o->read_actual_context_loading||!o->write_actual_native_port_save||!o->owns_actual_native_port_write)return false;
 + w->write_ops=o;return true;
 +}
 +bool marvel_product_late_save_owns_native_write(const MarvelProductLateSaveWorker*w,const MarvelSourceSaveGame*s)
@@ -97,9 +98,8 @@
 +     * other initial-row writes require their concrete source owners. */
 +    SYSTEM_INFO info={0};
 +    if(!SDL_LockMutex(w->system->lock)){
-+       GetSystemInfo(&info);bool disabled=false,master=false;
-+       ok=info.dwNumberOfProcessors==1&&w->save_thread_id&&
-+          w->write_ops->read_actual_system_flags(w->write_ops->ctx,w,&disabled,&master);
++       GetSystemInfo(&info);
++       ok=info.dwNumberOfProcessors==1&&w->save_thread_id;
 +       if(ok)++w->save_visits;
 +       for(unsigned i=0;i<2&&ok;i++)if(w->system->rows[i].request_save||w->system->rows[i].request_delete)ok=false;
 +       for(unsigned i=0;i<4&&ok;i++){
@@ -107,7 +107,10 @@
 +          if(!identity_row(w,i,s)){ok=false;break;}
 +          /* Source loop skips RequestSave false or actual SaveDisabled.
 +           * Disabled is a DoSave entry guard, not a new per-row skip. */
-+          if(!s->request_save||s->save_disabled||master)continue;
++          if(!s->request_save||s->save_disabled)continue;
++          bool master=false;
++          if(!w->write_ops->read_actual_master_save_disabled(w->write_ops->ctx,w,&master)){ok=false;break;}
++          if(master)continue;
 +          MarvelSourceSaveOwner*o=marvel_product_player_saves_find(w->players,s->id);
 +          if(!o||&o->save!=s||!o->source_load_complete||s->accepted_eula||s->request_load||
 +             s->request_merge||s->request_delete||!s->used||!s->owner){ok=false;break;}
@@ -124,9 +127,10 @@
 +           * logical Write, not in this scheduler. Actual set_RequestSave(false)
 +           * requires still !SaveDisabled (including MasterSaveDisabled).
 +           * Never clear pending on fault or fabricate Loaded/EULA. */
-+          bool ignored_disabled=false,master_now=false;
-+          if(!w->write_ops->read_actual_system_flags(w->write_ops->ctx,w,&ignored_disabled,&master_now)){ok=false;break;}
-+          if(master_now||s->save_disabled)continue;
++          if(s->save_disabled)continue;
++          bool master_now=false;
++          if(!w->write_ops->read_actual_master_save_disabled(w->write_ops->ctx,w,&master_now)){ok=false;break;}
++          if(master_now)continue;
 +          o->save.request_save=false;
 +          o->save.ready=!o->save.request_load&&!o->save.request_merge&&!o->save.request_delete;
 +          ++w->save_completed;
@@ -151,8 +155,8 @@
 + }
 + if(state)return false;
 + if(!w->write_ops)return true; /* exact V24 read-only path retained */
-+ bool disabled=false,master=false;
-+ if(!w->write_ops->read_actual_system_flags(w->write_ops->ctx,w,&disabled,&master))return false;
++ bool disabled=false;
++ if(!w->write_ops->read_actual_system_disabled(w->write_ops->ctx,w,&disabled))return false;
 + if(disabled){*handled=true;return true;}
 + bool loading=false;
 + for(unsigned i=0;i<2;i++){
@@ -163,16 +167,20 @@
 + for(unsigned i=0;i<4;i++){
 +    const MarvelSourceSaveGame*s=w->system->player_rows[i];
 +    if(!identity_row(w,i,s)||!w->write_ops->read_actual_context_loading(w->write_ops->ctx,w,&loading))return false;
-+    if(!loading&&s->request_save&&!s->save_disabled&&!master){
-+       bool threaded=false,disabled_again=false,master_again=false;
-+       if(s->accepted_eula||s->request_load||s->request_merge||s->request_delete||
-+          !w->write_ops->read_actual_system_flags(w->write_ops->ctx,w,&disabled_again,&master_again))return false;
-+       *handled=true;
-+       if(disabled_again)return true;
-+       if(master_again||!w->system->ops->read_actual_threaded_save_system(w->system->ops->ctx,&threaded)||!threaded)return false;
-+       /* Original #13443 DoSave: CanSave literal true, real threaded Save. */
-+       SDL_AtomicSet(&w->save_state,1);w->save_thread=SDL_CreateThread(save,"Save",w);
-+       if(!w->save_thread){SDL_AtomicSet(&w->save_state,3);return false;}return true;
++    if(!loading&&s->request_save&&!s->save_disabled){
++       bool master=false;
++       if(!w->write_ops->read_actual_master_save_disabled(w->write_ops->ctx,w,&master))return false;
++       if(!master){
++          bool threaded=false,disabled_again=false;
++          if(s->accepted_eula||s->request_load||s->request_merge||s->request_delete||
++             !w->write_ops->read_actual_system_disabled(w->write_ops->ctx,w,&disabled_again))return false;
++          *handled=true;
++          if(disabled_again)return true;
++          if(!w->system->ops->read_actual_threaded_save_system(w->system->ops->ctx,&threaded)||!threaded)return false;
++          /* Original #13443 DoSave: CanSave literal true, real threaded Save. */
++          SDL_AtomicSet(&w->save_state,1);w->save_thread=SDL_CreateThread(save,"Save",w);
++          if(!w->save_thread){SDL_AtomicSet(&w->save_state,3);return false;}return true;
++       }
 +    }
 +    /* Original row checks load before delete after unavailable Save. This
 +     * optional native writer does not change existing startup Load owner;
@@ -187,7 +195,7 @@
  bool marvel_product_late_save_tick(MarvelProductLateSaveWorker*w,uint64_t outer,float dt)
  {
   if(!root(w)||SDL_ThreadID()!=w->system->main_thread||!outer||outer<=w->last_outer||!isfinite(dt)||dt<0||
-@@ -83,6 +198,7 @@
+@@ -83,6 +205,7 @@
      ++w->joined_visits;SDL_AtomicSet(&w->state,4);return true;
   }
   if(state!=0&&state!=4)return false;
@@ -195,7 +203,7 @@
   /* Exact source singleton owns same two earlier Save rows (no pending)
      and four actual registered local PlayerSave rows. Source boot route
      forbids any requested save/delete/merge; never silently accept EULA. */
-@@ -113,8 +229,10 @@
+@@ -113,8 +236,10 @@
      not inferred from user selection. Actual save request supported
      separately only after real user action, this scope fails closed. */
   if(!root(w)||!out||s!=w->system)return false;
@@ -208,7 +216,7 @@
  }
  
  /* Original #13415 list order: RequestSave || (RequestLoad &&
-@@ -137,7 +255,7 @@
+@@ -137,7 +262,7 @@
      if(r->request_save||r->request_load||r->request_delete)ready=false;
   }
   if(ok&&ready){int state=SDL_AtomicGet(&w->state);
