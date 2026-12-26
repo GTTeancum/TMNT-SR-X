@@ -1,0 +1,166 @@
+--- a/experiments/marvel/marvel_original_audio_init_owner.c
++++ b/experiments/marvel/marvel_original_audio_init_owner.c
+@@ -211,6 +211,38 @@
+     if(!x->initialized||!x->is_music||x->category_index!=index||x->ordinal!=ordinal||x->callback_mask)return false;
+     *out=x;return true;
+ }
++bool marvel_original_audio_init_popup_pause_zero(MarvelOriginalAudioInitOwner*o,const MarvelOriginalAudioEvent*e)
++{
++ static const uint8_t pause_guid[16]={0xfc,0x57,0x44,0xba,0x7e,0x99,0xa9,0x42,0x87,0x5c,0xd7,0x14,0x58,0xe2,0x9d,0x60};
++ if(!source(o)||!e||e->kind||e->bank!=2||e->handle<=0||
++    (!eq(e->name,KEY("SFX/UI/CursorMove_Vertical"))&&!eq(e->name,KEY("SFX/UI/Confirm"))&&!eq(e->name,KEY("SFX/UI/Exit")))||
++    !atomic_load_explicit(&o->manager_ready,memory_order_acquire)||
++    !atomic_load_explicit(&o->source_initialized,memory_order_acquire)||o->global_count!=8)return false;
++ int32_t index=-1;const MarvelOriginalAudioSourceInstance*x=NULL;
++ MarvelOriginalAudioSourceDescription d;MarvelOriginalAudioSourceParameter p,g;
++ if(!marvel_original_audio_init_find_current_sfx_bytes(o,e->name,&index)||index<0||
++    !marvel_original_audio_init_current_sfx(o,index,&x)||!x||!x->game_sound_instance||!x->parse_info_complete||
++    x->native_handle!=e->handle||!eq(x->source_name,e->name)||x->is_loop||x->is_vo||x->is_music||x->duration!=0.f||
++    !marvel_original_audio_description_source_sfx(o->descriptions,index,&d)||
++    d.identity.opaque_handle!=e->handle||memcmp(d.identity.guid,e->guid,16)||d.identity.raw_flags!=0x1c41||
++    !d.properties.oneshot||d.properties.stream||d.properties.is3d||d.timeline_ticks||d.length_ms||d.parameter_slot<0||
++    x->parameter_slot!=d.parameter_slot||
++    !marvel_original_audio_description_source_event_parameter(o->descriptions,&d,0,&p)||
++    !marvel_original_audio_description_source_global(o->descriptions,KEY("Pause"),&g)||
++    !eq(p.name,g.name)||memcmp(p.guid,pause_guid,16)||memcmp(g.guid,pause_guid,16)||
++    p.id[0]!=g.id[0]||p.id[1]!=g.id[1]||p.source_flags!=1||p.type||p.bank_mask!=5||
++    p.minimum!=0.f||p.maximum!=1.f||p.default_value!=0.f||p.source_values[4]!=3.f)return false;
++ unsigned count=0;
++ for(size_t i=0;i<o->global_count;i++){
++    const MarvelOriginalAudioSourceGlobal*r=o->globals+i;
++    if(!eq(r->source.name,g.name))continue;
++    if(memcmp(r->source.guid,g.guid,16)||r->source.id[0]!=g.id[0]||r->source.id[1]!=g.id[1]||
++       r->source.source_flags!=g.source_flags||r->source.type!=g.type||r->source.bank_mask!=g.bank_mask||
++       r->source.default_value!=0.f||r->source.source_values[4]!=3.f||r->value!=0.f)return false;
++    ++count;
++ }
++ return count==1;
++}
+ bool marvel_original_audio_init_current_music(MarvelOriginalAudioInitOwner*o,int32_t index,const MarvelOriginalAudioSourceInstance**out)
+ {
+     return source(o)&&current_music_row(o,atomic_load_explicit(&o->published_music,memory_order_acquire),index,out);
+--- a/experiments/marvel/marvel_original_audio_init_owner.h
++++ b/experiments/marvel/marvel_original_audio_init_owner.h
+@@ -92,6 +92,11 @@
+ bool marvel_original_audio_init_find_current_music(MarvelOriginalAudioInitOwner*,MarvelCookedBytes,int32_t*);
+ bool marvel_original_audio_init_current_music(MarvelOriginalAudioInitOwner*,int32_t,const MarvelOriginalAudioSourceInstance**);
+ bool marvel_original_audio_init_current_sfx(MarvelOriginalAudioInitOwner*,int32_t,const MarvelOriginalAudioSourceInstance**);
++/* Exact three future original Popup cues share the original Pause global
++ * parameter. Read the same actual source manager backing at default0;
++ * no native DSP, slew, inferred event duration or mutation. */
++bool marvel_original_audio_init_popup_pause_zero(MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioEvent*);
++
+ bool marvel_original_audio_init_endpoint_ready(MarvelOriginalAudioInitOwner*);
+ bool marvel_original_audio_init_prefix_endpoint(MarvelOriginalAudioInitOwner*);
+ bool marvel_original_audio_init_read_play_settings(MarvelOriginalAudioInitOwner*,const MarvelOriginalAudioSourceInstance*,float*,float*);
+--- a/experiments/marvel/marvel_original_product_audio.c
++++ b/experiments/marvel/marvel_original_product_audio.c
+@@ -147,7 +147,48 @@
+  if(!marvel_original_audio_init_finish_actual_onplay(&p->manager,x->ordinal))return false;p->message_pending=false;return true;
+ }
+ static bool before_sound(void*u,const MarvelOriginalAudioEvent*e,int32_t player){(void)player;return before_event(u,e);}
+-static bool after_sound(void*u,const MarvelOriginalAudioEvent*e,int32_t player,uint32_t frames){(void)player;return frames&&after_event(u,e);}
++/* A direct triggered source layer event has original EventDescription
++ * timeline extent zero even when its source sample ranges are nonzero.
++ * Do not fabricate original duration. Qualify only the two exact Popup
++ * simultaneous pairs, the actual started native group and actual source
++ * pending Popup occurrence. Existing unconverted plan guard remains. */
++static bool popup_zero_group(MarvelOriginalProductAudio*p,const MarvelOriginalAudioEvent*e,int32_t player)
++{
++ if(!live(p)||!e||player!=-1||!p->frontend.pending_live||p->frontend.pending_music||
++    p->frontend.pending_player!=player||!eq(p->frontend.pending,e->name)||
++    !p->ops.qualify_actual_popup_zero_timeline||!p->ops.qualify_actual_popup_zero_timeline(p->ops.ctx,e))return false;
++ bool confirm=marvel_cooked_string_equals(e->name,"SFX/UI/Confirm");
++ if(!confirm&&!marvel_cooked_string_equals(e->name,"SFX/UI/CursorMove_Vertical"))return false;
++ const uint32_t samples[2]={confirm?1962u:1280u,181u};const float pitch[2]={0.f,confirm?-1.f:11.f};
++ const MarvelOriginalLayeredScope*s=NULL;
++ for(size_t i=0;i<MARVEL_FRONTEND_AUDIO_SLOTS;i++){
++    const MarvelOriginalFrontendSoundSlot*q=p->frontend.sounds+i;
++    if(q->handle!=e->handle)continue;
++    if(s||q->simple||!q->layer)return false;s=q->layer;
++ }
++ if(!s||!s->active||s->failed||s->diagnostic_only||s->catalog!=&p->layers||s->scalar!=&p->mix||
++    s->ops!=&p->frontend.layer_ops||s->plan.event.handle!=e->handle||memcmp(s->plan.event.guid,e->guid,16)||
++    s->plan.timeline_end||s->plan.direct!=2||s->plan.alternatives||s->count!=2)return false;
++ for(size_t i=0;i<2;i++){
++    const MarvelOriginalLayerVoice*v=s->voices+i;
++    if(v->scope!=s||!v->claimed||v->curved||v->row.subsound!=samples[i]||v->row.pitch!=pitch[i]||
++       v->row.first||!v->row.end||v->row.end!=v->row.pcm.frames||!v->stream.started||
++       v->stream.proof!=&v->row.pcm||!v->stream.submitted_serial||!marvel_original_pcm_source_live(&v->stream)||
++       !s->ops->owns_voice(s->ops->ctx,v->row.pcm.source_generation,v->channel))return false;
++ }
++ return true;
++}
++static bool after_sound(void*u,const MarvelOriginalAudioEvent*e,int32_t player,uint32_t frames)
++{
++ MarvelOriginalProductAudio*p=u;
++ /* A genuine modal two-direct-layer source occurrence must keep its
++  * original timeline zero; do not manufacture positive timeline bytes
++  * to get through the older generic after-start check. */
++ if(frames&&live(p)&&e&&player==-1&&
++    (marvel_cooked_string_equals(e->name,"SFX/UI/Confirm")||marvel_cooked_string_equals(e->name,"SFX/UI/CursorMove_Vertical"))&&
++    p->ops.qualify_actual_popup_zero_timeline&&p->ops.qualify_actual_popup_zero_timeline(p->ops.ctx,e))return false;
++ return (frames||popup_zero_group(p,e,player))&&after_event(p,e);
++}
+ static bool before_music(void*u,const MarvelOriginalAudioEvent*e,MarvelCookedBytes name){return eq(e->name,name)&&before_event(u,e);}
+ static bool after_music(void*u,const MarvelOriginalAudioEvent*e,MarvelCookedBytes name,uint32_t frames){return frames&&eq(e->name,name)&&after_event(u,e);}
+ static bool outer_visit(void*u,uint64_t v,float d,bool a,bool f){MarvelOriginalProductAudio*p=u;return live(p)&&p->ops.owns_outer_visit(p->ops.ctx,v,d,a,f);}
+--- a/experiments/marvel/marvel_original_product_audio.h
++++ b/experiments/marvel/marvel_original_product_audio.h
+@@ -21,6 +21,7 @@
+     bool (*owns_actual_native_endpoint)(void*,uint64_t);
+     bool (*owns_actual_manifest)(void*,const char*,MarvelCookedBytes,uint64_t);
+     bool (*reached_menu_request)(void*,const char*,bool,MarvelCookedBytes);
++    bool (*qualify_actual_popup_zero_timeline)(void*,const MarvelOriginalAudioEvent*); /* optional exact source scope */
+     bool (*reached_cinematic_request)(void*,MarvelCookedBytes,bool,bool,bool,int32_t);
+     bool (*reached_music_stop)(void*,uint64_t,const MarvelOriginalAudioEvent*,const MarvelOriginalAudioPlan*,float);
+     bool (*reached_music_replacement)(void*,const MarvelOriginalAudioEvent*,const MarvelOriginalAudioPlan*,MarvelCookedBytes,float,uint64_t*);
+--- a/experiments/marvel/marvel_original_product_audio_app.c
++++ b/experiments/marvel/marvel_original_product_audio_app.c
+@@ -30,6 +30,26 @@
+  if(f->failed||f->audio_pending_setting||f->audio_occurrence_serial||f->audio_source_occurrence_required||f->main_items_initialized)return false;
+  f->audio_source_occurrence_required=true;a->menu_bound=true;return true;
+ }
++static bool popup_pause_scope(MarvelOriginalProductAudioApp*a,const MarvelOriginalAudioEvent*e,bool claimed){
++ if(!live(a)||!e||!a->source_popup_sound||!a->source_popup_sound_key||!a->globals->data||
++    a->globals->data->current_stage)return false;
++ MarvelProductEulaPopupNative*p=a->source_popup_sound;MarvelCookedBytes source={0};bool music=true;
++ if(!p->ticking||p->sound_claimed!=claimed||!p->sound_serial||!p->sound_key||strcmp(p->sound_key,a->source_popup_sound_key)||
++    (claimed&&p->sound_serial!=a->last_popup_sound_serial)||
++    !marvel_original_frontend_audio_setting_source(a->globals->data->menu_source,a->source_popup_sound_key,&music,&source)||music||!eq(source,e->name)||
++    !p->request||!p->request->title||!p->request->title->main||!p->request->title->main->main||!a->app->boot)return false;
++ /* Still actual original retained first Main, before any selected Stage
++  * MainHUD Pause writer. The source global default is provable; never
++  * infer a settled DSP parameter after a prior source Pause transition. */
++ const MarvelProductMainBootOwner*m=p->request->title->main->main;
++ const MarvelStage01NativeBootRegistry*r=&a->app->boot->registry;
++ const MarvelStage01NativeBootContextInfo*c=r->current;
++ if(m->registry!=r||c!=r->records+MARVEL_BOOT_MAIN||c->actual_source_object!=m||
++    c->id!=m->context||c->ticket!=m->ticket||c->id!=p->request->main_context||!c->registered||!c->loaded||c->retired||
++    (a->app->stage&&(a->app->stage->room_attached||a->app->stage->scene_init_done||a->app->stage->mounted)))return false;
++ return marvel_original_audio_init_popup_pause_zero(&a->audio->manager,e);
++}
++static bool qualify_popup_zero(void*u,const MarvelOriginalAudioEvent*e){return popup_pause_scope(u,e,true);}
+ static bool menu(void*u,const char*k,bool music,MarvelCookedBytes actual){
+  MarvelOriginalProductAudioApp*a=u;MarvelCookedBytes source;bool source_music;uint64_t visit=0;
+  if(!live(a)||!a->menu_bound||!marvel_original_frontend_audio_setting_source(a->globals->data->menu_source,k,&source_music,&source)||
+@@ -38,7 +58,10 @@
+     /* Original Popup.MenuContext.Tick is before/suppresses Main.Tick.
+      * Its own actual synchronous source key and global serial are NOT
+      * a fabricated MainFlow occurrence. Keep independent strict claim. */
++    int32_t h=-1;MarvelOriginalAudioEvent e;
+     if(music||!a->source_popup_sound_key||strcmp(k,a->source_popup_sound_key)||
++       !marvel_original_audio_find_event(&a->audio->catalog,actual,false,&h)||h<=0||
++       !marvel_original_audio_event_by_handle(&a->audio->catalog,h,&e)||!popup_pause_scope(a,&e,false)||
+        !marvel_product_eula_popup_native_claim_sound(a->source_popup_sound,k,&visit)||
+        !visit||visit<=a->last_popup_sound_serial||a->popup_sound_occurrences==UINT64_MAX)return false;
+     a->last_popup_sound_serial=visit;++a->popup_sound_occurrences;return true;
+@@ -183,7 +206,7 @@
+  *a=(MarvelOriginalProductAudioApp){.app=app,.globals=app->globals,.paris=paris,.audio=audio,.source=source,.package=*package,.generation=app->generation,.prepared=true,.context_prefix_storage=prefix};
+  a->physical_source_lock=SDL_CreateMutex();if(!a->physical_source_lock)return fail(a);
+  MarvelOriginalProductAudioOps ops={.ctx=a,.owns_actual_boot_epoch=epoch,.owns_actual_audio_class_selection=class_selected,.owns_actual_native_endpoint=native_epoch,
+-   .owns_actual_manifest=manifest,.reached_menu_request=menu,.reached_cinematic_request=cine,.reached_music_stop=stop_music,.reached_music_replacement=replacement,
++   .owns_actual_manifest=manifest,.reached_menu_request=menu,.qualify_actual_popup_zero_timeline=qualify_popup_zero,.reached_cinematic_request=cine,.reached_music_stop=stop_music,.reached_music_replacement=replacement,
+    .qualify_music_replacement=qualify_replacement,.send_actual_audio_message=message,.owns_outer_visit=outer,.attempt_actual_root_bus=bus,
+    .stop_actual_unreplayed_loop=loops,.owns_actual_scalar_update=update,.update_actual_initial_music_volume=initial_music_volume,.owns_actual_global_parameter=parameter};
+  return (live(a)&&marvel_original_product_audio_prepare(audio,a->globals,a->globals->preload,package,ops))||fail(a);
