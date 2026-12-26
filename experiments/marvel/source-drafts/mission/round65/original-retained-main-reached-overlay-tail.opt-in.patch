@@ -1,0 +1,131 @@
+--- a/experiments/marvel/marvel_product_postboot_loader.h
++++ b/experiments/marvel/marvel_product_postboot_loader.h
+@@ -61,6 +61,7 @@
+     MarvelProductPostbootCreated created;
+     SDL_atomic_t status,diagnostic_phase;
+     bool prepared,main_only,source_inflight,popup_gate_live,observed_stopped,done_loading_source;
++    bool debug_gate_live,loading_gate_live,pause_gate_live,dlc_gate_live;
+ } MarvelProductPostbootLoader;
+ /* Prepare after actual BootRuntime and before product BindPostbootContext.
+    h.context.actual_async must point at this exact owner ops. */
+--- a/experiments/marvel/marvel_product_postboot_loader.c
++++ b/experiments/marvel/marvel_product_postboot_loader.c
+@@ -197,8 +197,16 @@
+     !visit||visit<=o->last_visit||!isfinite(dt)||dt<0||!o->source->owns_actual_fixed_visit(o->source->ctx,visit,dt))return false;
+  o->source_inflight=true;o->last_visit=visit;bool ok=false;
+  MarvelNYNativeAsyncState state={0};MarvelNYNativeAsyncTickResult result={0};
+- if(!o->source->tick_actual_debug_prefix(o->source->ctx,dt)||!read_state(o,&state))goto end;
+- if(!state.just_done&&!o->source->tick_actual_loading_overlays(o->source->ctx,dt))goto end;
++ o->debug_gate_live=true;
++ bool debug_ok=o->source->tick_actual_debug_prefix(o->source->ctx,dt);
++ o->debug_gate_live=false;
++ if(!debug_ok||!read_state(o,&state))goto end;
++ if(!state.just_done){
++    o->loading_gate_live=true;
++    bool loading_ok=o->source->tick_actual_loading_overlays(o->source->ctx,dt);
++    o->loading_gate_live=false;
++    if(!loading_ok)goto end;
++ }
+  if(!marvel_ny_native_context_async_tick(c,dt,&result))goto end;
+  if(result.source_return_early){ok=true;goto end;}
+  MarvelBootContextTickGates g={0};
+@@ -213,8 +221,13 @@
+     !g.debug_multiplayer_paused&&!g.freeze_context&&state.loading_state!=0&&!state.should_render_loading;
+  if(tick){
+     if(!marvel_stage01_product_application_dispatch_current(o->app,visit,dt))goto end;
+-    if(!g.game_active&&g.have_local_host&&!o->source->pause_actual_current(o->source->ctx))goto end;
+- }
+- ok=o->source->tick_actual_dlc_tail(o->source->ctx,dt);
++    if(!g.game_active&&g.have_local_host){
++       o->pause_gate_live=true;
++       bool pause_ok=o->source->pause_actual_current(o->source->ctx);
++       o->pause_gate_live=false;
++       if(!pause_ok)goto end;
++    }
++ }
++ o->dlc_gate_live=true;ok=o->source->tick_actual_dlc_tail(o->source->ctx,dt);o->dlc_gate_live=false;
+ end:o->source_inflight=false;return ok;
+ }
+--- a/experiments/marvel/marvel_product_context_modal_owner.c
++++ b/experiments/marvel/marvel_product_context_modal_owner.c
+@@ -89,7 +89,7 @@
+     current_main(m,c->actual_context,&s);
+ }
+ bool marvel_product_context_modal_tick_postboot_debug(MarvelProductContextModalOwner*m,MarvelProductBootContextTailOwner*t,float dt){
+- if(!root(m)||!m->app->handed_off||!fixed(m,m->outer->fixed,dt)||!t||!t->prepared||t->failed||
++ if(!root(m)||!m->app->handed_off||!fixed(m,m->outer->fixed,dt)||!m->postboot->loader.debug_gate_live||!t||!t->prepared||t->failed||
+     t->app!=m->app||t->outer!=m->outer||t->overlays!=m->overlay||!t->source||!t->source->tick_actual_debug_menus)return false;
+  MarvelProductDebugOwner*d=m->app->globals->debug;
+  if(!d||!marvel_product_debug_owns(d)||!t->source->tick_actual_debug_menus(t->source->ctx,d,dt)||
+@@ -98,7 +98,7 @@
+ }
+ bool marvel_product_context_modal_tick_postboot_loading(void*u,float dt){
+  MarvelProductContextModalOwner*m=u;
+- if(!root(m)||!m->app->handed_off||!fixed(m,m->outer->fixed,dt))return false;
++ if(!root(m)||!m->app->handed_off||!fixed(m,m->outer->fixed,dt)||!m->postboot->loader.loading_gate_live)return false;
+  MarvelProductBootOverlayRuntime*r=m->overlay;
+  if(!marvel_product_menu_presenter_tick(r->save,dt))return false;
+  if(r->save_timer>0)r->save_timer-=dt;
+@@ -110,14 +110,14 @@
+ }
+ bool marvel_product_context_modal_tick_postboot_dlc(void*u,float dt){
+  MarvelProductContextModalOwner*m=u;
+- if(!root(m)||!m->app->handed_off||!fixed(m,m->outer->fixed,dt))return false;
++ if(!root(m)||!m->app->handed_off||!fixed(m,m->outer->fixed,dt)||!m->postboot->loader.dlc_gate_live)return false;
+  MarvelProductBootOverlayRuntime*r=m->overlay;
+  if(r->overlays->dlc_state!=0||!r->ops->tick_idle_dlc_menu(r->ops->ctx,r->dlc,dt))return false;
+  r->just_showed_missing_popup=false;++r->dlc_ticks;return true;
+ }
+ bool marvel_product_context_modal_pause_postboot_main(MarvelProductContextModalOwner*m,MarvelProductBootContextTailOwner*t){
+  MarvelProductContextSnapshot s={0};
+- if(!root(m)||!m->app->handed_off||!fixed(m,m->outer->fixed,m->outer->fixed_dt)||!t||!t->prepared||t->failed||
++ if(!root(m)||!m->app->handed_off||!fixed(m,m->outer->fixed,m->outer->fixed_dt)||!m->postboot->loader.pause_gate_live||!t||!t->prepared||t->failed||
+     t->app!=m->app||t->outer!=m->outer||t->overlays!=m->overlay||
+     !current_main(m,m->popup->request.title->main->main->context,&s))return false;
+  /* Exact original inherited Context.Pause #19985 literal ret. Only
+--- a/experiments/marvel/marvel_product_native_overlay_boot.h
++++ b/experiments/marvel/marvel_product_native_overlay_boot.h
+@@ -100,6 +100,8 @@
+ bool marvel_product_native_overlay_boot_owns_empty_loading(void*,const MarvelProductBootOverlays*);
+ bool marvel_product_native_overlay_boot_write_loading_visible(void*,MarvelProductBootOverlays*,bool);
+ bool marvel_product_native_overlay_boot_tick_idle_dlc(void*,MarvelProductMenuContext*,float);
++struct MarvelProductPostbootLoader;
++bool marvel_product_native_overlay_boot_tick_idle_dlc_retained_main(void*,MarvelProductMenuContext*,float,const struct MarvelProductPostbootLoader*);
+ bool marvel_product_native_overlay_boot_multidash_language(void*,MarvelProductMultiDashOwner*);
+ /* Direct actual registered MainMenu content/presenter/context path. Root
+  * completes source options, actual arrows, flow and drawing adapters. */
+--- a/experiments/marvel/marvel_product_native_overlay_boot.c
++++ b/experiments/marvel/marvel_product_native_overlay_boot.c
+@@ -1,6 +1,7 @@
+ #include "marvel_product_native_overlay_boot.h"
+ #include "marvel_product_native_title_input.h"
+ #include "marvel_product_eula_popup_owner.h"
++#include "marvel_product_postboot_loader.h"
+ #include <stdlib.h>
+ #include <string.h>
+ #include <math.h>
+@@ -447,6 +448,24 @@
+  r->phase=TICK;bool ok=marvel_product_menu_context_tick_no_controller(m,dt);r->phase=NONE;return ok;
+ }
+ 
++bool marvel_product_native_overlay_boot_tick_idle_dlc_retained_main(void*u,MarvelProductMenuContext*m,float dt,const MarvelProductPostbootLoader*l){
++ MarvelProductNativeOverlayBoot*b=u;MarvelProductContextSnapshot s={0};
++ if(!live(b)||!l||!l->prepared||!l->main_only||!l->source_inflight||!l->dlc_gate_live||
++    l->main_thread!=SDL_ThreadID()||!l->app||!l->app->main_only||!l->app->handed_off||!l->app->in_context_visit||
++    l->app->boot!=b->process->boot||l->app->globals!=b->globals||l->state!=&b->process->source_context_state||
++    !l->last_visit||l->last_visit!=l->app->last_context||!isfinite(dt)||dt<0||l->worker||
++    !l->source->owns_actual_fixed_visit(l->source->ctx,l->last_visit,dt)||
++    !marvel_product_context_state_read(l->state,&s)||!s.handed_off||!s.postboot_bound||
++    s.postboot_kind!=MARVEL_NY_NATIVE_MAIN_MENU||!s.context||s.worker||s.worker_alive||s.loading_state!=5||
++    !b->registered_main.main_owner||s.actual_source_object!=b->registered_main.main_owner||
++    s.context!=b->registered_main.context||b->overlays->dlc_state!=0)return false;
++ MarvelProductNativeOverlayMenu*r=b->row+MARVEL_BOOT_OVERLAY_DLC;
++ if(m!=&r->menu||r->phase!=NONE)return false;
++ /* Actual original closed DLC MenuContext.Tick + idle FSM branch. Same
++    source global overlay; old BootManager.ticking is never spoofed. */
++ r->phase=TICK;bool ok=marvel_product_menu_context_tick_no_controller(m,dt);r->phase=NONE;return ok;
++}
++
+ bool marvel_product_native_overlay_boot_prepare_main(MarvelProductNativeOverlayBoot*b,MarvelProductMainBootOwner*m){
+  if(!live(b)||!m||m->allocated||b->registered_main.main_owner)return false;MarvelProductNativeOverlayMenu*r=&b->registered_main;r->root=b;r->kind=MAIN;r->main_owner=m;
+  r->binding_ops=(MarvelProductMenuContextBindingOps){r,owns_ctx,owns_ctor,owns_init,no_scene,base_init,base_reset,button_read,button_layout,delegate,state_tick,language_visit,activate_player,keyboard_idle};
