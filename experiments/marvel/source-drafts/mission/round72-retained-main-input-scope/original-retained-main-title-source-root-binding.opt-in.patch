@@ -1,0 +1,71 @@
+--- a/experiments/marvel/marvel_product_native_context_main.c
++++ b/experiments/marvel/marvel_product_native_context_main.c
+@@ -16,6 +16,12 @@
+ #include "marvel_product_native_main_services.h"
+ #include "marvel_product_native_title_input.h"
+ #include "marvel_stage01_native_title_join.h"
++#ifdef TMNX_MARVEL_RETAINED_MAIN_INPUT_SCOPE_BINDING
++#if !defined(TMNX_MARVEL_MAIN_ONLY_HANDOFF_REGRESSION) || !defined(TMNX_MARVEL_PRODUCT_TITLE_INPUT_BINDING)
++#error "read-only retained input source authority requires actual same Main root and TitleInput"
++#endif
++#include "marvel_product_retained_main_input_scope.h"
++#endif
+ #ifdef TMNX_MARVEL_PRODUCT_MODAL_SOURCE_BINDING
+ #ifndef TMNX_MARVEL_PRODUCT_TITLE_INPUT_BINDING
+ #error "modal source owner requires real TitleInput binding"
+@@ -932,6 +938,35 @@
+ static bool retained_main_ui(void*u,const MarvelProductPostbootRegistrySnapshot*x,MarvelProductBootRenderer*r){
+  NativeApp*a=u;return root(a)&&marvel_original_boot_composition_root_postboot_ui(&a->composition_root,x,r);
+ }
++#ifdef TMNX_MARVEL_RETAINED_MAIN_INPUT_SCOPE_BINDING
++/* Source capability registration only. The no-input regression still
++ * rejects all real title presses before Remove5. Future physical mode
++ * must provide actual Save/Popup/exit/selection capability separately. */
++static bool retained_main_title_source(void*u,const MarvelProductNativeTitleInput*n,
++ const MarvelProductPostbootRootBinding*b,MarvelRetainedTitleInputPhase phase,uint64_t v,float dt,uint64_t scan){
++ NativeApp*a=u;
++ if(!root(a)||n!=&a->title_input||b!=&a->retained_main||n->postboot!=b||
++    n->main!=&a->main_services||n->starter!=&a->initial_player||n->types!=&a->types||
++    n->source!=&a->title_input_ops||a->paris_runtime.app!=&a->app||
++    a->paris_runtime.outer!=&a->outer||a->paris_runtime.paris!=&a->paris||
++    !scan||a->paris_runtime.source_scan!=scan||a->paris_runtime.last_input_fixed!=v)return false;
++ /* Actual InputManager.Tick scanned all physical seats exactly once this
++  * source fixed visit. These reads do not scan/generate/controller input. */
++ for(unsigned i=0;i<4;i++){
++    TmnxOriginalPadSample q={0};
++    if(!tmnxOriginalPadRead(i,&q)||q.scan_epoch!=scan||a->paris_runtime.pads[i].scan_epoch!=scan)return false;
++ }
++ switch(phase){
++ case MARVEL_RETAINED_TITLE_MAIN_TICK:
++    return marvel_product_retained_main_input_owns_context_tick(b,&a->outer,&a->main_boot,v,dt);
++ case MARVEL_RETAINED_TITLE_POPUP_TICK:
++    return marvel_product_retained_main_input_owns_popup_tick(b,&a->outer,&a->main_boot,v,dt);
++ case MARVEL_RETAINED_TITLE_PLAYER_TICK:
++    return marvel_product_retained_main_input_owns_player_tick(b,&a->outer,&a->main_boot,a->outer.outer,v,dt);
++ default:return false;
++ }
++}
++#endif
+ static bool startup_retained_main_bind(NativeApp*a)
+ {
+  MarvelProductContextSnapshot x={0};uint64_t frame=0;uint32_t hash=0,pixels=0;
+@@ -961,6 +996,9 @@
+  if(!marvel_product_postboot_root_bind_retained_main(&a->retained_main,&a->app,&a->app_ops,&a->main_boot,&a->retained_main_source)||
+     !marvel_product_context_modal_bind_postboot(&a->modal,&a->retained_main)||
+     !marvel_original_boot_composition_root_bind_postboot(&a->composition_root,&a->retained_main.registry,&a->retained_main_composition))return false;
++#ifdef TMNX_MARVEL_RETAINED_MAIN_INPUT_SCOPE_BINDING
++ if(!marvel_product_native_title_input_bind_postboot(&a->title_input,&a->retained_main))return false;
++#endif
+  a->retained_main_bind_context=x.context;a->retained_main_bind_ticket=x.ticket;
+  a->retained_main_bind_frame=frame;a->retained_main_bind_visit=a->main_boot.last_visit;
+  return a->app.postboot_bound&&a->app.main_only&&!a->app.handed_off&&!a->boot.handed_off&&!a->ny_contexts.live&&
+@@ -1119,6 +1157,9 @@
+  !marvel_product_native_boot_router_prepare(&a->boot_router,marvel_product_boot_context_tail_ops(&a->boot_tail),&a->app,&a->outer,&a->render,&a->workers,&a->disc,&a->local,&a->network,&a->messages,&a->audio_root,&a->main_boot))return false;
+ #ifdef TMNX_MARVEL_PRODUCT_TITLE_INPUT_BINDING
+  a->title_input_ops=(MarvelProductNativeTitleInputOps){a,initial_update,title_removed5_send,title_context_ready};
++#ifdef TMNX_MARVEL_RETAINED_MAIN_INPUT_SCOPE_BINDING
++ a->title_input_ops.owns_retained_source_input=retained_main_title_source;
++#endif
+ #if defined(TMNX_MARVEL_PRODUCT_MODAL_SOURCE_BINDING) && defined(TMNX_MARVEL_NATIVE_PORT_SAVE_WRITER)
+  a->title_input_ops.owns_actual_repeat_title_route=root_repeat_title;
+ #endif
