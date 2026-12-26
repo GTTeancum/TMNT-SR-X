@@ -1,0 +1,171 @@
+--- a/experiments/marvel/marvel_product_port_save_owner.h
++++ b/experiments/marvel/marvel_product_port_save_owner.h
+@@ -15,8 +15,22 @@
+   * count. Required when actual source_progress has been attached. */
+  bool(*read_actual_empty_progress)(void*,const MarvelSourceSaveOwner*,const struct MarvelSourceSaveProgressOwner*,bool*);
+ } MarvelProductPortSaveOps;
++struct MarvelNativeInitialPlayer;
++struct MarvelProductStageSaveReadOwner;
++struct MarvelProductPostbootRegistry;
++struct MarvelProductPortSaveOwner;
++typedef struct MarvelProductPortSaveFirstTitleOps {
++ void*ctx;
++ const struct MarvelNativeInitialPlayer*initial;
++ const struct MarvelProductStageSaveReadOwner*progress;
++ const struct MarvelProductPostbootRegistry*registry;
++ /* Independent root actual R73 in-flight first-route physical press. Do
++  * not call the Save helper recursively; return exact current fixed visit. */
++ bool(*owns_actual_first_title)(void*,const struct MarvelProductPortSaveOwner*,const MarvelSourceSaveGame*,const MarvelSourcePlayer*,uint64_t*);
++} MarvelProductPortSaveFirstTitleOps;
+ typedef struct MarvelProductPortSaveOwner {
+  const MarvelProductPortSaveOps*source;
++ const MarvelProductPortSaveFirstTitleOps*first_title;
+  MarvelProductLateSaveWorker*worker;
+  MarvelProductNativeCoreServices*core;
+  MarvelProductLocalServices*local;
+@@ -32,6 +46,8 @@
+ } MarvelProductPortSaveOwner;
+ bool marvel_product_port_save_prepare(MarvelProductPortSaveOwner*,const MarvelProductPortSaveOps*,MarvelProductLateSaveWorker*,MarvelProductNativeCoreServices*,MarvelProductLocalServices*,MarvelProductAchievementOwner*);
+ bool marvel_product_port_save_owns_player_getter(const MarvelProductPortSaveOwner*);
++bool marvel_product_port_save_bind_first_title(MarvelProductPortSaveOwner*,const MarvelProductPortSaveFirstTitleOps*);
++bool marvel_product_port_save_owns_first_title(const MarvelProductPortSaveOwner*,const MarvelSourceSaveGame*,const MarvelSourcePlayer*);
+ /* Existing genuine unaccepted local Save after real first source Write,
+  * actual previous Save worker joined, same old physical participant and
+  * persisted exact native record. A root must separately qualify the
+--- a/experiments/marvel/marvel_product_port_save_owner.c
++++ b/experiments/marvel/marvel_product_port_save_owner.c
+@@ -2,6 +2,9 @@
+ #include <windows.h>
+ #include <math.h>
+ #include <string.h>
++#include "marvel_native_initial_player.h"
++#include "marvel_product_stage_save_read_owner.h"
++#include "marvel_product_postboot_registry.h"
+ static bool live(const MarvelProductPortSaveOwner*n){
+  return n&&n->prepared&&!n->failed&&n->source&&n->worker&&n->core&&n->core->prepared&&n->core->globals&&
+   n->worker->system==n->core->saves&&n->worker->players==n->core->globals->data->player_saves&&
+@@ -140,6 +143,46 @@
+  for(unsigned i=0;i<11;i++){int32_t v;if(!marvel_arcade_live_local_value(&n->profiles,(int32_t)i,&v)||v<0||v>255)return false;q->profile[i]=(uint8_t)v;}
+  return true;
+ }
++bool marvel_product_port_save_bind_first_title(MarvelProductPortSaveOwner*n,const MarvelProductPortSaveFirstTitleOps*source)
++{
++ if(!live(n)||n->first_title||n->write_count||!source||!source->ctx||!source->initial||!source->progress||!source->registry||
++    !source->owns_actual_first_title||source->initial->core!=n->core||source->initial->saves!=n->worker->players||
++    source->progress->globals!=n->core->globals||source->progress->late!=n->worker||
++    !source->progress->prepared||source->progress->bound!=4||!source->registry->prepared||
++    !source->registry->app||source->registry->app->globals!=n->core->globals||
++    SDL_ThreadID()!=n->worker->system->main_thread)return false;
++ n->first_title=source;return true;
++}
++bool marvel_product_port_save_owns_first_title(const MarvelProductPortSaveOwner*n,const MarvelSourceSaveGame*s,const MarvelSourcePlayer*p)
++{
++ if(!live(n)||!n->first_title||!s||!p||n->written||n->receipt||n->write_count||n->record_size||
++    n->storage.created||n->storage.opened||n->storage.persisted||n->storage.failed||n->profile_constructed||
++    !n->source->read_actual_empty_progress)return false;
++ MarvelProductLateSaveWorker*w=n->worker;
++ MarvelProductGlobalServices*g=n->core->globals;MarvelSourcePlayerManager*m=&g->data->players;
++ const MarvelProductPortSaveFirstTitleOps*f=n->first_title;
++ uint64_t visit=0;
++ /* Actual independent source first-title press and ContextState proof
++    before acquiring the SaveSystem mutex, not a generic old player. */
++ if(!f->owns_actual_first_title(f->ctx,n,s,p,&visit)||!visit||
++    SDL_ThreadID()!=w->system->main_thread||w->system->player_rows[0]!=s||w->system->player_count!=4||
++    w->write_ops!=&n->ops||w->thread||w->save_thread||w->write_current||
++    SDL_AtomicGet(&w->state)!=4||SDL_AtomicGet(&w->save_state)||w->joined_visits!=1||w->worker_visits!=1||
++    w->save_visits||w->save_joined_visits||w->save_completed||
++    !w->system->source_save_flags_constructed||w->system->source_disabled||w->system->source_master_save_disabled||
++    !marvel_native_initial_player_owns_player((void*)f->initial,m,p)||p->save!=s->id||!p->initial_platform_player||
++    s->owner!=p->id||!s->used||s->save_disabled||s->loaded||!s->ready||s->accepted_eula||
++    s->request_save||s->request_load||s->request_merge||s->request_delete)return false;
++ bool ready=false;
++ /* Separate in-flight first-title actual Main proof, not diagnostic's
++    outside fixed visit proof. The writer itself still validates all
++    actual source fields when reached and performs no write until then. */
++ uint64_t final_visit=0;
++ return marvel_product_late_save_ready(w,&ready)&&ready&&
++    marvel_product_stage_save_read_owns_first_title(f->progress,f->registry,s,visit)&&
++    marvel_port_save_slot_absent(&n->storage)&&
++    f->owns_actual_first_title(f->ctx,n,s,p,&final_visit)&&final_visit==visit;
++}
+ /* Prior actual write receipt survives genuine title cancel/re-entry.
+  * No existing-port restart source field load is admitted here. */
+ bool marvel_product_port_save_owns_repeat_title(const MarvelProductPortSaveOwner*n,const MarvelSourceSaveGame*s)
+--- a/experiments/marvel/marvel_product_stage_save_read_owner.h
++++ b/experiments/marvel/marvel_product_stage_save_read_owner.h
+@@ -36,6 +36,11 @@
+  * under the same SaveSystem mutex. Returns complete counts only on success. */
+ bool marvel_product_stage_save_read_owns_retained_main(const MarvelProductStageSaveReadOwner*,
+     const struct MarvelProductPostbootRegistry*,unsigned*save_count,unsigned*cube_catalog_count);
++/* Exact retained four fresh Progress roots during genuine in-flight
++ * first title source dispatch (root raw press separately authenticated).
++ * Does not use or weaken the outside-visit diagnostic proof. */
++bool marvel_product_stage_save_read_owns_first_title(const MarvelProductStageSaveReadOwner*,
++    const struct MarvelProductPostbootRegistry*,const MarvelSourceSaveGame*,uint64_t);
+ /* Actual source native Save worker under same SaveSystem lock, exact
+  * retained same-four Progress owner, preconsent empty sparse snapshot.
+  * No inferred StageList rows or save mutation. */
+--- a/experiments/marvel/marvel_product_stage_save_read_owner.c
++++ b/experiments/marvel/marvel_product_stage_save_read_owner.c
+@@ -251,11 +251,11 @@
+    s.source.ticket==o->main_ticket&&s.source.actual_source_object==o->main&&s.source.generation==o->generation&&
+    s.source.loading_state==5&&!s.source.loading&&!s.source.worker&&!s.source.worker_alive&&!s.source.just_done&&!s.source.exiting;
+ }
+-bool marvel_product_stage_save_read_owns_retained_main(const MarvelProductStageSaveReadOwner*o,const MarvelProductPostbootRegistry*r,unsigned*out_saves,unsigned*out_cubes)
++static bool fresh_four(const MarvelProductStageSaveReadOwner*o,unsigned*out_saves,unsigned*out_cubes)
+ {
+  if(!out_saves||!out_cubes||out_saves==out_cubes)return false;
+  *out_saves=*out_cubes=0;
+- if(!retained_main(o,r)||!marvel_product_stage_data_runtime_owns_loaded(o->stage)||SDL_LockMutex(o->system->lock))return false;
++ if(!live(o)||!o->prepared||o->bound!=4||!marvel_product_stage_data_runtime_owns_loaded(o->stage)||SDL_LockMutex(o->system->lock))return false;
+  unsigned saves=0,cubes=0;bool ok=true;
+  for(unsigned i=0;i<4&&ok;++i){
+     const MarvelSourceSaveOwner*a=save_row(o,i);
+@@ -278,8 +278,46 @@
+     if(ok){++saves;cubes+=(unsigned)p->cube_count;}
+  }
+  if(SDL_UnlockMutex(o->system->lock))ok=false;
+- if(!ok||saves!=4||cubes!=244||!retained_main(o,r))return false;
++ if(!ok||saves!=4||cubes!=244)return false;
+  *out_saves=saves;*out_cubes=cubes;return true;
++}
++
++bool marvel_product_stage_save_read_owns_retained_main(const MarvelProductStageSaveReadOwner*o,const MarvelProductPostbootRegistry*r,unsigned*out_saves,unsigned*out_cubes)
++{
++ if(!out_saves||!out_cubes||out_saves==out_cubes)return false;
++ *out_saves=*out_cubes=0;
++ unsigned saves=0,cubes=0;
++ if(!retained_main(o,r)||!fresh_four(o,&saves,&cubes)||!retained_main(o,r))return false;
++ *out_saves=saves;*out_cubes=cubes;return true;
++}
++static bool first_title_scope(const MarvelProductStageSaveReadOwner*o,const MarvelProductPostbootRegistry*r,const MarvelSourceSaveGame*s,uint64_t v)
++{
++ const MarvelStage01ProductApplicationOwner*a=r?r->app:NULL;
++ const MarvelNYNativeContextOwner*c=a?a->contexts:NULL;MarvelProductPostbootRegistrySnapshot actual={0};
++ return live(o)&&o->prepared&&o->bound==4&&!o->preparing_now&&!o->allocating_reset&&v&&
++   o->system->loaded&&o->system->joined&&!o->system->loading&&!o->system->load_thread&&
++   o->system->player_count==4&&o->saves->completed==4&&!o->saves->load_started&&s==o->system->player_rows[0]&&
++   o->late&&SDL_AtomicGet(&o->late->state)==4&&!o->late->thread&&o->late->joined_visits==1&&
++   o->late->worker_visits==1&&SDL_ThreadID()==o->system->main_thread&&
++   a&&a->globals==o->globals&&a->boot==o->boot&&a->postboot_bound&&a->handed_off&&!a->failed&&
++   a->in_context_visit&&a->last_context==v&&a->last_dispatch==v&&o->boot->handed_off&&
++   o->boot->source_context_state==r->state&&o->main->globals==o->globals&&o->main->context==o->main_context&&
++   o->main->ticket==o->main_ticket&&o->main->faded&&o->main->last_visit<v&&o->main->flow&&
++   o->main->flow->contexts==c&&o->main->flow->boot_main_handed_off&&o->main->flow->visit==v&&
++   o->main->flow->main_state==MARVEL_MAIN_TITLE&&c&&c->live&&!c->failed&&!c->pending&&!c->loader_worker&&!c->loader_ticket&&
++   c->current.kind==MARVEL_NY_NATIVE_MAIN_MENU&&c->current.actual_context==o->main_context&&
++   r->prepared&&!r->main_retired&&!r->current&&!r->count&&!r->inflight&&
++   r->loader&&r->loader->app==a&&r->loader->state==r->state&&r->loader->source_inflight&&r->loader->last_visit==v&&
++   !r->loader->worker&&!r->loader->thread&&!o->globals->data->story&&!o->globals->data->current_stage&&
++   marvel_product_postboot_registry_read(r,&actual)&&actual.loaded&&actual.kind==MARVEL_NY_NATIVE_MAIN_MENU&&
++   actual.source.handed_off&&actual.source.postboot_bound&&actual.source.context==o->main_context&&actual.source.ticket==o->main_ticket&&
++   actual.source.actual_source_object==o->main&&actual.source.generation==o->generation&&actual.source.loading_state==5&&
++   !actual.source.loading&&!actual.source.worker&&!actual.source.worker_alive&&!actual.source.just_done&&!actual.source.exiting;
++}
++bool marvel_product_stage_save_read_owns_first_title(const MarvelProductStageSaveReadOwner*o,const MarvelProductPostbootRegistry*r,const MarvelSourceSaveGame*s,uint64_t v)
++{
++ unsigned saves=0,cubes=0;
++ return first_title_scope(o,r,s,v)&&fresh_four(o,&saves,&cubes)&&saves==4&&cubes==244&&first_title_scope(o,r,s,v);
+ }
+ 
+ bool marvel_product_stage_save_read_existing(void*u,const MarvelSourceSaveGame*s,const MarvelStageDataObject*d,uint64_t v,MarvelCookedGuid id,bool*out)
