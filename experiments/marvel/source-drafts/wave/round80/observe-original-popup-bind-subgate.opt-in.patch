@@ -1,0 +1,65 @@
+--- a/experiments/marvel/marvel_product_boot_overlay_runtime.c
++++ b/experiments/marvel/marvel_product_boot_overlay_runtime.c
+@@ -3,17 +3,23 @@
+ #include "marvel_product_eula_popup_native.h"
+ #include <math.h>
+ #include <SDL_atomic.h>
+-SDL_atomic_t marvel_boot_loading_overlay_diagnostic;
++SDL_atomic_t marvel_boot_loading_overlay_diagnostic,marvel_popup_bind_diagnostic;
+ static bool fail(MarvelProductBootOverlayRuntime*r){if(r)r->failed=true;return false;}
+-static bool live(const MarvelProductBootOverlayRuntime*r){
+- return r&&r->prepared&&!r->failed&&r->overlays&&r->globals&&r->overlays==r->globals->overlays&&r->globals->globals==r->overlays->globals&&
+- r->ops&&r->manager&&r->manager->prepared&&!r->manager->failed&&
+- marvel_product_boot_overlays_context_owns(r->overlays,r->overlays->manager)&&
+- marvel_product_boot_overlays_dlc_owns(r->overlays,r->overlays->rows[MARVEL_BOOT_OVERLAY_DLC].context)&&
+- r->popup->context==r->overlays->rows[MARVEL_BOOT_OVERLAY_POPUP].context&&r->dlc->context==r->overlays->rows[MARVEL_BOOT_OVERLAY_DLC].context&&
+- marvel_product_menu_context_owns(r->popup,true)&&marvel_product_menu_context_owns(r->dlc,true)&&
+- r->save->tree==&r->overlays->rows[MARVEL_BOOT_OVERLAY_SAVE].tree&&r->save->ready;
++static bool bind_phase(bool diagnostic,unsigned phase)
++{if(diagnostic)SDL_AtomicSet(&marvel_popup_bind_diagnostic,(int)phase);return true;}
++/* Exact existing live predicates/order. Only actual source native Popup
++ * storage binding records the first failed runtime owner subgate. */
++static bool live_check(const MarvelProductBootOverlayRuntime*r,bool diagnostic){
++ return bind_phase(diagnostic,10)&&r&&r->prepared&&!r->failed&&r->overlays&&r->globals&&r->overlays==r->globals->overlays&&r->globals->globals==r->overlays->globals&&
++ bind_phase(diagnostic,11)&&r->ops&&r->manager&&r->manager->prepared&&!r->manager->failed&&
++ bind_phase(diagnostic,12)&&marvel_product_boot_overlays_context_owns(r->overlays,r->overlays->manager)&&
++ bind_phase(diagnostic,13)&&marvel_product_boot_overlays_dlc_owns(r->overlays,r->overlays->rows[MARVEL_BOOT_OVERLAY_DLC].context)&&
++ bind_phase(diagnostic,14)&&r->popup->context==r->overlays->rows[MARVEL_BOOT_OVERLAY_POPUP].context&&r->dlc->context==r->overlays->rows[MARVEL_BOOT_OVERLAY_DLC].context&&
++ bind_phase(diagnostic,15)&&marvel_product_menu_context_owns(r->popup,true)&&
++ bind_phase(diagnostic,16)&&marvel_product_menu_context_owns(r->dlc,true)&&
++ bind_phase(diagnostic,17)&&r->save->tree==&r->overlays->rows[MARVEL_BOOT_OVERLAY_SAVE].tree&&r->save->ready;
+ }
++static bool live(const MarvelProductBootOverlayRuntime*r){return live_check(r,false);}
+ bool marvel_product_boot_overlay_runtime_prepare(MarvelProductBootOverlayRuntime*r,const MarvelProductBootOverlayRuntimeOps*o,MarvelProductBootOverlays*b,MarvelBootContextManager*m,MarvelProductMenuContext*p,MarvelProductMenuContext*d,MarvelProductMenuPresenterOwner*s,MarvelProductGlobalProvider*g,MarvelProductInitialSaveOwner*sv,MarvelProductLocalNetwork*n){
+  if(!r||r->prepared||!o||!b||!m||!p||!d||!s||!g||g->overlays!=b||!sv||sv->globals!=g->globals||!n||!o->owns_actual_context_tick||!o->owns_actual_ui_render||!o->read_actual_game_active||!o->read_actual_freeze||!o->read_actual_local_host||!o->read_actual_save_saving||!o->tick_idle_dlc_menu||!o->owns_empty_popup_queue||!o->owns_empty_loading_animator||!o->write_actual_loading_visible||!o->reset_actual_ping_slow_count)return false;
+  *r=(MarvelProductBootOverlayRuntime){.ops=o,.overlays=b,.manager=m,.popup=p,.dlc=d,.save=s,.globals=g,.saves=sv,.network=n,.prepared=true};return true;
+@@ -65,18 +71,21 @@
+  if(!r->ops->write_actual_loading_visible(r->ops->ctx,r->overlays,visible))return fail(r);
+  r->overlays->loading_visible=visible;return true;
+ }
+-static bool popup_root(MarvelProductBootOverlayRuntime*r,MarvelProductNativeOverlayBoot*n,MarvelProductEulaPopupNative*p)
++static bool popup_root_check(MarvelProductBootOverlayRuntime*r,MarvelProductNativeOverlayBoot*n,MarvelProductEulaPopupNative*p,bool diagnostic)
+ {
+- return live(r)&&n&&n->prepared&&!n->failed&&n->render&&n->process&&n->globals&&n->source&&
+-    n->globals==r->globals->globals&&n->overlays==r->overlays&&n->process->boot&& &n->process->boot->manager==r->manager&&
+-    r->popup==&n->row[MARVEL_BOOT_OVERLAY_POPUP].menu&&r->dlc==&n->row[MARVEL_BOOT_OVERLAY_DLC].menu&&
+-    n->source->owns_actual_application(n->source->ctx,n->globals->generation)&&
+-    p&&p->prepared&&!p->failed&&p->root==n&&p->request&&p->request->prepared&&p->request->menu==r->popup;
++ return live_check(r,diagnostic)&&bind_phase(diagnostic,20)&&n&&n->prepared&&!n->failed&&n->render&&n->process&&n->globals&&n->source&&
++    bind_phase(diagnostic,21)&&n->globals==r->globals->globals&&n->overlays==r->overlays&&n->process->boot&& &n->process->boot->manager==r->manager&&
++    bind_phase(diagnostic,22)&&r->popup==&n->row[MARVEL_BOOT_OVERLAY_POPUP].menu&&r->dlc==&n->row[MARVEL_BOOT_OVERLAY_DLC].menu&&
++    bind_phase(diagnostic,23)&&n->source->owns_actual_application(n->source->ctx,n->globals->generation)&&
++    bind_phase(diagnostic,24)&&p&&p->prepared&&!p->failed&&p->root==n&&p->request&&p->request->prepared&&p->request->menu==r->popup;
+ }
++static bool popup_root(MarvelProductBootOverlayRuntime*r,MarvelProductNativeOverlayBoot*n,MarvelProductEulaPopupNative*p)
++{return popup_root_check(r,n,p,false);}
+ bool marvel_product_boot_overlay_bind_popup_native(MarvelProductBootOverlayRuntime*r,MarvelProductNativeOverlayBoot*n,MarvelProductEulaPopupNative*p)
+ {
+- if(!popup_root(r,n,p)||r->actual_popup_native_root||r->actual_eula_popup||n->popup_queue_count||p->request->queued)return false;
+- r->actual_popup_native_root=n;r->actual_eula_popup=p;return true;
++ SDL_AtomicSet(&marvel_popup_bind_diagnostic,1);
++ if(!popup_root_check(r,n,p,true)||!bind_phase(true,30)||r->actual_popup_native_root||r->actual_eula_popup||n->popup_queue_count||p->request->queued)return false;
++ r->actual_popup_native_root=n;r->actual_eula_popup=p;SDL_AtomicSet(&marvel_popup_bind_diagnostic,100);return true;
+ }
+ static bool draw_popup(MarvelProductBootOverlayRuntime*r,uint64_t context)
+ {
