@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Restore documented R29 native stage after exact pinned base recipe; stop at any conflict.
+set -euo pipefail
+[[ $# == 1 ]] || { echo 'usage: restore_r29_native_exact.sh <private copied base root>' >&2; exit 2; }
+r=$(realpath "$1"); s="$r/egr-stage"; p="$r/experiments/marvel"; log="$r/r29-exact-patch.log"
+apply(){ local where=$1 name=$2 f="$p/$2.opt-in.patch"; test -f "$f"; printf '\nCHECK %s\n' "$name" | tee -a "$log"; if patch --batch --fuzz=0 --forward --dry-run -p1 -d "$where" < "$f" >> "$log" 2>&1; then patch --batch --fuzz=0 --forward -p1 -d "$where" < "$f" >> "$log"; echo APPLIED |tee -a "$log"; elif patch --batch --fuzz=0 -R --dry-run -p1 -d "$where" < "$f" >> "$log" 2>&1; then echo EXACT_ALREADY_PRESENT |tee -a "$log"; else echo 'SOURCE CONFLICT: exact review required' |tee -a "$log"; return 1; fi; }
+for k in camera-native-original-shell original-camera-controller-authority.rebased original-cinematic-class-shell.rebased animator-v4-source-sound-id-qualification level01-original-animated-priority level01-native-basic-class-draw-access level01-actual-source-camera-viewport level01-original-basic-shadow-floor stage01-original-gameobject-invalidation level01-original-basic-source-invalidation marvel-fallen-hero-native-kind original-particle-start-emitter-parent original-pooled-particle-instance-lifecycle stage01-original-product-shell-loader stage01-retained-original-product-mount stage01-original-product-logical-viewport stage01-original-camera-repeat-reset; do apply "$s" "$k"; done
+for k in original-pcm-xbox-mixer original-layered-pcm-xbox-group original-video-unit-pcm-clock original-source-dsp-release-ramp original-native-controller-sample original-raw-pad-independent-neutral-gate source-native-save-slot-readonly original-native-settings-readonly; do apply "$r" "$k"; done
+# Remaining exact R29 documented split/merged header hunks require controlled review.
+printf 'R29 first native and platform exact chains complete; inspect documented viewport and experiment suffix hunks next.\n'
