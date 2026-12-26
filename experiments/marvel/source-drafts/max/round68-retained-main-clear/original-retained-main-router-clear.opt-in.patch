@@ -1,0 +1,63 @@
+--- a/experiments/marvel/marvel_product_native_boot_router.c
++++ b/experiments/marvel/marvel_product_native_boot_router.c
+@@ -1,4 +1,6 @@
+ #include "marvel_product_native_boot_router.h"
++#include "marvel_product_postboot_root_binding.h"
++#include "marvel_retained_main_clear_guard.h"
+ #include <math.h>
+ #include <string.h>
+ static bool root(const MarvelProductNativeBootRouter*r)
+@@ -146,7 +148,52 @@
+ static bool tex_retire(void*u,uint64_t id){MarvelProductNativeBootRouter*r=u;return live(r)&&marvel_product_boot_renderer_owns_texture_retired(&r->render->renderer,id);}
+ static bool logo_geom(void*u,uint64_t id,MarvelStage01NativeLogoGeometry*g){MarvelProductNativeBootRouter*r=u;return live(r)&&marvel_product_boot_renderer_logo_geometry(&r->render->renderer,id,g);}
+ static bool video_geom(void*u,uint64_t id,float*w,float*h){MarvelProductNativeBootRouter*r=u;return live(r)&&marvel_product_boot_renderer_video_geometry(&r->render->renderer,id,w,h);}
+-static bool clear(void*u,uint64_t id,const uint8_t rgba[4]){MarvelProductNativeBootRouter*r=u;return live(r)&&marvel_product_boot_renderer_clear(&r->render->renderer,id,rgba);}
++/* Original retained MainMenu.Context.Render still executes its inherited
++ * Context.ClearColor after source App handoff. Keep all other bootstrap
++ * router operations strictly !handed_off; authorize only this current
++ * retained Main source clear and the existing actual renderer target. */
++static bool retained_main_clear(MarvelProductNativeBootRouter*r,uint64_t id,const uint8_t rgba[4]){
++ if(!root(r)||!r->app->boot_prepared||!r->app->postboot_bound||!r->app->handed_off||!r->app->main_only||
++    r->app->in_context_visit||!r->app->boot->prepared||!r->app->boot->handed_off||!r->main||!r->outer||
++    !r->outer->prepared||r->outer->app!=r->app||r->outer->render!=r->render||r->outer->fixed_live||
++    !marvel_product_native_outer_owns_frame(r->outer,r->outer->outer,r->outer->elapsed)||
++    !r->render->prepared||r->render->failed||r->render->globals!=r->app->globals||r->render->boot!=r->app->boot)return false;
++ MarvelStage01NativeBootRuntime*b=r->app->boot;MarvelProductBootRenderer*v=&r->render->renderer;
++ const MarvelProductPostbootRootBinding*q=r->app->source->postboot_ctx;
++ const MarvelProductPostbootRegistry*p=v->postboot_registry;
++ const MarvelProductMainBootOwner*m=r->main;const MarvelStage01NativeBootRegistry*registry=&b->registry;
++ const MarvelStage01NativeBootContextInfo*c=registry->current;
++ MarvelProductPostbootRegistrySnapshot x={0};
++ if(!q||!q->bound||q->failed||!q->main_only||q->app!=r->app||q->main!=m||p!=&q->registry||
++    !p->main_only||p->app!=r->app||p->state!=b->source_context_state||p->loader!=&q->loader||
++    p->count||p->current||p->main_retired||p->inflight||q->loader.source_inflight||
++    q->loader.worker||q->loader.thread||q->loader.ticket||
++    !r->app->contexts||!r->app->contexts->live||!r->app->contexts->main_only||
++    r->app->contexts->pending||r->app->contexts->loader_worker||r->app->contexts->current.kind!=MARVEL_NY_NATIVE_MAIN_MENU||
++    r->app->contexts->current.actual_context!=id||
++    b->manager.current!=id||b->manager.current_kind!=MARVEL_BOOT_MAIN||b->manager.worker||b->manager.request_pending||
++    m->registry!=registry||!m->faded||m->context!=id||!m->ticket||
++    !m->flow||m->flow!=r->app->source->actual_main_flow||!m->flow->boot_main_handed_off||m->flow->boot_main_owner!=m||
++    !c||c!=registry->records+MARVEL_BOOT_MAIN||c->id!=id||c->ticket!=m->ticket||
++    c->actual_source_object!=m||!c->registered||!c->loaded||c->retired||c->base_uninit||
++    !marvel_product_main_boot_ready((void*)m,id,m)||
++    !r->render->composition.planned||!r->render->composition.current||r->render->composition.context!=id||
++    !marvel_product_boot_renderer_read_postboot(v,&x)||x.kind!=MARVEL_NY_NATIVE_MAIN_MENU||
++    x.source.kind!=MARVEL_BOOT_MAIN||x.source.postboot_kind!=MARVEL_NY_NATIVE_MAIN_MENU||
++    x.source.actual_source_object!=m||x.source.ticket!=m->ticket||x.source.generation!=r->app->generation||
++    !marvel_retained_main_clear_guard(id,x.source.context,x.source.ticket,x.source.handed_off,x.source.postboot_bound,
++      x.loaded,x.source.worker!=0,x.source.worker_alive,x.source.just_done,x.source.loading_state,x.source.loading,x.source.exiting,rgba)||
++    !marvel_product_boot_renderer_owns_current_draw(v,id))return false;
++ /* Original Context.Render calls actual Renderer clear, no substitute
++  * frame or special renderer. This verifies native same current target,
++  * source clear not previously reached this frame, records cleared id. */
++ return marvel_product_boot_renderer_clear(v,id,rgba);
++}
++static bool clear(void*u,uint64_t id,const uint8_t rgba[4]){
++ MarvelProductNativeBootRouter*r=u;
++ if(live(r))return marvel_product_boot_renderer_clear(&r->render->renderer,id,rgba);
++ return retained_main_clear(r,id,rgba);
++}
+ static bool completed(void*u,uint64_t*out){MarvelProductNativeBootRouter*r=u;return live(r)&&marvel_product_boot_renderer_read_completed_frame(&r->render->renderer,out);}
+ static bool logo_retired(void*u,const MarvelStage01NativeLogoContent*c,uint64_t v){MarvelProductNativeBootRouter*r=u;return live(r)&&marvel_product_boot_renderer_owns_logo_retired(&r->render->renderer,c,v);}
+ static bool retired(void*u,MarvelSourceBootKind kind,uint64_t id,const void*body)
