@@ -1,0 +1,435 @@
+--- a/experiments/marvel/marvel_stage01_product_camera_targets.h
++++ b/experiments/marvel/marvel_stage01_product_camera_targets.h
+@@ -3,6 +3,7 @@
+ #include "marvel_stage01_class_camera_targets.h"
+ #include "marvel_stage01_source_players.h"
+ #include "marvel_stage01_product_camera_owner.h"
++#include "marvel_original_camera_target_list_lifetime.h"
+ /* Actual original product Camera.Targets list. Separate from CLASS_PROOF:
+  * genuine actual RoomOwner/Scene2d.Active and normal selected PlayerManager
+  * must exist; no class-only manager/diagnostic promotion. */
+@@ -22,21 +23,32 @@
+     const MarvelStage01ProductCameraTargetSource *source;
+     CameraObject *camera;
+     MarvelSceneIdentity camera_id;
+-    uint64_t room_generation,reset_generation,cleared_for_generation,reset_clear_visits;
++    uint64_t room_generation,camera_incarnation;
++    const MarvelStage01TypedActor *constructor_source;
++    const LvlObject *constructor_row;
++    MarvelOriginalCameraTargetListLifetime list;
+     MarvelClassCameraTarget *rows;
+     size_t capacity,count,add_visits,force_update_visits,last_cleared_targets;
+-    bool prepared,failed;
++    bool member_bound,prepared,failed;
+ } MarvelStage01ProductCameraTargets;
+ /* Adapter for exact Mission genuine initial native product camera
+  * receipt; does not grant later dynamic Camera state authority. */
+ bool marvel_stage01_product_camera_target_initial_state(void*,const MarvelStage01RoomOwner*,const CameraObject*,MarvelClassCameraState*);
++/* Actual #12857 before GameObject2d base ctor and native shell append. */
++bool marvel_stage01_product_camera_targets_construct(MarvelStage01ProductCameraTargets*,MarvelStage01RoomOwner*,
++    MarvelStage01SourceRegistry*,MarvelStage01ProductCommonOwner*,MarvelSourcePlayerManager*,
++    const MarvelStage01ProductCameraTargetSource*,const MarvelStage01ActorJoin*,const MarvelStage01TypedActor*,
++    const LvlObject*,CameraObject*,MarvelClassCameraTarget*,size_t);
++bool marvel_stage01_product_camera_targets_bind_member(MarvelStage01ProductCameraTargets*,const MarvelStage01ProductCameraOwner*);
++/* First Reset completed: qualify the SAME constructed list, never allocate a replacement. */
+ bool marvel_stage01_product_camera_targets_prepare(MarvelStage01ProductCameraTargets*,MarvelStage01RoomOwner*,
+     MarvelStage01SourceRegistry*,MarvelStage01ProductCommonOwner*,MarvelSourcePlayerManager*,
+     const MarvelStage01ProductCameraTargetSource*,MarvelClassCameraTarget*,size_t);
+-/* Actual original target List.Clear at reached repeated source Base
+- * Reset; old target may already have been genuinely unspawned/removed
+- * from native membership, but its persistent source allocation is live.
+- * Rebind only AFTER completed actual new native Camera/queue Reset. */
++bool marvel_stage01_product_camera_targets_clear_for_deactivate(MarvelStage01ProductCameraTargets*,const MarvelStage01RoomOwner*,CameraObject*);
++/* Actual original target List.Clear at every reached source Base Reset.
++ * On repeat, an old target may already have been genuinely removed from
++ * native membership, but its persistent source allocation is live.
++ * Rebind only AFTER completed actual native Camera/queue Reset. */
+ bool marvel_stage01_product_camera_targets_clear_for_reset(MarvelStage01ProductCameraTargets*,const MarvelStage01RoomOwner*,CameraObject*,uint64_t prior_gen);
+ bool marvel_stage01_product_camera_targets_rebind_after_reset(MarvelStage01ProductCameraTargets*,const MarvelStage01RoomOwner*,CameraObject*,uint64_t prior_gen);
+ /* Product source Hero.Reset hook (actual source PlayerInfo may be absent
+--- a/experiments/marvel/marvel_stage01_product_camera_targets.c
++++ b/experiments/marvel/marvel_stage01_product_camera_targets.c
+@@ -6,8 +6,8 @@
+ static bool current(const MarvelStage01ProductCameraTargets*t,MarvelClassCameraState*out)
+ {
+     const MarvelStage01RoomOwner*r=t?t->room:NULL;
+-    SceneObject*camera=NULL;const MarvelStage01SourceRegistryRow*row=NULL;MarvelCommonContext c;
+-    if(!t||!t->prepared||t->failed||!r||r->failed||!r->selection_observed||!r->selection.original_story_handoff||
++    SceneObject*camera=NULL;const MarvelStage01SourceRegistryRow*row=NULL;MarvelCommonContext c;uint64_t life=0;
++    if(!t||!t->prepared||t->failed||!t->member_bound||t->list.reset_clear_pending||!r||r->failed||!r->selection_observed||!r->selection.original_story_handoff||
+        !r->scene_id||r->phase<MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||r->phase>MARVEL_STAGE01_ROOM_PUBLISHED||
+        !r->scene||!r->scene->camera||!t->registry||t->registry->class_proof||t->registry->room!=r||
+        !t->common||t->common->class_only||t->common->room!=r||
+@@ -16,13 +16,16 @@
+        !t->players||t->players->class_empty_only||t->players->failed||!t->players->count||!t->source||!t->source->owns_players||
+        !t->source->owns_players(t->source->ctx,r,t->players)||!t->source->read_camera||
+        r->camera!=t->camera||r->camera_id!=t->camera_id||!t->camera||!t->camera_id||
++       !marvel_original_camera_target_list_same(&t->list,t,t->camera,r->room_generation)||
++       t->list.reset_binds!=t->camera->productResetCount||
+        !marvel_scene_identity_resolve(&r->identities,t->camera_id,&camera)||camera!=&t->camera->obj||
++       !sceneNativeMembershipRead(r->scene->nativeMembership,r->scene,camera,&life)||life!=t->camera_incarnation||
+        !marvel_stage01_source_registry_find_body(t->registry,camera,&row)||!row||row->member_id!=t->camera_id||
+-       row->external||row->pooled||row->pending||!row->source||row->source->type!=MARVEL_COOKED_STAGE_BEATEMUP_CAMERA||
++       row->external||row->pooled||row->pending||!t->constructor_source||row->source!=t->constructor_source||row->native_row!=t->constructor_row||row->source->type!=MARVEL_COOKED_STAGE_BEATEMUP_CAMERA||
+        !cameraObjectProductResetReady(t->camera,r->scene)||!camera->initialized||camera->disposed||
+        !finite3(camera->pos)||camera->pos.x!=r->scene->camera->x||camera->pos.y!=r->scene->camera->y||
+        !out||!t->source->read_camera(t->source->ctx,r,t->camera,out)||!out->actual_reset_generation||
+-       out->actual_reset_generation!=t->reset_generation||!finite3(out->forced_spawn_position)||
++       out->actual_reset_generation!=t->list.reset_generation||!finite3(out->forced_spawn_position)||
+        !isfinite(out->width)||!isfinite(out->height)||!isfinite(out->zoom)||out->width<=0||out->height<=0||out->zoom<=0||
+        out->movement_taken_over!=r->scene->camera->takenOver)return false;
+     return true;
+@@ -45,29 +48,62 @@
+        .disable_auto_force_reset=state.disable_auto_force_reset,.movement_taken_over=state.movement_taken_over,.actual_reset_generation=state.reset_generation};
+     return true;
+ }
+-bool marvel_stage01_product_camera_targets_prepare(MarvelStage01ProductCameraTargets*t,MarvelStage01RoomOwner*r,
++static bool rows_empty(const MarvelStage01ProductCameraTargets*t)
++{
++    if(!t||!t->rows||!t->capacity||t->count)return false;
++    for(size_t i=0;i<t->capacity;i++)if(t->rows[i].body||t->rows[i].member||t->rows[i].allocation||t->rows[i].incarnation)return false;
++    return true;
++}
++bool marvel_stage01_product_camera_targets_construct(MarvelStage01ProductCameraTargets*t,MarvelStage01RoomOwner*r,
+     MarvelStage01SourceRegistry*registry,MarvelStage01ProductCommonOwner*c,MarvelSourcePlayerManager*p,
+-    const MarvelStage01ProductCameraTargetSource*source,MarvelClassCameraTarget*rows,size_t cap)
+-{
+-    MarvelClassCameraState state;
+-    if(!t||t->prepared||!r||!registry||!c||!p||!source||!source->ctx||!source->read_camera||!rows||!cap||
+-       cap>SIZE_MAX/sizeof *rows||!r->camera||!r->camera_id||!source->read_camera(source->ctx,r,r->camera,&state)||
+-       !state.actual_reset_generation)return false;
++    const MarvelStage01ProductCameraTargetSource*source,const MarvelStage01ActorJoin*j,const MarvelStage01TypedActor*a,
++    const LvlObject*row,CameraObject*camera,MarvelClassCameraTarget*rows,size_t cap)
++{
++    if(!t||t->room||t->rows||t->camera||t->list.constructor_visits||t->prepared||t->member_bound||t->failed||
++       !r||r->failed||r->phase!=MARVEL_STAGE01_ROOM_STAGED||!r->resources_prepared||
++       !r->selection_observed||!r->selection.original_story_handoff||!r->room_generation||!r->scene_id||!r->scene||
++       r->camera||r->camera_id||!r->plan||!r->plan->catalog||!r->plan->admission||!r->plan->admission->admitted||
++       !registry||registry->class_proof||registry->room!=r||!c||c->class_only||c->room!=r||
++       !p||p->class_empty_only||p->failed||!p->count||!source||!source->ctx||!source->owns_players||!source->read_camera||
++       !j||j->source_ordinal!=r->plan->camera_source||j->emitted_index!=r->receipt_count||
++       j->emitted_index>=r->plan->join_count||j!=r->plan->joins+j->emitted_index||
++       a!=r->plan->catalog->objects+j->source_ordinal||a->type!=MARVEL_COOKED_STAGE_BEATEMUP_CAMERA||
++       !row||row->kind!=LVL_OBJ_CAMERA||!camera||camera->obj.vt||camera->obj.initialized||camera->productResetCount||
++       !rows||!cap||cap>SIZE_MAX/sizeof *rows)return false;
++    const LvlHeader*h=r->plan->admission->admitted;
++    if(row!=(const LvlObject*)((const uint8_t*)h+h->objectsOffset)+j->emitted_index)return false;
+     for(size_t i=0;i<cap;i++)if(rows[i].body||rows[i].member||rows[i].allocation||rows[i].incarnation)return false;
+-    *t=(MarvelStage01ProductCameraTargets){.room=r,.registry=registry,.common=c,.players=p,.source=source,.camera=r->camera,
+-       .camera_id=r->camera_id,.room_generation=r->room_generation,.reset_generation=state.actual_reset_generation,.rows=rows,.capacity=cap,.prepared=true};
+-    return current(t,&state)||fail(t);
+-}
+-bool marvel_stage01_product_camera_targets_clear_for_reset(MarvelStage01ProductCameraTargets*t,const MarvelStage01RoomOwner*r,CameraObject*a,uint64_t prior)
+-{
+- MarvelCommonContext context;const MarvelStage01SourceRegistryRow*row=NULL;SceneObject*camera=NULL;
+- if(!t||!t->prepared||t->failed||!r||r!=t->room||r->failed||a!=t->camera||r->camera!=a||
+-    r->camera_id!=t->camera_id||r->room_generation!=t->room_generation||!prior||prior!=t->reset_generation||
+-    t->cleared_for_generation||t->reset_clear_visits==UINT64_MAX||!a->productResetRunning||
++    MarvelOriginalCameraTargetListLifetime lifetime=t->list;
++    if(!marvel_original_camera_target_list_ctor(&lifetime,t,camera,r->room_generation))return fail(t);
++    *t=(MarvelStage01ProductCameraTargets){.room=r,.registry=registry,.common=c,.players=p,.source=source,.camera=camera,
++       .room_generation=r->room_generation,.constructor_source=a,.constructor_row=row,.rows=rows,.capacity=cap,.list=lifetime};
++    return true;
++}
++bool marvel_stage01_product_camera_targets_bind_member(MarvelStage01ProductCameraTargets*t,const MarvelStage01ProductCameraOwner*o)
++{
++    SceneObject*body=NULL;uint64_t life=0;
++    if(!t||t->failed||t->member_bound||t->prepared||!o||!o->prepared||o->failed||o->initialized||
++       !o->room||!o->room->scene||!o->camera||o->room!=t->room||o->registry!=t->registry||o->source!=t->constructor_source||o->row!=t->constructor_row||
++       o->camera!=t->camera||!o->member||o->camera->obj.initialized||
++       !marvel_original_camera_target_list_same(&t->list,t,t->camera,t->room_generation)||!rows_empty(t)||
++       !marvel_scene_identity_resolve(&o->room->identities,o->member,&body)||body!=&t->camera->obj||
++       !sceneNativeMembershipRead(o->room->scene->nativeMembership,o->room->scene,body,&life)||!life)return fail(t);
++    t->camera_id=o->member;t->camera_incarnation=life;t->member_bound=true;return true;
++}
++static bool clear_members(MarvelStage01ProductCameraTargets*t,const MarvelStage01RoomOwner*r,CameraObject*a,uint64_t prior,bool deactivate)
++{
++ MarvelCommonContext context;const MarvelStage01SourceRegistryRow*row=NULL;SceneObject*camera=NULL;uint64_t life=0;
++ if(!t||t->failed||!t->member_bound||!r||!r->scene||!a||r!=t->room||r->failed||a!=t->camera||r->camera!=a||
++    r->camera_id!=t->camera_id||r->room_generation!=t->room_generation||
++    r->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||!a->productResetRunning||
++    !marvel_original_camera_target_list_can_clear(&t->list,t,a,r->room_generation,prior,a->productResetCount)||
++    t->prepared!=(a->productResetCount>0)||(!a->productResetCount&&!rows_empty(t))||
+     !marvel_stage01_product_common_read_context(t->common,&context)||context.active_scene!=r->scene||
+     context.room_generation!=r->room_generation||!marvel_scene_identity_resolve(&r->identities,t->camera_id,&camera)||camera!=&a->obj||
++    !sceneNativeMembershipRead(r->scene->nativeMembership,r->scene,camera,&life)||life!=t->camera_incarnation||
+     !marvel_stage01_source_registry_find_body(t->registry,camera,&row)||!row||row->member_id!=t->camera_id||
+-    !t->source->owns_players(t->source->ctx,r,t->players)||t->count>t->capacity)return fail(t);
++    row->source!=t->constructor_source||row->native_row!=t->constructor_row||row->pending||row->external||row->pooled||
++    !t->source->owns_players(t->source->ctx,r,t->players)||t->count>t->capacity|| (deactivate&&a->obj.active))return fail(t);
+  for(size_t i=0;i<t->count;i++){
+     const MarvelClassCameraTarget*v=t->rows+i;MarvelStage01DetachedBody*b=v->body,*actual=NULL;
+     if(!b||!v->member||!v->incarnation||v->allocation!=b->allocation_generation||
+@@ -87,19 +123,37 @@
+            marvel_scene_identity_resolve(&r->identities,v->member,&member))return fail(t);
+     }
+  }
++ if(!marvel_original_camera_target_list_clear(&t->list,t,a,r->room_generation,prior,a->productResetCount,deactivate))return fail(t);
+  t->last_cleared_targets=t->count;memset(t->rows,0,t->count*sizeof*t->rows);t->count=0;
+- t->cleared_for_generation=prior;++t->reset_clear_visits;return true;
++ return rows_empty(t)||fail(t);
++}
++bool marvel_stage01_product_camera_targets_clear_for_reset(MarvelStage01ProductCameraTargets*t,const MarvelStage01RoomOwner*r,CameraObject*a,uint64_t prior)
++{return clear_members(t,r,a,prior,false);}
++bool marvel_stage01_product_camera_targets_clear_for_deactivate(MarvelStage01ProductCameraTargets*t,const MarvelStage01RoomOwner*r,CameraObject*a)
++{return t&&clear_members(t,r,a,t->list.reset_generation,true);}
++static bool bind_after_reset(MarvelStage01ProductCameraTargets*t,const MarvelStage01RoomOwner*r,CameraObject*a,uint64_t prior)
++{
++ MarvelClassCameraState state;SceneObject*object=NULL;uint64_t life=0;
++ if(!t||t->failed||!t->member_bound||!r||!r->scene||!a||r!=t->room||a!=t->camera||t->prepared!=(prior!=0)||
++    !rows_empty(t)||!cameraObjectProductResetReady(a,r->scene)||
++    !marvel_scene_identity_resolve(&r->identities,t->camera_id,&object)||object!=&a->obj||
++    !sceneNativeMembershipRead(r->scene->nativeMembership,r->scene,object,&life)||life!=t->camera_incarnation||
++    !t->source->read_camera(t->source->ctx,r,a,&state)||
++    !marvel_original_camera_target_list_bind(&t->list,t,a,r->room_generation,prior,state.actual_reset_generation,a->productResetCount))return fail(t);
++ t->prepared=true;
++ return current(t,&state)||fail(t);
++}
++bool marvel_stage01_product_camera_targets_prepare(MarvelStage01ProductCameraTargets*t,MarvelStage01RoomOwner*r,
++    MarvelStage01SourceRegistry*registry,MarvelStage01ProductCommonOwner*c,MarvelSourcePlayerManager*p,
++    const MarvelStage01ProductCameraTargetSource*source,MarvelClassCameraTarget*rows,size_t cap)
++{
++    if(!t||t->prepared||t->failed||r!=t->room||registry!=t->registry||c!=t->common||p!=t->players||
++       source!=t->source||rows!=t->rows||cap!=t->capacity||!r||r->camera!=t->camera||
++       !r->camera||r->camera->productResetCount!=1)return fail(t);
++    return bind_after_reset(t,r,r->camera,0);
+ }
+ bool marvel_stage01_product_camera_targets_rebind_after_reset(MarvelStage01ProductCameraTargets*t,const MarvelStage01RoomOwner*r,CameraObject*a,uint64_t prior)
+-{
+- MarvelClassCameraState state;
+- if(!t||!t->prepared||t->failed||r!=t->room||a!=t->camera||!prior||t->cleared_for_generation!=prior||
+-    t->reset_generation!=prior||t->count||!cameraObjectProductResetReady(a,r->scene)||
+-    !t->source->read_camera(t->source->ctx,r,a,&state)||state.actual_reset_generation<=prior)return fail(t);
+- for(size_t i=0;i<t->capacity;i++)if(t->rows[i].body||t->rows[i].member||t->rows[i].allocation||t->rows[i].incarnation)return fail(t);
+- t->reset_generation=state.actual_reset_generation;t->cleared_for_generation=0;
+- return current(t,&state)||fail(t);
+-}
++{return prior&&bind_after_reset(t,r,a,prior);}
+ static bool force_update(MarvelStage01ProductCameraTargets*t,MarvelClassCameraState*state)
+ {
+     if(t->force_update_visits==SIZE_MAX)return false;
+--- a/experiments/marvel/marvel_stage01_product_camera_runtime.h
++++ b/experiments/marvel/marvel_stage01_product_camera_runtime.h
+@@ -45,6 +45,11 @@
+ bool marvel_stage01_product_camera_runtime_prepare(MarvelStage01ProductCameraRuntime*,MarvelStage01RoomOwner*,
+     MarvelStage01SourceRegistry*,MarvelStage01ProductCommonOwner*,MarvelStage01EagerSession*,MarvelStage01ProductCinematicOwner*,
+     MarvelSourcePlayerManager*,const MarvelStage01ProductCameraBaseSource*,const MarvelStage01ProductCameraRuntimeHooks*,uint64_t*);
++/* Actual source Camera ctor before base/native append, not admission. */
++bool marvel_stage01_product_camera_runtime_construct_targets(MarvelStage01ProductCameraRuntime*,MarvelStage01RoomOwner*,
++    const MarvelStage01ActorJoin*,const MarvelStage01TypedActor*,const LvlObject*,CameraObject*,MarvelClassCameraTarget*,size_t);
++/* R61 actual virtual Active(false) distinct List.Clear callback. */
++bool marvel_stage01_product_camera_runtime_clear_deactivated_targets(void*,const MarvelStage01RoomOwner*,CameraObject*);
+ /* Actual source table candidate and native shell dispatch. */
+ bool marvel_stage01_product_camera_runtime_construct(MarvelStage01ProductCameraRuntime*,MarvelStage01RoomOwner*,
+     const MarvelStage01ActorJoin*,const MarvelStage01TypedActor*,const LvlObject*,SceneObject**,bool*handled);
+--- a/experiments/marvel/marvel_stage01_product_camera_runtime.c
++++ b/experiments/marvel/marvel_stage01_product_camera_runtime.c
+@@ -1,5 +1,7 @@
+ #include "marvel_stage01_product_camera_runtime.h"
+ #include <math.h>
++#include <stddef.h>
++_Static_assert(offsetof(CameraObject,obj)==0,"source camera physical shell identity");
+ /* Max R22 exact single original camera link implementation. */
+ extern bool marvel_stage01_cinematic_link_camera_message(MarvelStage01CinematicBus*,CameraObject*,int32_t);
+ static bool fail(MarvelStage01ProductCameraRuntime*o){if(o)o->failed=true;return false;}
+@@ -113,7 +115,7 @@
+ static bool base_clear_targets(void*u,const MarvelStage01RoomOwner*r,CameraObject*c,uint64_t prior)
+ {
+     MarvelStage01ProductCameraRuntime*o=u;
+-    return current(o)&&r==o->room&&o->targets_bound&&c==o->camera.camera&&
++    return current(o)&&r==o->room&&c==o->camera.camera&&
+        marvel_stage01_product_camera_targets_clear_for_reset(&o->targets,r,c,prior);
+ }
+ static bool reset_base(void*u,CameraObject*c,Scene*s,MarvelStage01ClassCameraState*x)
+@@ -158,6 +160,18 @@
+     o->target_ops=(MarvelStage01ProductCameraTargetSource){.ctx=o,.owns_players=owns_players,.read_camera=target_state,.update_original_position=target_update};
+     return (live(o)&&marvel_stage01_product_camblocks_prepare(&o->blocks,r,reg,common,&o->block_ops,serial))||fail(o);
+ }
++bool marvel_stage01_product_camera_runtime_construct_targets(MarvelStage01ProductCameraRuntime*o,MarvelStage01RoomOwner*r,
++    const MarvelStage01ActorJoin*j,const MarvelStage01TypedActor*a,const LvlObject*row,CameraObject*c,MarvelClassCameraTarget*rows,size_t cap)
++{
++    return live(o)&&r==o->room&&!o->factory_bound&&!o->targets_bound&&
++       marvel_stage01_product_camera_targets_construct(&o->targets,r,o->registry,o->common,o->players,&o->target_ops,j,a,row,c,rows,cap);
++}
++bool marvel_stage01_product_camera_runtime_clear_deactivated_targets(void*u,const MarvelStage01RoomOwner*r,CameraObject*c)
++{
++    MarvelStage01ProductCameraRuntime*o=u;
++    return current(o)&&r==o->room&&c==o->camera.camera&&
++       marvel_stage01_product_camera_targets_clear_for_deactivate(&o->targets,r,c);
++}
+ bool marvel_stage01_product_camera_runtime_construct(MarvelStage01ProductCameraRuntime*o,MarvelStage01RoomOwner*r,
+     const MarvelStage01ActorJoin*j,const MarvelStage01TypedActor*a,const LvlObject*row,SceneObject**out,bool*handled)
+ {
+@@ -171,13 +185,16 @@
+     if(!live(o)||r!=o->room||!a||!handled)return false;
+     *handled=true;
+     if(a->type==MARVEL_COOKED_STAGE_CAMERA_BLOCK)return marvel_stage01_product_camblocks_qualify(&o->blocks,r,j,a,b);
+-    if(a->type==MARVEL_COOKED_STAGE_BEATEMUP_CAMERA)return marvel_stage01_product_camera_qualify_shell(r,j,a,b);
++    if(a->type==MARVEL_COOKED_STAGE_BEATEMUP_CAMERA)return
++        marvel_original_camera_target_list_same(&o->targets.list,&o->targets,b,r->room_generation)&&
++        o->targets.constructor_source==a&&marvel_stage01_product_camera_qualify_shell(r,j,a,b);
+     *handled=false;return true;
+ }
+ bool marvel_stage01_product_camera_runtime_bind(MarvelStage01ProductCameraRuntime*o)
+ {
+     if(!live(o)||o->factory_bound||o->room->phase!=MARVEL_STAGE01_ROOM_FACTORY_BOUND||!o->cinematics->bus||
+        !marvel_stage01_product_camera_prepare(&o->camera,o->room,o->registry,&o->blocks,&o->camera_ops)||
++       !marvel_stage01_product_camera_targets_bind_member(&o->targets,&o->camera)||
+        !marvel_stage01_product_camera_base_prepare(&o->base,&o->camera,o->common,&o->actual_base_ops,o->serial)||
+        !marvel_stage01_product_camera_messages_prepare(&o->messages,&o->camera,o->common,o->cinematics->bus,
+           o->serial,marvel_stage01_cinematic_link_camera_message))return fail(o);
+@@ -218,13 +235,13 @@
+ {
+     if(!current(o)||!o->room->repeated_reset_running||!o->targets_bound||
+        !marvel_stage01_product_camera_verify(&o->camera,true)||o->camera.camera->productResetCount!=2)return false;
+-    return marvel_stage01_product_camera_targets_rebind_after_reset(&o->targets,o->room,o->camera.camera,o->targets.reset_generation)||fail(o);
++    return marvel_stage01_product_camera_targets_rebind_after_reset(&o->targets,o->room,o->camera.camera,o->targets.list.reset_generation)||fail(o);
+ }
+ bool marvel_stage01_product_camera_runtime_targets(MarvelStage01ProductCameraRuntime*o,MarvelClassCameraTarget*rows,size_t cap)
+ {
+     if(o&&o->room->repeated_reset_running)
+       return current(o)&&o->targets_bound&&o->targets.rows==rows&&o->targets.capacity==cap&&
+-        o->targets.reset_generation==o->camera.state.reset_generation&&marvel_stage01_product_camera_runtime_verify(o);
++        o->targets.list.reset_generation==o->camera.state.reset_generation&&marvel_stage01_product_camera_runtime_verify(o);
+     if(!current(o)||o->targets_bound||!marvel_stage01_product_camera_runtime_verify(o)||
+        !marvel_stage01_product_camera_targets_prepare(&o->targets,o->room,o->registry,o->common,o->players,&o->target_ops,rows,cap))return fail(o);
+     o->targets_bound=true;return true;
+--- a/experiments/marvel/marvel_stage01_product_camera_base.c
++++ b/experiments/marvel/marvel_stage01_product_camera_base.c
+@@ -24,7 +24,7 @@
+     if(!b||b->prepared||!o||!o->prepared||o->failed||o->initialized||!o->room||!o->room->selection_observed||
+        !o->room->selection.original_story_handoff||!c||!c->prepared||c->class_only||c->failed||c->room!=o->room||
+        !c->hooks||!c->hooks->read_engine_flags||!c->hooks->read_engine_flags(c->hooks->ctx,&flags)||
+-       !flags.context||flags.editor||flags.network_connected||!src||!src->ctx||!src->read_renderer||!src->read_forced_spawn_position||!src->set_original_camera_active||!serial)return false;
++       !flags.context||flags.editor||flags.network_connected||!src||!src->ctx||!src->read_renderer||!src->read_forced_spawn_position||!src->set_original_camera_active||!src->clear_original_targets||!serial)return false;
+     /* Actual original fresh source noneditor GameCamera2d ctor. */
+     *b=(MarvelStage01ProductCameraBase){.owner=o,.common=c,.source=src,.serial=serial,.source_generation=c->source_generation,
+        .start_faded_out=true,.prepared=true};
+@@ -74,9 +74,8 @@
+     /* Actual original List.Clear at reached Reset. Before first Reset the
+      * true camera ctor list has zero members. Subsequent same source
+      * Target list must be cleared through its actual owner. */
+-    if(b->source->clear_original_targets){
+-        if(!b->source->clear_original_targets(b->source->ctx,o->room,a,b->reset_generation))return fail(b);
+-    }else if(b->reset_visits||b->targets)return fail(b);
++    if(!b->source->clear_original_targets||
++       !b->source->clear_original_targets(b->source->ctx,o->room,a,b->reset_generation))return fail(b);
+     StageCamera*k=s->camera;b->targets=0;
+     s->shakeX=s->shakeY=s->shakeTimer=s->shakePerTickX=s->shakePerTickY=0;s->shakeOffsetX=s->shakeOffsetY=0;
+     b->locked_zone=(Rect){0};b->previous_position=b->dest_position=b->speed=(Vec3){0};
+--- a/experiments/marvel/marvel_stage01_product_room_session.c
++++ b/experiments/marvel/marvel_stage01_product_room_session.c
+@@ -50,6 +50,12 @@
+ {MarvelStage01ProductRoomSession*o=u;return live(o,r)&&o->resources_bound&&o->services->bind_visual(o->services->ctx,r,i,row,b);}
+ static bool draw_finish(void*u,MarvelStage01RoomOwner*r)
+ {MarvelStage01ProductRoomSession*o=u;return live(o,r)&&o->resources_bound&&o->services->finish_draw(o->services->ctx,r);}
++static bool construct_camera_targets(void*u,MarvelStage01RoomOwner*r,const MarvelStage01ActorJoin*j,const MarvelStage01TypedActor*a,const LvlObject*row,CameraObject*c)
++{
++    MarvelStage01ProductRoomSession*o=u;
++    return live(o,r)&&o->resources_bound&&o->actors&&o->actors->camera&&
++       marvel_stage01_product_camera_runtime_construct_targets(o->actors->camera,r,j,a,row,c,o->target_rows,o->target_capacity);
++}
+ static bool construct(void*u,MarvelStage01RoomOwner*r,const MarvelStage01ActorJoin*j,const MarvelStage01TypedActor*a,const LvlObject*row,SceneObject**out)
+ {MarvelStage01ProductRoomSession*o=u;return live(o,r)&&o->resources_bound&&marvel_stage01_product_room_actor_construct(o->actors,r,j,a,row,out);}
+ static bool qualify(void*u,const MarvelStage01RoomOwner*r,const MarvelStage01ActorJoin*j,const MarvelStage01TypedActor*a,const SceneObject*b)
+@@ -210,7 +216,7 @@
+     o->phase_source=ph;o->services=h;o->target_rows=targets;o->target_capacity=cap;
+     o->room_ops=(MarvelStage01RoomOps){.ctx=o,.read_stage_selection=source_selection,.read_original_launch_ready=launch_ready,
+        .qualify_native_level=level_ready,.prepare_original_resources=resources,.bind_original_actor_visual=visual,.finish_original_draw=draw_finish,
+-       .qualify_native_actor=qualify,.construct_original_actor=construct,.read_scene_identity=scene_identity,.read_active_scene=active_scene,
++       .construct_camera_targets=construct_camera_targets,.qualify_native_actor=qualify,.construct_original_actor=construct,.read_scene_identity=scene_identity,.read_active_scene=active_scene,
+        .prepare_typed_actors=typed,.verify_original_cinematics=verify_cp,.init_original_cinematic_actor=cp_init,.reset_original_camera=camera_reset,
+        .run_original_room_lifecycle=run_lifecycle,.publish_original_room=publish,.revoke_original_room=revoke};
+     o->lifecycle_ops=(MarvelStage01OriginalRoomLifecycleOps){.ctx=o,.owns_context=owns_context,.phase=phase,.texture_visit=texture,
+--- a/experiments/marvel/marvel_stage01_room_owner.c
++++ b/experiments/marvel/marvel_stage01_room_owner.c
+@@ -325,7 +325,7 @@
+     if (!p || p->phase!=MARVEL_STAGE01_ROOM_EMPTY || p->plan || p->ops ||
+         p->membership.scene || !source_plan(plan) || !ops || !s ||
+         !ops->read_stage_selection || !ops->read_original_launch_ready ||
+-        !ops->qualify_native_level || !ops->prepare_original_resources || !ops->qualify_native_actor ||
++        !ops->qualify_native_level || !ops->prepare_original_resources || !ops->construct_camera_targets || !ops->qualify_native_actor ||
+         !ops->bind_original_actor_visual || !ops->finish_original_draw ||
+         !ops->read_scene_identity || !ops->read_active_scene ||
+         !ops->prepare_typed_actors || !ops->verify_original_cinematics || !ops->init_original_cinematic_actor || !ops->reset_original_camera ||
+@@ -664,6 +664,16 @@
+     for(int i=0;i<s->objectCount;++i)if(s->objects[i]&&s->objects[i]->kind==OBJ_CAMERA)++count;
+     return count==1;
+ }
++static bool construct_camera_targets(void*opaque,void*level,unsigned room,unsigned index,const void*raw,Scene*scene,CameraObject*camera)
++{
++    MarvelStage01RoomOwner*p=opaque;
++    const MarvelStage01ActorJoin*j=factory_row(p,level,room,index,raw,scene);
++    if(!j||j->source_ordinal!=p->plan->camera_source||p->camera||p->camera_id||
++       !camera||camera->obj.vt||camera->obj.initialized||!p->ops->construct_camera_targets||
++       !p->ops->construct_camera_targets(p->ops->ctx,p,j,p->plan->catalog->objects+j->source_ordinal,raw,camera))
++        return reject(p);
++    return true;
++}
+ static bool admit_camera(void *opaque,void *level,unsigned room,unsigned index,
+                          const void *raw,Scene *scene,CameraObject *camera)
+ {
+@@ -927,7 +937,7 @@
+         .select_stage_path=select_stage,.select_level_keys=select_keys,
+         .publish_adopted=publish_adopted,.admit_stage_room=admit_stage,
+         .prepare_adopted_room=prepare_room,.prepare_product_resources=prepare_resources,
+-        .admit_camera_actor=admit_camera,
++        .construct_camera_targets=construct_camera_targets,.admit_camera_actor=admit_camera,
+         .admit_factory_actor=admit_actor,.construct_original_actor=construct_actor,
+         .prepare_level_actors=prepare_actors,.run_original_room_lifecycle=run_lifecycle
+     };
+--- a/experiments/marvel/marvel_stage01_room_owner.h
++++ b/experiments/marvel/marvel_stage01_room_owner.h
+@@ -83,6 +83,9 @@
+     bool (*bind_original_actor_visual)(void *,MarvelStage01RoomOwner *,size_t,const LvlObject *,SceneObject *);
+     bool (*finish_original_draw)(void *,MarvelStage01RoomOwner *);
+ 
++    /* Actual source Camera Targets List constructor before base/native append. */
++    bool (*construct_camera_targets)(void*,MarvelStage01RoomOwner*,const MarvelStage01ActorJoin*,
++        const MarvelStage01TypedActor*,const LvlObject*,CameraObject*);
+     /* A reached stock-equivalent native constructor must be a real
+      * implementation of this original role, not just name/kind/position. */
+     bool (*qualify_native_actor)(void *, const MarvelStage01RoomOwner *,
+--- a/source/viewers.h
++++ b/source/viewers.h
+@@ -64,11 +64,13 @@
+      * first factory. Missing original art/audio/typed services refuse;
+      * never preload fixed legacy TMNT paths to make this pass. */
+     bool (*prepare_product_resources)(void*, void* nativeLevel, struct Scene*);
+-    /* Stage01 only: join the original emitted camera row to its real
+-     * initialized native actor. Callback installs the original Reset op
+-     * while the owning scene is live, and observes the retained row.
+-     * Inputs are the actual Level, object index, exact native LvlObject
+-     * pointer, native Scene, and camera. No path/name-only inference. */
++    /* Actual #12857 Camera Targets constructor before base/native shell
++     * append. The CameraObject is the true empty physical carrier from
++     * the exact current native Level factory, not admitted yet. */
++    bool (*construct_camera_targets)(void*, void* nativeLevel, unsigned room,
++        unsigned emittedObjectIndex, const void* nativeRow, struct Scene*, struct CameraObject*);
++    /* Stage01 exact original emitted camera join after physical shell
++     * append, before source Init/Reset. Same native row/carrier/list. */
+     bool (*admit_camera_actor)(void*, void* nativeLevel, unsigned room,
+         unsigned emittedObjectIndex, const void* nativeRow,
+         struct Scene*, struct CameraObject*);
+--- a/source/game.c
++++ b/source/game.c
+@@ -1431,6 +1431,10 @@
+ 				return false;
+ 			}
+             if (productActors) {
++                if (!lifecycle->construct_camera_targets||
++                    !lifecycle->construct_camera_targets(productCtx,L,(unsigned)room,(unsigned)i,o,s,&L->camObjs[room])) {
++                    *failed="(original Camera Targets constructor)";return false;
++                }
+                 if (!cameraObjectPrepareOriginalShell(&L->camObjs[room],o,s)) {
+                     *failed="(original Camera source shell)";return false;
+                 }
+@@ -5889,7 +5893,7 @@
+         !lifecycle->require_stage_room || !lifecycle->select_stage_path ||
+         !lifecycle->select_level_keys || !lifecycle->admit_stage_room ||
+         !lifecycle->prepare_adopted_room || !lifecycle->prepare_product_resources ||
+-        !lifecycle->admit_camera_actor || !lifecycle->admit_factory_actor ||
++        !lifecycle->construct_camera_targets || !lifecycle->admit_camera_actor || !lifecycle->admit_factory_actor ||
+         !lifecycle->construct_original_actor || !lifecycle->prepare_level_actors ||
+         !lifecycle->run_original_room_lifecycle || !lifecycle->publish_adopted ||
+         !session || !session->acquire_original_launch || !session->still_owns_launch ||

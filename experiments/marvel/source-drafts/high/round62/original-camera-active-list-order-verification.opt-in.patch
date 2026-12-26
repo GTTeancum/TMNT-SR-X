@@ -1,0 +1,100 @@
+--- a/experiments/marvel/marvel_product_game_camera_list.c
++++ b/experiments/marvel/marvel_product_game_camera_list.c
+@@ -1,5 +1,7 @@
+ #include "marvel_product_game_camera_list.h"
+ #include <limits.h>
++#include "marvel_original_camera_active_list_order.h"
++#include "marvel_stage01_product_collision_session.h"
+ static bool fail(MarvelProductGameCameraListOwner*o){if(o)o->failed=true;return false;}
+ static bool live(const MarvelProductGameCameraListOwner*o)
+ {
+@@ -36,29 +38,72 @@
+    v->member_id==r->camera_id&&!v->external&&!v->pooled&&!v->pending&&
+    o->stage->session->common&&o->stage->session->common->active==r->scene;
+ }
++typedef struct ActualCameraActiveListVisit {
++ MarvelProductGameCameraListOwner*owner;const MarvelStage01RoomOwner*room;CameraObject*camera;uint64_t life;
++} ActualCameraActiveListVisit;
++static bool original_active_scene(const ActualCameraActiveListVisit*v)
++{
++ return v&&v->owner->stage->session->common->active==v->room->scene;
++}
++static bool original_invalidate(void*u)
++{
++ ActualCameraActiveListVisit*v=u;
++ MarvelStage01ProductRoomSession*s=v->owner->stage->session;
++ MarvelStage01ProductCollisionSession*c=s->collision;
++ /* Actual reached non-null source Active.CollisionManager in #9421.
++    No native stock invalidation substitutes for the source manager. */
++ if(!original_active_scene(v)||!s->actors||!c||!c->prepared||c->failed||c->room!=v->room||
++    c->common!=s->common||c->camera!=s->actors->camera||
++    s->common->common.gameobject_collision_cache!=&c->logical.cache||
++    v->room->membership.originalInvalidationOps!=&c->logical.native)return false;
++ sceneInvalidate(v->room->scene,&v->camera->obj);
++ return !v->room->membership.fault;
++}
++static bool original_store_active(void*u,bool value)
++{
++ ActualCameraActiveListVisit*v=u;
++ v->camera->obj.active=value;
++ return v->camera->obj.active==value;
++}
++static bool original_contains(void*u,bool*out)
++{
++ ActualCameraActiveListVisit*v=u;MarvelProductGameCameraListOwner*o=v->owner;
++ if(!out||!original_active_scene(v))return false;
++ if(o->member_present){if(o->member!=v->room->camera_id||o->incarnation!=v->life)return false;}
++ else if(o->member||o->incarnation)return false;
++ *out=o->member_present;return true;
++}
++static bool original_add(void*u)
++{
++ ActualCameraActiveListVisit*v=u;MarvelProductGameCameraListOwner*o=v->owner;bool contains=false;
++ /* Original Scene2d.AddCamera #13211 re-reads GameCameras.Contains. */
++ if(!v->camera->obj.active||!original_contains(v,&contains))return false;
++ if(!contains){o->member_present=true;o->member=v->room->camera_id;o->incarnation=v->life;++o->adds;}
++ o->stage->source_adjust_cameras=true;return true;
++}
++static bool original_clear(void*u)
++{
++ ActualCameraActiveListVisit*v=u;
++ return !v->camera->obj.active&&v->owner->source->clear_actual_targets_on_deactivate(v->owner->source->ctx,v->room,v->camera);
++}
++static bool original_remove(void*u)
++{
++ ActualCameraActiveListVisit*v=u;MarvelProductGameCameraListOwner*o=v->owner;
++ if(!original_active_scene(v)||v->camera->obj.active)return false;
++ if(o->member_present&&(o->member!=v->room->camera_id||o->incarnation!=v->life))return false;
++ if(!o->member_present&&(o->member||o->incarnation))return false;
++ o->member_present=false;o->member=0;o->incarnation=0;++o->removes;
++ o->stage->source_adjust_cameras=true;return true;
++}
+ bool marvel_product_game_camera_list_set_active(void*u,const MarvelStage01RoomOwner*r,CameraObject*c,bool value)
+ {
+  MarvelProductGameCameraListOwner*o=u;uint64_t life=0;
+  if(!member(o,r,c,&life)||r->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||!c->productResetRunning||
+     !o->camera->reset_entered||o->active_visits!=c->productResetCount||o->active_visits>=2||
+     value!=c->obj.startActive||!o->source->owns_actual_active_set(o->source->ctx,r,c,o->active_visits+1,value))return false;
+- /* #9421 base setter: current source CollisionManager invalidation
+-    BEFORE the actual _active field. #12917 then actual GameCameras. */
+- sceneInvalidate(r->scene,&c->obj);
+- if(r->membership.fault)return fail(o);
+- c->obj.active=value;
+- if(value){
+-    if(o->member_present){if(o->member!=r->camera_id||o->incarnation!=life)return fail(o);}
+-    else {o->member_present=true;o->member=r->camera_id;o->incarnation=life;
+-       ++o->adds;o->stage->source_adjust_cameras=true;}
+- }else{
+-    /* Actual GameCamera2d.Targets.Clear before RemoveCamera, with
+-       independent original target list source provider. */
+-    if(!o->source->clear_actual_targets_on_deactivate(o->source->ctx,r,c))return fail(o);
+-    if(o->member_present&&(o->member!=r->camera_id||o->incarnation!=life))return fail(o);
+-    o->member_present=false;o->member=0;o->incarnation=0;++o->removes;
+-    o->stage->source_adjust_cameras=true;
+- }
++ ActualCameraActiveListVisit v={o,r,c,life};
++ const MarvelOriginalCameraActiveListOrderOps ops={&v,original_invalidate,original_store_active,original_contains,original_add,original_clear,original_remove};
++ if(!marvel_original_camera_active_list_order(&ops,value))return fail(o);
+  ++o->active_visits;return true;
+ }
+ static bool reset_scope(const MarvelProductGameCameraListOwner*o,const MarvelProductGameInfoSceneResetOwner*g,
