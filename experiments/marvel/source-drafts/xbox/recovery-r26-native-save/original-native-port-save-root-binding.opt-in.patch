@@ -1,0 +1,78 @@
+--- a/experiments/marvel/marvel_product_native_context_main.c
++++ b/experiments/marvel/marvel_product_native_context_main.c
+@@ -13,6 +13,13 @@
+ #include "marvel_product_native_startinit_services.h"
+ #include "marvel_product_native_main_services.h"
+ #include "marvel_product_native_title_input.h"
++#ifdef TMNX_MARVEL_NATIVE_PORT_SAVE_WRITER
++#ifndef TMNX_MARVEL_PRODUCT_TITLE_INPUT_BINDING
++#error "native port save writer requires actual physical title source owner"
++#endif
++#include "marvel_product_port_save_owner.h"
++#include "marvel_source_save_progress_owner.h"
++#endif
+ #include "marvel_product_native_achievement.h"
+ #include "marvel_product_native_platform_input.h"
+ #include "marvel_native_initial_player.h"
+@@ -130,6 +137,10 @@
+  MarvelProductNativeMainServices main_services;
+  MarvelProductNativeTitleInput title_input;
+  MarvelProductNativeTitleInputOps title_input_ops;
++#ifdef TMNX_MARVEL_NATIVE_PORT_SAVE_WRITER
++ MarvelProductPortSaveOwner port_save;
++ MarvelProductPortSaveOps port_save_ops;
++#endif
+  MarvelFrontendFlow main_flow;
+  MarvelFrontendFlowOps main_flow_ops;
+  MarvelNYNativeContextOwner ny_contexts;
+@@ -402,7 +413,11 @@
+  * participant creation, no LoadAllSaves request or consent in Initialize. */
+ static bool source_manager_type(void*u){NativeApp*a=u;const MarvelProductOriginalType*t=0;return root(a)&&a->types.stores==7&&marvel_product_original_types_lookup(&a->types,MARVEL_TYPE_PLAYER_INFO,&t)&&t;}
+ static bool source_character_getter(void*u){NativeApp*a=u;return root(a)&&((source_step(a,MARVEL_GLOBAL_CONTEXT_MANAGER_INIT)&&a->player_saves.initializing&&a->player_saves.constructing<4&&a->data.players_constructed)||(source_step(a,MARVEL_GLOBAL_ACHIEVEMENTS_INIT)&&a->achievements.added&&a->achievements.count==35&&a->achievements.initialized==28&&a->achievements.rows[28].kind==MARVEL_ACH_CAST&&!a->achievements.rows[28].initialized)||marvel_product_boot_occurrence_character_getter(&a->occurrence));}
+-static bool source_player_getter(void*u){NativeApp*a=u;return root(a)&&(marvel_product_native_overlay_boot_owns_player_getter(&a->overlay_root)||marvel_product_boot_occurrence_player_getter(&a->occurrence)||marvel_product_paris_runtime_owns_player_getter(&a->paris_runtime)); }
++static bool source_player_getter(void*u){NativeApp*a=u;return root(a)&&(marvel_product_native_overlay_boot_owns_player_getter(&a->overlay_root)||marvel_product_boot_occurrence_player_getter(&a->occurrence)||marvel_product_paris_runtime_owns_player_getter(&a->paris_runtime)
++#ifdef TMNX_MARVEL_NATIVE_PORT_SAVE_WRITER
++ ||marvel_product_port_save_owns_player_getter(&a->port_save)
++#endif
++ ); }
+ static bool source_gameinfo_getter(void*u){NativeApp*a=u;return root(a)&&(source_step(a,MARVEL_GLOBAL_GAMEINFO_INIT)||marvel_product_boot_occurrence_gameinfo_getter(&a->occurrence)||marvel_product_character_worker_service_owns_difficulty_read(&a->preload.assembly.characters)||marvel_product_native_main_services_owns_reset_gameinfo_getter(&a->main_services));}
+ static bool source_noneditor(void*u,bool*out){NativeApp*a=u;if(!root(a)||!out||!a->platform.no_startup_args)return false;*out=false;return true;}
+ static bool later_gameinfo_write(void*u,unsigned p,unsigned v){(void)u;(void)p;(void)v;return false;}
+@@ -591,6 +606,24 @@
+     marvel_product_late_save_ready(&a->late_saves,out);
+ }
+ #endif
++#ifdef TMNX_MARVEL_NATIVE_PORT_SAVE_WRITER
++static bool port_save_root(void*u,const MarvelProductGlobalServices*g){NativeApp*a=u;return root(a)&&g==&a->globals;}
++static bool port_save_player(void*u,const MarvelSourcePlayerManager*m,const MarvelSourcePlayer*p){NativeApp*a=u;
++ return root(a)&&a->main_flow.main_state==MARVEL_MAIN_WAIT_SAVE&&m==&a->data.players&&
++ marvel_product_native_title_input_owns_player(&a->title_input,m,p);}
++typedef struct PortSaveProgressVisit {NativeApp*a;bool observed,empty;} PortSaveProgressVisit;
++static bool port_progress_owns(void*u,const MarvelSourceSaveGame*s,const MarvelSourceSaveProgressOwner*p){
++ PortSaveProgressVisit*v=u;return v&&root(v->a)&&s&&s->source_progress==p&&
++ marvel_product_late_save_owns_native_write(&v->a->late_saves,s);}
++static bool port_progress_visit(void*u,const MarvelSourceSaveGame*s,const MarvelSourceStageCompletion*const*rows,size_t n,const MarvelCookedBytes*cubes,size_t count){
++ PortSaveProgressVisit*v=u;
++ if(!v||v->observed||!rows||!cubes||!s||!s->source_progress||!port_progress_owns(v,s,s->source_progress))return false;
++ v->observed=true;v->empty=!n&&!count;return true;}
++static bool port_progress_empty(void*u,const MarvelSourceSaveOwner*o,const MarvelSourceSaveProgressOwner*p,bool*out){
++ NativeApp*a=u;PortSaveProgressVisit v={.a=a};
++ if(!out||!o||!p||!marvel_source_save_progress_visit_snapshot(p,&o->save,&v,port_progress_owns,port_progress_visit)||!v.observed)return false;
++ *out=v.empty;return true;}
++#endif
+ static bool boot_first_logo(NativeApp*a){
+  marvel_smoke_record[3]=20;
+  if(!marvel_product_native_achievement_prepare(&a->native_achievement,&a->core,&a->achievements,&a->local)||!marvel_product_late_save_prepare(&a->late_saves,&a->initial,&a->player_saves,&a->paris))return false;
+@@ -620,6 +653,12 @@
+ #endif
+  marvel_smoke_record[3]=23;
+  MarvelStage01NativeBootRuntimeConfig config={0};if(!marvel_original_product_audio_app_root_current_boot_config(&a->audio_root,&config)||!marvel_stage01_product_application_prepare_native_boot(&a->app,marvel_product_native_boot_router_ops(&a->boot_router),&config))return false;
++#ifdef TMNX_MARVEL_NATIVE_PORT_SAVE_WRITER
++ /* Actual same bound GlobalServices, achievement and local managers after
++  * native boot preparation. No writer activation in ordinary V24 proof. */
++ a->port_save_ops=(MarvelProductPortSaveOps){a,port_save_root,port_save_player,port_progress_empty};
++ if(!marvel_product_port_save_prepare(&a->port_save,&a->port_save_ops,&a->late_saves,&a->core,&a->local,&a->achievements))return false;
++#endif
+  marvel_smoke_record[3]=24;
+  if(!marvel_product_paris_runtime_prepare_outer(&a->paris_runtime)||!marvel_product_paris_runtime_resume_startinit(&a->paris_runtime))return false;
+  marvel_smoke_record[3]=25;

@@ -1,0 +1,134 @@
+--- a/experiments/marvel/marvel_product_initial_save_owner.c
++++ b/experiments/marvel/marvel_product_initial_save_owner.c
+@@ -72,6 +72,7 @@
+    * original SaveSystem.Init stores company Tribute Games / project
+    * MARVELCosmicInvasion. Private native mount is independently held. */
+   p->company_name="Tribute Games";p->game_name="MARVELCosmicInvasion";
++  p->source_disabled=false;p->source_master_save_disabled=false;p->source_save_flags_constructed=true;
+   p->initialized=true;*out=p->identity;break;
+  case MARVEL_CTOR_UGC_SAVE_REQUEST:case MARVEL_CTOR_SETTINGS_SAVE_REQUEST:{
+   unsigned i=v==MARVEL_CTOR_UGC_SAVE_REQUEST?0:1;bool steam=true;
+--- a/experiments/marvel/marvel_product_initial_save_owner.h
++++ b/experiments/marvel/marvel_product_initial_save_owner.h
+@@ -53,6 +53,8 @@
+  int settings_display_mode;
+  float settings_renderer_scale;
+  bool prepared,failed,initialized,loading,joined,loaded,settings_tail,force_mode,settings_vsync;
++ /* Actual SaveSystemBase ctor CLR-false Disabled and MasterSaveDisabled. */
++ bool source_save_flags_constructed,source_disabled,source_master_save_disabled;
+  /* Original SettingsSaveGame..cctor source fields; DialogBubble static
+   * constructor is separately reached by the actual subtitles getter. */
+  bool settings_static_defaults,settings_vibration,settings_shaking,settings_damage_numbers;
+--- a/experiments/marvel/marvel_product_player_save_registry.c
++++ b/experiments/marvel/marvel_product_player_save_registry.c
+@@ -1,4 +1,5 @@
+ #include "marvel_product_player_save_registry.h"
++#include "marvel_product_local_services.h"
+ static bool live(const MarvelProductPlayerSaveRegistry*r){
+  return r&&r->prepared&&!r->failed&&r->ops&&r->globals&&r->globals->prepared&&!r->globals->failed&&
+  r->globals->data&&r->globals->data->prepared&&!r->globals->data->failed;
+@@ -43,8 +44,20 @@
+      * CharacterManager ctor/getter. The original manager is already
+      * published, so nested source ctor is authentic, not preload. */
+     if(!marvel_source_save_product_ctor_begin(o,&d->save_ops,d->serial,d->storage,d->generation,i,0,&d->save_settings)||
+-       !r->ops->owns_original_save_ctor(r->ops->ctx,d->player_manager,i,&o->save)||
+-       !marvel_product_global_services_character_singleton(r->globals)||
++       !r->ops->owns_original_save_ctor(r->ops->ctx,d->player_manager,i,&o->save))return fail(r);
++    /* Original StatsAchievementsSave..ctor #13318, SaveSlots1 -> actual
++     * source StatsManagerBase.GenerateStatList #10606 before virtual
++     * SaveGame.Reset / CharacterManager getter. Same immutable manager
++     * stat-info rows already published by actual StatsAdd. */
++    MarvelProductLocalServices*l=r->globals->local;
++    if(!l||l->stat_count!=19||!marvel_product_local_services_owns(l,MARVEL_GLOBAL_STATS_ADD,l->receipt[MARVEL_GLOBAL_STATS_ADD]))return fail(r);
++    o->save.source_stat_list_created=true;
++    for(unsigned j=0;j<19;j++){
++       if(!l->stats[j].id||l->stats[j].source_type>1)return fail(r);
++       o->save.source_stats[j]=(MarvelSourceSaveStat){.key=l->stats[j].id,.type=l->stats[j].source_type};
++       ++o->save.source_stat_count;
++    }
++    if(!marvel_product_global_services_character_singleton(r->globals)||
+        !marvel_source_save_product_ctor_finish(o,d->serial,&d->catalog,d,marvel_stage01_product_global_owns_catalog)||
+        !r->ops->register_original_save(r->ops->ctx,i,&o->save,r->receipts+i)||!r->receipts[i])return fail(r);
+     for(unsigned j=0;j<i;++j)if(r->receipts[j]==r->receipts[i]||row(r,j)->save.id==o->save.id)return fail(r);
+--- a/experiments/marvel/marvel_stage01_product_global_data.c
++++ b/experiments/marvel/marvel_stage01_product_global_data.c
+@@ -1,4 +1,5 @@
+ #include "marvel_stage01_product_global_data.h"
++#include "marvel_port_save_codec.h"
+ #include "marvel_product_player_save_registry.h"
+ #include "marvel_owned_files.h"
+ #include "marvel_source_sha256.h"
+@@ -250,7 +251,8 @@
+      * readonly probe checks this one real shared path, not fake seat files. */
+     return live(d)&&storage==d->storage&&gen==d->generation&&p<(unsigned)d->engine.max_players&&slot==0&&
+         (p==0||(d->player_saves&&d->engine.share_save_per_account))&&d->ops->owns_storage(d->ops->ctx,storage,gen)&&
+-        marvel_cooked_string_equals(d->engine.save_filename,"gamesave.sav")&&tmnxOriginalSaveSlotProbe("gamesave.sav",0,slot,&err)==0&&err==ERROR_FILE_NOT_FOUND;
++        marvel_cooked_string_equals(d->engine.save_filename,"gamesave.sav")&&tmnxOriginalSaveSlotProbe("gamesave.sav",0,slot,&err)==0&&err==ERROR_FILE_NOT_FOUND&&
++        marvel_port_save_slot_absent(NULL); /* existing port save/orphan is not fresh */
+ }
+ static bool save_done(void*u,uint64_t id){
+     MarvelStage01ProductGlobalData*d=u;
+--- a/experiments/marvel/marvel_stage01_source_save_owner.c
++++ b/experiments/marvel/marvel_stage01_source_save_owner.c
+@@ -82,6 +82,9 @@
+     o->save=(MarvelSourceSaveGame){.id=++*serial,.generation=gen,.storage=storage,.player_index=player,.save_slot=slot,
+        .settings=settings,.player_name={player_name,sizeof player_name-1},.is_local=true};
+     o->save.source_achievement_map=true; /* actual source SaveSlots=1; earlier AchievementManager rows still empty */
++    /* Original #394 allocates _cosmicCubesUnlocked, _cosmicVaultUnlocks,
++     * _seenCorpsFiles and StoryStageProgress before base PlayerSave ctor. */
++    o->save.source_collections_constructed=true;
+     return true;
+ }
+ bool marvel_source_save_product_ctor_finish(MarvelSourceSaveOwner*o,uint64_t*serial,const MarvelSourceCharacterCatalog*c,
+@@ -99,7 +102,13 @@
+     }
+     /* Original ResetStory empties StoryStageProgress, SaveDisabled=true.
+      * Native stage projection can be attached only at actual later StageList. */
+-    s->save_disabled=true;o->live=true;o->source_ctor_complete=true;return true;
++    s->save_disabled=true;
++    /* Actual #407 Reset clears each original collection; #408 ResetStory
++     * clears same actual dictionary and LastStoryStagePlayed. */
++    if(!s->source_collections_constructed||s->source_progress)return false;
++    s->source_fresh_story_count=s->source_fresh_cube_count=s->source_vault_count=s->source_corps_count=0;
++    s->source_collections_reset=true;
++    o->live=true;o->source_ctor_complete=true;return true;
+ }
+ bool marvel_source_save_product_request(MarvelSourceSaveOwner*o,const MarvelStageDataCatalogOwner*stages)
+ {
+--- a/experiments/marvel/marvel_stage01_source_save_owner.h
++++ b/experiments/marvel/marvel_stage01_source_save_owner.h
+@@ -24,6 +24,13 @@
+     const MarvelStageDataObject *stage;
+     bool completed;
+ } MarvelSourceSaveStage;
++struct MarvelSourceSaveProgressOwner;
++typedef struct MarvelSourceSaveStat {
++ const char*key;
++ uint8_t type;
++ int32_t int_value,int_increment;
++ float float_value,float_increment;
++} MarvelSourceSaveStat;
+ typedef struct MarvelSourceSaveGame {
+     uint64_t id,generation,storage,owner;
+     unsigned player_index,save_slot;
+@@ -40,6 +47,20 @@
+     uint8_t source_achievement_state[35];
+     size_t source_achievement_count;
+     bool source_achievement_map;
++    /* Actual StatsAchievementsSave ctor -> StatsManager.GenerateStatList
++     * retains each distinct current source Stat, CLR value/increment zero.
++     * No achievement/stat earning or external provider operation. */
++    MarvelSourceSaveStat source_stats[19];
++    size_t source_stat_count;
++    bool source_stat_list_created;
++    /* Exact SaveGame ctor new collection roots + virtual Reset/ResetStory.
++     * Before later actual source progress sidecar attachment these original
++     * retained empty roots are represented here. Do not duplicate a later
++     * sparse Story/cube dictionary. */
++    struct MarvelSourceSaveProgressOwner *source_progress;
++    size_t source_fresh_story_count,source_fresh_cube_count,source_vault_count,source_corps_count;
++    bool source_collections_constructed,source_collections_reset;
++    int64_t source_timestamp;
+ } MarvelSourceSaveGame;
+ typedef struct MarvelSourceSaveOps {
+     void *ctx;
