@@ -1,0 +1,217 @@
+--- a/experiments/marvel/marvel_product_scene_open_owner.c
++++ b/experiments/marvel/marvel_product_scene_open_owner.c
+@@ -64,11 +64,28 @@
+  o->forced_spawn_position=(Vec3){0};o->forced_ready=true;return true;
+ }
+ static bool active_store(MarvelProductSceneOpenOwner*o,MarvelProductSceneActiveOccurrence p,const MarvelProductSceneOpenRef*r){
+- if((!null_ref(r)&&!actual(o,r))||o->active_writes==UINT_MAX||
+-   !o->ops->store_actual_active(o->ops->ctx,o,p,r)||o->common->active!=r->scene)return false;
++ if((!null_ref(r)&&!actual(o,r))||o->active_writes==UINT_MAX||o->active_store_live||!SDL_ThreadID())return false;
++ o->active_store_ref=*r;o->active_store_occurrence=p;o->active_store_thread=SDL_ThreadID();o->active_store_live=true;
++ bool ok=o->ops->store_actual_active(o->ops->ctx,o,p,r)&&o->common->active==r->scene;
++ o->active_store_live=false;o->active_store_thread=0;o->active_store_occurrence=0;
++ o->active_store_ref=(MarvelProductSceneOpenRef){0};
+  /* The callback writes actual common Active, never this list owner.
+     Verify same native backing without inventing an extra source getter. */
+- ++o->active_writes;return true;
++ if(ok)++o->active_writes;return ok;
++}
++typedef struct ConstructorProof {MarvelProductSceneOpenOwner*owner;const MarvelProductSceneOpenRef*ref;} ConstructorProof;
++static bool owns_constructor_store(void*u,const MarvelStage01RoomOwner*r){
++ ConstructorProof*p=u;MarvelProductSceneOpenOwner*o=p?p->owner:NULL;
++ return live(o)&&r&&p->ref&&actual(o,p->ref)&&r->scene==p->ref->scene&&o->common->room==r&&
++    o->active_store_live&&o->active_store_occurrence==MARVEL_SCENE_ACTIVE_CTOR_STORE&&
++    o->active_store_thread==SDL_ThreadID()&&equal(&o->active_store_ref,p->ref)&&
++    contains(o->constructed,o->constructed_count,p->ref)&&contains(o->rows,o->count,p->ref)&&
++    visit(o,MARVEL_SCENE_OPEN_CTOR,p->ref);
++}
++bool marvel_product_scene_open_store_constructor_active(MarvelProductSceneOpenOwner*o,MarvelStage01RoomOwner*r,const MarvelProductSceneOpenRef*ref){
++ ConstructorProof p={o,ref};
++ if(!owns_constructor_store(&p,r))return false;
++ return marvel_stage01_product_common_constructor_active(o->common,r,&p,owns_constructor_store);
+ }
+ bool marvel_product_scene_open_ctor(MarvelProductSceneOpenOwner*o,const MarvelProductSceneOpenRef*r){
+  if(!live(o)||!o->forced_ready||!actual(o,r)||o->ctor_visits==UINT_MAX||
+@@ -180,26 +197,31 @@
+ }
+ bool marvel_product_stage_open_scene_bind(MarvelProductStageOpenSceneBinding*b,MarvelProductSceneOpenOwner*o,MarvelStage01ProductRoomPhaseOwner*p,MarvelStage01ProductStageInfoOwner*i,const MarvelProductSceneOpenRef*r){
+  if(!b||b->prepared||!o||!p||!p->room||!i||!r||p->phase_count||o->common!=p->common||
+-   o->common->active||o->common->active_scene_stores||!contains(o->constructed,o->constructed_count,r))return false;
+- /* Actual selected typed room constructor source must have taken
+-    the genuine base-loading/Serializing suppression branch; if original
+-    ctor actually stored Active, legacy first-room phase must not fake 0. */
+- if(find_key(o->rows,o->count,r->key))return false;
+- *b=(MarvelProductStageOpenSceneBinding){.source=o,.phase=p,.info=i,.ref=*r,.room_generation=p->room->room_generation,.native_scene_id=p->room->scene_id,.prepared=true};
++   o->common->active_scene_stores||!contains(o->constructed,o->constructed_count,r)||
++   !marvel_stage01_product_common_constructor_active_owns(o->common,p->room)||
++   !contains(o->rows,o->count,r))return false;
++ /* Original ordinary top-level Stage.Init first loads/unloads actual
++    Scene2d; the fresh reader constructor registered and activated it
++    before StageRoom construction/Scene.Init. The same real membership is
++    verified here, never a fabricated suppression/zero Active. */
++ *b=(MarvelProductStageOpenSceneBinding){.source=o,.phase=p,.info=i,.ref=*r,.room_generation=p->room->room_generation,
++    .native_scene_id=p->room->scene_id,.prepared=true,.constructor_opened=true};
+  return stage_live(b,p->room);
+ }
+ bool marvel_product_stage_open_scene_init(void*u,MarvelStage01RoomOwner*r){
+  MarvelProductStageOpenSceneBinding*b=u;
+- if(!stage_live(b,r)||b->opened||r->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||
++ if(!stage_live(b,r)||!b->constructor_opened||b->opened||r->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||
+    b->phase->phase_count!=MARVEL_ROOM_INIT_OPEN_ACTIVE_CONTEXT||r->scene->started||
+-   b->source->common->active||b->source->common->active_scene_stores)return false;
++   b->source->common->active_scene_stores||!marvel_stage01_product_common_constructor_active_owns(b->source->common,r)||
++   !contains(b->source->rows,b->source->count,&b->ref))return false;
+  if(!marvel_product_scene_open_init_list(b->source,&b->ref))return false;
+  b->opened=true;return true;
+ }
+ bool marvel_product_stage_open_scene_owns(void*u,const MarvelStage01RoomOwner*r){
+  const MarvelProductStageOpenSceneBinding*b=u;
+- if(!stage_live(b,r)||!b->opened)return false;
+- if(b->phase->phase_count&&b->source->common->active!=r->scene)return false;
++ if(!stage_live(b,r)||!b->constructor_opened||
++    !marvel_stage01_product_common_constructor_active_owns(b->source->common,r))return false;
++ if(!b->opened&&(b->phase->phase_count||b->source->common->active_scene_stores))return false;
+  return marvel_product_scene_open_contains(b->source,&b->ref);
+ }
+ bool marvel_product_stage_open_scene_resolve(void*u,const MarvelStage01RoomOwner*r,Scene**out){
+--- a/experiments/marvel/marvel_product_scene_open_owner.h
++++ b/experiments/marvel/marvel_product_scene_open_owner.h
+@@ -59,7 +59,10 @@
+  uint64_t list_identity,generation;
+  Vec3 forced_spawn_position;
+  unsigned ctor_visits,init_visits,uninit_visits,clear_visits,find_visits,active_writes;
+- bool prepared,list_ready,forced_ready,clearing,failed;
++ MarvelProductSceneOpenRef active_store_ref;
++ MarvelProductSceneActiveOccurrence active_store_occurrence;
++ SDL_threadID active_store_thread;
++ bool prepared,list_ready,forced_ready,clearing,active_store_live,failed;
+ } MarvelProductSceneOpenOwner;
+ /* Source storage registration only. List and ForcedSpawnPos initialize
+    separately at their actual original .cctor IL occurrences. */
+@@ -67,6 +70,10 @@
+ bool marvel_product_scene_open_cctor_list(MarvelProductSceneOpenOwner*);
+ bool marvel_product_scene_open_cctor_forced(MarvelProductSceneOpenOwner*);
+ bool marvel_product_scene_open_ctor(MarvelProductSceneOpenOwner*,const MarvelProductSceneOpenRef*);
++/* Direct same physical selected-room source Active store while the real
++   constructor's old source List Monitor and exact callback are reached.
++   Root ops.store_actual_active delegates the CTOR_STORE case here. */
++bool marvel_product_scene_open_store_constructor_active(MarvelProductSceneOpenOwner*,MarvelStage01RoomOwner*,const MarvelProductSceneOpenRef*);
+ /* Init Contains/Add only; existing original common-phase Active store
+    immediately follows this separate operation. */
+ bool marvel_product_scene_open_init_list(MarvelProductSceneOpenOwner*,const MarvelProductSceneOpenRef*);
+@@ -85,7 +92,7 @@
+  MarvelStage01ProductStageInfoOwner *info;
+  MarvelProductSceneOpenRef ref;
+  uint64_t room_generation,native_scene_id;
+- bool prepared,opened;
++ bool prepared,constructor_opened,opened;
+ } MarvelProductStageOpenSceneBinding;
+ bool marvel_product_stage_open_scene_bind(MarvelProductStageOpenSceneBinding*,MarvelProductSceneOpenOwner*,MarvelStage01ProductRoomPhaseOwner*,MarvelStage01ProductStageInfoOwner*,const MarvelProductSceneOpenRef*);
+ bool marvel_product_stage_open_scene_init(void*,MarvelStage01RoomOwner*);
+--- a/experiments/marvel/marvel_stage01_product_common_owner.c
++++ b/experiments/marvel/marvel_stage01_product_common_owner.c
+@@ -1,4 +1,5 @@
+ #include "marvel_stage01_product_common_owner.h"
++#include "marvel_scene_constructor_active_receipt.h"
+ #include <string.h>
+ static bool span(MarvelCookedBytes a,MarvelCookedBytes b){return a.data&&a.data==b.data&&a.size&&a.size==b.size;}
+ static bool fail(MarvelStage01ProductCommonOwner*o,const SceneObject*a,const char*why)
+@@ -372,13 +373,35 @@
+     if(!room_live(o,&c)||!marvel_stage01_common_runtime_attach_room(&o->common,r))return fail(o,NULL,"original room/common context");
+     return true;
+ }
++bool marvel_stage01_product_common_constructor_active_owns(const MarvelStage01ProductCommonOwner*o,const MarvelStage01RoomOwner*r)
++{
++    return o&&r&&o->prepared&&!o->failed&&!o->pre_context&&!o->class_only&&!o->class_local_scene&&
++       o->room==r&&o->common.room==r&&!r->failed&&
++       marvel_scene_constructor_active_receipt(o->constructor_active_stores,o->constructor_active_room_generation,
++           o->active,r->scene,r->room_generation);
++}
++bool marvel_stage01_product_common_constructor_active(MarvelStage01ProductCommonOwner*o,MarvelStage01RoomOwner*r,void*ctx,
++    bool(*owns_actual_constructor_store)(void*,const MarvelStage01RoomOwner*))
++{
++    MarvelNYNativeCurrentContext c;
++    if(!o||!r||!ctx||!owns_actual_constructor_store||!o->prepared||o->failed||o->pre_context||o->class_only||o->class_local_scene||
++       o->room!=r||o->common.room!=r||r->phase!=MARVEL_STAGE01_ROOM_STAGED||r->failed||
++       !r->scene||r->scene->objectCount||o->active||o->active_scene_stores||o->constructor_active_stores||
++       o->constructor_active_room_generation||!room_live(o,&c)||!owns_actual_constructor_store(ctx,r))return false;
++    /* #13022 018d same real process Active backing, independent from
++       subsequent #13169 Init and both Reset and Stage switch stores. */
++    o->active=r->scene;o->constructor_active_room_generation=r->room_generation;o->constructor_active_stores=1;
++    return marvel_stage01_product_common_constructor_active_owns(o,r);
++}
+ bool marvel_stage01_product_common_phase(MarvelStage01ProductCommonOwner*o,MarvelStage01RoomOwner*r,MarvelStage01RoomSourcePhase p)
+ {
+     MarvelNYNativeCurrentContext c;
+     if(!o||o->room!=r||!room_live(o,&c)||r->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED)return false;
+     switch(p){
+     case MARVEL_ROOM_INIT_OPEN_ACTIVE_CONTEXT: /* Scene2d.Init #static active store */
+-        if(o->active||o->active_scene_stores)return false;
++        if(o->active_scene_stores||
++           (o->constructor_active_stores?!marvel_stage01_product_common_constructor_active_owns(o,r):
++              (o->active||o->constructor_active_room_generation)))return false;
+         o->active=r->scene;o->active_scene_stores=1;return true;
+     case MARVEL_ROOM_RESET_SCENE_FLAGS_AND_CACHE:
+         if(o->active!=r->scene||o->active_scene_stores!=1)return false;
+--- a/experiments/marvel/marvel_stage01_product_common_owner.h
++++ b/experiments/marvel/marvel_stage01_product_common_owner.h
+@@ -85,6 +85,12 @@
+     MarvelProductCommonLink *links;
+     size_t link_capacity,link_count;
+     uint64_t source_generation,catalog_generation,link_serial,active_scene_stores;
++    /* Exact source Scene2d.ctor store before the reader's actor objects.
++       active_scene_stores retains the later Init/Reset/Stage switch visit
++       count; total actual source stores include this independent receipt.
++       Never synthesize null Active or hide this real constructor write. */
++    uint64_t constructor_active_room_generation;
++    unsigned constructor_active_stores;
+     Scene *active;
+     bool messages_disabled,collision_invalidation_disabled,prepared,failed;
+     /* Explicit non-Story detached class diagnostic. Never enters a
+@@ -135,6 +141,11 @@
+ bool marvel_stage01_product_common_class_scene_live(const MarvelStage01ProductCommonOwner *);
+ bool marvel_stage01_product_common_attach_room(MarvelStage01ProductCommonOwner *,MarvelStage01RoomOwner *,
+     MarvelStage01CinematicBus *);
++/* Only actual source Scene2d.ctor volatile Active store, after actual
++   native room attachment and before any reader-created actor shells. */
++bool marvel_stage01_product_common_constructor_active(MarvelStage01ProductCommonOwner*,MarvelStage01RoomOwner*,void*,
++    bool(*owns_actual_constructor_store)(void*,const MarvelStage01RoomOwner*));
++bool marvel_stage01_product_common_constructor_active_owns(const MarvelStage01ProductCommonOwner*,const MarvelStage01RoomOwner*);
+ bool marvel_stage01_product_common_phase(MarvelStage01ProductCommonOwner *,MarvelStage01RoomOwner *,MarvelStage01RoomSourcePhase);
+ /* Actual original source Scene2d.AnimationMessagesDisabled setter, not
+  * inferred from a native camera/cutscene flag. */
+--- a/experiments/marvel/marvel_stage01_product_room_phase_owner.c
++++ b/experiments/marvel/marvel_stage01_product_room_phase_owner.c
+@@ -20,7 +20,10 @@
+        !r->selection.original_story_handoff||r->receipt_count!=412||!r->plan||!r->plan->original||!r->plan->catalog||
+        (r->phase!=MARVEL_STAGE01_ROOM_FACTORY_BOUND&&r->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED)||
+        !c||!c->prepared||c->failed||c->class_only||c->class_local_scene||c->room!=r||!c->contexts||!c->catalog||!c->cinematics||
+-       c->active||c->active_scene_stores||!g||!g->prepared||g->failed||g->class_proof||g->room!=r||g->count||g->generation||
++       c->active_scene_stores||
++       (c->constructor_active_stores?!marvel_stage01_product_common_constructor_active_owns(c,r):
++          (c->active||c->constructor_active_room_generation))||
++       !g||!g->prepared||g->failed||g->class_proof||g->room!=r||g->count||g->generation||
+        !h||!h->ctx||!h->open_original_scene||!h->owns_original_open_scene||!h->reset_original_object_cache||
+        !h->read_level_start_cutscene_disabled||!h->reset_source_active_fields||!h->owns_original_first_virtual_reset||!h->reset_original_damage_display||!h->verify_original_damage_display||!h->visit_actual_remaining||!h->verify_actual_remaining)return false;
+     *o=(MarvelStage01ProductRoomPhaseOwner){.room=r,.common=c,.registry=g,.hooks=h,.selection=r->selection,.room_generation=r->room_generation,.prepared=true};
+@@ -33,9 +36,17 @@
+        !r->scene||!r->scene_id||r->room_generation!=o->room_generation||r->scene->nativeMembership!=&r->membership||r->membership.fault||
+        !o->registry||o->registry->room!=r||o->registry->failed||!selection(o)||
+        !marvel_stage01_product_common_read_context(o->common,&current)||current.editor||!gContextLoading)return false;
+-    /* The true selected source context is live even before the first
+-     * source Scene2d.Active store. Never substitute local class token. */
+-    if(!o->common->active_scene_stores)return !current.active_scene&&!current.room_generation&&o->phase_count==0;
++    /* Before actual Init, the ordinary top-level source Scene2d.ctor
++       already added itself and stored Active. Only the exact retained
++       constructor receipt permits this same source room. Legacy actual
++       suppressed constructor scope retains null/zero checks. */
++    if(!o->common->active_scene_stores){
++       if(o->phase_count)return false;
++       if(o->common->constructor_active_stores)return
++          marvel_stage01_product_common_constructor_active_owns(o->common,r)&&current.active_scene==r->scene&&
++          current.room_generation==o->room_generation&&o->hooks->owns_original_open_scene(o->hooks->ctx,r);
++       return !current.active_scene&&!current.room_generation&&!o->common->constructor_active_room_generation;
++    }
+     return current.active_scene==r->scene&&current.room_generation==o->room_generation&&
+        o->hooks->owns_original_open_scene(o->hooks->ctx,r);
+ }
