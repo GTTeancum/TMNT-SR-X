@@ -31,11 +31,18 @@ typedef struct MarvelStage01NativeBootRuntimeOps {
     /* Exact original LoadContext worker prelude/tail, actual content and
      * global preload/network/asset-pack owners. Source typed locale en-US,
      * thread type2 and real _suspendGlobalLoading bit, no fake readiness. */
+    bool (*before_actual_load)(void*,const MarvelBootContextRequest*);
     bool (*source_worker_enter)(void*,uint64_t worker);
     bool (*suspend_global_loading)(void*,bool source_value);
     bool (*reload_asset_packs_if_needed)(void*);
     bool (*set_received_game_sync)(void*,bool source_value);
     bool (*create_context_content)(void*,const MarvelBootContextRequest*);
+    /* Genuine product shared source Logo resource owner metadata only.
+       Legacy independent native media scope retains its existing path. */
+    bool (*prepare_actual_logo_content)(void*,MarvelStage01NativeLogoContent*,uint64_t);
+    bool (*prepare_actual_video_source)(void*,MarvelStage01OpeningVideoProofOwner*,uint64_t);
+    bool (*owns_actual_video_source)(void*,const MarvelStage01OriginalVideoSourceLease*,uint64_t);
+    bool (*retire_actual_video_source)(void*,MarvelStage01OpeningVideoProofOwner*,uint64_t,uint64_t completed_frame);
     bool (*finish_source_load)(void*,uint64_t actual_context,const MarvelBootContextRequest*);
     bool (*display_shader)(void*,uint64_t,bool);
     bool (*video_sampler)(void*,uint64_t,bool);
@@ -63,6 +70,7 @@ typedef struct MarvelStage01NativeBootRuntimeConfig {
     const char *logo_anim_manifest,*logo_texture_manifest,*video_manifest;
     uint8_t logo_anim_sha[32],logo_texture_sha[32],video_sha[32];
     MarvelOriginalFrontendAudio *audio;
+    MarvelOriginalAudioInitOwner *audio_init;
     const MarvelOriginalLogoOrder *logo_order;
 } MarvelStage01NativeBootRuntimeConfig;
 typedef struct MarvelStage01NativeBootRuntime {
@@ -88,14 +96,22 @@ typedef struct MarvelStage01NativeBootRuntime {
     MarvelStage01NativeOpeningVideoOps video_ops;
     uint64_t generation,*serial,initial_ticket;
     SDL_mutex *fade_mutex;
+    struct MarvelProductContextState *source_context_state;
     SDL_atomic_t failed;
+    /* Readonly diagnostic last reached original LoadContext operation;
+       atomic publication by actual worker, no lifecycle authority. */
+    SDL_atomic_t source_loader_progress;
+    /* Exact diagnostic inside original LoadContext wait, source
+       context/worker proof and actual Pool preload bit4 getter. */
+    SDL_atomic_t source_loader_wait_gate;
+    SDL_atomic_t source_loader_inner_gate; /* exact phase10 first failed predicate */
     bool prepared,queued,handed_off;
 } MarvelStage01NativeBootRuntime;
 /* Exact currently independently approved source-native package digests.
  * Caller supplies real shared source AudioManager endpoint/MLGO owner;
  * helper does not init or claim either. Other exact approved conversion
  * generations can explicitly supply their own config. */
-bool marvel_stage01_native_boot_current_config(MarvelStage01NativeBootRuntimeConfig*,MarvelOriginalFrontendAudio*,const MarvelOriginalLogoOrder*);
+bool marvel_stage01_native_boot_current_config(MarvelStage01NativeBootRuntimeConfig*,MarvelOriginalAudioInitOwner*,const MarvelOriginalLogoOrder*);
 bool marvel_stage01_native_boot_runtime_prepare(MarvelStage01NativeBootRuntime*,const MarvelStage01NativeBootRuntimeOps*,
     const MarvelStage01NativeBootRuntimeConfig*,MarvelCookedBytes actual_engine,MarvelCookedBytes actual_game,uint64_t generation,uint64_t *durable_serial);
 bool marvel_stage01_native_boot_runtime_start(MarvelStage01NativeBootRuntime*);

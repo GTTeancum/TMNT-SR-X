@@ -1,0 +1,81 @@
+--- a/experiments/marvel/marvel_original_video_audio.h
++++ b/experiments/marvel/marvel_original_video_audio.h
+@@ -37,6 +37,10 @@
+ bool marvel_original_video_audio_muted(MarvelOriginalVideoAudio*,bool actual_source_mute);
+ bool marvel_original_video_audio_play(MarvelOriginalVideoAudio*);
+ bool marvel_original_video_audio_tick(MarvelOriginalVideoAudio*,MarvelOriginalVideoAudioRecord*);
++/* Internal original VideoPlayer.GetTexture natural audio drain/retire,
++ * only after actual final current render and full physical source EOF.
++ * This is NOT the following source VideoContext.StateDone.Stop call. */
++bool marvel_original_video_audio_release_natural(MarvelOriginalVideoAudio*,const MarvelOriginalVideoAudioRecord*actual_clock);
+ bool marvel_original_video_audio_stop(MarvelOriginalVideoAudio*);
+ bool marvel_original_video_audio_dispose(MarvelOriginalVideoAudio*);
+ #endif
+--- a/experiments/marvel/marvel_original_video_audio.c
++++ b/experiments/marvel/marvel_original_video_audio.c
+@@ -94,6 +94,38 @@
+     return true;
+ #endif
+ }
++/* Original FNA GetTexture detects EOF, stops/disposes its already
++ * drained DynamicSoundEffectInstance and clears that media-owned source
++ * stream before publishing non-looped MediaState.Stopped. Retire only this
++ * exact physical channel/stream. The actual following Context.StateDone
++ * Stop call remains a separate source occurrence, not a fabricated one. */
++bool marvel_original_video_audio_release_natural(MarvelOriginalVideoAudio*v,const MarvelOriginalVideoAudioRecord*clock)
++{
++#ifndef TMNX_MARVEL_UNIT_PCM_OUTPUT_CLOCK
++    (void)v;(void)clock;return false;
++#else
++    if(!live(v)||!clock||!v->started||!v->claimed||v->stopped||!v->natural_end||
++       clock->output_start!=v->output_start||!clock->natural_end||clock->native_playing||
++       clock->output_frames!=v->proof.frames||clock->completed_source_frames!=v->proof.frames||
++       v->output_frames!=v->proof.frames||v->completed_source_frames!=v->proof.frames||
++       !v->stream.exhausted||!owns_channel(v,v->proof.source_generation,v->channel))return fail(v);
++    uint64_t frames=0,wraps=0,rendered=0;uint32_t cursor=0;bool playing=true;
++    if(!marvel_original_pcm_progress(&v->stream,&frames,&wraps,&cursor)||wraps||
++       frames!=v->proof.frames||cursor!=v->proof.frames||
++       !tmnxAudioReadUnitPCMProgress(v->channel,&rendered,&playing)||playing||rendered!=v->proof.frames)return fail(v);
++    int channel=v->channel;
++    marvel_original_pcm_close(&v->stream);
++    if(marvel_original_pcm_source_live(&v->stream)||ndspChnIsPlaying(channel))return fail(v);
++    marvel_original_frontend_audio_shared_release(v->endpoint,v->proof.source_generation,channel);
++    if(!marvel_original_frontend_audio_shared_endpoint(v->endpoint,v->proof.source_generation)||
++       marvel_original_frontend_audio_shared_voice(v->endpoint,v->proof.source_generation,channel))return fail(v);
++    v->claimed=false;v->channel=-1;
++    /* The source VideoPlayer logical state is still published by the
++     * actual GetTexture caller. Do not set v->stopped, which authenticates
++     * the later genuine VideoContext.Stop occurrence and Dispose. */
++    return true;
++#endif
++}
+ bool marvel_original_video_audio_stop(MarvelOriginalVideoAudio*v)
+ {
+     if(!live(v)||v->stopped||!v->ops->reached_actual_stop(v->ops->ctx,v->context,v->natural_end))return fail(v);
+@@ -104,7 +136,8 @@
+         marvel_original_frontend_audio_shared_release(v->endpoint,v->proof.source_generation,v->channel);
+         if(marvel_original_frontend_audio_shared_voice(v->endpoint,v->proof.source_generation,v->channel))return fail(v);
+         v->claimed=false;v->channel=-1;
+-    }
++    }else if(v->started&&(!v->natural_end||v->channel!=-1||marvel_original_pcm_source_live(&v->stream)||
++       v->completed_source_frames!=v->proof.frames||v->output_frames!=v->proof.frames))return fail(v);
+     v->stopped=true;return true;
+ }
+ bool marvel_original_video_audio_dispose(MarvelOriginalVideoAudio*v)
+--- a/experiments/marvel/marvel_stage01_native_opening_video.c
++++ b/experiments/marvel/marvel_stage01_native_opening_video.c
+@@ -197,7 +197,13 @@
+     if(publish_end&&!actual_eof_for_render(v))return fail(v);
+     if(!C2D_DrawImageAt(image,(w-p->visible_width*scale)*.5f,(h-p->visible_height*scale)*.5f,0.f,NULL,scale,scale))return fail(v);
+     ++v->render_visits;
+-    if(publish_end){v->natural_end=true;v->playing=false;}
++    if(publish_end){
++        /* Actual original final GetTexture source visit retires only
++         * its exhausted media audio ownership before exposing stopped.
++         * The existing source StateDone.Stop still occurs next Tick. */
++        if(!marvel_original_video_audio_release_natural(&v->audio,&v->clock))return fail(v);
++        v->natural_end=true;v->playing=false;
++    }
+     return true;
+ }
+ bool marvel_stage01_native_opening_video_stop(MarvelStage01NativeOpeningVideo*v){

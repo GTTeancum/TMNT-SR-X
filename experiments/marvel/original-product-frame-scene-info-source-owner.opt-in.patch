@@ -1,0 +1,67 @@
+--- a/experiments/marvel/marvel_stage01_original_frame_owner.h
++++ b/experiments/marvel/marvel_stage01_original_frame_owner.h
+@@ -60,7 +60,9 @@
+     void (*fault)(void *);
+ } MarvelStage01OriginalFrameOps;
+ 
++struct MarvelStage01ProductSceneInfoOwner;
+ typedef struct MarvelStage01OriginalFrameOwner {
++    struct MarvelStage01ProductSceneInfoOwner *scene_info;
+     MarvelStage01RoomOwner *room;
+     MarvelStage01OriginalWaveOwner *wave;
+     const MarvelStage01OriginalFrameOps *source;
+@@ -80,6 +82,8 @@
+ } MarvelStage01OriginalFrameOwner;
+ bool marvel_stage01_original_frame_owner_prepare(MarvelStage01OriginalFrameOwner *,MarvelStage01RoomOwner *,
+     MarvelStage01OriginalWaveOwner *,const MarvelStage01OriginalFrameOps *,MarvelStage01FrameActorRef *,size_t);
++/* Bind the actual SceneInfo owner before source Init; source Frame.PostTick later visits it directly. */
++bool marvel_stage01_original_frame_bind_scene_info(MarvelStage01OriginalFrameOwner*,struct MarvelStage01ProductSceneInfoOwner*);
+ /* Source concrete actor handler must be reached from current real
+  * Scene frame/actor phase, not a direct synthetic Start call. */
+ bool marvel_stage01_original_frame_actor_current(const MarvelStage01OriginalFrameOwner*,const Scene*,
+--- a/experiments/marvel/marvel_stage01_original_frame_owner.c
++++ b/experiments/marvel/marvel_stage01_original_frame_owner.c
+@@ -1,4 +1,5 @@
+ #include "marvel_stage01_original_frame_owner.h"
++#include "marvel_stage01_product_scene_info.h"
+ #include <math.h>
+ static bool fail(MarvelStage01OriginalFrameOwner*o)
+ { if(o){o->failed=true;if(o->source&&o->source->fault)o->source->fault(o->source->ctx);}return false; }
+@@ -18,7 +19,13 @@
+ {
+     if(!live(o,s)||o->source_phase_in_progress||o->actor_visit_in_progress||o->logical_visit_in_progress)return fail(o);
+     o->source_phase_in_progress=true;o->active_source_phase=v;o->active_source_delta=dt;
+-    bool ok=o->source->visit_source(o->source->ctx,s,v,dt)&&live(o,s);
++    /* Original Scene2d.Frame tail reaches the same actual initialized
++       source SceneInfo.PostTick, not a generic substitute or second visit. */
++    bool ok=v==MARVEL_FRAME_SCENE_INFO_POSTTICK?
++        (o->scene_info&&o->scene_info->room==o->room&&o->frames_completed<UINT64_MAX&&
++         marvel_stage01_product_scene_info_posttick(o->scene_info,o->frames_completed+1,dt)):
++        o->source->visit_source(o->source->ctx,s,v,dt);
++    ok=ok&&live(o,s);
+     o->source_phase_in_progress=false;return ok||fail(o);
+ }
+ bool marvel_stage01_original_frame_phase_current(const MarvelStage01OriginalFrameOwner*o,const Scene*s,
+@@ -251,3 +258,11 @@
+     o->native=(SceneOriginalFrameOps){.ctx=o,.tick_original_scene=tick,.post_tick_original_playfield=post};
+     o->configured=true;return true;
+ }
++
++bool marvel_stage01_original_frame_bind_scene_info(MarvelStage01OriginalFrameOwner*o,MarvelStage01ProductSceneInfoOwner*i)
++{
++    if(!o||!o->configured||o->failed||o->scene_info||o->in_frame||o->frames_completed||!o->room||
++       o->room->phase!=MARVEL_STAGE01_ROOM_STAGED||!o->room->scene||!o->wave||o->wave->room!=o->room||
++       !i||i->prepared||i->failed||i->room)return false;
++    o->scene_info=i;return true;
++}
+--- a/experiments/marvel/marvel_stage01_product_room_session.c
++++ b/experiments/marvel/marvel_stage01_product_room_session.c
+@@ -58,7 +58,7 @@
+     MarvelStage01ProductRoomSession*o=u;
+     if(!live(o,r)||!o->scene_info||!o->phases.prepared||o->phases.scene_info!=o->scene_info)return false;
+     if(occurrence==MARVEL_SCENE_INFO_POSTTICK)return o->published&&o->frame&&visit==o->frame->frames_completed+1&&
+-       marvel_stage01_original_frame_phase_current(o->frame,r->scene,MARVEL_FRAME_SCENE_INFO_POSTTICK);
++       marvel_stage01_original_frame_phase_current(o->frame,r->scene,MARVEL_FRAME_SCENE_INFO_POSTTICK,dt);
+     if(dt!=0||!marvel_stage01_product_room_phase_owns_context(&o->phases,r))return false;
+     if(occurrence==MARVEL_SCENE_INFO_INIT)return visit==1&&o->phases.phase_count==MARVEL_ROOM_INIT_CAMERAS_AND_SCENE_INFO&&
+        o->phases.reset_visits==1&&o->original.original_reset_visits==1;
