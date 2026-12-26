@@ -1,0 +1,117 @@
+--- a/experiments/marvel/marvel_original_pcm_stream.h
++++ b/experiments/marvel/marvel_original_pcm_stream.h
+@@ -144,6 +144,15 @@
+ } MarvelOriginalPcmTitlePin;
+ bool marvel_original_pcm_pin_title_native(MarvelOriginalPcmStream*,const void*,uint64_t,MarvelOriginalPcmTitlePin*);
+ bool marvel_original_pcm_service_title_native(const MarvelOriginalPcmTitlePin*);
++/* Read already-observed real DONE receipts and actual unit PCM output
++ * clock while owning the same AudioApp lock. No refill or source Tick. */
++typedef struct {
++    uint64_t physical_frames,completed_source_frames,completed_wraps,submitted,completed;
++    uint32_t completed_cursor,current_cursor;
++    int channel;
++    bool playing;
++} MarvelOriginalPcmTitleSnapshot;
++bool marvel_original_pcm_observe_title_native(const MarvelOriginalPcmTitlePin*,MarvelOriginalPcmTitleSnapshot*);
+ bool marvel_original_pcm_is_playing(const MarvelOriginalPcmStream*,bool*);
+ /* Native callback DONE receipts: actual fully read source buffers and
+  * observed completed loop crossings, not producer-queued position.
+--- a/experiments/marvel/marvel_original_pcm_stream.c
++++ b/experiments/marvel/marvel_original_pcm_stream.c
+@@ -445,6 +445,28 @@
+ bool marvel_original_pcm_update(MarvelOriginalPcmStream*s){return pcm_update(s,true,NULL);}
+ bool marvel_original_pcm_service_title_native(const MarvelOriginalPcmTitlePin*p)
+ {return p&&p->stream&&pcm_update(p->stream,false,p);}
++bool marvel_original_pcm_observe_title_native(const MarvelOriginalPcmTitlePin*p,MarvelOriginalPcmTitleSnapshot*out)
++{
++    const MarvelOriginalPcmStream*s=p?p->stream:NULL;
++    if(!out||!title_pin_owned(p,s)||s->failed||!s->submitted||s->completed_tail_frames||
++       s->completed_serial>s->submitted_serial||s->submitted_serial-s->completed_serial>MARVEL_PCM_QUEUE_COUNT||
++       s->completed_cursor>s->end||s->current>s->end)return false;
++    /* A cursor returning to authored loop_first is counted ONLY once
++     * its actual native DONE receipt is consumed by existing producer.
++     * Independent consistency check against actual completed length. */
++    uint64_t n=s->completed_cursor;
++    if(s->completed_wraps){
++        uint64_t lap=s->end-s->loop_first;
++        if(s->completed_cursor<s->loop_first||s->completed_wraps>(UINT64_MAX-s->completed_cursor)/lap)return false;
++        n=s->completed_cursor+s->completed_wraps*lap;
++    }
++    uint64_t physical=0;bool playing=false;
++    if(n!=s->completed_source_frames||!tmnxAudioReadUnitPCMProgress(s->channel,&physical,&playing)||
++       !playing||physical<n||physical-n>MARVEL_VIDEO_PCM_RESERVE_FRAMES*MARVEL_PCM_QUEUE_COUNT)return false;
++    *out=(MarvelOriginalPcmTitleSnapshot){physical,n,s->completed_wraps,s->submitted_serial,s->completed_serial,
++       s->completed_cursor,s->current,s->channel,playing};
++    return true;
++}
+ bool marvel_original_pcm_is_playing(const MarvelOriginalPcmStream*s,bool*out)
+ {
+     marvel_audio_pcm_diagnostic_is_playing=1;
+--- a/experiments/marvel/marvel_original_title_producer.h
++++ b/experiments/marvel/marvel_original_title_producer.h
+@@ -28,4 +28,11 @@
+ /* Caller MUST NOT hold lock. Joins actual stopped/failed producer, clears
+  * stable pin and attached flag under lock, no queue clear or logical Stop. */
+ bool marvel_original_title_producer_join_stopped(MarvelOriginalTitleProducer*);
++/* Caller holds same actual AudioApp lock. Passive observation only. */
++typedef struct {
++    MarvelOriginalPcmTitleSnapshot pcm;
++    uint64_t generation;
++    uint32_t status,services,refills,joined,stop;
++} MarvelOriginalTitleSnapshot;
++bool marvel_original_title_producer_observe_locked(const MarvelOriginalTitleProducer*,MarvelOriginalTitleSnapshot*);
+ #endif
+--- a/experiments/marvel/marvel_original_title_producer.c
++++ b/experiments/marvel/marvel_original_title_producer.c
+@@ -32,6 +32,19 @@
+     return p&&p->frontend&&p->frontend->title_producer_attached&&p->lock&&p->music&&p->pin.physical_endpoint==p->frontend&&
+        p->pin.stream==&p->music->stream&&p->pin.generation==p->generation&&
+        exact(p->frontend,p->music,p->generation);
++}
++bool marvel_original_title_producer_observe_locked(const MarvelOriginalTitleProducer*p,MarvelOriginalTitleSnapshot*out)
++{
++    if(!out||!worker_owned(p)||!p->thread||!p->native_thread||p->joining||
++       p->native_thread==SDL_ThreadID()||SDL_AtomicGet((SDL_atomic_t*)&p->status)!=MARVEL_TITLE_PRODUCER_RUNNING||
++       SDL_AtomicGet((SDL_atomic_t*)&p->stop)||SDL_AtomicGet((SDL_atomic_t*)&p->joined))return false;
++    MarvelOriginalTitleSnapshot x={0};
++    if(!marvel_original_pcm_observe_title_native(&p->pin,&x.pcm))return false;
++    x.generation=p->generation;x.status=MARVEL_TITLE_PRODUCER_RUNNING;
++    int services=SDL_AtomicGet((SDL_atomic_t*)&p->services),refills=SDL_AtomicGet((SDL_atomic_t*)&p->refills);
++    if(services<=0||refills<0)return false;
++    x.services=(uint32_t)services;x.refills=(uint32_t)refills;
++    *out=x;return true;
+ }
+ static int SDLCALL worker(void*u)
+ {
+--- a/experiments/marvel/marvel_original_product_audio_app.h
++++ b/experiments/marvel/marvel_original_product_audio_app.h
+@@ -85,4 +85,8 @@
+ /* Actual process/native endpoint teardown: no logical Stop or queue clear.
+  * Caller cannot hold physical_source_lock. Join before actual source retire. */
+ bool marvel_original_product_audio_app_title_producer_shutdown(MarvelOriginalProductAudioApp*);
++/* Passive current title observation on actual foreground source owner.
++ * Caller must not hold physical_source_lock; no source Tick/Play/Stop.
++ * The root must independently authenticate the completed Main outer. */
++bool marvel_original_product_audio_app_title_snapshot(MarvelOriginalProductAudioApp*,MarvelOriginalTitleSnapshot*);
+ #endif
+--- a/experiments/marvel/marvel_original_product_audio_app.c
++++ b/experiments/marvel/marvel_original_product_audio_app.c
+@@ -258,6 +258,18 @@
+         *join=true;return marvel_original_title_producer_stop_locked(p)&&ok;
+     }
+     return ok;
++}
++bool marvel_original_product_audio_app_title_snapshot(MarvelOriginalProductAudioApp*a,MarvelOriginalTitleSnapshot*out)
++{
++    if(!out||!live(a)||!a->app->handed_off||!a->app->main_only||!a->app->postboot_bound||
++       !a->audio||!atomic_load_explicit(&a->audio->manager.source_initialized,memory_order_acquire)||
++       SDL_LockMutex(a->physical_source_lock))return false;
++    const MarvelOriginalTitleProducer*p=&a->title_producer;
++    MarvelOriginalTitleSnapshot x={0};
++    bool ok=p->lock==a->physical_source_lock&&p->frontend==&a->audio->frontend&&p->generation==a->generation&&
++       marvel_original_title_producer_observe_locked(p,&x);
++    if(SDL_UnlockMutex(a->physical_source_lock)||!ok)return false;
++    *out=x;return true;
+ }
+ bool marvel_original_product_audio_app_title_producer_shutdown(MarvelOriginalProductAudioApp*a)
+ {
