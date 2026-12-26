@@ -1,0 +1,309 @@
+--- a/experiments/marvel/marvel_stage01_product_stage_info_owner.h
++++ b/experiments/marvel/marvel_stage01_product_stage_info_owner.h
+@@ -48,6 +48,8 @@
+ bool marvel_stage01_product_stage_info_verify_entrance(void*,const MarvelStage01RoomOwner*,size_t,const SceneObject*,MarvelSceneIdentity,MarvelCookedBytes,bool);
+ bool marvel_stage01_product_stage_info_visit(MarvelStage01ProductStageInfoOwner*,MarvelStage01RoomOwner*,MarvelStage01ProductSceneInfoVisit,unsigned);
+ bool marvel_stage01_product_stage_info_register_first(MarvelStage01ProductStageInfoOwner*,MarvelStage01RoomOwner*);
++/* Source actual Scene2d.SceneInfo property already assigned before Scene.Init. */
++bool marvel_stage01_product_stage_info_owns_attached(const MarvelStage01ProductStageInfoOwner*,const MarvelStage01RoomOwner*);
+ bool marvel_stage01_product_stage_info_owns_registered(const MarvelStage01ProductStageInfoOwner*,const MarvelStage01RoomOwner*);
+ bool marvel_stage01_product_stage_info_find_scene(const MarvelStage01ProductStageInfoOwner*,MarvelCookedBytes,Scene**);
+ /* Original StageRoom.Entrances.TryGetValue; actual empty/missing name
+--- a/experiments/marvel/marvel_stage01_product_stage_info_owner.c
++++ b/experiments/marvel/marvel_stage01_product_stage_info_owner.c
+@@ -121,6 +121,8 @@
+     first source list append. This owner has exactly first Scene. */
+  o->scene_path=o->stage->story->room;o->source_scene_id=0;o->registered_first=true;return true;
+ }
++bool marvel_stage01_product_stage_info_owns_attached(const MarvelStage01ProductStageInfoOwner*o,const MarvelStage01RoomOwner*r)
++{return actual(o,r)&&o->stage->room_attached&&o->entrance_visits==o->capacity;}
+ bool marvel_stage01_product_stage_info_owns_registered(const MarvelStage01ProductStageInfoOwner*o,const MarvelStage01RoomOwner*r)
+ {return actual(o,r)&&o->registered_first&&o->inits==1&&o->resets>=1&&!o->source_scene_id&&o->entrance_visits==o->capacity&&
+  same(o->scene_path,o->stage->story->room)&&o->source->owns_actual_open_scene(o->source->ctx,r);}
+--- a/experiments/marvel/marvel_stage01_product_scene_info.h
++++ b/experiments/marvel/marvel_stage01_product_scene_info.h
+@@ -23,6 +23,7 @@
+        roster inferred from assets or a class-local proof. */
+     bool(*owns_actual_players)(void*,const MarvelStage01ProductGlobalData*,const MarvelSourcePlayerManager*);
+ } MarvelStage01ProductSceneInfoSource;
++struct MarvelStage01ProductStageInfoOwner;
+ struct MarvelStage01ProductSceneInfoOwner {
+     MarvelStage01RoomOwner*room;
+     MarvelStage01ProductGlobalData*global;
+@@ -32,12 +33,19 @@
+     uint64_t room_generation,source_generation,*serial,last_post_tick,last_first_player;
+     size_t scene_reset_visits,reset_visits,null_reset_visits,post_ticks,start_games,start_levels,try_visits;
+     bool prepared,constructing,failed;
++    /* Actual Stage.Init supplied SceneInfo=StageRoom before Scene.Init.
++       Nonnull source object, not this generic GameSceneInfo storage. */
++    struct MarvelStage01ProductStageInfoOwner *stage_room;
+ };
+ /* Install the exact source GameSceneInfo constructor for the static
+  * Scene2d.SceneInfoType slot; one process, no room created yet. */
+ bool marvel_stage01_product_scene_info_bind_type(MarvelProductOriginalTypeRegistry*);
+ bool marvel_stage01_product_scene_info_prepare(MarvelStage01ProductSceneInfoOwner*,MarvelStage01RoomOwner*,
+     MarvelStage01ProductGlobalData*,MarvelProductOriginalTypeRegistry*,const MarvelStage01ProductSceneInfoSource*,uint64_t*);
++/* Exact StageRoom source property (Stage.Init #10668), already attached
++ * at factory-bound before actual first Scene2d.Init/Reset. No Activator. */
++bool marvel_stage01_product_scene_info_prepare_stage_room(MarvelStage01ProductSceneInfoOwner*,MarvelStage01RoomOwner*,
++    MarvelStage01ProductGlobalData*,struct MarvelStage01ProductStageInfoOwner*,const MarvelStage01ProductSceneInfoSource*);
+ bool marvel_stage01_product_scene_info_init(MarvelStage01ProductSceneInfoOwner*);
+ bool marvel_stage01_product_scene_info_reset(MarvelStage01ProductSceneInfoOwner*,unsigned);
+ bool marvel_stage01_product_scene_info_posttick(MarvelStage01ProductSceneInfoOwner*,uint64_t,float);
+--- a/experiments/marvel/marvel_stage01_product_scene_info.c
++++ b/experiments/marvel/marvel_stage01_product_scene_info.c
+@@ -1,4 +1,5 @@
+ #include "marvel_stage01_product_scene_info.h"
++#include "marvel_stage01_product_stage_info_owner.h"
+ #include <math.h>
+ /* Original ParisEngine SceneInfo #12850 Init/#12852 Reset/#12855
+  * PostTick literal ret; ctor #12856 only Object..ctor.
+@@ -10,6 +11,15 @@
+ static bool failed(MarvelStage01ProductSceneInfoOwner*o){if(o)o->failed=true;return false;}
+ static bool current(const MarvelStage01ProductSceneInfoOwner*o)
+ {
++    if(o&&o->stage_room){
++        /* StageRoom is the actual source SceneInfo property; generic
++           typed GameSceneInfo must not be allocated or consulted. */
++        return o->prepared&&!o->failed&&o->room&&o->global&&o->source&&
++          o->source->owns_original_occurrence&&!o->types&&!o->serial&&!o->scene_info&&!o->storage.identity&&!o->constructing&&
++          o->room->room_generation==o->room_generation&&o->global->generation==o->source_generation&&
++          o->stage_room->globals&&o->stage_room->globals->data==o->global&&
++          marvel_stage01_product_stage_info_owns_attached(o->stage_room,o->room);
++    }
+     return o&&o->prepared&&!o->failed&&o->room&&!o->room->failed&&o->room->scene&&o->room->scene_id&&
+        o->room->selection_observed&&o->room->selection.original_story_handoff&&
+        o->room->room_generation==o->room_generation&&
+@@ -23,6 +33,7 @@
+ static bool initialized(const MarvelStage01ProductSceneInfoOwner*o)
+ {
+     const MarvelProductOriginalType*t=NULL;
++    if(o&&o->stage_room)return current(o)&&o->stage_room->inits==1;
+     return current(o)&&o->scene_info==&o->storage&&o->storage.owner==o&&o->storage.identity&&o->storage.initialized&&
+        marvel_product_original_types_lookup(o->types,MARVEL_TYPE_SCENE_INFO,&t)&&o->storage.source_type==t;
+ }
+@@ -63,8 +74,27 @@
+        .source_generation=g->generation,.serial=serial,.prepared=true};
+     return current(o)||failed(o);
+ }
++bool marvel_stage01_product_scene_info_prepare_stage_room(MarvelStage01ProductSceneInfoOwner*o,MarvelStage01RoomOwner*r,
++    MarvelStage01ProductGlobalData*g,MarvelStage01ProductStageInfoOwner*t,const MarvelStage01ProductSceneInfoSource*s)
++{
++    if(!o||o->prepared||!r||!g||!t||!s||!s->ctx||!s->owns_original_occurrence||
++       r->phase!=MARVEL_STAGE01_ROOM_FACTORY_BOUND||!t->globals||t->globals->data!=g||
++       !marvel_stage01_product_stage_info_owns_attached(t,r)||t->inits||t->resets||t->registered_first)return false;
++    *o=(MarvelStage01ProductSceneInfoOwner){.room=r,.global=g,.source=s,.stage_room=t,
++       .room_generation=r->room_generation,.source_generation=g->generation,.prepared=true};
++    return current(o)||failed(o);
++}
+ bool marvel_stage01_product_scene_info_init(MarvelStage01ProductSceneInfoOwner*o)
+ {
++    if(o&&o->stage_room){
++        /* #13169 source property nonnull skips Activator. StageRoom.Init
++           #10793 calls literal inherited SceneInfo.Init #12850. */
++        if(!current(o)||o->scene_reset_visits!=1||o->reset_visits!=1||o->null_reset_visits||
++           o->stage_room->inits||o->stage_room->resets!=1||o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||
++           !o->source->owns_original_occurrence(o->source->ctx,o->room,MARVEL_SCENE_INFO_INIT,1,0)||
++           !marvel_stage01_product_stage_info_visit(o->stage_room,o->room,MARVEL_SOURCE_SCENE_INFO_INIT,1))return failed(o);
++        return initialized(o)||failed(o);
++    }
+     if(!current(o)||o->constructing||o->scene_info||o->storage.identity||o->scene_reset_visits!=1||o->null_reset_visits!=1||o->reset_visits||o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||
+        !o->source->owns_original_occurrence(o->source->ctx,o->room,MARVEL_SCENE_INFO_INIT,1,0))return failed(o);
+     void*source_type_instance=NULL;o->constructing=true;
+@@ -96,6 +126,15 @@
+     if(!current(o)||o->room->phase!=MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED||
+        visit!=o->scene_reset_visits+1||visit!=o->room->original_scene_reset_visits+1||
+        !o->source->owns_original_occurrence(o->source->ctx,o->room,MARVEL_SCENE_INFO_RESET,visit,0))return failed(o);
++    if(o->stage_room){
++        /* Stage.Init #10668 IL0080 assigned this same source StageRoom
++           prior to Scene.Init IL00f9: both actual Reset virtual calls
++           reach StageRoom.Reset #10795 and literal SceneInfo.Reset. */
++        if(visit>2||o->null_reset_visits||o->reset_visits+1!=visit||
++           o->stage_room->resets+1!=visit||(visit==1?o->stage_room->inits!=0:!initialized(o))||
++           !marvel_stage01_product_stage_info_visit(o->stage_room,o->room,MARVEL_SOURCE_SCENE_INFO_RESET,visit))return failed(o);
++        ++o->reset_visits;++o->scene_reset_visits;return true;
++    }
+     /* Scene2d.Init #13169 callvirt Context.Reset dispatches virtual
+        Scene2d.Reset before SceneInfo property's Activator.CreateInstance.
+        Original first Reset's get_SceneInfo null branch skips this virtual,
+@@ -113,9 +152,21 @@
+ {
+     if(!initialized(o)||o->room->phase!=MARVEL_STAGE01_ROOM_PUBLISHED||!visit||visit<=o->last_post_tick||!isfinite(dt)||dt<0||
+        !o->scene_reset_visits||!o->source->owns_original_occurrence(o->source->ctx,o->room,MARVEL_SCENE_INFO_POSTTICK,visit,dt))return failed(o);
++    if(o->stage_room){
++        /* StageRoom inherits literal SceneInfo.PostTick #12855.
++           No GameSceneInfo.TrySpawnPlayer/StartGame/StartLevel. */
++        if(!marvel_stage01_product_stage_info_owns_registered(o->stage_room,o->room)||o->scene_reset_visits!=2||
++           o->reset_visits!=2||o->null_reset_visits||o->try_visits||o->start_games||o->start_levels)return failed(o);
++        o->last_post_tick=visit;++o->post_ticks;return true;
++    }
+     /* Base PostTick empty; source retries only while _spawnedPlayer false. */
+     if(!o->storage.spawned_player&&!try_first(o))return failed(o);
+     o->last_post_tick=visit;++o->post_ticks;return true;
+ }
+ bool marvel_stage01_product_scene_info_owns(const MarvelStage01ProductSceneInfoOwner*o,const MarvelStage01RoomOwner*r,unsigned visit)
+-{return initialized(o)&&r==o->room&&visit&&o->scene_reset_visits==visit&&o->null_reset_visits==1&&o->reset_visits==visit-1;}
++{
++ if(!initialized(o)||r!=o->room||!visit||o->scene_reset_visits!=visit)return false;
++ return o->stage_room?visit<=2&&!o->null_reset_visits&&o->reset_visits==visit&&o->stage_room->resets==visit&&
++   !o->try_visits&&!o->start_games&&!o->start_levels:
++   o->null_reset_visits==1&&o->reset_visits==visit-1;
++}
+--- a/experiments/marvel/marvel_stage01_product_room_session.h
++++ b/experiments/marvel/marvel_stage01_product_room_session.h
+@@ -6,6 +6,7 @@
+ #include "marvel_stage01_product_actor_frame_router.h"
+ #include "marvel_stage01_logical_invalidation_owner.h"
+ typedef struct MarvelStage01ProductRoomSession MarvelStage01ProductRoomSession;
++struct MarvelStage01ProductStageInfoOwner;
+ typedef struct MarvelStage01ProductRepeatResetReceipt MarvelStage01ProductRepeatResetReceipt;
+ typedef struct MarvelStage01ProductRoomRepeatSource {
+     void*ctx;
+@@ -52,6 +53,7 @@
+     MarvelStage01LogicalInvalidationOwner *invalidation;
+     MarvelStage01ProductCollisionSession *collision;
+     MarvelStage01ProductSceneInfoOwner *scene_info;
++    struct MarvelStage01ProductStageInfoOwner *stage_room_info;
+     MarvelStage01ProductGlobalData *scene_info_global;
+     MarvelProductOriginalTypeRegistry *scene_info_types;
+     MarvelStage01ProductSceneInfoSource scene_info_source;
+@@ -77,6 +79,13 @@
+ bool marvel_stage01_product_room_session_bind_collision(MarvelStage01ProductRoomSession*,MarvelStage01ProductCollisionSession*);
+ bool marvel_stage01_product_room_session_bind_scene_info(MarvelStage01ProductRoomSession*,MarvelStage01ProductSceneInfoOwner*,
+     MarvelStage01ProductGlobalData*,MarvelProductOriginalTypeRegistry*,uint64_t*);
++/* Actual selected Stage path: same StageRoom SceneInfo property prepared
++ * with StageContext and attached by its source step before Scene.Init. */
++bool marvel_stage01_product_room_session_bind_stage_room_info(MarvelStage01ProductRoomSession*,MarvelStage01ProductSceneInfoOwner*,
++    struct MarvelStage01ProductStageInfoOwner*,MarvelStage01ProductGlobalData*);
++/* Root StageInfoOps callback: actual same RoomSession Reset/Init
++ * occurrence; focus visits use independent StageContext source tails. */
++bool marvel_stage01_product_room_session_owns_stage_room_visit(void*,const MarvelStage01RoomOwner*,unsigned,unsigned);
+ bool marvel_stage01_product_room_session_bind_repeat(MarvelStage01ProductRoomSession*,const MarvelStage01ProductRoomRepeatSource*);
+ bool marvel_stage01_product_room_session_repeat_context_reset(void*,MarvelStage01RoomOwner*,MarvelStage01ProductRepeatResetReceipt*);
+ bool marvel_stage01_product_room_session_verify_repeat(void*,const MarvelStage01RoomOwner*,const MarvelStage01ProductRepeatResetReceipt*);
+--- a/experiments/marvel/marvel_stage01_product_room_session.c
++++ b/experiments/marvel/marvel_stage01_product_room_session.c
+@@ -1,6 +1,7 @@
+ #include "marvel_stage01_product_room_session.h"
+ #include "marvel_stage01_product_collision_session.h"
+ #include "marvel_stage01_product_stage_context.h"
++#include "marvel_stage01_product_stage_info_owner.h"
+ /* Max R22 exact production source per-actor CP.Init implementation. */
+ extern bool marvel_stage01_product_cinematics_init_actor(MarvelStage01ProductCinematicOwner*,MarvelStage01Id);
+ extern bool marvel_stage01_product_cinematics_begin_repeat(MarvelStage01ProductCinematicOwner*,uint64_t,void*,bool(*)(void*,const MarvelStage01RoomOwner*,uint64_t));
+@@ -65,6 +66,16 @@
+     return occurrence==MARVEL_SCENE_INFO_RESET&&o->phases.phase_count==MARVEL_ROOM_RESET_SCENE_INFO_AND_GAME_INFO&&
+        visit==o->phases.reset_visits+1;
+ }
++bool marvel_stage01_product_room_session_owns_stage_room_visit(void*u,const MarvelStage01RoomOwner*r,unsigned occurrence,unsigned visit)
++{
++    MarvelStage01ProductRoomSession*o=u;
++    if(!o||!o->stage_room_info||!o->scene_info||o->scene_info->stage_room!=o->stage_room_info)return false;
++    if(occurrence==MARVEL_SOURCE_SCENE_INFO_RESET)
++       return owns_scene_info_occurrence(o,r,MARVEL_SCENE_INFO_RESET,visit,0);
++    if(occurrence==MARVEL_SOURCE_SCENE_INFO_INIT)
++       return owns_scene_info_occurrence(o,r,MARVEL_SCENE_INFO_INIT,visit,0);
++    return false; /* actual StageContext focus source tail owns other visits */
++}
+ static bool owns_scene_info_players(void*u,const MarvelStage01ProductGlobalData*g,const MarvelSourcePlayerManager*m)
+ {
+     MarvelStage01ProductRoomSession*o=u;
+@@ -74,12 +85,12 @@
+ static bool typed(void*u,MarvelStage01RoomOwner*r)
+ {
+     MarvelStage01ProductRoomSession*o=u;
+-    if(!live(o,r)||!o->resources_bound||o->typed_bound||r->phase!=MARVEL_STAGE01_ROOM_FACTORY_BOUND||!o->scene_info||
++    if(!live(o,r)||!o->resources_bound||o->typed_bound||r->phase!=MARVEL_STAGE01_ROOM_FACTORY_BOUND||!o->scene_info||!o->stage_room_info||
+        !o->services->prepare_cinematic_backing(o->services->ctx,o->actors->cinematics,r)||
+        !marvel_stage01_product_room_actors_bind(o->actors)||
+        !marvel_stage01_product_cinematics_prepare(o->actors->cinematics)||
+        !marvel_stage01_product_room_phase_prepare(&o->phases,r,o->common,o->actors->registry,o->phase_source)||
+-       !marvel_stage01_product_scene_info_prepare(o->scene_info,r,o->scene_info_global,o->scene_info_types,&o->scene_info_source,o->scene_info_serial))return fail(o);
++       !marvel_stage01_product_scene_info_prepare_stage_room(o->scene_info,r,o->scene_info_global,o->stage_room_info,&o->scene_info_source))return fail(o);
+     o->phases.collision=o->collision;o->phases.scene_info=o->scene_info;
+     o->typed_bound=true;return true;
+ }
+@@ -227,6 +238,16 @@
+     return true;
+ }
+ 
++bool marvel_stage01_product_room_session_bind_stage_room_info(MarvelStage01ProductRoomSession*o,MarvelStage01ProductSceneInfoOwner*s,
++    MarvelStage01ProductStageInfoOwner*t,MarvelStage01ProductGlobalData*g)
++{
++    if(!o||!o->configured||o->failed||o->resources_bound||o->scene_info||o->stage_room_info||!s||s->prepared||
++       !t||!t->prepared||t->failed||t->attached||!t->stage||t->stage->session!=o||!g||
++       !t->globals||t->globals->data!=g||t->stage->global!=g||o->launch->global!=g)return false;
++    o->scene_info=s;o->stage_room_info=t;o->scene_info_global=g;
++    o->scene_info_source=(MarvelStage01ProductSceneInfoSource){o,owns_scene_info_occurrence,owns_scene_info_players};
++    return true;
++}
+ bool marvel_stage01_product_room_session_bind_repeat(MarvelStage01ProductRoomSession*o,const MarvelStage01ProductRoomRepeatSource*h)
+ {
+     if(!o||!live(o,&o->room)||o->repeat_source||o->lifecycle_done||!h||!h->ctx||!h->owns_outer_stage_reset||
+--- a/experiments/marvel/marvel_stage01_product_room_phase_owner.h
++++ b/experiments/marvel/marvel_stage01_product_room_phase_owner.h
+@@ -33,7 +33,7 @@
+      * INIT_CAMERAS_AND_SCENE_INFO execute only actual Init prefix
+      * (_initialized=true + UpdateCameras). For RESET_SCENE_INFO_AND_GAME_INFO
+      * execute only actual GameInfo.SceneReset tail; direct SceneInfo owner
+-     * performs the precise nullable virtual source operation. 
++     * performs the actual attached StageRoom virtual source operation. 
+      * Never authorizes a source no-op merely from absent stock method. */
+     bool (*visit_actual_remaining)(void*,MarvelStage01RoomOwner*,MarvelStage01RoomSourcePhase);
+     bool (*verify_actual_remaining)(void*,const MarvelStage01RoomOwner*,MarvelStage01RoomSourcePhase);
+--- a/experiments/marvel/marvel_stage01_product_room_phase_owner.c
++++ b/experiments/marvel/marvel_stage01_product_room_phase_owner.c
+@@ -130,12 +130,12 @@
+         break;
+     case MARVEL_ROOM_INIT_CAMERAS_AND_SCENE_INFO:
+         /* Original source Init resumed after true first virtual Reset:
+-           _initialized=true, UpdateCameras, then actual SceneInfo ctor+Init. */
++           _initialized=true, UpdateCameras, then actual already attached StageRoom.Init. */
+         if(!o->scene_info||!remaining(o,p)||!marvel_stage01_product_scene_info_init(o->scene_info))return fail(o);
+         break;
+     case MARVEL_ROOM_RESET_SCENE_INFO_AND_GAME_INFO:
+         /* Original get_SceneInfo nullable virtual before GameInfo.SceneReset.
+-           First visit proves actual null, second uses actual created type. */
++           Stage.Init already attached the same StageRoom before the first visit. */
+         if(!o->scene_info||!marvel_stage01_product_scene_info_reset(o->scene_info,(unsigned)o->reset_visits+1)||!remaining(o,p))return fail(o);
+         break;
+     case MARVEL_ROOM_RESET_DAMAGE_DISPLAY_AND_COLLISIONS:
+--- a/experiments/marvel/marvel_stage01_product_stage_context.c
++++ b/experiments/marvel/marvel_stage01_product_stage_context.c
+@@ -1,5 +1,6 @@
+ #include "marvel_stage01_product_stage_context.h"
+ #include "marvel_stage01_product_collision_session.h"
++#include "marvel_stage01_product_stage_info_owner.h"
+ #include <string.h>
+ #include <math.h>
+ static bool fail(MarvelStage01ProductStageContextOwner*o){if(o)o->failed=true;return false;}
+@@ -242,13 +243,28 @@
+        r->selection.original_story_handoff&&r->scene_id&&r->original_scene_reset_visits==1&&
+        (r->phase==MARVEL_STAGE01_ROOM_READY||r->phase==MARVEL_STAGE01_ROOM_LIFECYCLE_ENTERED);
+ }
++/* Scene2d.Init already executed actual UpdateCameras and StageRoom.Init
++ * in its source RoomPhase after first virtual Scene.Reset. Stage.Init
++ * resumed at IL00fe, not a second SceneInfo.Init. Record the existing
++ * source receipt without dispatching another virtual/source phase. */
++static bool scene_init_latch_receipt(MarvelStage01ProductStageContextOwner*o,MarvelStage01RoomOwner*r)
++{
++    if(!o||!live(o,o->story,o->context)||!o->entering||!o->room_attached||o->scene_init_done||
++       !o->session||r!=&o->session->room||r->phase!=MARVEL_STAGE01_ROOM_READY||!o->session->lifecycle_done||
++       !o->session->stage_room_info||!o->session->scene_info||
++       o->session->scene_info->stage_room!=o->session->stage_room_info||
++       !marvel_stage01_product_scene_info_owns(o->session->scene_info,r,1)||
++       !marvel_stage01_product_stage_info_owns_attached(o->session->stage_room_info,r)||
++       !o->source->verify_source_stage_step(o->source->ctx,MARVEL_NY_SCENE_LATCH_CAMERAS_INFO_INIT,o->story,r))return fail(o);
++    ++o->stage_steps;return true;
++}
+ bool marvel_stage01_product_stage_finish_scene(MarvelStage01ProductStageContextOwner*o,MarvelStage01RoomOwner*r)
+ {
+     if(!o||!live(o,o->story,o->context)||!o->entering||!o->room_attached||o->scene_init_done||r!=&o->session->room||
+        r->phase!=MARVEL_STAGE01_ROOM_READY||!o->session->lifecycle_done||!o->session->collision->reset_done||
+        !id_for(o,14,&o->receipt.intro)||!id_for(o,62,&o->receipt.city)||!id_for(o,15,&o->receipt.camera)||
+        !id_for(o,16,&o->receipt.waypoint)||!id_for(o,74,&o->receipt.room_intro)||!id_for(o,124,&o->receipt.first_cast_target)||
+-       !step(o,MARVEL_NY_SCENE_LATCH_CAMERAS_INFO_INIT)||!step(o,MARVEL_NY_REGISTER_FIRST_ROOM)||!lose_focus(o))return fail(o);
++       !scene_init_latch_receipt(o,r)||!step(o,MARVEL_NY_REGISTER_FIRST_ROOM)||!lose_focus(o))return fail(o);
+     o->scene_init_done=true;o->receipt.native_initialized=true;
+     if(!marvel_ny_story_product_stage_init_complete(o->story,o->context,&o->receipt)||
+        !step(o,MARVEL_NY_STAGE_RESET_PREAMBLE)||!switch_active(o,false))return fail(o);
