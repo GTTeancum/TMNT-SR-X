@@ -1,0 +1,91 @@
+--- a/experiments/marvel/marvel_product_native_title_input.h
++++ b/experiments/marvel/marvel_product_native_title_input.h
+@@ -54,11 +54,11 @@
+  MarvelFrontendTitlePress press;
+  MarvelSourcePlayer *constructing,*player;
+  uint64_t context,visit,join_token,scan,source_frame,source_tick;
+- uint64_t wait_ready_visit,wait_ready_save;
++ uint64_t wait_ready_visit,wait_ready_save,wait_getter_visit;
+  bool wait_ready,wait_ready_eula;
+  float tick_dt;
+  const char *active_set;
+- unsigned wait_direction_visits,wait_action_visits,player_getter_phase,player_getter_visits;
++ unsigned wait_direction_visits,wait_action_visits,player_getter_phase,player_getter_visits,wait_getter_phase,wait_getter_visits;
+  bool prepared,preparing_join,join_prepared,joining,joined,frame_live,ticking,failed,removing_physical;
+ } MarvelProductNativeTitleInput;
+ bool marvel_product_native_title_input_prepare(MarvelProductNativeTitleInput*,const MarvelProductNativeTitleInputOps*,MarvelProductNativeMainServices*,MarvelNativeInitialPlayer*,MarvelProductOriginalTypeRegistry*);
+--- a/experiments/marvel/marvel_product_native_title_input.c
++++ b/experiments/marvel/marvel_product_native_title_input.c
+@@ -170,8 +170,24 @@
+ }
+ /* Original Game.exe #1869 IL0278 then IL0282 are two actual GetSingleton
+    visits around RemoveAllPlayers; no early new manager or getter replay. */
++static bool owns_wait_player_getter(const MarvelProductNativeTitleInput*n){
++ const uint64_t v=n->wait_getter_visit;
++ const MarvelProductMainBootOwner*m=n->main->main;
++ const float dt=n->main->router->outer->fixed_dt;
++ if(!n->wait_getter_phase||n->wait_getter_phase>3||n->wait_getter_phase!=n->wait_getter_visits+1||
++    n->preparing_join||n->joining||n->player_getter_phase||!v||flow(n)->visit!=v||
++    flow(n)->main_state!=MARVEL_MAIN_WAIT_SAVE||m->menu.state!=MARVEL_MAIN_WAIT_SAVE||
++    n->main->last_tick!=v||!fixed(n,v,dt)||!marvel_stage01_native_boot_registry_owns_tick(m->registry,m->context,v,dt)||
++    !n->frame_live||n->source_frame!=v||!marvel_product_native_title_input_owns_player(n,&data(n)->players,n->player))return false;
++ if(n->main->router->app->handed_off){
++    uint64_t scan=0;if(!actual_frame_scan(n,&scan)||!retained_phase(n,MARVEL_RETAINED_TITLE_MAIN_TICK,v,dt,scan))return false;
++ }
++ return true;
++}
+ bool marvel_product_native_title_input_owns_player_getter(const MarvelProductNativeTitleInput*n){
+- if(!live(n)||!n->preparing_join||n->joining||!proof_press(n,&n->press)||
++ if(!live(n))return false;
++ if(n->wait_getter_phase)return owns_wait_player_getter(n);
++ if(!n->preparing_join||n->joining||!proof_press(n,&n->press)||
+     !n->context||n->context!=n->main->main->context||n->visit!=n->press.visit)return false;
+  const MarvelStage01ProductGlobalData*d=data(n);const MarvelSourcePlayerManager*m=&d->players;
+  if(!d->players_ready||!d->players_constructed||!m->id||m->id!=d->player_manager||
+@@ -284,10 +300,23 @@
+  return o->live&&!o->failed&&o->source_product_ctor&&o->source_ctor_complete&&!o->visual_readonly&&o->save.id==s&&
+     p&&p->save==s&&o->save.used&&o->save.owner==p->id&&marvel_product_player_saves_find(n->starter->saves,s)==o;
+ }
++static bool wait_player_getter(MarvelProductNativeTitleInput*n,unsigned phase){
++ if(n->wait_getter_phase||phase!=n->wait_getter_visits+1||phase>3)return false;
++ n->wait_getter_phase=phase;
++ bool ok=marvel_product_native_title_input_owns_player_getter(n)&&marvel_product_global_services_player_singleton(globals(n));
++ n->wait_getter_phase=0;if(ok)++n->wait_getter_visits;return ok;
++}
+ bool marvel_product_native_title_input_ready(void*u,uint64_t c,uint64_t s,bool*ready,bool*eula){
+  MarvelProductNativeTitleInput*n=u;bool context_ready=false;
+  if(!ready||!eula||!current(n,n->context)||flow(n)->main_state!=MARVEL_MAIN_WAIT_SAVE||!fixed(n,flow(n)->visit,n->main->router->outer->fixed_dt)||!marvel_product_native_title_input_owns_player(n,&data(n)->players,n->player)||c!=n->controller.id||s!=data(n)->save.save.id||
+- !n->starter->core->saves->lock||SDL_LockMutex(n->starter->core->saves->lock))return false;
++ !n->starter->core->saves->lock||n->wait_getter_phase||flow(n)->visit<=n->wait_getter_visit)return false;
++ n->wait_getter_visit=flow(n)->visit;n->wait_getter_visits=0;
++ /* Original #1875 IL0027 first PlayerManager/LocalHost presence branch;
++    supported one-local route has genuine actual source player. Do not
++    infer a null player or implement disconnected source branch here. */
++ if(!wait_player_getter(n,1)||!marvel_product_native_title_input_owns_player(n,&data(n)->players,n->player)||
++    !wait_player_getter(n,2)||SDL_LockMutex(n->starter->core->saves->lock))return false;
++ /* Original IL0040 second PlayerManager/LocalHost before SaveBase.Ready. */
+  bool ok=same_local_save(n,s);
+  const MarvelSourceSaveGame*x=&data(n)->save.save;
+  if(ok)*ready=!x->request_load&&!x->request_save&&!x->request_merge&&!x->request_delete;
+@@ -298,7 +327,7 @@
+  *ready=context_ready;if(!*ready)return true; /* Exact actual Fader Ready */
+  /* Original third LocalHost/Save getter then AcceptedEULA, after true
+   * context Ready. Same real player's Save owner/read lock. Never write. */
+- if(!marvel_product_native_title_input_owns_player(n,&data(n)->players,n->player)||SDL_LockMutex(n->starter->core->saves->lock))return false;
++ if(!wait_player_getter(n,3)||!marvel_product_native_title_input_owns_player(n,&data(n)->players,n->player)||SDL_LockMutex(n->starter->core->saves->lock))return false;
+  ok=same_local_save(n,s);if(ok)*eula=x->accepted_eula;
+  if(SDL_UnlockMutex(n->starter->core->saves->lock)||!ok)return false;
+  n->wait_ready=true;n->wait_ready_visit=flow(n)->visit;n->wait_ready_save=s;n->wait_ready_eula=*eula;return true;
+--- a/experiments/marvel/marvel_product_eula_popup_owner.c
++++ b/experiments/marvel/marvel_product_eula_popup_owner.c
+@@ -20,8 +20,8 @@
+  const MarvelProductNativeTitleInput*t=p->title;const MarvelProductMainBootOwner*m=t->main->main;
+  return m&&m->flow&&m->entered&&!m->failed&&m->context==id&&m->flow->main_state==MARVEL_MAIN_WAIT_SAVE&&
+    m->flow->visit&&m->flow->current.actual_context==id&&m->menu.state==MARVEL_MAIN_WAIT_SAVE&&
+-   m->menu.controller==ctl&&m->flow->controller==ctl&&m->flow->save==t->wait_ready_save&&
+-   t->wait_ready_visit==m->flow->visit&&t->wait_ready&&!t->wait_ready_eula&&
++   m->menu.controller==ctl&&m->menu.game_menu_controller==ctl&&m->flow->controller==ctl&&m->flow->save==t->wait_ready_save&&
++   t->wait_ready_visit==m->flow->visit&&t->wait_getter_visit==m->flow->visit&&t->wait_getter_visits==3&&!t->wait_getter_phase&&t->wait_ready&&!t->wait_ready_eula&&
+    t->frame_live&&t->source_frame==m->flow->visit&&
+    marvel_product_native_title_input_owns_player(t,m->flow->players,t->player);
+ }
