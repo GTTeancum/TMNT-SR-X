@@ -1,0 +1,56 @@
+--- a/experiments/marvel/marvel_stage01_source_boot_context_manager.c
++++ b/experiments/marvel/marvel_stage01_source_boot_context_manager.c
+@@ -178,7 +178,12 @@
+     if(!o->tick_popup_and_read_gates(o->ctx,dt,&g)||g.editor||g.network_connected)goto end;
+     bool tick=(!g.popup_visible||g.popup_tick_base)&&!g.cheat_visible&&!g.debug_level_visible&&!g.debug_save_visible&&
+         !g.debug_multiplayer_paused&&!g.freeze_context&&m->current&&!m->worker&&
+-        (m->loading_state==0||m->loading_state==5)&&!m->should_render_loading;
++        /* Original ContextManager.Tick #20065 IL 0x29c..0x2ac:
++           brtrue from _loadingState to the render-loading gate; only
++           state 0 falls through to the (then necessarily unequal) 5
++           comparison. Pending source switch state 0 must not Tick its
++           old current subtype. State 4 is not excluded by this gate. */
++        m->loading_state!=0&&!m->should_render_loading;
+     if(tick){
+         marvel_base_context_diagnostic_phase=11;
+         if(!marvel_boot_context_manager_owns_context(m,m->current_kind,m->current)||
+--- a/experiments/marvel/verify_source_boot_context_manager.c
++++ b/experiments/marvel/verify_source_boot_context_manager.c
+@@ -40,7 +40,7 @@
+ static bool overlays(void*u,float dt){Fixture*x=u;(void)dt;x->overlays++;return true;}
+ static bool popup(void*u,float dt,MarvelBootContextTickGates*g){(void)u;(void)dt;*g=(MarvelBootContextTickGates){.game_active=true};return true;}
+ static bool tick(void*u,MarvelSourceBootKind k,uint64_t id,uint64_t v,float dt){
+-    Fixture*x=u;(void)v;(void)dt;assert(id==x->registered&&k==x->target);x->ticks++;
++    Fixture*x=u;(void)v;(void)dt;assert(id==x->registered&&k==x->target&&x->m.loading_state!=0);x->ticks++;
+     if(x->transition&&k==MARVEL_BOOT_LOGO&&!x->m.request_pending){
+         uint8_t black[4]={0,0,0,255};assert(marvel_boot_context_manager_switch_video(&x->m,id,x->fields.opening_video,x->fields.main_menu,.5f,black,false,true));
+     }
+@@ -65,15 +65,21 @@
+     assert(marvel_boot_context_manager_owns_entry(&x.m,MARVEL_BOOT_LOGO,1,x.ticket));
+     assert(marvel_boot_context_manager_tick(&x.m,3,0.f)&&x.messages==1&&x.fadeins==1&&x.hides==1&&x.ticks==0&&x.m.loading_state==4);
+     assert(marvel_boot_context_manager_tick(&x.m,4,.5f)&&x.m.loading_state==4&&x.ticks==0); /* justDoneLoading */
+-    assert(marvel_boot_context_manager_tick(&x.m,5,.3f)&&x.m.loading_state==4&&x.ticks==0); /* source FadeFX.Tick reaches clear */
+-    assert(marvel_boot_context_manager_tick(&x.m,6,.1f)&&x.m.loading_state==5&&x.ticks==0); /* clear edge returns */
+-    assert(marvel_boot_context_manager_tick(&x.m,7,.1f)&&x.ticks==1);
++    assert(marvel_boot_context_manager_tick(&x.m,5,.3f)&&x.m.loading_state==4&&x.ticks==1); /* actual nonzero gate, even while fade reaches clear */
++    assert(marvel_boot_context_manager_tick(&x.m,6,.1f)&&x.m.loading_state==5&&x.ticks==1); /* clear edge returns */
++    assert(marvel_boot_context_manager_tick(&x.m,7,.1f)&&x.ticks==2);
+     x.transition=true;x.ready=false;
+-    assert(marvel_boot_context_manager_tick(&x.m,8,.1f)&&x.m.request_pending&&x.starts==1&&x.music==2);
+-    assert(marvel_boot_context_manager_tick(&x.m,9,.5f)&&x.starts==1);
+-    assert(marvel_boot_context_manager_tick(&x.m,10,0.f)&&x.starts==2&&x.m.worker);
++    assert(marvel_boot_context_manager_tick(&x.m,8,.1f)&&x.m.request_pending&&x.starts==1&&x.music==2&&x.ticks==3);
++    const uint64_t requested=x.m.next.ticket;
++    assert(requested&&x.m.loading_state==0&&x.m.next.target==MARVEL_BOOT_VIDEO);
++    /* Exact source state 0 skips old current subtype before and on the
++       cover edge, while the native FadeFX still advances. Next normal
++       manager visit dispatches the unchanged pending source ticket. */
++    assert(marvel_boot_context_manager_tick(&x.m,9,.25f)&&x.starts==1&&x.ticks==3&&gContextFade.state==FADER_FADING_OUT);
++    assert(marvel_boot_context_manager_tick(&x.m,10,.25f)&&x.starts==1&&x.ticks==3&&gContextFade.state==FADER_FADED_OUT&&gContextFade.changed&&x.m.next.ticket==requested);
++    assert(marvel_boot_context_manager_tick(&x.m,11,0.f)&&x.starts==2&&x.m.worker&&x.ticks==3&&x.ticket==requested&&x.music==2);
+     x.registered=2;x.ready=true;
+-    assert(marvel_boot_context_manager_tick(&x.m,11,0.f)&&x.messages==2&&x.m.current==2&&x.m.current_kind==MARVEL_BOOT_VIDEO);
++    assert(marvel_boot_context_manager_tick(&x.m,12,0.f)&&x.messages==2&&x.m.current==2&&x.m.current_kind==MARVEL_BOOT_VIDEO);
+     assert(!marvel_boot_context_manager_owns_entry(&x.m,MARVEL_BOOT_LOGO,1,1));
+     assert(!marvel_boot_context_manager_switch_main(&x.m,2,x.fields.main_menu,0,(const uint8_t[]){0,0,0,255},false,true));
+     puts("PASS source ContextManager fixture exact load/clear/tick boundaries (not native boot)");
