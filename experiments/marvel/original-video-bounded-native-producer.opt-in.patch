@@ -1,0 +1,357 @@
+--- a/experiments/marvel/marvel_original_pcm_stream.h
++++ b/experiments/marvel/marvel_original_pcm_stream.h
+@@ -7,6 +7,10 @@
+ #include <stdint.h>
+ #define MARVEL_PCM_BLOCK_FRAMES 4096u
+ #define MARVEL_PCM_QUEUE_COUNT 4u
++/* Native Video only: group eight original 4096-frame source reads per
++ * immutable native queue buffer. 4*32768*4 = bounded 512 KiB. */
++#define MARVEL_VIDEO_PCM_RESERVE_FRAMES (8u*MARVEL_PCM_BLOCK_FRAMES)
++#define MARVEL_VIDEO_PCM_RESERVE_BYTES (MARVEL_PCM_QUEUE_COUNT*MARVEL_VIDEO_PCM_RESERVE_FRAMES*4u)
+ typedef struct MarvelOriginalPcmProof {
+     const char *key; /* exact original graph-selected canonical PCM key */
+     uint32_t frames,sample_rate;
+@@ -74,6 +78,8 @@
+      * individually authenticated immutable whole WAV until native close. */
+     uint8_t *whole_logo_wave;
+     size_t whole_logo_extent;
++    uint8_t *video_pcm_reserve;
++    size_t video_pcm_reserve_extent;
+     const MarvelOriginalPcmResident *resident;
+     MarvelOriginalPcmFileLease *file_lease;
+     const MarvelOriginalPcmProof *proof;
+--- a/experiments/marvel/marvel_original_pcm_stream.c
++++ b/experiments/marvel/marvel_original_pcm_stream.c
+@@ -147,12 +147,22 @@
+     if(!strcmp(p->key,"audio/Original/FSB/Master/00001.wav"))return p->frames==248000u&&!memcmp(p->sha256,dotemu,32);
+     return false;
+ }
++static bool video_reserve_proof(const MarvelOriginalPcmProof*p)
++{
++    static const uint8_t hash[32]={0x53,0x0d,0xd8,0x6c,0x64,0x63,0xd3,0xb4,0xde,0x0c,0xe9,0x1d,0xf3,0xa6,0xab,0x72,
++        0x7a,0xeb,0xf1,0x75,0x1b,0x5f,0x91,0x6e,0xfa,0x12,0xff,0x12,0x13,0x1c,0xab,0x0e};
++    return p&&p->key&&!strcmp(p->key,"video/MCI_IntroAnimation.wav")&&p->frames==4787200u&&p->sample_rate==48000&&
++      p->channels==2&&p->extent==19148844u&&!memcmp(p->sha256,hash,32);
++}
+ bool marvel_original_pcm_source_live(const MarvelOriginalPcmStream*s)
+ {return s&&(s->file||s->resident||s->whole_logo_wave);}
+ static bool owns(const MarvelOriginalPcmStream*s)
+ {return marvel_original_pcm_source_live(s)&&s->proof&&s->ops&&s->ops->owns_channel&&
+     s->ops->owns_channel(s->ops->ctx,s->proof->source_generation,s->channel)&&
+     (!s->whole_logo_wave||(s->file&&!s->resident&&!s->file_lease&&s->whole_logo_extent==s->proof->extent&&whole_logo_proof(s->proof)))&&
++    (!s->video_pcm_reserve||(s->file&&!s->resident&&!s->file_lease&&!s->whole_logo_wave&&
++      s->video_pcm_reserve_extent==MARVEL_VIDEO_PCM_RESERVE_BYTES&&video_reserve_proof(s->proof)&&
++      s->data_offset==44&&!s->first&&!s->loop&&s->end==s->proof->frames&&s->physical_end==s->end))&&
+     (!s->resident||(s->ops->owns_resident&&marvel_original_pcm_resident_matches(s->resident,s->proof)&&
+       s->ops->owns_resident(s->ops->ctx,s->resident,s->proof)))&&
+     (!s->file_lease||(s->ops->owns_file_lease&&file_member(s->file_lease,s)&&marvel_original_pcm_file_lease_matches(s->file_lease,s->proof)&&
+@@ -168,7 +178,7 @@
+        (ops->borrow_resident&&ops->borrow_file_lease)||
+        channel<2||channel>=24||!p->source_generation||
+        (whole_logo&&(!whole_logo_proof(p)||video||paused||first||physical_end!=p->frames||end!=p->frames||loop||loop_first||rate!=48000.f||ops->borrow_resident||ops->borrow_file_lease||ops->transform_pcm))||
+-       (video?(!p->key||strcmp(p->key,"video/MCI_IntroAnimation.wav")||p->channels!=2||loop||first||physical_end!=p->frames||rate!=48000.f||ops->borrow_resident||ops->borrow_file_lease||ops->transform_pcm):!canonical(p->key))||
++       (video?(!video_reserve_proof(p)||!paused||loop||first||physical_end!=p->frames||end!=p->frames||rate!=48000.f||ops->borrow_resident||ops->borrow_file_lease||ops->transform_pcm):!canonical(p->key))||
+        (p->channels!=1&&p->channels!=2)||p->sample_rate!=48000||!p->frames||
+        first>=physical_end||physical_end>p->frames||end<physical_end||
+        (end!=physical_end&&(!loop||rate!=48000.f||physical_end!=p->frames||physical_end==UINT32_MAX||end!=physical_end+1))||
+@@ -205,7 +215,14 @@
+         if(memcmp(digest,p->sha256,32)){free(whole);fclose(f);return false;}stage(ops,6);
+         if(!exact_wave(f,p,&offset)||(whole&&offset!=44)){free(whole);fclose(f);return false;}stage(ops,7);
+     }
++    uint8_t*reserve=NULL;
++    if(video){
++        /* This is an owned bounded native queue reserve, not a whole
++         * track preload. Each slot remains immutable until physical DONE. */
++        if(offset!=44||!(reserve=malloc(MARVEL_VIDEO_PCM_RESERVE_BYTES))){fclose(f);return false;}
++    }
+     memset(s,0,sizeof *s);s->file=f;s->resident=r;s->file_lease=l;s->proof=p;s->ops=ops;s->channel=channel;
++    s->video_pcm_reserve=reserve;s->video_pcm_reserve_extent=reserve?MARVEL_VIDEO_PCM_RESERVE_BYTES:0;
+     s->whole_logo_wave=whole;s->whole_logo_extent=whole?p->extent:0;
+     s->data_offset=offset;s->first=s->current=s->completed_cursor=first;s->end=end;s->physical_end=physical_end;s->loop=loop;s->loop_first=loop_first;
+     ndspChnReset(channel);if(paused)ndspChnSetPaused(channel,true);ndspChnSetRate(channel,rate);
+@@ -319,15 +336,17 @@
+         if(s->current==s->end){if(!s->loop){s->exhausted=true;break;}s->current=s->loop_first;}
+         bool tail=s->current>=s->physical_end;
+         uint32_t frames=(tail?s->end:s->physical_end)-s->current;
+-        if(frames>MARVEL_PCM_BLOCK_FRAMES)frames=MARVEL_PCM_BLOCK_FRAMES;
++        const uint32_t cap=s->video_pcm_reserve?MARVEL_VIDEO_PCM_RESERVE_FRAMES:MARVEL_PCM_BLOCK_FRAMES;
++        if(frames>cap)frames=cap;
++        uint8_t*pcm=s->video_pcm_reserve?s->video_pcm_reserve+(size_t)i*MARVEL_VIDEO_PCM_RESERVE_FRAMES*4u:b->pcm;
+         uint64_t at=(uint64_t)s->data_offset+(uint64_t)s->current*stride;
+         size_t bytes=(size_t)frames*stride;
+-        if(tail)memset(b->pcm,0,bytes); /* exact empty authored timeline interval */
++        if(tail)memset(pcm,0,bytes); /* exact empty authored timeline interval */
+         bool read_ok=frames!=0;
+         if(read_ok&&!tail){
+             if(s->resident){
+                 read_ok=at<=s->resident->proof.extent&&bytes<=s->resident->proof.extent-at;
+-                if(read_ok)memcpy(b->pcm,s->resident->bytes+(size_t)at,bytes);
++                if(read_ok)memcpy(pcm,s->resident->bytes+(size_t)at,bytes);
+             }else if(at<=LONG_MAX){
+                 /* The same retained FILE may be used by two true music
+                  * leases. Re-read its actual logical position; only avoid
+@@ -335,12 +354,23 @@
+                  * required physical source byte. This preserves buffered
+                  * sequential reads and still seeks on loop/lease changes. */
+                 long here=ftell(s->file);
+-                read_ok=(here==(long)at||!fseek(s->file,(long)at,SEEK_SET))&&fread(b->pcm,1,bytes,s->file)==bytes;
++                read_ok=(here==(long)at||!fseek(s->file,(long)at,SEEK_SET));
++                if(s->video_pcm_reserve){
++                    /* Preserve original OnBufferRequest 4096 stereo-frame
++                     * source consumption granularity/order. Only physical
++                     * native callback slots group consecutive source reads. */
++                    for(size_t off=0;read_ok&&off<bytes;){
++                        size_t n=bytes-off,chunk=MARVEL_PCM_BLOCK_FRAMES*4u;
++                        if(n>chunk)n=chunk;
++                        read_ok=fread(pcm+off,1,n,s->file)==n&&!ferror(s->file);
++                        off+=n;
++                    }
++                }else read_ok=read_ok&&fread(pcm,1,bytes,s->file)==bytes;
+             }else read_ok=false;
+-            if(read_ok&&s->ops->transform_pcm)read_ok=s->ops->transform_pcm(s->ops->ctx,s->proof,s->current,b->pcm,frames,s->proof->channels);
++            if(read_ok&&s->ops->transform_pcm)read_ok=s->ops->transform_pcm(s->ops->ctx,s->proof,s->current,pcm,frames,s->proof->channels);
+         }
+         marvel_audio_pcm_diagnostic_phase=5;
+-        if(!read_ok||(marvel_audio_pcm_diagnostic_phase=6,!tmnxAudioQueuePCM16(s->channel,&b->native,b->pcm,bytes,frames,s->proof->channels,false))){
++        if(!read_ok||(marvel_audio_pcm_diagnostic_phase=6,!tmnxAudioQueuePCM16(s->channel,&b->native,pcm,bytes,frames,s->proof->channels,false))){
+             pcm_observation(s);s->failed=true;ndspChnWaveBufClear(s->channel);return false;
+         }
+         b->source_first=s->current;b->source_frames=frames;b->tail_frames=tail?frames:0;b->submission=++s->submitted_serial;
+@@ -368,6 +398,7 @@
+         if(s->file_lease){if(!file_return(s->file_lease,s))return;}
+         else if(s->file)fclose(s->file);
+         free(s->whole_logo_wave); /* native device lock already cleared all callback ownership */
++        free(s->video_pcm_reserve); /* all actual physical queue slots cleared */
+     }
+     memset(s,0,sizeof *s);
+ }
+--- a/experiments/marvel/marvel_original_video_audio.h
++++ b/experiments/marvel/marvel_original_video_audio.h
+@@ -37,6 +37,9 @@
+ bool marvel_original_video_audio_muted(MarvelOriginalVideoAudio*,bool actual_source_mute);
+ bool marvel_original_video_audio_play(MarvelOriginalVideoAudio*);
+ bool marvel_original_video_audio_tick(MarvelOriginalVideoAudio*,MarvelOriginalVideoAudioRecord*);
++/* Native producer service during exact reached source media read/raster.
++ * Only refills actual free/DONE buffers; no source Tick/media-clock/EOF. */
++bool marvel_original_video_audio_service_native(MarvelOriginalVideoAudio*);
+ /* Internal original VideoPlayer.GetTexture natural audio drain/retire,
+  * only after actual final current render and full physical source EOF.
+  * This is NOT the following source VideoContext.StateDone.Stop call. */
+--- a/experiments/marvel/marvel_original_video_audio.c
++++ b/experiments/marvel/marvel_original_video_audio.c
+@@ -64,13 +64,26 @@
+        !tmnxAudioStartPCMGroup(&v->channel,1,&v->output_start))return fail(v);
+     v->started=true;return true;
+ }
++bool marvel_original_video_audio_service_native(MarvelOriginalVideoAudio*v)
++{
++#ifndef TMNX_MARVEL_UNIT_PCM_OUTPUT_CLOCK
++    (void)v;return false;
++#else
++    if(!live(v)||!v->started||v->stopped||!v->claimed||
++       !owns_channel(v,v->proof.source_generation,v->channel))return fail(v);
++    /* No new logical media update or playback state transition. A genuine
++     * fully exhausted physical stream can be observed by source Tick next. */
++    if(v->natural_end)return true;
++    return marvel_original_pcm_update(&v->stream)||fail(v);
++#endif
++}
+ bool marvel_original_video_audio_tick(MarvelOriginalVideoAudio*v,MarvelOriginalVideoAudioRecord*r)
+ {
+ #ifndef TMNX_MARVEL_UNIT_PCM_OUTPUT_CLOCK
+     (void)v;(void)r;return false;
+ #else
+     if(!live(v)||!v->started||v->stopped||!r||!owns_channel(v,v->proof.source_generation,v->channel)||
+-       !marvel_original_pcm_update(&v->stream))return fail(v);
++       !marvel_original_video_audio_service_native(v))return fail(v);
+     uint64_t frames,wraps,rendered;uint32_t cursor;bool playing;
+     if(!marvel_original_pcm_progress(&v->stream,&frames,&wraps,&cursor)||wraps||cursor!=frames||
+        !tmnxAudioReadUnitPCMProgress(v->channel,&rendered,&playing)||
+--- a/experiments/marvel/marvel_stage01_native_opening_video.c
++++ b/experiments/marvel/marvel_stage01_native_opening_video.c
+@@ -94,16 +94,29 @@
+     if(!marvel_original_video_audio_prepare(&v->audio,endpoint,context,&p->audio,a))return fail(v);
+     return true;
+ }
++static bool service_native_video(MarvelStage01NativeOpeningVideo*v){
++    /* Actual source context current and retained media owner; initial
++     * read before source Play has no active native PCM service. */
++    return live(v)&&(!v->playing||marvel_original_video_audio_service_native(&v->audio));
++}
++#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
++static bool source_video_raster_service(void*u){
++    MarvelStage01NativeOpeningVideo*v=u;
++    return v&&v->playing&&!v->stopped&&service_native_video(v);
++}
++#endif
+ static bool read_to(MarvelStage01NativeOpeningVideo*v,uint32_t due){
+     const MarvelStage01OriginalVideoProof*p=v->source->proof;
+     if(due>=p->frame_count||!v->frame_file||v->file_verified||due<v->frames_read)return false;
+     while(v->frames_read<=due){
++        if(!service_native_video(v))return false;
+         uint32_t i=v->frames_read;uint8_t digest[32];
+         if(fread(v->frame_buffer,1,p->frame_bytes,v->frame_file)!=p->frame_bytes||ferror(v->frame_file)||
+            !marvel_source_sha256_append(&v->native_hash,v->frame_buffer,p->frame_bytes))return false;
+         marvel_source_sha256(v->frame_buffer,p->frame_bytes,digest);
+         if(memcmp(digest,p->frame_sha[i],32))return false;
+         ++v->frames_read;
++        if(!service_native_video(v))return false;
+     }
+     if(v->frames_read==p->frame_count){
+         uint8_t digest[32];FILE*f=v->frame_file;
+@@ -203,7 +216,7 @@
+          * 16:9 native level fills the source logical display, and backend
+          * applies the independent actual output projection. */
+         if(w!=480.f||h!=270.f||p->visible_width!=480||p->visible_height!=270||
+-           scale!=1.f||!tmnxRenderOriginalCustomVideoDraw(v->context,image))return fail(v);
++           scale!=1.f||!tmnxRenderOriginalCustomVideoDraw(v->context,image,source_video_raster_service,v))return fail(v);
+     }else
+ #endif
+     if(!C2D_DrawImageAt(image,(w-p->visible_width*scale)*.5f,(h-p->visible_height*scale)*.5f,0.f,NULL,scale,scale))return fail(v);
+--- a/xbox/render/render.h
++++ b/xbox/render/render.h
+@@ -37,7 +37,8 @@
+  * The actual native retained source video level is 480x270. No mip,
+  * minification, rotation, or arbitrary forced sampler fallback. */
+ bool tmnxRenderOriginalCustomProjectionLive(void);
+-bool tmnxRenderOriginalCustomVideoDraw(uint64_t source_context,C2D_Image);
++bool tmnxRenderOriginalCustomVideoDraw(uint64_t source_context,C2D_Image,
++    bool (*service_native_source_pcm)(void*),void*actual_video);
+ #endif
+ bool tmnxRenderCompletedOriginalCustomPixels(const C3D_RenderTarget*,const uint32_t**,unsigned*,unsigned*);
+ bool tmnxRenderPresentCompletedOriginalCustom(const C3D_RenderTarget*);
+--- a/xbox/render/render.c
++++ b/xbox/render/render.c
+@@ -63,6 +63,8 @@
+ static bool sourceForcedSampler,sourceSamplerFault;
+ static const C3D_Tex* sourceCustomVideoTexture;
+ static bool sourceCustomVideoSubmitted,sourceCustomVideoPainted;
++static bool (*sourceCustomVideoProducer)(void*);
++static void*sourceCustomVideoProducerContext;
+ #endif
+ static uint8_t topReadback[MAX_SCREEN_W*MAX_SCREEN_H*3];
+ static uint16_t bottomReadback[320*240];
+@@ -263,6 +265,16 @@
+     etcDecodeCount++;
+ #endif
+     return true;
++}
++/* Same source main thread, before actual native video raster work and
++ * at bounded row intervals; no device/audio lock held by renderer. */
++static bool serviceCustomVideoProducer(void){
++#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
++    return sourceCustomVideoProducer&&sourceCustomVideoProducerContext&&
++       sourceCustomVideoProducer(sourceCustomVideoProducerContext);
++#else
++    return false;
++#endif
+ }
+ #include "scanline.inl"
+ #include "target-depth.inl"
+@@ -394,7 +406,7 @@
+     bool linear=t&&t->filter==GPU_LINEAR;
+ #ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+     if(d->sourceCustomVideo){
+-        if(!decoded||pal||!alignedPaint(d,t,decoded,NULL,color,z,stride,xl,xr,yt,yb,
++        if(!decoded||pal||!serviceCustomVideoProducer()||!alignedPaint(d,t,decoded,NULL,color,z,stride,xl,xr,yt,yb,
+             originX,originY,ax,bx,ay,by,true,normal,custom,weight,vDepth,doTest,writeZ,writeC)){
+             sourceSamplerFault=true;return;
+         }
+@@ -525,10 +537,10 @@
+ bool tmnxRenderOriginalCustomProjectionLive(void){
+     return frameOpen&&customProjectionTarget&&target==customProjectionTarget&&frameTarget==target&&customProjectionScale>0.f;
+ }
+-bool tmnxRenderOriginalCustomVideoDraw(uint64_t id,C2D_Image im){
++bool tmnxRenderOriginalCustomVideoDraw(uint64_t id,C2D_Image im,bool(*producer)(void*),void*producer_context){
+     if(!tmnxRenderOriginalCustomProjectionLive()||!id||!sourceForcedSampler||
+        sourceSamplerContext!=id||sourceSamplerFault||sourceCustomVideoSubmitted||
+-       sourceCustomVideoTexture||customProjectionScale<1.f||!im.tex||!im.subtex||
++       sourceCustomVideoTexture||sourceCustomVideoProducer||!producer||!producer_context||customProjectionScale<1.f||!im.tex||!im.subtex||
+        !im.tex->data||im.tex->fmt!=GPU_ETC1||im.tex->filter!=GPU_LINEAR||
+        im.tex->width<480||im.tex->height<270||im.subtex->width!=480||im.subtex->height!=270||
+        im.subtex->left!=0.f||im.subtex->top!=1.f||
+@@ -539,9 +551,16 @@
+     palEnd();C2D_Flush();
+     if(queued||sourceSamplerFault)return false;
+     sourceCustomVideoTexture=im.tex;sourceCustomVideoSubmitted=true;sourceCustomVideoPainted=false;
++    sourceCustomVideoProducer=producer;sourceCustomVideoProducerContext=producer_context;
++    /* Before actual expensive ETC decode/paint, service the same actual
++     * physical video queue. No nested draw or source Tick callback. */
++    if(!serviceCustomVideoProducer()){
++        sourceCustomVideoTexture=NULL;sourceCustomVideoProducer=NULL;sourceCustomVideoProducerContext=NULL;
++        sourceSamplerFault=true;return false;
++    }
+     Draw d={.texture=im.tex,.uv=*im.subtex,.w=480.f,.h=270.f,.z=0.f,.sourceCustomVideo=true};
+     C2D_PlainImageTint(&d.tint,0xff000000u,0.f);
+-    submit(&d);C2D_Flush();sourceCustomVideoTexture=NULL;
++    submit(&d);C2D_Flush();sourceCustomVideoTexture=NULL;sourceCustomVideoProducer=NULL;sourceCustomVideoProducerContext=NULL;
+     return !queued&&!sourceSamplerFault&&sourceCustomVideoPainted;
+ }
+ #endif
+@@ -670,7 +689,7 @@
+     (void)flags;C2D_Flush();rasterTicks=0;frameStart=svcGetSystemTick();
+     frameOpen=active;frameTarget=completedTarget=NULL;customProjectionTarget=customCompletedTarget=NULL;customProjectionScale=0.f;
+ #ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+-    sourceCustomVideoTexture=NULL;sourceCustomVideoSubmitted=sourceCustomVideoPainted=false;
++    sourceCustomVideoTexture=NULL;sourceCustomVideoProducer=NULL;sourceCustomVideoProducerContext=NULL;sourceCustomVideoSubmitted=sourceCustomVideoPainted=false;
+ #endif
+     return active;
+ }
+--- a/xbox/render/scanline.inl
++++ b/xbox/render/scanline.inl
+@@ -88,6 +88,7 @@
+     }
+     TmnxCached cache[2]={{.row=-1},{.row=-1}};
+     for(int y=yt;y<yb;y++){
++        if(d->sourceCustomVideo&&((unsigned)(y-yt)%16u)==0u&&!serviceCustomVideoProducer())return false;
+         const float dy=y+0.5f-(d->top+d->cy);
+         float v=(dy+d->cy)/d->h;
+         TmnxCoord k=flippedAtlas?coordAt(originX+bx*v,xlim,linear):coordAt(originY+by*v,ylim,linear);
+--- a/experiments/marvel/marvel_product_native_outer_frame.c
++++ b/experiments/marvel/marvel_product_native_outer_frame.c
+@@ -24,6 +24,33 @@
+  if(!r->tail_ready||!r->original_context_targets)return true;
+  return r->outer_live||marvel_product_boot_renderer_begin_outer(r,f->outer,f->elapsed);
+ }
++/* Original ParisEngine.Update #9619 calls FNA Game.Update #1601
++ * (FrameworkDispatcher.Update #1550) before Paris.Tick. The only actual
++ * registered dynamic source stream here is the currently entered native
++ * VideoPlayer after its real source Play. Refilling is independent from
++ * source MediaState/clock publication in the subsequent fixed Video.Tick. */
++static bool source_framework_video_streams(MarvelProductNativeOuterFrame*f){
++ MarvelStage01NativeBootRuntime*b=f->app->boot;
++ if(!b||!b->prepared)return false;
++ if(b->manager.worker||!b->manager.current||b->manager.current_kind!=MARVEL_BOOT_VIDEO)return true;
++ const MarvelStage01NativeBootContextInfo*c=b->registry.current;
++ MarvelStage01NativeBootSession*s=&b->session;
++ MarvelStage01NativeOpeningVideo*v=&s->video;
++ if(f->app->handed_off||!c||c->id!=b->manager.current||c->kind!=MARVEL_BOOT_VIDEO||
++    c->actual_source_object!=&s->opening||s->kind!=MARVEL_BOOT_VIDEO||
++    !s->opening.live||s->opening.failed||s->opening.context!=c->id||
++    s->video_context!=c->id||!v->prepared||v->failed||v->context!=c->id||
++    !v->audio.prepared||v->audio.failed||v->audio.context!=c->id||
++    !marvel_stage01_native_boot_registry_owns_loaded(&b->registry,c->kind,c->id,c->ticket))return false;
++ if(!v->audio.started)return !v->playing&&!v->audio.claimed;
++ if(!v->playing){
++    /* Actual natural GetTexture or explicit Stop already released the
++     * dynamic audio instance. No invented FrameworkDispatcher stream. */
++    return !v->audio.claimed&&!marvel_original_pcm_source_live(&v->audio.stream)&&
++       ((v->natural_end&&v->audio.natural_end)||(v->stopped&&v->audio.stopped));
++ }
++ return marvel_original_video_audio_service_native(&v->audio);
++}
+ bool marvel_product_native_outer_step(MarvelProductNativeOuterFrame*f){
+  marvel_native_outer_diagnostic_phase=1;
+  if(!live(f)||f->outer_live||f->fixed_live||f->thread!=SDL_ThreadID())return fail(f);
+@@ -35,8 +62,9 @@
+  MarvelProductGlobalServices*g=f->app->globals;if(!marvel_product_global_services_identity_begin(g))return fail(f);
+  bool have=*g->serial<UINT64_MAX;if(have)f->outer=++*g->serial;if(!marvel_product_global_services_identity_end(g)||!have)return fail(f);
+  f->outer_live=true;++f->outer_visits;MarvelProductBootRenderer*r=&f->render->renderer;
+- marvel_native_outer_diagnostic_phase=4;
+- bool ok=begin_draw_owner(f)&&(marvel_native_outer_diagnostic_phase=5,marvel_product_paris_tick(f->paris,f->outer,f->elapsed));
++ marvel_native_outer_diagnostic_phase=13;
++ bool ok=source_framework_video_streams(f);
++ if(ok){marvel_native_outer_diagnostic_phase=4;ok=begin_draw_owner(f)&&(marvel_native_outer_diagnostic_phase=5,marvel_product_paris_tick(f->paris,f->outer,f->elapsed));}
+  /* First real source StartInit may create targets during this Paris.Tick.
+   * Enter native draw ownership only after that actual source completion. */
+  if(ok){marvel_native_outer_diagnostic_phase=6;ok=begin_draw_owner(f);}
