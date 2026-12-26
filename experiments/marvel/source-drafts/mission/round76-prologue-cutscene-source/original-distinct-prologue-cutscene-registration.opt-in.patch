@@ -1,0 +1,99 @@
+--- a/experiments/marvel/marvel_ny_native_context_owner.h
++++ b/experiments/marvel/marvel_ny_native_context_owner.h
+@@ -9,6 +9,9 @@
+     MARVEL_NY_NATIVE_STAGE,
+     MARVEL_NY_NATIVE_MAIN_MENU,
+     MARVEL_NY_NATIVE_MISSION_SELECT
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++    ,MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE /* distinct actual CutsceneContext */
++#endif
+ } MarvelNYNativeContextKind;
+ typedef struct MarvelNYNativeCurrentContext {
+     MarvelNYNativeContextKind kind;
+--- a/experiments/marvel/marvel_ny_native_context_owner.c
++++ b/experiments/marvel/marvel_ny_native_context_owner.c
+@@ -118,6 +118,13 @@
+         if(o->current.kind!=MARVEL_NY_NATIVE_MAIN_MENU||!request->fade_out_music)return false;
+     }else if(request->target==MARVEL_NY_NATIVE_CHARACTER_SELECT){
+         if(o->current.kind!=MARVEL_NY_NATIVE_MISSION_SELECT||request->fade_out_music)return false;
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++    }else if(request->target==MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE){
++        /* Only real asynchronous StageList.SwitchToStage accepted source
++         * occurrence from original Main. Actual owns_frontend_switch
++         * below must independently authenticate that specific source. */
++        if(!o->async_selected||o->current.kind!=MARVEL_NY_NATIVE_MAIN_MENU||!request->fade_out_music)return false;
++#endif
+     }else return false;
+     if(!o->ops->owns_frontend_switch(o->ops->ctx,&o->current,request,0))return false;
+     uint64_t actual=0;
+--- a/experiments/marvel/marvel_product_context_state.c
++++ b/experiments/marvel/marvel_product_context_state.c
+@@ -163,6 +163,12 @@
+ {return s->handed_off&&s->postboot_bound&&s->context_initialized;}
+ static bool valid_next(unsigned old,unsigned target)
+ {
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++    /* The genuine Main->Prologue Cutscene Context request is distinct
++       from Main->Mission and the Stage01 CharacterSelect illustration.
++       A subsequent actual Prologue Stage is not yet a supported route. */
++    if(old==MARVEL_NY_NATIVE_MAIN_MENU&&target==MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE)return true;
++#endif
+     return (old==MARVEL_NY_NATIVE_MAIN_MENU&&target==MARVEL_NY_NATIVE_MISSION_SELECT)||
+        (old==MARVEL_NY_NATIVE_MISSION_SELECT&&target==MARVEL_NY_NATIVE_CHARACTER_SELECT)||
+        (old==MARVEL_NY_NATIVE_CHARACTER_SELECT&&target==MARVEL_NY_NATIVE_ILLUSTRATION)||
+--- a/experiments/marvel/marvel_product_postboot_registry.h
++++ b/experiments/marvel/marvel_product_postboot_registry.h
+@@ -44,6 +44,12 @@
+  bool (*load_actual_context)(void*,const MarvelProductPostbootInfo*);
+  bool (*regain_actual_context_focus)(void*,const MarvelProductPostbootInfo*);
+  bool (*finish_actual_load_tail)(void*,const MarvelProductPostbootInfo*);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ /* Actual retained StageList.SwitchToStage yes/Intro route after source
++  * Main retirement, same genuine source ticket, worker and original
++  * typeof(CutsceneContext). Never accept a path string alone. */
++ bool (*owns_actual_prologue_request)(void*,uint64_t ticket,uint64_t worker,MarvelCookedBytes path);
++#endif
+ } MarvelProductPostbootRegistryOps;
+ typedef struct MarvelProductPostbootRegistry {
+  const MarvelProductPostbootRegistryOps*source;
+--- a/experiments/marvel/marvel_product_postboot_registry.c
++++ b/experiments/marvel/marvel_product_postboot_registry.c
+@@ -29,6 +29,9 @@
+ bool marvel_product_postboot_registry_prepare_retained_main(MarvelProductPostbootRegistry*r,MarvelStage01ProductApplicationOwner*a,MarvelProductPostbootLoader*l,const MarvelProductPostbootRegistryOps*h)
+ {
+  if(!r||r->prepared||!a||!l||!l->main_only||!h||!h->ctx||!h->owns_actual_application||
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++    h->owns_actual_prologue_request||
++#endif
+     h->read_actual_request_path||h->create_actual_content_manager||h->owns_actual_content_manager||h->construct_actual_context||h->owns_actual_context_object||
+     h->uninit_actual_main||h->dispose_actual_main||h->unload_actual_main_content||h->dispose_actual_main_content||
+     h->uninit_actual_context||h->dispose_actual_context||h->unload_actual_content||h->dispose_actual_content||
+@@ -72,11 +75,25 @@
+ {
+  MarvelProductPostbootRegistry*r=u;MarvelProductContextSnapshot s={0};
+  static const MarvelNYNativeContextKind order[]={MARVEL_NY_NATIVE_MISSION_SELECT,MARVEL_NY_NATIVE_CHARACTER_SELECT,MARVEL_NY_NATIVE_ILLUSTRATION,MARVEL_NY_NATIVE_STAGE};
+- if(!out||!worker(r,ticket,w)||r->inflight||!r->main_retired||r->current||r->count>=4||k!=order[r->count]||
++ if(!out||!worker(r,ticket,w)||r->inflight||!r->main_retired||r->current||r->count>=4||
+     !marvel_product_context_state_read(r->state,&s)||s.context||s.actual_source_object||s.ticket||!s.worker_alive||s.worker!=w)return fail(r);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ bool prologue=k==MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE;
++ /* The first registered Prologue Cutscene is its own route. No subsequent
++  * Stage01/Mission/Character row may be inferred from its count. */
++ if((prologue?(r->count!=0||r->loader->old.kind!=MARVEL_NY_NATIVE_MAIN_MENU||
++       !r->source->owns_actual_prologue_request):
++    (k!=order[r->count]||(r->count&&r->rows[0].kind==MARVEL_NY_NATIVE_PROLOGUE_CUTSCENE))))return fail(r);
++#else
++ if(k!=order[r->count])return fail(r);
++#endif
+  MarvelProductPostbootInfo*i=r->rows+r->count;uint64_t id=0;MarvelCookedBytes path={0};
+- if(!r->source->read_actual_request_path(r->source->ctx,k,ticket,w,&path)||!path.data||!path.size||
+-    !marvel_product_boot_next_identity(r->state,r->app->serial,&id)||!id)return fail(r);
++ if(!r->source->read_actual_request_path(r->source->ctx,k,ticket,w,&path)||!path.data||!path.size)return fail(r);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ if(prologue&&(!marvel_cooked_string_equals(path,"Paris.Engine.Cutscenes.CutsceneContext, ParisEngine, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null")||
++    !r->source->owns_actual_prologue_request(r->source->ctx,ticket,w,path)))return fail(r);
++#endif
++ if(!marvel_product_boot_next_identity(r->state,r->app->serial,&id)||!id)return fail(r);
+  /* #20079 0x10d..0x124: actual ContextInfo ctor+Add before actual
+     local ContentManager ctor. Original Path field stored only afterward. */
+  *i=(MarvelProductPostbootInfo){.context=id,.ticket=ticket,.worker=w,.kind=k,.path=path,.appended=true};
