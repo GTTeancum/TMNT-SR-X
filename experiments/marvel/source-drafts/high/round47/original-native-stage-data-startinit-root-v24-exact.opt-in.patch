@@ -1,0 +1,142 @@
+--- a/experiments/marvel/marvel_product_native_context_main.c
++++ b/experiments/marvel/marvel_product_native_context_main.c
+@@ -9,6 +9,7 @@
+ #include "marvel_product_native_local_services.h"
+ #include "marvel_product_native_outer_frame.h"
+ #include "marvel_product_native_preload_bindings.h"
++#include "marvel_product_stage_data_runtime.h"
+ #include "marvel_product_boot_occurrence_root.h"
+ #include "marvel_product_native_startinit_services.h"
+ #include "marvel_product_native_main_services.h"
+@@ -114,6 +115,14 @@
+  MarvelProductBootWorkerOwner workers;
+  MarvelProductPreloadLeaves leaves;
+  MarvelProductNativePreloadBindings preload;
++ /* Original StageList.Load/Setup shares the actual early process
++    singleton/catalog and must publish its real source children BEFORE
++    the initial Logo switch. No source Stage context exists here. */
++ MarvelProductStageDataRuntime stage_data;
++ MarvelStage01ProductChallengeOwner stage_children;
++ MarvelStage01ProductChallengeOps stage_child_ops;
++ MarvelSourceNewGuidOwner stage_ctor_guid;
++ size_t stage_ctor_visits;
+  MarvelProductBootOccurrenceRoot occurrence;
+  MarvelProductNativeStartInitServices startinit;
+  MarvelProductNativeStartInitOps startinit_ops;
+@@ -313,6 +322,96 @@
+  a->animation_ops=a->startinit.animation_ops;
+  return true;
+ }
++/* Original ChallengeInfo ctor #535 during original StageList.Load.
++ * The source typed child visitor in ChallengeOwner authenticates the
++ * precise catalog ordinal and allocation. This root independently
++ * proves the same process/thread/source occurrence and prior visited
++ * child rows. No pool singleton getter or early Stage context is made. */
++static bool stage_ctor_scope(NativeApp*a)
++{
++ return root(a)&&SDL_ThreadID()==a->process.thread&&
++   source_step(a,MARVEL_GLOBAL_STAGE_LIST)&&a->data.stage_loaded&&
++   a->stage_children.prepared&&!a->stage_children.failed&&!a->stage_children.captured&&
++   a->stage_children.globals==&a->globals&&a->stage_children.catalog==&a->data.stage_catalog&&
++   a->stage_children.rows&&a->stage_ctor_visits<a->stage_children.capacity&&
++   a->stage_data.prepared&&a->stage_data.children==&a->stage_children&&
++   a->globals.stage_data_runtime==&a->stage_data&&a->globals.stage_challenges==&a->stage_children&&
++   a->preload.prepared&&a->preload.assembly.prepared&&!a->preload.assembly.characters.common.active;
++}
++static bool stage_ctor_serial(void*u,uint64_t*out)
++{
++ NativeApp*a=u;if(!out||!stage_ctor_scope(a)||!marvel_product_global_services_identity_begin(&a->globals))return false;
++ bool ok=a->serial<UINT64_MAX;if(ok)*out=++a->serial;
++ return marvel_product_global_services_identity_end(&a->globals)&&ok;
++}
++static bool stage_ctor_peer(void*u,MarvelCookedGuid g,bool*out)
++{
++ NativeApp*a=u;if(!out||!stage_ctor_scope(a))return false;
++ bool found=false;
++ for(size_t i=0;i<a->stage_ctor_visits;++i){
++    const MarvelStage01ProductChallenge*r=a->stage_children.rows+i;
++    if(!r->stage||!r->allocation)return false;
++    found|=!memcmp(r->constructor_guid.identity,g.identity,16)||!memcmp(r->source.id.identity,g.identity,16);
++ }
++ /* Reuse the genuine process-wide detached source pool peer authority.
++    This is a read-only lock visit, not a source pool construction. */
++ bool pools=false;
++ if(!marvel_product_character_worker_service_guid_peer(&a->preload.assembly.characters,g,&pools))return false;
++ *out=found||pools;return true;
++}
++static bool stage_new_guid(void*u,size_t stage,size_t child,MarvelCookedGuid*out)
++{
++ NativeApp*a=u;if(!out||!stage_ctor_scope(a)||stage>=a->data.stage_catalog.count)return false;
++ size_t prior=0;
++ for(size_t i=0;i<=stage;++i){
++    const MarvelStageDataObject*d=marvel_stage_data_catalog_at(&a->data.stage_catalog,i);
++    if(!d||d->occurrence.source_ordinal!=i)return false;
++    size_t n=d->occurrence.row.challenge_count;
++    if(i==stage){if(child>=n||child>SIZE_MAX-prior)return false;prior+=child;}
++    else{if(n>SIZE_MAX-prior)return false;prior+=n;}
++ }
++ if(prior!=a->stage_ctor_visits||a->stage_children.rows[prior].allocation||
++    !marvel_source_new_guid(&a->stage_ctor_guid,out))return false;
++ ++a->stage_ctor_visits;return true;
++}
++static bool stage_data_init(void*u,const MarvelStageDataObject*d,uint64_t v,bool initial)
++{NativeApp*a=u;return root(a)&&marvel_product_stage_data_runtime_owns_init(&a->stage_data,d,v,initial);}
++static bool stage_data_setup(void*u,const MarvelStageDataObject*d,uint64_t v)
++{NativeApp*a=u;return root(a)&&marvel_product_stage_data_runtime_owns_setup(&a->stage_data,d,v);}
++static bool stage_host_save(void*u,const MarvelSourcePlayerManager*m,const MarvelSourceSaveGame**out)
++{NativeApp*a=u;return root(a)&&marvel_product_stage_data_runtime_read_local_host_save(&a->stage_data,m,out);}
++static bool stage_owns_host_save(void*u,const MarvelSourcePlayerManager*m,const MarvelSourceSaveGame*s)
++{NativeApp*a=u;return root(a)&&marvel_product_stage_data_runtime_owns_init_host_save(&a->stage_data,m,s);}
++static bool stage_current_data(void*u,const MarvelStageDataObject**out)
++{NativeApp*a=u;return root(a)&&marvel_product_stage_data_runtime_read_current_stage_data(&a->stage_data,out);}
++/* The present genuine native root ends before a selected Story. Original
++ * StageList.Init has no host save yet (read above by actual getter), and
++ * no CurrentStageData. The later actual SaveProgress and GameInfo Stage
++ * reset providers must be bound to this SAME retained owner; never
++ * synthesize a saved completion, cube unlock, or a source Reset. */
++static bool stage_unbound_reset(void*u,const MarvelStage01ProductStageContextOwner*t)
++{(void)u;(void)t;return false;}
++static bool stage_unbound_save_check(void*u,const MarvelSourceSaveGame*s,const MarvelStageDataObject*d,MarvelCookedGuid id,bool*out)
++{(void)u;(void)s;(void)d;(void)id;(void)out;return false;}
++static bool stage_unbound_existing(void*u,const MarvelSourceSaveGame*s,const MarvelStageDataObject*d,uint64_t v,MarvelCookedGuid id,bool*out)
++{(void)u;(void)s;(void)d;(void)v;(void)id;(void)out;return false;}
++static bool stage_unbound_unlock(void*u,const MarvelSourceSaveGame*s,MarvelCookedBytes id)
++{(void)u;(void)s;(void)id;return false;}
++static bool stage_data_prepare(NativeApp*a)
++{
++ if(!root(a)||SDL_ThreadID()!=a->process.thread||!a->preload.prepared||!a->preload.assembly.prepared||
++    a->data.stage_loaded||a->data.current_stage||a->data.story||a->globals.step_live)return false;
++ a->stage_ctor_guid=(MarvelSourceNewGuidOwner){.source_session=a->generation,.durable_serial=&a->serial,
++    .ctx=a,.guid_exists=stage_ctor_peer,.next_source_serial=stage_ctor_serial};
++ a->stage_child_ops=(MarvelStage01ProductChallengeOps){.ctx=a,.new_actual_constructor_guid=stage_new_guid,
++    .owns_actual_reset_stage=stage_unbound_reset,.read_actual_local_host_save=stage_host_save,.owns_actual_host_save=stage_owns_host_save,
++    .check_actual_save_completion=stage_unbound_save_check,.unlock_actual_cube_reward=stage_unbound_unlock,
++    .owns_actual_data_init=stage_data_init,.owns_actual_data_setup=stage_data_setup,
++    .read_actual_current_stage_data=stage_current_data,.check_existing_save_completion=stage_unbound_existing};
++ return marvel_stage01_product_challenges_prepare(&a->stage_children,&a->globals,&a->stage_child_ops)&&
++    marvel_product_stage_data_runtime_prepare(&a->stage_data,&a->globals,&a->stage_children)&&
++    marvel_product_global_services_bind_stage_data_runtime(&a->globals,&a->stage_children,&a->stage_data);
++}
+ static bool prepare_native_boot_after_context(void*u,const MarvelProductGlobalServices*g,
+     const MarvelStage01NativeBootRuntimeConfig*in,MarvelStage01NativeBootRuntimeConfig*out)
+ {
+@@ -325,7 +424,7 @@
+  if(!prepare_startinit_services(a))return false;
+  a->preload_future=(MarvelProductNativePreloadFutureOps){.ctx=a,.owns_initial_unselected_player=initial_unselected};
+  if(!marvel_original_product_audio_app_root_resume_current(&a->audio_root,g,in,out)||!marvel_product_native_preload_bindings_prepare(&a->preload,&a->preload_future,&a->process,&a->disc,&a->provider,&a->messages,&a->workers,&a->leaves,&a->network,&a->audio_app))return false;
+- a->preload.assembly.characters.session.progress=marvel_smoke_record+380;a->leaves.gameinfo_progress=marvel_smoke_record+400;return true;
++ a->preload.assembly.characters.session.progress=marvel_smoke_record+380;a->leaves.gameinfo_progress=marvel_smoke_record+400;return stage_data_prepare(a);
+ }
+ static bool source_attach_preloaded(void*u,const MarvelProductGlobalServices*g){NativeApp*a=u;return root(a)&&marvel_product_native_preload_attach_players(&a->preload,g);}
+ static bool construct(NativeApp*a){
+@@ -396,8 +495,8 @@
+  * participant creation, no LoadAllSaves request or consent in Initialize. */
+ static bool source_manager_type(void*u){NativeApp*a=u;const MarvelProductOriginalType*t=0;return root(a)&&a->types.stores==7&&marvel_product_original_types_lookup(&a->types,MARVEL_TYPE_PLAYER_INFO,&t)&&t;}
+ static bool source_character_getter(void*u){NativeApp*a=u;return root(a)&&((source_step(a,MARVEL_GLOBAL_CONTEXT_MANAGER_INIT)&&a->player_saves.initializing&&a->player_saves.constructing<4&&a->data.players_constructed)||(source_step(a,MARVEL_GLOBAL_ACHIEVEMENTS_INIT)&&a->achievements.added&&a->achievements.count==35&&a->achievements.initialized==28&&a->achievements.rows[28].kind==MARVEL_ACH_CAST&&!a->achievements.rows[28].initialized)||marvel_product_boot_occurrence_character_getter(&a->occurrence));}
+-static bool source_player_getter(void*u){NativeApp*a=u;return root(a)&&(marvel_product_native_overlay_boot_owns_player_getter(&a->overlay_root)||marvel_product_boot_occurrence_player_getter(&a->occurrence)||marvel_product_paris_runtime_owns_player_getter(&a->paris_runtime)); }
+-static bool source_gameinfo_getter(void*u){NativeApp*a=u;return root(a)&&(source_step(a,MARVEL_GLOBAL_GAMEINFO_INIT)||marvel_product_boot_occurrence_gameinfo_getter(&a->occurrence)||marvel_product_character_worker_service_owns_difficulty_read(&a->preload.assembly.characters)||marvel_product_native_main_services_owns_reset_gameinfo_getter(&a->main_services));}
++static bool source_player_getter(void*u){NativeApp*a=u;return root(a)&&(marvel_product_native_overlay_boot_owns_player_getter(&a->overlay_root)||marvel_product_boot_occurrence_player_getter(&a->occurrence)||marvel_product_paris_runtime_owns_player_getter(&a->paris_runtime)||marvel_product_stage_data_runtime_owns_player_getter(&a->stage_data)); }
++static bool source_gameinfo_getter(void*u){NativeApp*a=u;return root(a)&&(source_step(a,MARVEL_GLOBAL_GAMEINFO_INIT)||marvel_product_boot_occurrence_gameinfo_getter(&a->occurrence)||marvel_product_character_worker_service_owns_difficulty_read(&a->preload.assembly.characters)||marvel_product_native_main_services_owns_reset_gameinfo_getter(&a->main_services)||marvel_product_stage_data_runtime_owns_gameinfo_getter(&a->stage_data));}
+ static bool source_noneditor(void*u,bool*out){NativeApp*a=u;if(!root(a)||!out||!a->platform.no_startup_args)return false;*out=false;return true;}
+ static bool later_gameinfo_write(void*u,unsigned p,unsigned v){(void)u;(void)p;(void)v;return false;}
+ static bool owns_manager(void*u,uint64_t id){NativeApp*a=u;bool l=false,s=false;uint64_t actual=0;return root(a)&&marvel_product_process_context_read(&a->process,&actual,&l,&s)&&id==actual&&l&&s;}
