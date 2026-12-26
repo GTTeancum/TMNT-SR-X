@@ -1,0 +1,52 @@
+--- a/experiments/marvel/marvel_product_initial_save_owner.h
++++ b/experiments/marvel/marvel_product_initial_save_owner.h
+@@ -11,6 +11,7 @@
+  unsigned version;
+  int32_t player_index;
+  bool local,used,loaded,request_load,network_save,cloud_save,done_loading;
++ bool request_save,request_delete; /* original CLR-false backing, no synthetic requests */
+  const char *filename;
+ } MarvelProductInitialSaveRow;
+ typedef struct MarvelProductInitialSaveOwner MarvelProductInitialSaveOwner;
+--- a/experiments/marvel/marvel_product_late_save_worker.h
++++ b/experiments/marvel/marvel_product_late_save_worker.h
+@@ -25,4 +25,6 @@
+ bool marvel_product_late_save_missing_global(void*,const MarvelSourceSaveGame*);
+ bool marvel_product_late_save_loading(void*,bool*);
+ bool marvel_product_late_save_saving(void*,const MarvelProductInitialSaveOwner*,bool*);
++/* Actual SaveSystemBase.get_Ready #13415, read only same six source rows. */
++bool marvel_product_late_save_ready(void*,bool*);
+ #endif
+--- a/experiments/marvel/marvel_product_late_save_worker.c
++++ b/experiments/marvel/marvel_product_late_save_worker.c
+@@ -116,3 +116,30 @@
+  for(unsigned i=0;i<4;++i)if(w->system->player_rows[i]->request_save||w->system->player_rows[i]->request_delete)return false;
+  *out=false;return true;
+ }
++
++/* Original #13415 list order: RequestSave || (RequestLoad &&
++ * !NetworkSave) || RequestDelete => false, then Saving/Loading/Deleting.
++ * Same native source save lock protects actual volatile request snapshots;
++ * the reached local source only has a real Load worker. No write/clear. */
++bool marvel_product_late_save_ready(void*u,bool*out)
++{
++ MarvelProductLateSaveWorker*w=u;
++ if(!root(w)||!out||SDL_ThreadID()!=w->system->main_thread||SDL_LockMutex(w->system->lock))return false;
++ bool ok=true,ready=true;
++ for(unsigned j=0;j<2&&ready;++j){const MarvelProductInitialSaveRow*r=w->system->rows+j;
++    if(!r->identity||!r->local){ok=false;break;}
++    if(r->request_save||(r->request_load&&!r->network_save)||r->request_delete)ready=false;
++ }
++ for(unsigned j=0;j<4&&ok&&ready;++j){const MarvelSourceSaveGame*r=w->system->player_rows[j];
++    if(!r||!r->is_local||!marvel_product_initial_save_owns_player(w->system,j,r,w->players->receipts[j])){ok=false;break;}
++    /* Exact actual product registered local PlayerSave (no network row).
++       No request_merge/Used/AcceptEULA restriction in original Ready. */
++    if(r->request_save||r->request_load||r->request_delete)ready=false;
++ }
++ if(ok&&ready){int state=SDL_AtomicGet(&w->state);
++    if(state==1)ready=false;
++    else if(state!=0&&state!=2&&state!=4)ok=false;
++ }
++ if(SDL_UnlockMutex(w->system->lock))ok=false;
++ if(ok)*out=ready;return ok;
++}

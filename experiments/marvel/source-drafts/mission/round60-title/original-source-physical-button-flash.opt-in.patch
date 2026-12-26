@@ -1,0 +1,46 @@
+--- a/experiments/marvel/marvel_product_paris_runtime_owner.h
++++ b/experiments/marvel/marvel_product_paris_runtime_owner.h
+@@ -53,6 +53,7 @@
+ /* Exact source ButtonRender.DetectButton/KeyFlash for genuine logical
+  * initial keyboard controller on the native XID-only backend. No fake key
+  * state; refuses an actual physical controller (separate raw owner). */
++bool marvel_product_paris_runtime_physical_flash(void*,const MarvelSourcePlayerManager*,unsigned,unsigned,bool,bool*);
+ bool marvel_product_paris_runtime_keyboard_flash(void*,const MarvelSourcePlayerManager*,unsigned,unsigned,bool,bool*);
+ /* Actual original UpdatePlayers empty monitor/list branch. Distinct from
+  * actual nonempty local PlayerInfo/Controller source tick. */
+--- a/experiments/marvel/marvel_product_paris_runtime_owner.c
++++ b/experiments/marvel/marvel_product_paris_runtime_owner.c
+@@ -240,6 +240,33 @@
+  *out=false;return true;
+ }
+ 
++/* Original Renderer DetectButtonFlash/DetectKeyFlash #16043/16044:
++ * physical controller uses original InputManager.IsButtonJustPressed
++ * #12029/#12031 previous/current retained GamePadState. This outer
++ * Renderer.Tick precedes the new fixed input poll. No extra scan. */
++bool marvel_product_paris_runtime_physical_flash(void*u,const MarvelSourcePlayerManager*list,unsigned i,unsigned j,bool key,bool*out)
++{
++ MarvelProductParisRuntimeOwner*r=u;
++ if(!out||!live(r)||!list||list!=&r->app->globals->data->players||i>=list->count||
++    !marvel_product_paris_tick_owns_source_visit(r->paris,MARVEL_PARIS_RENDERER_TICK,r->outer->outer,0,r->paris->source_dt)||
++    j>=(key?256u:28u))return false;
++ const MarvelSourcePlayer*p=list->rows+i;const MarvelSourceControllerOwner*c=r->app->globals->data->input.controller;
++ if(!p->live||!p->local||!c||!c->live||c->failed||c->logical_keyboard||c->id!=p->controller||
++    c->native_seat>=4||!c->attachment_generation||!r->last_input_fixed||!r->source_scan)return false;
++ const TmnxOriginalPadSample*a=r->pads+c->native_seat;
++ if(a->scan_epoch!=r->source_scan||a->attachment_generation!=c->attachment_generation)return false;
++ if(key||j>=25||!a->attached){*out=false;return true;} /* source default button enum maps None */
++ static const unsigned map[25]={0,1,2,3,4,5,6,7,15,16,8,9,10,17,18,19,20,21,22,23,24,11,12,13,14};
++ MarvelXboxMenuVisit v={.visit=r->last_input_fixed,.controller=c->id,.source_context=c->context,
++   .attachment_generation=c->attachment_generation,.native_seat=c->native_seat};
++ uint32_t now=0,prior=0;
++ if(!marvel_stage01_xbox_fna_virtual_buttons(NULL,&v,&a->current,a->attached,&now)||
++    !marvel_stage01_xbox_fna_virtual_buttons(NULL,&v,&a->previous,a->previous_attached,&prior)||
++    ((now|prior)&~0x01ff8000u)||((a->current.buttons|a->previous.buttons)&~0x7fffu))return false;
++ uint32_t m=1u<<map[j];*out=((a->current.buttons|now)&m)&&
++    (!a->previous_attached||!((a->previous.buttons|prior)&m));return true;
++}
++
+ bool marvel_product_paris_runtime_update_empty(void*u,MarvelSourcePlayerManager*p,uint64_t outer,uint64_t fixed,float dt)
+ {
+  MarvelProductParisRuntimeOwner*r=u;bool connected=true;
