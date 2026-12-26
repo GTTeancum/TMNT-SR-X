@@ -1,0 +1,37 @@
+--- a/experiments/marvel/marvel_product_paris_runtime_owner.c
++++ b/experiments/marvel/marvel_product_paris_runtime_owner.c
+@@ -197,13 +197,27 @@
+  bool ok=false,open=true;const C3D_RenderTarget*current=NULL,*completed=NULL;const uint32_t*p=NULL;
+  unsigned w=0,h=0;
+  if(!b->failed&&!b->worker_live&&!b->outer_live&&!b->outer_lock&&!b->in_frame&&
+-    b->completed_frame&&b->completed_context==context&&b->completed_pixels==480u*270u&&
+-    b->outer_visit==r->outer->outer&&
+-    tmnxRenderOriginalFrameState(&open,&current,&completed)&&!open&&completed==b->display&&
+-    tmnxRenderCompletedOriginalTargetPixels(b->display,&p,&w,&h)&&p&&w==480&&h==270){
+-    uint32_t hash=2166136261u;for(size_t i=0;i<(size_t)w*h;++i)
+-       for(unsigned j=0;j<4;++j){hash^=(p[i]>>(8*j))&255u;hash*=16777619u;}
+-    if(hash==b->completed_checksum){*out=b->completed_frame;*checksum=hash;*pixels=b->completed_pixels;ok=true;}
++    b->completed_frame&&b->completed_context==context&&b->outer_visit==r->outer->outer&&
++    tmnxRenderOriginalFrameState(&open,&current,&completed)&&!open&&!current){
++    /* The actual original custom pass bypasses the ordinary logical
++       display target. Authenticate the exact latest native completed
++       output and its true physical viewport, without a synthetic
++       logical copy or an invented 480x270 receipt. */
++    bool read=false;
++    if(b->original_custom_pass){
++      unsigned dw=0,dh=0,vw=0,vh=0;
++      read=b->custom_output&&b->custom_output!=b->display&&b->custom_output!=b->post&&
++        completed==b->custom_output&&tmnxOriginalScanoutGeometry(480,270,&dw,&dh,&vw,&vh)&&
++        dw==b->device_width&&dh==b->device_height&&vw==b->viewport_width&&vh==b->viewport_height&&
++        vw&&vh&&tmnxRenderCompletedOriginalCustomPixels(b->custom_output,&p,&w,&h)&&w==vw&&h==vh;
++    }else{
++      read=b->display&&completed==b->display&&tmnxRenderCompletedOriginalTargetPixels(b->display,&p,&w,&h)&&w==480&&h==270;
++    }
++    if(read&&p&&w&&h&&w<=UINT32_MAX/h&&b->completed_pixels==w*h){
++      uint32_t hash=2166136261u;for(size_t i=0;i<(size_t)w*h;++i)
++         for(unsigned j=0;j<4;++j){hash^=(p[i]>>(8*j))&255u;hash*=16777619u;}
++      if(hash==b->completed_checksum){*out=b->completed_frame;*checksum=hash;*pixels=b->completed_pixels;ok=true;}
++    }
+  }
+  return SDL_UnlockMutex(b->mutex)==0&&ok;
+ }
