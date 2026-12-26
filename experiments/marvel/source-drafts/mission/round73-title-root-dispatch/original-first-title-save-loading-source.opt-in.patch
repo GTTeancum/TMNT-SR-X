@@ -1,0 +1,40 @@
+--- a/experiments/marvel/marvel_product_port_save_owner.h
++++ b/experiments/marvel/marvel_product_port_save_owner.h
+@@ -27,6 +27,10 @@
+  /* Independent root actual R73 in-flight first-route physical press. Do
+   * not call the Save helper recursively; return exact current fixed visit. */
+  bool(*owns_actual_first_title)(void*,const struct MarvelProductPortSaveOwner*,const MarvelSourceSaveGame*,const MarvelSourcePlayer*,uint64_t*);
++ /* Original SaveSystem.Tick #13442 calls the actual ContextManager.Loading
++  * getter for each reached source Save row, not Network.Tick. */
++ bool(*read_actual_postboot_save_loading)(void*,const struct MarvelProductPortSaveOwner*,const MarvelProductLateSaveWorker*,bool*);
++
+ } MarvelProductPortSaveFirstTitleOps;
+ typedef struct MarvelProductPortSaveOwner {
+  const MarvelProductPortSaveOps*source;
+--- a/experiments/marvel/marvel_product_port_save_owner.c
++++ b/experiments/marvel/marvel_product_port_save_owner.c
+@@ -31,7 +31,14 @@
+  MarvelProductPortSaveOwner*n=u;MarvelProductContextSnapshot s={0};
+  if(!out||!outer(n,w)||!marvel_product_context_state_read(&n->core->process->source_context_state,&s)||
+   s.generation!=n->core->globals->generation||s.manager!=n->core->process->context)return false;
+- if(s.handed_off)return n->core->source->read_actual_postboot_loading&&n->core->source->read_actual_postboot_loading(n->core->source->ctx,out);
++ if(s.handed_off){
++  /* Exact first-title source owner: distinct actual Save.Tick occurrence.
++   * Existing other source capability retains its independently bound
++   * generic postboot getter. Do not use R70 Network.Tick proof here. */
++  if(n->first_title)return n->first_title->read_actual_postboot_save_loading&&
++    n->first_title->read_actual_postboot_save_loading(n->first_title->ctx,n,w,out);
++  return n->core->source->read_actual_postboot_loading&&n->core->source->read_actual_postboot_loading(n->core->source->ctx,out);
++ }
+  *out=s.loading;return true;
+ }
+ bool marvel_product_port_save_owns_player_getter(const MarvelProductPortSaveOwner*n){
+@@ -146,7 +153,7 @@
+ bool marvel_product_port_save_bind_first_title(MarvelProductPortSaveOwner*n,const MarvelProductPortSaveFirstTitleOps*source)
+ {
+  if(!live(n)||n->first_title||n->write_count||!source||!source->ctx||!source->initial||!source->progress||!source->registry||
+-    !source->owns_actual_first_title||source->initial->core!=n->core||source->initial->saves!=n->worker->players||
++    !source->owns_actual_first_title||!source->read_actual_postboot_save_loading||source->initial->core!=n->core||source->initial->saves!=n->worker->players||
+     source->progress->globals!=n->core->globals||source->progress->late!=n->worker||
+     !source->progress->prepared||source->progress->bound!=4||!source->registry->prepared||
+     !source->registry->app||source->registry->app->globals!=n->core->globals||
