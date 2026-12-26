@@ -1,0 +1,273 @@
+--- a/experiments/marvel/marvel_original_pcm_stream.h
++++ b/experiments/marvel/marvel_original_pcm_stream.h
+@@ -80,6 +80,8 @@
+     size_t whole_logo_extent;
+     uint8_t *video_pcm_reserve;
+     size_t video_pcm_reserve_extent;
++    uint8_t *title_pcm_reserve;
++    size_t title_pcm_reserve_extent;
+     const MarvelOriginalPcmResident *resident;
+     MarvelOriginalPcmFileLease *file_lease;
+     const MarvelOriginalPcmProof *proof;
+@@ -120,6 +122,9 @@
+ bool marvel_original_pcm_open_logo_finite(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,const MarvelOriginalPcmOps*,int channel,float left,float right);
+ /* Sole separate original loose user-owned video soundtrack route.
+  * Source event FSB APIs keep their strict canonical namespace. */
++/* Exact original PressAnyButtonMusic title-loop only, bounded native
++ * reserve staged paused and physically started at the real Play call. */
++bool marvel_original_pcm_open_title_loop(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,const MarvelOriginalPcmOps*,int channel,float left,float right);
+ bool marvel_original_pcm_open_video_paused(MarvelOriginalPcmStream*,const MarvelOriginalPcmProof*,const MarvelOriginalPcmOps*,
+     int channel,float left,float right);
+ bool marvel_original_pcm_update(MarvelOriginalPcmStream*);
+--- a/experiments/marvel/marvel_original_pcm_stream.c
++++ b/experiments/marvel/marvel_original_pcm_stream.c
+@@ -154,6 +154,13 @@
+     return p&&p->key&&!strcmp(p->key,"video/MCI_IntroAnimation.wav")&&p->frames==4787200u&&p->sample_rate==48000&&
+       p->channels==2&&p->extent==19148844u&&!memcmp(p->sha256,hash,32);
+ }
++static bool title_reserve_proof(const MarvelOriginalPcmProof*p)
++{
++    static const uint8_t hash[32]={0xcd,0x8b,0xc0,0xcb,0x04,0xba,0x28,0x34,0x82,0x36,0x44,0x75,0xd7,0x63,0x0e,0xac,
++       0x2d,0xe4,0x18,0x53,0x93,0x5f,0x11,0xc8,0x27,0xa1,0x8d,0x31,0x81,0x1c,0xc6,0x81};
++    return p&&p->key&&!strcmp(p->key,"audio/Original/FSB/MUS/00016.wav")&&p->frames==2236236u&&
++       p->sample_rate==48000&&p->channels==2&&p->extent==8944988u&&!memcmp(p->sha256,hash,32);
++}
+ bool marvel_original_pcm_source_live(const MarvelOriginalPcmStream*s)
+ {return s&&(s->file||s->resident||s->whole_logo_wave);}
+ static bool owns(const MarvelOriginalPcmStream*s)
+@@ -163,6 +170,10 @@
+     (!s->video_pcm_reserve||(s->file&&!s->resident&&!s->file_lease&&!s->whole_logo_wave&&
+       s->video_pcm_reserve_extent==MARVEL_VIDEO_PCM_RESERVE_BYTES&&video_reserve_proof(s->proof)&&
+       s->data_offset==44&&!s->first&&!s->loop&&s->end==s->proof->frames&&s->physical_end==s->end))&&
++    (!s->title_pcm_reserve||(s->file&&s->file_lease&&!s->resident&&!s->whole_logo_wave&&!s->video_pcm_reserve&&
++      s->title_pcm_reserve_extent==MARVEL_VIDEO_PCM_RESERVE_BYTES&&title_reserve_proof(s->proof)&&
++      s->channel==2&&s->data_offset==44&&!s->first&&s->loop&&s->loop_first==67765u&&
++      s->end==2236235u&&s->physical_end==s->end))&&
+     (!s->resident||(s->ops->owns_resident&&marvel_original_pcm_resident_matches(s->resident,s->proof)&&
+       s->ops->owns_resident(s->ops->ctx,s->resident,s->proof)))&&
+     (!s->file_lease||(s->ops->owns_file_lease&&file_member(s->file_lease,s)&&marvel_original_pcm_file_lease_matches(s->file_lease,s->proof)&&
+@@ -170,15 +181,17 @@
+ static void stage(const MarvelOriginalPcmOps*ops,uint32_t v){if(ops&&ops->diagnostic_stage)*ops->diagnostic_stage=v;}
+ static bool open_native(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
+     const MarvelOriginalPcmOps*ops,int channel,uint32_t first,uint32_t physical_end,uint32_t end,bool loop,uint32_t loop_first,
+-    float rate,float left,float right,bool paused,bool video,bool whole_logo)
++    float rate,float left,float right,bool paused,bool video,bool whole_logo,bool title)
+ {
+     stage(ops,1);
+     if(!s||marvel_original_pcm_source_live(s)||s->started||!p||!ops||!ops->verify_actual_file||!ops->owns_channel||
+        (!!ops->borrow_resident!=!!ops->owns_resident)||(!!ops->borrow_file_lease!=!!ops->owns_file_lease)||
+        (ops->borrow_resident&&ops->borrow_file_lease)||
+        channel<2||channel>=24||!p->source_generation||
+-       (whole_logo&&(!whole_logo_proof(p)||video||paused||first||physical_end!=p->frames||end!=p->frames||loop||loop_first||rate!=48000.f||ops->borrow_resident||ops->borrow_file_lease||ops->transform_pcm))||
+-       (video?(!video_reserve_proof(p)||!paused||loop||first||physical_end!=p->frames||end!=p->frames||rate!=48000.f||ops->borrow_resident||ops->borrow_file_lease||ops->transform_pcm):!canonical(p->key))||
++       (whole_logo&&(!whole_logo_proof(p)||video||title||paused||first||physical_end!=p->frames||end!=p->frames||loop||loop_first||rate!=48000.f||ops->borrow_resident||ops->borrow_file_lease||ops->transform_pcm))||
++       (video?(!video_reserve_proof(p)||title||!paused||loop||first||physical_end!=p->frames||end!=p->frames||rate!=48000.f||ops->borrow_resident||ops->borrow_file_lease||ops->transform_pcm):!canonical(p->key))||
++       (title&&(!title_reserve_proof(p)||video||whole_logo||channel!=2||!paused||first||!loop||loop_first!=67765u||
++        physical_end!=2236235u||end!=physical_end||rate!=48000.f||ops->borrow_resident||!ops->borrow_file_lease||ops->transform_pcm))||
+        (p->channels!=1&&p->channels!=2)||p->sample_rate!=48000||!p->frames||
+        first>=physical_end||physical_end>p->frames||end<physical_end||
+        (end!=physical_end&&(!loop||rate!=48000.f||physical_end!=p->frames||physical_end==UINT32_MAX||end!=physical_end+1))||
+@@ -216,13 +229,19 @@
+         if(!exact_wave(f,p,&offset)||(whole&&offset!=44)){free(whole);fclose(f);return false;}stage(ops,7);
+     }
+     uint8_t*reserve=NULL;
+-    if(video){
++    if(video||title){
+         /* This is an owned bounded native queue reserve, not a whole
+          * track preload. Each slot remains immutable until physical DONE. */
+-        if(offset!=44||!(reserve=malloc(MARVEL_VIDEO_PCM_RESERVE_BYTES))){fclose(f);return false;}
++        if(offset!=44||!(reserve=malloc(MARVEL_VIDEO_PCM_RESERVE_BYTES))){
++            if(l){ /* file_borrow succeeded, but no stream was published. */
++                for(unsigned i=0;i<2;i++)if(l->borrower[i]==s){l->borrower[i]=NULL;break;}
++            }else fclose(f);
++            return false;
++        }
+     }
+     memset(s,0,sizeof *s);s->file=f;s->resident=r;s->file_lease=l;s->proof=p;s->ops=ops;s->channel=channel;
+-    s->video_pcm_reserve=reserve;s->video_pcm_reserve_extent=reserve?MARVEL_VIDEO_PCM_RESERVE_BYTES:0;
++    s->video_pcm_reserve=video?reserve:NULL;s->video_pcm_reserve_extent=video?MARVEL_VIDEO_PCM_RESERVE_BYTES:0;
++    s->title_pcm_reserve=title?reserve:NULL;s->title_pcm_reserve_extent=title?MARVEL_VIDEO_PCM_RESERVE_BYTES:0;
+     s->whole_logo_wave=whole;s->whole_logo_extent=whole?p->extent:0;
+     s->data_offset=offset;s->first=s->current=s->completed_cursor=first;s->end=end;s->physical_end=physical_end;s->loop=loop;s->loop_first=loop_first;
+     ndspChnReset(channel);if(paused)ndspChnSetPaused(channel,true);ndspChnSetRate(channel,rate);
+@@ -237,23 +256,30 @@
+ bool marvel_original_pcm_open_timeline(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
+     const MarvelOriginalPcmOps*ops,int ch,uint32_t first,uint32_t physical_end,uint32_t event_end,bool loop,uint32_t loop_first,
+     float rate,float left,float right)
+-{return open_native(s,p,ops,ch,first,physical_end,event_end,loop,loop_first,rate,left,right,false,false,false);}
++{return open_native(s,p,ops,ch,first,physical_end,event_end,loop,loop_first,rate,left,right,false,false,false,false);}
+ bool marvel_original_pcm_open_timeline_paused(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
+     const MarvelOriginalPcmOps*ops,int ch,uint32_t first,uint32_t physical_end,uint32_t event_end,bool loop,uint32_t loop_first,
+     float rate,float left,float right)
+-{return open_native(s,p,ops,ch,first,physical_end,event_end,loop,loop_first,rate,left,right,true,false,false);}
++{return open_native(s,p,ops,ch,first,physical_end,event_end,loop,loop_first,rate,left,right,true,false,false,false);}
+ bool marvel_original_pcm_open_paused(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
+     const MarvelOriginalPcmOps*ops,int ch,uint32_t first,uint32_t end,float rate,float left,float right)
+-{return open_native(s,p,ops,ch,first,end,end,false,0,rate,left,right,true,false,false);}
++{return open_native(s,p,ops,ch,first,end,end,false,0,rate,left,right,true,false,false,false);}
+ bool marvel_original_pcm_open_logo_finite(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,const MarvelOriginalPcmOps*ops,
+     int ch,float left,float right)
+ {
+-    return p&&open_native(s,p,ops,ch,0,p->frames,p->frames,false,0,48000.f,left,right,false,false,true);
++    return p&&open_native(s,p,ops,ch,0,p->frames,p->frames,false,0,48000.f,left,right,false,false,true,false);
++}
++bool marvel_original_pcm_open_title_loop(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,const MarvelOriginalPcmOps*ops,int ch,float left,float right)
++{
++    if(!open_native(s,p,ops,ch,0,2236235u,2236235u,true,67765u,48000.f,left,right,true,false,false,true))return false;
++    uint64_t output_start=0;
++    if(!tmnxAudioStartPCMGroup(&ch,1,&output_start)){marvel_original_pcm_close(s);return false;}
++    return true;
+ }
+ bool marvel_original_pcm_open_video_paused(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,const MarvelOriginalPcmOps*ops,
+     int ch,float left,float right)
+ {
+-    return p&&open_native(s,p,ops,ch,0,p->frames,p->frames,false,0,48000.f,left,right,true,true,false);
++    return p&&open_native(s,p,ops,ch,0,p->frames,p->frames,false,0,48000.f,left,right,true,true,false,false);
+ }
+ bool marvel_original_pcm_open(MarvelOriginalPcmStream*s,const MarvelOriginalPcmProof*p,
+     const MarvelOriginalPcmOps*ops,int channel,uint32_t first,uint32_t end,bool loop,uint32_t loop_first,
+@@ -336,9 +362,10 @@
+         if(s->current==s->end){if(!s->loop){s->exhausted=true;break;}s->current=s->loop_first;}
+         bool tail=s->current>=s->physical_end;
+         uint32_t frames=(tail?s->end:s->physical_end)-s->current;
+-        const uint32_t cap=s->video_pcm_reserve?MARVEL_VIDEO_PCM_RESERVE_FRAMES:MARVEL_PCM_BLOCK_FRAMES;
++        uint8_t*reserve=s->video_pcm_reserve?s->video_pcm_reserve:s->title_pcm_reserve;
++        const uint32_t cap=reserve?MARVEL_VIDEO_PCM_RESERVE_FRAMES:MARVEL_PCM_BLOCK_FRAMES;
+         if(frames>cap)frames=cap;
+-        uint8_t*pcm=s->video_pcm_reserve?s->video_pcm_reserve+(size_t)i*MARVEL_VIDEO_PCM_RESERVE_FRAMES*4u:b->pcm;
++        uint8_t*pcm=reserve?reserve+(size_t)i*MARVEL_VIDEO_PCM_RESERVE_FRAMES*4u:b->pcm;
+         uint64_t at=(uint64_t)s->data_offset+(uint64_t)s->current*stride;
+         size_t bytes=(size_t)frames*stride;
+         if(tail)memset(pcm,0,bytes); /* exact empty authored timeline interval */
+@@ -355,8 +382,8 @@
+                  * sequential reads and still seeks on loop/lease changes. */
+                 long here=ftell(s->file);
+                 read_ok=(here==(long)at||!fseek(s->file,(long)at,SEEK_SET));
+-                if(s->video_pcm_reserve){
+-                    /* Preserve original OnBufferRequest 4096 stereo-frame
++                if(reserve){
++                    /* Preserve bounded source read granularity; original Video OnBufferRequest 4096 stereo-frame
+                      * source consumption granularity/order. Only physical
+                      * native callback slots group consecutive source reads. */
+                     for(size_t off=0;read_ok&&off<bytes;){
+@@ -399,6 +426,7 @@
+         else if(s->file)fclose(s->file);
+         free(s->whole_logo_wave); /* native device lock already cleared all callback ownership */
+         free(s->video_pcm_reserve); /* all actual physical queue slots cleared */
++        free(s->title_pcm_reserve);
+     }
+     memset(s,0,sizeof *s);
+ }
+--- a/experiments/marvel/marvel_original_audio_scoped_music.h
++++ b/experiments/marvel/marvel_original_audio_scoped_music.h
+@@ -65,6 +65,7 @@
+  * event retains actual native stream, not restart or dummy music timer.
+  * This scoped diagnostic may render alongside title art but must not
+  * qualify the production original mixer/room or accept the source EULA. */
++bool marvel_original_scoped_music_start_title(MarvelOriginalScopedMusic*,const MarvelOriginalAudioCatalog*,const MarvelOriginalAudioScalarMix*,const MarvelOriginalScopedMusicOps*,MarvelCookedBytes,bool,bool,int);
+ bool marvel_original_scoped_music_start_channel(MarvelOriginalScopedMusic*,const MarvelOriginalAudioCatalog*,
+     const MarvelOriginalAudioScalarMix*,const MarvelOriginalScopedMusicOps*,MarvelCookedBytes,bool loop,bool resume,int actual_channel);
+ bool marvel_original_scoped_music_start(MarvelOriginalScopedMusic*,const MarvelOriginalAudioCatalog*,
+--- a/experiments/marvel/marvel_original_audio_scoped_music.c
++++ b/experiments/marvel/marvel_original_audio_scoped_music.c
+@@ -47,7 +47,7 @@
+ bool marvel_original_scoped_music_same_request(const MarvelOriginalScopedMusic*s,MarvelCookedBytes name)
+ {return s&&s->active&&name.data&&strlen(s->requested_name)==name.size&&!memcmp(s->requested_name,name.data,name.size);}
+ static bool start(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*scalar,
+-    const MarvelOriginalScopedMusicOps*ops,MarvelCookedBytes name,bool boundary,bool loop,bool resume,bool paused,int channel)
++    const MarvelOriginalScopedMusicOps*ops,MarvelCookedBytes name,bool boundary,bool loop,bool resume,bool paused,int channel,bool title)
+ {
+     stage(ops,1);if(paused&&!boundary)return false;
+     if(!s||!c||!c->accepted||!scalar||!scalar->accepted||scalar->catalog!=c||!ops||
+@@ -69,7 +69,16 @@
+        !marvel_original_audio_read_plan(c,&e,&p)||p.loop_kind!=2||p.selection||p.variants!=1||p.automation)return false;stage(ops,4);
+     memset(s,0,sizeof *s);s->channel=channel;s->catalog=c;s->scalar=scalar;s->ops=ops;s->event=e;s->plan=p;s->diagnostic_boundary=boundary;s->diagnostic_paused=paused;s->shared_backend=ops->owns_shared_native_audio!=NULL;
+     if(!marvel_original_audio_read_variant(c,&s->event,&s->plan,0,&s->variant))return false;stage(ops,5);
+-    if(s->variant.pitch!=0||s->variant.volume_db!=0)return false;stage(ops,6);
++    if(s->variant.pitch!=0||s->variant.volume_db!=0)return false;
++    if(title){
++      static const uint8_t guid[16]={0x6c,0x30,0xc4,0xc8,0x33,0xff,0xb2,0x44,0xb6,0x85,0x9e,0x2b,0x1e,0xd9,0x91,0xff};
++      if(boundary||paused||!loop||!resume||channel!=2||!s->shared_backend||!ops->borrow_actual_music_file||
++         !ops->before_original_music_start||!ops->after_original_music_start||
++         !marvel_cooked_string_equals(name,"MUS/Menus/MainMenu")||!marvel_cooked_string_equals(e.name,"MUS/Menus/MainMenu")||
++         memcmp(e.guid,guid,16)||p.source_flags!=0x1641u||p.loop_first!=67765u||p.timeline_end!=2236235u||
++         s->variant.first||s->variant.end!=2236235u)return false;
++    }
++    stage(ops,6);
+     if(!volume(s))return false;stage(ops,7);
+     uint32_t first=s->variant.first,event_end=s->variant.first+s->plan.timeline_end;
+     if(boundary){
+@@ -83,9 +92,9 @@
+     if(!boundary&&ops->before_original_music_start&&!ops->before_original_music_start(ops->ctx,&s->event,name)){
+         if(!s->shared_backend)ndspExit();return false;
+     }
+-    if(!(paused?marvel_original_pcm_open_timeline_paused:marvel_original_pcm_open_timeline)(
++    if(!(title?marvel_original_pcm_open_title_loop(&s->stream,&s->variant.pcm,&s->pcm_ops,channel,s->projection.scalar_gain,s->projection.scalar_gain):(paused?marvel_original_pcm_open_timeline_paused:marvel_original_pcm_open_timeline)(
+        &s->stream,&s->variant.pcm,&s->pcm_ops,channel,first,s->variant.end,event_end,true,
+-       s->plan.loop_first,48000.f,s->projection.scalar_gain,s->projection.scalar_gain)){
++       s->plan.loop_first,48000.f,s->projection.scalar_gain,s->projection.scalar_gain))){
+         if(!s->shared_backend)ndspExit();return false;}
+     memcpy(s->requested_name,name.data,name.size);s->requested_name[name.size]=0;s->requested_loop=loop;
+     s->active=true;
+@@ -96,16 +105,19 @@
+ }
+ bool marvel_original_scoped_music_start(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
+     const MarvelOriginalScopedMusicOps*ops,MarvelCookedBytes name,bool loop,bool resume)
+-{return start(s,c,m,ops,name,false,loop,resume,false,2);}
++{return start(s,c,m,ops,name,false,loop,resume,false,2,false);}
++bool marvel_original_scoped_music_start_title(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
++    const MarvelOriginalScopedMusicOps*ops,MarvelCookedBytes name,bool loop,bool resume,int channel)
++{return start(s,c,m,ops,name,false,loop,resume,false,channel,true);}
+ bool marvel_original_scoped_music_start_channel(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
+     const MarvelOriginalScopedMusicOps*ops,MarvelCookedBytes name,bool loop,bool resume,int channel)
+-{return start(s,c,m,ops,name,false,loop,resume,false,channel);}
++{return start(s,c,m,ops,name,false,loop,resume,false,channel,false);}
+ bool marvel_original_scoped_music_boundary(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
+     const MarvelOriginalScopedMusicOps*ops,MarvelCookedBytes name)
+-{return start(s,c,m,ops,name,true,true,false,false,2);}
++{return start(s,c,m,ops,name,true,true,false,false,2,false);}
+ bool marvel_original_scoped_music_boundary_paused(MarvelOriginalScopedMusic*s,const MarvelOriginalAudioCatalog*c,const MarvelOriginalAudioScalarMix*m,
+     const MarvelOriginalScopedMusicOps*ops,MarvelCookedBytes name)
+-{return start(s,c,m,ops,name,true,true,false,true,2);}
++{return start(s,c,m,ops,name,true,true,false,true,2,false);}
+ bool marvel_original_scoped_music_resume_diagnostic(MarvelOriginalScopedMusic*s)
+ {
+     if(!s||!s->active||!s->diagnostic_boundary||!s->diagnostic_paused||!owner(s,s->catalog->generation,s->channel)||
+--- a/experiments/marvel/marvel_original_frontend_audio_owner.c
++++ b/experiments/marvel/marvel_original_frontend_audio_owner.c
+@@ -195,7 +195,7 @@
+     if(channel>2)release(a,a->catalog->generation,channel);
+     return !a->failed;
+ }
+-static bool music_play(MarvelOriginalFrontendAudio*a,MarvelCookedBytes name,bool loop,bool resume)
++static bool music_play(MarvelOriginalFrontendAudio*a,MarvelCookedBytes name,bool loop,bool resume,bool title)
+ {
+     if(!a||!a->pending_live||!a->pending_music)return false;
+     MarvelOriginalScopedMusic*old=a->current_music;
+@@ -221,7 +221,7 @@
+     if(!next||next==a->retiring_music)return false;
+     int channel=2;
+     if(a->retiring_music&&a->retiring_music->channel==2&&!claim(a,a->catalog->generation,&channel))return false;
+-    if(!marvel_original_scoped_music_start_channel(next,a->catalog,a->mix,&a->music_ops,name,loop,resume,channel)){
++    if(!(title?marvel_original_scoped_music_start_title:marvel_original_scoped_music_start_channel)(next,a->catalog,a->mix,&a->music_ops,name,loop,resume,channel)){
+         if(channel>2&&!ndspChnIsPlaying(channel)&&!marvel_original_pcm_source_live(&next->stream))release(a,a->catalog->generation,channel);
+         return false;
+     }
+@@ -259,7 +259,7 @@
+ {
+     MarvelOriginalFrontendAudio*a=u;bool music;if(!live(a))return false;MarvelCookedBytes n=menu_name(&a->menu,s,&music);
+     if(!music||!n.size||!a->ops->reached_menu_request(a->ops->ctx,s,true,n)||!pending(a,n,true,true,true,-1))return fail(a);
+-    bool ok=music_play(a,n,true,true);a->pending_live=false;return ok||fail(a);
++    bool ok=music_play(a,n,true,true,!strcmp(s,"PressAnyButtonMusic"));a->pending_live=false;return ok||fail(a);
+ }
+ bool marvel_original_frontend_audio_menu_sound(void*u,const char*s)
+ {
+@@ -270,7 +270,7 @@
+ bool marvel_original_frontend_audio_cinematic_music(MarvelOriginalFrontendAudio*a,MarvelCookedBytes name,bool loop,bool resume)
+ {
+     if(!live(a)||!a->ops->reached_cinematic_request(a->ops->ctx,name,true,loop,resume,-1)||!pending(a,name,true,loop,resume,-1))return fail(a);
+-    bool ok=music_play(a,name,loop,resume);a->pending_live=false;return ok||fail(a);
++    bool ok=music_play(a,name,loop,resume,false);a->pending_live=false;return ok||fail(a);
+ }
+ bool marvel_original_frontend_audio_cinematic_sound(MarvelOriginalFrontendAudio*a,MarvelCookedBytes name,int32_t player)
+ {
