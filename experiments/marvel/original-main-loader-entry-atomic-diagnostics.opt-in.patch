@@ -1,0 +1,65 @@
+--- a/experiments/marvel/marvel_stage01_native_boot_session.c
++++ b/experiments/marvel/marvel_stage01_native_boot_session.c
+@@ -2,6 +2,7 @@
+ #include "cooked_boot_settings.h"
+ #include <math.h>
+ #include <string.h>
++#include <SDL_atomic.h>
+ static bool fail(MarvelStage01NativeBootSession*s){if(s)s->failed=true;return false;}
+ static bool global(MarvelStage01NativeBootSession*s){return s&&s->prepared&&!s->failed&&s->authority&&s->authority->owns_actual_global_boot(s->authority->ctx,s->fields,s->engine,s->generation);}
+ static bool current(MarvelStage01NativeBootSession*s,MarvelSourceBootKind k,uint64_t id){
+@@ -168,10 +169,18 @@
+        !marvel_source_opening_video_retire(&s->opening))return fail(s);
+     s->video_retired=true;return true;
+ }
++/* Worker-published diagnostic only: actual reached original entry
++ * qualifiers retain exactly their existing ownership and fail order. */
++SDL_atomic_t marvel_main_session_enter_diagnostic;
+ bool marvel_stage01_native_boot_session_enter_main(MarvelStage01NativeBootSession*s,uint64_t id,uint64_t ticket){
+-    if(!global(s)||!s->video_retired||!s->opening.transition_requested||s->kind!=MARVEL_BOOT_VIDEO||!id||id==s->video_context||!ticket||
+-       !s->authority->owns_reached_transition(s->authority->ctx,MARVEL_BOOT_VIDEO,s->video_context,MARVEL_BOOT_MAIN,id,ticket))return fail(s);
++    SDL_AtomicSet(&marvel_main_session_enter_diagnostic,1);
++    if(!global(s)||!s->video_retired||!s->opening.transition_requested||s->kind!=MARVEL_BOOT_VIDEO||!id||id==s->video_context||!ticket)return fail(s);
++    SDL_AtomicSet(&marvel_main_session_enter_diagnostic,2);
++    if(!s->authority->owns_reached_transition(s->authority->ctx,MARVEL_BOOT_VIDEO,s->video_context,MARVEL_BOOT_MAIN,id,ticket))return fail(s);
+     s->kind=MARVEL_BOOT_MAIN;s->context=id;
+-    if(!current(s,MARVEL_BOOT_MAIN,id)||!s->authority->enter_actual_main_menu(s->authority->ctx,id,ticket,s->fields->main_menu))return fail(s);
+-    s->main_entered=true;return true;
++    SDL_AtomicSet(&marvel_main_session_enter_diagnostic,3);
++    if(!current(s,MARVEL_BOOT_MAIN,id))return fail(s);
++    SDL_AtomicSet(&marvel_main_session_enter_diagnostic,4);
++    if(!s->authority->enter_actual_main_menu(s->authority->ctx,id,ticket,s->fields->main_menu))return fail(s);
++    s->main_entered=true;SDL_AtomicSet(&marvel_main_session_enter_diagnostic,100);return true;
+ }
+--- a/experiments/marvel/marvel_stage01_native_boot_registry.c
++++ b/experiments/marvel/marvel_stage01_native_boot_registry.c
+@@ -3,6 +3,7 @@
+ #include "marvel_product_context_state.h"
+ #include "marvel_product_boot_shared_identity.h"
+ #include <string.h>
++#include <SDL_atomic.h>
+ static bool fail(MarvelStage01NativeBootRegistry*r){if(r)r->failed=true;return false;}
+ static bool live(MarvelStage01NativeBootRegistry*r){
+     return r&&r->prepared&&!r->failed&&r->manager&&r->session&&r->fields&&r->fields->ready&&r->generation&&r->serial&&r->ops&&
+@@ -123,12 +124,17 @@
+     if(!stored)return fail(r);
+     c->base_uninit=1;return true; /* exact Context.Uninit Network SetChannel(255), not guessed no-op */
+ }
++/* Worker-published diagnostic only; no new ready/lifecycle authority. */
++SDL_atomic_t marvel_main_registry_enter_diagnostic;
+ bool marvel_stage01_native_boot_registry_enter_main(void*u,uint64_t id,uint64_t ticket,MarvelCookedBytes type){
++    SDL_AtomicSet(&marvel_main_registry_enter_diagnostic,1);
+     MarvelStage01NativeBootRegistry*r=u;MarvelStage01NativeBootContextInfo*c=current(r,id);
+-    if(!c||!loader(r,c)||c->kind!=MARVEL_BOOT_MAIN||c->ticket!=ticket||!span(type,r->fields->main_menu)||
+-       !r->ops->enter_actual_main(r->ops->ctx,id,ticket,type,c->actual_source_object)||
+-       !r->ops->owns_actual_main_ready(r->ops->ctx,id,c->actual_source_object))return fail(r);
+-    return true;
++    if(!c||!loader(r,c)||c->kind!=MARVEL_BOOT_MAIN||c->ticket!=ticket||!span(type,r->fields->main_menu))return fail(r);
++    SDL_AtomicSet(&marvel_main_registry_enter_diagnostic,2);
++    if(!r->ops->enter_actual_main(r->ops->ctx,id,ticket,type,c->actual_source_object))return fail(r);
++    SDL_AtomicSet(&marvel_main_registry_enter_diagnostic,3);
++    if(!r->ops->owns_actual_main_ready(r->ops->ctx,id,c->actual_source_object))return fail(r);
++    SDL_AtomicSet(&marvel_main_registry_enter_diagnostic,100);return true;
+ }
+ bool marvel_stage01_native_boot_registry_finish_load(MarvelStage01NativeBootRegistry*r,uint64_t id){
+     MarvelStage01NativeBootContextInfo*c=current(r,id);
