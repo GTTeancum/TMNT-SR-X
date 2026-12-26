@@ -1,0 +1,39 @@
+--- a/experiments/marvel/marvel_stage01_source_frontend_flow.h
++++ b/experiments/marvel/marvel_stage01_source_frontend_flow.h
+@@ -78,6 +78,8 @@
+     bool (*mission_set_bg)(void *,uint64_t context,bool animated);
+     bool (*mission_packet14)(void *,uint64_t context,unsigned source_message,MarvelCookedBytes stage_id);
+ } MarvelFrontendFlowOps;
++struct MarvelFrontendFlow;
++typedef bool (*MarvelFrontendActualMissionLaunch)(void*,struct MarvelFrontendFlow*,const MarvelFrontendMissionItem*,const MarvelSourceMenuButtonSample*,bool(*)(struct MarvelFrontendFlow*,const char*,bool),bool(*)(struct MarvelFrontendFlow*,MarvelNYNativeContextKind,bool));
+ typedef struct MarvelFrontendFlow {
+     const MarvelFrontendFlowOps *ops;
+     MarvelSourcePlayerManager *players;
+@@ -110,6 +112,8 @@
+     const char *audio_pending_setting;
+     uint64_t audio_occurrence_serial,audio_pending_context,audio_pending_visit;
+     bool audio_source_occurrence_required,audio_pending_music,audio_pending_claimed;
++    void *actual_mission_launch_ctx;
++    MarvelFrontendActualMissionLaunch actual_mission_launch;
+ } MarvelFrontendFlow;
+ /* Registers one actual entered source MainMenu tree. The context registry
+  * and source tree lifetimes are owned by product, not fabricated here. */
+--- a/experiments/marvel/marvel_stage01_source_frontend_flow.c
++++ b/experiments/marvel/marvel_stage01_source_frontend_flow.c
+@@ -387,9 +387,15 @@
+     if(!f->ops->tick_mission_view||
+         !f->ops->tick_mission_view(f->ops->ctx,f->items+f->selected,f->mission_move_remaining))return fail(f);
+     if(!enabled)return true;
+-    if(!action(f,"MenuAccept",&accepted))return fail(f);
++    MarvelSourceMenuButtonSample accept_sample={0};
++    if(f->actual_mission_launch){
++        if(!f->input||!marvel_source_menu_just_triggered(f->menu,f->input,f->controller,"MenuAccept",&accept_sample,&accepted)||accept_sample.visit!=f->visit)return fail(f);
++    }else if(!action(f,"MenuAccept",&accepted))return fail(f);
+     if(!accepted)return true;
+     MarvelFrontendMissionItem *it=f->items+f->selected;
++    /* Actual product source Accept/Launch owner sees the exact accepted
++       ActionID sample and owns its synchronous original occurrence. */
++    if(f->actual_mission_launch)return f->actual_mission_launch(f->actual_mission_launch_ctx,f,it,&accept_sample,source_audio,request)||fail(f);
+     if(it->locked||!it->stage||f->players->count!=1)return false;
+     /* #1892 MenuConfirmSound, #1891 set actual CurrentStageData, #1894
+      * actual nonprologue story SwitchToContext(CharacterSelect,1,Black,

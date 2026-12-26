@@ -1,0 +1,257 @@
+diff -urN old/experiments/marvel/marvel_product_eula_popup_native.c new/experiments/marvel/marvel_product_eula_popup_native.c
+--- old/experiments/marvel/marvel_product_eula_popup_native.c	2026-12-25 23:36:53.932984324 -0500
++++ new/experiments/marvel/marvel_product_eula_popup_native.c	2026-12-25 23:36:54.072168810 -0500
+@@ -189,7 +189,7 @@
+  if(!p->last_draw||p->last_draw_visit>=v||r->completed_context!=p->request->main_context||r->completed_frame<=p->draw_after_frame||
+     a->visit!=v||a->controller!=t->controller.id||!tmnxOriginalPadRead(t->controller.native_seat,&physical)||
+     !marvel_product_eula_popup_result_edge(a,&physical,accept,t->controller.attachment_generation))return false;
+- p->result=accept?(p->selected?1:32):8;p->result_visit=v;p->result_scan=a->scan_epoch;p->result_attachment=a->attachment_generation;p->result_pending=true;
++ p->result=accept?(p->selected?1:32):8;p->result_visit=v;p->result_scan=a->scan_epoch;p->result_attachment=a->attachment_generation;p->result_frame=r->completed_frame;p->result_pending=true;
+  return true;
+ }
+ bool marvel_product_eula_popup_native_owns_nonaccept(void*u,const MarvelProductEulaPopupOwner*q,uint64_t visit,unsigned r){
+diff -urN old/experiments/marvel/marvel_product_eula_popup_native.h new/experiments/marvel/marvel_product_eula_popup_native.h
+--- old/experiments/marvel/marvel_product_eula_popup_native.h	2026-12-25 23:36:53.957773914 -0500
++++ new/experiments/marvel/marvel_product_eula_popup_native.h	2026-12-25 23:36:54.072026025 -0500
+@@ -28,7 +28,7 @@
+  MarvelNativeMenuControl *shade,*warn,*info,*title,*body,*selection,*cursor;
+  MarvelProductMenuSelectionOwner *selection_owner;
+  MarvelProductPopupItem items[2];
+- uint64_t receipt,last_tick,last_draw,last_draw_visit,result_visit,result_scan,result_attachment;
++ uint64_t receipt,last_tick,last_draw,last_draw_visit,result_visit,result_scan,result_attachment,result_frame;
+  uint64_t draw_after_frame,sound_serial,tick_visit;
+  const char *sound_key;
+  unsigned result,selected;
+diff -urN old/experiments/marvel/marvel_product_main_menu_init.c new/experiments/marvel/marvel_product_main_menu_init.c
+--- old/experiments/marvel/marvel_product_main_menu_init.c	2026-12-25 23:34:03.891652269 -0500
++++ new/experiments/marvel/marvel_product_main_menu_init.c	2026-12-25 23:34:04.024838195 -0500
+@@ -126,7 +126,17 @@
+ bool marvel_product_main_menu_title_visual_tick(MarvelProductMainMenuInit*m,float dt,bool*allow_input){
+  if(!live(m)||!m->title_entered||!allow_input||!isfinite(dt)||dt<0||
+     !m->ops->set_press_colors(m->ops->ctx,m->press->id,alpha(m->title_timer),1))return fail(m);
+- *allow_input=!m->delay_tick;if(m->delay_tick)m->delay_tick=false;else m->title_timer+=dt;return true;
++ /* #1869 IL0x23c branches to 0x245. If delayTick=true source
++  * clears it at0x240, then falls through to the SAME timer increment
++  * and SomeonePressedSomething query. It does not suppress input. */
++ if(m->delay_tick)m->delay_tick=false;m->title_timer+=dt;*allow_input=true;return true;
++}
++bool marvel_product_main_menu_title_enter_again(MarvelProductMainMenuInit*m){
++ /* #1869 Enter event: actual same retained title/menu/press controls,
++  * timer0 and source text+outline pulse. No duplicate Main.Init/Reset. */
++ if(!live(m)||!m->initialized||!m->reset||!m->title_entered||!m->delay_tick)return fail(m);
++ m->title->visible=true;m->main_group->visible=false;m->press->visible=true;m->title_timer=0;
++ return m->ops->set_press_colors(m->ops->ctx,m->press->id,alpha(0),alpha(0))||fail(m);
+ }
+ bool marvel_product_main_menu_title_press_visual(MarvelProductMainMenuInit*m){
+  if(!live(m)||!m->title_entered||!m->ops->set_press_colors(m->ops->ctx,m->press->id,1,1))return fail(m);m->press->visible=true;return true;
+diff -urN old/experiments/marvel/marvel_product_main_menu_init.h new/experiments/marvel/marvel_product_main_menu_init.h
+--- old/experiments/marvel/marvel_product_main_menu_init.h	2026-12-25 23:34:03.899572863 -0500
++++ new/experiments/marvel/marvel_product_main_menu_init.h	2026-12-25 23:34:04.024927961 -0500
+@@ -70,6 +70,7 @@
+ bool marvel_product_main_menu_init(MarvelProductMainMenuInit*,const MarvelProductMainMenuInitOps*,uint64_t,MarvelNativeMenuTree*,uint64_t*);
+ bool marvel_product_main_menu_reset_title(MarvelProductMainMenuInit*);
+ bool marvel_product_main_menu_title_visual_tick(MarvelProductMainMenuInit*,float,bool*allow_input);
++bool marvel_product_main_menu_title_enter_again(MarvelProductMainMenuInit*);
+ bool marvel_product_main_menu_title_press_visual(MarvelProductMainMenuInit*);
+ bool marvel_product_main_menu_init_owns(const MarvelProductMainMenuInit*);
+ #endif
+diff -urN old/experiments/marvel/marvel_product_native_main_services.c new/experiments/marvel/marvel_product_native_main_services.c
+--- old/experiments/marvel/marvel_product_native_main_services.c	2026-12-25 23:34:03.915145746 -0500
++++ new/experiments/marvel/marvel_product_native_main_services.c	2026-12-25 23:34:04.025052179 -0500
+@@ -100,7 +100,10 @@
+ static bool fsm(void*u,MarvelProductMainBootOwner*m,float dt){
+  MarvelProductNativeMainServices*n=u;if(m!=n->main||!current(n,m->context)||!fixed(n,dt)||m->menu.state!=(unsigned)m->flow->main_state||
+     (m->flow->main_state!=MARVEL_MAIN_TITLE&&m->flow->main_state!=MARVEL_MAIN_WAIT_SAVE))return false;
+- if(m->flow->main_state==MARVEL_MAIN_WAIT_SAVE&&(!n->title_input||
++ /* Genuine same physical controller can remain after ConfirmEULA(8)
++  * returns to title. Popup.Tick may already hold the same fixed frame. */
++ bool physical=n->title_input&&n->title_input->joined&&m->menu.controller==n->title_input->controller.id;
++ if((m->flow->main_state==MARVEL_MAIN_WAIT_SAVE||physical)&&(!n->title_input||
+     (n->title_input->frame_live?n->title_input->source_frame!=n->router->outer->fixed:
+      !marvel_product_native_title_input_begin_context(n->title_input,n->router->outer->fixed,dt))))return false;
+  /* Original FSM.CanChangeBetweenTicks CLR false -> PreTick sets HasChanged false. */
+diff -urN old/experiments/marvel/marvel_product_native_overlay_boot.c new/experiments/marvel/marvel_product_native_overlay_boot.c
+--- old/experiments/marvel/marvel_product_native_overlay_boot.c	2026-12-25 23:34:03.939844294 -0500
++++ new/experiments/marvel/marvel_product_native_overlay_boot.c	2026-12-25 23:34:04.025383639 -0500
+@@ -130,7 +130,7 @@
+  if(!live(b)||!id||!out)return false;
+  if(id==b->default_controller.identity&&b->default_controller.created){*out=0;return true;}
+  if(retained_logical_button(b,id)){*out=9;return true;}
+- if(b->title_input&&marvel_product_native_title_input_owns_display_controller(b->title_input,id)){*out=0;return true;}
++ if(b->title_input&&marvel_product_native_title_input_retained_family(b->title_input,id,out))return true;
+  return false;
+ }
+ static bool set_button(void*u,uint64_t id){MarvelProductNativeOverlayMenu*r=u;MarvelProductNativeOverlayBoot*b=r->root;unsigned family;
+diff -urN old/experiments/marvel/marvel_product_native_title_input.c new/experiments/marvel/marvel_product_native_title_input.c
+--- old/experiments/marvel/marvel_product_native_title_input.c	2026-12-25 23:34:03.925792428 -0500
++++ new/experiments/marvel/marvel_product_native_title_input.c	2026-12-25 23:34:04.025256137 -0500
+@@ -3,6 +3,7 @@
+ #include "marvel_product_eula_popup_owner.h"
+ #include <string.h>
+ #include <math.h>
++#include <stdlib.h>
+ static bool fail(MarvelProductNativeTitleInput*n){if(n)n->failed=true;return false;}
+ static MarvelProductGlobalServices *globals(const MarvelProductNativeTitleInput*n){return n->main->overlays->globals;}
+ static MarvelStage01ProductGlobalData *data(const MarvelProductNativeTitleInput*n){return globals(n)->data;}
+@@ -56,16 +57,53 @@
+ }
+ static bool remove_message(void*u,const MarvelSourcePlayer*p){MarvelProductNativeTitleInput*n=u;return marvel_product_native_title_input_owns_removed5(n,p)&&n->source->send_actual_removed5(n->source->ctx,p);}
+ bool marvel_product_native_title_input_owns_removed5(void*u,const MarvelSourcePlayer*p){
+- MarvelProductNativeTitleInput*n=u;return live(n)&&n->preparing_join&&proof_press(n,&n->press)&&marvel_native_initial_player_owns_removed5(n->starter,p);
++ MarvelProductNativeTitleInput*n=u;return live(n)&&n->preparing_join&&proof_press(n,&n->press)&&
++   (n->removing_physical?(n->joined&&p==n->player&&p->hero_limit==2&&p->heroes[0].character_index==-1&&p->heroes[1].character_index==-1&&
++      marvel_product_native_title_input_owns_player(n,&data(n)->players,p)):
++     marvel_native_initial_player_owns_removed5(n->starter,p));
+ }
+ bool marvel_product_native_title_input_prepare(MarvelProductNativeTitleInput*n,const MarvelProductNativeTitleInputOps*o,MarvelProductNativeMainServices*m,MarvelNativeInitialPlayer*i,MarvelProductOriginalTypeRegistry*t){
+  if(!n||n->prepared||!o||!o->owns_actual_player_manager_tick||!o->send_actual_removed5||!o->read_actual_save_system_ready||!m||!m->prepared||!i||!i->prepared||!t||!t->prepared)return false;
+  *n=(MarvelProductNativeTitleInput){.source=o,.main=m,.starter=i,.types=t,.prepared=true};
+  return true;
+ }
++static bool remove_physical(MarvelProductNativeTitleInput*n){
++ MarvelStage01ProductGlobalData*d=data(n);MarvelSourcePlayerManager*m=&d->players;MarvelSourcePlayer*p=n->player;MarvelSourceSaveGame*s=&d->save.save;
++ if(!n->joined||!n->preparing_join||n->removing_physical||n->ticking||!n->source->owns_actual_repeat_title_route||
++    !n->source->owns_actual_repeat_title_route(n->source->ctx,n)||!marvel_product_native_title_input_owns_player(n,m,p)||
++    p->started||p->hero_limit!=2||p->heroes[0].character_index!=-1||p->heroes[1].character_index!=-1||s->accepted_eula)return false;
++ /* Existing live source UI objects retain the old Controller ID after
++  * PlayerInfo.Dispose. Preserve its genuine stable association, never
++  * provide retired physical input from this record. */
++ MarvelProductRetiredTitleController*old=calloc(1,sizeof*old);
++ if(!old)return false;
++ *old=(MarvelProductRetiredTitleController){.id=n->controller.id,.player=p->id,.join_visit=p->join_visit,.attachment_generation=n->controller.attachment_generation,.context=n->context,.source_generation=globals(n)->generation,.native_seat=n->controller.native_seat};
++ if(!m->source_player_lock||!n->starter->core->saves->lock||SDL_LockMutex(m->source_player_lock)){free(old);return false;}
++ n->removing_physical=true;bool ok=false;
++ /* Source actual Message5 before list removal/Save mutation. */
++ if(!marvel_product_native_title_input_owns_removed5(n,p)||!n->source->send_actual_removed5(n->source->ctx,p))goto end;
++ if(SDL_LockMutex(n->starter->core->saves->lock))goto end;
++ if(!s->used||s->owner!=p->id||s->save_disabled||s->accepted_eula||m->count!=1||p!=m->rows||
++    d->input.controller!=&n->controller||d->input.gameplay!=&n->gameplay){SDL_UnlockMutex(n->starter->core->saves->lock);goto end;}
++ s->request_save=true;s->ready=false;s->save_disabled=true;s->used=false;s->owner=0;
++ if(SDL_UnlockMutex(n->starter->core->saves->lock))goto end;
++ /* Prior Popup.Tick can have opened the old controller's observation
++  * THIS fixed visit. End only that native frame before registry detach;
++  * source global Action owner persists, no invented Reset/Tick. */
++ if(n->frame_live){if(!n->controller.frame_active||n->source_frame!=n->visit)goto end;marvel_source_controller_end(&n->controller);n->frame_live=false;}
++ else if(n->controller.frame_active)goto end;
++ p->save=0;p->live=false;d->input.controller=NULL;d->input.gameplay=NULL;--m->count;*p=(MarvelSourcePlayer){0};
++ old->next=n->retired;n->retired=old;old=NULL;
++ n->player=NULL;n->active_set=NULL;n->joined=false;n->join_prepared=false;n->join_token=0;
++ n->wait_ready=false;n->wait_ready_visit=0;n->wait_ready_save=0;n->wait_ready_eula=false;
++ n->controller=(MarvelSourceControllerOwner){0};n->gameplay=(MarvelSourceGameplayController){0};ok=true;
++end:
++ n->removing_physical=false;if(SDL_UnlockMutex(m->source_player_lock))ok=false;free(old);return ok;
++}
+ bool marvel_product_native_title_input_prepare_join(void*u,const MarvelFrontendTitlePress*r,unsigned*out_player,uint64_t*out_controller,uint64_t*out_save){
+  MarvelProductNativeTitleInput*n=u;
+- if(!live(n)||!out_player||!out_controller||!out_save||n->preparing_join||n->join_prepared||n->joining||n->joined||!proof_press(n,r))return false;
++ if(!live(n)||!out_player||!out_controller||!out_save||n->preparing_join||n->joining||(!n->joined&&n->join_prepared)||!proof_press(n,r))return false;
++ if(n->joined&&(!n->source->owns_actual_repeat_title_route||!n->source->owns_actual_repeat_title_route(n->source->ctx,n)))return false;
+  MarvelStage01ProductGlobalData*d=data(n);MarvelProductGlobalServices*g=globals(n);
+  bool connected=true;const MarvelProductOriginalType*controller_type=NULL,*player_type=NULL;
+  if(!marvel_product_local_network_connected(n->main->router->network,&connected)||connected||!d->players_ready||
+@@ -74,7 +112,8 @@
+  !marvel_product_original_types_lookup(n->types,MARVEL_TYPE_PLAYER_INFO,&player_type)||!player_type||
+  !marvel_product_player_saves_owns(n->starter->saves))return fail(n);
+  n->press=*r;n->visit=r->visit;n->scan=n->main->raw_scan;n->context=n->main->main->context;n->preparing_join=true;
+- if(d->players.count&&(!marvel_native_initial_player_remove_for_title(n->starter,r->visit,n,remove_owns,remove_message)||d->players.count))return fail(n);
++ if(n->joined){if(!remove_physical(n)||d->players.count)return fail(n);}
++ else if(d->players.count&&(!marvel_native_initial_player_remove_for_title(n->starter,r->visit,n,remove_owns,remove_message)||d->players.count))return fail(n);
+  if(d->players.count||d->input.controller||d->input.gameplay||d->save.save.used||d->save.save.accepted_eula||
+  marvel_product_player_saves_find(n->starter->saves,d->save.save.id)!=&d->save)return fail(n);
+  /* Original disconnected local FindAvailableID sees an actual empty
+@@ -178,7 +217,7 @@
+ }
+ bool marvel_product_native_title_input_wait_menu_actions(MarvelProductNativeTitleInput*n,const MarvelProductMenuContext*m,uint64_t v,float dt){
+  if(!live(n)||!m||m!=&n->main->main->menu||!fixed(n,v,dt)||!n->joined||!n->frame_live||n->source_frame!=v||
+-   m->state!=MARVEL_MAIN_WAIT_SAVE||flow(n)->main_state!=MARVEL_MAIN_WAIT_SAVE||m->focus||m->button.active||
++   (m->state!=MARVEL_MAIN_WAIT_SAVE&&m->state!=MARVEL_MAIN_TITLE)||m->state!=(unsigned)flow(n)->main_state||m->focus||m->button.active||
+    m->disable_input||m->fsm_has_changed||m->controller!=n->controller.id||m->game_menu_controller!=m->controller||
+    data(n)->engine.allows_controller_hotswap_on_pc||data(n)->engine.menu_allow_mouse)return false;
+  /* Original WaitSave FSM creates Popup.Show before the same Main
+@@ -187,7 +226,7 @@
+   * Popup.TickBaseContext and cannot continue Main.Tick while modal. */
+  if(n->main->overlays->popup_queue_count){
+   const MarvelProductEulaPopupOwner*q=n->eula_popup;
+-  if(!q||q->title!=n||q->show_visit!=v||q->main_context!=n->context||q->id!=flow(n)->popup||
++  if(m->state!=MARVEL_MAIN_WAIT_SAVE||!q||q->title!=n||q->show_visit!=v||q->main_context!=n->context||q->id!=flow(n)->popup||
+      !flow(n)->eula_prompt||!marvel_product_eula_popup_owns(q))return false;
+  }
+  /* ParisEngine #13929 source Context tail reads direction, then exact
+@@ -227,6 +266,13 @@
+  return live(n)&&id&&id==n->controller.id&&!n->controller.logical_keyboard&&
+         marvel_product_native_title_input_owns_player(n,&data(n)->players,n->player);
+ }
++bool marvel_product_native_title_input_retained_family(const MarvelProductNativeTitleInput*n,uint64_t id,unsigned*out){
++ if(!live(n)||!id||!out)return false;
++ if(marvel_product_native_title_input_owns_display_controller(n,id)){*out=0;return true;}
++ for(const MarvelProductRetiredTitleController*r=n->retired;r;r=r->next)
++  if(r->id==id&&r->player&&r->join_visit&&r->attachment_generation&&r->native_seat<4&&r->context==n->context&&r->source_generation==globals(n)->generation){*out=0;return true;}
++ return false;
++}
+ bool marvel_product_native_title_input_button_family(void*u,uint64_t id,int32_t*t,int32_t*f,bool*d){
+  MarvelProductNativeTitleInput*n=u;TmnxOriginalPadSample p={0};
+  if(!t||!f||!d||!marvel_product_native_title_input_owns_player(n,&data(n)->players,n->player)||id!=n->controller.id||!tmnxOriginalPadRead(n->controller.native_seat,&p)||!p.attached||p.attachment_generation!=n->controller.attachment_generation)return false;
+diff -urN old/experiments/marvel/marvel_product_native_title_input.h new/experiments/marvel/marvel_product_native_title_input.h
+--- old/experiments/marvel/marvel_product_native_title_input.h	2026-12-25 23:34:03.932454371 -0500
++++ new/experiments/marvel/marvel_product_native_title_input.h	2026-12-25 23:34:04.025111428 -0500
+@@ -5,19 +5,31 @@
+ /* Actual normal source title rejoin. No test input, source menu fallback,
+  * legal acceptance or selected HeroInfo. The real request from removing
+  * the initial source player remains pending for genuine SaveSystem work. */
++struct MarvelProductNativeTitleInput;
+ typedef struct MarvelProductNativeTitleInputOps {
+  void *ctx;
+  bool (*owns_actual_player_manager_tick)(void*,uint64_t visit,float dt);
+  bool (*send_actual_removed5)(void*,const MarvelSourcePlayer*);
+  bool (*read_actual_save_system_ready)(void*,uint64_t context,bool*);
++ /* Optional authenticated capability for the actual repeat-title route:
++  * source MessageSystem repeat visits and real port-native Save rewrite.
++  * No first-title change if unbound; fail closed before removing old row. */
++ bool (*owns_actual_repeat_title_route)(void*,const struct MarvelProductNativeTitleInput*);
++
+ } MarvelProductNativeTitleInputOps;
+ struct MarvelProductEulaPopupOwner;
++typedef struct MarvelProductRetiredTitleController {
++ struct MarvelProductRetiredTitleController *next;
++ uint64_t id,player,join_visit,attachment_generation,context,source_generation;
++ unsigned native_seat;
++} MarvelProductRetiredTitleController;
+ typedef struct MarvelProductNativeTitleInput {
+  const MarvelProductNativeTitleInputOps *source;
+  MarvelProductNativeMainServices *main;
+  MarvelNativeInitialPlayer *starter;
+  MarvelProductOriginalTypeRegistry *types;
+  struct MarvelProductEulaPopupOwner *eula_popup;
++ MarvelProductRetiredTitleController *retired;
+  MarvelSourceControllerOwner controller;
+  MarvelSourceGameplayController gameplay;
+  MarvelSourceControllerOwnerOps menu_ops;
+@@ -30,7 +42,7 @@
+  float tick_dt;
+  const char *active_set;
+  unsigned wait_direction_visits,wait_action_visits;
+- bool prepared,preparing_join,join_prepared,joining,joined,frame_live,ticking,failed;
++ bool prepared,preparing_join,join_prepared,joining,joined,frame_live,ticking,failed,removing_physical;
+ } MarvelProductNativeTitleInput;
+ bool marvel_product_native_title_input_prepare(MarvelProductNativeTitleInput*,const MarvelProductNativeTitleInputOps*,MarvelProductNativeMainServices*,MarvelNativeInitialPlayer*,MarvelProductOriginalTypeRegistry*);
+ /* Exact current actual raw title occurrence, no synthesized edge. */
+@@ -48,6 +60,8 @@
+ bool marvel_product_native_title_input_wait_menu_actions(MarvelProductNativeTitleInput*,const MarvelProductMenuContext*,uint64_t,float);
+ bool marvel_product_native_title_input_set_menu(void*,const MarvelSourcePlayer*);
+ bool marvel_product_native_title_input_owns_display_controller(const MarvelProductNativeTitleInput*,uint64_t);
++/* Source removed Controller may be retained by existing UI only; never input. */
++bool marvel_product_native_title_input_retained_family(const MarvelProductNativeTitleInput*,uint64_t,unsigned*);
+ bool marvel_product_native_title_input_button_family(void*,uint64_t,int32_t*,int32_t*,bool*);
+ bool marvel_product_native_title_input_menu_direction(void*,uint64_t,uint64_t,float*,float*);
+ #endif
+diff -urN old/experiments/marvel/verify_product_main_menu_init.c new/experiments/marvel/verify_product_main_menu_init.c
+--- old/experiments/marvel/verify_product_main_menu_init.c	2026-12-25 23:34:03.908026683 -0500
++++ new/experiments/marvel/verify_product_main_menu_init.c	2026-12-25 23:34:04.024981301 -0500
+@@ -35,6 +35,6 @@
+  assert(!strcmp(p.items[24].choices[0].raw,"480x270")&&!p.items[24].enabled);
+  assert(marvel_product_main_menu_reset_title(&p)&&marvel_product_main_menu_init_owns(&p)&&p.title->visible&&!p.main_group->visible);
+  bool input=false;assert(marvel_product_main_menu_title_visual_tick(&p,.016f,&input)&&input);
+- p.delay_tick=true;float timer=p.title_timer;assert(marvel_product_main_menu_title_visual_tick(&p,.016f,&input)&&!input&&p.title_timer==timer);
++ p.delay_tick=true;assert(marvel_product_main_menu_title_enter_again(&p)&&p.delay_tick&&p.title_timer==0);float timer=p.title_timer;assert(marvel_product_main_menu_title_visual_tick(&p,.016f,&input)&&input&&!p.delay_tick&&p.title_timer==timer+.016f);
+  free(b);puts("actual typed MainMenu 38 controls, source dynamic 30 items/17 options, title reset/alpha/delay source contract PASS (host fixtures)");return 0;
+ }

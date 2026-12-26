@@ -1,0 +1,31 @@
+--- a/experiments/marvel/marvel_stage01_source_frontend_flow.h
++++ b/experiments/marvel/marvel_stage01_source_frontend_flow.h
+@@ -114,6 +114,9 @@
+     bool audio_source_occurrence_required,audio_pending_music,audio_pending_claimed;
+     void *actual_mission_launch_ctx;
+     MarvelFrontendActualMissionLaunch actual_mission_launch;
++    void *actual_mission_reset_ctx;
++    bool (*actual_mission_reset)(void*,struct MarvelFrontendFlow*,MarvelCookedBytes,
++       bool(*)(struct MarvelFrontendFlow*),bool(*)(struct MarvelFrontendFlow*,const char*,bool));
+ } MarvelFrontendFlow;
+ /* Registers one actual entered source MainMenu tree. The context registry
+  * and source tree lifetimes are owned by product, not fabricated here. */
+--- a/experiments/marvel/marvel_stage01_source_frontend_flow.c
++++ b/experiments/marvel/marvel_stage01_source_frontend_flow.c
+@@ -330,6 +330,7 @@
+         !marvel_cooked_string_equals(tree->typed->key,"Menu\\Project\\MissionSelect"))return fail(f);
+     f->current=(MarvelNYNativeCurrentContext){MARVEL_NY_NATIVE_MISSION_SELECT,context};
+     f->tree=tree;f->request_live=false;f->item_count=0;f->mission_move_remaining=0;
++    if(f->actual_mission_reset)return f->actual_mission_reset(f->actual_mission_reset_ctx,f,first,mission_update_info,source_audio)||fail(f);
+     MarvelNativeMenuControl *map=by_name(tree,"Stages");if(!map)return fail(f);
+     /* #1882 Reset forwards actual StageList registry order, only real
+      * stage name matching authored AnimatedObjectControl child. */
+@@ -366,7 +367,7 @@
+ bool marvel_frontend_flow_mission_tick(MarvelFrontendFlow *f,uint64_t visit,float dt)
+ {
+     if(!current(f,MARVEL_NY_NATIVE_MISSION_SELECT)||!new_visit(f,visit)||!isfinite(dt)||dt<0||
+-        f->selected>=f->item_count||!f->ops->mission_packet14||!f->ops->set_current_stage)return fail(f);
++        f->selected>=f->item_count||!f->ops->mission_packet14||(!f->actual_mission_launch&&!f->ops->set_current_stage))return fail(f);
+     if(f->request_live)return true;
+     bool enabled,accepted;
+     if(!f->ops->read_context_input_enabled(f->ops->ctx,f->current.actual_context,&enabled))return fail(f);
