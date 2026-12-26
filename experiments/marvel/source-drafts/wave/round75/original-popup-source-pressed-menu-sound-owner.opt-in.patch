@@ -1,0 +1,121 @@
+--- a/experiments/marvel/marvel_original_product_audio_app.c
++++ b/experiments/marvel/marvel_original_product_audio_app.c
+@@ -1,6 +1,7 @@
+ #include "marvel_original_product_audio_app.h"
+ #include "marvel_source_sha256.h"
+ #include "marvel_product_global_provider.h"
++#include "marvel_product_eula_popup_native.h"
+ #include <math.h>
+ #include <string.h>
+ static bool fail(MarvelOriginalProductAudioApp*a){if(a)a->failed=true;return false;}
+@@ -32,7 +33,17 @@
+ static bool menu(void*u,const char*k,bool music,MarvelCookedBytes actual){
+  MarvelOriginalProductAudioApp*a=u;MarvelCookedBytes source;bool source_music;uint64_t visit=0;
+  if(!live(a)||!a->menu_bound||!marvel_original_frontend_audio_setting_source(a->globals->data->menu_source,k,&source_music,&source)||
+-    music!=source_music||!eq(actual,source)||!marvel_frontend_flow_claim_source_audio(a->app->source->actual_main_flow,k,music,&visit)||
++    music!=source_music||!eq(actual,source))return false;
++ if(a->source_popup_sound){
++    /* Original Popup.MenuContext.Tick is before/suppresses Main.Tick.
++     * Its own actual synchronous source key and global serial are NOT
++     * a fabricated MainFlow occurrence. Keep independent strict claim. */
++    if(music||!a->source_popup_sound_key||strcmp(k,a->source_popup_sound_key)||
++       !marvel_product_eula_popup_native_claim_sound(a->source_popup_sound,k,&visit)||
++       !visit||visit<=a->last_popup_sound_serial||a->popup_sound_occurrences==UINT64_MAX)return false;
++    a->last_popup_sound_serial=visit;++a->popup_sound_occurrences;return true;
++ }
++ if(!marvel_frontend_flow_claim_source_audio(a->app->source->actual_main_flow,k,music,&visit)||
+     visit!=a->menu_occurrences+1)return false;
+  a->menu_occurrences=visit;return true;
+ }
+@@ -212,8 +223,12 @@
+ bool marvel_original_product_audio_app_owns_class(void*u,uint64_t id){MarvelOriginalProductAudioApp*a=u;return live(a)&&marvel_original_product_audio_owns_class(a->audio,id);}
+ bool marvel_original_product_audio_app_worker_init(void*u,uint64_t*out){MarvelOriginalProductAudioApp*a=u;return live(a)&&marvel_original_product_audio_init_worker(a->audio,out);}
+ bool marvel_original_product_audio_app_worker_owns(void*u,uint64_t id){MarvelOriginalProductAudioApp*a=u;return live(a)&&marvel_original_product_audio_owns_worker(a->audio,id);}
+-static bool menu_call(MarvelOriginalProductAudioApp*a,const char*k,bool music){
++static bool menu_call(MarvelOriginalProductAudioApp*a,const char*k,bool music,MarvelProductEulaPopupNative*popup){
+  if(!live(a)||!a->menu_bound||SDL_LockMutex(a->physical_source_lock))return false;
++ if(a->source_popup_sound||a->source_popup_sound_key||(popup&&music)){
++    SDL_UnlockMutex(a->physical_source_lock);return fail(a);
++ }
++ if(popup){a->source_popup_sound=popup;a->source_popup_sound_key=k;}
+  bool source_music=false;MarvelCookedBytes n={0};int32_t index=-1,known=-1;
+  bool ok=marvel_original_frontend_audio_setting_source(a->globals->data->menu_source,k,&source_music,&n)&&source_music==music;
+  if(ok){
+@@ -258,10 +273,25 @@
+        }
+     }
+  }
++ a->source_popup_sound=NULL;a->source_popup_sound_key=NULL;
+  if(SDL_UnlockMutex(a->physical_source_lock))ok=false;return ok||fail(a);
+ }
+-bool marvel_original_product_audio_app_menu_music(void*u,const char*k){return menu_call(u,k,true);}
+-bool marvel_original_product_audio_app_menu_sound(void*u,const char*k){return menu_call(u,k,false);}
++bool marvel_original_product_audio_app_menu_music(void*u,const char*k){return menu_call(u,k,true,NULL);}
++bool marvel_original_product_audio_app_menu_sound(void*u,const char*k){return menu_call(u,k,false,NULL);}
++bool marvel_original_product_audio_app_popup_sound(MarvelOriginalProductAudioApp*a,MarvelProductEulaPopupNative*p,const char*k){
++ if(!live(a)||!p||!k||(strcmp(k,"MenuMoveCursorSound")&&strcmp(k,"MenuConfirmSound")&&strcmp(k,"MenuExitSound"))||
++    !p->prepared||p->failed||!p->root||!p->root->process||!p->request||!p->request->title||!p->request->title->main||!p->request->title->main->main||
++    !a->app->source->actual_global_provider||p->root->render!=a->app->source->actual_global_provider->render||
++    !a->app->source->actual_main_flow||a->app->source->actual_main_flow->audio_pending_setting||
++    p->request->title->main->overlays!=p->root||p->root->globals!=a->globals||p->root->process->boot!=a->app->boot||
++    p->root->messages!=a->app->source->actual_message_system||
++    p->request->title->main->main->flow!=a->app->source->actual_main_flow||
++    !p->ticking||!p->sound_key||strcmp(p->sound_key,k)||p->sound_claimed||!p->sound_serial||
++    !atomic_load_explicit(&a->audio->manager.source_initialized,memory_order_acquire))return false;
++ /* Actual source catalog/playback validation remains unchanged. Known
++  * but unconverted source UI cues fail closed, never synthetic silence. */
++ return menu_call(a,k,false,p);
++}
+ bool marvel_original_product_audio_app_outer_tick(void*u,uint64_t visit,float dt,bool active,bool frame){
+  MarvelOriginalProductAudioApp*a=u;if(!outer(a,visit,dt,active,frame)||visit<=a->last_outer||SDL_LockMutex(a->physical_source_lock))return fail(a);
+  bool ok=marvel_original_product_audio_outer_tick(a->audio,visit,dt,active,frame);
+--- a/experiments/marvel/marvel_original_product_audio_app.h
++++ b/experiments/marvel/marvel_original_product_audio_app.h
+@@ -27,6 +27,7 @@
+  bool (*stop_actual_unreplayed_loop)(void*,const MarvelOriginalAudioSourceInstance*);
+  bool (*owns_actual_noninitial_parameter)(void*,const MarvelOriginalAudioSourceParameter*,float);
+ } MarvelOriginalProductAudioAppOps;
++struct MarvelProductEulaPopupNative;
+ typedef struct MarvelOriginalProductAudioApp {
+  MarvelStage01ProductApplicationOwner *app;
+  MarvelProductGlobalServices *globals;
+@@ -40,6 +41,9 @@
+  MarvelOriginalBootAudioMessageOps actual_message_ops;
+  MarvelOriginalProductAudioAppOps source;
+  MarvelOriginalProductAudioConfig package;
++ struct MarvelProductEulaPopupNative *source_popup_sound;
++ const char *source_popup_sound_key;
++ uint64_t last_popup_sound_serial,popup_sound_occurrences;
+  SDL_mutex *physical_source_lock; /* serialize actual source Loader music and outer mixer operations */
+  uint64_t generation,menu_occurrences,last_outer,root_bus_attempts,root_bus_writes,root_bus_unavailable,scalar_updates,boot_null_music_stops,menu_unpublished_music,menu_unpublished_sfx,initial_music_volume_visits,initial_music_volume_song_writes,source_music_volume_updates;
+  bool source_current_song_loop,music_volume_inflight,music_volume_initial;
+@@ -71,6 +75,7 @@
+ bool marvel_original_product_audio_app_worker_owns(void*,uint64_t);
+ bool marvel_original_product_audio_app_menu_music(void*,const char*);
+ bool marvel_original_product_audio_app_menu_sound(void*,const char*);
++bool marvel_original_product_audio_app_popup_sound(MarvelOriginalProductAudioApp*,struct MarvelProductEulaPopupNative*,const char*);
+ bool marvel_original_product_audio_app_boot_stop_music(void*,float);
+ /* Original derived GameContextManager.Tick, after real base and MultiDash. */
+ bool marvel_original_product_audio_app_derived_tick(void*,uint64_t,float,const MarvelProductMultiDashOwner*);
+--- a/experiments/marvel/marvel_original_product_audio_app_root.c
++++ b/experiments/marvel/marvel_original_product_audio_app_root.c
+@@ -201,6 +201,9 @@
+  * #20357 clears it with the song pointer. Read the retained same owner
+  * under the existing physical/source serialization, without dispatching
+  * a new source request or restarting the title stream. */
++bool marvel_original_product_audio_app_root_popup_sound(void*u,struct MarvelProductEulaPopupNative*p,const char*k){
++    MarvelOriginalProductAudioAppRoot*r=u;return selected(r)&&marvel_original_product_audio_app_popup_sound(r->audio_app,p,k);
++}
+ bool marvel_original_product_audio_app_root_menu_music_matches(void*u,const char*k,bool*out){
+     MarvelOriginalProductAudioAppRoot*r=u;
+     if(!out||!k||(strcmp(k,"PressAnyButtonMusic")&&strcmp(k,"MainMenuMusic"))||
+--- a/experiments/marvel/marvel_original_product_audio_app_root.h
++++ b/experiments/marvel/marvel_original_product_audio_app_root.h
+@@ -59,6 +59,7 @@
+ bool marvel_original_product_audio_app_root_worker_owns(void*,uint64_t);
+ bool marvel_original_product_audio_app_root_menu_music(void*,const char*);
+ bool marvel_original_product_audio_app_root_menu_sound(void*,const char*);
++bool marvel_original_product_audio_app_root_popup_sound(void*,struct MarvelProductEulaPopupNative*,const char*);
+ /* MainMenu source CurrentMusicName inequality; read only, no playback occurrence. */
+ bool marvel_original_product_audio_app_root_menu_music_matches(void*,const char*,bool*);
+ /* Original SoundID.GetIndex -> actual current SFX.IsLoop, even pre-Init. */
