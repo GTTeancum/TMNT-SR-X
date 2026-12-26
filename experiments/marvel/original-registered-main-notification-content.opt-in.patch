@@ -1,0 +1,71 @@
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.h
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.h
+@@ -71,2 +71,4 @@
+ } MarvelProductEarlyMenuRead;
++struct MarvelProductMainMenuInit;
++struct MarvelProductMainMenuItem;
+ typedef struct MarvelProductRegisteredMainMenu {
+@@ -76,2 +78,4 @@
+  const MarvelNativeMenuControl *control;
++ const struct MarvelProductMainMenuInit *notification_main;
++ const struct MarvelProductMainMenuItem *notification_item;
+  uint64_t identity,ticket;
+@@ -135,2 +139,4 @@
+ bool marvel_product_frontend_disc_bind_registered_main_typed(MarvelProductFrontendDiscProvider*,uint64_t actual_context,uint64_t actual_ticket,uint64_t content,const MarvelFrontendMenu*);
++bool marvel_product_frontend_disc_begin_registered_main_notification(MarvelProductFrontendDiscProvider*,const struct MarvelProductMainMenuInit*,const struct MarvelProductMainMenuItem*);
++bool marvel_product_frontend_disc_end_registered_main_notification(MarvelProductFrontendDiscProvider*,const struct MarvelProductMainMenuItem*);
+ bool marvel_product_frontend_disc_owns_registered_main_menu(MarvelProductFrontendDiscProvider*,uint64_t actual_context,uint64_t actual_ticket,uint64_t content,const MarvelFrontendMenu*);
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.c
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.c
+@@ -1,2 +1,3 @@
+ #include "marvel_product_frontend_disc_provider.h"
++#include "marvel_product_main_boot_owner.h"
+ #include "marvel_owned_files.h"
+@@ -422,3 +423,3 @@
+ bool marvel_product_frontend_disc_begin_registered_main_control(MarvelProductFrontendDiscProvider*p,uint64_t id,uint64_t ticket,const MarvelNativeMenuControl*c){
+- if(!p||!loader(p)||!main_source_live(p)||p->main_menu.consumer.context!=id||p->main_menu.ticket!=ticket||p->main_menu.control||p->main_menu.pending[0]||p->main_menu.raw_pending[0]||
++ if(!p||!loader(p)||!main_source_live(p)||p->main_menu.consumer.context!=id||p->main_menu.ticket!=ticket||p->main_menu.control||p->main_menu.notification_item||p->main_menu.pending[0]||p->main_menu.raw_pending[0]||
+     !c||!c->live||!c->id||!c->menu||c->typed!=p->main_menu.typed||c->ordinal>=c->typed->count||
+@@ -431,4 +432,36 @@
+ }
++/* Actual dynamic NotificationSelectionItem constructor source visit,
++ * distinct from deserializing a typed menu control. */
++static bool main_notification_live(MarvelProductFrontendDiscProvider*p,const MarvelProductMainMenuInit*m,const MarvelProductMainMenuItem*i){
++ if(!p||!m||!i||!loader(p)||!main_source_live(p)||!p->boot||!p->boot->registry.current||
++    m->context!=p->main_menu.consumer.context||!m->prepared||m->initialized||m->failed||
++    m->notification_ctor_live!=i||m->count>=MARVEL_MAIN_DYNAMIC_ITEMS||i!=m->items+m->count||
++    !i->id||!i->loc||i->type!=MARVEL_MAIN_NOTIFICATION_ITEM||!i->has_notification)return false;
++ MarvelProductContentContext c;MarvelProductContextSnapshot snap={0};
++ if(!main_context(p,m->context,p->main_menu.ticket,&c,&snap)||!snap.actual_source_object||
++    p->boot->registry.current->actual_source_object!=snap.actual_source_object)return false;
++ const MarvelProductMainBootOwner*b=snap.actual_source_object;
++ if(m!=&b->main||b->context!=m->context||b->ticket!=p->main_menu.ticket||!b->menu.initialized||
++    b->entered||m->tree!=&b->tree||b->tree.typed!=p->main_menu.typed||!m->main_selection||!m->extras_selection)return false;
++ return (i->control==m->main_selection->id&&i->source_index==2&&!strcmp(i->loc,"mnuExtras"))||
++    (i->control==m->extras_selection->id&&((i->source_index==1&&!strcmp(i->loc,"mnuCosmicVault"))||
++                                          (i->source_index==2&&!strcmp(i->loc,"mnuCorpsFiles"))));
++}
++bool marvel_product_frontend_disc_begin_registered_main_notification(MarvelProductFrontendDiscProvider*p,const MarvelProductMainMenuInit*m,const MarvelProductMainMenuItem*i){
++ if(!main_notification_live(p,m,i)||p->main_menu.control||p->main_menu.notification_main||p->main_menu.notification_item||
++    p->main_menu.pending[0]||p->main_menu.raw_pending[0])return false;
++ p->main_menu.notification_main=m;p->main_menu.notification_item=i;return true;
++}
++bool marvel_product_frontend_disc_end_registered_main_notification(MarvelProductFrontendDiscProvider*p,const MarvelProductMainMenuItem*i){
++ if(!p||p->main_menu.notification_item!=i||!main_notification_live(p,p->main_menu.notification_main,i)||
++    p->main_menu.control||p->main_menu.pending[0]||p->main_menu.raw_pending[0])return false;
++ p->main_menu.notification_main=NULL;p->main_menu.notification_item=NULL;return true;
++}
+ static bool main_control_key(MarvelProductFrontendDiscProvider*p,MarvelCookedBytes k,bool raw){
+- return p&&p->main_menu.control&&main_source_live(p)&&p->main_menu.control->typed==p->main_menu.typed&&control_key(p,p->main_menu.control,k,raw);
++ if(!p||!loader(p))return false;
++ if(p->main_menu.notification_item){
++  char n[192];return !raw&&!p->main_menu.control&&main_notification_live(p,p->main_menu.notification_main,p->main_menu.notification_item)&&
++    normalize(k,n)&&!strcmp(n,"Animations/Menu/Common/Notification/Notification");
++ }
++ return p->main_menu.control&&main_source_live(p)&&p->main_menu.control->typed==p->main_menu.typed&&control_key(p,p->main_menu.control,k,raw);
+ }
+@@ -531,3 +564,3 @@
+  bool ok=r&&r->source.context==id&&r->record->base_uninit==1&&
+-   (!current_main||(!p->main_menu.control&&!p->main_menu.pending[0]&&!p->main_menu.raw_pending[0]))&&
++   (!current_main||(!p->main_menu.control&&!p->main_menu.notification_item&&!p->main_menu.notification_main&&!p->main_menu.pending[0]&&!p->main_menu.raw_pending[0]))&&
+    completed(p,frame)&&retired(p,&r->source,NULL)&&marvel_product_frontend_retire_context(p->frontend,&r->source,frame);

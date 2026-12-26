@@ -1,0 +1,115 @@
+--- a/experiments/marvel/marvel_product_native_main_services.h
++++ b/experiments/marvel/marvel_product_native_main_services.h
+@@ -13,6 +13,16 @@
+  uint64_t resource;
+  bool opened,ready;
+ } MarvelNativeMainArrow;
++/* Actual NotificationSelectionItem owns an independent source Animator2d,
++ * not a shared control animator. The retained content master can be shared. */
++typedef struct MarvelNativeMainNotification {
++ const MarvelProductMainMenuItem *item;
++ const MarvelRetainedAnimAsset *metadata;
++ MarvelFrontendAnimLease lease;
++ Animator animator;
++ AnimMarvelMessageOps messages;
++ bool initialized;
++} MarvelNativeMainNotification;
+ typedef struct MarvelProductNativeMainServices {
+  MarvelProductNativeOverlayBoot *overlays;
+  MarvelProductNativeBootRouter *router;
+@@ -23,6 +33,7 @@
+  MarvelProductNativeMainSourceOps state_ops;
+  MarvelProductMainBootOps boot_ops;
+  MarvelNativeMainArrow arrows[2];
++ MarvelNativeMainNotification notifications[3];
+  uint64_t last_tick,raw_scan;
+  bool prepared,failed,subtitles_read;
+ } MarvelProductNativeMainServices;
+--- a/experiments/marvel/marvel_product_native_main_services.c
++++ b/experiments/marvel/marvel_product_native_main_services.c
+@@ -108,12 +108,84 @@
+  b->button_controller=active;n->main->menu.button.controller=active;
+  return marvel_product_native_overlay_boot_main_draw(b,m);
+ }
++/* Original NotificationSelectionItem ctor always sets HasNotification=true,
++ * assigns this exact AnimationSetPath, then calls Animator2d.Init. Its
++ * three independent Animator instances retain their own view leases. */
++static const char notification_path[]="Animations\\Menu\\Common\\Notification\\Notification";
++static MarvelCookedBytes notification_key(void){return (MarvelCookedBytes){(const uint8_t*)notification_path,sizeof notification_path-1};}
++static int notification_index(const MarvelProductMainMenuInit*m,const MarvelProductMainMenuItem*i){
++ if(!m||!i||!i->id||i->type!=MARVEL_MAIN_NOTIFICATION_ITEM||!i->loc||!m->main_selection||!m->extras_selection)return -1;
++ if(i->control==m->main_selection->id&&i->source_index==2&&!strcmp(i->loc,"mnuExtras"))return 0;
++ if(i->control==m->extras_selection->id&&i->source_index==1&&!strcmp(i->loc,"mnuCosmicVault"))return 1;
++ if(i->control==m->extras_selection->id&&i->source_index==2&&!strcmp(i->loc,"mnuCorpsFiles"))return 2;
++ return -1;
++}
++static MarvelProductNativeMainServices*notification_root(void*u,const MarvelProductMainMenuInit*m){
++ MarvelProductNativeMainState*s=u;MarvelProductNativeMainServices*n=s&&s->source?s->source->ctx:NULL;
++ return root(n)&&s==&n->state&&m==&n->main->main&&m->ops==&s->ops&&current(n,m->context)?n:NULL;
++}
++/* Exact actual source complete Notification set has zero messages. Any
++ * unexpected source message is a failure, never a generic delivery. */
++static bool notification_gate(void*u,const Animator*a,bool*out){(void)u;(void)a;(void)out;return false;}
++static bool notification_message(void*u,const Animator*a,const AnimSet*s,uint32_t kind,int32_t type,const char*text){(void)u;(void)a;(void)s;(void)kind;(void)type;(void)text;return false;}
++static bool notification_owns(void*u,const MarvelProductMainMenuInit*m,const MarvelProductMainMenuItem*i,uint64_t receipt){
++ MarvelProductNativeMainServices*n=notification_root(u,m);int k=notification_index(m,i);
++ if(!n||k<0||!receipt||receipt!=i->notification_receipt)return false;
++ const MarvelNativeMainNotification*r=n->notifications+k;
++ MarvelProductFrontendContentOwner*f=n->overlays->globals->frontend;
++ bool member=m->notification_ctor_live==i&&i==m->items+m->count;
++ for(size_t j=0;j<m->count;j++)if(i==m->items+j)member=true;
++ if(!member||!r->initialized||r->item!=i||r->lease.lease!=receipt||!r->metadata||!r->lease.view||
++    r->animator.set!=r->lease.view||r->animator.marvelMessages!=&r->messages||animatorMarvelMessageFault(&r->animator)||
++    !marvel_product_frontend_anim_owns(f,notification_key(),&r->lease)||
++    !marvel_product_frontend_anim_owns_metadata_identity(f,notification_key(),r->metadata))return false;
++ for(unsigned j=0;j<3;j++)if(j!=(unsigned)k&&n->notifications[j].initialized&&
++    (n->notifications[j].lease.lease==receipt||n->notifications[j].item==i))return false;
++ return true;
++}
++static bool notification_construct(void*u,MarvelProductMainMenuInit*m,MarvelProductMainMenuItem*i,uint64_t*out){
++ MarvelProductNativeMainServices*n=notification_root(u,m);int k=notification_index(m,i);
++ if(!n||k<0||!out||out!=&i->notification_receipt||*out||!i->has_notification||!at_init(n,m->context)||
++    m->notification_ctor_live!=i||i!=m->items+m->count||m->count>=MARVEL_MAIN_DYNAMIC_ITEMS)return false;
++ MarvelNativeMainNotification*r=n->notifications+k;
++ if(r->item||r->initialized||(k&&!n->notifications[k-1].initialized))return false;
++ MarvelProductFrontendDiscProvider*d=n->overlays->disc;
++ MarvelProductFrontendContentOwner*f=n->overlays->globals->frontend;
++ if(!marvel_product_frontend_disc_begin_registered_main_notification(d,m,i))return false;
++ r->item=i;
++ bool ok=marvel_product_frontend_anim_acquire(f,notification_key(),(MarvelCookedBytes){0},0,&r->lease);
++ const AnimSet*a=r->lease.view;
++ if(ok)ok=a&&a->hdr&&a->hdr->version==4&&a->hdr->animCount==1&&a->hdr->frameCount==1&&a->hdr->msgCount==0&&
++     a->frames&&a->frames[0].msgCount==0&&animFind(a,"Notification")==0;
++ if(ok){
++  /* Actual setter suppresses audio during SetAnimationData, restores
++   * audio, then original Animator.Init resets its default visual fields
++   * and invokes retained source Animator2dData.Init. */
++  animatorInit(&r->animator,a);
++  r->messages=(AnimMarvelMessageOps){.ctx=r,.gate=notification_gate,.canDeliver=notification_message,.deliver=notification_message};
++  ok=animatorBindMarvelMessages(&r->animator,&r->messages)&&animatorRequireMarvelClip(&r->animator,0);
++  if(ok){
++   r->animator.audioOff=true;animatorSetData(&r->animator,a);r->animator.audioOff=false;
++   r->animator.visible=true;r->animator.reversed=false;
++   r->metadata=marvel_product_frontend_anim_require_paged_metadata(f,notification_key());
++   ok=r->metadata&&!animatorMarvelMessageFault(&r->animator)&&r->animator.anim==0&&r->animator.frame==0;
++  }
++ }
++ bool ended=marvel_product_frontend_disc_end_registered_main_notification(d,i);
++ if(!ok||!ended||!r->lease.lease)return false;
++ r->initialized=true;*out=r->lease.lease;
++ return notification_owns(u,m,i,*out);
++}
++
+ bool marvel_product_native_main_services_prepare(MarvelProductNativeMainServices*n,MarvelProductNativeOverlayBoot*b,MarvelProductNativeBootRouter*r,MarvelProductMainBootOwner*m,MarvelOriginalProductAudioAppRoot*a,MarvelProductSourceReflectionCache*f,MarvelFrontendFlow*flow){
+  if(!n||n->prepared||!b||!b->prepared||!r||!m||!a||!f||!flow||!flow->contexts||flow->contexts->live)return false;
+  n->overlays=b;n->router=r;n->main=m;n->audio=a;n->reflection=f;n->arrows[0]=(MarvelNativeMainArrow){.root=n,.id=MARVEL_BOOT_ARROW_LEFT};n->arrows[1]=(MarvelNativeMainArrow){.root=n,.id=MARVEL_BOOT_ARROW_RIGHT};
+  n->state_ops=(MarvelProductNativeMainSourceOps){n,multi,load_arrow,arrow_owns,options,version};
+  n->boot_ops=(MarvelProductMainBootOps){n,allocate,read_menu,owns_menu,art,bind,presenter,fsm,tick,tail,draw,draw_owns};
+- if(!marvel_product_native_overlay_boot_prepare_main(b,m)||!marvel_product_native_main_state_prepare(&n->state,&n->state_ops,b,m)||!marvel_product_main_boot_prepare(m,&n->boot_ops,&b->registered_main.binding.ops,&n->state.ops,b->globals,flow))return false;
++ if(!marvel_product_native_overlay_boot_prepare_main(b,m)||!marvel_product_native_main_state_prepare(&n->state,&n->state_ops,b,m))return false;
++ n->state.ops.construct_notification=notification_construct;
++ n->state.ops.owns_notification=notification_owns;
++ if(!marvel_product_main_boot_prepare(m,&n->boot_ops,&b->registered_main.binding.ops,&n->state.ops,b->globals,flow))return false;
+  n->prepared=true;return true;
+ }
+ bool marvel_product_native_main_services_title_press(void*u,uint64_t id,uint64_t visit,MarvelFrontendTitlePress*out){
