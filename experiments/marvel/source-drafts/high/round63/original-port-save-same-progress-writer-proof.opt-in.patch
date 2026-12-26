@@ -1,0 +1,77 @@
+--- a/experiments/marvel/marvel_product_stage_save_read_owner.h
++++ b/experiments/marvel/marvel_product_stage_save_read_owner.h
+@@ -36,6 +36,10 @@
+  * under the same SaveSystem mutex. Returns complete counts only on success. */
+ bool marvel_product_stage_save_read_owns_retained_main(const MarvelProductStageSaveReadOwner*,
+     const struct MarvelProductPostbootRegistry*,unsigned*save_count,unsigned*cube_catalog_count);
++/* Actual source native Save worker under same SaveSystem lock, exact
++ * retained same-four Progress owner, preconsent empty sparse snapshot.
++ * No inferred StageList rows or save mutation. */
++bool marvel_product_stage_save_read_empty_for_native_write(MarvelProductStageSaveReadOwner*,const MarvelSourceSaveOwner*,const MarvelSourceSaveProgressOwner*,bool*);
+ /* Direct actual ChallengeOps.check_existing_save_completion adapter.
+  * Requires current authentic selected StageData.Init child source visit
+  * and actual same host save. Never reports absent for unavailable owner. */
+--- a/experiments/marvel/marvel_product_stage_save_read_owner.c
++++ b/experiments/marvel/marvel_product_stage_save_read_owner.c
+@@ -192,6 +192,37 @@
+  if(!ok||o->bound!=4)return fail(o);
+  o->prepared=true;return true;
+ }
++typedef struct ActualPortProgressWriteVisit {
++ MarvelProductStageSaveReadOwner*root;
++ const MarvelSourceSaveOwner*save;
++ const MarvelSourceSaveProgressOwner*progress;
++ bool visited,empty;
++} ActualPortProgressWriteVisit;
++static bool actual_port_progress_write_owns(void*u,const MarvelSourceSaveGame*s,const MarvelSourceSaveProgressOwner*p)
++{
++ ActualPortProgressWriteVisit*v=u;MarvelProductStageSaveReadOwner*o=v?v->root:NULL;
++ return live(o)&&o->prepared&&o->bound==4&&!o->preparing_now&&!o->allocating_reset&&o->boot&&o->boot->handed_off&&
++    o->late&&o->late->system==o->system&&o->late->players==o->saves&&o->saves->completed==4&&!o->saves->load_started&&
++    SDL_AtomicGet(&o->late->state)==4&&!o->late->thread&&o->late->joined_visits==1&&
++    s&&s->player_index<4&&v->save==save_row(o,s->player_index)&&s==&v->save->save&&
++    p==v->progress&&p==&o->progress[s->player_index]&&s->source_progress==p&&p->save_owner==v->save&&
++    p->source_save_lock==o->system->lock&&p->generation==o->generation&&p->cube_count==61&&
++    !s->accepted_eula&&!o->globals->data->story&&!o->globals->data->current_stage&&
++    marvel_product_late_save_owns_native_write(o->late,s);
++}
++static bool actual_port_progress_write_visit(void*u,const MarvelSourceSaveGame*s,const MarvelSourceStageCompletion*const*rows,size_t n,const MarvelCookedBytes*cubes,size_t count)
++{
++ ActualPortProgressWriteVisit*v=u;
++ if(!v||v->visited||!rows||!cubes||!actual_port_progress_write_owns(v,s,v->progress))return false;
++ v->visited=true;v->empty=!n&&!count;return true;
++}
++bool marvel_product_stage_save_read_empty_for_native_write(MarvelProductStageSaveReadOwner*o,const MarvelSourceSaveOwner*s,const MarvelSourceSaveProgressOwner*p,bool*out)
++{
++ ActualPortProgressWriteVisit v={.root=o,.save=s,.progress=p};
++ if(!out||!s||!p||!actual_port_progress_write_owns(&v,&s->save,p)||
++    !marvel_source_save_progress_visit_snapshot(p,&s->save,&v,actual_port_progress_write_owns,actual_port_progress_write_visit)||!v.visited)return false;
++ *out=v.empty;return true;
++}
+ /* Same actual original retained Main registry, not a new Story owner. */
+ static bool retained_main(const MarvelProductStageSaveReadOwner*o,const MarvelProductPostbootRegistry*r)
+ {
+--- a/experiments/marvel/marvel_product_native_context_main.c
++++ b/experiments/marvel/marvel_product_native_context_main.c
+@@ -1075,18 +1075,10 @@
+  return false;
+ #endif
+ }
+-typedef struct PortSaveProgressVisit {NativeApp*a;bool observed,empty;} PortSaveProgressVisit;
+-static bool port_progress_owns(void*u,const MarvelSourceSaveGame*s,const MarvelSourceSaveProgressOwner*p){
+- PortSaveProgressVisit*v=u;return v&&root(v->a)&&s&&s->source_progress==p&&
+- marvel_product_late_save_owns_native_write(&v->a->late_saves,s);}
+-static bool port_progress_visit(void*u,const MarvelSourceSaveGame*s,const MarvelSourceStageCompletion*const*rows,size_t n,const MarvelCookedBytes*cubes,size_t count){
+- PortSaveProgressVisit*v=u;
+- if(!v||v->observed||!rows||!cubes||!s||!s->source_progress||!port_progress_owns(v,s,s->source_progress))return false;
+- v->observed=true;v->empty=!n&&!count;return true;}
+ static bool port_progress_empty(void*u,const MarvelSourceSaveOwner*o,const MarvelSourceSaveProgressOwner*p,bool*out){
+- NativeApp*a=u;PortSaveProgressVisit v={.a=a};
+- if(!out||!o||!p||!marvel_source_save_progress_visit_snapshot(p,&o->save,&v,port_progress_owns,port_progress_visit)||!v.observed)return false;
+- *out=v.empty;return true;}
++ NativeApp*a=u;
++ return root(a)&&marvel_product_stage_save_read_empty_for_native_write(&a->stage_save_read,o,p,out);
++}
+ #endif
+ static bool boot_first_logo(NativeApp*a){
+  marvel_smoke_record[3]=20;
