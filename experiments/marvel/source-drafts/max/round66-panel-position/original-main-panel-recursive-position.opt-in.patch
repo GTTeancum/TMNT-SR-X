@@ -1,0 +1,41 @@
+--- a/experiments/marvel/marvel_product_main_story_panel.c
++++ b/experiments/marvel/marvel_product_main_story_panel.c
+@@ -40,11 +40,34 @@
+  uint32_t c=(uint32_t)(a*255.f)<<24;
+  return marvel_product_menu_controls_set_box(&overlay(p)->registered_main.controls,p->fade,c);
+ }
++/* Original #9383 Position2D forwards existing Z to virtual Position.
++ * ParisEngine #14066 MenuObject.Position computes its own float delta,
++ * writes actual base position, then visits each initialized source child
++ * in source order using that child current Position + delta. Child
++ * virtual setter recomputes its own delta, including f32 rounding. The
++ * exact actual source panel tree is fully initialized and no source
++ * NonRecursivePosition scope is active in this original Main slide.
++ * Native presenter uses the same absolute source node position for its
++ * AnimatedObjectControl/Dialogue virtual internal position tails. */
++static bool source_position(MarvelProductMainBootOwner*m,MarvelNativeMenuControl*n,float x,float y,float z){
++ if(!m||!n||!n->id||n->ordinal>=m->tree.count||n!=m->tree.node+n->ordinal||!n->live||
++    !m->menu.controls[n->ordinal].initialized||m->menu.controls[n->ordinal].control!=n||
++    !m->menu.art->owns_control(m->menu.art->ctx,n)||!isfinite(x)||!isfinite(y)||!isfinite(z))return false;
++ const float dx=x-n->x,dy=y-n->y,dz=z-n->z;
++ if(!isfinite(dx)||!isfinite(dy)||!isfinite(dz)||
++    !m->menu.art->set_control_position(m->menu.art->ctx,n,x,y)||n->x!=x||n->y!=y)return false;
++ n->z=z;
++ for(size_t i=n->ordinal+1;i<m->tree.count;i++){
++  MarvelNativeMenuControl*c=m->tree.node+i;
++  if(c->parent!=n->id)continue;
++  if(!m->menu.controls[i].initialized)continue; /* exact original child initialized gate */
++  if(!source_position(m,c,c->x+dx,c->y+dy,c->z+dz))return false;
++ }
++ return true;
++}
+ static bool position(MarvelProductMainStoryPanel*p,float x,bool set_z){
+- MarvelProductMainBootOwner*m=main_owner(p);
+- if(!isfinite(x)||!m->menu.art->set_control_position(m->menu.art->ctx,p->right,x,0.f)||p->right->x!=x||p->right->y!=0.f)return false;
+- if(set_z)p->right->z=0.f; /* original #1877 Position Vector3 */
+- return true;
++ MarvelProductMainBootOwner*m=main_owner(p);MarvelNativeMenuControl*n=p->right;
++ return n&&m->tree.source_initialized&&source_position(m,n,x,0.f,set_z?0.f:n->z);
+ }
+ static bool change_enter(MarvelProductMainStoryPanel*p,uint64_t v){
+  p->changing=true;p->change_visit=v;
