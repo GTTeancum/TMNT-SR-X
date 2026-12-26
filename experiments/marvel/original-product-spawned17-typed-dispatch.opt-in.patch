@@ -1,0 +1,349 @@
+--- a/experiments/marvel/marvel_stage01_product_hero_placement.c
++++ b/experiments/marvel/marvel_stage01_product_hero_placement.c
+@@ -146,12 +146,61 @@
+       b&&b->plan&&b->plan->lease&&b->plan->lease->input&&(b->plan->lease->input->type==MARVEL_BODY_TEMPLATE_NOVA||b->plan->lease->input->type==MARVEL_BODY_TEMPLATE_SPIDERMAN)&&
+       marvel_stage01_native_body_owns_ordinary_spawn(&o->preload->bodies,p,t);
+ }
++static bool notice_subject(MarvelStage01ProductHeroPlacement*o,const MarvelStage01RoomOwner*r,const MarvelSourcePlayer*p)
++{
++    MarvelStage01PlacementRoom v={0};
++    const MarvelStage01NativePlacement*n=o?&o->native.placement:NULL;
++    if(!p||!n||!n->visiting||n->failed||!current(o,&v)||r!=o->room||
++       n->captured.scene!=v.scene||n->captured.scene_id!=v.scene_id||n->captured.generation!=v.generation||
++       n->captured.ids!=v.ids||n->captured.participants!=v.participants||
++       actual_player(o,p->id)!=p||p->hero_limit!=MARVEL_SCENE_HEROES_PER_SEAT||
++       v.participants->count>MARVEL_SCENE_SEATS)return false;
++    const MarvelSceneSeat*seat=NULL;
++    for(unsigned i=0;i<v.participants->count;++i)if(v.participants->seats[i].participant==p->id){
++       if(seat)return false;seat=v.participants->seats+i;
++    }
++    if(!seat||seat->count!=p->hero_limit||seat->player_id!=(int32_t)p->player_id||
++       !seat->actor[0]||!seat->actor[1]||seat->actor[0]==seat->actor[1])return false;
++    MarvelProductHeroPreloadSession*s=o->preload;
++    for(unsigned i=0;i<seat->count;++i){
++       SceneObject*body=NULL;MarvelStage01DetachedBody*b=NULL;
++       const MarvelStage01SourceRegistryRow*row=NULL;
++       uint64_t incarnation=0;
++       if(!marvel_scene_identity_resolve(v.ids,seat->actor[i],&body)||!body||body->kind!=OBJ_PLAYER||
++          body->disposed||!body->initialized||!body->pooled||!body->keepFromPoolRemoval||
++          body->active!=(i==p->current_hero)||body->index<0||body->index>=v.scene->objectCount||
++          v.scene->objects[body->index]!=body||
++          !sceneNativeMembershipRead(v.scene->nativeMembership,v.scene,body,&incarnation)||!incarnation||
++          !marvel_stage01_native_materialized_body(&s->bodies,(Player*)body,&b)||!b||
++          b->phase!=MARVEL_NATIVE_BODY_READY||b->player.c.scene!=v.scene||
++          b->player.marvelPlacementIdentity!=seat->actor[i]||b->player.marvelPlayerIndex!=i||
++          b->player_info!=p->id||b->fixed_hero!=p->heroes[i].id||
++          b->source_character_info!=marvel_source_player_character(&s->data->players,p,i)||
++          !marvel_stage01_source_registry_find_body(o->registry,body,&row)||!row||row->pending||!row->external||
++          row->external_owner!=&s->runtime||row->member_id!=seat->actor[i])return false;
++       MarvelSourceHeroRuntimeEntry*entry=marvel_source_hero_runtime_entry(&s->runtime,b);
++       if(!entry||!entry->registered||entry->pending||entry->failed||entry->member!=seat->actor[i]||
++          entry->allocation!=b->allocation_generation||entry->body!=b)return false;
++    }
++    return true;
++}
++bool marvel_stage01_product_hero_placement_owns_spawned17(MarvelStage01ProductHeroPlacement*o,
++ const MarvelStage01RoomOwner*r,const MarvelSourcePlayer*p,uint64_t*visit)
++{
++    if(!o||!visit||!o->notice_inflight||o->notice_player!=p||o->notice_visits==UINT64_MAX||
++       !notice_subject(o,r,p))return false;
++    *visit=o->notice_visits+1;return true;
++}
+ static bool notice(void*u,uint64_t scene,uint64_t id,bool network,bool reliable)
+ {
+     MarvelStage01ProductHeroPlacement*o=u;MarvelStage01PlacementRoom v={0};
+-    if(network||reliable||!current(o,&v)||scene!=v.scene_id)return false;
++    if(network||reliable||!o||o->notice_inflight||o->notice_visits==UINT64_MAX||!current(o,&v)||scene!=v.scene_id)return false;
+     const MarvelSourcePlayer*p=actual_player(o,id);
+-    return p&&o->source->send_original_player_spawned17(o->source->ctx,o->room,p,network,reliable);
++    if(!notice_subject(o,o->room,p))return false;
++    o->notice_player=p;o->notice_inflight=true;
++    bool ok=o->source->send_original_player_spawned17(o->source->ctx,o->room,p,false,false)&&notice_subject(o,o->room,p);
++    o->notice_inflight=false;o->notice_player=NULL;
++    if(ok)++o->notice_visits;return ok;
+ }
+ static bool general_room(void*u,MarvelStage01PlacementRoom*out)
+ {
+--- a/experiments/marvel/marvel_stage01_product_hero_placement.h
++++ b/experiments/marvel/marvel_stage01_product_hero_placement.h
+@@ -37,6 +37,9 @@
+     MarvelStage01NativeBodySpawnServices spawn;
+     MarvelStage01PlacementOps lifecycle;
+     MarvelSpawnNoticeOps notice;
++    const MarvelSourcePlayer *notice_player;
++    uint64_t notice_visits;
++    bool notice_inflight;
+     bool configured,failed;
+ } MarvelStage01ProductHeroPlacement;
+ /* Bind only after real common source entered the actual Stage and registry
+@@ -48,6 +51,10 @@
+ bool marvel_stage01_product_hero_placement_active_scene(void*,MarvelStage01Id*);
+ MarvelNYCutSpawnVisit marvel_stage01_product_hero_placement_spawn(void*,MarvelStage01Id,MarvelStage01Id,MarvelNYPosition,bool,bool);
+ MarvelNYCutSpawnVisit marvel_stage01_product_hero_placement_spawn_general(void*,MarvelStage01Id,MarvelStage01Id,MarvelNYPosition,bool,bool);
++/* Exact reached original Scene2d.SpawnPlayer #13181 SendMessage17,
++ * after both native virtual SpawnIn and final virtual Active writes.
++ * A scope receipt is synchronous only; no reusable ready token. */
++bool marvel_stage01_product_hero_placement_owns_spawned17(MarvelStage01ProductHeroPlacement*,const MarvelStage01RoomOwner*,const MarvelSourcePlayer*,uint64_t*);
+ bool marvel_stage01_product_hero_placement_floor(void*,MarvelSceneIdentity,float*);
+ bool marvel_stage01_product_hero_placement_fixed_index(void*,MarvelSceneIdentity,unsigned*);
+ #endif
+--- a/experiments/marvel/marvel_original_product_message_system.c
++++ b/experiments/marvel/marvel_original_product_message_system.c
+@@ -1,6 +1,7 @@
+ #include "marvel_product_context_state.h"
+ #include "marvel_original_product_message_system.h"
+ #include "marvel_product_initial_save_owner.h"
++#include "marvel_stage01_product_hero_placement.h"
+ #include <string.h>
+ #include <math.h>
+ static bool fail(MarvelOriginalProductMessageSystem*m){if(m)m->failed=true;return false;}
+@@ -159,7 +160,7 @@
+ }
+ static bool achievement_tail(MarvelOriginalProductMessageSystem*m,const MarvelOriginalGlobalMessage*q)
+ {
+- if(!live(m)||!q||(q->id!=0&&q->id!=3&&q->id!=9&&q->id!=14&&q->id!=25&&q->id!=29))return false;
++ if(!live(m)||!q||(q->id!=0&&q->id!=3&&q->id!=9&&q->id!=14&&q->id!=17&&q->id!=25&&q->id!=29))return false;
+  if(!m->achievement_identity){
+     /* Original getter #12766 actually constructs AchievementManager
+      * #12760 -> base #12795: empty achievementList, threadLock,
+@@ -177,7 +178,7 @@
+     if(!a||!a->prepared||a->failed||a->manager!=m->achievement_identity||a->lock!=m->achievement_ctor_lock||a->globals!=m->globals)return false;
+  }
+  /* Actual source ProcessMessage #12783 handles only stat-update 19.
+-  * Reached source 3/9/14/25/29 is the literal no-effect branch of same
++  * Reached source 3/9/14/17/25/29 is the literal no-effect branch of same
+   * real retained initially-empty/later initialized AchievementManager. */
+  return m->achievement_identity&&m->achievement_ctor_lock&&(!actual_start_prefix_language(m,q)||(m->achievement_ctor_can_unlock&&!m->achievement_owner));
+ }
+@@ -231,14 +232,14 @@
+  MarvelOriginalProductMessageSystem*m=u;
+  if(!live(m)||!o||!id||!marvel_product_global_services_ctor_current(m->globals,MARVEL_CTOR_BLOCK_SAVE_LOAD)||
+     o->globals!=m->globals||!marvel_product_initial_save_owns_done9(o,id)||m->saves9>=2)return false;
+- MarvelOriginalGlobalMessage q={9,MARVEL_SOURCE_MSG_INITIAL_SAVE,o,id,NULL};
++ MarvelOriginalGlobalMessage q={.id=9,.origin=MARVEL_SOURCE_MSG_INITIAL_SAVE,.actual_origin=o,.origin_identity=id};
+  if(!send(m,&q))return false;++m->saves9;return true;
+ }
+ bool marvel_original_product_messages_player_save_done9(void*u,const MarvelProductPlayerSaveRegistry*r,const MarvelSourceSaveGame*s)
+ {
+  MarvelOriginalProductMessageSystem*m=u;
+  if(!live(m)||!r||r->globals!=m->globals||!s||!s->id||m->player_saves9>=4||!marvel_product_player_saves_owns_load(r,s))return false;
+- MarvelOriginalGlobalMessage q={9,MARVEL_SOURCE_MSG_PLAYER_SAVE,r,s->id,NULL};
++ MarvelOriginalGlobalMessage q={.id=9,.origin=MARVEL_SOURCE_MSG_PLAYER_SAVE,.actual_origin=r,.origin_identity=s->id};
+  if(!send(m,&q))return false;++m->player_saves9;return true;
+ }
+ bool marvel_original_product_messages_boot_done14(void*u)
+@@ -247,7 +248,7 @@
+  if(!live(m)||!b||!b->prepared||b->handed_off||!b->manager.ticking||!b->manager.just_done_loading||
+     b->manager.loading_state!=4||b->manager.worker||b->manager.request_pending||!b->manager.current||m->done14>=3||
+     !marvel_stage01_native_boot_registry_owns_loaded((void*)&b->registry,b->manager.current_kind,b->manager.current,b->manager.entered_ticket))return false;
+- MarvelOriginalGlobalMessage q={14,MARVEL_SOURCE_MSG_BOOT_DONE,b,b->manager.current,NULL};
++ MarvelOriginalGlobalMessage q={.id=14,.origin=MARVEL_SOURCE_MSG_BOOT_DONE,.actual_origin=b,.origin_identity=b->manager.current};
+  if(!send(m,&q))return false;++m->done14;return true;
+ }
+ bool marvel_original_product_messages_language_changed0(void*u)
+@@ -262,7 +263,7 @@
+  }else if(!f->ops->owns_actual_language_change(f->ops->ctx,selected))return false;
+  /* Source setter publishes selected language and actual Japanese mode
+   * before original SendMessage(null,0,null,false,false). */
+- MarvelOriginalGlobalMessage q={0,MARVEL_SOURCE_MSG_LANGUAGE,&f->loc,serial,NULL};
++ MarvelOriginalGlobalMessage q={.id=0,.origin=MARVEL_SOURCE_MSG_LANGUAGE,.actual_origin=&f->loc,.origin_identity=serial};
+  if(!send(m,&q))return false;
+  m->last_language_selection=serial;++m->language0;return true;
+ }
+@@ -289,6 +290,36 @@
+     .origin_identity=p->join_visit,.player_info=p};
+  if(!send(m,&q))return false;m->last_added_visit=p->join_visit;++m->player_added3;return true;
+ }
++bool marvel_original_product_messages_player_spawned17(MarvelOriginalProductMessageSystem*m,MarvelStage01ProductHeroPlacement*placement,
++ const MarvelStage01RoomOwner*r,const MarvelSourcePlayer*p,bool network,bool reliable)
++{
++ MarvelStage01ProductGlobalData*d=m&&m->globals?m->globals->data:NULL;
++ if(network||reliable||!live(m)||!d||!placement||!placement->preload||placement->preload->data!=d||
++    !r||!r->room_generation||!r->scene_id||!p||!m->boot||!m->boot->prepared||!m->boot->handed_off||
++    !d->players_ready||m->players!=&d->players||m->players_identity!=d->player_manager||
++    p!=marvel_source_player(&d->players,p->id)||!p->local||!p->started||
++    SDL_LockMutex(m->native_transport_lock))return false;
++ uint64_t visit=0,again=0;
++ MarvelOriginalGlobalAudioLink hud={0},after={0};
++ /* Actual direct source subscription census: MainHUD.AddMessageLinks
++    #1563 links ID17 once. Require the independently source-owned
++    same actual non-GameObject HUD, even if source focus later refuses. */
++ bool ok=m->ops->owns_actual_stage_spawn17_link&&count(m,17)==1&&nth(m,17,0,&hud)&&!hud.game_object&&
++    m->ops->owns_actual_stage_spawn17_link(m->ops->ctx,r,&hud)&&
++    marvel_stage01_product_hero_placement_owns_spawned17(placement,r,p,&visit)&&m->player_spawned17<UINT64_MAX&&
++    (m->last_spawn_room_generation==r->room_generation?
++      m->last_spawn_placement==placement&&m->last_spawn_visit<UINT64_MAX&&visit==m->last_spawn_visit+1:
++      r->room_generation>m->last_spawn_room_generation&&visit==1);
++ if(ok){
++    const MarvelOriginalGlobalMessage q={.id=17,.origin=MARVEL_SOURCE_MSG_PLAYER_SPAWNED,.actual_origin=placement,
++       .origin_identity=r->scene_id,.player_info=p,.spawn_room=r,.spawn_placement=placement,.spawn_visit=visit};
++    ok=send_locked(m,&q)&&marvel_stage01_product_hero_placement_owns_spawned17(placement,r,p,&again)&&again==visit&&
++       count(m,17)==1&&nth(m,17,0,&after)&&same(&hud,&after)&&m->ops->owns_actual_stage_spawn17_link(m->ops->ctx,r,&after);
++    if(ok){m->last_spawn_room_generation=r->room_generation;m->last_spawn_placement=placement;
++       m->last_spawn_visit=visit;++m->player_spawned17;}
++ }
++ if(SDL_UnlockMutex(m->native_transport_lock))ok=false;return ok;
++}
+ bool marvel_original_product_messages_audio(void*u,const MarvelOriginalAudioSourceMessage*a)
+ {
+  MarvelOriginalProductMessageSystem*m=u;MarvelOriginalProductAudio*p=m&&m->audio?m->audio->audio:NULL;
+@@ -300,7 +331,7 @@
+  else if(a->id==29){if(!p->message_pending||p->pending_source_ordinal!=x->ordinal||!x->onplay_pending||
+     !a->loc.size||!eq(x->source_bubble_loc,a->loc)||!eq(x->source_character_name,a->character)||a->original_duration!=x->duration)return false;}
+  else return false;
+- MarvelOriginalGlobalMessage q={a->id,MARVEL_SOURCE_MSG_AUDIO,p,p->identity,a};
++ MarvelOriginalGlobalMessage q={.id=a->id,.origin=MARVEL_SOURCE_MSG_AUDIO,.actual_origin=p,.origin_identity=p->identity,.audio=a};
+  if(!send(m,&q))return false;
+  if(a->id==25)++m->source_audio25;else ++m->source_audio29;
+  return true;
+--- a/experiments/marvel/marvel_original_product_message_system.h
++++ b/experiments/marvel/marvel_original_product_message_system.h
+@@ -5,7 +5,9 @@
+ #include "marvel_product_player_save_registry.h"
+ #include "marvel_product_achievement_owner.h"
+ typedef struct MarvelProductInitialSaveOwner MarvelProductInitialSaveOwner;
+-typedef enum {MARVEL_SOURCE_MSG_INITIAL_SAVE,MARVEL_SOURCE_MSG_PLAYER_SAVE,MARVEL_SOURCE_MSG_BOOT_DONE,MARVEL_SOURCE_MSG_LANGUAGE,MARVEL_SOURCE_MSG_AUDIO,MARVEL_SOURCE_MSG_PLAYER_ADDED} MarvelOriginalGlobalMessageOrigin;
++struct MarvelStage01ProductHeroPlacement;
++struct MarvelStage01RoomOwner;
++typedef enum {MARVEL_SOURCE_MSG_INITIAL_SAVE,MARVEL_SOURCE_MSG_PLAYER_SAVE,MARVEL_SOURCE_MSG_BOOT_DONE,MARVEL_SOURCE_MSG_LANGUAGE,MARVEL_SOURCE_MSG_AUDIO,MARVEL_SOURCE_MSG_PLAYER_ADDED,MARVEL_SOURCE_MSG_PLAYER_SPAWNED} MarvelOriginalGlobalMessageOrigin;
+ typedef struct {
+  unsigned id;
+  MarvelOriginalGlobalMessageOrigin origin;
+@@ -13,8 +15,13 @@
+  /* Original initial Save9 and Context14 sender/data null, network false.
+   * Audio25/29 are typed original source payloads; actual sender null. */
+  const MarvelOriginalAudioSourceMessage *audio;
+- /* Original source PlayerMessageExtraInfo.PlayerInfo for synchronous ID3. */
++ /* Original source PlayerMessageExtraInfo.PlayerInfo, synchronous ID3/17. */
+  const MarvelSourcePlayer *player_info;
++ /* ID17 only: actual retained native Scene and the exact synchronous
++  * Scene.SpawnPlayer notice owner. Sender remains source null, flags false. */
++ const struct MarvelStage01RoomOwner *spawn_room;
++ const struct MarvelStage01ProductHeroPlacement *spawn_placement;
++ uint64_t spawn_visit;
+ } MarvelOriginalGlobalMessage;
+ typedef struct MarvelOriginalProductMessageSystem MarvelOriginalProductMessageSystem;
+ typedef struct {
+@@ -36,6 +43,10 @@
+  /* Independent actual source automatic initial controller AddPlayer
+   * in-flight occurrence, real list append and original payload. */
+  bool (*owns_actual_player_added3)(void*,const MarvelSourcePlayer*);
++ /* Independent actual MainHUD (original #1563) source link17 proof,
++  * same real Stage room/UI lifetime; focus/ShouldProcess remain normal
++  * dispatch predicates, not fabricated true. */
++ bool (*owns_actual_stage_spawn17_link)(void*,const struct MarvelStage01RoomOwner*,const MarvelOriginalGlobalAudioLink*);
+ 
+ } MarvelOriginalProductMessageSystemOps;
+ enum {MARVEL_PRODUCT_MESSAGE_ID_CAP=256,MARVEL_PRODUCT_MESSAGE_LINK_CAP=512};
+@@ -53,6 +64,8 @@
+  bool achievement_ctor_can_unlock;
+  uint64_t sends,saves9,player_saves9,done14,source_audio25,source_audio29,language0,last_language_selection,saving_hud_language_visits,context_tail_visits,gameinfo_tail_visits,achievement_tail_visits;
+  uint64_t link_visits,unlink_visits,deliveries,player_added3,last_added_visit;
++ uint64_t player_spawned17,last_spawn_room_generation,last_spawn_visit;
++ const struct MarvelStage01ProductHeroPlacement *last_spawn_placement;
+  const MarvelBootOverlayTree *saving_hud;
+  const MarvelSourcePlayerManager *players;uint64_t players_identity;
+  unsigned send_depth;
+@@ -90,4 +103,7 @@
+ bool marvel_original_product_messages_language_changed0(void*);
+ bool marvel_original_product_messages_audio(void*,const MarvelOriginalAudioSourceMessage*);
+ bool marvel_original_product_messages_player_added3(void*,const MarvelSourcePlayer*);
++/* Only reached from actual typed placement source notice callback. */
++bool marvel_original_product_messages_player_spawned17(MarvelOriginalProductMessageSystem*,struct MarvelStage01ProductHeroPlacement*,
++ const struct MarvelStage01RoomOwner*,const MarvelSourcePlayer*,bool,bool);
+ #endif
+--- a/experiments/marvel/marvel_original_product_message_tails.c
++++ b/experiments/marvel/marvel_original_product_message_tails.c
+@@ -1,9 +1,10 @@
+ #include "marvel_product_context_state.h"
+ #include "marvel_original_product_message_tails.h"
++#include "marvel_stage01_product_hero_placement.h"
+ static bool live(const MarvelOriginalProductMessageTails*t)
+ {return t&&t->prepared&&!t->failed&&t->app&&t->app->prepared&&!t->app->failed&&t->globals&&t->globals==t->app->globals&&
+  t->generation==t->globals->generation&&t->boot==t->app->boot&&t->process&&t->process->prepared&&!t->process->failed&&t->process->globals==t->globals&&t->process->boot==t->boot&&t->ops&&t->ops->owns_actual_application(t->ops->ctx,t->globals,t->generation);}
+-static bool known(const MarvelOriginalGlobalMessage*q){return q&&(q->id==0||q->id==3||q->id==9||q->id==14||q->id==25||q->id==29);}
++static bool known(const MarvelOriginalGlobalMessage*q){return q&&(q->id==0||q->id==3||q->id==9||q->id==14||q->id==17||q->id==25||q->id==29);}
+ bool marvel_original_product_message_tails_prepare(MarvelOriginalProductMessageTails*t,MarvelStage01ProductApplicationOwner*a,MarvelProductProcessCtor*p,MarvelProductBootRenderRegistration*r,MarvelProductSourceSingletons*s,const MarvelOriginalProductMessageTailOps*o)
+ {
+  if(!t||t->prepared||!a||!a->prepared||!a->globals||!a->globals->prepared||a->globals->constructed||!a->boot||!p||!p->prepared||p->globals!=a->globals||p->boot!=a->boot||!r||!s||!o||
+@@ -42,6 +43,32 @@
+  }
+  *present=true;return true;
+ }
++static bool spawn17_stage(MarvelOriginalProductMessageTails*t,const MarvelOriginalGlobalMessage*q,MarvelProductContextSnapshot*out)
++{
++ const MarvelStage01ProductStageContextOwner*a=t&&t->app?t->app->stage:NULL;
++ const MarvelProductContextState*c=t&&t->process?&t->process->source_context_state:NULL;
++ MarvelStage01ProductGlobalData*g=t&&t->globals?t->globals->data:NULL;
++ MarvelStage01ProductHeroPlacement*placement=q?(MarvelStage01ProductHeroPlacement*)q->spawn_placement:NULL;
++ uint64_t visit=0;
++ if(!live(t)||!q||q->id!=17||q->origin!=MARVEL_SOURCE_MSG_PLAYER_SPAWNED||!out||!g||!a||!c||
++    !t->app->handed_off||!t->app->postboot_bound||!t->boot->handed_off||
++    !a->prepared||a->failed||!a->room_attached||(!a->entering&&!a->mounted)||a->global!=g||
++    !a->session||!a->registry||!a->story||a->story!=g->story||a->contexts!=t->app->contexts||
++    !a->source||!a->source->owns_actual_stage_context||!a->context||!a->ticket||
++    q->spawn_room!=&a->session->room||!q->spawn_room->scene||q->origin_identity!=q->spawn_room->scene_id||
++    !placement||q->actual_origin!=placement||placement->room!=q->spawn_room||placement->registry!=a->registry||
++    !placement->preload||placement->preload->data!=g||placement->preload->common!=a->session->common||
++    !q->player_info||q->player_info!=marvel_source_player(&g->players,q->player_info->id)||
++    !marvel_stage01_product_hero_placement_owns_spawned17(placement,q->spawn_room,q->player_info,&visit)||
++    visit!=q->spawn_visit||!marvel_product_context_state_read(c,out)||
++    out->manager!=t->context_identity||out->generation!=t->generation||!out->handed_off||!out->postboot_bound||
++    out->postboot_kind!=MARVEL_NY_NATIVE_STAGE||out->context!=a->context||out->ticket!=a->ticket||
++    !out->actual_source_object||!out->postboot_type.data||!out->postboot_type.size||
++    (a->entering&&(!out->worker_alive||!out->worker||!out->loading||out->loading_state!=0))||
++    !marvel_ny_native_context_owns(a->contexts,MARVEL_NY_STORY_STAGE,a->ticket,a->context)||
++    !a->source->owns_actual_stage_context(a->source->ctx,a->contexts,a->story,a->context))return false;
++ return true;
++}
+ bool marvel_original_product_message_context_tail(void*u,const MarvelOriginalGlobalMessage*q,bool*present)
+ {
+  MarvelOriginalProductMessageTails*t=u;bool current=false;MarvelNYNativeCurrentContext source_context={0};
+@@ -69,6 +96,24 @@
+     ++t->multidash_calls;return true;
+  }
+  if(t->globals->overlays==NULL||t->globals->overlays->manager!=t->context_identity)return false;
++ if(q->id==17){
++    /* Original ContextManager #20090 forwards the actual current
++     * Stage #10673: base, actual StageData, actual active Scene, then
++     * only case32 locally. GameStageData #630 forwards its actual
++     * Challenges; require that source leaf, not guessed silence. */
++    MarvelProductContextSnapshot before={0},after={0};
++    if(!t->ops->process_current_stage_spawn17||!spawn17_stage(t,q,&before)||
++       !t->ops->process_current_stage_spawn17(t->ops->ctx,t->app->stage,&before,q)||
++       !spawn17_stage(t,q,&after)||after.context!=before.context||after.ticket!=before.ticket||
++       after.worker!=before.worker||after.actual_source_object!=before.actual_source_object||
++       after.postboot_type.data!=before.postboot_type.data||after.postboot_type.size!=before.postboot_type.size)return false;
++    ++t->current_context_calls;
++    /* GameContextManager #148 then same real MultiDash. Exact inherited
++     * MenuContext #13928 and derived #1968 ID17 no-effect branch. */
++    if(!t->globals->context_tail||!t->render->prepared||t->render->globals!=t->globals||t->render->boot!=t->boot||
++       t->render->derived!=t->globals->context_tail||!t->render->dash||!marvel_product_multidash_owns(t->render->dash))return false;
++    ++t->multidash_calls;return true;
++ }
+  if(q->id==3){
+     /* Actual original initial controller AddPlayer can occur on
+      * Paris.UpdatePlatform while Logo or Video are current or an original
+--- a/experiments/marvel/marvel_original_product_message_tails.h
++++ b/experiments/marvel/marvel_original_product_message_tails.h
+@@ -4,6 +4,7 @@
+ #include "marvel_product_boot_render_registration.h"
+ #include "marvel_product_source_singletons.h"
+ #include "marvel_product_process_ctor.h"
++struct MarvelProductContextSnapshot;
+ /* Concrete source tails for original pre-title and pre-stage frontend.
+  * Early source ContextManager already constructed before initial Save9;
+  * GameInfoBase.GetSingleton is nullable, not lazy. Achievement getter
+@@ -15,6 +16,12 @@
+   * and ButtonDisplay.RefreshLayout. Must execute real same native owner. */
+  bool (*process_current_language)(void*,const MarvelStage01NativeBootRuntime*,const MarvelNYNativeCurrentContext*);
+  bool (*process_multidash_language)(void*,MarvelProductMultiDashOwner*);
++ /* Optional only for actual normal Stage Message17. The source provider
++  * verifies same registered Stage source object/path/ticket, then
++  * original Stage.ProcessMessage's actual StageData (including reached
++  * active Challenge forwarding) and actual Scene virtual visits in order.
++  * No fake no-op merely because no implementation exists. */
++ bool (*process_current_stage_spawn17)(void*,const MarvelStage01ProductStageContextOwner*,const struct MarvelProductContextSnapshot*,const MarvelOriginalGlobalMessage*);
+ } MarvelOriginalProductMessageTailOps;
+ typedef struct {
+  MarvelProductGlobalServices *globals;
