@@ -1,0 +1,79 @@
+diff -urN a/experiments/marvel/marvel_product_native_context_main.c b/experiments/marvel/marvel_product_native_context_main.c
+--- a/experiments/marvel/marvel_product_native_context_main.c	2026-12-25 22:08:00.039968732 -0500
++++ b/experiments/marvel/marvel_product_native_context_main.c	2026-12-25 22:08:00.151114968 -0500
+@@ -397,7 +397,7 @@
+ static bool source_manager_type(void*u){NativeApp*a=u;const MarvelProductOriginalType*t=0;return root(a)&&a->types.stores==7&&marvel_product_original_types_lookup(&a->types,MARVEL_TYPE_PLAYER_INFO,&t)&&t;}
+ static bool source_character_getter(void*u){NativeApp*a=u;return root(a)&&((source_step(a,MARVEL_GLOBAL_CONTEXT_MANAGER_INIT)&&a->player_saves.initializing&&a->player_saves.constructing<4&&a->data.players_constructed)||(source_step(a,MARVEL_GLOBAL_ACHIEVEMENTS_INIT)&&a->achievements.added&&a->achievements.count==35&&a->achievements.initialized==28&&a->achievements.rows[28].kind==MARVEL_ACH_CAST&&!a->achievements.rows[28].initialized)||marvel_product_boot_occurrence_character_getter(&a->occurrence));}
+ static bool source_player_getter(void*u){NativeApp*a=u;return root(a)&&(marvel_product_native_overlay_boot_owns_player_getter(&a->overlay_root)||marvel_product_boot_occurrence_player_getter(&a->occurrence)||marvel_product_paris_runtime_owns_player_getter(&a->paris_runtime)); }
+-static bool source_gameinfo_getter(void*u){NativeApp*a=u;return root(a)&&(source_step(a,MARVEL_GLOBAL_GAMEINFO_INIT)||marvel_product_boot_occurrence_gameinfo_getter(&a->occurrence)||marvel_product_character_worker_service_owns_difficulty_read(&a->preload.assembly.characters));}
++static bool source_gameinfo_getter(void*u){NativeApp*a=u;return root(a)&&(source_step(a,MARVEL_GLOBAL_GAMEINFO_INIT)||marvel_product_boot_occurrence_gameinfo_getter(&a->occurrence)||marvel_product_character_worker_service_owns_difficulty_read(&a->preload.assembly.characters)||marvel_product_native_main_services_owns_reset_gameinfo_getter(&a->main_services));}
+ static bool source_noneditor(void*u,bool*out){NativeApp*a=u;if(!root(a)||!out||!a->platform.no_startup_args)return false;*out=false;return true;}
+ static bool later_gameinfo_write(void*u,unsigned p,unsigned v){(void)u;(void)p;(void)v;return false;}
+ static bool owns_manager(void*u,uint64_t id){NativeApp*a=u;bool l=false,s=false;uint64_t actual=0;return root(a)&&marvel_product_process_context_read(&a->process,&actual,&l,&s)&&id==actual&&l&&s;}
+diff -urN a/experiments/marvel/marvel_product_native_main_services.c b/experiments/marvel/marvel_product_native_main_services.c
+--- a/experiments/marvel/marvel_product_native_main_services.c	2026-12-25 22:08:00.016724776 -0500
++++ b/experiments/marvel/marvel_product_native_main_services.c	2026-12-25 22:08:00.150268433 -0500
+@@ -85,6 +85,17 @@
+   * above; no unsupported executable data in product. */
+  *out="1.0.0.12208";return true;
+ }
++bool marvel_product_native_main_services_owns_reset_gameinfo_getter(const MarvelProductNativeMainServices*n){
++ /* Check actual loader thread/transaction FIRST, before reading the
++  * loader-owned in-flight Main.Reset flag. This cannot authorize a
++  * foreign worker or an unregistered/default Main. */
++ if(!worker(n)||!current(n,n->main->context)||!n->state.save_state_read_live||
++    n->state.boot!=n->main||n->main->main.ops!=&n->state.ops||
++    !n->main->menu.initialized||n->main->menu.reset_visits!=1||
++    !n->main->main.initialized||n->main->main.reset||n->main->entered)return false;
++ const MarvelProductSourceSingletons*s=n->overlays->globals->source_singletons;
++ return s&&s->globals==n->overlays->globals&&marvel_product_source_game_info_owns(s,s->game_info);
++}
+ static bool fsm(void*u,MarvelProductMainBootOwner*m,float dt){
+  MarvelProductNativeMainServices*n=u;if(m!=n->main||!current(n,m->context)||!fixed(n,dt)||m->menu.state!=1||m->flow->main_state!=MARVEL_MAIN_TITLE)return false;
+  /* Original FSM.CanChangeBetweenTicks CLR false -> PreTick sets HasChanged false. */
+diff -urN a/experiments/marvel/marvel_product_native_main_services.h b/experiments/marvel/marvel_product_native_main_services.h
+--- a/experiments/marvel/marvel_product_native_main_services.h	2026-12-25 22:08:00.032030319 -0500
++++ b/experiments/marvel/marvel_product_native_main_services.h	2026-12-25 22:08:00.150167481 -0500
+@@ -38,6 +38,7 @@
+  bool prepared,failed,subtitles_read;
+ } MarvelProductNativeMainServices;
+ bool marvel_product_native_main_services_prepare(MarvelProductNativeMainServices*,MarvelProductNativeOverlayBoot*,MarvelProductNativeBootRouter*,MarvelProductMainBootOwner*,MarvelOriginalProductAudioAppRoot*,MarvelProductSourceReflectionCache*,MarvelFrontendFlow*);
++bool marvel_product_native_main_services_owns_reset_gameinfo_getter(const MarvelProductNativeMainServices*);
+ bool marvel_product_native_main_services_title_press(void*,uint64_t,uint64_t,MarvelFrontendTitlePress*);
+ bool marvel_product_native_main_services_music(void*,const char*);
+ bool marvel_product_native_main_services_sound(void*,const char*);
+diff -urN a/experiments/marvel/marvel_product_native_main_state.c b/experiments/marvel/marvel_product_native_main_state.c
+--- a/experiments/marvel/marvel_product_native_main_state.c	2026-12-25 22:08:00.001012947 -0500
++++ b/experiments/marvel/marvel_product_native_main_state.c	2026-12-25 22:08:00.150063123 -0500
+@@ -18,7 +18,18 @@
+  m->button.font=font;m->button.text=text;m->button.outline=outline;m->button.gradient=gradient;m->button.shadow=0xff000000u;m->button.shadow_offset[0]=x;m->button.shadow_offset[1]=y;m->button.text_case=c;return true;
+ }
+ static bool reset(void*u,uint64_t id,MarvelNativeMenuTree*t){MarvelProductNativeMainState*n=u;return marvel_product_native_overlay_boot_main_reset(n->overlays,id,t);}
+-static bool saved(void*u,unsigned*out){MarvelProductNativeMainState*n=u;return marvel_product_source_game_info_main_save_state(n->overlays->globals->source_singletons,out);}
++static bool saved(void*u,unsigned*out){
++ MarvelProductNativeMainState*n=u;
++ if(!n||!out||!n->boot||!initialized(u,n->boot->context,&n->boot->tree)||n->save_state_read_live||
++    n->boot->menu.reset_visits!=1||n->boot->entered||!n->boot->main.initialized||n->boot->main.reset||
++    n->boot->main.ops!=&n->ops)return false;
++ /* Original Game.exe MainMenu.Reset #1841 IL55 GetSingleton, IL5a
++  * get_MainMenuSaveState AFTER base Reset, options hide and version write.
++  * The real source singleton getter is authorized only during this call. */
++ n->save_state_read_live=true;
++ bool ok=marvel_product_source_game_info_main_save_state(n->overlays->globals->source_singletons,out);
++ n->save_state_read_live=false;return ok;
++}
+ static bool version(void*u,const char**out){MarvelProductNativeMainState*n=u;return n->source->read_actual_version(n->source->ctx,out);}
+ static bool text(void*u,uint64_t id,const char*s){MarvelProductNativeMainState*n=u;MarvelNativeMenuControl*q=marvel_native_menu_control(&n->boot->tree,id);return q&&marvel_cooked_string_equals(q->source->base.name,"VersionNumber")&&marvel_product_menu_controls_set_text(&n->overlays->registered_main.controls,q,s);}
+ static bool color(MarvelNativeMenuControl*q,const char*k,uint32_t*out){const MarvelFrontendField*f=marvel_cooked_frontend_field(q->typed,q->ordinal,k);if(!f||(f->kind!=MARVEL_FRONTEND_RGBA&&f->kind!=MARVEL_FRONTEND_OPTIONAL_COLOR))return false;*out=(uint32_t)f->value.color.rgba[0]|(uint32_t)f->value.color.rgba[1]<<8|(uint32_t)f->value.color.rgba[2]<<16|(uint32_t)f->value.color.rgba[3]<<24;return true;}
+diff -urN a/experiments/marvel/marvel_product_native_main_state.h b/experiments/marvel/marvel_product_native_main_state.h
+--- a/experiments/marvel/marvel_product_native_main_state.h	2026-12-25 22:08:00.009267768 -0500
++++ b/experiments/marvel/marvel_product_native_main_state.h	2026-12-25 22:08:00.149833647 -0500
+@@ -17,7 +17,7 @@
+  MarvelProductMainBootOwner *boot;
+  MarvelProductMainMenuInitOps ops;
+  MarvelProductMainMenuStyle style;
+- bool prepared,style_set;
++ bool prepared,style_set,save_state_read_live;
+ } MarvelProductNativeMainState;
+ bool marvel_product_native_main_state_prepare(MarvelProductNativeMainState*,const MarvelProductNativeMainSourceOps*,MarvelProductNativeOverlayBoot*,MarvelProductMainBootOwner*);
+ #endif
