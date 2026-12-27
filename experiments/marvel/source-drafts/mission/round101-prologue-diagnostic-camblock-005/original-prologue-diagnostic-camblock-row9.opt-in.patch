@@ -1,0 +1,190 @@
+--- a/experiments/marvel/marvel_prologue_diagnostic_reader.c
++++ b/experiments/marvel/marvel_prologue_diagnostic_reader.c
+@@ -127,7 +127,7 @@
+  * original GameObjectData list Add. All earlier rows remain retained. */
+ static bool diagnostic_native_prefix_count(const MarvelPrologueDiagnosticReader*r){
+  if(!r||!r->scene||!r->scene->scene)return false;
+- const size_t limit=r->camblock_003_enabled?9:(r->camblock_002_enabled?8:(r->camblock_001_enabled?7:(r->block_root?6:(r->spawnpoint_enabled?5:4))));
++ const size_t limit=r->camblock_005_enabled?10:(r->camblock_003_enabled?9:(r->camblock_002_enabled?8:(r->camblock_001_enabled?7:(r->block_root?6:(r->spawnpoint_enabled?5:4)))));
+  if(r->layer.emitted>limit)return false;
+  const Scene*s=r->scene->scene;size_t n=(size_t)s->objectCount;
+  return s->objectCount>=0&&s->levelCount==s->objectCount&&n<=limit&&
+@@ -440,11 +440,11 @@
+ static const MarvelPrologueDiagnosticBlockProfile*block_profile(const MarvelPrologueDiagnosticReader*r,const MarvelProloguePhysicalCamBlock*b){
+  if(!r||!r->block_root||!b)return NULL;
+  const MarvelPrologueDiagnosticBlockProfile*p=marvel_prologue_diagnostic_camblock_profile(r->catalog,b->typed);
+- return p&&(p->ordinal==5||(p->ordinal==6&&r->camblock_001_enabled)||(p->ordinal==7&&r->camblock_002_enabled)||(p->ordinal==8&&r->camblock_003_enabled))?p:NULL;
++ return p&&(p->ordinal==5||(p->ordinal==6&&r->camblock_001_enabled)||(p->ordinal==7&&r->camblock_002_enabled)||(p->ordinal==8&&r->camblock_003_enabled)||(p->ordinal==9&&r->camblock_005_enabled))?p:NULL;
+ }
+ static const MarvelDiagnosticBlockSource*block_sidecar(const MarvelPrologueDiagnosticReader*r,const MarvelProloguePhysicalCamBlock*b){
+  const MarvelPrologueDiagnosticBlockProfile*p=block_profile(r,b);
+- return !p?NULL:(p->ordinal==5?&r->block:p->ordinal==6?&r->block_001:p->ordinal==7?&r->block_002:&r->block_003);
++ return !p?NULL:(p->ordinal==5?&r->block:p->ordinal==6?&r->block_001:p->ordinal==7?&r->block_002:p->ordinal==8?&r->block_003:&r->block_005);
+ }
+ static bool block_complete(const MarvelPrologueDiagnosticReader*r,const MarvelProloguePhysicalCamBlock*b);
+ static bool block_retained(const MarvelPrologueDiagnosticReader*r,const MarvelProloguePhysicalCamBlock*b){
+@@ -458,7 +458,7 @@
+  /* Independent predecessor must still be complete and physically
+     appended. No assumed row count, shared source identity or registry. */
+  if(p->ordinal>5){
+-  const MarvelDiagnosticBlockSource*prior=p->ordinal==6?&r->block:p->ordinal==7?&r->block_001:&r->block_002;
++  const MarvelDiagnosticBlockSource*prior=p->ordinal==6?&r->block:p->ordinal==7?&r->block_001:p->ordinal==8?&r->block_002:&r->block_003;
+   if(r->block_count<p->ordinal-5||!prior->block||!prior->block->appended||
+      !block_complete(r,prior->block)||prior->data==s->data||prior->block==b||prior->data->member==s->data->member)return false;
+  }
+@@ -488,10 +488,12 @@
+   if(r->paths[i].components[j]==s->components[k]||r->paths[i].component_ptr[j]==p)return false;
+  if(s!=&r->block)for(unsigned j=1;j<=MDB_WAVE8_GROUP_READ;++j)
+   if(r->block.components[j]==s->components[k]||r->block.component_ptr[j]==p)return false;
+- if(s==&r->block_002||s==&r->block_003)for(unsigned j=1;j<=MDB_WAVE8_GROUP_READ;++j)
++ if(s==&r->block_002||s==&r->block_003||s==&r->block_005)for(unsigned j=1;j<=MDB_WAVE8_GROUP_READ;++j)
+   if(r->block_001.components[j]==s->components[k]||r->block_001.component_ptr[j]==p)return false;
+- if(s==&r->block_003)for(unsigned j=1;j<=MDB_WAVE8_GROUP_READ;++j)
++ if(s==&r->block_003||s==&r->block_005)for(unsigned j=1;j<=MDB_WAVE8_GROUP_READ;++j)
+   if(r->block_002.components[j]==s->components[k]||r->block_002.component_ptr[j]==p)return false;
++ if(s==&r->block_005)for(unsigned j=1;j<=MDB_WAVE8_GROUP_READ;++j)
++  if(r->block_003.components[j]==s->components[k]||r->block_003.component_ptr[j]==p)return false;
+  s->component_ptr[k]=p;*out=s->components[k];return true;
+ }
+ static bool block_ctor_part(void*u,MarvelProloguePhysicalCamBlock*b,MarvelPrologueBlockCtorPart k,const void*p){
+@@ -708,8 +710,8 @@
+     append; no assumption from native count or source registry.
+     Retained per-object incarnation validated as the existing pair,
+     not assumed globally unique across distinct actual objects. */
+- MarvelPrologueLayerItem i={0};if(ordinal!=6&&ordinal!=7&&ordinal!=8)return false;
+- const MarvelDiagnosticBlockSource*s=ordinal==6?&r->block:ordinal==7?&r->block_001:&r->block_002;
++ MarvelPrologueLayerItem i={0};if(ordinal!=6&&ordinal!=7&&ordinal!=8&&ordinal!=9)return false;
++ const MarvelDiagnosticBlockSource*s=ordinal==6?&r->block:ordinal==7?&r->block_001:ordinal==8?&r->block_002:&r->block_003;
+  return r->block_count==ordinal-5&&s->block&&s->block->appended&&block_complete(r,s->block)&&
+     marvel_prologue_scene_read_item(r->scene,&r->layer,ordinal-1,&i)&&i.data==s->data&&
+     i.body==&s->block->native.obj&&i.typed==s->block->typed&&i.member==s->data->member&&i.incarnation==s->data->incarnation&&
+@@ -749,10 +751,10 @@
+    ++r->path_count;return true;
+   }
+   const MarvelPrologueDiagnosticBlockProfile*bp=marvel_prologue_diagnostic_camblock_profile(r->catalog,a);
+-  if(r->block_root&&bp&&(bp->ordinal==5||(bp->ordinal==6&&r->camblock_001_enabled)||(bp->ordinal==7&&r->camblock_002_enabled)||(bp->ordinal==8&&r->camblock_003_enabled))&&l->emitted==bp->ordinal&&
++  if(r->block_root&&bp&&(bp->ordinal==5||(bp->ordinal==6&&r->camblock_001_enabled)||(bp->ordinal==7&&r->camblock_002_enabled)||(bp->ordinal==8&&r->camblock_003_enabled)||(bp->ordinal==9&&r->camblock_005_enabled))&&l->emitted==bp->ordinal&&
+      r->wrappers[bp->ordinal]==data&&r->block_count==bp->ordinal-5&&r->path_count==2&&r->paths[1].path&&r->paths[1].path->appended&&
+      path_retained(r,r->paths[1].path,NULL)&&path_complete(r->paths+1,r->paths[1].path,1)){
+-   MarvelDiagnosticBlockSource*s=bp->ordinal==5?&r->block:bp->ordinal==6?&r->block_001:bp->ordinal==7?&r->block_002:&r->block_003;
++   MarvelDiagnosticBlockSource*s=bp->ordinal==5?&r->block:bp->ordinal==6?&r->block_001:bp->ordinal==7?&r->block_002:bp->ordinal==8?&r->block_003:&r->block_005;
+    if(s->data||(bp->ordinal>5&&!block_prior_committed(r,bp->ordinal)))return false;
+    s->data=r->wrappers[bp->ordinal];
+    if(!marvel_product_prologue_camblock_construct(&s->block,l,s->data,&r->block_ops,out))return false;
+@@ -784,7 +786,7 @@
+ static MarvelDiagnosticBlockSource*block_item(MarvelPrologueDiagnosticReader*r,const MarvelPrologueLayerItem*i){
+  if(!live(r)||!i)return NULL;
+  MarvelDiagnosticBlockSource*s=i->typed==r->catalog->objects+5?&r->block:
+-    (i->typed==r->catalog->objects+6?&r->block_001:i->typed==r->catalog->objects+7?&r->block_002:i->typed==r->catalog->objects+8?&r->block_003:NULL);
++    (i->typed==r->catalog->objects+6?&r->block_001:i->typed==r->catalog->objects+7?&r->block_002:i->typed==r->catalog->objects+8?&r->block_003:i->typed==r->catalog->objects+9?&r->block_005:NULL);
+  return s&&s->block&&block_complete(r,s->block)&&marvel_product_prologue_camblock_owns(s->block,i)?s:NULL;
+ }
+ static bool owns_class(void*u,const MarvelProductPrologueLayer*l,const MarvelPrologueLayerItem*i){MarvelPrologueDiagnosticReader*r=u;return l==&r->layer&&(item_entry(r,i)||camera_item(r,i)||path_item(r,i)||block_item(r,i));}
+@@ -814,7 +816,7 @@
+  return ok&&marvel_prologue_scene_append_data(r->scene,l,i);
+ }
+ static bool no_tail(void*u,MarvelProductPrologueLayer*l){
+- /* This owner cannot reach source tail with current nine rows; no
++ /* This owner cannot reach source tail with current ten rows; no
+     fake exact EOF, no PlayfieldPath load, no scene cache publication. */
+  (void)l;return fail(u);
+ }
+@@ -878,6 +880,11 @@
+     !marvel_prologue_diagnostic_camblock_row8(r->catalog,r->catalog->objects+8))return false;
+  r->camblock_003_enabled=true;return true;
+ }
++bool marvel_prologue_diagnostic_reader_enable_camblock_005(MarvelPrologueDiagnosticReader*r){
++ if(!live(r)||r->entered||r->camblock_005_enabled||!r->camblock_003_enabled||!r->block_root||
++    !marvel_prologue_diagnostic_camblock_row9(r->catalog,r->catalog->objects+9))return false;
++ r->camblock_005_enabled=true;return true;
++}
+ bool marvel_prologue_diagnostic_reader_emit(MarvelPrologueDiagnosticReader*r){
+  if(!live(r)||r->entered)return false;r->entered=true;
+  /* Return false on first missing concrete source class; no full read. */
+@@ -921,7 +928,7 @@
+ static const MarvelDiagnosticBlockSource*block_ref(const MarvelPrologueDiagnosticReader*r,const MarvelPrologueSceneObjectRef*x){
+  if(!r||!x)return NULL;
+  const MarvelDiagnosticBlockSource*s=x->object==r->block.block?&r->block:
+-    (x->object==r->block_001.block?&r->block_001:x->object==r->block_002.block?&r->block_002:x->object==r->block_003.block?&r->block_003:NULL);
++    (x->object==r->block_001.block?&r->block_001:x->object==r->block_002.block?&r->block_002:x->object==r->block_003.block?&r->block_003:x->object==r->block_005.block?&r->block_005:NULL);
+  if(!s||!s->block||!block_complete(r,s->block)||x->native!=&s->block->native.obj||x->incarnation!=s->data->incarnation)return NULL;
+  return s;
+ }
+--- a/experiments/marvel/marvel_prologue_diagnostic_reader.h
++++ b/experiments/marvel/marvel_prologue_diagnostic_reader.h
+@@ -193,13 +193,13 @@
+  MarvelDiagnosticPathSource paths[2];
+  const MarvelDiagnosticBlockRootOps*block_root;
+  MarvelPrologueCamBlockOps block_ops;
+- MarvelDiagnosticBlockSource block,block_001,block_002,block_003;
++ MarvelDiagnosticBlockSource block,block_001,block_002,block_003,block_005;
+  unsigned block_count;
+  MarvelProloguePhysicalData*wrappers[67];
+  MarvelDiagnosticTextureSource textures[2];
+  unsigned wrapper_count,texture_count,camera_count,path_count;
+  size_t blocked_ordinal;MarvelCookedStageType blocked_type;MarvelDiagnosticReaderFault failure;
+- bool prepared,entered,failed,spawnpoint_enabled,camblock_001_enabled,camblock_002_enabled,camblock_003_enabled;
++ bool prepared,entered,failed,spawnpoint_enabled,camblock_001_enabled,camblock_002_enabled,camblock_003_enabled,camblock_005_enabled;
+ };
+ /* Genuine R57 scope3, R80 prefix already consumed. Rows0/1 are actual
+    TextureGameObjects. Optional distinct R82 camera root binds exact row2
+@@ -207,7 +207,7 @@
+    root exact row3 after row2, optional row4 and row5 only after
+    explicit source-specific binding. R98 separately enables row6;
+    R99 separately enables row7; R100 separately enables row8.
+-   Row9 remains blocked.
++   R101 separately enables row9 (authored _005); row10 remains blocked.
+    Never return full Scene.Read/cache publication from this partial scope. */
+ bool marvel_prologue_diagnostic_reader_prepare(MarvelPrologueDiagnosticReader*,const MarvelPrologueDiagnosticReaderOps*,MarvelPrologueSceneOwner*,const MarvelPrologueSceneContentLoad*,const MarvelStage01TypedCatalog*,const MarvelCookedSceneData*,MarvelSourceNewGuidOwner*);
+ bool marvel_prologue_diagnostic_reader_bind_camera(MarvelPrologueDiagnosticReader*,const MarvelDiagnosticCameraRootOps*);
+@@ -219,6 +219,7 @@
+ bool marvel_prologue_diagnostic_reader_enable_camblock_001(MarvelPrologueDiagnosticReader*);
+ bool marvel_prologue_diagnostic_reader_enable_camblock_002(MarvelPrologueDiagnosticReader*);
+ bool marvel_prologue_diagnostic_reader_enable_camblock_003(MarvelPrologueDiagnosticReader*);
++bool marvel_prologue_diagnostic_reader_enable_camblock_005(MarvelPrologueDiagnosticReader*);
+ bool marvel_prologue_diagnostic_reader_source_ref(const MarvelPrologueDiagnosticReader*,const MarvelPrologueLayerItem*,MarvelPrologueSceneObjectRef*);
+ bool marvel_prologue_diagnostic_reader_owns_ref(const MarvelPrologueDiagnosticReader*,const MarvelPrologueSceneObjectRef*);
+ bool marvel_prologue_diagnostic_reader_source_id(const MarvelPrologueDiagnosticReader*,const MarvelPrologueSceneObjectRef*,MarvelCookedGuid*);
+--- a/experiments/marvel/marvel_prologue_diagnostic_camblock_source.h
++++ b/experiments/marvel/marvel_prologue_diagnostic_camblock_source.h
+@@ -3,7 +3,7 @@
+ #include "cooked_stage01_catalog.h"
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ #include <string.h>
+-/* Four separately qualified actual authored rows, not a generic class
++/* Five separately qualified actual authored rows, not a generic class
+    fallback. Original #1187 and nested #1223/#1895, no Init/Group lookup. */
+ typedef struct MarvelPrologueDiagnosticBlockProfile {
+  size_t ordinal,wave_count,property_count;
+@@ -24,16 +24,19 @@
+   {8,9,3,"CameraBlockTrigger_003","Position,Name,InstanceProperties",1272.f,false,0,
+    {1.f,.4f,.4f,.4f,.4f,.4f,.4f,0.f,2.5f},{"#CameraBlockTrigger_003_Wave_7","#CameraBlockTrigger_003_Wave_0",
+     "#CameraBlockTrigger_003_Wave_1","#CameraBlockTrigger_003_Wave_2","#CameraBlockTrigger_003_Wave_3",
+-    "#CameraBlockTrigger_003_Wave_4","#CameraBlockTrigger_003_Wave_5","#CameraBlockTrigger_003_Wave_6","#CameraBlockTrigger_003_Wave_9"}}
++    "#CameraBlockTrigger_003_Wave_4","#CameraBlockTrigger_003_Wave_5","#CameraBlockTrigger_003_Wave_6","#CameraBlockTrigger_003_Wave_9"}},
++  {9,3,3,"CameraBlockTrigger_005","Position,Name,InstanceProperties",1928.f,false,0,
++   {1.5f,3.f,0.f},{"#CameraBlockTrigger_005_Wave_1","#CameraBlockTrigger_005_Wave_0","#CameraBlockTrigger_005_Wave_2"}}
+  };
+- if(!c||!c->objects||c->object_count!=67||(a!=c->objects+5&&a!=c->objects+6&&a!=c->objects+7&&a!=c->objects+8)||a->is_texture||a->type!=MARVEL_COOKED_STAGE_CAMERA_BLOCK)return NULL;
++ if(!c||!c->objects||c->object_count!=67||(a!=c->objects+5&&a!=c->objects+6&&a!=c->objects+7&&a!=c->objects+8&&a!=c->objects+9)||a->is_texture||a->type!=MARVEL_COOKED_STAGE_CAMERA_BLOCK)return NULL;
+  /* Actual authored Guid bytes from the original typed source;
+     qualification only, never a native allocation or incarnation ID. */
+- static const uint8_t authored_guid[4][16]={
++ static const uint8_t authored_guid[5][16]={
+   {0xe5,0x97,0x69,0xf3,0x3f,0x5e,0x4d,0x69,0xb5,0x33,0x77,0xbb,0xa8,0xe1,0x8e,0x75},
+   {0xa3,0xf3,0x3c,0x09,0x3b,0xf2,0x4d,0x6b,0xbd,0x3d,0x26,0xd8,0x0f,0x3f,0xd6,0xa7},
+   {0xda,0x1c,0x33,0x73,0x22,0x6e,0x4c,0x33,0x85,0x92,0x41,0xc6,0xe4,0x6d,0xca,0x04},
+   {0x62,0x49,0xdc,0xe1,0xc9,0x2c,0x43,0x79,0x9f,0xd3,0x8a,0x2c,0xe5,0x01,0x9c,0x7a},
++  {0x47,0x77,0x48,0xd5,0x5f,0xda,0x4d,0xa8,0x82,0x86,0xb8,0x4b,0x3b,0x59,0x01,0x8d},
+  };
+  const size_t index=(size_t)(a-c->objects-5);
+  const MarvelPrologueDiagnosticBlockProfile*p=profiles+index;
+@@ -77,5 +80,8 @@
+ static inline bool marvel_prologue_diagnostic_camblock_row8(const MarvelStage01TypedCatalog*c,const MarvelStage01TypedActor*a){
+  const MarvelPrologueDiagnosticBlockProfile*p=marvel_prologue_diagnostic_camblock_profile(c,a);return p&&p->ordinal==8;
+ }
++static inline bool marvel_prologue_diagnostic_camblock_row9(const MarvelStage01TypedCatalog*c,const MarvelStage01TypedActor*a){
++ const MarvelPrologueDiagnosticBlockProfile*p=marvel_prologue_diagnostic_camblock_profile(c,a);return p&&p->ordinal==9;
++}
+ #endif
+ #endif
