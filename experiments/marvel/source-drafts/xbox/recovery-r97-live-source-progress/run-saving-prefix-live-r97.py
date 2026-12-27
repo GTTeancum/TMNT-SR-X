@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Sole genuine source-prefix Xemu execution, no input or framebuffer capture."""
+import argparse, hashlib, json, os, re, select, shutil, struct, subprocess, time
+from pathlib import Path
+def sha(path):
+ h=hashlib.sha256()
+ with Path(path).open('rb') as f:
+  while b:=f.read(1024*1024):h.update(b)
+ return h.hexdigest()
+def verify(path,expected):
+ p=Path(path).resolve()
+ if sha(p)!=expected.lower():raise ValueError('input SHA mismatch: '+p.name)
+ return p
+class Qmp:
+ def __init__(self,p,log):self.p=p;self.log=log;self.id=0;self.buf=b''
+ def recv(self,deadline):
+  while b'\n' not in self.buf:
+   wait=deadline-time.monotonic()
+   if wait<=0 or not select.select([self.p.stdout],[],[],wait)[0]:raise TimeoutError('QMP timeout')
+   raw=os.read(self.p.stdout.fileno(),65536)
+   if not raw:raise RuntimeError('QMP closed')
+   self.buf+=raw
+  line,self.buf=self.buf.split(b'\n',1);self.log.write(line+b'\n');self.log.flush();return json.loads(line)
+ def ask(self,execute,args=None,seconds=10):
+  self.id+=1;n=self.id;self.p.stdin.write((json.dumps(dict(execute=execute,arguments=args or {},id=n))+'\n').encode());self.p.stdin.flush()
+  end=time.monotonic()+seconds
+  while True:
+   r=self.recv(end)
+   if r.get('id')!=n:continue
+   if 'error' in r:raise RuntimeError(str(r['error']))
+   return r.get('return')
+ def hmp(self,c):return self.ask('human-monitor-command',{'command-line':c},30)
+ def words(self,address,n):
+  text=self.hmp(f'x /{n}wx 0x{address:x}')
+  v=[int(x,16) for x in re.findall(r'0x([0-9a-fA-F]{8})',text)]
+  if len(v)!=n:raise ValueError('incomplete virtual source receipt')
+  return v
+def address(path):
+ result=[]
+ for line in Path(path).read_text(errors='replace').splitlines():
+  m=re.match(r'^\s*[0-9a-fA-F]+:[0-9a-fA-F]+\s+(\S+)\s+([0-9a-fA-F]+)\s+',line)
+  if m and m[1]=='_marvel_smoke_record':result.append(int(m[2],16))
+ if len(result)!=1:raise ValueError('nonunique native actual record symbol')
+ return result[0]
+def strict(r):
+ w=r[608:668]
+ return (len(r)==752 and r[:3]==[0x4d415256,0x50415353,0x53565031] and r[3]==15 and
+  w[0]==100 and w[1]>0 and w[2]>0 and w[1]!=w[2] and w[3:11]==[1,9,1,1,1,0,28,1] and
+  all(w[i]>0 for i in (11,12,13,14,23,24,34,35,36,51,52)) and w[11]!=w[12] and w[35]!=w[36] and
+  w[15:23]==[10,276,277,268,268,276,9,3] and w[25:34]==[28,0,32768,1377,713,25789,1,1,1] and
+  w[37:44]==[1,1,2979,399,5,260,26] and w[44:51]==[0]*7 and w[53:58]==[1,1,1,1,1] and
+  r[668:673]==[1,1,4,10,6] and r[673]==0 and r[676:680]==[1,3,0,0] and r[680]==r[684]==r[685]==r[687]==r[688]==r[690]==r[691]==r[692]==r[695]==1 and r[686]==399 and r[693]==0 and r[689]==r[694]>0 and r[696:699]==[1,14,1] and r[699]>0 and r[700]>r[699] and r[701:704]==[0x02000c19,0x02000081,3] and r[704]==r[689] and r[705:710]==[0,0,0,0,0] and r[710]==1 and r[712:715]==[10,1,0])
+def main():
+ a=argparse.ArgumentParser()
+ for k in ('bootrom','bios','eeprom','hdd','iso','map'):
+  a.add_argument('--'+k,required=True);a.add_argument('--'+k+'-sha256',required=True)
+ a.add_argument('--xemu',required=True);a.add_argument('--run-dir',required=True);a.add_argument('--timeout',type=int,default=1800);p=a.parse_args()
+ inputs={k:verify(getattr(p,k),getattr(p,k+'_sha256')) for k in ('bootrom','bios','eeprom','hdd','iso','map')}
+ if inputs['bootrom'].stat().st_size!=512 or inputs['eeprom'].stat().st_size!=256 or inputs['bios'].stat().st_size!=1048576:raise ValueError('authorized firmware size')
+ addr=address(inputs['map']);run=Path(p.run_dir).resolve();run.mkdir(mode=0o700,parents=True,exist_ok=False)
+ disk=run/'disk.qcow2';ee=run/'eeprom.bin';shutil.copyfile(inputs['hdd'],disk);shutil.copyfile(inputs['eeprom'],ee)
+ if sha(disk)!=p.hdd_sha256 or sha(ee)!=p.eeprom_sha256:raise ValueError('mutable working clone differs')
+ config=run/'xemu.toml';config.write_text('[general]\nshow_welcome = false\n[general.updates]\ncheck = false\n[sys]\nmem_limit = "64"\n[sys.files]\n'+''.join(k+' = '+json.dumps(str(v))+'\n' for k,v in (
+ ('bootrom_path',inputs['bootrom']),('flashrom_path',inputs['bios']),('hdd_path',disk),('dvd_path',inputs['iso']),('eeprom_path',ee))))
+ env=dict(os.environ,SDL_VIDEODRIVER='offscreen',LIBGL_ALWAYS_SOFTWARE='1',SDL_AUDIODRIVER='dummy')
+ for k,leaf in [('XDG_CONFIG_HOME','config'),('XDG_DATA_HOME','data'),('XDG_CACHE_HOME','cache')]:
+  path=run/leaf;path.mkdir();env[k]=str(path)
+ outcome='TIMEOUT';last=None;start=time.monotonic()
+ with (run/'xemu.log').open('wb') as stderr,(run/'qmp-stdio.log').open('wb') as log:
+  process=subprocess.Popen([str(Path(p.xemu).resolve()),'-config_path',str(config),'-qmp','stdio'],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=stderr)
+  q=Qmp(process,log)
+  try:
+   if 'QMP' not in q.recv(time.monotonic()+30):raise RuntimeError('QMP handshake missing')
+   q.ask('qmp_capabilities');blocks=q.ask('query-block');(run/'query-block.json').write_text(json.dumps(blocks,indent=2))
+   while time.monotonic()-start<p.timeout:
+    try:r=q.words(addr,752)
+    except (ValueError,RuntimeError,TimeoutError):r=None
+    if r and r[0]==0x4d415256 and r[2]==0x53565031:
+     if r!=last:
+      last=r;(run/'live.json').write_text(json.dumps(dict(elapsed_ms=int((time.monotonic()-start)*1000),phase=r[3],status=r[1],prefix=r[608:668],final=r[668:680],record=r),indent=2))
+      print('SVP1 actual',hex(r[1]),'phase',r[3],'prefix',r[608],'cache phase',r[671],'live source',r[716:752],flush=True)
+     if r[1] in (0x50415353,0x4641494c):
+      again=q.words(addr,752)
+      if again!=r:raise RuntimeError('terminal unstable')
+      translation=q.hmp(f'gva2gpa 0x{addr:x}')
+      (run/'record.json').write_text(json.dumps(dict(source='actual guest native virtual record',address=addr,actual_virtual_to_physical=translation,words=r),indent=2))
+      (run/'record.bin').write_bytes(struct.pack('<'+'I'*len(r),*r))
+      outcome='PASS_ACTUAL_SAVING_PREFIX' if strict(r) else 'FAIL_ACTUAL_SOURCE_GATE'
+      print(outcome,'phase',r[3],'receipt_sha256',sha(run/'record.bin'),flush=True);break
+    time.sleep(.8)
+   if outcome=='TIMEOUT':
+    (run/'last-monitor.txt').write_text(q.hmp('info registers')+'\n'+q.hmp('info status')+'\n'+q.hmp(f'gva2gpa 0x{addr:x}'))
+  finally:
+   try:q.ask('quit',seconds=10)
+   except Exception:process.terminate()
+   try:process.wait(timeout=15)
+   except subprocess.TimeoutExpired:process.kill();process.wait()
+ (run/'outcome.json').write_text(json.dumps(dict(outcome=outcome,elapsed_ms=int((time.monotonic()-start)*1000),blank_hdd_preserved=sha(inputs['hdd'])==p.hdd_sha256,authorized_eeprom_preserved=sha(inputs['eeprom'])==p.eeprom_sha256,no_input=True,no_capture=True),indent=2))
+ if sha(inputs['hdd'])!=p.hdd_sha256 or sha(inputs['eeprom'])!=p.eeprom_sha256:raise RuntimeError('immutable input changed')
+ return 0 if outcome=='PASS_ACTUAL_SAVING_PREFIX' else 1
+if __name__=='__main__':raise SystemExit(main())
