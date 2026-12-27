@@ -1,0 +1,82 @@
+--- a/experiments/marvel/marvel_prologue_diagnostic_reader.c
++++ b/experiments/marvel/marvel_prologue_diagnostic_reader.c
+@@ -710,8 +710,8 @@
+     append; no assumption from native count or source registry.
+     Retained per-object incarnation validated as the existing pair,
+     not assumed globally unique across distinct actual objects. */
+- MarvelPrologueLayerItem i={0};if(ordinal!=6&&ordinal!=7&&ordinal!=8&&ordinal!=9)return false;
+- const MarvelDiagnosticBlockSource*s=ordinal==6?&r->block:ordinal==7?&r->block_001:ordinal==8?&r->block_002:&r->block_003;
++ MarvelPrologueLayerItem i={0};if(ordinal!=6&&ordinal!=7&&ordinal!=8&&ordinal!=9&&ordinal!=10)return false;
++ const MarvelDiagnosticBlockSource*s=ordinal==6?&r->block:ordinal==7?&r->block_001:ordinal==8?&r->block_002:ordinal==9?&r->block_003:&r->block_005;
+  return r->block_count==ordinal-5&&s->block&&s->block->appended&&block_complete(r,s->block)&&
+     marvel_prologue_scene_read_item(r->scene,&r->layer,ordinal-1,&i)&&i.data==s->data&&
+     i.body==&s->block->native.obj&&i.typed==s->block->typed&&i.member==s->data->member&&i.incarnation==s->data->incarnation&&
+@@ -760,6 +760,13 @@
+    if(!marvel_product_prologue_camblock_construct(&s->block,l,s->data,&r->block_ops,out))return false;
+    ++r->block_count;return true;
+   }
++  if(r->rusher_root&&r->camblock_005_enabled&&l->emitted==10&&
++     marvel_prologue_diagnostic_rusher_row(r->catalog,a)&&r->wrappers[10]==data&&!r->rusher_prefix&&block_prior_committed(r,10)){
++   /* Actual source prefix begins only after proven prior source row9.
++      This source owner deliberately cannot publish complete row10. */
++   (void)marvel_prologue_diagnostic_rusher_prefix(&r->rusher_prefix,l,r->wrappers[10],r->rusher_root);
++   r->failure=MDR_RUSHER_PREFIX;r->blocked_ordinal=10;r->blocked_type=a->type;return false;
++  }
+   r->failure=MDR_CLASS_UNAVAILABLE;r->blocked_ordinal=l->emitted;r->blocked_type=a->type;return false;
+  }
+  if(i!=l->emitted||r->wrappers[i]!=data||r->textures[i].data)return false;
+@@ -885,6 +892,12 @@
+     !marvel_prologue_diagnostic_camblock_row9(r->catalog,r->catalog->objects+9))return false;
+  r->camblock_005_enabled=true;return true;
+ }
++bool marvel_prologue_diagnostic_reader_bind_rusher_prefix(MarvelPrologueDiagnosticReader*r,const MarvelDiagnosticRusherOps*o){
++ if(!live(r)||r->entered||r->rusher_root||!r->camblock_005_enabled||!o||
++    !o->owns||!o->retain_native||!o->owns_native||!o->retain_part||!o->owns_part||!o->blocked||
++    !marvel_prologue_diagnostic_rusher_row(r->catalog,r->catalog->objects+10))return false;
++ r->rusher_root=o;return true;
++}
+ bool marvel_prologue_diagnostic_reader_emit(MarvelPrologueDiagnosticReader*r){
+  if(!live(r)||r->entered)return false;r->entered=true;
+  /* Return false on first missing concrete source class; no full read. */
+--- a/experiments/marvel/marvel_prologue_diagnostic_reader.h
++++ b/experiments/marvel/marvel_prologue_diagnostic_reader.h
+@@ -4,10 +4,11 @@
+ #include "marvel_product_prologue_texture.h"
+ #include "marvel_product_prologue_camera.h"
+ #include "marvel_product_prologue_camblock.h"
++#include "marvel_prologue_diagnostic_rusher.h"
+ #include "marvel_source_identity_time.h"
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ typedef struct MarvelPrologueDiagnosticReader MarvelPrologueDiagnosticReader;
+-typedef enum MarvelDiagnosticReaderFault {MDR_NONE,MDR_CLASS_UNAVAILABLE,MDR_TEXTURE_RESOURCE,MDR_SOURCE_OCCURRENCE,MDR_TRIGGER_SOURCE} MarvelDiagnosticReaderFault;
++typedef enum MarvelDiagnosticReaderFault {MDR_NONE,MDR_CLASS_UNAVAILABLE,MDR_TEXTURE_RESOURCE,MDR_SOURCE_OCCURRENCE,MDR_TRIGGER_SOURCE,MDR_RUSHER_PREFIX} MarvelDiagnosticReaderFault;
+ typedef enum MarvelDiagnosticTextureSourceAllocation {
+  MDTS_HITS=1,MDTS_PRIORITY_CTOR,MDTS_OVERRIDE_PRIORITY,MDTS_PROPERTIES_CTOR,MDTS_CHILDREN,MDTS_PROPERTIES_READ,MDTS_PRIORITY_READ
+ } MarvelDiagnosticTextureSourceAllocation;
+@@ -194,6 +195,8 @@
+  const MarvelDiagnosticBlockRootOps*block_root;
+  MarvelPrologueCamBlockOps block_ops;
+  MarvelDiagnosticBlockSource block,block_001,block_002,block_003,block_005;
++ const MarvelDiagnosticRusherOps*rusher_root;
++ MarvelDiagnosticRusher*rusher_prefix;
+  unsigned block_count;
+  MarvelProloguePhysicalData*wrappers[67];
+  MarvelDiagnosticTextureSource textures[2];
+@@ -207,7 +210,8 @@
+    root exact row3 after row2, optional row4 and row5 only after
+    explicit source-specific binding. R98 separately enables row6;
+    R99 separately enables row7; R100 separately enables row8.
+-   R101 separately enables row9 (authored _005); row10 remains blocked.
++   R101 separately enables row9 (authored _005); R102 may reach
++   exact row10 ctor/Read prefix but never admits a complete row10.
+    Never return full Scene.Read/cache publication from this partial scope. */
+ bool marvel_prologue_diagnostic_reader_prepare(MarvelPrologueDiagnosticReader*,const MarvelPrologueDiagnosticReaderOps*,MarvelPrologueSceneOwner*,const MarvelPrologueSceneContentLoad*,const MarvelStage01TypedCatalog*,const MarvelCookedSceneData*,MarvelSourceNewGuidOwner*);
+ bool marvel_prologue_diagnostic_reader_bind_camera(MarvelPrologueDiagnosticReader*,const MarvelDiagnosticCameraRootOps*);
+@@ -220,6 +224,7 @@
+ bool marvel_prologue_diagnostic_reader_enable_camblock_002(MarvelPrologueDiagnosticReader*);
+ bool marvel_prologue_diagnostic_reader_enable_camblock_003(MarvelPrologueDiagnosticReader*);
+ bool marvel_prologue_diagnostic_reader_enable_camblock_005(MarvelPrologueDiagnosticReader*);
++bool marvel_prologue_diagnostic_reader_bind_rusher_prefix(MarvelPrologueDiagnosticReader*,const MarvelDiagnosticRusherOps*);
+ bool marvel_prologue_diagnostic_reader_source_ref(const MarvelPrologueDiagnosticReader*,const MarvelPrologueLayerItem*,MarvelPrologueSceneObjectRef*);
+ bool marvel_prologue_diagnostic_reader_owns_ref(const MarvelPrologueDiagnosticReader*,const MarvelPrologueSceneObjectRef*);
+ bool marvel_prologue_diagnostic_reader_source_id(const MarvelPrologueDiagnosticReader*,const MarvelPrologueSceneObjectRef*,MarvelCookedGuid*);
