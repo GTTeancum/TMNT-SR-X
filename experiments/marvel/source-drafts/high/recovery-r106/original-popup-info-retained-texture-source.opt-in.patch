@@ -1,0 +1,210 @@
+--- a/experiments/marvel/marvel_native_menu_texture_owner.c
++++ b/experiments/marvel/marvel_native_menu_texture_owner.c
+@@ -108,6 +108,19 @@
+  size_t n=0;void*b=dataReadFile(t->native_key,&n);bool ok=b&&n==t->file_bytes&&hash((MarvelCookedBytes){b,n},t->native_sha);free(b);
+  return ok&&*out==t&&marvel_native_menu_texture_owns(o,c,t);
+ }
++bool marvel_native_menu_texture_load_retained_info(MarvelNativeMenuTextureOwner*o,const MarvelControllerOriginalContent*c,MarvelCookedBytes source,uint64_t gen,const MarvelNativeControllerTexture**out){
++ const MarvelCookedBytes key={(const uint8_t*)keys[0],strlen(keys[0])};
++ if(!o||!c||!c->owns||!out||*out||o->loaded_count!=1||!o->entries[3].live||source.size!=146||gen!=o->generation)return false;
++ MarvelNativeControllerTexture*t=(MarvelNativeControllerTexture*)marvel_native_menu_texture_find(o,key);
++ if(!t||t!=o->entries||t->live||t->texture.data||t->source_raw.data||t->width!=24||t->height!=24||t->native_width!=32||
++    t->native_height!=32||t->format!=GPU_RGBA8||t->decoded_bytes!=4096||t->file_bytes!=4117||!hash(source,t->source_sha))return false;
++ if(!load_retained(o,c,t,source,gen,out))return false;
++ /* Actual same physical owner and independent bytes proof after import.
++  * Underlying native lease remains retained; a failed readback cannot
++  * certify a typed FNA/Paris source publication. */
++ size_t n=0;void*b=dataReadFile(t->native_key,&n);bool ok=b&&n==t->file_bytes&&hash((MarvelCookedBytes){b,n},t->native_sha);free(b);
++ return ok&&*out==t&&marvel_native_menu_texture_owns(o,c,t);
++}
+ #endif
+ bool marvel_native_menu_texture_draw_rect(const MarvelNativeMenuTextureOwner*o,const MarvelControllerOriginalContent*c,const MarvelNativeControllerTexture*t,
+  size_t x,size_t y,size_t w,size_t h,MarvelNativeMenuRect d,float depth,uint32_t color){
+--- a/experiments/marvel/marvel_native_menu_texture_owner.h
++++ b/experiments/marvel/marvel_native_menu_texture_owner.h
+@@ -17,6 +17,7 @@
+ /* Actual original Warning #15273 source Texture2D raw already retained
+  * through genuine process file occurrence; exact first MMTX import only. */
+ bool marvel_native_menu_texture_load_retained_warning(MarvelNativeMenuTextureOwner*,const MarvelControllerOriginalContent*,MarvelCookedBytes,uint64_t,const MarvelNativeControllerTexture**);
++bool marvel_native_menu_texture_load_retained_info(MarvelNativeMenuTextureOwner*,const MarvelControllerOriginalContent*,MarvelCookedBytes,uint64_t,const MarvelNativeControllerTexture**);
+ #endif
+ bool marvel_native_menu_texture_owns(const MarvelNativeMenuTextureOwner*,const MarvelControllerOriginalContent*,const MarvelNativeControllerTexture*);
+ bool marvel_native_menu_texture_release_unloaded(MarvelNativeMenuTextureOwner*);
+--- a/experiments/marvel/marvel_product_frontend_content_owner.c
++++ b/experiments/marvel/marvel_product_frontend_content_owner.c
+@@ -466,6 +466,32 @@
+  o->textures.loaded_count==1&&o->raw.loaded==1&&o->raw.visits==1;
+  return drop_lock(scope)&&ok;
+ }
++static const char info_key[]="Menu\\Window\\DarkNinePatch";
++static bool info_raw_scope(MarvelProductMenuTextureContent*o){
++ return o&&o->prepared&&!o->failed&&o->global_lifetime&&o->context.global&&!o->context.context&&live(o->global)&&
++ o->global->shared_lock&&o->global->ops->owns_context(o->global->ops->ctx,&o->context)&&
++ o->owns_reached_global_raw&&o->owns_reached_global_raw(o->source_route_ctx,&o->context,
++ (MarvelCookedBytes){(const uint8_t*)info_key,sizeof info_key-1})&&
++ o->raw.ready&&!o->raw.failed&&o->raw.menu==&o->textures&&o->raw.generation==o->global->generation&&
++ o->textures.prepared&&o->textures.loaded_count==1&&o->textures.entries[3].live;
++}
++bool marvel_product_menu_texture_read_info_raw(MarvelProductMenuTextureContent*o,MarvelCookedBytes*out,uint64_t*gen){
++ if(!o||!out||out->data||out->size||!gen||*gen)return false;
++ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(o->global,&scope))return false;
++ bool ok=info_raw_scope(o)&&o->raw.loaded==1&&o->raw.visits==1&&
++ marvel_frontend_raw_content_read(&o->raw,info_key,out,gen)&&out->size==146&&*gen==o->global->generation&&
++ o->raw.loaded==2&&o->raw.visits==2&&marvel_frontend_raw_content_owns(&o->raw,info_key,*out,*gen);
++ return drop_lock(scope)&&ok;
++}
++bool marvel_product_menu_texture_load_retained_info(MarvelProductMenuTextureContent*o,MarvelCookedBytes raw,uint64_t gen,const MarvelNativeControllerTexture**out){
++ if(!o||!out||*out||!raw.data||raw.size!=146)return false;
++ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(o->global,&scope))return false;
++ bool ok=info_raw_scope(o)&&o->raw.loaded==2&&o->raw.visits==2&&gen==o->global->generation&&
++ marvel_frontend_raw_content_owns(&o->raw,info_key,raw,gen)&&
++ marvel_native_menu_texture_load_retained_info(&o->textures,&o->raw.content,raw,gen,out)&&
++ o->textures.loaded_count==2&&o->raw.loaded==2&&o->raw.visits==2;
++ return drop_lock(scope)&&ok;
++}
+ #endif
+ 
+ bool marvel_product_menu_texture_retire(MarvelProductMenuTextureContent*o,uint64_t frame){
+--- a/experiments/marvel/marvel_product_frontend_content_owner.h
++++ b/experiments/marvel/marvel_product_frontend_content_owner.h
+@@ -170,6 +170,8 @@
+  * same retained compressed occurrence. No second raw source visit. */
+ bool marvel_product_menu_texture_read_warning_raw(MarvelProductMenuTextureContent*,MarvelCookedBytes*,uint64_t*);
+ bool marvel_product_menu_texture_load_retained_warning(MarvelProductMenuTextureContent*,MarvelCookedBytes,uint64_t,const MarvelNativeControllerTexture**);
++bool marvel_product_menu_texture_read_info_raw(MarvelProductMenuTextureContent*,MarvelCookedBytes*,uint64_t*);
++bool marvel_product_menu_texture_load_retained_info(MarvelProductMenuTextureContent*,MarvelCookedBytes,uint64_t,const MarvelNativeControllerTexture**);
+ #endif
+ bool marvel_product_menu_texture_retire(MarvelProductMenuTextureContent*,uint64_t completed_frame);
+ #endif
+--- a/experiments/marvel/marvel_popup_warning_prefix_owner.c
++++ b/experiments/marvel/marvel_popup_warning_prefix_owner.c
+@@ -18,9 +18,9 @@
+ }
+ static bool prefix_row(const MarvelRecursiveMenuReader*r,size_t n){
+  const MarvelRecursiveMenuRow*q=r->rows+n;
+- static const char*names[]={"ColoredBoxControl","Warning","Info"};
+- static const MarvelRecursiveMenuType types[]={MRM_BOX,MRM_NINE,MRM_NINE};
+- return n<3&&q->typed==r->tree->typed->nodes+n&&q->type==types[n]&&q->control==r->tree->node+n&&
++ static const char*names[]={"ColoredBoxControl","Warning","Info","TitleText"};
++ static const MarvelRecursiveMenuType types[]={MRM_BOX,MRM_NINE,MRM_NINE,MRM_DIALOG};
++ return n<4&&q->typed==r->tree->typed->nodes+n&&q->type==types[n]&&q->control==r->tree->node+n&&
+  q->control->ordinal==n&&q->control->id&&q->control->live&&
+  marvel_cooked_string_equals(q->typed->base.name,names[n]);
+ }
+@@ -43,7 +43,7 @@
+ }
+ static bool row_scope(const MarvelPopupWarningPrefixOwner*p,const MarvelRecursiveMenuReader*r,const MarvelRecursiveMenuRow*q,MarvelRecursiveMenuVisit v){
+  return marvel_popup_warning_prefix_owns_recursive(p,r)&&r->running&&r->current==q&&q&&r->visit==v&&
+- q>=r->rows&&q<r->rows+3&&prefix_row(r,q-r->rows)&&prior(r,q-r->rows);
++ q>=r->rows&&q<r->rows+(p->info_enabled?4:3)&&prefix_row(r,q-r->rows)&&prior(r,q-r->rows);
+ }
+ static bool guid_scope(const MarvelPopupWarningPrefixOwner*p){
+  return p->guid_reader&&p->guid_row&&row_scope(p,p->guid_reader,p->guid_row,MRMV_CTOR)&&
+@@ -70,6 +70,11 @@
+  p->guid=(MarvelSourceNewGuidOwner){.source_session=b->globals->generation,.durable_serial=b->globals->serial,.ctx=p,.guid_exists=guid_peer,.next_source_serial=guid_serial};
+  p->prepared=true;return true;
+ }
++bool marvel_popup_warning_prefix_enable_info(MarvelPopupWarningPrefixOwner*p,const MarvelPopupWarningProcessOps*o){
++ if(!p||!p->prepared||p->info_enabled||p->getter_complete||!o||!o->begin||!o->read||!o->register_texture||!o->publish||!o->abort||
++ !marvel_info_nine_source_prepare(&p->info,p->boot,&p->warning))return false;
++ p->info_ops=o;p->info_enabled=true;return true;
++}
+ bool marvel_popup_warning_prefix_getter(MarvelPopupWarningPrefixOwner*p,const MarvelProductNativeOverlayBoot*b,const MarvelOriginalEarlyPopupCtor*q){
+  if(!live(p)||b!=p->boot||p->getter_complete||!q||!marvel_product_native_overlay_boot_owns_popup_getter(b,q,q->manager_identity)||
+  !p->saving->complete||!empty_registry(p)||b->process->saving_cache.phase!=10||b->process->early_menu_phase!=4||
+@@ -97,7 +102,7 @@
+  ++p->unlink_visits;return true;
+ }
+ bool marvel_popup_warning_prefix_write_reader(MarvelPopupWarningPrefixOwner*p,const MarvelRecursiveMenuReader*r,const MarvelRecursiveMenuRow*q,const MarvelOriginalBinaryReader*x){
+- if(!row_scope(p,r,q,MRMV_END_WRITE)||q-r->rows>=2||p->writer_visits!=(unsigned)(q-r->rows)||
++ if(!row_scope(p,r,q,MRMV_END_WRITE)||q-r->rows>=(p->info_enabled?3:2)||p->writer_visits!=(unsigned)(q-r->rows)||
+  !q->read_complete||q->end_read||p->boot->process->paris_object_scope!=q->saved_scope||!x||x!=q->reader||
+  !marvel_original_binary_readers_owns_registered(p->boot->early_source->binary,x)||
+  marvel_original_binary_readers_linked_type(p->boot->early_source->binary,x->linked_type.assembly,x->linked_type.type_def)!=&x->linked_type)return false;
+@@ -112,9 +117,38 @@
+  const MarvelRecursiveMenuRow*w=r->rows+1;const MarvelProductMenuControlRuntimeRow*a=r->controls->row+1;
+  return marvel_warning_nine_source_owns(&p->warning,r,w,w->texture_path,w->source_texture,w->texture_identity,a->nine,a->nine_owner);
+ }
++bool marvel_popup_warning_prefix_owns_titletext_gate(const MarvelPopupWarningPrefixOwner*p){
++ const MarvelRecursiveMenuReader*r=p&&p->boot&&p->boot->early_source?p->boot->early_source->recursive[1]:NULL;
++ const MarvelRecursiveMenuRow*q=r?r->current:NULL;
++ if(!p||!p->info_enabled||!row_scope(p,r,q,MRMV_DIALOG_RESET)||q!=r->rows+3||q->constructed||q->base_read||
++ !q->dialog_inner_initialized||!q->dialog_identity||!q->dialog_font||!q->disposed||q->dialog_reset_phase!=1||
++ !marvel_recursive_menu_owns_dialog_visit(r,q,1)||p->guid_visits!=4||p->unlink_visits!=4||p->writer_visits!=3||
++ p->warning.phase!=4||p->info.phase!=4||p->info.bracket)return false;
++ const MarvelRecursiveMenuRow*w=r->rows+1,*i=r->rows+2;const MarvelProductMenuControlRuntimeRow*a=r->controls->row;
++ return marvel_warning_nine_source_owns(&p->warning,r,w,w->texture_path,w->source_texture,w->texture_identity,a[1].nine,a[1].nine_owner)&&
++ marvel_info_nine_source_owns(&p->info,r,i,i->texture_path,i->source_texture,i->texture_identity,a[2].nine,a[2].nine_owner);
++}
++bool marvel_popup_warning_prefix_block_titletext(MarvelPopupWarningPrefixOwner*p,const MarvelRecursiveMenuReader*r,const MarvelRecursiveMenuRow*q,bool*out){
++ if(out&&p&&r&&q&&r->current==q&&q==r->rows+3&&marvel_popup_warning_prefix_owns_titletext_gate(p))p->blocked_titletext=true;
++ /* Exact first unsupported original #14726 ContextManager.EditorMode
++    getter, not a completed TitleText ctor or a guessed controller. */
++ return false;
++}
++static bool load_info(MarvelPopupWarningPrefixOwner*p,const MarvelRecursiveMenuReader*r,MarvelRecursiveMenuRow*q,MarvelCookedBytes k,const void**object,uint64_t*id,const MarvelNativeControllerTexture**native,MarvelProductMenuTextureContent**owner){
++ if(!object||*object||!id||*id||!native||*native||!owner||*owner||!marvel_info_nine_source_begin(&p->info,r,q,k))return false;
++ const MarvelPopupWarningProcessOps*o=p->info_ops;MarvelSourceObjectCacheItem*i=NULL;
++ MarvelCookedBytes raw={0},decoded={0};uint64_t content=0,typed_id=0;const void*typed=NULL;
++ const MarvelSourceGraphicsResourceLink*link=NULL;
++ bool ok=o->begin(o->ctx,p,r,q,k,&i)&&i&&o->read(o->ctx,p,i,&raw,&decoded,&content)&&
++ marvel_info_nine_source_pending(&p->info,i,raw,decoded,content,&typed,&typed_id)&&
++ o->register_texture(o->ctx,p,i,typed,typed_id,&link)&&marvel_info_nine_source_native(&p->info,link)&&
++ o->publish(o->ctx,p,i,typed,typed_id)&&marvel_info_nine_source_finish(&p->info,object,id,native,owner);
++ if(!ok){o->abort(o->ctx,p);if(p->info.bracket)marvel_info_nine_source_abort(&p->info);p->failed=true;}
++ return ok;
++}
+ bool marvel_popup_warning_prefix_load_nine(MarvelPopupWarningPrefixOwner*p,const MarvelRecursiveMenuReader*r,MarvelRecursiveMenuRow*q,MarvelCookedBytes k,const void**object,uint64_t*id,const MarvelNativeControllerTexture**native,MarvelProductMenuTextureContent**owner){
+  if(!row_scope(p,r,q,MRMV_NINE_TEXTURE))return false;
+- if(q==r->rows+2){p->blocked_info=marvel_popup_warning_prefix_owns_info_gate(p);return false;}
++ if(q==r->rows+2){if(p->info_enabled)return load_info(p,r,q,k,object,id,native,owner);p->blocked_info=marvel_popup_warning_prefix_owns_info_gate(p);return false;}
+  if(q!=r->rows+1||!object||*object||!id||*id||!native||*native||!owner||*owner||
+  !marvel_warning_nine_source_begin(&p->warning,r,q,k))return false;
+  const MarvelPopupWarningProcessOps*o=p->process_ops;MarvelSourceObjectCacheItem*i=NULL;
+@@ -129,6 +163,6 @@
+  return ok;
+ }
+ bool marvel_popup_warning_prefix_owns_nine(const MarvelPopupWarningPrefixOwner*p,const MarvelRecursiveMenuReader*r,const MarvelRecursiveMenuRow*q,MarvelCookedBytes k,const void*o,uint64_t id,const MarvelNativeControllerTexture*n,const MarvelProductMenuTextureContent*c){
+- return row_scope(p,r,q,MRMV_NINE_TEXTURE)&&q==r->rows+1&&marvel_warning_nine_source_owns(&p->warning,r,q,k,o,id,n,c);
++ return row_scope(p,r,q,MRMV_NINE_TEXTURE)&&((q==r->rows+1&&marvel_warning_nine_source_owns(&p->warning,r,q,k,o,id,n,c))||(p->info_enabled&&q==r->rows+2&&marvel_info_nine_source_owns(&p->info,r,q,k,o,id,n,c)));
+ }
+ #endif
+--- a/experiments/marvel/marvel_popup_warning_prefix_owner.h
++++ b/experiments/marvel/marvel_popup_warning_prefix_owner.h
+@@ -1,6 +1,7 @@
+ #ifndef MARVEL_POPUP_WARNING_PREFIX_OWNER_H
+ #define MARVEL_POPUP_WARNING_PREFIX_OWNER_H
+ #include "marvel_warning_nine_source_owner.h"
++#include "marvel_info_nine_source_owner.h"
+ #include "marvel_original_product_message_system.h"
+ #include "marvel_prologue_process_scene_root.h"
+ #if defined(TMNX_MARVEL_MAIN_GAMEMENU_SOURCE) && defined(TMNX_MARVEL_PROLOGUE_PROCESS_SCENE_STATIC)
+@@ -23,12 +24,14 @@
+  MarvelOriginalProductMessageSystem *messages;
+  const MarvelPopupWarningProcessOps *process_ops;
+  MarvelWarningNineSourceOwner warning;
++ MarvelInfoNineSourceOwner info;
++ const MarvelPopupWarningProcessOps *info_ops;
+  MarvelSourceNewGuidOwner guid;
+- MarvelCookedGuid ctor[3];
++ MarvelCookedGuid ctor[4];
+  const MarvelRecursiveMenuReader *guid_reader;
+  const MarvelRecursiveMenuRow *guid_row;
+  unsigned guid_visits,unlink_visits,writer_visits;
+- bool prepared,getter_complete,blocked_info,failed;
++ bool prepared,getter_complete,blocked_info,failed,info_enabled,blocked_titletext;
+ };
+ bool marvel_popup_warning_prefix_prepare(MarvelPopupWarningPrefixOwner*,MarvelProductNativeOverlayBoot*,MarvelSavingSourceOwner*,MarvelPrologueProcessSceneRoot*,MarvelOriginalProductMessageSystem*,const MarvelPopupWarningProcessOps*);
+ bool marvel_popup_warning_prefix_getter(MarvelPopupWarningPrefixOwner*,const MarvelProductNativeOverlayBoot*,const MarvelOriginalEarlyPopupCtor*);
+@@ -38,6 +41,11 @@
+ bool marvel_popup_warning_prefix_write_reader(MarvelPopupWarningPrefixOwner*,const MarvelRecursiveMenuReader*,const MarvelRecursiveMenuRow*,const MarvelOriginalBinaryReader*);
+ bool marvel_popup_warning_prefix_load_nine(MarvelPopupWarningPrefixOwner*,const MarvelRecursiveMenuReader*,MarvelRecursiveMenuRow*,MarvelCookedBytes,const void**,uint64_t*,const MarvelNativeControllerTexture**,MarvelProductMenuTextureContent**);
+ bool marvel_popup_warning_prefix_owns_nine(const MarvelPopupWarningPrefixOwner*,const MarvelRecursiveMenuReader*,const MarvelRecursiveMenuRow*,MarvelCookedBytes,const void*,uint64_t,const MarvelNativeControllerTexture*,const MarvelProductMenuTextureContent*);
++/* Separate opt-in before actual source Popup visits, after original prepare.
++   Keeps Warning-only prior enabled path unchanged by default. */
++bool marvel_popup_warning_prefix_enable_info(MarvelPopupWarningPrefixOwner*,const MarvelPopupWarningProcessOps*);
++bool marvel_popup_warning_prefix_owns_titletext_gate(const MarvelPopupWarningPrefixOwner*);
++bool marvel_popup_warning_prefix_block_titletext(MarvelPopupWarningPrefixOwner*,const MarvelRecursiveMenuReader*,const MarvelRecursiveMenuRow*,bool*);
+ /* Only while first unsupported Info setter is actually reached, before
+    failure unwinds. Capture diagnostics then; never return success for Info. */
+ bool marvel_popup_warning_prefix_owns_info_gate(const MarvelPopupWarningPrefixOwner*);
