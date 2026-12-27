@@ -1,0 +1,115 @@
+--- a/experiments/marvel/marvel_native_menu_texture_owner.c
++++ b/experiments/marvel/marvel_native_menu_texture_owner.c
+@@ -69,12 +69,10 @@
+    t->texture.width==t->native_width&&t->texture.height==t->native_height&&(size_t)t->texture.fmt==t->format&&
+    t->texture.size==t->decoded_bytes&&c->owns(c->ctx,t->source_key,t->source_raw,t->source_generation);
+ }
+-bool marvel_native_menu_texture_load(MarvelNativeMenuTextureOwner*o,const MarvelControllerOriginalContent*c,MarvelCookedBytes key,const MarvelNativeControllerTexture**out){
+- if(!o||!c||!c->read||!c->owns||!out)return false;
+- MarvelNativeControllerTexture*t=(MarvelNativeControllerTexture*)marvel_native_menu_texture_find(o,key);
+- if(!t)return false;
+- MarvelCookedBytes source;uint64_t gen;
+- if(!c->read(c->ctx,t->source_key,&source,&gen)||gen!=o->generation||!c->owns(c->ctx,t->source_key,source,gen))return false;
++/* Native import consumes the same actual retained raw occurrence. It
++ * never creates a second ContentManager file read via this leaf. */
++static bool load_retained(MarvelNativeMenuTextureOwner*o,const MarvelControllerOriginalContent*c,MarvelNativeControllerTexture*t,MarvelCookedBytes source,uint64_t gen,const MarvelNativeControllerTexture**out){
++ if(!o||!c||!c->owns||!t||!out||gen!=o->generation||!c->owns(c->ctx,t->source_key,source,gen))return false;
+  if(t->live){
+   if(t->source_raw.data!=source.data||t->source_raw.size!=source.size||!marvel_native_menu_texture_owns(o,c,t))return false;
+   *out=t;return true;
+@@ -88,6 +86,29 @@
+  t->source_raw=source;t->source_generation=gen;t->resource=(uint64_t)(t-o->entries)*2u+1u;t->lease=t->resource+1u;
+  t->live=true;o->loaded_count++;*out=t;return marvel_native_menu_texture_owns(o,c,t);
+ }
++bool marvel_native_menu_texture_load(MarvelNativeMenuTextureOwner*o,const MarvelControllerOriginalContent*c,MarvelCookedBytes key,const MarvelNativeControllerTexture**out){
++ if(!o||!c||!c->read||!c->owns||!out)return false;
++ MarvelNativeControllerTexture*t=(MarvelNativeControllerTexture*)marvel_native_menu_texture_find(o,key);
++ if(!t)return false;
++ MarvelCookedBytes source;uint64_t gen;
++ if(!c->read(c->ctx,t->source_key,&source,&gen))return false;
++ return load_retained(o,c,t,source,gen,out);
++}
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++bool marvel_native_menu_texture_load_retained_warning(MarvelNativeMenuTextureOwner*o,const MarvelControllerOriginalContent*c,MarvelCookedBytes source,uint64_t gen,const MarvelNativeControllerTexture**out){
++ const MarvelCookedBytes key={(const uint8_t*)keys[3],strlen(keys[3])};
++ if(!o||!c||!c->owns||!out||*out||o->loaded_count||source.size!=111||gen!=o->generation)return false;
++ MarvelNativeControllerTexture*t=(MarvelNativeControllerTexture*)marvel_native_menu_texture_find(o,key);
++ if(!t||t!=o->entries+3||t->live||t->texture.data||t->source_raw.data||t->width!=24||t->height!=24||t->native_width!=32||
++    t->native_height!=32||t->format!=GPU_RGBA8||t->decoded_bytes!=4096||t->file_bytes!=4117||!hash(source,t->source_sha))return false;
++ if(!load_retained(o,c,t,source,gen,out))return false;
++ /* Actual same physical owner and independent bytes proof after import.
++  * Underlying native lease remains retained; a failed readback cannot
++  * certify a typed FNA/Paris source publication. */
++ size_t n=0;void*b=dataReadFile(t->native_key,&n);bool ok=b&&n==t->file_bytes&&hash((MarvelCookedBytes){b,n},t->native_sha);free(b);
++ return ok&&*out==t&&marvel_native_menu_texture_owns(o,c,t);
++}
++#endif
+ bool marvel_native_menu_texture_draw_rect(const MarvelNativeMenuTextureOwner*o,const MarvelControllerOriginalContent*c,const MarvelNativeControllerTexture*t,
+  size_t x,size_t y,size_t w,size_t h,MarvelNativeMenuRect d,float depth,uint32_t color){
+  if(!marvel_native_menu_texture_owns(o,c,t)||x>t->width||y>t->height||w>t->width-x||h>t->height-y||
+--- a/experiments/marvel/marvel_native_menu_texture_owner.h
++++ b/experiments/marvel/marvel_native_menu_texture_owner.h
+@@ -13,6 +13,11 @@
+ bool marvel_native_menu_texture_prepare(MarvelNativeMenuTextureOwner*,MarvelCookedBytes manifest,uint64_t source_generation);
+ const MarvelNativeControllerTexture *marvel_native_menu_texture_find(const MarvelNativeMenuTextureOwner*,MarvelCookedBytes exact_key);
+ bool marvel_native_menu_texture_load(MarvelNativeMenuTextureOwner*,const MarvelControllerOriginalContent*,MarvelCookedBytes exact_key,const MarvelNativeControllerTexture **);
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++/* Actual original Warning #15273 source Texture2D raw already retained
++ * through genuine process file occurrence; exact first MMTX import only. */
++bool marvel_native_menu_texture_load_retained_warning(MarvelNativeMenuTextureOwner*,const MarvelControllerOriginalContent*,MarvelCookedBytes,uint64_t,const MarvelNativeControllerTexture**);
++#endif
+ bool marvel_native_menu_texture_owns(const MarvelNativeMenuTextureOwner*,const MarvelControllerOriginalContent*,const MarvelNativeControllerTexture*);
+ bool marvel_native_menu_texture_release_unloaded(MarvelNativeMenuTextureOwner*);
+ void marvel_native_menu_texture_release(MarvelNativeMenuTextureOwner*);
+--- a/experiments/marvel/marvel_product_frontend_content_owner.c
++++ b/experiments/marvel/marvel_product_frontend_content_owner.c
+@@ -439,6 +439,35 @@
+  return drop_lock(scope)?result:false;
+ }
+ 
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++static const char warning_key[]="Menu\\Window\\CountdownNinePatch";
++static bool warning_raw_scope(MarvelProductMenuTextureContent*o){
++ return o&&o->prepared&&!o->failed&&o->global_lifetime&&o->context.global&&!o->context.context&&live(o->global)&&
++ o->global->shared_lock&&o->global->ops->owns_context(o->global->ops->ctx,&o->context)&&
++ o->owns_reached_global_raw&&o->owns_reached_global_raw(o->source_route_ctx,&o->context,
++ (MarvelCookedBytes){(const uint8_t*)warning_key,sizeof warning_key-1})&&
++ o->raw.ready&&!o->raw.failed&&o->raw.menu==&o->textures&&o->raw.generation==o->global->generation&&
++ o->textures.prepared&&!o->textures.loaded_count;
++}
++bool marvel_product_menu_texture_read_warning_raw(MarvelProductMenuTextureContent*o,MarvelCookedBytes*out,uint64_t*gen){
++ if(!o||!out||out->data||out->size||!gen||*gen)return false;
++ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(o->global,&scope))return false;
++ bool ok=warning_raw_scope(o)&&!o->raw.loaded&&!o->raw.visits&&
++ marvel_frontend_raw_content_read(&o->raw,warning_key,out,gen)&&out->size==111&&*gen==o->global->generation&&
++ o->raw.loaded==1&&o->raw.visits==1&&marvel_frontend_raw_content_owns(&o->raw,warning_key,*out,*gen);
++ return drop_lock(scope)&&ok;
++}
++bool marvel_product_menu_texture_load_retained_warning(MarvelProductMenuTextureContent*o,MarvelCookedBytes raw,uint64_t gen,const MarvelNativeControllerTexture**out){
++ if(!o||!out||*out||!raw.data||raw.size!=111)return false;
++ const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(o->global,&scope))return false;
++ bool ok=warning_raw_scope(o)&&o->raw.loaded==1&&o->raw.visits==1&&gen==o->global->generation&&
++ marvel_frontend_raw_content_owns(&o->raw,warning_key,raw,gen)&&
++ marvel_native_menu_texture_load_retained_warning(&o->textures,&o->raw.content,raw,gen,out)&&
++ o->textures.loaded_count==1&&o->raw.loaded==1&&o->raw.visits==1;
++ return drop_lock(scope)&&ok;
++}
++#endif
++
+ bool marvel_product_menu_texture_retire(MarvelProductMenuTextureContent*o,uint64_t frame){
+  const MarvelProductFrontendSharedLock*scope=NULL;if(!take_lock(o?o->global:NULL,&scope))return false;
+  bool result=marvel_product_menu_texture_retire_locked(o,frame);
+--- a/experiments/marvel/marvel_product_frontend_content_owner.h
++++ b/experiments/marvel/marvel_product_frontend_content_owner.h
+@@ -165,5 +165,11 @@
+ bool marvel_product_menu_texture_prepare_global(MarvelProductMenuTextureContent*,MarvelProductFrontendContentOwner*,const MarvelProductContentContext*,MarvelCookedBytes,const uint8_t[32],void*,bool(*)(void*,const MarvelProductContentContext*,MarvelCookedBytes));
+ bool marvel_product_menu_texture_retire_global(MarvelProductMenuTextureContent*,uint64_t);
+ bool marvel_product_menu_texture_load(MarvelProductMenuTextureContent*,MarvelCookedBytes,const MarvelNativeControllerTexture**);
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++/* First actual original Popup Warning source file, then import of the
++ * same retained compressed occurrence. No second raw source visit. */
++bool marvel_product_menu_texture_read_warning_raw(MarvelProductMenuTextureContent*,MarvelCookedBytes*,uint64_t*);
++bool marvel_product_menu_texture_load_retained_warning(MarvelProductMenuTextureContent*,MarvelCookedBytes,uint64_t,const MarvelNativeControllerTexture**);
++#endif
+ bool marvel_product_menu_texture_retire(MarvelProductMenuTextureContent*,uint64_t completed_frame);
+ #endif
