@@ -1,0 +1,433 @@
+--- a/experiments/marvel/marvel_recursive_menu_reader.h
++++ b/experiments/marvel/marvel_recursive_menu_reader.h
+@@ -5,7 +5,7 @@
+ #include "marvel_source_identity_time.h"
+ #ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+ typedef struct MarvelRecursiveMenuReader MarvelRecursiveMenuReader;
+-typedef enum MarvelRecursiveMenuType {MRM_GROUP=1,MRM_BOX,MRM_NINE,MRM_ANIM} MarvelRecursiveMenuType;
++typedef enum MarvelRecursiveMenuType {MRM_GROUP=1,MRM_BOX,MRM_NINE,MRM_ANIM,MRM_DIALOG,MRM_SELECTION} MarvelRecursiveMenuType;
+ typedef struct MarvelRecursiveMenuValue {uint64_t identity;const MarvelOriginalBinaryReader*reader;MarvelCookedBytes tag,id;const void*source;} MarvelRecursiveMenuValue;
+ typedef struct MarvelRecursiveMenuEmptyList {uint64_t identity;void*rows;size_t count,capacity;} MarvelRecursiveMenuEmptyList;
+ typedef struct MarvelRecursiveMenuRow {
+@@ -21,8 +21,27 @@
+  MarvelCookedBytes properties[64],name,texture_path,animation_path;
+  size_t prop_count,child_count,child_capacity,field_count;
+  struct MarvelRecursiveMenuRow **children;
+- MarvelRecursiveMenuValue priority,values[9];
+- MarvelFrontendField fields[9];
++ MarvelRecursiveMenuValue priority,values[34];
++ MarvelFrontendField fields[34];
++ /* Distinct source constructors and actual native subtype backing. */
++ uint64_t dialog_identity,dialog_loc,dialog_text_loc,dialog_font,dialog_sound,dialog_arrow;
++ MarvelRecursiveMenuEmptyList dialog_lines,dialog_end_colors,dialog_choices;
++ Animator dialog_more_arrow;
++ float dialog_box[2],dialog_offset[2],dialog_line[2],dialog_position[2],dialog_text_speed,dialog_pad_y,dialog_pad_size;
++ uint8_t dialog_text_color[4],dialog_shade[4],dialog_outline[4];
++ int32_t dialog_case;
++ bool dialog_inner_initialized,dialog_interactive;
++ uint64_t select_animators[4],select_ids[4],select_move,select_confirm;
++ MarvelRecursiveMenuEmptyList select_temp_items,select_items;
++ uint64_t select_source_identity[2];
++ const void*select_source_data[2];
++ MarvelCookedBytes select_source_path[2];
++ float select_offset[2],select_cursor_offset[2],select_off_offset[2],select_arrow_offset[2];
++ int32_t select_padding[4];
++ uint8_t select_cursor_color[4],select_off_color[4];
++ bool select_offset_list,select_ready,select_show,select_loop,select_draw_over,select_play_confirm;
++ unsigned dialog_reset_phase;
++ bool dialog_resize,dialog_cleared,selection_default_loaded,selection_authored_loaded;
+  float position[3],initial[3],anim_position[2],anim_scale,blink_time;
+  bool active,start_active,visible,focus,dirty,disposed,constructed,base_read,read_complete,end_read;
+  bool anim_messages,anim_screen_visible,anim_audible,align_screen,anim_hflip,anim_vflip,anim_data_initialized;
+@@ -35,7 +54,7 @@
+  unsigned saved_scope;
+  uint8_t *serialized;
+ } MarvelRecursiveMenuRow;
+-typedef enum MarvelRecursiveMenuVisit {MRMV_CTOR=1,MRMV_UNLINK,MRMV_NINE_TEXTURE,MRMV_ANIMATION_PATH,MRMV_ANIMATOR_INIT,MRMV_END_WRITE} MarvelRecursiveMenuVisit;
++typedef enum MarvelRecursiveMenuVisit {MRMV_CTOR=1,MRMV_UNLINK,MRMV_NINE_TEXTURE,MRMV_ANIMATION_PATH,MRMV_ANIMATOR_INIT,MRMV_END_WRITE,MRMV_DIALOG_RESET,MRMV_SELECTION_ENGINE,MRMV_SELECTION_DEFAULT,MRMV_SELECTION_CURSOR} MarvelRecursiveMenuVisit;
+ typedef struct MarvelRecursiveMenuOps {
+  void*ctx;
+  bool(*owns_root)(void*,const MarvelRecursiveMenuReader*);
+@@ -55,6 +74,15 @@
+  /* Actual current source #10504 FindReadWriterForClassType on same
+     retained instance, independent of earlier ReadTypeReader. */
+  bool(*owns_write_reader)(void*,const MarvelRecursiveMenuReader*,const MarvelRecursiveMenuRow*,const MarvelOriginalBinaryReader*);
++ /* Original #14726 ContextManager.EditorMode and #14728 when resize is
++    set. Actual source visit must prove same current Dialog and unattached
++    _parent (serialized Children.Add does not run Init/set_Parent). */
++ bool(*read_dialog_editor)(void*,const MarvelRecursiveMenuReader*,const MarvelRecursiveMenuRow*,bool*editor);
++ bool(*owns_dialog_parent_query)(void*,const MarvelRecursiveMenuReader*,const MarvelRecursiveMenuRow*);
++ /* Actual #15327 getter, exact retained EngineSettings.GameCursor.
++    Both ensuing load_anim/owns_anim callbacks are real typed source cache
++    visits, distinguished by current recursive visit. */
++ bool(*read_default_cursor)(void*,const MarvelRecursiveMenuReader*,const MarvelRecursiveMenuRow*,MarvelCookedBytes*);
+ } MarvelRecursiveMenuOps;
+ struct MarvelRecursiveMenuReader {
+  const MarvelRecursiveMenuOps*ops;
+@@ -80,6 +108,11 @@
+ bool marvel_recursive_menu_owns_event(const MarvelRecursiveMenuReader*,const MarvelOriginalMainGameMenu*,const MarvelMainMenuReadEvent*,const void*,const MarvelOriginalBinaryReader*);
+ /* Actual source setter occurrence, exact source key on real native row.
+    Asset root uses this in addition to same process typed cache authority. */
++/* Exact root scopes for actual ContextManager.EditorMode/parent query and
++   EngineSettings.Singleton respectively. Phase1 first editor, phase2
++   ResetText actual PlayerManager/Stop, phase3 second editor, phase4 parent. */
++bool marvel_recursive_menu_owns_dialog_visit(const MarvelRecursiveMenuReader*,const MarvelRecursiveMenuRow*,unsigned phase);
++bool marvel_recursive_menu_owns_default_cursor_getter(const MarvelRecursiveMenuReader*,const MarvelRecursiveMenuRow*);
+ bool marvel_recursive_menu_owns_asset_visit(const MarvelRecursiveMenuReader*,const MarvelRecursiveMenuRow*,MarvelRecursiveMenuVisit,MarvelCookedBytes);
+ bool marvel_recursive_menu_owns_completed(const MarvelRecursiveMenuReader*,const MarvelOriginalMainGameMenu*,const MarvelNativeMenuTree*);
+ #endif
+--- a/experiments/marvel/marvel_recursive_menu_reader.c
++++ b/experiments/marvel/marvel_recursive_menu_reader.c
+@@ -7,7 +7,7 @@
+ #define T(x) "ParisSerializer." #x "ReadWriter"
+ static bool eq(MarvelCookedBytes s,const char*x){return marvel_cooked_string_equals(s,x);}
+ MarvelRecursiveMenuType marvel_recursive_menu_type(MarvelCookedBytes t){
+- return eq(t,T(GroupControl))?MRM_GROUP:eq(t,T(ColoredBoxControl))?MRM_BOX:eq(t,T(NinePatchControl))?MRM_NINE:eq(t,T(AnimatedObjectControl))?MRM_ANIM:0;
++ return eq(t,T(GroupControl))?MRM_GROUP:eq(t,T(ColoredBoxControl))?MRM_BOX:eq(t,T(NinePatchControl))?MRM_NINE:eq(t,T(AnimatedObjectControl))?MRM_ANIM:eq(t,T(DialogControl))?MRM_DIALOG:eq(t,T(GameSelectionMenuControl))?MRM_SELECTION:0;
+ }
+ bool marvel_recursive_menu_split_properties(MarvelRecursiveMenuRow*r,MarvelCookedBytes b){
+  if(!r||r->prop_count||!b.data)return false;
+@@ -47,14 +47,57 @@
+  case MARVEL_FRONTEND_I32:for(unsigned j=0;j<f->count;j++)if(!wr_u32(w,(uint32_t)f->value.i[j]))return false;return true;
+  case MARVEL_FRONTEND_U32:return wr_u32(w,f->value.u);
+  case MARVEL_FRONTEND_F32:for(unsigned j=0;j<f->count;j++)if(!f32(w,f->value.f[j]))return false;return true;
+- case MARVEL_FRONTEND_ANIMATION:case MARVEL_FRONTEND_ANIMATION_TEXTURE:
+-  return v->identity&&v->reader&&v->reader->source&&eq(v->tag,v->reader->source->name)&&eq(v->tag,f->kind==MARVEL_FRONTEND_ANIMATION?T(AnimationID):T(AnimationTextureID))&&str(w,lit(v->reader->source->name))&&str(w,v->id);
++ case MARVEL_FRONTEND_ANIMATION:case MARVEL_FRONTEND_ANIMATION_TEXTURE:case MARVEL_FRONTEND_FONT:case MARVEL_FRONTEND_SOUND:
++  return v->identity&&v->reader&&v->reader->source&&eq(v->tag,v->reader->source->name)&&eq(v->tag,f->kind==MARVEL_FRONTEND_ANIMATION?T(AnimationID):f->kind==MARVEL_FRONTEND_ANIMATION_TEXTURE?T(AnimationTextureID):f->kind==MARVEL_FRONTEND_FONT?T(FontID):T(SoundID))&&str(w,lit(v->reader->source->name))&&str(w,v->id);
+  default:return false;
+  }
+ }
++/* Critical setter-backed fields are read back from their live source
++   backing after real recursive construction, not copied from raw bytes.
++   The remaining scalar property fields are themselves retained in the
++   actual typed source row. An independent host snapshot uses fields. */
++static bool write_retained_field(Writer*w,const MarvelRecursiveMenuRow*q,size_t i){
++ MarvelFrontendField f=q->fields[i];
++ if(q->constructed&&q->type==MRM_DIALOG){
++  if(!q->dialog_inner_initialized||!q->dialog_cleared||!q->dialog_text_loc)return false;
++  switch(i){
++  case 2:f.value.f[0]=q->dialog_pad_y;break;
++  case 3:f.value.f[0]=q->dialog_pad_size;break;
++  case 4:memcpy(f.value.f,q->dialog_box,8);break;
++  case 6:f.value.i[0]=q->dialog_case;break;
++  case 9:memcpy(f.value.color.rgba,q->dialog_shade,4);break;
++  case 12:f.value.flag=q->dialog_interactive;break;
++  case 13:memcpy(f.value.f,q->dialog_line,8);break;
++  case 18:memcpy(f.value.color.rgba,q->dialog_outline,4);break;
++  case 20:f.value.flag=q->dialog_resize;break;
++  case 22:memcpy(f.value.color.rgba,q->dialog_text_color,4);break;
++  case 24:memcpy(f.value.f,q->dialog_offset,8);break;
++  case 27:f.value.f[0]=q->dialog_text_speed;break;
++  default:break;
++  }
++ }else if(q->constructed&&q->type==MRM_SELECTION){
++  if(!q->selection_default_loaded||!q->selection_authored_loaded||!q->select_source_data[1])return false;
++  switch(i){
++  case 2:memcpy(f.value.f,q->select_arrow_offset,8);break;
++  case 3:f.value.flag=q->select_loop;break;
++  case 6:f.value.text=q->select_source_path[1];break;
++  case 8:memcpy(f.value.color.rgba,q->select_cursor_color,4);break;
++  case 9:f.value.flag=q->select_draw_over;break;
++  case 11:memcpy(f.value.f,q->select_cursor_offset,8);break;
++  case 17:memcpy(f.value.color.rgba,q->select_off_color,4);break;
++  case 18:memcpy(f.value.f,q->select_off_offset,8);break;
++  case 19:memcpy(f.value.f,q->select_offset,8);break;
++  case 20:f.value.flag=q->select_play_confirm;break;
++  case 28:f.value.flag=q->select_show;break;
++  case 30:case 31:case 32:case 33:f.value.i[0]=q->select_padding[i-30];break;
++  default:break;
++  }
++ }
++ return write_value(w,&f,q->values+i);
++}
+ static bool write_object(Writer*w,const MarvelRecursiveMenuRow*r,bool tag,unsigned depth){
+  if(!r||!r->typed||!r->reader||!r->reader->source||!eq(r->typed->base.reader_name,r->reader->source->name)||!r->base_read||!r->read_complete||!r->priority.identity||!r->prop_count||depth>32||r->child_count!=r->typed->child_count||
+-    r->field_count!=r->typed->field_count||r->field_count>9)return false;
++    r->field_count!=r->typed->field_count||r->field_count>34)return false;
+  /* #10516 Write(false) suppresses only this outer type string; #9725
+     BeginWrite always writes a length placeholder, #9726 EndWrite
+     backpatches the exact length. Child Save writes tag then its body. */
+@@ -63,7 +106,7 @@
+  for(size_t i=0;i<r->child_count;i++)if(!r->children[i]||!r->children[i]->end_read||!write_object(w,r->children[i],true,depth+1))return false;
+  if(!guid(w,r->id)||!str(w,r->name)||!f32(w,r->position[0])||!f32(w,r->position[1])||!f32(w,r->position[2])||
+     !r->priority.reader||!r->priority.reader->source||!eq(r->priority.tag,r->priority.reader->source->name)||!str(w,lit(r->priority.reader->source->name))||!str(w,r->priority.id)||!flag(w,r->start_active))return false;
+- for(size_t k=0;k<r->field_count;k++)if(!write_value(w,r->fields+k,r->values+k))return false;
++ for(size_t k=0;k<r->field_count;k++)if(!write_retained_field(w,r,k))return false;
+  size_t n=w->at-start;if(n>UINT32_MAX)return false;uint32_t v=(uint32_t)n;
+  for(unsigned j=0;j<4;j++)w->b[start+j]=(uint8_t)(v>>(8*j));return true;
+ }
+@@ -102,7 +145,7 @@
+     r->rows[e->parent].child_count&&r->rows[e->parent].children[r->rows[e->parent].child_count-1]==q;
+  case MMRC_ROOT_ADD:return !x&&subject==q->control&&q->end_read&&q->typed->parent==SIZE_MAX;
+  case MMRC_VALUE_BEGIN:case MMRC_VALUE_END:{
+-  const MarvelRecursiveMenuValue*v=e->field==SIZE_MAX?&q->priority:(e->field>=q->typed->first_field&&e->field-q->typed->first_field<9?q->values+e->field-q->typed->first_field:NULL);
++  const MarvelRecursiveMenuValue*v=e->field==SIZE_MAX?&q->priority:(e->field>=q->typed->first_field&&e->field-q->typed->first_field<34?q->values+e->field-q->typed->first_field:NULL);
+   return v&&subject==v&&x&&q->constructed&&(e->kind==MMRC_VALUE_BEGIN?!v->identity:(v->identity&&v->reader==x));
+  }
+  default:return false;
+@@ -133,6 +176,123 @@
+  r->visit=MRMV_CTOR;q->scene=NULL;q->creator=NULL;
+  return marvel_source_local_datetime_ticks(NULL,&q->disposed_time);
+ }
++/* The supported early original Main/Popup Dialogs have empty Text, override,
++   BoxTexture and MoreArrow; Main row34 LegalLines is nonempty and
++   explicitly remains unsupported at that source setter. */
++static bool dialog_width(MarvelRecursiveMenuRow*q,MarvelProductMenuDialogOwner*d){
++ float w=q->dialog_box[0]-q->dialog_offset[0]*2.f;
++ float h=q->dialog_box[1]-q->dialog_offset[1]*2.f,dy=q->dialog_line[1];
++ if(!isfinite(w)||!isfinite(h)||!isfinite(dy))return false;
++ d->text_width=w;d->lines_per_box=1.f;
++ if(dy>0.f){float n=h/dy;if(!isfinite(n)||(double)n>INT_MAX||(double)n<INT_MIN)return false;d->lines_per_box=(float)(int)n;}
++ return true;
++}
++static bool dialog_reset_empty(MarvelRecursiveMenuReader*r,MarvelRecursiveMenuRow*q,MarvelProductMenuDialogOwner*d){
++ /* #14726 exact EditorMode getter, then DefaultController, actual
++    PlayerManager getter(s), then Dlg.Stop #18172, then UpdateParentSize
++    #14728. Empty branch does not query or parse font or play sound. */
++ bool editor=true;r->visit=MRMV_DIALOG_RESET;q->dialog_reset_phase=1;
++ if(!marvel_recursive_menu_owns_dialog_visit(r,q,1)||!r->ops->read_dialog_editor||!r->ops->read_dialog_editor(r->ops->ctx,r,q,&editor)||editor)return false;
++ q->dialog_reset_phase=2;uint64_t ctl=0;
++ if(!d->controller||!d->globals||!d->ops||!marvel_product_menu_default_get(d->controller,d->globals,&ctl)||!ctl||
++    !marvel_product_global_services_player_singleton(d->globals))return false;
++ MarvelSourcePlayerManager*m=&d->globals->data->players;
++ if(m->count){
++  if(!marvel_product_global_services_player_singleton(d->globals)||!m->rows[0].live)return false;
++  if(m->rows[0].controller){
++   ctl=m->rows[0].controller;
++   if(!d->ops->read_actual_button_family||!d->ops->read_actual_button_family(d->ops->ctx,ctl,&d->controller_type,&d->button_family,&d->dual_stick))return false;
++  }
++ }
++ d->actual_controller=ctl;
++ /* Actual ctor _dialog empty and callback null. Stop clears actual
++    source list and stores done; no synthetic loaded text or Play. */
++ if(!d->clear_on_done||d->plan.ready||d->text||d->text_size||d->played)return false;
++ d->done=true;q->dialog_cleared=true;
++ if(q->dialog_resize){
++  editor=true;q->dialog_reset_phase=3;
++  if(!marvel_recursive_menu_owns_dialog_visit(r,q,3)||!r->ops->read_dialog_editor(r->ops->ctx,r,q,&editor)||editor)return false;
++  q->dialog_reset_phase=4;
++  if(!marvel_recursive_menu_owns_dialog_visit(r,q,4)||!r->ops->owns_dialog_parent_query||!r->ops->owns_dialog_parent_query(r->ops->ctx,r,q))return false;
++ }
++ ++d->constructor_reset_visits;q->dialog_reset_phase=0;r->visit=0;return true;
++}
++static bool dialog_before_base(MarvelRecursiveMenuReader*r,MarvelRecursiveMenuRow*q,MarvelProductMenuControlRuntimeRow*a){
++ /* #14661 LocID then Dialog #18092, whose actual nested mutable
++    objects are distinct. Native existing DialogOwner is the same one
++    later used by normal MenuControl.Init, not a second shadow owner. */
++ if(a->dialog||!r->controls->dialog_ops||!r->controls->default_controller||!r->controls->globals||r->controls->globals!=r->root->disc->globals||
++    !next_id(r,&q->dialog_loc)||!next_id(r,&q->dialog_identity))return false;
++ a->dialog=calloc(1,sizeof *a->dialog);if(!a->dialog)return false;
++ MarvelProductMenuDialogOwner*d=a->dialog;
++ *d=(MarvelProductMenuDialogOwner){.ops=r->controls->dialog_ops,.controller=r->controls->default_controller,.globals=r->controls->globals,.node=q->control,.controller_type=11,.clear_on_done=true,.done=true};
++ if(!next_id(r,&q->dialog_arrow))return false;
++ q->dialog_more_arrow=(Animator){.visible=true,.playSpeed=1.f,.marvelLoopingSound=-1};
++ if(!next_id(r,&q->dialog_lines.identity)||!next_id(r,&q->dialog_end_colors.identity))return false;
++ q->dialog_inner_initialized=true;
++ if(!next_id(r,&q->dialog_choices.identity)||!next_id(r,&q->dialog_sound)||!next_id(r,&q->dialog_font))return false;
++ q->dialog_pad_y=11.f;q->dialog_pad_size=24.f;q->dialog_text_speed=.015f;
++ memset(q->dialog_text_color,255,4);q->dialog_shade[3]=255;
++ q->dialog_line[1]=16.f;q->dialog_interactive=true;q->dialog_case=0;return true;
++}
++static bool selection_before_base(MarvelRecursiveMenuReader*r,MarvelRecursiveMenuRow*q,MarvelProductMenuControlRuntimeRow*a){
++ /* Game.exe #2199 derived padding (16,16,6,6), then ParisEngine
++    #15327 four actual Animator2d, lists and distinct ID objects. */
++ if(a->selection||!r->controls->selection_ops||!r->controls->globals||r->controls->globals!=r->root->disc->globals||!r->controls->globals->frontend)return false;
++ a->selection=calloc(1,sizeof *a->selection);if(!a->selection)return false;
++ MarvelProductMenuSelectionOwner*d=a->selection;
++ *d=(MarvelProductMenuSelectionOwner){.ops=r->controls->selection_ops,.content=r->controls->globals->frontend,.tree=r->tree,.control=q->control};
++ q->select_padding[0]=q->select_padding[3]=6;q->select_padding[1]=q->select_padding[2]=16;
++ for(unsigned j=0;j<4;j++){
++  if(!next_id(r,q->select_animators+j))return false;
++  d->anim[j].animator=(Animator){.visible=true,.playSpeed=1.f,.marvelLoopingSound=-1};d->anim[j].path=lit("");d->anim[j].id=lit("");
++ }
++ if(!next_id(r,&q->select_temp_items.identity)||!next_id(r,&q->select_items.identity))return false;
++ q->select_offset_list=q->select_ready=true;
++ if(!next_id(r,q->select_ids)||!next_id(r,q->select_ids+1))return false;
++ q->select_draw_over=true;
++ if(!next_id(r,q->select_ids+2)||!next_id(r,q->select_ids+3))return false;
++ q->select_show=q->select_loop=true;
++ memset(q->select_cursor_color,255,4);memset(q->select_off_color,255,4);
++ q->select_offset[1]=16.f;q->select_cursor_offset[0]=q->select_off_offset[0]=-13.f;
++ q->select_cursor_offset[1]=q->select_off_offset[1]=-8.f;q->select_arrow_offset[0]=70.f;q->select_arrow_offset[1]=-5.f;
++ if(!next_id(r,&q->select_move)||!next_id(r,&q->select_confirm))return false;q->select_play_confirm=true;return true;
++}
++static bool selection_cursor_load(MarvelRecursiveMenuReader*r,MarvelRecursiveMenuRow*q,MarvelProductMenuSelectionOwner*d,MarvelCookedBytes key,unsigned visit){
++ /* Original #16842 keeps same Animator, suspends audio, changes path,
++    loads actual typed Animator2dData and plain textures, SetAnimationData,
++    then restores audio. The former native view is released only after
++    replacement. Actual typed cache object itself remains manager-owned. */
++ if(visit>1||!key.data||!key.size||q->select_source_data[visit])return false;
++ MarvelProductSelectionAnimator*a=d->anim;MarvelFrontendAnimLease lease={0};bool old_audio=a->animator.audioOff;
++ a->animator.audioOff=true;a->path=key;q->select_source_path[visit]=key;
++ r->visit=visit?MRMV_SELECTION_CURSOR:MRMV_SELECTION_DEFAULT;
++ if(!r->ops->load_anim(r->ops->ctx,r,q,key,q->select_source_data+visit,q->select_source_identity+visit,&lease)||
++    !q->select_source_data[visit]||!q->select_source_identity[visit]||!lease.view||
++    !r->ops->owns_anim(r->ops->ctx,r,q,key,q->select_source_data[visit],q->select_source_identity[visit],&lease)||
++    !marvel_product_frontend_anim_owns(d->content,key,&lease))return false;
++ if(visit&&(!a->lease.view||q->select_source_data[0]==q->select_source_data[1]||q->select_source_identity[0]==q->select_source_identity[1]))return false;
++ MarvelFrontendAnimLease previous=a->lease;
++ if(!previous.view)animatorInit(&a->animator,lease.view);else a->animator.set=lease.view;
++ const AnimMarvelMessageOps*m=d->ops->animator_messages?d->ops->animator_messages(d->ops->ctx,d->control,&lease,&a->animator):NULL;
++ if(!m||!animatorBindMarvelMessages(&a->animator,m)||!animatorRequireMarvelClip(&a->animator,0))return false;
++ a->animator.audioOff=true;animatorSetData(&a->animator,lease.view);a->animator.audioOff=old_audio;
++ if(animatorMarvelMessageFault(&a->animator))return false;
++ a->lease=lease;
++ if(previous.view&&!marvel_product_frontend_anim_release(d->content,&previous))return false;
++ if(visit)q->selection_authored_loaded=true;else q->selection_default_loaded=true;
++ r->visit=0;return true;
++}
++static bool selection_default(MarvelRecursiveMenuReader*r,MarvelRecursiveMenuRow*q,MarvelProductMenuSelectionOwner*d){
++ MarvelCookedBytes key={0},actual={0},raw={0};r->visit=MRMV_SELECTION_ENGINE;
++ /* Distinct actual EngineSettings.Singleton getter before source #16842. */
++ if(!marvel_recursive_menu_owns_default_cursor_getter(r,q)||!r->ops->read_default_cursor||!r->ops->read_default_cursor(r->ops->ctx,r,q,&key)||
++    !marvel_cooked_boot_engine_cursor(r->controls->globals->engine,&actual,&raw)||!actual.size||
++    key.size!=actual.size||!key.data||memcmp(key.data,actual.data,key.size)||
++    !selection_cursor_load(r,q,d,key,0))return false;
++ d->anim[0].align_screen=true;d->anim[0].animator.visible=false;d->anim[1].animator.visible=false;
++ return true;
++}
+ static bool class_ctor(MarvelRecursiveMenuReader*r,MarvelRecursiveMenuRow*q,size_t n){
+  const MarvelFrontendNode*t=q->typed;MarvelNativeMenuControl*c=r->tree->node+n;
+  if(c->id||c->live||q->constructed)return false;
+@@ -156,7 +316,14 @@
+   q->anim_messages=q->anim_screen_visible=q->anim_audible=true;q->anim_scale=1.f;
+   memset(q->anim_color,255,4);memset(q->blink_color,255,4);
+  }
++ if(q->type==MRM_DIALOG&&!dialog_before_base(r,q,native))return false;
++ if(q->type==MRM_SELECTION&&!selection_before_base(r,q,native))return false;
+  if(!base_ctor(r,q))return false;
++ if(q->type==MRM_DIALOG){
++  q->dialog_box[0]=208.f;q->dialog_box[1]=48.f;
++  if(!dialog_width(q,native->dialog)||!dialog_reset_empty(r,q,native->dialog))return false;
++ }
++ if(q->type==MRM_SELECTION&&!selection_default(r,q,native->selection))return false;
+  if(q->type==MRM_ANIM){p->scale=1.f;p->color=0xffffffff;}
+  q->constructed=true;++r->constructed;
+  /* #9723 source BeginRead saves actual game-menu Scope1 and dataSize.
+@@ -177,13 +344,14 @@
+  q->position[0]=c->x=t->base.x;q->position[1]=c->y=t->base.y;q->position[2]=c->z=t->base.z;
+  memcpy(q->initial,q->position,sizeof q->initial);q->dirty=c->x!=0||c->y!=0||c->z!=0;
+  if(q->type==MRM_ANIM){q->anim_position[0]=c->x;q->anim_position[1]=c->y;}
++ if(q->type==MRM_DIALOG){q->dialog_position[0]=c->x;q->dialog_position[1]=c->y;}
+  if(!value(r,n,SIZE_MAX,&q->priority,t->priority_reader,t->base.render_priority,289,2955))return false;
+  q->start_active=t->base.starts_active;q->base_read=true;return true;
+ }
+ static bool derived_read(MarvelRecursiveMenuReader*r,MarvelRecursiveMenuRow*q,size_t n){
+  const MarvelFrontendNode*t=q->typed;const MarvelFrontendMenu*m=r->tree->typed;MarvelFrontendPresentedControl*p=r->presenter->presenter.nodes+n;
+  MarvelProductMenuControlRuntimeRow*a=r->controls->row+n;
+- const size_t expected=q->type==MRM_GROUP?0:q->type==MRM_BOX?3:q->type==MRM_NINE?7:9;
++ const size_t expected=q->type==MRM_GROUP?0:q->type==MRM_BOX?3:q->type==MRM_NINE?7:q->type==MRM_ANIM?9:q->type==MRM_DIALOG?28:34;
+  if(t->field_count!=expected)return false;
+  for(size_t j=0;j<expected;j++){
+   const MarvelFrontendField*f=m->fields+t->first_field+j;
+@@ -240,8 +408,63 @@
+   else if(q->type==MRM_ANIM&&j==4){if(f->value.i[0])return false;}
+   else if(q->type==MRM_ANIM&&j==6){memcpy(q->anim_color,f->value.color.rgba,4);memcpy(&p->color,q->anim_color,4);}
+   else if(q->type==MRM_ANIM&&j==8){q->anim_hflip=p->flip=f->value.flag;}
++  else if(q->type==MRM_DIALOG){
++   MarvelProductMenuDialogOwner*d=a->dialog;bool reset=false;
++   if(!d||d->source_constructed||!d->clear_on_done||d->constructor_reset_visits>7)return false;
++   switch(j){
++   case 2:q->dialog_pad_y=f->value.f[0];break;
++   case 3:q->dialog_pad_size=f->value.f[0];break;
++   case 4: if(f->kind!=MARVEL_FRONTEND_F32||f->count!=2)return false;memcpy(q->dialog_box,f->value.f,8);if(!dialog_width(q,d))return false;reset=true;break;
++   case 5:case 15:case 19: if(f->kind!=MARVEL_FRONTEND_STRING||f->value.text.size)return false;if(j==19)reset=true;break;
++   case 6:q->dialog_case=f->value.i[0];break;
++   case 9:memcpy(q->dialog_shade,f->value.color.rgba,4);break;
++   case 12:q->dialog_interactive=f->value.flag;break;
++   case 13: if(f->kind!=MARVEL_FRONTEND_F32||f->count!=2)return false;memcpy(q->dialog_line,f->value.f,8);reset=true;break;
++   case 18:memcpy(q->dialog_outline,f->value.color.rgba,4);break;
++   case 20: if(f->kind!=MARVEL_FRONTEND_FLAG)return false;q->dialog_resize=f->value.flag;break;
++   case 21: if(f->kind!=MARVEL_FRONTEND_STRING||f->value.text.size||!next_id(r,&q->dialog_text_loc))return false;reset=true;break;
++   case 22:memcpy(q->dialog_text_color,f->value.color.rgba,4);break;
++   case 23: if(f->kind!=MARVEL_FRONTEND_FONT||!value(r,n,t->first_field+j,q->values+j,f->source_reader[0],f->value.text,344,2763))return false;reset=true;break;
++   case 24: if(f->kind!=MARVEL_FRONTEND_F32||f->count!=2)return false;memcpy(q->dialog_offset,f->value.f,8);if(!dialog_width(q,d))return false;reset=true;break;
++   case 25: if(f->kind!=MARVEL_FRONTEND_SOUND||f->value.text.size||!value(r,n,t->first_field+j,q->values+j,f->source_reader[0],f->value.text,212,3103))return false;break;
++   case 27:q->dialog_text_speed=f->value.f[0];break;
++   default: break; /* exact scalar property source field retained */
++   }
++   if(reset&&!dialog_reset_empty(r,q,d))return false;
++  }else if(q->type==MRM_SELECTION){
++   MarvelProductMenuSelectionOwner*d=a->selection;
++   if(!d||d->constructed||!q->selection_default_loaded||!q->base_read||q->child_count!=q->child_capacity)return false;
++   switch(j){
++   case 2:memcpy(q->select_arrow_offset,f->value.f,8);break;
++   case 3:q->select_loop=f->value.flag;break;
++   case 5:case 14:if(f->kind!=MARVEL_FRONTEND_SOUND||!value(r,n,t->first_field+j,q->values+j,f->source_reader[0],f->value.text,212,3103))return false;break;
++   case 6:if(f->kind!=MARVEL_FRONTEND_STRING||!selection_cursor_load(r,q,d,f->value.text,1))return false;d->anim[0].animator.visible=true;break;
++   case 7:case 16:case 24:case 27:{unsigned k=j==7?0:j==16?1:j==24?3:2;
++    if(f->kind!=MARVEL_FRONTEND_ANIMATION||!value(r,n,t->first_field+j,q->values+j,f->source_reader[0],f->value.text,304,2836))return false;
++    d->anim[k].id=f->value.text;break;}
++   case 8:memcpy(q->select_cursor_color,f->value.color.rgba,4);break;
++   case 9:q->select_draw_over=f->value.flag;break;
++   case 11:memcpy(q->select_cursor_offset,f->value.f,8);break;
++   case 15:case 22: /* #16842 empty path stores it but leaves old data.
++        Here actual other animator data is null, no typed cache read. */
++    if(f->kind!=MARVEL_FRONTEND_STRING||f->value.text.size)return false;
++    if(j==15){if(d->anim[1].lease.view||d->anim[1].animator.set)return false;d->anim[1].path=f->value.text;d->anim[1].animator.visible=false;}
++    else{for(unsigned k=2;k<4;k++){if(d->anim[k].lease.view||d->anim[k].animator.set)return false;d->anim[k].path=f->value.text;}}
++    break;
++   case 17:memcpy(q->select_off_color,f->value.color.rgba,4);break;
++   case 18:memcpy(q->select_off_offset,f->value.f,8);break;
++   case 19:memcpy(q->select_offset,f->value.f,8);break;
++   case 20:q->select_play_confirm=f->value.flag;break;
++   case 23:case 25:if(f->kind!=MARVEL_FRONTEND_STRING||f->value.text.size)return false;break;
++   case 28:q->select_show=f->value.flag;break;
++   case 30:case 31:case 32:case 33:q->select_padding[j-30]=f->value.i[0];break;
++   default:break;
++   }
++  }
+   ++q->field_count;r->visit=0;
+  }
++ if(q->type==MRM_DIALOG){if(a->dialog->constructor_reset_visits!=7)return false;a->dialog->source_constructed=true;}
++ if(q->type==MRM_SELECTION){if(!q->selection_authored_loaded)return false;a->selection->constructed=true;}
+  q->read_complete=true;return true;
+ }
+ static bool read_control(MarvelRecursiveMenuReader*r,size_t n){
+@@ -280,7 +503,10 @@
+ bool marvel_recursive_menu_prepare(MarvelRecursiveMenuReader*r,const MarvelRecursiveMenuOps*o,MarvelOriginalMainGameMenu*m,MarvelProductMenuControlRuntime*c,MarvelProductMenuPresenterOwner*p){
+  if(!r||r->prepared||!o||!m||!c||!p||!c->prepared||!p->prepared||c->presenter!=p||c->tree!=m->menu_object||p->tree!=m->menu_object||
+     !o->owns_root||!o->new_guid||!o->unlink||!o->load_nine||!o->owns_nine||!o->load_anim||!o->owns_anim||!o->init_anim_data||!o->owns_write_reader)return false;
+- *r=(MarvelRecursiveMenuReader){.ops=o,.root=m,.controls=c,.presenter=p,.tree=m->menu_object,.blocked_ordinal=SIZE_MAX,.prepared=true};return live(r);
++ /* Large exact retained class rows belong to the caller-owned root.
++    Avoid an extra whole-reader temporary on the native worker stack. */
++ memset(r,0,sizeof *r);r->ops=o;r->root=m;r->controls=c;r->presenter=p;r->tree=m->menu_object;
++ r->blocked_ordinal=SIZE_MAX;r->prepared=true;return live(r);
+ }
+ bool marvel_recursive_menu_run(MarvelRecursiveMenuReader*r,MarvelOriginalMainGameMenu*m,const MarvelNativeMenuArtOps*a){
+  if(!live(r)||m!=r->root||r->running||r->completed||a!=&r->presenter->art||!r->tree->constructing_source||r->tree->live||r->tree->source_constructed||
+@@ -295,10 +521,32 @@
+  if(m->completed!=m->plan.count||r->completed!=r->tree->count){r->failed=true;return false;}
+  r->tree->constructing_source=false;r->tree->live=true;r->running=false;return true;
+ }
++bool marvel_recursive_menu_owns_dialog_visit(const MarvelRecursiveMenuReader*r,const MarvelRecursiveMenuRow*q,unsigned phase){
++ if(!live(r)||!r->running||!q||r->current!=q||r->visit!=MRMV_DIALOG_RESET||q->type!=MRM_DIALOG||
++    phase!=q->dialog_reset_phase||phase<1||phase>4||q->read_complete||!q->control||q->control->ordinal>=r->tree->count||
++    q!=r->rows+q->control->ordinal||q->control!=r->tree->node+q->control->ordinal||
++    !q->dialog_identity||r->controls->globals!=r->root->disc->globals)return false;
++ const MarvelProductMenuDialogOwner*d=r->controls->row[q->control->ordinal].dialog;
++ if(!d||d->source_constructed||d->node!=q->control||!d->clear_on_done||(phase>2&&!q->dialog_resize))return false;
++ static const unsigned fields[7]={0,4,13,19,21,23,24};
++ const unsigned n=d->constructor_reset_visits;
++ return n<7&&q->field_count==fields[n]&&(n==0?!q->constructed&&!q->base_read:q->constructed&&q->base_read&&q->child_count==q->child_capacity);
++}
++bool marvel_recursive_menu_owns_default_cursor_getter(const MarvelRecursiveMenuReader*r,const MarvelRecursiveMenuRow*q){
++ return live(r)&&r->running&&q&&r->current==q&&r->visit==MRMV_SELECTION_ENGINE&&q->type==MRM_SELECTION&&
++  q->control&&q->control->ordinal<r->tree->count&&q==r->rows+q->control->ordinal&&q->control==r->tree->node+q->control->ordinal&&
++  r->controls->globals==r->root->disc->globals&&r->controls->row[q->control->ordinal].selection&&q->select_animators[0]&&
++  q->select_items.identity&&q->select_temp_items.identity&&!q->constructed&&!q->base_read&&!q->child_count&&!q->field_count&&!q->selection_default_loaded;
++}
+ bool marvel_recursive_menu_owns_asset_visit(const MarvelRecursiveMenuReader*r,const MarvelRecursiveMenuRow*q,MarvelRecursiveMenuVisit v,MarvelCookedBytes key){
+- if(!live(r)||!r->running||!q||r->current!=q||r->visit!=v||!q->base_read||q->read_complete||
++ if(!live(r)||!r->running||!q||r->current!=q||r->visit!=v||q->read_complete||
+     !q->control||q->control->ordinal>=r->tree->count||q!=r->rows+q->control->ordinal||q->control!=r->tree->node+q->control->ordinal||
+     !key.data||!key.size)return false;
++ if(v==MRMV_SELECTION_DEFAULT)return q->type==MRM_SELECTION&&!q->constructed&&!q->base_read&&!q->child_count&&!q->field_count&&
++    !q->selection_default_loaded&&q->select_source_path[0].data==key.data&&q->select_source_path[0].size==key.size;
++ if(v==MRMV_SELECTION_CURSOR)return q->type==MRM_SELECTION&&q->constructed&&q->base_read&&q->child_count==q->child_capacity&&q->field_count==6&&
++    q->selection_default_loaded&&!q->selection_authored_loaded&&q->select_source_path[1].data==key.data&&q->select_source_path[1].size==key.size;
++ if(!q->base_read)return false;
+  if(v==MRMV_NINE_TEXTURE)return q->type==MRM_NINE&&q->field_count==6&&q->texture_path.data==key.data&&q->texture_path.size==key.size;
+  if(v==MRMV_ANIMATION_PATH||v==MRMV_ANIMATOR_INIT)return q->type==MRM_ANIM&&q->field_count==0&&q->animation_path.data==key.data&&q->animation_path.size==key.size;
+  return false;

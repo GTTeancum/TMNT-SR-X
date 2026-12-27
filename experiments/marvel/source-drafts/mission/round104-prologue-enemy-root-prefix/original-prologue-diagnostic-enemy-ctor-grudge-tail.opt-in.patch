@@ -1,0 +1,195 @@
+--- a/experiments/marvel/marvel_prologue_diagnostic_enemy_ctor.h
++++ b/experiments/marvel/marvel_prologue_diagnostic_enemy_ctor.h
+@@ -9,20 +9,41 @@
+  MDEC_PREFIX=1,MDEC_FIRST_SETTINGS,MDEC_ARMOR_ARRAY,MDEC_ARMOR_OBJECT,
+  MDEC_REINFORCED_SETTINGS,MDEC_REINFORCED_ARRAY,MDEC_REINFORCED_OBJECT,
+  MDEC_BREAK_SETTINGS,MDEC_BREAK_ARRAY,MDEC_BREAK_OBJECT,
+- MDEC_BURN_SETTINGS,MDEC_BURN_ARRAY,MDEC_BURN_OBJECT,MDEC_REMAINDER_UNAVAILABLE
++ MDEC_BURN_SETTINGS,MDEC_BURN_ARRAY,MDEC_BURN_OBJECT,MDEC_ENEMY_TAIL,MDEC_GRUDGE_INT,MDEC_GRUDGE_FLOAT,MDEC_REMAINDER_UNAVAILABLE
+ } MarvelDiagnosticEnemyCtorPhase;
+ typedef enum MarvelDiagnosticEnemyCtorPart {
+  MDEC_SPAWN_SEQUENCE_ID=1,MDEC_SPAWN_SEQUENCE_FSM,MDEC_FSM_STATES,
+  MDEC_STRAFE_HISTORY,MDEC_ATTACK_CHOICES,
+  MDEC_ARMOR_COLORS,MDEC_ARMOR_FLASH,MDEC_REINFORCED_COLORS,MDEC_REINFORCED_FLASH,
+- MDEC_BREAK_COLORS,MDEC_BREAK_FLASH,MDEC_BURN_COLORS,MDEC_BURN_FLASH
++ MDEC_BREAK_COLORS,MDEC_BREAK_FLASH,MDEC_BURN_COLORS,MDEC_BURN_FLASH,
++ MDEC_MELEE_LIST,MDEC_RANGED_LIST,MDEC_BODY_ATTACK,MDEC_THROW_ATTACK,MDEC_GRAB_ATTACK,
++ MDEC_KO_KNOCKDOWN_ID,MDEC_ATTACK_GROUPS,MDEC_GRUDGE_INT_ARG,MDEC_GRUDGE_INT_OBJECT,MDEC_GRUDGE_INT_VALUES,
++ MDEC_GRUDGE_FLOAT_ARG,MDEC_GRUDGE_FLOAT_OBJECT,MDEC_GRUDGE_FLOAT_VALUES
+ } MarvelDiagnosticEnemyCtorPart;
+ /* CLR-reference-shaped embedded port backing. Each reference is retained
+  * separately by real source allocation owner, not inferred by its address. */
+ typedef struct {void*rows;size_t count,capacity;} MarvelDiagnosticEnemyCollection;
+-typedef struct {MarvelCookedGuid id;const void*resolved;int index;} MarvelDiagnosticEnemySequenceId;
++typedef struct {unsigned set_id,id_notices,is_empty_notices,literal_tail;} MarvelDiagnosticEnemyIdVisits;
++typedef struct {MarvelCookedGuid id;const void*resolved;int index;MarvelDiagnosticEnemyIdVisits visits;} MarvelDiagnosticEnemySequenceId;
+ typedef struct {int current,next,previous;MarvelDiagnosticEnemyCollection states;const MarvelDiagnosticEnemyCollection*state_dictionary;} MarvelDiagnosticEnemySequenceFsm;
+ typedef struct {uint8_t(*colors)[4];unsigned count;FlashAnim*animation;} MarvelDiagnosticEnemyFlash;
++typedef struct {MarvelCookedGuid id;int index;const void*resolved;const char*name_cache;MarvelDiagnosticEnemyIdVisits visits;} MarvelDiagnosticEnemyMeleeId;
++typedef struct {MarvelCookedBytes id;int index;const void*resolved;MarvelDiagnosticEnemyIdVisits visits;} MarvelDiagnosticEnemyStringId;
++typedef struct {void*values;size_t count;} MarvelDiagnosticEnemyMultiplayer;
++typedef struct MarvelDiagnosticEnemyCtorTail {
++ bool active_in_wave,update_flying,grab_reaction,knockdown_bounce,knockdown_on_ko,start_flying;
++ float spawn_action_position[3],try_melee,attack_delay[2],grab_duration,ko_impulse_z,getup_delay;
++ int min_range,weight_attack,weight_grab,score_reward;
++ float initial_cooldown[3],cooldown[3],quick_range[3],wait_to_turn,fly_recover[2],fly_switch_initial[2],fly_switch[2];
++ float dive_max_speed,strafe_remember,strafe_speed,strafe_max,charge_angle,charge_stop,charge_min,block_timer,grudge_cooldown;
++ int block_distance;
++ MarvelDiagnosticEnemyCollection melee,ranged,attack_groups;
++ MarvelDiagnosticEnemyMeleeId attack[3];
++ MarvelDiagnosticEnemyStringId ko;
++ int32_t*grudge_int_arg;float*grudge_float_arg;
++ MarvelDiagnosticEnemyMultiplayer grudge_int,grudge_float;
++ const MarvelDiagnosticEnemyMultiplayer *stored_grudge_int,*stored_grudge_float;
++} MarvelDiagnosticEnemyCtorTail;
+ typedef struct MarvelDiagnosticEnemyCtorOps {
+  void*ctx;
+  bool(*owns)(void*,const MarvelDiagnosticRusher*,const MarvelDiagnosticEnemyCtor*,MarvelDiagnosticEnemyCtorPhase);
+@@ -32,13 +53,16 @@
+     Property read then uses same published typed GameSettings/cache backing.
+     Not a supplied value, fake singleton or a late raw source reparse. */
+  bool(*read_settings_singleton)(void*,const MarvelDiagnosticRusher*,const MarvelDiagnosticEnemyCtor*,MarvelEnemyCtorSettingVisit,const MarvelProductSettingsCtor**,const void**,uint64_t*);
++ /* Actual nested MultiplayerInt/Float ctor #18320/#18330 invokes
++    EngineSettings.Singleton #18582 then actual MaxPlayers #18480. */
++ bool(*read_engine_singleton)(void*,const MarvelDiagnosticRusher*,const MarvelDiagnosticEnemyCtor*,unsigned,const MarvelProductSettingsCtor**,const void**,uint64_t*);
+ } MarvelDiagnosticEnemyCtorOps;
+ struct MarvelDiagnosticEnemyCtor {
+  const MarvelDiagnosticEnemyCtorOps*ops;
+  MarvelDiagnosticEnemyCtorPhase phase,blocked_phase;
+  MarvelEnemyCtorSettingVisit blocked_getter;
+- uint64_t ids[MDEC_BURN_FLASH+1];const void*parts[MDEC_BURN_FLASH+1];size_t sizes[MDEC_BURN_FLASH+1];
+- unsigned part_count,settings_reads,flash_count;
++ uint64_t ids[MDEC_GRUDGE_FLOAT_VALUES+1];const void*parts[MDEC_GRUDGE_FLOAT_VALUES+1];size_t sizes[MDEC_GRUDGE_FLOAT_VALUES+1];
++ unsigned part_count,settings_reads,flash_count,engine_reads;
+  float seek_failure_timeout,range_dir[3],dive_start[3];
+  int hurt_return,move_next;
+  MarvelDiagnosticEnemySequenceId spawn_id;
+@@ -51,7 +75,8 @@
+  MarvelEnemyCtorSettings flash_inputs;
+  MarvelDiagnosticEnemyFlash flash[4];
+  const FlashAnim*stored_flash[4];
+- bool prefix_complete,failed;
++ MarvelDiagnosticEnemyCtorTail tail;
++ bool prefix_complete,tail_before_grudge,failed;
+ };
+ /* Exact reached original Enemy #7465 prefix through four original flash
+  * field stores if all true source owners supplied. Never completes Enemy
+--- a/experiments/marvel/marvel_prologue_diagnostic_enemy_ctor.c
++++ b/experiments/marvel/marvel_prologue_diagnostic_enemy_ctor.c
+@@ -17,13 +17,13 @@
+  if(e&&!e->failed){e->blocked_phase=e->phase;e->failed=true;}return false;
+ }
+ static bool held(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e){
+- if(e->part_count>MDEC_BURN_FLASH)return false;
++ if(e->part_count>MDEC_GRUDGE_FLOAT_VALUES)return false;
+  for(unsigned i=1;i<=e->part_count;++i)
+   if(!e->ids[i]||!e->parts[i]||!e->sizes[i]||!e->ops->owns_part(e->ops->ctx,r,e,i,e->parts[i],e->sizes[i],e->ids[i]))return false;
+  return true;
+ }
+ static bool part(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e,MarvelDiagnosticEnemyCtorPart k,const void*p,size_t n){
+- if(!current(r,e,e->phase)||!held(r,e)||k<=0||k>MDEC_BURN_FLASH||k!=(MarvelDiagnosticEnemyCtorPart)(e->part_count+1)||!p||!n||e->ids[k]||
++ if(!current(r,e,e->phase)||!held(r,e)||k<=0||k>MDEC_GRUDGE_FLOAT_VALUES||k!=(MarvelDiagnosticEnemyCtorPart)(e->part_count+1)||!p||!n||e->ids[k]||
+   !e->ops->retain_part(e->ops->ctx,r,e,k,p,n,&e->ids[k])||!e->ids[k]||e->ids[k]==r->data->incarnation||
+   !e->ops->owns_part(e->ops->ctx,r,e,k,p,n,e->ids[k]))return false;
+  for(unsigned i=1;i<=RDR_EXPLODE_SOUND;++i)if(e->ids[k]==r->part_ids[i]||p==r->part_ptr[i])return false;
+@@ -70,6 +70,81 @@
+  f->animation->count=(int)f->count;f->animation->colors=f->colors;
+  e->stored_flash[i]=f->animation;++e->flash_count;return held(r,e);
+ }
++/* Actual indexed CollectionID setter #9163/#9169 -> #9673
++ * source ID and IsEmpty notices, then extra ID notice. #9682 calls
++ * virtual OnPropertyChanged #9683 literal ret. Actual default Guid
++ * or string empty values nonnull, no String recursion. Game AttackID
++ * #869 then clears nameCache, KnockdownTypeID #1465 delegates only. */
++static void id_notice(MarvelDiagnosticEnemyIdVisits*v,bool empty){
++ if(empty)++v->is_empty_notices;else ++v->id_notices;
++ ++v->literal_tail;
++}
++static void indexed_id_set(MarvelDiagnosticEnemyIdVisits*v,int*index){
++ *index=-1;++v->set_id;
++ id_notice(v,false);id_notice(v,true);id_notice(v,false);
++}
++static bool engine_max(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e,unsigned occurrence,size_t*out){
++ const MarvelProductSettingsCtor*s=NULL;const void*obj=NULL;uint64_t id=0;
++ if(!current(r,e,e->phase)||!held(r,e)||!out||occurrence!=e->engine_reads+1||!e->ops->read_engine_singleton||
++    !e->ops->read_engine_singleton(e->ops->ctx,r,e,occurrence,&s,&obj,&id)||!s||s!=e->settings_owner||obj!=&s->engine||
++    !id||id!=s->engine_id||!s->globals||s->globals->ctor[MARVEL_CTOR_ENGINE_SETTINGS]!=id||
++    !marvel_product_settings_ctor_owns((void*)s,MARVEL_CTOR_ENGINE_SETTINGS,id)||!s->engine_game_loaded||
++    s->engine.max_players<=0||s->engine.max_players>32)return false;
++ *out=(size_t)s->engine.max_players;++e->engine_reads;return true;
++}
++static void vec2(float v[2],float a,float b){v[0]=a;v[1]=b;}
++static void vec3(float v[3],float a,float b,float c){v[0]=a;v[1]=b;v[2]=c;}
++static bool tail(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e){
++ MarvelDiagnosticEnemyCtorTail*t=&e->tail;
++ if(e->flash_count!=4||e->settings_reads!=14||!current(r,e,MDEC_ENEMY_TAIL))return false;
++ /* Actual #7465 IL0154..033a. Values are source field backing,
++    not stock templates; reference source fields each get own identity. */
++ t->active_in_wave=true;vec3(t->spawn_action_position,0,0,0);t->update_flying=true;
++ if(!part(r,e,MDEC_MELEE_LIST,&t->melee,sizeof t->melee)||!part(r,e,MDEC_RANGED_LIST,&t->ranged,sizeof t->ranged))return false;
++ for(unsigned i=0;i<3;++i){
++  t->attack[i].index=-1;if(!part(r,e,MDEC_BODY_ATTACK+i,t->attack+i,sizeof t->attack[i]))return false;
++  indexed_id_set(&t->attack[i].visits,&t->attack[i].index);t->attack[i].name_cache=NULL;
++ }
++ t->try_melee=.3f;t->min_range=132;
++ static const uint8_t knockdown[]="Horizontal_Near",empty[]="";t->ko.index=-1;
++ if(!part(r,e,MDEC_KO_KNOCKDOWN_ID,&t->ko,sizeof t->ko))return false;
++ /* KnockdownTypeID #1463 constructor calls indexed string base then actual ID setter. */
++ t->ko.id=(MarvelCookedBytes){empty,0};indexed_id_set(&t->ko.visits,&t->ko.index);
++ t->ko.id=(MarvelCookedBytes){knockdown,sizeof knockdown-1};indexed_id_set(&t->ko.visits,&t->ko.index);
++ vec2(t->attack_delay,.5f,1.5f);if(!part(r,e,MDEC_ATTACK_GROUPS,&t->attack_groups,sizeof t->attack_groups))return false;
++ t->weight_attack=t->weight_grab=1;t->grab_duration=2;t->grab_reaction=t->knockdown_bounce=t->knockdown_on_ko=true;
++ t->ko_impulse_z=300;t->score_reward=1;t->getup_delay=.4f;
++ vec3(t->initial_cooldown,2,1,0);vec3(t->cooldown,3,2,1);vec3(t->quick_range,3,2,1);
++ t->wait_to_turn=1;vec2(t->fly_recover,.3f,1.5f);t->start_flying=true;
++ vec2(t->fly_switch_initial,.5f,.5f);vec2(t->fly_switch,.3f,3);
++ t->dive_max_speed=420;t->strafe_remember=1;t->strafe_speed=.5f;t->strafe_max=10;
++ t->charge_angle=45;t->charge_stop=.5f;t->charge_min=128;t->block_timer=1;t->block_distance=100;t->grudge_cooldown=.3f;
++ e->tail_before_grudge=true;
++ /* Exact #7465 IL0341 new int[4], RuntimeHelpers.InitializeArray
++    compiled literals 3,3,2,2. Then distinct MultiplayerInt object and
++    nested EngineSettings.Singleton/MaxPlayers, new retained int[].
++    #18318 min(index,input.Length-1) copies, not owns caller array. */
++ if(!current(r,e,MDEC_GRUDGE_INT))return false;
++ t->grudge_int_arg=calloc(4,sizeof *t->grudge_int_arg);
++ if(!t->grudge_int_arg||!part(r,e,MDEC_GRUDGE_INT_ARG,t->grudge_int_arg,4*sizeof *t->grudge_int_arg))return false;
++ t->grudge_int_arg[0]=t->grudge_int_arg[1]=3;t->grudge_int_arg[2]=t->grudge_int_arg[3]=2;
++ if(!part(r,e,MDEC_GRUDGE_INT_OBJECT,&t->grudge_int,sizeof t->grudge_int)||!engine_max(r,e,1,&t->grudge_int.count))return false;
++ t->grudge_int.values=calloc(t->grudge_int.count,sizeof(int32_t));
++ if(!t->grudge_int.values||!part(r,e,MDEC_GRUDGE_INT_VALUES,t->grudge_int.values,t->grudge_int.count*sizeof(int32_t)))return false;
++ for(size_t i=0;i<t->grudge_int.count;++i)((int32_t*)t->grudge_int.values)[i]=t->grudge_int_arg[i<4?i:3];
++ t->stored_grudge_int=&t->grudge_int;
++ /* Independent source IL035d..0372 array, wrapper and second actual
++    EngineSettings getter; exact original RVA values 5,5,5,4. */
++ if(!current(r,e,MDEC_GRUDGE_FLOAT))return false;
++ t->grudge_float_arg=calloc(4,sizeof *t->grudge_float_arg);
++ if(!t->grudge_float_arg||!part(r,e,MDEC_GRUDGE_FLOAT_ARG,t->grudge_float_arg,4*sizeof *t->grudge_float_arg))return false;
++ t->grudge_float_arg[0]=t->grudge_float_arg[1]=t->grudge_float_arg[2]=5;t->grudge_float_arg[3]=4;
++ if(!part(r,e,MDEC_GRUDGE_FLOAT_OBJECT,&t->grudge_float,sizeof t->grudge_float)||!engine_max(r,e,2,&t->grudge_float.count))return false;
++ t->grudge_float.values=calloc(t->grudge_float.count,sizeof(float));
++ if(!t->grudge_float.values||!part(r,e,MDEC_GRUDGE_FLOAT_VALUES,t->grudge_float.values,t->grudge_float.count*sizeof(float)))return false;
++ for(size_t i=0;i<t->grudge_float.count;++i)((float*)t->grudge_float.values)[i]=t->grudge_float_arg[i<4?i:3];
++ t->stored_grudge_float=&t->grudge_float;return held(r,e);
++}
+ bool marvel_prologue_diagnostic_enemy_ctor_prefix(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e,const MarvelDiagnosticEnemyCtorOps*ops){
+  if(!r||!e||e->ops||e->failed||!ops||!ops->owns||!ops->retain_part||!ops->owns_part)return false;
+  e->ops=ops;
+@@ -80,7 +155,7 @@
+  e->seek_failure_timeout=.2f;
+  e->spawn_id.index=-1;
+  if(!part(r,e,MDEC_SPAWN_SEQUENCE_ID,&e->spawn_id,sizeof e->spawn_id))return stop(e);
+- e->stored_spawn_id=&e->spawn_id;
++ indexed_id_set(&e->spawn_id.visits,&e->spawn_id.index);e->stored_spawn_id=&e->spawn_id;
+  if(!part(r,e,MDEC_SPAWN_SEQUENCE_FSM,&e->spawn_fsm,sizeof e->spawn_fsm))return stop(e);
+  e->spawn_fsm.current=e->spawn_fsm.next=e->spawn_fsm.previous=255;
+  if(!part(r,e,MDEC_FSM_STATES,&e->spawn_fsm.states,sizeof e->spawn_fsm.states))return stop(e);
+@@ -111,7 +186,8 @@
+    !duration(r,e,MECS_BURN_START_TIME,&e->flash_inputs.burn_start_time)||!duration(r,e,MECS_BURN_BLEND,&e->flash_inputs.burn_blend)||
+    !duration(r,e,MECS_BURN_HOLD,&e->flash_inputs.burn_hold)||!duration(r,e,MECS_BURN_END_TIME,&e->flash_inputs.burn_end_time)||
+    !flash(r,e,3,MDEC_BURN_ARRAY,MDEC_BURN_OBJECT))return stop(e);
+- /* Exact remaining #7465 IL0154..05b5 then NPC ctor #8952 not yet
++ if(!tail(r,e))return stop(e);
++ /* Exact remaining #7465 IL0377..05b5 then NPC ctor #8952 not yet
+     implemented. Never call stock base or fabricate complete ctor. */
+  (void)current(r,e,MDEC_REMAINDER_UNAVAILABLE);return stop(e);
+ }
