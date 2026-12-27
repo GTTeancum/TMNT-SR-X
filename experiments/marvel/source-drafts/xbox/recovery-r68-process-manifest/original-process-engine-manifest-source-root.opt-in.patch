@@ -1,0 +1,306 @@
+--- a/experiments/marvel/marvel_product_native_context_main.c
++++ b/experiments/marvel/marvel_product_native_context_main.c
+@@ -290,7 +290,11 @@
+ static bool initial_filter_apply(void*u,uint64_t*out){NativeApp*a=u;if(!out||!initial_filter(a,a->process.context,0)||!marvel_product_process_early_filter(&a->process,0))return false;*out=a->process.context;return true;}
+ static bool initial_filter_owns(void*u,uint64_t id){NativeApp*a=u;return root(a)&&id==a->process.context&&marvel_product_process_initial_filter_owns(&a->process);}
+ static void source_exit(void*u,uint64_t gen){NativeApp*a=u;if(epoch(a,gen))a->exit_fault=true;/* actual future exit source tear-down is not in this constructor scope */}
+-static bool source_global_write(void*u,bool v){NativeApp*a=u;return root(a)&&marvel_product_native_preload_owns_global_write(&a->preload,v);}
++static bool source_global_write(void*u,bool v){NativeApp*a=u;return root(a)&&(
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ marvel_product_process_engine_owns_global_write(&a->process,v)||
++#endif
++ marvel_product_native_preload_owns_global_write(&a->preload,v));}
+ static bool fresh_settings(void*u,uint64_t id,uint64_t gen){NativeApp*a=u;return epoch(a,gen)&&marvel_product_initial_save_owns_fresh_settings(&a->initial,id,gen);}
+ static bool settings_id(void*u,uint64_t*out){NativeApp*a=u;return root(a)&&marvel_product_initial_save_read_settings(&a->initial,out);}
+ static bool owns_source_character(void*u,uint64_t id){NativeApp*a=u;return root(a)&&marvel_product_source_character_construct_owns(&a->singletons,id);}
+@@ -366,10 +370,22 @@
+  NativeApp*a=u;
+  if(!root(a)||p!=&a->process||!out||*out||!id||*id||
+     !marvel_product_global_services_ctor_current(&a->globals,MARVEL_CTOR_ENGINE_SETTINGS)||
+-    !a->settings.engine_id||a->settings.engine_id!=a->globals.ctor[MARVEL_CTOR_ENGINE_SETTINGS]||
++    !a->settings.engine_id||a->settings.engine_id!=p->engine_binary_identity||a->globals.ctor[MARVEL_CTOR_ENGINE_SETTINGS]||
+     !marvel_product_settings_ctor_owns(&a->settings,MARVEL_CTOR_ENGINE_SETTINGS,a->settings.engine_id))return false;
+  *out=&a->settings.engine;*id=a->settings.engine_id;return true;
+ }
++static bool complete_engine_create_or_load(void*u,const MarvelProductProcessCtor*p,uint64_t id){
++ NativeApp*a=u;MarvelProductContextSnapshot s={0};
++ if(!root(a)||p!=&a->process||!id||id!=a->settings.engine_id||id!=p->engine_binary_identity||!p->engine_binary_complete||
++    a->globals.ctor[MARVEL_CTOR_ENGINE_SETTINGS]||a->settings.engine_filename||a->settings.engine_game_loaded||
++    !marvel_product_global_services_ctor_current(&a->globals,MARVEL_CTOR_ENGINE_SETTINGS)||
++    !marvel_product_settings_ctor_owns(&a->settings,MARVEL_CTOR_ENGINE_SETTINGS,id)||
++    !marvel_product_context_state_read((MarvelProductContextState*)&p->source_context_state,&s)||s.use_global_content||s.context||s.worker)return false;
++ /* #18381 actual filename backing set, #18382 inherited GameLoaded
++    literal ret (EngineSettings has no override). GameSettings has a
++    real override and this source tail must never qualify that class. */
++ a->settings.engine_filename="EngineSettings";a->settings.engine_game_loaded=true;return true;
++}
+ #endif
+ static bool context_ctor(void*u,MarvelProductCtorStep s,MarvelCookedBytes b,uint64_t*out){NativeApp*a=u;return ctor_visit(a,s)&&s==MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT&&
+  marvel_product_process_ctor_visit(&a->process,s,b,out)&&marvel_product_frontend_disc_activate_global(&a->disc)&&
+@@ -580,6 +596,7 @@
+  a->process_ops=(MarvelProductProcessCtorOps){a,process_epoch,global_load,initial_filter,source_exit,source_global_write};
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+  a->process_ops.read_actual_engine_object=actual_engine_object;
++ a->process_ops.complete_actual_engine_create_or_load=complete_engine_create_or_load;
+ #endif
+  marvel_smoke_record[3]=1;
+  if(!marvel_product_process_ctor_prepare(&a->process,&a->process_ops,&a->globals,&a->boot,&a->content,a->generation,&a->serial))return false;
+--- a/experiments/marvel/marvel_product_process_ctor.c
++++ b/experiments/marvel/marvel_product_process_ctor.c
+@@ -6,6 +6,7 @@
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ #include "marvel_product_frontend_disc_provider.h"
+ #include <SDL_timer.h>
++#include "marvel_source_sha256.h"
+ #endif
+ static MarvelProductProcessCtor *exit_owner;
+ static bool fail(MarvelProductProcessCtor*p){if(p)p->failed=true;return false;}
+@@ -64,6 +65,10 @@
+   p->paris_content_monitor=SDL_CreateMutex();
+   if(!p->paris_content_monitor)return fail(p);
+   p->paris_content_cctor=true;
++  /* Source logical current project directory projection at actual D:
++     mounted process startup. Logical Content paths map to the actual
++     port's physical D:/Marvel owner, not an original desktop cwd. */
++  p->source_working_directory="D:/";
+ #endif
+   p->message_lock=SDL_CreateMutex();p->asset_registry_lock=SDL_CreateMutex();
+   if(!p->message_lock||!p->asset_registry_lock||p->message_lock==p->asset_registry_lock)return fail(p);
+@@ -113,11 +118,100 @@
+ bool marvel_product_process_bind_global_typed_cache(MarvelProductProcessCtor*p,MarvelProductFrontendDiscProvider*d){
+  if(!same_thread(p)||!d||p->typed_disc||p->typed_global.initialized||!d->prepared||!d->global_active||
+     d->process!=p||d->boot!=p->boot||d->globals!=p->globals||d->generation!=p->generation||!d->global_manager||
+-    d->contexts_used||!p->source->read_actual_engine_object||
++    d->contexts_used||!p->source->read_actual_engine_object||!p->source->complete_actual_engine_create_or_load||
+     !marvel_product_global_services_ctor_current(p->globals,MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT))return false;
+  if(!marvel_source_object_cache_construct(&p->typed_global,d->global_manager,p->generation))return false;
+  p->typed_disc=d;return true;
+ }
++/* Source #18384 CreateOrLoad uses actual ContextManager property
++    true before original default LoadContent, false after return.
++    Only this real reached constructor/main-thread source scope. */
++bool marvel_product_process_engine_owns_global_write(const MarvelProductProcessCtor*p,bool value){
++ MarvelProductContextSnapshot s={0};
++ return same_thread(p)&&p->engine_global_write&&p->engine_global_value==value&&
++  marvel_product_global_services_ctor_current(p->globals,MARVEL_CTOR_ENGINE_SETTINGS)&&
++  !p->engine_binary_input&&!p->engine_create_or_load_complete&&
++  (value?!p->engine_binary_complete:p->engine_binary_complete)&&
++  marvel_product_context_state_read((MarvelProductContextState*)&p->source_context_state,&s)&&
++  s.generation==p->generation&&!s.context&&!s.worker&&!s.worker_alive&&s.loading_state==5&&
++  s.use_global_content!=value&&!s.serializing&&!s.handed_off;
++}
++static bool engine_global_set(MarvelProductProcessCtor*p,bool value){
++ if(!p||p->engine_global_write)return false;
++ p->engine_global_write=true;p->engine_global_value=value;
++ bool ok=marvel_product_context_state_use_global(&p->source_context_state,value);
++ p->engine_global_write=false;return ok;
++}
++static bool manifest_engine_scope(const MarvelProductProcessCtor*p){
++ MarvelProductContextSnapshot s={0};
++ return same_thread(p)&&p->engine_binary_input&&!p->engine_binary_read&&!p->engine_binary_complete&&
++  p->typed_disc&&p->typed_disc->process==p&&p->typed_disc->global_manager==p->typed_global.manager&&
++  p->engine_cache_item&&marvel_source_object_cache_owns_item(&p->typed_global,p->engine_cache_item)&&
++  !p->engine_cache_item->object&&!p->engine_cache_item->object_identity&&
++  marvel_product_global_services_ctor_current(p->globals,MARVEL_CTOR_ENGINE_SETTINGS)&&
++  marvel_product_context_state_read((MarvelProductContextState*)&p->source_context_state,&s)&&
++  s.generation==p->generation&&!s.context&&!s.worker&&s.use_global_content&&!s.serializing&&!s.handed_off;
++}
++static bool manifest_visit(void*u,const MarvelOriginalManifestFiles*m,uint64_t process,uint64_t manager,uint64_t gen,const char*cwd,const char*path,bool first){
++ MarvelProductProcessCtor*p=u;
++ return manifest_engine_scope(p)&&m==&p->source_manifest&&process==p->paris&&manager==p->typed_global.manager&&gen==p->generation&&
++  cwd&&p->source_working_directory&&!strcmp(cwd,p->source_working_directory)&&path&&!strcmp(path,"D:/Content/Global/EngineSettings.zpbn")&&
++  first&&!m->initialized&&!p->engine_manifest_reached;
++}
++static bool manifest_read(void*u,MarvelOriginalManifestFiles*m,uint64_t manager,const char*key,MarvelCookedBytes*out,uint64_t*id){
++ MarvelProductProcessCtor*p=u;
++ if(!manifest_engine_scope(p)||m!=&p->source_manifest||manager!=p->typed_global.manager||!key||strcmp(key,"manifest.json")||
++    !out||out->data||out->size||!id||*id||p->manifest_stream||p->manifest_raw.data||p->manifest_stream_identity)return false;
++ extern FILE*tmnx_fopen(const char*,const char*);
++ FILE*f=tmnx_fopen("D:/Marvel/manifest.json","rb");if(!f)return false;
++ size_t extent=164660;uint8_t*b=malloc(extent);if(!b){(void)fclose(f);return false;}
++ bool ok=fread(b,1,extent,f)==extent&&!ferror(f);
++ if(ok&&!feof(f))ok=fgetc(f)==EOF&&feof(f)&&!ferror(f);
++ if(!ok){free(b);(void)fclose(f);return false;}
++ p->manifest_stream=f;p->manifest_raw=(MarvelCookedBytes){b,extent};p->manifest_stream_identity=(uint64_t)(uintptr_t)f;p->manifest_clean_eof=true;
++ *out=p->manifest_raw;*id=p->manifest_stream_identity;return *id!=0;
++}
++static bool manifest_read_owns(void*u,const MarvelOriginalManifestFiles*m,uint64_t manager,const char*key,MarvelCookedBytes raw,uint64_t id){
++ MarvelProductProcessCtor*p=u;
++ if(!manifest_engine_scope(p)||m!=&p->source_manifest||manager!=p->typed_global.manager||!key||strcmp(key,"manifest.json")||
++    !p->manifest_stream||!id||id!=p->manifest_stream_identity||id!=(uint64_t)(uintptr_t)p->manifest_stream||!p->manifest_clean_eof||
++    raw.data!=p->manifest_raw.data||raw.size!=p->manifest_raw.size||raw.size!=164660||!feof(p->manifest_stream)||ferror(p->manifest_stream))return false;
++ static const char expected[]="9673a7b827a1ea8ef41be62af268ad97c3183e6ee93b684ccc88da4719c31c00",hex[]="0123456789abcdef";
++ uint8_t h[32];marvel_source_sha256(raw.data,raw.size,h);
++ for(unsigned i=0;i<32;i++)if(expected[2*i]!=hex[h[i]>>4]||expected[2*i+1]!=hex[h[i]&15])return false;
++ return true;
++}
++static bool manifest_close(void*u,MarvelOriginalManifestFiles*m,uint64_t manager,MarvelCookedBytes raw,uint64_t id){
++ MarvelProductProcessCtor*p=u;
++ /* Real source finally closes even when strict deserialize/authority fails.
++    Validate exact opened source identity, not successful parse. */
++ if(!p||p->thread!=SDL_ThreadID()||m!=&p->source_manifest||manager!=p->typed_global.manager||
++    !p->manifest_stream||id!=p->manifest_stream_identity||raw.data!=p->manifest_raw.data||raw.size!=p->manifest_raw.size)return false;
++ bool ok=fclose(p->manifest_stream)==0;free((void*)p->manifest_raw.data);p->manifest_stream=NULL;p->manifest_raw=(MarvelCookedBytes){0};
++ p->manifest_stream_identity=0;p->manifest_clean_eof=false;return ok;
++}
++static bool manifest_register(void*u,MarvelOriginalManifestFiles*m,uint64_t process,uint64_t gen,uint64_t*out){
++ MarvelProductProcessCtor*p=u;
++ if(!manifest_engine_scope(p)||m!=&p->source_manifest||process!=p->paris||gen!=p->generation||!out||*out||p->manifest_static_identity||
++    p->manifest_stream||p->manifest_raw.data||m->identity||m->index.count||!m->index.text||!m->index.offsets||!m->index.slots||
++    !marvel_product_global_services_identity_begin(p->globals))return false;
++ bool ok=*p->serial<UINT64_MAX;if(ok)*out=p->manifest_static_identity=++*p->serial;
++ return marvel_product_global_services_identity_end(p->globals)&&ok;
++}
++static bool manifest_static_owns(void*u,const MarvelOriginalManifestFiles*m,uint64_t process,uint64_t gen,uint64_t id){
++ MarvelProductProcessCtor*p=u;
++ return same_thread(p)&&m==&p->source_manifest&&process==p->paris&&gen==p->generation&&
++  id&&id==p->manifest_static_identity&&id==m->identity&&!m->failed&&m->index.count==MARVEL_ORIGINAL_MANIFEST_COUNT&&
++  m->index.rooted_count==48&&m->index.text&&m->index.offsets&&m->index.slots&&!p->manifest_stream&&!p->manifest_raw.data;
++}
++static bool engine_manifest(MarvelProductProcessCtor*p){
++ if(!manifest_engine_scope(p)||p->engine_manifest_reached||p->source_manifest.initialized)return false;
++ p->manifest_ops=(MarvelOriginalManifestFilesOps){p,manifest_visit,manifest_read,manifest_read_owns,manifest_close,manifest_register,manifest_static_owns};
++ bool exists=false;
++ if(!marvel_original_manifest_file_exists(&p->source_manifest,&p->manifest_ops,p->paris,p->typed_global.manager,p->generation,
++      p->source_working_directory,"D:/Content/Global/EngineSettings.zpbn",&exists)||!exists)return false;
++ p->engine_manifest_reached=true;return true;
++}
+ /* Original #9777 enters the process Monitor before the actual file input.
+     This first source constructor is on the original main thread; no worker
+     or nested source lock is live. Contended source waits stay unsupported. */
+@@ -129,7 +223,7 @@
+     !p->typed_disc||p->typed_disc->process!=p||p->typed_disc->global_manager!=p->typed_global.manager||
+     !p->typed_global.initialized||p->typed_global.generation!=p->generation||p->engine_cache_item||
+     p->content->count||p->content->source_bytes||p->paris_object_scope_initialized||p->paris_object_scope||
+-    SDL_TryLockMutex(m))return false;
++    !p->source_working_directory||!engine_global_set(p,true)||SDL_TryLockMutex(m))return false;
+  /* Exact key and actual first retained source manager. Check real typed
+     dictionary, then allocate the actual ObjectCacheItem/children/list.
+     Source asset debug/display notices still require their own owner. */
+@@ -137,12 +231,17 @@
+       SDL_GetTicks(),&p->engine_cache_item)){
+   (void)SDL_UnlockMutex(m);return fail(p);
+  }
+- p->engine_binary_input=true;return true;
++ p->engine_binary_input=true;
++ if(!engine_manifest(p)){
++  p->engine_binary_input=false;(void)SDL_UnlockMutex(m);return fail(p);
++ }
++ return true;
+ }
+ bool marvel_product_process_engine_binary_begin(MarvelProductProcessCtor*p,MarvelCookedBytes b){
+  static const uint8_t k[]="Global/EngineSettings";
+  if(!same_thread(p)||!p->engine_binary_input||p->engine_binary_read||p->engine_binary_complete||
+     !marvel_product_global_services_ctor_current(p->globals,MARVEL_CTOR_ENGINE_SETTINGS)||
++    !p->engine_manifest_reached||!p->source_manifest.initialized||p->source_manifest.identity!=p->manifest_static_identity||
+     p->paris_object_scope_initialized||p->paris_object_scope||!b.data||!b.size||
+     b.data!=p->globals->engine.data||b.size!=p->globals->engine.size||
+     !marvel_stage01_product_global_content_owns(p->content,(MarvelCookedBytes){k,sizeof k-1},b,p->generation))return false;
+@@ -156,14 +255,14 @@
+ bool marvel_product_process_engine_input_end(MarvelProductProcessCtor*p,bool actual_read_complete){
+  if(!p||!p->engine_binary_input||!p->paris_content_monitor||p->thread!=SDL_ThreadID())return false;
+  bool ok=same_thread(p)&&marvel_product_global_services_ctor_current(p->globals,MARVEL_CTOR_ENGINE_SETTINGS)&&actual_read_complete&&p->engine_binary_read&&p->paris_object_scope_initialized&&
+-   p->paris_object_scope==2&&p->engine_binary_saved_scope==3&&p->globals->ctor[MARVEL_CTOR_ENGINE_SETTINGS];
++   p->paris_object_scope==2&&p->engine_binary_saved_scope==3&&p->engine_binary_identity&&!p->globals->ctor[MARVEL_CTOR_ENGINE_SETTINGS];
+  if(ok){
+    p->paris_object_scope=p->engine_binary_saved_scope;
+    const void*object=NULL;uint64_t id=0;const MarvelSourceObjectCacheItem*published=NULL;
+    uint64_t started=p->engine_cache_item?p->engine_cache_item->started_ms:0;
+    uint64_t finished=started+(uint32_t)(SDL_GetTicks()-(uint32_t)started);
+    ok=p->engine_cache_item&&p->source->read_actual_engine_object(p->source->ctx,p,&object,&id)&&
+-      object&&id==p->globals->ctor[MARVEL_CTOR_ENGINE_SETTINGS]&&
++      object&&id==p->engine_binary_identity&&
+       marvel_source_object_cache_publish(&p->typed_global,p->engine_cache_item,object,id,finished)&&
+       marvel_source_object_cache_lookup(&p->typed_global,"global/enginesettings",&published)&&published==p->engine_cache_item;
+    if(ok)p->engine_binary_complete=true;
+@@ -174,6 +273,13 @@
+  if(SDL_UnlockMutex(p->paris_content_monitor))ok=false;
+  return ok||fail(p);
+ }
++bool marvel_product_process_engine_create_or_load_finish(MarvelProductProcessCtor*p){
++ if(!same_thread(p)||!p->engine_binary_complete||p->engine_binary_input||p->engine_binary_read||
++    p->engine_create_or_load_complete||!p->engine_binary_identity||p->paris_object_scope!=3||p->globals->ctor[MARVEL_CTOR_ENGINE_SETTINGS]||
++    !marvel_product_global_services_ctor_current(p->globals,MARVEL_CTOR_ENGINE_SETTINGS)||
++    !engine_global_set(p,false)||!p->source->complete_actual_engine_create_or_load(p->source->ctx,p,p->engine_binary_identity))return fail(p);
++ p->engine_create_or_load_complete=true;return true;
++}
+ #endif
+ bool marvel_product_process_context_read(const MarvelProductProcessCtor*p,uint64_t*out,bool*load,bool*save){
+  if(!p||!out||!load||!save||!marvel_product_process_ctor_owns((void*)p,MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT,p->context))return false;
+--- a/experiments/marvel/marvel_product_process_ctor.h
++++ b/experiments/marvel/marvel_product_process_ctor.h
+@@ -7,6 +7,8 @@
+ #include <SDL_thread.h>
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ #include "marvel_source_object_cache.h"
++#include "marvel_original_manifest_files.h"
++#include <stdio.h>
+ #endif
+ /* Original Paris base/process and early GameContextManager constructor
+  * owner. Its content cache is reserved before global bindings, but source
+@@ -21,6 +23,7 @@
+  bool (*owns_actual_use_global_write)(void*,bool);
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+  bool (*read_actual_engine_object)(void*,const MarvelProductProcessCtor*,const void**,uint64_t*);
++ bool (*complete_actual_engine_create_or_load)(void*,const MarvelProductProcessCtor*,uint64_t);
+ #endif
+ } MarvelProductProcessCtorOps;
+ struct MarvelProductProcessCtor {
+@@ -47,6 +50,13 @@
+  struct MarvelProductFrontendDiscProvider *typed_disc;
+  MarvelSourceObjectCache typed_global;
+  MarvelSourceObjectCacheItem *engine_cache_item;
++ const char *source_working_directory;
++ MarvelOriginalManifestFiles source_manifest;
++ MarvelOriginalManifestFilesOps manifest_ops;
++ FILE *manifest_stream;
++ MarvelCookedBytes manifest_raw;
++ uint64_t manifest_stream_identity,manifest_static_identity,engine_binary_identity;
++ bool manifest_clean_eof,engine_manifest_reached,engine_global_write,engine_global_value,engine_create_or_load_complete;
+ #endif
+  const char *project_name,*culture,*content_root;
+  Animator loading_animation;
+@@ -66,6 +76,10 @@
+    Does not create, enter, or attest all prior content reads used it. */
+ bool marvel_product_process_content_monitor_read(const MarvelProductProcessCtor*,SDL_mutex**);
+ bool marvel_product_process_bind_global_typed_cache(MarvelProductProcessCtor*,struct MarvelProductFrontendDiscProvider*);
++/* Same actual process source static manifest, queried first by real
++   original EngineSettings LoadParisBinary occurrence, never late Scene. */
++bool marvel_product_process_engine_owns_global_write(const MarvelProductProcessCtor*,bool);
++bool marvel_product_process_engine_create_or_load_finish(MarvelProductProcessCtor*);
+ bool marvel_product_process_engine_input_begin(MarvelProductProcessCtor*);
+ bool marvel_product_process_engine_binary_begin(MarvelProductProcessCtor*,MarvelCookedBytes);
+ bool marvel_product_process_engine_input_end(MarvelProductProcessCtor*,bool actual_read_complete);
+--- a/experiments/marvel/marvel_product_settings_ctor.h
++++ b/experiments/marvel/marvel_product_settings_ctor.h
+@@ -9,6 +9,10 @@
+  MarvelCookedBytes engine_source,game_source,menu_source,default_context;
+  uint64_t generation,*serial,engine_id,game_id,menu_id,cutscene_default_id;
+  bool prepared,failed;
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ const char *engine_filename;
++ bool engine_game_loaded;
++#endif
+ } MarvelProductSettingsCtor;
+ bool marvel_product_settings_ctor_prepare(MarvelProductSettingsCtor*,MarvelProductGlobalServices*);
+ bool marvel_product_settings_ctor_supports(MarvelProductCtorStep);
+--- a/experiments/marvel/marvel_stage01_product_global_services.c
++++ b/experiments/marvel/marvel_stage01_product_global_services.c
+@@ -49,8 +49,15 @@
+                 MarvelProductProcessCtor*p=s->binary_process;
+                 if(p->globals!=s||!marvel_product_process_engine_input_begin(p))return fail(s);
+                 bool ok=marvel_stage01_product_global_content_read(s->content,key("Global/EngineSettings"),262144,&s->engine)&&
+-                    marvel_product_process_engine_binary_begin(p,s->engine)&&ctor_leaf(s,v,s->engine);
+-                if(!marvel_product_process_engine_input_end(p,ok))return fail(s);
++                    marvel_product_process_engine_binary_begin(p,s->engine)&&
++                    s->ops->ctor_visit(s->ops->ctx,v,s->engine,&p->engine_binary_identity)&&p->engine_binary_identity&&
++                    s->ops->owns_ctor(s->ops->ctx,v,p->engine_binary_identity);
++                if(!marvel_product_process_engine_input_end(p,ok)||!marvel_product_process_engine_create_or_load_finish(p))return fail(s);
++                /* Original Paris .ctor sets actual EngineSettings singleton
++                   only after CreateOrLoad returns. Native source parsed
++                   object identity is allocated earlier inside Load. */
++                s->ctor[v]=p->engine_binary_identity;
++                if(!s->ops->owns_ctor(s->ops->ctx,v,s->ctor[v]))return fail(s);
+                 continue;
+             }
+ #endif
