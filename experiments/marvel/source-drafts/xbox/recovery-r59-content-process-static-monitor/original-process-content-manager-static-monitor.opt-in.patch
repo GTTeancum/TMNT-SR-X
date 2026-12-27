@@ -1,0 +1,104 @@
+--- a/experiments/marvel/marvel_product_process_ctor.h
++++ b/experiments/marvel/marvel_product_process_ctor.h
+@@ -26,6 +26,13 @@
+  uint64_t generation,*serial,paris,project,context;
+  SDL_threadID thread;
+  SDL_mutex *message_lock,*asset_registry_lock;
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ /* Actual ParisContentManager .cctor #9797 Monitor, first real global
++    manager construction in Game.exe Paris .ctor #36 0x59. Separate
++    from original ContextManager._assetRegistryLock and byte cache lock. */
++ SDL_mutex *paris_content_monitor;
++ bool paris_content_cctor;
++#endif
+  const char *project_name,*culture,*content_root;
+  Animator loading_animation;
+  const void *display_shader,*display_data,*post_shader,*post_data;
+@@ -39,6 +46,11 @@
+ bool marvel_product_process_ctor_bind_leaves(MarvelProductProcessCtor*,MarvelProductGlobalProviderOps*);
+ bool marvel_product_process_ctor_visit(void*,MarvelProductCtorStep,MarvelCookedBytes,uint64_t*);
+ bool marvel_product_process_ctor_owns(void*,MarvelProductCtorStep,uint64_t);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++/* Read the retained real process ContentManager static Monitor receipt.
++   Does not create, enter, or attest all prior content reads used it. */
++bool marvel_product_process_content_monitor_read(const MarvelProductProcessCtor*,SDL_mutex**);
++#endif
+ bool marvel_product_process_context_read(const MarvelProductProcessCtor*,uint64_t*,bool*,bool*);
+ bool marvel_product_process_early_filter(MarvelProductProcessCtor*,unsigned);
+ bool marvel_product_process_initial_filter_owns(const MarvelProductProcessCtor*);
+--- a/experiments/marvel/marvel_product_process_ctor.c
++++ b/experiments/marvel/marvel_product_process_ctor.c
+@@ -51,8 +51,22 @@
+  if(s==MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT){
+   if(!p->project||p->context||p->boot->prepared||p->boot->manager.prepared||p->boot->manager.current||
+      p->content->count||p->content->source_bytes||p->message_lock||p->asset_registry_lock)return fail(p);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++  /* Game.exe Paris .ctor #36 new ParisContentManager at 0x59 precedes
++     native ContextManager ctor at 0x65. The original static Monitor
++     initializer #9797 therefore precedes both ContextManager locks.
++     Allocate exactly once at this real process source occurrence. */
++  if(p->paris_content_cctor||p->paris_content_monitor)return fail(p);
++  p->paris_content_monitor=SDL_CreateMutex();
++  if(!p->paris_content_monitor)return fail(p);
++  p->paris_content_cctor=true;
++#endif
+   p->message_lock=SDL_CreateMutex();p->asset_registry_lock=SDL_CreateMutex();
+   if(!p->message_lock||!p->asset_registry_lock||p->message_lock==p->asset_registry_lock)return fail(p);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++  if(p->paris_content_monitor==p->message_lock||p->paris_content_monitor==p->asset_registry_lock||
++     p->paris_content_monitor==p->content->lock)return fail(p);
++#endif
+   p->content_root="Content";p->boot->manager.loading_state=5;p->loading_text=-1;p->delay_hide_splash=10;
+   p->threaded_load=p->threaded_save=p->display_enabled=true;
+   /* Original constructor owns an empty loading Animator; no ANM data or
+@@ -82,6 +96,15 @@
+  }
+  for(unsigned i=MARVEL_CTOR_PARIS_ENGINE;i<=MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT;i++)o->ctor[i]=(MarvelProductCtorLeaf){p,marvel_product_process_ctor_visit,marvel_product_process_ctor_owns};return true;
+ }
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++bool marvel_product_process_content_monitor_read(const MarvelProductProcessCtor*p,SDL_mutex**out){
++ if(!p||!out||!p->paris_content_cctor||!p->paris_content_monitor||
++    p->paris_content_monitor==p->message_lock||p->paris_content_monitor==p->asset_registry_lock||
++    !p->content||p->paris_content_monitor==p->content->lock||
++    !marvel_product_process_ctor_owns((void*)p,MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT,p->context))return false;
++ *out=p->paris_content_monitor;return true;
++}
++#endif
+ bool marvel_product_process_context_read(const MarvelProductProcessCtor*p,uint64_t*out,bool*load,bool*save){
+  if(!p||!out||!load||!save||!marvel_product_process_ctor_owns((void*)p,MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT,p->context))return false;
+  *out=p->context;*load=p->threaded_load;*save=p->threaded_save;return true;
+--- a/experiments/marvel/marvel_prologue_scene_content_load.c
++++ b/experiments/marvel/marvel_prologue_scene_content_load.c
+@@ -14,6 +14,8 @@
+ static bool owner(const MarvelPrologueSceneContentLoad*o){
+  const MarvelProductProcessCtor*p=o?o->process:NULL;
+  const MarvelProductFrontendDiscProvider*d=o?o->disc:NULL;
++ SDL_mutex*monitor=NULL;
++ if(o&&o->lock_ready&&(!marvel_product_process_content_monitor_read(p,&monitor)||monitor!=o->content_lock))return false;
+  return o&&o->prepared&&!o->failed&&o->ops&&p&&p->prepared&&!p->failed&&p->source&&p->boot&&p->globals&&
+   p->generation==o->generation&&d&&d->prepared&&!d->failed&&d->process==p&&d->boot==p->boot&&d->globals==p->globals&&d->generation==p->generation&&
+   p->source->owns_application(p->source->ctx,p->generation,p->boot);
+@@ -34,8 +36,11 @@
+ }
+ bool marvel_prologue_scene_content_cctor_lock(MarvelPrologueSceneContentLoad*o){
+  if(!process_prepared(o)||o->lock_ready||o->entered||o->content_lock||
+-    !o->ops->owns_static_visit(o->ops->ctx,o,MPC_PARIS_CONTENT_LOCK))return false;
+- o->content_lock=SDL_CreateMutex();o->lock_ready=o->content_lock!=NULL;return o->lock_ready;
++    !marvel_product_process_content_monitor_read(o->process,&o->content_lock))return false;
++ /* Attach the genuine already-retained cctor receipt, never allocate
++    a second lock in the future Scene diagnostic owner. Actual prior
++    source loads must still prove use of this same backing. */
++ o->lock_ready=true;return true;
+ }
+ bool marvel_prologue_scene_content_cctor_scope(MarvelPrologueSceneContentLoad*o){
+  if(!process_prepared(o)||o->scope_ready||o->entered||o->serializing_scope||
+--- a/experiments/marvel/marvel_prologue_scene_content_load.h
++++ b/experiments/marvel/marvel_prologue_scene_content_load.h
+@@ -71,6 +71,7 @@
+ };
+ MarvelCookedBytes marvel_prologue_scene_content_cache_key(void);
+ bool marvel_prologue_scene_content_prepare(MarvelPrologueSceneContentLoad*,const MarvelPrologueSceneContentOps*,MarvelProductFrontendDiscProvider*,MarvelProductProcessCtor*);
++/* Attach only the actual process .cctor Monitor receipt. No new lock. */
+ bool marvel_prologue_scene_content_cctor_lock(MarvelPrologueSceneContentLoad*);
+ bool marvel_prologue_scene_content_cctor_scope(MarvelPrologueSceneContentLoad*);
+ bool marvel_prologue_scene_content_load_diagnostic(MarvelPrologueSceneContentLoad*,uint64_t,const void**);

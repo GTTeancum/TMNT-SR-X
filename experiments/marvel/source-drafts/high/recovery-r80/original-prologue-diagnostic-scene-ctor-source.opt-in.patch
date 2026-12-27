@@ -1,0 +1,114 @@
+--- a/experiments/marvel/marvel_prologue_scene_owner.c
++++ b/experiments/marvel/marvel_prologue_scene_owner.c
+@@ -5,13 +5,18 @@
+ #include <limits.h>
+ static bool fail(MarvelPrologueSceneOwner*o){if(o)o->failed=true;return false;}
+ static bool root(const MarvelPrologueSceneOwner*o){
+- return o&&o->prepared&&!o->failed&&o->ops&&o->stage_owner&&o->context&&o->ticket&&o->scene_id&&o->generation&&o->open&&o->open->prepared&&!o->open->failed&&o->open->common&&!o->open->common->class_only&&!o->open->common->class_local_scene;
++ if(!o||!o->prepared||o->failed||!o->ops||!o->context||!o->generation||!o->open||!o->open->prepared||o->open->failed||!o->open->common||o->open->common->class_only||o->open->common->class_local_scene)return false;
++ if(!o->diagnostic)return o->stage_owner&&o->ticket&&o->scene_id&&!o->diagnostic_content;
++ /* Actual standalone source constructor authority only inside R57
++    genuine constructor callback. Never alias it to a Stage ticket. */
++ const MarvelPrologueSceneContentLoad*d=o->diagnostic_content;
++ return !o->stage_owner&&!o->ticket&&!o->scene_id&&o->constructing&&d&&d->visit==o->diagnostic_visit&&d->cache_item==o->diagnostic_cache_item&&d->process==o->open->process&&d->generation==o->generation&&d->current.context==o->context&&marvel_prologue_scene_content_owns_constructor(d,d->file.decoded);
+ }
+ static bool allocated(const MarvelPrologueSceneOwner*o){
+  return root(o)&&o->scene&&o->source_lifetime&&o->native_lifetime&&o->ops->owns_scene_allocation(o->ops->ctx,o,o->scene,o->source_lifetime,o->native_lifetime);
+ }
+ static bool visit(const MarvelPrologueSceneOwner*o,MarvelPrologueSceneVisit v){return allocated(o)&&o->ops->owns_visit(o->ops->ctx,o,v);}
+-static bool current(const MarvelPrologueSceneOwner*o,MarvelPrologueSceneVisit v){return o&&o->constructed&&!o->constructing&&visit(o,v);}
++static bool current(const MarvelPrologueSceneOwner*o,MarvelPrologueSceneVisit v){return o&&!o->diagnostic&&o->constructed&&!o->constructing&&visit(o,v);}
+ static bool collection(MarvelPrologueSceneOwner*o,MarvelPrologueSceneCollectionKind k,const void*actual,size_t elem){
+  if(!visit(o,MPS_CTOR)||!actual||k<1||k>MPS_COLLISION_TYPES||o->collections[k].identity)return false;
+  MarvelPrologueSceneList*l=o->collections+k;l->element_size=elem;
+@@ -85,13 +90,14 @@
+     !collection(o,MPS_COLLISION_TYPES,o->type_lists,0))return false;
+  o->collision_mutex=SDL_CreateMutex();return o->collision_mutex!=NULL;
+ }
+-bool marvel_prologue_scene_construct(MarvelPrologueSceneOwner*o,const MarvelPrologueSceneOwnerOps*ops,const void*stage,uint64_t context,uint64_t ticket,uint64_t sid,uint64_t generation,MarvelCookedBytes key,MarvelProductSceneOpenOwner*open,const MarvelSourceCollisionCacheOps*cache,size_t cap){
+- if(!o||o->prepared||!ops||!stage||!context||!ticket||!sid||!generation||!open||!cache||!cap||
++static bool construct(MarvelPrologueSceneOwner*o,const MarvelPrologueSceneOwnerOps*ops,const void*stage,uint64_t context,uint64_t ticket,uint64_t sid,uint64_t generation,MarvelCookedBytes key,MarvelProductSceneOpenOwner*open,const MarvelSourceCollisionCacheOps*cache,size_t cap,const MarvelPrologueSceneContentLoad*diag){
++ if(!o||o->prepared||!ops||!context||!generation||!open||!cache||!cap||
++    (diag? (stage||ticket||sid||!marvel_prologue_scene_content_owns_constructor(diag,diag->file.decoded)):(!stage||!ticket||!sid))||
+     !marvel_cooked_string_equals(key,"Level\\Scene2d\\LevelPrologue\\LevelPrologue")||
+     !ops->owns_visit||!ops->retain_scene_allocation||!ops->owns_scene_allocation||!ops->retain_collection||!ops->owns_collection||
+     !ops->construct_go_folder||!ops->construct_context_base||!ops->read_default_hud||!ops->construct_hud||!ops->owns_hud||!ops->uninit_hud||!ops->init_hud||!ops->read_editor||
+     !ops->read_static_empty_pixel||!ops->load_static_empty_pixel||!ops->owns_empty_pixel||!ops->read_item_source||!ops->owns_source_object||!ops->read_source_scene||!ops->store_source_scene||!ops->read_source_id||!ops->store_source_id||!ops->read_disable_invalidate||!ops->read_can_be_treated||!ops->read_invalid_height||!ops->owns_invalid_height||!ops->retain_body_allocation||!ops->owns_body_allocation||!ops->owns_query_type||!ops->source_is_instance||!ops->retain_type_cache||!ops->owns_type_cache)return false;
+- *o=(MarvelPrologueSceneOwner){.ops=ops,.stage_owner=stage,.context=context,.ticket=ticket,.scene_id=sid,.generation=generation,.source_key=key,.open=open,.prepared=true,.constructing=true};
++ *o=(MarvelPrologueSceneOwner){.ops=ops,.stage_owner=stage,.context=context,.ticket=ticket,.scene_id=sid,.generation=generation,.source_key=key,.open=open,.prepared=true,.constructing=true,.diagnostic=diag!=NULL,.diagnostic_content=diag,.diagnostic_visit=diag?diag->visit:0,.diagnostic_cache_item=diag?diag->cache_item:0};
+  /* Independent actual Stage/LoadContent reader occurrence BEFORE any
+     physical allocation. Source StageID index remains unassigned. */
+  if(!root(o)||!ops->owns_visit(ops->ctx,o,MPS_CTOR))return fail(o);
+@@ -145,6 +151,35 @@
+  if(!pixel||!id||!ops->owns_empty_pixel(ops->ctx,pixel,id)||!visit(o,MPS_CTOR)||s->objectCount||s->levelCount||s->map||s->camera||s->attacks)return fail(o);
+  o->empty_pixel=pixel;o->empty_pixel_identity=id;o->ctor_step=8;o->constructing=false;o->constructed=true;return true;
+ }
++bool marvel_prologue_scene_construct(MarvelPrologueSceneOwner*o,const MarvelPrologueSceneOwnerOps*ops,const void*stage,uint64_t context,uint64_t ticket,uint64_t sid,uint64_t generation,MarvelCookedBytes key,MarvelProductSceneOpenOwner*open,const MarvelSourceCollisionCacheOps*cache,size_t cap){
++ return construct(o,ops,stage,context,ticket,sid,generation,key,open,cache,cap,NULL);
++}
++bool marvel_prologue_scene_construct_diagnostic(MarvelPrologueSceneOwner*o,const MarvelPrologueSceneOwnerOps*ops,const MarvelPrologueSceneContentLoad*d,MarvelProductSceneOpenOwner*open,const MarvelSourceCollisionCacheOps*cache,size_t cap,const void**out){
++ if(!out||*out||!d||!open||d->process!=open->process||!marvel_prologue_scene_content_owns_constructor(d,d->file.decoded)||!d->current.context||!d->visit||!d->cache_item)return false;
++ static const uint8_t key[]="Level\\Scene2d\\LevelPrologue\\LevelPrologue";
++ if(!construct(o,ops,NULL,d->current.context,0,0,d->generation,(MarvelCookedBytes){key,sizeof key-1},open,cache,cap,d))return false;
++ *out=o;return true;
++}
++bool marvel_prologue_scene_owns_diagnostic_constructor(const MarvelPrologueSceneOwner*o,const MarvelPrologueSceneContentLoad*d,const void*object){
++ /* Read-only actual constructor receipt for R57 callback after it sets
++    source object ref. No re-entry of fresh ctor (!scene) predicate. */
++ return o&&o==object&&o->diagnostic&&o->prepared&&o->constructed&&!o->constructing&&!o->failed&&!o->stage_owner&&!o->ticket&&!o->scene_id&&
++   d&&o->diagnostic_content==d&&d->scene==object&&d->visit==o->diagnostic_visit&&d->cache_item==o->diagnostic_cache_item&&d->process==o->open->process&&d->generation==o->generation&&d->current.context==o->context&&
++   d->locked&&d->thread==SDL_ThreadID()&&(d->phase==MPC_SCENE_CTOR||d->phase==MPC_SCENE_READ)&&d->ops->owns_actual_static_backing(d->ops->ctx,d)&&
++   o->scene&&o->constructor_active_writes==1&&o->source_lifetime&&o->native_lifetime&&o->ops->owns_scene_allocation(o->ops->ctx,o,o->scene,o->source_lifetime,o->native_lifetime)&&
++   !o->scene->objectCount&&!o->scene->levelCount&&!o->scene->map&&!o->scene->camera&&!o->scene->attacks;
++}
++bool marvel_prologue_scene_diagnostic_read_prefix(MarvelPrologueSceneOwner*o,const MarvelPrologueSceneContentLoad*d,const MarvelStage01TypedCatalog*c,const MarvelCookedSceneData*s,void*ctx,bool(*read_raw)(void*,bool*)){
++ if(!o||o->diagnostic_prefix_read||!c||!s||!read_raw||!marvel_prologue_scene_owns_diagnostic_constructor(o,d,o)||
++    !marvel_prologue_scene_content_owns_read(d,o,d->file.decoded)||!o->ops->owns_visit(o->ops->ctx,o,MPS_READ_EMIT)||
++    c->accepted_scene.data!=d->file.decoded.data||c->accepted_scene.size!=d->file.decoded.size||
++    c->object_count!=67||c->group_count!=66||c->member_count!=58||s->row_count!=c->object_count||s->group_count!=c->group_count)return false;
++ /* Original reader scalar prefix before the actual serialized
++    GameObjectData count/list. Retail #13038 no BaseScene store or reload. */
++ memcpy(o->background_color,s->rgba,4);bool raw=true;
++ if(!read_raw(ctx,&raw)||raw||o->base_name.size||s->camera_type<0||s->camera_type>UINT8_MAX)return false;
++ o->camera_type=(uint8_t)s->camera_type;o->diagnostic_prefix_read=true;return true;
++}
+ bool marvel_prologue_scene_store_constructor_active(MarvelPrologueSceneOwner*o,MarvelProductSceneOpenOwner*open,const MarvelProductSceneOpenRef*r){
+  if(!visit(o,MPS_CTOR)||!o->constructing||o->ctor_step!=6||o->constructed||o->constructor_active_writes||open!=o->open||
+     !r||!open->active_store_live||open->active_store_occurrence!=MARVEL_SCENE_ACTIVE_CTOR_STORE||open->active_store_thread!=SDL_ThreadID()||
+--- a/experiments/marvel/marvel_prologue_scene_owner.h
++++ b/experiments/marvel/marvel_prologue_scene_owner.h
+@@ -5,6 +5,7 @@
+ #include "marvel_prologue_collision_manager.h"
+ #include "marvel_prologue_native_map_owner.h"
+ #include "marvel_prologue_character_body_domain.h"
++#include "marvel_prologue_scene_content_load.h"
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ typedef struct MarvelPrologueSceneOwner MarvelPrologueSceneOwner;
+ typedef enum MarvelPrologueSceneVisit {
+@@ -95,6 +96,8 @@
+ struct MarvelPrologueSceneOwner {
+  const MarvelPrologueSceneOwnerOps*ops;
+  const void*stage_owner;
++ const MarvelPrologueSceneContentLoad*diagnostic_content;
++ uint64_t diagnostic_visit,diagnostic_cache_item;
+  uint64_t context,ticket,scene_id,generation,source_lifetime,native_lifetime,base_context_identity;
+  Scene*scene;
+  MarvelProductSceneOpenOwner*open;
+@@ -114,9 +117,16 @@
+  uint16_t type_keys[13];MarvelSourceCollisionList*type_lists[13];size_t type_count;
+  MarvelProloguePlayfieldRuntime*playfield;MarvelPrologueNativeMapOwner*map_owner;
+  unsigned ctor_step,registry_clear_visits,hud_init_visits,constructor_active_writes;
+- bool prepared,constructing,constructed,failed;
++ bool prepared,constructing,constructed,failed,diagnostic,diagnostic_prefix_read;
+ };
+ bool marvel_prologue_scene_construct(MarvelPrologueSceneOwner*,const MarvelPrologueSceneOwnerOps*,const void*,uint64_t,uint64_t,uint64_t,uint64_t,MarvelCookedBytes,MarvelProductSceneOpenOwner*,const MarvelSourceCollisionCacheOps*,size_t);
++/* Explicit distinct real ContentManager #2307 constructor only. No
++   Stage owner/ticket/SceneId, no R79 Init/Reset/reader promotion. */
++bool marvel_prologue_scene_construct_diagnostic(MarvelPrologueSceneOwner*,const MarvelPrologueSceneOwnerOps*,const MarvelPrologueSceneContentLoad*,MarvelProductSceneOpenOwner*,const MarvelSourceCollisionCacheOps*,size_t,const void**);
++bool marvel_prologue_scene_owns_diagnostic_constructor(const MarvelPrologueSceneOwner*,const MarvelPrologueSceneContentLoad*,const void*);
++/* Exact scalar prefix #2307 only, inside genuine R57 scope3. A success
++   is NOT complete source Read; physical row0 onward still required. */
++bool marvel_prologue_scene_diagnostic_read_prefix(MarvelPrologueSceneOwner*,const MarvelPrologueSceneContentLoad*,const MarvelStage01TypedCatalog*,const MarvelCookedSceneData*,void*,bool(*read_actual_raw_data_mode)(void*,bool*));
+ bool marvel_prologue_scene_store_constructor_active(MarvelPrologueSceneOwner*,MarvelProductSceneOpenOwner*,const MarvelProductSceneOpenRef*);
+ bool marvel_prologue_scene_bind_layer(MarvelPrologueSceneOwner*,MarvelProductPrologueLayer*);
+ const void*marvel_prologue_scene_actual_go_list(const MarvelPrologueSceneOwner*);
