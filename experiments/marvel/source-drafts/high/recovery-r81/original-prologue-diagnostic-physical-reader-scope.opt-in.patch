@@ -1,0 +1,200 @@
+--- a/experiments/marvel/marvel_product_prologue_layer.c
++++ b/experiments/marvel/marvel_product_prologue_layer.c
+@@ -3,7 +3,10 @@
+ #include <string.h>
+ static bool fail(MarvelProductPrologueLayer*l){if(l){l->failed=true;l->current_item=NULL;l->distinct_visit=0;l->constructing_row=NULL;}return false;}
+ static bool active(MarvelProductPrologueLayer*l,MarvelPrologueLayerVisit v,unsigned r){
+- return l&&l->prepared&&!l->failed&&!l->phase&&l->ops->owns_visit(l->ops->ctx,l,v,r);
++ if(!l||!l->prepared||l->failed||l->phase)return false;
++ if(l->diagnostic&& (v!=MARVEL_PROLOGUE_LAYER_EMIT||r||l->stage_owner||l->stage_ticket||l->scene_id||
++    !marvel_prologue_scene_content_owns_read(l->diagnostic_content,l->diagnostic_scene_object,l->catalog->accepted_scene)))return false;
++ return l->ops->owns_visit(l->ops->ctx,l,v,r);
+ }
+ static bool same(const MarvelPrologueLayerItem*a,const MarvelPrologueLayerItem*b){
+  return a->data==b->data&&a->body==b->body&&a->member==b->member&&a->incarnation==b->incarnation&&a->typed==b->typed&&a->distinct==b->distinct&&a->saveable==b->saveable&&a->pool_object==b->pool_object;
+@@ -39,6 +42,13 @@
+  *l=(MarvelProductPrologueLayer){.ops=o,.catalog=c,.source_scene=s,.stage_owner=stage,.scene_list=list,.scene=scene,.context=context,.stage_ticket=ticket,.scene_id=sid,.prepared=true};
+  return true;
+ }
++bool marvel_product_prologue_layer_prepare_diagnostic(MarvelProductPrologueLayer*l,const MarvelProductPrologueLayerOps*o,const MarvelStage01TypedCatalog*c,const MarvelCookedSceneData*s,const MarvelPrologueSceneContentLoad*d,const void*object,const void*list,Scene*scene){
++ if(!l||l->prepared||!o||!c||!s||!d||!object||!list||!scene||!d->current.context||
++    !marvel_prologue_scene_content_owns_read(d,object,c->accepted_scene)||c->object_count!=s->row_count||c->object_count!=67||c->group_count!=s->group_count||c->staged||
++    !o->owns_visit||!o->owns_concrete_class||!o->owns_item||!o->read_count||!o->read_item||!o->construct_data||!o->read_concrete||!o->set_game_object||!o->set_empty_template||!o->append_data||!o->read_actual_scene_tail)return false;
++ *l=(MarvelProductPrologueLayer){.ops=o,.catalog=c,.source_scene=s,.scene_list=list,.scene=scene,.context=d->current.context,.diagnostic_content=d,.diagnostic_scene_object=object,.prepared=true,.diagnostic=true};
++ return true;
++}
+ bool marvel_product_prologue_layer_emit(MarvelProductPrologueLayer*l){
+  size_t n;
+  if(!active(l,MARVEL_PROLOGUE_LAYER_EMIT,0)||l->serialized||l->emitted||!count(l,&n)||n)return false;
+@@ -47,7 +57,7 @@
+   const MarvelStage01TypedActor*a=l->catalog->objects+k;const void*data=NULL;MarvelPrologueLayerItem i={0},j={0};
+   l->constructing_row=a;
+   if(!o->construct_data(x,l,a,&data)||!data)return fail(l);
+-  bool ok=a->type==MARVEL_COOKED_STAGE_ENEMY_GRABBER?o->read_enemy_grabber(x,l,a,data,&i):a->type==MARVEL_COOKED_STAGE_BREAKABLE_SPAWNER?o->read_breakable_spawner(x,l,a,data,&i):o->read_concrete(x,l,a,data,&i);
++  bool ok=a->type==MARVEL_COOKED_STAGE_ENEMY_GRABBER?(o->read_enemy_grabber&&o->read_enemy_grabber(x,l,a,data,&i)):a->type==MARVEL_COOKED_STAGE_BREAKABLE_SPAWNER?(o->read_breakable_spawner&&o->read_breakable_spawner(x,l,a,data,&i)):o->read_concrete(x,l,a,data,&i);
+   if(!ok||i.data!=data||i.typed!=a||!owns(l,&i,false)||!o->set_game_object(x,l,&i)||!o->set_empty_template(x,l,&i)||!o->append_data(x,l,&i)||!count(l,&n)||n!=k+1||!item(l,k,&j)||!same(&i,&j))return fail(l);
+   for(size_t prior=0;prior<k;++prior){MarvelPrologueLayerItem old;
+    if(!item(l,prior,&old)||old.data==j.data||old.body==j.body||old.member==j.member)return fail(l);
+@@ -71,6 +81,7 @@
+  l->current_item=NULL;l->distinct_visit=0;return ok;
+ }
+ bool marvel_product_prologue_layer_owns_distinct_visit(const MarvelProductPrologueLayer*l,const MarvelProductPrologueDistinctActor*a,MarvelPrologueDistinctVisit v,unsigned r){
++ if(l&&l->diagnostic)return false;
+  if(l&&a&&v==MARVEL_PROLOGUE_DISTINCT_CONSTRUCTED)
+   return l->prepared&&!l->failed&&l->phase==MARVEL_PROLOGUE_LAYER_EMIT&&!r&&l->constructing_row&&a->typed==l->constructing_row&&a->scene==l->scene&&a->context==l->context&&a->stage_ticket==l->stage_ticket&&a->scene_id==l->scene_id&&a->actual_stage_owner==l->stage_owner&&a->source_ordinal==l->emitted&&l->ops->owns_visit(l->ops->ctx,l,l->phase,r);
+  return l&&a&&l->prepared&&!l->failed&&l->current_item&&l->current_item->distinct==a&&l->distinct_visit==v&&a->scene==l->scene&&a->context==l->context&&a->stage_ticket==l->stage_ticket&&a->scene_id==l->scene_id&&
+--- a/experiments/marvel/marvel_product_prologue_layer.h
++++ b/experiments/marvel/marvel_product_prologue_layer.h
+@@ -1,6 +1,7 @@
+ #ifndef MARVEL_PRODUCT_PROLOGUE_LAYER_H
+ #define MARVEL_PRODUCT_PROLOGUE_LAYER_H
+ #include "marvel_product_prologue_distinct_actor.h"
++#include "marvel_prologue_scene_content_load.h"
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ typedef struct MarvelProductPrologueLayer MarvelProductPrologueLayer;
+ typedef struct MarvelPrologueLayerItem {
+@@ -61,6 +62,7 @@
+  const MarvelStage01TypedCatalog *catalog;
+  const MarvelCookedSceneData *source_scene;
+  const void *stage_owner,*scene_list,*gameobject_layer;
++ const MarvelPrologueSceneContentLoad*diagnostic_content;const void*diagnostic_scene_object;
+  Scene *scene;
+  uint64_t context,stage_ticket,scene_id;
+  size_t emitted;
+@@ -70,9 +72,12 @@
+  MarvelPrologueDistinctVisit distinct_visit;
+  unsigned reset_round;
+  MarvelPrologueLayerVisit phase;
+- bool prepared,serialized,registered,initialized,failed;
++ bool prepared,serialized,registered,initialized,failed,diagnostic;
+ };
+ bool marvel_product_prologue_layer_prepare(MarvelProductPrologueLayer*,const MarvelProductPrologueLayerOps*,const MarvelStage01TypedCatalog*,const MarvelCookedSceneData*,const void*,const void*,Scene*,uint64_t,uint64_t,uint64_t);
++/* Exact standalone genuine R57 reader emission only, never register/
++   Init/Reset or Stage ownership. Missing concrete rows stop source read. */
++bool marvel_product_prologue_layer_prepare_diagnostic(MarvelProductPrologueLayer*,const MarvelProductPrologueLayerOps*,const MarvelStage01TypedCatalog*,const MarvelCookedSceneData*,const MarvelPrologueSceneContentLoad*,const void*,const void*,Scene*);
+ bool marvel_product_prologue_layer_bind_gameobject_layer(MarvelProductPrologueLayer*,const void*);
+ bool marvel_product_prologue_layer_owns_distinct_visit(const MarvelProductPrologueLayer*,const MarvelProductPrologueDistinctActor*,MarvelPrologueDistinctVisit,unsigned);
+ bool marvel_product_prologue_layer_emit(MarvelProductPrologueLayer*);
+--- a/experiments/marvel/marvel_prologue_scene_owner.c
++++ b/experiments/marvel/marvel_prologue_scene_owner.c
+@@ -10,13 +10,15 @@
+  /* Actual standalone source constructor authority only inside R57
+     genuine constructor callback. Never alias it to a Stage ticket. */
+  const MarvelPrologueSceneContentLoad*d=o->diagnostic_content;
+- return !o->stage_owner&&!o->ticket&&!o->scene_id&&o->constructing&&d&&d->visit==o->diagnostic_visit&&d->cache_item==o->diagnostic_cache_item&&d->process==o->open->process&&d->generation==o->generation&&d->current.context==o->context&&marvel_prologue_scene_content_owns_constructor(d,d->file.decoded);
++ if(o->stage_owner||o->ticket||o->scene_id||!d||d->visit!=o->diagnostic_visit||d->cache_item!=o->diagnostic_cache_item||d->process!=o->open->process||d->generation!=o->generation||d->current.context!=o->context)return false;
++ if(o->constructing)return marvel_prologue_scene_content_owns_constructor(d,d->file.decoded);
++ return o->constructed&&o->diagnostic_prefix_read&&marvel_prologue_scene_content_owns_read(d,o,d->file.decoded);
+ }
+ static bool allocated(const MarvelPrologueSceneOwner*o){
+  return root(o)&&o->scene&&o->source_lifetime&&o->native_lifetime&&o->ops->owns_scene_allocation(o->ops->ctx,o,o->scene,o->source_lifetime,o->native_lifetime);
+ }
+ static bool visit(const MarvelPrologueSceneOwner*o,MarvelPrologueSceneVisit v){return allocated(o)&&o->ops->owns_visit(o->ops->ctx,o,v);}
+-static bool current(const MarvelPrologueSceneOwner*o,MarvelPrologueSceneVisit v){return o&&!o->diagnostic&&o->constructed&&!o->constructing&&visit(o,v);}
++static bool current(const MarvelPrologueSceneOwner*o,MarvelPrologueSceneVisit v){return o&&o->constructed&&!o->constructing&&(!o->diagnostic||v==MPS_READ_EMIT||v==MPS_READ_COLLECTION)&&visit(o,v);}
+ static bool collection(MarvelPrologueSceneOwner*o,MarvelPrologueSceneCollectionKind k,const void*actual,size_t elem){
+  if(!visit(o,MPS_CTOR)||!actual||k<1||k>MPS_COLLISION_TYPES||o->collections[k].identity)return false;
+  MarvelPrologueSceneList*l=o->collections+k;l->element_size=elem;
+@@ -160,14 +162,16 @@
+  if(!construct(o,ops,NULL,d->current.context,0,0,d->generation,(MarvelCookedBytes){key,sizeof key-1},open,cache,cap,d))return false;
+  *out=o;return true;
+ }
+-bool marvel_prologue_scene_owns_diagnostic_constructor(const MarvelPrologueSceneOwner*o,const MarvelPrologueSceneContentLoad*d,const void*object){
++bool marvel_prologue_scene_owns_diagnostic_lifetime(const MarvelPrologueSceneOwner*o,const MarvelPrologueSceneContentLoad*d,const void*object){
+  /* Read-only actual constructor receipt for R57 callback after it sets
+     source object ref. No re-entry of fresh ctor (!scene) predicate. */
+  return o&&o==object&&o->diagnostic&&o->prepared&&o->constructed&&!o->constructing&&!o->failed&&!o->stage_owner&&!o->ticket&&!o->scene_id&&
+    d&&o->diagnostic_content==d&&d->scene==object&&d->visit==o->diagnostic_visit&&d->cache_item==o->diagnostic_cache_item&&d->process==o->open->process&&d->generation==o->generation&&d->current.context==o->context&&
+    d->locked&&d->thread==SDL_ThreadID()&&(d->phase==MPC_SCENE_CTOR||d->phase==MPC_SCENE_READ)&&d->ops->owns_actual_static_backing(d->ops->ctx,d)&&
+-   o->scene&&o->constructor_active_writes==1&&o->source_lifetime&&o->native_lifetime&&o->ops->owns_scene_allocation(o->ops->ctx,o,o->scene,o->source_lifetime,o->native_lifetime)&&
+-   !o->scene->objectCount&&!o->scene->levelCount&&!o->scene->map&&!o->scene->camera&&!o->scene->attacks;
++   o->scene&&o->constructor_active_writes==1&&o->source_lifetime&&o->native_lifetime&&o->ops->owns_scene_allocation(o->ops->ctx,o,o->scene,o->source_lifetime,o->native_lifetime);
++}
++bool marvel_prologue_scene_owns_diagnostic_constructor(const MarvelPrologueSceneOwner*o,const MarvelPrologueSceneContentLoad*d,const void*object){
++ return marvel_prologue_scene_owns_diagnostic_lifetime(o,d,object)&&!o->scene->objectCount&&!o->scene->levelCount&&!o->scene->map&&!o->scene->camera&&!o->scene->attacks;
+ }
+ bool marvel_prologue_scene_diagnostic_read_prefix(MarvelPrologueSceneOwner*o,const MarvelPrologueSceneContentLoad*d,const MarvelStage01TypedCatalog*c,const MarvelCookedSceneData*s,void*ctx,bool(*read_raw)(void*,bool*)){
+  if(!o||o->diagnostic_prefix_read||!c||!s||!read_raw||!marvel_prologue_scene_owns_diagnostic_constructor(o,d,o)||
+@@ -202,7 +206,9 @@
+ }
+ const void*marvel_prologue_scene_actual_go_list(const MarvelPrologueSceneOwner*o){return o&&o->constructed&&owns_list(o,MPS_GO_LIST)?o->collections+MPS_GO_LIST:NULL;}
+ bool marvel_prologue_scene_bind_layer(MarvelPrologueSceneOwner*o,MarvelProductPrologueLayer*l){
+- if(!current(o,MPS_READ_EMIT)||o->layer||!l||!l->prepared||l->failed||l->scene!=o->scene||l->stage_owner!=o->stage_owner||
++ if(!current(o,MPS_READ_EMIT)||o->layer||!l||!l->prepared||l->failed||l->diagnostic!=o->diagnostic||
++    (o->diagnostic&&(l->diagnostic_content!=o->diagnostic_content||l->diagnostic_scene_object!=o))||
++    l->scene!=o->scene||l->stage_owner!=o->stage_owner||
+     l->context!=o->context||l->stage_ticket!=o->ticket||l->scene_id!=o->scene_id||l->scene_list!=marvel_prologue_scene_actual_go_list(o)||l->emitted)return false;
+  o->layer=l;return true;
+ }
+--- a/experiments/marvel/marvel_prologue_scene_owner.h
++++ b/experiments/marvel/marvel_prologue_scene_owner.h
+@@ -123,6 +123,7 @@
+ /* Explicit distinct real ContentManager #2307 constructor only. No
+    Stage owner/ticket/SceneId, no R79 Init/Reset/reader promotion. */
+ bool marvel_prologue_scene_construct_diagnostic(MarvelPrologueSceneOwner*,const MarvelPrologueSceneOwnerOps*,const MarvelPrologueSceneContentLoad*,MarvelProductSceneOpenOwner*,const MarvelSourceCollisionCacheOps*,size_t,const void**);
++bool marvel_prologue_scene_owns_diagnostic_lifetime(const MarvelPrologueSceneOwner*,const MarvelPrologueSceneContentLoad*,const void*);
+ bool marvel_prologue_scene_owns_diagnostic_constructor(const MarvelPrologueSceneOwner*,const MarvelPrologueSceneContentLoad*,const void*);
+ /* Exact scalar prefix #2307 only, inside genuine R57 scope3. A success
+    is NOT complete source Read; physical row0 onward still required. */
+--- a/experiments/marvel/marvel_product_prologue_texture.c
++++ b/experiments/marvel/marvel_product_prologue_texture.c
+@@ -11,7 +11,7 @@
+  (!t->appended||(t->native.obj.index>=0&&t->native.obj.index<t->layer->scene->objectCount&&t->layer->scene->objects[t->native.obj.index]==&t->native.obj));
+ }
+ bool marvel_product_prologue_texture_visit(MarvelProloguePhysicalTexture*t,MarvelPrologueTextureVisit v,float dt,SceneObject*s,int m,const void*p){
+- if(!live(t)||!t->appended||!t->ops->owns_source(t->ops->ctx,t,v))return fail(t);
++ if(!live(t)||t->layer->diagnostic||!t->appended||!t->ops->owns_source(t->ops->ctx,t,v))return fail(t);
+  if(!t->ops->base_visit(t->ops->ctx,t,v,dt,s,m,p))return fail(t);
+  if(v==MARVEL_PROLOGUE_TEXTURE_RESET){t->fade_duration=0;t->fade_state=0;memcpy(t->color,t->typed->texture.rgba,4);t->has_override=false;}
+  if(v==MARVEL_PROLOGUE_TEXTURE_TICK&&t->fade_duration>0)return fail(t); /* no trigger fade reached by white equal source rows */
+@@ -25,7 +25,8 @@
+ static void message(SceneObject*o,Scene*s,SceneObject*x,int m,const void*p){visit(o,s,MARVEL_PROLOGUE_TEXTURE_MESSAGE,0,x,m,p);}
+ static const ObjectVT vt={.reset=reset,.postReset=postreset,.tick=tick,.postTick=post,.updateVisibility=vis,.message=message,.addMessageLinks=links,.loseFocus=lose,.regainFocus=regain,.postRegainFocus=postregain};
+ bool marvel_product_prologue_texture_construct(MarvelProloguePhysicalTexture**out,MarvelProductPrologueLayer*l,MarvelProloguePhysicalData*d,const MarvelPrologueTextureOps*o,MarvelPrologueLayerItem*i){
+- if(!out||*out||!l||l->failed||l->phase!=MARVEL_PROLOGUE_LAYER_EMIT||!d||d->game_object||d->character||!d->saveable||!d->member||!d->incarnation||!o||!o->owns_source||!o->load_texture||!o->owns_texture||!o->base_visit||!o->read_render_priority||!o->draw_texture||!o->fault||!i)return false;
++ if(!out||*out||!l||l->failed||l->phase!=MARVEL_PROLOGUE_LAYER_EMIT||!d||d->game_object||d->character||!d->saveable||!d->member||!d->incarnation||!o||!o->owns_source||!o->load_texture||!o->owns_texture||!o->fault||!i||
++ (l->diagnostic?(!o->diagnostic_construct_base||!o->diagnostic_read_base):(!o->base_visit||!o->read_render_priority||!o->draw_texture)))return false;
+  const MarvelStage01TypedActor*a=d->typed;
+  if(!a||a!=l->constructing_row||!a->is_texture||!marvel_cooked_string_equals(a->common.reader_name,"ParisSerializer.TextureGameObjectReadWriter")||!a->common.name.data||!a->common.name.size||memchr(a->common.name.data,0,a->common.name.size))return false;
+  const MarvelCookedTextureActor*x=&a->texture;const uint8_t white[4]={255,255,255,255};
+@@ -35,8 +36,15 @@
+  t->layer=l;t->data=d;t->typed=a;t->ops=o;*out=t;
+  t->name=malloc(a->common.name.size+1);if(!t->name)return fail(t);
+  memcpy(t->name,a->common.name.data,a->common.name.size);t->name[a->common.name.size]=0;
+- t->native.obj=(SceneObject){.vt=&vt,.kind=OBJ_TEXTURE,.name=t->name,.index=-1,.active=a->common.starts_active,.startActive=a->common.starts_active,.pos={a->common.x,a->common.y,a->common.z},.initialPos={a->common.x,a->common.y,a->common.z}};
+  memcpy(t->color,white,4);t->native.alpha=1.f;
++ if(l->diagnostic){
++  /* Actual #9330 constructor starts active/startActive true, Position
++     zero, Name empty; original Disposed setter reached by root base. */
++  t->native.obj=(SceneObject){.vt=&vt,.kind=OBJ_TEXTURE,.name="",.index=-1,.active=true,.startActive=true};
++  if(!o->owns_source(o->ctx,t,MARVEL_PROLOGUE_TEXTURE_CTOR)||!o->diagnostic_construct_base(o->ctx,t)||
++     !t->native.obj.disposed||!o->diagnostic_read_base(o->ctx,t)||t->native.obj.name!=t->name||t->native.obj.startActive!=a->common.starts_active||
++     t->native.obj.pos.x!=a->common.x||t->native.obj.pos.y!=a->common.y||t->native.obj.pos.z!=a->common.z)return fail(t);
++ }else t->native.obj=(SceneObject){.vt=&vt,.kind=OBJ_TEXTURE,.name=t->name,.index=-1,.active=a->common.starts_active,.startActive=a->common.starts_active,.pos={a->common.x,a->common.y,a->common.z},.initialPos={a->common.x,a->common.y,a->common.z}};
+  if(!o->owns_source(o->ctx,t,MARVEL_PROLOGUE_TEXTURE_CTOR)||!o->load_texture(o->ctx,t,x->texture_asset_path,&t->lease))return fail(t);
+  t->constructed=true;if(!live(t))return fail(t);
+  *i=(MarvelPrologueLayerItem){.data=d,.body=&t->native.obj,.typed=a,.member=d->member,.incarnation=d->incarnation,.saveable=true};return true;
+@@ -62,7 +70,7 @@
+  *r=(Rect){(int)p.x,(int)p.y,(int)t->lease.width,(int)t->lease.height};return true;
+ }
+ bool marvel_product_prologue_texture_render(MarvelProloguePhysicalTexture*t){
+- if(!live(t)||!t->appended||!t->ops->owns_source(t->ops->ctx,t,MARVEL_PROLOGUE_TEXTURE_RENDER))return fail(t);
++ if(!live(t)||t->layer->diagnostic||!t->appended||!t->ops->owns_source(t->ops->ctx,t,MARVEL_PROLOGUE_TEXTURE_RENDER))return fail(t);
+  float priority;if(!t->ops->read_render_priority(t->ops->ctx,t,&priority))return fail(t);
+  const Vec3 p=t->native.obj.pos;
+  return (t->ops->draw_texture(t->ops->ctx,t,&t->lease,0,0,0,0,p.x,p.y,0,0,0,0,0,0,t->has_override?t->override:t->color,priority)&&t->ops->base_visit(t->ops->ctx,t,MARVEL_PROLOGUE_TEXTURE_RENDER,0,NULL,0,NULL))||fail(t);
+--- a/experiments/marvel/marvel_product_prologue_texture.h
++++ b/experiments/marvel/marvel_product_prologue_texture.h
+@@ -22,6 +22,12 @@
+  bool(*read_render_priority)(void*,MarvelProloguePhysicalTexture*,float*);
+  bool(*draw_texture)(void*,MarvelProloguePhysicalTexture*,const MarvelPrologueTextureLease*,float,float,float,float,float,float,float,float,float,float,float,unsigned,const uint8_t[4],float);
+  void(*fault)(void*,MarvelProloguePhysicalTexture*);
++ /* Actual standalone #17671/#9330 constructor and #1961 base Read,
++    no authored field overwrite before original ctor. Mandatory only
++    genuine diagnostic source emission; no fake lifecycle callbacks. */
++ bool(*diagnostic_construct_base)(void*,MarvelProloguePhysicalTexture*);
++ bool(*diagnostic_read_base)(void*,MarvelProloguePhysicalTexture*);
++
+ } MarvelPrologueTextureOps;
+ struct MarvelProloguePhysicalTexture {
+  TextureObject native;

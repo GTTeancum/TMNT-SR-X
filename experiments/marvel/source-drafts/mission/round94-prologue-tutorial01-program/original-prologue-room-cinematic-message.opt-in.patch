@@ -1,0 +1,180 @@
+--- a/experiments/marvel/marvel_original_product_message_system.h
++++ b/experiments/marvel/marvel_original_product_message_system.h
+@@ -5,7 +5,15 @@
+ #include "marvel_product_player_save_registry.h"
+ #include "marvel_product_achievement_owner.h"
+ typedef struct MarvelProductInitialSaveOwner MarvelProductInitialSaveOwner;
+-typedef enum {MARVEL_SOURCE_MSG_INITIAL_SAVE,MARVEL_SOURCE_MSG_PLAYER_SAVE,MARVEL_SOURCE_MSG_BOOT_DONE,MARVEL_SOURCE_MSG_LANGUAGE,MARVEL_SOURCE_MSG_AUDIO,MARVEL_SOURCE_MSG_PLAYER_ADDED,MARVEL_SOURCE_MSG_PLAYER_REMOVED,MARVEL_SOURCE_MSG_TITLE_PLAYER_ADDED,MARVEL_SOURCE_MSG_HERO_ENERGY39} MarvelOriginalGlobalMessageOrigin;
++typedef enum {MARVEL_SOURCE_MSG_INITIAL_SAVE,MARVEL_SOURCE_MSG_PLAYER_SAVE,MARVEL_SOURCE_MSG_BOOT_DONE,MARVEL_SOURCE_MSG_LANGUAGE,MARVEL_SOURCE_MSG_AUDIO,MARVEL_SOURCE_MSG_PLAYER_ADDED,MARVEL_SOURCE_MSG_PLAYER_REMOVED,MARVEL_SOURCE_MSG_TITLE_PLAYER_ADDED,MARVEL_SOURCE_MSG_HERO_ENERGY39
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ ,MARVEL_SOURCE_MSG_ROOM_CINEMATIC
++#endif
++} MarvelOriginalGlobalMessageOrigin;
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++typedef struct MarvelPrologueTutorial01 MarvelPrologueTutorial01;
++typedef struct SceneObject SceneObject;
++#endif
+ typedef struct {
+  unsigned id;
+  MarvelOriginalGlobalMessageOrigin origin;
+@@ -15,6 +23,10 @@
+  const MarvelOriginalAudioSourceMessage *audio;
+  /* Original source PlayerMessageExtraInfo.PlayerInfo for synchronous ID3. */
+  const MarvelSourcePlayer *player_info;
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ const SceneObject *room_cinematic_sender;
++ bool room_cinematic_has_int;int32_t room_cinematic_int;
++#endif
+ } MarvelOriginalGlobalMessage;
+ typedef struct MarvelOriginalProductMessageSystem MarvelOriginalProductMessageSystem;
+ typedef struct {
+@@ -45,6 +57,9 @@
+     real HeroInfo.StartLevel. Existing focused HUD listeners and global
+     Context/GameInfo tails must still be visited by the actual dispatcher. */
+  bool (*owns_actual_hero_energy39)(void*,const MarvelSourcePlayer*);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ bool (*owns_actual_room_cinematic)(void*,const MarvelPrologueTutorial01*,unsigned,uint64_t);
++#endif
+ 
+ } MarvelOriginalProductMessageSystemOps;
+ enum {MARVEL_PRODUCT_MESSAGE_ID_CAP=256,MARVEL_PRODUCT_MESSAGE_LINK_CAP=512};
+@@ -66,6 +81,10 @@
+  const MarvelOriginalGlobalMessage *title_notice_inflight;
+  const MarvelOriginalGlobalMessage *energy39_inflight;
+  uint64_t energy39_visits;
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ const MarvelOriginalGlobalMessage *room_cinematic_inflight;
++ uint64_t room_cinematic_visits;
++#endif
+  bool last_added_initial;
+  const MarvelBootOverlayTree *saving_hud;
+  const MarvelSourcePlayerManager *players;uint64_t players_identity;
+@@ -113,4 +132,8 @@
+ bool marvel_original_product_messages_owns_title_player_notice(const MarvelOriginalProductMessageSystem*,const MarvelOriginalGlobalMessage*);
+ bool marvel_original_product_messages_hero_energy39(void*,const MarvelSourcePlayer*);
+ bool marvel_original_product_messages_owns_hero_energy39(const MarvelOriginalProductMessageSystem*,const MarvelOriginalGlobalMessage*);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++bool marvel_original_product_messages_room_cinematic(MarvelOriginalProductMessageSystem*,const MarvelPrologueTutorial01*,unsigned,SceneObject*,bool,int32_t);
++bool marvel_original_product_messages_owns_room_cinematic(const MarvelOriginalProductMessageSystem*,const MarvelOriginalGlobalMessage*);
++#endif
+ #endif
+--- a/experiments/marvel/marvel_original_product_message_system.c
++++ b/experiments/marvel/marvel_original_product_message_system.c
+@@ -3,6 +3,9 @@
+ #include "marvel_product_initial_save_owner.h"
+ #include <string.h>
+ #include <math.h>
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++#include "marvel_product_prologue_tutorial01.h"
++#endif
+ static bool fail(MarvelOriginalProductMessageSystem*m){if(m)m->failed=true;return false;}
+ static bool live(const MarvelOriginalProductMessageSystem*m)
+ {return m&&m->prepared&&!m->failed&&m->globals&&m->globals->prepared&&!m->globals->failed&&m->globals->generation==m->generation&&m->ops&&m->native_transport_lock&&
+@@ -159,7 +162,12 @@
+ }
+ static bool achievement_tail(MarvelOriginalProductMessageSystem*m,const MarvelOriginalGlobalMessage*q)
+ {
+- if(!live(m)||!q||(q->id!=0&&q->id!=3&&q->id!=5&&q->id!=9&&q->id!=14&&q->id!=25&&q->id!=29&&q->id!=39))return false;
++ if(!live(m)||!q)return false;
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ if(q->id==15||q->id==16){if(!marvel_original_product_messages_owns_room_cinematic(m,q))return false;}
++ else
++#endif
++ if(q->id!=0&&q->id!=3&&q->id!=5&&q->id!=9&&q->id!=14&&q->id!=25&&q->id!=29&&q->id!=39)return false;
+  if(!m->achievement_identity){
+     /* Original getter #12766 actually constructs AchievementManager
+      * #12760 -> base #12795: empty achievementList, threadLock,
+@@ -437,3 +445,27 @@
+     m->energy39_inflight=NULL;if(ok)++m->energy39_visits;}
+  return !SDL_UnlockMutex(m->native_transport_lock)&&ok;
+ }
++
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++/* Original #18804/#18806 actual MessageSystem.SendMessage source
++   receiver order and tails, no scene-local stock aliases. */
++bool marvel_original_product_messages_owns_room_cinematic(const MarvelOriginalProductMessageSystem*m,const MarvelOriginalGlobalMessage*q)
++{
++ const MarvelPrologueTutorial01*t=q?q->actual_origin:NULL;
++ return live(m)&&q&&m->room_cinematic_inflight==q&&t&&q->origin==MARVEL_SOURCE_MSG_ROOM_CINEMATIC&&
++    !q->audio&&!q->player_info&&m->ops->owns_actual_room_cinematic&&
++    m->ops->owns_actual_room_cinematic(m->ops->ctx,t,q->id,q->origin_identity)&&
++    marvel_prologue_tutorial01_owns_message(t,q->id,(SceneObject*)q->room_cinematic_sender,q->room_cinematic_has_int,q->room_cinematic_int,q->origin_identity);
++}
++bool marvel_original_product_messages_room_cinematic(MarvelOriginalProductMessageSystem*m,const MarvelPrologueTutorial01*t,unsigned id,SceneObject*sender,bool has,int32_t value)
++{
++ if(!live(m)||!t||!m->ops->owns_actual_room_cinematic||!m->ops->owns_actual_room_cinematic(m->ops->ctx,t,id,t->message_occurrence)||
++    !marvel_prologue_tutorial01_owns_message(t,id,sender,has,value,t->message_occurrence)||SDL_LockMutex(m->native_transport_lock))return false;
++ const MarvelOriginalGlobalMessage q={.id=id,.origin=MARVEL_SOURCE_MSG_ROOM_CINEMATIC,.actual_origin=t,.origin_identity=t->message_occurrence,
++   .room_cinematic_sender=sender,.room_cinematic_has_int=has,.room_cinematic_int=value};
++ bool ok=!m->room_cinematic_inflight&&m->room_cinematic_visits!=UINT64_MAX;
++ if(ok){m->room_cinematic_inflight=&q;ok=marvel_original_product_messages_owns_room_cinematic(m,&q)&&send_locked(m,&q);
++    m->room_cinematic_inflight=NULL;if(ok)++m->room_cinematic_visits;}
++ return !SDL_UnlockMutex(m->native_transport_lock)&&ok;
++}
++#endif
+--- a/experiments/marvel/marvel_original_product_message_tails.h
++++ b/experiments/marvel/marvel_original_product_message_tails.h
+@@ -15,6 +15,12 @@
+   * and ButtonDisplay.RefreshLayout. Must execute real same native owner. */
+  bool (*process_current_language)(void*,const MarvelStage01NativeBootRuntime*,const MarvelNYNativeCurrentContext*);
+  bool (*process_multidash_language)(void*,MarvelProductMultiDashOwner*);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ /* Actual Stage #10673 source virtual, including real StageData/Challenge
++    list and active Scene, followed by distinct actual MultiDash #1968. */
++ bool (*process_actual_prologue_stage_cinematic)(void*,const MarvelNYNativeCurrentContext*,const MarvelOriginalGlobalMessage*);
++ bool (*process_actual_multidash_cinematic)(void*,MarvelProductMultiDashOwner*,const MarvelOriginalGlobalMessage*);
++#endif
+ } MarvelOriginalProductMessageTailOps;
+ typedef struct {
+  MarvelProductGlobalServices *globals;
+--- a/experiments/marvel/marvel_original_product_message_tails.c
++++ b/experiments/marvel/marvel_original_product_message_tails.c
+@@ -3,7 +3,11 @@
+ static bool live(const MarvelOriginalProductMessageTails*t)
+ {return t&&t->prepared&&!t->failed&&t->app&&t->app->prepared&&!t->app->failed&&t->globals&&t->globals==t->app->globals&&
+  t->generation==t->globals->generation&&t->boot==t->app->boot&&t->process&&t->process->prepared&&!t->process->failed&&t->process->globals==t->globals&&t->process->boot==t->boot&&t->ops&&t->ops->owns_actual_application(t->ops->ctx,t->globals,t->generation);}
+-static bool known(const MarvelOriginalGlobalMessage*q){return q&&(q->id==0||q->id==3||q->id==5||q->id==9||q->id==14||q->id==25||q->id==29);}
++static bool known(const MarvelOriginalGlobalMessage*q){return q&&(q->id==0||q->id==3||q->id==5||q->id==9||q->id==14||q->id==25||q->id==29
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ ||((q->id==15||q->id==16)&&q->origin==MARVEL_SOURCE_MSG_ROOM_CINEMATIC)
++#endif
++ );}
+ bool marvel_original_product_message_tails_prepare(MarvelOriginalProductMessageTails*t,MarvelStage01ProductApplicationOwner*a,MarvelProductProcessCtor*p,MarvelProductBootRenderRegistration*r,MarvelProductSourceSingletons*s,const MarvelOriginalProductMessageTailOps*o)
+ {
+  if(!t||t->prepared||!a||!a->prepared||!a->globals||!a->globals->prepared||a->globals->constructed||!a->boot||!p||!p->prepared||p->globals!=a->globals||p->boot!=a->boot||!r||!s||!o||
+@@ -48,6 +52,25 @@
+  if(!live(t)||!known(q)||!present||!t->context_identity||
+     !same_context(t,t->context_identity))return false;
+  *present=true;++t->context_calls;
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ if(q->origin==MARVEL_SOURCE_MSG_ROOM_CINEMATIC){
++    const MarvelOriginalProductMessageSystem*m=t->app->source->actual_message_system;
++    MarvelNYNativeContextOwner*x=t->app->contexts;MarvelNYNativeCurrentContext c={0};
++    if(!marvel_original_product_messages_owns_room_cinematic(m,q)||!t->globals->constructed||!t->app->handed_off||!x||!x->live||
++       !x->ops||!x->ops->read_active||!x->ops->read_active(x->ops->ctx,&c)||c.kind!=MARVEL_NY_NATIVE_PROLOGUE_STAGE||
++       c.kind!=x->current.kind||!c.actual_context||c.actual_context!=x->current.actual_context||
++       !t->ops->process_actual_prologue_stage_cinematic||!t->ops->process_actual_prologue_stage_cinematic(t->ops->ctx,&c,q))return false;
++    ++t->current_context_calls;
++    /* #148 separately invokes existing MultiDash virtual only if nonnull. */
++    if(t->globals->context_tail){
++       if(!t->render->prepared||t->render->globals!=t->globals||t->render->boot!=t->boot||t->render->derived!=t->globals->context_tail||
++          !t->render->dash||!marvel_product_multidash_owns(t->render->dash)||!t->ops->process_actual_multidash_cinematic||
++          !t->ops->process_actual_multidash_cinematic(t->ops->ctx,t->render->dash,q))return false;
++       ++t->multidash_calls;
++    }else if(t->render->derived)return false;
++    return true;
++ }
++#endif
+  if(!t->globals->constructed){
+     /* Paris constructed GameContextManager before loading the initial saves.
+      * Original static GetSingleton returns that same object immediately;
+@@ -147,6 +170,9 @@
+  MarvelOriginalProductMessageTails*t=u;
+  if(!live(t)||!known(q)||!present||
+     (t->globals->source_singletons&&t->globals->source_singletons!=t->singletons))return false;
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ if(q->origin==MARVEL_SOURCE_MSG_ROOM_CINEMATIC&&!marvel_original_product_messages_owns_room_cinematic(t->app->source->actual_message_system,q))return false;
++#endif
+  /* Actual GameInfoBase getter #18638 is a static read, not a lazy
+   * derived GameInfo.GetSingleton. Same process source slot, initially NULL. */
+  uint64_t id=t->singletons->game_info;
