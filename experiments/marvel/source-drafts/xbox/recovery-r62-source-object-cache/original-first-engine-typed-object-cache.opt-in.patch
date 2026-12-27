@@ -1,0 +1,141 @@
+--- a/experiments/marvel/marvel_product_native_context_main.c
++++ b/experiments/marvel/marvel_product_native_context_main.c
+@@ -361,8 +361,21 @@
+ static bool message_gameinfo(void*u,const MarvelOriginalGlobalMessage*m,bool*out){NativeApp*a=u;return root(a)&&marvel_original_product_message_gameinfo_tail(&a->tails,m,out);}
+ /* Global content/source actual activation occurs after the original process
+  * source ctor and before any EngineSettings source lookup or early message. */
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++static bool actual_engine_object(void*u,const MarvelProductProcessCtor*p,const void**out,uint64_t*id){
++ NativeApp*a=u;
++ if(!root(a)||p!=&a->process||!out||*out||!id||*id||
++    !marvel_product_global_services_ctor_current(&a->globals,MARVEL_CTOR_ENGINE_SETTINGS)||
++    !a->settings.engine_id||a->settings.engine_id!=a->globals.ctor[MARVEL_CTOR_ENGINE_SETTINGS]||
++    !marvel_product_settings_ctor_owns(&a->settings,MARVEL_CTOR_ENGINE_SETTINGS,a->settings.engine_id))return false;
++ *out=&a->settings.engine;*id=a->settings.engine_id;return true;
++}
++#endif
+ static bool context_ctor(void*u,MarvelProductCtorStep s,MarvelCookedBytes b,uint64_t*out){NativeApp*a=u;return ctor_visit(a,s)&&s==MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT&&
+  marvel_product_process_ctor_visit(&a->process,s,b,out)&&marvel_product_frontend_disc_activate_global(&a->disc)&&
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ marvel_product_process_bind_global_typed_cache(&a->process,&a->disc)&&
++#endif
+  marvel_original_product_message_tails_bind_context_ctor(&a->tails,*out);}
+ static bool context_ctor_owns(void*u,MarvelProductCtorStep s,uint64_t id){NativeApp*a=u;return root(a)&&s==MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT&&marvel_product_process_ctor_owns(&a->process,s,id)&&a->disc.global_active&&a->tails.context_identity==id;}
+ static bool later_worker(void*u,uint64_t g){NativeApp*a=u;return epoch(a,g)&&marvel_product_native_preload_owns_worker(&a->preload,g);}
+@@ -565,6 +578,9 @@
+ static bool source_attach_preloaded(void*u,const MarvelProductGlobalServices*g){NativeApp*a=u;return root(a)&&marvel_product_native_preload_attach_players(&a->preload,g);}
+ static bool construct(NativeApp*a){
+  a->process_ops=(MarvelProductProcessCtorOps){a,process_epoch,global_load,initial_filter,source_exit,source_global_write};
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ a->process_ops.read_actual_engine_object=actual_engine_object;
++#endif
+  marvel_smoke_record[3]=1;
+  if(!marvel_product_process_ctor_prepare(&a->process,&a->process_ops,&a->globals,&a->boot,&a->content,a->generation,&a->serial))return false;
+  a->disc_ops=(MarvelProductFrontendDiscSourceOps){a,later_worker,later_route,later_language_change,later_japanese,later_lang_send,later_native_load,later_native_existing,later_view_release,later_context_retire,later_frame,later_native_promotion,later_frame};
+--- a/experiments/marvel/marvel_product_process_ctor.c
++++ b/experiments/marvel/marvel_product_process_ctor.c
+@@ -3,6 +3,10 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <nxdk/mount.h>
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++#include "marvel_product_frontend_disc_provider.h"
++#include <SDL_timer.h>
++#endif
+ static MarvelProductProcessCtor *exit_owner;
+ static bool fail(MarvelProductProcessCtor*p){if(p)p->failed=true;return false;}
+ static bool live(const MarvelProductProcessCtor*p){return p&&p->prepared&&!p->failed&&p->source&&p->globals&&p->boot&&p->content&&p->serial&&p->generation&&
+@@ -104,6 +108,16 @@
+     !marvel_product_process_ctor_owns((void*)p,MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT,p->context))return false;
+  *out=p->paris_content_monitor;return true;
+ }
++/* Actual global manager activation supplies the authentic #9766 owner.
++    No late initialization or claim of a complete later typed dictionary. */
++bool marvel_product_process_bind_global_typed_cache(MarvelProductProcessCtor*p,MarvelProductFrontendDiscProvider*d){
++ if(!same_thread(p)||!d||p->typed_disc||p->typed_global.initialized||!d->prepared||!d->global_active||
++    d->process!=p||d->boot!=p->boot||d->globals!=p->globals||d->generation!=p->generation||!d->global_manager||
++    d->contexts_used||!p->source->read_actual_engine_object||
++    !marvel_product_global_services_ctor_current(p->globals,MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT))return false;
++ if(!marvel_source_object_cache_construct(&p->typed_global,d->global_manager,p->generation))return false;
++ p->typed_disc=d;return true;
++}
+ /* Original #9777 enters the process Monitor before the actual file input.
+     This first source constructor is on the original main thread; no worker
+     or nested source lock is live. Contended source waits stay unsupported. */
+@@ -112,8 +126,17 @@
+  if(!same_thread(p)||!marvel_product_global_services_ctor_current(p->globals,MARVEL_CTOR_ENGINE_SETTINGS)||
+     !marvel_product_process_content_monitor_read(p,&m)||p->engine_binary_input||p->engine_binary_read||
+     p->engine_binary_complete||p->globals->engine.data||p->globals->engine.size||
++    !p->typed_disc||p->typed_disc->process!=p||p->typed_disc->global_manager!=p->typed_global.manager||
++    !p->typed_global.initialized||p->typed_global.generation!=p->generation||p->engine_cache_item||
+     p->content->count||p->content->source_bytes||p->paris_object_scope_initialized||p->paris_object_scope||
+     SDL_TryLockMutex(m))return false;
++ /* Exact key and actual first retained source manager. Check real typed
++    dictionary, then allocate the actual ObjectCacheItem/children/list.
++    Source asset debug/display notices still require their own owner. */
++ if(!marvel_source_object_cache_begin(&p->typed_global,"global/enginesettings","EngineSettings",
++      SDL_GetTicks(),&p->engine_cache_item)){
++  (void)SDL_UnlockMutex(m);return fail(p);
++ }
+  p->engine_binary_input=true;return true;
+ }
+ bool marvel_product_process_engine_binary_begin(MarvelProductProcessCtor*p,MarvelCookedBytes b){
+@@ -134,7 +157,17 @@
+  if(!p||!p->engine_binary_input||!p->paris_content_monitor||p->thread!=SDL_ThreadID())return false;
+  bool ok=same_thread(p)&&marvel_product_global_services_ctor_current(p->globals,MARVEL_CTOR_ENGINE_SETTINGS)&&actual_read_complete&&p->engine_binary_read&&p->paris_object_scope_initialized&&
+    p->paris_object_scope==2&&p->engine_binary_saved_scope==3&&p->globals->ctor[MARVEL_CTOR_ENGINE_SETTINGS];
+- if(ok){p->paris_object_scope=p->engine_binary_saved_scope;p->engine_binary_complete=true;}
++ if(ok){
++   p->paris_object_scope=p->engine_binary_saved_scope;
++   const void*object=NULL;uint64_t id=0;const MarvelSourceObjectCacheItem*published=NULL;
++   uint64_t started=p->engine_cache_item?p->engine_cache_item->started_ms:0;
++   uint64_t finished=started+(uint32_t)(SDL_GetTicks()-(uint32_t)started);
++   ok=p->engine_cache_item&&p->source->read_actual_engine_object(p->source->ctx,p,&object,&id)&&
++      object&&id==p->globals->ctor[MARVEL_CTOR_ENGINE_SETTINGS]&&
++      marvel_source_object_cache_publish(&p->typed_global,p->engine_cache_item,object,id,finished)&&
++      marvel_source_object_cache_lookup(&p->typed_global,"global/enginesettings",&published)&&published==p->engine_cache_item;
++   if(ok)p->engine_binary_complete=true;
++ }
+  /* #10502 restores only on successful Read; #9777 finally always exits
+     its Monitor. Failed partial scope is retained, not falsely repaired. */
+  p->engine_binary_input=false;p->engine_binary_read=false;
+--- a/experiments/marvel/marvel_product_process_ctor.h
++++ b/experiments/marvel/marvel_product_process_ctor.h
+@@ -5,6 +5,9 @@
+ #include "tmnx-original-process.h"
+ #include "marvel_product_context_state.h"
+ #include <SDL_thread.h>
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++#include "marvel_source_object_cache.h"
++#endif
+ /* Original Paris base/process and early GameContextManager constructor
+  * owner. Its content cache is reserved before global bindings, but source
+  * content can only be accessed after actual GlobalContentContext visit. */
+@@ -16,6 +19,9 @@
+  bool (*owns_actual_initial_filter)(void*,uint64_t,unsigned);
+  void (*actual_exit)(void*,uint64_t);
+  bool (*owns_actual_use_global_write)(void*,bool);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ bool (*read_actual_engine_object)(void*,const MarvelProductProcessCtor*,const void**,uint64_t*);
++#endif
+ } MarvelProductProcessCtorOps;
+ struct MarvelProductProcessCtor {
+  const MarvelProductProcessCtorOps *source;
+@@ -38,6 +44,9 @@
+     it does not qualify later native raw/cache reads as binary source reads. */
+  unsigned paris_object_scope,engine_binary_saved_scope;
+  bool paris_object_scope_initialized,engine_binary_input,engine_binary_read,engine_binary_complete;
++ struct MarvelProductFrontendDiscProvider *typed_disc;
++ MarvelSourceObjectCache typed_global;
++ MarvelSourceObjectCacheItem *engine_cache_item;
+ #endif
+  const char *project_name,*culture,*content_root;
+  Animator loading_animation;
+@@ -56,6 +65,7 @@
+ /* Read the retained real process ContentManager static Monitor receipt.
+    Does not create, enter, or attest all prior content reads used it. */
+ bool marvel_product_process_content_monitor_read(const MarvelProductProcessCtor*,SDL_mutex**);
++bool marvel_product_process_bind_global_typed_cache(MarvelProductProcessCtor*,struct MarvelProductFrontendDiscProvider*);
+ bool marvel_product_process_engine_input_begin(MarvelProductProcessCtor*);
+ bool marvel_product_process_engine_binary_begin(MarvelProductProcessCtor*,MarvelCookedBytes);
+ bool marvel_product_process_engine_input_end(MarvelProductProcessCtor*,bool actual_read_complete);
