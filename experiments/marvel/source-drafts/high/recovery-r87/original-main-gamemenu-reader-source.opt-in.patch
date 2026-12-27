@@ -1,0 +1,255 @@
+--- a/experiments/marvel/cooked_stage01_frontend_menu.h
++++ b/experiments/marvel/cooked_stage01_frontend_menu.h
+@@ -10,11 +10,19 @@
+     const char *name;
+     MarvelFrontendFieldKind kind;
+     unsigned count;
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++    /* Borrowed actual source nested BinaryContentManager.Read type
++       strings in exact order, never inferred from the native value kind. */
++    MarvelCookedBytes source_reader[2];
++#endif
+     union { int32_t i[4];uint32_t u;float f[3];bool flag; struct {uint8_t rgba[4];MarvelCookedBytes id;} color;MarvelCookedBytes text;} value;
+ } MarvelFrontendField;
+ typedef struct MarvelFrontendNode {
+     MarvelCookedObjectPrefix base;
+     size_t parent,depth,child_count,first_field,field_count;
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++    MarvelCookedBytes priority_reader;
++#endif
+ } MarvelFrontendNode;
+ typedef struct MarvelFrontendMenu {
+     MarvelCookedBytes source,key;
+--- a/experiments/marvel/cooked_stage01_frontend_menu.c
++++ b/experiments/marvel/cooked_stage01_frontend_menu.c
+@@ -63,6 +63,16 @@
+  {TAG(MultiDirectionSelectionMenuControl),empty},{TAG(GroupControl),empty},{TAG(RenderStepControl),empty}};
+ static bool tag(MarvelCookedReader *r,const char *name)
+ {MarvelCookedBytes s;return marvel_cooked_string(r,&s)&&marvel_cooked_string_equals(s,name);}
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++static bool captured_tag(MarvelCookedReader*r,const char*name,MarvelCookedBytes*out){
++ return marvel_cooked_string(r,out)&&marvel_cooked_string_equals(*out,name);
++}
++#define VALUE_TAG(r,name,f,i) captured_tag((r),(name),&(f).source_reader[(i)])
++#define PRIORITY_TAG(r,n) captured_tag((r),TAG(RenderPriorityID),&(n).priority_reader)
++#else
++#define VALUE_TAG(r,name,f,i) tag((r),(name))
++#define PRIORITY_TAG(r,n) tag((r),TAG(RenderPriorityID))
++#endif
+ static bool color(MarvelCookedReader *r,uint8_t out[4])
+ {MarvelCookedBytes b;if(!marvel_cooked_read_bytes(r,4,&b))return false;memcpy(out,b.data,4);return true;}
+ static bool value(MarvelCookedReader *r,const Field *d,MarvelFrontendField *out)
+@@ -79,13 +89,13 @@
+     case MARVEL_FRONTEND_RGBA:if(!color(r,f.value.color.rgba))return false;
+         break;
+     case MARVEL_FRONTEND_OPTIONAL_COLOR:
+-        if(!tag(r,TAG(OptionalColorID))||!color(r,f.value.color.rgba)||!tag(r,TAG(ColorID))||
++        if(!VALUE_TAG(r,TAG(OptionalColorID),f,0)||!color(r,f.value.color.rgba)||!VALUE_TAG(r,TAG(ColorID),f,1)||
+             !marvel_cooked_string(r,&f.value.color.id))return false;
+         break;
+-    case MARVEL_FRONTEND_FONT:if(!tag(r,TAG(FontID)))return false;goto string;
+-    case MARVEL_FRONTEND_SOUND:if(!tag(r,TAG(SoundID)))return false;goto string;
+-    case MARVEL_FRONTEND_ANIMATION:if(!tag(r,TAG(AnimationID)))return false;goto string;
+-    case MARVEL_FRONTEND_ANIMATION_TEXTURE:if(!tag(r,TAG(AnimationTextureID)))return false;goto string;
++    case MARVEL_FRONTEND_FONT:if(!VALUE_TAG(r,TAG(FontID),f,0))return false;goto string;
++    case MARVEL_FRONTEND_SOUND:if(!VALUE_TAG(r,TAG(SoundID),f,0))return false;goto string;
++    case MARVEL_FRONTEND_ANIMATION:if(!VALUE_TAG(r,TAG(AnimationID),f,0))return false;goto string;
++    case MARVEL_FRONTEND_ANIMATION_TEXTURE:if(!VALUE_TAG(r,TAG(AnimationTextureID),f,0))return false;goto string;
+     case MARVEL_FRONTEND_STRING:string:if(!marvel_cooked_string(r,&f.value.text))return false;
+         break;
+     default:return false;
+@@ -108,7 +118,7 @@
+     for(int32_t i=0;i<children;++i)if(!object(&r,m,idx,depth+1))return false;
+     if(!marvel_cooked_guid(&r,&n.base.id)||!marvel_cooked_string(&r,&n.base.name)||
+         !marvel_cooked_f32(&r,&n.base.x)||!marvel_cooked_f32(&r,&n.base.y)||!marvel_cooked_f32(&r,&n.base.z)||
+-        !isfinite(n.base.x)||!isfinite(n.base.y)||!isfinite(n.base.z)||!tag(&r,TAG(RenderPriorityID))||
++        !isfinite(n.base.x)||!isfinite(n.base.y)||!isfinite(n.base.z)||!PRIORITY_TAG(&r,n)||
+         !marvel_cooked_string(&r,&n.base.render_priority)||!marvel_cooked_flag(&r,&n.base.starts_active))return false;
+     n.first_field=m->field_count;
+     for(const Field *d=fields;d->name;++d){
+--- a/experiments/marvel/marvel_original_binary_readers.h
++++ b/experiments/marvel/marvel_original_binary_readers.h
+@@ -44,6 +44,11 @@
+ bool marvel_original_binary_readers_engine_lookup(MarvelOriginalBinaryReaders*,MarvelCookedBytes);
+ bool marvel_original_binary_readers_owns_engine(const MarvelOriginalBinaryReaders*);
+ bool marvel_original_binary_readers_owns_registered(const MarvelOriginalBinaryReaders*,const MarvelOriginalBinaryReader*);
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++/* Immutable existing reader reference lookup only. Not authority to
++   execute #10505; original actual worker/source owner qualifies it. */
++const MarvelOriginalBinaryReader *marvel_original_binary_readers_retained(const MarvelOriginalBinaryReaders*,MarvelCookedBytes);
++#endif
+ const MarvelOriginalBinaryType *marvel_original_binary_readers_linked_type(const MarvelOriginalBinaryReaders*,unsigned,unsigned);
+ /* Exact independent R57 #10505/10508 callback. Caller routes its stable
+    root context to this same process owner; tag alone is never sufficient. */
+--- a/experiments/marvel/marvel_original_binary_readers.c
++++ b/experiments/marvel/marvel_original_binary_readers.c
+@@ -101,8 +101,8 @@
+  }
+  r->registered=true;return true;
+ }
+-bool marvel_original_binary_readers_owns_registered(const MarvelOriginalBinaryReaders*r,const MarvelOriginalBinaryReader*x){
+- if(!live(r)||!r->constructed||!r->assembly_loaded||!r->registered||!r->assembly_identity||!r->manager_identity||!r->readwriters_identity||!r->linked_types_identity||
++static bool owns_registered_ref(const MarvelOriginalBinaryReaders*r,const MarvelOriginalBinaryReader*x){
++ if(!process_owner(r)||!r->constructed||!r->assembly_loaded||!r->registered||!r->assembly_identity||!r->manager_identity||!r->readwriters_identity||!r->linked_types_identity||
+    !r->readwriters||!r->linked_types||r->readwriters==r->linked_types||r->manager_identity==r->readwriters_identity||
+    r->manager_identity==r->linked_types_identity||r->readwriters_identity==r->linked_types_identity||
+    r->assembly_identity<=r->linked_types_identity||memcmp(r->assembly_sha,assembly_digest,32)||r->count!=MARVEL_BINARY_READER_COUNT||r->linked_count!=r->count||!x||!x->source||!x->identity||!x->constructed||!x->linked_type_cached)return false;
+@@ -111,6 +111,17 @@
+     x->linked_type.assembly==specs[k].linked_assembly&&x->linked_type.type_def==specs[k].linked_type_def;
+  return false;
+ }
++bool marvel_original_binary_readers_owns_registered(const MarvelOriginalBinaryReaders*r,const MarvelOriginalBinaryReader*x){
++ return live(r)&&owns_registered_ref(r,x);
++}
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++const MarvelOriginalBinaryReader *marvel_original_binary_readers_retained(const MarvelOriginalBinaryReaders*r,MarvelCookedBytes tag){
++ if(!process_owner(r)||!r->engine_read||!r->registered||!tag.data||!tag.size)return NULL;
++ for(size_t k=0;k<r->count;k++)
++  if(marvel_cooked_string_equals(tag,specs[k].name)&&owns_registered_ref(r,r->readwriters[k]))return r->readwriters[k];
++ return NULL;
++}
++#endif
+ const MarvelOriginalBinaryType *marvel_original_binary_readers_linked_type(const MarvelOriginalBinaryReaders*r,unsigned assembly,unsigned type_def){
+  if(!live(r)||!r->registered||!type_def||(assembly!=1&&assembly!=2))return NULL;
+  for(size_t k=0;k<r->linked_count;k++){
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.h
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.h
+@@ -130,6 +130,9 @@
+  MarvelProductEarlyMenuKind early_kind;
+  char early_pending[192];
+  MarvelProductRegisteredMainMenu main_menu;
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++ struct MarvelOriginalMainGameMenu *source_gamemenu;
++#endif
+  MarvelProductRegisteredLogoContent logo_source;
+  MarvelProductRegisteredVideoContent video_source;
+  MarvelRetainedAnimOwner master;
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.c
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.c
+@@ -1,4 +1,7 @@
+ #include "marvel_product_frontend_disc_provider.h"
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++#include "marvel_original_main_gamemenu.h"
++#endif
+ #include "marvel_product_main_boot_owner.h"
+ #include "marvel_product_multidash_owner.h"
+ #include "marvel_product_native_overlay_boot.h"
+@@ -468,8 +471,18 @@
+ bool marvel_product_frontend_disc_read_registered_main_menu(MarvelProductFrontendDiscProvider*p,uint64_t id,uint64_t ticket,const char*k,uint64_t*out,MarvelCookedBytes*b){
+  MarvelProductContentContext c,target;MarvelProductContextSnapshot s={0};char n[192];uint64_t content=0;
+  if(!p||!k||!out||*out||!b||p->main_menu.identity||p->main_menu.consumer.context||
+-    !normalize(key(k),n)||strcmp(n,main_key)||!main_context(p,id,ticket,&c,&s)||!source_id(p,&content)||
+-    !marvel_product_frontend_disc_lock(p))return false;
++    !normalize(key(k),n)||strcmp(n,main_key)||!main_context(p,id,ticket,&c,&s)||!source_id(p,&content))return false;
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++ /* Actual #9777 static Monitor must precede the asset-registry lock,
++    not invert the original native source lock order. */
++ if(p->source_gamemenu&&!marvel_original_main_gamemenu_begin(p->source_gamemenu,id,ticket))return false;
++#endif
++ if(!marvel_product_frontend_disc_lock(p)){
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++  if(p->source_gamemenu)marvel_original_main_gamemenu_abort(p->source_gamemenu);
++#endif
++  return false;
++ }
+  bool ok=false;MarvelCookedBytes actual={0};MarvelProductRegisteredMainMenu*m=&p->main_menu;
+  if(m->identity||m->pending[0]||!main_select(p,&c,&s,n,&target))goto done;
+  m->consumer=c;m->ticket=ticket;m->owner=target;
+@@ -483,13 +496,25 @@
+   if(!record_live(p,r)||!local_read(r,n,&actual))goto done;
+  }
+  m->source=actual;m->identity=content;*out=content;*b=actual;ok=true;
+-done:if(!ok)memset(m,0,sizeof *m);return marvel_product_frontend_disc_unlock(p)&&ok;
++done:if(!ok)memset(m,0,sizeof *m);ok=marvel_product_frontend_disc_unlock(p)&&ok;
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++ if(p->source_gamemenu){
++  if(!ok||!marvel_original_main_gamemenu_accept_binary(p->source_gamemenu,actual)){
++   marvel_original_main_gamemenu_abort(p->source_gamemenu);return false;
++  }
++ }
++#endif
++ return ok;
+ }
+ bool marvel_product_frontend_disc_bind_registered_main_typed(MarvelProductFrontendDiscProvider*p,uint64_t id,uint64_t ticket,uint64_t content,const MarvelFrontendMenu*m){
+  char n[192];if(!p||!loader(p)||!m||!m->count||!m->field_count||!m->nodes||!m->fields||m->count>m->capacity||m->field_count>m->field_capacity||
+    !main_source_live(p)||p->main_menu.consumer.context!=id||p->main_menu.ticket!=ticket||p->main_menu.identity!=content||
+    !normalize(m->key,n)||strcmp(n,main_key)||!span(m->source,p->main_menu.source)||(p->main_menu.typed&&p->main_menu.typed!=m))return false;
+- p->main_menu.typed=m;return true;
++ p->main_menu.typed=m;
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++ if(p->source_gamemenu&&!marvel_original_main_gamemenu_bind_typed(p->source_gamemenu,m))return false;
++#endif
++ return true;
+ }
+ bool marvel_product_frontend_disc_owns_registered_main_menu(MarvelProductFrontendDiscProvider*p,uint64_t id,uint64_t ticket,uint64_t content,const MarvelFrontendMenu*m){
+  return p&&m&&main_source_live(p)&&p->main_menu.consumer.context==id&&p->main_menu.ticket==ticket&&p->main_menu.identity==content&&p->main_menu.typed==m&&span(m->source,p->main_menu.source);
+--- a/experiments/marvel/marvel_product_main_boot_owner.h
++++ b/experiments/marvel/marvel_product_main_boot_owner.h
+@@ -24,6 +24,10 @@
+ } MarvelProductMainBootOps;
+ typedef struct MarvelProductMainBootOwner {
+  const MarvelProductMainBootOps *ops;
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++ struct MarvelOriginalMainGameMenu *source_gamemenu;
++ bool source_menu_load_live,source_menu_load_returned;
++#endif
+  const MarvelProductMenuContextOps *context_ops;
+  const MarvelProductMainMenuInitOps *main_ops;
+  MarvelProductGlobalServices *globals;
+--- a/experiments/marvel/marvel_product_main_boot_owner.c
++++ b/experiments/marvel/marvel_product_main_boot_owner.c
+@@ -1,10 +1,19 @@
+ #include "marvel_product_main_boot_owner.h"
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++#include "marvel_original_main_gamemenu.h"
++#endif
+ #include <stdlib.h>
+ #include <string.h>
+ #include <math.h>
+ #include <SDL_atomic.h>
+ SDL_atomic_t marvel_main_boot_enter_diagnostic;
+-static bool fail(MarvelProductMainBootOwner*b){if(b)b->failed=true;return false;}
++static bool fail(MarvelProductMainBootOwner*b){if(b){
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++ if(b->source_gamemenu&&b->source_menu_load_live&&b->source_gamemenu->phase!=MMG_RETURN)
++    marvel_original_main_gamemenu_abort(b->source_gamemenu);
++ b->source_menu_load_live=false;
++#endif
++ b->failed=true;}return false;}
+ static bool live(const MarvelProductMainBootOwner*b){return b&&b->prepared&&!b->failed&&b->ops&&b->globals&&b->globals->constructed&&!b->globals->failed&&b->flow&&!b->flow->failed;}
+ static bool registered(const MarvelProductMainBootOwner*b,uint64_t id){
+  return live(b)&&b->allocated&&b->registry&&b->registry->current&&id==b->context&&
+@@ -34,6 +43,12 @@
+  type.data!=r->fields->main_menu.data||type.size!=r->fields->main_menu.size)return fail(b);
+  b->registry=r;b->context=id;b->ticket=ticket;
+  const char*key="Menu\\Project\\MainMenu";MarvelCookedBytes bytes={0};
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++ /* Actual native split of the original MenuContext ctor GameMenu
++    LoadContent call. It has not returned until actual physical Read
++    and EndRead complete; never claim success from typed prevalidation. */
++ if(b->source_gamemenu){if(b->source_menu_load_live||b->source_menu_load_returned)return fail(b);b->source_menu_load_live=true;}
++#endif
+  if((SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,2),!registered(b,id))||(SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,3),!b->ops->read_actual_menu(b->ops->ctx,id,key,&b->content,&bytes))||!b->content||!bytes.data||!bytes.size)return fail(b);
+  SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,4);
+  b->nodes=calloc(38,sizeof *b->nodes);b->fields=calloc(512,sizeof *b->fields);if(!b->nodes||!b->fields)return fail(b);
+@@ -42,8 +57,18 @@
+  (SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,6),!b->ops->owns_actual_menu(b->ops->ctx,id,b->content,&b->typed)))return fail(b);
+  SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,7);
+  const MarvelNativeMenuArtOps*a=b->ops->art(b->ops->ctx,b);
+- if(!a||(SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,8),!marvel_native_menu_tree_construct(&b->tree,&b->typed,b->content,b->globals->serial,a))||
+- (SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,9),!marvel_product_menu_context_construct(&b->menu,b->context_ops,b->globals,MARVEL_PRODUCT_MENU_MAIN,id,&b->tree,a))||
++ if(!a)return fail(b);
++ SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,8);
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++ if(b->source_gamemenu){
++  /* Exact source ordered physical class bridge mandatory. Old flattened
++     preorder tree construct cannot stand in for parent Read/child/End. */
++  if(!marvel_original_main_gamemenu_run_ordered(b->source_gamemenu,a))return fail(b);
++  b->source_menu_load_live=false;b->source_menu_load_returned=true;
++ }else
++#endif
++ if(!marvel_native_menu_tree_construct(&b->tree,&b->typed,b->content,b->globals->serial,a))return fail(b);
++ if((SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,9),!marvel_product_menu_context_construct(&b->menu,b->context_ops,b->globals,MARVEL_PRODUCT_MENU_MAIN,id,&b->tree,a))||
+  (SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,10),!marvel_product_menu_context_init_prefix(&b->menu))||(SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,11),!marvel_product_menu_context_init_finish(&b->menu))||
+  (SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,12),!b->ops->bind_actual_presenter(b->ops->ctx,b))||(SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,13),!b->ops->owns_actual_presenter(b->ops->ctx,b))||
+  (SDL_AtomicSet(&marvel_main_boot_enter_diagnostic,14),!marvel_product_main_menu_init(&b->main,b->main_ops,id,&b->tree,b->globals->serial))||
