@@ -1,0 +1,54 @@
+diff -ruN base/experiments/marvel/marvel_prologue_playfield_runtime.c new/experiments/marvel/marvel_prologue_playfield_runtime.c
+--- base/experiments/marvel/marvel_prologue_playfield_runtime.c	2026-12-26 20:39:05.068212595 -0500
++++ new/experiments/marvel/marvel_prologue_playfield_runtime.c	2026-12-26 20:39:05.098119126 -0500
+@@ -87,6 +87,10 @@
+  for(unsigned i=0;i<3;i++)if(!o->reset_original_layer(u,r,i,r->layers[i],round)||!live(r,MPF_RESET,round))return fail(r);
+  ++r->resets;return retained(r)||fail(r);
+ }
++bool marvel_prologue_playfield_runtime_owns_collision_reset(MarvelProloguePlayfieldRuntime*r,unsigned round){
++ return round&&live(r,MPF_COLLISION_RESET,round)&&retained(r)&&r->native.map&&r->native.allocation&&
++    round==r->resets&&round==r->collision_resets+1&&r->ops->owns_actual_damage_reset(r->ops->ctx,r,round);
++}
+ bool marvel_prologue_playfield_runtime_collision_reset(MarvelProloguePlayfieldRuntime*r,unsigned round){
+  if(!round||!live(r,MPF_COLLISION_RESET,round)||!retained(r)||round!=r->resets||round!=r->collision_resets+1||
+     !r->ops->owns_actual_damage_reset(r->ops->ctx,r,round)||!r->ops->reset_original_collision_manager(r->ops->ctx,r,round)||
+diff -ruN base/experiments/marvel/marvel_prologue_playfield_runtime.h new/experiments/marvel/marvel_prologue_playfield_runtime.h
+--- base/experiments/marvel/marvel_prologue_playfield_runtime.h	2026-12-26 20:39:05.065274144 -0500
++++ new/experiments/marvel/marvel_prologue_playfield_runtime.h	2026-12-26 20:39:05.097963065 -0500
+@@ -61,6 +61,7 @@
+ bool marvel_prologue_playfield_runtime_prepare(MarvelProloguePlayfieldRuntime*,const MarvelProloguePlayfieldRuntimeOps*,const void*,const void*,const void*,Scene*,uint64_t,uint64_t,uint64_t,uint64_t,const void*const[3],MarvelCookedBytes,MarvelCookedBytes,MarvelCookedHeight*,size_t);
+ bool marvel_prologue_playfield_runtime_init(MarvelProloguePlayfieldRuntime*);
+ bool marvel_prologue_playfield_runtime_reset(MarvelProloguePlayfieldRuntime*,unsigned);
++bool marvel_prologue_playfield_runtime_owns_collision_reset(MarvelProloguePlayfieldRuntime*,unsigned);
+ bool marvel_prologue_playfield_runtime_collision_reset(MarvelProloguePlayfieldRuntime*,unsigned);
+ bool marvel_prologue_playfield_runtime_read_height(MarvelProloguePlayfieldRuntime*,float,float,MarvelCookedHeight*);
+ bool marvel_prologue_playfield_runtime_read_screen_height(MarvelProloguePlayfieldRuntime*,float,float,float*);
+diff -ruN base/experiments/marvel/marvel_source_body_collisions.c new/experiments/marvel/marvel_source_body_collisions.c
+--- base/experiments/marvel/marvel_source_body_collisions.c	2026-12-26 20:37:35.222491571 -0500
++++ new/experiments/marvel/marvel_source_body_collisions.c	2026-12-26 20:38:26.102281506 -0500
+@@ -42,7 +42,10 @@
+         if(!a.enabled||!a.mask)continue;
+         if(a.owner_scene!=c->active_scene)return false;
+         MarvelSourceBodyCollisionPose p;if(!pose(o,&ref,&p))return false;
+-        Vec3 current=p.position,prior=p.previous,delta=sub(p.position,p.previous);
++        Vec3 current=p.position,prior=p.previous,displaced=p.position;
++        if(o->read_original_displacement_position&&
++           (!o->read_original_displacement_position(o->ctx,&ref,&displaced)||!finite3(displaced)))return false;
++        Vec3 delta=sub(displaced,p.previous);
+         /* Original TestBodyCollisions first Y then X, cached source
+          * bit-list insertion order, actual separate target/current reads. */
+         for(unsigned pass=0;pass<2;pass++){
+diff -ruN base/experiments/marvel/marvel_source_body_collisions.h new/experiments/marvel/marvel_source_body_collisions.h
+--- base/experiments/marvel/marvel_source_body_collisions.h	2026-12-26 20:37:35.227293139 -0500
++++ new/experiments/marvel/marvel_source_body_collisions.h	2026-12-26 20:38:26.102096352 -0500
+@@ -16,6 +16,10 @@
+     bool (*on_collision)(void *,const MarvelSourceCollisionBodyRef *,const MarvelSourceCollisionBodyRef *,bool *);
+     bool (*solve)(void *,const MarvelSourceCollisionBodyRef *,const MarvelSourceCollisionBodyRef *,Vec3 *prior,
+         Vec3 displacement,bool y_axis,bool *solved,Vec3 *playfield_correction,uint32_t *contacts);
++    /* Exact original #13540 independently reads active source body's
++       Displacement.Position. Optional only for older source scopes;
++       true Prologue source owner must supply this separate getter. */
++    bool (*read_original_displacement_position)(void*,const MarvelSourceCollisionBodyRef*,Vec3*);
+ } MarvelSourceBodyCollisionOps;
+ bool marvel_source_body_collision_quadrant(BodyBox,Vec3,int32_t *,int32_t *);
+ bool marvel_source_body_collision_depth(BodyBox,Vec3,BodyBox,Vec3,float *,float *);
