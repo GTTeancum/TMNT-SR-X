@@ -1,0 +1,7 @@
+# R94 source-only independent process PlayerManager controller core
+Exact deterministic transform of six independently verified R54 C/H source files in a separate empty output. See EXACT-R54-BASE-SHA256SUMS for actual predecessor hashes. All six transformed byte hashes verified on root materialization; no active source stage changed. Helper compiled three affected source units from the same exact in-memory transformed bytes with actual NXDK Clang19 i686-pc-windows-msvc freestanding source includes, 3/3 verified COFF machine0x14c, object sizes8855/12359/14469. No link, guest or actual physical input. Optional new explicit source PlayerManager visit identity distinct from Context. Existing context-mode logic and old source_tick guard unchanged. No context substitution, no duplicate scan, no public UI or gameplay action queries during process visit. Actual stable process root/provider, atomic registry and canonical shared reset integration remain intentionally unbound.
+For exact reproduction first verify base hashes, then:
+```sh
+python3 transform_process_frame_core.py /path/to/verified-r54/egr-stage/experiments/marvel /path/to/new-empty-output
+```
+Transformer verifies each exact output SHA. If actual process frame admission fails after frame_active set, root must retire attempted frame and clear process marker, return actual error; no successful source_tick/receipt consumption. Positive actual physical input requires real XID attachment and genuine source scan/worker receipt.
