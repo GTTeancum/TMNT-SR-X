@@ -1,0 +1,4976 @@
+
+
+===== SOURCE egr-stage/source/cutscene.c BYTE 19032 =====
+SetActive(s, cast->obj, false);
+		break;
+	case CS_SET_ACTIVE: // (SetActiveCutsceneAction: its object in play)
+		if (cast && cast->data->kind == CS_CAST_GAMEOBJECT && cast->obj && !cast->obj->active)
+			sceneSetActive(s, cast->obj, true);
+		break;
+	case CS_SET_COLLISIONS:
+		if (!cast || canDoActions(cast)) {
+			if (cast && cast->data->kind == CS_CAST_PLAYER && playerOf(cast->obj))
+				playerSetCutsceneCollisions(playerOf(cast->obj), a->flag);
+			if (cast && cast->data->kind == CS_CAST_GAMEOBJECT && isCharacterObject(cast->obj))
+				charSetBodyEnabled((Character*)cast->obj, s, a->flag);
+		}
+		break;
+	case CS_SPAWN_PLAYER: {
+		Vec3 pos = st->overridePos ? st->overrideTarget : (Vec3){ a->pos[0], a->pos[1], a->pos[2] };
+		if (a->targetCast >= 0)
+			pos = castPosition(cp, &cp->casts[a->targetCast]);
+		// SpawnPlayerCutsceneAction: only an assigned play slot may enter.
+		if (cast && cast->data->kind == CS_CAST_PLAYER) {
+			const int id = cast->data->playerId;
+			resolvePlayer(cp, cast);
+			if (!cast->obj && s->spawnPlayer && s->spawnPlayer(s, id, pos, true, s->spawnPlayerCtx)) {
+				resolvePlayer(cp, cast);
+				Player* added = playerOf(cast->obj);
+				if (added) sceneBroadcast(s, NULL, MSG_PLAYER_SPAWNED, added);
+			}
+		}
+		break;
+	}
+	case CS_SHAKE_CAMERA:
+		sceneCameraShake(s, a->shake[0], a->shake[1], a->duration);
+		break;
+	case CS_ALPHA_FADE:
+		st->timer = 0;
+		if (cast)
+			setCastAlpha(cast, a->fadeOut ? 1.0f : 0.0f);
+		break;
+	case CS_FADE_AMBIENT_COLORS:
+		st->timer = 0;
+		if (!st->startsSet) {
+			memcpy(st->bgStart, a->bgStart, 4);
+			memcpy(st->fgStart, a->fgStart, 4);
+			st->startsSet = true;
+		}
+		if (a->bgFromCurrent) {
+			// (as the game has it: each start from the other's current color, and kept)
+			memcpy(st->fgStart, s->backgroundAmbient, 4);
+			memcpy(st->bgStart, s->foregroundAmbient, 4);
+		}
+		break;
+	case CS_PAUSE_ANIMATION: {
+		Animator* an = cast ? castAnimator(cast) : NULL;
+		if (an)
+			an->paused = true;
+		break;
+	}
+	case CS_HOP: {
+		st->hopPhase = HOP_JUMP;
+		if (cast) {
+			st->start = castPosition(cp, cast);
+			Animator* an = castAnimator(cast);
+			if (canDoActions(cast) && an) {
+				const char* names[5] = { a->anticAnim, a->jumpAnim, a->peakAnim, a->fallAnim, a->landAnim };
+				for (int k = 0; k < 5; k++)
+					st->hopAnims[k] = names[k][0] ? animFind(an->set, names[k]) : -1; // TryGetAnimationByName
+				if (st->hopAnims[0] >= 0) {
+					st->hopPhase = HOP_ANTIC;
+					castPlay(cast, a->anticAnim);
+				} else {
+					st->hopPhase = HOP_JUMP;
+					if (st->hopAnims[1] >= 0)
+						castPlay(cast, a->jumpAnim);
+				}
+			}
+			st->end = a->targetCast >= 0 ? castPosition(cp, &cp->casts[a->targetCast])
+			        : st->overridePos   ? st->overrideTarget
+			                            : (Vec3){ a->pos[0], a->pos[1], a->pos[2] };
+		}
+		st->hopControl = (Vec3){ st->end.x, st->end.y, st->end.z - a->intensity };
+		st->hopTimer = 0;
+		st->hopDuration = a->duration;
+		hopTick(st, 0);
+		break;
+	}
+	case CS_PLAY_SFX:
+		if (gAudioHooks) {
+			int id = gAudioHooks->find(a->sound);
+			if (id >= 0) {
+				if (gAudioHooks->isLooped(id)) {
+					if (cp->loopingCount < (int)(sizeof(cp->loopingSounds) / sizeof(cp->loopingSounds[0])))
+						cp->loopingSounds[cp->loopingCount++] = id;
+				} else {
+					gAudioHooks->play(id);
+				}
+			}
+		}
+		break;
+	case CS_PLAY_VOICE_OVER:
+		if (!cast || canDoActions(cast))
+			playVoiceOverFromList(cp, a);
+		break;
+	case CS_STOP_MUSIC:
+		if (gAudioHooks)
+			gAudioHooks->stopMusic(a->duration > 0 ? a->duration : 0.2f);
+		break;
+	case CS_PLAY_MUSIC:
+		if (gAudioHooks) {
+			const char* cur = gAudioHooks->currentMusic();
+			if ((!a->introMusic[0] || strcmp(cur, a->introMusic) != 0) && (!a->sound[0] || strcmp(cur, a->sound) != 0))
+				gAudioHooks->playMusic(a->sound, a->introMusic, a->loop != 0, false, 1);
+		}
+		break;
+	case CS_CAMERA_FADE:
+		if (a->fadeOut)
+			sceneFaderStart(s, a->duration, a->fadeColor);
+		else
+			sceneFaderStop(s, a->duration, a->fadeColor);
+		break;
+	case CS_REFRESH_PLAYER_CASTS: // (RefreshAllPlayerCastsCutsceneAction: every player cast resolved again)
+		for (int k = 0; k < cp->cs->castCount; k++)
+			if (cp->casts[k].data->kind == CS_CAST_PLAYER)
+				resolvePlayer(cp, &cp->casts[k]);
+		break;
+	case CS_ZOOM_ANIMATION: { // (its cast's animator's scale, from what it was, over its duration; none: at once)
+		st->timer = 0;
+		BasicAnim* b = cast ? basicOf(cast->obj) : NULL;
+		if (b) {
+			if (a->duration > 0)
+				st->zoomStart = b->scale;
+			else
+				b->scale = a->zoom;
+		}
+		break;
+	}
+	default:
+		break;
+	}
+	if (a->kind == CS_SURVIVAL_SPAWN_IN && cast && cast->data->kind == CS_CAST_PLAYER && playerOf(cast->obj))
+		playerStartSpitOutFlash(playerOf(cast->obj)); // (TintedFlashAnimation.SPITOUTSURVIVALPORTAL)
+	if (a->kind == CS_SURVIVAL_GENERATE_PORTALS && gSurvival) // (message 128)
+		survivalMessage(gSurvival, 128, 0);
+	if (a->kind == CS_LEVEL_COMPLETE) { // (DoLevelCompleteActionCutsceneAction: its animation, then message 74)
+		// GameInfo.CreateLevelCompleteInfo picks the award (and its winner) for the message.
+		sceneRandomInt(s, "GameInfo.PickAward", 0, 10);
+		sceneRandomInt(s, "GameInfo.PickAwardWinner", 0, s->playerCount - 1);
+		sceneBroadcast(s, NULL, MSG_LEVEL_COMPLETE, NULL);
+		challengesLevelCompleted(s); // (and the stage's challenges)
+	}
+}
+
+// Color.Lerp (each channel through its int value, as the game's)
+static void lerpColor(uint8_t out[4], const uint8_t a[4], const uint8_t b[4], float t)
+{
+	for (int k = 0; k < 4; k++) {
+		float v = (float)a[k] + ((float)b[k] - (float)a[k]) * t;
+		float c = v / 255.0f;
+		c = c < 0 ? 0 : c > 1 ? 1 : c;
+		out[k] = (uint8_t)(c * 255.0f + 0.5f);
+	}
+}
+
+static void actionTick(CutscenePlayer* cp, int i, float dt)
+{
+	const LvlCutsceneAction* a = &cp->actionData[i];
+	CutsceneActionState* st = &cp->actions[i];
+	CutsceneCast* cast = castAt(cp, a->cast);
+	if (a->kind == CS_COLOR_FADE && a->duration > 0) { // (ColorFadeCutsceneAction.Tick, before its timer moves on)
+		uint8_t* sh = castShade(cast);
+		float n = st->timer / a->duration;
+		for (int k = 0; sh && k < 3; k++) { // ((int)ParisMath.Lerp((int)start, (int)target, n): in doubles, as a float)
+			int v = (int)(float)(((double)a->targetColor[k] - (double)st->colorStart[k]) * (double)n +
+			                     (double)st->colorStart[k]);
+			sh[k] = (uint8_t)(255 - (v < 0 ? 0 : v > 255 ? 255 : v)); // (Color's constructor clamps)
+		}
+	}
+	switch (actionKind(a)) {
+	case CS_WAIT:
+		st->timer += dt;
+		break;
+	case CS_PLAY_ANIMATION: {
+		Animator* an = cast ? castAnimator(cast) : NULL;
+		if (an && an->finished && a->loop > 0 && st->loopCounter < a->loop) {
+			st->loopCounter++;
+			animatorReplay(an);
+		}
+		break;
+	}
+	case CS_EASING_TRANSLATION:
+		st->timer += dt;
+		if (cast && canDoActions(cast)) {
+			double step = (double)(st->timer / a->duration);
+			Vec3 p = { easeAxis(st->start.x, st->end.x, step, a->easeType, a->easeDirection),
+			           easeAxis(st->start.y, st->end.y, step, a->easeType, a->easeDirection),
+			           easeAxis(st->start.z, st->end.z, step, a->easeType, a->easeDirection) };
+			setCastPosition(cp, cast, p);
+		}
+		break;
+	case CS_ALPHA_FADE: {
+		st->timer += dt;
+		float n = st->timer / a->duration;
+		if (cast)
+			setCastAlpha(cast, a->fadeOut ? 1.0f - n : n);
+		break;
+	}
+	case CS_ZOOM_ANIMATION: {
+		// (ParisMath.Lerp, unclamped: the last tick a hair past its zoom)
+		st->timer += dt;
+		BasicAnim* b = cast ? basicOf(cast->obj) : NULL;
+		if (b)
+			b->scale = (float)(((double)a->zoom - (double)st->zoomStart) * (double)(st->timer / a->duration) +
+			                   (double)st->zoomStart);
+		break;
+	}
+	case CS_FADE_AMBIENT_COLORS: {
+		st->timer += dt;
+		float t = a->duration > 0 ? st->timer / a->duration : 1.0f;
+		t = t < 0 ? 0 : t > 1 ? 1 : t;
+		lerpColor(cp->scene->backgroundAmbient, st->bgStart, a->bgEnd, t);
+		lerpColor(cp->scene->foregroundAmbient, st->fgStart, a->fgEnd, t);
+		break;
+	}
+	case CS_HOP: {
+		if (!cast || !canDoActions(cast)) {
+			if (st->hopProgress < 1)
+				st->hopTimer = st->hopDuration; // (Stop)
+			st->hopPhase = HOP_DONE;
+			return; // (no base Tick)
+		}
+		Animator* an = castAnimator(cast);
+		switch (st->hopPhase) {
+		case HOP_ANTIC:
+			if (!an || st->hopAnims[0] < 0 || an->anim != st->hopAnims[0] || an->finished) {
+				st->hopPhase = HOP_JUMP;
+				if (an && st->hopAnims[1] >= 0)
+					castPlay(cast, a->jumpAnim);
+			}
+			break;
+		case HOP_JUMP:
+			hopTick(st, dt);
+			if (!(st->hopProgress >= 0.5f))
+				break;
+			if (an && st->hopAnims[2] >= 0) {
+				st->hopPhase = HOP_PEAK;
+				castPlay(cast, a->peakAnim);
+				break;
+			}
+			st->hopPhase = HOP_FALL;
+			if (an && st->hopAnims[3] >= 0)
+				castPlay(cast, a->fallAnim);
+			break;
+		case HOP_PEAK:
+			hopTick(st, dt);
+			if (!an || st->hopAnims[2] < 0 || an->anim != st->hopAnims[2] || an->finished) {
+				st->hopPhase = HOP_FALL;
+				if (an && st->hopAnims[3] >= 0)
+					castPlay(cast, a->fallAnim);
+			}
+			break;
+		case HOP_FALL:
+			hopTick(st, dt);
+			if (st->hopProgress >= 1.0f) {
+				if (an && st->hopAnims[4] >= 0) {
+					st->hopPhase = HOP_LAND;
+					castPlay(cast, a->landAnim);
+				} else {
+					st->hopPhase = HOP_DONE;
+				}
+			}
+			break;
+		case HOP_LAND:
+			if (!an || st->hopAnims[4] < 0 || an->anim != st->hopAnims[4] || an->finished)
+				st->hopPhase = HOP_DONE;
+			break;
+		}
+		setCastPosition(cp, cast, st->hopPos);
+		break;
+	}
+	default:
+		break;
+	}
+	// CutsceneAction.Tick: done, it ends
+	if (st->started && actionIsDone(cp, i))
+		actionEnd(cp, i);
+}
+
+// ---- Cutscene ----
+
+static void cutsceneStop(CutscenePlayer* cp, bool sendMessage)
+{
+	cp->running = false;
+	cp->current = -1;
+	cp->waitUntilReady = false;
+	cp->loopingCount = 0;
+	if (sendMessage && cp->canSendCutsceneLock) {
+		if (cp->lockOwner)
+			sceneStopRequestSpawnerDisabled(cp->scene, &cp->proxy.obj);
+		cp->lockOwner = false;
+		if (cp->cs->canSendCutsceneUnlockIfLocked)
+			sceneBroadcast(cp->scene, NULL, MSG_CUTSCENE_UNLOCK, NULL);
+	}
+}
+
+static void startNextActions(CutscenePlayer* cp)
+{
+	if (!cp->running)
+		return;
+	while (cp->current + 1 < cp->cs->actionCount) {
+		cp->current++;
+		actionStart(cp, cp->current);
+		if (cp->actionData[cp->current].blocking)
+			return;
+	}
+	cutsceneStop(cp, true);
+}
+
+// Cutscene.Start(sender)
+static void cutsceneStart(CutscenePlayer* cp)
+{
+	cp->running = true;
+	cp->current = -1;
+	cp->waitUntilReady = cp->cs->waitUntilPlayersReady;
+	for (int i = 0; i < cp->cs->castCount; i++)
+		if (cp->casts[i].data->kind == CS_CAST_PLAYER)
+			resolvePlayer(cp, &cp->casts[i]);
+	if (cp->canSendCutsceneLock) {
+		cp->lockOwner = true;
+		sceneRequestSpawnerDisabled(cp->scene, &cp->proxy.obj);
+		sceneBroadcast(cp->scene, &cp->proxy.obj, MSG_CUTSCENE_LOCK, NULL);
+	}
+	startNextActions(cp);
+}
+
+// Scene2d.IsReadyForCutsceneLock: every player is (ready to start a cutscene, and) on the ground or out of play.
+static bool sceneReadyForCutsceneLock(Scene* s)
+{
+	for (int i = 0; i < s->playerCount; i++)
+		if (s->players[i]->c.obj.active && !playerIsReadyForCutsceneLock(s->players[i]))
+			return false;
+	return true;
+}
+
+static void cutsceneTick(CutscenePlayer* cp, float dt)
+{
+	if (cp->waitUntilReady) {
+		if (cp->canSendCutsceneLock && !sceneReadyForCutsceneLock(cp->scene))
+			return;
+		cp->waitUntilReady = false;
+	}
+	for (int i = 0; i < cp->cs->castCount; i++) {
+		CutsceneCast* c = &cp->casts[i];
+		if (c->data->kind == CS_CAST_ANIMATION && c->visible && c->anim.set)
+			animatorTick(&c->anim, dt);
+	}
+	for (int i = 0; i < cp->cs->actionCount; i++)
+		if (cp->actions[i].started)
+			actionTick(cp, i, dt);
+	for (int i = 0; i < cp->loopingCount && gAudioHooks; i++)
+		gAudioHooks->play(cp->loopingSounds[i]);
+	if (cp->running && cp->current >= 0 && actionIsDone(cp, cp->current))
+		startNextActions(cp);
+}
+
+static bool cutsceneIsDone(const CutscenePlayer* cp) { return !cp->running; }
+
+static void cutsceneReset(CutscenePlayer* cp)
+{
+	for (int i = 0; i < cp->cs->actionCount; i++)
+		cp->actions[i].started = false;
+	for (int i = 0; i < cp->cs->castCount; i++)
+		resetCast(cp, &cp->casts[i]);
+	cutsceneStop(cp, false);
+	cp->lockOwner = false;
+}
+
+// ---- CutscenePlayer ----
+
+bool cutscenePlayerRequiresAuthoredDriver(const CutscenePlayer* cp)
+{
+	if (cp && cp->sourceClassShell) return true;
+	if (!cp || !cp->cs || !cp->actionData) return false;
+	for (int i=0;i<cp->cs->actionCount;++i) {
+		const int kind=cp->actionData[i].kind;
+		if (kind>=CS_MARVEL_SPAWN_PLAYER && kind<=CS_MARVEL_SET_INITIAL_POSITION) return true;
+	}
+	return false;
+}
+static bool refuseMissingAuthoredDriver(CutscenePlayer* cp)
+{
+	if (!cp->authoredDriver && cutscenePlayerRequiresAuthoredDriver(cp)) {
+		cp->authoredDriverFailed=true;
+		return true;
+	}
+	return false;
+}
+
+static void changeState(CutscenePlayer* cp, int state)
+{
+	cp->state = state;
+	cp->proxy.blocking = state != CP_FINISHED; // IsBlockingWaveCompletion
+	if (state == CP_PLAYING) {
+		cutsceneStart(cp);
+		cp->time = 0;
+	}
+}
+
+static void cpReset(SceneObject* o, Scene* s)
+{
+	CutscenePlayer* cp = (CutscenePlayer*)o;
+	cp->authoredLifecycleStarted = true;
+	if (refuseMissingAuthoredDriver(cp)) return;
+	if (cp->authoredDriver) {
+		if (!cp->authoredDriverFailed) {
+			if (cp->authoredResetCount == (unsigned)-1 ||
+			    !cp->authoredDriver->reset(cp->authoredOwner, cp, s))
+				cp->authoredDriverFailed = true;
+			else
+				++cp->authoredResetCount;
+		}
+		return;
+	}
+	(void)s;
+	o->active = o->startActive;
+	sceneInvalidate(s, o);
+	o->pos = o->initialPos;
+	// ApplyLockIfLevelStartCutscene: a level start cutscene keeps the players from spawning (it brings them in)
+	if (o->startActive && cp->data->canSendCutsceneLock)
+		sceneRequestSpawnerDisabled(s, o);
+	cp->canSendCutsceneLock = cp->data->canSendCutsceneLock;
+	cutsceneReset(cp);
+	cp->time = 0;
+	if (cp->data->startOnReset && o->startActive)
+		changeState(cp, CP_PLAYING);
+	else {
+		cp->state = CP_IDLE; // (SetState: no constructor)
+		cp->proxy.blocking = true;
+	}
+}
+
+static void cpTick(SceneObject* o, Scene* s, float dt)
+{
+	CutscenePlayer* cp = (CutscenePlayer*)o;
+	cp->authoredLifecycleStarted = true;
+	if (refuseMissingAuthoredDriver(cp)) return;
+	if (cp->authoredDriver) {
+		if (!cp->authoredDriverFailed &&
+		    !cp->authoredDriver->tick(cp->authoredOwner, cp, s, dt))
+			cp->authoredDriverFailed = true;
+		return;
+	}
+	(void)s;
+	switch (cp->state) {
+	case CP_IDLE:
+		// (the audio is always ready here)
+		cp->time = 0;
+		changeState(cp, CP_PLAYING);
+		break;
+	case CP_PLAYING:
+		if (cutsceneIsDone(cp)) {
+			changeState(cp, CP_FINISHED);
+			break;
+		}
+		cutsceneTick(cp, dt);
+		cp->time += dt;
+		break;
+	default:
+		break;
+	}
+}
+
+static const ObjectVT cutscenePlayerVT = {
+	.reset = cpReset,
+	.tick = cpTick,
+};
+
+void cutscenePlayerInit(CutscenePlayer* cp, const LvlCutscenePlayer* data, const CutsceneLibrary* lib, const LvlObject* obj,
+                        CutsceneSetLoader loadSet, Scene* s)
+{
+	memset(cp, 0, sizeof(*cp));
+	cp->proxy.obj.vt = &cutscenePlayerVT;
+	cp->proxy.obj.kind = OBJ_CUTSCENE;
+	cp->proxy.obj.name = obj->name;
+	cp->proxy.obj.startActive = cp->proxy.obj.active = obj->startActive;
+	cp->proxy.obj.initialPos = cp->proxy.obj.pos = (Vec3){ obj->pos[0], obj->pos[1], obj->pos[2] };
+	cp->proxy.obj.initialized = true;
+	cp->proxy.isWaveObject = true;
+	cp->proxy.blocking = true;
+	cp->data = data;
+	cp->cs = &lib->cutscenes[data->cutscene];
+	cp->castData = lib->casts + cp->cs->firstCast;
+	cp->actionData = lib->actions + cp->cs->firstAction;
+	cp->vos = lib->vos;
+	cp->scene = s;
+	cp->current = -1;
+	cp->casts = calloc(cp->cs->castCount ? cp->cs->castCount : 1, sizeof(CutsceneCast));
+	cp->actions = calloc(cp->cs->actionCount ? cp->cs->actionCount : 1, sizeof(CutsceneActionState));
+	for (int i = 0; i < cp->cs->castCount; i++) {
+		CutsceneCast* c = &cp->casts[i];
+		c->data = &cp->castData[i];
+		c->alpha = 1;
+		if (c->data->kind == CS_CAST_ANIMATION && loadSet) {
+			const AnimSet* set = loadSet(c->data->animSet);
+			if (set)
+				animatorInit(&c->anim, set);
+		}
+	}
+	sceneAdd(s, &cp->proxy.obj);
+}
+
+bool cutscenePlayerSourceShell(CutscenePlayer* cp, const LvlCutscenePlayer* data,
+    const CutsceneLibrary* lib, const LvlObject* row, Scene* scene)
+{
+	if (!cp || !data || !lib || !row || !scene || cp->proxy.obj.vt || cp->sourceClassShell ||
+	    !scene->nativeMembership || scene->nativeMembership->fault || scene->started ||
+	    scene->objectCount < 0 || scene->objectCount >= SCENE_MAX_OBJECTS ||
+	    scene->levelCount < 0 || scene->levelCount >= SCENE_MAX_OBJECTS ||
+	    row->kind != LVL_OBJ_CUTSCENE_PLAYER || (row->flags & LVL_OBJ_POOLED) ||
+	    !lib->cutscenes || !lib->casts || !lib->actions || data->cutscene < 0)
+		return false;
+	const LvlCutscene* cs = lib->cutscenes + data->cutscene;
+	if (cs->firstCast < 0 || cs->firstAction < 0 || cs->castCount < 0 || cs->actionCount < 0)
+		return false;
+	CutsceneCast* casts = calloc(cs->castCount ? cs->castCount : 1, sizeof(*casts));
+	CutsceneActionState* actions = calloc(cs->actionCount ? cs->actionCount : 1, sizeof(*actions));
+	if (!casts || !actions) { free(casts); free(actions); return false; }
+	*cp = (CutscenePlayer){0};
+	cp->sourceClassShell = true;
+	cp->proxy.obj.vt = &cutscenePlayerVT;
+	cp->proxy.obj.kind = OBJ_CUTSCENE;
+	cp->proxy.obj.name = row->name;
+	cp->proxy.obj.startActive = cp->proxy.obj.active = !!row->startActive;
+	cp->proxy.obj.initialPos = cp->proxy.obj.pos = (Vec3){row->pos[0],row->pos[1],row->pos[2]};
+	cp->proxy.isWaveObject = true;
+	cp->data = data;
+	cp->cs = cs;
+	cp->castData = lib->casts + cs->firstCast;
+	cp->actionData = lib->actions + cs->firstAction;
+	cp->vos = lib->vos;
+	cp->scene = scene;
+	cp->state = 255; /* original pre-reset/uninitialized source state */
+	cp->current = -1;
+	cp->casts = casts;
+	cp->actions = actions;
+	for (int i=0;i<cs->castCount;++i) {
+		casts[i].data = cp->castData+i;
+		casts[i].alpha = 1.f;
+	}
+	const int object_index = scene->objectCount, level_index = scene->levelCount;
+	sceneAdd(scene,&cp->proxy.obj);
+	if (scene->nativeMembership->fault || scene->objectCount != object_index+1 ||
+	    scene->levelCount != level_index+1 || scene->objects[object_index] != &cp->proxy.obj ||
+	    scene->level[level_index] != &cp->proxy.obj) {
+		cp->authoredDriverFailed = true;
+		return false; /* retained partial allocation; no stock factory fallback */
+	}
+	return true;
+}
+
+bool cutscenePlayerSourceInit(CutscenePlayer* cp, const CutscenePlayerDriver* driver, void* owner)
+{
+	if (!cp || !cp->sourceClassShell || cp->sourceClassInitAttempted ||
+	    cp->proxy.obj.initialized || cp->authoredDriverFailed || !cp->scene ||
+	    cp->proxy.obj.vt != &cutscenePlayerVT || !driver || !owner ||
+	    cp->proxy.obj.pooled || cp->proxy.obj.transient)
+		return false;
+	cp->sourceClassInitAttempted = true;
+	/* Source base ParisObject Init on placed class: no pooled #18 link,
+	 * source component owner supplies its retained HasFocus/virtual state
+	 * before entering this call. CutscenePlayer.Init then reaches Resolve. */
+	cp->proxy.obj.initialized = true;
+	cp->proxy.obj.disposed = false;
+	if (!cutscenePlayerBindAuthoredDriver(cp,driver,owner)) {
+		cp->authoredDriverFailed = true; return false;
+	}
+	cutscenePlayerResolve(cp);
+	return !cp->authoredDriverFailed && cp->authoredResolveCount == 1;
+}
+
+bool cutscenePlayerBindAuthoredDriver(CutscenePlayer* cp, const CutscenePlayerDriver* d, void* ctx)
+{
+	if (!cp || !d || !ctx || !cp->scene || cp->proxy.obj.vt != &cutscenePlayerVT ||
+	    cp->proxy.obj.kind != OBJ_CUTSCENE || !cp->proxy.obj.initialized ||
+	    cp->authoredDriver || cp->authoredLifecycleStarted || cp->authoredDriverFailed ||
+	    !d->resolve || !d->reset || !d->tick || !d->start || !d->isPlaying ||
+	    !d->isDone || !d->retire)
+		return false;
+	cp->authoredOwner = ctx;
+	cp->authoredDriver = d;
+	return true;
+}
+
+bool cutscenePlayerSourceAllowStartWithoutAuthority(CutscenePlayer* cp, Scene* scene,
+                                                   const void* authoredOwner)
+{
+	if (!cp || !scene || !authoredOwner || cp->scene != scene ||
+	    cp->proxy.obj.kind != OBJ_CUTSCENE || cp->proxy.obj.vt != &cutscenePlayerVT ||
+	    !cp->authoredDriver || cp->authoredOwner != authoredOwner ||
+	    cp->authoredDriverFailed || !cp->proxy.obj.initialized ||
+	    cp->authoredResolveCount != 1)
+		return false;
+	unsigned count = 0;
+	for (int i=0; i<scene->objectCount; ++i)
+		if (scene->objects[i] == &cp->proxy.obj) ++count;
+	if (count != 1) return false;
+	cp->sourceCanStartWithoutAuthority = true;
+	return true;
+}
+
+void cutscenePlayerFree(CutscenePlayer* cp)
+{
+	if (cp->authoredDriver) {
+		const CutscenePlayerDriver* d = cp->authoredDriver;
+		void* ctx = cp->authoredOwner;
+		cp->authoredLifecycleStarted = true;
+		d->retire(ctx, cp); /* release retained typed owner, not a second Stop */
+		cp->authoredDriver = NULL;
+		cp->authoredOwner = NULL;
+	}
+
+	for (int i = 0; i < cp->loopingCount && gAudioHooks; i++)
+		gAudioHooks->stop(cp->loopingSounds[i], false);
+	cp->loopingCount = 0;
+	free(cp->casts);
+	free(cp->actions);
+	cp->casts = NULL;
+	cp->actions = NULL;
+}
+
+void cutscenePlayerResolve(CutscenePlayer* cp)
+{
+	cp->authoredLifecycleStarted = true;
+	if (refuseMissingAuthoredDriver(cp)) return;
+	if (cp->authoredDriver) {
+		if (!cp->authoredDriverFailed) {
+			if (cp->authoredResolveCount == (unsigned)-1 ||
+			    !cp->authoredDriver->resolve(cp->authoredOwner, cp))
+				cp->authoredDriverFailed = true;
+			else
+				++cp->authoredResolveCount;
+		}
+		return;
+	}
+	cutsceneReset(cp); // (Cutscene.Init ends with a Reset)
+}
+
+bool cutscenePlayerIsPlaying(const CutscenePlayer* cp)
+{
+	if (!cp->authoredDriver && cutscenePlayerRequiresAuthoredDriver(cp)) return false;
+	if (cp->authoredDriver)
+		return !cp->authoredDriverFailed && cp->authoredDriver->isPlaying(cp->authoredOwner, cp);
+	return cp->state == CP_PLAYING && !cutsceneIsDone(cp);
+}
+bool cutscenePlayerIsDone(const CutscenePlayer* cp)
+{
+	if (!cp->authoredDriver && cutscenePlayerRequiresAuthoredDriver(cp)) return false;
+	if (cp->authoredDriver)
+		return !cp->authoredDriverFailed && cp->authoredDriver->isDone(cp->authoredOwner, cp);
+	return cp->state == CP_FINISHED;
+}
+
+void cutscenePlayerStart(CutscenePlayer* cp)
+{
+	cp->authoredLifecycleStarted = true;
+	if (refuseMissingAuthoredDriver(cp)) return;
+	if (cp->authoredDriver) {
+		if (!cp->authoredDriverFailed &&
+		    !cp->authoredDriver->start(cp->authoredOwner, cp))
+			cp->authoredDriverFailed = true;
+		return;
+	}
+	if (cp->cs)
+		changeState(cp, CP_PLAYING);
+}
+
+SceneObject* cutsceneDetectLock(Scene* s)
+{
+	for (int i = 0; i < s->objectCount; i++) {
+		ObjectKind kind = sceneKindAt(s, i);
+		if (kind != OBJ_ENEMY && kind != OBJ_CUTSCENE)
+			continue;
+		SceneObject* o = s->objects[i];
+		if (kind == OBJ_ENEMY) { // (the Tenderizer's intro is one too)
+			if (o->active && enemyIsCutsceneController((const Enemy*)o) && enemyIsPlayingCutscene((const Enemy*)o) &&
+			    enemyCanSendCutsceneLock((const Enemy*)o))
+				return o;
+			continue;
+		}
+		CutscenePlayer* cp = (CutscenePlayer*)o;
+		if (o->active && cutscenePlayerIsPlaying(cp) && cp->data->canSendCutsceneLock)
+			return o;
+	}
+	return NULL;
+}
+
+
+===== SOURCE egr-stage/source/cutscene.h BYTE 0 =====
+// Cutscenes (Paris.Engine.Cutscenes): a CutscenePlayer object plays a Cutscene, a list of actions run in order
+// (a blocking action holds the ones after it until it's done) on its cast: scene objects found by name, the
+// players, and animations or text of its own. Pure C with no 3DS dependencies.
+#pragma once
+#include <stdbool.h>
+
+#include "animdata.h"
+#include "camblock.h"
+#include "scene.h"
+#include "../include/level_format.h"
+
+typedef struct {
+	const LvlCutsceneCast* data;
+	SceneObject*           obj;      // a GameObject cast's object, or a player cast's player (NULL if none)
+	bool                   visible;  // CutsceneCast.IsVisible
+	float                  alpha;
+	Vec3                   pos;      // an animation or text cast's own position
+	Vec3                   offset;
+	Animator               anim;     // an animation cast's animator
+	bool                   flipped;  // an animation cast's
+} CutsceneCast;
+
+typedef struct {
+	bool    started;    // CutsceneAction.IsStarted
+	float   timer;
+	Vec3    start, end; // EasingTranslation; Hop
+	int     loopCounter;
+	uint8_t bgStart[4], fgStart[4]; // FadePlayfieldAmbientColors (its start colors, which it changes)
+	uint8_t colorStart[3];          // ColorFade: its cast's animator color (RGB) as it started
+	bool    startsSet;
+	// Hop: its phase, animations, and its SplinePositionTween
+	int     hopPhase;
+	int     hopAnims[5];   // antic, jump, peak, fall, land (-1: none)
+	Vec3    hopControl, hopPos;
+	float   hopTimer, hopDuration, hopProgress;
+	float   zoomStart; // ZoomAnimation: its cast's scale as it started
+	// Hop's Target / SpawnPlayer's SpawnTargetPosition set while playing (survival's manager moves its intro's)
+	bool    overridePos;
+	Vec3    overrideTarget;
+} CutsceneActionState;
+
+struct CutscenePlayer;
+/* Optional authored driver, installed only on a positively identified native
+ * actor before the original Resolve/Reset/Tick visits. It replaces those
+ * visits, never runs after the stock iterator. The owner retains driver and
+ * ctx until native Free. Failed callbacks are sticky and may have effects. */
+typedef struct CutscenePlayerDriver {
+	bool (*resolve)(void* ctx, struct CutscenePlayer*);
+	bool (*reset)(void* ctx, struct CutscenePlayer*, Scene*);
+	bool (*tick)(void* ctx, struct CutscenePlayer*, Scene*, float);
+	bool (*start)(void* ctx, struct CutscenePlayer*);
+	bool (*isPlaying)(void* ctx, const struct CutscenePlayer*);
+	bool (*isDone)(void* ctx, const struct CutscenePlayer*);
+	void (*retire)(void* ctx, struct CutscenePlayer*);
+} CutscenePlayerDriver;
+
+typedef struct CutscenePlayer {
+	WaveProxy                proxy;     // first: the wave-blocking state camera blocks read
+	const LvlCutscenePlayer* data;
+	const LvlCutscene*       cs;
+	const LvlCutsceneCast*   castData;
+	const LvlCutsceneAction* actionData;
+	const LvlCutsceneVO*     vos;
+	Scene*                   scene;
+	int                      state;     // 0 idle, 1 playing, 2 finished
+	float                    time;
+	CutsceneCast*            casts;
+	CutsceneActionState*     actions;
+	int                      current;   // the action the cutscene waits on (its enumerator's), or -1
+	bool                     running;   // the enumerator exists (Cutscene.IsDone is its absence)
+	bool                     waitUntilReady;
+	bool                     canSendCutsceneLock; // the cutscene's (the player's, copied on reset)
+	bool                     lockOwner;
+	int                      loopingSounds[4]; // Cutscene.LoopingSounds: played again every tick
+	int                      loopingCount;
+	const CutscenePlayerDriver* authoredDriver;
+	void*                    authoredOwner;
+	bool                     authoredLifecycleStarted, authoredDriverFailed;
+	bool                     sourceClassShell, sourceClassInitAttempted;
+	bool                     sourceCanStartWithoutAuthority; /* original runtime field default false */
+	unsigned                 authoredResolveCount, authoredResetCount;
+} CutscenePlayer;
+
+// The level's cutscene data, for the players to look theirs up in.
+typedef struct {
+	const LvlCutscene*       cutscenes;
+	const LvlCutsceneCast*   casts;
+	const LvlCutsceneAction* actions;
+	const LvlCutsceneVO*     vos;
+} CutsceneLibrary;
+
+// The level's animation sets by path, for animation casts.
+typedef const AnimSet* (*CutsceneSetLoader)(const char* path);
+
+void cutscenePlayerInit(CutscenePlayer* cp, const LvlCutscenePlayer* data, const CutsceneLibrary* lib, const LvlObject* obj,
+                        CutsceneSetLoader loadSet, Scene* s);
+/* Source-only placed class allocation, distinct from stock Init. Caller
+ * has validated complete native sections/extent against original typed data.
+ * The constructor does not load a stock animation, resolve a cast or run
+ * Reset. Source Init is reached separately through a real typed owner. */
+bool cutscenePlayerSourceShell(CutscenePlayer*, const LvlCutscenePlayer*,
+    const CutsceneLibrary*, const LvlObject*, Scene*);
+bool cutscenePlayerSourceInit(CutscenePlayer*, const CutscenePlayerDriver*, void*);
+void cutscenePlayerFree(CutscenePlayer* cp);
+/* Call at the same actor's retained source binding, after native admission
+ * and before the reached Resolve. No actor allocations or source load here.
+ * Native callers must gate subsequent product progress on driver failure. */
+bool cutscenePlayerBindAuthoredDriver(CutscenePlayer*, const CutscenePlayerDriver*, void*);
+/* Source camera reached exact group member property setter; no Start. */
+bool cutscenePlayerSourceAllowStartWithoutAuthority(CutscenePlayer*, Scene*, const void* authoredOwner);
+/* Dedicated original Marvel typed native metadata is not a stock action. */
+bool cutscenePlayerRequiresAuthoredDriver(const CutscenePlayer*);
+static inline bool cutscenePlayerAuthoredFailed(const CutscenePlayer* cp)
+{ return cp && cp->authoredDriverFailed; }
+// Cutscene.Init: every cast finds its object (once the scene has all of them).
+void cutscenePlayerResolve(CutscenePlayer* cp);
+bool cutscenePlayerIsPlaying(const CutscenePlayer* cp);
+// CutscenePlayer.IsDone: its cutscene has played out.
+bool cutscenePlayerIsDone(const CutscenePlayer* cp);
+// CutscenePlayer.Start: its cutscene plays
+void cutscenePlayerStart(CutscenePlayer* cp);
+
+// Player.DetectCutsceneLock: the first active cutscene player playing one that locks the players (NULL if none).
+SceneObject* cutsceneDetectLock(Scene* s);
+
+// EasingTranslationAction's easing: from `from` to `to` at step (0..1) with an EASING_TYPES type and direction
+// (tools/level_format.py).
+float cutsceneEase(float from, float to, double step, int type, int dir);
+
+/* Narrow native leaf visits for an authored driver whose separate owner
+ * already authenticated the concrete cast and its current actor. They
+ * share the existing native Cast Position/visibility/animator services
+ * without visiting the stock PlayerCast resolver or action iterator. */
+bool cutsceneNativeGameObjectCastReset(CutscenePlayer*,CutsceneCast*);
+bool cutsceneNativeCastPosition(const CutscenePlayer*,const CutsceneCast*,Vec3*);
+bool cutsceneNativeCastSetPosition(const CutscenePlayer*,CutsceneCast*,Vec3);
+bool cutsceneNativeCastSetVisible(const CutscenePlayer*,CutsceneCast*,bool);
+bool cutsceneNativeCastSetAlpha(const CutscenePlayer*,CutsceneCast*,float);
+bool cutsceneNativeCastAnimator(const CutscenePlayer*,CutsceneCast*,Animator**);
+
+// Scene2d.GetGameObject2dByName: the first object in the scene's list with that name.
+SceneObject* sceneFindByName(Scene* s, const char* name);
+
+
+===== SOURCE egr-stage/source/data.c BYTE 0 =====
+#include "data.h"
+#include "crash.h"
+#include "lz11.h"
+
+#include <arm_acle.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <3ds.h>
+#include <tex3ds.h>
+
+void dataPrintMemoryFree(void)
+{
+	printf("\x1b[%d;1HGraphics memory free: %.1f MB\x1b[K", MEMORY_LINE_ROW, linearSpaceFree() / 1048576.0f);
+	fflush(stdout);
+}
+
+bool dataIsNew3DS(void)
+{
+	static int known = -1;
+	if (known < 0) {
+		bool isNew = false;
+		known = R_SUCCEEDED(APT_CheckNew3DS(&isNew)) && isNew;
+	}
+	return known != 0;
+}
+
+void dataPath(const char* rel, char* out, size_t size) { snprintf(out, size, TMN_DATA_ROOT "%s", rel); }
+
+#ifdef SURVIVAL_TEST
+#include "playlog.h"
+bool gDataLogReads; // (the test build: each file read noted in the playtest log while it's set)
+
+static void logRead(const char* rel, long len, u64 start)
+{
+	if (gDataLogReads)
+		playlogNote("read %s: %ld bytes, %.2f ms", rel, len, (double)(svcGetSystemTick() - start) / (SYSCLOCK_ARM11 / 1000.0));
+}
+#define LOG_READ_START u64 readStart = svcGetSystemTick()
+#define LOG_READ(rel, len) logRead(rel, len, readStart)
+#else
+#define LOG_READ_START
+#define LOG_READ(rel, len)
+#endif
+
+static bool decodesPending(void);
+
+// (dataPrefetch's files, until dataReadFile asks for them)
+#define PREFETCH_MAX 8
+static struct {
+	char   rel[128];
+	void*  data;
+	size_t size;
+} gPrefetch[PREFETCH_MAX];
+static int gPrefetchCount;
+
+bool dataPrefetch(const char* rel)
+{
+	if (gPrefetchCount >= PREFETCH_MAX || strlen(rel) >= sizeof gPrefetch[0].rel)
+		return false;
+	for (int i = 0; i < gPrefetchCount; i++)
+		if (!strcmp(gPrefetch[i].rel, rel))
+			return true;
+	size_t size = 0;
+	void* data = dataReadFile(rel, &size);
+	if (!data)
+		return false;
+	strcpy(gPrefetch[gPrefetchCount].rel, rel);
+	gPrefetch[gPrefetchCount].data = data;
+	gPrefetch[gPrefetchCount].size = size;
+	gPrefetchCount++;
+	return true;
+}
+
+void dataPrefetchDrop(void)
+{
+	for (int i = 0; i < gPrefetchCount; i++)
+		free(gPrefetch[i].data);
+	gPrefetchCount = 0;
+}
+
+void* dataReadFile(const char* rel, size_t* size)
+{
+	for (int i = 0; i < gPrefetchCount; i++)
+		if (!strcmp(gPrefetch[i].rel, rel)) { // (read ahead: its bytes the caller's now)
+			void* data = gPrefetch[i].data;
+			if (size)
+				*size = gPrefetch[i].size;
+			gPrefetch[i] = gPrefetch[--gPrefetchCount];
+			return data;
+		}
+	LOG_READ_START;
+	char path[256];
+	dataPath(rel, path, sizeof(path));
+	FILE* f = fopen(path, "rb");
+	if (!f)
+		return NULL;
+	fseek(f, 0, SEEK_END);
+	long len = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	void* data = malloc(len);
+	if (!data && decodesPending()) { // (the heap the decodings' files hold: theirs freed first, as without them)
+		dataDecodeFinish();
+		data = malloc(len);
+	}
+	if (data && fread(data, 1, len, f) != (size_t)len) {
+		free(data);
+		data = NULL;
+	}
+	fclose(f);
+	if (size)
+		*size = len;
+	LOG_READ(rel, len);
+	return data;
+}
+
+void* dataReadFileLinear(const char* rel, size_t* size)
+{
+	LOG_READ_START;
+	char path[256];
+	dataPath(rel, path, sizeof(path));
+	if (size)
+		*size = 0;
+	FILE* f = fopen(path, "rb");
+	if (!f)
+		return NULL;
+	fseek(f, 0, SEEK_END);
+	long len = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	void* data = len > 0 ? linearAlloc((size_t)len) : NULL;
+	if (data && fread(data, 1, (size_t)len, f) != (size_t)len) {
+		linearFree(data);
+		data = NULL;
+	}
+	fclose(f);
+	if (size)
+		*size = len > 0 ? (size_t)len : 0;
+	LOG_READ(rel, len);
+	return data;
+}
+
+static bool gVideoMemory;
+void dataUseVideoMemory(bool on) { gVideoMemory = on; }
+
+// The highest texel value of L8 data (four texels a word, eight words at a time, looked at one by one only where one
+// is above the highest so far); 255 if its size isn't a whole number of eight words
+static uint8_t highestIndex(const void* data, size_t size)
+{
+	size_t words = size / 4;
+	if (words % 8 || (size & 3))
+		return 255;
+	const uint32_t* w = data;
+	uint32_t top = 0, spread = 0; // (spread: top in each byte)
+	for (size_t i = 0; i < words && top < 255; i += 8) {
+		uint32_t over = 0;
+#pragma GCC unroll 8
+		for (int k = 0; k < 8; k++)
+			over |= __uqsub8(w[i + k], spread);
+		if (!over)
+			continue;
+		for (int k = 0; k < 32; k++) {
+			uint32_t v = w[i + k / 4] >> (k % 4 * 8) & 0xFF;
+			top = v > top ? v : top;
+		}
+		spread = top * 0x01010101u;
+	}
+	return (uint8_t)top;
+}
+
+// A .t3x as tex3ds writes the sheets (one 2D image, no mipmaps, LZ11) into `tex`, in video memory or not; false for
+// anything else (Tex3DS's own import then) or if it doesn't fit
+static bool loadT3x(const uint8_t* file, size_t size, C3D_Tex* tex, bool vram, uint8_t* top)
+{
+	if (size < 5)
+		return false;
+	size_t head = 5 + (size_t)(file[0] | file[1] << 8) * 12; // (Tex3DS_Header, its subtextures)
+	if ((file[2] & 0xC0) || file[4] != 0 || size < head + 4 || file[head] != 0x11)
+		return false;
+	size_t outSize = file[head + 1] | file[head + 2] << 8 | (size_t)file[head + 3] << 16;
+	C3D_TexInitParams p = { .width = (u16)(1 << ((file[2] & 7) + 3)), .height = (u16)(1 << (((file[2] >> 3) & 7) + 3)),
+	                        .maxLevel = 0, .format = (GPU_TEXCOLOR)file[3], .type = GPU_TEX_2D, .onVram = vram };
+	if (!outSize || !C3D_TexInitWithParams(tex, NULL, p))
+		return false;
+	if (tex->size != outSize) {
+		C3D_TexDelete(tex);
+		return false;
+	}
+	uint8_t* dst = vram ? linearAlloc(outSize) : tex->data;
+	bool ok = dst && lz11Decode(file + head + 4, size - head - 4, dst, outSize);
+	if (ok && top && tex->fmt == GPU_L8) // (read while it's in the linear heap: in video memory it couldn't be)
+		*top = highestIndex(dst, outSize);
+	if (ok && vram) { // (its copy into video memory is the GPU's: the decoded data out of the CPU's cache first)
+		GSPGPU_FlushDataCache(dst, outSize);
+		C3D_TexLoadImage(tex, dst, GPU_TEXFACE_2D, 0);
+	} else if (ok)
+		C3D_TexFlush(tex);
+	if (vram && dst)
+		linearFree(dst);
+	if (!ok)
+		C3D_TexDelete(tex);
+	return ok;
+}
+
+// ---- Decoding beside the reading (dataDecodeBegin .. dataDecodeEnd) ----
+// A load's .t3x files are read one after another, each then decoded. Meanwhile a second thread decodes (LZ11, and an
+// L8 sheet's highest index), on the same core and below the main thread: it runs while the main thread waits for the
+// SD card's next file. The main thread still makes each texture (its memory taken as before, in the same order) and
+// flushes its data out of the CPU's cache once decoded. A texture in video memory decodes as before: the linear buffer
+// it's copied from would be held meanwhile, where the next texture's memory goes otherwise. Every frame's end
+// (saveicon.c) and every texture's deletion (the linker's --wrap) first waits for all of them, so nothing draws or
+// frees a texture not yet decoded.
+#define DECODE_JOBS  16
+#define DECODE_BYTES (512 * 1024) // (the read files waiting at most, in the heap: as quick as more, Azahar Old 3DS)
+
+typedef struct {
+	void*          file; // (the .t3x read: freed once it's decoded)
+	size_t         fileSize;
+	const uint8_t* src; // (its LZ11 data)
+	size_t         srcSize;
+	C3D_Tex*       tex;
+	size_t         outSize;
+	uint8_t*       top; // (an L8 sheet's: its highest index wanted; else NULL)
+	bool           ok;
+} DecodeJob;
+
+static DecodeJob      gJobs[DECODE_JOBS];
+static uint32_t       gJobsQueued, gJobsFinished; // (the main thread's)
+static uint32_t       gJobsDecoded;               // (the decoding thread's)
+static size_t         gJobBytes;
+static LightSemaphore gJobReady, gJobDone;
+static Thread         gDecodeThread;
+static bool           gDecodeOn;
+static int            gDecodeDepth; // (Begin/End pairs inside one another: on until the outermost's End)
+
+void __real_C3D_TexDelete(C3D_Tex* tex);
+
+static bool decodesPending(void) { return gJobsFinished != gJobsQueued; }
+
+static void decodeMain(void* arg)
+{
+	(void)arg;
+	crashCatch("texture decoder");
+	for (;;) {
+		LightSemaphore_Acquire(&gJobReady, 1);
+		DecodeJob* j = &gJobs[gJobsDecoded % DECODE_JOBS];
+		j->ok = lz11Decode(j->src, j->srcSize, j->tex->data, j->outSize);
+		if (j->ok && j->top)
+			*j->top = highestIndex(j->tex->data, j->outSize);
+		__atomic_store_n(&gJobsDecoded, gJobsDecoded + 1, __ATOMIC_RELEASE);
+		LightSemaphore_Release(&gJobDone, 1);
+	}
+}
+
+// (the oldest one waited for, then its data out of the CPU's cache for the GPU, its file freed)
+static void finishJob(void)
+{
+	LightSemaphore_Acquire(&gJobDone, 1);
+	DecodeJob* j = &gJobs[gJobsFinished % DECODE_JOBS];
+	if (j->ok) {
+		C3D_TexFlush(j->tex);
+	} else { // (a damaged file: its texture gone, as when it's decoded at once, though it's been counted as loaded)
+		__real_C3D_TexDelete(j->tex);
+		memset(j->tex, 0, sizeof(*j->tex));
+	}
+	free(j->file);
+	gJobBytes -= j->fileSize;
+	gJobsFinished++;
+}
+
+void dataDecodeFinish(void)
+{
+	while (decodesPending())
+		finishJob();
+}
+
+void dataDecodeBegin(void)
+{
+	if (!gDecodeThread) {
+		LightSemaphore_Init(&gJobReady, 0, DECODE_JOBS);
+		LightSemaphore_Init(&gJobDone, 0, DECODE_JOBS);
+		s32 prio = 0x30;
+		svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+		gDecodeThread = threadCreate(decodeMain, NULL, 8 * 1024, prio < 0x3F ? prio + 1 : 0x3F, -2, false);
+	}
+	gDecodeDepth++;
+	gDecodeOn = gDecodeThread != NULL;
+}
+
+void dataDecodeEnd(void)
+{
+	if (gDecodeDepth > 0 && --gDecodeDepth > 0)
+		return;
+	dataDecodeFinish();
+	gDecodeOn = false;
+}
+
+void __wrap_C3D_TexDelete(C3D_Tex* tex)
+{
+	dataDecodeFinish();
+	__real_C3D_TexDelete(tex);
+}
+
+// A .t3x as loadT3x takes it, in the linear heap, its decoding handed to the thread (it then owns `file`); false if
+// it isn't one or doesn't fit (as loadT3x)
+static bool queueT3x(void* file, size_t size, C3D_Tex* tex, uint8_t* top)
+{
+	const uint8_t* b = file;
+	if (size < 5)
+		return false;
+	size_t head = 5 + (size_t)(b[0] | b[1] << 8) * 12;
+	if ((b[2] & 0xC0) || b[4] != 0 || size < head + 4 || b[head] != 0x11)
+		return false;
+	size_t outSize = b[head + 1] | b[head + 2] << 8 | (size_t)b[head + 3] << 16;
+	C3D_TexInitParams p = { .width = (u16)(1 << ((b[2] & 7) + 3)), .height = (u16)(1 << (((b[2] >> 3) & 7) + 3)),
+	                        .maxLevel = 0, .format = (GPU_TEXCOLOR)b[3], .type = GPU_TEX_2D, .onVram = false };
+	if (!outSize || !C3D_TexInitWithParams(tex, NULL, p))
+		return false;
+	if (tex->size != outSize) {
+		__real_C3D_TexDelete(tex);
+		return false;
+	}
+	while (decodesPending() && (gJobsQueued - gJobsFinished == DECODE_JOBS || gJobBytes + size > DECODE_BYTES))
+		finishJob();
+	DecodeJob* j = &gJobs[gJobsQueued % DECODE_JOBS];
+	*j = (DecodeJob){ file, size, b + head + 4, size - head - 4, tex, outSize, top && tex->fmt == GPU_L8 ? top : NULL,
+	                  false };
+	gJobsQueued++;
+	gJobBytes += size;
+	__atomic_thread_fence(__ATOMIC_SEQ_CST);
+	LightSemaphore_Release(&gJobReady, 1);
+	return true;
+}
+
+bool dataLoadTexture(const char* rel, C3D_Tex* tex) { return dataLoadTextureTop(rel, tex, NULL); }
+
+bool dataLoadTextureTop(const char* rel, C3D_Tex* tex, uint8_t* top)
+{
+	if (top)
+		*top = 255;
+	// (the file read whole, then decoded from memory: tex3ds's stdio import reads it a little at a time, each read an
+	// SD card access of its own)
+	size_t size;
+	void* file = dataReadFile(rel, &size);
+	if (!file)
+		return false;
+    /* Let the Xbox texture store adopt losslessly packed read-only atlases.
+       The original importer below still handles a normal T3X. */
+    extern int tmnxTdAdopt(C3D_Tex*,void*,size_t,uint8_t*);
+    int adopted = tmnxTdAdopt(tex, file, size, top);
+    if (adopted) {
+        if (adopted < 0) free(file);
+        return adopted > 0;
+    }
+	// (an Old 3DS: a stage's in video memory while there's room, beyond what a screen's render target takes, as the
+	// stereoscopic 3D's second one would; else, and on a New 3DS, in the linear heap)
+	bool vram = gVideoMemory && !dataIsNew3DS() && vramSpaceFree() > 768 * 1024;
+	if (gDecodeOn && !vram && queueT3x(file, size, tex, top)) {
+		C3D_TexSetFilter(tex, GPU_NEAREST, GPU_NEAREST);
+		return true;
+	}
+	bool ok = loadT3x(file, size, tex, vram, top) || (vram && loadT3x(file, size, tex, false, top));
+	if (!ok) {
+		Tex3DS_Texture t3x = Tex3DS_TextureImport(file, size, tex, NULL, vram);
+		if (!t3x && vram)
+			t3x = Tex3DS_TextureImport(file, size, tex, NULL, false);
+		if (t3x)
+			Tex3DS_TextureFree(t3x);
+		ok = t3x != NULL;
+		uintptr_t at = (uintptr_t)tex->data;
+		if (ok && top && tex->fmt == GPU_L8 && !(at >= OS_VRAM_VADDR && at < OS_VRAM_VADDR + OS_VRAM_SIZE))
+			*top = highestIndex(tex->data, tex->size);
+	}
+	free(file);
+	if (!ok)
+		return false;
+	C3D_TexSetFilter(tex, GPU_NEAREST, GPU_NEAREST);
+	return true;
+}
+
+
+===== SOURCE egr-stage/source/data.h BYTE 0 =====
+// Access to the converted game data on the SD card.
+#pragma once
+#include <citro3d.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+// Data root on the SD card; converted game data is copied here by the player.
+#include "tmnx_paths.h"
+
+// The bottom screen's "Graphics memory free" line (the linear heap's free space), printed over its row of main.c's
+// menu (the 11th) in place: the menu prints it, the front end's screens keep it current.
+#define MEMORY_LINE_ROW 11
+void dataPrintMemoryFree(void);
+
+// The system's model (APT_CheckNew3DS, asked once): an Old 3DS gets a smaller heap (main.c) and a stage's textures in
+// video memory while there's room (dataLoadTexture).
+bool dataIsNew3DS(void);
+// While on (a stage's own textures loading and playing, not the title card's or the menus' that come and go), an Old
+// 3DS loads textures into video memory while there's room
+void dataUseVideoMemory(bool on);
+
+// A file's full path (rel: relative to TMN_DATA_ROOT)
+void dataPath(const char* rel, char* out, size_t size);
+// Reads a whole file (path relative to TMN_DATA_ROOT) into malloc'd memory (a file read ahead: handed over from there).
+void* dataReadFile(const char* rel, size_t* size);
+// Reads a file now that dataReadFile will be asked for later (a room's stage sheets, read with its level: its switch
+// then reads none from the SD card); false: not read (not there, or no room). dataPrefetchDrop frees any not asked for.
+bool dataPrefetch(const char* rel);
+void dataPrefetchDrop(void);
+// ...into linear memory instead (free with linearFree): a block of megabytes the heap, a few in size and broken up by
+// what came and went, may not have in one piece. *size: the file's (0: there's no such file).
+void* dataReadFileLinear(const char* rel, size_t* size);
+// Loads a .t3x (path relative to TMN_DATA_ROOT) with nearest filtering for pixel-perfect drawing.
+bool dataLoadTexture(const char* rel, C3D_Tex* tex);
+// ...and *top: an L8 sheet's highest texel value, the last of a palette's colors it draws through (255 for another
+// format, or one it couldn't see). Between dataDecodeBegin and dataDecodeEnd, *top and the texture's data may only be
+// there once the decoding's done: every frame's end and texture's deletion waits for that (dataDecodeFinish).
+bool dataLoadTextureTop(const char* rel, C3D_Tex* tex, uint8_t* top);
+
+// A load's textures decoded on a second thread while the next files are read (dataDecodeBegin .. dataDecodeEnd, which
+// waits for the last of them); dataDecodeFinish waits for all those queued so far
+void dataDecodeBegin(void);
+void dataDecodeEnd(void);
+void dataDecodeFinish(void);
+
+
+===== SOURCE egr-stage/source/exotic.c BYTE 0 =====
+#include "exotic.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "breakable.h"
+#include "camblock.h"
+#include "enemy.h"
+#include "pickup.h"
+#include "settings.h"
+
+// ---- LeatherheadTrap ----
+
+static void trapSetAnim(LeatherheadTrap* t, const char* name) { animatorSetAnim(&t->anim, animFind(t->anim.set, name)); }
+// (AnimationID.IsValid: named and in the set)
+static bool trapValid(const LeatherheadTrap* t, const char* name) { return name[0] && animFind(t->anim.set, name) >= 0; }
+static bool trapAnimIs(const LeatherheadTrap* t, const char* name) { return t->anim.anim == animFind(t->anim.set, name); }
+
+bool leatherheadTrapIsOpen(const LeatherheadTrap* t) { return trapAnimIs(t, t->data->openAnim); }
+
+void leatherheadTrapOpen(LeatherheadTrap* t, float speed)
+{
+	const LvlExotic* d = t->data;
+	if ((!trapValid(t, d->openingAnim) || !trapAnimIs(t, d->openingAnim)) &&
+	    (!trapValid(t, d->openAnim) || !trapAnimIs(t, d->openAnim))) {
+		trapSetAnim(t, d->openingAnim);
+		t->anim.playSpeed = speed;
+	}
+}
+
+void leatherheadTrapClose(LeatherheadTrap* t)
+{
+	const LvlExotic* d = t->data;
+	if ((!trapValid(t, d->closingAnim) || !trapAnimIs(t, d->closingAnim)) &&
+	    (!trapValid(t, d->closedAnim) || !trapAnimIs(t, d->closedAnim))) {
+		trapSetAnim(t, d->closingAnim);
+		t->anim.playSpeed = 1;
+	}
+}
+
+static void trapReset(SceneObject* o, Scene* s)
+{
+	LeatherheadTrap* t = (LeatherheadTrap*)o;
+	o->active = o->startActive;
+	sceneInvalidate(s, o);
+	o->pos = o->initialPos;
+	animatorReset(&t->anim);
+	o->flipped = !t->data->faceRightOnStart;
+	trapSetAnim(t, t->data->startOpen ? t->data->openAnim : t->data->closedAnim);
+}
+
+static void trapTick(SceneObject* o, Scene* s, float dt)
+{
+	(void)s;
+	LeatherheadTrap* t = (LeatherheadTrap*)o;
+	const LvlExotic* d = t->data;
+	animatorTick(&t->anim, dt);
+	if (!t->anim.finished)
+		return;
+	if (trapValid(t, d->openingAnim) && trapAnimIs(t, d->openingAnim)) {
+		if (trapValid(t, d->openAnim) && !trapAnimIs(t, d->openAnim))
+			animatorPlay(&t->anim, d->openAnim, false, 1);
+	} else if (trapValid(t, d->closingAnim) && trapAnimIs(t, d->closingAnim) && trapValid(t, d->closedAnim) &&
+	           !trapAnimIs(t, d->closedAnim)) {
+		animatorPlay(&t->anim, d->closedAnim, false, 1);
+	}
+}
+
+static void trapVisibility(SceneObject* o, Scene* s)
+{
+	LeatherheadTrap* t = (LeatherheadTrap*)o;
+	const TanmFrame* f = &t->anim.set->frames[animatorFrame(&t->anim)];
+	int x = f->rectX, w = f->rectW;
+	if (o->flipped && w > 0)
+		x = -w - x;
+	Rect r = { x + (int)o->pos.x, f->rectY + (int)(o->pos.y - o->pos.z), w, f->rectH };
+	o->visibleOnScreen = rectIntersects(r, sceneScreenZone(s));
+}
+
+static const ObjectVT trapVT = {
+	.reset = trapReset,
+	.tick = trapTick,
+	.updateVisibility = trapVisibility,
+};
+
+void leatherheadTrapInit(LeatherheadTrap* t, const LvlExotic* data, const LvlObject* obj, const AnimSet* set, Scene* s)
+{
+	memset(t, 0, sizeof(*t));
+	t->data = data;
+	t->obj.vt = &trapVT;
+	t->obj.kind = OBJ_LEATHERHEAD_TRAP;
+	t->obj.name = obj->name;
+	t->obj.startActive = t->obj.active = obj->startActive;
+	t->obj.initialPos = t->obj.pos = (Vec3){ obj->pos[0], obj->pos[1], obj->pos[2] };
+	t->obj.initialized = true;
+	animatorInit(&t->anim, set);
+	t->anim.audible = &t->obj.animAudible;
+	sceneAdd(s, &t->obj);
+}
+
+// ---- VacuumPortal ----
+
+static void portalReset(SceneObject* o, Scene* s)
+{
+	VacuumPortal* p = (VacuumPortal*)o;
+	o->active = o->startActive;
+	sceneInvalidate(s, o);
+	o->pos = o->initialPos;
+	animatorReset(&p->anim);
+	o->flipped = !p->data->faceRightOnStart;
+	p->open = true;
+	animatorSetAnim(&p->anim, animFind(p->anim.set, "Idle"));
+}
+
+static void portalTick(SceneObject* o, Scene* s, float dt)
+{
+	VacuumPortal* p = (VacuumPortal*)o;
+	animatorTick(&p->anim, dt);
+	if (!p->open || !s->currentCameraBlock) // (the camera's CameraBlock)
+		return;
+	const CamBlock* b = (const CamBlock*)s->currentCameraBlock;
+	for (int i = 0; i < b->contentCount; i++) { // (its WaveContent)
+		SceneObject* e = b->content[i];
+		if (e->kind != OBJ_ENEMY || !e->active || !enemyCanSuckInPortal((const Enemy*)e))
+			continue;
+		float dx = e->pos.x - o->pos.x, dy = e->pos.y - o->pos.y;
+		if ((float)sqrt((double)(dx * dx + dy * dy)) < p->data->reach)
+			enemySuckInPortal((Enemy*)e, s, p);
+	}
+}
+
+static void portalMessage(SceneObject* o, Scene* s, SceneObject* sender, int message, const void* param)
+{
+	(void)s;
+	(void)sender;
+	(void)param;
+	VacuumPortal* p = (VacuumPortal*)o;
+	if (message == MSG_WAVE_START) { // (message 33: shut down)
+		p->open = false;
+		animatorSetAnim(&p->anim, animFind(p->anim.set, "Shutdown"));
+	}
+}
+
+static void portalVisibility(SceneObject* o, Scene* s)
+{
+	VacuumPortal* p = (VacuumPortal*)o;
+	const TanmFrame* f = &p->anim.set->frames[animatorFrame(&p->anim)];
+	int x = f->rectX, w = f->rectW;
+	if (o->flipped && w > 0)
+		x = -w - x;
+	Rect r = { x + (int)o->pos.x, f->rectY + (int)(o->pos.y - o->pos.z), w, f->rectH };
+	o->visibleOnScreen = rectIntersects(r, sceneScreenZone(s));
+}
+
+static const ObjectVT portalVT = {
+	.reset = portalReset,
+	.tick = portalTick,
+	.message = portalMessage,
+	.updateVisibility = portalVisibility,
+};
+
+void vacuumPortalInit(VacuumPortal* p, const LvlExotic* data, const LvlObject* obj, const AnimSet* set, Scene* s)
+{
+	memset(p, 0, sizeof(*p));
+	p->data = data;
+	p->obj.vt = &portalVT;
+	p->obj.kind = OBJ_VACUUM_PORTAL;
+	p->obj.name = obj->name;
+	p->obj.startActive = p->obj.active = obj->startActive;
+	p->obj.initialPos = p->obj.pos = (Vec3){ obj->pos[0], obj->pos[1], obj->pos[2] };
+	p->obj.initialized = true;
+	animatorInit(&p->anim, set);
+	p->anim.audible = &p->obj.animAudible;
+	sceneAdd(s, &p->obj);
+}
+
+// ---- MouserFactory ----
+
+static int frameRight(const Animator* a) // (GetFrameRect(anim, 0, global: false).Right)
+{
+	if (a->anim < 0 || !a->set)
+		return 0;
+	const TanmFrame* f = &a->set->frames[a->set->anims[a->anim].firstFrame];
+	return f->rectX + f->rectW;
+}
+
+static bool factoryDoneSpawning(const MouserFactory* f) { return f->totalSpawned >= f->data->spawnAmountMax; }
+
+bool mouserFactoryIsBlocking(const MouserFactory* f) { return f->data->blockWaveCompletion && !factoryDoneSpawning(f); }
+
+// MouserFactory.ComputeVisibilityZone: from its left pulley, across its conveyor, to its right pulley
+static void factoryComputeZone(MouserFactory* f)
+{
+	const LvlExotic* d = f->data;
+	Vec3 p = f->obj.pos;
+	f->rightGearX = p.x + (float)(f->gearLeftRenderWidth + d->size * f->conveyorRenderWidth);
+	f->rightGearY = p.y - p.z;
+	f->hookPositionStartX = p.x + (float)f->gearLeftRenderWidth - d->hookDistanceIntoGearSprite;
+	f->hookPositionBoundX = f->rightGearX + d->hookDistanceIntoGearSprite;
+	const Animator* a = &f->gearLeft;
+	Rect r = { 0, 0, 0, 0 };
+	int ai = animFind(a->set, d->gearLeftAnimation);
+	if (ai >= 0) {
+		const TanmFrame* fr = &a->set->frames[a->set->anims[ai].firstFrame];
+		r = (Rect){ fr->rectX, fr->rectY, fr->rectW, fr->rectH };
+	} else {
+		r = (Rect){ 0, 0, 20, 20 };
+	}
+	r.w += d->size * f->conveyorRenderWidth + f->gearRightRenderWidth;
+	r.x += (int)p.x; // (Offset(Position.To2D().ToPoint()))
+	r.y += (int)(p.y - p.z);
+	f->visibilityZone = r;
+}
+
+// ShouldForceSpawn: blocking its wave and nothing else of the wave left but it and its mousers
+static bool factoryShouldForceSpawn(const MouserFactory* f, Scene* s)
+{
+	if (!mouserFactoryIsBlocking(f) || !s->currentCameraBlock)
+		return false;
+	const CamBlock* b = (const CamBlock*)s->currentCameraBlock;
+	int found = -1;
+	for (int i = 0; i < b->contentCount; i++) {
+		const SceneObject* o = b->content[i];
+		if (o == &f->obj && found < 0) {
+			found = 1;
+		} else if (found >= 0 && o != &f->obj && camBlockShouldCountWaveObjectInScene(s,o)) {
+			bool mine = false;
+			for (int k = 0; k < f->spawnedCount; k++)
+				if (&f->spawned[k]->c.obj == o)
+					mine = true;
+			if (!mine) {
+				found = 0;
+				break;
+			}
+		}
+	}
+	return found == 1;
+}
+
+static void factoryReset(SceneObject* o, Scene* s)
+{
+	MouserFactory* f = (MouserFactory*)o;
+	const LvlExotic* d = f->data;
+	o->active = o->startActive;
+	sceneInvalidate(s, o);
+	o->pos = o->initialPos;
+	Animator* as[4] = { &f->gearLeft, &f->gearRight, &f->conveyor, &f->hook };
+	const char* names[4] = { d->gearLeftAnimation, d->gearRightAnimation, d->conveyorAnimation, d->hookAnimation };
+	for (int i = 0; i < 4; i++) {
+		animatorReset(as[i]);
+		animatorSetAnim(as[i], animFind(as[i]->set, names[i]));
+	}
+	f->gearLeftRenderWidth = frameRight(&f->gearLeft);
+	f->gearRightRenderWidth = frameRight(&f->gearRight);
+	f->conveyorRenderWidth = frameRight(&f->conveyor);
+	factoryComputeZone(f);
+	f->hookAmount = (int)(((float)(f->conveyorRenderWidth * d->size) + d->hookDistanceIntoGearSprite * 2.0f) / d->spacing) + 1;
+	f->totalSpawned = 0;
+	f->progress = 0;
+	f->dropTimer = sceneRandomFloat(s, "MouserFactory.Reset", d->dropDelay.min, d->dropDelay.max);
+}
+
+static void factoryTick(SceneObject* o, Scene* s, float dt)
+{
+	MouserFactory* f = (MouserFactory*)o;
+	const LvlExotic* d = f->data;
+	animatorTick(&f->gearLeft, dt);
+	animatorTick(&f->gearRight, dt);
+	animatorTick(&f->conveyor, dt);
+	animatorTick(&f->hook, dt);
+	f->progress += dt * (d->speed / d->spacing);
+	if (f->progress >= 1) {
+		f->progress -= 1;
+		if (o->visibleOnScreen && d->mouserPool >= 0 && !factoryDoneSpawning(f) && f->spawnedCount < d->activeSpawnAmountMax &&
+		    (sceneRandomDouble(s, "MouserFactory.Tick") < (double)d->spawnChance || factoryShouldForceSpawn(f, s))) {
+			float num = f->hookPositionStartX + f->progress * d->spacing;
+			Vec3 at = d->moveRight ? (Vec3){ num + d->mouserSpawnOffset[0], o->pos.y, o->pos.z + d->mouserSpawnOffset[1] }
+			                       : (Vec3){ f->hookPositionBoundX - (num - f->hookPositionStartX) + d->mouserSpawnOffset[0],
+			                                 o->pos.y, o->pos.z + d->mouserSpawnOffset[1] };
+			Enemy* m = (Enemy*)sceneSpawnPooled(s, d->mouserPool, at);
+			if (m && m->c.obj.kind == OBJ_ENEMY) {
+				if (d->addMousersToCurrentWave && s->currentCameraBlock)
+					camBlockAddToWave((CamBlock*)s->currentCameraBlock, &m->c.obj);
+				enemySetupHooked(m, s, !d->moveRight, d->speed, d->mouserSpawnRenderPriority);
+				if (f->spawnedCount < MOUSER_FACTORY_MAX)
+					f->spawned[f->spawnedCount++] = m;
+				f->totalSpawned++;
+			}
+		}
+	}
+	if (f->spawnedCount <= 0)
+		return;
+	f->dropTimer -= dt;
+	if (f->dropTimer <= 0) {
+		for (int i = 0; i < f->spawnedCount; i++)
+			if (f->spawned[i] && f->spawned[i]->c.obj.active)
+				enemyDropHooked(f->spawned[i], s);
+		f->dropTimer = sceneRandomFloat(s, "MouserFactory.Tick", d->dropDelay.min, d->dropDelay.max);
+		if (factoryShouldForceSpawn(f, s))
+			f->dropTimer *= 0.5f;
+	}
+	for (int i = 0; i < f->spawnedCount; i++)
+		if (!f->spawned[i] || !f->spawned[i]->c.obj.active) {
+			memmove(&f->spawned[i], &f->spawned[i + 1], (size_t)(f->spawnedCount - i - 1) * sizeof(f->spawned[0]));
+			f->spawnedCount--;
+			break;
+		}
+}
+
+static void factoryVisibility(SceneObject* o, Scene* s)
+{
+	MouserFactory* f = (MouserFactory*)o;
+	o->visibleOnScreen = rectIntersects(f->visibilityZone, sceneScreenZone(s));
+}
+
+static const ObjectVT factoryVT = {
+	.reset = factoryReset,
+	.loseFocus = factoryReset,
+	.tick = factoryTick,
+	.updateVisibility = factoryVisibility,
+};
+
+void mouserFactoryInit(MouserFactory* f, const LvlExotic* data, const LvlObject* obj, const AnimSet* set, Scene* s)
+{
+	memset(f, 0, sizeof(*f));
+	f->data = data;
+	f->obj.vt = &factoryVT;
+	f->obj.kind = OBJ_MOUSER_FACTORY;
+	f->obj.name = obj->name;
+	f->obj.startActive = f->obj.active = obj->startActive;
+	f->obj.initialPos = f->obj.pos = (Vec3){ obj->pos[0], obj->pos[1], obj->pos[2] };
+	f->obj.initialized = true;
+	animatorInit(&f->gearLeft, set);
+	animatorInit(&f->gearRight, set);
+	animatorInit(&f->conveyor, set);
+	animatorInit(&f->hook, set);
+	f->gearLeft.audible = f->gearRight.audible = f->conveyor.audible = f->hook.audible = NULL; // (never told its audibility: always audible)
+	sceneAdd(s, &f->obj);
+}
+
+// ---- SuperShredderFireLinkParticle ----
+
+static void flpAnimName(const FireLinkParticle* p, const char* suffix, char* buf, size_t n)
+{
+	snprintf(buf, n, "Firelinkparticle%d%s", p->variant, suffix);
+}
+static bool flpAnimIs(const FireLinkParticle* p, const char* suffix)
+{
+	char buf[48];
+	flpAnimName(p, suffix, buf, sizeof(buf));
+	return p->anim.anim == animFind(p->anim.set, buf);
+}
+static void flpPlay(FireLinkParticle* p, const char* suffix)
+{
+	char buf[48];
+	flpAnimName(p, suffix, buf, sizeof(buf));
+	animatorPlay(&p->anim, buf, false, 1);
+}
+
+// SuperShredderFireLinkParticle.Reset: where it is, one of its three looks, starting
+static void flpReset(SceneObject* o, Scene* s)
+{
+	FireLinkParticle* p = (FireLinkParticle*)o;
+	animatorReset(&p->anim); // (AnimatedGameObject.Reset)
+	p->start = p->end = o->pos;
+	p->timer = 0;
+	p->cloneIndex = -1;
+	p->variant = sceneRandomInt(s, "SuperShredderFireLinkParticle.Reset", 1, 3);
+	flpPlay(p, "Start");
+}
+
+static void flpTick(SceneObject* o, Scene* s, float dt)
+{
+	FireLinkParticle* p = (FireLinkParticle*)o;
+	animatorTick(&p->anim, dt);
+	if (p->anim.finished) {
+		if (flpAnimIs(p, "End"))
+			sceneSetActive(s, o, false);
+		else if (flpAnimIs(p, "Start"))
+			flpPlay(p, "");
+	} else if (!flpAnimIs(p, "End") && 3.0f - p->timer <= 0.5f) {
+		flpPlay(p, "End");
+	}
+	p->timer += dt;
+	float t = p->timer / 3.0f;
+	double k = t < 0 ? 0 : t > 1 ? 1 : t;
+	o->pos = (Vec3){ (float)((p->end.x - p->start.x) * k + p->start.x), (float)((p->end.y - p->start.y) * k + p->start.y),
+	                 (float)((p->end.z - p->start.z) * k + p->start.z) }; // (ParisMath.Lerp)
+	sceneInvalidate(s, o);
+}
+
+void fireLinkParticleThrow(FireLinkParticle* p, Vec3 target)
+{
+	p->start = p->obj.pos;
+	p->end = target;
+}
+
+// SuperShredderFireLinkParticle.Deactivate: it stops where it is and fades
+void fireLinkParticleDeactivate(FireLinkParticle* p)
+{
+	if (!flpAnimIs(p, "End")) {
+		p->start = p->end = p->obj.pos;
+		char buf[48];
+		flpAnimName(p, "End", buf, sizeof(buf));
+		animatorSetAnim(&p->anim, animFind(p->anim.set, buf)); // (CurrentAnimationName)
+	}
+}
+
+static const ObjectVT flpVT = { .reset = flpReset, .tick = flpTick };
+
+void fireLinkParticleInit(FireLinkParticle* p, const LvlExotic* data, const LvlObject* obj, const AnimSet* set, Scene* s)
+{
+	memset(p, 0, sizeof(*p));
+	p->data = data;
+	p->obj.vt = &flpVT;
+	p->obj.kind = OBJ_FIRE_LINK_PARTICLE;
+	p->obj.name = obj->name;
+	p->obj.startActive = p->obj.active = obj->startActive;
+	p->obj.initialPos = p->obj.pos = (Vec3){ obj->pos[0], obj->pos[1], obj->pos[2] };
+	p->obj.initialized = true;
+	p->obj.pooled = (obj->flags & LVL_OBJ_POOLED) != 0;
+	p->obj.disposed = p->obj.pooled;
+	p->cloneIndex = -1;
+	animatorInit(&p->anim, set);
+	p->anim.audible = &p->obj.animAudible;
+	if (!p->obj.pooled) // (a pooled one joins the scene when it's spawned)
+		sceneAdd(s, &p->obj);
+}
+
+// ---- Held items ----
+
+void heldItemHold(SceneObject* item, Scene* s, SceneObject* owner)
+{
+	item->link = owner; // (Link: from where its holder is now)
+	item->linkPrevious = owner->pos;
+	if (item->kind == OBJ_BREAKABLE) { // Breakable.HoldItem
+		Breakable* b = (Breakable*)item;
+		charSetBodyEnabled(&b->c, s, false);
+		charChangeState(&b->c, s, BREAKABLE_HELD_BY_NPC);
+	} else if (item->kind == OBJ_PICKUP) { // Pickup.HoldItem
+		pickupHold((Pickup*)item);
+	}
+}
+
+void heldItemThrow(SceneObject* item, Scene* s, Vec3 accel, Vec3 speed, Vec3 maxSpeed)
+{
+	item->link = NULL;
+	if (item->kind == OBJ_BREAKABLE) { // Breakable.ThrowItem: it breaks where it lands
+		Breakable* b = (Breakable*)item;
+		charSetBodyEnabled(&b->c, s, true);
+		b->c.displacementEnabled = true;
+		b->c.accel = accel;
+		b->c.speed = speed;
+		b->c.maxSpeed = maxSpeed;
+		b->destroyOnLanding = true;
+		charChangeState(&b->c, s, BREAKABLE_IDLE);
+	} else if (item->kind == OBJ_PICKUP) {
+		pickupThrow((Pickup*)item, accel, speed, maxSpeed);
+	}
+}
+
+// ---- LeatherheadFrogCoaster ----
+
+enum { COASTER_WAITING, COASTER_ACTIVE };
+
+static FrogCoaster* FC(const void* o) { return (FrogCoaster*)o; }
+
+static void prepareNextDrop(FrogCoaster* f)
+{
+	f->dropIndex++;
+	if (f->dropIndex < f->data->dropCount) {
+		f->dropInfo = &f->data->drops[f->dropIndex];
+		f->loopsUntilNextDrop = f->dropInfo->loopCountRequirement;
+	} else {
+		f->dropInfo = NULL;
+	}
+}
+
+static void setAnim(FrogCoaster* f, const char* name) { animatorSetAnim(&f->c.anim, animFind(f->c.anim.set, name)); }
+
+static float bossHPRatio(const struct Enemy* e)
+{
+	const Character* c = (const Character*)e;
+	return c->maxHP > 0 ? (float)c->hp / (float)c->maxHP : 0;
+}
+
+static void stateWaiting(FrogCoaster* f, Scene* s, int step, float dt)
+{
+	Character* c = &f->c;
+	switch (step) {
+	case STEP_CONSTRUCTOR:
+		c->localTimer = sceneRandomFloat(s, "LeatherheadFrogCoaster.StateWaiting", f->data->waitDuration.min,
+		                                 f->data->waitDuration.max);
+		setAnim(f, f->data->idleAnim);
+		charResetSpeed(c);
+		c->obj.pos = c->obj.initialPos;
+		sceneInvalidate(s, &c->obj);
+		animatorStop(&c->anim);
+		break;
+	case STEP_TICK:
+		c->localTimer -= dt;
+		if (c->localTimer <= 0 && f->boss && ((Character*)f->boss)->obj.active)
+			charChangeState(c, s, COASTER_ACTIVE);
+		break;
+	case STEP_DESTRUCTOR:
+		animatorResume(&c->anim);
+		break;
+	}
+}
+
+static void stateActive(FrogCoaster* f, Scene* s, int step, float dt)
+{
+	Character* c = &f->c;
+	const LvlExotic* d = f->data;
+	switch (step) {
+	case STEP_CONSTRUCTOR: {
+		scenePlaySound(s, "VO\\RollerCoaster");
+		float h = c->obj.flipped ? -1.0f : 1.0f; // (Vector3.UnitX.InvertFacing)
+		c->accel = (Vec3){ h * d->moveAcceleration, 0, 0 };
+		c->speed = (Vec3){ h * d->moveStartSpeed, 0, 0 };
+		c->maxSpeed = (Vec3){ h * d->moveMaxSpeed, 0, 0 };
+		f->loopsUntilNextDrop--;
+		f->shouldDropItem = false;
+		const Character* bc = (const Character*)f->boss;
+		if (f->loopsUntilNextDrop > 0 || !f->boss || !f->dropInfo || charIsDead(bc) ||
+		    f->dropInfo->healthRatioRequirement < bossHPRatio(f->boss)) {
+			setAnim(f, d->idleAnim);
+		} else {
+			setAnim(f, d->preThrowAnim);
+			c->localTimer = charTimeToReachPosition(c->obj.pos.x, c->accel.x, c->speed.x, c->maxSpeed.x, f->throwPosition.x);
+			f->shouldDropItem = true;
+			// Its first anchor (global, its height added back), else above its frame; then the throw's height offset
+			const TanmFrame* fr = &c->anim.set->frames[animatorFrame(&c->anim)];
+			float vx, vy;
+			if (fr->anchorCount > 0) {
+				const TanmAnchor* an = &c->anim.set->anchors[fr->anchorFirst];
+				vx = c->obj.pos.x + (c->obj.flipped ? -(float)an->x : (float)an->x);
+				vy = (c->obj.pos.y - c->obj.pos.z) + (float)an->y + c->obj.pos.z;
+			} else {
+				vx = c->obj.pos.x;
+				vy = c->obj.pos.y - (float)fr->rectH;
+			}
+			Vec3 at = { vx, c->obj.pos.y, c->obj.pos.z - (vy - c->obj.pos.y) };
+			at.y += (float)d->throwHeightOffset;
+			at.z += (float)d->throwHeightOffset;
+			f->heldItem = sceneSpawnPooled(s, f->dropInfo->pool, at);
+			if (f->heldItem)
+				heldItemHold(f->heldItem, s, &c->obj);
+		}
+		f->wasVisible = false;
+		break;
+	}
+	case STEP_TICK:
+		c->localTimer -= dt;
+		if (f->shouldDropItem && c->localTimer <= 0 && f->heldItem) {
+			heldItemThrow(f->heldItem, s, (Vec3){ d->throwAcceleration[0], d->throwAcceleration[1], d->throwAcceleration[2] },
+			              (Vec3){ d->throwSpeed[0], d->throwSpeed[1], d->throwSpeed[2] },
+			              (Vec3){ d->throwMaxSpeed[0], d->throwMaxSpeed[1], d->throwMaxSpeed[2] });
+			f->heldItem = NULL;
+			setAnim(f, d->throwAnim);
+			prepareNextDrop(f);
+		}
+		if (c->anim.anim == animFind(c->anim.set, d->throwAnim) && c->anim.finished)
+			setAnim(f, d->postThrowAnim);
+		if (c->obj.visibleOnScreen)
+			f->wasVisible = true;
+		else if (f->wasVisible)
+			charChangeState(c, s, COASTER_WAITING);
+		break;
+	}
+}
+
+static void runState(Character* c, Scene* s, uint8_t st, int step, float dt)
+{
+	if (st == COASTER_WAITING)
+		stateWaiting(FC(c), s, step, dt);
+	else if (st == COASTER_ACTIVE)
+		stateActive(FC(c), s, step, dt);
+}
+
+static bool cvtFalse(const Character* c) { (void)c; return false; }
+static const char* idleAnim(const Character* c) { return FC(c)->data->idleAnim; }
+
+static const CharacterVT coasterVT = {
+	.runState = runState,
+	.idleAnim = idleAnim,
+	.isInStateKO = cvtFalse,
+	.isInStateKnockdown = cvtFalse,
+	.isInStateHurt = cvtFalse,
+	.canWallSplat = cvtFalse,
+	.canBeFrozen = cvtFalse,
+	.canCurrentlyDoDamage = cvtFalse,
+	.isInSynchronizedAttackAsVictim = cvtFalse,
+	.canCurrentlyBeGrabbed = cvtFalse,
+};
+
+static void fcReset(SceneObject* o, Scene* s)
+{
+	FrogCoaster* f = FC(o);
+	Character* c = &f->c;
+	// GameObject2d, AnimatedGameObject, Actor2d
+	o->active = o->startActive;
+	sceneInvalidate(s, o);
+	o->pos = c->previousPos = o->initialPos;
+	animatorReset(&c->anim);
+	c->visible = true;
+	o->flipped = !f->data->faceRightOnStart;
+	charResetSpeed(c);
+	c->col = (CollisionResult){ 0 };
+	c->colIsStill = false;
+	charSetBodyEnabled(c, s, o->startActive);
+	c->displacementEnabled = true;
+	// LeatherheadFrogCoaster.Reset: the scene's first boss, the traps' center
+	f->loopsUntilNextDrop = 0;
+	f->dropIndex = -1;
+	f->dropInfo = NULL;
+	f->heldItem = NULL;
+	f->boss = NULL;
+	for (int i = 0; i < s->objectCount && !f->boss; i++)
+		if (s->objects[i]->kind == OBJ_ENEMY && enemyIsBoss((const struct Enemy*)s->objects[i]))
+			f->boss = (struct Enemy*)s->objects[i];
+	int n = 0;
+	Vec3 sum = { 0, 0, 0 };
+	for (int i = 0; i < s->objectCount; i++)
+		if (s->objects[i]->kind == OBJ_LEATHERHEAD_TRAP) {
+			sum.x += s->objects[i]->pos.x;
+			sum.y += s->objects[i]->pos.y;
+			sum.z += s->objects[i]->pos.z;
+			n++;
+		}
+	if (n > 0) { // (Vector3 / float: times its inverse)
+		float inv = 1.0f / (float)n;
+		sum = (Vec3){ sum.x * inv, sum.y * inv, sum.z * inv };
+	}
+	f->throwPosition = sum;
+	prepareNextDrop(f);
+	c->collisionMask = 0; // (CollideWithTiles NONE too)
+	charResetSpeed(c);
+	charSetState(c, s, COASTER_WAITING);
+}
+
+static void fcTick(SceneObject* o, Scene* s, float dt)
+{
+	Character* c = &FC(o)->c;
+	animatorTick(&c->anim, dt); // (AnimatedGameObject.Tick, then Actor2d's state)
+	charRunState(c, s, STEP_TICK, dt);
+}
+
+static void fcPostTick(SceneObject* o, Scene* s, float dt)
+{
+	Character* c = &FC(o)->c;
+	charRunState(c, s, STEP_POSTTICK, dt);
+	charSyncBodyPosition(c);
+}
+
+static void fcVisibility(SceneObject* o, Scene* s) { charUpdateVisibility(&FC(o)->c, s); }
+
+static const ObjectVT coasterObjVT = {
+	.reset = fcReset,
+	.tick = fcTick,
+	.postTick = fcPostTick,
+	.updateVisibility = fcVisibility,
+};
+
+void frogCoasterInit(FrogCoaster* f, const LvlExotic* data, const LvlObject* obj, const AnimSet* set, Scene* s)
+{
+	memset(f, 0, sizeof(*f));
+	f->data = data;
+	f->cls.maxHP = 1;
+	f->cls.pushbackSpeedFactor = 1;
+	f->cls.gravityAcceleration = gSettings.gravityAcceleration;
+	f->cls.gravityMaxSpeed = gSettings.gravityMaxSpeed;
+	Character* c = &f->c;
+	c->obj.vt = &coasterObjVT;
+	c->obj.kind = OBJ_FROG_COASTER;
+	c->obj.name = obj->name;
+	c->obj.startActive = obj->startActive;
+	c->obj.initialPos = c->obj.pos = (Vec3){ obj->pos[0], obj->pos[1], obj->pos[2] };
+	charInit(c, &coasterVT, &f->cls, set, s);
+	c->canDoDamage = false;
+	c->canBeHurt = false;
+	sceneAdd(s, &c->obj);
+}
+
+
+===== SOURCE egr-stage/source/frontend.c BYTE 0 =====
+#include "frontend.h"
+#include "testinput.h"
+#include "save.h"
+
+#include <3ds.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <ctype.h>
+#include <sys/stat.h>
+#ifdef SURVIVAL_TEST
+#include <malloc.h>
+#endif
+
+#include "achievements.h"
+#include "anim.h"
+#include "audio.h"
+#include "challenge.h"
+#include "data.h"
+#include "dialog.h"
+#include "font.h"
+#include "howtoplay.h"
+#include "logos.h"
+#include "menu.h"
+#include "playlog.h"
+#include "saveicon.h"
+#include "scene.h" // (gContextFade: the contexts' fade)
+#include "settings.h"
+#include "titlecard.h"
+#include "video.h"
+
+// The options' gameplay settings (SettingsSaveGame's statics), kept by the game's code (player.c, hud.c)
+extern bool gGrabEscapeMash, gAutoBackAttack, gForceClassicPalette;
+extern int  gSprintOnAnalogFlickOverride;
+
+#define FRAME_TIME (1.0f / 60.0f)
+#define HUD_W      480
+#define HUD_H      270
+#define BOTTOM_W   320 // (the bottom screen's)
+#define BOTTOM_H   240
+#define SCREEN_W   400
+#define SCREEN_H   240
+#define DEPTH      0.9f // (everything here at one depth: drawn in order, as the menus are)
+#define MAX_SETS   256 // (preloaded: the menus' sets, each character's portrait in each palette row, the crystal
+                       // collection's faces, palette squares and hero sprites)
+#define MAX_FONTS  10
+#define MAX_CHARS  16
+#define MAX_STRINGS 384 // (the menus', the pause menu's and story mode's)
+#define MAX_DIALOGS 24
+#define MAX_PANELS 6
+
+// ---- Loaded data: animation sets (each in a palette row), fonts, Frontend.txt ----
+
+typedef struct {
+	char    path[96];
+	int     row;
+	AnimSet data, view;
+	bool    ok;
+	bool    pinned; // (preloaded: kept until the menus are done)
+} FeSet;
+
+typedef struct {
+	char internalName[24], animProject[24], fullName[32], selectSound[32];
+	u32  menuColor, starA, starB;
+	int  stats[3]; // range, speed, throw
+	int  survivalPalettes[5];
+	char unlockCondition[16]; // (CharacterInfo.UnlockCondition: a stage to complete; "" none)
+	bool dlc;                 // (CharacterInfo.DLCRequirement: one's needed)
+} FeChar;
+
+typedef struct {
+	char  menu[24], name[32];
+	float boxW, boxH, textOffsetX, textOffsetY, lineOffsetX, lineOffsetY;
+	bool  center;
+} FeDialogDef;
+
+static FeSet       gSets[MAX_SETS];
+static struct { char name[24]; GameFont font; bool tried; } gFonts[MAX_FONTS];
+static FeChar      gChars[MAX_CHARS];
+static int         gCharCount;
+static struct { char id[48]; char* text; } gStrings[MAX_STRINGS];
+static int         gStringCount;
+static FeDialogDef gDialogDefs[MAX_DIALOGS];
+static int         gDialogDefCount;
+// Survival's power levels (SurvivalPowerLevelList: their unlock, its amount, the crystals they need, their text) and
+// its dimensions (SurvivalDimensionList: name, DimensionNumber)
+enum { SURV_UNLOCK_NONE, SURV_UNLOCK_EXTRA_NP, SURV_UNLOCK_EXTRA_HP, SURV_UNLOCK_EXTRA_LIFE, SURV_UNLOCK_DIMENSION_SKIP,
+       SURV_UNLOCK_PALETTE };
+#define MAX_SURV_POWER 16
+#define MAX_SURV_DIMS  8
+static struct { int type, amount, crystals; char unlocks[48]; } gSurvPower[MAX_SURV_POWER];
+static int gSurvPowerCount;
+static struct { char name[16]; int number; } gSurvDims[MAX_SURV_DIMS];
+static int gSurvDimCount;
+static bool gSurvivalThere; // (the data has survival: see survivalThere)
+// GameSettings.SurvivalDimensionSkipLevelMax, SurvivalUnlockBannerShowDuration, SurvivalResultsMenuCrystalCountSpeed
+static int   gSurvSkipLevelMax;
+static float gSurvBannerShowDuration, gSurvCrystalCountSpeed;
+
+static const char* str(const char* id)
+{
+	for (int i = 0; i < gStringCount; i++)
+		if (!strcmp(gStrings[i].id, id))
+			return gStrings[i].text;
+	return "";
+}
+
+// (in a stage: the game's fonts, already loaded, rather than copies; see pauseOpen)
+static const GameFont* (*gFontSource)(const char* name);
+
+static const GameFont* font(const char* name)
+{
+	if (!name || !name[0])
+		return NULL;
+	if (gFontSource)
+		return gFontSource(name);
+	for (int i = 0; i < MAX_FONTS; i++) {
+		if (gFonts[i].tried && !strcmp(gFonts[i].name, name))
+			return gFonts[i].font.ok ? &gFonts[i].font : NULL;
+		if (!gFonts[i].tried) {
+			gFonts[i].tried = true;
+			snprintf(gFonts[i].name, sizeof(gFonts[i].name), "%s", name);
+			fontLoad(&gFonts[i].font, name);
+			return gFonts[i].font.ok ? &gFonts[i].font : NULL;
+		}
+	}
+	return NULL;
+}
+
+static u32 hexColor(const char* s)
+{
+	unsigned long v = strtoul(s, NULL, 16); // RRGGBBAA
+	return C2D_Color32((v >> 24) & 0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+}
+
+static u32 withAlpha(u32 c, float a)
+{
+	a = a < 0 ? 0 : a > 1 ? 1 : a;
+	return (c & 0x00FFFFFF) | ((u32)((float)(c >> 24) * a + 0.5f) << 24);
+}
+
+static void unescape(char* s)
+{
+	char* o = s;
+	for (; *s; s++) {
+		if (s[0] == '\\' && s[1] == 'n') {
+			*o++ = '\n';
+			s++;
+		} else {
+			*o++ = *s;
+		}
+	}
+	*o = 0;
+}
+
+static int split(char* line, char** f, int max)
+{
+	int n = 0;
+	f[n++] = line;
+	for (char* p = line; *p && n < max; p++)
+		if (*p == '\t') {
+			*p = 0;
+			f[n++] = p + 1;
+		}
+	return n;
+}
+
+// Whether the data has the character's player animations (a DLC's the data builder left out, the game's install not
+// having its files, hasn't: the character's skipped)
+static bool characterThere(const char* animProject)
+{
+	char rel[96], path[256];
+	snprintf(rel, sizeof(rel), "anim/Players/%s/%s.anm", animProject, animProject);
+	dataPath(rel, path, sizeof(path));
+	struct stat st;
+	return stat(path, &st) == 0;
+}
+
+// Whether the data has survival: every dimension's level and stage (survival is the Dimension Shellshock DLC's; the
+// data builder leaves it out when the game's install hasn't the DLC's files, and the main menu then has no Survival:
+// the game's own shows the DLC's store popup, DLCManager.ShowMissingRequirement)
+static bool survivalThere(void)
+{
+	if (gSurvDimCount == 0)
+		return false;
+	for (int i = 0; i < gSurvDimCount; i++) {
+		char lower[16], rel[2][96], path[256];
+		int k = 0;
+		for (; gSurvDims[i].name[k] && k < (int)sizeof(lower) - 1; k++)
+			lower[k] = (char)tolower((unsigned char)gSurvDims[i].name[k]);
+		lower[k] = 0;
+		snprintf(rel[0], sizeof(rel[0]), "level/Survival_%.40s.lvl", gSurvDims[i].name);
+		snprintf(rel[1], sizeof(rel[1]), "stage/Survival/Dimension_%s_BasePacked.stg", lower);
+		for (int r = 0; r < 2; r++) {
+			struct stat st;
+			dataPath(rel[r], path, sizeof(path));
+			if (stat(path, &st) != 0)
+				return false;
+		}
+	}
+	return true;
+}
+
+static bool loadFrontendData(void)
+{
+	size_t size;
+	char* raw = dataReadFile("menu/Frontend.txt", &size);
+	if (!raw)
+		return false;
+	char* t = realloc(raw, size + 1);
+	if (!t) {
+		free(raw);
+		return false;
+	}
+	t[size] = 0;
+	for (char* line = strtok(t, "\n"); line; line = strtok(NULL, "\n")) {
+		char* f[20];
+		int n = split(line, f, 20);
+		if (!strcmp(f[0], "string") && n >= 3 && gStringCount < MAX_STRINGS) {
+			unescape(f[2]);
+			snprintf(gStrings[gStringCount].id, sizeof(gStrings[0].id), "%s", f[1]);
+			gStrings[gStringCount++].text = strdup(f[2]);
+		} else if (!strcmp(f[0], "character") && n >= 16 && gCharCount < MAX_CHARS && characterThere(f[2])) {
+			FeChar* c = &gChars[gCharCount++];
+			snprintf(c->internalName, sizeof(c->internalName), "%s", f[1]);
+			snprintf(c->animProject, sizeof(c->animProject), "%s", f[2]);
+			unescape(f[3]);
+			snprintf(c->fullName, sizeof(c->fullName), "%s", f[3]);
+			c->menuColor = hexColor(f[4]);
+			c->starA = hexColor(f[5]);
+			c->starB = hexColor(f[6]);
+			for (int k = 0; k < 3; k++)
+				c->stats[k] = atoi(f[7 + k]);
+			snprintf(c->selectSound, sizeof(c->selectSound), "%s", f[10]);
+			for (int k = 0; k < 5; k++)
+				c->survivalPalettes[k] = atoi(f[11 + k]);
+			snprintf(c->unlockCondition, sizeof(c->unlockCondition), "%s", n >= 17 && strcmp(f[16], "-") ? f[16] : "");
+			c->dlc = n >= 18 && strcmp(f[17], "-");
+		} else if (!strcmp(f[0], "survivalpower") && n >= 5 && gSurvPowerCount < MAX_SURV_POWER) {
+			gSurvPower[gSurvPowerCount].type = atoi(f[1]);
+			gSurvPower[gSurvPowerCount].amount = atoi(f[2]);
+			gSurvPower[gSurvPowerCount].crystals = atoi(f[3]);
+			snprintf(gSurvPower[gSurvPowerCount++].unlocks, sizeof(gSurvPower[0].unlocks), "%s", f[4]);
+		} else if (!strcmp(f[0], "survivalsettings") && n >= 4) {
+			gSurvSkipLevelMax = atoi(f[1]);
+			gSurvBannerShowDuration = (float)atof(f[2]);
+			gSurvCrystalCountSpeed = (float)atof(f[3]);
+		} else if (!strcmp(f[0], "survivaldim") && n >= 3 && gSurvDimCount < MAX_SURV_DIMS) {
+			snprintf(gSurvDims[gSurvDimCount].name, sizeof(gSurvDims[0].name), "%s", f[1]);
+			gSurvDims[gSurvDimCount++].number = atoi(f[2]);
+		} else if (!strcmp(f[0], "dialog") && n >= 10 && gDialogDefCount < MAX_DIALOGS) {
+			FeDialogDef* d = &gDialogDefs[gDialogDefCount++];
+			snprintf(d->menu, sizeof(d->menu), "%s", f[1]);
+			snprintf(d->name, sizeof(d->name), "%s", f[2]);
+			d->boxW = (float)atof(f[3]);
+			d->boxH = (float)atof(f[4]);
+			d->textOffsetX = (float)atof(f[5]);
+			d->textOffsetY = (float)atof(f[6]);
+			d->lineOffsetX = (float)atof(f[7]);
+			d->lineOffsetY = (float)atof(f[8]);
+			d->center = atoi(f[9]) != 0;
+		}
+	}
+	free(t);
+	achievementsSetCastSize(gCharCount); // (CompleteCastAchievementInfo.Init: the characters there are)
+	gSurvivalThere = survivalThere();
+	return gCharCount > 0;
+}
+
+bool frontendIsCharacter(const char* internalName)
+{
+	for (int i = 0; i < gCharCount; i++)
+		if (!strcmp(gChars[i].internalName, internalName))
+			return true;
+	return false;
+}
+
+bool frontendCharMenuColor(const char* name, uint8_t rgba[4])
+{
+	for (int i = 0; i < gCharCount; i++)
+		if (!strcmp(gChars[i].internalName, name) || !strcmp(gChars[i].animProject, name)) {
+			u32 c = gChars[i].menuColor; // (C2D_Color32: R in the low byte)
+			for (int k = 0; k < 4; k++)
+				rgba[k] = (uint8_t)(c >> (8 * k));
+			return true;
+		}
+	return false;
+}
+
+int frontendHeroesMaxedOut(int count)
+{
+	const SaveGame* s = saveGet();
+	int n = 0;
+	for (int i = 0; i < s->heroCount; i++) {
+		if (s->heroes[i].powerLevel < count)
+			continue;
+		for (int k = 0; k < gCharCount; k++)
+			if (!gChars[k].dlc && !strncmp(gChars[k].internalName, s->heroes[i].name, SAVE_NAME_LEN - 1)) {
+				n++;
+				break;
+			}
+	}
+	return n;
+}
+
+static void freeFrontendData(void)
+{
+	for (int i = 0; i < gStringCount; i++)
+		free(gStrings[i].text);
+	gStringCount = gCharCount = gDialogDefCount = gSurvPowerCount = gSurvDimCount = 0;
+	for (int i = 0; i < MAX_FONTS; i++) {
+		if (gFonts[i].font.ok)
+			fontFree(&gFonts[i].font);
+		gFonts[i].tried = false;
+	}
+}
+
+// ---- A menu's controls as the port runs them ----
+
+typedef struct {
+	int      set;        // its FeSet (-1: none)
+	Animator anim;
+	bool     visible;
+	u32      color;      // Animator.AnimColor
+	u32      textColor, outlineColor;
+	u32      textColor2, innerColor, outerColor; // (a MenuTitleHeader's)
+	float    alpha;      // (MenuTitleHeader.RenderTargetColor's alpha)
+	char     text[96];   // what it shows (OverrideString or its text)
+	Dialog*  dialog;     // a DialogControl's laid out text
+	bool     center;     // (its dialog's)
+	float    textOffsetX, textOffsetY;
+	float    dx, dy;     // drawn this far from its place (a portrait sliding in, a corner piece at the 3DS's corner)
+} FeCtl;
+
+typedef struct FeMenu {
+	Menu   menu;
+	FeCtl* ctl;
+	int    count;
+	char   name[24];
+	// (the character select on the 3DS: only the player's panel, moved to the screen's middle)
+	int    shiftRoot, shiftOk; // its panel and its OK bubble: drawn shiftX further right, shiftY lower
+	int    clipA, clipB;       // the empty panels' strip and their intro: only the player's slanted panel of them
+	float  shiftX, shiftY;
+	unsigned localPanels;
+	int localRoot[TMNX_LOCAL_SEATS], localOk[TMNX_LOCAL_SEATS];
+	// (a SelectionMenuControl: drawn by the screen that runs it, at its place)
+	void (*drawSelection)(struct FeMenu* m, int i, float x, float y);
+	// (a NinePatchControl: the same, with the window's texture it has)
+	void (*drawNinePatch)(struct FeMenu* m, int i, float x, float y);
+	// (a MenuTextureControl: the same, with its texture)
+	void (*drawTexture)(struct FeMenu* m, int i, float x, float y);
+	// (any control the screen draws its own way: true if it drew it)
+	bool (*drawControl)(struct FeMenu* m, int i, float x, float y);
+	bool   floatText; // (its FloatTextControls drawn as their text: the screen sets it; else they're drawn by hand)
+} FeMenu;
+
+static FeMenu* gMenus[3]; // (the screen's, a popup's, the side mission menu's over the world map)
+
+static void freeUnusedSets(void)
+{
+	for (int s = 0; s < MAX_SETS; s++) {
+		// (the prompts' icons and the lists' cursor and stripes stay)
+		if (!gSets[s].path[0] || gSets[s].pinned || !strcmp(gSets[s].path, "anim/Menu/Common/Icons/Icons.anm") ||
+		    !strcmp(gSets[s].path, "anim/Menu/Common/Cursor/Cursor.anm") ||
+		    !strcmp(gSets[s].path, "anim/Menu/Common/Stripes/Stripes.anm"))
+			continue;
+		bool used = false;
+		for (int m = 0; m < 3 && !used; m++)
+			for (int i = 0; gMenus[m] && i < gMenus[m]->count && !used; i++)
+				used = gMenus[m]->ctl[i].set == s;
+		if (used)
+			continue;
+		if (gSets[s].ok) {
+			animFreeSheets(&gSets[s].view);
+			animDataFree(&gSets[s].data);
+		}
+		memset(&gSets[s], 0, sizeof(gSets[s]));
+	}
+}
+
+static int loadSet(const char* path, int row)
+{
+	for (int s = 0; s < MAX_SETS; s++)
+		if (gSets[s].path[0] && gSets[s].row == row && !strcmp(gSets[s].path, path))
+			return gSets[s].ok ? s : -1;
+	int slot = -1;
+	for (int s = 0; s < MAX_SETS && slot < 0; s++)
+		if (!gSets[s].path[0])
+			slot = s;
+	if (slot < 0) {
+		freeUnusedSets();
+		for (int s = 0; s < MAX_SETS && slot < 0; s++)
+			if (!gSets[s].path[0])
+				slot = s;
+	}
+	if (slot < 0)
+		return -1;
+	FeSet* e = &gSets[slot];
+	snprintf(e->path, sizeof(e->path), "%s", path);
+	e->row = row;
+	size_t size;
+	void* blob = dataReadFile(path, &size);
+	e->ok = blob && animDataParse(&e->data, blob, size) && animLoadSheets(&e->view, &e->data, row);
+	return e->ok ? slot : -1;
+}
+
+static void freeAllSets(void)
+{
+	for (int s = 0; s < MAX_SETS; s++) {
+		if (gSets[s].ok) {
+			animFreeSheets(&gSets[s].view);
+			animDataFree(&gSets[s].data);
+		}
+		memset(&gSets[s], 0, sizeof(gSets[s]));
+	}
+}
+
+// AnimatedObjectControl.AnimationPath's setter (Animator.Init: the animation index kept, clamped, in the new set) in
+// a palette row; the same set in another row: just its colors (CurrentAnimationTextureID)
+static void ctlSetSet(FeCtl* c, const char* path, int row)
+{
+	int s = loadSet(path, row);
+	if (s < 0) {
+		c->set = -1;
+		return;
+	}
+	bool samePath = c->set >= 0 && !strcmp(gSets[c->set].path, path);
+	if (samePath) { // (only the texture row: same animation, same frame)
+		c->anim.set = &gSets[s].data;
+		c->set = s;
+		return;
+	}
+	int prev = c->set >= 0 ? c->anim.anim : 0;
+	c->set = s;
+	animatorInit(&c->anim, &gSets[s].data);
+	int count = (int)gSets[s].data.hdr->animCount;
+	animatorSetAnim(&c->anim, prev < 0 ? 0 : prev >= count ? count - 1 : prev);
+}
+
+
+// AnimatedObjectControl.PlayAnimation (Animator.CurrentAnimationName)
+static void ctlPlay(FeCtl* c, const char* name)
+{
+	if (c->set < 0)
+		return;
+	int a = animFind(&gSets[c->set].data, name);
+	if (a >= 0) {
+		animatorSetAnim(&c->anim, a);
+		animLoadAnimSheets(&gSets[c->set].view, a);
+	}
+}
+
+static int paletteRows(const FeCtl* c) { return c->set >= 0 ? gSets[c->set].data.hdr->paletteRows : 0; }
+
+// Renderer.MeasureString's width (DialogMeasure)
+static int measure(void* ctx, const uint32_t* s, int n)
+{
+	if (!ctx || n <= 0)
+		return 0;
+	char buf[DIALOG_MAX_TEXT * 4 + 1];
+	dialogUtf8Encode(s, n, buf, sizeof(buf));
+	return (int)fontMeasureWidth(ctx, buf);
+}
+
+// TextCase.Uppercase (String.ToUpper: the Latin letters, the accented ones too)
+static void upper(char* s)
+{
+	unsigned char* p = (unsigned char*)s;
+	for (; *p; p++) {
+		if (*p >= 'a' && *p <= 'z') {
+			*p = (unsigned char)(*p - 'a' + 'A');
+		} else if (p[0] == 0xC3 && p[1] >= 0xA0 && p[1] <= 0xBE && p[1] != 0xB7) {
+			p[1] = (unsigned char)(p[1] - 0x20);
+			p++;
+		}
+	}
+}
+
+// The text's button codes as the 3DS's button names ("[action=MenuStart]": START)
+static void buttonNames(const char* in, char* out, size_t max)
+{
+	size_t k = 0;
+	for (const char* p = in; *p && k + 1 < max;) {
+		if (!strncmp(p, "[action=", 8)) {
+			const char* end = strchr(p, ']');
+			if (end) {
+				const char* name = !strncmp(p + 8, "MenuStart", 9) || !strncmp(p + 8, "MenuPause", 9) ? "START"
+				                 : !strncmp(p + 8, "MenuAccept", 10) ? "A" : !strncmp(p + 8, "MenuCancel", 10) ? "B" : "";
+				for (const char* q = name; *q && k + 1 < max; q++)
+					out[k++] = *q;
+				p = end + 1;
+				continue;
+			}
+		}
+		out[k++] = *p++;
+	}
+	out[k] = 0;
+}
+
+static void setDialogText(FeMenu* m, int i, const char* text)
+{
+	FeCtl* c = &m->ctl[i];
+	const MenuControlData* d = &m->menu.controls[i];
+	if (!c->dialog)
+		return;
+	char buf[512];
+	buttonNames(text, buf, sizeof(buf));
+	int textCase = m->menu.ext ? m->menu.ext[i].textCase : 0;
+	if (textCase == 2)
+		upper(buf);
+	dialogPlay(c->dialog, buf, 0, measure, (void*)font(d->font));
+	dialogGoToEndOfBlock(c->dialog);
+}
+
+// Whether `name` is one of a comma separated list's
+static bool inList(const char* list, const char* name)
+{
+	size_t len = strlen(name);
+	for (const char* p = list; p && *p;) {
+		const char* e = strchr(p, ',');
+		size_t n = e ? (size_t)(e - p) : strlen(p);
+		if (n == len && !strncmp(p, name, n))
+			return true;
+		p += n + (e ? 1 : 0);
+	}
+	return false;
+}
+
+// menuOpen, also leaving out the controls named in `skip` (comma separated) and what's in them: hidden, their
+// animations not loaded (a menu's parts this screen never shows)
+static FeMenu* menuOpenEx(const char* name, const char* keep, const char* skip);
+
+// The menu, only its top-level controls named in `keep` (comma separated; NULL: all) and what's in them: the others
+// hidden, their animations not loaded
+static FeMenu* menuOpen(const char* name, const char* keep) { return menuOpenEx(name, keep, NULL); }
+
+// The controls as the menu opens (its ctl all zero before)
+static void menuSetup(FeMenu* m, const char* keep, const char* skip)
+{
+	const char* name = m->name;
+	m->shiftRoot = m->shiftOk = m->clipA = m->clipB = -1;
+	for (int i = 0; i < m->count; i++) {
+		const MenuControlData* d = &m->menu.controls[i];
+		const MenuControlExt* x = m->menu.ext ? &m->menu.ext[i] : NULL;
+		FeCtl* c = &m->ctl[i];
+		c->set = -1;
+		c->visible = d->visible != 0;
+		if (keep) {
+			int root = i;
+			for (int guard = 0; m->menu.controls[root].parent >= 0 && guard < 16; guard++)
+				root = m->menu.controls[root].parent;
+			const char* rn = m->menu.controls[root].name;
+			size_t len = strlen(rn);
+			bool kept = false;
+			for (const char* p = keep; *p && !kept;) {
+				const char* e = strchr(p, ',');
+				size_t n = e ? (size_t)(e - p) : strlen(p);
+				kept = n == len && !strncmp(p, rn, n);
+				p += n + (e ? 1 : 0);
+			}
+			if (!kept) {
+				c->visible = false;
+				continue;
+			}
+		}
+		if (skip) {
+			bool skipped = false;
+			for (int k = i, guard = 0; k >= 0 && guard < 16 && !skipped; k = m->menu.controls[k].parent, guard++)
+				skipped = inList(skip, m->menu.controls[k].name);
+			if (skipped) {
+				c->visible = false;
+				continue;
+			}
+		}
+		c->alpha = 1;
+		c->textColor = menuColor(d->textColor);
+		c->outlineColor = menuColor(d->outlineColor);
+		c->textColor2 = menuColor(d->textColor2);
+		c->innerColor = menuColor(d->innerOutlineColor);
+		c->outerColor = menuColor(d->outerOutlineColor);
+		snprintf(c->text, sizeof(c->text), "%s", d->overrideString[0] ? d->overrideString : d->text);
+		c->color = x && (x->startAnimColor[0] | x->startAnimColor[1] | x->startAnimColor[2] | x->startAnimColor[3])
+		               ? menuColor(x->startAnimColor) : C2D_Color32(255, 255, 255, 255);
+		if (x && x->animPath[0]) {
+			ctlSetSet(c, x->animPath, x->palette > 0 ? x->palette : 1);
+			if (x->startAnim[0])
+				ctlPlay(c, x->startAnim);
+		}
+		if (!strcmp(d->type, "DialogControl"))
+			for (int k = 0; k < gDialogDefCount; k++)
+				if (!strcmp(gDialogDefs[k].menu, name) && !strcmp(gDialogDefs[k].name, d->name)) {
+					const FeDialogDef* dd = &gDialogDefs[k];
+					c->dialog = calloc(1, sizeof(Dialog));
+					if (!c->dialog)
+						break;
+					c->dialog->boxW = dd->boxW;
+					c->dialog->boxH = dd->boxH;
+					c->dialog->textOffsetX = c->textOffsetX = dd->textOffsetX;
+					c->dialog->textOffsetY = c->textOffsetY = dd->textOffsetY;
+					c->dialog->lineOffsetX = dd->lineOffsetX;
+					c->dialog->lineOffsetY = dd->lineOffsetY;
+					c->dialog->textSpeed = 0.015f;
+					c->center = dd->center;
+					// (DialogControl.ResetText: its text, the whole first box shown)
+					setDialogText(m, i, d->text[0] ? d->text : str(!strcmp(d->name, "LegalLines") ? "mnuTitleLegal" : ""));
+					break;
+				}
+	}
+}
+
+// Menu files kept in memory (menuKeep, with the menus' preload: the crystal collection's), opened from there with no
+// SD card read; freed with the menus (menuKeptFree)
+static struct {
+	char   name[24];
+	void*  file;
+	size_t size;
+} gMenuKept[2];
+
+static void menuKeep(const char* name)
+{
+	for (unsigned k = 0; k < sizeof(gMenuKept) / sizeof(gMenuKept[0]); k++) {
+		if (gMenuKept[k].file && !strcmp(gMenuKept[k].name, name))
+			return;
+		if (gMenuKept[k].file)
+			continue;
+		char path[96];
+		snprintf(path, sizeof(path), "menu/%s.mnu", name);
+		gMenuKept[k].file = dataReadFile(path, &gMenuKept[k].size);
+		snprintf(gMenuKept[k].name, sizeof(gMenuKept[k].name), "%s", name);
+		return;
+	}
+}
+
+static void menuKeptFree(void)
+{
+	for (unsigned k = 0; k < sizeof(gMenuKept) / sizeof(gMenuKept[0]); k++) {
+		free(gMenuKept[k].file);
+		memset(&gMenuKept[k], 0, sizeof(gMenuKept[k]));
+	}
+}
+
+static bool menuLoadKept(Menu* menu, const char* name)
+{
+	for (unsigned k = 0; k < sizeof(gMenuKept) / sizeof(gMenuKept[0]); k++)
+		if (gMenuKept[k].file && !strcmp(gMenuKept[k].name, name))
+			return menuLoadCopy(menu, gMenuKept[k].file, gMenuKept[k].size);
+	return menuLoad(menu, name);
+}
+
+static FeMenu* menuOpenEx(const char* name, const char* keep, const char* skip)
+{
+	FeMenu* m = calloc(1, sizeof(FeMenu));
+	if (!m)
+		return NULL;
+	if (!menuLoadKept(&m->menu, name)) {
+		free(m);
+		return NULL;
+	}
+	snprintf(m->name, sizeof(m->name), "%s", name);
+	m->count = m->menu.count;
+	m->ctl = calloc((size_t)(m->count ? m->count : 1), sizeof(FeCtl));
+	if (!m->ctl) {
+		menuFree(&m->menu);
+		free(m);
+		return NULL;
+	}
+	menuSetup(m, keep, skip);
+	return m;
+}
+
+// A kept menu as it was when it opened (its sets, already loaded, found again): the controls' state, their
+// animations from the start
+static void menuReset(FeMenu* m, const char* keep, const char* skip)
+{
+	for (int i = 0; i < m->count; i++)
+		free(m->ctl[i].dialog);
+	memset(m->ctl, 0, (size_t)(m->count ? m->count : 1) * sizeof(FeCtl));
+	m->shiftX = m->shiftY = 0;
+	m->drawSelection = NULL;
+	m->drawNinePatch = NULL;
+	m->drawTexture = NULL;
+	m->drawControl = NULL;
+	m->floatText = false;
+	menuSetup(m, keep, skip);
+}
+
+static void menuClose(FeMenu* m)
+{
+	if (!m)
+		return;
+	for (int i = 0; i < m->count; i++)
+		free(m->ctl[i].dialog);
+	free(m->ctl);
+	menuFree(&m->menu);
+	free(m);
+}
+
+static int find(FeMenu* m, const char* name, int parent) { return menuFind(&m->menu, name, parent); }
+
+// Shown: the control and the controls it's in
+static bool shown(const FeMenu* m, int i)
+{
+	for (int k = i, guard = 0; k >= 0 && guard < 16; k = m->menu.controls[k].parent, guard++)
+		if (!m->ctl[k].visible)
+			return false;
+	return true;
+}
+
+static void menuTick(FeMenu* m, float dt)
+{
+	for (int i = 0; i < m->count; i++)
+		if (m->ctl[i].set >= 0 && shown(m, i))
+			animatorTick(&m->ctl[i].anim, dt);
+}
+
+// GameMenu.Render: the controls in their order, each kind as it draws itself
+static void menuDraw(FeMenu* m, float ox, float oy)
+{
+	for (int i = 0; i < m->count; i++) {
+		if (!shown(m, i))
+			continue;
+		const MenuControlData* d = &m->menu.controls[i];
+		FeCtl* c = &m->ctl[i];
+		float x = ox + d->x + c->dx, y = oy + d->y + c->dy;
+		bool shifted = m->shiftRoot >= 0 && (i == m->shiftRoot || i == m->shiftOk || menuIsInside(&m->menu, i, m->shiftRoot));
+		for (unsigned p = 0; p < m->localPanels && !shifted; p++)
+			shifted = i == m->localRoot[p] || i == m->localOk[p] ||
+			          menuIsInside(&m->menu, i, m->localRoot[p]);
+		if (shifted) {
+			x += m->shiftX;
+			y += m->shiftY;
+		}
+		if (m->drawControl && m->drawControl(m, i, x, y))
+			continue;
+		if (m->drawSelection && !strcmp(d->type, "SelectionMenuControl")) {
+			m->drawSelection(m, i, x, y);
+			continue;
+		}
+		if (m->drawNinePatch && !strcmp(d->type, "NinePatchControl")) {
+			m->drawNinePatch(m, i, x, y);
+			continue;
+		}
+		if (m->drawTexture && !strcmp(d->type, "MenuTextureControl")) {
+			m->drawTexture(m, i, x, y);
+			continue;
+		}
+		if (c->set >= 0 && (i == m->clipA || i == m->clipB)) {
+			// The first of the slanted panels only (the empty panels' strip at (9, 28) in the game's coordinates: its
+			// rows 28 to 204, its right edge at 116.5 - (row - 28) / 4, mid-gap to the next one), in bands of 4
+			// rows, moved over by shiftX
+			const AnimSet* v = &gSets[c->set].view;
+			for (int row = 28; row < 204; row += 4) {
+				/* The first four panels in the authored six-slot strip. */
+				float right = (m->localPanels ? 327.5f : 116.5f) - (float)(row + 3 - 28) / 4.0f;
+				animDrawFrameRect(v, animatorFrame(&c->anim), floorf(x + m->shiftX), floorf(y + m->shiftY), DEPTH, -1000,
+				                  oy + m->shiftY + (float)row, ox + m->shiftX + right, oy + m->shiftY + (float)(row + 4));
+			}
+			continue;
+		}
+		if (c->set >= 0) {
+			// (StartHorizontalFlipped: mirrored about its point, as the survival results' lair wall, at 480 and drawn
+			// leftwards over the whole screen)
+			const AnimSet* v = &gSets[c->set].view;
+			bool flipped = m->menu.ext && (m->menu.ext[i].flags & MENU_FLIPPED);
+			if (c->color == C2D_Color32(255, 255, 255, 255))
+				animDrawFrame(v, 0, animatorFrame(&c->anim), floorf(x), floorf(y), DEPTH, flipped);
+			else if (c->color >> 24)
+				animDrawFrameColored(v, 0, animatorFrame(&c->anim), floorf(x), floorf(y), DEPTH, flipped, -1, c->color);
+			continue;
+		}
+		if (!strcmp(d->type, "ColoredBoxControl")) { // (DrawBox, its color not premultiplied)
+			C2D_DrawRectSolid(x + (float)d->box[0], y + (float)d->box[1], DEPTH, (float)d->box[2], (float)d->box[3],
+			                  menuColor(d->boxColor));
+			continue;
+		}
+		const GameFont* f = font(d->font);
+		if (!f)
+			continue;
+		if (!strcmp(d->type, "MenuTitleHeader")) { // (DisplayedTitle: upper case)
+			char buf[128];
+			snprintf(buf, sizeof(buf), "%s", c->text);
+			upper(buf);
+			menuDrawTitle(f, buf, x, y, d->alignment, d->scale > 0 ? d->scale : 1, withAlpha(c->textColor, c->alpha),
+			              withAlpha(c->textColor2, c->alpha), withAlpha(c->innerColor, c->alpha), withAlpha(c->outerColor, c->alpha));
+		} else if (!strcmp(d->type, "MenuTextControl") || (m->floatText && !strcmp(d->type, "FloatTextControl"))) {
+			char buf[128];
+			snprintf(buf, sizeof(buf), "%s", c->text);
+			int textCase = m->menu.ext ? m->menu.ext[i].textCase : 0;
+			if (textCase == 2)
+				upper(buf);
+			menuDrawTextAligned(f, buf, x, y, d->alignment, d->scale > 0 ? d->scale : 1, c->textColor,
+			                    (c->outlineColor >> 24) ? c->outlineColor : 0);
+		} else if (c->dialog && !c->dialog->done) { // (Dialog.Render: its box's lines, each centered; the line being
+			                                        // typed up to its letter)
+			const Dialog* g = c->dialog;
+			float vx = x + c->textOffsetX, vy = y + c->textOffsetY;
+			if (c->center)
+				vx += ceilf(g->textWidth / 2.0f);
+			for (int k = 0; k < g->linesPerBox && k <= g->currentLine; k++) {
+				int n3 = g->linesPerBox * g->currentBlock + k;
+				if (n3 >= g->lineCount)
+					break;
+				int n = g->lineLength[n3];
+				if (k == g->currentLine && !g->waitForNext)
+					n = g->currentLetter > 0 ? (g->currentLetter + 1 < n ? g->currentLetter + 1 : n) : 0;
+				char buf[DIALOG_MAX_TEXT * 4 + 1];
+				dialogUtf8Encode(&g->lines[g->lineStart[n3]], n, buf, sizeof(buf));
+				float zx = c->center ? -floorf((float)measure((void*)f, &g->lines[g->lineStart[n3]], g->lineLength[n3]) / 2.0f) : 0;
+				fontDraw(f, buf, roundf(vx + zx), roundf(vy), 1, c->textColor, (c->outlineColor >> 24) ? c->outlineColor : 0, DEPTH);
+				vx += g->lineOffsetX;
+				vy += g->lineOffsetY;
+			}
+		}
+	}
+}
+
+static void playSound(const char* name)
+{
+	int id = audioFind(name);
+	if (id >= 0)
+		audioPlay(id, -1);
+}
+
+static void frameBegin(C3D_RenderTarget* top)
+{
+	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+	gfxSet3D(false); // (the menus are flat: the game over's, in a game, after its 3D stage frames)
+	C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+	C2D_SceneBegin(top);
+	C2D_DrawRectSolid(0, 0, DEPTH, SCREEN_W, SCREEN_H, C2D_Color32(0, 0, 0, 255));
+}
+
+
+// ---- ContextManager, for the front end's contexts (the main menu, the character select, the game over...: each is
+// one, here its own loop) ----
+//
+// After a context's load, DoneLoading: StartContextFadeIn (LoadingState.FadeIn: ContextManager.Loading, the
+// animations' sounds off) and RequestFadeIn(0.3); that update and the next (_justDoneLoading's) return before the
+// context's tick, and so does the one after the fade in's in (LoadingState.None from then on). SwitchToContext(next,
+// d, black): faded out over d with the music (fadeOutMusic), the context no longer ticked (LoadingState.FadeOut); the
+// update after it's out loads the next context. The fade (FadeFX, gContextFade) ticks before the context and is drawn
+// over its frame. A context's own RequestFadeOut / RequestFadeIn (the main menu's sections) go on ticking it.
+
+static const uint8_t kCtxBlack[4] = { 0, 0, 0, 255 };
+static struct {
+	int  skips;     // (DoneLoading's update and _justDoneLoading's)
+	bool fadingIn;  // (LoadingState.FadeIn)
+	bool switching; // (LoadingState.FadeOut: a SwitchToContext's fade)
+	bool switched;  // (faded out: this update the next context's load, the loop's last)
+} gCtx;
+
+static bool gCtxAudioPending; // (the switch's update's AudioManager.Tick: after the next context's load)
+
+// A loop's AudioManager.Tick: on a switch's last update, left for after the next context's load (its music asked for
+// first, as the game's load does in that update)
+static void ctxAudioTick(void)
+{
+	if (gCtx.switched) {
+		gCtxAudioPending = true;
+		return;
+	}
+	audioTick(FRAME_TIME);
+}
+
+// The switch's update finished: its audio tick, once the next context has loaded
+void frontendFinishSwitch(void)
+{
+	if (gCtxAudioPending) {
+		gCtxAudioPending = false;
+		audioTick(FRAME_TIME);
+	}
+}
+
+// A context's start, after its load (the music it asks for at its Init / Reset asked for first)
+static void ctxStart(void)
+{
+	frontendFinishSwitch();
+	contextFadeReset();
+	contextFadeOut(0, kCtxBlack); // (black: the switch's fade, or the app's start)
+	contextFadeIn(0.3f);
+	gCtx.skips = 2;
+	gCtx.fadingIn = true;
+	gCtx.switching = gCtx.switched = false;
+	gContextLoading = true;
+}
+
+// A switch from the game's loop (a stage's, after its game over or its end): its last update (faded out, the next
+// context's load) left to the next context, which asks for its music first: then its audio tick and its frame, black
+static bool gGameSwitchPending;
+// (the last frame shown all black: a switch's fade out ended there. The menus' reload after the game then shows no
+// frame of its own: the switch's update loads the next context, the frame after it is that one's)
+static bool gScreenBlack;
+void frontendGameSwitched(void)
+{
+	gGameSwitchPending = true;
+	gScreenBlack = true;
+}
+
+void frontendSwitchDrawn(void) { gCtxAudioPending = true; } // (its audio tick left for after the next one's load)
+
+// How the last switch's last update (the next context's load) stands, for that context: 2 owed (a game loop handed it
+// over undrawn: the next context's first frame is it), 1 drawn by the context that switched (a front end's audio tick
+// still to do: frontendFinishSwitch), 0 none (the app's start)
+int frontendTakeSwitch(void)
+{
+	if (gGameSwitchPending) {
+		gGameSwitchPending = false;
+		return 2;
+	}
+	return gCtxAudioPending ? 1 : 0;
+}
+
+static void frameEndCtx(void);
+void frontendFinishGameSwitch(C3D_RenderTarget* top)
+{
+	if (!gGameSwitchPending)
+		return;
+	gGameSwitchPending = false;
+	audioTick(FRAME_TIME);
+	frameBegin(top);
+	C2D_DrawRectSolid(0, 0, DEPTH, SCREEN_W, SCREEN_H, C2D_Color32(0, 0, 0, 255));
+	frameEndCtx();
+}
+
+// A context's start after a switch from the game's loop: that switch's last update still to finish
+static void ctxStartFromGame(C3D_RenderTarget* top)
+{
+	ctxStart();
+	frontendFinishGameSwitch(top);
+}
+
+// ContextManager.Tick up to the context's: whether the context ticks this update
+static bool ctxTick(void)
+{
+	if (gCtx.switched)
+		return false;
+	if (gCtx.skips > 0) {
+		gCtx.skips--;
+		return false;
+	}
+	if (gContextFade.changed) {
+		if (gContextFade.state == FADER_FADED_OUT && gCtx.switching && !gContextFade.requestFadeOut) {
+			gCtx.switched = true;
+			return false;
+		}
+		if (gContextFade.state == FADER_FADED_IN) {
+			gContextFade.requestFadeOut = false;
+			if (gCtx.fadingIn) {
+				gCtx.fadingIn = false;
+				gContextLoading = false;
+				return false;
+			}
+		}
+	}
+	contextFadeTick(FRAME_TIME);
+	return !gCtx.switching;
+}
+
+// SwitchToContext(next, duration, black[, fadeOutMusic])
+static void ctxSwitch(float duration, bool fadeOutMusic)
+{
+	contextFadeOut(duration, kCtxBlack);
+	gContextFade.requestFadeOut = false;
+	if (fadeOutMusic)
+		audioStopMusic(duration);
+	gCtx.switching = true;
+	gCtx.fadingIn = false;
+}
+
+// The front end's contexts left (to the game's own)
+static void ctxEnd(void) { gContextLoading = false; }
+
+static void frameEndCtx(void)
+{
+	float a = contextFadeIntensity();
+	if (a > 0)
+		C2D_DrawRectSolid(0, 0, DEPTH, SCREEN_W, SCREEN_H, C2D_Color32(gContextFade.color[0], gContextFade.color[1],
+		                                                               gContextFade.color[2], (u8)(255.0f * fminf(a, 1))));
+	C3D_FrameEnd(0);
+	animNextFrame();
+	gScreenBlack = a >= 1 && !gContextFade.color[0] && !gContextFade.color[1] && !gContextFade.color[2];
+	bottomPictureFade(frontendBottomShown()); // (the bottom screen's picture, if the context has one, with the fade)
+}
+
+float frontendBottomShown(void)
+{
+	const uint8_t* c = gContextFade.color; // (a fade to black: the picture with it; to another colour, left be)
+	return c[0] || c[1] || c[2] ? 1 : 1 - contextFadeIntensity();
+}
+
+// The context's picture on the bottom screen (the port's own: the game has none): a control of its menu alone (and
+// the controls in it, with `inside`; the groups it's in kept shown, so drawn as they draw: a control in a group whose
+// own picture shows would bring it too), the game's screen's middle on the bottom screen's middle, made grey; drawn
+// now, the screen black (bottomPictureShow), brought in by the context's fade (frameEndCtx)
+typedef struct {
+	FeMenu* m;
+	int     root;
+	bool    inside;
+} MenuPart;
+
+static void menuPartDraw(const void* ctx)
+{
+	const MenuPart* p = ctx;
+	FeMenu* m = p->m;
+	bool* was = malloc((size_t)m->count);
+	if (!was)
+		return;
+	for (int i = 0; i < m->count; i++) { // (the others hidden while it's drawn; the groups it's in left be)
+		was[i] = m->ctl[i].visible;
+		if (i != p->root && !(p->inside && menuIsInside(&m->menu, i, p->root)) && !menuIsInside(&m->menu, p->root, i))
+			m->ctl[i].visible = false;
+	}
+	// (its own placement on the 3DS's top screen, if it has one (the lair's: its 400x240's middle), undone: the game
+	// screen's middle on the bottom screen's)
+	const FeCtl* r = &m->ctl[p->root];
+	menuDraw(m, -(float)(HUD_W - BOTTOM_W) / 2 - r->dx, -(float)(HUD_H - BOTTOM_H) / 2 - r->dy);
+	for (int i = 0; i < m->count; i++)
+		m->ctl[i].visible = was[i];
+	free(was);
+}
+
+static void menuBottomPicture(FeMenu* m, const char* name, bool inside)
+{
+	MenuPart p = { m, m ? find(m, name, -1) : -1, inside };
+	if (p.root < 0 || !bottomPictureShow(C2D_Color32(0, 0, 0, 255), menuPartDraw, &p))
+		playlogNote("bottom screen: no picture for %s", name);
+}
+
+// ---- ButtonDisplay (MenuBase's button prompts: the button, then its icon) ----
+
+typedef struct {
+	C3D_Tex tex;
+	int     w, h;
+	bool    ok;
+} ButtonGlyph;
+
+static ButtonGlyph gButtonA, gButtonB;
+
+static void loadGlyph(ButtonGlyph* g, const char* name)
+{
+	char path[64];
+	snprintf(path, sizeof(path), "menu/%s.btn", name);
+	size_t size;
+	uint16_t* wh = dataReadFile(path, &size);
+	snprintf(path, sizeof(path), "menu/%s.t3x", name);
+	if (wh && size >= 4 && dataLoadTexture(path, &g->tex)) {
+		g->w = wh[0];
+		g->h = wh[1];
+		g->ok = true;
+	}
+	free(wh);
+}
+
+static void freeGlyph(ButtonGlyph* g)
+{
+	if (g->ok)
+		C3D_TexDelete(&g->tex);
+	g->ok = false;
+}
+
+// EngineSettings.ButtonDisplay*: the button's offset (and centering), the text's, the icon's
+static const float kButtonOffset[2] = { 0, 2 }, kTextOffset[2] = { -1, -3 }, kIconOffset[2] = { 2, 0 };
+
+// A ButtonDisplay button: its glyph, then its icon (Icons' animation) or, with none, its text
+typedef struct {
+	const ButtonGlyph* glyph;
+	const char*        icon;
+	const char*        text;
+} Prompt;
+
+#define MAX_PROMPTS 4
+
+// ButtonDisplay.RefreshLayout and Render, horizontal, its origin 9 pixels in from the screen's bottom right (the 3DS
+// screen's, as the HUD's prompts are; `left`: its bottom left, the first button 9 pixels in): the buttons in their order,
+// a text upper case in `textFont`, white over a black copy a pixel lower, both outlined `outline`
+static void drawPromptRowAt(const Prompt* p, int n, const char* textFont, u32 outline, bool left)
+{
+	int iconSet = loadSet("anim/Menu/Common/Icons/Icons.anm", 1);
+	if (iconSet < 0)
+		return;
+	const AnimSet* icons = &gSets[iconSet].view;
+	const GameFont* f = textFont ? font(textFont) : NULL;
+	uint32_t frames[MAX_PROMPTS];
+	char texts[MAX_PROMPTS][64];
+	n = n < MAX_PROMPTS ? n : MAX_PROMPTS;
+	float x = (float)SCREEN_W - 9, y = (float)SCREEN_H - 9;
+	for (int k = 0; k < n; k++) {
+		if (!p[k].glyph || !p[k].glyph->ok)
+			return;
+		int w = 0;
+		if (p[k].icon) { // (no text with an icon)
+			int a = animFind(&gSets[iconSet].data, p[k].icon);
+			if (a < 0)
+				return;
+			frames[k] = gSets[iconSet].data.anims[a].firstFrame;
+			w = icons->frames[frames[k]].rectW;
+		} else {
+			snprintf(texts[k], sizeof(texts[k]), "%s", p[k].text ? p[k].text : "");
+			upper(texts[k]);
+			w = f ? (int)fontMeasureWidth(f, texts[k]) : 0;
+		}
+		x -= (float)(w + (int)kButtonOffset[0] + (int)kTextOffset[0] + p[k].glyph->w);
+	}
+	x = left ? 9 : x + kButtonOffset[0] + kTextOffset[0];
+	for (int k = 0; k < n; k++) {
+		const ButtonGlyph* g = p[k].glyph;
+		// (ButtonRender: its bottom a pixel above the baseline, centered a quarter of its height down)
+		float by = (float)(int)((float)g->h / 4.0f) + kButtonOffset[1];
+		Tex3DS_SubTexture sub = {
+			.width = (u16)g->w, .height = (u16)g->h,
+			.left = 0, .right = (float)g->w / g->tex.width,
+			.top = 1.0f, .bottom = 1.0f - (float)g->h / g->tex.height,
+		};
+		C2D_Image img = { (C3D_Tex*)&g->tex, &sub };
+		C2D_DrawImageAt(img, floorf(x), floorf(y + by) - (float)g->h - 1, DEPTH, NULL, 1.0f, 1.0f);
+		if (p[k].icon) {
+			x += (float)g->w + kIconOffset[0];
+			animDrawFrame(icons, 0, frames[k], x, y + kIconOffset[1], DEPTH, false);
+			x += (float)icons->frames[frames[k]].rectW;
+		} else {
+			x += (float)g->w + kTextOffset[0];
+			if (f) {
+				fontDraw(f, texts[k], x, y + 1 + kTextOffset[1], 1, C2D_Color32(0, 0, 0, 255), outline, DEPTH);
+				fontDraw(f, texts[k], x, y + kTextOffset[1], 1, C2D_Color32(255, 255, 255, 255), outline, DEPTH);
+				x += fontMeasureWidth(f, texts[k]);
+			}
+		}
+		x += kButtonOffset[0];
+	}
+}
+
+static void drawPromptRow(const Prompt* p, int n, const char* textFont, u32 outline)
+{
+	drawPromptRowAt(p, n, textFont, outline, false);
+}
+
+// With `accept` Accept (A, the OK icon), then with `cancel` Cancel (B, the Back icon)
+static void drawPrompts(bool accept, bool cancel)
+{
+	Prompt p[2];
+	int n = 0;
+	if (accept)
+		p[n++] = (Prompt){ &gButtonA, "OkWhite", NULL };
+	if (cancel)
+		p[n++] = (Prompt){ &gButtonB, "BackWhite", NULL };
+	drawPromptRow(p, n, NULL, 0);
+}
+
+// Accept, and with `cancel` Cancel
+static void drawButtonPrompts(bool cancel) { drawPrompts(true, cancel); }
+
+// ---- The title screen (MainMenu.StateTitleScreen) ----
+
+#define PRESS_START_OUTLINE C2D_Color32(91, 53, 140, 255)
+#define ANY_BUTTON (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_ZL | KEY_ZR | KEY_START | KEY_SELECT)
+
+// ParisMath.SnapToFraction(v, 32)
+static float snap32(double v) { return (float)(floor(v * 32.0 + 0.5) / 32.0); }
+
+static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+// (the 3DS's title, everything on its screen and unscaled: the logo, its banner and the prompt 32 px left (the logo ran
+// 28 px off the right edge); the legal lines in a box the screen's width less 4 px a side, the copyright's second and
+// third lines one paragraph wrapped evenly, the last line's lowest pixels 4 px above the bottom: tools/mock_screens.py
+// title_fit)
+#define TITLE_LOGO_SHIFT   (-32.0f)
+#define TITLE_LEGAL_MARGIN 4.0f
+#define WRAP_MAX_WORDS     64
+
+// The words of one paragraph (UTF-8) in as few lines no wider than `width` as fit, the longest line as short as can
+// be: appended to out, a '\n' before each but the first one out gets. False if a word alone is too wide.
+static bool balancedWrap(const GameFont* f, const char* text, float width, char* out, size_t max)
+{
+	char buf[512];
+	snprintf(buf, sizeof(buf), "%s", text);
+	const char* words[WRAP_MAX_WORDS];
+	int n = 0;
+	for (char* p = strtok(buf, " "); p && n < WRAP_MAX_WORDS; p = strtok(NULL, " "))
+		words[n++] = p;
+	if (n == 0)
+		return true;
+	// w[i][j]: words i to j - 1 as one line
+	static float w[WRAP_MAX_WORDS + 1][WRAP_MAX_WORDS + 1];
+	static float best[WRAP_MAX_WORDS + 1][WRAP_MAX_WORDS + 1]; // best[i][k]: the shortest longest line, words i on in k
+	static int brk[WRAP_MAX_WORDS + 1][WRAP_MAX_WORDS + 1];    // (and the first line's end)
+	char line[512];
+	for (int i = 0; i < n; i++) {
+		line[0] = 0;
+		for (int j = i + 1; j <= n; j++) {
+			size_t len = strlen(line);
+			snprintf(line + len, sizeof(line) - len, "%s%s", j > i + 1 ? " " : "", words[j - 1]);
+			w[i][j] = fontMeasureWidth(f, line);
+		}
+	}
+	for (int k = 1; k <= n; k++)
+		for (int i = 0; i < n; i++) {
+			best[i][k] = INFINITY;
+			brk[i][k] = n;
+			if (k == 1) {
+				if (w[i][n] <= width)
+					best[i][k] = w[i][n];
+				continue;
+			}
+			for (int j = i + 1; j <= n - k + 1 && w[i][j] <= width; j++) {
+				float m = fmaxf(w[i][j], best[j][k - 1]);
+				if (m < best[i][k]) {
+					best[i][k] = m;
+					brk[i][k] = j;
+				}
+			}
+		}
+	int lines = 1;
+	while (lines <= n && best[0][lines] == INFINITY)
+		lines++;
+	if (lines > n)
+		return false;
+	for (int i = 0, k = lines; k > 0; k--) {
+		int j = brk[i][k];
+		for (int q = i; q < j; q++) {
+			size_t len = strlen(out);
+			const char* sep = q > i ? " " : len ? "\n" : ""; // (a space within a line, a line break before one)
+			snprintf(out + len, max - len, "%s%s", sep, words[q]);
+		}
+		i = j;
+	}
+	return true;
+}
+
+// The port's version (the Makefile's VERSION: build_cia.sh's too)
+#ifndef TMN_VERSION
+#define TMN_VERSION "1.0.0"
+#endif
+
+// MainMenu's VersionNumber (its StringValue VERSION_TEXT: the game's assembly version; here the port's), grey in the
+// top right corner of the title and the main menu: pinned to the 3DS screen's corner as the other corner pieces are
+static void showVersionNumber(FeMenu* m)
+{
+	int v = find(m, "VersionNumber", -1);
+	if (v < 0)
+		return;
+	snprintf(m->ctl[v].text, sizeof(m->ctl[v].text), "%s", TMN_VERSION);
+	m->ctl[v].dx = (float)(SCREEN_W - HUD_W) / 2;
+	m->ctl[v].dy = -(float)(SCREEN_H - HUD_H) / 2;
+	m->floatText = true;
+}
+
+// true: a button was pressed (the press start), false: the app is closing
+enum { TITLE_CLOSING, TITLE_PRESSED, TITLE_IDLE };
+
+// The title screen: TITLE_PRESSED (to the main menu), TITLE_IDLE (left alone 30 s: to the logo screen) or
+// TITLE_CLOSING (the app is closing)
+static int runTitle(C3D_RenderTarget* top, bool fromMenu)
+{
+	bottomPictureDone(); // (the screen before's picture gone: the title's own drawn once its menu's in)
+	achievementsSetEnabled(true);
+	achievementsUpdateCompleteCast();
+	FeMenu* m = menuOpen("MainMenu", "TitleScreen,VersionNumber"); // (the title covers the main menu's other parts)
+	gMenus[0] = m;
+	if (!m)
+		return aptMainLoop() ? TITLE_PRESSED : TITLE_CLOSING;
+	showVersionNumber(m);
+	int title = find(m, "TitleScreen", -1), banner = find(m, "StartBanner", -1), label = find(m, "PressAnyButton", -1);
+	float ox = (float)(SCREEN_W - HUD_W) / 2, oy = (float)(SCREEN_H - HUD_H) / 2;
+	// (the 3DS's title layout: see TITLE_LOGO_SHIFT)
+	int logo = find(m, "TitleLogo", -1), legal = find(m, "LegalLines", -1);
+	if (logo >= 0)
+		m->ctl[logo].dx = TITLE_LOGO_SHIFT;
+	if (banner >= 0)
+		m->ctl[banner].dx = TITLE_LOGO_SHIFT;
+	if (label >= 0)
+		m->ctl[label].dx = TITLE_LOGO_SHIFT;
+	const GameFont* legalFont = legal >= 0 ? font(m->menu.controls[legal].font) : NULL;
+	if (legalFont && m->ctl[legal].dialog) {
+		Dialog* g = m->ctl[legal].dialog;
+		const MenuControlData* d = &m->menu.controls[legal];
+		float width = (float)SCREEN_W - 2 * TITLE_LEGAL_MARGIN;
+		char text[512], paragraph[512], wrapped[600] = "";
+		snprintf(text, sizeof(text), "%s", str("mnuTitleLegal"));
+		char* second = strchr(text, '\n');
+		char* third = second ? strchr(second + 1, '\n') : NULL;
+		if (third)
+			*third = ' '; // (the copyright's second and third lines: one paragraph)
+		bool ok = true;
+		for (char* p = text; p && ok;) {
+			char* nl = strchr(p, '\n');
+			snprintf(paragraph, sizeof(paragraph), "%.*s", nl ? (int)(nl - p) : (int)strlen(p), p);
+			ok = balancedWrap(legalFont, paragraph, width, wrapped, sizeof(wrapped));
+			p = nl ? nl + 1 : NULL;
+		}
+		if (ok) {
+			int lines = 1;
+			for (const char* q = wrapped; *q; q++)
+				lines += *q == '\n';
+			g->boxW = width;
+			g->boxH = g->textOffsetY * 2 + g->lineOffsetY * (float)lines;
+			setDialogText(m, legal, wrapped);
+			m->ctl[legal].dx = TITLE_LEGAL_MARGIN - (ox + d->x);
+			float last = oy + d->y + g->textOffsetY + g->lineOffsetY * (float)(lines - 1); // (its last baseline)
+			m->ctl[legal].dy = ((float)SCREEN_H - TITLE_LEGAL_MARGIN - 3) - last;
+		}
+	}
+	int result = TITLE_CLOSING;
+	bool playedVO = false;
+	float timer = 0, leaveTimer = 0;
+	int titleVO = audioFind("VO\\TitleScreen");
+	// MainMenu's states here: StateFadeToSection coming in from the main menu (its fade in, the title shown, its prompt
+	// as the blink left it: hidden) or going to it (the prompt blinking out as it fades out); StateTitleScreen
+	enum { TS_FADE_IN, TS_TITLE, TS_FADE_OUT } state = TS_TITLE;
+	if (fromMenu) {
+		state = TS_FADE_IN;
+		if (label >= 0)
+			m->ctl[label].visible = false;
+		if (banner >= 0)
+			m->ctl[banner].visible = false;
+	} else { // (the context's start: MainMenu.Reset's SetState(TitleScreen), its constructor's StopMusic())
+		audioStopMusic(0.2f);
+		ctxStartFromGame(top); // (from the game's loop (its pause menu's quit): that switch's last update to finish)
+	}
+	{ // (the bottom screen: the title's picture, grey, the screen black now: not its logo, its prompt or the legal
+	  // lines)
+		int hide[4] = { logo, banner, label, legal };
+		bool was[4] = { false, false, false, false };
+		for (int i = 0; i < 4; i++)
+			if (hide[i] >= 0) {
+				was[i] = m->ctl[hide[i]].visible;
+				m->ctl[hide[i]].visible = false;
+			}
+		menuBottomPicture(m, "TitleScreen", true);
+		for (int i = 0; i < 4; i++)
+			if (hide[i] >= 0)
+				m->ctl[hide[i]].visible = was[i];
+	}
+	bool continuing = fromMenu; // (the main menu's update going on here: the title's parts' tick, the frame)
+	while (aptMainLoop()) {
+		bool ticked = true;
+		u32 down = 0;
+		if (!continuing) {
+			hidScanInput();
+			testScreen("title");
+			ticked = ctxTick();
+			down = ticked ? hidKeysDown() : 0;
+		}
+		continuing = false;
+		bool toMenu = false;
+		if (ticked && state == TS_FADE_IN && gContextFade.state == FADER_FADED_IN) {
+			// (StateFadeToSection, faded in: ChangeState(TitleScreen), its constructor: the prompt shown, the music
+			// stopped (StopMusic(): 0.2 s), its line to come)
+			state = TS_TITLE;
+			if (label >= 0)
+				m->ctl[label].visible = true;
+			if (banner >= 0)
+				m->ctl[banner].visible = true;
+			timer = 0;
+			audioStopMusic(0.2f);
+			playedVO = false;
+		} else if (ticked && state == TS_TITLE) {
+			// (StateTitleScreen.Tick)
+			if (!playedVO) {
+				if (titleVO >= 0)
+					audioPlay(titleVO, -1);
+				playedVO = true;
+			}
+			float a = snap32(clampd(cos((double)(timer * 4.0f)) * 0.5 + 0.6000000238418579, 0.0, 1.0));
+			float a2 = snap32(clampd(cos((double)(timer * 2.0f)) * 0.30000001192092896 + 0.6000000238418579, 0.6000000238418579, 1.0));
+			if (label >= 0) {
+				m->ctl[label].textColor = withAlpha(m->ctl[label].textColor | 0xFF000000, a);
+				m->ctl[label].outlineColor = withAlpha(PRESS_START_OUTLINE, a);
+			}
+			if (banner >= 0)
+				m->ctl[banner].color = withAlpha(C2D_Color32(255, 255, 255, 255), a2);
+			timer += FRAME_TIME;
+			if (down & ANY_BUTTON) { // (any time it ticks: the context's fade in too)
+				if (label >= 0) {
+					m->ctl[label].textColor |= 0xFF000000;
+					m->ctl[label].outlineColor |= 0xFF000000;
+				}
+				if (banner >= 0)
+					m->ctl[banner].color = C2D_Color32(255, 255, 255, 255);
+				playSound("Menus\\MainMenu_Confirm");
+				if (titleVO >= 0)
+					audioStop(titleVO, true); // (cut off at once, not left to finish its line)
+				playSound("VO\\TitlePressStart");
+				state = TS_FADE_OUT;
+				contextFadeOut(0.5f, kCtxBlack); // (StateFadeToSection: RequestFadeOut(0.5), the music left on)
+				leaveTimer = 0;
+			} else if (timer >= 30) { // (SwitchToContext(the logo screen, 1 s, black))
+				ctxSwitch(1, true);
+			}
+		} else if (ticked && state == TS_FADE_OUT) {
+			// (StateFadeToSection: the prompt blinking out while the screen fades; faded out, the main menu's parts shown
+			// instead, RequestFadeIn(0.5): runMainMenu's from here)
+			leaveTimer += FRAME_TIME;
+			bool vis = fmod((double)leaveTimer, 0.048) < 0.024000000208616257 && leaveTimer < 0.24f;
+			if (label >= 0)
+				m->ctl[label].visible = vis;
+			if (banner >= 0)
+				m->ctl[banner].visible = vis;
+			if (gContextFade.state == FADER_FADED_OUT) {
+				contextFadeIn(0.5f);
+				toMenu = true;
+			}
+		}
+		if (toMenu) { // (this update goes on in runMainMenu: its parts' tick, the frame)
+			result = TITLE_PRESSED;
+			break;
+		}
+		if (ticked)
+			menuTick(m, FRAME_TIME);
+		ctxAudioTick();
+		frameBegin(top);
+		if (title >= 0)
+			menuDraw(m, ox, oy);
+		frameEndCtx();
+		if (gCtx.switched) {
+			result = TITLE_IDLE;
+			break;
+		}
+	}
+	ctxEnd();
+	bottomPictureDone(); // (black again: the main menu's own next, or the logos and the video)
+	gMenus[0] = NULL;
+	menuClose(m);
+	freeUnusedSets();
+	return result;
+}
+
+// ---- The main menu's colors and the difficulty names (the main menu itself: after the pause menu, with the
+// options it shares with it) ----
+
+#define MENU_TEXT_SELECTED   C2D_Color32(255, 251, 63, 255)  // GameColors.TextSelected (and GetMenuSelectionColor's)
+#define MENU_TEXT_DESELECTED C2D_Color32(255, 255, 255, 255) // GameColors.TextDeselected
+
+static const char* const kDifficultyIds[3] = { "mnuEasy", "mnuNormal", "mnuHard" }; // (DifficultyItems)
+
+// MainMenuStates the port has: the main menu, the difficulty select (Arcade's Start Game's) and the options; survival's
+// list (SurvivalGame) and its crystal collection (CrystalCollection)
+enum { MAIN_MENU_MAIN, MAIN_MENU_DIFFICULTY, MAIN_MENU_OPTIONS, MAIN_MENU_START_GAME, MAIN_MENU_RESET_GAME,
+       MAIN_MENU_ACHIEVEMENTS, MAIN_MENU_SURVIVAL, MAIN_MENU_CRYSTALS,
+       MAIN_MENU_TITLE }; // (StateFadeToSection's to the title: runTitle's)
+
+static int runMainMenu(C3D_RenderTarget* top, int* difficulty, int state, bool fromTitle);
+static void mainMenuReset(void);
+// (frontend_survival.inl's: the crystal collection over the main menu, the dimension skip)
+static bool crystalsOpen(void);
+static bool crystalsTick(float dt, u32 down);
+static void crystalsDraw(void);
+static void crystalsClose(void);
+static void crystalsBottomPicture(void);
+static void crystalsPreload(void);
+static void crystalsFreePreload(void);
+static int  runDimensionSkip(C3D_RenderTarget* top, int maxLevel, int* level);
+static bool survDimensionSkipOpen(const FeChar* ch);
+static bool gMainMenuStoryNew; // (story mode picked: a new story, else Continue)
+static void drawMenuItem(const char* text, float x, float y, int alignment, bool selected);
+
+// ---- The character select (CharacterSelect, its panel 0: the player's CharacterSelectionPanel) ----
+
+enum { PANEL_PRESS_TO_JOIN, PANEL_SELECT_CHARACTER, PANEL_SELECT_PALETTE, PANEL_WAIT_SPAWN, PANEL_READY };
+enum { INTRO_NOT_STARTED, INTRO_FLASH_WHITE, INTRO_SELECT_HERO, INTRO_FADE_OUT_SELECT_HERO, INTRO_ANIMATE_PANELS, INTRO_DONE };
+
+typedef struct {
+	int  state;
+	int  pressToJoin, group, ok, arrow, portrait, palette, paletteArrows, statsBg, lock, powerLevel, powerValue;
+	int  name, onlineName, statText[3], stars[3][3];
+	int  current;        // CurrentSelection
+	int  currentPalette; // CurrentPalette
+	int  selected;       // GamePlayerInfo.SelectedCharacter (-1: none)
+} Panel;
+
+static const u32 kSelectHeroText[3] = { 0xFFFFFFFF, 0xFF9EFDFF, 0xFF40FBFF }; // (ABGR: C2D_Color32's)
+static const u32 kSelectHeroInner[3] = { 0xFFFFFFFF, 0xFF828282, 0xFF000000 };
+
+// CharacterSelect.ApplySelectHeroColor
+static void applySelectHeroColor(FeCtl* c, int step)
+{
+	c->alpha = 1;
+	c->textColor = kSelectHeroText[step];
+	c->textColor2 = C2D_Color32(255, 255, 255, 255);
+	c->innerColor = kSelectHeroInner[step];
+	c->outerColor = C2D_Color32(255, 255, 255, 255);
+}
+
+static const FeChar* charAt(int i) { return &gChars[(i % gCharCount + gCharCount) % gCharCount]; }
+
+// HeroInfo.GetSurvivalPowerLevel: the power levels its crystals reach
+static int survPowerLevel(int crystalTotal)
+{
+	int level = 0;
+	for (int i = 0; i < gSurvPowerCount && crystalTotal >= gSurvPower[i].crystals; i++)
+		level = i + 1;
+	return level;
+}
+
+// SurvivalPowerLevelList.GetCrystalRequirement
+static int survRequirement(int level)
+{
+	if (gSurvPowerCount <= 0)
+		return 0;
+	return gSurvPower[level < gSurvPowerCount - 1 ? (level < 0 ? 0 : level) : gSurvPowerCount - 1].crystals;
+}
+
+// SaveGame.GetSurvivalPowerLevelStrictRequirements: the crystals within the level and the level's own requirement;
+// false at the last level
+static bool survStrict(int level, int total, int* need, int* have)
+{
+	int base = level > 0 ? survRequirement(level - 1) : 0;
+	*need = survRequirement(level) - base;
+	*have = total - base;
+	return level < gSurvPowerCount;
+}
+
+// CharacterInfo.IsValidPalette: a survival palette's crystals (a dimension pair's both, or the power level unlocking it)
+static bool validPalette(const FeChar* ch, int id)
+{
+	if (id == 0)
+		return true;
+	const uint8_t* c = saveHeroCrystals(saveGet(), ch->internalName);
+	static const uint8_t none[SAVE_SURVIVAL_DIMENSIONS] = { 0 };
+	if (!c)
+		c = none;
+	for (int k = 0; k < 3; k++)
+		if (id == ch->survivalPalettes[k])
+			return c[k * 2] > 0 && c[k * 2 + 1] > 0;
+	for (int k = 3; k < 5; k++)
+		if (id == ch->survivalPalettes[k]) {
+			int total = 0;
+			for (int d = 0; d < SAVE_SURVIVAL_DIMENSIONS; d++)
+				total += c[d];
+			for (int i = 0; i < gSurvPowerCount; i++)
+				if (gSurvPower[i].type == SURV_UNLOCK_PALETTE && gSurvPower[i].amount == k + 1)
+					return total >= gSurvPower[i].crystals;
+			return false;
+		}
+	return true;
+}
+
+// HeroInfo.Lockstate: the save's, else (a hero it hasn't set) SaveGame.ResetHeroProgression's: locked with an unlock
+// condition
+static int heroLock(const FeChar* ch)
+{
+	const SaveGame* s = saveGet();
+	for (int h = 0; h < s->heroCount; h++)
+		if (!strcmp(s->heroes[h].name, ch->internalName) && s->heroes[h].lockState != HERO_LOCK_DEFAULT)
+			return s->heroes[h].lockState;
+	return ch->unlockCondition[0] ? HERO_LOCKED : HERO_UNLOCKED;
+}
+
+static void setHeroLock(const FeChar* ch, int lock)
+{
+	SaveHero* h = saveHero(saveGet(), ch->internalName);
+	if (h)
+		h->lockState = (uint8_t)lock;
+}
+
+// CharacterManager.CheckNewUnlocks: a locked hero without a condition unlocked, one whose stage is completed just
+// unlocked; whether one is just unlocked (in memory: saved with the save's next write)
+static bool checkNewUnlocks(void)
+{
+	bool result = false;
+	SaveGame* s = saveGet();
+	for (int i = 0; i < gCharCount; i++) {
+		const FeChar* ch = &gChars[i];
+		int lock = heroLock(ch);
+		if (lock == HERO_JUST_UNLOCKED) {
+			result = true;
+		} else if (lock == HERO_LOCKED && !ch->unlockCondition[0]) {
+			setHeroLock(ch, HERO_UNLOCKED);
+		} else if (lock == HERO_LOCKED && !strncmp(ch->unlockCondition, "Stage", 5)) {
+			const SaveLevelInfo* l = saveLevelInfo(s, ch->unlockCondition); // (IsLevelCompleted)
+			if (l && l->completionCount > 0) {
+				setHeroLock(ch, HERO_JUST_UNLOCKED);
+				result = true;
+			}
+		}
+	}
+	return result;
+}
+
+// CharacterManager.GetNextAvailableCharacterIndex (dir 1) / GetPreviousAvailableCharacterIndex (-1): from the one after
+// (before) start, the first not locked (the 3DS's one player takes none; the DLCs' characters are there); 0 for none
+static int availableCharacter(int start, int dir)
+{
+	int n = gCharCount;
+	if (n <= 0)
+		return 0;
+	int num = dir > 0 ? (start + 1) % n : start - 1 < 0 ? n - 1 : start - 1, first = num;
+	do {
+		if (heroLock(&gChars[num]) != HERO_LOCKED)
+			return num;
+		num = dir > 0 ? (num + 1) % n : num - 1 < 0 ? n - 1 : num - 1;
+	} while (num != first);
+	return 0;
+}
+
+// The character select's game mode: story's (the heroes' power levels shown), else arcade's
+static bool gSelectStory;
+static bool gSelectSurvival; // (GameMode Survival: the panels' crystal power level)
+static Panel* gLocalSelectPanels;
+
+static bool panelCharacterFree(const Panel* p, int selected)
+{
+	for (unsigned i = 0; gLocalSelectPanels && i < TMNX_LOCAL_SEATS; i++)
+		if (&gLocalSelectPanels[i] != p && gLocalSelectPanels[i].selected == selected)
+			return false;
+	return true;
+}
+
+static int panelAvailable(const Panel* p, int start, int dir)
+{
+	int next = availableCharacter(start, dir);
+	for (int i = 0; i < gCharCount; i++) {
+		if (panelCharacterFree(p, next)) return next;
+		next = availableCharacter(next, dir);
+	}
+	return p->current;
+}
+
+// CharacterSelectionPanel.UpdateCharacterSelection (the menu's mode)
+static void panelUpdateSelection(FeMenu* m, Panel* p)
+{
+	const FeChar* ch = charAt(p->current);
+	FeCtl* c = m->ctl;
+	snprintf(c[p->name].text, sizeof(c[0].text), "%s", ch->fullName);
+	c[p->name].textColor = ch->menuColor;
+	if (p->powerLevel >= 0)
+		c[p->powerLevel].visible = false;
+	if (p->powerValue >= 0)
+		c[p->powerValue].visible = false;
+	int shield = p->powerLevel >= 0 ? m->menu.controls[p->powerLevel].parent : -1; // (_powerLevel.Parent.Visible)
+	if ((gSelectStory || gSelectSurvival) && p->powerLevel >= 0 && p->powerValue >= 0 && shield >= 0 && c[shield].visible) {
+		// UpdatePowerLevel (story): the shield in the character's color, the hero's power level its number's frame;
+		// (survival) the crystal, the hero's survival power level
+		c[p->powerLevel].visible = true;
+		ctlPlay(&c[p->powerLevel], gSelectSurvival ? "Crystalshadow" : "Shieldshadow");
+		c[p->powerLevel].color = ch->menuColor;
+		c[p->powerValue].visible = true;
+		const SaveHero* hero = saveHero(saveGet(), ch->internalName);
+		int level = gSelectSurvival ? survPowerLevel(saveHeroCrystalTotal(saveGet(), ch->internalName))
+		                            : hero ? hero->powerLevel : 0;
+		if (c[p->powerValue].set >= 0) {
+			animatorSetFrame(&c[p->powerValue].anim, level);
+			c[p->powerValue].anim.paused = true;
+		}
+	}
+	if (p->lock >= 0)
+		c[p->lock].visible = false; // (UpdateLock: every character unlocked)
+	char path[96];
+	snprintf(path, sizeof(path), "anim/Menu/CharacterSelect/%s/%s.anm", ch->internalName, ch->internalName);
+	int row = p->selected >= 0 ? p->currentPalette : 1; // (_playerInfo.SelectedPalette)
+	if (c[p->portrait].set < 0 || strcmp(gSets[c[p->portrait].set].path, path) != 0) {
+		ctlSetSet(&c[p->portrait], path, row);
+		ctlSetSet(&c[p->palette], path, row);
+	}
+	c[p->statsBg].color = ch->menuColor;
+	for (int s = 0; s < 3; s++) {
+		c[p->stars[s][0]].color = ch->starA;
+		c[p->stars[s][1]].color = ch->starB;
+		for (int k = 0; k < 3; k++)
+			c[p->stars[s][k]].visible = ch->stats[s] > k;
+	}
+}
+
+// CharacterSelectionPanel.UpdatePaletteSelection
+static void panelUpdatePalette(FeMenu* m, Panel* p)
+{
+	FeCtl* c = m->ctl;
+	if (c[p->portrait].set >= 0) {
+		ctlSetSet(&c[p->portrait], gSets[c[p->portrait].set].path, p->currentPalette);
+		ctlSetSet(&c[p->palette], gSets[c[p->portrait].set].path, p->currentPalette);
+	}
+}
+
+static void panelSetCurrent(FeMenu* m, Panel* p, int i)
+{
+	p->current = (i % gCharCount + gCharCount) % gCharCount;
+	panelUpdateSelection(m, p);
+}
+
+static void panelChangeState(FeMenu* m, Panel* p, int state)
+{
+	int previous = p->state;
+	p->state = state;
+	FeCtl* c = m->ctl;
+	const FeChar* ch = charAt(p->current);
+	char name[48];
+	switch (state) {
+	case PANEL_SELECT_CHARACTER:
+		checkNewUnlocks();
+		c[p->pressToJoin].visible = false;
+		c[p->group].visible = true;
+		ctlPlay(&c[p->portrait], ch->internalName);
+		c[p->ok].visible = false;
+		c[p->arrow].visible = true;
+		c[p->palette].visible = false;
+		c[p->paletteArrows].visible = false;
+		if (previous != PANEL_READY && previous != PANEL_SELECT_PALETTE) // (the first one free after its index, 0's)
+			panelSetCurrent(m, p, panelAvailable(p, -1, 1));
+		break;
+	case PANEL_SELECT_PALETTE:
+		c[p->ok].visible = false;
+		c[p->arrow].visible = false;
+		c[p->palette].visible = !gForceClassicPalette; // (not shown with the Force classic palette option)
+		c[p->paletteArrows].visible = !gForceClassicPalette;
+		if (previous == PANEL_SELECT_CHARACTER) {
+			playSound(ch->selectSound);
+			snprintf(name, sizeof(name), "%sflash", ch->internalName);
+			ctlPlay(&c[p->portrait], name);
+			animatorReplay(&c[p->portrait].anim); // (Animator.Reset: its animation from the start)
+		}
+		break;
+	case PANEL_READY:
+		c[p->pressToJoin].visible = false;
+		c[p->group].visible = true;
+		if (previous == PANEL_SELECT_PALETTE) {
+			playSound("Menus\\CharacterSelection_Confirm");
+			snprintf(name, sizeof(name), "%sflash", ch->internalName);
+			ctlPlay(&c[p->portrait], name);
+			animatorReplay(&c[p->portrait].anim);
+		}
+		c[p->ok].visible = true;
+		c[p->arrow].visible = false;
+		c[p->palette].visible = false;
+		c[p->paletteArrows].visible = false;
+		break;
+	}
+}
+
+// CharacterInfo.ApplyNextValidPalette / ApplyPrevValidPalette on the portrait's texture row
+static int nextPalette(const FeChar* ch, int id, int rows, int dir)
+{
+	int min = rows > 0 ? 1 : 0, max = rows > 0 ? rows - 1 : 0;
+	for (int guard = 0; guard < 64; guard++) {
+		if (dir > 0) {
+			id = id + 1 > max ? 0 : id + 1; // (out of range: 0)
+			if (id == 0)
+				return min;
+		} else {
+			id = id > min ? id - 1 : max;
+			if (id == min)
+				return id;
+		}
+		if (validPalette(ch, id))
+			return id;
+	}
+	return id;
+}
+
+// CharacterSelectionPanel's tick for the player's panel (the menu's mode)
+static void panelTick(FeMenu* m, Panel* p, u32 down, bool inputEnabled)
+{
+	const FeChar* ch = charAt(p->current);
+	switch (p->state) {
+	case PANEL_SELECT_CHARACTER:
+		if (p->selected >= 0) {
+			panelChangeState(m, p, PANEL_SELECT_PALETTE);
+			break;
+		}
+		if (!inputEnabled)
+			break;
+		if (down & KEY_UP) {
+			panelSetCurrent(m, p, panelAvailable(p, p->current, -1));
+			playSound("Menus\\CharacterSelection_Move");
+		} else if (down & KEY_DOWN) {
+			panelSetCurrent(m, p, panelAvailable(p, p->current, 1));
+			playSound("Menus\\CharacterSelection_Move");
+		} else if (down & KEY_A) {
+			if (!panelCharacterFree(p, p->current)) {
+				panelSetCurrent(m, p, panelAvailable(p, p->current, 1));
+				break;
+			}
+			panelChangeState(m, p, PANEL_SELECT_PALETTE);
+			p->selected = p->current; // (ConfirmCharacter(index, 1))
+			p->currentPalette = 1;
+			panelUpdatePalette(m, p);
+		}
+		break;
+	case PANEL_SELECT_PALETTE:
+		if (p->selected < 0) {
+			panelChangeState(m, p, PANEL_SELECT_CHARACTER);
+			break;
+		}
+		if (!inputEnabled)
+			break;
+		if (down & (KEY_RIGHT | KEY_LEFT)) {
+			p->currentPalette = nextPalette(ch, p->currentPalette, paletteRows(&m->ctl[p->portrait]), (down & KEY_RIGHT) ? 1 : -1);
+			panelUpdatePalette(m, p);
+			playSound("Menus\\CharacterSelection_Move");
+		}
+		if ((down & KEY_A) || gForceClassicPalette) { // (ConfirmPalette; StartGame: at once with the classic one forced)
+			panelChangeState(m, p, PANEL_READY);
+		}
+		if (down & KEY_B) // (CancelCharacter)
+			p->selected = -1;
+		break;
+	case PANEL_READY:
+		if (p->selected < 0) {
+			panelChangeState(m, p, PANEL_SELECT_CHARACTER);
+			break;
+		}
+		if (inputEnabled && (down & KEY_B)) {
+			if (gForceClassicPalette) { // (back to the characters: CancelCharacter)
+				panelChangeState(m, p, PANEL_SELECT_CHARACTER);
+				p->selected = -1;
+			} else {
+				panelChangeState(m, p, PANEL_SELECT_PALETTE); // (CancelPalette)
+			}
+		}
+		break;
+	}
+}
+
+static void panelFind(FeMenu* m, Panel* p, int index)
+{
+	char name[16];
+	snprintf(name, sizeof(name), "Panel%d", index);
+	int panel = find(m, name, -1);
+	p->pressToJoin = find(m, "PressToJoin", panel);
+	p->group = find(m, "CharacterSelectGroup", panel);
+	snprintf(name, sizeof(name), "Ok%d", index);
+	p->ok = find(m, name, -1);
+	p->arrow = find(m, "ArrowUp", p->group);
+	p->portrait = find(m, "Portrait", p->group);
+	p->palette = find(m, "Palette", p->group);
+	p->paletteArrows = find(m, "PaletteArrows", p->group);
+	p->statsBg = find(m, "StatsBG", p->group);
+	p->lock = find(m, "Lock", p->group);
+	p->powerLevel = find(m, "PowerLevel", p->group);
+	p->powerValue = find(m, "PowerValue", p->group);
+	p->name = find(m, "CharacterName", p->group);
+	p->onlineName = find(m, "OnlineName", p->group);
+	static const char* const kStats[3] = { "Range", "Speed", "Throw" };
+	for (int s = 0; s < 3; s++) {
+		p->statText[s] = find(m, kStats[s], p->group);
+		for (int k = 0; k < 3; k++) {
+			snprintf(name, sizeof(name), "Star%d", k);
+			p->stars[s][k] = find(m, name, p->statText[s]);
+		}
+	}
+}
+
+static bool panelValid(const Panel* p)
+{
+	return p->pressToJoin >= 0 && p->group >= 0 && p->ok >= 0 && p->arrow >= 0 && p->portrait >= 0 && p->palette >= 0 &&
+	       p->paletteArrows >= 0 && p->statsBg >= 0 && p->name >= 0 && p->stars[2][2] >= 0;
+}
+
+static void localPanelLeave(FeMenu* m, Panel* p)
+{
+	p->selected = -1;
+	p->state = PANEL_PRESS_TO_JOIN;
+	m->ctl[p->group].visible = false;
+	m->ctl[p->ok].visible = false;
+}
+
+/* Keep the original menu/animations and reveal its authored panels for
+ * independent local Start/A joins. Slot 0 still owns menu entry and launch. */
+static bool localPanelsUpdate(FeMenu* m, Panel* panels, bool enabled, bool* hasParty)
+{
+	bool ready = true, show = false;
+	*hasParty = false;
+	for (unsigned i = 1; i < TMNX_LOCAL_SEATS; i++) {
+		Panel* p = &panels[i];
+		const TmnxPadSample pad = tmnxPadRead(i);
+		show |= pad.attached;
+		if (!pad.attached) {
+			if (enabled) localPanelLeave(m, p);
+			m->ctl[p->pressToJoin].visible = false;
+			continue;
+		}
+		m->ctl[p->pressToJoin].visible = p->state == PANEL_PRESS_TO_JOIN;
+		if (enabled) {
+			if (p->state == PANEL_PRESS_TO_JOIN) {
+				if (pad.down & (KEY_START | KEY_A)) panelChangeState(m, p, PANEL_SELECT_CHARACTER);
+			} else if (p->state == PANEL_SELECT_CHARACTER && (pad.down & KEY_B)) {
+				localPanelLeave(m, p);
+			} else {
+				panelTick(m, p, pad.down, true);
+			}
+		}
+		if (p->state != PANEL_PRESS_TO_JOIN) {
+			*hasParty = true;
+			ready &= p->state == PANEL_READY;
+		}
+	}
+	m->localPanels = show ? TMNX_LOCAL_SEATS : 0;
+	m->shiftRoot = show ? -1 : m->localRoot[0];
+	m->shiftX = show ? 72.0f : 178.0f; // center the first four slots, or the first slot alone
+	m->shiftY = show ? 14.0f : 27.0f; // shared 4P plate layout keeps both rows' labels in the 240-line crop
+	for (unsigned i = 1; i < TMNX_LOCAL_SEATS; i++)
+		m->ctl[m->localRoot[i]].visible = show;
+	return ready;
+}
+
+// 1: started (out filled), 0: cancelled (back to the title), -1: the app is closing
+static int runCharacterSelect(C3D_RenderTarget* top, FrontendChoice* out)
+{
+	FeMenu* m = menuOpen("CharacterSelect", NULL);
+	gMenus[0] = m;
+	if (!m)
+		return aptMainLoop() ? 0 : -1;
+	Panel panels[MAX_PANELS];
+	for (int i = 0; i < MAX_PANELS; i++)
+		panelFind(m, &panels[i], i);
+	Panel* p = &panels[0];
+	if (!panelValid(p)) {
+		gMenus[0] = NULL;
+		menuClose(m);
+		return 0;
+	}
+	int introGroup = find(m, "Intro", -1), panelAnim = find(m, "PanelAnim", -1), selectHero = find(m, "SelectHero", -1);
+	int bg = find(m, "CharacterSelectBackground", -1), findPlayers = find(m, "ButtonFindPlayers", -1);
+	int newHero = find(m, "NewHeroPopup", -1), waiting = find(m, "WaitingForPlayers", -1);
+	(void)introGroup;
+	FeCtl* c = m->ctl;
+	// CharacterSelect.Init and Reset
+	audioPlayMusic("MISC_Character_Select_Loop", "MISC_Character_Select_Intro", true, false, 1);
+	if (newHero >= 0)
+		c[newHero].visible = false;
+	if (waiting >= 0)
+		c[waiting].visible = false;
+	if (findPlayers >= 0)
+		c[findPlayers].visible = false; // (Find Players: online only)
+	c[panelAnim].visible = false;
+	c[selectHero].visible = false;
+	c[bg].visible = false;
+	ctlPlay(&c[bg], "Playerpanelsempty"); // (SetMaxPlayerAllowed(6))
+	for (int i = 0; i < MAX_PANELS; i++) {
+		Panel* q = &panels[i];
+		if (!panelValid(q))
+			continue;
+		c[q->ok].visible = false;
+		c[q->group].visible = false;
+		c[q->lock].visible = false;
+		c[q->pressToJoin].visible = false; // (no one else can join on the 3DS: no "press start to join")
+		if (q->onlineName >= 0)
+			c[q->onlineName].visible = false;
+		q->state = PANEL_PRESS_TO_JOIN;
+		q->selected = -1;
+		q->current = 0;
+		q->currentPalette = 1;
+		if (q->pressToJoin >= 0)
+			setDialogText(m, q->pressToJoin, str("mnuPressToJoin"));
+	}
+	// (the 3DS has one player: only panel 0, moved to the middle of the screen, the other panels gone)
+	m->shiftRoot = find(m, "Panel0", -1);
+	m->shiftOk = p->ok;
+	m->clipA = bg;
+	m->clipB = panelAnim;
+	m->shiftX = 240.0f - 62.0f; // (the game's screen middle less the first panel's)
+	m->shiftY = 135.0f - (12.0f + 204.0f) / 2.0f; // (and its height's: its name at 12 down to its frame's bottom at 204)
+	for (int i = 1; i < MAX_PANELS; i++) {
+		char name[16];
+		snprintf(name, sizeof(name), "Panel%d", i);
+		int k = find(m, name, -1);
+		if (k >= 0)
+			c[k].visible = false;
+		if (panels[i].ok >= 0)
+			c[panels[i].ok].visible = false;
+	}
+	bool local = !gSelectSurvival;
+	for (unsigned i = 0; i < TMNX_LOCAL_SEATS; i++) {
+		char panel[16];
+		snprintf(panel, sizeof(panel), "Panel%u", i);
+		m->localRoot[i] = find(m, panel, -1);
+		m->localOk[i] = panels[i].ok;
+		local &= m->localRoot[i] >= 0 && panelValid(&panels[i]);
+	}
+	if (local) {
+		tmnxPadLobbyOpen();
+		gLocalSelectPanels = panels;
+		/* Keep an existing Story roster when the lead changes heroes. */
+		for (unsigned i = 1; i < out->localParty.count && i < TMNX_LOCAL_SEATS; i++) {
+			const TmnxLocalMember* member = &out->localParty.member[i];
+			if (!member->seat || member->seat >= TMNX_LOCAL_SEATS) continue;
+			if (!tmnxPadRead(member->seat).attached) continue;
+			Panel* q = &panels[member->seat];
+			for (int k = 0; k < gCharCount; k++)
+				if (!strcmp(gChars[k].animProject, member->animProject) && heroLock(&gChars[k]) != HERO_LOCKED) {
+					panelChangeState(m, q, PANEL_SELECT_CHARACTER);
+					panelSetCurrent(m, q, k);
+					q->selected = k;
+					q->currentPalette = member->palette;
+					panelUpdatePalette(m, q);
+					panelChangeState(m, q, PANEL_READY);
+					break;
+				}
+		}
+	}
+	// (the player who pressed at the title: panel 0's, picking a character from its first one)
+	p->current = 0;
+	panelChangeState(m, p, PANEL_SELECT_CHARACTER);
+	if (selectHero >= 0)
+		snprintf(c[selectHero].text, sizeof(c[0].text), "%s", str("mnuSelectCharacter"));
+
+	int intro = INTRO_NOT_STARTED, heroStep = 0, result = -1;
+	float timer = 0;
+	int leaveResult = 0;
+	bool toDimensionSkip = false;
+	ctxStartFromGame(top); // (from the world map: its switch's last update still to finish)
+	menuBottomPicture(m, "Background", false); // (its backdrop alone: not the intro's panels or title in it)
+	while (aptMainLoop()) {
+		hidScanInput();
+		testScreen("charselect");
+		bool ticked = ctxTick();
+		u32 down = ticked && !gCtx.switching ? hidKeysDown() : 0;
+		// (StateFadeToSection, faded out: the dimension skip's parts shown, RequestFadeIn(0.5): runDimensionSkip's from
+		// here, this update's rest too)
+		if (ticked && toDimensionSkip && gContextFade.state == FADER_FADED_OUT) {
+			contextFadeIn(0.5f);
+			result = 2;
+			break;
+		}
+		// CharacterSelect.UpdateIntro (StateIntro)
+		switch (ticked ? intro : -1) {
+		case INTRO_NOT_STARTED:
+			intro++;
+			timer = 0.06f;
+			break;
+		case INTRO_FLASH_WHITE:
+			timer -= FRAME_TIME;
+			if (timer < 0) {
+				intro++;
+				heroStep = 0;
+				applySelectHeroColor(&c[selectHero], 0);
+				c[selectHero].visible = true;
+				timer = 0.06f;
+				playSound("VO\\Leo\\CharacterSelect");
+			}
+			break;
+		case INTRO_SELECT_HERO:
+			timer -= FRAME_TIME;
+			if (timer < 0) {
+				heroStep++;
+				if (heroStep >= 3) {
+					intro++;
+					heroStep = 0;
+					timer = 1.5f;
+				} else {
+					applySelectHeroColor(&c[selectHero], heroStep);
+					timer = 0.06f;
+				}
+			}
+			break;
+		case INTRO_FADE_OUT_SELECT_HERO:
+			timer -= FRAME_TIME;
+			if (timer < 0) {
+				heroStep++;
+				if (heroStep >= 5) {
+					c[selectHero].visible = false;
+					c[panelAnim].visible = true;
+					ctlPlay(&c[panelAnim], "Panelsappear");
+					animatorReplay(&c[panelAnim].anim);
+					intro++;
+					heroStep = 0;
+				} else {
+					c[selectHero].alpha = 1.0f - (float)(heroStep + 1) / 5.0f;
+				}
+				timer = 0.06f;
+			}
+			break;
+		case INTRO_ANIMATE_PANELS:
+			if (c[panelAnim].anim.finished) {
+				c[panelAnim].visible = false;
+				intro++;
+				c[bg].visible = true;
+			}
+			break;
+		}
+		// (MenuBase.Tick: the state's tick (the intro, above), the menu's, then its accept and cancel (CharacterSelect.Accept /
+		// Cancel); then CharacterSelect's panels)
+		if (ticked)
+			menuTick(m, FRAME_TIME);
+		bool inputEnabled = ticked && intro == INTRO_DONE && !gCtx.switching && !toDimensionSkip;
+		bool hasParty = false;
+		const bool ready = !local || localPanelsUpdate(m, panels, inputEnabled, &hasParty);
+		if (inputEnabled && (down & (KEY_A | (hasParty ? KEY_START : 0))) && p->state == PANEL_READY && ready) {
+			if (gSelectSurvival && survDimensionSkipOpen(charAt(p->selected))) {
+				// (the hero's crystals open the dimension skip: Show (the Turtle Lair's music, at once), then
+				// StateFadeToSection: RequestFadeOut(0.5), the music left on, the panels' input off)
+				audioPlayMusic("MISC_Turtle_Lair_Loop", "MISC_Turtle_Lair_Intro", true, true, 1);
+				// (StateVisible's constructor: SkipToLevel 1, UpdateLevel: from none, MenuSounds.Select)
+				playSound("Menus\\MainMenu_Move");
+				leaveResult = 2;
+				toDimensionSkip = true;
+				contextFadeOut(0.5f, kCtxBlack);
+			} else { // (LaunchGame)
+				leaveResult = 1;
+				ctxSwitch(1, true);
+			}
+		} else if (inputEnabled && (down & KEY_B) && p->state == PANEL_SELECT_CHARACTER) { // (back to the main menu)
+			leaveResult = 0;
+			ctxSwitch(1, true);
+		} else if (ticked) {
+			panelTick(m, p, down, inputEnabled);
+		}
+		ctxAudioTick();
+		float ox = (float)(SCREEN_W - HUD_W) / 2, oy = (float)(SCREEN_H - HUD_H) / 2;
+		frameBegin(top);
+		menuDraw(m, ox, oy);
+		if (intro == INTRO_DONE) // (ButtonDisplay.ActiveButtons: Accept and Cancel from the panels' arrival on)
+			drawButtonPrompts(true);
+		if (intro == INTRO_FLASH_WHITE) // (CharacterSelect.Render: the white flash)
+			C2D_DrawRectSolid(0, 0, DEPTH, SCREEN_W, SCREEN_H, C2D_Color32(255, 255, 255, 255));
+		frameEndCtx();
+		if (gCtx.switched) {
+			result = leaveResult;
+			break;
+		}
+	}
+	ctxEnd();
+	bottomPictureDone();
+	if (result == 1 || result == 2) {
+		const FeChar* ch = charAt(p->selected);
+		snprintf(out->animProject, sizeof(out->animProject), "%s", ch->animProject);
+		out->palette = p->currentPalette;
+		out->localParty = (TmnxLocalParty){0};
+		if (local && tmnxPartyAppend(&out->localParty, 0, ch->animProject, p->currentPalette))
+			for (unsigned i = 1; i < TMNX_LOCAL_SEATS; i++)
+				if (panels[i].state == PANEL_READY)
+					tmnxPartyAppend(&out->localParty, i, charAt(panels[i].selected)->animProject, panels[i].currentPalette);
+	}
+	gLocalSelectPanels = NULL;
+	gMenus[0] = NULL;
+	menuClose(m);
+	freeUnusedSets();
+	return result;
+}
+
+// ---- Preloading ----
+
+// The story intro, loaded with the menus when there's room for it (frontendTakeIntro hands it over)
+static Ending* gIntro;
+#define INTRO_NAME        "StoryIntro"
+#define INTRO_SONG        "CS_Intro" // (its music action's)
+#define INTRO_BANK        "Story"    // (its sounds' bank: game.c's STORY_BANK)
+#define INTRO_MIN_FREE_MB 64 // (its pictures take about 46 MB of graphics memory: that and room to spare)
+
+// The app to close during the menus' load (preloadAll): the rest of it given up
+static bool gPreloadClosing;
+
+// The system's events answered between the menus' loads, as each frame's aptMainLoop does: the HOME button, the power
+// button, the lid closed (the load at the app's start takes seconds on an Old 3DS, the console waiting on an answer
+// all that time); false once the app's to close
+static bool preloadAnswer(void)
+{
+	if (!gPreloadClosing && !aptMainLoop())
+		gPreloadClosing = true;
+	return !gPreloadClosing;
+}
+
+// A set and all its sheets now, kept until the menus are done
+static void preloadSet(const char* path, int row)
+{
+	if (!preloadAnswer())
+		return;
+	int s = loadSet(path, row);
+	if (s < 0)
+		return;
+	animLoadAllSheets(&gSets[s].view);
+	gSets[s].pinned = true;
+}
+
+// Everything the menus show, loaded behind the black before the title (so nothing loads while they're on screen):
+// the title's, the main menu's and the character select's sets with all their sheets, each character's portrait in
+// each palette row it can be picked in, the lists' cursor and stripes, the prompts' icons, the fonts; then the story
+// intro's pictures, with room enough for them; then the crystal collection's (crystalsPreload). Given up once the app's
+// to close (gPreloadClosing).
+static void preloadMenus(void)
+{
+	static const char* const kMenus[][2] = {
+		{ "MainMenu", "TitleScreen,Background,Header,MainMenuGroup,DifficultyGroup,OptionsGroup,StartGameGroup,ResetGameGroup,Portrait,VersionNumber" }, // (runTitle's and runMainMenu's)
+		{ "CharacterSelect", NULL },
+	};
+	for (unsigned k = 0; k < sizeof(kMenus) / sizeof(kMenus[0]); k++) {
+		if (!preloadAnswer())
+			return;
+		FeMenu* m = menuOpen(kMenus[k][0], kMenus[k][1]);
+		if (!m)
+			continue;
+		for (int i = 0; i < m->count; i++)
+			if (m->ctl[i].set >= 0) {
+				animLoadAllSheets(&gSets[m->ctl[i].set].view);
+				gSets[m->ctl[i].set].pinned = true;
+			}
+		menuClose(m);
+	}
+	for (int i = 0; i < gCharCount; i++) {
+		if (!preloadAnswer())
+			return;
+		char path[96];
+		snprintf(path, sizeof(path), "anim/Menu/CharacterSelect/%s/%s.anm", gChars[i].internalName, gChars[i].internalName);
+		int s = loadSet(path, 1);
+		int rows = s >= 0 ? gSets[s].data.hdr->paletteRows : 0;
+		preloadSet(path, 1);
+		for (int row = 2; row < rows; row++)
+			if (validPalette(&gChars[i], row))
+				preloadSet(path, row);
+	}
+	preloadSet("anim/Menu/Common/Cursor/Cursor.anm", 1);
+	preloadSet("anim/Menu/Common/Stripes/Stripes.anm", 1);
+	preloadSet("anim/Menu/Common/Icons/Icons.anm", 1);
+	static const char* const kFonts[] = { "BigAppleEmboss", "BigAppleOutline", "HamatoYoshiOutline", "NutshellNewsEmboss",
+	                                      "NutshellNewsOutline", "AverageJoe" };
+	for (unsigned k = 0; k < sizeof(kFonts) / sizeof(kFonts[0]); k++) {
+		if (!preloadAnswer())
+			return;
+		font(kFonts[k]);
+	}
+	// The menus' music (the main menu's, with its intro, and the character select's) and the story intro's sounds and
+	// music (cutscene/StoryIntro.txt's song): all in memory, played from there
+	static const char* const kSongs[] = { "MISC_Menu_Loop", "MISC_Character_Select_Loop", INTRO_SONG };
+	for (unsigned k = 0; k < sizeof(kSongs) / sizeof(kSongs[0]); k++) {
+		if (!preloadAnswer())
+			return;
+		audioPreloadMusic(kSongs[k]);
+	}
+	if (!preloadAnswer())
+		return;
+	audioLoadBank(INTRO_BANK);
+	if (!preloadAnswer())
+		return;
+#ifdef SURVIVAL_TEST
+	u32 freeAtIntro = linearSpaceFree();
+#endif
+	if (!gIntro && linearSpaceFree() >= (u32)INTRO_MIN_FREE_MB * 1024 * 1024) {
+		gIntro = endingCreate(INTRO_NAME);
+		endingPreload(gIntro);
+	}
+#ifdef SURVIVAL_TEST
+	playlogNote("story intro %s: %.1f MB graphics memory free at its check (%d needed)",
+	            gIntro ? "preloaded" : "not preloaded", freeAtIntro / 1048576.0f, INTRO_MIN_FREE_MB);
+	u32 freeBefore = linearSpaceFree();
+	size_t heapBefore = mallinfo().uordblks;
+#endif
+	// The crystal collection's (with survival in the data), after the intro's check: what's left after it
+	if (!preloadAnswer())
+		return;
+	crystalsPreload();
+#ifdef SURVIVAL_TEST
+	int used = 0;
+	for (int s = 0; s < MAX_SETS; s++)
+		used += gSets[s].path[0] != 0;
+	struct mallinfo mi = mallinfo();
+	playlogNote("menus preloaded: %d/%d sets, %.1f MB graphics memory free, heap %.2f MB in use (%s); the crystal "
+	            "collection's %.2f MB graphics memory, %.2f MB heap",
+	            used, MAX_SETS, linearSpaceFree() / 1048576.0f, mi.uordblks / 1048576.0f,
+	            dataIsNew3DS() ? "New 3DS" : "Old 3DS", (freeBefore - linearSpaceFree()) / 1048576.0f,
+	            ((double)mi.uordblks - (double)heapBefore) / 1048576.0);
+	playlogFlush();
+#endif
+}
+
+// The menus' load (preloadMenus) behind the black, its textures decoded as the next ones are read; false: the app's to
+// close (the load given up)
+static bool preloadAll(C3D_RenderTarget* top)
+{
+	if (!gScreenBlack) { // (the app's start; back from a viewer)
+		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+		C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+		C3D_FrameEnd(0);
+	}
+	dataDecodeBegin();
+	preloadMenus();
+	dataDecodeEnd();
+	return !gPreloadClosing;
+}
+
+int frontendSelectHero(C3D_RenderTarget* top, FrontendChoice* out)
+{
+	consoleClear();
+	if (!loadFrontendData()) {
+		freeFrontendData();
+		return aptMainLoop() ? 0 : -1;
+	}
+	audioInit();
+	audioLoadBank("Menu");
+	gPlaySoundHook = audioPlayName; // (AnimatedObject2d.ProcessAnimationMessages: the menus' animations' sounds too)
+	loadGlyph(&gButtonA, "ButtonA");
+	loadGlyph(&gButtonB, "ButtonB");
+	gSelectStory = true;
+	int r = runCharacterSelect(top, out);
+	audioStopMusic(0);
+	freeGlyph(&gButtonA);
+	freeGlyph(&gButtonB);
+	freeAllSets();
+	freeFrontendData();
+	audioExit();
+	return r < 0 ? -1 : r == 1 ? 1 : 0;
+}
+
+Ending* frontendTakeIntro(void)
+{
+	Ending* e = gIntro;
+	gIntro = NULL;
+	return e;
+}
+
+bool frontendRun(C3D_RenderTarget* top, FrontendChoice* out)
+{
+	consoleClear(); // (the bottom screen: a loading line while the menus load, as a stage's, then empty)
+	printf("Loading...\n");
+	out->exitGame = false;
+	playlogSetContext("menu");
+	playlogNewStage();
+	if (!loadFrontendData()) {
+		freeFrontendData();
+		return aptMainLoop();
+	}
+	srand((unsigned)svcGetSystemTick()); // (the portraits' delays)
+	audioInit();
+	audioLoadBank("Menu");
+	gPlaySoundHook = audioPlayName; // (AnimatedObject2d.ProcessAnimationMessages: the menus' animations' sounds too)
+	loadGlyph(&gButtonA, "ButtonA");
+	loadGlyph(&gButtonB, "ButtonB");
+	bool alive = preloadAll(top); // (false: the app's to close, nothing more done but the cleanup)
+	// (the app's start: the logos and the opening video before the title, their graphics in with the menus', the video
+	// read in behind the logos as far as there's room)
+	static bool booted;
+	bool boot = !booted;
+	booted = true;
+	if (alive) {
+		logosLoad();
+		if (boot)
+			videoPreload();
+	}
+	consoleClear();
+	bool ok = false;
+	bool resume = out->characterSelect; // (back from the How To Play: its character select, the mode as picked)
+	bool toMenu = out->mainMenu;        // (back from the main menu's How To Play: MainMenuSaveState's main menu)
+	out->characterSelect = out->mainMenu = out->howToPlay = out->howToPlayToMenu = false;
+	if (!resume) {
+		out->localParty = (TmnxLocalParty){0};
+		if (!toMenu)
+			out->difficulty = 1;
+		out->story = out->storyNew = out->survival = false;
+	}
+	mainMenuReset();
+	bool titleFromMenu = false; // (the main menu's back to it: StateFadeToSection's fade in, the same context)
+	for (bool title = !resume && !toMenu; alive;) {
+		if (boot) {
+			boot = false;
+			if (!logosRun(top) || !videoPlayIntro(top))
+				break;
+		}
+		if (title) {
+			int t = runTitle(top, titleFromMenu);
+			titleFromMenu = false;
+			if (t == TITLE_IDLE) { // (the logo screen, then the opening video, then the title again)
+				videoPreload();
+				if (!logosRun(top) || !videoPlayIntro(top))
+					break;
+				continue;
+			}
+			if (t != TITLE_PRESSED)
+				break;
+			out->difficulty = 1; // (Arcade, Start Game: Normal selected)
+		}
+		int r = resume ? (out->survival ? 5 : out->story ? 3 : 1)
+		               : runMainMenu(top, &out->difficulty, title || toMenu ? MAIN_MENU_MAIN : out->story ? MAIN_MENU_START_GAME : MAIN_MENU_DIFFICULTY, title);
+		toMenu = false;
+		if (r < 0)
+			break;
+		if (r == 2) { // (Exit: the app closes)
+			out->exitGame = true;
+			break;
+		}
+		if (r == 4) { // (the main menu's How To Play: story mode's, then the main menu again)
+			out->story = true;
+			out->howToPlay = out->howToPlayToMenu = ok = true;
+			break;
+		}
+		title = r == 0;
+		if (title) {
+			titleFromMenu = true;
+			continue;
+		}
+		if (r == 5 || (resume && out->survival)) { // (survival's Start Game: its character select, then maybe the
+			                                       // dimension skip)
+			out->survival = true;
+			out->story = out->storyNew = false;
+			out->skipToLevel = 0;
+			resume = false;
+			gSelectStory = false;
+			gSelectSurvival = true;
+			r = runCharacterSelect(top, out);
+			gSelectSurvival = false;
+			if (r < 0)
+				break;
+			if (r == 1 || r == 2) {
+				// (CharacterSelect.Accept: the dimension skip, the hero's crystals at its power level's: shown in the
+				// character select's context, fading to it already)
+				if (r == 2) {
+					int highest = saveGet()->highestSurvivalLevel;
+					int level = 1;
+					if (runDimensionSkip(top, highest > 1 ? highest : 1, &level) < 0)
+						break;
+					out->skipToLevel = level;
+				}
+				ok = true;
+				break;
+			}
+			toMenu = true; // (cancelled: the main menu)
+			out->survival = false;
+			continue;
+		}
+		out->survival = false;
+		out->story = r == 3; // (story mode's: a new story, or Continue)
+		out->storyNew = out->story && gMainMenuStoryNew;
+		// (MainMenu's difficulty accepted for a new game: the How To Play's context instead of the character select's if
+		// the save hasn't had this mode's shown, its flag set then)
+		if (!resume && (!out->story || out->storyNew)) {
+			SaveGame* save = saveGet();
+			bool seen = out->story ? save->hasSeenHowToPlayStory != 0 : save->hasSeenHowToPlayArcade != 0;
+			if (!seen) {
+				if (out->story)
+					save->hasSeenHowToPlayStory = 1;
+				else
+					save->hasSeenHowToPlayArcade = 1;
+				saveWrite();
+				out->howToPlay = ok = true;
+				break;
+			}
+		}
+		resume = false;
+		// (the character select's cancel: back to the main menu's context, its difficulty list)
+		gSelectStory = out->story;
+		r = runCharacterSelect(top, out);
+		if (r < 0)
+			break;
+		if (r == 1) {
+			ok = true;
+			break;
+		}
+	}
+	audioStopMusic(0);
+	if (!ok || out->howToPlay) { // (no game to play it in, or not yet: its intro, banks and songs with it)
+		audioExit();
+		endingDestroy(gIntro);
+		gIntro = NULL;
+	} // (else the audio goes on into the game, the story intro's bank and song in it: audioInit keeps them)
+	videoCancel(); // (a preload left unplayed: the app closing)
+	logosFree();
+	freeGlyph(&gButtonA);
+	freeGlyph(&gButtonB);
+	crystalsFreePreload();
+	menuKeptFree();
+	freeAllSets();
+	freeFrontendData();
+	gScreenBlack = false; // (the game's frames from here: black again only at a switch's end)
+	return ok;
+}
+
+// ---- The game over (GameOverMenu, arcade: Continue, else Game Over) ----
+
+enum { GAME_OVER_CONTINUE, GAME_OVER_GAME_OVER };
+
+static struct {
+	int      selection;
+	int      cursorSet, stripesSet;
+	uint32_t cursorFrame, stripesFrame;
+} gContinueList;
+
+// The list's cursor or stripes, `name` in its set
+static int loadListAnimNamed(const char* path, const char* name, uint32_t* frame)
+{
+	int s = loadSet(path, 1);
+	int a = s >= 0 ? animFind(&gSets[s].data, name) : -1;
+	if (a < 0)
+		return -1;
+	*frame = gSets[s].data.anims[a].firstFrame;
+	animLoadAnimSheets(&gSets[s].view, a);
+	return s;
+}
+
+// SelectionMenuControl.Render (ContinueMenuSelection: centered, items Offset (0, 24) apart, the "Center" cursor and
+// stripes (0, -6) from them, the cursor drawn first in its CursorColor, white), its items TextSelectionItems (upper
+// case, outlined black: BigAppleEmboss in TextSelected when selected, else BigAppleOutline in TextDeselected)
+static const char* const kContinueIds[2] = { "mnuContinueContinue", "mnuContinueAbandon" }; // (ContinueMenuItems)
+
+static void drawContinueList(FeMenu* m, int i, float x, float y)
+{
+	(void)m;
+	(void)i;
+	if (gContinueList.cursorSet >= 0)
+		animDrawFrame(&gSets[gContinueList.cursorSet].view, 0, gContinueList.cursorFrame, floorf(x),
+		              floorf(y - 6 + 24.0f * (float)gContinueList.selection), DEPTH, false);
+	for (int k = 0; k < 2; k++) {
+		float iy = y + 24.0f * (float)k;
+		bool selected = k == gContinueList.selection;
+		if (!selected && gContinueList.stripesSet >= 0)
+			animDrawFrame(&gSets[gContinueList.stripesSet].view, 0, gContinueList.stripesFrame, floorf(x), floorf(iy - 6),
+			              DEPTH, false);
+		const GameFont* f = font(selected ? "BigAppleEmboss" : "BigAppleOutline");
+		if (!f)
+			continue;
+		char buf[64];
+		snprintf(buf, sizeof(buf), "%s", str(kContinueIds[k]));
+		upper(buf);
+		menuDrawTextAligned(f, buf, x, iy, 1, 1, selected ? MENU_TEXT_SELECTED : MENU_TEXT_DESELECTED,
+		                    C2D_Color32(0, 0, 0, 255));
+	}
+}
+
+int frontendGameOver(C3D_RenderTarget* top, int* continuesLeft)
+{
+	if (!loadFrontendData()) {
+		freeFrontendData();
+		return aptMainLoop() ? 0 : -1;
+	}
+	srand((unsigned)svcGetSystemTick()); // (the game over line's pick)
+	audioLoadBank("Menu");
+	gPlaySoundHook = audioPlayName; // (AnimatedObject2d.ProcessAnimationMessages: the menus' animations' sounds too)
+	loadGlyph(&gButtonA, "ButtonA");
+	loadGlyph(&gButtonB, "ButtonB");
+	int result = -1;
+	FeMenu* m = menuOpen("GameOver", NULL);
+	gMenus[0] = m;
+	if (m) {
+		FeCtl* c = m->ctl;
+		float ox = (float)(SCREEN_W - HUD_W) / 2, oy = (float)(SCREEN_H - HUD_H) / 2;
+		m->drawSelection = drawContinueList;
+		gContinueList.selection = 0;
+		gContinueList.cursorSet = loadListAnimNamed("anim/Menu/Common/Cursor/Cursor.anm", "Center",
+		                                            &gContinueList.cursorFrame);
+		gContinueList.stripesSet = loadListAnimNamed("anim/Menu/Common/Stripes/Stripes.anm", "Center",
+		                                             &gContinueList.stripesFrame);
+		// (the corner pieces at the 3DS screen's corners, as the button prompts are)
+		int header = find(m, "Header", -1), footer = find(m, "Footer", -1);
+		if (header >= 0) {
+			c[header].dx = -ox;
+			c[header].dy = -oy;
+		}
+		if (footer >= 0) {
+			c[footer].dx = ox;
+			c[footer].dy = oy;
+		}
+		int continueGroup = find(m, "ContinueGroup", -1), gameOverGroup = find(m, "GameOverGroup", -1);
+		int remaining = find(m, "RemainingContinues", -1), gameOverList = find(m, "GameOverMenuSelection", -1);
+		int title = find(m, "MenuTitle", -1), continueTitle = find(m, "ContinueTitle", -1);
+		if (title >= 0)
+			snprintf(c[title].text, sizeof(c[0].text), "%s", str("mnuGameOver"));
+		if (continueTitle >= 0)
+			snprintf(c[continueTitle].text, sizeof(c[0].text), "%s", str("mnuContinueTitle"));
+		// (on the 3DS the text is centered on its screen's height: the titles' tops to the continues line's bottom,
+		// game y 7 to 223, are 15 + 8 px above the screen's top once centered on the game screen, so all of it 20 px
+		// lower: 12 px clear above and below)
+		const float textShiftY = 20;
+		int continueList = find(m, "ContinueMenuSelection", -1);
+		int shifted[4] = { title, continueTitle, remaining, continueList };
+		for (int k = 0; k < 4; k++)
+			if (shifted[k] >= 0)
+				c[shifted[k]].dy = textShiftY;
+		// Init: both groups hidden (and the score windows: no leaderboards here); Reset: arcade, the menu's list
+		// hidden, Continue with continues left, else Submitting (here straight to Game Over: no leaderboards)
+		for (int i = 0; i < m->count; i++)
+			if (!strcmp(m->menu.controls[i].type, "NinePatchControl"))
+				c[i].visible = false;
+		if (gameOverList >= 0)
+			c[gameOverList].visible = false;
+		int state = *continuesLeft > 0 ? GAME_OVER_CONTINUE : GAME_OVER_GAME_OVER;
+		if (continueGroup >= 0)
+			c[continueGroup].visible = state == GAME_OVER_CONTINUE;
+		if (gameOverGroup >= 0)
+			c[gameOverGroup].visible = state == GAME_OVER_GAME_OVER;
+		bool playedContinueTrack = false, playedGameOver = false;
+		float delayGameOverSound = state == GAME_OVER_GAME_OVER ? 0.5f : 0;
+		int leaveResult = 0;
+		ctxStartFromGame(top);
+		menuBottomPicture(m, "MainMenuBackground", false); // (the bottom screen: its background, grey)
+		while (aptMainLoop()) {
+			hidScanInput();
+			testScreen("gameover");
+			bool ticked = ctxTick();
+			u32 down = ticked && !gCtx.switching ? hidKeysDown() : 0;
+			if (ticked) {
+				// MenuBase.Tick: the state's tick (StateContinue's: its music once), the menu's (its selection moved:
+				// MoveUp / MoveDown, wrapping, no sound), then Accept (input from the context's fade in on)
+				if (state == GAME_OVER_CONTINUE && !playedContinueTrack) {
+					audioPlayMusic("MISC_Continue", "", false, false, 1);
+					playedContinueTrack = true;
+				}
+				menuTick(m, FRAME_TIME);
+				if (state == GAME_OVER_CONTINUE) {
+					if (down & (KEY_UP | KEY_DOWN))
+						gContinueList.selection = (gContinueList.selection + 1) % 2;
+					else if (down & KEY_A) {
+						if (gContinueList.selection == 0) { // (a continue less, the stage again: SwitchToStage)
+							(*continuesLeft)--;
+							leaveResult = 1;
+							ctxSwitch(1, true);
+						} else { // (Submitting, here at once Game Over)
+							state = GAME_OVER_GAME_OVER;
+							delayGameOverSound = 0.5f;
+							if (continueGroup >= 0)
+								c[continueGroup].visible = false;
+							if (gameOverGroup >= 0)
+								c[gameOverGroup].visible = true;
+						}
+					}
+				} else if (down & KEY_A) { // (ExitToArcadeResults: SwitchToContext(the leaderboard, 1 s), here the title)
+					leaveResult = 0;
+					ctxSwitch(1, true);
+				}
+				// GameOverMenu.Tick, after its base's: half a second into Game Over, its music and a random hero's line
+				if (delayGameOverSound > 0 && !playedGameOver) {
+					delayGameOverSound -= FRAME_TIME;
+					if (delayGameOverSound <= 0) {
+						playedGameOver = true;
+						audioPlayMusic("MISC_Game_Over", "", false, false, 1);
+						static const char* const kLines[] = { "VO\\Leo\\GameOver", "VO\\Michelangelo\\GameOver",
+						                                       "VO\\Raphael\\GameOver", "VO\\Donatello\\GameOver" };
+						playSound(kLines[rand() % 4]);
+					}
+				}
+			}
+			ctxAudioTick();
+			frameBegin(top);
+			menuDraw(m, ox, oy);
+			if (remaining >= 0 && shown(m, remaining)) { // (FloatTextControl: its format with the value, upper case)
+				const MenuControlData* d = &m->menu.controls[remaining];
+				const GameFont* f = font(d->font);
+				char buf[96], count[16];
+				snprintf(count, sizeof(count), "%d", *continuesLeft);
+				const char* fmt = str("mnuContinueRemainingContinues");
+				const char* at = strstr(fmt, "{0}");
+				if (at)
+					snprintf(buf, sizeof(buf), "%.*s%s%s", (int)(at - fmt), fmt, count, at + 3);
+				else
+					snprintf(buf, sizeof(buf), "%s", fmt);
+				upper(buf);
+				if (f)
+					menuDrawTextAligned(f, buf, ox + d->x, oy + d->y + c[remaining].dy, 1, 1, c[remaining].textColor,
+					                    c[remaining].outlineColor);
+			}
+			drawButtonPrompts(false); // (ActiveButtons: Accept)
+			frameEndCtx();
+			if (gCtx.switched) {
+				result = leaveResult;
+				break;
+			}
+		}
+		ctxEnd();
+		bottomPictureDone();
+	}
+	gMenus[0] = NULL;
+	menuClose(m);
+	freeGlyph(&gButtonA);
+	freeGlyph(&gButtonB);
+	freeAllSets();
+	freeFrontendData();
+	audioFreeBanks();
+	return result;
+}
+
+// ---- The game over in story mode (GameOverMenu.Reset outside arcade: GameOver with its list) ----
+
+static const char* const kStoryGameOverIds[4] = { "mnuGameOverRetry", "mnuGameOverGoToMap", "mnuGameOverSelectHero",
+                                                  "mnuGameOverQuitToMenu" }; // (GameOverMenuItems)
+static struct {
+	int      list, selection;
+	int      cursorSet, stripesSet;
+	uint32_t cursorFrame, stripesFrame;
+} gStoryGameOver;
+
+// GameOverMenuSelection: its items Offset (0, 28) apart, the "Right" cursor CursorOffset (200, -6) from the selected
+// one (GetMenuSelectionColor) and the "Right" stripes (200, -7) from the others; TextSelectionItems (upper case,
+// BigAppleEmboss in TextSelected when selected, else BigAppleOutline in TextDeselected, outlined black)
+static void drawStoryGameOverList(FeMenu* m, int i, float x, float y)
+{
+	(void)m;
+	if (i != gStoryGameOver.list)
+		return;
+	if (gStoryGameOver.cursorSet >= 0)
+		animDrawFrameColored(&gSets[gStoryGameOver.cursorSet].view, 0, gStoryGameOver.cursorFrame, floorf(x + 200),
+		                     floorf(y - 6 + 28.0f * (float)gStoryGameOver.selection), DEPTH, false, -1, MENU_TEXT_SELECTED);
+	for (int k = 0; k < 4; k++) {
+		float iy = y + 28.0f * (float)k;
+		bool selected = k == gStoryGameOver.selection;
+		if (!selected && gStoryGameOver.stripesSet >= 0)
+			animDrawFrame(&gSets[gStoryGameOver.stripesSet].view, 0, gStoryGameOver.stripesFrame, floorf(x + 200),
+			              floorf(iy - 7), DEPTH, false);
+		drawMenuItem(str(kStoryGameOverIds[k]), x, iy, 0, selected);
+	}
+}
+
+int frontendStoryGameOver(C3D_RenderTarget* top)
+{
+	if (!loadFrontendData()) {
+		freeFrontendData();
+		return aptMainLoop() ? 1 : -1;
+	}
+	srand((unsigned)svcGetSystemTick()); // (the game over line's pick)
+	audioLoadBank("Menu");
+	gPlaySoundHook = audioPlayName; // (AnimatedObject2d.ProcessAnimationMessages: the menus' animations' sounds too)
+	loadGlyph(&gButtonA, "ButtonA");
+	loadGlyph(&gButtonB, "ButtonB");
+	int result = -1;
+	FeMenu* m = menuOpen("GameOver", NULL);
+	gMenus[0] = m;
+	if (m) {
+		FeCtl* c = m->ctl;
+		float ox = (float)(SCREEN_W - HUD_W) / 2, oy = (float)(SCREEN_H - HUD_H) / 2;
+		m->drawSelection = drawStoryGameOverList;
+		gStoryGameOver.selection = 0;
+		gStoryGameOver.cursorSet = loadListAnimNamed("anim/Menu/Common/Cursor/Cursor.anm", "Right",
+		                                             &gStoryGameOver.cursorFrame);
+		gStoryGameOver.stripesSet = loadListAnimNamed("anim/Menu/Common/Stripes/Stripes.anm", "Right",
+		                                              &gStoryGameOver.stripesFrame);
+		int header = find(m, "Header", -1), footer = find(m, "Footer", -1);
+		if (header >= 0) {
+			c[header].dx = -ox;
+			c[header].dy = -oy;
+		}
+		if (footer >= 0) {
+			c[footer].dx = ox;
+			c[footer].dy = oy;
+		}
+		int continueGroup = find(m, "ContinueGroup", -1), gameOverGroup = find(m, "GameOverGroup", -1);
+		gStoryGameOver.list = find(m, "GameOverMenuSelection", -1);
+		int title = find(m, "MenuTitle", -1);
+		if (title >= 0)
+			snprintf(c[title].text, sizeof(c[0].text), "%s", str("mnuGameOver"));
+		// (the list's right end, its cursor's, at the 3DS screen's right edge: 40 px left of the game screen's place)
+		if (gStoryGameOver.list >= 0)
+			c[gStoryGameOver.list].dx = ox;
+		for (int i = 0; i < m->count; i++)
+			if (!strcmp(m->menu.controls[i].type, "NinePatchControl"))
+				c[i].visible = false;
+		if (continueGroup >= 0)
+			c[continueGroup].visible = false;
+		if (gameOverGroup >= 0)
+			c[gameOverGroup].visible = true;
+		bool playedGameOver = false;
+		float delayGameOverSound = 0.5f;
+		ctxStartFromGame(top);
+		menuBottomPicture(m, "MainMenuBackground", false); // (the bottom screen: its background, grey)
+		while (aptMainLoop()) {
+			hidScanInput();
+			testScreen("gameover");
+			bool ticked = ctxTick();
+			u32 down = ticked && !gCtx.switching ? hidKeysDown() : 0;
+			if (ticked) {
+				// MenuBase.Tick: the menu's (its selection moved: MoveUp / MoveDown, wrapping), then Accept
+				// (AcceptGameOverSelection: its context, 1 s black); input from the context's fade in on
+				menuTick(m, FRAME_TIME);
+				if (down & KEY_UP) {
+					gStoryGameOver.selection = (gStoryGameOver.selection + 3) % 4;
+				} else if (down & KEY_DOWN) {
+					gStoryGameOver.selection = (gStoryGameOver.selection + 1) % 4;
+				} else if (down & KEY_A) {
+					ctxSwitch(1, true);
+				}
+				// GameOverMenu.Tick, after its base's: half a second into Game Over, its music and a random hero's line
+				if (delayGameOverSound > 0 && !playedGameOver) {
+					delayGameOverSound -= FRAME_TIME;
+					if (delayGameOverSound <= 0) {
+						playedGameOver = true;
+						audioPlayMusic("MISC_Game_Over", "", false, false, 1);
+						static const char* const kLines[] = { "VO\\Leo\\GameOver", "VO\\Michelangelo\\GameOver",
+						                                       "VO\\Raphael\\GameOver", "VO\\Donatello\\GameOver" };
+						playSound(kLines[rand() % 4]);
+					}
+				}
+			}
+			ctxAudioTick();
+			frameBegin(top);
+			menuDraw(m, ox, oy);
+			drawButtonPrompts(false); // (ActiveButtons: Accept)
+			frameEndCtx();
+			if (gCtx.switched) {
+				result = gStoryGameOver.selection;
+				break;
+			}
+		}
+		ctxEnd();
+		bottomPictureDone();
+	}
+	gMenus[0] = NULL;
+	menuClose(m);
+	freeGlyph(&gButtonA);
+	freeGlyph(&gButtonB);
+	freeAllSets();
+	freeFrontendData();
+	audioFreeBanks();
+	return result;
+}
+
+// ---- A hero unlocked (CharacterUnlockMenu: Menu/Project/CharacterUnlocked, Casey's) ----
+
+int frontendCharacterUnlock(C3D_RenderTarget* top)
+{
+	if (!loadFrontendData()) {
+		freeFrontendData();
+		return aptMainLoop() ? 0 : -1;
+	}
+	int result = 0;
+	if (!checkNewUnlocks()) {
+		freeFrontendData();
+		return result;
+	}
+	audioLoadBank("Menu");
+	gPlaySoundHook = audioPlayName; // (AnimatedObject2d.ProcessAnimationMessages: the menus' animations' sounds too)
+	loadGlyph(&gButtonA, "ButtonA");
+	FeMenu* m = menuOpen("CharacterUnlocked", NULL);
+	gMenus[0] = m;
+	if (m) {
+		float ox = (float)(SCREEN_W - HUD_W) / 2, oy = (float)(SCREEN_H - HUD_H) / 2;
+		// Reset: the heroes just unlocked unlocked (saved as it's left), its line
+		for (int i = 0; i < gCharCount; i++)
+			if (heroLock(&gChars[i]) == HERO_JUST_UNLOCKED)
+				setHeroLock(&gChars[i], HERO_UNLOCKED);
+		for (int i = 0; i < m->count; i++) // (its pictures' sheets in now, behind the black)
+			if (m->ctl[i].set >= 0)
+				animLoadAnimSheets(&gSets[m->ctl[i].set].view, m->ctl[i].anim.anim);
+		playSound("VO\\LevelComplete");
+		result = -1;
+		// (CharacterUnlockMenu, its own context: DoneLoading's fade in, input from its first tick; Accept (no sound of
+		// its own): saved, SwitchToContext(main menu, 1 s, black, the music faded))
+		ctxStartFromGame(top);
+		menuBottomPicture(m, "Background", false); // (the bottom screen: its background, grey)
+		while (aptMainLoop()) {
+			hidScanInput();
+			testScreen("unlock");
+			bool ticked = ctxTick();
+			u32 down = ticked && !gCtx.switching ? hidKeysDown() : 0;
+			if (down & KEY_A) {
+				saveWrite();
+				ctxSwitch(1, true);
+			}
+			if (ticked)
+				menuTick(m, FRAME_TIME);
+			ctxAudioTick();
+			frameBegin(top);
+			menuDraw(m, ox, oy);
+			drawButtonPrompts(false); // (ActiveButtons: Accept)
+			frameEndCtx();
+			if (gCtx.switched) {
+				result = 0;
+				break;
+			}
+		}
+		ctxEnd();
+		bottomPictureDone();
+	}
+	gMenus[0] = NULL;
+	menuClose(m);
+	freeGlyph(&gButtonA);
+	freeAllSets();
+	freeFrontendData();
+	audioFreeBanks();
+	return result;
+}
+
+// ---- The pause menu (MainHUD's PauseMenu: one player in arcade) ----
+
+// MainHUD.States: Paused, Options, MovesList, and the return to main menu's Popup
+enum { PAUSE_STATE_PAUSED, PAUSE_STATE_OPTIONS, PAUSE_STATE_MOVE_LIST, PAUSE_STATE_POPUP };
+// PauseMenuSelection (Leave hidden: one player; ReturnToMap only in story mode), then the port's own: the debug menu
+// (only in a make DEBUG_MENU=1 or RECORDER=1 build)
+enum { PAUSE_ITEM_RESUME, PAUSE_ITEM_OPTIONS, PAUSE_ITEM_MOVE_LIST, PAUSE_ITEM_MAP, PAUSE_ITEM_RETURN, PAUSE_ITEM_DEBUG,
+       PAUSE_ITEM_COUNT };
+static const char* const kPauseIds[5] = { "mnuResume", "mnuOptions", "mnuMoveList", "mnuReturnToMap",
+                                          "mnuReturnToMainMenu" };
+// The items shown, in order (their PAUSE_ITEM_*): how many
+static int pauseItems(bool story, int* items)
+{
+	int n = 0;
+	for (int k = 0; k < PAUSE_ITEM_COUNT; k++) {
+		if (k == PAUSE_ITEM_MAP && !story)
+			continue;
+#ifndef DEBUG_MENU
+		if (k == PAUSE_ITEM_DEBUG)
+			continue;
+#endif
+		items[n++] = k;
+	}
+	return n;
+}
+// Options.SetupOptions, the 3DS's (none of the PC's language, voice-over language, vibration, display filter, window
+// mode, resolution, vsync or controls): in order, the track selection (the main menu's only), the volumes, the grab
+// escape type, the shaking, the classic palette (the main menu's only), the sprint on analog flick, the automatic back
+// attacks and Reset to defaults (a TextSelectionItem, the main menu's only)
+enum {
+	OPTION_TRACK, OPTION_MASTER, OPTION_MUSIC, OPTION_SOUND, OPTION_VOICE, OPTION_GRAB_ESCAPE, OPTION_SHAKING,
+	OPTION_FORCE_PALETTE, OPTION_SPRINT_FLICK, OPTION_AUTO_BACK, OPTION_RESET, OPTION_COUNT
+};
+static const char* const kOptionIds[OPTION_COUNT] = {
+	"optnTrackSelection", "optnMasterVolume", "mnuMusicVolume", "mnuSoundVolume", "mnuVoiceOverVolume",
+	"optnGrabEscapeType", "optnShakingEffects", "optnForcePalette", "mnuSprintOnAnalogFlick", "mnuAutoBackAttack",
+	"mnuResetToDefaults",
+};
+#define OPTIONS_SHOWN       6 // (OptionsSelection: MaxShownItems)
+#define OPTIONS_OFFSET_LIST 1 // (OffsetList)
+
+// The scheme's items (MenuSchemes.MainMenu's or PauseMenu's), in order
+static int optionItems(bool mainMenu, int* out)
+{
+	int n = 0;
+	for (int k = 0; k < OPTION_COUNT; k++)
+		if (mainMenu || (k != OPTION_TRACK && k != OPTION_FORCE_PALETTE && k != OPTION_RESET))
+			out[n++] = k;
+	return n;
+}
+
+static bool optionIsVolume(int k) { return k >= OPTION_MASTER && k <= OPTION_VOICE; }
+
+// SelectionMenuControl.UpdateBasePosition (ShowSelection, nothing hidden): the first item shown, the selection kept a
+// line from the list's top and bottom
+static void optionsUpdateBase(int selection, int* base, int count)
+{
+	int num = selection > *base ? selection - *base : 0;
+	int num3 = count < OPTIONS_OFFSET_LIST ? count : OPTIONS_OFFSET_LIST;
+	bool flag = num >= OPTIONS_SHOWN - OPTIONS_OFFSET_LIST;
+	if (num < num3 || flag) {
+		int num5 = selection + (flag ? OPTIONS_OFFSET_LIST : OPTIONS_SHOWN - OPTIONS_OFFSET_LIST - 1);
+		if (num5 > count - 1)
+			num5 = count - 1;
+		if (num5 < selection)
+			num5 = selection;
+		int b = num5 - (OPTIONS_SHOWN - 1);
+		*base = b < 0 ? 0 : b;
+	} else if (selection < *base + OPTIONS_OFFSET_LIST) {
+		int b = selection - OPTIONS_OFFSET_LIST;
+		*base = b < 0 ? 0 : b;
+	}
+}
+// MovesTypes, in order
+static const char* const kMoves[] = {
+	"Walk", "Run", "Jump", "SuperJump", "Backflip", "Roundoff", "Attack", "ComboAttack", "BackKick", "Grab",
+	"ShoulderThrow", "FlingToss", "FlingSlam", "HeavySwing", "RisingKick", "DiveKick", "ShoulderBash",
+	"SomersaultSlice", "FlyingKick", "SlidingKick", "EscapeRoll", "WakeupRoll", "SpecialAttack", "SuperDiveKick",
+	"SuperFlyingKick", "Taunt", "RadicalMode", "CheerUp", "Reanimate", "SandwichAttack", "TubularSpin", "HomerunSwing",
+};
+#define MOVE_COUNT      ((int)(sizeof(kMoves) / sizeof(kMoves[0])))
+#define MOVE_LIST_SHOWN 4 // (MoveListSelection.MaxShownItems)
+#define PAUSE_LIST_MARGIN 20.0f // (the options' and the move list's left edge on the 3DS screen)
+// Story mode's pause on the 3DS's narrower screen (3DS coordinates). The game's: the list centered at x 116, its bars
+// from the screen's left edge to 228; the challenges' window at (232, 30), 240x208; the power level under the list.
+// Here: the window at the top right below the timer, 20 px narrower (its texts' boxes and its values' column with it)
+// and 16 px shorter at the bottom (clear of the button prompts); the list centered on what's left of the screen, its
+// bars ending 4 px before the window as the game's do, 3 px above the screen's middle (its first bar just under the
+// header's stripe still); the power level centered under it, its icon and band as far from the screen's bottom as the
+// game's (above the HUD's challenge popup, which is at the bottom as the game's is, not on it), its title 3 px nearer
+// the icon than the game's (2 px clear of the list's last item and of the icon).
+#define STORY_WINDOW_X        176.0f
+#define STORY_WINDOW_Y        24.0f
+#define STORY_WINDOW_NARROWER 20.0f
+#define STORY_WINDOW_SHORTER  16.0f
+#define STORY_LIST_X          88.0f
+#define STORY_LIST_UP         3.0f
+#define STORY_POWER_TITLE_DY  3.0f
+#define MAX_INLINE      20
+#define SETTINGS_PATH   TMNX_SAVE_ROOT "settings.cfg"
+
+// The options' values, as the settings file keeps them: the volumes 0 to 20 in 5% steps; the track 0 original, 1
+// remix; the grab escape type 0 mash, 1 hold; the others 0 on, 1 off
+static int  gOptions[OPTION_COUNT];
+static bool gOptionsLoaded;
+static bool gShakingEnabled = true; // (SettingsSaveGame.StaticShakingEnabled)
+static bool gOptionsChanged;        // (Options.HaveChanged: saved on leaving the options)
+
+static struct {
+	FeMenu*     m;
+	FeMenu*     popup;
+	int         state;
+	int         selection, optionSelection, optionBase, moveSelection;
+	int         pauseList, optionsList, moveList;
+	int         cursorCenterSet, stripesCenterSet, cursorLeftSet, stripesLeftSet, stripeSet;
+	uint32_t    cursorCenter, stripesCenter, cursorLeft, stripesLeft, stripe;
+	int         timer, timerText, timerTime, difficulty, difficultyValue, pauseTitle, optionsTitle, moveListTitle;
+	int         popupDialog, popupWindow, popupBox;
+	// (story mode's: ChallengesOverview, its challenges' texts and values, the secrets' value; PowerLevelBar, its title,
+	// its first icon (one player) and that icon's value)
+	int         challengesOverview, challengeText[3], challengeValue[3], secretsValue;
+	int         powerLevelBar, powerLevelTitle, powerLevel, powerLevelValue;
+	float       timerTextX;
+	ButtonGlyph window, arrowLeft, arrowRight;
+	struct { char name[24]; ButtonGlyph g; } inl[MAX_INLINE]; // (the move list's buttons and icons)
+	PauseInfo   info;
+	bool        open;
+	bool        popupAccepted; // (the popup's Accept: it's gone, MainHUD still in StateWaitForPopup under the switch's fade)
+	bool        kept;      // (pausePreload's: the menus, their graphics and the frontend data stay loaded until pauseFree)
+	bool        keptStory; // (story mode's layout loaded)
+} gPause;
+
+// The options' callbacks (MasterVolumeChanged ... AutoBackAttackChanged): the audio's volumes, the track's search
+// path, SettingsSaveGame's statics
+static void applyGameplayOptions(void);
+
+static void applyOptions(void)
+{
+	float v[4];
+	for (int k = 0; k < 4; k++)
+		v[k] = (float)gOptions[OPTION_MASTER + k] * 5.0f / 100.0f;
+	audioSetVolumes(v[0], v[1], v[2], v[3]);
+	applyGameplayOptions();
+}
+
+static void applyGameplayOptions(void)
+{
+	audioSetRemix(gOptions[OPTION_TRACK] == 1);
+	gGrabEscapeMash = gOptions[OPTION_GRAB_ESCAPE] == 0;
+	gShakingEnabled = gOptions[OPTION_SHAKING] == 0;
+	gForceClassicPalette = gOptions[OPTION_FORCE_PALETTE] == 0;
+	gSprintOnAnalogFlickOverride = gOptions[OPTION_SPRINT_FLICK] == 0 ? 1 : 0;
+	gAutoBackAttack = gOptions[OPTION_AUTO_BACK] == 0;
+}
+
+// The options from the audio's volumes ((int)ceil(volume * 100) / 5) and the settings (the others' defaults: the
+// original tracks, mash to escape, shaking on, no classic palette, no sprint on analog flick
+// (DefaultSprintOnAnalogFlick), no automatic back attacks (DefaultAutoBackAttack))
+static void optionsFromSettings(void)
+{
+	float v[4];
+	audioGetVolumes(&v

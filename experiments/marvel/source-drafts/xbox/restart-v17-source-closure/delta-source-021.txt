@@ -1,0 +1,2867 @@
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_source_save_owner.c BYTE 3657 =====
+character=r->character_info,.lock_state=u->value.text[0].size?0:1};
+    }
+    for(size_t i=0;i<stages->count;++i){
+        s->stage[i].stage=marvel_stage_data_catalog_at(stages,i);
+        if(!s->stage[i].stage){o->failed=true;return false;}
+    }
+    o->live=true;
+    if(pending){s->request_load=true;return true;}
+    s->loaded=true;s->ready=!visual;
+    if(visual)return true; /* scoped source data, no actual global DoneLoading visit */
+    /* Source SaveBase.DoneLoading #13409 global MessageSystem type9. */
+    if(!ops->send_original_done_loading9(ops->ctx,s->id)){o->failed=true;return false;}
+    return true;
+}
+bool marvel_source_save_create_new(MarvelSourceSaveOwner*o,const MarvelSourceSaveOps*ops,uint64_t*serial,uint64_t storage,
+ uint64_t gen,unsigned player,unsigned slot,const MarvelSourceCharacterCatalog*c,const MarvelStageDataCatalogOwner*stages,const MarvelSourceSaveSettings*settings)
+{return create(o,ops,serial,storage,gen,player,slot,c,stages,settings,false,false);}
+bool marvel_source_save_request_new(MarvelSourceSaveOwner*o,const MarvelSourceSaveOps*ops,uint64_t*serial,uint64_t storage,
+ uint64_t gen,unsigned player,unsigned slot,const MarvelSourceCharacterCatalog*c,const MarvelStageDataCatalogOwner*stages,const MarvelSourceSaveSettings*settings)
+{return create(o,ops,serial,storage,gen,player,slot,c,stages,settings,false,true);}
+/* Actual SaveGame(playerIndex) -> PlayerSave(base) -> virtual Reset:
+ * allocation before nested CharacterManager.GetSingleton. Source version7,
+ * source IsLocal=true, source PlayerName KING; no StageList or file read. */
+bool marvel_source_save_product_ctor_begin(MarvelSourceSaveOwner*o,const MarvelSourceSaveOps*ops,uint64_t*serial,
+ uint64_t storage,uint64_t gen,unsigned player,unsigned slot,const MarvelSourceSaveSettings*settings)
+{
+    if(!o||o->live||o->failed||o->save.id||!ops||!ops->owns_missing_native_slot||!ops->owns_catalog||
+       !ops->send_original_done_loading9||!ops->read_cheat_active||!ops->read_original_dlc_unlocked||
+       !serial||*serial==UINT64_MAX||!storage||!gen||player>=MARVEL_SOURCE_MAX_PLAYERS||slot||!settings||!settings->ready)return false;
+    *o=(MarvelSourceSaveOwner){.ops=ops,.source_product_ctor=true,.source_version=7};
+    o->save=(MarvelSourceSaveGame){.id=++*serial,.generation=gen,.storage=storage,.player_index=player,.save_slot=slot,
+       .settings=settings,.player_name={player_name,sizeof player_name-1},.is_local=true};
+    o->save.source_achievement_map=true; /* actual source SaveSlots=1; earlier AchievementManager rows still empty */
+    return true;
+}
+bool marvel_source_save_product_ctor_finish(MarvelSourceSaveOwner*o,uint64_t*serial,const MarvelSourceCharacterCatalog*c,
+ void*ctx,bool(*owns)(void*,const MarvelSourceCharacterCatalog*))
+{
+    if(!o||o->failed||o->live||!o->source_product_ctor||o->source_ctor_complete||o->source_version!=7||!o->save.id||
+       !serial||!c||!c->sealed||c->failed||!c->count||c->count>MARVEL_SOURCE_MAX_CHARACTERS||
+       *serial>UINT64_MAX-c->count||!owns||!owns(ctx,c))return false;
+    MarvelSourceSaveGame*s=&o->save;s->catalog=c;s->vibration=true;
+    for(size_t i=0;i<c->count;++i){
+        const MarvelStage01CharacterInfo*r=c->rows[i];const MarvelCookedRoleField*u=marvel_stage01_character_info_field(r,"UnlockCondition");
+        if(!u||u->kind!=MARVEL_ROLE_STRING||u->width!=1){o->failed=true;return false;}
+        s->heroes[i]=(MarvelSourceSaveHero){.id=++*serial,.character=r->character_info,.lock_state=u->value.text[0].size?0:1};
+        ++s->hero_count;
+    }
+    /* Original ResetStory empties StoryStageProgress, SaveDisabled=true.
+     * Native stage projection can be attached only at actual later StageList. */
+    s->save_disabled=true;o->live=true;o->source_ctor_complete=true;return true;
+}
+bool marvel_source_save_product_request(MarvelSourceSaveOwner*o,const MarvelStageDataCatalogOwner*stages)
+{
+    if(!o||!o->live||o->failed||!o->source_product_ctor||!o->source_ctor_complete||o->source_load_complete||
+       o->visual_readonly||o->pending_source_load||o->save.stages||o->save.stage_count||!stages||!stages->live||stages->count>64||
+       !o->ops->owns_catalog(o->ops->ctx,o->save.catalog,stages,o->save.settings)||o->save.request_load||
+       o->save.loaded||o->save.accepted_eula)return false;
+    o->save.stages=stages;
+    /* Native read-only projection of actual StageList. Original story
+     * progress remains empty; no completed source row is invented. */
+    for(size_t i=0;i<stages->count;++i){o->save.stage[i].stage=marvel_stage_data_catalog_at(stages,i);if(!o->save.stage[i].stage){o->failed=true;return false;}}
+    o->save.stage_count=stages->count;/* original request does not clear prior MarkSaveUsed */o->save.request_load=true;o->save.ready=false;o->pending_source_load=true;
+    return true;
+}
+bool marvel_source_save_finish_missing(MarvelSourceSaveOwner*o)
+{
+    if(!o||!live(o,o->save.id)||o->visual_readonly||!o->pending_source_load||!o->save.request_load||
+        o->save.loaded||o->save.ready||o->save.accepted_eula||
+        !o->ops->owns_missing_native_slot(o->ops->ctx,o->save.storage,o->save.generation,o->save.player_index,o->save.save_slot))return false;
+    if(o->source_product_ctor){
+        /* Original SaveSystem.Load missing path: success=false -> Loaded
+         * remains false; DoneLoading type9, THEN RequestLoad=false. Source
+         * SaveBase.Ready is request flags only (NOT Loaded). */
+        if(!o->source_ctor_complete||o->source_load_complete||!o->ops->send_original_done_loading9(o->ops->ctx,o->save.id)){o->failed=true;return false;}
+        o->save.request_load=false;o->pending_source_load=false;o->source_load_complete=true;
+        o->save.ready=!o->save.request_save&&!o->save.request_merge&&!o->save.request_delete;return true;
+    }
+    o->save.request_load=false;o->save.loaded=true;o->save.ready=true;o->pending_source_load=false;
+    if(!o->ops->send_original_done_loading9(o->ops->ctx,o->save.id)){o->failed=true;return false;}
+    return true;
+}
+bool marvel_source_save_create_new_visual(MarvelSourceSaveOwner*o,const MarvelSourceSaveOps*ops,uint64_t*serial,uint64_t storage,
+ uint64_t gen,unsigned player,unsigned slot,const MarvelSourceCharacterCatalog*c,const MarvelStageDataCatalogOwner*stages,const MarvelSourceSaveSettings*settings)
+{return create(o,ops,serial,storage,gen,player,slot,c,stages,settings,true,false);}
+bool marvel_source_save_mark_used(MarvelSourceSaveOwner *o,uint64_t id,uint64_t participant)
+{
+    if(!live(o,id)||o->visual_readonly||!participant||o->save.used)return false;
+    o->save.used=true;o->save.owner=participant;o->save.save_disabled=false;return true;
+}
+bool marvel_source_save_mark_initial_used(MarvelSourceSaveOwner*o,uint64_t id,uint64_t participant,void*ctx,bool(*owns)(void*,const MarvelSourceSaveGame*,uint64_t)){
+ if(!o||!o->live||o->failed||!o->source_product_ctor||!o->source_ctor_complete||o->visual_readonly||!participant||!id||o->save.id!=id||o->save.used||!ctx||!owns||!owns(ctx,&o->save,participant))return false;
+ o->save.used=true;o->save.owner=participant;o->save.save_disabled=false;return true;
+}
+bool marvel_source_save_read_ready(MarvelSourceSaveOwner *o,uint64_t id,bool *ready,bool *accepted)
+{
+    if(!live(o,id)||o->visual_readonly||!ready||!accepted)return false;
+    const MarvelSourceSaveGame*s=&o->save;
+    *ready=(o->source_product_ctor||s->loaded)&&!s->request_load&&!s->request_save&&!s->request_merge&&!s->request_delete;
+    *accepted=s->accepted_eula;return true;
+}
+bool marvel_source_save_read_story(MarvelSourceSaveOwner *o,uint64_t id,bool *progress,MarvelCookedBytes *last)
+{
+    if(!live(o,id)||o->visual_readonly||!progress||!last)return false;
+    *last=o->save.last_story_stage;*progress=last->size!=0;return true;
+}
+bool marvel_source_save_hero_locked(MarvelSourceSaveOwner *o,uint64_t id,const MarvelStage01CharacterInfo *c,bool *out)
+{
+    if(!live(o,id)||!c||!out)return false;
+    bool cheat;
+    if(!o->ops->read_cheat_active(o->ops->ctx,52,&cheat))return false;
+    if(cheat){*out=false;return true;}
+    const MarvelCookedRoleField *f=marvel_stage01_character_info_field(c,"DLCRequirement");
+    if(!f||f->kind!=MARVEL_ROLE_STRING||f->width!=1)return false;
+    if(f->value.text[0].size){
+        bool dlc;if(!o->ops->read_original_dlc_unlocked(o->ops->ctx,f->value.text[0],&dlc))return false;
+        *out=!dlc;return true;
+    }
+    for(size_t i=0;i<o->save.hero_count;++i)if(o->save.catalog->rows[i]==c&&o->save.heroes[i].character==c->character_info){
+        *out=o->save.heroes[i].lock_state==0;return true;
+    }
+    return false;
+}
+static size_t stage_index(MarvelSourceSaveGame *s,MarvelCookedBytes id)
+{
+    for(size_t i=0;i<s->stage_count;++i)if(same(id,s->stage[i].stage->occurrence.row.name))return i;
+    return SIZE_MAX;
+}
+static bool unlocked(MarvelSourceSaveGame *s,size_t i,uint64_t visiting,bool *out)
+{
+    if(i>=s->stage_count||i>=64||(visiting&(UINT64_C(1)<<i)))return false;
+    visiting|=UINT64_C(1)<<i;
+    MarvelCookedBytes req=s->stage[i].stage->occurrence.row.prerequisites;
+    size_t start=0;*out=true;
+    /* Source StageData prerequisites ordered comma-separated StageID,
+     * missing source StageID.GetStage genuinely skipped (#420).
+     * Recursively must be unlocked AND completed. */
+    for(size_t k=0;k<=req.size;++k)if(k==req.size||req.data[k]==','){
+        if(k>start){
+            size_t j=stage_index(s,(MarvelCookedBytes){req.data+start,k-start});
+            if(j!=SIZE_MAX){
+                bool u;if(!unlocked(s,j,visiting,&u))return false;
+                if(!u||!s->stage[j].completed){*out=false;return true;}
+            }
+        }
+        start=k+1;
+    }
+    return true;
+}
+bool marvel_source_save_stage_locked(MarvelSourceSaveOwner *o,uint64_t id,const MarvelStageDataObject *stage,bool *out)
+{
+    if(!live(o,id)||!stage||!out)return false;
+    /* MissionSelectItem.Setup #1927 has real index0 special unlocked/
+     * completed presentation. It does not mark SaveGame completion. */
+    if(stage->occurrence.row.index==0){*out=false;return true;}
+    bool cheat;if(!o->ops->read_cheat_active(o->ops->ctx,51,&cheat))return false;
+    if(cheat){*out=false;return true;}
+    size_t i=stage_index(&o->save,stage->occurrence.row.name);bool u;
+    if(i==SIZE_MAX||o->save.stage[i].stage!=stage||!unlocked(&o->save,i,0,&u))return false;
+    *out=!u;return true;
+}
+bool marvel_source_save_rank_rewards(MarvelSourceSaveOwner *o,uint64_t id,int32_t ci,int32_t *hp,int32_t *energy)
+{
+    if(!live(o,id)||o->visual_readonly||!hp||!energy)return false;
+    *hp=*energy=0;
+    if(ci<0||(size_t)ci>=o->save.hero_count)return true; /* original StartGame rank lookup guard */
+    const MarvelSourceSaveSettings*s=o->save.settings;
+    int32_t xp=o->save.heroes[ci].total_xp;
+    size_t rank=0;
+    while(rank<s->count&&xp>=s->ranks[rank].xp_requirement)++rank; /* original ConvertXPToRank #3651 */
+    for(size_t i=0;i<rank&&i<s->count;++i){if(s->ranks[i].reward==1)++*hp;if(s->ranks[i].reward==2)++*energy;}
+    return true;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_source_save_owner.h BYTE 0 =====
+#ifndef MARVEL_STAGE01_SOURCE_SAVE_OWNER_H
+#define MARVEL_STAGE01_SOURCE_SAVE_OWNER_H
+#include "marvel_stage01_source_players.h"
+#include "marvel_stage_data_catalog_owner.h"
+#include "cooked_game_settings.h"
+typedef struct MarvelSourceHeroRank {
+    int32_t reward,xp_requirement;
+    unsigned fields;
+} MarvelSourceHeroRank;
+typedef struct MarvelSourceSaveSettings {
+    MarvelCookedBytes source;
+    MarvelSourceHeroRank ranks[128];
+    size_t count;
+    bool ready;
+} MarvelSourceSaveSettings;
+bool marvel_source_save_settings_read(MarvelCookedBytes,MarvelSourceSaveSettings *);
+typedef struct MarvelSourceSaveHero {
+    uint64_t id,character;
+    int32_t total_xp,score;
+    bool complete;
+    unsigned lock_state;
+} MarvelSourceSaveHero;
+typedef struct MarvelSourceSaveStage {
+    const MarvelStageDataObject *stage;
+    bool completed;
+} MarvelSourceSaveStage;
+typedef struct MarvelSourceSaveGame {
+    uint64_t id,generation,storage,owner;
+    unsigned player_index,save_slot;
+    const MarvelSourceCharacterCatalog *catalog;
+    const MarvelSourceSaveSettings *settings;
+    const MarvelStageDataCatalogOwner *stages;
+    MarvelSourceSaveHero heroes[MARVEL_SOURCE_MAX_CHARACTERS];
+    MarvelSourceSaveStage stage[64];
+    size_t hero_count,stage_count;
+    MarvelCookedBytes last_story_stage,last_stage,player_name;
+    bool vibration,is_local,save_disabled,used,request_load,request_save,request_merge,request_delete,loaded,ready,accepted_eula;
+    /* Actual source StatsAchievementsSave ctor map and InitAchievements. */
+    const char *source_achievement_key[35];
+    uint8_t source_achievement_state[35];
+    size_t source_achievement_count;
+    bool source_achievement_map;
+} MarvelSourceSaveGame;
+typedef struct MarvelSourceSaveOps {
+    void *ctx;
+    /* Genuine current native storage slot/source save absence observation.
+     * Never treat read error, unsupported existing source or corrupt save
+     * as fresh default. No original encrypted save/protection inspection. */
+    bool (*owns_missing_native_slot)(void *,uint64_t storage,uint64_t generation,unsigned player_index,unsigned save_slot);
+    bool (*owns_catalog)(void *,const MarvelSourceCharacterCatalog *,const MarvelStageDataCatalogOwner *,const MarvelSourceSaveSettings *);
+    bool (*send_original_done_loading9)(void *,uint64_t actual_save);
+    bool (*read_cheat_active)(void *,unsigned source_cheat,bool *);
+    bool (*read_original_dlc_unlocked)(void *,MarvelCookedBytes dlc_id,bool *);
+} MarvelSourceSaveOps;
+typedef struct MarvelSourceSaveOwner {
+    const MarvelSourceSaveOps *ops;
+    MarvelSourceSaveGame save;
+    bool live,failed,visual_readonly,pending_source_load;
+    /* Actual original SaveGame ctor before StageList.Load, separate
+     * source disk-load completion and source Loaded vs Ready. */
+    bool source_product_ctor,source_ctor_complete,source_load_complete;
+    unsigned source_version;
+} MarvelSourceSaveOwner;
+/* Native absent slot only, actual source constructor/reset/default
+ * progression. Does NOT write legal acceptance or a file. Existing
+ * source saved data must be independently owned/decoded by future owner. */
+bool marvel_source_save_create_new(MarvelSourceSaveOwner *,const MarvelSourceSaveOps *,uint64_t *serial,uint64_t storage,
+    uint64_t generation,unsigned player_index,unsigned save_slot,
+    const MarvelSourceCharacterCatalog *,const MarvelStageDataCatalogOwner *,const MarvelSourceSaveSettings *);
+/* Actual source SaveGame constructor/reset and retained native original
+ * SaveSystem.PlayerSaves request. Do not infer that the load already
+ * completed simply because Paris.FinishInit returned. */
+bool marvel_source_save_product_ctor_begin(MarvelSourceSaveOwner*,const MarvelSourceSaveOps*,uint64_t*,uint64_t,uint64_t,unsigned,unsigned,const MarvelSourceSaveSettings*);
+bool marvel_source_save_product_ctor_finish(MarvelSourceSaveOwner*,uint64_t*,const MarvelSourceCharacterCatalog*,void*,bool(*)(void*,const MarvelSourceCharacterCatalog*));
+bool marvel_source_save_product_request(MarvelSourceSaveOwner*,const MarvelStageDataCatalogOwner*);
+bool marvel_source_save_request_new(MarvelSourceSaveOwner *,const MarvelSourceSaveOps *,uint64_t *serial,uint64_t storage,
+    uint64_t generation,unsigned player_index,unsigned save_slot,
+    const MarvelSourceCharacterCatalog *,const MarvelStageDataCatalogOwner *,const MarvelSourceSaveSettings *);
+bool marvel_source_save_finish_missing(MarvelSourceSaveOwner *);
+/* Actual native diagnostic slot absent, original fresh constructor state
+ * for independent source visual view only. No MessageSystem DoneLoading,
+ * no source gameplay Save.Ready, no MarkUsed, acceptance or save writes. */
+bool marvel_source_save_create_new_visual(MarvelSourceSaveOwner *,const MarvelSourceSaveOps *,uint64_t *serial,uint64_t storage,
+    uint64_t generation,unsigned player_index,unsigned save_slot,
+    const MarvelSourceCharacterCatalog *,const MarvelStageDataCatalogOwner *,const MarvelSourceSaveSettings *);
+bool marvel_source_save_mark_used(MarvelSourceSaveOwner *,uint64_t actual_save,uint64_t participant);
+bool marvel_source_save_mark_initial_used(MarvelSourceSaveOwner*,uint64_t,uint64_t,void*,bool(*)(void*,const MarvelSourceSaveGame*,uint64_t));
+bool marvel_source_save_read_ready(MarvelSourceSaveOwner *,uint64_t actual_save,bool *ready,bool *accepted_eula);
+bool marvel_source_save_read_story(MarvelSourceSaveOwner *,uint64_t actual_save,bool *progress,MarvelCookedBytes *last);
+bool marvel_source_save_hero_locked(MarvelSourceSaveOwner *,uint64_t actual_save,const MarvelStage01CharacterInfo *,bool *);
+bool marvel_source_save_stage_locked(MarvelSourceSaveOwner *,uint64_t actual_save,const MarvelStageDataObject *,bool *);
+bool marvel_source_save_rank_rewards(MarvelSourceSaveOwner *,uint64_t actual_save,int32_t character_index,int32_t *hp,int32_t *energy);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage_data_catalog_owner.c BYTE 0 =====
+#include "marvel_stage_data_catalog_owner.h"
+#include <string.h>
+
+static bool same_span(MarvelCookedBytes a,MarvelCookedBytes b)
+{
+    return a.data && a.size && a.data==b.data && a.size==b.size;
+}
+static bool disjoint(const void *a,size_t na,const void *b,size_t nb)
+{
+    const uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;
+    if (!a || !b || !na || !nb || na-1>UINTPTR_MAX-x || nb-1>UINTPTR_MAX-y)
+        return false;
+    return x<=y ? y-x>=na : x-y>=nb;
+}
+typedef struct Capture {
+    MarvelStageDataObject *objects;
+    size_t count, capacity;
+} Capture;
+
+static bool capture(void *opaque,size_t ordinal,const MarvelCookedStageRow *row)
+{
+    Capture *q=opaque;
+    if (!row || ordinal!=q->count || q->count>=q->capacity || !row->name.data || !row->name.size)
+        return false;
+    q->objects[q->count++]=(MarvelStageDataObject){
+        .occurrence={.source_ordinal=ordinal,.row=*row}
+    };
+    return true;
+}
+
+bool marvel_stage_data_catalog_capture(MarvelStageDataCatalogOwner *o,
+    MarvelCookedBytes source,MarvelStageDataObject *objects,size_t cap,uint64_t *serial)
+{
+    if (!o || o->live || o->objects || o->story || !source.data || !source.size ||
+        !objects || !cap || cap>(size_t)INT32_MAX || cap>SIZE_MAX/sizeof *objects || !serial)
+        return false;
+    const size_t extent=cap*sizeof *objects;
+    if (!disjoint(o,sizeof *o,source.data,source.size) ||
+        !disjoint(objects,extent,source.data,source.size) ||
+        !disjoint(serial,sizeof *serial,source.data,source.size) ||
+        !disjoint(o,sizeof *o,objects,extent) ||
+        !disjoint(o,sizeof *o,serial,sizeof *serial) ||
+        !disjoint(objects,extent,serial,sizeof *serial))
+        return false;
+    Capture q={.objects=objects,.capacity=cap};
+    const MarvelCookedStageListOps ops={.ctx=&q,.stage=capture};
+    if (marvel_cooked_stage_list_read(source,&ops,NULL)!=MARVEL_STAGE_LIST_OK ||
+        !q.count || *serial>UINT64_MAX-2u-(uint64_t)q.count) {
+        /* Typed callback visits are provisional until exact full EOF. No
+         * generation or handle is issued on partial/failed input. */
+        memset(objects,0,q.count*sizeof *objects);
+        return false;
+    }
+    const MarvelStage01Id artifact=*serial+1u,generation=artifact+1u;
+    for (size_t i=0;i<q.count;++i)
+        objects[i].handle=generation+1u+i;
+    *serial=generation+q.count;
+    *o=(MarvelStageDataCatalogOwner){
+        .source=source,.objects=objects,.count=q.count,.capacity=cap,.serial=serial,
+        .artifact=artifact,.generation=generation,
+        .pending_ordinal=SIZE_MAX,.selected_ordinal=SIZE_MAX,.live=true
+    };
+    return true;
+}
+
+bool marvel_stage_data_catalog_adopt_story(MarvelStageDataCatalogOwner *o,
+    MarvelNYStoryStartup *s,const MarvelNYStoryGlobals *globals,
+    MarvelStageDataObject *objects,size_t cap,uint64_t *serial)
+{
+    /* The real Story preparation has already parsed Engine/Menu/Game and
+     * the StageList. This is the actual adopt_globals reached visit, before
+     * READY or any CharacterSelect/CurrentStageData side effects. */
+    if (!s || globals!=&s->globals || s->phase!=MARVEL_NY_STORY_EMPTY ||
+        !s->ops || !s->ops->adopt_globals || !s->buffers || s->native_stage ||
+        s->seat || s->ticket || s->context ||
+        s->file_status!=MARVEL_COOKED_CONTENT_OK ||
+        s->global_status!=MARVEL_GAME_SETTINGS_OK || s->stage_status!=MARVEL_STAGE_LIST_OK ||
+        !globals->stages.data || globals->stages.data!=s->buffers->stages.data ||
+        !globals->stages.size || globals->stages.size>s->buffers->stages.size ||
+        !marvel_stage_data_catalog_capture(o,globals->stages,objects,cap,serial))
+        return false;
+    o->story=s;
+    return true;
+}
+
+bool marvel_stage_data_catalog_bind_existing_story(MarvelStageDataCatalogOwner*o,
+    MarvelNYStoryStartup*s,const MarvelNYStoryGlobals*g)
+{
+    if(!o||!o->live||o->story||o->pending||o->selected||o->entered_context||!s||
+       g!=&s->globals||s->phase!=MARVEL_NY_STORY_EMPTY||!s->ops||!s->ops->adopt_globals||
+       !s->buffers||s->native_stage||s->seat||s->ticket||s->context||
+       s->file_status!=MARVEL_COOKED_CONTENT_OK||s->global_status!=MARVEL_GAME_SETTINGS_OK||
+       s->stage_status!=MARVEL_STAGE_LIST_OK||!same_span(o->source,g->stages)||
+       g->stages.data!=s->buffers->stages.data||g->stages.size!=s->buffers->stages.size||!o->count)return false;
+    /* Actual original StageList identity ordering and all retained rows
+     * independently verified, no second global StageList.Load. */
+    for(size_t i=0;i<o->count;i++)if(!marvel_stage_data_catalog_at(o,i))return false;
+    o->story=s;return true;
+}
+
+const MarvelStageDataObject *marvel_stage_data_catalog_at(const MarvelStageDataCatalogOwner *o,size_t raw)
+{
+    if (!o || !o->live || !o->artifact || !o->generation || !o->source.data ||
+        !o->serial || o->artifact==UINT64_MAX || o->generation!=o->artifact+1u ||
+        o->generation>UINT64_MAX-o->count || *o->serial<o->generation+o->count ||
+        !o->objects || o->count>o->capacity || raw>=o->count ||
+        o->objects[raw].handle!=o->generation+1u+raw ||
+        o->objects[raw].occurrence.source_ordinal!=raw)
+        return NULL;
+    return o->objects+raw;
+}
+
+bool marvel_stage_data_catalog_origin_at(const MarvelStageDataCatalogOwner *o,size_t raw,
+    MarvelLevelStageOrigin *out)
+{
+    if (!out || !marvel_stage_data_catalog_at(o,raw)) return false;
+    *out=(MarvelLevelStageOrigin){.stage_list_artifact=o->artifact,.source_ordinal=raw};
+    return true;
+}
+
+static bool story_live(const MarvelStageDataCatalogOwner *o)
+{
+    const MarvelNYStoryStartup *s=o?o->story:NULL;
+    return o && o->live && s && s->ops && s->buffers &&
+        s->phase!=MARVEL_NY_STORY_EMPTY && s->phase!=MARVEL_NY_STORY_FAILED &&
+        same_span(o->source,s->globals.stages) && s->globals.stages.data==s->buffers->stages.data &&
+        s->globals.stages.size<=s->buffers->stages.size;
+}
+
+static bool source_occurrence_same(const MarvelCookedStageRow *a,const MarvelCookedStageRow *b)
+{
+    /* Each accepted name/room/intro slice is a source occurrence view, not
+     * a name lookup. The real selection callback holds the exact row read
+     * by Story from the same retained catalog. No filtered ordinal guess. */
+    return a && b && same_span(a->name,b->name) &&
+        a->rooms.data==b->rooms.data && a->rooms.size==b->rooms.size &&
+        a->intro.data==b->intro.data && a->intro.size==b->intro.size &&
+        a->index==b->index && a->game_stage==b->game_stage &&
+        a->room_count==b->room_count && a->challenge_count==b->challenge_count;
+}
+
+bool marvel_stage_data_lookup_confirmed(MarvelStageDataCatalogOwner *o,
+    const MarvelCookedStageRow *row,MarvelStage01Id *out)
+{
+    if (!out || !story_live(o) || o->story->phase!=MARVEL_NY_STORY_READY ||
+        row!=&o->story->stage || !o->story->seat || o->story->native_stage ||
+        o->pending || o->selected || o->entered_context)
+        return false;
+    const MarvelStageDataObject *selected=NULL;
+    size_t raw=SIZE_MAX;
+    for (size_t i=0;i<o->count;++i) {
+        const MarvelStageDataObject *a=marvel_stage_data_catalog_at(o,i);
+        if (!a) return false;
+        if (!source_occurrence_same(row,&a->occurrence.row)) continue;
+        if (selected) return false;
+        selected=a;raw=i;
+    }
+    if (!selected) return false;
+    o->pending=selected->handle;
+    o->pending_ordinal=raw;
+    *out=selected->handle;
+    return true;
+}
+
+bool marvel_stage_data_set_current(MarvelStageDataCatalogOwner *o,MarvelStage01Id stage)
+{
+    if (!story_live(o) || o->story->phase!=MARVEL_NY_STORY_READY || !stage ||
+        stage!=o->pending || stage!=o->story->native_stage || o->selected ||
+        !o->story->seat || o->entered_context)
+        return false;
+    const MarvelStageDataObject *a=marvel_stage_data_catalog_at(o,o->pending_ordinal);
+    if (!a || a->handle!=stage || !source_occurrence_same(&o->story->stage,&a->occurrence.row))
+        return false;
+    o->selected=stage;
+    o->selected_ordinal=o->pending_ordinal;
+    o->pending=0;
+    o->pending_ordinal=SIZE_MAX;
+    return true;
+}
+
+static bool committed(const MarvelStageDataCatalogOwner *o)
+{
+    if (!story_live(o) || !o->selected || o->pending || o->story->native_stage!=o->selected)
+        return false;
+    const MarvelStageDataObject *a=marvel_stage_data_catalog_at(o,o->selected_ordinal);
+    return a && a->handle==o->selected &&
+        source_occurrence_same(&o->story->stage,&a->occurrence.row);
+}
+
+bool marvel_stage_data_entered_original_stage(MarvelStageDataCatalogOwner *o,MarvelStage01Id context)
+{
+    if (!committed(o) || !context || o->entered_context || o->entered_ticket)
+        return false;
+    const MarvelNYStoryStartup *s=o->story;
+    /* WAIT_STAGE follows the actual illustration player's End branch and
+     * requested Stage transition. Still require the real context OWNER to
+     * authenticate that precise ticket/context entry, not just its request. */
+    if (s->phase!=MARVEL_NY_STORY_WAIT_STAGE || !s->ticket ||
+        (s->context && s->context!=context) || !s->ops->owns_entered_context ||
+        !s->ops->owns_entered_context(s->ops->ctx,MARVEL_NY_STORY_STAGE,s->ticket,context))
+        return false;
+    o->entered_context=context;
+    o->entered_ticket=s->ticket;
+    return true;
+}
+
+bool marvel_stage_data_read_live_selection(const MarvelStageDataCatalogOwner *o,MarvelStageDataLiveSelection *out)
+{
+    if (!out || !committed(o) || !o->entered_context || !o->entered_ticket)
+        return false;
+    const MarvelNYStoryStartup *s=o->story;
+    if ((s->phase!=MARVEL_NY_STORY_WAIT_STAGE && s->phase!=MARVEL_NY_STORY_STAGE_INITIALIZED &&
+         s->phase!=MARVEL_NY_STORY_FOCUSED) || s->ticket!=o->entered_ticket ||
+        (s->context && s->context!=o->entered_context) || !s->ops->owns_entered_context ||
+        !s->ops->owns_entered_context(s->ops->ctx,MARVEL_NY_STORY_STAGE,o->entered_ticket,o->entered_context))
+        return false;
+    *out=(MarvelStageDataLiveSelection){
+        .stage_data=o->selected,.catalog_generation=o->generation,
+        .stage_context=o->entered_context,.stage_ticket=o->entered_ticket,.original_story_handoff=true
+    };
+    return true;
+}
+
+static bool live_origin(void *opaque,uint64_t stage,MarvelLevelStageOrigin *out)
+{
+    const MarvelStageDataCatalogOwner *o=opaque;
+    MarvelStageDataLiveSelection live;
+    return stage && marvel_stage_data_read_live_selection(o,&live) && live.stage_data==stage &&
+        marvel_stage_data_catalog_origin_at(o,o->selected_ordinal,out);
+}
+MarvelLevelSelectionOwner marvel_stage_data_level_selection_owner(MarvelStageDataCatalogOwner *o)
+{
+    return (MarvelLevelSelectionOwner){.ctx=o,.read_live_origin=live_origin};
+}
+
+void marvel_stage_data_catalog_retire(MarvelStageDataCatalogOwner *o)
+{
+    if (!o) return;
+    if (o->live && o->objects && o->count<=o->capacity && o->count<=SIZE_MAX/sizeof *o->objects)
+        memset(o->objects,0,o->count*sizeof *o->objects);
+    *o=(MarvelStageDataCatalogOwner){0};
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage_data_catalog_owner.h BYTE 0 =====
+#ifndef MARVEL_STAGE_DATA_CATALOG_OWNER_H
+#define MARVEL_STAGE_DATA_CATALOG_OWNER_H
+#include "cooked_story_stage01.h"
+#include "level-packaged-stage-selection.h"
+
+/* Actual owned StageData object: one original complete StageList occurrence,
+ * with raw ordinal distinct from authored StageData.Index. All text/array
+ * views borrow the immutable retained source. IDs are owner-issued, not
+ * pointer casts, name hashes or array ordinals. */
+typedef struct MarvelStageDataObject {
+    MarvelStage01Id handle;
+    MarvelCookedStageOccurrence occurrence;
+} MarvelStageDataObject;
+
+typedef struct MarvelStageDataCatalogOwner {
+    MarvelCookedBytes source;
+    MarvelStageDataObject *objects;
+    size_t count, capacity;
+    uint64_t *serial; /* durable owner counter; persists after retire */
+    MarvelStage01Id artifact, generation;
+    MarvelNYStoryStartup *story;
+    MarvelStage01Id pending, selected, entered_context, entered_ticket;
+    size_t pending_ordinal, selected_ordinal;
+    bool live;
+} MarvelStageDataCatalogOwner;
+
+typedef struct MarvelStageDataLiveSelection {
+    MarvelStage01Id stage_data, catalog_generation;
+    MarvelStage01Id stage_context, stage_ticket;
+    bool original_story_handoff;
+} MarvelStageDataLiveSelection;
+
+/* For an actual owned, strict decoded StageList source. Caller owns that
+ * exact immutable payload and disjoint storage until retire. On failure no
+ * live owner, source-origin or handle is issued. This standalone catalog read
+ * may support a diagnostic or an independent native package writer; it does
+ * not confirm CharacterSelect, change CurrentStageData or enter a context. */
+bool marvel_stage_data_catalog_capture(MarvelStageDataCatalogOwner *,
+    MarvelCookedBytes source,MarvelStageDataObject *,size_t capacity,uint64_t *durable_serial);
+
+/* At the real marvel_ny_story_prepare -> adopt_globals callback on the
+ * same startup object. This uses the actual successfully read StageList
+ * bytes, not a second file read or a stock generated list. The product
+ * composite's other globals/catalog providers remain its responsibility. */
+bool marvel_stage_data_catalog_adopt_story(MarvelStageDataCatalogOwner *,
+    MarvelNYStoryStartup *,const MarvelNYStoryGlobals *,MarvelStageDataObject *,
+    size_t capacity,uint64_t *durable_serial);
+/* Actual global StageList.Load owner already captured all typed native
+ * StageData objects. Join the same immutable source and identities to
+ * the retained Story startup; never recapture or mint new StageData IDs. */
+bool marvel_stage_data_catalog_bind_existing_story(MarvelStageDataCatalogOwner *,
+    MarvelNYStoryStartup *,const MarvelNYStoryGlobals *);
+
+/* Independent package writer can obtain an exact retained source origin
+ * from this catalog, by RAW authored ordinal (never StageData.Index). */
+bool marvel_stage_data_catalog_origin_at(const MarvelStageDataCatalogOwner *,
+    size_t raw_ordinal,MarvelLevelStageOrigin *);
+const MarvelStageDataObject *marvel_stage_data_catalog_at(
+    const MarvelStageDataCatalogOwner *,size_t raw_ordinal);
+
+/* Wire these from the actual reached lookup_native_stage and
+ * set_current_stage callbacks of marvel_ny_story_confirmed. The first
+ * returns a real owner-issued native StageData object handle; only the
+ * second commits CurrentStageData for the original confirmed selection. */
+bool marvel_stage_data_lookup_confirmed(MarvelStageDataCatalogOwner *,
+    const MarvelCookedStageRow *,MarvelStage01Id *);
+bool marvel_stage_data_set_current(MarvelStageDataCatalogOwner *,MarvelStage01Id);
+
+/* The real original illustration End requested Stage; the reached native
+ * Stage context's own entry then supplies its ACTUAL context ID. Recheck
+ * that original owner callback and the exact Story ticket on every live
+ * read. A queued transition alone is not an entered/live Stage context. */
+bool marvel_stage_data_entered_original_stage(MarvelStageDataCatalogOwner *,MarvelStage01Id actual_context);
+bool marvel_stage_data_read_live_selection(const MarvelStageDataCatalogOwner *,MarvelStageDataLiveSelection *);
+MarvelLevelSelectionOwner marvel_stage_data_level_selection_owner(MarvelStageDataCatalogOwner *);
+
+/* Call before releasing or changing retained StageList/catalog backing.
+ * Counter persists in the caller; stale handle/epoch cannot be reused. */
+void marvel_stage_data_catalog_retire(MarvelStageDataCatalogOwner *);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/stage01_boot.h BYTE 0 =====
+#ifndef MARVEL_STAGE01_BOOT_H
+#define MARVEL_STAGE01_BOOT_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef uint64_t MarvelStage01Id;
+
+typedef struct MarvelStage01Object {
+    MarvelStage01Id id; /* existing generation-aware runtime object, never a row number */
+    const char *guid, *name, *native_class;
+    const char *template_path;
+    unsigned child_count;
+    bool saveable, start_active;
+} MarvelStage01Object;
+
+typedef struct MarvelStage01WorldData {
+    const char *main_path, *serialized_base_path, *playfield_path, *hud_class, *music;
+    unsigned group_count, activation_groups;
+    unsigned playfield_version, playfield_layers;
+    bool cooked, is_3d, spawner_enabled_on_start;
+} MarvelStage01WorldData;
+
+typedef enum MarvelStage01Step {
+    MARVEL_NY_STAGE_CONTEXT_INIT, /* base Context.Init, consume CurrentStageData, clear old room lists */
+    MARVEL_NY_UNLOAD_SCENE, MARVEL_NY_LOAD_SCENE, /* actual typed load, setter loads authored Playfield */
+    MARVEL_NY_ATTACH_ROOM_INFO,
+    MARVEL_NY_SCENE_INIT_PREAMBLE, /* active Scene, flatten, native views/Context/collision/pool init */
+    MARVEL_NY_REGISTRY_CLEAR,
+    MARVEL_NY_PLAYFIELD_INIT, /* stock overlay insert, forward layer Init/visibility/tile/height setup */
+    MARVEL_NY_HUD_INIT_AND_DEVICE_HOOK,
+    MARVEL_NY_SCENE_RESET_PREAMBLE, /* through active pointer, immediately before registry clear */
+    MARVEL_NY_GROUPS_AND_HUD_RESET,
+    MARVEL_NY_PLAYFIELD_RESET, /* actual distinct reverse Reset, reverse PostReset, visibility */
+    MARVEL_NY_SCENE_RESET_TAIL, /* damage/collision/scene reset, real guarded SpawnPlayers, camera/HUD */
+    MARVEL_NY_SCENE_LATCH_CAMERAS_INFO_INIT, /* initialized=true, UpdateCameras, SceneInfo.Init */
+    MARVEL_NY_REGISTER_FIRST_ROOM, /* path, SceneID=0, append sole room */
+    MARVEL_NY_LOSE_FOCUS,
+    MARVEL_NY_STAGE_RESET_PREAMBLE, /* Context.Reset, OnBeforeResetStage, clear switch/exit fields */
+    MARVEL_NY_SWITCH_ACTIVE_NO_FOCUS, /* active scene, adjust cameras, groups */
+    MARVEL_NY_REGAIN_FOCUS_PREFIX, /* Context.RegainFocus only */
+    MARVEL_NY_REGAIN_FOCUS_TAIL, /* HUD.RegainFocus, real Playfield.PostTick(0), Room.RegainFocus */
+    MARVEL_NY_STAGE_RESET_TAIL, /* initialize VO latch from actual host/skip flag, set presence */
+    MARVEL_NY_PRODUCT_LOSE_FOCUS_PREFIX, /* actual source Context.LoseFocus literal inherited base */
+    MARVEL_NY_PRODUCT_LOSE_FOCUS_TAIL /* after reverse original actors: actual HUD then SceneInfo */
+} MarvelStage01Step;
+
+typedef enum MarvelStage01ActorOp {
+    MARVEL_NY_ATTACH_REGISTRY, /* native set_Scene, including registry Register */
+    MARVEL_NY_ACTOR_REGAIN_FOCUS, MARVEL_NY_ACTOR_POST_REGAIN_FOCUS
+} MarvelStage01ActorOp;
+
+typedef struct MarvelStage01Ops {
+    void *world;
+    /* True means the requested native operation really completed. These steps
+     * are phase-specific, so do not call the full Scene.Init/Reset/etc twice.
+     * For UNLOAD, LOAD, REGISTER_FIRST_ROOM path is the authored room. */
+    bool (*step)(void *, MarvelStage01Step, const char *path);
+    bool (*describe)(void *, MarvelStage01WorldData *);
+    size_t (*object_count)(void *);
+    bool (*object_at)(void *, size_t, MarvelStage01Object *);
+    bool (*actor)(void *, MarvelStage01ActorOp, MarvelStage01Id);
+    /* Stock StageRoom.Entrances[object.Name] update and first entrance as default. */
+    bool (*entrance)(void *, MarvelStage01Id, const char *name, bool is_default);
+    /* Attach the two per-camera-block implementations to the existing objects.
+     * Runs after original authored objects are bound and before their Init;
+     * must not invoke Init/Reset, dispatch #35/#36, append or reorder anything. */
+    bool (*bind_hooks)(void *, MarvelStage01Id intro, MarvelStage01Id city,
+                       MarvelStage01Id camera, MarvelStage01Id waypoint,
+                       MarvelStage01Id room_intro, MarvelStage01Id first_cast_target);
+} MarvelStage01Ops;
+
+typedef struct MarvelStage01Boot {
+    bool native_initialized, focused, failed;
+    MarvelStage01Step failed_step;
+    MarvelStage01Id intro, city, camera, waypoint, room_intro, first_cast_target;
+} MarvelStage01Boot;
+
+extern const char marvel_stage01_scene_path[];
+extern const char marvel_stage01_illustration_path[];
+
+/* Call as true native Stage.Init after StageList/CutsceneContext has handed
+ * off to Stage for local, non-prologue Story. The caller owns that transition;
+ * in particular this seam does not advance or skip the chapter illustration. */
+bool marvel_stage01_boot(MarvelStage01Boot *, const MarvelStage01Ops *);
+/* Call as true native Stage.Reset following the initial Init above. */
+bool marvel_stage01_first_focus(MarvelStage01Boot *, const MarvelStage01Ops *);
+
+#endif
+
+
+===== SOURCE egr-stage/marvel-paths/tmnx_paths.h BYTE 0 =====
+#pragma once
+/* Art and authored data are read-only. Saved games/settings go to Xbox save storage, not the disc. */
+#ifdef TMNX_XBOX
+#define TMN_DATA_ROOT "D:\\MarvelNative\\"
+#define TMNX_SAVE_ROOT "U:\\"
+#else
+#define TMN_DATA_ROOT "TMN3DS/"
+#define TMNX_SAVE_ROOT "saves/"
+#endif
+
+
+===== SOURCE xbox/include/tmnx-original-pad.h BYTE 0 =====
+#ifndef TMNX_ORIGINAL_PAD_H
+#define TMNX_ORIGINAL_PAD_H
+#include <stdbool.h>
+#include <stdint.h>
+enum { TMNX_ORIGINAL_PAD_AXES=6 };
+typedef struct {
+ uint32_t buttons; /* A B X Y Start Back LB RB LS RS Guide Dpad U D L R */
+ int16_t axis[TMNX_ORIGINAL_PAD_AXES]; /* SDL: LX LY RX RY LT RT */
+} TmnxOriginalPadRaw;
+typedef struct {
+ uint64_t attachment_generation,scan_epoch;
+ int32_t instance;
+ unsigned port;
+ TmnxOriginalPadRaw previous,current;
+ bool previous_attached,attached;
+} TmnxOriginalPadSample;
+/* Read one actual native HID scan. No read re-scans or changes input. */
+bool tmnxOriginalPadRead(unsigned seat,TmnxOriginalPadSample *);
+/* Genuine compiled platform input topology: native Xbox XID only (stock
+ * keyboard/mouse host backend not compiled). This describes available
+ * native source input slots, not an assertion that devices are attached. */
+bool tmnxOriginalPadTopology(unsigned *source_slots,bool *xid_only);
+#endif
+
+
+===== SOURCE xbox/include/tmnx-original-save-slot.h BYTE 0 =====
+#ifndef TMNX_ORIGINAL_SAVE_SLOT_H
+#define TMNX_ORIGINAL_SAVE_SLOT_H
+/* Existing mounted native diagnostic storage only; return 0 genuinely
+ * absent, 1 existing (including unsupported directory), -1 unavailable.
+ * No writes, no examination of existing content, no consent state. */
+int tmnxOriginalSaveSlotProbe(const char *filename,unsigned player,unsigned slot,unsigned long *native_error);
+/* Exact original Settings.cfg filename only, same actual diagnostic slot. */
+int tmnxOriginalSettingsProbe(const char *filename,unsigned long *native_error);
+/* Exact original UGCSave.dat filename only, same diagnostic mount. */
+int tmnxOriginalUGCSaveProbe(const char *filename,unsigned long *native_error);
+#endif
+
+
+===== SOURCE xbox/render/render.c BYTE 0 =====
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "texel.h"
+#include "sample.h"
+#include "rows.h"
+#include "data.h"
+#include "pal.h"
+#include <math.h>
+#include <string.h>
+#include <stdarg.h>
+
+/* Render at the 3DS game's logical resolution, not at dashboard/output
+   resolution. Texture source remains compact and swizzled so a level does not
+   inflate three sheets' worth of memory just to colorize alternate palettes. */
+#define MAX_BATCH 96
+#define MAX_SCREEN_W 400
+#define MAX_SCREEN_H 240
+#define Z_SHIFT 16777215.0f
+typedef struct {
+    C3D_Tex *texture;
+    Tex3DS_SubTexture uv;
+    C2D_ImageTint tint;
+    float left,top,w,h,angle,cx,cy,z;
+    uint32_t color;
+    bool flipX,flipY;
+} Draw;
+typedef struct {
+    bool depth,alpha;
+    int zFunc,zMask,aFunc,aRef;
+    int srcRgb,dstRgb,srcA,dstA;
+    uint32_t blend;
+    C3D_TexEnv env[6];
+    int tint;
+} State;
+static State s;
+static Draw queue[MAX_BATCH];
+static unsigned queued;
+static C3D_RenderTarget *target,*top,*bottom;
+static uint32_t palette[256];
+static const uint8_t *palKey;
+static unsigned palSize;
+static bool palArmed;
+static const C3D_Tex *palTex;
+static TmnxPresent present;
+static void *presentUser;
+static uint32_t *etc;
+static size_t etcCapacity,framebufferBytes;
+static const C3D_Tex *etcKey;
+static const void *etcBytes;
+static uint32_t etcEpoch;
+#ifdef TMNX_RENDER_TEST_COUNTERS
+static unsigned etcDecodeCount;
+unsigned tmnxTestETCDecodes(void){return etcDecodeCount;}
+#endif
+static bool topDirty,active;
+/* Actual offscreen frame completion proof, independent from normal stock
+ * top buffering. No presentation until an actual completed render. */
+static C3D_RenderTarget *frameTarget,*completedTarget;
+static bool frameOpen;
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+static uint64_t sourceSamplerContext;
+static bool sourceForcedSampler,sourceSamplerFault;
+#endif
+static uint8_t topReadback[MAX_SCREEN_W*MAX_SCREEN_H*3];
+static uint16_t bottomReadback[320*240];
+static uint64_t frameStart,rasterTicks;
+static float processMs,rasterMs;
+extern size_t tmnxTextureAllocated(void);
+extern void __wrap_C3D_FrameEnd(uint8_t);
+
+void tmnxRenderSetPresenter(TmnxPresent fn,void *user){present=fn;presentUser=user;}
+size_t tmnxRenderAllocated(void){
+    return framebufferBytes+sizeof(topReadback)+sizeof(bottomReadback)+etcCapacity*sizeof(*etc)
+        +sizeof(queue)+sizeof(palette)+tmnxTextureAllocated();
+}
+static unsigned stateDefault(void) {
+    return (unsigned)(s.srcRgb==GPU_SRC_ALPHA&&s.dstRgb==GPU_ONE_MINUS_SRC_ALPHA&&s.srcA==GPU_SRC_ALPHA&&s.dstA==GPU_ONE_MINUS_SRC_ALPHA);
+}
+static unsigned factor(int which,unsigned alpha){
+    switch(which){
+        case GPU_ONE:return 255;
+        case GPU_SRC_ALPHA:return alpha;
+        case GPU_ONE_MINUS_SRC_ALPHA:return 255-alpha;
+        case GPU_CONSTANT_ALPHA:return s.blend>>24;
+        case GPU_ONE_MINUS_CONSTANT_ALPHA:return 255-(s.blend>>24);
+        default:return 0;
+    }
+}
+static unsigned mix(unsigned src,unsigned dst,unsigned sf,unsigned df) {
+    unsigned v=src*sf+dst*df+128;
+    v=(v+(v>>8))>>8;return v>255?255:v;
+}
+static uint32_t blendNormal(uint32_t src,uint32_t dst){
+    unsigned a=src>>24;
+    if(!a)return dst;
+    if(a==255)return src;
+    uint32_t lo=(src&0x00ff00ffu)*a+(dst&0x00ff00ffu)*(255-a)+0x00800080u;
+    uint32_t hi=((src>>8)&0x00ff00ffu)*a+((dst>>8)&0x00ff00ffu)*(255-a)+0x00800080u;
+    lo+=(lo>>8)&0x00ff00ffu;
+    hi+=(hi>>8)&0x00ff00ffu;
+    return ((lo>>8)&0x00ff00ffu)|(hi&0xff00ff00u);
+}
+static uint32_t blendAdvanced(uint32_t src,uint32_t dst) {
+    unsigned a=src>>24;
+    unsigned sf=factor(s.srcRgb,a),df=factor(s.dstRgb,a),sa=factor(s.srcA,a),da=factor(s.dstA,a);
+    return rgba(mix(ch(src,0),ch(dst,0),sf,df),mix(ch(src,1),ch(dst,1),sf,df),mix(ch(src,2),ch(dst,2),sf,df),mix(a,dst>>24,sa,da));
+}
+static bool testValue(unsigned a,unsigned b,int fn) {
+    if(fn==GPU_GEQUAL)return a>=b;
+    if(fn==GPU_GREATER)return a>b;
+    return true;
+}
+static uint32_t sampleNearest(const C3D_Tex*t,unsigned x,unsigned y,const uint32_t*pal,const uint32_t*decoded) {
+    if(decoded)return decoded[y*t->width+x];
+    return td_color(t->data,t->fmt,tiledY(y,t->width)+tiledX(x),pal);
+}
+static unsigned clampIndex(int i,unsigned lim){return i<0?0:(unsigned)i>=lim?lim-1:(unsigned)i;}
+static uint32_t interpolate(uint32_t a,uint32_t b,unsigned w) {
+    unsigned p=256-w;
+    uint32_t ag=(a&0x00ff00ffu)*p+(b&0x00ff00ffu)*w+0x00800080u;
+    uint32_t rb=((a>>8)&0x00ff00ffu)*p+((b>>8)&0x00ff00ffu)*w+0x00800080u;
+    return ((ag>>8)&0x00ff00ffu)|(rb&0xff00ff00u);
+}
+static uint32_t sampleLinear(const C3D_Tex*t,int x,int y,const uint32_t*pal,const uint32_t*decoded) {
+    x-=32768;y-=32768;
+    int sx=x>>16,sy=y>>16;
+    unsigned fx=(x>>8)&255,fy=(y>>8)&255;
+    unsigned x0=clampIndex(sx,t->width),x1=clampIndex(sx+1,t->width),y0=clampIndex(sy,t->height),y1=clampIndex(sy+1,t->height);
+    uint32_t a=interpolate(sampleNearest(t,x0,y0,pal,decoded),sampleNearest(t,x1,y0,pal,decoded),fx);
+    uint32_t b=interpolate(sampleNearest(t,x0,y1,pal,decoded),sampleNearest(t,x1,y1,pal,decoded),fx);
+    return interpolate(a,b,fy);
+}
+static unsigned fromEnv(int source,int op,int channel,uint32_t prev,uint32_t texture,uint32_t vertex,uint32_t color) {
+    uint32_t val;
+    switch(source){
+        case GPU_TEXTURE0:val=texture;break;
+        case GPU_PRIMARY_COLOR:val=vertex;break;
+        case GPU_CONSTANT:val=color;break;
+        default:val=prev;break;
+    }
+    return ch(val,op==GPU_TEVOP_RGB_SRC_ALPHA?3:channel);
+}
+static unsigned combine(int func,unsigned a,unsigned b){
+    switch(func){
+        case GPU_MODULATE:return mul8(a,b);
+        case GPU_ADD:return a+b>255?255:a+b;
+        case GPU_SUBTRACT:return a>b?a-b:0;
+        default:return a;
+    }
+}
+static uint32_t shade(uint32_t texture,uint32_t color,int weight){
+    unsigned a=mul8(texture>>24,color>>24);
+    uint32_t prev=(texture&0x00ffffffu)|(a<<24);
+    if(weight){
+        unsigned f[3],luma=(77*ch(texture,0)+150*ch(texture,1)+29*ch(texture,2)+128)>>8;
+        for(int i=0;i<3;i++){
+            unsigned raw=ch(texture,i),tint=ch(color,i),out=tint;
+            switch(s.tint){
+            case C2D_TintMult:out=mul8(raw,tint);break;
+            case C2D_TintLuma:out=s.env[2].rgbFunc==GPU_ADD?combine(GPU_ADD,luma,tint):mul8(luma,tint);break;
+            default:break;
+            }
+            f[i]=mix(out,raw,(unsigned)weight,255u-(unsigned)weight);
+        }
+        prev=rgba(f[0],f[1],f[2],a);
+    }
+    for(int i=4;i<=5;i++){
+        const C3D_TexEnv*e=s.env+i;
+        unsigned o[4];
+        if(!(e->rgbFunc|e->alphaFunc))continue;
+        for(int c=0;c<3;c++)
+            o[c]=combine(e->rgbFunc,fromEnv(e->rgb[0],e->rgbOp[0],c,prev,texture,color,e->color),fromEnv(e->rgb[1],e->rgbOp[1],c,prev,texture,color,e->color));
+        o[3]=combine(e->alphaFunc,fromEnv(e->alpha[0],e->alphaOp[0],3,prev,texture,color,e->color),fromEnv(e->alpha[1],e->alphaOp[1],3,prev,texture,color,e->color));
+        prev=rgba(o[0],o[1],o[2],o[3]);
+    }
+    return prev;
+}
+static uint32_t depthValue(float z) {
+    return z<=0?0u:z>=1?0xffffffu:(unsigned)(z*Z_SHIFT+0.5f);
+}
+static uint32_t lerpTint(const C2D_ImageTint*t,float x,float y,unsigned *weight){
+    unsigned a[4];float b[4];
+    /* citro2d's two quad triangles share the TR/BL diagonal. */
+    if(x+y<=1){b[0]=1-x-y;b[1]=x;b[2]=y;b[3]=0;}
+    else {b[0]=0;b[1]=1-y;b[2]=1-x;b[3]=x+y-1;}
+    for(int k=0;k<4;k++){
+        float v=0;
+        for(int i=0;i<4;i++)v+=b[i]*ch(t->corners[i].color,k);
+        a[k]=sat((int)(v+0.5f));
+    }
+    float w=0;for(int i=0;i<4;i++)w+=b[i]*t->corners[i].blend;
+    *weight=sat((int)(255*w+0.5f));return rgba(a[0],a[1],a[2],a[3]);
+}
+static bool allSolid(const C2D_ImageTint*t){
+    return t->corners[0].color==t->corners[1].color&&t->corners[0].color==t->corners[2].color&&
+        t->corners[0].color==t->corners[3].color&&t->corners[0].blend==t->corners[1].blend&&
+        t->corners[0].blend==t->corners[2].blend&&t->corners[0].blend==t->corners[3].blend;
+}
+static int clipFrom(float p,int end) {
+    if(!(p>0.5f)) return 0;
+    if(p>(float)end+0.5f)return end;
+    return (int)ceilf(p-0.5f);
+}
+static int fixed(float x) {
+    if(x>8192.f)x=8192.f;else if(x<-8192.f)x=-8192.f;
+    return (int)(x*65536.f);
+}
+static void bounds(const Draw*d,float c,float q,float *x0,float*y0,float*x1,float*y1) {
+    if(d->angle==0){
+        *x0=d->left;*x1=d->left+d->w;*y0=d->top;*y1=d->top+d->h;return;
+    }
+    *x0=*y0=1e8f;*x1=*y1=-1e8f;
+    for(int i=0;i<4;i++){
+        float x=(i&1?d->w:0)-d->cx,y=(i&2?d->h:0)-d->cy;
+        float dx=d->left+d->cx+x*c-y*q,dy=d->top+d->cy+x*q+y*c;
+        *x0=fminf(*x0,dx);*x1=fmaxf(*x1,dx);*y0=fminf(*y0,dy);*y1=fmaxf(*y1,dy);
+    }
+}
+/* Region packed at its own pitch, retaining the same texture-generation key. */
+static unsigned etcX,etcY,etcW,etcH;
+/* The decoded scratch has one owner. Delete is reached after the original
+   drawing/decode fence, never to an active in-flight bitmap. */
+void tmnxRenderForgetETC(const C3D_Tex*t){
+    if(t&&t==etcKey){
+        free(etc); etc=NULL; etcCapacity=0; etcKey=NULL; etcBytes=NULL;
+        etcX=etcY=etcW=etcH=0;
+    }
+}
+extern bool tmnxDecodeETCRegion(const C3D_Tex*,unsigned,unsigned,unsigned,unsigned,uint32_t*);
+static bool setupETCWindow(const C3D_Tex*t,unsigned x,unsigned y,unsigned w,unsigned h){
+    uint32_t epoch=tmnxTextureEpoch();
+    if(etcKey==t&&etcBytes==t->data&&etcEpoch==epoch&&etcW&&etcH&&
+       x>=etcX&&y>=etcY&&x+w<=etcX+etcW&&y+h<=etcY+etcH)
+        return true;
+    unsigned need=w*h;
+    if(need>etcCapacity){
+        uint32_t *p=realloc(etc,need*sizeof(*p));
+        if(!p)return false;
+        etc=p;etcCapacity=need;
+    }
+    if(!tmnxDecodeETCRegion(t,x,y,w,h,etc))return false;
+    etcX=x;etcY=y;etcW=w;etcH=h;etcKey=t;etcBytes=t->data;etcEpoch=epoch;
+#ifdef TMNX_RENDER_TEST_COUNTERS
+    etcDecodeCount++;
+#endif
+    return true;
+}
+static bool setupETC(const C3D_Tex*t) {
+    uint32_t epoch=tmnxTextureEpoch();
+    if(etcKey==t && etcBytes==t->data && etcEpoch==epoch && !etcX && !etcY && etcW==t->width && etcH==t->height)return true;
+    unsigned n=t->width*t->height;
+    if(n>etcCapacity){
+        uint32_t *p=realloc(etc,n*sizeof(*p));
+        if(!p)return false;
+        etc=p;etcCapacity=n;
+    }
+    tmnxDecodeETC(t,etc);etcKey=t;etcBytes=t->data;etcEpoch=epoch;
+    etcX=etcY=0;etcW=t->width;etcH=t->height;
+#ifdef TMNX_RENDER_TEST_COUNTERS
+    etcDecodeCount++;
+#endif
+    return true;
+}
+#include "scanline.inl"
+#include "target-depth.inl"
+static void paint(const Draw*d) {
+    if(!target || d->w<=0 || d->h<=0)return;
+    const C3D_Tex*t=d->texture;td_use(t);
+    if(t&&!t->data)return;
+    bool rotated=d->angle!=0;
+    float c=rotated?cosf(d->angle):1,q=rotated?sinf(d->angle):0;
+    float x0,y0,x1,y1;
+    bounds(d,c,q,&x0,&y0,&x1,&y1);
+    const int stride=target->logicalW,hgt=target->logicalH;
+    const int xl=clipFrom(x0,stride),xr=clipFrom(x1,stride),yt=clipFrom(y0,hgt),yb=clipFrom(y1,hgt);
+    if(xl>=xr||yt>=yb)return;
+    if(target==top)topDirty=true;
+    const uint32_t *decoded=NULL,*pal=NULL;
+    if(t){
+        if(palKey&&(t->fmt==GPU_L4||t->fmt==GPU_L8))pal=palette;
+    }
+    bool normal=stateDefault(),all=allSolid(&d->tint);
+    bool doTest=s.depth&&target->depth&&s.zFunc!=GPU_ALWAYS,writeZ=target->depth&&(s.zMask&GPU_WRITE_DEPTH);
+    bool writeC=(s.zMask&GPU_WRITE_COLOR)!=0;
+    uint32_t vDepth=depthValue(d->z);
+#ifdef TMNX_BOUND_REPORT
+    const bool originalTest=doTest;
+#endif
+    doTest=boundCheck(target,vDepth,writeZ,doTest);
+#ifdef TMNX_BOUND_REPORT
+    if(originalTest&&!doTest)boundObserve(t?(unsigned)t->fmt:14u,(unsigned)((xr-xl)*(yb-yt)));
+#endif
+    const unsigned va=d->tint.corners[0].color>>24;
+    const unsigned weight=sat((int)(255*d->tint.corners[0].blend+0.5f));
+    bool custom=(s.env[4].rgbFunc|s.env[4].alphaFunc|s.env[5].rgbFunc|s.env[5].alphaFunc)!=0;
+    bool basic=normal&&!custom&&(!t||(all&&va==255&&!weight));
+    uint32_t *color=target->frameBuf.colorBuf,*z=(uint32_t*)target->depth;
+    float ax=0,bx=0,ay=0,by=0,originX=0,originY=0;
+    if(t){
+        /* Citro3D stores v=1 at the upper row. A rotated atlas entry is
+           indicated by top<bottom, not by a screen-space mirroring scale. */
+        if(d->uv.top>=d->uv.bottom){
+            ax=(d->uv.right-d->uv.left)*t->width;
+            by=(d->uv.top-d->uv.bottom)*t->height;
+            originX=d->uv.left*t->width; originY=(1-d->uv.top)*t->height;
+        }else {
+            bx=(d->uv.bottom-d->uv.top)*t->width;
+            ay=(d->uv.left-d->uv.right)*t->height;
+            originX=d->uv.top*t->width; originY=(1-d->uv.left)*t->height;
+        }
+    }
+    if(d->flipX){originX+=ax;originY+=ay;ax=-ax;ay=-ay;}
+    if(d->flipY){originX+=bx;originY+=by;bx=-bx;by=-by;}
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+    /* Source VideoContext.RegainFocus sets AnisotropicClamp. Our native
+     * texture backend has a single source mip level; at exact unit
+     * texel-center placement all filtering samples the same source texel.
+     * Refuse other reached texture placements instead of claiming an
+     * unimplemented anisotropic minification or transformed sample. */
+    if(t&&sourceForcedSampler){
+       float u=originX+d->left,v=originY+d->top;
+       if(rotated||bx!=0.f||ay!=0.f||fabsf(ax)!=d->w||fabsf(by)!=d->h||
+          u!=floorf(u)||v!=floorf(v)){sourceSamplerFault=true;return;}
+    }
+#endif
+    /* Rect/fade hot path avoids transforming or sampling each pixel. */
+    if(!t&&all&&!rotated){
+        unsigned a=d->color>>24;
+        if(s.alpha&&!testValue(a,(unsigned)s.aRef,s.aFunc))return;
+        if(normal&&solidPaint(color,z,stride,xl,xr,yt,yb,vDepth,d->color,doTest,writeZ,writeC))return;
+        if(!doTest&&normal&&writeC&&a==255){
+            for(int y=yt;y<yb;y++){
+                uint32_t *line=color+y*stride;
+                for(int x=xl;x<xr;x++)line[x]=d->color;
+            }
+            if(writeZ)for(int y=yt;y<yb;y++){
+                uint32_t *line=z+y*stride;
+                for(int x=xl;x<xr;x++)line[x]=vDepth;
+            }
+            return;
+        }
+        for(int y=yt;y<yb;y++){
+            unsigned off=(unsigned)(y*stride+xl);
+            for(int x=xl;x<xr;x++,off++){
+                if(doTest&&!testValue(vDepth,z[off],s.zFunc))continue;
+                if(writeZ)z[off]=vDepth;
+                if(writeC)color[off]=normal?blendNormal(d->color,color[off]):blendAdvanced(d->color,color[off]);
+            }
+        }
+        return;
+    }
+    /* The intro video is ETC1 and sets linear filtering, but its normal
+       placement samples texel centers at a 1:1 scale. Exact rows can be
+       copied directly after decoding; overlays still blend over them. */
+    if(t&&t->fmt==GPU_ETC1&&normal&&!custom&&all&&!weight&&va==255&&
+        !rotated&&ax==d->w&&by==d->h&&bx==0&&ay==0&&!doTest&&writeC){
+        float fx=originX+(float)xl-d->left,fy=originY+(float)yt-d->top;
+        if(fx==floorf(fx)&&fy==floorf(fy)&&fx>=0&&fy>=0&&fx+xr-xl<=t->width&&fy+yb-yt<=t->height){
+            unsigned ox=(unsigned)fx&~7u,oy=(unsigned)fy&~7u;
+            unsigned endx=((unsigned)fx+(unsigned)(xr-xl)+7u)&~7u;
+            unsigned endy=((unsigned)fy+(unsigned)(yb-yt)+7u)&~7u;
+            if(setupETCWindow(t,ox,oy,endx-ox,endy-oy)){
+                const uint32_t *row=etc+((unsigned)fy-etcY)*etcW+(unsigned)fx-etcX;
+                for(int y=yt;y<yb;y++,row+=etcW){
+                    memcpy(color+y*stride+xl,row,(unsigned)(xr-xl)*sizeof(*row));
+                    if(writeZ)for(int x=xl;x<xr;x++)z[y*stride+x]=vDepth;
+                }
+                return;
+            }
+            // Unsupported or allocation failure leaves original complete fallback.
+
+        }
+    }
+    if(t&&(t->fmt==GPU_ETC1||t->fmt==GPU_ETC1A4)){
+        if(!setupETC(t))return;
+        decoded=etc;
+    }
+    bool linear=t&&t->filter==GPU_LINEAR;
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+    if(t&&sourceForcedSampler)linear=true;
+#endif
+    if(linear&&!rotated&&bx==0&&ay==0&&fabsf(ax)==d->w&&fabsf(by)==d->h) {
+        float u=originX+d->left,v=originY+d->top;
+        if(u==floorf(u)&&v==floorf(v))linear=false;
+    }
+    /* Axis-aligned sprite hot path: fixed point x advance, a Morton row
+       calculated once per scanline, no float work in the pixel loop. */
+    if(t&&normal&&!custom&&all&&!weight&&!rotated&&!linear&&bx==0&&ay==0){
+        if(nearestPaint(d,t,decoded,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,by,0.0f,0.0f,va,vDepth,doTest,writeZ,writeC))return;
+        int step=fixed(ax/d->w),start=fixed(originX+((float)xl+0.5f-d->left)*ax/d->w);
+        for(int y=yt;y<yb;y++){
+            unsigned sy=clampIndex((int)floorf(originY+((float)y+0.5f-d->top)*by/d->h),t->height);
+            unsigned row=tiledY(sy,t->width);
+            int tx=start,off=y*stride+xl;
+            for(int x=xl;x<xr;x++,off++,tx+=step){
+                if(doTest&&!testValue(vDepth,z[off],s.zFunc))continue;
+                unsigned sx=clampIndex(tx>>16,t->width);
+                uint32_t src=decoded?decoded[sy*t->width+sx]:td_color(t->data,t->fmt,row+tiledX(sx),pal);
+                unsigned a=src>>24;
+                if(va!=255){a=mul8(a,va);src=(src&0xffffffu)|(a<<24);}
+                if(s.alpha&&!testValue(a,(unsigned)s.aRef,s.aFunc))continue;
+                if(writeZ)z[off]=vDepth;
+                if(writeC&&a)color[off]=a==255?src:blendNormal(src,color[off]);
+            }
+        }
+        return;
+    }
+    if(t&&!rotated&&all&&!linear&&normal&&!custom&&!weight&&(bx!=0||ay!=0)&&nearestPaint(d,t,decoded,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,by,bx,ay,va,vDepth,doTest,writeZ,writeC))return;
+    if(t&&!rotated&&all&&!linear&&custom&&thresholdPaint(d,t,color,z,stride,xl,xr,yt,yb,originX,originY,ax,bx,ay,by,vDepth,doTest,writeZ,writeC))return;
+#ifdef TMNX_SHADER_TABLE
+    if(t&&!rotated&&all&&!linear&&t->fmt==GPU_L8&&pal&&(custom||weight||!normal)&&
+       indexedShaderPaint(d,t,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,bx,ay,by,weight,vDepth,doTest,writeZ,writeC))return;
+#endif
+    if(t&&!rotated&&all&&alignedPaint(d,t,decoded,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,bx,ay,by,linear,normal,custom,weight,vDepth,doTest,writeZ,writeC))return;
+    for(int y=yt;y<yb;y++)for(int x=xl;x<xr;x++){
+        unsigned off=(unsigned)(y*stride+x);
+        if(doTest&&!testValue(vDepth,z[off],s.zFunc))continue;
+        float dx=x+0.5f-(d->left+d->cx),dy=y+0.5f-(d->top+d->cy);
+        float u=(c*dx+q*dy+d->cx)/d->w,v=(-q*dx+c*dy+d->cy)/d->h;
+        if(rotated&&(u<0||u>=1||v<0||v>=1))continue;
+        uint32_t src=d->color;
+        if(t){
+            int tx=fixed(originX+ax*u+bx*v),ty=fixed(originY+ay*u+by*v);
+            src=linear?sampleLinear(t,tx,ty,pal,decoded):
+                sampleNearest(t,clampIndex(tx>>16,t->width),clampIndex(ty>>16,t->height),pal,decoded);
+            if(!basic){
+                unsigned w=weight;
+                uint32_t tint=all?d->tint.corners[0].color:lerpTint(&d->tint,u,v,&w);
+                src=shade(src,tint,(int)w);
+            }
+        }else if(!all) {
+            unsigned ignored;
+            src=lerpTint(&d->tint,u,v,&ignored);
+        }
+        if(s.alpha&&!testValue(src>>24,(unsigned)s.aRef,s.aFunc))continue;
+        if(writeZ)z[off]=vDepth;
+        if(writeC)color[off]=normal?blendNormal(src,color[off]):blendAdvanced(src,color[off]);
+    }
+}
+
+extern void tmnxAudioServiceDuringDraw(void);
+void C2D_Flush(void) {
+    if(!queued)return;
+    /* Upstream may have an asynchronous sheet decode. A CPU draw needs the
+       completed bytes immediately, not only before the PICA frame submits. */
+    dataDecodeFinish();
+    uint64_t begin=svcGetSystemTick();
+    for(unsigned i=0;i<queued;i++){
+        paint(&queue[i]);
+        tmnxAudioServiceDuringDraw();
+    }
+    queued=0;rasterTicks+=svcGetSystemTick()-begin;
+}
+static void submit(Draw *d){
+    if(queued&&(queued==MAX_BATCH||queue[queued-1].texture!=d->texture))C2D_Flush();
+    queue[queued++]=*d;
+}
+static void copyPalette(const uint8_t*src,unsigned n) {
+    palette[0]=0; /* source index 0 is always clear */
+    for(unsigned i=1;i<256;i++)palette[i]=i<n?rgba(src[4*i],src[4*i+1],src[4*i+2],src[4*i+3]):0;
+}
+bool palInit(void) {return true;}
+const char *palSummary(void) {return "Xbox CPU indexed RGBA lookup; exact 8-bit palette and alpha";}
+void palEnd(void){
+    if(palKey){C2D_Flush();palKey=NULL;palSize=0;}
+    palArmed=false;palTex=NULL;
+}
+void palBegin(const uint8_t*pal,int colors,const C3D_Tex*tex) {
+    if(!pal||!tex){palEnd();return;}
+    unsigned n=tex->fmt==GPU_L4?16:(colors>0&&colors<256?(unsigned)colors:256);
+    if(palKey!=pal||palSize<n||(!palArmed&&queued&&queue[queued-1].texture!=tex)){
+        C2D_Flush();copyPalette(pal,n);palKey=pal;palSize=n;
+    }
+    palArmed=true;palTex=tex;
+}
+void palDone(void){palArmed=false;palTex=NULL;}
+void palForget(const uint8_t*pal){if(palKey==pal)palEnd();}
+
+bool C2D_DrawImageAt(C2D_Image im,float x,float y,float z,const C2D_ImageTint*t,float sx,float sy);
+static bool image(C2D_Image im,float left,float topY,float z,float a,const C2D_ImageTint*tint,float sx,float sy) {
+    if(!active||!target||!im.tex||!im.subtex||!sx||!sy||!isfinite(sx)||!isfinite(sy))return false;
+    if(!palArmed||palTex!=im.tex)palEnd();
+    const float w=im.subtex->width*fabsf(sx),h=im.subtex->height*fabsf(sy);
+    Draw d={.texture=im.tex,.uv=*im.subtex,.left=left,.top=topY,.w=w,.h=h,.angle=a,.z=z};
+    if(a){d.cx=sx*im.subtex->width*0.5f;d.cy=sy*im.subtex->height*0.5f;d.left-=d.cx;d.top-=d.cy;}
+    d.flipX=sx<0;d.flipY=sy<0;
+    if(tint)d.tint=*tint;else C2D_PlainImageTint(&d.tint,0xff000000u,0.f);
+    submit(&d);return true;
+}
+bool C2D_DrawImageAt(C2D_Image im,float x,float y,float z,const C2D_ImageTint *t,float sx,float sy){return image(im,x,y,z,0,t,sx,sy);}
+bool C2D_DrawImageAtRotated(C2D_Image im,float x,float y,float z,float a,const C2D_ImageTint *t,float sx,float sy){
+    if(!im.subtex)return false;
+    if(a==0)return image(im,x-im.subtex->width*sx*.5f,y-im.subtex->height*sy*.5f,z,0,t,sx,sy);
+    return image(im,x,y,z,a,t,sx,sy);
+}
+bool C2D_DrawRectSolid(float x,float y,float z,float w,float h,u32 color) {
+    if(!active||!target||w<=0||h<=0)return false;
+    palEnd();
+    Draw d={.left=x,.top=y,.w=w,.h=h,.z=z,.color=color};
+    C2D_PlainImageTint(&d.tint,color,0.f);
+    submit(&d);
+    return true;
+}
+
+/* Original Paris Renderer.DrawLine #15568: round both screen endpoints
+ * using .NET Math.Round midpoint-to-even, cast Distance to int, angle
+ * from double Atan2, opaque original 1x1 pixel at source origin (0,.5).
+ * Submit the same colored native rotated quad through ordinary renderer. */
+static float originalLineRound(float x)
+{
+    float f=floorf(x),delta=x-f;
+    if(delta<.5f)return f;
+    if(delta>.5f)return f+1.f;
+    return ((int)f&1)?f+1.f:f;
+}
+bool tmnxRenderOriginalSolidLine(float ax,float ay,float bx,float by,unsigned thickness,uint32_t color,float depth)
+{
+    if(!active||!target||!isfinite(ax)||!isfinite(ay)||!isfinite(bx)||!isfinite(by)||
+       !isfinite(depth)||fabsf(ax)>32768.f||fabsf(ay)>32768.f||fabsf(bx)>32768.f||
+       fabsf(by)>32768.f||!thickness||thickness>1024)return false;
+    ax=originalLineRound(ax);ay=originalLineRound(ay);bx=originalLineRound(bx);by=originalLineRound(by);
+    const float dx=bx-ax,dy=by-ay;
+    const float width=(float)(int)(float)sqrt((double)(dx*dx+dy*dy));
+    if(width<=0)return true; /* zero-width original rectangle draws no pixels */
+    const float angle=(float)atan2((double)dy,(double)dx);
+    const float h=(float)thickness;
+    palEnd();
+    Draw d={.left=ax,.top=ay-h*.5f,.w=width,.h=h,.angle=angle,.cx=0.f,.cy=h*.5f,.z=depth,.color=color};
+    C2D_PlainImageTint(&d.tint,color,0.f);
+    submit(&d);return true;
+}
+
+static C3D_RenderTarget *targetNew(int physicalW,int physicalH,int logicalW,int logicalH){
+    if(logicalW<=0||logicalW>1024||logicalH<=0||logicalH>1024)return NULL;
+    C3D_RenderTarget *t=malloc(sizeof(*t));
+    if(!t)return NULL;
+    size_t n=(size_t)logicalW*logicalH;
+    void *c=calloc(n,sizeof(uint32_t)),*z=calloc(n,sizeof(uint32_t));
+    if(!c||!z){free(c);free(z);free(t);return NULL;}
+    *t=(C3D_RenderTarget){.frameBuf={(uint16_t)physicalW,(uint16_t)physicalH,c},.logicalW=logicalW,.logicalH=logicalH,.depth=z};
+    framebufferBytes+=sizeof(*t)+n*8;
+    return t;
+}
+C3D_RenderTarget *C3D_RenderTargetCreate(int w,int h,int color,int depth){
+    (void)color;(void)depth;
+    return targetNew(w,h,w,h);
+}
+C3D_RenderTarget *tmnxRenderOriginalTop(unsigned width,unsigned height){
+    if(!width||!height||width>1024||height>1024)return NULL;
+    if(top)return top->logicalW==(int)width&&top->logicalH==(int)height?top:NULL;
+    top=targetNew((int)width,(int)height,(int)width,(int)height);
+    return top;
+}
+bool tmnxRenderOriginalTopPixels(const C3D_RenderTarget *t,const uint32_t **rgba,unsigned *width,unsigned *height){
+    if(!t||t!=top||!rgba||!width||!height||!t->frameBuf.colorBuf||!active||topDirty)return false;
+    C2D_Flush();
+    *rgba=(const uint32_t*)t->frameBuf.colorBuf;*width=(unsigned)t->logicalW;*height=(unsigned)t->logicalH;return true;
+}
+C3D_RenderTarget *C2D_CreateScreenTarget(int screen,int eye){
+    if(eye!=GFX_LEFT)return NULL; /* Xbox has one view, not stereo. */
+    if(screen==GFX_TOP){
+        if(!top)top=targetNew(240,400,400,240);
+        return top;
+    }
+    if(screen==GFX_BOTTOM){
+        if(!bottom)bottom=targetNew(240,320,320,240);
+        return bottom;
+    }
+    return NULL;
+}
+void C3D_RenderTargetDelete(C3D_RenderTarget *t){
+    if(!t)return;
+    if(frameTarget==t)frameTarget=NULL;
+    if(completedTarget==t)completedTarget=NULL;
+    if(target==t){C2D_Flush();target=NULL;}
+    boundInvalidate(t);
+    if(top==t)top=NULL;
+    if(bottom==t)bottom=NULL;
+    framebufferBytes-=sizeof(*t)+(size_t)t->logicalW*t->logicalH*8;
+    free(t->frameBuf.colorBuf);free(t->depth);free(t);
+}
+void C2D_SceneBegin(C3D_RenderTarget *t){C2D_Flush();target=t;if(frameOpen)frameTarget=t;}
+void C2D_SceneSize(float w,float h,bool tilted){
+    if(!target) return;
+    if((int)(w*h)!=(int)(target->frameBuf.width*target->frameBuf.height))return;
+    C2D_Flush();
+    target->logicalW=(int)(tilted?h:w);target->logicalH=(int)(tilted?w:h);
+}
+void C2D_TargetClear(C3D_RenderTarget *t,u32 c){
+    if(!t)return;
+    C2D_Flush();
+    uint32_t *p=t->frameBuf.colorBuf, *z=(uint32_t*)t->depth;
+    const size_t n=(size_t)t->logicalW*t->logicalH;
+    if(c==0||c==0xffffffffu)memset(p,(int)c,n*sizeof(*p));
+    else for(size_t i=0;i<n;i++)p[i]=c;
+    memset(z,0,n*sizeof(*z));
+    boundCleared(t);
+    if(t==top)topDirty=true;
+}
+void C2D_SetTintMode(int mode){
+    if(s.tint!=mode){C2D_Flush();s.tint=mode;memset(s.env+2,0,sizeof(s.env[2]));}
+}
+bool C2D_Init(size_t count){active=count!=0;return active;}
+void C2D_Prepare(void){
+    s=(State){.depth=true,.zFunc=GPU_GEQUAL,.zMask=GPU_WRITE_ALL,.aFunc=GPU_ALWAYS,
+        .srcRgb=GPU_SRC_ALPHA,.dstRgb=GPU_ONE_MINUS_SRC_ALPHA,.srcA=GPU_SRC_ALPHA,.dstA=GPU_ONE_MINUS_SRC_ALPHA,
+        .tint=C2D_TintSolid};
+}
+void C2D_Fini(void){C2D_Flush();active=false;frameOpen=false;frameTarget=completedTarget=NULL;}
+bool C3D_Init(size_t size){return size!=0;}
+void C3D_Fini(void){
+    C2D_Flush();C3D_RenderTargetDelete(top);C3D_RenderTargetDelete(bottom);
+    free(etc);etc=NULL;etcCapacity=0;etcKey=NULL;
+}
+bool C3D_FrameBegin(int flags){
+    (void)flags;C2D_Flush();rasterTicks=0;frameStart=svcGetSystemTick();
+    frameOpen=active;frameTarget=completedTarget=NULL;return active;
+}
+void C3D_FrameEnd(int flags){__wrap_C3D_FrameEnd((uint8_t)flags);}
+static unsigned rgb565(uint32_t rgba){return ((rgba&0xf8)<<8)|((rgba&0xfc00)>>5)|((rgba&0xf80000)>>19);}
+void __real_C3D_FrameEnd(uint8_t flags){
+    (void)flags;
+    C2D_Flush();
+    rasterMs=(float)((double)rasterTicks/CPU_TICKS_PER_MSEC);
+    processMs=(float)((double)(svcGetSystemTick()-frameStart-rasterTicks)/CPU_TICKS_PER_MSEC);
+    if(topDirty&&top&&present)present(top->frameBuf.colorBuf,top->logicalW,top->logicalH,top->logicalW,presentUser);
+    topDirty=false;
+    completedTarget=frameOpen?frameTarget:NULL;frameOpen=false;frameTarget=NULL;
+}
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+bool tmnxRenderOriginalSetForcedSampler(uint64_t id,bool value)
+{
+    if(!active||!present||!id||frameOpen||queued||sourceSamplerFault||sourceForcedSampler==value||
+       (!value&&sourceSamplerContext!=id))return false;
+    sourceSamplerContext=id;sourceForcedSampler=value;return true;
+}
+bool tmnxRenderOriginalReapplyForcedSampler(uint64_t id)
+{
+    if(!active||!present||!id||frameOpen||queued||sourceSamplerFault||
+       !sourceForcedSampler||sourceSamplerContext!=id)return false;
+    sourceSamplerContext=id;sourceForcedSampler=true;return true;
+}
+bool tmnxRenderOriginalOwnsForcedSampler(uint64_t id,bool value)
+{return active&&present&&id&&sourceSamplerContext==id&&!sourceSamplerFault&&sourceForcedSampler==value;}
+#endif
+bool tmnxRenderOriginalFrameState(bool*open,const C3D_RenderTarget**current,const C3D_RenderTarget**completed){
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+    if(sourceSamplerFault)return false;
+#endif
+    if(!open||!current||!completed||!active||!present)return false;
+    *open=frameOpen;*current=frameOpen?frameTarget:NULL;*completed=completedTarget;
+    return true;
+}
+bool tmnxRenderCompletedOriginalTargetPixels(const C3D_RenderTarget*t,const uint32_t**rgba,unsigned*w,unsigned*h){
+    if(!active||frameOpen||topDirty||queued||!t||t!=completedTarget||t==top||!t->frameBuf.colorBuf||
+       t->frameBuf.width!=480||t->frameBuf.height!=270||t->logicalW!=480||t->logicalH!=270||!rgba||!w||!h)return false;
+    *rgba=(const uint32_t*)t->frameBuf.colorBuf;*w=(unsigned)t->logicalW;*h=(unsigned)t->logicalH;return true;
+}
+bool tmnxRenderPresentCompletedOriginalTarget(const C3D_RenderTarget*t){
+    const uint32_t*p=NULL;unsigned w=0,h=0;
+    if(!present||!tmnxRenderCompletedOriginalTargetPixels(t,&p,&w,&h))return false;
+    present(p,w,h,w,presentUser);return true;
+}
+void C3D_FrameSync(void){C2D_Flush();}
+float C3D_GetProcessingTime(void){return processMs;}
+float C3D_GetDrawingTime(void){return rasterMs;}
+void C3D_AlphaTest(bool on,int compare,int ref){s.alpha=on;s.aFunc=compare;s.aRef=ref;}
+void C3D_DepthTest(bool on,int compare,int mask){s.depth=on;s.zFunc=compare;s.zMask=mask;}
+void C3D_BlendingColor(u32 c){s.blend=c;}
+void C3D_AlphaBlend(int eqRgb,int eqA,int srcRgb,int dstRgb,int srcA,int dstA){
+    (void)eqRgb;(void)eqA; /* UPSTREAM uses only GPU_BLEND_ADD. */
+    s.srcRgb=srcRgb;s.dstRgb=dstRgb;s.srcA=srcA;s.dstA=dstA;
+}
+C3D_TexEnv *C3D_GetTexEnv(int i){return i>=0&&i<6?s.env+i:NULL;}
+/* An untouched channel is GPU_PREVIOUS with the REPLACE operation. */
+void C3D_TexEnvInit(C3D_TexEnv *env){
+    if(!env)return;
+    memset(env,0,sizeof(*env));
+    env->rgb[0]=env->alpha[0]=GPU_PREVIOUS;
+}
+void C3D_TexEnvColor(C3D_TexEnv *e,u32 c){if(e)e->color=c;}
+void C3D_TexEnvFunc(C3D_TexEnv *e,int mask,int op){
+    if(e){if(mask&C3D_RGB)e->rgbFunc=op;if(mask&C3D_Alpha)e->alphaFunc=op;}
+}
+static void setSlots(int *dst,int a,int b,int c){dst[0]=a;dst[1]=b;dst[2]=c;}
+void C3D_TexEnvOpAlpha(C3D_TexEnv *e,int a,int b,int c){if(e)setSlots(e->alphaOp,a,b,c);}
+void C3D_TexEnvOpRgb(C3D_TexEnv *e,int a,int b,int c){if(e)setSlots(e->rgbOp,a,b,c);}
+void C3D_TexEnvSrc(C3D_TexEnv *e,int mask,int a,int b,int c){
+    if(e){if(mask&C3D_RGB)setSlots(e->rgb,a,b,c);if(mask&C3D_Alpha)setSlots(e->alpha,a,b,c);}
+}
+uint8_t *tmnxRenderFramebuffer(int screen,int eye,uint16_t *width,uint16_t *height){
+    if(eye!=GFX_LEFT)return NULL;
+    if(screen==GFX_BOTTOM){
+        if(width)*width=240;
+        if(height)*height=320;
+        return (uint8_t*)bottomReadback;
+    }
+    if(screen!=GFX_TOP || !top || top->logicalW!=400 || top->logicalH!=240)return NULL;
+    if(width)*width=240;
+        if(height)*height=400;
+    C2D_Flush();
+    const uint32_t *p=top->frameBuf.colorBuf;
+    for(unsigned x=0;x<400;x++)for(unsigned y=0;y<240;y++){
+        uint32_t c=p[y*400+x];
+        uint8_t *b=topReadback+(x*240+239-y)*3;
+        b[0]=(uint8_t)(c>>16);b[1]=(uint8_t)(c>>8);b[2]=(uint8_t)c;
+    }
+    return topReadback;
+}
+int tmnxRenderFramebufferFormat(int screen){return screen==GFX_BOTTOM?GSP_RGB565_OES:GSP_BGR8_OES;}
+void C3D_SyncDisplayTransfer(const u32*src,u32 in,u32*dest,u32 out,u32 flags){
+    /* Upstream's sole caller makes an offscreen 3DS bottom-screen RGB565
+       readback. It expects columns, starting at the screen's lower edge. */
+    if(!src||!dest||in!=out||(flags&(1u<<1|1u<<3|0xffu<<24))||
+        ((flags>>8)&15)!=GX_TRANSFER_FMT_RGBA8||((flags>>12)&15)!=GX_TRANSFER_FMT_RGB565)return;
+    unsigned h=in&65535,w=in>>16;
+    if(!w||!h||w>1024||h>1024)return;
+    uint16_t *ptr=(uint16_t*)dest;
+    for(unsigned x=0;x<w;x++)for(unsigned y=0;y<h;y++)
+        ptr[x*h+((flags&1)?y:h-1-y)]=(uint16_t)rgb565(src[y*w+x]);
+}
+
+/* Non-authored debug/fallback text only. Shipped UI and HUD still read the
+   original packed game fonts via font.c. The XboxDev public-domain system
+   font avoids bundling Nintendo's BIOS fonts. */
+static const uint8_t debugGlyph[256*16]={
+#include <hal/font_unscii_16.h>
+};
+C2D_TextBuf C2D_TextBufNew(size_t n){return calloc(n?n:1,1);}
+void C2D_TextBufClear(C2D_TextBuf b){(void)b;}
+const char *C2D_TextParse(C2D_Text*t,C2D_TextBuf b,const char*src){
+    (void)b;
+    const char *p=src;float row=0,wide=0,lines=1;
+    for(;*p;p++)if(*p=='\n'){if(row>wide)wide=row;row=0;lines++;}else row+=8;
+    *t=(C2D_Text){.text=src,.width=fmaxf(wide,row),.lines=lines};
+    return p;
+}
+void C2D_TextOptimize(C2D_Text*t){(void)t;}
+void C2D_TextGetDimensions(const C2D_Text*t,float sx,float sy,float*w,float*h){
+    if(w)*w=t->width*sx;
+    if(h)*h=t->lines*16.f*sy;
+}
+void C2D_DrawText(const C2D_Text*t,int flags,float x,float y,float z,float sx,float sy,...){
+    if(!t||!t->text||sx<=0||sy<=0)return;
+    /* Keep the C2D ABI: all callers pass seven fixed arguments, including
+       float scaleY. Clang's builtin locates varargs using the actual i386
+       stack slots. A promoted double here would break the C2D signature. */
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wvarargs"
+#endif
+    va_list args;va_start(args,sy);
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+    uint32_t color=flags&C2D_WithColor?va_arg(args,uint32_t):0xffffffffu;
+    float width=flags&C2D_WordWrap?(float)va_arg(args,double):0;
+    va_end(args);
+    const float start=x;
+    for(const unsigned char*p=(const unsigned char*)t->text;*p;p++){
+        if(*p=='\n'){x=start;y+=16*sy;continue;}
+        if(width>0&&x>start&&x-start+8*sx>width){x=start;y+=16*sy;}
+        const uint8_t *glyph=debugGlyph+16*(*p);
+        for(unsigned j=0;j<16;j++){
+            unsigned i=0;
+            while(i<8){
+                while(i<8&&!(glyph[j]&(0x80u>>i)))i++;
+                unsigned left=i;
+                while(i<8&&(glyph[j]&(0x80u>>i)))i++;
+                if(left<i)C2D_DrawRectSolid(x+left*sx,y+j*sy,z,(i-left)*sx,sy,color);
+            }
+        }
+        x+=8*sx;
+    }
+}
+
+
+===== SOURCE xbox/render/render.h BYTE 0 =====
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#pragma once
+#include <citro2d.h>
+#include <stdint.h>
+typedef void (*TmnxPresent)(const uint32_t *, unsigned, unsigned, unsigned, void *);
+/* Top-screen RGBA8, row-major, 0xAABBGGRR on little endian. Borrowed until return. */
+void tmnxRenderSetPresenter(TmnxPresent, void *);
+uint8_t *tmnxRenderFramebuffer(int, int, uint16_t *, uint16_t *);
+int tmnxRenderFramebufferFormat(int);
+size_t tmnxRenderAllocated(void);
+/* Source-owned original game viewport; choose only before any stock top
+ * target is created. Full native source logical resolution is rendered
+ * and presented through the existing real Xbox scanout fit. */
+C3D_RenderTarget *tmnxRenderOriginalTop(unsigned width,unsigned height);
+/* Borrow actual completed native target RGBA8, not generated image. */
+bool tmnxRenderOriginalTopPixels(const C3D_RenderTarget *,const uint32_t **rgba,unsigned *width,unsigned *height);
+/* Explicit original 480x270 offscreen completed source world target.
+ * Physical presentation uses the existing real native scanout callback;
+ * no replacement stock top target or fabricated pixels. */
+bool tmnxRenderCompletedOriginalTargetPixels(const C3D_RenderTarget*,const uint32_t**,unsigned*,unsigned*);
+bool tmnxRenderPresentCompletedOriginalTarget(const C3D_RenderTarget*);
+#define TMNX_MARVEL_COMPLETED_SOURCE_TARGET 1
+/* Actual native backend resource/frame and physical scanout owner query. */
+/* Exact original source VideoContext ForcedSamplerState scope. Native
+ * one-level texture at unit texel-center placement is sampler-equivalent;
+ * any unsupported transformed texture while forced is a sticky fault. */
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+bool tmnxRenderOriginalSetForcedSampler(uint64_t source_context,bool anisotropic_clamp);
+/* Actual same registered VideoContext.RegainFocus re-applies AnisotropicClamp. */
+bool tmnxRenderOriginalReapplyForcedSampler(uint64_t source_context);
+bool tmnxRenderOriginalOwnsForcedSampler(uint64_t source_context,bool anisotropic_clamp);
+#endif
+bool tmnxRenderOriginalFrameState(bool*,const C3D_RenderTarget**,const C3D_RenderTarget**);
+bool tmnxOriginalScanoutGeometry(unsigned,unsigned,unsigned*,unsigned*,unsigned*,unsigned*);
+
+uint32_t tmnxTextureEpoch(void);
+void tmnxTextureCacheFlush(const void *,size_t);
+
+/* Original Paris Renderer.DrawLine #15568 endpoints after source Offset. */
+bool tmnxRenderOriginalSolidLine(float,float,float,float,unsigned,uint32_t,float);
+
+
+===== SOURCE xbox/sound/ndsp_xbox.c BYTE 0 =====
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Keep the game's definitions, pitch, loops, reader and volume logic in upstream audio.c.
+ * This is the Nintendo DSP-to-48kHz stereo output adapter, not a new sound engine. */
+#include <3ds.h>
+#include <stdio.h>
+#include <stdatomic.h>
+#include <string.h>
+#include "ndsp_xbox.h"
+#ifndef TMNX_NDSP_TEST
+#include <SDL.h>
+#endif
+
+#define CHANNELS 24
+#define OUT_HZ 48000
+#define QSIZE 8
+#define ONE (1u << 24)
+#define GAIN_ONE 4096
+#define FIR_TAPS 8
+#define FIR_GUARD (FIR_TAPS - 1)
+#include "fir.inc"
+
+typedef struct {
+    ndspWaveBuf *owner;
+    const uint8_t *bytes;
+    uint32_t samples;
+    ndspAdpcmData state;
+    bool set_state, loop;
+    unsigned pcm_channels; // zero=existing DSP-ADPCM; 1/2=original PCM16
+} Buffer;
+typedef struct {
+    Buffer queue[QSIZE];
+    int read, count;
+    uint32_t pos, phase, step;
+    int16_t coefs[16], newest, previous;
+    int16_t tap[FIR_TAPS * 2], tap_r[FIR_TAPS * 2];
+    unsigned pcm_channels;
+    uint8_t tail, next, filter;
+    bool began, paused, poly, primed;
+    int mix_l, mix_r;
+    uint64_t unit_pcm_output_frames;
+    TmnxSourcePCMRelease source_release;
+} Voice;
+
+static Voice voice[CHANNELS];
+static Buffer music_pending[2];
+static int master = GAIN_ONE;
+static TmnxAudioStats stats;
+/* A scene owns the DSP voices, not the console AC97 endpoint. SDL serializes
+ * its callback with this device lock. Neither old buffers nor statistics
+ * survive a logical scene close/reopen. */
+static bool logical_live;
+/* Product-only exclusive logical source AudioManager ownership. */
+static atomic_uintptr_t product_owner;
+#ifndef TMNX_NDSP_TEST
+static SDL_AudioDeviceID dev;
+static bool own_audio;
+static Uint16 endpoint_frames;
+static unsigned physical_opens;
+static void audio_lock(void) { if (dev) SDL_LockAudioDevice(dev); }
+static void audio_unlock(void) { if (dev) SDL_UnlockAudioDevice(dev); }
+#else
+static void audio_lock(void) {}
+static void audio_unlock(void) {}
+#endif
+
+static int16_t clamp16(int32_t sample)
+{
+    if (sample > INT16_MAX) return INT16_MAX;
+    if (sample < INT16_MIN) return INT16_MIN;
+    return (int16_t)sample;
+}
+
+static int fixed_gain(float x)
+{
+    /* Upstream gain is normally <= 1, but content may have boosts. Also reject NaNs. */
+    if (!(x >= -8.f && x <= 8.f)) {
+        if (x > 8.f) x = 8.f;
+        else if (x < -8.f) x = -8.f;
+        else x = 0.f;
+    }
+    return (int)(x * GAIN_ONE);
+}
+
+/* The frame layout and rounding agree with upstream tools/dspadpcm/dspadpcm.c.
+ * Each buffer restarts at a frame boundary, including every upstream music block.
+ * Context is supplied on a loop/intro boundary, omitted for continued streams. */
+static int16_t decode_sample(const uint8_t *data, uint32_t at, unsigned header,
+                             const int16_t coef[16], int16_t h0, int16_t h1)
+{
+    unsigned within = at % 14u;
+    int nibble = (data[within / 2 + 1] >> (within % 2 ? 0 : 4)) & 15;
+    nibble -= (nibble & 8) * 2;
+    unsigned pred = (header >> 4) & 7;
+    int64_t fixed = ((int64_t)nibble * (1 << ((header & 15) + 11))) + 1024
+        + (int64_t)coef[pred * 2] * h0 + (int64_t)coef[pred * 2 + 1] * h1;
+    int32_t scaled = (int32_t)(fixed >> 11);
+    return clamp16(scaled);
+}
+
+static void complete(Voice *v, const Buffer *b)
+{
+    /* Finish all reads from the caller-owned bytes before publishing DONE. */
+    ndspWaveBuf *owner = b->owner;
+    v->read = (v->read + 1) % QSIZE;
+    --v->count;
+    v->began = false;
+    v->pos = 0;
+    atomic_store_explicit(&owner->status, NDSP_WBUF_DONE, memory_order_release);
+}
+
+static bool fetch_sample(Voice *v, int16_t *out,int16_t *right)
+{
+    if (!v->count) return false;
+    Buffer *b = &v->queue[v->read];
+    if (!v->began) {
+        if (b->set_state) {
+            v->newest = b->state.history0;
+            v->previous = b->state.history1;
+        }
+        v->began = true;
+        atomic_store_explicit(&b->owner->status, NDSP_WBUF_PLAYING, memory_order_release);
+    }
+
+    uint32_t at = v->pos++;
+    if(b->pcm_channels){
+        const uint8_t *p=b->bytes+(size_t)at*b->pcm_channels*2u;
+        *out=(int16_t)((uint16_t)p[0]|((uint16_t)p[1]<<8));
+        *right=b->pcm_channels==2?(int16_t)((uint16_t)p[2]|((uint16_t)p[3]<<8)):*out;
+    }else{
+        const uint8_t *frame = b->bytes + (at / 14u) * 8u;
+        unsigned header = (!at && b->set_state) ? b->state.index : frame[0];
+        *out = decode_sample(frame, at, header, v->coefs, v->newest, v->previous);
+        v->previous = v->newest;
+        v->newest = *out;
+        *right=*out;
+    }
+    if (v->pos == b->samples) {
+        if (b->loop) {
+            v->pos = 0;
+            v->began = false; /* reapply the optional encoder-provided loop context */
+        } else {
+            complete(v, b);
+        }
+    }
+    return true;
+}
+
+static void push(Voice *v, int16_t s,int16_t r)
+{
+    v->tap[v->next + FIR_TAPS] = v->tap[v->next] = s;
+    v->tap_r[v->next + FIR_TAPS] = v->tap_r[v->next] = r;
+    v->next = (v->next + 1) & (FIR_TAPS - 1);
+}
+
+static int interpolate(const Voice *v,bool right)
+{
+    const int16_t *tap = (right?v->tap_r:v->tap) + v->next;
+    if (!v->poly) return tap[FIR_TAPS - 1];
+    const int16_t *w = fir[v->filter][v->phase >> 19];
+    int32_t value = 0;
+    for (int i = 0; i < FIR_TAPS; i++) value += (int)tap[i] * w[i];
+    return (value + 8192) >> 14;
+}
+
+static int render_voice(Voice *v,int *right)
+{
+    if (!v->primed) {
+        int16_t sample,r;
+        if (!fetch_sample(v, &sample,&r)) {*right=0;return 0;}
+        v->primed = true;
+        v->tail = FIR_GUARD;
+        push(v, sample,r);
+    }
+    int sample = interpolate(v,false);
+    *right=v->pcm_channels==2?interpolate(v,true):sample;
+    v->phase += v->step;
+    while (v->phase >= ONE) {
+        int16_t next,next_r;
+        v->phase -= ONE;
+        if (fetch_sample(v, &next,&next_r)) {
+            v->tail = FIR_GUARD;
+        } else {
+            next = next_r = 0;
+            if (!v->poly || !v->tail || --v->tail == 0) {
+                memset(v->tap, 0, sizeof(v->tap));
+                memset(v->tap_r,0,sizeof(v->tap_r));
+                v->phase = 0;
+                v->primed = false;
+                break;
+            }
+        }
+        push(v, next,next_r);
+    }
+    return sample;
+}
+
+static bool available(const Voice *v) { return !v->source_release.released && (v->count || v->primed); }
+
+static void render_stereo(int16_t *samples, unsigned frames)
+{
+    /* Music sends L and R on dedicated channels in sequential API calls. Do not
+     * start one side alone if the audio thread wakes between queueing them. */
+    unsigned active[CHANNELS], used = 0;
+    if (available(&voice[0]) && available(&voice[1]) && !voice[0].paused && !voice[1].paused) {
+        active[used++] = 0;
+        active[used++] = 1;
+    }
+    for (unsigned ch = 2; ch < CHANNELS; ++ch)
+        if (available(&voice[ch]) && !voice[ch].paused) active[used++] = ch;
+
+    unsigned audible = 0, clipped = 0;
+    for (unsigned i = 0; i < frames; i++) {
+        int l = 0, r = 0;
+        for (unsigned a = 0; a < used; a++) {
+            Voice *v = &voice[active[a]];
+            uint64_t clock=stats.frames+i;
+            TmnxSourcePCMRelease *release=&v->source_release;
+            if(release->scheduled && clock>=release->target){
+                release->released=true;
+                release->rendered_source_frames=v->unit_pcm_output_frames;
+                continue; /* unread buffers remain owned, never report false DONE */
+            }
+            if(release->released)continue;
+            /* Unit-rate nonpoly PCM emits exactly one source sample per
+             * render_voice when available. A callback active-list can
+             * outlive its final buffer; never count subsequent silence. */
+            bool unit_pcm = v->pcm_channels && v->step==ONE && !v->poly && available(v);
+            int sr;int s = render_voice(v,&sr);
+            if(unit_pcm && v->unit_pcm_output_frames!=UINT64_MAX)++v->unit_pcm_output_frames;
+            if(release->scheduled && clock>=release->begin){
+                /* Source group unity to zero, exact 64 sample power-of-two
+                 * interpolation from original ChannelControl::setFadePointRamp.
+                 * Keep the existing native mixer fixed-point final quantization. */
+                uint64_t remain=release->target-clock;
+                l += (int)(((int64_t)s*v->mix_l*(int64_t)remain)>>18);
+                r += (int)(((int64_t)sr*v->mix_r*(int64_t)remain)>>18);
+            }else{
+                l += (s * v->mix_l) >> 12;
+                r += (sr * v->mix_r) >> 12;
+            }
+        }
+        /* The master setting is mute/unmute in TMN3DS and can be applied after
+         * the sum; use a wide intermediate for arbitrary gain. */
+        if (master != GAIN_ONE) {
+            l = (int)(((int64_t)l * master) >> 12);
+            r = (int)(((int64_t)r * master) >> 12);
+        }
+        int16_t lc = clamp16(l), rc = clamp16(r);
+        audible += lc || rc;
+        clipped += l != lc || r != rc;
+        *samples++ = lc;
+        *samples++ = rc;
+    }
+    stats.frames += frames;
+    stats.audible_frames += audible;
+    stats.clipped_frames += clipped;
+    ++stats.callbacks;
+    if (used > stats.peak_voices) stats.peak_voices = used;
+}
+
+#ifndef TMNX_NDSP_TEST
+static void SDLCALL sdl_callback(void *userdata, Uint8 *bytes, int len)
+{
+    (void)userdata;
+    if (!logical_live) { memset(bytes, 0, (size_t)len); return; }
+    uint64_t start = SDL_GetPerformanceCounter();
+    render_stereo((int16_t *)bytes, (unsigned)len / 4u);
+    uint64_t elapsed = SDL_GetPerformanceCounter() - start;
+    if (elapsed > stats.max_callback_ticks) stats.max_callback_ticks = elapsed;
+}
+#endif
+
+static void clear_queue(Voice *v)
+{
+    if (v == &voice[0] || v == &voice[1]) {
+        Buffer *pending = &music_pending[v - voice];
+        if (pending->owner) {
+            atomic_store_explicit(&pending->owner->status, NDSP_WBUF_DONE, memory_order_release);
+            pending->owner = NULL;
+        }
+    }
+    while (v->count) complete(v, &v->queue[v->read]);
+    v->read = 0;
+    v->phase = 0;
+    v->next = v->tail = 0;
+    v->primed = false;
+    v->newest = v->previous = 0;
+    memset(v->tap, 0, sizeof(v->tap));
+                memset(v->tap_r,0,sizeof(v->tap_r));
+}
+
+static void reset_voice(Voice *v)
+{
+    clear_queue(v);
+    memset(v, 0, sizeof(*v));
+    v->step = (uint32_t)(32728.0 * ONE / OUT_HZ + 0.5);
+    v->mix_l = v->mix_r = GAIN_ONE;
+    v->poly = true;
+}
+
+static int init_endpoint(void)
+{
+#ifndef TMNX_NDSP_TEST
+    bool first = !dev;
+    if (first) {
+        own_audio = !(SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO);
+        if (own_audio && SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) {
+            fprintf(stderr, "TMNX audio subsystem: %s\n", SDL_GetError());
+            own_audio = false;
+            return -1;
+        }
+        SDL_AudioSpec w, got;
+        SDL_zero(w);
+        w.freq = OUT_HZ;
+        w.format = AUDIO_S16SYS;
+        w.channels = 2;
+        w.samples = 1024;
+        w.callback = sdl_callback;
+        dev = SDL_OpenAudioDevice(NULL, 0, &w, &got, SDL_AUDIO_ALLOW_SAMPLES_CHANGE);
+        if (!dev) {
+            fprintf(stderr, "TMNX audio device: %s\n", SDL_GetError());
+            if (own_audio) SDL_QuitSubSystem(SDL_INIT_AUDIO);
+            own_audio = false;
+            return -1;
+        }
+        endpoint_frames = got.samples;
+        ++physical_opens;
+    }
+#endif
+    audio_lock();
+    if (logical_live) { audio_unlock(); return 0; }
+    for (unsigned c = 0; c < CHANNELS; c++) reset_voice(&voice[c]);
+    memset(&stats, 0, sizeof(stats));
+    master = GAIN_ONE;
+#ifndef TMNX_NDSP_TEST
+    stats.callback_frames = endpoint_frames;
+    stats.counter_hz = SDL_GetPerformanceFrequency();
+    stats.physical_opens = physical_opens;
+#endif
+    logical_live = true;
+    audio_unlock();
+#ifndef TMNX_NDSP_TEST
+    if (first) SDL_PauseAudioDevice(dev, 0);
+#endif
+    return 0;
+}
+
+static void exit_endpoint(void)
+{
+    audio_lock();
+    if (logical_live) {
+        logical_live = false;
+        master = 0;
+        for (unsigned c = 0; c < CHANNELS; c++) reset_voice(&voice[c]);
+    }
+    audio_unlock();
+}
+
+int ndspInit(void)
+{
+    if (atomic_load_explicit(&product_owner,memory_order_acquire)) return -1;
+    return init_endpoint();
+}
+
+void ndspExit(void)
+{
+    if (!atomic_load_explicit(&product_owner,memory_order_acquire)) exit_endpoint();
+}
+
+bool tmnxAudioProductEndpointAvailable(void)
+{
+    if (atomic_load_explicit(&product_owner,memory_order_acquire)) return false;
+    audio_lock();
+    bool available=!logical_live;
+#ifndef TMNX_NDSP_TEST
+    /* Normal original startup cannot inherit a physical stock endpoint. */
+    available=available&&!dev;
+#endif
+    audio_unlock();
+    return available;
+}
+
+bool tmnxAudioProductEndpointRead(const void *owner,bool *physical)
+{
+    if (!owner||!physical||atomic_load_explicit(&product_owner,memory_order_acquire)!=(uintptr_t)owner) return false;
+    audio_lock();
+    bool ready=logical_live && atomic_load_explicit(&product_owner,memory_order_relaxed)==(uintptr_t)owner;
+#ifndef TMNX_NDSP_TEST
+    *physical=ready&&dev&&stats.physical_opens==1&&stats.callback_frames!=0;
+#else
+    *physical=false; /* host logical test is not a native physical endpoint */
+#endif
+    audio_unlock();
+    return ready;
+}
+
+int tmnxAudioProductEndpointInit(const void *owner)
+{
+    if (!owner||!tmnxAudioProductEndpointAvailable()) return -1;
+    uintptr_t empty=0;
+    if (!atomic_compare_exchange_strong_explicit(&product_owner,&empty,(uintptr_t)owner,memory_order_acq_rel,memory_order_acquire)) return -1;
+    if(init_endpoint()!=0){
+        atomic_store_explicit(&product_owner,0,memory_order_release);
+        return -1;
+    }
+    return 0;
+}
+
+bool tmnxAudioProductEndpointExit(const void *owner)
+{
+    bool physical;
+    if(!tmnxAudioProductEndpointRead(owner,&physical))return false;
+    exit_endpoint();
+    atomic_store_explicit(&product_owner,0,memory_order_release);
+    return true;
+}
+
+bool tmnxAudioProductEndpointRootGain(const void *owner,bool active)
+{
+    bool physical;
+    if(!tmnxAudioProductEndpointRead(owner,&physical))return false;
+    audio_lock();
+    master=active?GAIN_ONE:0;
+    bool applied=logical_live&&master==(active?GAIN_ONE:0);
+    audio_unlock();
+    return applied;
+}
+
+void tmnxAudioPlatformShutdown(void)
+{
+    /* Called once when the app leaves, never at a scene boundary. */
+    if(atomic_load_explicit(&product_owner,memory_order_acquire))return;
+    ndspExit();
+#ifndef TMNX_NDSP_TEST
+    if (dev) { SDL_CloseAudioDevice(dev); dev = 0; }
+    if (own_audio) SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    own_audio = false;
+#endif
+}
+void tmnxAudioSnapshot(TmnxAudioStats *out) { audio_lock(); *out = stats; audio_unlock(); }
+
+/* Upstream uses these fixed mode settings only. */
+void ndspSetOutputMode(int mode) { (void)mode; }
+void ndspSetOutputCount(int count) { (void)count; }
+void ndspChnSetFormat(int ch, int format) { (void)ch; (void)format; }
+
+void ndspSetMasterVol(float vol) { audio_lock(); master = fixed_gain(vol); audio_unlock(); }
+static bool good(int ch) { return (unsigned)ch < CHANNELS; }
+void ndspChnReset(int ch) { if (good(ch)) { audio_lock(); reset_voice(&voice[ch]); audio_unlock(); } }
+void ndspChnSetInterp(int ch, int mode)
+{
+    if (good(ch)) { audio_lock(); voice[ch].poly = mode == NDSP_INTERP_POLYPHASE; audio_unlock(); }
+}
+void ndspChnSetRate(int ch, float hz)
+{
+    if (!good(ch) || !(hz > 0.f && hz <= OUT_HZ * 8.f)) return;
+    uint32_t step = (uint32_t)((double)hz * ONE / OUT_HZ + 0.5);
+    if (!step) step = 1;
+    audio_lock();
+    voice[ch].step = step;
+    voice[ch].filter = hz <= OUT_HZ ? 0 : hz <= OUT_HZ * 1.23f ? 1 : hz <= OUT_HZ * 1.64f ? 2 : 3;
+    audio_unlock();
+}
+void ndspChnSetAdpcmCoefs(int ch, const uint16_t *coefs)
+{
+    if (good(ch)) { audio_lock(); memcpy(voice[ch].coefs, coefs, sizeof(voice[ch].coefs)); audio_unlock(); }
+}
+void ndspChnSetMix(int ch, const float *mix)
+{
+    if (good(ch)) {
+        audio_lock();
+        voice[ch].mix_l = fixed_gain(mix[0]);
+        voice[ch].mix_r = fixed_gain(mix[1]);
+        audio_unlock();
+    }
+}
+void ndspChnSetPaused(int ch, bool pause)
+{
+    if (good(ch)) { audio_lock(); voice[ch].paused = pause; audio_unlock(); }
+}
+/* Product-only atomically publish genuinely prequeued source PCM voices.
+ * Callback cannot consume any layer before all start at the same output
+ * sample boundary. Does not affect stock paired music or ADPCM. */
+bool tmnxAudioStartPCMGroup(const int *channels,size_t count,uint64_t *output_start_frame)
+{
+    if(!channels||!count||count>CHANNELS-2||!output_start_frame)return false;
+    audio_lock();bool ok=logical_live;uint32_t seen=0;
+    for(size_t i=0;ok&&i<count;i++){
+        int ch=channels[i];if(ch<2||ch>=CHANNELS||(seen&(1u<<ch))){ok=false;break;}
+        seen|=1u<<ch;Voice*v=voice+ch;
+        if(!v->paused||!available(v)||v->pcm_channels<1||v->pcm_channels>2||v->began||v->pos||v->phase)ok=false;
+    }
+    if(ok){*output_start_frame=stats.frames;for(size_t i=0;i<count;i++)voice[channels[i]].paused=false;}
+    audio_unlock();return ok;
+}
+bool tmnxAudioReadUnitPCMProgress(int ch,uint64_t *frames,bool *playing)
+{
+    if(ch<2||ch>=CHANNELS||!frames||!playing)return false;
+    audio_lock();Voice*v=&voice[ch];
+    bool ok=logical_live&&!v->paused&&v->pcm_channels>=1&&v->pcm_channels<=2&&v->step==ONE&&!v->poly;
+    if(ok){*frames=v->unit_pcm_output_frames;*playing=available(v);}
+    audio_unlock();return ok;
+}
+bool tmnxAudioScheduleSourcePCMRelease(int ch,uint64_t update,uint64_t natural,TmnxSourcePCMRelease*out)
+{
+    if(ch<2||ch>=CHANNELS||!out||update>UINT64_MAX-1024u)return false;
+    audio_lock();Voice*v=&voice[ch];
+    /* Source update must own the actual native DSP output clock. Refuse
+     * delayed/forged target and partial ramp already behind the callback. */
+    bool ok=logical_live&&!v->paused&&available(v)&&!v->source_release.scheduled&&
+        v->pcm_channels>=1&&v->pcm_channels<=2&&v->step==ONE&&!v->poly&&
+        update<=stats.frames&&stats.frames<=update+960u&&natural>=v->unit_pcm_output_frames;
+    if(ok){
+        uint64_t queued=v->primed?1u:0u;
+        for(int i=0;i<v->count;i++){
+            const Buffer*b=&v->queue[(v->read+i)%QSIZE];
+            if(b->loop||b->pcm_channels!=v->pcm_channels||(i==0&&v->pos>b->samples)){ok=false;break;}
+            queued+=b->samples-(i==0?v->pos:0u);
+        }
+        uint64_t need=update+1024u-stats.frames,remaining=natural-v->unit_pcm_output_frames;
+        if(remaining<need)need=remaining;
+        if(queued<need)ok=false; /* no underrun during scheduled release */
+    }
+    if(ok){
+        v->source_release=(TmnxSourcePCMRelease){.begin=update+960u,.target=update+1024u,.scheduled=true,.playing=true};
+        *out=v->source_release;
+    }
+    audio_unlock();return ok;
+}
+bool tmnxAudioReadSourcePCMRelease(int ch,TmnxSourcePCMRelease*out)
+{
+    if(ch<2||ch>=CHANNELS||!out)return false;
+    audio_lock();Voice*v=&voice[ch];bool ok=logical_live&&v->source_release.scheduled;
+    if(ok){*out=v->source_release;out->rendered_source_frames=v->unit_pcm_output_frames;out->playing=available(v);}
+    audio_unlock();return ok;
+}
+bool ndspChnIsPlaying(int ch)
+{
+    if (!good(ch)) return false;
+    audio_lock();
+    bool playing = available(&voice[ch]) || (ch < 2 && music_pending[ch].owner);
+    audio_unlock();
+    return playing;
+}
+void ndspChnWaveBufClear(int ch)
+{
+    if (good(ch)) { audio_lock(); clear_queue(&voice[ch]); audio_unlock(); }
+}
+static bool queue_buffer(int ch,ndspWaveBuf *wave,unsigned pcm_channels)
+{
+    if (!wave) return false;
+    if (!good(ch) || !wave->data_adpcm || !wave->nsamples) {
+        atomic_store_explicit(&wave->status, NDSP_WBUF_DONE, memory_order_release);
+        return false;
+    }
+    audio_lock();
+    if (!logical_live) {
+        atomic_store_explicit(&wave->status, NDSP_WBUF_DONE, memory_order_release);
+        audio_unlock();
+        return false;
+    }
+    Voice *v = &voice[ch];
+    if(v->source_release.scheduled){
+        ++stats.rejected_buffers;audio_unlock();return false;
+    }
+    if((available(v)||(ch<2&&music_pending[ch].owner))&&v->pcm_channels!=pcm_channels){
+        ++stats.rejected_buffers;audio_unlock();return false;
+    }
+    for (int i = 0; i < v->count; ++i) {
+        if (v->queue[(v->read + i) % QSIZE].owner == wave) {
+            ++stats.rejected_buffers;
+            audio_unlock();
+            return false;
+        }
+    }
+    if (ch < 2 && music_pending[ch].owner == wave) {
+        ++stats.rejected_buffers;
+        audio_unlock();
+        return false;
+    }
+    if (v->count == QSIZE || (ch < 2 && music_pending[ch].owner)) {
+        ++stats.rejected_buffers;
+        atomic_store_explicit(&wave->status, NDSP_WBUF_DONE, memory_order_release);
+        audio_unlock();
+        return false;
+    }
+    Buffer *b = ch < 2 ? &music_pending[ch] : &v->queue[(v->read + v->count++) % QSIZE];
+    b->owner = wave;
+    b->bytes = wave->data_adpcm;
+    b->samples = wave->nsamples;
+    b->pcm_channels=pcm_channels;v->pcm_channels=pcm_channels;
+    b->set_state = !pcm_channels&&wave->adpcm_data != NULL;
+    if (b->set_state) b->state = *wave->adpcm_data;
+    b->loop = wave->looping;
+    atomic_store_explicit(&wave->status, NDSP_WBUF_QUEUED, memory_order_release);
+    /* Main thread supplies the two sides separately; the callback consumes an
+     * inseparable pair, including when it interrupts a block submission. */
+    if (ch < 2 && music_pending[0].owner && music_pending[1].owner) {
+        for (unsigned i = 0; i < 2; i++) {
+            Voice *m = &voice[i];
+            m->queue[(m->read + m->count++) % QSIZE] = music_pending[i];
+            music_pending[i].owner = NULL;
+        }
+    }
+    audio_unlock();return true;
+}
+void ndspChnWaveBufAdd(int ch,ndspWaveBuf *wave)
+{
+    (void)queue_buffer(ch,wave,0);
+}
+bool tmnxAudioQueuePCM16(int ch,ndspWaveBuf*owner,const void*pcm,size_t bytes,
+    uint32_t frames,unsigned channels,bool loop)
+{
+    if(ch<2||!good(ch)||!owner||!pcm||!frames||(channels!=1&&channels!=2)||
+       frames>SIZE_MAX/(2u*channels)||bytes!=(size_t)frames*2u*channels)return false;
+    /* Owner may only mutate a completed/unpublished buffer. No data is
+     * rewritten while callback reads the actual original PCM. */
+    unsigned status=atomic_load_explicit(&owner->status,memory_order_acquire);
+    if(status==NDSP_WBUF_QUEUED||status==NDSP_WBUF_PLAYING)return false;
+    owner->data_adpcm=(uint8_t*)pcm;owner->nsamples=frames;owner->adpcm_data=NULL;owner->looping=loop;
+    return queue_buffer(ch,owner,channels);
+}
+
+
+===== SOURCE xbox/sound/ndsp_xbox.h BYTE 0 =====
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <3ds.h>
+typedef struct {
+    uint64_t frames;
+    uint64_t audible_frames;
+    uint64_t clipped_frames;
+    uint32_t callbacks, rejected_buffers;
+    uint64_t max_callback_ticks, counter_hz;
+    uint32_t peak_voices, physical_opens;
+    uint16_t callback_frames;
+} TmnxAudioStats;
+void tmnxAudioSnapshot(TmnxAudioStats *stats);
+
+void tmnxAudioPlatformShutdown(void);
+
+/* Product-only actual original PCM16 sample/stream buffer. Native Xbox
+ * interleaved little-endian frames, mono or stereo. Channel 0/1 retain
+ * stock ADPCM paired music semantics; product uses normal voices >=2.
+ * Owner retains immutable bytes until status DONE (or synchronous clear).
+ * Source event/loop/timing/volume semantics stay with the actual owner. */
+bool tmnxAudioQueuePCM16(int ch,ndspWaveBuf *owner,const void *pcm,size_t bytes,
+                        uint32_t frames,unsigned channels,bool loop);
+
+/* Actual simultaneous source PCM group, all voices prequeued paused. */
+bool tmnxAudioStartPCMGroup(const int *channels,size_t count,uint64_t *output_start_frame);
+
+#define TMNX_MARVEL_UNIT_PCM_OUTPUT_CLOCK 1
+/* Number of actual unit-rate non-polyphase PCM source frames rendered
+ * into native output since channel reset; not queued or decoder reads. */
+bool tmnxAudioReadUnitPCMProgress(int channel,uint64_t *frames,bool *playing);
+
+#define TMNX_MARVEL_SOURCE_DSP_RELEASE 1
+/* Original scalar group fade at absolute native mixer frame clock.
+ * Caller supplies actual source update target; native voice is unit
+ * PCM only. Hold unread source buffers until explicit owner clear. */
+typedef struct {
+    uint64_t begin,target,rendered_source_frames;
+    bool scheduled,released,playing;
+} TmnxSourcePCMRelease;
+bool tmnxAudioScheduleSourcePCMRelease(int channel,uint64_t source_update_clock,uint64_t natural_source_frames,TmnxSourcePCMRelease*);
+bool tmnxAudioReadSourcePCMRelease(int channel,TmnxSourcePCMRelease*);
+
+#define TMNX_MARVEL_AUDIO_EXCLUSIVE_SOURCE_ENDPOINT 1
+/* Native logical lease from actual source AudioManager.Init through actual
+ * retirement, never share a stock live logical/physical endpoint. */
+bool tmnxAudioProductEndpointAvailable(void);
+int tmnxAudioProductEndpointInit(const void *owner);
+bool tmnxAudioProductEndpointRead(const void *owner,bool *actual_physical);
+bool tmnxAudioProductEndpointExit(const void *owner);
+bool tmnxAudioProductEndpointRootGain(const void *owner,bool active);
+
+
+===== SOURCE xbox/src/runtime.c BYTE 0 =====
+/* Xbox platform services for the original TMN3DS main/frontend/game modules. */
+#include <3ds.h>
+#include <SDL.h>
+#include "../render/render.h"
+#include "../sound/ndsp_xbox.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef TMNX_LOCAL_COOP
+#include "tmnx-pad-state.h"
+#include "tmnx-original-pad.h"
+#ifdef TMNX_MARVEL_PRODUCT_BOOT_INPUT_CTOR
+#include "tmnx-original-process.h"
+#endif
+#endif
+#ifdef TMNX_XBOX
+#include <windows.h>
+#include <hal/video.h>
+#include <xboxkrnl/xboxkrnl.h>
+#ifdef TMNX_LOCAL_COOP
+#include <usb/libusbohci_xbox/xid_driver.h>
+#include <usb/libusbohci/inc/hub.h>
+#include "tmnx-xid-root.h"
+#endif
+#include "../render/presenter.h"
+#ifdef TMNX_ADAPTIVE_SCANOUT
+#include "../render/adaptive.h"
+static TmnxAdaptive trackedOutput;
+#endif
+#ifndef TMNX_CRTC_SCANOUT
+#define TMNX_CRTC_SCANOUT 1
+#endif
+#ifndef TMNX_CRTC_SEPARATE
+#define TMNX_CRTC_SEPARATE 0
+#endif
+/* nxdk hal/video.c and pbkit/outer.h, retail 26-bit physical RAM address. */
+#define TMNX_PCRTC_START 0x00600800
+#define TMNX_CRTC_RAM_MASK 0x03ffffffu
+extern int tmnxFsStart(void);
+#else
+#include <sys/time.h>
+#include <time.h>
+#endif
+#include "thread-services.inl"
+#if defined(TMNX_XBOX) && TMNX_CRTC_SCANOUT
+static TmnxScanout scanout;
+static uint32_t *scanoutFB;
+#if TMNX_CRTC_SEPARATE
+static uintptr_t originalScanoutPhys;
+static void *separateScanoutFB;
+#endif
+#else
+static SDL_Window *wnd;static SDL_Renderer *pr;static SDL_Texture *screen;
+static int texw,texh;
+#endif
+static bool alive=true,dsMode;
+static Uint64 freq,paceStart,bootCounter,bootMs;static unsigned paceTimes;
+static bool init;
+static PrintConsole console,*current=&console;
+#ifdef TMNX_LOCAL_COOP
+static SDL_GameController *pads[TMNX_LOCAL_SEATS];
+static TmnxPadBank padBank;
+/* Product source InputManager reads the same native scan. Raw previous
+ * and current reports remain associated with one actual XID attachment. */
+static TmnxOriginalPadSample originalPad[TMNX_LOCAL_SEATS];
+static uint64_t originalPadSerial,originalScanEpoch;
+static bool originalPadExhausted;
+static uint64_t originalPadNext(void)
+{
+ if(originalPadSerial==UINT64_MAX){originalPadExhausted=true;return 0;}
+ return ++originalPadSerial;
+}
+bool tmnxOriginalPadTopology(unsigned *source_slots,bool *xid_only)
+{
+ if(!source_slots||!xid_only)return false;
+ *source_slots=TMNX_LOCAL_SEATS;
+#ifdef TMNX_XBOX
+ *xid_only=true; /* actual compiled XID verified-root input backend */
+#else
+ *xid_only=false; /* host backend may provide keyboard/mouse */
+#endif
+ return true;
+}
+bool tmnxOriginalPadRead(unsigned seat,TmnxOriginalPadSample *out)
+{
+ if(!out||seat>=TMNX_LOCAL_SEATS||originalPadExhausted||!originalScanEpoch)return false;
+ *out=originalPad[seat];
+ return out->scan_epoch==originalScanEpoch&&(!out->attached||out->attachment_generation!=0);
+}
+static aptHookCookie *hook;static u32 buttons,pressed;
+#else
+static SDL_GameController *ctl;static aptHookCookie *hook;static u32 buttons,pressed;
+#endif
+static circlePosition pad;static unsigned long frame;static char where[96]="boot";
+#if defined(TMNX_XBOX) && defined(TMNX_COM_DIAGNOSTICS)
+static void ioout(uint16_t p,uint8_t v){__asm__ volatile("outb %0,%1"::"a"(v),"Nd"(p));}
+static uint8_t ioin(uint16_t p){uint8_t v;__asm__ volatile("inb %1,%0":"=a"(v):"Nd"(p));return v;}
+static void serialLog(const char *msg){
+ static bool ok;
+ if(!ok){const uint16_t si=0x2e,p=0x3f8;ioout(si,0x55);ioout(si,7);ioout(si+1,4);ioout(si,0x60);ioout(si+1,3);ioout(si,0x61);ioout(si+1,0xf8);ioout(si,0x70);ioout(si+1,4);ioout(si,0x30);ioout(si+1,1);ioout(si,0xaa);
+ ioout(p+1,0);ioout(p+3,0x80);ioout(p,1);ioout(p+1,0);ioout(p+3,3);ioout(p+2,0xc7);ioout(p+4,3);ok=true;}
+ for(;*msg;msg++){int limit=10000;while(limit&&!(ioin(0x3fd)&32))limit--;if(!limit)return;ioout(0x3f8,*msg);}
+}
+#endif
+static void trace(const char*event,const char*arg){
+#ifdef TMNX_XBOX
+ DbgPrint("TMNX: %s %s %lu\n",event,arg?arg:"",frame);
+#ifdef TMNX_COM_DIAGNOSTICS
+ char msg[224];snprintf(msg,sizeof msg,"TMNX: %s %s %lu\r\n",event,arg?arg:"",frame);serialLog(msg);
+#endif
+#else
+ fprintf(stderr,"TMNX: %s %s %lu\n",event,arg?arg:"",frame);
+#endif
+}
+void crashCatch(const char*thr){trace("thread",thr);}
+void crashSetWhere(const char*s){if(s&&strcmp(where,s)){snprintf(where,sizeof where,"%s",s);trace("context",where);}}
+void crashNewStage(void){frame=0;trace("new-stage",where);}
+void crashFrame(void){frame++;}
+static void clockInit(void){
+ if(freq)return;freq=SDL_GetPerformanceFrequency();if(!freq)freq=1000;bootCounter=SDL_GetPerformanceCounter();
+#ifdef TMNX_XBOX
+ FILETIME ft;GetSystemTimeAsFileTime(&ft);u64 t=((u64)ft.dwHighDateTime<<32)|ft.dwLowDateTime;bootMs=t/10000ULL-9435484800000ULL; /* FILETIME(1601) → 1900 epoch */
+#else
+ bootMs=((u64)time(NULL)+2208988800ULL)*1000;
+#endif
+}
+static u64 scaled(u64 x,u64 scale){clockInit();return (x/freq)*scale+((x%freq)*scale)/freq;}
+u64 svcGetSystemTick(void){clockInit();return scaled(SDL_GetPerformanceCounter()-bootCounter,SYSCLOCK_ARM11);}
+u64 osGetTime(void){clockInit();return bootMs+scaled(SDL_GetPerformanceCounter()-bootCounter,1000);}
+void svcSleepThread(s64 ns){if(ns<=0){SDL_Delay(0);return;}Uint64 ms=(Uint64)(ns+999999)/1000000;SDL_Delay((Uint32)(ms>UINT32_MAX?UINT32_MAX:ms));}
+int svcGetThreadPriority(s32 *v,int thread){(void)thread;if(!v)return -1;*v=0x30;return 0;}
+void DSP_FlushDataCache(const void*p,size_t n){(void)p;(void)n;__atomic_thread_fence(__ATOMIC_SEQ_CST);}
+void GSPGPU_FlushDataCache(const void*p,size_t n){DSP_FlushDataCache(p,n);tmnxTextureCacheFlush(p,n);}
+void GSPGPU_InvalidateDataCache(const void*p,size_t n){DSP_FlushDataCache(p,n);tmnxTextureCacheFlush(p,n);}
+void osSetSpeedupEnable(bool speed){(void)speed;} // No ARM11 CPU clock governor on Xbox.
+float osGet3DSliderState(void){return 0.f;} void gfxSet3D(bool v){dsMode=v;(void)dsMode;}
+int APT_CheckNew3DS(bool*v){if(!v)return -1;*v=false;return 0;} // 64 MiB is below even the Old-3DS profile.
+size_t linearSpaceFree(void){
+#ifdef TMNX_XBOX
+ MM_STATISTICS mi={0};mi.Length=sizeof mi;return NT_SUCCESS(MmQueryStatistics(&mi))?(size_t)mi.AvailablePages*4096:0;
+#else
+ return 0; // A Linux harness is not a console memory gauge.
+#endif
+}
+size_t vramSpaceFree(void){return 0;}  // No separate PICA VRAM: linearSpaceFree is the shared Xbox pool.
+size_t envGetHeapSize(void){
+#ifdef TMNX_XBOX
+ MM_STATISTICS mi={0};mi.Length=sizeof mi;return NT_SUCCESS(MmQueryStatistics(&mi))?(size_t)mi.TotalPhysicalPages*4096:0;
+#else
+ return 0;
+#endif
+}
+size_t envGetLinearHeapSize(void){return envGetHeapSize();}
+void* linearAlloc(size_t size){if(!size||size>SIZE_MAX-31)return NULL;return aligned_alloc(32,(size+31)&~(size_t)31);}
+void linearFree(void*p){free(p);}
+#ifdef TMNX_LOCAL_COOP
+static void closePad(unsigned seat)
+{
+ if(pads[seat])SDL_GameControllerClose(pads[seat]);
+ pads[seat]=NULL;
+ tmnxPadDetach(&padBank,seat);
+}
+static void checkpad(void)
+{
+ SDL_LockJoysticks();
+ for(unsigned i=0;i<TMNX_LOCAL_SEATS;i++)
+  if(pads[i]&&!SDL_GameControllerGetAttached(pads[i]))closePad(i);
+ const int count=SDL_NumJoysticks();
+ for(int i=0;i<count;i++){
+  if(!SDL_IsGameController(i))continue;
+  const SDL_JoystickID id=SDL_JoystickGetDeviceInstanceID(i);
+  unsigned port=0;
+#ifdef TMNX_XBOX
+  if(id<0)continue;
+  /* Pinned SDL calls XID Detect under this joystick lock. App services
+     never enumerate/reset USB. Copy only a verified root label during the
+     locked scan; SDL's GetDevicePlayerIndex can silently return an index. */
+  port=tmnxXidVerifiedRoot(usbh_xid_get_device_list(),(uint32_t)id,
+       !!(XboxHardwareInfo.Flags & XBOX_HW_FLAG_INTERNAL_USB_HUB));
+  if(!port)continue;
+#endif
+  const int seat=tmnxPadSeatFor(&padBank,id,port);
+  if(seat<0)continue;
+  SDL_GameController *c=SDL_GameControllerOpen(i);
+  if(!c)continue;
+  if(SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(c))!=id){SDL_GameControllerClose(c);continue;}
+  pads[seat]=c;
+  tmnxPadAttach(&padBank,(unsigned)seat,id,port);
+  originalPad[seat]=(TmnxOriginalPadSample){.attachment_generation=originalPadNext(),.instance=id,.port=port,.attached=true};
+ }
+ SDL_UnlockJoysticks();
+}
+TmnxPadSample tmnxPadRead(unsigned seat)
+{
+ return seat<TMNX_LOCAL_SEATS?padBank.seat[seat].input:(TmnxPadSample){0};
+}
+void tmnxPadLobbyOpen(void){tmnxPadForgetDetachedHostSeats(&padBank);checkpad();}
+#else
+static void checkpad(void){if(ctl&&SDL_GameControllerGetAttached(ctl))return;if(ctl){SDL_GameControllerClose(ctl);ctl=NULL;}
+ for(int i=0;i<SDL_NumJoysticks();i++)if(SDL_IsGameController(i)&&(ctl=SDL_GameControllerOpen(i)))break;}
+#endif
+static void events(void){if(!init)return;SDL_Event e;while(SDL_PollEvent(&e)){if(e.type==SDL_QUIT)alive=false;
+ if(e.type==SDL_CONTROLLERDEVICEADDED||e.type==SDL_CONTROLLERDEVICEREMOVED)checkpad();
+ if(e.type==SDL_APP_DIDENTERFOREGROUND&&hook&&hook->fn)hook->fn(APTHOOK_ONWAKEUP,hook->user);}}
+struct km{SDL_GameControllerButton key;u32 code;};static const struct km keys[]={
+{SDL_CONTROLLER_BUTTON_A,KEY_A},{SDL_CONTROLLER_BUTTON_B,KEY_B},{SDL_CONTROLLER_BUTTON_X,KEY_X},{SDL_CONTROLLER_BUTTON_Y,KEY_Y},
+{SDL_CONTROLLER_BUTTON_START,KEY_START},{SDL_CONTROLLER_BUTTON_BACK,KEY_SELECT},{SDL_CONTROLLER_BUTTON_DPAD_UP,KEY_DUP},{SDL_CONTROLLER_BUTTON_DPAD_DOWN,KEY_DDOWN},{SDL_CONTROLLER_BUTTON_DPAD_LEFT,KEY_DLEFT},{SDL_CONTROLLER_BUTTON_DPAD_RIGHT,KEY_DRIGHT},
+{SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,KEY_ZR},{SDL_CONTROLLER_BUTTON_LEFTSHOULDER,KEY_ZL}};
+#ifdef TMNX_LOCAL_COOP
+static void readPad(SDL_GameController* ctl,u32* held,int* x,int* y){u32 n=0;int dx=0,dy=0;
+ if(ctl){for(size_t k=0;k<sizeof keys/sizeof *keys;k++)if(SDL_GameControllerGetButton(ctl,keys[k].key))n|=keys[k].code;
+ dx=SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_LEFTX);dy=-((int)SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_LEFTY));
+ if(SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_TRIGGERLEFT)>10000)n|=KEY_L;
+ if(SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_TRIGGERRIGHT)>10000)n|=KEY_R;}
+ *x=dx*156/32768;*y=dy*156/32768;
+ if(*x>46)n|=BIT(28);if(*x< -46)n|=BIT(29);if(*y>46)n|=BIT(30);if(*y< -46)n|=BIT(31);
+ *held=n;
+}
+#ifndef TMNX_XBOX
+static u32 keyboardPad(void){u32 n=0;
+ const Uint8*k=SDL_GetKeyboardState(NULL); if(k[SDL_SCANCODE_Z])n|=KEY_A;if(k[SDL_SCANCODE_X])n|=KEY_B;if(k[SDL_SCANCODE_A])n|=KEY_X;if(k[SDL_SCANCODE_S])n|=KEY_Y;
+ if(k[SDL_SCANCODE_RETURN])n|=KEY_START;if(k[SDL_SCANCODE_BACKSPACE])n|=KEY_SELECT;
+ if(k[SDL_SCANCODE_LEFT])n|=KEY_DLEFT;if(k[SDL_SCANCODE_RIGHT])n|=KEY_DRIGHT;if(k[SDL_SCANCODE_UP])n|=KEY_DUP;if(k[SDL_SCANCODE_DOWN])n|=KEY_DDOWN;
+ return n;
+}
+#endif
+static TmnxOriginalPadRaw originalPadRaw(SDL_GameController *ctl)
+{
+ TmnxOriginalPadRaw raw={0};
+ if(!ctl)return raw;
+ /* Explicit native SDL physical reports; no stock key remap or inferred
+  * original game enum. Axes retained at actual native int16 precision. */
+ const SDL_GameControllerButton physical[]={SDL_CONTROLLER_BUTTON_A,SDL_CONTROLLER_BUTTON_B,
+  SDL_CONTROLLER_BUTTON_X,SDL_CONTROLLER_BUTTON_Y,SDL_CONTROLLER_BUTTON_START,SDL_CONTROLLER_BUTTON_BACK,
+  SDL_CONTROLLER_BUTTON_LEFTSHOULDER,SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,
+  SDL_CONTROLLER_BUTTON_LEFTSTICK,SDL_CONTROLLER_BUTTON_RIGHTSTICK,SDL_CONTROLLER_BUTTON_GUIDE,
+  SDL_CONTROLLER_BUTTON_DPAD_UP,SDL_CONTROLLER_BUTTON_DPAD_DOWN,SDL_CONTROLLER_BUTTON_DPAD_LEFT,SDL_CONTROLLER_BUTTON_DPAD_RIGHT};
+ for(unsigned k=0;k<sizeof physical/sizeof *physical;k++)
+  if(SDL_GameControllerGetButton(ctl,physical[k]))raw.buttons|=1u<<k;
+ for(unsigned k=0;k<TMNX_ORIGINAL_PAD_AXES;k++)raw.axis[k]=SDL_GameControllerGetAxis(ctl,(SDL_GameControllerAxis)k);
+ return raw;
+}
+void hidScanInput(void){events();checkpad();SDL_GameControllerUpdate();
+ if(originalScanEpoch==UINT64_MAX)originalPadExhausted=true;
+ else ++originalScanEpoch;
+ for(unsigned i=0;i<TMNX_LOCAL_SEATS;i++){
+  TmnxOriginalPadSample *o=&originalPad[i];
+  o->previous=o->current;o->previous_attached=o->attached&&o->scan_epoch!=0;
+  o->scan_epoch=originalScanEpoch;
+  if(!pads[i]){o->attached=false;o->current=(TmnxOriginalPadRaw){0};continue;}
+  u32 n;int x,y;readPad(pads[i],&n,&x,&y);tmnxPadUpdate(&padBank,i,n,x,y);
+  o->attached=true;
+  /* Original InputManagerBase.IsButtonJustPressed observes actual FNA
+   * connected current buttons versus previous raw state. Keep the stock
+   * padBank waitNeutral latch for stock local-coop/lobby input, but never
+   * apply it to the separate explicit Marvel raw source sample. The raw
+   * attachment generation proves the previous state was disconnected. */
+  o->current=originalPadRaw(pads[i]);
+ }
+ const TmnxPadSample p=tmnxPadRead(0);
+ pad=(circlePosition){p.dx,p.dy};
+#ifdef TMNX_XBOX
+ buttons=p.held;pressed=p.down;
+#else
+ const u32 n=p.held|keyboardPad();pressed=n&~buttons;buttons=n;
+#endif
+}
+#else
+void hidScanInput(void){events();checkpad();SDL_GameControllerUpdate();u32 n=0;int dx=0,dy=0;
+ if(ctl){for(size_t k=0;k<sizeof keys/sizeof *keys;k++)if(SDL_GameControllerGetButton(ctl,keys[k].key))n|=keys[k].code;
+ dx=SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_LEFTX);dy=-((int)SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_LEFTY));
+ if(SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_TRIGGERLEFT)>10000)n|=KEY_L;
+ if(SDL_GameControllerGetAxis(ctl,SDL_CONTROLLER_AXIS_TRIGGERRIGHT)>10000)n|=KEY_R;}
+#ifndef TMNX_XBOX
+ const Uint8*k=SDL_GetKeyboardState(NULL); if(k[SDL_SCANCODE_Z])n|=KEY_A;if(k[SDL_SCANCODE_X])n|=KEY_B;if(k[SDL_SCANCODE_A])n|=KEY_X;if(k[SDL_SCANCODE_S])n|=KEY_Y;
+ if(k[SDL_SCANCODE_RETURN])n|=KEY_START;if(k[SDL_SCANCODE_BACKSPACE])n|=KEY_SELECT;
+ if(k[SDL_SCANCODE_LEFT])n|=KEY_DLEFT;if(k[SDL_SCANCODE_RIGHT])n|=KEY_DRIGHT;if(k[SDL_SCANCODE_UP])n|=KEY_DUP;if(k[SDL_SCANCODE_DOWN])n|=KEY_DDOWN;
+#endif
+ pad.dx=(s16)(dx*156/32768);pad.dy=(s16)(dy*156/32768);
+ if(pad.dx>46)n|=BIT(28);if(pad.dx< -46)n|=BIT(29);if(pad.dy>46)n|=BIT(30);if(pad.dy< -46)n|=BIT(31);
+ pressed=n&~buttons;buttons=n;}
+#endif
+u32 hidKeysHeld(void){return buttons;}u32 hidKeysDown(void){return pressed;}void hidCircleRead(circlePosition*d){if(d)*d=pad;}
+void aptHook(aptHookCookie*h,void(*f)(APT_HookType,void*),void*p){if(h){h->fn=f;h->user=p;hook=h;}}
+bool aptMainLoop(void){events();return alive&&init;}
+#ifdef TMNX_XBOX
+static uintptr_t scanoutPhys;
+#ifdef TMNX_COM_DIAGNOSTICS
+static unsigned long scans;
+static void scanReport(const char *path,const uint32_t *f,const uint32_t *p,
+                       unsigned w,unsigned h,unsigned pitch){
+ if(++scans>4&&scans!=60&&scans%300)return;
+ char msg[160];const volatile uint32_t*d=f;
+ unsigned x=319,y=239,bad=0;
+#if TMNX_CRTC_SCANOUT
+ /* Sparse post-sfence reads only at diagnostic frames; no WC reads in
+    shipping or in ordinary frames (does not use readback as a video source). */
+ for(unsigned j=0;j<8;j++){
+     unsigned gx=j*TMNX_OUT_W/8;
+     for(unsigned i=0;i<8;i++){
+         unsigned gy=i*TMNX_OUT_H/8;
+         uint32_t expected=0xff000000u;
+         if(gx>=scanout.x&&gx<scanout.x+scanout.w&&gy>=scanout.y&&gy<scanout.y+scanout.h)
+             expected=tmnxScanoutXrgb(p[(size_t)scanout.row[gy-scanout.y]*pitch+scanout.col[gx-scanout.x]]);
+         bad+=d[(size_t)gy*TMNX_OUT_W+gx]!=expected;
+     }
+ }
+#endif
+ snprintf(msg,sizeof msg,"%s n=%lu pa=%08lx crtc=%08lx dst=%08lx src=%08lx bad=%u",
+          path,scans,(unsigned long)scanoutPhys,(unsigned long)VIDEOREG(TMNX_PCRTC_START),
+          (unsigned long)d[y*TMNX_OUT_W+x],(unsigned long)p[(size_t)(h/2)*pitch+(w/2)],bad);
+ trace("scanout",msg);
+}
+#endif
+static bool setVideoScanout(void){
+ if(!XVideoSetMode(TMNX_OUT_W,TMNX_OUT_H,32,REFRESH_DEFAULT))return false;
+ const VIDEO_MODE mode=XVideoGetMode();
+ void *fb=XVideoGetFB();
+ if(!fb||mode.width!=TMNX_OUT_W||mode.height!=TMNX_OUT_H||mode.bpp!=32)return false;
+ scanoutPhys=(uintptr_t)MmGetPhysicalAddress(fb);
+ if((scanoutPhys&4095u)||scanoutPhys>TMNX_CRTC_RAM_MASK-(TMNX_OUT_W*TMNX_OUT_H*4-1u))return false;
+#if TMNX_CRTC_SCANOUT
+ scanoutFB=fb;
+#if TMNX_CRTC_SEPARATE
+ /* Diagnostic A/B option: prevent reuse of the current nxdk mode's base,
+    to distinguish stale emulator surface caching from CPU row/format bugs.
+    The normal direct path has no second buffer. */
+ originalScanoutPhys=scanoutPhys;
+ separateScanoutFB=MmAllocateContiguousMemoryEx(TMNX_OUT_W*TMNX_OUT_H*4,
+                     0,0x02ffffffu,4096,PAGE_READWRITE|PAGE_WRITECOMBINE); /* Avoid the BIOS cache near the top of 64 MiB. */
+ if(separateScanoutFB){
+     uintptr_t pp=(uintptr_t)MmGetPhysicalAddress(separateScanoutFB);
+     if(pp!=originalScanoutPhys&&!(pp&4095u)&&pp<=TMNX_CRTC_RAM_MASK-(TMNX_OUT_W*TMNX_OUT_H*4-1u)){
+         scanoutFB=separateScanoutFB;scanoutPhys=pp;
+     }else{
+         MmFreeContiguousMemory(separateScanoutFB);separateScanoutFB=NULL;
+     }
+ }
+#endif
+#ifdef TMNX_ADAPTIVE_SCANOUT
+ tmnxAdaptiveInvalidate(&trackedOutput);
+#endif
+ memset(scanoutFB,0,TMNX_OUT_W*TMNX_OUT_H*4);
+ XVideoFlushFB();
+ /* A CPU-written, nxdk-owned linear framebuffer; never point the CRTC at
+    heap memory or an SDL image. AvSetDisplayMode sets the actual pitch. */
+ if((VIDEOREG(TMNX_PCRTC_START)&TMNX_CRTC_RAM_MASK)!=scanoutPhys)
+     VIDEOREG(TMNX_PCRTC_START)=(unsigned int)scanoutPhys;
+ if((VIDEOREG(TMNX_PCRTC_START)&TMNX_CRTC_RAM_MASK)!=scanoutPhys){
+#if TMNX_CRTC_SEPARATE
+     if(separateScanoutFB){MmFreeContiguousMemory(separateScanoutFB);separateScanoutFB=NULL;}
+#endif
+     return false;
+ }
+#endif
+#ifdef TMNX_COM_DIAGNOSTICS
+ char s[130];
+ const char *path="sdl";
+#if TMNX_CRTC_SCANOUT
+ path=fb==scanoutFB?"direct":"separate";
+ fb=scanoutFB;
+#endif
+ snprintf(s,sizeof s,"path=%s %dx%dx%d@%d pitch=%u fb=%p pa=%08lx crtc=%08lx",
+          path,mode.width,mode.height,mode.bpp,mode.refresh,
+          TMNX_OUT_W*4u,fb,(unsigned long)scanoutPhys,(unsigned long)VIDEOREG(TMNX_PCRTC_START));
+ trace("scanout",s);
+#endif
+ return true;
+}
+#endif
+static void present(const uint32_t*p,unsigned w,unsigned h,unsigned pitch,void*ctx){
+ (void)ctx;
+#if defined(TMNX_XBOX) && TMNX_CRTC_SCANOUT
+#ifdef TMNX_ADAPTIVE_SCANOUT
+ bool copied=tmnxAdaptivePresent(&trackedOutput,&scanout,scanoutFB,TMNX_OUT_W,p,pitch,w,h,false);
+#else
+ bool copied=tmnxScanoutBlit(&scanout,scanoutFB,TMNX_OUT_W,p,pitch,w,h,false);
+#endif
+ if(!copied){
+     trace("presentation error","invalid direct scanout input");alive=false;return;
+ }
+ XVideoFlushFB();
+#ifdef TMNX_COM_DIAGNOSTICS
+ scanReport("direct",scanoutFB,p,w,h,pitch);
+#endif
+#else
+ if(!pr||!p||!w||!h||pitch<w||w>2048||h>2048)return;
+ if(!screen||texw!=(int)w||texh!=(int)h){if(screen)SDL_DestroyTexture(screen);screen=SDL_CreateTexture(pr,SDL_PIXELFORMAT_ABGR8888,SDL_TEXTUREACCESS_STREAMING,w,h);texw=w;texh=h;}
+ if(!screen){trace("presentation error",SDL_GetError());alive=false;return;}
+ if(SDL_UpdateTexture(screen,NULL,p,pitch*4)){trace("texture error",SDL_GetError());alive=false;return;}
+ SDL_RenderClear(pr);if(SDL_RenderCopy(pr,screen,NULL,NULL)){trace("draw error",SDL_GetError());alive=false;return;}SDL_RenderPresent(pr);
+#if defined(TMNX_XBOX) && defined(TMNX_COM_DIAGNOSTICS)
+ scanReport("sdl",(const uint32_t*)XVideoGetFB(),p,w,h,pitch);
+#endif
+#endif
+ /* The portable 3DS game ticks once per rendered vsync. No speedup, frameskip or dummy input. */
+ gspWaitForVBlank();
+}
+void gspWaitForVBlank(void){clockInit();Uint64 now=SDL_GetPerformanceCounter();
+ if(!paceStart||now-paceStart>freq*4){paceStart=now;paceTimes=0;}
+ Uint64 end=paceStart+(++paceTimes)*freq/60;
+ if(now>end+freq/8){paceStart=now;paceTimes=0;return;}
+ while((now=SDL_GetPerformanceCounter())<end){Uint64 ms=(end-now)*1000/freq;if(ms>2)SDL_Delay((Uint32)(ms-1));else SDL_Delay(0);}
+}
+bool tmnxOriginalScanoutGeometry(unsigned sourceW,unsigned sourceH,unsigned*deviceW,unsigned*deviceH,
+                                  unsigned*viewportW,unsigned*viewportH){
+#if defined(TMNX_XBOX) && TMNX_CRTC_SCANOUT
+ if(!init||!alive||!scanoutFB||!deviceW||!deviceH||!viewportW||!viewportH)return false;
+ const VIDEO_MODE mode=XVideoGetMode();TmnxScanout fit={0};
+ if(mode.width!=TMNX_OUT_W||mode.height!=TMNX_OUT_H||mode.bpp!=32||
+    !tmnxScanoutFit(&fit,sourceW,sourceH))return false;
+ *deviceW=mode.width;*deviceH=mode.height;*viewportW=fit.w;*viewportH=fit.h;return true;
+#else
+ (void)sourceW;(void)sourceH;(void)deviceW;(void)deviceH;(void)viewportW;(void)viewportH;
+ return false;
+#endif
+}
+#if defined(TMNX_MARVEL_PRODUCT_BOOT_INPUT_CTOR) && defined(TMNX_XBOX) && defined(TMNX_LOCAL_COOP) && TMNX_CRTC_SCANOUT
+static bool originalEarlyInput;
+static SDL_threadID originalEarlyThread;
+bool tmnxOriginalPreRendererInputReady(void){
+ const Uint32 flags=SDL_INIT_GAMECONTROLLER|SDL_INIT_TIMER;unsigned slots=0;bool xid=false;
+ return originalEarlyInput&&originalEarlyThread&&
+  (SDL_WasInit(flags)&flags)==flags&&tmnxOriginalPadTopology(&slots,&xid)&&slots==4&&xid;
+}
+bool tmnxOriginalPreRendererInputStart(void){
+ const Uint32 flags=SDL_INIT_GAMECONTROLLER|SDL_INIT_TIMER;
+ if(init||originalEarlyInput||(SDL_WasInit(flags)&flags))return false;
+ if(SDL_Init(flags))return false;
+ originalEarlyInput=true;originalEarlyThread=SDL_ThreadID();
+ if(!tmnxOriginalPreRendererInputReady()){originalEarlyInput=false;originalEarlyThread=0;SDL_Quit();return false;}
+ return true;
+}
+bool tmnxOriginalPreRendererInputScan(void){
+ if(!tmnxOriginalPreRendererInputReady()||originalEarlyThread!=SDL_ThreadID())return false;
+ hidScanInput();uint64_t epoch=0;for(unsigned i=0;i<4;i++){TmnxOriginalPadSample p;
+ if(!tmnxOriginalPadRead(i,&p)||!p.scan_epoch||(epoch&&epoch!=p.scan_epoch))return false;epoch=p.scan_epoch;}return true;
+}
+#endif
+void gfxInitDefault(void){
+#ifdef TMNX_XBOX
+ trace("boot","before XVideoSetMode");if(!setVideoScanout()){trace("presentation error","no attached 640x480x32 nxdk scanout");alive=false;return;}trace("boot","after XVideoSetMode");
+ trace("boot","before tmnxFsStart");
+#ifdef TMNX_MARVEL_PRODUCT_BOOT_INPUT_CTOR
+ if(!tmnxOriginalStorageOwns()&&tmnxFsStart())
+#else
+ if(tmnxFsStart())
+#endif
+ trace("save","no writable per-title slot; no writes to data or other saves");trace("boot","after tmnxFsStart");
+#endif
+ Uint32 sdlFlags=SDL_INIT_GAMECONTROLLER|SDL_INIT_TIMER;
+#if !defined(TMNX_XBOX) || !TMNX_CRTC_SCANOUT
+ SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY,"nearest");
+ sdlFlags|=SDL_INIT_VIDEO;
+#endif
+ trace("boot","before SDL_Init");
+#if defined(TMNX_MARVEL_PRODUCT_BOOT_INPUT_CTOR) && defined(TMNX_XBOX) && defined(TMNX_LOCAL_COOP) && TMNX_CRTC_SCANOUT
+ if(originalEarlyInput?(!tmnxOriginalPreRendererInputReady()||originalEarlyThread!=SDL_ThreadID()):SDL_Init(sdlFlags))
+#else
+ if(SDL_Init(sdlFlags))
+#endif
+ {trace("SDL_Init",SDL_GetError());alive=false;return;}
+ if(!tmnxThreadsStart())trace("threads","could not start worker services; upstream synchronous fallback");
+#if !defined(TMNX_XBOX) || !TMNX_CRTC_SCANOUT
+ trace("boot","SDL_Init done; create window");wnd=SDL_CreateWindow("TMN3DS",SDL_WINDOWPOS_UNDEFINED,SDL_WINDOWPOS_UNDEFINED,640,480,SDL_WINDOW_SHOWN);
+ trace("boot","SDL_CreateWindow done; create renderer");pr=wnd?SDL_CreateRenderer(wnd,-1,0):NULL;if(!pr){trace("SDL_CreateRenderer",SDL_GetError());alive=false;return;} 
+ trace("boot","SDL_CreateRenderer done; first present");SDL_RenderSetLogicalSize(pr,400,240);SDL_SetRenderDrawColor(pr,0,0,0,255);SDL_RenderClear(pr);SDL_RenderPresent(pr);
+ trace("boot","first present done");
+#else
+ trace("boot","direct scanout ready; SDL controls");
+#endif
+ tmnxRenderSetPresenter(present,NULL);clockInit();trace("boot","clock ready");checkpad();init=true;trace("main","SDL platform ready");
+}
+void gfxExit(void){
+#ifdef TMNX_ADAPTIVE_SCANOUT
+ tmnxAdaptiveInvalidate(&trackedOutput);
+#endif
+#ifdef TMNX_LOCAL_COOP
+ init=false;tmnxThreadsStop();tmnxRenderSetPresenter(NULL,NULL);
+ for(unsigned i=0;i<TMNX_LOCAL_SEATS;i++)closePad(i);
+ memset(&padBank,0,sizeof(padBank));
+#else
+ init=false;tmnxThreadsStop();tmnxRenderSetPresenter(NULL,NULL);if(ctl)SDL_GameControllerClose(ctl);
+#endif
+#if !defined(TMNX_XBOX) || !TMNX_CRTC_SCANOUT
+ if(screen)SDL_DestroyTexture(screen);if(pr)SDL_DestroyRenderer(pr);if(wnd)SDL_DestroyWindow(wnd);
+#endif
+#if defined(TMNX_XBOX) && TMNX_CRTC_SCANOUT && TMNX_CRTC_SEPARATE
+ if(separateScanoutFB){
+     /* Restore the HAL-owned front before releasing the private diagnostic
+        binding. Never leave a scanout pointing at freed pages. */
+     VIDEOREG(TMNX_PCRTC_START)=(unsigned int)originalScanoutPhys;
+     if((VIDEOREG(TMNX_PCRTC_START)&TMNX_CRTC_RAM_MASK)==originalScanoutPhys)
+         MmFreeContiguousMemory(separateScanoutFB);
+     separateScanoutFB=NULL;
+ }
+#endif
+ tmnxAudioPlatformShutdown();SDL_Quit();
+#if defined(TMNX_MARVEL_PRODUCT_BOOT_INPUT_CTOR) && defined(TMNX_XBOX) && defined(TMNX_LOCAL_COOP) && TMNX_CRTC_SCANOUT
+ originalEarlyInput=false;originalEarlyThread=0;
+#endif
+}
+u8 *gfxGetFramebuffer(int s,int side,u16*w,u16*h){return tmnxRenderFramebuffer(s,side,w,h);}
+int gfxGetScreenFormat(int s){return tmnxRenderFramebufferFormat(s);}
+void consoleClear(void){current->cursorX=current->cursorY=0;}PrintConsole*consoleInit(int display,PrintConsole*p){(void)display;current=p?p:&console;return current;}
+PrintConsole*consoleSelect(PrintConsole*p){PrintConsole*old=current;if(p)current=p;return old;}PrintConsole*consoleGetDefault(void){return &console;}
+
+
+===== SOURCE xbox/src/xbox_fs.c BYTE 0 =====
+/* File and heap services only. Original save/restore format and game reads remain upstream. */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <dirent.h>
+#include "../compat/malloc.h"
+#include <windows.h>
+#include <nxdk/mount.h>
+#include <xboxkrnl/xboxkrnl.h>
+#define MAX_GPATH 512
+/* Local testing only. Do not assign the diagnostic save ID to a retail port. */
+#define TMNX_DIAG_SLOT "544D4E01"
+static bool have_save;
+static bool ensuredir(const char*p){DWORD a=GetFileAttributesA(p); if(a!=INVALID_FILE_ATTRIBUTES)return (a&FILE_ATTRIBUTE_DIRECTORY)!=0; return CreateDirectoryA(p,NULL)!=0;}
+int tmnxFsStart(void){
+    if(!nxIsDriveMounted('E')&&!nxMountDrive('E',"\\Device\\Harddisk0\\Partition1"))return -1;
+    /* Refuse to overwrite or repoint an already mounted save slot. */
+    if(nxIsDriveMounted('U')||!ensuredir("E:\\UDATA")||!ensuredir("E:\\UDATA\\" TMNX_DIAG_SLOT))return -1;
+    have_save=nxMountDrive('U',"\\Device\\Harddisk0\\Partition1\\UDATA\\" TMNX_DIAG_SLOT);
+    return have_save?0:-1;
+}
+
+#ifdef TMNX_MARVEL_PRODUCT_BOOT_INPUT_CTOR
+bool tmnxOriginalStorageOwns(void){return have_save&&nxIsDriveMounted('E')&&nxIsDriveMounted('U');}
+bool tmnxOriginalStorageStart(void){return !have_save&&!nxIsDriveMounted('U')&&!tmnxFsStart()&&tmnxOriginalStorageOwns();}
+#endif
+
+// Read-only source port save probe. This mount is explicitly the existing
+// diagnostic slot, not the user's retail/original PC account. Never
+// interpret inaccessible/corrupt/existing data as a fresh missing save.
+int tmnxOriginalSaveSlotProbe(const char *filename,unsigned player,unsigned slot,unsigned long *native_error)
+{
+    if(!native_error)return -1;
+    *native_error=ERROR_INVALID_PARAMETER;
+    if(!filename||strcmp(filename,"gamesave.sav")||player!=0||slot!=0)return -1;
+    if(!have_save||!nxIsDriveMounted('U')){*native_error=ERROR_PATH_NOT_FOUND;return -1;}
+    SetLastError(ERROR_SUCCESS);
+    DWORD attrs=GetFileAttributesA("U:\\gamesave.sav");
+    if(attrs!=INVALID_FILE_ATTRIBUTES){*native_error=ERROR_SUCCESS;return 1;}
+    const DWORD error=GetLastError();*native_error=error;
+    return error==ERROR_FILE_NOT_FOUND?0:-1;
+}
+/* Source SettingsSaveGame original readonly absence. Same actual
+ * diagnostic U mount; existing/inaccessible is never fresh settings. */
+int tmnxOriginalSettingsProbe(const char*filename,unsigned long*native_error)
+{
+    if(!native_error)return -1;
+    *native_error=ERROR_INVALID_PARAMETER;
+    if(!filename||strcmp(filename,"Settings.cfg"))return -1;
+    if(!have_save||!nxIsDriveMounted('U')){*native_error=ERROR_PATH_NOT_FOUND;return -1;}
+    SetLastError(ERROR_SUCCESS);
+    DWORD attrs=GetFileAttributesA("U:\\Settings.cfg");
+    if(attrs!=INVALID_FILE_ATTRIBUTES){*native_error=ERROR_SUCCESS;return 1;}
+    DWORD error=GetLastError();*native_error=error;
+    return error==ERROR_FILE_NOT_FOUND?0:-1;
+}
+/* Source UGCSave original readonly absence. Same actual
+ * diagnostic U mount; existing/inaccessible is never fresh settings. */
+int tmnxOriginalUGCSaveProbe(const char*filename,unsigned long*native_error)
+{
+    if(!native_error)return -1;
+    *native_error=ERROR_INVALID_PARAMETER;
+    if(!filename||strcmp(filename,"UGCSave.dat"))return -1;
+    if(!have_save||!nxIsDriveMounted('U')){*native_error=ERROR_PATH_NOT_FOUND;return -1;}
+    SetLastError(ERROR_SUCCESS);
+    DWORD attrs=GetFileAttributesA("U:\\UGCSave.dat");
+    if(attrs!=INVALID_FILE_ATTRIBUTES){*native_error=ERROR_SUCCESS;return 1;}
+    DWORD error=GetLastError();*native_error=error;
+    return error==ERROR_FILE_NOT_FOUND?0:-1;
+}
+static int xname(const char *s,char*out,size_t max,int write) {
+    const char*pre="";
+    if(!s||!out||max<5)return -1;
+    if(strncmp(s,"sdmc:/3ds/TMN3DS/",17)==0){s+=17;pre="U:\\";}
+    size_t n=strlen(s),a=strlen(pre); if(!n||a+n>=max)return -1;
+    memcpy(out,pre,a);for(size_t i=0;i<=n;i++)out[a+i]=s[i]=='/'?'\\':s[i];
+    if((out[0]!='D'&&out[0]!='U')||out[1]!=':'||out[2]!='\\')return -1;
+    for(const char*p=out+2;*p;p++)if(*p==':'||(*p=='\\'&&p[1]=='.'&&p[2]=='.'&&(!p[3]||p[3]=='\\')))return -1;
+    if(write&&out[0]!='U')return -1;if(out[0]=='U'&&!have_save)return -1;return 0;
+}
+FILE *tmnx_fopen(const char*s,const char*m){char p[MAX_GPATH]; if(!m||xname(s,p,sizeof p,(m[0]!='r'||strchr(m,'+')!=NULL))){errno=EACCES;return NULL;}return fopen(p,m);}
+int tmnx_remove(const char*s){char p[MAX_GPATH];return xname(s,p,sizeof p,1)?-1:remove(p);}
+int tmnx_rename(const char*a,const char*b){char p[MAX_GPATH],q[MAX_GPATH];return xname(a,p,sizeof p,1)||xname(b,q,sizeof q,1)?-1:rename(p,q);}
+int stat(const char*s,struct stat*st){char p[MAX_GPATH];WIN32_FILE_ATTRIBUTE_DATA a;if(!st||xname(s,p,sizeof p,0)||!GetFileAttributesExA(p,GetFileExInfoStandard,&a))return -1;
+ st->st_mode=(a.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)?0040000:0100000;st->st_size=((uint64_t)a.nFileSizeHigh<<32)|a.nFileSizeLow;return 0;}
+int mkdir(const char*s,int mode){(void)mode;char p[MAX_GPATH];return xname(s,p,sizeof p,1)||!ensuredir(p)?-1:0;}
+struct tmnx_dir{HANDLE h;WIN32_FIND_DATAA found;struct dirent e;bool first;};
+DIR *opendir(const char*s){char p[MAX_GPATH];if(xname(s,p,sizeof(p)-2,0))return NULL;size_t l=strlen(p);if(p[l-1]!='\\')p[l++]='\\';p[l++]='*';p[l]=0;
+ DIR*d=calloc(1,sizeof *d);if(!d)return NULL;d->h=FindFirstFileA(p,&d->found);if(d->h==INVALID_HANDLE_VALUE){free(d);return NULL;}d->first=true;return d;}
+struct dirent *readdir(DIR*d){if(!d||(!d->first&&!FindNextFileA(d->h,&d->found)))return NULL;d->first=false;d->e.d_type=(d->found.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)?DT_DIR:DT_REG;
+ size_t n=strlen(d->found.cFileName);if(n>=sizeof d->e.d_name)n=sizeof d->e.d_name-1;memcpy(d->e.d_name,d->found.cFileName,n);d->e.d_name[n]=0;return &d->e;}
+int closedir(DIR*d){if(!d)return -1;bool ok=FindClose(d->h);free(d);return ok?0:-1;}
+extern struct mallinfo dlmallinfo(void);
+struct mallinfo mallinfo(void){return dlmallinfo();}
+void *memalign(size_t align,size_t size){if(!align||(align&(align-1))||size>SIZE_MAX-align+1)return NULL;return aligned_alloc(align,(size+align-1)&~(align-1));}
+char *strdup(const char*s){size_t n=strlen(s)+1;char*p=malloc(n);return p?memcpy(p,s,n):NULL;}
+int strncasecmp(const char*a,const char*b,size_t n){for(;n--;a++,b++){int aa=tolower((unsigned char)*a),bb=tolower((unsigned char)*b);if(aa!=bb||!aa)return aa-bb;}return 0;}
+int strcasecmp(const char*a,const char*b){return strncasecmp(a,b,SIZE_MAX);}
+char *strtok_r(char*s,const char*d,char**state){if(!s)s=*state;if(!s)return NULL;s+=strspn(s,d);if(!*s){*state=s;return NULL;}char*t=s+strcspn(s,d);if(*t)*t++=0;*state=t;return s;}
+/* NXDK's stock floating text conversions are unimplemented, including strtod. */
+#include "decimal.h"
+double atof(const char *s){return tmnx_strtod(s,NULL);}

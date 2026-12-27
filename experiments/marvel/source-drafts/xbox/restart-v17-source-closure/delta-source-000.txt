@@ -1,0 +1,5126 @@
+
+
+===== SOURCE egr-stage/source/anim.c BYTE 0 =====
+#include "anim.h"
+
+#include <stdio.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "data.h"
+#include "pal.h"
+#include "playlog.h"
+
+// (a set with palette rows draws a sheet through its row's colors up to the sheet's highest index)
+static bool allocSheetTops(AnimSet* set, int n)
+{
+	if (!set->hdr->paletteRows)
+		return true;
+	set->sheetTop = malloc(n);
+	if (set->sheetTop)
+		memset(set->sheetTop, 255, n);
+	return set->sheetTop != NULL;
+}
+
+// (its highest index straight into its place: during a load's decoding beside the reading, it's only worked out as
+// the sheet's decoded, maybe after this returns. A sheet that fails isn't drawn, so its place's 255 then is harmless)
+static bool loadSheet(const AnimSet* set, int i, C3D_Tex* t)
+{
+	return dataLoadTextureTop(animString(set, set->sheetNames[i]), t, set->sheetTop ? &set->sheetTop[i] : NULL);
+}
+
+bool animSetPalette(AnimSet* set, int paletteRow)
+{
+	if (!set->hdr->paletteRows)
+		return true;
+	if (paletteRow < 0 || paletteRow >= set->hdr->paletteRows)
+		return false;
+	set->paletteRow = paletteRow;
+	return true;
+}
+
+bool animLoadWithExtent(AnimSet* set, const char* path, int paletteRow,size_t* acceptedExtent)
+{
+	if(acceptedExtent)*acceptedExtent=0;
+	size_t size;
+	void* blob = dataReadFile(path, &size);
+	if (!blob || !animDataParse(set, blob, size))
+		return false;
+	C3D_Tex* sheets = calloc(set->hdr->sheetCount, sizeof(C3D_Tex));
+	set->sheets = sheets;
+	if (!sheets || !animSetPalette(set, paletteRow) || !allocSheetTops(set, set->hdr->sheetCount))
+		goto fail;
+	for (int i = 0; i < set->hdr->sheetCount; i++)
+		if (!loadSheet(set, i, &sheets[i]))
+			goto fail;
+	if(acceptedExtent)*acceptedExtent=size;
+	return true;
+
+fail:
+	animFree(set);
+	return false;
+}
+
+bool animLoad(AnimSet* set,const char* path,int paletteRow)
+{
+    return animLoadWithExtent(set,path,paletteRow,NULL);
+}
+
+bool animLoadSheetsShared(AnimSet* view, const AnimSet* data, int paletteRow, const AnimSet* owner)
+{
+	if (!owner)
+		return animLoadSheets(view, data, paletteRow);
+	*view = *owner;
+	view->sharesSheets = true;
+	int rows = data->hdr->paletteRows;
+	view->paletteRow = !rows ? paletteRow : paletteRow < 0 ? 0 : paletteRow >= rows ? rows - 1 : paletteRow;
+	return true;
+}
+
+bool animLoadSheets(AnimSet* view, const AnimSet* data, int paletteRow)
+{
+	*view = *data;
+	view->sharesSheets = false;
+	int n = data->hdr->sheetCount ? data->hdr->sheetCount : 1;
+	view->sheets = calloc(n, sizeof(C3D_Tex));
+	view->sheetState = calloc(n, 1);
+	view->sheetUsed = calloc(n, sizeof(uint32_t));
+	view->sheetTop = NULL;
+	if (!view->sheets || !view->sheetState || !view->sheetUsed || !allocSheetTops(view, n)) {
+		animFreeSheets(view);
+		return false;
+	}
+	if (view->hdr->paletteRows) {
+		if (paletteRow >= view->hdr->paletteRows)
+			paletteRow = view->hdr->paletteRows - 1;
+		if (paletteRow < 0)
+			paletteRow = 0;
+	}
+	view->paletteRow = paletteRow;
+	return true;
+}
+
+// The palette sheet `sheet` of `set` is drawn through, in the set's row (NULL: a direct color sheet)
+static const uint8_t* sheetPalette(const AnimSet* set, int sheet)
+{
+	if (!set->palettes || set->sheetGroups[sheet] == TANM_DIRECT)
+		return NULL;
+	int rows = set->hdr->paletteRows, row = 0;
+	if (rows)
+		row = set->paletteRow < 0 ? 0 : set->paletteRow >= rows ? rows - 1 : set->paletteRow;
+	return set->palettes + ((size_t)row * set->hdr->paletteGroups + set->sheetGroups[sheet]) * 1024;
+}
+
+static bool (*gEvict)(void);
+static uint32_t gFrameStamp = 1;
+
+void animSetSheetEvictor(bool (*evict)(void)) { gEvict = evict; }
+void animNextFrame(void) { gFrameStamp++; }
+uint32_t animFrameStamp(void) { return gFrameStamp; }
+
+// Sheets loaded since animResetLateLoads (what the level's preload missed): how many, and the last one's name.
+static int gLateLoads;
+static char gLastLateLoad[96];
+void animResetLateLoads(void)
+{
+	gLateLoads = 0;
+	gLastLateLoad[0] = 0;
+}
+
+void animSetLateLoads(int count, const char* last)
+{
+	gLateLoads = count;
+	snprintf(gLastLateLoad, sizeof(gLastLateLoad), "%s", last ? last : "");
+}
+
+static bool gLateLogging;
+bool animSetLateLogging(bool on)
+{
+	bool was = gLateLogging;
+	gLateLogging = on;
+	return was;
+}
+
+int animLateLoads(const char** last)
+{
+	if (last)
+		*last = gLastLateLoad;
+	return gLateLoads;
+}
+
+// The frame being drawn (the playtest log names a late sheet's animation)
+static const TanmFrameImage* gDrawing;
+
+// The animation of the frame being drawn from `set` ("" if none is)
+static const char* drawingAnim(const AnimSet* set)
+{
+	uint32_t n = set->hdr->frameCount;
+	if (!gDrawing || !n || gDrawing < set->frameImages || gDrawing >= set->frameImages + (size_t)n * set->hdr->variantCount)
+		return "";
+	uint32_t f = (uint32_t)(gDrawing - set->frameImages) % n;
+	for (int a = 0; a < set->hdr->animCount; a++)
+		if (f >= set->anims[a].firstFrame && f < set->anims[a].firstFrame + set->anims[a].frameCount)
+			return animString(set, set->anims[a].name);
+	return "";
+}
+
+// A sheet ready to draw: a view's are loaded the first time they're asked for, making room if needed (NULL if
+// that failed; it's tried again a couple of seconds later).
+static C3D_Tex* sheetTex(const AnimSet* set, int i)
+{
+	C3D_Tex* t = &((C3D_Tex*)set->sheets)[i];
+	if (!set->sheetState)
+		return t;
+	if (set->sheetState[i] == 2 && gFrameStamp - set->sheetUsed[i] > 120)
+		set->sheetState[i] = 0;
+	if (set->sheetState[i] == 0) {
+		bool ok = loadSheet(set, i, t);
+		while (!ok && gEvict && gEvict())
+			ok = loadSheet(set, i, t);
+		set->sheetState[i] = ok ? 1 : 2;
+		if (ok) {
+			gLateLoads++;
+			snprintf(gLastLateLoad, sizeof(gLastLateLoad), "%s row %d", animString(set, set->sheetNames[i]), set->paletteRow);
+			if (gLateLogging) {
+				char line[160];
+				const char* anim = drawingAnim(set);
+				snprintf(line, sizeof(line), "%s%s%s", gLastLateLoad, anim[0] ? " drawing " : "", anim);
+				playlogLateLoad(line);
+			}
+		}
+	}
+	set->sheetUsed[i] = gFrameStamp;
+	return set->sheetState[i] == 1 ? t : NULL;
+}
+
+int animRetryFailedSheets(AnimSet* view)
+{
+	int n = 0;
+	for (int i = 0; view->sheetState && i < view->hdr->sheetCount; i++)
+		if (view->sheetState[i] == 2) {
+			view->sheetState[i] = 0;
+			n += sheetTex(view, i) != NULL;
+		}
+	return n;
+}
+
+bool animLoadAllSheets(AnimSet* view)
+{
+	bool ok = true;
+	for (int i = 0; i < view->hdr->sheetCount; i++)
+		ok &= sheetTex(view, i) != NULL;
+	return ok;
+}
+
+void animLoadAnimSheets(AnimSet* view, int anim)
+{
+	if (anim < 0 || anim >= (int)view->hdr->animCount)
+		return;
+	const TanmAnim* a = &view->anims[anim];
+	for (uint32_t f = a->firstFrame; f < a->firstFrame + a->frameCount; f++) {
+		const TanmFrameImage* fi = &view->frameImages[f];
+		if (fi->pieceFirst == TANM_NONE)
+			continue;
+		for (int i = 0; i < fi->pieceCount; i++)
+			sheetTex(view, view->pieces[fi->pieceFirst + i].sheet);
+	}
+}
+
+/* The product owner has authenticated this exact stable TANM view,
+ * including its real table backing and current actor/set lease.
+ * Select the actual variant; never use frameImage's variant-0 fallback. */
+static bool visitVariantClipSheets(AnimSet* view, const TanmAnim* clip,
+                                  size_t variant_base, unsigned phase)
+{
+    const C3D_Tex* sheets = view->sheets;
+    for (size_t f = 0; f < clip->frameCount; ++f) {
+        const TanmFrameImage* image = &view->frameImages[variant_base + clip->firstFrame + f];
+        if (image->pieceFirst == TANM_NONE) {
+            if (image->pieceCount)
+                return false;
+            continue;
+        }
+        if (image->pieceFirst > view->hdr->pieceCount ||
+            image->pieceCount > view->hdr->pieceCount - image->pieceFirst)
+            return false;
+        for (size_t i = 0; i < image->pieceCount; ++i) {
+            const uint16_t sheet = view->pieces[image->pieceFirst + i].sheet;
+            if (sheet >= view->hdr->sheetCount)
+                return false;
+            if (phase == 1 && !sheetTex(view, sheet))
+                return false;
+            if (phase == 2 &&
+                (!sheets[sheet].data || (view->sheetState && view->sheetState[sheet] != 1)))
+                return false;
+        }
+    }
+    return true;
+}
+
+static bool requiredVariantClip(AnimSet* view, unsigned anim, unsigned variant,
+                                bool load)
+{
+    if (!view || !view->blob || !view->hdr || !view->sheets ||
+        !view->anims || !view->frames || !view->frameImages || !view->pieces ||
+        anim >= view->hdr->animCount || variant >= view->hdr->variantCount ||
+        !view->hdr->frameCount ||
+        view->hdr->variantCount > SIZE_MAX / view->hdr->frameCount)
+        return false;
+    const TanmAnim* clip = &view->anims[anim];
+    if (!clip->frameCount || clip->firstFrame > view->hdr->frameCount ||
+        clip->frameCount > view->hdr->frameCount - clip->firstFrame)
+        return false;
+    const size_t base = (size_t)variant * view->hdr->frameCount;
+    if (!visitVariantClipSheets(view, clip, base, 0))
+        return false;
+    if (load) {
+        const bool requested = visitVariantClipSheets(view, clip, base, 1);
+        dataDecodeFinish(); /* a queued return is not completion */
+        if (!requested)
+            return false;
+    }
+    return visitVariantClipSheets(view, clip, base, 2);
+}
+
+bool animLoadRequiredVariantClip(AnimSet* view, unsigned anim, unsigned variant)
+{
+    return requiredVariantClip(view, anim, variant, true);
+}
+
+/* A later preload can evict an earlier clip's sheets. This read-only
+ * completion check must not repair/reload the earlier view. */
+bool animRequiredVariantClipReady(AnimSet* view, unsigned anim, unsigned variant)
+{
+    return requiredVariantClip(view, anim, variant, false);
+}
+
+void animFreeSheets(AnimSet* view)
+{
+	if (view->sharesSheets) {
+		view->sheets = NULL;
+		view->sheetState = NULL;
+		view->sheetUsed = NULL;
+		view->sheetTop = NULL;
+		return;
+	}
+	C3D_Tex* sheets = view->sheets;
+	if (sheets) {
+		for (int i = 0; i < view->hdr->sheetCount; i++)
+			if (sheets[i].data)
+				C3D_TexDelete(&sheets[i]);
+		free(sheets);
+	}
+	free(view->sheetState);
+	free(view->sheetUsed);
+	free(view->sheetTop);
+	view->sheetState = NULL;
+	view->sheetUsed = NULL;
+	view->sheetTop = NULL;
+	view->sheets = NULL;
+}
+
+void animFree(AnimSet* set)
+{
+	C3D_Tex* sheets = set->sheets;
+	if (sheets) {
+		for (int i = 0; i < set->hdr->sheetCount; i++)
+			if (sheets[i].data)
+				C3D_TexDelete(&sheets[i]);
+		free(sheets);
+	}
+	free(set->sheetTop);
+	animDataFree(set);
+}
+
+// The game's Flash tint mode (TintedFlashMode.Flash): each pixel goes toward min(its lightness + the flash color, 1) by
+// the flash's alpha. citro2d's Luma tint computes a pixel's luminance on the GPU (as the stand-in for lightness) and
+// multiplies it by the tint; while a flash is on, its third combiner stage adds the tint instead.
+static bool  gFlash;
+static bool  gFlashLuma;   // citro2d is in its Luma tint mode
+
+void animBeginFlash(u32 color, float blend)
+{
+	(void)color;
+	(void)blend;
+	gFlash = true;
+}
+
+void animEndFlash(void)
+{
+	if (gFlashLuma)
+		C2D_SetTintMode(C2D_TintSolid); // (the next draw flushes the flashed pieces, then sets citro2d's stages again)
+	gFlashLuma = false;
+	gFlash = false;
+}
+
+// The game's Trail tint mode (TintedFlashMode.Trail, IndexedTintedFlashEffect's pixel shader): each pixel's brightest
+// channel M overlaid with the flash color F, each channel 2·M·F up to F = 0.5, else 1 - 2(1 - M)(1 - F), at most 1;
+// then from that dimmed (red and blue x0.2, green x0.02) toward it by the flash's alpha. An index sheet's pixels are its
+// palette's colors: it's drawn in its palette so changed (the last few palettes and colors kept: pal.c knows a
+// palette by its address). A direct color sheet is drawn as the color over its shape.
+static bool    gTrail;
+static uint8_t gTrailColor[4];
+#define TRAIL_PALETTES 8
+static struct {
+	const uint8_t* source;
+	uint8_t        color[4];
+	unsigned       use;
+	uint8_t        palette[256 * 4];
+} gTrailPalettes[TRAIL_PALETTES];
+static unsigned gTrailUse;
+
+void animBeginTrail(const uint8_t color[4])
+{
+	gTrail = true;
+	memcpy(gTrailColor, color, 4);
+}
+
+void animEndTrail(void) { gTrail = false; }
+
+static const uint8_t* trailPalette(const uint8_t* source)
+{
+	int slot = 0;
+	for (int i = 0; i < TRAIL_PALETTES; i++) {
+		if (gTrailPalettes[i].source == source && !memcmp(gTrailPalettes[i].color, gTrailColor, 4)) {
+			gTrailPalettes[i].use = ++gTrailUse;
+			return gTrailPalettes[i].palette;
+		}
+		if (gTrailPalettes[i].use < gTrailPalettes[slot].use)
+			slot = i;
+	}
+	static const float kDim[3] = { 0.2f, 0.02f, 0.2f };
+	float a = (float)gTrailColor[3] / 255.0f;
+	uint8_t* out = gTrailPalettes[slot].palette;
+	palForget(out); // (its colors change where they are)
+	for (int e = 0; e < 256; e++) {
+		const uint8_t* c = source + e * 4;
+		uint8_t* o = out + e * 4;
+		int top = c[0] > c[1] ? c[0] : c[1];
+		float m = (float)(top > c[2] ? top : c[2]) / 255.0f;
+		for (int k = 0; k < 3; k++) {
+			float f = (float)gTrailColor[k] / 255.0f;
+			float v = f <= 0.5f ? 2.0f * m * f : 1.0f - 2.0f * (1.0f - m) * (1.0f - f);
+			v = (v < 1 ? v : 1) * (a + (1 - a) * kDim[k]);
+			o[k] = (uint8_t)(v * 255.0f + 0.5f);
+		}
+		o[3] = c[3];
+	}
+	gTrailPalettes[slot].source = source;
+	memcpy(gTrailPalettes[slot].color, gTrailColor, 4);
+	gTrailPalettes[slot].use = ++gTrailUse;
+	return out;
+}
+
+// A sprite drawn with a color C (RGB c', alpha a: what Renderer.DrawTexture leaves of it) in the TintedFlash shader's
+// Flash mode (flash color F, amount f): the shader takes the texel (the game's textures premultiplied: t c) times c',
+// s = t c c', then lays the flash over that, s + (min(lightness(s) + F, 1) - s) f, lightness (min + max) / 2 of s's
+// channels; its alpha t a; blended ONE, ONE_MINUS_SRC_ALPHA (the Enforcer's shield's red pass, in its damage's flash:
+// matches the game's colors exactly). An index sheet is drawn in a palette of its colors so made (the last few kept).
+static bool    gColorFlash;
+static uint8_t gColorFlashColor[4], gColorFlashFlash[4];
+#define COLOR_FLASH_PALETTES 4
+static struct {
+	const uint8_t* source;
+	uint8_t        color[4], flash[4];
+	unsigned       use;
+	uint8_t        palette[256 * 4];
+} gColorFlashPalettes[COLOR_FLASH_PALETTES];
+static unsigned gColorFlashUse;
+
+void animBeginColorFlash(const uint8_t color[4], const uint8_t flash[4])
+{
+	gColorFlash = true;
+	memcpy(gColorFlashColor, color, 4);
+	memcpy(gColorFlashFlash, flash, 4);
+}
+
+void animEndColorFlash(void) { gColorFlash = false; }
+
+static const uint8_t* colorFlashPalette(const uint8_t* source)
+{
+	int slot = 0;
+	for (int i = 0; i < COLOR_FLASH_PALETTES; i++) {
+		if (gColorFlashPalettes[i].source == source && !memcmp(gColorFlashPalettes[i].color, gColorFlashColor, 4) &&
+		    !memcmp(gColorFlashPalettes[i].flash, gColorFlashFlash, 4)) {
+			gColorFlashPalettes[i].use = ++gColorFlashUse;
+			return gColorFlashPalettes[i].palette;
+		}
+		if (gColorFlashPalettes[i].use < gColorFlashPalettes[slot].use)
+			slot = i;
+	}
+	uint8_t* out = gColorFlashPalettes[slot].palette;
+	palForget(out); // (its colors change where they are)
+	float f = (float)gColorFlashFlash[3] / 255.0f, a = (float)gColorFlashColor[3] / 255.0f;
+	for (int e = 0; e < 256; e++) {
+		const uint8_t* c = source + e * 4;
+		uint8_t* o = out + e * 4;
+		float t = (float)c[3] / 255.0f, s[3];
+		for (int k = 0; k < 3; k++)
+			s[k] = (float)c[k] / 255.0f * t * ((float)gColorFlashColor[k] / 255.0f);
+		float light = (fminf(s[0], fminf(s[1], s[2])) + fmaxf(s[0], fmaxf(s[1], s[2]))) / 2;
+		for (int k = 0; k < 3; k++) {
+			float over = fminf(light + (float)gColorFlashFlash[k] / 255.0f, 1);
+			float v = s[k] * (1 - f) + over * f * t; // (nothing where the texel's clear)
+			o[k] = (uint8_t)(fminf(v, 1) * 255.0f + 0.5f);
+		}
+		o[3] = (uint8_t)(t * a * 255.0f + 0.5f);
+	}
+	gColorFlashPalettes[slot].source = source;
+	memcpy(gColorFlashPalettes[slot].color, gColorFlashColor, 4);
+	memcpy(gColorFlashPalettes[slot].flash, gColorFlashFlash, 4);
+	gColorFlashPalettes[slot].use = ++gColorFlashUse;
+	return out;
+}
+
+// Before a frame's pieces are drawn, and after each piece
+static void flashPre(void)
+{
+	if (gFlash && !gFlashLuma) {
+		C2D_SetTintMode(C2D_TintLuma);
+		gFlashLuma = true;
+	}
+}
+
+static void flashPost(void)
+{
+	if (gFlash)
+		C3D_TexEnvFunc(C3D_GetTexEnv(2), C3D_RGB, GPU_ADD); // (luminance + flash color, saturating at 1)
+}
+
+// How a frame's pieces are placed (one of the draw functions below).
+typedef enum { PLACE_PIXEL, PLACE_SCALED, PLACE_ROTATED, PLACE_SILHOUETTE } PlaceKind;
+
+typedef struct {
+	PlaceKind kind;
+	float     depth;
+	float     x, y;            // the frame's origin (silhouette: its rectangle's top left, floored)
+	bool      flipX, flipY;
+	float     scale;           // PLACE_SCALED
+	float     rotation, c, s;  // PLACE_ROTATED
+	float     kx, ky;          // PLACE_SILHOUETTE: the rectangle's stretch
+	const TanmFrame* frame;    // PLACE_SILHOUETTE
+	bool      clip;            // PLACE_PIXEL: nothing right of clipRight (unflipped frames)
+	float     clipRight;
+	bool      clipRect;        // PLACE_PIXEL: only what's within [clipL, clipR) x [clipT, clipB) (unflipped frames)
+	float     clipL, clipT, clipR, clipB;
+	int       stretchX;        // PLACE_PIXEL, pieces one pixel wide (animDrawFrameStrip): that many columns of it
+} Placement;
+
+// The screen the frames are drawn to (the top screen): pieces wholly outside it are skipped.
+#define CULL_W 400.0f
+#define CULL_H 240.0f
+
+static bool offScreen(float left, float top, float w, float h)
+{
+	return left >= CULL_W || top >= CULL_H || left + w <= 0 || top + h <= 0;
+}
+
+// 1 / v for a power of two (the textures' sizes): built from its exponent, the same value as the division gives,
+// without one (the pieces' four were most of their placing's arithmetic).
+static float invPow2(unsigned v)
+{
+	union {
+		uint32_t i;
+		float    f;
+	} u = { (uint32_t)(127 - __builtin_ctz(v)) << 23 };
+	return u.f;
+}
+
+// (Mirrored vertically with a negative scale, not by swapping top and bottom: citro2d takes a subtexture whose top is
+// below its bottom for one turned a quarter, Tex3DS_SubTextureRotated.)
+static Tex3DS_SubTexture pieceSub(const C3D_Tex* tex, const TanmPiece* pc, bool flipX)
+{
+	float iw = invPow2(tex->width), ih = invPow2(tex->height);
+	float u0 = (float)pc->x * iw, u1 = (float)(pc->x + pc->w) * iw;
+	float v0 = 1.0f - (float)pc->y * ih, v1 = 1.0f - (float)(pc->y + pc->h) * ih;
+	return (Tex3DS_SubTexture){
+		.width = pc->w, .height = pc->h,
+		.left = flipX ? u1 : u0, .right = flipX ? u0 : u1, .top = v0, .bottom = v1,
+	};
+}
+
+// One piece, placed (false if it's off the screen and wasn't drawn).
+static bool drawPlaced(const Placement* p, C3D_Tex* tex, const TanmPiece* pc, const C2D_ImageTint* tint)
+{
+	switch (p->kind) {
+	case PLACE_PIXEL: {
+		// Flipped frames mirror around the origin: the piece's right edge lands at x - offX.
+		float left = floorf(p->flipX ? p->x - pc->offX - pc->w : p->x + pc->offX);
+		float top = floorf(p->flipY ? p->y - pc->offY - pc->h : p->y + pc->offY);
+		if (p->stretchX > 1) { // (its one column n times over: one quad, sampling the middle of its texel column)
+			if (offScreen(left, top, (float)p->stretchX, pc->h))
+				return false;
+			Tex3DS_SubTexture sub = pieceSub(tex, pc, false);
+			float mid = (sub.left + sub.right) * 0.5f, quarter = (sub.right - sub.left) * 0.25f;
+			sub.left = mid - quarter;
+			sub.right = mid + quarter;
+			C2D_Image img = { tex, &sub };
+			C2D_DrawImageAt(img, left, top, p->depth, tint, (float)p->stretchX, 1.0f);
+			return true;
+		}
+		if (offScreen(left, top, pc->w, pc->h))
+			return false;
+		// Mirror horizontally by swapping texture coordinates, vertically with a negative scale from the
+		// piece's bottom: either way it covers exactly [left, left + w) x [top, top + h).
+		Tex3DS_SubTexture sub = pieceSub(tex, pc, p->flipX);
+		if (p->clipRect) { // (the piece's part within the rectangle)
+			float l = fmaxf(left, p->clipL), t = fmaxf(top, p->clipT);
+			float r = fminf(left + pc->w, p->clipR), b = fminf(top + pc->h, p->clipB);
+			if (r <= l || b <= t)
+				return false;
+			TanmPiece part = *pc;
+			part.x = (uint16_t)(pc->x + (int)(l - left));
+			part.y = (uint16_t)(pc->y + (int)(t - top));
+			part.w = (uint16_t)(r - l);
+			part.h = (uint16_t)(b - t);
+			sub = pieceSub(tex, &part, false);
+			C2D_Image img = { tex, &sub };
+			C2D_DrawImageAt(img, l, t, p->depth, tint, 1.0f, 1.0f);
+			return true;
+		}
+		if (p->clip && left + pc->w > p->clipRight) { // (clipped: the piece's left part)
+			int w = (int)(p->clipRight - left);
+			if (w <= 0)
+				return false;
+			TanmPiece part = *pc;
+			part.w = (uint16_t)w;
+			sub = pieceSub(tex, &part, false);
+		}
+		C2D_Image img = { tex, &sub };
+		if (p->flipY)
+			C2D_DrawImageAt(img, left, top + pc->h, p->depth, tint, 1.0f, -1.0f);
+		else
+			C2D_DrawImageAt(img, left, top, p->depth, tint, 1.0f, 1.0f);
+		return true;
+	}
+	case PLACE_SCALED: {
+		float left = p->x + (p->flipX ? -pc->offX - pc->w : pc->offX) * p->scale;
+		float top = p->y + pc->offY * p->scale;
+		if (offScreen(left, top, pc->w * p->scale, pc->h * p->scale))
+			return false;
+		Tex3DS_SubTexture sub = pieceSub(tex, pc, p->flipX);
+		C2D_Image img = { tex, &sub };
+		C2D_DrawImageAt(img, left, top, p->depth, tint, p->scale, p->scale);
+		return true;
+	}
+	case PLACE_ROTATED: {
+		// The piece's center relative to the origin (after mirroring), turned around the origin.
+		float left = p->flipX ? -pc->offX - pc->w : pc->offX;
+		float top = p->flipY ? -pc->offY - pc->h : pc->offY;
+		float cx = left + pc->w / 2.0f, cy = top + pc->h / 2.0f;
+		float rx = cx * p->c - cy * p->s, ry = cx * p->s + cy * p->c;
+		float px = floorf(p->x + rx), py = floorf(p->y + ry);
+		// (whatever its angle, the piece stays within its half diagonal of its center)
+		float r = 0.5f * sqrtf((float)(pc->w * pc->w + pc->h * pc->h));
+		if (offScreen(px - r, py - r, 2 * r, 2 * r))
+			return false;
+		Tex3DS_SubTexture sub = pieceSub(tex, pc, p->flipX);
+		C2D_Image img = { tex, &sub };
+		C2D_DrawImageAtRotated(img, px, py, p->depth, p->rotation, tint, 1.0f, p->flipY ? -1.0f : 1.0f);
+		return true;
+	}
+	case PLACE_SILHOUETTE: {
+		// The piece's place within the frame's rectangle, mirrored with it (either way).
+		const TanmFrame* f = p->frame;
+		int localX = pc->offX - f->rectX, localY = pc->offY - f->rectY;
+		if (p->flipX)
+			localX = f->rectW - localX - pc->w;
+		if (p->flipY)
+			localY = f->rectH - localY - pc->h;
+		float left = p->x + localX * p->kx, top = p->y + localY * p->ky;
+		if (offScreen(left, top, pc->w * p->kx, pc->h * p->ky))
+			return false;
+		Tex3DS_SubTexture sub = pieceSub(tex, pc, p->flipX);
+		if (p->flipY) { // (its rows the other way up)
+			float t = sub.top;
+			sub.top = sub.bottom;
+			sub.bottom = t;
+		}
+		C2D_Image img = { tex, &sub };
+		C2D_DrawImageAt(img, left, top, p->depth, tint, p->kx, p->ky);
+		return true;
+	}
+	}
+	return false;
+}
+
+// A frame's pieces a sheet at a time: citro2d starts a new draw call whenever the texture changes, and piece by piece
+// that was every piece. A frame's pieces never overlap, so the order doesn't change what's drawn. An index sheet's
+// pieces are drawn through its palette in the set's row (pal.c).
+// The sheets a frame's pieces use, in first use order (at most 32)
+static int frameSheets(const TanmPiece* pieces, int count, uint16_t* sheets)
+{
+	int sheetCount = 0;
+	for (int i = 0; i < count; i++) {
+		int k = 0;
+		while (k < sheetCount && sheets[k] != pieces[i].sheet)
+			k++;
+		if (k == sheetCount && sheetCount < 32)
+			sheets[sheetCount++] = pieces[i].sheet;
+	}
+	return sheetCount;
+}
+
+// One sheet's pieces of a frame
+static void drawSheetPieces(const AnimSet* set, int sheet, C3D_Tex* tex, const TanmPiece* pieces, int count,
+                            const C2D_ImageTint* tint, const Placement* p)
+{
+	const uint8_t* palette = sheetPalette(set, sheet);
+	C2D_ImageTint trailTint;
+	if (gTrail && palette) {
+		palette = trailPalette(palette);
+	} else if (gColorFlash && palette) {
+		palette = colorFlashPalette(palette);
+	} else if (gTrail) {
+		C2D_PlainImageTint(&trailTint, C2D_Color32(gTrailColor[0], gTrailColor[1], gTrailColor[2], 255), 1.0f);
+		tint = &trailTint;
+	}
+	if (palette) // (a row: up to the sheet's highest index; else the palette's own colors)
+		palBegin(palette, set->hdr->paletteRows ? (set->sheetTop ? set->sheetTop[sheet] + 1 : 256) : 0, tex);
+	for (int i = 0; i < count; i++)
+		if (pieces[i].sheet == sheet && drawPlaced(p, tex, &pieces[i], tint))
+			flashPost();
+	if (palette)
+		palDone();
+}
+
+static void drawFrame(const AnimSet* set, const TanmFrameImage* fi, const C2D_ImageTint* tint, const Placement* p)
+{
+	if (fi->pieceFirst == TANM_NONE)
+		return;
+	const TanmPiece* pieces = &set->pieces[fi->pieceFirst];
+	int count = fi->pieceCount;
+	gDrawing = fi;
+	uint16_t sheets[32];
+	int sheetCount = frameSheets(pieces, count, sheets);
+	flashPre();
+	for (int k = 0; k < sheetCount; k++) {
+		C3D_Tex* tex = sheetTex(set, sheets[k]);
+		if (tex)
+			drawSheetPieces(set, sheets[k], tex, pieces, count, tint, p);
+	}
+	gDrawing = NULL;
+}
+
+// drawFrame at each of the n x's in turn (p's x set to each): the same draws in the same order, the frame's sheets
+// listed and looked up once (a lookup again in the same frame finds what the first did: a sheet used this frame isn't
+// evicted)
+static void drawFrameRow(const AnimSet* set, const TanmFrameImage* fi, const C2D_ImageTint* tint, Placement* p,
+                         const float* xs, int n)
+{
+	if (fi->pieceFirst == TANM_NONE || n <= 0)
+		return;
+	const TanmPiece* pieces = &set->pieces[fi->pieceFirst];
+	int count = fi->pieceCount;
+	gDrawing = fi;
+	uint16_t sheets[32];
+	C3D_Tex* texs[32];
+	int sheetCount = frameSheets(pieces, count, sheets);
+	for (int c = 0; c < n; c++) {
+		p->x = xs[c];
+		flashPre();
+		for (int k = 0; k < sheetCount; k++) {
+			if (c == 0)
+				texs[k] = sheetTex(set, sheets[k]);
+			if (texs[k])
+				drawSheetPieces(set, sheets[k], texs[k], pieces, count, tint, p);
+		}
+	}
+	gDrawing = NULL;
+}
+
+static const TanmFrameImage* frameImage(const AnimSet* set, int variant, uint32_t frame)
+{
+	if (variant < 0 || variant >= set->hdr->variantCount)
+		variant = 0;
+	return &set->frameImages[variant * set->hdr->frameCount + frame];
+}
+
+bool animFrameIndexed(const AnimSet* set, int variant, uint32_t frame)
+{
+	const TanmFrameImage* fi = frameImage(set, variant, frame);
+	if (fi->pieceFirst == TANM_NONE)
+		return true;
+	for (int i = 0; i < fi->pieceCount; i++)
+		if (!sheetPalette(set, set->pieces[fi->pieceFirst + i].sheet))
+			return false;
+	return true;
+}
+
+void animDrawFrame(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX)
+{
+	animDrawFrameTinted(set, variant, frame, x, y, depth, flipX, NULL);
+}
+
+void animDrawFrameTinted(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX,
+                         const C2D_ImageTint* tint)
+{
+	Placement p = { .kind = PLACE_PIXEL, .depth = depth, .x = x, .y = y, .flipX = flipX };
+	drawFrame(set, frameImage(set, variant, frame), tint, &p);
+}
+
+void animDrawFrameColored(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX,
+                          float clipWidth, u32 color)
+{
+	C2D_ImageTint tint;
+	C2D_PlainImageTint(&tint, color, 1.0f);
+	bool white = color == 0xFFFFFFFF;
+	if (!white)
+		C2D_SetTintMode(C2D_TintMult);
+	Placement p = { .kind = PLACE_PIXEL, .depth = depth, .x = x, .y = y, .flipX = flipX, .clip = clipWidth >= 0,
+	                .clipRight = floorf(x + set->frames[frame].rectX) + clipWidth };
+	drawFrame(set, frameImage(set, variant, frame), white ? NULL : &tint, &p);
+	if (!white)
+		C2D_SetTintMode(C2D_TintSolid);
+}
+
+void animDrawFrameStrip(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, int n, u32 color)
+{
+	if (n <= 0)
+		return;
+	const TanmFrameImage* fi = frameImage(set, variant, frame);
+	bool narrow = fi->pieceFirst != TANM_NONE && fi->pieceCount > 0;
+	for (int i = 0; narrow && i < fi->pieceCount; i++)
+		if (set->pieces[fi->pieceFirst + i].w != 1)
+			narrow = false;
+	if (!narrow || n == 1) { // (copy by copy)
+		for (int t = 0; t < n; t++)
+			animDrawFrameColored(set, variant, frame, x + (float)t, y, depth, false, -1, color);
+		return;
+	}
+	C2D_ImageTint tint;
+	C2D_PlainImageTint(&tint, color, 1.0f);
+	bool white = color == 0xFFFFFFFF;
+	if (!white)
+		C2D_SetTintMode(C2D_TintMult);
+	Placement p = { .kind = PLACE_PIXEL, .depth = depth, .x = x, .y = y, .stretchX = n };
+	drawFrame(set, fi, white ? NULL : &tint, &p);
+	if (!white)
+		C2D_SetTintMode(C2D_TintSolid);
+}
+
+void animDrawFrameRowTinted(const AnimSet* set, int variant, uint32_t frame, const float* xs, int n, float y, float depth,
+                            bool flipX, const C2D_ImageTint* tint)
+{
+	Placement p = { .kind = PLACE_PIXEL, .depth = depth, .y = y, .flipX = flipX };
+	drawFrameRow(set, frameImage(set, variant, frame), tint, &p, xs, n);
+}
+
+void animDrawFrameRow(const AnimSet* set, int variant, uint32_t frame, const float* xs, int n, float y, float depth,
+                      u32 color)
+{
+	C2D_ImageTint tint;
+	C2D_PlainImageTint(&tint, color, 1.0f);
+	bool white = color == 0xFFFFFFFF;
+	if (!white)
+		C2D_SetTintMode(C2D_TintMult);
+	Placement p = { .kind = PLACE_PIXEL, .depth = depth, .y = y };
+	drawFrameRow(set, frameImage(set, variant, frame), white ? NULL : &tint, &p, xs, n);
+	if (!white)
+		C2D_SetTintMode(C2D_TintSolid);
+}
+
+void animDrawFrameClipped(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth,
+                          float clipWidth, const C2D_ImageTint* tint)
+{
+	Placement p = { .kind = PLACE_PIXEL, .depth = depth, .x = x, .y = y, .clip = true,
+	                .clipRight = floorf(x + set->frames[frame].rectX) + clipWidth };
+	drawFrame(set, frameImage(set, variant, frame), tint, &p);
+}
+
+void animDrawFrameRect(const AnimSet* set, uint32_t frame, float x, float y, float depth, float clipL, float clipT,
+                       float clipR, float clipB)
+{
+	Placement p = { .kind = PLACE_PIXEL, .depth = depth, .x = x, .y = y, .clipRect = true, .clipL = floorf(clipL),
+	                .clipT = floorf(clipT), .clipR = floorf(clipR), .clipB = floorf(clipB) };
+	drawFrame(set, frameImage(set, 0, frame), NULL, &p);
+}
+
+void animDrawFrameScaled(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX,
+                         float scale, const C2D_ImageTint* tint)
+{
+	if (scale == 1) {
+		animDrawFrameTinted(set, variant, frame, x, y, depth, flipX, tint);
+		return;
+	}
+	Placement p = { .kind = PLACE_SCALED, .depth = depth, .x = x, .y = y, .flipX = flipX, .scale = scale };
+	drawFrame(set, frameImage(set, variant, frame), tint, &p);
+}
+
+void animDrawFrameEx(const AnimSet* set, uint32_t frame, float x, float y, float depth, bool flipX, bool flipY,
+                     float rotation, const C2D_ImageTint* tint)
+{
+	Placement p = { .kind = rotation == 0 ? PLACE_PIXEL : PLACE_ROTATED, .depth = depth, .x = x, .y = y, .flipX = flipX,
+	                .flipY = flipY, .rotation = rotation };
+	if (rotation != 0) {
+		p.c = cosf(rotation);
+		p.s = sinf(rotation);
+	}
+	drawFrame(set, &set->frameImages[frame], tint, &p);
+}
+
+void animDrawSilhouette(const AnimSet* set, int variant, uint32_t frame, bool flipX, bool flipY, float left, float top,
+                        float w, float h, float depth, u32 color)
+{
+	const TanmFrame* f = &set->frames[frame];
+	if (f->rectW <= 0 || f->rectH <= 0)
+		return;
+	C2D_ImageTint tint;
+	C2D_PlainImageTint(&tint, color, 1.0f);
+	Placement p = { .kind = PLACE_SILHOUETTE, .depth = depth, .x = floorf(left), .y = floorf(top), .flipX = flipX,
+	                .flipY = flipY, .kx = w / f->rectW, .ky = h / f->rectH, .frame = f };
+	drawFrame(set, frameImage(set, variant, frame), &tint, &p);
+}
+
+void animDrawPiece(C3D_Tex* tex, const TanmPiece* pc, float left, float top, float depth, bool flipX, bool flipY,
+                   const uint8_t* palette)
+{
+	animDrawPieceTinted(tex, pc, left, top, depth, flipX, flipY, palette, NULL);
+}
+
+void animDrawPieceTinted(C3D_Tex* tex, const TanmPiece* pc, float left, float top, float depth, bool flipX, bool flipY,
+                         const uint8_t* palette, const C2D_ImageTint* tint)
+{
+	float u0 = (float)pc->x / tex->width, u1 = (float)(pc->x + pc->w) / tex->width;
+	float v0 = 1.0f - (float)pc->y / tex->height, v1 = 1.0f - (float)(pc->y + pc->h) / tex->height;
+	// Mirror horizontally by swapping texture coordinates, vertically with a negative scale from the piece's bottom
+	// (pieceSub): either way it covers exactly [left, left + w) x [top, top + h).
+	Tex3DS_SubTexture sub = {
+		.width = pc->w,
+		.height = pc->h,
+		.left = flipX ? u1 : u0,
+		.right = flipX ? u0 : u1,
+		.top = v0,
+		.bottom = v1,
+	};
+	C2D_Image img = { tex, &sub };
+	if (palette)
+		palBegin(palette, 0, tex);
+	// Pixel-perfect: snap to whole pixels.
+	C2D_DrawImageAt(img, floorf(left), floorf(top) + (flipY ? pc->h : 0), depth, tint, 1.0f, flipY ? -1.0f : 1.0f);
+	if (palette)
+		palDone();
+}
+
+
+===== SOURCE egr-stage/source/anim.h BYTE 0 =====
+// Loading animation sets with their sheets, and drawing them (3DS side; data and animator in animdata.h).
+#pragma once
+#include <citro2d.h>
+#include <stdbool.h>
+
+#include "animdata.h"
+#include "data.h"
+
+// path is relative to TMN_DATA_ROOT, e.g. "anim/Players/Leonardo/Leonardo.anm".
+// paletteRow is ignored for direct-color sets.
+bool animLoad(AnimSet* set, const char* path, int paletteRow);
+/* Exact accepted native file extent for retained original source asset
+ * owners. Stock animLoad retains its original API and behavior. */
+bool animLoadWithExtent(AnimSet* set,const char* path,int paletteRow,size_t* acceptedExtent);
+void animFree(AnimSet* set);
+// Draws an indexed set in another of its palette rows (false if it has no such row).
+bool animSetPalette(AnimSet* set, int paletteRow);
+// Makes `view` a drawable copy of the data-only set `data` (sharing its parsed data, which must outlive it)
+// with its own sheets in palette row paletteRow (clamped to the set's rows). Free with animFreeSheets.
+// Its sheets load one at a time, the first time something drawn needs one (or with the calls below):
+// big sets of which only a few animations play don't use up the memory.
+bool animLoadSheets(AnimSet* view, const AnimSet* data, int paletteRow);
+// The same in another palette row, sharing the sheets of `owner` (a view of the same set; NULL: as animLoadSheets).
+// An index sheet is drawn through the row's palette, so every row draws from one copy.
+bool animLoadSheetsShared(AnimSet* view, const AnimSet* data, int paletteRow, const AnimSet* owner);
+// When a sheet doesn't fit in memory, `evict` is asked to free another (one not used lately) and the load is
+// retried while it does. animNextFrame advances the use stamps.
+void     animSetSheetEvictor(bool (*evict)(void));
+void     animNextFrame(void);
+uint32_t animFrameStamp(void);
+// Sheets loaded since the last reset (after a level's preload: what it missed), and the last one's name.
+void     animResetLateLoads(void);
+int      animLateLoads(const char** last);
+// Puts the count back (loads during a loading screen, such as an ending's own, aren't late)
+void     animSetLateLoads(int count, const char* last);
+// Each late load also goes to the playtest log (playlog.h) while this is on (a stage playing); returns what it was
+bool     animSetLateLogging(bool on);
+// Loads all of a view's sheets now; false if any failed.
+bool animLoadAllSheets(AnimSet* view);
+// The sheets that failed to load (out of memory: a preload with the title card still held) tried again now; how
+// many loaded
+int  animRetryFailedSheets(AnimSet* view);
+// Loads now the sheets an animation's frames use.
+void animLoadAnimSheets(AnimSet* view, int anim);
+/* Required product clip, after actual retained material/variant resolution.
+ * Run on the native load thread with stable verified backing under native
+ * eviction, decoder completion and later use. False may follow real
+ * loads; fail this publication, don't fall back to another variant. */
+bool animLoadRequiredVariantClip(AnimSet* view, unsigned anim, unsigned variant);
+/* Read-only completion observation after the rest of the room's preload. */
+bool animRequiredVariantClipReady(AnimSet* view, unsigned anim, unsigned variant);
+void animFreeSheets(AnimSet* view);
+
+// Draws frame `frame` (absolute index into set->frames) with its origin at (x, y).
+void animDrawFrame(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX);
+// Between these, frames are drawn in the game's Flash tint mode: each pixel toward min(its lightness + color, 1) by
+// blend (pass the tint those draws get as C2D_PlainImageTint(color, blend)).
+void animBeginFlash(u32 color, float blend);
+void animEndFlash(void);
+// Between these, frames are drawn in the game's Trail tint mode (color: RGBA, its alpha the flash's): each pixel's
+// brightest channel overlaid with the color (draw them untinted).
+void animBeginTrail(const uint8_t color[4]);
+void animEndTrail(void);
+// Between these, index sheets are drawn as the game's TintedFlash shader draws a sprite with a color (RGBA, as
+// Renderer.DrawTexture leaves it) in its Flash mode (flash: RGBA, its alpha the amount; 0 for none): the texel times
+// the color, the flash laid over that, premultiplied (blend them ONE, ONE_MINUS_SRC_ALPHA; draw them untinted).
+// animFrameIndexed: whether all of a frame's sheets are index sheets (a direct color one isn't drawn so).
+void animBeginColorFlash(const uint8_t color[4], const uint8_t flash[4]);
+void animEndColorFlash(void);
+bool animFrameIndexed(const AnimSet* set, int variant, uint32_t frame);
+// ...with a tint over it (NULL for none).
+void animDrawFrameTinted(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX,
+                         const C2D_ImageTint* tint);
+// ...only its first clipWidth columns (from its rectangle's left: the game's frame drawn with a smaller size, as
+// gauges draw their bars' last units), unflipped.
+void animDrawFrameClipped(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth,
+                          float clipWidth, const C2D_ImageTint* tint);
+// ...multiplied by a color (Animator.AnimColor; white: as it is), and clipped as above unless clipWidth < 0.
+void animDrawFrameColored(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX,
+                          float clipWidth, u32 color);
+// animDrawFrameColored (unflipped, unclipped) at each of the n x's in turn: the same draws, set up once (a gauge's
+// repeated middle).
+void animDrawFrameRow(const AnimSet* set, int variant, uint32_t frame, const float* xs, int n, float y, float depth,
+                      u32 color);
+// animDrawFrameTinted at each of the n x's in turn: the same draws, set up once (an ExpandableHazard's row)
+void animDrawFrameRowTinted(const AnimSet* set, int variant, uint32_t frame, const float* xs, int n, float y, float depth,
+                            bool flipX, const C2D_ImageTint* tint);
+// animDrawFrameColored (unflipped, unclipped) at x, x + 1, ..., x + n - 1 (x whole): a frame one pixel wide drawn as a
+// single quad n pixels wide (the same pixels: each copy is its texel column), any other copy by copy (a tiled HUD strip).
+void animDrawFrameStrip(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, int n, u32 color);
+// ...unflipped, only its part within [clipL, clipR) x [clipT, clipB) (screen pixels).
+void animDrawFrameRect(const AnimSet* set, uint32_t frame, float x, float y, float depth, float clipL, float clipT,
+                       float clipR, float clipB);
+// ...scaled around its origin (Animator.Scale, as SpriteBatch draws it).
+void animDrawFrameScaled(const AnimSet* set, int variant, uint32_t frame, float x, float y, float depth, bool flipX,
+                         float scale, const C2D_ImageTint* tint);
+// ...mirrored vertically too and rotated (radians, clockwise on screen) around its origin, as the game's
+// particles are.
+void animDrawFrameEx(const AnimSet* set, uint32_t frame, float x, float y, float depth, bool flipX, bool flipY,
+                     float rotation, const C2D_ImageTint* tint);
+// Draws a frame's full rectangle (as the game defines it) squashed into the box at (left, top) of size
+// w x h, as one flat color with the sprite's shape (the game's character shadows), mirrored either way.
+void animDrawSilhouette(const AnimSet* set, int variant, uint32_t frame, bool flipX, bool flipY, float left, float top,
+                        float w, float h, float depth, u32 color);
+// Draws one sheet piece covering [left, left + w) x [top, top + h), optionally mirrored in place (palette: an index
+// sheet's, 256 RGBA8; NULL for a direct color sheet).
+void animDrawPiece(C3D_Tex* tex, const TanmPiece* pc, float left, float top, float depth, bool flipX, bool flipY,
+                   const uint8_t* palette);
+void animDrawPieceTinted(C3D_Tex* tex, const TanmPiece* pc, float left, float top, float depth, bool flipX, bool flipY,
+                         const uint8_t* palette, const C2D_ImageTint* tint);
+
+
+===== SOURCE egr-stage/source/animdata.c BYTE 0 =====
+#include "animdata.h"
+
+#include <ctype.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define DELAY_EPSILON 1e-05f
+#define NAME_INDEX_EMPTY 0xFFFF
+
+// (FNV-1a of the name in lower case: names equal ignoring case hash the same)
+static uint32_t nameHash(const char* s)
+{
+	uint32_t h = 2166136261u;
+	for (; *s; s++)
+		h = (h ^ (uint32_t)tolower((unsigned char)*s)) * 16777619u;
+	return h;
+}
+
+// animFind's table. The animations go in in order, so of the names equal ignoring case (one probe sequence) the first
+// is met first: the one the search in order finds. (Speed only: a set without one is searched in order.)
+static void buildNameIndex(AnimSet* set)
+{
+	int n = set->hdr->animCount;
+	if (n < 8 || n >= NAME_INDEX_EMPTY)
+		return;
+	uint32_t size = 16;
+	while (size < (uint32_t)n * 2)
+		size <<= 1;
+	uint16_t* t = malloc(size * sizeof(uint16_t));
+	if (!t)
+		return;
+	memset(t, 0xFF, size * sizeof(uint16_t));
+	for (int i = 0; i < n; i++) {
+		uint32_t k = nameHash(set->strings + set->anims[i].name) & (size - 1);
+		while (t[k] != NAME_INDEX_EMPTY)
+			k = (k + 1) & (size - 1);
+		t[k] = (uint16_t)i;
+	}
+	set->nameIndex = t;
+	set->nameIndexMask = size - 1;
+}
+
+// Each animation's attack reach (AnimatedObject2d.GetAttackBoxReach: the union of its frames' attack boxes named "", in
+// order; empty if none), as character.c's animAttackReach works it out, once. (Speed only: an enemy's Reset asks for its
+// attacks' reach; a stampede spawns rats by the dozen.)
+static void buildAttackReach(AnimSet* set)
+{
+	const TanmHeader* h = set->hdr;
+	if (!h->boxCount || !h->animCount)
+		return;
+	int32_t* out = malloc((size_t)h->animCount * 4 * sizeof(int32_t));
+	if (!out)
+		return;
+	for (int a = 0; a < h->animCount; a++) {
+		const TanmAnim* an = &set->anims[a];
+		int x = 0, y = 0, w = 0, ht = 0;
+		for (int f = 0; f < an->frameCount; f++) {
+			const TanmFrame* fr = &set->frames[an->firstFrame + f];
+			for (int i = 0; i < fr->attackCount; i++) {
+				const TanmBox* b = &set->boxes[fr->boxFirst + i];
+				if (set->strings[b->name] != 0)
+					continue;
+				int bx = b->x, by = b->y, bw = b->w, bh = b->h;
+				if (w == 0 && ht == 0 && x == 0 && y == 0) { // (rectIsEmpty: the box itself; else rectUnion)
+					x = bx, y = by, w = bw, ht = bh;
+				} else {
+					int ux = x < bx ? x : bx, uy = y < by ? y : by;
+					int r = x + w > bx + bw ? x + w : bx + bw, bt = y + ht > by + bh ? y + ht : by + bh;
+					x = ux, y = uy, w = r - ux, ht = bt - uy;
+				}
+			}
+		}
+		out[a * 4] = x, out[a * 4 + 1] = y, out[a * 4 + 2] = w, out[a * 4 + 3] = ht;
+	}
+	set->attackReach = out;
+}
+
+/* Bounded opt-in v4 reader. v3 keeps its original decoder below. Every
+ * new table is inside the exact original decoded member before any name/
+ * attack reach visitor dereferences table offsets. */
+static const void* marvelSpan(const uint8_t* blob, size_t size, size_t* at,
+                            size_t count, size_t stride)
+{
+	if (*at > size || (stride && count > (size-*at)/stride))
+		return NULL;
+	const void* span=blob+*at;
+	*at+=count*stride;
+	return span;
+}
+
+static bool marvelStringValid(const AnimSet* set,uint32_t offset)
+{
+	return offset<set->hdr->stringBytes &&
+	       memchr(set->strings+offset,0,set->hdr->stringBytes-offset)!=NULL;
+}
+
+static bool animDataParseMarvel(AnimSet* set, void* ownedBlob,size_t size)
+{
+	memset(set,0,sizeof(*set));
+	const uint8_t* blob=ownedBlob;
+	set->blob=ownedBlob;
+	size_t at=0;
+	const TanmHeader* h=set->hdr=marvelSpan(blob,size,&at,1,sizeof(TanmHeader));
+	if(!h || h->magic!=TANM_MAGIC || h->version!=TANM_MARVEL_VERSION ||
+	   !h->animCount || !h->frameCount || !h->variantCount ||
+	   !h->stringBytes || (h->paletteRows && !h->paletteGroups) ||
+	   h->variantCount>SIZE_MAX/h->frameCount)
+		goto fail;
+#define TAKE(field,count,type) do { \
+	set->field=marvelSpan(blob,size,&at,(size_t)(count),sizeof(type)); \
+	if(!set->field) goto fail; \
+} while(0)
+	TAKE(sheetNames,h->sheetCount,uint32_t);
+	if(h->paletteGroups){
+		const size_t rows=h->paletteRows?h->paletteRows:1;
+		if(rows>SIZE_MAX/h->paletteGroups)goto fail;
+		TAKE(palettes,rows*h->paletteGroups,uint8_t[1024]);
+		TAKE(sheetGroups,((size_t)h->sheetCount+3)&~(size_t)3,uint8_t);
+		for(unsigned i=0;i<h->sheetCount;i++)
+			if(set->sheetGroups[i]!=TANM_DIRECT && set->sheetGroups[i]>=h->paletteGroups)
+				goto fail;
+		for(size_t i=h->sheetCount;i<(((size_t)h->sheetCount+3)&~(size_t)3);i++)
+			if(set->sheetGroups[i])goto fail;
+	}
+	const size_t imageCount=(size_t)h->variantCount*h->frameCount;
+	TAKE(frameImages,imageCount,TanmFrameImage);
+	TAKE(anims,h->animCount,TanmAnim);
+	TAKE(frames,h->frameCount,TanmFrame);
+	TAKE(pieces,h->pieceCount,TanmPiece);
+	TAKE(boxes,h->boxCount,TanmBox);
+	TAKE(anchors,h->anchorCount,TanmAnchor);
+	TAKE(msgs,h->msgCount,TanmMsg);
+	TAKE(marvelClipMeta,h->animCount,TanmMarvelClipMeta);
+	TAKE(marvelMsgMeta,h->msgCount,TanmMarvelMsgMeta);
+	TAKE(strings,h->stringBytes,char);
+#undef TAKE
+	if(at!=size)goto fail;
+
+	for(unsigned i=0;i<h->sheetCount;i++)
+		if(!marvelStringValid(set,set->sheetNames[i]))goto fail;
+	uint32_t frameAt=0,boxAt=0,anchorAt=0,msgAt=0;
+	for(unsigned i=0;i<h->animCount;i++){
+		const TanmAnim* a=&set->anims[i];
+		const int32_t loop=set->marvelClipMeta[i].loopFrame;
+		if(!marvelStringValid(set,a->name)||a->firstFrame!=frameAt||
+		   !a->frameCount||a->frameCount>h->frameCount-frameAt||
+		   loop<0||loop>=a->frameCount||
+		   (a->flags&~(TANM_ANIM_CYCLE_ON_LAST_FRAME|TANM_ANIM_FREEZE_ON_ALLOWED|TANM_ANIM_APART)))
+			goto fail;
+		frameAt+=a->frameCount;
+	}
+	if(frameAt!=h->frameCount)goto fail;
+	for(uint32_t i=0;i<h->frameCount;i++){
+		const TanmFrame* f=&set->frames[i];
+		const unsigned boxN=(unsigned)f->attackCount+f->vulnCount;
+		if(!isfinite(f->duration)||f->duration<0||f->reserved||
+		   (f->flags&~TANM_FRAME_FREEZABLE)||f->rectW<0||f->rectH<0||
+		   f->boxFirst!=boxAt||boxN>h->boxCount-boxAt||
+		   f->anchorFirst!=anchorAt||f->anchorCount>h->anchorCount-anchorAt||
+		   f->msgFirst!=msgAt||f->msgCount>h->msgCount-msgAt)
+			goto fail;
+		boxAt+=boxN;anchorAt+=f->anchorCount;msgAt+=f->msgCount;
+	}
+	if(boxAt!=h->boxCount||anchorAt!=h->anchorCount||msgAt!=h->msgCount)goto fail;
+	for(size_t i=0;i<imageCount;i++){
+		const TanmFrameImage* f=&set->frameImages[i];
+		if(f->reserved||(f->pieceFirst==TANM_NONE?f->pieceCount!=0:
+		   (!f->pieceCount||f->pieceFirst>=h->pieceCount||
+		    f->pieceCount>h->pieceCount-f->pieceFirst)))
+			goto fail;
+	}
+	for(uint32_t i=0;i<h->pieceCount;i++){
+		const TanmPiece* p=&set->pieces[i];
+		if(p->sheet>=h->sheetCount||!p->w||!p->h||p->reserved)goto fail;
+	}
+	for(uint32_t i=0;i<h->boxCount;i++)
+		if(!marvelStringValid(set,set->boxes[i].name))goto fail;
+	for(uint32_t i=0;i<h->anchorCount;i++)
+		if(!marvelStringValid(set,set->anchors[i].name)||
+		   !isfinite(set->anchors[i].x)||!isfinite(set->anchors[i].y))goto fail;
+	for(uint32_t i=0;i<h->msgCount;i++){
+		const TanmMsg* m=&set->msgs[i];
+		const TanmMarvelMsgMeta* v=&set->marvelMsgMeta[i];
+		if(!marvelStringValid(set,m->data)||m->kind>TANM_MSG_MARVEL_CUSTOM||
+		   (v->flags&~TANM_MARVEL_MSG_ONLY_ONCE)||
+		   (m->kind!=TANM_MSG_MARVEL_CUSTOM&&v->customType!=0))goto fail;
+	}
+	buildNameIndex(set);
+	buildAttackReach(set);
+	return true;
+fail:
+	animDataFree(set);
+	return false;
+}
+
+bool animDataParse(AnimSet* set, void* blob, size_t size)
+{
+	if(blob&&size>=sizeof(TanmHeader)&&
+	   ((const TanmHeader*)blob)->version==TANM_MARVEL_VERSION)
+		return animDataParseMarvel(set,blob,size);
+	memset(set, 0, sizeof(*set));
+	uint8_t* p = blob;
+	set->blob = blob;
+	const TanmHeader* h = set->hdr = (const TanmHeader*)p;
+	if (size < sizeof(*h) || h->magic != TANM_MAGIC || h->version != TANM_VERSION) {
+		animDataFree(set);
+		return false;
+	}
+	p += sizeof(*h);
+	set->sheetNames = (const uint32_t*)p;        p += h->sheetCount * sizeof(uint32_t);
+	if (h->paletteGroups) {
+		set->palettes = p;                       p += (size_t)(h->paletteRows ? h->paletteRows : 1) * h->paletteGroups * 1024;
+		set->sheetGroups = p;                    p += (h->sheetCount + 3) & ~3;
+	}
+	set->frameImages = (const TanmFrameImage*)p; p += (size_t)h->variantCount * h->frameCount * sizeof(TanmFrameImage);
+	set->anims = (const TanmAnim*)p;             p += h->animCount * sizeof(TanmAnim);
+	set->frames = (const TanmFrame*)p;           p += h->frameCount * sizeof(TanmFrame);
+	set->pieces = (const TanmPiece*)p;           p += h->pieceCount * sizeof(TanmPiece);
+	set->boxes = (const TanmBox*)p;              p += h->boxCount * sizeof(TanmBox);
+	set->anchors = (const TanmAnchor*)p;         p += h->anchorCount * sizeof(TanmAnchor);
+	set->msgs = (const TanmMsg*)p;               p += h->msgCount * sizeof(TanmMsg);
+	set->strings = (const char*)p;               p += h->stringBytes;
+	if ((size_t)(p - (uint8_t*)blob) != size) {
+		animDataFree(set);
+		return false;
+	}
+	buildNameIndex(set);
+	buildAttackReach(set);
+	return true;
+}
+
+// An animator without animation data (AnimationData null: an object with no animation set): one animation of one
+// frame that never ends, draws nothing and has no boxes; its frame rectangle is the 20 by 20 square at its position
+const AnimSet* animEmptySet(void)
+{
+	static const TanmHeader hdr = { .magic = TANM_MAGIC, .version = TANM_VERSION, .variantCount = 1, .animCount = 1,
+	                                .frameCount = 1, .stringBytes = 1 };
+	static const TanmFrameImage image = { .pieceFirst = TANM_NONE };
+	static const TanmAnim anim = { .name = 0, .firstFrame = 0, .frameCount = 1 };
+	static const TanmFrame frame = { .duration = 3.4028235e38f, .rectW = 20, .rectH = 20 };
+	static AnimSet set = { .hdr = &hdr, .frameImages = &image, .anims = &anim, .frames = &frame, .strings = "" };
+	return &set;
+}
+
+void animDataFree(AnimSet* set)
+{
+	free(set->blob);
+	free(set->nameIndex);
+	free(set->attackReach);
+	memset(set, 0, sizeof(*set));
+}
+
+const char* animString(const AnimSet* set, uint32_t offset)
+{
+	return set->strings + offset;
+}
+
+static bool equalsIgnoreCase(const char* a, const char* b)
+{
+	for (; *a && *b; a++, b++)
+		if (tolower((unsigned char)*a) != tolower((unsigned char)*b))
+			return false;
+	return *a == *b;
+}
+
+int animFind(const AnimSet* set, const char* name)
+{
+	if (set->nameIndex) {
+		uint32_t m = set->nameIndexMask;
+		for (uint32_t k = nameHash(name) & m; set->nameIndex[k] != NAME_INDEX_EMPTY; k = (k + 1) & m)
+			if (equalsIgnoreCase(animString(set, set->anims[set->nameIndex[k]].name), name))
+				return set->nameIndex[k];
+		return -1;
+	}
+	for (int i = 0; i < set->hdr->animCount; i++)
+		if (equalsIgnoreCase(animString(set, set->anims[i].name), name))
+			return i;
+	return -1;
+}
+
+static const TanmFrame* currentFrame(const Animator* a)
+{
+	return &a->set->frames[animatorFrame(a)];
+}
+
+void (*gPlaySoundHook)(const char* name);
+const AudioHooks* gAudioHooks;
+#ifdef TMNX_MARVEL_SOURCE_LOADING_ATOMIC
+_Atomic(bool) gContextLoading;
+#else
+bool gContextLoading;
+#endif
+static bool gNoMessages; // (an animator restarting without its messages)
+
+/* v4 actor-owned typed message path. The actual original source checks
+ * scene/animator gate, then OnlyTriggerOnce against _loopedOnce, then
+ * dispatches string, audio or typed CustomMessage. Unknown owner or key
+ * is a product fault, never a generic event rewrite or silent skip. */
+bool animatorBindMarvelMessages(Animator* a,const AnimMarvelMessageOps* ops)
+{
+	if(!a||!a->set||!a->set->marvelClipMeta||!ops||!ops->gate||
+	   !ops->canDeliver||a->marvelMessageFault)return false;
+	a->marvelMessages=ops;
+	return true;
+}
+
+static bool marvelCanDeliver(const Animator* a,const AnimSet* origin,
+                             const TanmMsg* m,const TanmMarvelMsgMeta* meta,bool runtime)
+{
+	const AnimMarvelMessageOps* ops=a->marvelMessages;
+	const char* data=animString(origin,m->data);
+	if(!ops||!ops->gate||!ops->canDeliver||
+	   !ops->canDeliver(ops->ctx,a,origin,m->kind,meta->customType,data))return false;
+	if(m->kind==TANM_MSG_SOUND) {
+		/* Original SoundID.GetIndex("") is -1; concrete IsSoundLooped(-1) false
+		 * and AudioManagerBase.PlaySound(SoundID) rejects the negative ID.
+		 * Still require the actual owner/origin qualification above. */
+		if(!*data)return true;
+		if(!runtime&&gContextLoading&&ops->qualifySoundId&&ops->qualifySoundId(ops->ctx,a,origin,data))return true;
+		return gAudioHooks&&gAudioHooks->find&&gAudioHooks->isLooped&&
+		       gAudioHooks->play&&gAudioHooks->find(data)>=0;
+	}
+	return ops->deliver!=NULL;
+}
+
+bool animatorRequireMarvelClip(const Animator* a,unsigned clip)
+{
+	if(!a||!a->set||!a->set->hdr||clip>=a->set->hdr->animCount||
+	   a->marvelMessageFault)return false;
+	if(!a->set->marvelClipMeta)return true; /* unchanged v3 path */
+	const TanmAnim* anim=&a->set->anims[clip];
+	for(uint32_t i=0;i<anim->frameCount;i++){
+		const TanmFrame* f=&a->set->frames[anim->firstFrame+i];
+		for(uint32_t j=0;j<f->msgCount;j++){
+			const uint32_t at=f->msgFirst+j;
+			if(!marvelCanDeliver(a,a->set,&a->set->msgs[at],&a->set->marvelMsgMeta[at],false))
+				return false;
+		}
+	}
+	return true;
+}
+
+bool animatorMarvelMessageFault(const Animator* a)
+{
+	return a&&a->marvelMessageFault;
+}
+
+static void fireMarvelEvents(Animator* a,const TanmFrame* f)
+{
+	if(!f->msgCount||a->marvelMessageFault)return;
+	const AnimMarvelMessageOps* ops=a->marvelMessages;
+	const AnimSet* origin=a->set;
+	bool enabled=false;
+	if(!ops||!ops->gate||!ops->gate(ops->ctx,a,&enabled)){
+		a->marvelMessageFault=true;return;
+	}
+	if(!enabled)return;
+	for(unsigned i=0;i<f->msgCount;i++){
+		const uint32_t at=f->msgFirst+i;
+		const TanmMsg* m=&origin->msgs[at];
+		const TanmMarvelMsgMeta* v=&origin->marvelMsgMeta[at];
+		if((v->flags&TANM_MARVEL_MSG_ONLY_ONCE)&&a->marvelLoopedOnce)
+			continue;
+		if(m->kind==TANM_MSG_SOUND && (a->audioOff||!a->visible||
+		   (a->audible&&!*a->audible)||gContextLoading))
+			continue;
+		if(a->marvelMessages!=ops||!marvelCanDeliver(a,origin,m,v,true)){
+			a->marvelMessageFault=true;return;
+		}
+		const char* data=animString(origin,m->data);
+		if(m->kind==TANM_MSG_SOUND){
+			if(!*data)continue; /* exact original absent SoundID, not a missing nonempty asset */
+			const int sound=gAudioHooks->find(data);
+			if(sound<0){a->marvelMessageFault=true;return;}
+			if(gAudioHooks->isLooped(sound))a->marvelLoopingSound=sound;
+			gAudioHooks->play(sound);
+		}else if(!ops->deliver(ops->ctx,a,origin,m->kind,v->customType,data)){
+			a->marvelMessageFault=true;return;
+		}
+	}
+}
+
+// AnimatedObject2d.ProcessAnimationMessages for the current frame: its events, and its sounds (played while the
+// animator is visible, its object audible on screen and the context not loading), in order.
+static void fireEvents(Animator* a)
+{
+	if (gNoMessages)
+		return;
+	const TanmFrame* f = currentFrame(a);
+	if(a->set->marvelClipMeta){fireMarvelEvents(a,f);return;}
+	for (int i = 0; i < f->msgCount; i++) {
+		const TanmMsg* m = &a->set->msgs[f->msgFirst + i];
+		if (m->kind == TANM_MSG_EVENT) {
+			if (a->onEvent)
+				a->onEvent(a->eventCtx, a, animString(a->set, m->data));
+		} else if (m->kind == TANM_MSG_SOUND && gPlaySoundHook && !a->audioOff && a->visible &&
+		           (!a->audible || *a->audible) && !gContextLoading) {
+			gPlaySoundHook(animString(a->set, m->data));
+		}
+	}
+}
+
+void animatorInit(Animator* a, const AnimSet* set)
+{
+	memset(a, 0, sizeof(*a));
+	a->set = set;
+	a->marvelLoopingSound = -1;
+	a->playSpeed = 1;
+	a->visible = true;
+	a->cycleOnLastFrame = set->anims[0].flags & TANM_ANIM_CYCLE_ON_LAST_FRAME;
+	a->delay = currentFrame(a)->duration;
+}
+
+void animatorSetAnim(Animator* a, int anim)
+{
+	if (anim < 0) {
+		a->anim = 0;
+		return;
+	}
+	a->paused = false;
+	a->visible = true;
+	if (anim == a->anim)
+		return;
+	a->anim = anim < a->set->hdr->animCount ? anim : 0;
+	a->reversed = false;
+	a->marvelLoopedOnce = false;
+	a->marvelLoopingSound = -1;
+	a->frame = 0;
+	a->finished = false;
+	a->cycleOnLastFrame = a->set->anims[a->anim].flags & TANM_ANIM_CYCLE_ON_LAST_FRAME;
+	a->delay = currentFrame(a)->duration;
+	a->justChangedFrame = true;
+	fireEvents(a);
+}
+
+void animatorSetData(Animator* a, const AnimSet* set)
+{
+	int anim = a->anim < 0 ? 0 : a->anim;
+	if (anim > (int)set->hdr->animCount - 1)
+		anim = (int)set->hdr->animCount - 1;
+	a->set = set;
+	a->frame = 0;
+	a->anim = -1; // (_currentAnimationID = -1: the animation set again, its first frame's messages sent)
+	animatorSetAnim(a, anim);
+	a->delay = 0;
+	a->finished = false;
+}
+
+void animatorReplay(Animator* a)
+{
+	a->frame = a->reversed ? a->set->anims[a->anim].frameCount - 1 : 0;
+	a->justChangedFrame = true;
+	fireEvents(a);
+	a->paused = false;
+	a->visible = true;
+	a->finished = false;
+	a->delay = currentFrame(a)->duration;
+}
+
+void animatorStop(Animator* a)
+{
+	a->visible = false;
+	a->paused = true;
+}
+
+void animatorResume(Animator* a)
+{
+	a->visible = true;
+	a->paused = false;
+}
+
+void animatorReset(Animator* a)
+{
+	// The current animation again from its start, without its messages.
+	gNoMessages = true;
+	int anim = a->anim < 0 ? 0 : a->anim;
+	a->anim = -1;
+	animatorSetAnim(a, anim);
+	gNoMessages = false;
+	a->playSpeed = 1;
+}
+
+void animatorSetFrame(Animator* a, int frame)
+{
+	int count = a->set->anims[a->anim].frameCount;
+	a->frame = frame < 0 ? 0 : frame > count - 1 ? count - 1 : frame;
+}
+
+void animatorPlay(Animator* a, const char* name, bool keepFrame, float speed)
+{
+	int frame = a->frame;
+	float delay = a->delay;
+	// The game compares names exactly here, but looks animations up ignoring case.
+	bool changed = strcmp(animatorName(a), name) != 0;
+	animatorSetAnim(a, animFind(a->set, name));
+	if (keepFrame) {
+		animatorSetFrame(a, frame);
+		a->delay = delay;
+	} else if (!changed) {
+		animatorReplay(a);
+	}
+	a->playSpeed = speed;
+}
+
+void animatorTick(Animator* a, float dt)
+{
+	a->justChangedFrame = false;
+	if (a->paused)
+		return;
+	bool wasFinished = a->finished;
+	a->finished = false;
+	a->delay -= dt * a->playSpeed;
+	/* Original _loopingSound is refreshed while visible on each eligible
+	 * unpaused tick, before the delay edge. New animation/reset clears it;
+	 * Replay does not. Original refresh does not re-run first trigger gates. */
+	if(a->set->marvelClipMeta&&a->visible&&a->marvelLoopingSound>=0&&!a->marvelMessageFault){
+		if(!gAudioHooks||!gAudioHooks->play)a->marvelMessageFault=true;
+		else gAudioHooks->play(a->marvelLoopingSound);
+	}
+	if (!(a->delay < DELAY_EPSILON))
+		return;
+	a->delay = 0;
+	int count = a->set->anims[a->anim].frameCount;
+	if ((!a->reversed && a->frame + 1 >= count) || (a->reversed && a->frame == 0)) {
+		if (a->cycleOnLastFrame) {
+			a->paused = true;
+			a->finished = true;
+		} else {
+			if(a->set->marvelClipMeta)a->marvelLoopedOnce=true;
+			if(wasFinished){
+				a->frame=a->reversed?count-1:(a->set->marvelClipMeta?
+				         a->set->marvelClipMeta[a->anim].loopFrame:0);
+				a->justChangedFrame=true;
+				fireEvents(a);
+			}else a->finished=true;
+		}
+	} else {
+		a->frame += a->reversed ? -1 : 1;
+		a->justChangedFrame = true;
+		fireEvents(a);
+	}
+	if (a->justChangedFrame)
+		a->delay = currentFrame(a)->duration;
+}
+
+void animatorPlayReversed(Animator* a)
+{
+	a->reversed = true;
+	animatorSetFrame(a, a->set->anims[a->anim].frameCount - a->frame - 1);
+	a->delay = currentFrame(a)->duration;
+}
+
+const char* animatorName(const Animator* a)
+{
+	return animString(a->set, a->set->anims[a->anim].name);
+}
+
+uint32_t animatorFrame(const Animator* a)
+{
+	return a->set->anims[a->anim].firstFrame + a->frame;
+}
+
+float animTimeUntilMessage(const Animator* a, const char* message)
+{
+	const TanmAnim* an = &a->set->anims[a->anim];
+	for (int f = 0; f < an->frameCount; f++) {
+		const TanmFrame* fr = &a->set->frames[an->firstFrame + f];
+		for (int i = 0; i < fr->msgCount; i++) {
+			const TanmMsg* m = &a->set->msgs[fr->msgFirst + i];
+			if (m->kind == TANM_MSG_EVENT && !strcmp(animString(a->set, m->data), message)) {
+				float t = 0;
+				for (int k = 0; k < f; k++)
+					t += a->set->frames[an->firstFrame + k].duration;
+				return t;
+			}
+		}
+	}
+	return -1;
+}
+
+float animCurrentDuration(const Animator* a)
+{
+	const TanmAnim* an = &a->set->anims[a->anim];
+	float t = 0;
+	for (int k = 0; k < an->frameCount; k++)
+		t += a->set->frames[an->firstFrame + k].duration;
+	return t;
+}
+
+int animMessageIndex(const Animator* a, int anim, const char* message, int startFrame, bool backwards)
+{
+	const TanmAnim* an = &a->set->anims[anim];
+	if (backwards && startFrame > an->frameCount - 1)
+		startFrame = an->frameCount - 1;
+	for (int f = startFrame; backwards ? f >= 0 : f < an->frameCount; f += backwards ? -1 : 1) {
+		const TanmFrame* fr = &a->set->frames[an->firstFrame + f];
+		for (int i = 0; i < fr->msgCount; i++) {
+			const TanmMsg* m = &a->set->msgs[fr->msgFirst + i];
+			if (m->kind == TANM_MSG_EVENT && !strcmp(animString(a->set, m->data), message))
+				return f;
+		}
+	}
+	return -1;
+}
+
+float animDurationOf(const Animator* a, int anim)
+{
+	if (!a->set || anim < 0 || anim >= (int)a->set->hdr->animCount)
+		return 0;
+	const TanmAnim* an = &a->set->anims[anim];
+	float t = 0;
+	for (int k = 0; k < an->frameCount; k++)
+		t += a->set->frames[an->firstFrame + k].duration;
+	return t;
+}
+
+float animDurationUntil(const Animator* a, int anim, int lastFrame)
+{
+	if (!a->set || anim < 0 || anim >= (int)a->set->hdr->animCount)
+		return 0;
+	const TanmAnim* an = &a->set->anims[anim];
+	int n = lastFrame < an->frameCount ? lastFrame : an->frameCount;
+	float t = 0;
+	for (int k = 0; k < n; k++)
+		t += a->set->frames[an->firstFrame + k].duration;
+	return t;
+}
+
+
+===== SOURCE egr-stage/source/animdata.h BYTE 0 =====
+// Animation set data (.anm, see include/anim_format.h) and the animator that plays it. Pure C with no 3DS
+// dependencies, so game logic using it can be built and tested on the PC; drawing lives in anim.h.
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "anim_format.h"
+
+typedef struct {
+	void*                 blob;     // whole .anm file; the pointers below point into it
+	const TanmHeader*     hdr;
+	const uint32_t*       sheetNames;
+	const uint8_t*        palettes; // the palettes (anim_format.h's paletteGroups), or NULL for direct-color sets
+	const uint8_t*        sheetGroups; // each sheet's palette group (TANM_DIRECT: direct color), or NULL
+	const TanmFrameImage* frameImages;
+	const TanmAnim*       anims;
+	const TanmFrame*      frames;
+	const TanmPiece*      pieces;
+	const TanmBox*        boxes;
+	const TanmAnchor*     anchors;
+	const TanmMsg*        msgs;
+	const char*           strings;
+	void*                 sheets;   // anim.c: hdr->sheetCount C3D_Tex, ready to draw (NULL when data-only)
+	int                   paletteRow;
+	uint8_t*              sheetState; // views (animLoadSheets): each sheet 0 not loaded yet, 1 loaded, 2 failed
+	uint32_t*             sheetUsed;  // views: each sheet's last use (animFrameStamp), or failed load
+	uint8_t*              sheetTop;   // a set with palette rows, its sheets loaded: each sheet's highest palette index,
+	                                  // the last of its row's colors its texels draw (255 until it's known)
+	// Views of one set in several palette rows share one copy of its index sheets (each drawn through its own row:
+	// animLoadSheetsShared)
+	bool                  sharesSheets; // (another view owns the sheets)
+	// animFind's table: the animations' indices by their lower case names' hash (open addressing, 0xFFFF empty), made
+	// with the data and freed with it like the blob (a view shares its data's); NULL: searched in order
+	uint16_t*             nameIndex;
+	uint32_t              nameIndexMask;
+	// Each animation's attack reach (its frames' attack boxes named "", their union: x, y, w, h; character.c's
+	// animAttackReach), made with the data like nameIndex; NULL: a set without boxes, or worked out each time
+	int32_t*              attackReach;
+	// Non-NULL only for bounded TANM v4. Views borrow the same blob/metadata.
+	const TanmMarvelClipMeta* marvelClipMeta;
+	const TanmMarvelMsgMeta* marvelMsgMeta;
+} AnimSet;
+
+// Parses an .anm file already in memory; takes ownership of `blob` (freed by animDataFree).
+bool        animDataParse(AnimSet* set, void* blob, size_t size);
+void        animDataFree(AnimSet* set);
+const AnimSet* animEmptySet(void); // (an animator with no animation data)
+const char* animString(const AnimSet* set, uint32_t offset);
+// Index of the animation with this name, ignoring case like the game; -1 if none.
+int         animFind(const AnimSet* set, const char* name);
+
+struct Animator;
+// Receives a frame's event messages (such as "EndOfAntic") as the animator reaches the frame.
+typedef void (*AnimEventFn)(void* ctx, const struct Animator* a, const char* event);
+
+/* Actual original typed message owner for a v4 Animator. The gate observes
+ * EnableAnimationMessages, current owning Scene and original scene disable
+ * state (no editor). Return false for unavailable source/owner proof, not
+ * as an alias for an observed disabled state. canDeliver is a read-only
+ * exact source resource/typed handler qualification for this actor/set.
+ * deliver receives actual original string or CustomMessageTypes value.
+ * A positively observed absent original subscriber can be represented by
+ * an explicit owner-approved no-op callback, never an unbound handler.
+ * Audio uses the existing real gAudioHooks provider after source qualification.
+ * Hold originating set, operations and owner live through a whole frame
+ * message visit even if an actual message switches the current animation. */
+typedef struct {
+	void* ctx;
+	bool (*gate)(void*, const struct Animator*, bool* enabled);
+	bool (*canDeliver)(void*, const struct Animator*, const AnimSet* origin, uint32_t kind,
+	                   int32_t customType, const char* exactData);
+	bool (*deliver)(void*, const struct Animator*, const AnimSet* origin, uint32_t kind,
+	                int32_t customType, const char* exactData);
+	/* Independent exact original SoundID lookup for source clip dependency
+	 * admission only. No implication of playback or a native mixer. If
+	 * the actual source frame reaches sound dispatch it STILL requires
+	 * live gAudioHooks, regardless of this static qualification. */
+	bool (*qualifySoundId)(void*, const struct Animator*,const AnimSet* origin,const char* exactData);
+} AnimMarvelMessageOps;
+#define TMNX_MARVEL_STATIC_SOUND_ID 1
+
+// The game's animator (AnimatedObject2d): each frame's duration counts down; at the last frame an
+// animation either holds and pauses (CycleOnLastFrame) or reports finished for one update and then wraps.
+// Like the game, a frame's events fire whenever the animator lands on it: switching animation,
+// replaying, or advancing (not when the frame is set directly).
+// (Its flags first, then what a tick reads, then what a frame change reads: a paused animator's tick reads only its
+// first word, a playing one's its first 16 bytes, its drawing the first 28.)
+typedef struct Animator {
+	bool           finished;
+	bool           paused;
+	bool           cycleOnLastFrame;
+	bool           justChangedFrame;
+	bool           visible;          // Visible (Stop hides; playing shows)
+	bool           reversed;         // _playReversed: playing from the last frame back (another animation clears it)
+	bool           audioOff;         // !AudioMessageEnabled (a mutated player's own animator: its sounds not played)
+	float          delay;            // time left on the current frame
+	float          playSpeed;
+	const AnimSet* set;
+	int            anim;             // current animation index
+	int            frame;            // frame within the animation
+	AnimEventFn    onEvent;          // optional
+	void*          eventCtx;
+	const bool*    audible;          // its object's IsAudibleOnScreen (NULL: always, as an animator's own default)
+	// v4 only; stock v3 behavior and preceding member offsets unchanged.
+	const AnimMarvelMessageOps* marvelMessages;
+	int32_t marvelLoopingSound;
+	bool marvelLoopedOnce, marvelMessageFault;
+} Animator;
+
+// AudioManager.PlaySound for animations' sound messages (and the game's other sounds by name): set by the game
+// (NULL: sounds aren't played, as in the tests).
+extern void (*gPlaySoundHook)(const char* name);
+
+// ContextManager.Loading as the game's frames see it: true while a stage fades in at its start, when animations' sound
+// messages aren't played. Set by the game (false in the tests).
+#ifdef TMNX_MARVEL_SOURCE_LOADING_ATOMIC
+// Original product ContextManager loader and global workers overlap.
+// Preserve the same source boolean and source gates across native threads.
+extern _Atomic(bool) gContextLoading;
+#else
+extern bool gContextLoading;
+#endif
+
+// The rest of AudioManager the game code reaches (cutscenes' sounds and music, bosses' music): set by the game
+// (NULL: none, as in the tests).
+typedef struct {
+	int  (*find)(const char* name);          // GetSFXIDByName (-1: none)
+	bool (*isLooped)(int id);                // GetSFX(id).IsLooped
+	void (*play)(int id);
+	void (*stop)(int id, bool immediate);
+	bool (*isPlaying)(int id);               // IsSoundPlaying
+	void (*playMusic)(const char* song, const char* intro, bool loop, bool allowResume, float volume);
+	void (*stopMusic)(float fadeDuration);
+	const char* (*currentMusic)(void);       // CurrentMusicName
+} AudioHooks;
+extern const AudioHooks* gAudioHooks;
+
+// Starts on the set's first animation, as a freshly loaded animator does (no events fire). Clears the
+// event hook; set onEvent/eventCtx afterwards.
+void        animatorInit(Animator* a, const AnimSet* set);
+/* Bind actual source owner before any reached v4 message. This does not
+ * replay messages or clear a fault from an earlier unowned visit. */
+bool        animatorBindMarvelMessages(Animator* a, const AnimMarvelMessageOps* ops);
+/* Read-only required clip dependency/handler qualification; no message
+ * dispatched. Later actual event faults remain fail-closed for product. */
+bool        animatorRequireMarvelClip(const Animator* a, unsigned clip);
+bool        animatorMarvelMessageFault(const Animator* a);
+// The game's CurrentAnimationID setter: switching animation restarts it; the same one is left alone;
+// an invalid index (< 0) quietly selects animation 0 without restarting anything.
+void        animatorSetAnim(Animator* a, int anim);
+// The game's AnimatedGameObject.PlayAnimation: switches by name; replays if already playing it; keepFrame
+// carries the frame and remaining delay over.
+void        animatorPlay(Animator* a, const char* name, bool keepFrame, float speed);
+void        animatorReplay(Animator* a);
+// AnimatedObject2d.SetAnimationData: another set, at the same animation index (clamped), from its first frame (its
+// messages sent)
+void        animatorSetData(Animator* a, const AnimSet* set);
+void        animatorStop(Animator* a);   // hidden and paused
+void        animatorResume(Animator* a);
+void        animatorReset(Animator* a);  // AnimatedObject2d.Reset: its animation restarts (no messages), normal speed
+void        animatorSetFrame(Animator* a, int frame);
+// AnimatedObject2d.PlayReversed: from here back to the first frame (the frame mirrored)
+void        animatorPlayReversed(Animator* a);
+void        animatorTick(Animator* a, float dt);
+const char* animatorName(const Animator* a);
+uint32_t    animatorFrame(const Animator* a); // absolute index into set->frames
+
+// AnimatedObject2d.GetTimeUntilMessage for the current animation: the time from its start until the
+// frame carrying an event message; -1 if none.
+float       animTimeUntilMessage(const Animator* a, const char* message);
+// The current animation's total duration (CurrentAnimationDuration).
+float       animCurrentDuration(const Animator* a);
+// GetAnimationDuration(anim): an animation's whole duration (0: none); GetAnimationDuration(anim, lastFrame): its frames
+// before lastFrame
+float       animDurationOf(const Animator* a, int anim);
+float       animDurationUntil(const Animator* a, int anim, int lastFrame);
+// IndexOfMessage / LastIndexOfMessage: the first frame from startFrame (or the last one at or before it)
+// carrying an event message; -1 if none.
+int         animMessageIndex(const Animator* a, int anim, const char* message, int startFrame, bool backwards);
+
+
+===== SOURCE egr-stage/source/audio.c BYTE 0 =====
+#include "audio.h"
+#include "crash.h"
+
+#include <3ds.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+
+#include "data.h"
+
+#define DSP_RATE      32728.0f
+#define MUSIC_CH_L    0
+#define MUSIC_CH_R    1
+#define FIRST_SFX_CH  2
+#define CHANNELS      24
+#define MAX_POOL      2
+#define MAX_USERS     16
+#define MUSIC_BUFS    4
+#define MAX_BANKS     8 // (the How To Play's: its own and its six characters')
+
+// ---- Definitions (sound/sounds.bin) ----
+
+typedef struct {
+	uint32_t name;
+	float    volume;
+	int32_t  maxSounds, playOnlyIfFree;
+} ChannelDef;
+
+typedef struct {
+	uint32_t id;
+	float    volume;
+	int32_t  poolSize, loopType, cutOff;
+	float    pitchMin, pitchMax;
+	int32_t  isVO;
+	float    cooldown;
+	uint32_t samples48k;
+	uint8_t  channels[4];
+} SoundDef;
+
+typedef struct {
+	uint32_t id;
+	float    cooldown;
+	int32_t  chance;
+	uint32_t first, count;
+} GroupDef;
+
+enum { LOOP_NONE, LOOP_LOOP, LOOP_NO_INTERRUPT };
+enum { CUT_OFF, CUT_NONE, CUT_MUTE_UNTIL_FREE };
+enum { INST_STOPPED, INST_PLAYING, INST_PAUSED };
+enum { FADE_NONE, FADE_IN, FADE_OUT, FADED_OUT };
+
+// A sound's audio in a bank: per channel the coefs, the loop history and the frames.
+typedef struct {
+	int            channels;
+	uint32_t       samples;
+	const int16_t* coefs[2];
+	int16_t        loopHist[2][2];
+	const uint8_t* frames[2];
+} Audio;
+
+// SoundEffectInstance: plays for the sound's length at its pitch (game time), on DSP channels when it has audio.
+typedef struct {
+	int    state;
+	double start, end;   // game time; end < 0: looping
+	double pausedLeft;
+	float  pitch, volume;
+	int    voice[2];     // DSP channels (-1: none)
+} Instance;
+
+// SFX (a sound; groups are SFXGroups).
+typedef struct {
+	const SoundDef* def;
+	const Audio*    audio;
+	Instance        inst[MAX_POOL];
+	Instance*       order[MAX_POOL]; // _soundEffectInstance (the game's rotation can repeat entries)
+	int             count;           // instances (a looping sound has one)
+	float           cooldownTimer;
+	bool            requestPlay, keepPlaying, muted;
+	int             playerIdRequest;
+	double          lastPlayed;      // (DateTime.Now; never: -1)
+	float           playVolume, mutedVolume;
+	int             fadeState;
+	float           fadeTimer, fadeDuration;
+} Sfx;
+
+typedef struct {
+	const GroupDef* def;
+	float           cooldownTimer;
+	double          lastPlayed;
+} Group;
+
+// SFXChannel
+typedef struct {
+	const ChannelDef* def;
+	Sfx*              users[MAX_USERS];
+	int               userCount;
+} Channel;
+
+static struct {
+	void*             blob;
+	const ChannelDef* channelDefs;
+	const SoundDef*   soundDefs;
+	const GroupDef*   groupDefs;
+	const uint32_t*   members;
+	const char*       strings;
+	int               soundCount, groupCount, channelCount;
+	// The sounds and groups (a group's place: soundCount + its index) in their names' strcasecmp order, ties in theirs:
+	// audioFind's binary search. Its linear search went through ~1500 names a call, ~0.2 ms in Azahar, more on the
+	// console, several in a frame where a lot on screen played sounds at once. (NULL: the linear search.)
+	uint16_t*         byName;
+	Sfx*              sfx;
+	// A bit per sound: it has something for its tick to do (a cooldown, a play requested or kept, an instance playing).
+	// The others' ticks would do nothing, so audioTick goes by them.
+	uint32_t*         awake;
+	Group*            groups;
+	Channel*          channels;
+	Audio*            audio;      // per sound (channels 0: none loaded)
+	void*             banks[MAX_BANKS];
+	uint32_t          bankSizes[MAX_BANKS];
+	char              bankNames[MAX_BANKS][32];
+	int               bankCount;
+	bool              dsp, ok, paused;
+	double            time;       // game time (seconds)
+	double            playSeq;    // (orders plays within a frame, as DateTime.Now does)
+	AudioRandom       random;
+	float             soundVolume, voVolume, musicVolume;
+	bool              voiceUsed[CHANNELS];
+	uint32_t          voiceFreedTick[CHANNELS]; // (the tick a voice was last let go: see allocVoice)
+	uint32_t          ticks;
+	int               voicePeak, voiceFails; // (diagnostics: the most voices in use, plays that found none free)
+} A;
+
+static const char* str(uint32_t off) { return A.strings + off; }
+
+// The name of a sound (k < soundCount) or group (soundCount + its index)
+static const char* entryName(int k) { return k < A.soundCount ? str(A.soundDefs[k].id) : str(A.groupDefs[k - A.soundCount].id); }
+
+static int byNameOrder(const void* a, const void* b)
+{
+	int ka = *(const uint16_t*)a, kb = *(const uint16_t*)b;
+	int c = strcasecmp(entryName(ka), entryName(kb));
+	return c ? c : ka - kb;
+}
+
+static void wake(const Sfx* s)
+{
+	int i = (int)(s - A.sfx);
+	A.awake[i >> 5] |= 1u << (i & 31);
+}
+
+// ParisMath.GetRandom(int, int) inclusive, and GetRandom(float, float), from the shared generator.
+static int drawInt(const char* site, int lo, int hi)
+{
+	return A.random.randInt ? A.random.randInt(A.random.ctx, site, lo, hi) : lo + rand() % (hi - lo + 1);
+}
+
+static float drawFloat(const char* site, float lo, float hi)
+{
+	return A.random.randFloat ? A.random.randFloat(A.random.ctx, site, lo, hi) : lo + (float)rand() / (float)RAND_MAX * (hi - lo);
+}
+
+// ---- DSP voices ----
+
+// A free DSP voice: one that wasn't let go this tick or the last, if there's one (a voice cut off and started
+// again at once can still be playing out its old buffer: the new sound stutters), else any free one.
+#define VOICE_REST_TICKS 2
+
+static int allocVoice(void)
+{
+	int pick = -1;
+	for (int c = FIRST_SFX_CH; c < CHANNELS && pick < 0; c++)
+		if (!A.voiceUsed[c] && A.ticks - A.voiceFreedTick[c] >= VOICE_REST_TICKS)
+			pick = c;
+	for (int c = FIRST_SFX_CH; c < CHANNELS && pick < 0; c++)
+		if (!A.voiceUsed[c])
+			pick = c;
+	if (pick < 0) {
+		A.voiceFails++;
+		return -1;
+	}
+	A.voiceUsed[pick] = true;
+	int used = 0;
+	for (int k = FIRST_SFX_CH; k < CHANNELS; k++)
+		used += A.voiceUsed[k];
+	if (used > A.voicePeak)
+		A.voicePeak = used;
+	return pick;
+}
+
+static void freeVoice(int* v)
+{
+	if (*v >= 0) {
+		if (A.dsp)
+			ndspChnWaveBufClear(*v);
+		A.voiceUsed[*v] = false;
+		A.voiceFreedTick[*v] = A.ticks;
+		*v = -1;
+	}
+}
+
+static ndspWaveBuf gWaveBufs[CHANNELS];
+static ndspAdpcmData gAdpcm[CHANNELS];
+
+static void startVoice(int ch, const Audio* a, int c, bool looping, float pitch, float volume, int pan)
+{
+	ndspChnReset(ch);
+	ndspChnSetInterp(ch, NDSP_INTERP_POLYPHASE);
+	ndspChnSetRate(ch, DSP_RATE * powf(2.0f, pitch)); // (XNA's pitch: octaves)
+	ndspChnSetFormat(ch, NDSP_FORMAT_MONO_ADPCM);
+	ndspChnSetAdpcmCoefs(ch, (u16*)a->coefs[c]);
+	float mix[12] = { 0 };
+	mix[0] = pan <= 0 ? volume : 0;
+	mix[1] = pan >= 0 ? volume : 0;
+	ndspChnSetMix(ch, mix);
+	ndspWaveBuf* wb = &gWaveBufs[ch];
+	memset(wb, 0, sizeof(*wb));
+	gAdpcm[ch].index = a->frames[c][0];
+	gAdpcm[ch].history0 = looping ? a->loopHist[c][0] : 0;
+	gAdpcm[ch].history1 = looping ? a->loopHist[c][1] : 0;
+	wb->data_adpcm = (u8*)a->frames[c];
+	wb->nsamples = a->samples;
+	wb->adpcm_data = &gAdpcm[ch];
+	wb->looping = looping;
+	ndspChnWaveBufAdd(ch, wb);
+}
+
+static void setVoiceVolume(int ch, float volume, int pan)
+{
+	if (ch < 0 || !A.dsp)
+		return;
+	float mix[12] = { 0 };
+	mix[0] = pan <= 0 ? volume : 0;
+	mix[1] = pan >= 0 ? volume : 0;
+	ndspChnSetMix(ch, mix);
+}
+
+// ---- Instances ----
+
+static bool isLooped(const Sfx* s) { return s->def->samples48k > 0 && s->def->loopType != LOOP_NONE; } // (IsLooped)
+static bool hasSound(const Sfx* s) { return s->def->samples48k > 0; } // (_soundEffect != null)
+
+static void instUpdate(Instance* in)
+{
+	if (in->state == INST_PLAYING && in->end >= 0 && A.time >= in->end) {
+		in->state = INST_STOPPED;
+		freeVoice(&in->voice[0]);
+		freeVoice(&in->voice[1]);
+	}
+}
+
+static int instState(Instance* in)
+{
+	instUpdate(in);
+	return in->state;
+}
+
+static void instStop(Instance* in)
+{
+	in->state = INST_STOPPED;
+	freeVoice(&in->voice[0]);
+	freeVoice(&in->voice[1]);
+}
+
+static void instApplyVolume(Instance* in)
+{
+	setVoiceVolume(in->voice[0], in->volume, in->voice[1] >= 0 ? -1 : 0);
+	setVoiceVolume(in->voice[1], in->volume, 1);
+}
+
+// SoundEffectInstance.Play (stopped: from the start)
+static void instPlay(Sfx* s, Instance* in)
+{
+	if (in->state == INST_PLAYING)
+		return;
+	in->state = INST_PLAYING;
+	wake(s);
+	in->start = A.time;
+	bool loop = s->def->loopType != LOOP_NONE;
+	in->end = loop ? -1 : A.time + (double)s->def->samples48k / 48000.0 / pow(2.0, in->pitch);
+	const Audio* a = s->audio;
+	if (A.dsp && a && a->channels > 0) {
+		in->voice[0] = allocVoice();
+		in->voice[1] = a->channels > 1 ? allocVoice() : -1;
+		if (in->voice[0] >= 0)
+			startVoice(in->voice[0], a, 0, loop, in->pitch, in->volume, a->channels > 1 ? -1 : 0);
+		if (in->voice[1] >= 0)
+			startVoice(in->voice[1], a, 1, loop, in->pitch, in->volume, 1);
+	}
+}
+
+// ---- SFX ----
+
+static bool sfxIsPlaying(Sfx* s)
+{
+	if (!hasSound(s))
+		return false;
+	for (int i = 0; i < s->count; i++)
+		if (instState(s->order[i]) == INST_PLAYING)
+			return true;
+	return false;
+}
+
+static float sfxVolume(const Sfx* s) { return hasSound(s) && s->count > 0 ? s->order[0]->volume : s->playVolume; }
+
+static void setVolumeDirect(Sfx* s, float v)
+{
+	if (!hasSound(s))
+		return;
+	for (int i = 0; i < s->count; i++) {
+		s->order[i]->volume = v;
+		instApplyVolume(s->order[i]);
+	}
+}
+
+static void setVolumeInternal(Sfx* s, float v, bool ignoreMuted)
+{
+	if (s->muted && !ignoreMuted)
+		s->mutedVolume = v * s->playVolume;
+	else
+		setVolumeDirect(s, v * s->playVolume);
+}
+
+static void setMuted(Sfx* s, bool m)
+{
+	if (m) {
+		if (!s->muted) {
+			s->mutedVolume = sfxVolume(s);
+			setVolumeInternal(s, 0, true);
+		}
+	} else {
+		setVolumeDirect(s, s->mutedVolume);
+	}
+	s->muted = m;
+}
+
+static void sfxSetVolume(Sfx* s, float v)
+{
+	if (s->fadeState == FADE_NONE)
+		setVolumeInternal(s, v, false);
+}
+
+static bool wantsToPlay(const Sfx* s) { return s->requestPlay; }
+
+// SFXChannel
+static void channelCleanup(Channel* ch)
+{
+	for (int i = ch->userCount - 1; i >= 0; i--) {
+		Sfx* u = ch->users[i];
+		if (!sfxIsPlaying(u) && !wantsToPlay(u)) {
+			memmove(&ch->users[i], &ch->users[i + 1], (size_t)(ch->userCount - i - 1) * sizeof(Sfx*));
+			ch->userCount--;
+			for (int k = 0; k < ch->userCount; k++) {
+				Sfx* o = ch->users[k];
+				if (o->def->cutOff == CUT_MUTE_UNTIL_FREE && o->muted && sfxIsPlaying(o)) {
+					setMuted(o, false);
+					break;
+				}
+			}
+		}
+	}
+}
+
+static bool channelAllows(const Channel* ch) { return !ch->def->playOnlyIfFree || ch->userCount < ch->def->maxSounds; }
+
+static void sfxStop(Sfx* s, bool immediate);
+
+static void channelPlay(Channel* ch, Sfx* s)
+{
+	int n = 0;
+	for (int i = ch->userCount - 1; i >= 0; i--) {
+		Sfx* u = ch->users[i];
+		if (u != s && !u->muted && (sfxIsPlaying(u) || wantsToPlay(u)) && u->def->cutOff != CUT_NONE && ++n >= ch->def->maxSounds) {
+			if (u->def->cutOff == CUT_MUTE_UNTIL_FREE)
+				setMuted(u, true);
+			else if (s->def->cutOff == CUT_MUTE_UNTIL_FREE)
+				setMuted(s, true);
+			else
+				sfxStop(u, true);
+		}
+	}
+	if (ch->userCount < MAX_USERS)
+		ch->users[ch->userCount++] = s;
+}
+
+static void channelRemove(Channel* ch, Sfx* s)
+{
+	if (s->muted)
+		setMuted(s, false);
+	for (int i = 0; i < ch->userCount; i++)
+		if (ch->users[i] == s) {
+			memmove(&ch->users[i], &ch->users[i + 1], (size_t)(ch->userCount - i - 1) * sizeof(Sfx*));
+			ch->userCount--;
+			break;
+		}
+}
+
+static void channelStop(Channel* ch, Sfx* s)
+{
+	channelRemove(ch, s);
+	for (int k = 0; k < ch->userCount; k++) {
+		Sfx* o = ch->users[k];
+		if (o->def->cutOff == CUT_MUTE_UNTIL_FREE && o->muted) {
+			setMuted(o, false);
+			break;
+		}
+	}
+}
+
+#define FOR_CHANNELS(s, ch)                                                                                         \
+	for (int _k = 0; _k < 4; _k++)                                                                                  \
+		for (Channel* ch = (s)->def->channels[_k] < A.channelCount ? &A.channels[(s)->def->channels[_k]] : NULL; ch; \
+		     ch = NULL)
+
+static void markAsPlayed(Sfx* s)
+{
+	s->cooldownTimer = s->def->cooldown;
+	s->lastPlayed = A.time + (A.playSeq += 1e-9);
+	wake(s);
+}
+
+static void playInternal(Sfx* s)
+{
+	if (s->muted)
+		setMuted(s, false);
+	FOR_CHANNELS(s, ch)
+		channelPlay(ch, s);
+	markAsPlayed(s);
+}
+
+// SFX.Play
+static void sfxPlay(Sfx* s, bool forcePlay, int playerID)
+{
+	if (!hasSound(s)) {
+		markAsPlayed(s);
+		return;
+	}
+	if (s->cooldownTimer > 0)
+		return;
+	FOR_CHANNELS(s, ch)
+		channelCleanup(ch);
+	FOR_CHANNELS(s, ch)
+		if (!channelAllows(ch))
+			return;
+	s->keepPlaying = true;
+	wake(s);
+	for (int num = s->count - 1; num >= 0; num--) {
+		Instance* in = s->order[num];
+		if (instState(in) == INST_STOPPED) {
+			if (s->def->pitchMin != 0 || s->def->pitchMax != 0)
+				in->pitch = drawFloat("SFX.Play", s->def->pitchMin, s->def->pitchMax);
+			instPlay(s, in);
+			if (s->count > 1) {
+				// (as the game: the played one first, every other entry the old first)
+				Instance* played = s->order[num];
+				for (int j = 0; j < s->count - 1; j++)
+					s->order[j + 1] = s->order[j];
+				s->order[0] = played;
+			}
+			s->requestPlay = false;
+			s->playerIdRequest = -1;
+			playInternal(s);
+			return;
+		}
+	}
+	if (forcePlay && !s->requestPlay && s->def->loopType == LOOP_NONE) {
+		s->playerIdRequest = playerID;
+		instStop(s->order[s->count - 1]);
+		s->requestPlay = true;
+		wake(s);
+		playInternal(s);
+	}
+}
+
+static void sfxStop(Sfx* s, bool immediate)
+{
+	if (hasSound(s))
+		for (int i = 0; i < s->count; i++) {
+			Instance* in = s->order[i];
+			bool now = (s->def->loopType != LOOP_NONE && s->def->loopType != LOOP_NO_INTERRUPT) || immediate;
+			if (now)
+				instStop(in);
+			else if (in->state == INST_PLAYING && in->end < 0) {
+				// (a looping sound let go: it plays out its current pass)
+				double len = (double)s->def->samples48k / 48000.0 / pow(2.0, in->pitch);
+				double played = fmod(A.time - in->start, len);
+				in->end = A.time + (len - played);
+			}
+		}
+	s->requestPlay = false;
+	FOR_CHANNELS(s, ch)
+		channelStop(ch, s);
+}
+
+static void sfxTick(Sfx* s, float dt)
+{
+	if (s->cooldownTimer > 0)
+		s->cooldownTimer -= dt;
+	if (s->requestPlay)
+		sfxPlay(s, false, s->playerIdRequest);
+	// (ContextManager.FrameChanged every frame: a looping sound not played again this frame stops)
+	if (!s->keepPlaying && sfxIsPlaying(s) && isLooped(s))
+		sfxStop(s, false);
+	s->keepPlaying = false;
+	if (!sfxIsPlaying(s))
+		return;
+	switch (s->fadeState) {
+	case FADE_IN:
+		s->fadeTimer -= dt;
+		if (s->fadeTimer < 0) {
+			s->fadeTimer = 0;
+			s->fadeState = FADE_NONE;
+		}
+		setVolumeInternal(s, A.soundVolume * (1 - s->fadeTimer / s->fadeDuration), false);
+		break;
+	case FADE_OUT:
+		s->fadeTimer -= dt;
+		if (s->fadeTimer < 0) {
+			s->fadeTimer = 0;
+			s->fadeState = FADED_OUT;
+		}
+		setVolumeInternal(s, A.soundVolume * (s->fadeTimer / s->fadeDuration), false);
+		break;
+	case FADED_OUT:
+		setVolumeInternal(s, 0, false);
+		break;
+	}
+}
+
+// ---- Groups (SFXGroup) ----
+
+static void groupPlay(Group* g, int playerID)
+{
+	if (g->cooldownTimer > 0)
+		return;
+	if (g->def->chance < 100 && g->def->chance < drawInt("SFXGroup.Play", 0, 100))
+		return;
+	// (SFX.Play with no sound of its own)
+	g->cooldownTimer = g->def->cooldown;
+	g->lastPlayed = A.time + (A.playSeq += 1e-9);
+	int count = (int)g->def->count;
+	if (count <= 0)
+		return;
+	int num = drawInt("SFXGroup.Play", 0, count - 1);
+	// GetLastPlayedID: the member played last
+	int last = -1;
+	double lastTime = -1;
+	for (int i = 0; i < count; i++) {
+		const Sfx* m = &A.sfx[A.members[g->def->first + (uint32_t)i]];
+		if (m->lastPlayed >= 0 && m->lastPlayed > lastTime) {
+			lastTime = m->lastPlayed;
+			last = i;
+		}
+	}
+	if (num == last)
+		num++;
+	if (num >= count)
+		num = 0;
+	audioPlay((int)A.members[g->def->first + (uint32_t)num], playerID);
+}
+
+// ---- Public ----
+
+// AudioManager's volumes, as the options set them (the settings' defaults: master 35%, music 42%, sound and voice
+// 75%). Kept outside A: they outlast the audio's restarts.
+#define DEFAULT_MASTER 0.35f
+#define DEFAULT_MUSIC  0.42f
+#define DEFAULT_SOUND  0.75f
+#define DEFAULT_VOICE  0.75f
+static float gMasterVolume = DEFAULT_MASTER, gMusicOption = DEFAULT_MUSIC, gSoundOption = DEFAULT_SOUND,
+             gVoiceOption = DEFAULT_VOICE;
+
+static void musicMix(void);
+
+static void applyVolumes(void)
+{
+	A.soundVolume = gMasterVolume * gSoundOption;
+	A.voVolume = gMasterVolume * gVoiceOption;
+	A.musicVolume = gMasterVolume * gMusicOption;
+}
+
+void audioSetVolumes(float master, float music, float sound, float voice)
+{
+	gMasterVolume = master;
+	gMusicOption = music;
+	gSoundOption = sound;
+	gVoiceOption = voice;
+	applyVolumes();
+	if (A.ok)
+		musicMix(); // (the song playing at its new volume at once; sounds take theirs as they play)
+}
+
+void audioResetVolumes(void)
+{
+	// (the game's Options.ResetToDefaults sets master 100% and the others to EngineSettings' 80%, its first-run values;
+	// the port's first-run values fold the game's SoundSettings mix in, so they're these)
+	audioSetVolumes(DEFAULT_MASTER, DEFAULT_MUSIC, DEFAULT_SOUND, DEFAULT_VOICE);
+}
+
+void audioGetVolumes(float* master, float* music, float* sound, float* voice)
+{
+	*master = gMasterVolume;
+	*music = gMusicOption;
+	*sound = gSoundOption;
+	*voice = gVoiceOption;
+}
+
+// ---- The port's own: a voice line when the system wakes up (its lid opened) ----
+
+// The playable characters' VO folders (CHARACTERS: characters.bin's names)
+static const char* const kWakeCharacters[] = { "Leo", "Michelangelo", "Raphael", "Donatello", "April", "Splinter",
+                                               "Casey", "Usagi", "Karai", "Mondo", "Mona" };
+#define WAKE_BANK "Wake" // (their character select lines, for when no loaded bank has the one wanted)
+
+static char          gWakeCharacter[16]; // (empty: a random one)
+static volatile bool gWoke;
+static aptHookCookie gWakeHook;
+
+static void wakeHook(APT_HookType hook, void* param)
+{
+	(void)param;
+	if (hook == APTHOOK_ONWAKEUP && A.ok)
+		gWoke = true;
+}
+
+void audioSetWakeVoice(const char* character)
+{
+	snprintf(gWakeCharacter, sizeof(gWakeCharacter), "%s", character ? character : "");
+}
+
+// The character's character select line (VO\<name>\Selected), its bank loaded for it if it isn't (and left loaded:
+// freed with the others). A random one: one whose line the bank has (a DLC's character the data builder left out has
+// none).
+static void wakePlay(void)
+{
+	int count = (int)(sizeof(kWakeCharacters) / sizeof(kWakeCharacters[0])), id = -1;
+	for (int tries = 0; tries < count * 2 && (id < 0 || !A.sfx[id].audio); tries++) {
+		const char* who = gWakeCharacter[0] ? gWakeCharacter : kWakeCharacters[rand() % count];
+		char name[48];
+		snprintf(name, sizeof(name), "VO\\%s\\Selected", who);
+		id = audioFind(name);
+		if (id < 0 || id >= A.soundCount) {
+			id = -1;
+		} else if (!A.sfx[id].audio) {
+			audioLoadBank(WAKE_BANK);
+		}
+		if (gWakeCharacter[0])
+			break;
+	}
+	if (id >= 0 && A.sfx[id].audio)
+		audioPlay(id, -1);
+}
+
+bool audioInit(void)
+{
+	if (A.ok) // (the menus' audio, with what they preloaded for the game, goes on into it)
+		return true;
+	memset(&A, 0, sizeof(A));
+	size_t size;
+	uint8_t* b = dataReadFile("sound/sounds.bin", &size);
+	if (!b || size < 20 || memcmp(b, "TSND", 4) != 0) {
+		free(b);
+		return false;
+	}
+	uint32_t hdr[4];
+	memcpy(hdr, b + 4, 16);
+	A.soundCount = (int)hdr[0];
+	A.groupCount = (int)hdr[1];
+	A.channelCount = (int)hdr[2];
+	uint8_t* p = b + 20;
+	A.channelDefs = (const ChannelDef*)p;
+	p += A.channelCount * sizeof(ChannelDef);
+	A.soundDefs = (const SoundDef*)p;
+	p += A.soundCount * sizeof(SoundDef);
+	A.groupDefs = (const GroupDef*)p;
+	p += A.groupCount * sizeof(GroupDef);
+	uint32_t memberCount = 0;
+	for (int i = 0; i < A.groupCount; i++)
+		memberCount += A.groupDefs[i].count;
+	A.members = (const uint32_t*)p;
+	p += memberCount * 4;
+	A.strings = (const char*)p;
+	A.blob = b;
+	A.sfx = calloc((size_t)A.soundCount, sizeof(Sfx));
+	A.awake = calloc((size_t)(A.soundCount + 31) / 32 + 1, sizeof(uint32_t));
+	A.groups = calloc((size_t)(A.groupCount ? A.groupCount : 1), sizeof(Group));
+	A.channels = calloc((size_t)(A.channelCount ? A.channelCount : 1), sizeof(Channel));
+	A.audio = calloc((size_t)A.soundCount, sizeof(Audio));
+	for (int i = 0; i < A.channelCount; i++)
+		A.channels[i].def = &A.channelDefs[i];
+	for (int i = 0; i < A.soundCount; i++)
+		A.sfx[i].def = &A.soundDefs[i];
+	for (int i = 0; i < A.groupCount; i++)
+		A.groups[i].def = &A.groupDefs[i];
+	int named = A.soundCount + A.groupCount;
+	if (named <= 0xFFFF && (A.byName = malloc((size_t)(named ? named : 1) * sizeof(uint16_t)))) {
+		for (int k = 0; k < named; k++)
+			A.byName[k] = (uint16_t)k;
+		qsort(A.byName, (size_t)named, sizeof(uint16_t), byNameOrder);
+	}
+	// The game's mix: the settings' master and sound volumes (35% and 75%, music 42%), the options at full.
+	applyVolumes();
+	A.ok = true;
+	audioResetAll();
+	A.dsp = R_SUCCEEDED(ndspInit());
+	if (A.dsp) {
+		ndspSetOutputMode(NDSP_OUTPUT_STEREO);
+		ndspSetOutputCount(1);
+		ndspSetMasterVol(1.0f);
+	}
+	static bool hooked;
+	if (!hooked) { // (for good; a wake-up while the audio's down goes by)
+		aptHook(&gWakeHook, wakeHook, NULL);
+		hooked = true;
+	}
+	return true;
+}
+
+static void musicFree(void);
+static void readerStop(void);
+
+void audioExit(void)
+{
+	musicFree();
+	readerStop();
+	audioFreePreloadedMusic();
+	audioFreeBanks();
+	if (A.dsp)
+		ndspExit();
+	free(A.sfx);
+	free(A.byName);
+	free(A.awake);
+	free(A.groups);
+	free(A.channels);
+	free(A.audio);
+	free(A.blob);
+	memset(&A, 0, sizeof(A));
+}
+
+bool audioHasDSP(void) { return A.dsp; }
+
+void audioMuteOutput(bool mute)
+{
+	if (A.dsp)
+		ndspSetMasterVol(mute ? 0.0f : 1.0f);
+}
+
+void audioSetRandom(const AudioRandom* random)
+{
+	if (random)
+		A.random = *random;
+	else
+		memset(&A.random, 0, sizeof(A.random));
+}
+
+void audioResetAll(void)
+{
+	if (!A.ok)
+		return;
+	for (int c = 0; c < CHANNELS; c++)
+		if (A.dsp && c >= FIRST_SFX_CH)
+			ndspChnWaveBufClear(c);
+	memset(A.voiceUsed, 0, sizeof(A.voiceUsed));
+	memset(A.awake, 0, (size_t)(A.soundCount + 31) / 32 * sizeof(uint32_t));
+	for (int i = 0; i < A.soundCount; i++) {
+		Sfx* s = &A.sfx[i];
+		const SoundDef* d = s->def;
+		const Audio* a = s->audio;
+		memset(s, 0, sizeof(*s));
+		s->def = d;
+		s->audio = a && a->channels ? a : NULL;
+		int pool = d->poolSize < 1 ? 1 : d->poolSize > MAX_POOL ? MAX_POOL : d->poolSize;
+		s->count = d->loopType != LOOP_NONE ? 1 : pool;
+		for (int k = 0; k < s->count; k++) {
+			s->inst[k].voice[0] = s->inst[k].voice[1] = -1;
+			s->order[k] = &s->inst[k];
+		}
+		s->lastPlayed = -1;
+		s->playVolume = d->volume;
+		s->playerIdRequest = -1;
+		setVolumeInternal(s, 1, false); // (the SFX constructor's Volume = 1)
+	}
+	for (int i = 0; i < A.groupCount; i++) {
+		A.groups[i].cooldownTimer = 0;
+		A.groups[i].lastPlayed = -1;
+	}
+	for (int i = 0; i < A.channelCount; i++)
+		A.channels[i].userCount = 0;
+}
+
+bool audioBankLoaded(const char* name)
+{
+	for (int i = 0; A.ok && i < A.bankCount; i++)
+		if (!strcmp(A.bankNames[i], name))
+			return true;
+	return false;
+}
+
+bool audioLoadBank(const char* name)
+{
+	if (audioBankLoaded(name))
+		return true;
+	if (!A.ok || A.bankCount >= MAX_BANKS)
+		return false;
+	char rel[96], path[256];
+	snprintf(rel, sizeof(rel), "sound/%s.bnk", name);
+	dataPath(rel, path, sizeof(path)); // (an Old 3DS's in mono: tools/o3ds_variants.py)
+	FILE* f = fopen(path, "rb");
+	if (!f)
+		return false;
+	fseek(f, 0, SEEK_END);
+	long len = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	uint8_t* b = linearAlloc((size_t)len); // (the DSP reads it)
+	if (!b || fread(b, 1, (size_t)len, f) != (size_t)len || len < 8 || memcmp(b, "TBNK", 4) != 0) {
+		if (b)
+			linearFree(b);
+		fclose(f);
+		return false;
+	}
+	fclose(f);
+	uint32_t count;
+	memcpy(&count, b + 4, 4);
+	for (uint32_t i = 0; i < count; i++) {
+		const uint8_t* e = b + 8 + i * 16;
+		uint32_t index, off, samples;
+		memcpy(&index, e, 4);
+		memcpy(&off, e + 4, 4);
+		memcpy(&samples, e + 8, 4);
+		int channels = e[12];
+		if (index >= (uint32_t)A.soundCount || channels < 1 || channels > 2)
+			continue;
+		Audio* a = &A.audio[index];
+		a->channels = channels;
+		a->samples = samples;
+		uint32_t frameBytes = (samples + 13) / 14 * 8;
+		const uint8_t* p = b + off;
+		for (int c = 0; c < channels; c++) {
+			a->coefs[c] = (const int16_t*)p;
+			memcpy(a->loopHist[c], p + 32, 4);
+			a->frames[c] = p + 36;
+			p += 36 + frameBytes;
+		}
+		A.sfx[index].audio = a;
+	}
+	DSP_FlushDataCache(b, (u32)len);
+	A.banks[A.bankCount] = b;
+	snprintf(A.bankNames[A.bankCount], sizeof(A.bankNames[0]), "%s", name);
+	A.bankSizes[A.bankCount++] = (uint32_t)len;
+	return true;
+}
+
+void audioFreeBanks(void)
+{
+	if (!A.ok)
+		return;
+	for (int c = FIRST_SFX_CH; c < CHANNELS && A.dsp; c++)
+		ndspChnWaveBufClear(c);
+	memset(A.voiceUsed, 0, sizeof(A.voiceUsed));
+	for (int i = 0; i < A.soundCount; i++) {
+		A.sfx[i].audio = NULL;
+		for (int k = 0; k < MAX_POOL; k++)
+			A.sfx[i].inst[k].voice[0] = A.sfx[i].inst[k].voice[1] = -1;
+	}
+	memset(A.audio, 0, (size_t)A.soundCount * sizeof(Audio));
+	for (int i = 0; i < A.bankCount; i++)
+		linearFree(A.banks[i]);
+	A.bankCount = 0;
+}
+
+void audioFreeBanksExcept(const char* keep)
+{
+	int k = -1;
+	for (int i = 0; A.ok && keep && i < A.bankCount; i++)
+		if (!strcmp(A.bankNames[i], keep))
+			k = i;
+	if (k < 0) {
+		audioFreeBanks();
+		return;
+	}
+	for (int c = FIRST_SFX_CH; c < CHANNELS && A.dsp; c++)
+		ndspChnWaveBufClear(c);
+	memset(A.voiceUsed, 0, sizeof(A.voiceUsed));
+	const uint8_t* lo = A.banks[k];
+	const uint8_t* hi = lo + A.bankSizes[k];
+	for (int i = 0; i < A.soundCount; i++) {
+		for (int j = 0; j < MAX_POOL; j++)
+			A.sfx[i].inst[j].voice[0] = A.sfx[i].inst[j].voice[1] = -1;
+		const uint8_t* p = A.audio[i].frames[0];
+		if (!(p >= lo && p < hi)) { // (a sound of a bank going)
+			A.sfx[i].audio = NULL;
+			memset(&A.audio[i], 0, sizeof(Audio));
+		}
+	}
+	for (int i = 0; i < A.bankCount; i++)
+		if (i != k)
+			linearFree(A.banks[i]);
+	A.banks[0] = A.banks[k];
+	A.bankSizes[0] = A.bankSizes[k];
+	memmove(A.bankNames[0], A.bankNames[k], sizeof(A.bankNames[0]));
+	A.bankCount = 1;
+}
+
+void audioVoiceStats(int* peak, int* fails)
+{
+	*peak = A.voicePeak;
+	*fails = A.voiceFails;
+}
+
+uint32_t audioBankBytes(void)
+{
+	uint32_t t = 0;
+	for (int i = 0; i < A.bankCount; i++)
+		t += A.bankSizes[i];
+	return t;
+}
+
+int audioFind(const char* name)
+{
+	if (!A.ok || !name || !name[0])
+		return -1;
+	if (A.byName) { // (the first in order of those not before it: the first sound by that name, else the first group)
+		int lo = 0, hi = A.soundCount + A.groupCount;
+		while (lo < hi) {
+			int mid = (lo + hi) / 2;
+			if (strcasecmp(entryName(A.byName[mid]), name) < 0)
+				lo = mid + 1;
+			else
+				hi = mid;
+		}
+		return lo < A.soundCount + A.groupCount && !strcasecmp(entryName(A.byName[lo]), name) ? A.byName[lo] : -1;
+	}
+	for (int i = 0; i < A.soundCount; i++)
+		if (!strcasecmp(str(A.soundDefs[i].id), name))
+			return i;
+	for (int i = 0; i < A.groupCount; i++)
+		if (!strcasecmp(str(A.groupDefs[i].id), name))
+			return A.soundCount + i;
+	return -1;
+}
+
+void audioPlay(int id, int playerID)
+{
+	if (!A.ok || id < 0 || A.paused)
+		return;
+	if (id >= A.soundCount) {
+		if (id - A.soundCount < A.groupCount)
+			groupPlay(&A.groups[id - A.soundCount], playerID);
+		return;
+	}
+	Sfx* s = &A.sfx[id];
+	sfxPlay(s, true, playerID);
+	sfxSetVolume(s, s->def->isVO ? A.voVolume : A.soundVolume);
+}
+
+void audioPlayName(const char* name) { audioPlay(audioFind(name), -1); }
+
+void audioStop(int id, bool immediate)
+{
+	if (A.ok && id >= 0 && id < A.soundCount)
+		sfxStop(&A.sfx[id], immediate);
+}
+
+void audioStopName(const char* name, bool immediate) { audioStop(audioFind(name), immediate); }
+
+bool audioIsPlaying(int id)
+{
+	return A.ok && id >= 0 && id < A.soundCount && sfxIsPlaying(&A.sfx[id]);
+}
+
+bool audioIsLooped(int id) { return A.ok && id >= 0 && id < A.soundCount && isLooped(&A.sfx[id]); }
+
+void audioStopAll(void)
+{
+	for (int i = 0; A.ok && i < A.soundCount; i++)
+		sfxStop(&A.sfx[i], true);
+}
+
+void audioPauseAll(bool paused)
+{
+	if (!A.ok || A.paused == paused)
+		return;
+	A.paused = paused;
+	for (int i = 0; i < A.soundCount; i++) {
+		Sfx* s = &A.sfx[i];
+		for (int k = 0; k < s->count; k++) {
+			Instance* in = &s->inst[k];
+			if (paused && instState(in) == INST_PLAYING) {
+				in->state = INST_PAUSED;
+				in->pausedLeft = in->end >= 0 ? in->end - A.time : -1;
+			} else if (!paused && in->state == INST_PAUSED) {
+				in->state = INST_PLAYING;
+				wake(s);
+				if (in->end >= 0)
+					in->end = A.time + in->pausedLeft;
+			}
+		}
+	}
+	for (int c = FIRST_SFX_CH; c < CHANNELS && A.dsp; c++)
+		ndspChnSetPaused(c, paused);
+	if (A.dsp) {
+		ndspChnSetPaused(MUSIC_CH_L, paused);
+		ndspChnSetPaused(MUSIC_CH_R, paused);
+	}
+}
+
+// ---- Music (Song) ----
+
+// A song plays from MUSIC_BUFS buffers of a block each (0.44 s), each filled again once the DSP is done with it. A
+// block read from the SD card takes 10-15 ms on an Old 3DS (the card's time, not the CPU's), so the reader, a thread of
+// its own, reads it while the game goes on: the game asks for a buffer's next block, then queues it to the DSP once
+// it's in, in the order asked (the other buffers keep the DSP playing a second or more meanwhile).
+enum { BUF_IDLE, BUF_READING, BUF_READY, BUF_QUEUED, BUF_FAILED };
+
+typedef struct {
+	FILE*    f;
+	const uint8_t* mem;        // (a preloaded song: its file in memory, read from instead of f)
+	size_t   memSize;
+	char     name[64];
+	uint32_t introSamples, loopSamples, blockFrames;
+	int16_t  coefs[2][16];
+	int16_t  loopHist[2][2];
+	uint32_t introBlocks, loopBlocks;
+	long     dataStart;
+	uint32_t nextBlock;       // in intro + loop block order
+	bool     hasIntro, loop, playing, stopping;
+	bool     opening;         // (the reader opening its file: set up once it has, in musicTick)
+	bool     askedPaused;     // (asked for with the sounds paused)
+	bool     asSound;         // (audioPlaySoundStream's: at the sounds' volume, not the music's)
+	float    volume, fade, fadeDuration;
+	uint8_t* buf[MUSIC_BUFS]; // L then R per buffer (linear memory)
+	ndspWaveBuf wb[MUSIC_BUFS][2];
+	ndspAdpcmData adpcm[MUSIC_BUFS][2];
+	uint8_t  state[MUSIC_BUFS]; // BUF_* (READING to READY or FAILED: the reader's, under gReaderLock)
+	uint32_t blk[MUSIC_BUFS];   // the block each holds, or is getting
+	long     at[MUSIC_BUFS];    // ...its place in the file
+	uint8_t  order[MUSIC_BUFS]; // the buffers asked for, in order, not queued to the DSP yet
+	int      orderFirst, orderCount;
+	bool     ended;             // no more blocks to ask for (a song that doesn't loop, or a read failed)
+} Song;
+
+static Song gSong;
+static struct {
+	char name[64], intro[64];
+	bool loop, pending, asSound;
+	float volume;
+} gNextSong;
+
+// The reader: the song file it's asked to open (its header read too: the card's open and first read take 20-30 ms on
+// an Old 3DS) and the buffers it's asked to read, in order. Each open and read is the song's of its time (gSongGen):
+// one that ends after its song's been let go (musicFree) lands nowhere.
+#define MUSIC_HEAD (16 + 64 + 8)
+enum { OPEN_NONE, OPEN_WANTED, OPEN_OPENING, OPEN_DONE, OPEN_FAILED };
+static Thread        gReader;
+static LightEvent    gReaderWake;
+static LightLock     gReaderLock;
+static char          gOpenPath[256];
+static uint8_t       gOpenHead[MUSIC_HEAD];
+static volatile int  gOpenState; // OPEN_*
+static int           gReads[MUSIC_BUFS], gReadFirst, gReadCount;
+static volatile bool gReaderQuit;
+static uint32_t      gSongGen;
+
+// Songs read from the card let go of (musicFree): their files closed by the reader, after any read of theirs it's in
+// the middle of (the card can take its time over a close or a read: the game doesn't wait for it); their buffers freed
+// by the game once the reader's done with them (musicReap: the linear heap isn't the reader's to touch)
+#define RETIRED_MAX 4
+static struct {
+	FILE*    f;
+	uint8_t* buf[MUSIC_BUFS];
+	bool     done; // (the reader's past any read of it: its buffers can go)
+} gRetired[RETIRED_MAX];
+static int gRetiredFirst, gRetiredCount;
+
+static void readerMain(void* arg)
+{
+	(void)arg;
+	crashCatch("audio reader");
+	while (!gReaderQuit) {
+		LightEvent_Wait(&gReaderWake);
+		for (;;) {
+			LightLock_Lock(&gReaderLock);
+			// (a song let go of: its file closed; the reader's done with it, here, so its buffers can go)
+			FILE* retire = NULL;
+			for (int k = 0; k < gRetiredCount && !retire; k++) {
+				int r = (gRetiredFirst + k) % RETIRED_MAX;
+				if (!gRetired[r].done) {
+					retire = gRetired[r].f;
+					gRetired[r].f = NULL;
+					gRetired[r].done = true;
+				}
+			}
+			if (retire) {
+				LightLock_Unlock(&gReaderLock);
+				fclose(retire);
+				continue;
+			}
+			if (!gReaderQuit && gOpenState == OPEN_WANTED) {
+				gOpenState = OPEN_OPENING;
+				uint32_t gen = gSongGen;
+				char path[sizeof(gOpenPath)];
+				memcpy(path, gOpenPath, sizeof(path));
+				LightLock_Unlock(&gReaderLock);
+				uint8_t head[MUSIC_HEAD];
+				FILE* f = fopen(path, "rb");
+				bool ok = f && fread(head, 1, MUSIC_HEAD, f) == MUSIC_HEAD && !memcmp(head, "TMUS", 4);
+				if (!ok && f) {
+					fclose(f);
+					f = NULL;
+				}
+				LightLock_Lock(&gReaderLock);
+				if (gen == gSongGen) {
+					memcpy(gOpenHead, head, sizeof(head));
+					gSong.f = f;
+					gOpenState = ok ? OPEN_DONE : OPEN_FAILED;
+					f = NULL;
+				} else if (gOpenState == OPEN_OPENING) { // (let go of meanwhile: not wanted; a newer one asked for is)
+					gOpenState = OPEN_NONE;
+				}
+				LightLock_Unlock(&gReaderLock);
+				if (f)
+					fclose(f);
+				continue;
+			}
+			if (gReaderQuit || !gReadCount) {
+				LightLock_Unlock(&gReaderLock);
+				break;
+			}
+			int i = gReads[gReadFirst];
+			gReadFirst = (gReadFirst + 1) % MUSIC_BUFS;
+			gReadCount--;
+			uint32_t gen = gSongGen;
+			FILE* f = gSong.f;
+			long at = gSong.at[i];
+			uint8_t* buf = gSong.buf[i];
+			size_t size = (size_t)gSong.blockFrames * 16;
+			LightLock_Unlock(&gReaderLock);
+			bool ok = fseek(f, at, SEEK_SET) == 0 && fread(buf, 1, size, f) == size;
+			LightLock_Lock(&gReaderLock);
+			if (gen == gSongGen)
+				gSong.state[i] = ok ? BUF_READY : BUF_FAILED;
+			LightLock_Unlock(&gReaderLock);
+		}
+	}
+}
+
+// (started with the first song read from the card; above the game's priority, so a block's read goes on as soon as
+// the card's done)
+static void readerStart(void)
+{
+	if (gReader)
+		return;
+	LightLock_Init(&gReaderLock);
+	LightEvent_Init(&gReaderWake, RESET_ONESHOT);
+	s32 prio = 0x30;
+	svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+	gReaderQuit = false;
+	gReader = threadCreate(readerMain, NULL, 16 * 1024, prio > 0x18 ? prio - 1 : prio, -2, false);
+}
+
+// The let-go songs the reader's done with: their buffers freed (all of them: once the reader's gone)
+static void musicReap(bool all)
+{
+	if (!gReader && !all)
+		return;
+	for (;;) {
+		if (gReader)
+			LightLock_Lock(&gReaderLock);
+		bool any = gRetiredCount > 0 && (all || gRetired[gRetiredFirst].done);
+		FILE* f = NULL;
+		uint8_t* buf[MUSIC_BUFS];
+		if (any) {
+			int r = gRetiredFirst;
+			f = gRetired[r].f; // (the reader gone before it was closed: closed here)
+			memcpy(buf, gRetired[r].buf, sizeof(buf));
+			memset(&gRetired[r], 0, sizeof(gRetired[r]));
+			gRetiredFirst = (gRetiredFirst + 1) % RETIRED_MAX;
+			gRetiredCount--;
+		}
+		if (gReader)
+			LightLock_Unlock(&gReaderLock);
+		if (!any)
+			return;
+		if (f)
+			fclose(f);
+		for (int i = 0; i < MUSIC_BUFS; i++)
+			if (buf[i])
+				linearFree(buf[i]);
+	}
+}
+
+static void readerStop(void)
+{
+	if (!gReader)
+		return;
+	gReaderQuit = true;
+	LightEvent_Signal(&gReaderWake);
+	threadJoin(gReader, U64_MAX);
+	threadFree(gReader);
+	gReader = NULL;
+	musicReap(true);
+}
+
+// The song let go of. One read from the card by the reader goes to it (its reads not begun dropped, one it's opening
+// or reading left to land nowhere): its file closed there, its buffers freed once that's done (musicReap), so the game
+// never waits for the card here. (The reader with RETIRED_MAX of them still to see to: waited for, as it's quick.)
+static void musicFree(void)
+{
+	if (A.dsp) {
+		ndspChnWaveBufClear(MUSIC_CH_L);
+		ndspChnWaveBufClear(MUSIC_CH_R);
+	}
+	bool handed = false;
+	if (gReader) {
+		musicReap(false);
+		while (gRetiredCount >= RETIRED_MAX) { // (the card that slow: the old way, a wait)
+			svcSleepThread(1000000);
+			musicReap(false);
+		}
+		LightLock_Lock(&gReaderLock);
+		gReadCount = 0;
+		if (gOpenState != OPEN_OPENING) // (one being opened: the reader's to drop)
+			gOpenState = OPEN_NONE;
+		gSongGen++;
+		if (gSong.f) {
+			int r = (gRetiredFirst + gRetiredCount++) % RETIRED_MAX;
+			gRetired[r].f = gSong.f;
+			memcpy(gRetired[r].buf, gSong.buf, sizeof(gRetired[r].buf));
+			gRetired[r].done = false;
+			handed = true;
+		}
+		LightLock_Unlock(&gReaderLock);
+		if (handed)
+			LightEvent_Signal(&gReaderWake);
+	}
+	if (!handed) { // (no reader, or no file: a preloaded song's, or one still being opened)
+		if (gSong.f)
+			fclose(gSong.f);
+		for (int i = 0; i < MUSIC_BUFS; i++)
+			if (gSong.buf[i])
+				linearFree(gSong.buf[i]);
+	}
+	memset(&gSong, 0, sizeof(gSong));
+}
+
+static void musicMix(void)
+{
+	if (!A.dsp)
+		return;
+	float v = gSong.volume * gSong.fade * (gSong.asSound ? A.soundVolume : A.musicVolume);
+	float l[12] = { v, 0 }, r[12] = { 0, v };
+	ndspChnSetMix(MUSIC_CH_L, l);
+	ndspChnSetMix(MUSIC_CH_R, r);
+}
+
+// Asks for the next block in buffer i (false: the song has no more): copied now from a preloaded song, read by the
+// reader from the card (or here, without a reader)
+static bool musicRequest(int i)
+{
+	uint32_t total = gSong.introBlocks + gSong.loopBlocks;
+	if (gSong.nextBlock >= total) {
+		if (!gSong.loop || !gSong.loopBlocks)
+			return false;
+		gSong.nextBlock = gSong.introBlocks;
+	}
+	uint32_t blk = gSong.nextBlock++;
+	size_t size = (size_t)gSong.blockFrames * 16; // (both channels)
+	gSong.blk[i] = blk;
+	gSong.at[i] = gSong.dataStart + (long)(blk * size);
+	gSong.order[(gSong.orderFirst + gSong.orderCount++) % MUSIC_BUFS] = (uint8_t)i;
+	if (gSong.mem) {
+		bool ok = (size_t)gSong.at[i] + size <= gSong.memSize;
+		if (ok)
+			memcpy(gSong.buf[i], gSong.mem + gSong.at[i], size);
+		gSong.state[i] = ok ? BUF_READY : BUF_FAILED;
+	} else if (!gReader) {
+		bool ok = fseek(gSong.f, gSong.at[i], SEEK_SET) == 0 && fread(gSong.buf[i], 1, size, gSong.f) == size;
+		gSong.state[i] = ok ? BUF_READY : BUF_FAILED;
+	} else {
+		LightLock_Lock(&gReaderLock);
+		gSong.state[i] = BUF_READING;
+		gReads[(gReadFirst + gReadCount++) % MUSIC_BUFS] = i;
+		LightLock_Unlock(&gReaderLock);
+		LightEvent_Signal(&gReaderWake);
+	}
+	return true;
+}
+
+// Queues buffer i's block, in, to the DSP
+static void musicSubmit(int i)
+{
+	uint32_t blk = gSong.blk[i];
+	uint32_t bytes = gSong.blockFrames * 8;
+	DSP_FlushDataCache(gSong.buf[i], bytes * 2);
+	bool inLoop = blk >= gSong.introBlocks;
+	uint32_t partBlk = inLoop ? blk - gSong.introBlocks : blk;
+	uint32_t partBlocks = inLoop ? gSong.loopBlocks : gSong.introBlocks;
+	uint32_t partSamples = inLoop ? gSong.loopSamples : gSong.introSamples;
+	uint32_t samples = gSong.blockFrames * 14;
+	if (partBlk == partBlocks - 1)
+		samples = partSamples - partBlk * gSong.blockFrames * 14;
+	for (int c = 0; c < 2; c++) {
+		ndspWaveBuf* wb = &gSong.wb[i][c];
+		memset(wb, 0, sizeof(*wb));
+		wb->data_adpcm = gSong.buf[i] + (uint32_t)c * bytes;
+		wb->nsamples = samples;
+		if (partBlk == 0) {
+			// (a part's start: the decoder's history as the encoder had it)
+			gSong.adpcm[i][c].index = wb->data_adpcm[0];
+			gSong.adpcm[i][c].history0 = inLoop ? gSong.loopHist[c][0] : 0;
+			gSong.adpcm[i][c].history1 = inLoop ? gSong.loopHist[c][1] : 0;
+			wb->adpcm_data = &gSong.adpcm[i][c];
+		}
+		ndspChnWaveBufAdd(c == 0 ? MUSIC_CH_L : MUSIC_CH_R, wb);
+	}
+	gSong.state[i] = BUF_QUEUED;
+}
+
+// The blocks asked for that are in, queued to the DSP in the order asked (one still being read holds up those after
+// it; one that couldn't be read ends the song there)
+static void musicSubmitReady(void)
+{
+	while (gSong.orderCount) {
+		int i = gSong.order[gSong.orderFirst];
+		if (gReader)
+			LightLock_Lock(&gReaderLock);
+		int st = gSong.state[i];
+		if (gReader)
+			LightLock_Unlock(&gReaderLock);
+		if (st == BUF_READING)
+			break;
+		gSong.orderFirst = (gSong.orderFirst + 1) % MUSIC_BUFS;
+		gSong.orderCount--;
+		if (st == BUF_READY) {
+			musicSubmit(i);
+		} else {
+			gSong.state[i] = BUF_IDLE;
+			gSong.ended = true;
+		}
+	}
+}
+
+static bool gRemix; // (AudioManager._musicSearchPath "Remix")
+
+void audioSetRemix(bool on) { gRemix = on; }
+
+// AudioManager.PlayMusic's search path: the song's file (relative to the data root, without its extension), in Remix
+// when the search path's set and the remix is there (the intro with it: one file here)
+static void songFile(const char* song, char* out, size_t size)
+{
+	if (gRemix) {
+		char rel[160], path[256];
+		snprintf(rel, sizeof(rel), "music/Remix/%s.mus", song);
+		dataPath(rel, path, sizeof(path));
+		struct stat st;
+		if (stat(path, &st) == 0) {
+			snprintf(out, size, "Remix/%s", song);
+			return;
+		}
+	}
+	snprintf(out, size, "%s", song);
+}
+
+// Songs read whole into memory (audioPreloadMusic), by their file (songFile's)
+#define MAX_PRELOADED_SONGS 4
+static struct {
+	char     name[64];
+	uint8_t* data;
+	size_t   size;
+} gPreloaded[MAX_PRELOADED_SONGS];
+
+bool audioPreloadMusic(const char* songName)
+{
+	char song[64];
+	songFile(songName, song, sizeof(song));
+	int slot = -1;
+	for (int i = 0; i < MAX_PRELOADED_SONGS; i++) {
+		if (gPreloaded[i].data && !strcasecmp(gPreloaded[i].name, song))
+			return true;
+		if (!gPreloaded[i].data && slot < 0)
+			slot = i;
+	}
+	if (slot < 0)
+		return false;
+	char rel[80];
+	snprintf(rel, sizeof(rel), "music/%s.mus", song);
+	size_t size;
+	uint8_t* data = dataReadFile(rel, &size);
+	if (!data)
+		return false;
+	snprintf(gPreloaded[slot].name, sizeof(gPreloaded[slot].name), "%s", song);
+	gPreloaded[slot].data = data;
+	gPreloaded[slot].size = size;
+	return true;
+}
+
+void audioFreePreloadedMusic(void)
+{
+	if (gSong.mem) // (the song playing is one of them)
+		musicFree();
+	for (int i = 0; i < MAX_PRELOADED_SONGS; i++) {
+		free(gPreloaded[i].data);
+		memset(&gPreloaded[i], 0, sizeof(gPreloaded[i]));
+	}
+}
+
+// The song's header in: its blocks laid out, the DSP's channels set up, its first blocks asked for
+static void musicBegin(const uint8_t* head)
+{
+	memcpy(&gSong.introSamples, head + 4, 4);
+	memcpy(&gSong.loopSamples, head + 8, 4);
+	memcpy(&gSong.blockFrames, head + 12, 4);
+	memcpy(gSong.coefs, head + 16, 64);
+	memcpy(gSong.loopHist, head + 80, 8);
+	uint32_t blockSamples = gSong.blockFrames * 14;
+	gSong.introBlocks = (gSong.introSamples + blockSamples - 1) / blockSamples;
+	gSong.loopBlocks = (gSong.loopSamples + blockSamples - 1) / blockSamples;
+	gSong.dataStart = MUSIC_HEAD;
+	gSong.nextBlock = gSong.hasIntro ? 0 : gSong.introBlocks;
+	if (!A.dsp)
+		return;
+	for (int c = 0; c < 2; c++) {
+		int ch = c == 0 ? MUSIC_CH_L : MUSIC_CH_R;
+		ndspChnReset(ch);
+		ndspChnSetInterp(ch, NDSP_INTERP_POLYPHASE);
+		ndspChnSetRate(ch, DSP_RATE);
+		ndspChnSetFormat(ch, NDSP_FORMAT_MONO_ADPCM);
+		ndspChnSetAdpcmCoefs(ch, (u16*)gSong.coefs[c]);
+	}
+	musicMix();
+	for (int i = 0; i < MUSIC_BUFS; i++) {
+		gSong.buf[i] = linearAlloc(gSong.blockFrames * 8 * 2);
+		if (!gSong.buf[i])
+			break;
+		if (!musicRequest(i)) {
+			gSong.ended = true;
+			break;
+		}
+	}
+	musicSubmitReady();
+}
+
+static bool musicStart(const char* name, bool hasIntro, bool loop, float volume, bool asSound)
+{
+	musicFree();
+	gSong.asSound = asSound;
+	uint8_t head[MUSIC_HEAD];
+	char path[256], file[64];
+	if (asSound) // (a sound of its own: never a remix)
+		snprintf(file, sizeof(file), "%s", name);
+	else
+		songFile(name, file, sizeof(file));
+	int pre = -1;
+	for (int i = 0; i < MAX_PRELOADED_SONGS && pre < 0; i++)
+		if (gPreloaded[i].data && !strcasecmp(gPreloaded[i].name, file))
+			pre = i;
+	if (pre >= 0) {
+		if (gPreloaded[pre].size < sizeof(head) || memcmp(gPreloaded[pre].data, "TMUS", 4) != 0)
+			return false;
+		memcpy(head, gPreloaded[pre].data, sizeof(head));
+		gSong.mem = gPreloaded[pre].data;
+		gSong.memSize = gPreloaded[pre].size;
+	} else {
+		snprintf(path, sizeof(path), TMN_DATA_ROOT "music/%s.mus", file);
+		readerStart();
+		if (!gReader) { // (no reader: opened here)
+			FILE* f = fopen(path, "rb");
+			if (!f)
+				return false;
+			if (fread(head, 1, sizeof(head), f) != sizeof(head) || memcmp(head, "TMUS", 4) != 0) {
+				fclose(f);
+				return false;
+			}
+			gSong.f = f;
+		}
+	}
+	snprintf(gSong.name, sizeof(gSong.name), "%s", name);
+	gSong.hasIntro = hasIntro;
+	gSong.loop = loop;
+	gSong.volume = volume;
+	gSong.fade = 1;
+	gSong.playing = true;
+	if (pre < 0 && gReader) {
+		gSong.opening = true;
+		gSong.askedPaused = A.paused;
+		LightLock_Lock(&gReaderLock);
+		snprintf(gOpenPath, sizeof(gOpenPath), "%s", path);
+		gOpenState = OPEN_WANTED;
+		LightLock_Unlock(&gReaderLock);
+		LightEvent_Signal(&gReaderWake);
+		return true;
+	}
+	musicBegin(head);
+	return true;
+}
+
+static void playStream(const char* song, const char* intro, bool loop, bool allowResume, float volume, bool asSound)
+{
+	if (!A.ok || !song)
+		return;
+	if (strcasecmp(song, gSong.name) != 0 || !allowResume) {
+		if (gSong.playing) {
+			// (the current one fades out over 0.2 s, then this one starts)
+			gSong.stopping = true;
+			gSong.fadeDuration = 0.2f;
+			snprintf(gNextSong.name, sizeof(gNextSong.name), "%s", song);
+			snprintf(gNextSong.intro, sizeof(gNextSong.intro), "%s", intro ? intro : "");
+			gNextSong.loop = loop;
+			gNextSong.volume = volume;
+			gNextSong.asSound = asSound;
+			gNextSong.pending = true;
+			return;
+		}
+		if (!song[0])
+			return;
+		musicStart(song, intro && intro[0], loop, volume, asSound);
+	} else if (gSong.stopping) {
+		gSong.stopping = false;
+		gSong.fade = 1;
+		gSong.volume = volume;
+		musicMix();
+	}
+}
+
+void audioPlayMusic(const char* song, const char* intro, bool loop, bool allowResume, float volume)
+{
+	playStream(song, intro, loop, allowResume, volume, false);
+}
+
+void audioPlaySoundStream(const char* name) { playStream(name, NULL, false, false, 1, true); }
+
+void audioStopMusic(float fadeDuration)
+{
+	gNextSong.pending = false;
+	if (!gSong.playing)
+		return;
+	if (fadeDuration <= 0) {
+		musicFree();
+		return;
+	}
+	gSong.stopping = true;
+	gSong.fadeDuration = fadeDuration;
+}
+
+const char* audioCurrentMusic(void) { return gSong.playing && !gSong.stopping ? gSong.name : ""; }
+
+static void musicPumpBlocks(void)
+{
+	if (gSong.playing && A.dsp && !A.paused) {
+		musicSubmitReady();
+		// (a buffer the DSP's done with: its next block asked for)
+		for (int i = 0; i < MUSIC_BUFS; i++) {
+			if (!gSong.buf[i] || gSong.state[i] != BUF_QUEUED)
+				continue;
+			int st = gSong.wb[i][0].status, st2 = gSong.wb[i][1].status;
+			if ((st == NDSP_WBUF_DONE || st == NDSP_WBUF_FREE) && (st2 == NDSP_WBUF_DONE || st2 == NDSP_WBUF_FREE)) {
+				gSong.state[i] = BUF_IDLE;
+				if (!gSong.ended && !musicRequest(i))
+					gSong.ended = true;
+			}
+		}
+		musicSubmitReady();
+	}
+}
+
+
+/* Xbox-only same main-thread streaming service. This moves no logical clock,
+   does not start/retire songs, and never performs a blocking file read. */
+void tmnxAudioServiceDuringDraw(void)
+{
+    static u64 last;
+    if (!gSong.playing || !gSong.f || !gReader || gSong.opening ||
+        !A.dsp || A.paused || (gSong.ended && !gSong.orderCount))
+        return;
+    u64 now = svcGetSystemTick();
+    if (now - last < CPU_TICKS_PER_MSEC * 32u) return;
+    last = now;
+    musicPumpBlocks();
+}
+
+static void musicTick(float dt)
+{
+	musicReap(false); // (let-go songs' buffers the reader's done with)
+	// (a song the reader's been opening: set up once it's in, gone if it couldn't be)
+	if (gSong.opening) {
+		LightLock_Lock(&gReaderLock);
+		int st = gOpenState;
+		LightLock_Unlock(&gReaderLock);
+		if (st == OPEN_DONE) {
+			gOpenState = OPEN_NONE;
+			gSong.opening = false;
+			musicBegin(gOpenHead);
+			// (as it'd have been, set up when asked for: the sounds paused since, it's paused with them)
+			if (A.dsp && A.paused && !gSong.askedPaused) {
+				ndspChnSetPaused(MUSIC_CH_L, true);
+				ndspChnSetPaused(MUSIC_CH_R, true);
+			}
+		} else if (st == OPEN_FAILED) {
+			musicFree();
+		}
+	}
+	if (gSong.playing && gSong.stopping) {
+		gSong.fade -= dt / (gSong.fadeDuration > 0 ? gSong.fadeDuration : 0.001f);
+		if (gSong.fade <= 0) {
+			musicFree();
+		} else {
+			musicMix();
+		}
+	}
+	musicPumpBlocks();
+	if (gSong.playing && A.dsp && !A.paused) {
+		if (gSong.ended && !gSong.orderCount && !ndspChnIsPlaying(MUSIC_CH_L))
+			musicFree(); // (a song that doesn't loop: over)
+	}
+	if (!gSong.playing && gNextSong.pending) {
+		gNextSong.pending = false;
+		musicStart(gNextSong.name, gNextSong.intro[0] != 0, gNextSong.loop, gNextSong.volume, gNextSong.asSound);
+	}
+}
+
+void audioTick(float dt)
+{
+	if (!A.ok)
+		return;
+	A.ticks++;
+	if (gWoke) { // (the lid opened: played here, the DSP back up by now)
+		gWoke = false;
+		wakePlay();
+	}
+	if (!A.paused) {
+		// (the game's frame for its sounds is the update's, the stage's tick and this one alike: the clock moves on after
+		// the sounds' ticks, so a play these replay starts in the same frame as a play from the stage's tick before it)
+		// (in order, as every sound's tick; a bit set meanwhile, one ahead still has its tick)
+		for (int i = 0; i < A.soundCount;) {
+			uint32_t bits = A.awake[i >> 5] >> (i & 31);
+			if (!bits) {
+				i = (i | 31) + 1;
+				continue;
+			}
+			i += __builtin_ctz(bits);
+			Sfx* s = &A.sfx[i];
+			sfxTick(s, dt);
+			if (!(s->cooldownTimer > 0) && !s->requestPlay && !s->keepPlaying && !sfxIsPlaying(s))
+				A.awake[i >> 5] &= ~(1u << (i & 31));
+			i++;
+		}
+		for (int i = 0; i < A.groupCount; i++)
+			if (A.groups[i].cooldownTimer > 0)
+				A.groups[i].cooldownTimer -= dt;
+		for (int i = 0; i < A.channelCount; i++)
+			channelCleanup(&A.channels[i]);
+		A.time += dt;
+	}
+	musicTick(dt);
+}
+
+
+===== SOURCE egr-stage/source/camblock.c BYTE 0 =====
+#include <stdio.h>
+#include <stdlib.h>
+#include "camblock.h"
+#include "exotic.h"
+
+#include "autoscroll.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "enemy.h"
+#include "breakable.h"
+#include "projectile.h"
+#include "spawner.h"
+#include "cutscene.h"
+#include "spawncoord.h"
+#include "hazard.h"
+#include "fx.h"
+#include "survival.h"
+
+// WaveDifficulty for the number of players (CameraBlockTrigger.GetCurrentDifficulty).
+static int currentDifficulty(const Scene* s)
+{
+	int n = s->localPlayerCount > 1 ? (int)s->localPlayerCount : s->playerCount;
+	return n <= 1 ? 1 : n <= 3 ? 2 : 4;
+}
+
+static bool originalFault(Scene* s)
+{
+    return s && s->nativeMembership && s->nativeMembership->fault;
+}
+static bool originalVisit(Scene* s,bool ok)
+{
+    if (!ok && s && s->nativeMembership) s->nativeMembership->fault=true;
+    return ok;
+}
+static const SceneOriginalWaveOps* originalOps(Scene* s)
+{
+    return s && s->nativeMembership && !s->nativeMembership->fault ? s->nativeMembership->originalWaveOps : NULL;
+}
+bool sceneInstallOriginalWaveOps(Scene* s,const SceneOriginalWaveOps* ops)
+{
+    if (!s || !s->nativeMembership || s->nativeMembership->scene!=s ||
+        s->nativeMembership->count || s->nativeMembership->fault || s->nativeMembership->originalWaveOps ||
+        !ops || !ops->set_active || !ops->reset || !ops->count_blocking || !ops->wander_offsets ||
+        !ops->send_message || !ops->broadcast || !ops->spawn_repeated_group || !ops->cutscene_sender)
+        return false;
+    s->nativeMembership->originalWaveOps=ops;
+    return true;
+}
+void sceneSetActive(Scene* s, SceneObject* o, bool active)
+{
+    if (s && s->nativeMembership) {
+        const SceneOriginalWaveOps* ops=originalOps(s);
+        originalVisit(s,ops && o && ops->set_active(ops->ctx,s,o,active));
+        return;
+    }
+	if (o->kind == OBJ_ENEMY) {
+		enemySetActive((Enemy*)o, s, active);
+		return;
+	}
+	if (o->kind == OBJ_PROJECTILE || o->kind == OBJ_BREAKABLE || o->kind == OBJ_HAZARD || o->kind == OBJ_BAXTER_LASER) // Actor2d (BaxterLaser: its own): the body follows
+		charSetBodyEnabled((Character*)o, s, active);
+	sceneInvalidate(s, o);
+	o->active = active;
+	if (o->kind == OBJ_HAZARD) {
+		extern void hazardOnSetActive(struct Hazard * h, bool active);
+		hazardOnSetActive((struct Hazard*)o, active);
+	}
+	if (o->kind == OBJ_BASICANIM)
+		basicAnimOnSetActive((BasicAnim*)o, active);
+}
+
+static void objReset(Scene* s, SceneObject* o)
+{
+    if (s && s->nativeMembership) {
+        const SceneOriginalWaveOps* ops=originalOps(s);
+        originalVisit(s,ops && o && ops->reset(ops->ctx,s,o,false));
+        return;
+    }
+	if (o->vt && o->vt->reset)
+		o->vt->reset(o, s);
+}
+
+static void objPostReset(Scene* s, SceneObject* o)
+{
+    if (s && s->nativeMembership) {
+        const SceneOriginalWaveOps* ops=originalOps(s);
+        originalVisit(s,ops && o && ops->reset(ops->ctx,s,o,true));
+        return;
+    }
+	if (o->vt && o->vt->postReset)
+		o->vt->postReset(o, s);
+}
+
+static const LvlGroup* group(const CamBlock* b, int index)
+{
+	return index >= 0 && index < b->groups->groupCount ? &b->groups->groups[index] : NULL;
+}
+
+static SceneObject* member(const CamBlock* b, Scene* s, const LvlGroup* g, int i)
+{
+	return sceneLevelObject(s, b->groups->members[g->firstMember + i]);
+}
+
+// ICameraBlockWaveObject: whether an object still holds the wave up.
+static bool shouldCountWaveObject(const SceneObject* o)
+{
+	if (!o)
+		return false;
+	if (o->kind == OBJ_ENEMY) {
+		// (CanBlockCameraWhenInactive and IsBlockingWaveCompletion: until its spawn coordinator has brought it out)
+		const Enemy* e = (const Enemy*)o;
+		bool coordinating = e->coordinator && spawnCoordinatorIsBlocking(e->coordinator);
+		return (o->active || coordinating) && (e->isActiveInWave || coordinating);
+	}
+	if (o->kind == OBJ_PROJECTILE)
+		return o->active && projectileIsBlockingWave((const Projectile*)o);
+	if (o->kind == OBJ_BREAKABLE)
+		return o->active && breakableIsBlockingWave((const Breakable*)o);
+	if (o->kind == OBJ_HAZARD) { // CanBlockWaveCompletion
+		const LvlHazard* d = ((const Hazard*)o)->data;
+		return o->active && ((d->blockWaveCompletion && ((const Hazard*)o)->isAutoScrollLevel) || d->blockWaveCompletionNonAutoScroll);
+	}
+	if (o->kind == OBJ_ARRANGEMENT) // (IsBlockingWaveCompletion: while it's active)
+		return o->active;
+	if (o->kind == OBJ_SPAWNER)
+		return o->active && !((const AnimatedSpawner*)o)->hasSpawned;
+	if (o->kind == OBJ_MOUSER_FACTORY)
+		return mouserFactoryIsBlocking((const MouserFactory*)o);
+	if ((o->kind == OBJ_OTHER || o->kind == OBJ_CUTSCENE) && o->vt && ((const WaveProxy*)o)->isWaveObject)
+		return o->active && ((const WaveProxy*)o)->blocking;
+	return false;
+}
+
+bool camBlockShouldCountWaveObject(const SceneObject* o) { return shouldCountWaveObject(o); }
+bool camBlockShouldCountWaveObjectInScene(Scene* s,const SceneObject* o)
+{
+    if (s && s->nativeMembership) {
+        bool blocking=true; /* never clear a blocked source wave when proof is unavailable */
+        const SceneOriginalWaveOps* ops=originalOps(s);
+        if (!originalVisit(s,ops && o && ops->count_blocking(ops->ctx,s,o,&blocking)))return true;
+        return blocking;
+    }
+    return shouldCountWaveObject(o);
+}
+static void waveWander(Scene* s,float a,float b,float c)
+{
+    if(s&&s->nativeMembership) {
+        const SceneOriginalWaveOps* ops=originalOps(s);
+        originalVisit(s,ops&&ops->wander_offsets(ops->ctx,s,a,b,c));return;
+    }
+    enemySetWanderScreenOffsets(a,b,c);
+}
+static bool waveSend(Scene* s,SceneObject* from,SceneObject* to,int message)
+{
+    if(s&&s->nativeMembership) {
+        const SceneOriginalWaveOps* ops=originalOps(s);
+        return originalVisit(s,ops&&ops->send_message(ops->ctx,s,from,to,message));
+    }
+    sceneSendTo(s,from,to,message,NULL);return true;
+}
+static bool waveBroadcast(Scene* s,SceneObject* from,int message)
+{
+    if(s&&s->nativeMembership) {
+        const SceneOriginalWaveOps* ops=originalOps(s);
+        return originalVisit(s,ops&&ops->broadcast(ops->ctx,s,from,message));
+    }
+    sceneBroadcast(s,from,message,NULL);return true;
+}
+
+bool camBlockDone(const CamBlock* b) { return b->state == CAMBLOCK_DONE && !b->data->neverUnlockCamera; }
+
+SceneObject* camBlockEntranceCutscene(Scene* s, Vec3 pos)
+{
+	for (int i = 0; i < s->objectCount; i++) {
+		SceneObject* o = s->objects[i];
+		if (o->kind != OBJ_CAMBLOCK)
+			continue;
+		CamBlock* b = (CamBlock*)o;
+		Rect z = { b->data->zone.x + (int)o->pos.x, b->data->zone.y + (int)o->pos.y, b->data->zone.w, b->data->zone.h };
+		if (!o->startActive || !o->active || camBlockDone(b) || b->data->waveCount <= 0 ||
+		    !((float)z.x <= pos.x && pos.x < (float)(z.x + z.w) && (float)z.y <= pos.y && pos.y < (float)(z.y + z.h)))
+			continue;
+		const LvlGroup* g = group(b, b->waves[0].group);
+		for (int k = 0; g && k < g->memberCount; k++) {
+			SceneObject* m = member(b, s, g, k);
+			if (m && m->kind == OBJ_CUTSCENE)
+				return m;
+		}
+	}
+	return NULL;
+}
+
+static void changeState(CamBlock* b, Scene* s, uint8_t st);
+static void toggleEndOfBlock(CamBlock* b, Scene* s, bool active);
+
+static int getNextWaveIndex(const CamBlock* b)
+{
+	int i = b->currentWaveIndex;
+	for (i++; i < b->data->waveCount; i++)
+		if (((b->waves[i].availableDifficulty & b->difficulty) || b->waves[i].startActive) && !b->disabled[i])
+			break;
+	return i;
+}
+
+static const LvlWave* currentWave(const CamBlock* b)
+{
+	if (b->data->introWave >= 0 && !b->hasPlayedIntroWave)
+		return &b->waves[b->data->introWave]; // (survival's: the intro cutscene)
+	if (b->currentWaveIndex < 0 || b->currentWaveIndex >= b->data->waveCount)
+		return NULL;
+	return &b->waves[b->currentWaveIndex];
+}
+
+static void cleanupWave(CamBlock* b,Scene* s)
+{
+	for (int i = b->contentCount - 1; i >= 0; i--) {
+		if (!camBlockShouldCountWaveObjectInScene(s,b->content[i])) {
+			memmove(&b->content[i], &b->content[i + 1], (size_t)(b->contentCount - i - 1) * sizeof(SceneObject*));
+			b->contentCount--;
+		}
+	}
+	b->forceDelayNextWave = false;
+}
+
+static bool shouldWaveForceDelayNext(const CamBlock* b, Scene* s, const LvlWave* w)
+{
+	const LvlGroup* g = group(b, w->group);
+	if (!g)
+		return false;
+	for (int i = 0; i < g->memberCount; i++)
+		if (camBlockShouldCountWaveObjectInScene(s,member(b,s,g,i)))
+			return false;
+	return true;
+}
+
+static bool internalStartWave(CamBlock* b, Scene* s)
+{
+	cleanupWave(b,s);
+    if(originalFault(s))return false;
+	const LvlWave* w = currentWave(b);
+	if (!w)
+		return false;
+	const LvlGroup* g = group(b, w->group);
+	bool intro = b->data->introWave >= 0 && w == &b->waves[b->data->introWave];
+	if (g) {
+		if (intro || !b->duplicate[b->currentWaveIndex]) {
+			SceneObject* toPostReset[CAMBLOCK_MAX_CONTENT];
+			int n = 0;
+			for (int i = 0; i < g->memberCount; i++) {
+				SceneObject* o = member(b, s, g, i);
+				if (!o)
+					continue;
+				if (b->contentCount < CAMBLOCK_MAX_CONTENT)
+					b->content[b->contentCount++] = o;
+				if (!w->startActive) {
+					objReset(s, o);
+					sceneSetActive(s, o, true);
+					if (n < CAMBLOCK_MAX_CONTENT)
+						toPostReset[n++] = o;
+				}
+				if(originalFault(s)||!waveSend(s,&b->obj,o,MSG_WAVE_START))return false;
+			}
+			for (int i = 0; i < n; i++) {
+				objPostReset(s, toPostReset[i]);
+                if(originalFault(s))return false;
+            }
+		}
+		else {
+			// A wave repeating a group: pooled copies of its members (GameObjectPoolManager.SpawnInstancedGroup).
+			SceneObject* spawned[CAMBLOCK_MAX_CONTENT];
+			int n = 0;
+            if (s->nativeMembership) {
+                size_t count=0; const SceneOriginalWaveOps* ops=originalOps(s);
+                if(!originalVisit(s,ops&&ops->spawn_repeated_group(ops->ctx,s,&b->obj,g,
+                    spawned,CAMBLOCK_MAX_CONTENT,&count)&&count<=CAMBLOCK_MAX_CONTENT))
+                    return false;
+                for(size_t k=0;k<count;++k)if(!originalVisit(s,spawned[k]!=NULL))return false;
+                n=(int)count;
+            } else
+			for (int i = 0; i < g->memberCount; i++) {
+				int idx = b->groups->members[g->firstMember + i];
+				SceneObject* src = sceneLevelObject(s, idx);
+				if (!src)
+					continue;
+				int pool = -1;
+				for (int k = 0; k < s->poolCount && pool < 0; k++)
+					if (s->pools[k].sceneObject == idx)
+						pool = k;
+				SceneObject* o = sceneSpawnPooled(s, pool, src->initialPos);
+				if (o && n < CAMBLOCK_MAX_CONTENT)
+					spawned[n++] = o;
+			}
+			for (int i = 0; i < n; i++)
+				camBlockAddToWave(b, spawned[i]);
+			for (int i = 0; i < n; i++) {
+				if (!w->startActive)
+					sceneSetActive(s, spawned[i], true);
+				if(originalFault(s)||!waveSend(s,&b->obj,spawned[i],MSG_WAVE_START))return false;
+			}
+		}
+	}
+	if (g && gSurvival && !s->nativeMembership) // (survival: the wave's enemies get their ranks)
+		survivalApplyEnemyRanks(gSurvival);
+	if (w->delayToNextWave > 0) {
+		b->forceDelayNextWave = shouldWaveForceDelayNext(b, s, w);
+		b->delayNextWaveTimer = w->delayToNextWave;
+	}
+	return !originalFault(s);
+}
+
+static bool startWave(CamBlock* b, Scene* s)
+{
+	if (b->data->introWave < 0 || b->hasPlayedIntroWave)
+		b->currentWaveIndex = getNextWaveIndex(b);
+	return internalStartWave(b, s);
+}
+
+// HasNextWave
+static bool hasNextWave(const CamBlock* b)
+{
+	if (b->data->introWave >= 0 && !b->hasPlayedIntroWave)
+		return true;
+	int n = getNextWaveIndex(b);
+	return n >= 0 && n < b->data->waveCount;
+}
+
+void camBlockForceStartIntroWave(CamBlock* b, Scene* s)
+{
+	b->hasPlayedIntroWave = false;
+	b->currentWaveIndex = -1;
+	startWave(b, s);
+}
+
+void camBlockAddToWave(CamBlock* b, SceneObject* o)
+{
+	if (b->contentCount < CAMBLOCK_MAX_CONTENT)
+		b->content[b->contentCount++] = o;
+}
+
+void camBlockTrigger(CamBlock* b, Scene* s)
+{
+	extern bool cameraObjectTriggerBlock(Scene * s, CamBlock * b);
+	if (b->obj.active && b->state == CAMBLOCK_IDLE && cameraObjectTriggerBlock(s, b))
+		changeState(b, s, CAMBLOCK_ACTIVATING);
+}
+
+static void runState(CamBlock* b, Scene* s, uint8_t st, int step, float dt)
+{
+    if(originalFault(s))return;
+	switch (st) {
+	case CAMBLOCK_IDLE:
+		// (with a camera path, blocks are triggered by the camera; without one, once its center is well inside; survival's
+		// are triggered by its manager)
+		if (step == 1 && !(gSurvival && gSurvival->info->manuallyTriggerCameraBlocks) && s->camera->waypointCount == 0 &&
+		    (!s->currentCameraBlock || s->currentCameraBlock == &b->obj)) {
+			float cx = s->camera->x + CAMERA_FRAME_W / 2.0f, cy = s->camera->y + CAMERA_FRAME_H / 2.0f;
+			Rect r = { b->data->zone.x + (int)b->obj.pos.x, b->data->zone.y + (int)b->obj.pos.y, b->data->zone.w, b->data->zone.h };
+			if (rectContainsPoint(rectInflate(r, -96, -96), cx, cy))
+				camBlockTrigger(b, s);
+		}
+		break;
+	case CAMBLOCK_ACTIVATING:
+		if (step == 0) {
+			b->difficulty = currentDifficulty(s);
+			waveWander(s,b->data->wanderScreenOffsetPositionTop,b->data->wanderScreenOffsetPositionMiddle,
+			                            b->data->wanderScreenOffsetPositionBottom);
+			b->localTimer = b->data->delayStart;
+		} else if (step == 1) {
+			if (b->managedManually) {
+				changeState(b, s, CAMBLOCK_ACTIVE);
+				break;
+			}
+			if (b->localTimer > 0) {
+				b->localTimer -= dt;
+				break;
+			}
+			float cx = s->camera->x + CAMERA_FRAME_W / 2.0f, cy = s->camera->y + CAMERA_FRAME_H / 2.0f;
+			Rect r = { b->data->zone.x + (int)b->obj.pos.x, b->data->zone.y + (int)b->obj.pos.y, b->data->zone.w, b->data->zone.h };
+			r = rectInflate(r, -(CAMERA_FRAME_W / 2 - 24), -(CAMERA_FRAME_H / 2 - 24));
+			if (b->obj.startActive || sceneAutoScroll(s) || rectContainsPoint(r, cx, cy)) {
+				b->currentWaveIndex = -1;
+				changeState(b, s, startWave(b, s) ? CAMBLOCK_ACTIVE : CAMBLOCK_DONE);
+			}
+		}
+		break;
+	case CAMBLOCK_ACTIVE:
+		if (step == 0) {
+			if(!waveBroadcast(s,&b->obj,MSG_CAMBLOCK_ACTIVE_START))return;
+		} else if (step == 1) {
+			b->delayNextWaveTimer -= dt;
+			if (b->managedManually)
+				break;
+			bool next = true;
+			const LvlWave* w = currentWave(b);
+			if (w) {
+				int n = 0;
+				for (int i = 0; i < b->contentCount; i++)
+					if (camBlockShouldCountWaveObjectInScene(s,b->content[i]))
+						n++;
+				// (survival: a block's last wave waits for every one of its enemies)
+                if(originalFault(s))return;
+				int threshold = !gSurvival || hasNextWave(b) ? w->enemyThresholdToNextWave : 0;
+				if (n > threshold || b->forceDelayNextWave)
+					next = false;
+				if (w->delayToNextWave > 0 && b->delayNextWaveTimer <= 0)
+					next = true;
+			}
+			if (!next || s->currentCameraBlock != &b->obj)
+				break;
+			if (b->data->introWave >= 0 && w == &b->waves[b->data->introWave])
+				b->hasPlayedIntroWave = true;
+			if (!startWave(b, s))
+				changeState(b, s, CAMBLOCK_DONE);
+		} else if (step == 3) {
+			if(!waveBroadcast(s,&b->obj,MSG_CAMBLOCK_ACTIVE_END))return;
+		}
+		break;
+	case CAMBLOCK_DONE:
+		// (Cameos to free are story mode's. Message 61 goes to the block itself, which ignores it.)
+		if (step == 0) {
+			waveWander(s,0,0,0);
+            if(originalFault(s))return;
+			toggleEndOfBlock(b, s, true);
+			if (!b->data->neverUnlockCamera)
+				scenePlayMusic(s);
+		}
+		break;
+	}
+}
+
+// CameraBlockTrigger.ToggleEndOfBlock: the groups to activate once the block is done (each member active then, or
+// if it starts active; the active ones told the wave started, or reset).
+static void toggleEndOfBlock(CamBlock* b, Scene* s, bool active)
+{
+	for (int i = 0; i < b->data->endBlockCount; i++) {
+		const LvlWave* e = &b->endBlocks[i];
+		const LvlGroup* g = group(b, e->group);
+		if (!g)
+			continue;
+		for (int k = 0; k < g->memberCount; k++) {
+			SceneObject* o = member(b, s, g, k);
+			if (!o)
+				continue;
+			sceneSetActive(s,o,active||e->startActive);
+            if(originalFault(s))return;
+			if (o->active)
+				if(!waveSend(s,&b->obj,o,active?MSG_WAVE_START:MSG_WAVE_RESET))return;
+		}
+	}
+}
+
+static void changeState(CamBlock* b, Scene* s, uint8_t st)
+{
+    if(originalFault(s))return;
+	runState(b, s, b->state, 3, 0);
+    if(originalFault(s))return;
+	b->state = st;
+	runState(b, s, st, 0, 0);
+}
+
+// CameraBlockTrigger.ResetWave (PostReset): wave members start active only in waves that start active.
+static void resetWaves(CamBlock* b, Scene* s)
+{
+	for (int i = 0; i < b->data->waveCount; i++) {
+		const LvlWave* w = &b->waves[i];
+		b->disabled[i] = false;
+		if (b->disabled[i] || (w->startActive && !(w->availableDifficulty & b->difficulty))) {
+			b->disabled[i] = true;
+			bool dup = false;
+			for (int j = 0; j < b->data->waveCount; j++)
+				if (j != i && b->waves[j].group == w->group)
+					dup = true;
+			if (dup)
+				continue;
+		}
+		const LvlGroup* g = group(b, w->group);
+		if (!g)
+			continue;
+		bool flag = w->startActive && !b->disabled[i] && !b->debugDisabled;
+		for (int k = 0; k < g->memberCount; k++) {
+			SceneObject* o = member(b, s, g, k);
+			if (!o)
+				continue;
+			sceneSetActive(s,o,flag);
+            if(originalFault(s))return;
+            o->startActive=flag;
+            if(!waveSend(s,&b->obj,o,MSG_WAVE_RESET))return;
+		}
+	}
+}
+
+static void blockReset(SceneObject* o, Scene* s)
+{
+	CamBlock* b = (CamBlock*)o;
+	o->active = o->startActive;
+	sceneInvalidate(s, o);
+	b->hasPlayedIntroWave = false;
+	// HandleMultipleInstanceOfGroups: later waves repeating a group with an overlapping difficulty spawn copies.
+	memset(b->duplicate, 0, sizeof(b->duplicate));
+	for (int i = 0; i < b->data->waveCount; i++) {
+		if (b->duplicate[i])
+			continue;
+		for (int j = i + 1; j < b->data->waveCount; j++)
+			if (b->waves[i].group == b->waves[j].group && (b->waves[i].availableDifficulty & b->waves[j].availableDifficulty))
+				b->duplicate[j] = true;
+	}
+	b->state = CAMBLOCK_IDLE; // FSM.SetState(Idle): nothing to construct
+}
+
+static void blockPostReset(SceneObject* o, Scene* s)
+{
+	CamBlock* b = (CamBlock*)o;
+	b->contentCount = 0;
+	b->currentWaveIndex = 0;
+	b->difficulty = currentDifficulty(s);
+	resetWaves(b, s);
+	toggleEndOfBlock(b, s, false);
+}
+
+static void blockTick(SceneObject* o, Scene* s, float dt)
+{
+	CamBlock* b = (CamBlock*)o;
+	runState(b, s, b->state, 1, dt);
+}
+
+static const ObjectVT blockVT = {
+	.postRegainFocus = blockPostReset, // (CameraBlockTrigger.PostRegainFocus: the same as its PostReset)
+	.reset = blockReset,
+	.postReset = blockPostReset,
+	.tick = blockTick,
+};
+
+void camBlockInit(CamBlock* b, const LvlCamBlock* data, const LvlWave* waves, const LvlWave* endBlocks,
+                  const LevelGroups* groups, const LvlObject* obj, Scene* s)
+{
+	memset(b, 0, sizeof(*b));
+	b->obj.vt = &blockVT;
+	b->obj.kind = OBJ_CAMBLOCK;
+	b->obj.name = obj->name;
+	b->obj.startActive = obj->startActive;
+	b->obj.initialPos = b->obj.pos = (Vec3){ obj->pos[0], obj->pos[1], obj->pos[2] };
+	b->obj.initialized = true;
+	b->data = data;
+	b->waves = waves;
+	b->endBlocks = endBlocks;
+	b->groups = groups;
+	b->difficulty = 1;
+	b->managedManually = data->isManagedManually;
+	sceneAdd(s, &b->obj);
+}
+
+bool camBlockPrepareOriginalShell(CamBlock* b,const LvlCamBlock* data,const LvlWave* waves,const LvlWave* endBlocks,
+                                  const LevelGroups* groups,const LvlObject* obj,Scene* s)
+{
+    if(!b||!data||!waves||!endBlocks||!groups||!obj||!s||!s->nativeMembership||s->objectCount>=SCENE_MAX_OBJECTS||
+       b->obj.vt||obj->kind!=LVL_OBJ_CAMBLOCK||data->waveCount<0||data->waveCount>CAMBLOCK_MAX_WAVES)return false;
+    b->obj.vt=&blockVT;b->obj.kind=OBJ_CAMBLOCK;b->obj.name=obj->name;
+    b->obj.startActive=obj->startActive;
+    b->obj.initialPos=b->obj.pos=(Vec3){obj->pos[0],obj->pos[1],obj->pos[2]};
+    b->data=data;b->waves=waves;b->endBlocks=endBlocks;b->groups=groups;
+    b->managedManually=data->isManagedManually;b->state=255;
+    sceneAdd(s,&b->obj);
+    return b->obj.index>=0&&b->obj.index<s->objectCount&&s->objects[b->obj.index]==&b->obj&&!b->obj.initialized;
+}
+
+// ---- The camera object ----
+
+bool cameraObjectTriggerBlock(Scene* s, CamBlock* b)
+{
+	if (s->currentCameraBlock)
+		return false;
+	s->currentCameraBlock = &b->obj;
+	const int zone[4] = { b->data->zone.x + (int)b->obj.pos.x, b->data->zone.y + (int)b->obj.pos.y, b->data->zone.w, b->data->zone.h };
+	cameraSetBlock(s->camera, zone, b->data->pathMin, b->data->pathMax);
+	return true;
+}
+
+static int compareRatio(const CamBlock* a, const CamBlock* b)
+{
+	float x = a->data->pathPosRatio, y = b->data->pathPosRatio;
+	return x < y ? -1 : x > y ? 1 : 0;
+}
+
+// .NET's List.Sort (ArraySortHelper's introsort, unstable: blocks at the same ratio keep its order, not qsort's)
+static void swapIfGreater(CamBlock** k, int i, int j)
+{
+	if (i != j && compareRatio(k[i], k[j]) > 0) {
+		CamBlock* t = k[i];
+		k[i] = k[j];
+		k[j] = t;
+	}
+}
+
+static void swapBlocks(CamBlock** k, int i, int j)
+{
+	CamBlock* t = k[i];
+	k[i] = k[j];
+	k[j] = t;
+}
+
+static void downHeap(CamBlock** k, int i, int n, int lo)
+{
+	CamBlock* d = k[lo + i - 1];
+	while (i <= n / 2) {
+		int child = 2 * i;
+		if (child < n && compareRatio(k[lo + child - 1], k[lo + child]) < 0)
+			child++;
+		if (!(compareRatio(d, k[lo + child - 1]) < 0))
+			break;
+		k[lo + i - 1] = k[lo + child - 1];
+		i = child;
+	}
+	k[lo + i - 1] = d;
+}
+
+static void introSort(CamBlock** k, int lo, int hi, int depthLimit)
+{
+	while (hi > lo) {
+		int size = hi - lo + 1;
+		if (size <= 16) {
+			if (size == 2) {
+				swapIfGreater(k, lo, hi);
+			} else if (size == 3) {
+				swapIfGreater(k, lo, hi - 1);
+				swapIfGreater(k, lo, hi);
+				swapIfGreater(k, hi - 1, hi);
+			} else {
+				for (int i = lo; i < hi; i++) {
+					int j = i;
+					CamBlock* t = k[i + 1];
+					while (j >= lo && compareRatio(t, k[j]) < 0) {
+						k[j + 1] = k[j];
+						j--;
+					}
+					k[j + 1] = t;
+				}
+			}
+			return;
+		}
+		if (depthLimit == 0) {
+			int n = size;
+			for (int i = n / 2; i >= 1; i--)
+				downHeap(k, i, n, lo);
+			for (int i = n; i > 1; i--) {
+				swapBlocks(k, lo, lo + i - 1);
+				downHeap(k, 1, i - 1, lo);
+			}
+			return;
+		}
+		depthLimit--;
+		int mid = lo + ((hi - lo) >> 1);
+		swapIfGreater(k, lo, mid);
+		swapIfGreater(k, lo, hi);
+		swapIfGreater(k, mid, hi);
+		CamBlock* pivot = k[mid];
+		swapBlocks(k, mid, hi - 1);
+		int left = lo, right = hi - 1;
+		while (left < right) {
+			while (compareRatio(k[++left], pivot) < 0) {}
+			while (compareRatio(pivot, k[--right]) < 0) {}
+			if (left >= right)
+				break;
+			swapBlocks(k, left, right);
+		}
+		if (left != hi - 1)
+			swapBlocks(k, left, hi - 1);
+		introSort(k, left + 1, hi, depthLimit);
+		hi = left - 1;
+	}
+}
+
+static bool cameraMember(const Scene* s, const SceneObject* o)
+{
+	return s && o && s->objectCount >= 0 && s->objectCount <= SCENE_MAX_OBJECTS &&
+	       o->initialized && o->index >= 0 && o->index < s->objectCount &&
+	       s->objects[o->index] == o;
+}
+
+static bool uniqueCameraMember(const Scene* s, const CameraObject* c)
+{
+	if (!c || c->obj.kind != OBJ_CAMERA || !cameraMember(s, &c->obj))
+		return false;
+	unsigned cameras = 0;
+	for (int i = 0; i < s->objectCount; ++i) {
+		const SceneObject* o = s->objects[i];
+		if (!o || (o->kind == OBJ_CAMERA && o != &c->obj))
+			return false;
+		if (o->kind == OBJ_CAMERA)
+			++cameras;
+	}
+	return cameras == 1;
+}
+
+bool cameraObjectBindProductReset(CameraObject* c, Scene* s, CameraProductReset reset, void* ctx)
+{
+	if (!reset || !ctx || !uniqueCameraMember(s, c) || c->productReset ||
+	    c->productResetFailed || c->productResetCount)
+		return false;
+	c->productReset = reset;
+	c->productResetContext = ctx;
+	c->productResetAllowedCount = 1;
+	return true;
+}
+
+bool cameraObjectResetStage01Queue(CameraObject* c, Scene* s,
+                                CamBlock* const* admitted, size_t count, const CamBlock* intro)
+{
+	/* This is a real initial Reset substep, not a way to authorize
+	 * the legacy late collector or repair an already active camera. */
+	if (!uniqueCameraMember(s, c) || !c->productResetRunning || c->productQueueReady ||
+	    !admitted || count != 16 || !intro || s->currentCameraBlock ||
+	    c->active || c->cutscene || s->cameraInCutscene || !s->camera || s->camera->takenOver)
+		return false;
+
+	CamBlock* ordered[16];
+	size_t n = 0;
+	for (int i = 0; i < s->objectCount; ++i) {
+		SceneObject* o = s->objects[i];
+		if (o->kind != OBJ_CAMBLOCK)
+			continue;
+		/* Equality to the typed/factory receipt must precede a cast.
+		 * The list is independently observed in actual native order. */
+		if (n == count || !admitted[n] || o != &admitted[n]->obj ||
+		    !cameraMember(s, o) || !admitted[n]->data)
+			return false;
+		for (size_t j = 0; j < n; ++j)
+			if (admitted[j] == admitted[n])
+				return false;
+		ordered[n] = admitted[n];
+		++n;
+	}
+	if (n != count)
+		return false;
+	/* Same native .NET-compatible sort used by TMNT/Marvel's shared
+	 * camera path. Unlike the late generic collector, do not clear
+	 * currentCameraBlock, reset stage pose or start the head. */
+	introSort(ordered, 0, (int)n - 1, 10);
+	if (ordered[0] != intro || intro->data->triggerPoint != TRIGGERED_AT_IGNORE_WAYPOINTS)
+		return false;
+
+	memcpy(c->blocks, ordered, sizeof ordered);
+	memcpy(c->productInitialQueue, ordered, sizeof ordered);
+	c->blockCount = (int)n;
+	c->productQueueReady = true;
+	return true;
+}
+
+bool cameraObjectProductResetReady(const CameraObject* c, const Scene* s)
+{
+	if (!uniqueCameraMember(s, c) || !c->productReset ||
+	    c->productResetRunning || c->productResetFailed ||
+	    (!c->productResetCount || c->productResetCount > c->productResetAllowedCount || c->productResetAllowedCount > 2) || !c->productQueueReady || c->blockCount != 16 ||
+	    s->currentCameraBlock || c->active || c->cutscene ||
+	    s->cameraInCutscene || !s->camera || s->camera->takenOver)
+		return false;
+	for (size_t i = 0; i < 16; ++i) {
+		const CamBlock* b = c->blocks[i];
+		if (!b || b != c->productInitialQueue[i] ||
+		    b->obj.kind != OBJ_CAMBLOCK || !cameraMember(s, &b->obj))
+			return false;
+	}
+	return true;
+}
+
+bool cameraObjectAllowOriginalRepeatReset(CameraObject* c, Scene* s, void* ctx, bool(*owns)(void*,const CameraObject*,const Scene*,unsigned))
+{
+    if (!ctx || !owns || !cameraObjectProductResetReady(c,s) ||
+        c->productResetCount != 1 || c->productResetAllowedCount != 1 ||
+        !owns(ctx,c,s,2)) return false;
+    c->productResetAllowedCount = 2;
+    return true;
+}
+
+void cameraObjectCollectBlocks(CameraObject* c, Scene* s)
+{
+	if (c->productReset) {
+		/* A later generic collector must never replace the product
+		 * camera's initial queue or clear its real ownership. */
+		c->productResetFailed = true;
+		return;
+	}
+	c->blockCount = 0;
+	for (int i = 0; i < s->objectCount && c->blockCount < 32; i++)
+		if (s->objects[i]->kind == OBJ_CAMBLOCK)
+			c->blocks[c->blockCount++] = (CamBlock*)s->objects[i];
+	if (c->blockCount > 1) {
+		int log2 = 0;
+		while ((2 << log2) <= c->blockCount)
+			log2++;
+		introSort(c->blocks, 0, c->blockCount - 1, 2 * (log2 + 1));
+	}
+	s->currentCameraBlock = NULL;
+}
+
+// BeatEmUpCamera.Tick
+static void cameraTick(SceneObject* o, Scene* s, float dt)
+{
+	(void)dt;
+	CameraObject* c = (CameraObject*)o;
+	if (c->productReset && (c->productResetFailed || !c->productQueueReady))
+		return;
+	if (s->currentCameraBlock) {
+		if (camBlockDone((CamBlock*)s->currentCameraBlock)) {
+			cameraClearBlock(s->camera);
+			s->currentCameraBlock = NULL;
+			if (gSurvival)
+				survivalOnWaveCleared(gSurvival);
+		}
+		return;
+	}
+	if (c->blockCount <= 0 || (s->cameraInCutscene && s->camera->takenOver))
+		return;
+	CamBlock* b = c->blocks[0];
+	if (b->data->pathPosRatio < s->camera->pathRatio || b->data->triggerPoint == TRIGGERED_AT_IGNORE_WAYPOINTS) {
+		if (!gSurvival)
+			camBlockTrigger(b, s);
+		memmove(&c->blocks[0], &c->blocks[1], (size_t)(c->blockCount - 1) * sizeof(c->blocks[0]));
+		c->blockCount--;
+	}
+}
+
+// BeatEmUpCamera.Reset: a cutscene that doesn't start active is forgotten. Without a camera path, the camera starts
+// on the camera block sequencer's first block.
+static void cameraReset(SceneObject* o, Scene* s)
+{
+	CameraObject* c = (CameraObject*)o;
+	if (c->productReset) {
+		/* Original initial Reset or explicitly authorized outer Stage.Reset. */
+		if (c->productResetFailed || c->productResetRunning || c->productResetCount >= c->productResetAllowedCount ||
+		    !uniqueCameraMember(s, c)) {
+			c->productResetFailed = true;
+			return;
+		}
+		c->productResetRunning = true;
+		c->productQueueReady = false;
+		const bool ok = c->productReset(c->productResetContext, c, s);
+		c->productResetRunning = false;
+		if (!ok || !c->productQueueReady || c->productResetFailed) {
+			c->productResetFailed = true;
+			return;
+		}
+		++c->productResetCount;
+		return;
+	}
+	if (c->cutscene && !c->cutscene->startActive) {
+		c->cutscene = NULL;
+		s->cameraInCutscene = false;
+		s->camera->takenOver = false;
+	}
+	if (s->camera->waypointCount == 0)
+		for (int i = 0; i < s->objectCount; i++)
+			if (s->objects[i]->kind == OBJ_SEQUENCER) {
+				const Sequencer* q = (const Sequencer*)s->objects[i];
+				if (q->blockCount > 0)
+					cameraSetPosition(s->camera, q->blocks[0]->obj.pos.x, q->blocks[0]->obj.pos.y);
+				break;
+			}
+}
+
+// BeatEmUpCamera.ProcessMessage: a cutscene starting (14) or over (15). One with TakeoverCamera moves the camera
+// itself meanwhile.
+static void cameraMessage(SceneObject* o, Scene* s, SceneObject* sender, int message, const void* param)
+{
+	(void)param;
+	CameraObject* c = (CameraObject*)o;
+	if (message == MSG_CUTSCENE_LOCK) {
+        if(s->nativeMembership) {
+            bool controller=false,takeover=false;
+            const SceneOriginalWaveOps* ops=originalOps(s);
+            if(!originalVisit(s,ops&&ops->cutscene_sender(ops->ctx,s,sender,&controller,&takeover)))return;
+            c->cutscene=controller?sender:NULL;
+            s->cameraInCutscene=c->cutscene!=NULL;
+            s->camera->takenOver=controller&&takeover;
+            return;
+        }
+		// (sender as ICutsceneController: a cutscene player, or the Tenderizer, which never takes the camera over)
+		c->cutscene = sender && (sender->kind == OBJ_CUTSCENE ||
+		                         (sender->kind == OBJ_ENEMY && enemyIsCutsceneController((const Enemy*)sender))) ? sender : NULL;
+		s->cameraInCutscene = c->cutscene != NULL;
+		s->camera->takenOver = c->cutscene && c->cutscene->kind == OBJ_CUTSCENE && ((CutscenePlayer*)c->cutscene)->data->takeoverCamera;
+	} else if (message == MSG_CUTSCENE_UNLOCK) {
+		cameraEndTakeover(s->camera);
+		c->cutscene = NULL;
+		s->cameraInCutscene = false;
+	}
+}
+
+// GameCamera2d.PostTick: its shake, in its turn among the scene's objects (one started by an object after it in the list
+// shakes from this frame on; one before it, from the next)
+static void cameraPostTick(SceneObject* o, Scene* s, float dt)
+{
+    CameraObject* c = (CameraObject*)o;
+    if (c->productReset || c->productEffectsTick) {
+        if (c->productEffectsFailed || !c->productEffectsTick ||
+            !c->productEffectsTick(c->productEffectsContext,c,s,dt)) {
+            c->productEffectsFailed=true;
+            return;
+        }
+        return; /* original product owner visited shake/fader exactly once */
+    }
+	sceneUpdateCameraShake(s, dt);
+	sceneFaderTick(s, dt);
+}
+
+static const ObjectVT cameraVT = { .reset = cameraReset, .tick = cameraTick, .postTick = cameraPostTick, .message = cameraMessage };
+
+void cameraObjectInit(CameraObject* c, const LvlObject* obj, Scene* s)
+{
+	memset(c, 0, sizeof(*c));
+	c->obj.vt = &cameraVT;
+	c->obj.kind = OBJ_CAMERA;
+	c->obj.name = obj->name;
+	c->obj.active = c->obj.startActive = true;
+	c->obj.initialized = true;
+	sceneAdd(s, &c->obj);
+	// (AddMessageLinks: 56 and 57 are for online play)
+	sceneLink(s, MSG_CUTSCENE_LOCK, &c->obj);
+	sceneLink(s, MSG_CUTSCENE_UNLOCK, &c->obj);
+}
+
+bool cameraObjectPrepareOriginalShell(CameraObject*c,const LvlObject*obj,Scene*s)
+{
+    if(!c||!obj||!s||!s->nativeMembership||s->objectCount>=SCENE_MAX_OBJECTS||
+       c->obj.vt||obj->kind!=LVL_OBJ_CAMERA)return false;
+    c->obj.vt=&cameraVT;c->obj.kind=OBJ_CAMERA;c->obj.name=obj->name;
+    c->obj.startActive=obj->startActive;c->obj.initialPos=c->obj.pos=(Vec3){obj->pos[0],obj->pos[1],obj->pos[2]};
+    sceneAdd(s,&c->obj);
+    return c->obj.index>=0&&c->obj.index<s->objectCount&&s->objects[c->obj.index]==&c->obj&&!c->obj.initialized;
+}
+
+// ---- Proxies ----
+
+static const ObjectVT proxyVT = { 0 };
+
+void waveProxyInit(WaveProxy* w, const LvlObject* obj, bool isWaveObject, Scene* s)
+{
+	memset(w, 0, sizeof(*w));
+	w->obj.vt = &proxyVT;
+	w->obj.kind = OBJ_OTHER;
+	w->obj.name = obj->name;
+	w->obj.startActive = w->obj.active = obj->startActive;
+	w->obj.initialPos = w->obj.pos = (Vec3){ obj->pos[0], obj->pos[1], obj->pos[2] };
+	w->obj.initialized = true;
+	w->isWaveObject = isWaveObject;
+	sceneAdd(s, &w->obj);
+}
+
+
+===== SOURCE egr-stage/source/camblock.h BYTE 0 =====
+// The game's CameraBlockTrigger (an arena lock: when the camera reaches it, the camera stays inside its
+// zone while waves of enemies come in; once the last wave is beaten the camera moves on), and the part of
+// BeatEmUpCamera that triggers them. Pure C with no 3DS dependencies.
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+
+#include "scene.h"
+#include "../include/level_format.h"
+
+#define CAMBLOCK_MAX_CONTENT 64
+#define CAMBLOCK_MAX_WAVES   64 // genuine Level01 CamBlock_11 has 46 authored normal waves
+
+// CameraBlockTrigger's FSM
+enum { CAMBLOCK_IDLE, CAMBLOCK_ACTIVATING, CAMBLOCK_ACTIVE, CAMBLOCK_DONE };
+
+// The level's object groups (wave contents): member object indices.
+typedef struct LevelGroups {
+	const LvlGroup* groups;
+	const int32_t*  members;
+	int             groupCount;
+} LevelGroups;
+
+typedef struct CamBlock {
+	SceneObject        obj;
+	const LvlCamBlock* data;
+	const LvlWave*     waves;          // data->waveCount of them
+	const LvlWave*     endBlocks;      // data->endBlockCount: EndOfBlockActivation (group, startActive)
+	const LevelGroups* groups;
+	uint8_t            state;
+	int                currentWaveIndex;
+	SceneObject*       content[CAMBLOCK_MAX_CONTENT];
+	int                contentCount;
+	float              delayNextWaveTimer;
+	bool               forceDelayNextWave;
+	float              localTimer;
+	bool               hasPlayedIntroWave;
+	int                difficulty;     // WaveDifficulty bit for the player count
+	bool               disabled[CAMBLOCK_MAX_WAVES];
+	bool               duplicate[CAMBLOCK_MAX_WAVES];
+	bool               debugDisabled;
+	bool               managedManually; // IsManagedManually (the level's; survival's manager turns it on and off)
+} CamBlock;
+
+void camBlockInit(CamBlock* b, const LvlCamBlock* data, const LvlWave* waves, const LvlWave* endBlocks,
+                  const LevelGroups* groups, const LvlObject* obj, Scene* s);
+bool camBlockPrepareOriginalShell(CamBlock*,const LvlCamBlock*,const LvlWave*,const LvlWave*,const LevelGroups*,const LvlObject*,Scene*);
+bool camBlockDone(const CamBlock* b);       // CameraBlockTrigger.Done
+// CameraBlockTrigger.TriggerBlock and ForceStartIntroWave (survival's manager starts its blocks by hand)
+void camBlockTrigger(CamBlock* b, Scene* s);
+void camBlockForceStartIntroWave(CamBlock* b, Scene* s);
+// GameInfo.DetectCutsceneSpawnAtEntrance's camera blocks: the cutscene player in the first wave of a block (one that
+// starts active, isn't done) around the position, or NULL
+SceneObject* camBlockEntranceCutscene(Scene* s, Vec3 pos);
+void camBlockTrigger(CamBlock* b, Scene* s); // CameraBlockTrigger.TriggerBlock
+void camBlockAddToWave(CamBlock* b, SceneObject* o); // CameraBlockTrigger.AddToWave
+bool camBlockShouldCountWaveObjectInScene(Scene*,const SceneObject*);
+bool camBlockShouldCountWaveObject(const SceneObject* o); // CameraBlockTrigger.ShouldCountWaveObject
+
+// The scene's camera as an object in the scene's list (BeatEmUpCamera): it triggers the camera blocks in
+// path order as the camera reaches them, and lets go of a block once it's done.
+typedef struct CameraObject CameraObject;
+typedef bool (*CameraProductReset)(void*, CameraObject*, Scene*);
+typedef bool (*CameraProductEffectsTick)(void*, CameraObject*, Scene*,float);
+struct CameraObject {
+	SceneObject obj;
+	CamBlock*   blocks[32];   // not yet triggered, sorted by path position
+	int         blockCount;
+	CamBlock*   active;       // BeatEmUpCamera.CameraBlock
+	SceneObject* cutscene;    // BeatEmUpCamera._currentCutscene: the cutscene player playing (message 14)
+	/* Product-only original Reset owner. No stock Reset fallback after
+	 * attachment. Sticky failure prevents this actor ticking on a bad room. */
+	CameraProductReset productReset;
+	void* productResetContext;
+	bool productResetFailed, productResetRunning, productQueueReady;
+	CameraProductEffectsTick productEffectsTick;
+	void* productEffectsContext;
+	bool productEffectsFailed;
+	unsigned productResetCount, productResetAllowedCount;
+	/* Immutable witness of the actual initial ordered Reset result;
+	 * never a second queue used to drive the camera. */
+	CamBlock* productInitialQueue[16];
+};
+
+void cameraObjectInit(CameraObject* c, const LvlObject* obj, Scene* s);
+bool cameraObjectPrepareOriginalShell(CameraObject*,const LvlObject*,Scene*);
+// After every camera block has joined the scene: BeatEmUpCamera.Reset's sorted list.
+void cameraObjectCollectBlocks(CameraObject* c, Scene* s);
+/* Bind only after actual constructor/scene admission; context retained by
+ * product owner until room revoke, not a temporary decoder borrow. */
+bool cameraObjectBindProductReset(CameraObject*, Scene*, CameraProductReset, void*);
+/* Called by the typed original Reset implementation itself, not post hoc.
+ * Expected pointers are the 16 real authored admitted CameraBlocks in
+ * native forward list order. The intro pointer has the actual authored
+ * identity. This supplies ONLY its Reset queue substep. */
+bool cameraObjectResetStage01Queue(CameraObject*, Scene*,
+                                CamBlock* const*, size_t, const CamBlock*);
+bool cameraObjectAllowOriginalRepeatReset(CameraObject*, Scene*, void*, bool(*)(void*,const CameraObject*,const Scene*,unsigned));
+bool cameraObjectProductResetReady(const CameraObject*, const Scene*);
+
+// Wave objects not ported yet (cutscene players, spawners...) whose wave-blocking state comes from
+// elsewhere (the scene test supplies the game's): ICameraBlockWaveObject.
+typedef struct {
+	SceneObject obj;
+	bool        blocking;     // IsBlockingWaveCompletion
+	bool        isWaveObject; // implements ICameraBlockWaveObject at all
+} WaveProxy;
+
+void waveProxyInit(WaveProxy* w, const LvlObject* obj, bool isWaveObject, Scene* s);
+
+// Object.Active's setter for the kinds in the scene.
+void sceneSetActive(Scene* s, SceneObject* o, bool active);
+
+
+===== SOURCE egr-stage/source/cutscene.c BYTE 0 =====
+#include "cutscene.h"
+#include "survival.h"
+#include "challenge.h"
+
+#include "exotic.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "character.h"
+#include "fx.h"
+#include "enemy.h"
+#include "player.h"
+
+enum { CP_IDLE, CP_PLAYING, CP_FINISHED };
+
+SceneObject* sceneFindByName(Scene* s, const char* name)
+{
+	for (int i = 0; i < s->objectCount; i++)
+		if (s->objects[i]->name && !strcmp(s->objects[i]->name, name))
+			return s->objects[i];
+	return NULL;
+}
+
+// ---- Easing (Paris.System.Helper.Easing) ----
+
+static float powEaseIn(double s, int power) { return (float)pow(s, power); }
+static float powEaseOut(double s, int power)
+{
+	int k = power % 2 != 0 ? 1 : -1;
+	return (float)((double)k * (pow(s - 1.0, power) + (double)k));
+}
+static float powEaseInOut(double s, int power)
+{
+	s *= 2.0;
+	if (s < 1.0)
+		return powEaseIn(s, power) / 2.0f;
+	int k = power % 2 != 0 ? 1 : -1;
+	return (float)((double)k / 2.0 * (pow(s - 2.0, power) + (double)(k * 2)));
+}
+
+static float bounceOut(double p)
+{
+	if (p < 0.3636363744735718)
+		return (float)(121.0 * p * p) / 16.0f;
+	if (p < 0.7272727489471436)
+		return (float)(9.074999809265137 * p * p - 9.899999618530273 * p + 3.4000000953674316);
+	if (p < 0.8999999761581421)
+		return (float)(12.066481590270996 * p * p - 19.63545799255371 * p + 8.89806079864502);
+	return (float)(10.800000190734863 * p * p - 20.520000457763672 * p + 10.720000267028809);
+}
+
+static float easeIn(double p, int type)
+{
+	switch (type) {
+	case EASE_STEP:    return p < 0.5 ? 0.0f : 1.0f;
+	case EASE_LINEAR:  return (float)p;
+	case EASE_SINE:    return (float)sin(p * 1.5707963705062866 - 1.5707963705062866) + 1.0f;
+	case EASE_CUBIC:   return powEaseIn(p, 3);
+	case EASE_QUARTIC: return powEaseIn(p, 4);
+	case EASE_QUINTIC: return powEaseIn(p, 5);
+	case EASE_ELASTIC: return (float)(sin(20.420352248333657 * p) * pow(2.0, 10.0 * (p - 1.0)));
+	case EASE_BOUNCE:  return 1.0f - bounceOut(1.0 - p);
+	case EASE_BACK:    return (float)(p * p * p - p * sin(p * 3.141592653589793 / 4.0));
+	default:           return powEaseIn(p, 2);
+	}
+}
+
+static float easeOut(double p, int type)
+{
+	switch (type) {
+	case EASE_STEP:    return p < 0.5 ? 0.0f : 1.0f;
+	case EASE_LINEAR:  return (float)p;
+	case EASE_SINE:    return (float)sin(p * 1.5707963705062866);
+	case EASE_CUBIC:   return powEaseOut(p, 3);
+	case EASE_QUARTIC: return powEaseOut(p, 4);
+	case EASE_QUINTIC: return powEaseOut(p, 5);
+	case EASE_ELASTIC: return (float)(sin(-20.420352248333657 * (p + 1.0)) * pow(2.0, -10.0 * p) + 1.0);
+	case EASE_BOUNCE:  return bounceOut(p);
+	case EASE_BACK: {
+		float n = (float)(1.0 - p);
+		return (float)(1.0 - ((double)(n * n * n) - (double)n * sin((double)n * 3.141592653589793 / 4.0)));
+	}
+	default:           return powEaseOut(p, 2);
+	}
+}
+
+static float easeInOut(double p, int type)
+{
+	switch (type) {
+	case EASE_STEP:    return p < 0.5 ? 0.0f : 1.0f;
+	case EASE_LINEAR:  return (float)p;
+	case EASE_SINE:    return (float)(sin(p * 3.1415927410125732 - 1.5707963705062866) + 1.0) / 2.0f;
+	case EASE_CUBIC:   return powEaseInOut(p, 3);
+	case EASE_QUARTIC: return powEaseInOut(p, 4);
+	case EASE_QUINTIC: return powEaseInOut(p, 5);
+	case EASE_ELASTIC:
+		if (p < 0.5)
+			return (float)(0.5 * sin(20.420352248333657 * (2.0 * p)) * pow(2.0, 10.0 * (2.0 * p - 1.0)));
+		return (float)(0.5 * (sin(-20.420352248333657 * (2.0 * p - 1.0 + 1.0)) * pow(2.0, -10.0 * (2.0 * p - 1.0)) + 2.0));
+	case EASE_BOUNCE:
+		if (p < 0.5)
+			return 0.5f * (1.0f - bounceOut(1.0 - p * 2.0));
+		return 0.5f * bounceOut(p * 2.0 - 1.0) + 0.5f;
+	case EASE_BACK:
+		if (p < 0.5) {
+			float n = (float)(2.0 * p);
+			return (float)(0.5 * ((double)(n * n * n) - (double)n * sin((double)n * 3.141592653589793 / 4.0)));
+		} else {
+			float n = (float)(1.0 - (2.0 * p - 1.0));
+			return (float)(0.5 * (1.0 - ((double)(n * n * n) - (double)n * sin((double)n * 3.141592653589793 / 4.0))) + 0.5);
+		}
+	default:           return powEaseInOut(p, 2);
+	}
+}
+
+// Vector3.EaseTo / EaseInTo / EaseOutTo: each axis (start + (end - start) * eased, in double).
+static float easeAxis(float from, float to, double step, int type, int dir)
+{
+	float e = dir == EASE_IN ? easeIn(step, type) : dir == EASE_OUT ? easeOut(step, type) : easeInOut(step, type);
+	return (float)((double)from + ((double)to - (double)from) * (double)e);
+}
+
+float cutsceneEase(float from, float to, double step, int type, int dir) { return easeAxis(from, to, step, type, dir); }
+
+// ---- Casts ----
+
+static Player* playerOf(SceneObject* o) { return o && o->kind == OBJ_PLAYER ? (Player*)o : NULL; }
+static BasicAnim* basicOf(SceneObject* o) { return o && o->kind == OBJ_BASICANIM ? (BasicAnim*)o : NULL; }
+static bool isCharacterObject(const SceneObject* o)
+{
+	return o && (o->kind == OBJ_PLAYER || o->kind == OBJ_ENEMY || o->kind == OBJ_PROJECTILE || o->kind == OBJ_BREAKABLE);
+}
+
+// ICutsceneCastWithAnimator.Animator
+static Animator* castAnimator(CutsceneCast* c)
+{
+	switch (c->data->kind) {
+	case CS_CAST_ANIMATION:
+		return c->anim.set ? &c->anim : NULL;
+	case CS_CAST_GAMEOBJECT:
+	case CS_CAST_PLAYER:
+		if (basicOf(c->obj))
+			return basicOf(c->obj)->anim.set ? &basicOf(c->obj)->anim : NULL;
+		if (isCharacterObject(c->obj))
+			return &((Character*)c->obj)->anim;
+		if (c->obj && c->obj->kind == OBJ_FX)
+			return &((FX*)c->obj)->anim;
+		if (c->obj && c->obj->kind == OBJ_LEATHERHEAD_TRAP) // (the boss's intro closes the one it comes out of)
+			return &((LeatherheadTrap*)c->obj)->anim;
+		if (c->obj && c->obj->kind == OBJ_SURVIVAL_PORTAL) // (the final boss's outro opens the dimension portals)
+			return &((SurvivalPortal*)c->obj)->anim;
+		return NULL;
+	default:
+		return NULL;
+	}
+}
+
+// CutsceneCast.CanDoCutsceneActions (a player cast: a living player)
+static bool canDoActions(const CutsceneCast* c)
+{
+	if (c->data->kind == CS_CAST_PLAYER)
+		return c->obj && !charIsDead(&((const Player*)c->obj)->c);
+	return true;
+}
+
+static Vec3 castPosition(const CutscenePlayer* cp, const CutsceneCast* c)
+{
+	switch (c->data->kind) {
+	case CS_CAST_GAMEOBJECT:
+	case CS_CAST_PLAYER:
+		if (c->obj && c->obj->kind == OBJ_CAMERA) // (the camera's position is its frame's)
+			return (Vec3){ cp->scene->camera->x, cp->scene->camera->y, 0 };
+		return c->obj ? c->obj->pos : (Vec3){ 0, 0, 0 };
+	default:
+		return c->pos;
+	}
+}
+
+static void setCastPosition(const CutscenePlayer* cp, CutsceneCast* c, Vec3 p)
+{
+	switch (c->data->kind) {
+	case CS_CAST_GAMEOBJECT:
+	case CS_CAST_PLAYER:
+		if (c->obj && c->obj->kind == OBJ_CAMERA)
+			cameraSetPosition(cp->scene->camera, p.x, p.y);
+		else if (c->obj)
+			c->obj->pos = p;
+		break;
+	default:
+		c->pos = p;
+		break;
+	}
+}
+
+static void setCastFlipped(CutsceneCast* c, bool flipped)
+{
+	if (c->data->kind == CS_CAST_ANIMATION) {
+		c->flipped = flipped;
+	} else if (c->data->kind == CS_CAST_GAMEOBJECT || c->data->kind == CS_CAST_PLAYER) {
+		if (isCharacterObject(c->obj))
+			charSetFlipped((Character*)c->obj, flipped);
+		else if (c->obj)
+			c->obj->flipped = flipped;
+	}
+}
+
+static void setCastVisible(CutsceneCast* c, bool visible)
+{
+	c->visible = visible;
+	if (c->data->kind == CS_CAST_GAMEOBJECT || c->data->kind == CS_CAST_PLAYER) {
+		Animator* a = castAnimator(c); // (AnimatedGameObject.Animator.Visible)
+		if (a)
+			a->visible = visible;
+		if (c->obj && c->obj->kind == OBJ_SURVIVAL_PORTAL) // (its Visible: its animator's, kept apart in this port)
+			((SurvivalPortal*)c->obj)->visible = visible;
+	}
+}
+
+static void setCastAlpha(CutsceneCast* c, float alpha)
+{
+	c->alpha = alpha;
+	if (basicOf(c->obj)) // (Animator.AnimColor's alpha: drawing only)
+		basicOf(c->obj)->alpha = alpha;
+}
+
+// Player cast: PlayerCast.ResolvePlayer uses the authored PlayerID, not current tick order.
+static void resolvePlayer(CutscenePlayer* cp, CutsceneCast* c)
+{
+	Player* p = scenePlayerById(cp->scene, c->data->playerId);
+	c->obj = p ? &p->c.obj : NULL;
+}
+
+// CutsceneCast.Reset and its classes'
+static void resetCast(CutscenePlayer* cp, CutsceneCast* c)
+{
+	switch (c->data->kind) {
+	case CS_CAST_PLAYER:
+		c->obj = NULL;
+		resolvePlayer(cp, c);
+		setCastVisible(c, c->data->startVisible);
+		break;
+	case CS_CAST_GAMEOBJECT:
+		// CutsceneCast.Reset (on the object found last time), then the object again by name
+		setCastVisible(c, c->data->startVisible);
+		c->offset = (Vec3){ 0, 0, 0 };
+		setCastAlpha(c, 1);
+		c->obj = sceneFindByName(cp->scene, c->data->objectName);
+		break;
+	case CS_CAST_ANIMATION:
+		setCastVisible(c, c->data->startVisible);
+		c->offset = (Vec3){ 0, 0, 0 };
+		c->pos = (Vec3){ 0, 0, 0 };
+		c->alpha = 1;
+		if (c->anim.set) {
+			animatorReset(&c->anim);
+			animatorSetAnim(&c->anim, animFind(c->anim.set, c->data->startAnimation));
+			c->flipped = c->data->startHorizontalFlipped;
+		}
+		break;
+	default:
+		setCastVisible(c, c->data->startVisible);
+		c->offset = (Vec3){ 0, 0, 0 };
+		c->pos = (Vec3){ 0, 0, 0 };
+		c->alpha = 1;
+		break;
+	}
+}
+
+/* The caller has authenticated this live native backing in its actual room.
+ * Use an exact member comparison rather than accepting a lookalike Cast. */
+static bool nativeCastBelongs(const CutscenePlayer* cp,const CutsceneCast* cast)
+{
+	if (!cp || !cast || !cp->scene || !cp->cs || !cp->castData || !cp->casts ||
+	    cp->cs->castCount < 0) return false;
+	for (int i = 0; i < cp->cs->castCount; ++i)
+		if (cast == &cp->casts[i])
+			return cast->data == &cp->castData[i];
+	return false;
+}
+
+bool cutsceneNativeGameObjectCastReset(CutscenePlayer* cp,CutsceneCast* cast)
+{
+	if (!nativeCastBelongs(cp,cast) || cast->data->kind != CS_CAST_GAMEOBJECT) return false;
+	resetCast(cp,cast); /* GameObjectCase only: no stock PlayerCast resolution */
+	return true;
+}
+bool cutsceneNativeCastPosition(const CutscenePlayer* cp,const CutsceneCast* cast,Vec3* out)
+{
+	if (!out || !nativeCastBelongs(cp,cast)) return false;
+	*out=castPosition(cp,cast);
+	return true;
+}
+bool cutsceneNativeCastSetPosition(const CutscenePlayer* cp,CutsceneCast* cast,Vec3 p)
+{
+	if (!nativeCastBelongs(cp,cast)) return false;
+	setCastPosition(cp,cast,p);
+	return true;
+}
+bool cutsceneNativeCastSetVisible(const CutscenePlayer* cp,CutsceneCast* cast,bool visible)
+{
+	if (!nativeCastBelongs(cp,cast)) return false;
+	setCastVisible(cast,visible);
+	return true;
+}
+bool cutsceneNativeCastSetAlpha(const CutscenePlayer* cp,CutsceneCast* cast,float alpha)
+{
+	if (!nativeCastBelongs(cp,cast)) return false;
+	setCastAlpha(cast,alpha);
+	return true;
+}
+bool cutsceneNativeCastAnimator(const CutscenePlayer* cp,CutsceneCast* cast,Animator** out)
+{
+	if (!out || !nativeCastBelongs(cp,cast)) return false;
+	*out=castAnimator(cast);
+	return true;
+}
+
+// ---- Actions ----
+
+enum { HOP_ANTIC, HOP_JUMP, HOP_PEAK, HOP_FALL, HOP_LAND, HOP_DONE };
+
+// MathHelper.CatmullRom (FNA)
+static float catmullRom(float v1, float v2, float v3, float v4, float amount)
+{
+	double sq = (double)(amount * amount);
+	double cu = sq * (double)amount;
+	return (float)(0.5 * (2.0 * (double)v2 + (double)((v3 - v1) * amount) +
+	                      (2.0 * (double)v1 - 5.0 * (double)v2 + 4.0 * (double)v3 - (double)v4) * sq +
+	                      (3.0 * (double)v2 - (double)v1 - 3.0 * (double)v3 + (double)v4) * cu));
+}
+
+// SplinePositionTween.Tick: along the curve through start and end, pulled by the control point.
+static void hopTick(CutsceneActionState* st, float dt)
+{
+	st->hopTimer += dt;
+	if (st->hopDuration != 0) {
+		float t = st->hopTimer / st->hopDuration;
+		st->hopProgress = t < 0 ? 0 : t > 1 ? 1 : t;
+	} else {
+		st->hopProgress = 1;
+	}
+	Vec3 c = st->hopControl, s = st->start, e = st->end;
+	st->hopPos = (Vec3){ catmullRom(c.x, s.x, e.x, c.x, st->hopProgress), catmullRom(c.y, s.y, e.y, c.y, st->hopProgress),
+	                     catmullRom(c.z, s.z, e.z, c.z, st->hopProgress) };
+}
+
+// ICutsceneCastWithAnimator.Play: a player plays it as its own (Player.CutscenePlayAnimation); others' animators
+// switch to it (Animator.Play: no restart if it's already playing).
+static void castPlay(CutsceneCast* c, const char* anim)
+{
+	if (c->data->kind == CS_CAST_PLAYER && playerOf(c->obj)) {
+		playerCutscenePlayAnimation(playerOf(c->obj), anim);
+		return;
+	}
+	Animator* an = castAnimator(c);
+	if (an)
+		animatorSetAnim(an, animFind(an->set, anim));
+}
+
+static CutsceneCast* castAt(CutscenePlayer* cp, int i) { return i >= 0 && i < cp->cs->castCount ? &cp->casts[i] : NULL; }
+
+// ColorFade's cast's color: a character's Animator.AnimColor (RGB, kept as 255 - it: drawing only), or NULL (this port
+// draws only a character's in a color: the game's one ColorFade is the final boss's outro, on him)
+static uint8_t* castShade(CutsceneCast* c)
+{
+	return c && (c->data->kind == CS_CAST_GAMEOBJECT || c->data->kind == CS_CAST_PLAYER) && isCharacterObject(c->obj)
+	           ? ((Character*)c->obj)->animShade : NULL;
+}
+
+// An action's kind as it behaves: ColorFade times out as a wait does (its color, castShade's, set around that); the
+// level complete action is a PlayAnimation (that also sends the level complete message as it starts)
+static int actionKind(const LvlCutsceneAction* a)
+{
+	return a->kind == CS_COLOR_FADE ? CS_WAIT : a->kind == CS_LEVEL_COMPLETE ? CS_PLAY_ANIMATION
+	     : a->kind == CS_SURVIVAL_SPAWN_IN ? CS_HOP : a->kind; // (SurvivalSpawnInCutsceneAction: a Hop)
+}
+
+static bool actionIsDone(CutscenePlayer* cp, int i)
+{
+	const LvlCutsceneAction* a = &cp->actionData[i];
+	CutsceneActionState* st = &cp->actions[i];
+	CutsceneCast* cast = castAt(cp, a->cast);
+	switch (actionKind(a)) {
+	case CS_WAIT:
+	case CS_EASING_TRANSLATION:
+	case CS_ALPHA_FADE:
+	case CS_FADE_AMBIENT_COLORS:
+	case CS_ZOOM_ANIMATION:
+		return st->timer >= a->duration;
+	case CS_PLAY_ANIMATION: {
+		if (cast && (cast->data->kind == CS_CAST_GAMEOBJECT || cast->data->kind == CS_CAST_PLAYER) &&
+		    (!cast->obj || !cast->obj->active))
+			return true;
+		if (cast && !canDoActions(cast))
+			return true;
+		Animator* an = cast ? castAnimator(cast) : NULL;
+		bool loops = a->loop <= 0 || st->loopCounter >= a->loop;
+		if (!an)
+			return true;
+		return an->finished && loops;
+	}
+	case CS_SHAKE_CAMERA:
+		return cp->scene->shakeTimer > 0; // (GameCamera2d.IsShaking)
+	case CS_HOP:
+		if (cast && (st->hopProgress < 1 || st->hopPhase != HOP_DONE))
+			return !canDoActions(cast);
+		return true;
+	case CS_PLAY_SFX:
+	case CS_PLAY_VOICE_OVER:
+	case CS_STOP_MUSIC:
+	case CS_PLAY_MUSIC:
+		return false; // (kept as the recordings', whose sounds' and music's playing isn't the game's own)
+	case CS_CAMERA_FADE:
+		return cp->scene->faderState == FADER_FADED_IN || cp->scene->faderState == FADER_FADED_OUT; // !IsFading
+	case CS_WAIT_ANIMATION_FINISH: { // (its cast's animator finished; none: done)
+		Animator* an = cast ? castAnimator(cast) : NULL;
+		return !an || an->finished;
+	}
+	default:
+		return true;
+	}
+}
+
+static void actionEnd(CutscenePlayer* cp, int i)
+{
+	const LvlCutsceneAction* a = &cp->actionData[i];
+	CutsceneActionState* st = &cp->actions[i];
+	CutsceneCast* cast = castAt(cp, a->cast);
+	st->started = false;
+	if (a->kind == CS_COLOR_FADE) { // (ColorFadeCutsceneAction.End: the target color)
+		uint8_t* sh = castShade(cast);
+		for (int k = 0; sh && k < 3; k++)
+			sh[k] = (uint8_t)(255 - a->targetColor[k]);
+	}
+	switch (actionKind(a)) {
+	case CS_EASING_TRANSLATION:
+		if (cast && canDoActions(cast))
+			setCastPosition(cp, cast, st->end);
+		break;
+	case CS_ALPHA_FADE:
+		if (cast)
+			setCastAlpha(cast, a->fadeOut ? 0.0f : 1.0f);
+		break;
+	case CS_HOP:
+		if (cast && canDoActions(cast))
+			setCastPosition(cp, cast, st->end);
+		break;
+	case CS_CAMERA_FADE:
+		if (a->fadeOut)
+			sceneFaderStart(cp->scene, 0, a->fadeColor);
+		else
+			sceneFaderStop(cp->scene, 0, a->fadeColor);
+		break;
+	default:
+		break;
+	}
+}
+
+// CharacterVORandomizer.GetRandomSoundID(VOs, NeedsToBeAlive): the list's sounds whose character is a player's
+// (an active, not KO'd one's if it needs to be alive), one of them at random; played.
+static void playVoiceOverFromList(CutscenePlayer* cp, const LvlCutsceneAction* a)
+{
+	Scene* s = cp->scene;
+	const char* sounds[8];
+	int count = 0;
+	for (int i = 0; i < a->voCount && count < 8; i++) {
+		const LvlCutsceneVO* vo = &cp->vos[a->firstVO + i];
+		if (!a->needsToBeAlive && s->sessionCharacterCount > 0) {
+			// (not needing to be alive: PlayerManager's players, whether they're in the scene yet or not)
+			for (int k = 0; k < s->sessionCharacterCount; k++)
+				if (s->sessionCharacters[k] && !strcmp(vo->character, s->sessionCharacters[k])) {
+					sounds[count++] = vo->sound;
+					break;
+				}
+			continue;
+		}
+		for (int k = 0; k < s->playerCount; k++) {
+			Player* p = s->players[k];
+			if (a->needsToBeAlive && (!p->c.obj.active || charIsDead(&p->c)))
+				continue;
+			if (!strcmp(vo->character, p->pf->internalName)) {
+				sounds[count++] = vo->sound; // (every VO the lists name is one of the game's sounds)
+				break;
+			}
+		}
+	}
+	if (count <= 0)
+		return;
+	const char* pick = sounds[sceneRandomInt(s, "CharacterVORandomizer.GetRandomSoundID", 0, count - 1)];
+	if (gAudioHooks) {
+		int id = gAudioHooks->find(pick);
+		if (id >= 0)
+			gAudioHooks->play(id);
+	}
+}
+
+static void actionStart(CutscenePlayer* cp, int i)
+{
+	const LvlCutsceneAction* a = &cp->actionData[i];
+	CutsceneActionState* st = &cp->actions[i];
+	CutsceneCast* cast = castAt(cp, a->cast);
+	Scene* s = cp->scene;
+	st->started = true;
+	if (a->kind == CS_COLOR_FADE) { // (ColorFadeCutsceneAction.Start: from its cast's color now)
+		const uint8_t* sh = castShade(cast);
+		for (int k = 0; k < 3; k++)
+			st->colorStart[k] = (uint8_t)(255 - (sh ? sh[k] : 0));
+	}
+	switch (actionKind(a)) {
+	case CS_WAIT:
+		st->timer = 0;
+		break;
+	case CS_PLAY_ANIMATION: {
+		if (cast && !canDoActions(cast))
+			break;
+		Animator* an = cast ? castAnimator(cast) : NULL;
+		if (an) {
+			int num = animFind(an->set, a->anim);
+			if (an->anim == (num < 0 ? 0 : num) && num >= 0)
+				animatorReplay(an);
+			else
+				animatorSetAnim(an, num);
+		}
+		st->loopCounter = 0;
+		break;
+	}
+	case CS_EASING_TRANSLATION:
+		if (cast && canDoActions(cast)) {
+			st->start = castPosition(cp, cast);
+			if (a->targetCast >= 0)
+				st->end = castPosition(cp, &cp->casts[a->targetCast]);
+			else
+				st->end = (Vec3){ a->pos[0], a->pos[1], a->pos[2] };
+		}
+		st->timer = 0;
+		break;
+	case CS_TELEPORT:
+		if (!cast || !canDoActions(cast))
+			break;
+		if (a->targetCast >= 0)
+			setCastPosition(cp, cast, castPosition(cp, &cp->casts[a->targetCast]));
+		else
+			setCastPosition(cp, cast, (Vec3){ a->pos[0], a->pos[1], a->pos[2] });
+		break;
+	case CS_SET_VISIBILITY:
+		if (cast)
+			setCastVisible(cast, a->flag);
+		break;
+	case CS_SET_HORIZONTAL_FLIP:
+		if (cast && canDoActions(cast))
+			setCastFlipped(cast, a->flag);
+		break;
+	case CS_SPAWN_GAMEOBJECT: { // (SpawnGameObjectCutsceneAction: one of its pool, at its cast or its spot, cast as it)
+		Vec3 pos = { a->pos[0], a->pos[1], a->pos[2] };
+		if (a->targetCast >= 0)
+			pos = castPosition(cp, &cp->casts[a->targetCast]);
+		SceneObject* o = sceneSpawnPooled(s, a->pool, pos);
+		if (cast && cast->data->kind == CS_CAST_GAMEOBJECT)
+			cast->obj = o;
+		break;
+	}
+	case CS_DESPAWN: // (DespawnCutsceneAction: its object gone)
+		if (cast && cast->data->kind == CS_CAST_GAMEOBJECT && cast->obj)
+			scene

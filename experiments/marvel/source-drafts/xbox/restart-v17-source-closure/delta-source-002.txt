@@ -1,0 +1,4239 @@
+
+
+===== SOURCE egr-stage/source/frontend.c BYTE 111297 =====
+[0], &v[1], &v[2], &v[3]);
+	for (int k = 0; k < 4; k++)
+		gOptions[OPTION_MASTER + k] = (int)ceilf(v[k] * 100.0f) / 5;
+	gOptions[OPTION_TRACK] = 0;
+	gOptions[OPTION_GRAB_ESCAPE] = gGrabEscapeMash ? 0 : 1;
+	gOptions[OPTION_SHAKING] = gShakingEnabled ? 0 : 1;
+	gOptions[OPTION_FORCE_PALETTE] = gForceClassicPalette ? 0 : 1;
+	gOptions[OPTION_SPRINT_FLICK] = gSprintOnAnalogFlickOverride > 0 ? 0 : 1;
+	gOptions[OPTION_AUTO_BACK] = gAutoBackAttack ? 0 : 1;
+	gOptionsLoaded = true;
+}
+
+// The settings file: "master music sound voice shaking", then (newer) "track grab palette sprint autoback"; a file
+// with only the first five has the others' defaults
+static const int kFileOrder[] = { OPTION_MASTER, OPTION_MUSIC, OPTION_SOUND, OPTION_VOICE, OPTION_SHAKING,
+                                  OPTION_TRACK, OPTION_GRAB_ESCAPE, OPTION_FORCE_PALETTE, OPTION_SPRINT_FLICK,
+                                  OPTION_AUTO_BACK };
+#define FILE_VALUES     ((int)(sizeof(kFileOrder) / sizeof(kFileOrder[0])))
+#define FILE_VALUES_OLD 5
+
+void frontendLoadSettings(void)
+{
+	optionsFromSettings(); // (the defaults, for what the file doesn't have)
+	FILE* f = fopen(SETTINGS_PATH, "r");
+	int v[FILE_VALUES], n = 0;
+	while (f && n < FILE_VALUES && fscanf(f, "%d", &v[n]) == 1)
+		n++;
+	if (f)
+		fclose(f);
+	if (n < FILE_VALUES_OLD) { // (no settings saved: the defaults, the volumes as the audio has them)
+		applyGameplayOptions();
+		return;
+	}
+	for (int i = 0; i < n; i++) {
+		int k = kFileOrder[i], max = optionIsVolume(k) ? 20 : 1;
+		gOptions[k] = v[i] < 0 ? 0 : v[i] > max ? max : v[i];
+	}
+	applyOptions();
+}
+
+static void saveSettings(void)
+{
+	saveIconNotify(); // (RequestSave(SettingsSaveGame): the saving icon)
+	FILE* f = fopen(SETTINGS_PATH, "w");
+	if (!f)
+		return;
+	for (int i = 0; i < FILE_VALUES; i++)
+		fprintf(f, i + 1 < FILE_VALUES ? "%d " : "%d\n", gOptions[kFileOrder[i]]);
+	fclose(f);
+}
+
+bool frontendShakingEnabled(void) { return gShakingEnabled; }
+
+// An action's button on the 3DS, its glyph's name (the port's buttons: B jumps, Y attacks, A backflips, X the super
+// attack, L taunts and cheers up, the d-pad moves; the menus' pages, L and R); NULL for another. The game looks actions
+// up ignoring case (a text in upper case has them so).
+static const char* actionGlyphName(const char* action, size_t n)
+{
+	static const struct { const char* action; const char* glyph; } kActions[] = {
+		{ "PlayerJump", "ButtonB" }, { "PlayerAttack", "ButtonY" }, { "PlayerBackflip", "ButtonA" },
+		{ "PlayerSpecialAttack", "ButtonX" }, { "PlayerTaunt", "ButtonLB" }, { "PlayerCheerUpRevive", "ButtonLB" },
+		{ "PlayerMoveDigitalLeft", "ButtonArrowLeft" }, { "PlayerMoveDigitalRight", "ButtonArrowRight" },
+		{ "PlayerMoveDigitalUp", "ButtonArrowUp" }, { "PlayerMoveDigitalDown", "ButtonArrowDown" },
+		{ "PageLeft", "ButtonLB" }, { "PageRight", "ButtonRB" },
+	};
+	for (unsigned k = 0; k < sizeof(kActions) / sizeof(kActions[0]); k++)
+		if (strlen(kActions[k].action) == n && !strncasecmp(action, kActions[k].action, n))
+			return kActions[k].glyph;
+	return NULL;
+}
+
+// An icon code's glyph's name (Menu/Icons/<name>: menu/<name>)
+static void iconGlyphName(const char* code, size_t n, char* name, size_t max)
+{
+	size_t skip = 0;
+	for (size_t k = 0; k < n; k++)
+		if (code[k] == '/')
+			skip = k + 1;
+	snprintf(name, max, "%.*s", (int)(n - skip), code + skip);
+}
+
+// A glyph of the text's: a button for its action (actionGlyphName's) or an icon
+static const ButtonGlyph* inlineGlyph(const char* code, size_t n, bool icon)
+{
+	char name[24];
+	if (icon) {
+		iconGlyphName(code, n, name, sizeof(name));
+	} else {
+		const char* glyph = actionGlyphName(code, n);
+		if (!glyph)
+			return NULL;
+		snprintf(name, sizeof(name), "%s", glyph);
+	}
+	for (int k = 0; k < MAX_INLINE; k++) {
+		if (gPause.inl[k].name[0] && !strcmp(gPause.inl[k].name, name))
+			return gPause.inl[k].g.ok ? &gPause.inl[k].g : NULL;
+		if (!gPause.inl[k].name[0]) {
+			snprintf(gPause.inl[k].name, sizeof(gPause.inl[k].name), "%s", name);
+			loadGlyph(&gPause.inl[k].g, name);
+			return gPause.inl[k].g.ok ? &gPause.inl[k].g : NULL;
+		}
+	}
+	return NULL;
+}
+
+// A part of a glyph's texture (sx, sy, sw, sh) drawn over (dx, dy, dw, dh)
+static void drawGlyphRect(const ButtonGlyph* g, float sx, float sy, float sw, float sh, float dx, float dy, float dw,
+                          float dh)
+{
+	if (!g->ok || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0)
+		return;
+	Tex3DS_SubTexture sub = {
+		.width = (u16)sw, .height = (u16)sh,
+		.left = sx / g->tex.width, .right = (sx + sw) / g->tex.width,
+		.top = 1.0f - sy / g->tex.height, .bottom = 1.0f - (sy + sh) / g->tex.height,
+	};
+	C2D_Image img = { (C3D_Tex*)&g->tex, &sub };
+	C2D_DrawImageAt(img, dx, dy, DEPTH, NULL, dw / sw, dh / sh);
+}
+
+static void drawGlyph(const ButtonGlyph* g, float x, float y)
+{
+	drawGlyphRect(g, 0, 0, (float)g->w, (float)g->h, floorf(x), floorf(y), (float)g->w, (float)g->h);
+}
+
+// A NinePatch (StretchMiddle) of a glyph, its corners left, right, top and bottom px, over (x, y, w, h)
+static void drawNinePatchMargins(const ButtonGlyph* g, float l, float r, float t, float b, float x, float y, float w,
+                                 float h)
+{
+	if (!g->ok)
+		return;
+	float tw = (float)g->w - l - r, th = (float)g->h - t - b, cw = w - l - r, ch = h - t - b;
+	float sx[3] = { 0, l, l + tw }, sw[3] = { l, tw, r }, dx[3] = { x, x + l, x + l + cw }, dw[3] = { l, cw, r };
+	float sy[3] = { 0, t, t + th }, sh[3] = { t, th, b }, dy[3] = { y, y + t, y + t + ch }, dh[3] = { t, ch, b };
+	for (int row = 0; row < 3; row++)
+		for (int c = 0; c < 3; c++)
+			drawGlyphRect(g, sx[c], sy[row], sw[c], sh[row], dx[c], dy[row], dw[c], dh[row]);
+}
+
+// The same, `margin` px corners
+static void drawNinePatch(const ButtonGlyph* g, float margin, float x, float y, float w, float h)
+{
+	drawNinePatchMargins(g, margin, margin, margin, margin, x, y, w, h);
+}
+
+// Whether the text at p starts one of GameFont's codes (FindActionCode, FindColorCode, FindIconCode: their lengths'
+// checks as theirs)
+static bool isCode(const char* p)
+{
+	size_t len = strlen(p);
+	if (p[0] != '[' || !strchr(p, ']'))
+		return false;
+	if (len > 8 && !strncasecmp(p + 1, "action=", 7))
+		return true;
+	if (len > 8 && !strncasecmp(p + 1, "color=#", 7))
+		return (len > 16 && p[16] == ']') || (len > 14 && p[14] == ']');
+	if (len > 8 && !strncasecmp(p + 1, "/color]", 7))
+		return true;
+	return len > 6 && !strncasecmp(p + 1, "icon=", 5);
+}
+
+// GameFont.Render with its codes: [action=X] (the action's button, centered on the 'A's height), [icon=X] (the
+// icon, the same a pixel higher), [color=#RRGGBB] (the text's color from there; [/color]: back to `color`)
+static void drawRichText(const GameFont* f, const char* text, float x, float y, u32 color, u32 outline)
+{
+	int ah = fontGlyphHeight(f, 'A');
+	u32 current = color;
+	char run[256];
+	size_t rn = 0;
+	for (const char* p = text;; p++) {
+		bool code = *p && isCode(p);
+		if (*p && !code) {
+			if (rn + 2 < sizeof(run))
+				run[rn++] = *p;
+			continue;
+		}
+		if (rn) { // (the text so far, and the spacing after its last letter as the text goes on)
+			run[rn] = 0;
+			fontDraw(f, run, x, y, 1, current, outline, DEPTH);
+			run[rn] = 'X';
+			run[rn + 1] = 0;
+			x += fontMeasureWidth(f, run) - fontMeasureWidth(f, "X");
+			rn = 0;
+		}
+		if (!*p)
+			break;
+		const char* end = strchr(p, ']');
+		if (!strncasecmp(p + 1, "action=", 7) || !strncasecmp(p + 1, "icon=", 5)) {
+			bool icon = !strncasecmp(p + 1, "icon=", 5);
+			const char* name = p + (icon ? 6 : 8);
+			const ButtonGlyph* g = inlineGlyph(name, (size_t)(end - name), icon);
+			if (g) {
+				drawGlyph(g, x, y - (float)g->h - (float)(int)((float)(ah - g->h) / 2.0f) - (icon ? 1 : 0));
+				x += (float)g->w;
+			}
+		} else if (!strncasecmp(p + 1, "/color]", 7)) {
+			current = color;
+		} else { // (#AARRGGBB or #RRGGBB)
+			bool argb = end - p == 16;
+			char hex[9];
+			snprintf(hex, sizeof(hex), "%.*s", argb ? 8 : 6, p + 8);
+			unsigned long v = strtoul(hex, NULL, 16);
+			current = C2D_Color32((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF, argb ? (u8)(v >> 24) : (u8)(current >> 24));
+		}
+		p = end;
+	}
+}
+
+// TextSelectionItem.Render (upper case, outlined black: BigAppleEmboss in TextSelected when selected, else
+// BigAppleOutline in TextDeselected)
+static void drawMenuItemFonts(const char* text, float x, float y, int alignment, bool selected, const char* selectedFont,
+                              const char* unselectedFont)
+{
+	const GameFont* f = font(selected ? selectedFont : unselectedFont);
+	if (!f)
+		return;
+	char buf[96];
+	snprintf(buf, sizeof(buf), "%s", text);
+	upper(buf);
+	menuDrawTextAligned(f, buf, x, y, alignment, 1, selected ? MENU_TEXT_SELECTED : MENU_TEXT_DESELECTED,
+	                    C2D_Color32(0, 0, 0, 255));
+}
+
+static void drawMenuItem(const char* text, float x, float y, int alignment, bool selected)
+{
+	const GameFont* f = font(selected ? "BigAppleEmboss" : "BigAppleOutline");
+	if (!f)
+		return;
+	char buf[96];
+	snprintf(buf, sizeof(buf), "%s", text);
+	upper(buf);
+	menuDrawTextAligned(f, buf, x, y, alignment, 1, selected ? MENU_TEXT_SELECTED : MENU_TEXT_DESELECTED,
+	                    C2D_Color32(0, 0, 0, 255));
+}
+
+// TimeSpan.FromSeconds (to the millisecond) formatted mm:ss.ff, or hh:mm:ss.ff from an hour
+static bool timeText(float seconds, char* out, size_t max)
+{
+	long long ms = (long long)((double)seconds * 1000.0 + 0.5);
+	int h = (int)(ms / 3600000), mi = (int)(ms / 60000 % 60), s = (int)(ms / 1000 % 60), ff = (int)(ms / 10 % 100);
+	if (h > 0)
+		snprintf(out, max, "%02d:%02d:%02d.%02d", h % 24, mi, s, ff);
+	else
+		snprintf(out, max, "%02d:%02d.%02d", mi, s, ff);
+	return h > 0;
+}
+
+// OptionsSelection (the pause menu's and the main menu's): the "Left" cursor (-42, -6) and stripes (-42, -7), the
+// six items from the base shown, each option's value centered 340 px right of its name, the selected one's between
+// its arrows (4 px clear of it, a pixel above the baseline); Reset to defaults a name alone
+// OptionSelectionItem.GetOptionValue: option k's value v as shown (its case as the strings have it)
+static void optionValueText(int k, int v, char* out, size_t size)
+{
+	if (optionIsVolume(k))
+		snprintf(out, size, "%d", v * 5);
+	else if (k == OPTION_TRACK)
+		snprintf(out, size, "%s", str(v == 0 ? "optnTrackOriginal" : "optnTrackRemix"));
+	else if (k == OPTION_GRAB_ESCAPE)
+		snprintf(out, size, "%s", str(v == 0 ? "optnMashButton" : "optnHoldButton"));
+	else
+		snprintf(out, size, "%s", str(v == 0 ? "mnuOn" : "mnuOff"));
+}
+
+// The values' column: the game's, 340 px right of the names, would put the wider values (Mash Button) and their
+// arrows past the 3DS screen's right edge; here moved left just enough for the widest value the list can show, between
+// its arrows, to end the list's margin clear of the edge (the same column for every item and both menus)
+static float optionsValueColumn(float x, const int* items, int count, const ButtonGlyph* arrowRight)
+{
+	const GameFont* f = font("BigAppleEmboss");
+	float column = x + 340, widest = 0;
+	if (!f)
+		return column;
+	for (int i = 0; i < count; i++) {
+		int k = items[i];
+		if (k == OPTION_RESET)
+			continue;
+		for (int v = 0; v <= (optionIsVolume(k) ? 20 : 1); v++) {
+			char text[48];
+			optionValueText(k, v, text, sizeof(text));
+			float w = fontMeasureWidth(f, text);
+			if (w > widest)
+				widest = w;
+		}
+	}
+	float right = column + widest / 2.0f + 4 + (float)(arrowRight->ok ? arrowRight->w : 0);
+	float limit = (float)SCREEN_W - PAUSE_LIST_MARGIN;
+	return right > limit ? floorf(column - (right - limit)) : column;
+}
+
+static void drawOptionsRows(float x, float y, bool mainMenu, int selection, int base, int cursorSet, uint32_t cursor,
+                            int stripesSet, uint32_t stripes, const ButtonGlyph* arrowLeft, const ButtonGlyph* arrowRight)
+{
+	int items[OPTION_COUNT], count = optionItems(mainMenu, items);
+	float column = optionsValueColumn(x, items, count, arrowRight);
+	if (cursorSet >= 0)
+		animDrawFrameColored(&gSets[cursorSet].view, 0, cursor, floorf(x - 42),
+		                     floorf(y - 6 + 24.0f * (float)(selection - base)), DEPTH, false, -1, MENU_TEXT_SELECTED);
+	for (int i = base; i < count && i < base + OPTIONS_SHOWN; i++) {
+		int k = items[i];
+		float iy = y + 24.0f * (float)(i - base);
+		bool selected = i == selection;
+		if (!selected && stripesSet >= 0)
+			animDrawFrame(&gSets[stripesSet].view, 0, stripes, floorf(x - 42), floorf(iy - 7), DEPTH, false);
+		drawMenuItem(str(kOptionIds[k]), x, iy, 0, selected);
+		if (k == OPTION_RESET)
+			continue;
+		char value[48];
+		optionValueText(k, gOptions[k], value, sizeof(value));
+		const GameFont* f = font(selected ? "BigAppleEmboss" : "BigAppleOutline");
+		if (!f)
+			continue;
+		float w = fontMeasureWidth(f, value);
+		menuDrawTextAligned(f, value, column, iy, 1, 1, selected ? MENU_TEXT_SELECTED : MENU_TEXT_DESELECTED,
+		                    C2D_Color32(0, 0, 0, 255));
+		if (selected && arrowLeft->ok && arrowRight->ok) {
+			float left = column - w / 2.0f;
+			drawGlyph(arrowLeft, left - 4 - (float)arrowLeft->w, iy - (float)arrowLeft->h - 1);
+			drawGlyph(arrowRight, left + w + 4, iy - (float)arrowRight->h - 1);
+		}
+	}
+}
+
+// The menu's SelectionMenuControls, each as it renders
+static void drawPauseSelection(FeMenu* m, int i, float x, float y)
+{
+	if (i == gPause.pauseList) {
+		// PauseSelection: arcade, centered on the screen's width, the "Center" cursor (0, -6) from the selected item
+		// and the "Center" stripes (0, -7) from the others; story mode, at its place, the "Left" ones (-116, -6) and
+		// (-116, -7) (here: from where they end 4 px before the challenges' window). The cursor in
+		// GetMenuSelectionColor, items Offset (0, 24) apart. Out of focus (under the popup): no cursor, nothing
+		// selected.
+		bool focus = gPause.state == PAUSE_STATE_PAUSED, story = gPause.info.story;
+		float cx = story ? x : x - m->menu.controls[i].x + (float)HUD_W / 2, bx = cx;
+		int cursorSet = story ? gPause.cursorLeftSet : gPause.cursorCenterSet;
+		int stripesSet = story ? gPause.stripesLeftSet : gPause.stripesCenterSet;
+		uint32_t cursor = story ? gPause.cursorLeft : gPause.cursorCenter;
+		uint32_t stripes = story ? gPause.stripesLeft : gPause.stripesCenter;
+		if (story && cursorSet >= 0)
+			bx = STORY_WINDOW_X - 4 - (float)gSets[cursorSet].view.frames[cursor].rectW;
+		if (focus && cursorSet >= 0)
+			animDrawFrameColored(&gSets[cursorSet].view, 0, cursor, floorf(bx), floorf(y - 6 + 24.0f * (float)gPause.selection),
+			                     DEPTH, false, -1, MENU_TEXT_SELECTED);
+		int items[PAUSE_ITEM_COUNT], count = pauseItems(gPause.info.story, items);
+		for (int k = 0; k < count; k++) {
+			float iy = y + 24.0f * (float)k;
+			bool selected = k == gPause.selection;
+			if (!selected && stripesSet >= 0)
+				animDrawFrame(&gSets[stripesSet].view, 0, stripes, floorf(bx), floorf(iy - 7), DEPTH, false);
+			// (survival's Return to Main Menu: Quit Run)
+			const char* id = items[k] == PAUSE_ITEM_RETURN && gPause.info.survival ? "mnuSurvivalQuitRun" : kPauseIds[items[k]];
+			drawMenuItem(items[k] == PAUSE_ITEM_DEBUG ? "Debug menu" : str(id), cx, iy, 1, selected && focus);
+		}
+	} else if (i == gPause.optionsList) {
+		drawOptionsRows(x, y, false, gPause.optionSelection, gPause.optionBase, gPause.cursorLeftSet, gPause.cursorLeft,
+		                gPause.stripesLeftSet, gPause.stripesLeft, &gPause.arrowLeft, &gPause.arrowRight);
+	} else if (i == gPause.moveList) {
+		// MoveListSelection: no selection shown (the list scrolls a move at a time), the HowToPlay stripe (-40, -12)
+		// under each move shown, items Offset (0, 41) apart; MoveListSelectionItem: its name (NutshellNewsOutline,
+		// upper case), its extra info 4 px after it and its details 19 px under it (AverageJoe), all deselected
+		const GameFont* nameFont = font("NutshellNewsOutline");
+		const GameFont* infoFont = font("AverageJoe");
+		u32 white = MENU_TEXT_DESELECTED, black = C2D_Color32(0, 0, 0, 255);
+		for (int k = 0; k < MOVE_LIST_SHOWN && gPause.moveSelection + k < MOVE_COUNT; k++) {
+			float iy = y + 41.0f * (float)k;
+			if (gPause.stripeSet >= 0)
+				animDrawFrame(&gSets[gPause.stripeSet].view, 0, gPause.stripe, floorf(x - 40), floorf(iy - 12), DEPTH, false);
+			if (!nameFont || !infoFont)
+				continue;
+			const char* move = kMoves[gPause.moveSelection + k];
+			char id[48], name[64];
+			snprintf(id, sizeof(id), "mnuMove%sName", move);
+			snprintf(name, sizeof(name), "%s", str(id));
+			upper(name);
+			menuDrawTextAligned(nameFont, name, x, iy, 0, 1, white, black);
+			bool team = !strcmp(move, "HomerunSwing") || !strcmp(move, "TubularSpin") || !strcmp(move, "SandwichAttack");
+			snprintf(id, sizeof(id), "mnuMove%sExtraInfo", move);
+			const char* extra = team ? str("mnuMoveTeamAttackDetail") : str(id);
+			if (extra[0])
+				drawRichText(infoFont, extra, x + 4 + fontMeasureWidth(nameFont, name), iy, white, black);
+			snprintf(id, sizeof(id), "mnuMove%sDetails", move);
+			drawRichText(infoFont, str(id), x, iy + 19, white, black);
+		}
+	}
+}
+
+// The popup's NinePatch window (StretchMiddle, 6 px margins) at (x, y), w by h
+static void drawWindow(float x, float y, float w, float h)
+{
+	const ButtonGlyph* g = &gPause.window;
+	if (!g->ok)
+		return;
+	const float mg = 6;
+	float tw = (float)g->w - 2 * mg, th = (float)g->h - 2 * mg, cw = w - 2 * mg, ch = h - 2 * mg;
+	float sx[3] = { 0, mg, mg + tw }, sw[3] = { mg, tw, mg }, dx[3] = { x, x + mg, x + mg + cw }, dw[3] = { mg, cw, mg };
+	float sy[3] = { 0, mg, mg + th }, sh[3] = { mg, th, mg }, dy[3] = { y, y + mg, y + mg + ch }, dh[3] = { mg, ch, mg };
+	for (int r = 0; r < 3; r++)
+		for (int c = 0; c < 3; c++)
+			drawGlyphRect(g, sx[c], sy[r], sw[c], sh[r], dx[c], dy[r], dw[c], dh[r]);
+}
+
+static void showControl(int i, bool visible)
+{
+	if (i >= 0)
+		gPause.m->ctl[i].visible = visible;
+}
+
+// MainHUD's states' Constructors (and Options' Destructor: the settings saved if they changed)
+static void pauseChangeState(int state)
+{
+	if (gPause.state == PAUSE_STATE_OPTIONS && gOptionsChanged)
+		saveSettings();
+	gOptionsChanged = false;
+	gPause.state = state;
+	gPause.popupAccepted = false;
+	bool paused = state == PAUSE_STATE_PAUSED, popup = state == PAUSE_STATE_POPUP;
+	showControl(gPause.pauseTitle, paused || popup);
+	showControl(gPause.pauseList, paused || popup);
+	showControl(gPause.timer, paused || popup);
+	showControl(gPause.difficulty, paused && !gPause.info.survival); // (survival's MainHUD: none)
+	showControl(gPause.difficultyValue, paused && !gPause.info.survival);
+	showControl(gPause.challengesOverview, gPause.info.story && (paused || popup));
+	showControl(gPause.powerLevelBar, gPause.info.story && (paused || popup));
+	showControl(gPause.optionsTitle, state == PAUSE_STATE_OPTIONS);
+	showControl(gPause.optionsList, state == PAUSE_STATE_OPTIONS);
+	showControl(gPause.moveListTitle, state == PAUSE_STATE_MOVE_LIST);
+	showControl(gPause.moveList, state == PAUSE_STATE_MOVE_LIST);
+	if (state == PAUSE_STATE_OPTIONS)
+		gPause.optionSelection = gPause.optionBase = 0; // (OptionsSelection.Reset)
+	else if (state == PAUSE_STATE_MOVE_LIST)
+		gPause.moveSelection = 0; // (ResetSelection)
+	else if (popup && gPause.popup && gPause.popupDialog >= 0)
+		setDialogText(gPause.popup, gPause.popupDialog,
+		              str(gPause.info.survival ? "mnuSurvivalQuitRunWarning" : "mnuReturnToMainMenuWarning"));
+}
+
+// (not the parts the arcade's pause never shows: the story's, the custom game's, the power level; story mode's: the
+// arcade's difficulty, the custom game's)
+#define PAUSE_SKIP       "DifficultyStory,ChallengesOverview,PowerLevelBar,CustomGameOverview"
+#define PAUSE_SKIP_STORY "DifficultyArcade,CustomGameOverview"
+#define POPUP_SKIP       "TitleSection"
+
+// The frontend data and the menus (the Pause menu and its Popup), their sets loaded
+static bool pauseLoad(const GameFont* (*fontSource)(const char* name), bool story)
+{
+	gFontSource = fontSource;
+	if (!loadFrontendData())
+		return false;
+	gPause.m = gMenus[0] = menuOpenEx("Pause", NULL, story ? PAUSE_SKIP_STORY : PAUSE_SKIP);
+	if (!gPause.m)
+		return false;
+	gPause.popup = gMenus[1] = menuOpenEx("Popup", NULL, POPUP_SKIP);
+	return true;
+}
+
+static void pauseLoadGlyphs(void)
+{
+	loadGlyph(&gButtonA, "ButtonA");
+	loadGlyph(&gButtonB, "ButtonB");
+	loadGlyph(&gPause.window, "WindowNinePatch");
+	loadGlyph(&gPause.arrowLeft, "ArrowLeft");
+	loadGlyph(&gPause.arrowRight, "ArrowRight");
+}
+
+// A text's buttons and icons (drawRichText's), loaded
+static void preloadRichText(const char* text)
+{
+	for (const char* p = text; *p; p++) {
+		if (!isCode(p))
+			continue;
+		const char* end = strchr(p, ']');
+		bool icon = !strncasecmp(p + 1, "icon=", 5);
+		if (icon || !strncasecmp(p + 1, "action=", 7)) {
+			const char* name = p + (icon ? 6 : 8);
+			inlineGlyph(name, (size_t)(end - name), icon);
+		}
+		p = end;
+	}
+}
+
+// PowerLevelBar's icon set for the character (Menu/Pause/PowerLevel/<InternalName>)
+static void powerLevelPath(const char* character, char* path, size_t max)
+{
+	snprintf(path, max, "anim/Menu/Pause/PowerLevel/%s/%s.anm", character, character);
+}
+
+bool pausePreload(const GameFont* (*fontSource)(const char* name), const PauseInfo* info)
+{
+	if (gPause.kept && gPause.keptStory == info->story)
+		return true;
+	pauseFree();
+	if (!pauseLoad(fontSource, info->story)) {
+		pauseFree();
+		return false;
+	}
+	gPause.keptStory = info->story;
+	pauseLoadGlyphs();
+	if (info->story && info->character && info->character[0]) { // (the player's power level icon, its palette)
+		char path[96];
+		powerLevelPath(info->character, path, sizeof(path));
+		int s = loadSet(path, info->palette);
+		int a = s >= 0 ? animFind(&gSets[s].data, info->character) : -1;
+		if (a >= 0)
+			animLoadAnimSheets(&gSets[s].view, a);
+	}
+	// (each control's sheets for the animation it opens on, and the lists' cursors and stripes, as its screens
+	// would draw them)
+	FeMenu* menus[2] = { gPause.m, gPause.popup };
+	for (int k = 0; k < 2; k++)
+		for (int i = 0; menus[k] && i < menus[k]->count; i++)
+			if (menus[k]->ctl[i].set >= 0)
+				animLoadAnimSheets(&gSets[menus[k]->ctl[i].set].view, menus[k]->ctl[i].anim.anim);
+	uint32_t frame;
+	loadListAnimNamed("anim/Menu/Common/Cursor/Cursor.anm", "Center", &frame);
+	loadListAnimNamed("anim/Menu/Common/Stripes/Stripes.anm", "Center", &frame);
+	loadListAnimNamed("anim/Menu/Common/Cursor/Cursor.anm", "Left", &frame);
+	loadListAnimNamed("anim/Menu/Common/Stripes/Stripes.anm", "Left", &frame);
+	loadListAnimNamed("anim/Menu/HowToPlay/HowToPlay.anm", "Stripe", &frame);
+	// (the button prompts' icons, drawPrompts')
+	int icons = loadSet("anim/Menu/Common/Icons/Icons.anm", 1);
+	if (icons >= 0) {
+		animLoadAnimSheets(&gSets[icons].view, animFind(&gSets[icons].data, "OkWhite"));
+		animLoadAnimSheets(&gSets[icons].view, animFind(&gSets[icons].data, "BackWhite"));
+	}
+	// (the move list's buttons and icons)
+	for (int k = 0; k < MOVE_COUNT; k++) {
+		char id[48];
+		snprintf(id, sizeof(id), "mnuMove%sExtraInfo", kMoves[k]);
+		preloadRichText(str(id));
+		snprintf(id, sizeof(id), "mnuMove%sDetails", kMoves[k]);
+		preloadRichText(str(id));
+	}
+	preloadRichText(str("mnuMoveTeamAttackDetail"));
+	gPause.kept = true;
+	return true;
+}
+
+int pauseRetrySheets(void)
+{
+	int n = 0;
+	for (int s = 0; gPause.kept && s < MAX_SETS; s++)
+		if (gSets[s].ok)
+			n += animRetryFailedSheets(&gSets[s].view);
+	return n;
+}
+
+// ChallengesBackground (a NinePatchControl: WindowNinePatch, 8 px margins, its Size; on the 3DS smaller, STORY_*)
+static void drawPauseNinePatch(FeMenu* m, int i, float x, float y)
+{
+	const MenuControlData* d = &m->menu.controls[i];
+	drawNinePatch(&gPause.window, 8, x + (float)d->box[0], y + (float)d->box[1], (float)d->box[2] - STORY_WINDOW_NARROWER,
+	              (float)d->box[3] - STORY_WINDOW_SHORTER);
+}
+
+// A control and what's in it drawn dx, dy further
+static void pauseMove(FeMenu* m, int part, float dx, float dy)
+{
+	for (int i = 0; part >= 0 && i < m->count; i++)
+		if (i == part || menuIsInside(&m->menu, i, part)) {
+			m->ctl[i].dx += dx;
+			m->ctl[i].dy += dy;
+		}
+}
+
+// Story mode's pause (MainHUD's Paused constructor in GameMode.Story): the challenges' window, each challenge's title
+// and status (GetChallengeStatusString: Completed, else its progress out of its count if it has one, else In Progress
+// or Failed), the secrets found of the stage's; UpdatePowerLevelBar for the one player: its first icon in the
+// character's set and palette at the bar's title, the icon's value on the power level's frame, paused. Laid out for
+// the 3DS screen (STORY_*), the difficulty 4 px into the window's width above it as the game's is.
+static void storyPauseSetup(FeMenu* m, const PauseInfo* info)
+{
+	FeCtl* c = m->ctl;
+	float ox = (float)(SCREEN_W - HUD_W) / 2, oy = (float)(SCREEN_H - HUD_H) / 2;
+	if (gPause.pauseList >= 0)
+		c[gPause.pauseList].dx = STORY_LIST_X - (ox + m->menu.controls[gPause.pauseList].x);
+	int window = find(m, "ChallengesBackground", gPause.challengesOverview);
+	if (window >= 0) {
+		const MenuControlData* w = &m->menu.controls[window];
+		pauseMove(m, gPause.challengesOverview, STORY_WINDOW_X - (ox + w->x), STORY_WINDOW_Y - (oy + w->y));
+		m->drawNinePatch = drawPauseNinePatch;
+		if (gPause.difficulty >= 0) {
+			c[gPause.difficulty].dx = STORY_WINDOW_X + 4 - (ox + m->menu.controls[gPause.difficulty].x);
+			c[gPause.difficulty].dy = -oy;
+		}
+		if (gPause.difficultyValue >= 0) {
+			c[gPause.difficultyValue].dx = gPause.difficulty >= 0 ? c[gPause.difficulty].dx : 0;
+			c[gPause.difficultyValue].dy = -oy;
+		}
+	}
+	const Challenges* ch = info->challenges;
+	for (int k = 0; k < 3; k++) {
+		char name[24];
+		snprintf(name, sizeof(name), "Challenge%d", k + 1);
+		int text = gPause.challengeText[k] = find(m, name, -1);
+		snprintf(name, sizeof(name), "Challenge%dValue", k + 1);
+		int value = gPause.challengeValue[k] = find(m, name, -1);
+		snprintf(name, sizeof(name), "Challenge%dBackground", k + 1);
+		pauseMove(m, find(m, name, -1), -STORY_WINDOW_NARROWER, 0); // (the values' column)
+		pauseMove(m, value, -STORY_WINDOW_NARROWER, 0);
+		if (text >= 0 && c[text].dialog)
+			c[text].dialog->boxW -= STORY_WINDOW_NARROWER;
+		if (!ch || k >= ch->count) // (none: the menu's own texts)
+			continue;
+		const Challenge* h = &ch->items[k];
+		char buf[128];
+		snprintf(buf, sizeof(buf), "%s:", h->data->title);
+		if (text >= 0)
+			setDialogText(m, text, buf);
+		if (value < 0)
+			continue;
+		if (h->completed)
+			snprintf(c[value].text, sizeof(c[0].text), "%s", str("mnuChallengeCompleted"));
+		else if (h->data->count > 0)
+			snprintf(c[value].text, sizeof(c[0].text), "%d/%d", (int)h->data->count - h->remaining, (int)h->data->count);
+		else
+			snprintf(c[value].text, sizeof(c[0].text), "%s", str(h->failed ? "mnuChallengeFailed" : "mnuChallengeInProgress"));
+	}
+	pauseMove(m, find(m, "SecretsBackground", -1), -STORY_WINDOW_NARROWER, 0);
+	gPause.secretsValue = find(m, "SecretsValue", -1);
+	pauseMove(m, gPause.secretsValue, -STORY_WINDOW_NARROWER, 0);
+	if (gPause.secretsValue >= 0)
+		snprintf(c[gPause.secretsValue].text, sizeof(c[0].text), "%d/%d", info->secretsFound, info->secretsTotal);
+	gPause.powerLevelTitle = find(m, "PowerLevelTitle", gPause.powerLevelBar);
+	gPause.powerLevel = find(m, "PowerLevel0", gPause.powerLevelBar);
+	gPause.powerLevelValue = gPause.powerLevel >= 0 ? find(m, "PowerLevelValue", gPause.powerLevel) : -1;
+	if (gPause.powerLevelTitle >= 0) {
+		float tx = m->menu.controls[gPause.powerLevelTitle].x;
+		pauseMove(m, gPause.powerLevelBar, STORY_LIST_X - (ox + tx), (float)(SCREEN_H - HUD_H) - oy);
+		c[gPause.powerLevelTitle].dy += STORY_POWER_TITLE_DY;
+		for (int k = 1; k < 6; k++) {
+			char name[16];
+			snprintf(name, sizeof(name), "PowerLevel%d", k);
+			showControl(find(m, name, gPause.powerLevelBar), false);
+		}
+		if (gPause.powerLevel >= 0 && info->character && info->character[0]) {
+			char path[96];
+			powerLevelPath(info->character, path, sizeof(path));
+			ctlSetSet(&c[gPause.powerLevel], path, info->palette);
+			ctlPlay(&c[gPause.powerLevel], info->character);
+			pauseMove(m, gPause.powerLevel, tx - m->menu.controls[gPause.powerLevel].x, 0);
+		}
+		if (gPause.powerLevelValue >= 0 && c[gPause.powerLevelValue].set >= 0) {
+			animatorSetFrame(&c[gPause.powerLevelValue].anim, info->powerLevel);
+			c[gPause.powerLevelValue].anim.paused = true;
+		}
+	}
+}
+
+bool pauseOpen(const GameFont* (*fontSource)(const char* name), const PauseInfo* info)
+{
+	if (gPause.kept && gPause.keptStory != info->story) // (preloaded for the other mode: loaded as it opens)
+		pauseFree();
+	if (gPause.kept) {
+		// (preloaded: as it would open, the menus' controls from the start, its own state as cleared)
+		menuReset(gPause.m, NULL, info->story ? PAUSE_SKIP_STORY : PAUSE_SKIP);
+		if (gPause.popup)
+			menuReset(gPause.popup, NULL, POPUP_SKIP);
+		gPause.state = PAUSE_STATE_PAUSED;
+		gPause.optionSelection = gPause.moveSelection = 0;
+		gPause.timerTextX = 0;
+	} else {
+		pauseFree();
+		if (!pauseLoad(fontSource, info->story)) {
+			pauseFree();
+			return false;
+		}
+	}
+	if (!gOptionsLoaded)
+		optionsFromSettings();
+	gPause.info = *info;
+	gPause.open = true;
+	FeMenu* m = gPause.m;
+	FeMenu* p = gPause.popup;
+	FeCtl* c = m->ctl;
+	float ox = (float)(SCREEN_W - HUD_W) / 2, oy = (float)(SCREEN_H - HUD_H) / 2;
+	m->drawSelection = drawPauseSelection;
+	gPause.pauseList = find(m, "PauseSelection", -1);
+	gPause.optionsList = find(m, "OptionsSelection", -1);
+	gPause.moveList = find(m, "MoveListSelection", -1);
+	gPause.pauseTitle = find(m, "PauseTitle", -1);
+	gPause.optionsTitle = find(m, "OptionsTitle", -1);
+	gPause.moveListTitle = find(m, "MoveListTitle", -1);
+	gPause.timer = find(m, "Timer", -1);
+	gPause.timerText = find(m, "TimerText", -1);
+	gPause.timerTime = find(m, "TimerTime", -1);
+	gPause.difficulty = find(m, info->story ? "DifficultyStory" : "DifficultyArcade", -1);
+	gPause.difficultyValue = find(m, info->story ? "DifficultyValueStory" : "DifficultyValueArcade", -1);
+	gPause.challengesOverview = find(m, "ChallengesOverview", -1);
+	gPause.powerLevelBar = find(m, "PowerLevelBar", -1);
+	gPause.popupDialog = p ? find(p, "DialogControl", -1) : -1;
+	gPause.popupWindow = p ? find(p, "Popup", -1) : -1;
+	gPause.popupBox = p ? find(p, "ColoredBoxControl", -1) : -1;
+	if (gPause.popupBox >= 0) // (the overlay: over the whole 3DS screen)
+		p->ctl[gPause.popupBox].visible = false;
+	gPause.cursorCenterSet = loadListAnimNamed("anim/Menu/Common/Cursor/Cursor.anm", "Center", &gPause.cursorCenter);
+	gPause.stripesCenterSet = loadListAnimNamed("anim/Menu/Common/Stripes/Stripes.anm", "Center", &gPause.stripesCenter);
+	gPause.cursorLeftSet = loadListAnimNamed("anim/Menu/Common/Cursor/Cursor.anm", "Left", &gPause.cursorLeft);
+	gPause.stripesLeftSet = loadListAnimNamed("anim/Menu/Common/Stripes/Stripes.anm", "Left", &gPause.stripesLeft);
+	gPause.stripeSet = loadListAnimNamed("anim/Menu/HowToPlay/HowToPlay.anm", "Stripe", &gPause.stripe);
+	if (!gPause.kept)
+		pauseLoadGlyphs();
+	// (the corner pieces at the 3DS screen's corners, as the button prompts are: the header and what's on it at the
+	// top left, the timer at the top right, the move list's footer at the bottom right)
+	static const char* const kTopLeft[] = { "Header", "PauseTitle", "DifficultyArcade", "DifficultyValueArcade" };
+	for (unsigned k = 0; k < sizeof(kTopLeft) / sizeof(kTopLeft[0]); k++) {
+		int i = find(m, kTopLeft[k], -1);
+		if (i >= 0) {
+			c[i].dx = -ox;
+			c[i].dy = -oy;
+		}
+	}
+	int topRight[3] = { gPause.timer, gPause.timerText, gPause.timerTime };
+	for (int k = 0; k < 3; k++)
+		if (topRight[k] >= 0) {
+			c[topRight[k]].dx = ox;
+			c[topRight[k]].dy = -oy;
+		}
+	// (the options and the move list from the 3DS screen's top, as from the game screen's: their title on screen and
+	// their lists clear of the header's corner, the move list's last line still above the bottom)
+	for (int i = 0; i < m->count; i++) {
+		bool inOptions = gPause.optionsList >= 0 && (i == gPause.optionsList || menuIsInside(&m->menu, i, gPause.optionsList));
+		bool inMoveList = gPause.moveListTitle >= 0 && (i == gPause.moveListTitle || menuIsInside(&m->menu, i, gPause.moveListTitle));
+		if (inOptions || inMoveList || i == gPause.optionsTitle || i == gPause.moveList)
+			c[i].dy = -oy;
+	}
+	// (the options' and the move list's lines a margin in from the 3DS screen's left: the game screen's place for
+	// them is cut by the 3DS's narrower one)
+	int lists[2] = { gPause.optionsList, gPause.moveList };
+	for (int k = 0; k < 2; k++)
+		if (lists[k] >= 0)
+			c[lists[k]].dx = PAUSE_LIST_MARGIN - (ox + m->menu.controls[lists[k]].x);
+	int footer = gPause.moveListTitle >= 0 ? find(m, "AnimatedObjectControl2", gPause.moveListTitle) : -1;
+	if (footer >= 0) {
+		c[footer].dx = ox;
+		c[footer].dy = oy;
+	}
+	// (the titles' strings; UpdateDifficulty: the difficulty's name 2 px after its label)
+	const struct { int i; const char* id; } kTexts[] = {
+		{ gPause.pauseTitle, "mnuPaused" }, { gPause.optionsTitle, "mnuOptions" }, { gPause.moveListTitle, "mnuMoveList" },
+		{ gPause.timerText, "pauseTime" }, { gPause.difficulty, "mnuFilterDifficulty" },
+	};
+	for (unsigned k = 0; k < sizeof(kTexts) / sizeof(kTexts[0]); k++)
+		if (kTexts[k].i >= 0)
+			snprintf(c[kTexts[k].i].text, sizeof(c[0].text), "%s", str(kTexts[k].id));
+	if (info->story)
+		storyPauseSetup(m, info);
+	// (the pause's items centered on the 3DS screen's height, however many are shown: the game's place for the first,
+	// from its taller screen's top, left arcade's four high. An item's middle is 6 px above its place, as the cursor's
+	// band is drawn.)
+	if (gPause.pauseList >= 0) {
+		int items[PAUSE_ITEM_COUNT], count = pauseItems(info->story, items);
+		float first = oy + (float)m->menu.controls[gPause.pauseList].y - 6;
+		c[gPause.pauseList].dy = (float)SCREEN_H / 2 - (first + 12.0f * (float)(count - 1)) -
+		                         (info->story ? STORY_LIST_UP : 0);
+	}
+	if (gPause.difficulty >= 0 && gPause.difficultyValue >= 0) {
+		int dv = info->difficulty < 0 ? 0 : info->difficulty > 2 ? 2 : info->difficulty;
+		snprintf(c[gPause.difficultyValue].text, sizeof(c[0].text), "%s", str(kDifficultyIds[dv]));
+		const GameFont* f = font(m->menu.controls[gPause.difficulty].font);
+		if (f)
+			c[gPause.difficultyValue].dx += m->menu.controls[gPause.difficulty].x +
+			                                fontMeasureWidth(f, c[gPause.difficulty].text) + 2 -
+			                                m->menu.controls[gPause.difficultyValue].x;
+	}
+	if (gPause.timerText >= 0)
+		gPause.timerTextX = c[gPause.timerText].dx;
+	gPause.selection = 0; // (PauseSelection.Reset)
+	pauseChangeState(PAUSE_STATE_PAUSED);
+	return true;
+}
+
+void pauseClose(void)
+{
+	if (!gPause.kept) {
+		pauseFree();
+		return;
+	}
+	// (preloaded: put away for the next pause, the options saved as they would be)
+	if (gPause.m && gPause.state == PAUSE_STATE_OPTIONS && gOptionsChanged)
+		saveSettings();
+	gPause.state = PAUSE_STATE_PAUSED;
+	gPause.open = false;
+}
+
+void pauseFree(void)
+{
+	if (gPause.m && gPause.state == PAUSE_STATE_OPTIONS && gOptionsChanged)
+		saveSettings();
+	gMenus[0] = gMenus[1] = NULL;
+	menuClose(gPause.m);
+	menuClose(gPause.popup);
+	for (int k = 0; k < MAX_INLINE; k++)
+		freeGlyph(&gPause.inl[k].g);
+	freeGlyph(&gPause.window);
+	freeGlyph(&gPause.arrowLeft);
+	freeGlyph(&gPause.arrowRight);
+	freeGlyph(&gButtonA);
+	freeGlyph(&gButtonB);
+	freeAllSets();
+	freeFrontendData();
+	gFontSource = NULL;
+	memset(&gPause, 0, sizeof(gPause));
+}
+
+// OptionSelectionItem.PressedLeft / PressedRight: the volumes held at their ends, the others wrapping (Reset to
+// defaults, a TextSelectionItem: nothing)
+static void changeOption(int k, int dir)
+{
+	if (k == OPTION_RESET)
+		return;
+	int max = optionIsVolume(k) ? 20 : 1, v = gOptions[k] + dir;
+	if (v < 0 || v > max) {
+		if (optionIsVolume(k))
+			return;
+		v = v < 0 ? max : 0;
+	}
+	gOptions[k] = v;
+	gOptionsChanged = true;
+	applyOptions();
+	if (k == OPTION_TRACK) // (TrackSelectionChanged: the menu's music again, from the track's start)
+		audioPlayMusic("MISC_Menu_Loop", "MISC_Menu_Intro", true, false, 1);
+	else if (k != OPTION_MASTER && k != OPTION_MUSIC && k != OPTION_VOICE) // (the others' MenuSounds.Select)
+		playSound("Menus\\MainMenu_Move");
+}
+
+// Options.ResetToDefaults: the port's first volumes, mash to escape, shaking on, no classic palette, the sprint on
+// analog flick's and the automatic back attacks' defaults (off); the track kept
+static void resetOptionsToDefaults(void)
+{
+	audioResetVolumes();
+	float v[4];
+	audioGetVolumes(&v[0], &v[1], &v[2], &v[3]);
+	for (int k = 0; k < 4; k++)
+		gOptions[OPTION_MASTER + k] = (int)ceilf(v[k] * 100.0f) / 5;
+	gOptions[OPTION_GRAB_ESCAPE] = 0;
+	gOptions[OPTION_SHAKING] = 0;
+	gOptions[OPTION_FORCE_PALETTE] = 1;
+	gOptions[OPTION_SPRINT_FLICK] = 1;
+	gOptions[OPTION_AUTO_BACK] = 1;
+	applyGameplayOptions(); // (the volumes as just set, not from the items' rounded values)
+	gOptionsChanged = true;
+}
+
+int pauseUpdate(u32 down, const PauseInfo* info)
+{
+	if (!gPause.m || !gPause.open)
+		return PAUSE_RESUME;
+	gPause.info = *info;
+	if (gPause.state == PAUSE_STATE_POPUP && gPause.popupAccepted) { // (left: the switch's fade on)
+		return PAUSE_OPEN;
+	} else if (gPause.state == PAUSE_STATE_POPUP) { // (Popup, OkBack)
+		if (down & KEY_A) { // (Popup.Accept: hidden; ConfirmedReturnToMainMenu)
+			gPause.popupAccepted = true;
+			return PAUSE_QUIT;
+		}
+		if (down & KEY_B)
+			pauseChangeState(PAUSE_STATE_PAUSED);
+	} else if (down & KEY_START) { // (MenuPause: unpaused, from any of them)
+		return PAUSE_RESUME;
+	} else if (gPause.state == PAUSE_STATE_PAUSED) {
+		int items[PAUSE_ITEM_COUNT], count = pauseItems(info->story, items);
+		if (down & KEY_UP) {
+			gPause.selection = (gPause.selection + count - 1) % count;
+		} else if (down & KEY_DOWN) {
+			gPause.selection = (gPause.selection + 1) % count;
+		} else if (down & KEY_B) {
+			return PAUSE_RESUME;
+		} else if (down & KEY_A) {
+			switch (items[gPause.selection % count]) {
+			case PAUSE_ITEM_RESUME:    return PAUSE_RESUME;
+			case PAUSE_ITEM_OPTIONS:   pauseChangeState(PAUSE_STATE_OPTIONS); break;
+			case PAUSE_ITEM_MOVE_LIST: pauseChangeState(PAUSE_STATE_MOVE_LIST); break;
+			case PAUSE_ITEM_MAP:       return PAUSE_MAP; // (OnReturnToMap: the world map at once)
+			case PAUSE_ITEM_RETURN:    pauseChangeState(PAUSE_STATE_POPUP); break;
+			case PAUSE_ITEM_DEBUG:     return PAUSE_DEBUG;
+			}
+		}
+	} else if (gPause.state == PAUSE_STATE_OPTIONS) {
+		int items[OPTION_COUNT], count = optionItems(false, items);
+		if (down & KEY_UP) {
+			gPause.optionSelection = (gPause.optionSelection + count - 1) % count;
+			optionsUpdateBase(gPause.optionSelection, &gPause.optionBase, count);
+			playSound("Menus\\MainMenu_Move");
+		} else if (down & KEY_DOWN) {
+			gPause.optionSelection = (gPause.optionSelection + 1) % count;
+			optionsUpdateBase(gPause.optionSelection, &gPause.optionBase, count);
+			playSound("Menus\\MainMenu_Move");
+		} else if (down & KEY_LEFT) {
+			changeOption(items[gPause.optionSelection], -1);
+		} else if (down & KEY_RIGHT) {
+			changeOption(items[gPause.optionSelection], 1);
+		} else if (down & KEY_A) { // (Accept: its ConfirmSound)
+			playSound("Menus\\MainMenu_Confirm");
+		} else if (down & KEY_B) {
+			pauseChangeState(PAUSE_STATE_PAUSED);
+		}
+	} else if (gPause.state == PAUSE_STATE_MOVE_LIST) {
+		// (no selection shown: the first move shown, wrapping from the last screenful to the first and back)
+		int last = MOVE_COUNT - MOVE_LIST_SHOWN;
+		if (down & KEY_UP)
+			gPause.moveSelection = gPause.moveSelection > 0 ? gPause.moveSelection - 1 : last;
+		else if (down & KEY_DOWN)
+			gPause.moveSelection = gPause.moveSelection < last ? gPause.moveSelection + 1 : 0;
+		else if (down & KEY_B)
+			pauseChangeState(PAUSE_STATE_PAUSED);
+	}
+	menuTick(gPause.m, FRAME_TIME);
+	return PAUSE_OPEN;
+}
+
+bool pauseInPausedState(void) { return gPause.m && gPause.open && gPause.state == PAUSE_STATE_PAUSED; }
+
+void pauseDraw(void)
+{
+	FeMenu* m = gPause.m;
+	if (!m || !gPause.open)
+		return;
+	FeCtl* c = m->ctl;
+	float ox = (float)(SCREEN_W - HUD_W) / 2, oy = (float)(SCREEN_H - HUD_H) / 2;
+	// (UpdateTimerTime: the stage's time and the session's before it; from an hour, the label 20 px further left)
+	if (gPause.timerTime >= 0) {
+		float shift = timeText(gPause.info.time, c[gPause.timerTime].text, sizeof(c[0].text)) ? -20.0f : 0;
+		if (gPause.timerText >= 0)
+			c[gPause.timerText].dx = gPause.timerTextX + shift;
+		c[gPause.timerTime].dx = gPause.timerTextX + shift;
+	}
+	menuDraw(m, ox, oy);
+	FeMenu* p = gPause.popup;
+	if (gPause.state == PAUSE_STATE_POPUP && p) {
+		// Popup.Show: the overlay, then the window the text box's width (264) and its lines' height (12 each, 32
+		// more) centered on the screen, the text 8 px down in it
+		int d = gPause.popupDialog;
+		int lines = d >= 0 && p->ctl[d].dialog ? p->ctl[d].dialog->lineCount : 1;
+		float w = 264, h = (float)(lines * 12 + 32);
+		float wx = roundf(((float)HUD_W - w) / 2), wy = roundf(((float)HUD_H - h) / 2);
+		if (d >= 0) {
+			p->ctl[d].dx = wx - p->menu.controls[d].x;
+			p->ctl[d].dy = wy + 8 - p->menu.controls[d].y;
+		}
+		// (MainHUD.StateWaitForPopup's Render: (0, 0, 0, 128) over the whole screen, the pause menu too, under the
+		// popup's own overlay; the popup accepted, it's gone, the state's overlay still there)
+		C2D_DrawRectSolid(0, 0, DEPTH, SCREEN_W, SCREEN_H, C2D_Color32(0, 0, 0, 128));
+		if (!gPause.popupAccepted) {
+			if (gPause.popupBox >= 0)
+				C2D_DrawRectSolid(0, 0, DEPTH, SCREEN_W, SCREEN_H, menuColor(p->menu.controls[gPause.popupBox].boxColor));
+			drawWindow(ox + wx, oy + wy, w, h);
+			menuDraw(p, ox, oy);
+		}
+	}
+	// ButtonDisplay: Accept and Cancel (the move list: Cancel)
+	drawPrompts(gPause.state != PAUSE_STATE_MOVE_LIST, true);
+}
+
+// ---- The main menu (MainMenu after the title: StateMainMenu with the port's items of it, StateDifficulty as Arcade's
+// Start Game opens it, StateOptions; the main menu's sky, corners and portraits under them. Its MenuTitle is hidden
+// from Init on, only its text changes) ----
+
+// MainMenuItems: Story, Arcade, Survival, How To Play, Achievements, Options and Exit
+enum {
+	MAIN_ITEM_STORY, MAIN_ITEM_ARCADE, MAIN_ITEM_SURVIVAL, MAIN_ITEM_HOW_TO_PLAY, MAIN_ITEM_ACHIEVEMENTS, MAIN_ITEM_OPTIONS,
+	MAIN_ITEM_EXIT, MAIN_ITEM_COUNT
+};
+static const char* const kMainItemIds[MAIN_ITEM_COUNT] = { "mnuStoryMode", "mnuArcadeMode", "mnuSurvivalMode",
+                                                           "mnuHowToPlay", "mnuAchievements", "mnuOptions", "mnuExit" };
+// SurvivalItems the port has: Start Game and Crystal Collection (no leaderboards)
+static const char* const kSurvivalItemIds[2] = { "mnuStartGame", "mnuCrystalCollection" };
+// StartGameItems and ResetGameItems (story mode's)
+static const char* const kStartGameIds[2] = { "mnuContinue", "mnuNewGame" };
+static const char* const kResetGameIds[2] = { "mnuResetStory", "mnuResetStoryAndCharacters" };
+
+static struct {
+	int         state;
+	int         mainSelection, difficultySelection, optionSelection, startSelection, resetSelection, survivalSelection;
+	int         optionBase; // (OptionsSelection.BasePosition)
+	int         mainList, difficultyList, optionsList, startList, resetList, survivalList;
+	int         items[MAIN_ITEM_COUNT], itemCount; // (the main list's items: Survival only when the data has it)
+	const char* itemIds[MAIN_ITEM_COUNT];
+	bool        story;          // GameInfo.GameMode: Story (the start game, reset and difficulty lists are its)
+	bool        continueEnabled; // (StartGameSelection's Continue: a save with stages in it)
+	int         cursorSet, stripesSet, cursorLeftSet, stripesLeftSet;
+	uint32_t    cursorFrame, stripesFrame, cursorLeft, stripesLeft;
+	ButtonGlyph arrowLeft, arrowRight;
+	bool        listLeft; // (StateFadeToSection from the main or the survival list: that state's destructor hid it)
+} gMainMenu;
+
+// MainMenu.Init: a new context, its main menu's selection on the first item
+static void mainMenuReset(void) { gMainMenu.mainSelection = 0; }
+
+// The list's cursor or stripes ("Right" in its set)
+static int loadListAnim(const char* path, uint32_t* frame) { return loadListAnimNamed(path, "Right", frame); }
+
+// SelectionMenuControl.Render (MainMenuSelection, DifficultySelection: items Offset (0, 24) apart, the cursor
+// CursorOffset (192, -6) from the selected one and drawn first, the stripes OffCursorOffset (192, -7) from each other
+// one, under its text), its items TextSelectionItems (upper case, outlined black: BigAppleEmboss in TextSelected when
+// selected, else BigAppleOutline in TextDeselected)
+static void drawRightList(float x, float y, const char* const* ids, int count, int selection, bool resetFonts)
+{
+	// (the 3DS's screen is the game's less 40 px each side: a list whose longest item would run off its right edge is
+	// moved left as a whole (cursor, stripes and items), that item a margin in from the edge: survival's "Crystal
+	// Collection". resetFonts: the reset list's items, NutshellNewsEmboss / NutshellNewsOutline (MainMenu's RESET_*
+	// fonts) instead of the menus' BigApple ones)
+	const GameFont* f = font(resetFonts ? "NutshellNewsOutline" : "BigAppleOutline");
+	float widest = 0;
+	for (int k = 0; f && k < count; k++) {
+		char buf[96];
+		snprintf(buf, sizeof(buf), "%s", str(ids[k]));
+		upper(buf);
+		float w = fontMeasureWidth(f, buf);
+		if (w > widest)
+			widest = w;
+	}
+	if (x + widest > SCREEN_W - PAUSE_LIST_MARGIN)
+		x = floorf(SCREEN_W - PAUSE_LIST_MARGIN - widest);
+	if (gMainMenu.cursorSet >= 0) // (its CursorColor: GetMenuSelectionColor)
+		animDrawFrameColored(&gSets[gMainMenu.cursorSet].view, 0, gMainMenu.cursorFrame, floorf(x + 192),
+		                     floorf(y - 6 + 24.0f * (float)selection), DEPTH, false, -1, MENU_TEXT_SELECTED);
+	for (int k = 0; k < count; k++) {
+		float iy = y + 24.0f * (float)k;
+		bool selected = k == selection;
+		if (!selected && gMainMenu.stripesSet >= 0)
+			animDrawFrame(&gSets[gMainMenu.stripesSet].view, 0, gMainMenu.stripesFrame, floorf(x + 192), floorf(iy - 7),
+			              DEPTH, false);
+		if (resetFonts)
+			drawMenuItemFonts(str(ids[k]), x, iy, 0, selected, "NutshellNewsEmboss", "NutshellNewsOutline");
+		else
+			drawMenuItem(str(ids[k]), x, iy, 0, selected);
+	}
+}
+
+static void drawMainMenuSelection(FeMenu* m, int i, float x, float y)
+{
+	(void)m;
+	if (gMainMenu.listLeft && (i == gMainMenu.mainList || i == gMainMenu.survivalList))
+		return;
+	if (i == gMainMenu.mainList)
+		drawRightList(x, y, gMainMenu.itemIds, gMainMenu.itemCount, gMainMenu.mainSelection, false);
+	else if (i == gMainMenu.startList) // (Continue disabled without a story saved: TextDisabled, here skipped over)
+		drawRightList(x, y, kStartGameIds + (gMainMenu.continueEnabled ? 0 : 1), gMainMenu.continueEnabled ? 2 : 1,
+		              gMainMenu.startSelection, false);
+	else if (i == gMainMenu.resetList)
+		drawRightList(x, y, kResetGameIds, 2, gMainMenu.resetSelection, true);
+	else if (i == gMainMenu.difficultyList)
+		drawRightList(x, y, kDifficultyIds, 3, gMainMenu.difficultySelection, false);
+	else if (i == gMainMenu.survivalList)
+		drawRightList(x, y, kSurvivalItemIds, 2, gMainMenu.survivalSelection, false);
+	else if (i == gMainMenu.optionsList)
+		drawOptionsRows(x, y, true, gMainMenu.optionSelection, gMainMenu.optionBase, gMainMenu.cursorLeftSet,
+		                gMainMenu.cursorLeft, gMainMenu.stripesLeftSet, gMainMenu.stripesLeft, &gMainMenu.arrowLeft,
+		                &gMainMenu.arrowRight);
+}
+
+static bool mainOptionIsReset(void)
+{
+	int items[OPTION_COUNT], count = optionItems(true, items);
+	return gMainMenu.optionSelection < count && items[gMainMenu.optionSelection] == OPTION_RESET;
+}
+
+// FSM.ChangeState: the states' constructors and destructors (their lists shown; the options: the portraits hidden,
+// the selection reset, saved on leaving them if they changed)
+static void mainMenuChangeState(FeMenu* m, int state)
+{
+	if (gMainMenu.state == MAIN_MENU_OPTIONS && state != MAIN_MENU_OPTIONS && gOptionsChanged) { // (SaveOptionChanges)
+		saveSettings();
+		gOptionsChanged = false;
+	}
+	gMainMenu.state = state;
+	const char* const groups[7] = { "MainMenuGroup", "DifficultyGroup", "OptionsGroup", "StartGameGroup", "ResetGameGroup",
+	                                NULL, "SurvivalGroup" };
+	for (int k = 0; k < 7; k++) {
+		int g = groups[k] ? find(m, groups[k], -1) : -1;
+		if (g >= 0)
+			m->ctl[g].visible = k == state;
+	}
+	int portrait = find(m, "Portrait", -1);
+	if (portrait >= 0) // (the crystal collection over it all)
+		m->ctl[portrait].visible = state != MAIN_MENU_OPTIONS && state != MAIN_MENU_CRYSTALS;
+	if (state == MAIN_MENU_SURVIVAL)
+		gMainMenu.survivalSelection = 0; // (StateSurvivalGame: ResetSelection)
+	if (state == MAIN_MENU_OPTIONS) {
+		gMainMenu.optionSelection = gMainMenu.optionBase = 0;
+		gOptionsChanged = false;
+	}
+	if (state == MAIN_MENU_START_GAME) { // (Continue disabled without stages in the save; ResetSelection)
+		gMainMenu.continueEnabled = saveGet()->levelCount > 0;
+		gMainMenu.startSelection = 0;
+	}
+	if (state == MAIN_MENU_RESET_GAME)
+		gMainMenu.resetSelection = 0;
+}
+
+// Easing.Back.EaseOut
+static float easeOutBack(double p)
+{
+	float num = (float)(1.0 - p);
+	return (float)(1.0 - ((double)(num * num * num) - (double)num * sin((double)num * M_PI / 4.0)));
+}
+
+// PortraitAnim: the portrait and the characters in it, each from -300 after its own 0.1 to 0.2 s
+typedef struct {
+	int   ctl;
+	float delay, timer;
+} PortraitSlide;
+
+static int portraitSlides(FeMenu* m, PortraitSlide* slides, int max)
+{
+	int count = 0, portrait = find(m, "Portrait", -1);
+	for (int i = 0; portrait >= 0 && i < m->count && count < max; i++) {
+		if (i != portrait && m->menu.controls[i].parent != portrait)
+			continue;
+		slides[count].ctl = i;
+		slides[count].delay = 0.1f + 0.1f * (float)rand() / (float)RAND_MAX;
+		slides[count].timer = 0.2f;
+		m->ctl[i].dx = -300.0f - m->menu.controls[i].x;
+		count++;
+	}
+	return count;
+}
+
+// MainMenu's popups (ContextManager.Popup, OkBack): the story reset's prompts (no title) and the modes' tutorials, once a
+// session each (_showedArcadePopupThisSession, _showedSurvivalPopupThisSession: a title over the text)
+enum { POPUP_FOR_RESET_STORY, POPUP_FOR_RESET_HEROES, POPUP_FOR_ARCADE, POPUP_FOR_SURVIVAL, POPUP_FOR_RESET_DEFAULTS };
+typedef struct {
+	FeMenu*     m;
+	ButtonGlyph window;
+	int         dialog, box, titleSection, titleText;
+	int         forWhat; // (POPUP_FOR_*; -1: none shown)
+} MainPopup;
+static bool gShowedArcadePopup, gShowedSurvivalPopup;
+
+// Popup.Show / PreparePopup: the text (and the title, its TitleSection shown only with one)
+static void mainPopupShow(MainPopup* p, const char* title, const char* text, int forWhat)
+{
+	if (!p->m) {
+		p->m = gMenus[1] = menuOpenEx("Popup", NULL, NULL);
+		loadGlyph(&p->window, "WindowNinePatch");
+		p->dialog = p->m ? find(p->m, "DialogControl", -1) : -1;
+		p->box = p->m ? find(p->m, "ColoredBoxControl", -1) : -1;
+		p->titleSection = p->m ? find(p->m, "TitleSection", -1) : -1;
+		p->titleText = p->m ? find(p->m, "TitleText", p->titleSection) : -1;
+		if (p->box >= 0)
+			p->m->ctl[p->box].visible = false;
+	}
+	if (!p->m)
+		return;
+	if (p->titleSection >= 0)
+		p->m->ctl[p->titleSection].visible = title && title[0];
+	if (p->titleText >= 0)
+		snprintf(p->m->ctl[p->titleText].text, sizeof(p->m->ctl[0].text), "%s", title ? title : "");
+	if (p->dialog >= 0)
+		setDialogText(p->m, p->dialog, text);
+	p->forWhat = forWhat;
+}
+
+// Popup.Render: the overlay, then the window the text box's width (264) and its lines' height (12 each, 32 more), and
+// the title section's with a title (from the window's top to its bar's bottom: 22 down to the Cursor "Center" bar, 9
+// over its point, 19 high: 32), centered on the screen; the title section 22 down in it, the text 8 down from the
+// window's top or the title section's bottom
+static void mainPopupDraw(MainPopup* p, float ox, float oy)
+{
+	FeMenu* m = p->m;
+	if (!m || p->forWhat < 0)
+		return;
+	int lines = p->dialog >= 0 && m->ctl[p->dialog].dialog ? m->ctl[p->dialog].dialog->lineCount : 1;
+	bool titled = p->titleSection >= 0 && m->ctl[p->titleSection].visible;
+	float title = titled ? 32.0f : 0.0f;
+	float w = 264, h = (float)(lines * 12 + 32) + title;
+	float wx = roundf(((float)HUD_W - w) / 2), wy = roundf(((float)HUD_H - h) / 2);
+	if (p->dialog >= 0) {
+		m->ctl[p->dialog].dx = wx - m->menu.controls[p->dialog].x;
+		m->ctl[p->dialog].dy = wy + 8 + title - m->menu.controls[p->dialog].y;
+	}
+	if (titled) { // (TitleSection.Position.WithY(22 + the window's); its text where it is in it)
+		float dy = wy + 22 - m->menu.controls[p->titleSection].y;
+		m->ctl[p->titleSection].dy = dy;
+		if (p->titleText >= 0)
+			m->ctl[p->titleText].dy = dy;
+	}
+	if (p->box >= 0)
+		C2D_DrawRectSolid(0, 0, DEPTH, SCREEN_W, SCREEN_H, menuColor(m->menu.controls[p->box].boxColor));
+	drawNinePatch(&p->window, 6, ox + wx, oy + wy, w, h);
+	menuDraw(m, ox, oy);
+}
+
+// 1: picked (*difficulty), 0: back to the title, 2: Exit (ContextManager.Exit), 4: How To Play (the main menu's: story
+// mode's, then back to the main menu), -1: the app is closing. Achievements: its Turtle Lair, the Dojo only, there and
+// back through StateFadeToSection (0.5 s out, the section switched, 0.5 s in). From the title
+// (StateFadeToSection: the portraits sliding in under a 0.5 s fade in, the music once it's done) or back from the
+// character select (the main menu's context again: a second's fade in, the music at once).
+static int runMainMenu(C3D_RenderTarget* top, int* difficulty, int state, bool fromTitle)
+{
+	FeMenu* m = menuOpen("MainMenu",
+	                     "Background,Header,MainMenuGroup,DifficultyGroup,OptionsGroup,StartGameGroup,ResetGameGroup,SurvivalGroup,Portrait,"
+	                     "VersionNumber");
+	gMenus[0] = m;
+	if (!m)
+		return aptMainLoop() ? 0 : -1;
+	showVersionNumber(m);
+	FeCtl* c = m->ctl;
+	float ox = (float)(SCREEN_W - HUD_W) / 2, oy = (float)(SCREEN_H - HUD_H) / 2;
+	m->drawSelection = drawMainMenuSelection;
+	gMainMenu.mainList = find(m, "MainMenuSelection", -1);
+	gMainMenu.startList = find(m, "StartGameSelection", -1);
+	gMainMenu.resetList = find(m, "ResetGameSelection", -1);
+	gMainMenu.difficultyList = find(m, "DifficultySelection", -1);
+	gMainMenu.optionsList = find(m, "OptionsSelection", -1);
+	gMainMenu.survivalList = find(m, "SurvivalMenuSelection", -1);
+	gMainMenu.itemCount = 0;
+	for (int k = 0; k < MAIN_ITEM_COUNT; k++)
+		if (k != MAIN_ITEM_SURVIVAL || gSurvivalThere) {
+			gMainMenu.items[gMainMenu.itemCount] = k;
+			gMainMenu.itemIds[gMainMenu.itemCount++] = kMainItemIds[k];
+		}
+	if (gMainMenu.mainSelection >= gMainMenu.itemCount)
+		gMainMenu.mainSelection = 0;
+	gMainMenu.difficultySelection = *difficulty;
+	gMainMenu.cursorSet = loadListAnim("anim/Menu/Common/Cursor/Cursor.anm", &gMainMenu.cursorFrame);
+	gMainMenu.stripesSet = loadListAnim("anim/Menu/Common/Stripes/Stripes.anm", &gMainMenu.stripesFrame);
+	gMainMenu.cursorLeftSet = loadListAnimNamed("anim/Menu/Common/Cursor/Cursor.anm", "Left", &gMainMenu.cursorLeft);
+	gMainMenu.stripesLeftSet = loadListAnimNamed("anim/Menu/Common/Stripes/Stripes.anm", "Left", &gMainMenu.stripesLeft);
+	loadGlyph(&gMainMenu.arrowLeft, "ArrowLeft");
+	loadGlyph(&gMainMenu.arrowRight, "ArrowRight");
+	if (!gOptionsLoaded)
+		optionsFromSettings();
+	// (the corner pieces at the 3DS screen's corners, as the button prompts are)
+	int header = find(m, "Header", -1), footer = find(m, "Footer", -1);
+	if (header >= 0) {
+		c[header].dx = -ox;
+		c[header].dy = -oy;
+	}
+	if (footer >= 0) {
+		c[footer].dx = ox; // (from the game screen's corner, 480 - 40, to the 3DS's, 400)
+		c[footer].dy = oy;
+	}
+	// (the options' lines a margin in from the 3DS screen's left, as the pause menu's; their title's text)
+	if (gMainMenu.optionsList >= 0)
+		c[gMainMenu.optionsList].dx = PAUSE_LIST_MARGIN - (ox + m->menu.controls[gMainMenu.optionsList].x);
+	int optionsTitle = find(m, "MenuTitleHeader", -1);
+	if (optionsTitle >= 0)
+		snprintf(c[optionsTitle].text, sizeof(c[0].text), "%s", str("mnuOptions"));
+	PortraitSlide slides[8];
+	int slideCount = fromTitle ? portraitSlides(m, slides, 8) : 0;
+	lairReset(); // (MainMenu.Init / Reset: its TurtleLair's)
+	gMainMenu.state = -1;
+	mainMenuChangeState(m, state);
+	// (the menu's Popup, OkBack: opened as it's asked for)
+	MainPopup popup = { .dialog = -1, .box = -1, .titleSection = -1, .titleText = -1, .forWhat = -1 };
+	// StateFadeToSection: its next section, fading out to it (its parts switched in, RequestFadeIn(0.5), once faded
+	// out) then in (ChangeState(it) once faded in); from the title, coming in already (the title's update going on
+	// here: its parts' tick, its frame)
+	enum { SECTION_NONE, SECTION_OUT, SECTION_IN } sectionPhase = fromTitle ? SECTION_IN : SECTION_NONE;
+	int section = fromTitle ? state : -1;
+	bool continuing = fromTitle, exiting = false;
+	int result = -1, leaveResult = 0;
+	gMainMenu.listLeft = false;
+	if (!fromTitle) { // (the context's start: MainMenu.Reset, MainMenuSaveState's state, the menu's music)
+		audioPlayMusic("MISC_Menu_Loop", "MISC_Menu_Intro", true, true, 1);
+		ctxStartFromGame(top); // (from the game's loop: that switch's last update to finish)
+	}
+	menuBottomPicture(m, "Background", true); // (the city: its sky, buildings, statue, birds and clouds)
+	while (aptMainLoop()) {
+		bool ticked = true;
+		u32 down = 0;
+		if (!continuing) {
+			hidScanInput();
+			testScreen("mainmenu");
+			ticked = ctxTick();
+			down = ticked && !exiting ? hidKeysDown() : 0;
+		}
+		continuing = false;
+		bool toTitle = false;
+		if (ticked && sectionPhase == SECTION_OUT && gContextFade.state == FADER_FADED_OUT) {
+			// (StateFadeToSection, faded out: the next section's parts shown, the others hidden; the main menu's
+			// portraits sliding in again; RequestFadeIn(0.5))
+			gMainMenu.listLeft = false;
+			if (section == MAIN_MENU_TITLE) {
+				toTitle = true;
+			} else if (section == MAIN_MENU_ACHIEVEMENTS && lairOpen(NULL, true)) {
+				lairShow();
+				mainMenuChangeState(m, section);
+				lairBottomPicture(); // (the bottom screen: the lair's, while it's black)
+			} else if (section == MAIN_MENU_CRYSTALS) {
+				mainMenuChangeState(m, section);
+				crystalsBottomPicture();
+			} else {
+				bool own = gMainMenu.state == MAIN_MENU_ACHIEVEMENTS || gMainMenu.state == MAIN_MENU_CRYSTALS;
+				lairClose();
+				crystalsClose();
+				section = MAIN_MENU_MAIN;
+				slideCount = portraitSlides(m, slides, 8);
+				mainMenuChangeState(m, section);
+				if (own) // (from the lair or the crystal collection: the city's picture again)
+					menuBottomPicture(m, "Background", true);
+			}
+			contextFadeIn(0.5f);
+			sectionPhase = SECTION_IN;
+		} else if (ticked && sectionPhase == SECTION_IN && gContextFade.state == FADER_FADED_IN) {
+			// (faded in: ChangeState(the section); StateMainMenu's constructor: the menu's music unless it's on)
+			sectionPhase = SECTION_NONE;
+			if (section == MAIN_MENU_MAIN && strcmp(audioCurrentMusic(), "MISC_Menu_Loop") != 0)
+				audioPlayMusic("MISC_Menu_Loop", "MISC_Menu_Intro", true, true, 1);
+			section = -1;
+		}
+		if (toTitle) { // (this update goes on in runTitle: the title's parts' tick, its frame)
+			result = 0;
+			break;
+		}
+		bool input = ticked && sectionPhase == SECTION_NONE && !gCtx.switching && !exiting;
+		if (input && gMainMenu.state == MAIN_MENU_CRYSTALS && crystalsTick(FRAME_TIME, down)) {
+			// (Cancel: the music stopped, hidden; StateCrystalCollection: StateFadeToSection to the main menu, its
+			// constructor's music once it's faded in)
+			section = MAIN_MENU_MAIN;
+			sectionPhase = SECTION_OUT;
+			contextFadeOut(0.5f, kCtxBlack);
+			input = false;
+			down = 0;
+		}
+		if (input && gMainMenu.state == MAIN_MENU_ACHIEVEMENTS && lairTick(FRAME_TIME, down)) {
+			section = MAIN_MENU_MAIN; // (StateAchievements: hidden, the main menu next)
+			sectionPhase = SECTION_OUT;
+			contextFadeOut(0.5f, kCtxBlack);
+			input = false;
+		}
+		if (input && popup.forWhat >= 0) {
+			int what = popup.forWhat;
+			if (down & KEY_A) {
+				// (Popup.Accept: its ConfirmSound, none set; the button used up: the menu behind doesn't see it)
+				if (what == POPUP_FOR_ARCADE) { // (ConfirmArcadeTutorial: GameMode Arcade, its menu: Normal selected)
+					gMainMenu.story = false;
+					gMainMenu.difficultySelection = 1;
+					mainMenuChangeState(m, MAIN_MENU_DIFFICULTY);
+				} else if (what == POPUP_FOR_SURVIVAL) { // (ConfirmSurvivalTutorial: GameMode Survival, SurvivalGame)
+					gMainMenu.story = false;
+					mainMenuChangeState(m, MAIN_MENU_SURVIVAL);
+				} else if (what == POPUP_FOR_RESET_DEFAULTS) { // (ConfirmResetToDefaults: Accept)
+					resetOptionsToDefaults();
+					// (the port's: saved at once. The game's isn't saved unless something changes after it: going back to
+					// its options state clears Options.HaveChanged)
+					saveSettings();
+					gOptionsChanged = false;
+				} else {
+					// ConfirmedResetGamePopup / ConfirmedResetHeroProgressionPopup: the save reset (the heroes' power
+					// levels too for the second), then the difficulty (Normal selected)
+					SaveGame* s = saveGet();
+					saveResetStory(s);
+					if (what == POPUP_FOR_RESET_HEROES)
+						saveResetHeroes(s);
+					saveWrite();
+					gMainMenu.difficultySelection = 1;
+					mainMenuChangeState(m, MAIN_MENU_DIFFICULTY);
+				}
+				popup.forWhat = -1;
+			} else if (down & KEY_B) { // (Back: the popup gone; the reset's, back to its list's first item)
+				// (Popup.Cancel: its CancelSound, none set)
+				if (what == POPUP_FOR_RESET_STORY || what == POPUP_FOR_RESET_HEROES)
+					gMainMenu.resetSelection = 0;
+				popup.forWhat = -1;
+			}
+			// (ConfirmResetToDefaults backed out of: the options' state again, its selection kept. The game's StateOptions
+			// constructor clears Options.HaveChanged there, so what changed before isn't saved on leaving; the port keeps
+			// it, saved on leaving the options as usual)
+			down = 0;
+		}
+		if (input && gMainMenu.state != MAIN_MENU_ACHIEVEMENTS && gMainMenu.state != MAIN_MENU_CRYSTALS) {
+			// (SelectionMenuControl.MoveUp / MoveDown: wrapping, its MoveSound; Accept: its ConfirmSound; Cancel: the
+			// menu's CancelSound)
+			int optionList[OPTION_COUNT];
+			int* sel = gMainMenu.state == MAIN_MENU_MAIN ? &gMainMenu.mainSelection
+			         : gMainMenu.state == MAIN_MENU_SURVIVAL ? &gMainMenu.survivalSelection
+			         : gMainMenu.state == MAIN_MENU_DIFFICULTY ? &gMainMenu.difficultySelection
+			         : gMainMenu.state == MAIN_MENU_START_GAME ? &gMainMenu.startSelection
+			         : gMainMenu.state == MAIN_MENU_RESET_GAME ? &gMainMenu.resetSelection : &gMainMenu.optionSelection;
+			int count = gMainMenu.state == MAIN_MENU_MAIN ? gMainMenu.itemCount : gMainMenu.state == MAIN_MENU_SURVIVAL ? 2
+			          : gMainMenu.state == MAIN_MENU_DIFFICULTY ? 3
+			          : gMainMenu.state == MAIN_MENU_START_GAME ? (gMainMenu.continueEnabled ? 2 : 1)
+			          : gMainMenu.state == MAIN_MENU_RESET_GAME ? 2 : optionItems(true, optionList);
+			if (down & KEY_UP) {
+				*sel = (*sel + count - 1) % count;
+				if (gMainMenu.state == MAIN_MENU_OPTIONS)
+					optionsUpdateBase(*sel, &gMainMenu.optionBase, count);
+				playSound("Menus\\MainMenu_Move");
+			} else if (down & KEY_DOWN) {
+				*sel = (*sel + 1) % count;
+				if (gMainMenu.state == MAIN_MENU_OPTIONS)
+					optionsUpdateBase(*sel, &gMainMenu.optionBase, count);
+				playSound("Menus\\MainMenu_Move");
+			} else if (gMainMenu.state == MAIN_MENU_OPTIONS && (down & (KEY_LEFT | KEY_RIGHT))) {
+				changeOption(optionList[gMainMenu.optionSelection], (down & KEY_RIGHT) ? 1 : -1);
+			} else if (down & KEY_A) {
+				playSound("Menus\\MainMenu_Confirm");
+				if (gMainMenu.state == MAIN_MENU_MAIN) {
+					int item = gMainMenu.items[gMainMenu.mainSelection];
+					if (item == MAIN_ITEM_STORY) { // (GameMode Story: StartGame)
+						gMainMenu.story = true;
+						mainMenuChangeState(m, MAIN_MENU_START_GAME);
+					} else if (item == MAIN_ITEM_ARCADE && !gShowedArcadePopup) { // (its tutorial, the first time)
+						mainPopupShow(&popup, str("mnuArcadeTutorialTitle"), str("mnuArcadeTutorial"), POPUP_FOR_ARCADE);
+						gShowedArcadePopup = true;
+					} else if (item == MAIN_ITEM_ARCADE) { // (Arcade, then its Start Game: Normal selected)
+						gMainMenu.story = false;
+						gMainMenu.difficultySelection = 1;
+						mainMenuChangeState(m, MAIN_MENU_DIFFICULTY);
+					} else if (item == MAIN_ITEM_SURVIVAL && !gShowedSurvivalPopup) { // (its tutorial, the first time)
+						mainPopupShow(&popup, str("mnuSurvivalTitle"), str("mnuSurvivalTutorial"), POPUP_FOR_SURVIVAL);
+						gShowedSurvivalPopup = true;
+					} else if (item == MAIN_ITEM_SURVIVAL) { // (GameMode Survival: SurvivalGame)
+						gMainMenu.story = false;
+						mainMenuChangeState(m, MAIN_MENU_SURVIVAL);
+					} else if (item == MAIN_ITEM_HOW_TO_PLAY) {
+						// (HowToPlay.ReturnToMainMenu, GameMode Story: SwitchToContext(HowToPlay, 1 s, black))
+						leaveResult = 4;
+						ctxSwitch(1, true);
+					} else if (item == MAIN_ITEM_ACHIEVEMENTS) {
+						// (TurtleLair.Show: its music at once; StateFadeToSection, the music not faded)
+						audioPlayMusic("MISC_Turtle_Lair_Loop", "MISC_Turtle_Lair_Intro", true, true, 1);
+						section = MAIN_MENU_ACHIEVEMENTS;
+						sectionPhase = SECTION_OUT;
+						gMainMenu.listLeft = true; // (StateMainMenu's destructor)
+						contextFadeOut(0.5f, kCtxBlack);
+					} else if (item == MAIN_ITEM_OPTIONS) {
+						mainMenuChangeState(m, MAIN_MENU_OPTIONS);
+					} else { // (ContextManager.Exit(1 s, black): RequestFadeOut, the music with it)
+						exiting = true;
+						leaveResult = 2;
+						contextFadeOut(1, kCtxBlack);
+						audioStopMusic(1);
+					}
+				} else if (gMainMenu.state == MAIN_MENU_SURVIVAL) {
+					if (gMainMenu.survivalSelection == 0) {
+						// (Start Game: ResetSurvival, not kids mode, DifficultySetting Normal, SwitchToContext(CharacterSelect,
+						// 1 s, black))
+						*difficulty = 1;
+						leaveResult = 5;
+						ctxSwitch(1, true);
+					} else if (crystalsOpen()) { // (Crystal Collection: Reset, Show, StateFadeToSection to it)
+						section = MAIN_MENU_CRYSTALS;
+						sectionPhase = SECTION_OUT;
+						gMainMenu.listLeft = true; // (StateSurvivalGame's destructor)
+						contextFadeOut(0.5f, kCtxBlack);
+					}
+				} else if (gMainMenu.state == MAIN_MENU_DIFFICULTY) { // (DifficultySetting, SwitchToContext(CharacterSelect, 1 s))
+					*difficulty = gMainMenu.difficultySelection;
+					if (gMainMenu.story) { // (the save's StoryDifficulty; a new story)
+						saveGet()->storyDifficulty = gMainMenu.difficultySelection;
+						gMainMenuStoryNew = true;
+					}
+					leaveResult = gMainMenu.story ? 3 : 1;
+					ctxSwitch(1, true);
+				} else if (gMainMenu.state == MAIN_MENU_START_GAME) {
+					bool cont = gMainMenu.continueEnabled && gMainMenu.startSelection == 0;
+					if (cont) { // (Continue: the save's difficulty, the character select)
+						*difficulty = saveGet()->storyDifficulty;
+						gMainMenuStoryNew = false;
+						leaveResult = 3;
+						ctxSwitch(1, true);
+					} else if (saveGet()->levelCount == 0) { // (New Game, nothing saved: the difficulty)
+						gMainMenu.difficultySelection = 1;
+						mainMenuChangeState(m, MAIN_MENU_DIFFICULTY);
+					} else { // (New Game over a saved story: ResetGame)
+						mainMenuChangeState(m, MAIN_MENU_RESET_GAME);
+					}
+				} else if (gMainMenu.state == MAIN_MENU_RESET_GAME) {
+					// (the reset's popup: mnuResetStoryPrompt, or mnuResetPowerLevelsPrompt for the power levels too)
+					mainPopupShow(&popup, NULL,
+					              str(gMainMenu.resetSelection == 0 ? "mnuResetStoryPrompt" : "mnuResetPowerLevelsPrompt"),
+					              gMainMenu.resetSelection == 0 ? POPUP_FOR_RESET_STORY : POPUP_FOR_RESET_HEROES);
+				} else if (gMainMenu.state == MAIN_MENU_OPTIONS && optionList[gMainMenu.optionSelection] == OPTION_RESET) {
+					// (ResetToDefaultsSelected: its popup, OkBack, no title)
+					mainPopupShow(&popup, NULL, str("mnuConfirmResetToDefaults"), POPUP_FOR_RESET_DEFAULTS);
+				}
+			} else if (down & KEY_B) {
+				playSound("Menus\\MainMenu_Back");
+				if (gMainMenu.state == MAIN_MENU_MAIN) {
+					// (to the title: ToggleMenuActions(false), StateFadeToSection: RequestFadeOut(0.5), the music left on:
+					// the title's StopMusic stops it)
+					section = MAIN_MENU_TITLE;
+					sectionPhase = SECTION_OUT;
+					gMainMenu.listLeft = true; // (StateMainMenu's destructor)
+					contextFadeOut(0.5f, kCtxBlack);
+				} else if (gMainMenu.state == MAIN_MENU_DIFFICULTY && gMainMenu.story) { // (story's: StartGame)
+					mainMenuChangeState(m, MAIN_MENU_START_GAME);
+				} else if (gMainMenu.state == MAIN_MENU_RESET_GAME) {
+					mainMenuChangeState(m, MAIN_MENU_START_GAME);
+				} else { // (the options, the difficulty select (Arcade's menu, here the main menu): the main menu)
+					mainMenuChangeState(m, MAIN_MENU_MAIN);
+				}
+			}
+		}
+		if (ticked) {
+			// (MainMenu.Tick: the portraits sliding in, Easing.EaseOut(-300, 0, Back))
+			for (int k = 0; k < slideCount; k++) {
+				if (slides[k].delay > 0) {
+					slides[k].delay -= FRAME_TIME;
+					continue;
+				}
+				slides[k].timer = fmaxf(slides[k].timer - FRAME_TIME, 0);
+				float num = 1.0f - slides[k].timer / 0.2f;
+				float px = (float)(-300.0 + 300.0 * (double)easeOutBack(num));
+				c[slides[k].ctl].dx = px - m->menu.controls[slides[k].ctl].x;
+			}
+			menuTick(m, FRAME_TIME);
+		}
+		ctxAudioTick();
+		frameBegin(top);
+		menuDraw(m, ox, oy);
+		if (gMainMenu.state == MAIN_MENU_ACHIEVEMENTS) // (its section's Render: the lair, under the menu's prompts)
+			lairDraw();
+		if (gMainMenu.state == MAIN_MENU_CRYSTALS) // (the crystal collection over the main menu, its own prompts)
+			crystalsDraw();
+		mainPopupDraw(&popup, ox, oy);
+		// (ToggleMenuActions; ButtonDisplay drawn unless DisableInput: StateFadeToSection's; the options: Cancel only,
+		// Accept too on an item with a SelectCallback: Reset to defaults)
+		// (TurtleLair.Show: Cancel only, in the main menu locked in its dojo: no LB / RB)
+		if (gMainMenu.state != MAIN_MENU_CRYSTALS && sectionPhase == SECTION_NONE)
+			drawPrompts(gMainMenu.state != MAIN_MENU_ACHIEVEMENTS &&
+			            (gMainMenu.state != MAIN_MENU_OPTIONS || mainOptionIsReset()), true);
+		frameEndCtx();
+		if (gCtx.switched) {
+			result = leaveResult;
+			break;
+		}
+		if (exiting && gContextFade.state == FADER_FADED_OUT) { // (Exit: the app closes once it's faded out)
+			result = leaveResult;
+			break;
+		}
+	}
+	ctxEnd();
+	bottomPictureDone();
+	mainMenuChangeState(m, MAIN_MENU_MAIN); // (the options saved, if left by closing)
+	lairClose();
+	crystalsClose();
+	freeGlyph(&gMainMenu.arrowLeft);
+	freeGlyph(&gMainMenu.arrowRight);
+	freeGlyph(&popup.window);
+	gMenus[0] = gMenus[1] = NULL;
+	menuClose(popup.m);
+	menuClose(m);
+	freeUnusedSets();
+	return result;
+}
+
+// ---- The world map's HUD (WorldMap's menu, Menu/Project/WorldMap: the episode header, the level overview, the
+// player's panel, the buttons and the accept button over the vehicle; the leave popup) ----
+
+static struct {
+	FeMenu*     m;
+	FeMenu*     popup;
+	ButtonGlyph buttonR, buttonX, window;
+	int         header, episodeNumber, episodeTitle, overview, challengesValue, collectiblesValue, bestTime, bestTimeValue;
+	int         buttons, buttonPan, buttonLair, footer, sideOverview, sideReveal, accept, acceptButton, panel, characterSelect;
+	int         sideDescription, revealTitle, revealDescription, revealImage, revealShadow;
+	int         popupDialog, popupBox;
+	bool        popupOpen;
+	char        hero[24]; // the map's character (CharacterInfo.InternalName: its HeroInfo in the save)
+} gMap;
+
+// (its NinePatchControls, the window's: WindowNinePatch, 8 px margins, Size as the box)
+static void mapNinePatch(FeMenu* m, int i, float x, float y)
+{
+	const MenuControlData* d = &m->menu.controls[i];
+	drawNinePatch(&gMap.window, 8, x + (float)d->box[0], y + (float)d->box[1], (float)d->box[2], (float)d->box[3]);
+}
+
+// Shows or hides a control (-1: none)
+static void mapShow(int i, bool visible)
+{
+	if (i >= 0)
+		gMap.m->ctl[i].visible = visible;
+}
+
+static void mapText(int i, const char* text)
+{
+	if (i >= 0)
+		snprintf(gMap.m->ctl[i].text, sizeof(gMap.m->ctl[i].text), "%s", text);
+}
+
+bool mapHudOpen(const char* animProject, int palette)
+{
+	memset(&gMap, 0, sizeof(gMap));
+	if (!loadFrontendData()) {
+		freeFrontendData();
+		return false;
+	}
+	loadGlyph(&gButtonA, "ButtonA");
+	loadGlyph(&gButtonB, "ButtonB");
+	loadGlyph(&gMap.buttonR, "ButtonRB");
+	loadGlyph(&gMap.buttonX, "ButtonX");
+	loadGlyph(&gMap.window, "WindowNinePatch");
+	FeMenu* m = gMap.m = gMenus[0] = menuOpen("WorldMap", NULL);
+	gMap.popup = gMenus[1] = menuOpenEx("Popup", NULL, POPUP_SKIP);
+	if (!m) {
+		mapHudClose();
+		return false;
+	}
+	gMap.header = find(m, "Header", -1);
+	gMap.episodeNumber = find(m, "EpisodeNumber", -1);
+	gMap.episodeTitle = find(m, "EpisodeTitle", -1);
+	gMap.overview = find(m, "StoryLevelOverview", -1);
+	gMap.challengesValue = find(m, "StoryChallengesValue", -1);
+	gMap.collectiblesValue = find(m, "StoryCollectiblesSecretsValue", -1);
+	gMap.bestTime = find(m, "StoryBestTime", -1);
+	gMap.bestTimeValue = find(m, "StoryBestTimeValue", -1);
+	gMap.buttons = find(m, "ButtonsGroup", -1);
+	gMap.buttonPan = find(m, "ButtonPan", -1);
+	gMap.buttonLair = find(m, "ButtonEnterLair", -1);
+	gMap.footer = find(m, "Footer", -1);
+	gMap.sideOverview = find(m, "SideMissionOverview", -1);
+	gMap.sideReveal = find(m, "SideMissionReveal", -1);
+	gMap.sideDescription = find(m, "SideMissionDescription", gMap.sideOverview);
+	gMap.revealTitle = find(m, "SideMissionRevealTitle", gMap.sideReveal);
+	gMap.revealDescription = find(m, "SideMissionRevealDescription", gMap.sideReveal);
+	gMap.revealImage = find(m, "SideMissionRevealImage", gMap.sideReveal);
+	gMap.revealShadow = find(m, "SideMissionNPCShadow", gMap.sideReveal);
+	m->drawNinePatch = mapNinePatch;
+	gMap.accept = find(m, "AcceptGroup", -1);
+	gMap.acceptButton = find(m, "AcceptButtonControl", -1);
+	gMap.characterSelect = find(m, "CharacterSelect", -1);
+	gMap.panel = find(m, "Panel0", -1);
+	// Init / PostReset: the header, the overviews and the reveal hidden; the online search isn't the port's (its
+	// button hidden). One player: Panel0 only, as it's ready (its character
+	// group shown, no join prompt, no arrows).
+	mapShow(gMap.header, false);
+	mapShow(gMap.episodeNumber, false);
+	mapShow(gMap.overview, false);
+	mapShow(gMap.sideOverview, false);
+	mapShow(gMap.sideReveal, false);
+	mapShow(find(m, "ButtonFindPlayers", -1), false);
+	mapShow(gMap.accept, false);
+	for (int k = 1; k < MAX_PANELS; k++) {
+		char name[8];
+		snprintf(name, sizeof(name), "Panel%d", k);
+		mapShow(find(m, name, -1), false);
+	}
+	if (gMap.panel >= 0) {
+		mapShow(find(m, "PressToJoin", gMap.panel), false);
+		int group = find(m, "CharacterSelectGroup", gMap.panel);
+		mapShow(group, true);
+		mapShow(find(m, "OnlineName", group), false);
+		mapShow(find(m, "ArrowLeft", group), false);
+		mapShow(find(m, "ArrowRight", group), false);
+		mapShow(find(m, "ArrowsPalette", group), false);
+		mapShow(find(m, "PaletteSquare", group), false);
+		// CharacterSelectionPanel.UpdateCharacterSelection (WorldMap): the character's panel in its palette, its full
+		// name, its power level (the value's frame, paused)
+		const FeChar* ch = NULL;
+		for (int i = 0; i < gCharCount && !ch; i++)
+			if (!strcmp(gChars[i].animProject, animProject))
+				ch = &gChars[i];
+		snprintf(gMap.hero, sizeof(gMap.hero), "%s", ch ? ch->internalName : "");
+		int panel = find(m, "CharacterPanel", group);
+		if (ch && panel >= 0) {
+			char path[128], anim[40];
+			snprintf(path, sizeof(path), "anim/Menu/WorldMap/PlayerPanels/%s/%s.anm", ch->internalName, ch->internalName);
+			ctlSetSet(&m->ctl[panel], path, palette);
+			snprintf(anim, sizeof(anim), "Panel%s", ch->internalName);
+			for (char* p = anim + 5; *p; p++)
+				*p = (char)tolower((unsigned char)*p);
+			ctlPlay(&m->ctl[panel], anim);
+		}
+		mapText(find(m, "CharacterName", group), ch ? ch->fullName : "");
+		int value = find(m, "PowerValue", group);
+		const SaveHero* hero = ch ? saveHero(saveGet(), ch->internalName) : NULL; // (Save.Heroes[...].PowerLevel)
+		if (value >= 0 && m->ctl[value].set >= 0) {
+			animatorSetFrame(&m->ctl[value].anim, hero ? hero->powerLevel : 0);
+			m->ctl[value].anim.paused = true;
+		}
+	}
+	if (gMap.popup) {
+		gMap.popupDialog = find(gMap.popup, "DialogControl", -1);
+		gMap.popupBox = find(gMap.popup, "ColoredBoxControl", -1);
+		if (gMap.popupBox >= 0)
+			gMap.popup->ctl[gMap.popupBox].visible = false;
+		if (gMap.popupDialog >= 0)
+			setDialogText(gMap.popup, gMap.popupDialog, str("mnuConfirmExitWorldMap"));
+	}
+	return true;
+}
+
+void mapHudLevel(int stage, const char* challenges, const char* collectibles, const char* bestTime)
+{
+	if (!gMap.m)
+		return;
+	// WorldMap.UpdateLevelOverview: the episode's number (lvlEpisodeNumber with it) and its name, the challenges done
+	// at this difficulty, the cameos and collectibles found, the best time if there's one
+	char text[64], id[24];
+	const char* format = str("lvlEpisodeNumber");
+	const char* at = strstr(format, "{0}");
+	if (at)
+		snprintf(text, sizeof(text), "%.*s%02d%s", (int)(at - format), format, stage, at + 3);
+	else
+		snprintf(text, sizeof(text), "%s", format);
+	mapText(gMap.episodeNumber, text);
+	snprintf(id, sizeof(id), "lvlEpisodeName%02d", stage);
+	mapText(gMap.episodeTitle, str(id));
+	mapText(gMap.challengesValue, challenges);
+	mapText(gMap.collectiblesValue, collectibles);
+	mapShow(gMap.bestTime, bestTime != NULL);
+	mapShow(gMap.bestTimeValue, bestTime != NULL);
+	mapText(gMap.bestTimeValue, bestTime ? bestTime : "");
+}
+
+void mapHudSideMission(const char* npc)
+{
+	if (!gMap.m)
+		return;
+	char id[64];
+	mapText(gMap.episodeNumber, str("mnuSideMission"));
+	snprintf(id, sizeof(id), "mnuNPC%sSideMissionTitle", npc);
+	mapText(gMap.episodeTitle, str(id));
+	snprintf(id, sizeof(id), "mnuNPC%sSideMissionOverview", npc);
+	if (gMap.sideDescription >= 0)
+		setDialogText(gMap.m, gMap.sideDescription, str(id));
+}
+
+void mapHudReveal(const char* npc, bool ready, const char* imageSet)
+{
+	if (!gMap.m)
+		return;
+	char id[64];
+	snprintf(id, sizeof(id), "mnuNPC%sSideMissionTitle", npc);
+	if (gMap.revealTitle >= 0) // (mnuNPCSideMissionRevealTitle: its own text)
+		mapText(gMap.revealTitle, ready ? str(id) : gMap.m->menu.controls[gMap.revealTitle].text);
+	snprintf(id, sizeof(id), ready ? "mnuNPC%sSideMissionReadyDesc" : "mnuNPC%sSideMissionRevealDesc", npc);
+	if (gMap.revealDescription >= 0)
+		setDialogText(gMap.m, gMap.revealDescription, str(id));
+	if (gMap.revealImage >= 0 && imageSet && imageSet[0]) { // (AnimationPath, then its Idle replayed)
+		FeCtl* c = &gMap.m->ctl[gMap.revealImage];
+		ctlSetSet(c, imageSet, 1);
+		ctlPlay(c, "Idle");
+		animatorReplay(&c->anim);
+	}
+	if (gMap.revealShadow >= 0 && gMap.m->ctl[gMap.revealShadow].set >= 0) {
+		FeCtl* c = &gMap.m->ctl[gMap.revealShadow];
+		animLoadAnimSheets(&gSets[c->set].view, c->anim.anim);
+	}
+}
+
+void mapHudTick(float dt)
+{
+	if (gMap.m)
+		menuTick(gMap.m, dt);
+}
+
+// (the 3DS's: the Turtle Lair prompt's right edge this far left of Pan Camera's, about 17 px between its text and the R
+// button. The game centers it on its place, 40 px from Pan Camera, which looked too far apart on the smaller screen)
+#define MAP_LAIR_GAP 12.0f
+
+// ButtonControl.Render: the action's button, then its text (upper case) with a drop shadow under it, the two placed at
+// x, y by `alignment` (0 left, 1 centered, 2 right: the control's Alignement; GetWidth: the text's width, the button's
+// and 2)
+static void mapDrawButton(const ButtonGlyph* g, int i, float x, float y, int alignment)
+{
+	const MenuControlData* d = &gMap.m->menu.controls[i];
+	const GameFont* f = font(d->font);
+	if (!g->ok || !f)
+		return;
+	char text[64];
+	snprintf(text, sizeof(text), "%s", d->text);
+	upper(text);
+	float width = fontMeasureWidth(f, text) + (float)g->w + 2;
+	if (alignment == 1)
+		x -= (float)((int)width / 2);
+	else if (alignment == 2)
+		x -= width;
+	float tx = x + (float)g->w + kTextOffset[0], ty = y + kTextOffset[1];
+	if (d->dropShadowOffset[0] != 0 || d->dropShadowOffset[1] != 0)
+		menuDrawTextAligned(f, text, tx + d->dropShadowOffset[0], ty + d->dropShadowOffset[1], 0, 1,
+		                    menuColor(d->dropShadowColor), menuColor(d->outlineColor));
+	menuDrawTextAligned(f, text, tx, ty, 0, 1, menuColor(d->textColor), menuColor(d->outlineColor));
+	// (RenderButtonCombo at the control's place less half the text and button heights' difference, rounded up; the
+	// button's bottom a pixel above that: ButtonRender.Render, HeightFromBaseLine - BaseLine 0 for a GameFont. No
+	// quarter-height drop: that's ButtonDisplay's)
+	float th = (float)fontGlyphHeight(f, 'A');
+	float by = -ceilf((th - (float)g->h) / 2.0f);
+	drawGlyph(g, x, floorf(y + by) - (float)g->h - 1);
+}
+
+// Draws a control and what's in it (the shown ones) dx, dy from their places
+static void mapDrawPart(int part, float dx, float dy)
+{
+	FeMenu* m = gMap.m;
+	if (part < 0 || !shown(m, part))
+		return;
+	bool* keep = malloc((size_t)m->count);
+	if (!keep)
+		return;
+	// (the menu's draw, with everything but the part and the controls it's in hidden for it)
+	for (int i = 0; i < m->count; i++) {
+		keep[i] = m->ctl[i].visible;
+		bool mine = i == part || menuIsInside(&m->menu, i, part);
+		bool above = false;
+		for (int k = part, guard = 0; k >= 0 && guard < 16 && !above; k = m->menu.controls[k].parent, guard++)
+			above = k == i;
+		if (mine) {
+			m->ctl[i].dx += dx;
+			m->ctl[i].dy += dy;
+		} else if (!above) {
+			m->ctl[i].visible = false;
+		}
+	}
+	menuDraw(m, 0, 0);
+	for (int i = 0; i < m->count; i++) {
+		m->ctl[i].visible = keep[i];
+		if (i == part || menuIsInside(&m->menu, i, part)) {
+			m->ctl[i].dx -= dx;
+			m->ctl[i].dy -= dy;
+		}
+	}
+	free(keep);
+}
+
+void mapHudDraw(const MapHudView* v)
+{
+	FeMenu* m = gMap.m;
+	if (!m)
+		return;
+	// The game's 480x270 screen on the 3DS's 400x240: the parts at its left and top edges stay there, the ones at its
+	// right and bottom move in to the 3DS screen's
+	const float right = (float)(SCREEN_W - HUD_W), bottom = (float)(SCREEN_H - HUD_H);
+	mapShow(gMap.header, v->header);
+	mapShow(gMap.episodeNumber, v->header);
+	mapShow(gMap.overview, v->overview);
+	mapShow(gMap.sideOverview, v->sideOverview);
+	mapShow(gMap.sideReveal, v->reveal);
+	mapShow(gMap.buttons, v->buttons);
+	mapDrawPart(gMap.footer, right, bottom);
+	mapDrawPart(gMap.header, 0, 0);
+	mapDrawPart(gMap.overview, 0, 0);
+	mapDrawPart(gMap.sideOverview, 0, 0);
+	mapDrawPart(gMap.characterSelect, right, 0);
+	if (v->buttons && gMap.buttonPan >= 0 && gMap.buttonLair >= 0) {
+		const MenuControlData* pan = &m->menu.controls[gMap.buttonPan];
+		const MenuControlData* lair = &m->menu.controls[gMap.buttonLair];
+		float panX = right + pan->x;
+		mapDrawButton(&gMap.buttonR, gMap.buttonPan, panX, bottom + pan->y, pan->alignment);
+		// (ButtonEnterLair: X, the Turtle Lair, shown with the group; its right edge MAP_LAIR_GAP left of Pan Camera)
+		mapDrawButton(&gMap.buttonX, gMap.buttonLair, panX - MAP_LAIR_GAP, bottom + lair->y, 2);
+	}
+	mapDrawPart(gMap.sideReveal, right / 2, bottom / 2); // (over everything: in the middle of the screen)
+	if (v->revealPrompt)
+		drawPrompts(true, false);
+	if (v->accept && gMap.accept >= 0 && gMap.acceptButton >= 0 && gButtonA.ok) {
+		// (AcceptGroup at the vehicle's screen position, its button in it centered: no text)
+		const MenuControlData* g = &m->menu.controls[gMap.accept];
+		const MenuControlData* b = &m->menu.controls[gMap.acceptButton];
+		float x = v->acceptX + (b->x - g->x) - (float)((int)((float)gButtonA.w + 2) / 2);
+		float y = v->acceptY + (b->y - g->y);
+		float by = (float)(int)((float)gButtonA.h / 4.0f) + kButtonOffset[1];
+		drawGlyph(&gButtonA, x, floorf(y + by) - (float)gButtonA.h - 1);
+	}
+	if (gMap.popupOpen && gMap.popup) {
+		// Popup.Show (OkBack): the overlay, then the window the text box's width (264) and its lines' height (12 each,
+		// 32 more) centered on the screen, the text 8 px down in it; the prompts
+		FeMenu* p = gMap.popup;
+		int d = gMap.popupDialog;
+		int lines = d >= 0 && p->ctl[d].dialog ? p->ctl[d].dialog->lineCount : 1;
+		float w = 264, h = (float)(lines * 12 + 32);
+		float wx = roundf(((float)HUD_W - w) / 2), wy = roundf(((float)HUD_H - h) / 2);
+		float ox = right / 2, oy = bottom / 2;
+		if (d >= 0) {
+			p->ctl[d].dx = wx - p->menu.controls[d].x;
+			p->ctl[d].dy = wy + 8 - p->menu.controls[d].y;
+		}
+		if (gMap.popupBox >= 0)
+			C2D_DrawRectSolid(0, 0, DEPTH, SCREEN_W, SCREEN_H, menuColor(p->menu.controls[gMap.popupBox].boxColor));
+		drawNinePatch(&gMap.window, 6, ox + wx, oy + wy, w, h); // (the popup's: 6 px margins)
+		menuDraw(p, ox, oy);
+		drawPrompts(true, true);
+	}
+}
+
+void mapHudPopup(bool open) { gMap.popupOpen = open; }
+
+void mapHudClose(void)
+{
+	gMenus[0] = gMenus[1] = NULL;
+	menuClose(gMap.m);
+	menuClose(gMap.popup);
+	freeGlyph(&gButtonA);
+	freeGlyph(&gButtonB);
+	freeGlyph(&gMap.buttonR);
+	freeGlyph(&gMap.buttonX);
+	freeGlyph(&gMap.window);
+	freeAllSets();
+	freeFrontendData();
+	memset(&gMap, 0, sizeof(gMap));
+}
+
+// ---- The side mission menu (SideMissionMenu: Menu/Project/SideMission, over the world map) ----
+
+enum { SM_HIDDEN, SM_IDLE, SM_COUNTDOWN, SM_DELAY_CELEBRATE, SM_CELEBRATE, SM_COMPLETE };
+
+#define SIDE_DELAY_COUNT_ANIM 0.12f
+#define SIDE_CELEBRATION_TIME 3.0f
+// The game's 480x270 on the 3DS's 400x240, everything in frame and nothing scaled: the background and the completed
+// message centered, the corner pieces at the screen's corners; the speech bubble and the info window side by side 4 px
+// from the screen's edges and from each other: the window SIDE_NARROW px narrower, the stripes and values at its right
+// moved in with its edge, the completed stripe and its text kept at its middle; the NPCs under the bubble's tip, the
+// Punk Frogs' leftmost (Napoleon, 28 px left of his place at 31) at the screen's edge
+#define SIDE_LEFT   (-12.0f) // (the bubble's left edge, 16, at 4)
+#define SIDE_NPCS   (-3.0f)
+#define SIDE_NARROW 24
+
+static struct {
+	FeMenu*         m;
+	ButtonGlyph     bubble, tip;
+	int             state;
+	bool            changed; // (the state changed this tick: FSM.HasChanged, no input then)
+	int             background, title, description, itemsDesc, itemsValue, itemsStripe, reward, rewardValue;
+	int             infoGroup, completedMessage, completedReward, completeStripe, npcs;
+	SideMissionInfo info;
+	char            npc[16], collectibleName[64];
+	int             countAnim;
+	float           localTimer, celebrationTimer;
+} gSide;
+
+// string.Format with one argument
+static void format1(char* out, size_t max, const char* fmt, const char* arg)
+{
+	const char* at = strstr(fmt, "{0}");
+	if (at)
+		snprintf(out, max, "%.*s%s%s", (int)(at - fmt), fmt, arg, at + 3);
+	else
+		snprintf(out, max, "%s", fmt);
+}
+
+static void sideText(int i, const char* text)
+{
+	if (i >= 0)
+		snprintf(gSide.m->ctl[i].text, sizeof(gSide.m->ctl[i].text), "%s", text);
+}
+
+static void sideShow(int i, bool visible)
+{
+	if (i >= 0)
+		gSide.m->ctl[i].visible = visible;
+}
+
+static void sideNinePatch(FeMenu* m, int i, float x, float y)
+{
+	const MenuControlData* d = &m->menu.controls[i];
+	float bx = x + (float)d->box[0], by = y + (float)d->box[1];
+	if (!strcmp(d->name, "SpeechBubble")) // (BubbleNinePatch: 40 px corners left and right, 16 top and bottom)
+		drawNinePatchMargins(&gSide.bubble, 40, 40, 16, 16, bx, by, (float)d->box[2], (float)d->box[3]);
+	else // (InfoWindow: WindowNinePatch, 8 px corners)
+		drawNinePatch(&gMap.window, 8, bx, by, (float)(d->box[2] - SIDE_NARROW), (float)d->box[3]);
+}
+
+static void sideTexture(FeMenu* m, int i, float x, float y) // (BubbleTip: its texture at its place)
+{
+	(void)m;
+	(void)i;
+	drawGlyph(&gSide.tip, x, y);
+}
+
+// "{collectibles}:" (CollectibleDescription's text with the collectibles' name)
+static void sideItemsDesc(void)
+{
+	char text[96];
+	format1(text, sizeof(text), gSide.m->menu.controls[gSide.itemsDesc].text, gSide.collectibleName);
+	setDialogText(gSide.m, gSide.itemsDesc, text);
+}
+
+static void sideItemsValue(int count)
+{
+	char text[24];
+	snprintf(text, sizeof(text), "%d/%d", count, gSide.info.needed);
+	sideText(gSide.itemsValue, text);
+}
+
+// The items' line colored (GameColors.Yellow, the value white; or GameColors.Blue, completed)
+static void sideItemsColor(bool completed)
+{
+	u32 yellow = C2D_Color32(255, 251, 63, 255), blue = C2D_Color32(60, 188, 252, 255);
+	if (gSide.itemsStripe >= 0)
+		gSide.m->ctl[gSide.itemsStripe].color = completed ? blue : yellow;
+	if (gSide.itemsDesc >= 0)
+		gSide.m->ctl[gSide.itemsDesc].textColor = completed ? blue : yellow;
+	if (gSide.itemsValue >= 0)
+		gSide.m->ctl[gSide.itemsValue].textColor = completed ? blue : C2D_Color32(255, 255, 255, 255);
+}
+
+// ChangeSideMissionTextVisibility
+static void sideTextVisibility(bool visible)
+{
+	sideShow(gSide.title, visible);
+	sideShow(gSide.description, visible);
+	sideShow(gSide.itemsDesc, visible);
+	sideShow(gSide.reward, visible);
+}
+
+// FindAndPlayVO: the first shown NPC's VO\<name>\<vo>, else its shown controls' (in each, the first that has one)
+static void sideFindVO(int parent, const char* vo)
+{
+	FeMenu* m = gSide.m;
+	for (int i = 0; i < m->count; i++) {
+		if (m->menu.controls[i].parent != parent || !m->ctl[i].visible)
+			continue;
+		char name[96];
+		snprintf(name, sizeof(name), "VO\\%s\\%s", m->menu.controls[i].name, vo);
+		int id = audioFind(name);
+		if (id >= 0) {
+			audioPlay(id, -1);
+			break;
+		}
+		sideFindVO(i, vo);
+	}
+}
+
+// The menu's FSM.ChangeState: the state left's destructor, the new one's constructor
+static void sideChange(int state)
+{
+	FeMenu* m = gSide.m;
+	switch (gSide.state) {
+	case SM_IDLE:
+		sideTextVisibility(false);
+		break;
+	case SM_DELAY_CELEBRATE:
+		sideFindVO(gSide.npcs, "SidequestComplete");
+		break;
+	case SM_CELEBRATE:
+		sideShow(gSide.completedMessage, false);
+		sideShow(gSide.infoGroup, true);
+		break;
+	}
+	gSide.state = state;
+	gSide.changed = true;
+	char id[64];
+	switch (state) {
+	case SM_IDLE:
+		sideTextVisibility(true);
+		sideItemsDesc();
+		sideItemsValue(gSide.info.found);
+		sideItemsColor(false);
+		gSide.localTimer = 0.5f;
+		break;
+	case SM_COUNTDOWN:
+		sideTextVisibility(true);
+		sideItemsDesc();
+		gSide.localTimer = SIDE_DELAY_COUNT_ANIM;
+		break;
+	case SM_DELAY_CELEBRATE: { // (the reward: the map's character's score, the side mission completed: saved)
+		gSide.localTimer = 2;
+		SaveGame* s = saveGet();
+		SaveHero* h = gMap.hero[0] ? saveHero(s, gMap.hero) : NULL;
+		if (h)
+			h->score += gSide.info.reward;
+		saveAddGuid(s->completedSide, &s->completedSideCount, (const SaveGuid*)gSide.info.id);
+		statCatchUp(STAT_SIDE_MISSIONS_COMPLETED, s->completedSideCount); // (UpdateMultitaskerAchievement)
+		saveWrite();
+		break;
+	}
+	case SM_CELEBRATE:
+		sideShow(gSide.completedMessage, true);
+		sideShow(gSide.infoGroup, false);
+		gSide.celebrationTimer = SIDE_CELEBRATION_TIME;
+		playSound("Menus\\SideMissionComplete");
+		break;
+	case SM_COMPLETE:
+		sideItemsValue(gSide.info.needed);
+		sideTextVisibility(true);
+		sideItemsDesc();
+		snprintf(id, sizeof(id), "mnuNPC%sSideMissionCompletedDesc", gSide.npc);
+		if (gSide.description >= 0)
+			setDialogText(m, gSide.description, str(id));
+		sideItemsColor(true);
+		sideShow(gSide.completeStripe, true);
+		sideShow(gSide.reward, false);
+		break;
+	}
+}
+
+bool sideMenuOpen(const SideMissionInfo* info)
+{
+	sideMenuClose();
+	memset(&gSide, 0, sizeof(gSide));
+	gSide.info = *info;
+	snprintf(gSide.npc, sizeof(gSide.npc), "%s", info->npc);
+	// (the other NPCs left out: SetSideMissionInfo hides them)
+	static const char* const kNpcs[] = { "Vernon", "Burne", "Irma", "PunkFrog", "NeutrinoKid" };
+	char skip[64] = "";
+	for (size_t k = 0; k < sizeof(kNpcs) / sizeof(kNpcs[0]); k++)
+		if (strcmp(kNpcs[k], info->npc))
+			snprintf(skip + strlen(skip), sizeof(skip) - strlen(skip), "%s%s", skip[0] ? "," : "", kNpcs[k]);
+	FeMenu* m = gSide.m = gMenus[2] = menuOpenEx("SideMission", NULL, skip);
+	if (!m)
+		return false;
+	loadGlyph(&gSide.bubble, "BubbleNinePatch");
+	loadGlyph(&gSide.tip, "BubbleTip_Bottom");
+	m->drawNinePatch = sideNinePatch;
+	m->drawTexture = sideTexture;
+	m->floatText = true;
+	gSide.background = find(m, "SideMissionBackground", -1);
+	gSide.title = find(m, "SideMissionTitle", -1);
+	gSide.infoGroup = find(m, "SideMissionInfoGroup", -1);
+	gSide.description = find(m, "SideMissionDescription", -1);
+	gSide.itemsDesc = find(m, "CollectibleDescription", -1);
+	gSide.itemsValue = find(m, "CollectibleValue", -1);
+	gSide.itemsStripe = find(m, "CollectibleStripe", -1);
+	gSide.reward = find(m, "SideMissionReward", -1);
+	gSide.rewardValue = find(m, "RewardValue", -1);
+	gSide.completedMessage = find(m, "SideMissionCompleted", -1);
+	gSide.completedReward = find(m, "SideMissionCompleteReward", -1);
+	gSide.completeStripe = find(m, "CompletedStripe", -1);
+	gSide.npcs = find(m, "NPCs", -1);
+	for (int i = 0; i < m->count; i++) { // (the layout above)
+		const char* n = m->menu.controls[i].name;
+		FeCtl* c = &m->ctl[i];
+		c->dx = (float)(SCREEN_W - HUD_W) / 2;
+		c->dy = (float)(SCREEN_H - HUD_H) / 2;
+		if (!strcmp(n, "Header")) {
+			c->dx = c->dy = 0;
+		} else if (!strcmp(n, "Footer")) {
+			c->dx = (float)(SCREEN_W - HUD_W);
+			c->dy = (float)(SCREEN_H - HUD_H);
+		} else if (gSide.npcs >= 0 && menuIsInside(&m->menu, i, gSide.npcs)) {
+			c->dx = SIDE_NPCS;
+		} else if (gSide.infoGroup >= 0 && menuIsInside(&m->menu, i, gSide.infoGroup)) {
+			c->dx = SIDE_LEFT;
+			if (!strcmp(n, "CollectibleStripe") || !strcmp(n, "CollectibleValue") || !strcmp(n, "AnimatedObjectControl1") ||
+			    !strcmp(n, "RewardValue"))
+				c->dx -= SIDE_NARROW;
+			else if (!strcmp(n, "CompletedStripe") || !strcmp(n, "CelebrationText"))
+				c->dx -= SIDE_NARROW / 2;
+		}
+	}
+	// Init: the completed message, the texts and the completed stripe hidden; Hidden
+	sideShow(gSide.completedMessage, false);
+	sideTextVisibility(false);
+	sideShow(gSide.completeStripe, false);
+	gSide.state = SM_HIDDEN;
+	gSide.localTimer = SIDE_DELAY_COUNT_ANIM;
+	// SetSideMissionInfo
+	char id[64], text[96];
+	if (gSide.background >= 0)
+		ctlPlay(&m->ctl[gSide.background], gSide.npc);
+	snprintf(id, sizeof(id), "mnuNPC%sNamePlural", info->collectible);
+	snprintf(gSide.collectibleName, sizeof(gSide.collectibleName), "%s", str(id));
+	snprintf(id, sizeof(id), "mnuNPC%sSideMissionTitle", gSide.npc);
+	sideText(gSide.title, str(id));
+	snprintf(id, sizeof(id), "mnuNPC%sSideMissionDesc", gSide.npc);
+	if (gSide.description >= 0)
+		setDialogText(m, gSide.description, str(id));
+	if (gSide.itemsDesc >= 0)
+		sideItemsDesc();
+	sideItemsValue(0);
+	snprintf(id, sizeof(id), "%d", info->reward); // (FloatTextControl: its Value through its FormatLocID)
+	format1(text, sizeof(text), str("mnuFormatScore"), id);
+	sideText(gSide.rewardValue, text);
+	format1(text, sizeof(text), str("mnuRewardGainPoints"), id);
+	sideText(gSide.completedReward, text);
+	sideItemsColor(false);
+	sideChange(info->found > 0 ? (info->completed ? SM_COMPLETE : SM_COUNTDOWN) : SM_IDLE);
+	// (its pictures' sheets and its fonts in now, behind the black)
+	for (int i = 0; i < m->count; i++) {
+		if (m->ctl[i].set >= 0) // (the hidden ones too: the completed message's later)
+			animLoadAnimSheets(&gSets[m->ctl[i].set].view, m->ctl[i].anim.anim);
+		font(m->menu.controls[i].font);
+	}
+	return true;
+}
+
+// MenuBase.Accept / Cancel
+static void sideAccept(void)
+{
+	if (gSide.state == SM_IDLE || gSide.state == SM_COMPLETE) {
+		sideChange(SM_HIDDEN);
+	} else if (gSide.state == SM_COUNTDOWN) {
+		if (gSide.info.found >= gSide.info.needed && gSide.info.needed > 0) {
+			sideChange(SM_DELAY_CELEBRATE);
+			gSide.localTimer = 0.5f;
+		} else {
+			sideChange(SM_IDLE);
+		}
+	} else if (gSide.state == SM_CELEBRATE) {
+		sideChange(SM_COMPLETE);
+	}
+}
+
+static void sideCancel(void)
+{
+	if (gSide.state == SM_IDLE || gSide.state == SM_COMPLETE)
+		sideChange(SM_HIDDEN);
+}
+
+bool sideMenuTick(float dt, u32 down)
+{
+	if (!gSide.m)
+		return true;
+	gSide.changed = false;
+	switch (gSide.state) {
+	case SM_IDLE:
+		if (gSide.localTimer > 0) {
+			gSide.localTimer -= dt;
+			if (gSide.localTimer <= 0)
+				sideFindVO(gSide.npcs, "SidequestIntro");
+		}
+		break;
+	case SM_COUNTDOWN:
+		gSide.localTimer -= dt;
+		if (gSide.localTimer < 0) {
+			sideItemsValue(++gSide.countAnim);
+			if (gSide.countAnim >= gSide.info.needed)
+				sideChange(SM_DELAY_CELEBRATE);
+			else if (gSide.countAnim < gSide.info.found)
+				gSide.localTimer = SIDE_DELAY_COUNT_ANIM;
+			else
+				sideChange(SM_IDLE);
+		}
+		break;
+	case SM_DELAY_CELEBRATE:
+		gSide.localTimer -= dt;
+		if (gSide.localTimer <= 0)
+			sideChange(SM_CELEBRATE);
+		break;
+	case SM_CELEBRATE:
+		gSide.celebrationTimer -= dt;
+		if (gSide.celebrationTimer < 0)
+			sideChange(SM_COMPLETE);
+		break;
+	}
+	menuTick(gSide.m, dt);
+	if (!gSide.changed) {
+		if (down & KEY_A)
+			sideAccept();
+		if (down & KEY_B)
+			sideCancel();
+	}
+	return gSide.state == SM_HIDDEN;
+}
+
+void sideMenuDraw(void)
+{
+	if (!gSide.m)
+		return;
+	menuDraw(gSide.m, 0, 0);
+	drawPrompts(true, false); // (its ButtonDisplay: Accept)
+}
+
+void sideMenuClose(void)
+{
+	if (!gSide.m)
+		return;
+	gMenus[2] = NULL;
+	menuClose(gSide.m);
+	freeGlyph(&gSide.bubble);
+	freeGlyph(&gSide.tip);
+	memset(&gSide, 0, sizeof(gSide));
+	freeUnusedSets(); // (its pictures out)
+}
+
+// ---- The Turtle Lair (TurtleLair: Menu/Project/TurtleLair, over the world map) ----
+
+enum { LAIR_DOJO, LAIR_POWER_LEVEL, LAIR_LIVING_ROOM, LAIR_LIBRARY, LAIR_HIDDEN }; // (its States)
+enum { LAIR_FOCUS_NONE, LAIR_FOCUS_DOJO, LAIR_FOCUS_LIBRARY };                     // (its menu's Focus)
+
+// The game's 480x270 on the 3DS's 400x240, everything in frame and nothing scaled: the background and the titles
+// centered, the headers at the screen's corner; each room's content moved in as a block, its character at the
+// screen's left (the Living Room's bubble, arrows and Raphael together; the Dojo's list and arrows, Splinter apart;
+// the Library's description box clear of Donatello, its arrows at the screen's edges over its outer boxes); the
+// Fitness Journal's window 61 px narrower (a strip of its middle left out) and its columns closer, the longest unlock
+// still in it
+#define LAIR_LIVING_DX     (-20.0f)
+#define LAIR_DOJO_DX       (-26.0f)
+#define LAIR_SPLINTER_DX   (-12.0f)
+#define LAIR_DONATELLO_DX  0.0f
+#define LAIR_DESC_DX       (-36.0f)
+#define LAIR_WINDOW_DX     (-10.0f)
+#define LAIR_WINDOW_CUT    385 // (the window's strip left out: from here, LAIR_WINDOW_NARROW px)
+#define LAIR_WINDOW_NARROW 61
+static const float kLairColumnDx[3] = { -10, -38, -48 }; // (the levels, the points needed, the unlocks)
+
+#define LAIR_ACHIEVEMENTS   ACH_COUNT
+#define LAIR_LIST_SHOWN     3   // (DojoSelection: MaxShownItems, OffsetList, Offset's y)
+#define LAIR_LIST_OFFSET    1
+#define LAIR_LIST_STEP      46.0f
+#define LAIR_POWER_PER_PAGE 5   // (POWERLEVEL_ITEM_PER_PAGE)
+#define LAIR_PARTS          5   // (LibraryCarousel: CarouselPartsShownMinimum 5 past its CarouselItemThreshold 3)
+#define LAIR_CAROUSEL_MIN   3
+#define LAIR_CAROUSEL_SPEED 1200.0f
+#define LAIR_CAROUSEL_LEFT  44.0f  // (CarouselBounds' left and right)
+#define LAIR_CAROUSEL_RIGHT 444.0f
+
+// What the lair keeps between its showings (the map's: its menu and its rooms' state as the game's object keeps them)
+static struct {
+	bool  initialized;   // (TurtleLair.Init's: its library's carousel laid out)
+	int   state, focus;
+	bool  dojo, power, living, library; // the rooms' groups shown
+	bool  shown;         // (ActiveButtons: Show's Cancel, LB and RB; none once hidden)
+	int   selection, basePosition; // DojoSelection's
+	int   livingRoom;    // _livingRoomLvlNumber
+	int   powerPage;
+	bool  arrowUp, arrowDown;
+	// LibraryCarousel's: its selection, the one it's scrolling to, which way (1 right, -1 left, 0 not), its parts'
+	// places (from its position) and where they rest, the item each shows and whether as the selection
+	int   selectedIndex, desiredIndex, scrollingDir;
+	bool  hasShiftedParts, selectionChanged;
+	float partX[LAIR_PARTS], desiredX[LAIR_PARTS];
+	int   partItem[LAIR_PARTS];
+	bool  partSelected[LAIR_PARTS];
+} gLairState;
+
+// ...and what's loaded while it's open
+static struct {
+	FeMenu*     m;
+	LairInfo    info;
+	bool        lockDojo; // (LockDojo: the main menu's, the Dojo only)
+	ButtonGlyph buttonL, buttonR, windowPatch; // (WindowNinePatch)
+	int         dojo, power, living, library, titles[4]; // (the rooms' groups and titles, by their States)
+	int         dojoSelection, episodeNumber, episodeTitle, challengeText[3], ticks[4], collectibles, collectibleValue;
+	int         descBox, description, foundIn, carousel, arrowUp, arrowDown, window;
+	int         achievementSet, numbersSet, powerSets[MAX_CHARS], boxSet, itemsSet;
+	uint32_t    lockedFrame, numbersFirst;
+	uint32_t    iconFrames[LAIR_ACHIEVEMENTS]; // (each one's icon: Locked's, or once unlocked the one named for it)
+	int         numbersCount, boxSelected, boxUnselected;
+	bool        pinned[MAX_SETS]; // (the sets it pinned: no menu control holds them)
+	Dialog*     descriptions;     // (the achievements' descriptions, laid out)
+	char        status[LAIR_ACHIEVEMENTS][16];
+	Animator    partBox[LAIR_PARTS], partItem[LAIR_PARTS];
+	bool        inputReset; // (the menu's focus changed: the menu's input reset for the rest of the tick)
+} gLair;
+
+static void lairVisible(int i, bool visible)
+{
+	if (i >= 0)
+		gLair.m->ctl[i].visible = visible;
+}
+
+static void lairText(int i, const char* text)
+{
+	if (i >= 0)
+		snprintf(gLair.m->ctl[i].text, sizeof(gLair.m->ctl[i].text), "%s", text);
+}
+
+// A set no menu control holds, kept until the lair closes
+static int lairSet(const char* path, int row)
+{
+	int s = loadSet(path, row);
+	if (s >= 0 && !gSets[s].pinned) {
+		gSets[s].pinned = true;
+		gLair.pinned[s] = true;
+	}
+	return s;
+}
+
+static const LairStage* lairStage(int index) // (StageList.GetStageDataByIndex)
+{
+	for (int i = 0; i < gLair.info.stageCount; i++)
+		if (gLair.info.stages[i].index == index)
+			return &gLair.info.stages[i];
+	return NULL;
+}
+
+// GameMenu.Focus's setter: a new focus resets the menu's input for the rest of the tick
+static void lairSetFocus(int focus)
+{
+	if (gLairState.focus != focus) {
+		gLairState.focus = focus;
+		gLair.inputReset = true;
+	}
+}
+
+// ---- The Dojo's list (DojoSelection: an AchievementSelectionItem each) ----
+
+static bool lairHidden(int i) // (Hidden: a hidden one while locked)
+{
+	return achievementHidden(i) && achievementState(i) == ACH_LOCKED;
+}
+
+// SelectionMenuControl.UpdateBasePosition (ShowSelection)
+static void lairUpdateBasePosition(void)
+{
+	int num = 0;
+	for (int i = 0; i < LAIR_ACHIEVEMENTS; i++)
+		if (!lairHidden(i) && i >= gLairState.basePosition && i < gLairState.selection)
+			num++;
+	int num3 = LAIR_ACHIEVEMENTS < LAIR_LIST_OFFSET ? LAIR_ACHIEVEMENTS : LAIR_LIST_OFFSET;
+	bool flag = num >= LAIR_LIST_SHOWN - LAIR_LIST_OFFSET;
+	if (num < num3 || flag) {
+		int basePosition = gLairState.selection, num4 = flag ? LAIR_LIST_OFFSET : LAIR_LIST_SHOWN - LAIR_LIST_OFFSET - 1;
+		int num5 = gLairState.selection;
+		for (int j = num5 + 1; j < LAIR_ACHIEVEMENTS && num4 > 0; j++)
+			if (!lairHidden(j)) {
+				num4--;
+				num5 = j;
+			}
+		num = 0;
+		for (int k = num5; k >= 0 && num < LAIR_LIST_SHOWN; k--)
+			if (!lairHidden(k)) {
+				basePosition = k;
+				num++;
+			}
+		gLairState.basePosition = basePosition;
+	} else if (gLairState.selection < gLairState.basePosition + LAIR_LIST_OFFSET) {
+		int num7 = gLairState.selection, num8 = LAIR_LIST_OFFSET;
+		for (int k = num7 - 1; k >= 0 && num8 > 0; k--)
+			if (!lairHidden(k)) {
+				num8--;
+				num7 = k;
+			}
+		gLairState.basePosition = num7;
+	}
+}
+
+// SelectionMenuControl.Selection's setter: wrapping, past the hidden ones the way it moved
+static void lairSetSelection(int value)
+{
+	int num = value - gLairState.selection;
+	if (abs(num) > 1 || num == 0)
+		num = 1;
+	gLairState.selection = value < 0 ? LAIR_ACHIEVEMENTS - 1 : value >= LAIR_ACHIEVEMENTS ? 0 : value;
+	if (lairHidden(gLairState.selection))
+		lairSetSelection(gLairState.selection + num);
+	lairUpdateBasePosition();
+}
+
+// AchievementSelectionItem.Render: its window, its title (yellow selected, else blue), its description (white
+// selected, else blue), its status right of it, its icon in a window of its own
+static void lairDrawAchievement(int i, float x, float y, bool selected)
+{
+	u32 blue = C2D_Color32(60, 188, 252, 255), black = C2D_Color32(0, 0, 0, 255);
+	u32 color = selected ? C2D_Color32(255, 255, 255, 255) : blue, color2 = selected ? C2D_Color32(255, 251, 63, 255) : blue;
+	drawNinePatch(&gLair.windowPatch, 8, x, y, 262, 40);
+	const GameFont* title = font("NutshellNewsEmboss");
+	const GameFont* joe = font("AverageJoe");
+	char id[48];
+	if (title) {
+		snprintf(id, sizeof(id), "achvTitle%s", achievementId(i));
+		fontDraw(title, str(id), roundf(x + 10), roundf(y + 4), 1, color2, black, DEPTH);
+	}
+	const Dialog* g = gLair.descriptions ? &gLair.descriptions[i] : NULL;
+	for (int k = 0; joe && g && k < g->linesPerBox && k <= g->currentLine && k < g->lineCount; k++) { // (Dialog.Render)
+		char buf[DIALOG_MAX_TEXT * 4 + 1];
+		dialogUtf8Encode(&g->lines[g->lineStart[k]], g->lineLength[k], buf, sizeof(buf));
+		fontDraw(joe, buf, roundf(x + 10 + g->lineOffsetX * (float)k), roundf(y + 18 + g->lineOffsetY * (float)k), 1, color,
+		         black, DEPTH);
+	}
+	if (title)
+		menuDrawTextAligned(title, gLair.status[i], x + 250, y + 40, 2, 1, color, black);
+	drawNinePatch(&gLair.windowPatch, 8, x + 266, y + 1, 37, 37);
+	if (gLair.achievementSet >= 0)
+		animDrawFrame(&gSets[gLair.achievementSet].view, 0, gLair.iconFrames[i], floorf(x + 268), floorf(y + 3), DEPTH, false);
+}
+
+// SelectionMenuControl.Render: from its base position, the shown items one under the other (no cursor: none set),
+// the selection highlighted while it has the focus
+static void lairDrawList(float x, float y)
+{
+	int shown = 0;
+	for (int i = gLairState.basePosition; i < LAIR_ACHIEVEMENTS && shown < LAIR_LIST_SHOWN; i++) {
+		if (lairHidden(i))
+			continue;
+		lairDrawAchievement(i, x, y + LAIR_LIST_STEP * (float)shown, i == gLairState.selection &&
+		                    gLairState.focus == LAIR_FOCUS_DOJO);
+		shown++;
+	}
+}
+
+// ---- The Library's carousel (LibraryCarousel: CarouselControl, an item each found type, else "Notfound") ----
+
+// UpdatePartAnim: the part's box (Selected as the selection, the carousel at rest), its item's picture (unselected
+// as another part), and with the selection its texts
+static void lairApplyPart(int part)
+{
+	const LairItem* it = &gLair.info.items[gLairState.partItem[part]];
+	bool flag = gLairState.partSelected[part];
+	int box = flag ? gLair.boxSelected : gLair.boxUnselected;
+	if (box >= 0 && gLair.boxSet >= 0)
+		animatorSetAnim(&gLair.partBox[part], box);
+	char name[48];
+	snprintf(name, sizeof(name), "%s%s", it->found ? it->name : "Notfound", it->found && !flag ? "unselected" : "");
+	int a = gLair.itemsSet >= 0 ? animFind(&gSets[gLair.itemsSet].data, name) : -1;
+	if (a >= 0)
+		animatorSetAnim(&gLair.partItem[part], a);
+}
+
+static void lairUpdatePartAnim(int item, int part, int partForSelection)
+{
+	gLairState.partItem[part] = item;
+	gLairState.partSelected[part] = part == partForSelection && gLairState.scrollingDir == 0;
+	if (gLair.m)
+		lairApplyPart(part);
+}
+
+// UpdateParts: each part the item `offset` past the one its place shows (the middle one the selection's)
+static void lairUpdateParts(int offset)
+{
+	int n = gLair.info.itemCount, mid = (LAIR_PARTS - 1) / 2;
+	if (n < LAIR_CAROUSEL_MIN) // (the game's data has 15: a carousel)
+		return;
+	for (int j = 0; j < LAIR_PARTS; j++) {
+		int k = gLairState.selectedIndex + (j - mid) + offset;
+		while (k < 0)
+			k += n;
+		while (k >= n)
+			k -= n;
+		lairUpdatePartAnim(k, j, mid);
+	}
+}
+
+static void lairSetSelectedIndex(int value) // (SelectedIndex's setter)
+{
+	int previous = gLairState.selectedIndex;
+	gLairState.selectedIndex = value;
+	lairUpdateParts(0);
+	if (previous != value)
+		gLairState.selectionChanged = true;
+}
+
+static void lairFinishCarouselScroll(void)
+{
+	lairSetSelectedIndex(gLairState.desiredIndex);
+	gLairState.scrollingDir = 0;
+	lairUpdateParts(0);
+	memcpy(gLairState.partX, gLairState.desiredX, sizeof(gLairState.partX));
+}
+
+// PressedLeft / PressedRight (horizontal): the next item scrolled in (a scroll still going finished at once)
+static void lairCarouselMove(int dir)
+{
+	int n = gLair.info.itemCount;
+	if (n <= 0)
+		return;
+	if (gLairState.scrollingDir != 0)
+		lairSetSelectedIndex(gLairState.desiredIndex);
+	gLairState.desiredIndex = (gLairState.selectedIndex - dir + n) % n;
+	if (gLairState.scrollingDir != 0) {
+		lairFinishCarouselScroll();
+		gLairState.hasShiftedParts = true;
+	} else {
+		gLairState.scrollingDir = dir;
+		gLairState.hasShiftedParts = false;
+	}
+	lairUpdateParts(0);
+}
+
+static float lairPartWidth(int part) // (its box's current frame's rectangle)
+{
+	if (gLair.boxSet < 0)
+		return 0;
+	return (float)gSets[gLair.boxSet].data.frames[animatorFrame(&gLair.partBox[part])].rectW;
+}
+
+// CarouselControl.Tick: its parts' animations (not the last one's), and a scroll's step: past the bounds, the parts
+// moved over one and their items shifted, then once they're back at rest the scroll's done
+static void lairCarouselTick(float dt)
+{
+	gLairState.selectionChanged = false;
+	for (int i = 0; i < LAIR_PARTS - 1; i++) {
+		animatorTick(&gLair.partBox[i], dt);
+		animatorTick(&gLair.partItem[i], dt);
+	}
+	int dir = gLairState.scrollingDir, last = LAIR_PARTS - 1;
+	if (dir == 0)
+		return;
+	if (gLair.info.itemCount < LAIR_CAROUSEL_MIN) {
+		lairSetSelectedIndex(gLairState.desiredIndex);
+		gLairState.scrollingDir = 0;
+		lairUpdateParts(gLairState.scrollingDir);
+		return;
+	}
+	float* x = gLairState.partX, cx = gLair.m->menu.controls[gLair.carousel].x;
+	const float* desired = gLairState.desiredX;
+	for (int i = 0; i < LAIR_PARTS; i++)
+		x[i] += (float)dir * LAIR_CAROUSEL_SPEED * dt;
+	if (dir > 0) {
+		if (cx + x[last] > LAIR_CAROUSEL_RIGHT) {
+			for (int k = last; k >= 1; k--)
+				x[k] = x[k - 1];
+			x[0] = desired[0] + (x[0] - desired[1]);
+			lairUpdateParts(-1);
+			gLairState.hasShiftedParts = true;
+		}
+	} else if (cx + x[0] + lairPartWidth(0) < LAIR_CAROUSEL_LEFT) {
+		for (int k = 0; k < last; k++)
+			x[k] = x[k + 1];
+		x[last] = desired[last] + (x[last] - desired[last - 1]);
+		lairUpdateParts(1);
+		gLairState.hasShiftedParts = true;
+	}
+	if (gLairState.hasShiftedParts && ((dir > 0 && x[0] > desired[0]) || (dir < 0 && x[last] < desired[last])))
+		lairFinishCarouselScroll();
+}
+
+// CarouselPart.Render, each: its box, its item's picture over it (OverlayOffset), the selection's name under it and
+// a collectible's count at its top right
+static void lairDrawCarousel(float x, float y)
+{
+	const GameFont* f = font("NutshellNewsOutline");
+	u32 black = C2D_Color32(0, 0, 0, 255);
+	for (int j = 0; j < LAIR_PARTS; j++) {
+		float bx = x + gLairState.partX[j], by = y;
+		if (gLair.boxSet >= 0)
+			animDrawFrame(&gSets[gLair.boxSet].view, 0, animatorFrame(&gLair.partBox[j]), floorf(bx), floorf(by), DEPTH, false);
+		float ox = bx + 42, oy = by + 32;
+		if (gLair.itemsSet >= 0)
+			animDrawFrame(&gSets[gLair.itemsSet].view, 0, animatorFrame(&gLair.partItem[j]), floorf(ox), floorf(oy), DEPTH, false);
+		if (!gLairState.partSelected[j] || !f) // (DrawOverlayTextWhenUnselected off)
+			continue;
+		const LairItem* it = &gLair.info.items[gLairState.partItem[j]];
+		if (!it->found)
+			continue;
+		char id[48], count[16] = "";
+		snprintf(id, sizeof(id), it->cameo ? "mnuNPC%sName" : it->count > 1 ? "mnuNPC%sNamePlural" : "mnuNPC%sNameSingular",
+		         it->name);
+		menuDrawTextAligned(f, str(id), ox - 5, oy + 28, 1, 1, C2D_Color32(255, 255, 255, 255), black);
+		if (!it->cameo)
+			snprintf(count, sizeof(count), "%d/%d", it->foundCount, it->count);
+		menuDrawTextAligned(f, count, ox + 32, oy - 14, 2, 1, C2D_Color32(255, 251, 63, 255), black);
+	}
+}
+
+// UpdateLibraySelection: a found one's description (typed in) and the episodes it's found in; none for a locked one
+static void lairUpdateLibrarySelection(void)
+{
+	FeMenu* m = gLair.m;
+	const LairItem* it = &gLair.info.items[gLairState.selectedIndex];
+	lairVisible(gLair.descBox, it->found);
+	if (!it->found)
+		return;
+	char text[160], id[48];
+	snprintf(id, sizeof(id), "mnuNPC%sDesc", it->name);
+	if (gLair.description >= 0 && m->ctl[gLair.description].dialog) { // (Dlg.Play)
+		char buf[512];
+		buttonNames(str(id), buf, sizeof(buf));
+		dialogPlay(m->ctl[gLair.description].dialog, buf, 0, measure, (void*)font(m->menu.controls[gLair.description].font));
+	}
+	snprintf(text, sizeof(text), "%s ", str(it->foundInCount > 1 ? "mnuFoundInPlural" : "mnuFoundIn"));
+	for (int i = 0; i < it->foundInCount; i++)
+		snprintf(text + strlen(text), sizeof(text) - strlen(text), "%s%d", i ? ", " : "", it->foundIn[i]);
+	lairText(gLair.foundIn, text);
+}
+
+// ---- The Living Room ----
+
+// UpdateLivingRoomNumber: the next (or previous) stage played, wrapping; past the last one, the first whatever it is
+static void lairLivingRoomNumber(bool increment)
+{
+	int start = gLairState.livingRoom, count = gLair.info.stageCount;
+	const LairStage* st = NULL;
+	do {
+		if (increment) {
+			if (++gLairState.livingRoom > count) {
+				gLairState.livingRoom = 1;
+				break;
+			}
+		} else if (--gLairState.livingRoom < 1) {
+			gLairState.livingRoom = count;
+		}
+		if (gLairState.livingRoom == start) {
+			gLairState.livingRoom = 1;
+			break;
+		}
+		st = lairStage(gLairState.livingRoom);
+	} while (st && !saveLevelInfo(saveGet(), st->stage));
+}
+
+// UpdateLivingRoom: the episode, its challenges (ticked when done), its secrets found of all of them
+static void lairUpdateLivingRoom(void)
+{
+	FeMenu* m = gLair.m;
+	const LairStage* st = lairStage(gLairState.livingRoom);
+	if (!st)
+		return;
+	const SaveLevelInfo* l = saveLevelInfo(saveGet(), st->stage);
+	char text[64], value[16];
+	if (gLair.episodeNumber >= 0) {
+		snprintf(value, sizeof(value), "%d", gLairState.livingRoom);
+		format1(text, sizeof(text), m->menu.controls[gLair.episodeNumber].text, value);
+		lairText(gLair.episodeNumber, text);
+	}
+	snprintf(text, sizeof(text), "lvlEpisodeName%02d", gLairState.livingRoom);
+	lairText(gLair.episodeTitle, str(text));
+	for (int k = 0; k < 3; k++) {
+		if (gLair.challengeText[k] >= 0)
+			setDialogText(m, gLair.challengeText[k], k < st->challengeCount ? st->titles[k] : "MISSING CHALLENGE");
+		lairVisible(gLair.ticks[k], l && k < st->challengeCount &&
+		         saveHasGuid(l->challenges, l->challengeCount, (const SaveGuid*)st->challenges[k]));
+	}
+	int total = st->items, found = l ? l->cameoCount + l->collectibleCount : 0;
+	found = found < total ? found : total;
+	lairVisible(gLair.collectibles, total != 0);
+	snprintf(value, sizeof(value), "%d/%d", found, total);
+	lairText(gLair.collectibleValue, value);
+	lairVisible(gLair.ticks[3], found == total);
+}
+
+// ---- Its states ----
+
+static void lairRooms(int shown) // (the rooms' groups: the one shown)
+{
+	gLairState.dojo = shown == LAIR_DOJO;
+	gLairState.power = shown == LAIR_POWER_LEVEL;
+	gLairState.living = shown == LAIR_LIVING_ROOM;
+	gLairState.library = shown == LAIR_LIBRARY;
+	if (!gLair.m)
+		return;
+	lairVisible(gLair.dojo, gLairState.dojo);
+	lairVisible(gLair.power, gLairState.power);
+	lairVisible(gLair.living, gLairState.living);
+	lairVisible(gLair.library, gLairState.library);
+}
+
+// FSM.ChangeState: the state left's destructor, the new one's constructor
+static void lairChange(int state)
+{
+	switch (gLairState.state) {
+	case LAIR_DOJO:
+		lairSetFocus(LAIR_FOCUS_NONE);
+		break;
+	case LAIR_POWER_LEVEL:
+		gLairState.power = false;
+		lairVisible(gLair.power, false);
+		break;
+	}
+	gLairState.state = state;
+	switch (state) {
+	case LAIR_DOJO:
+		lairRooms(LAIR_DOJO);
+		lairSetFocus(LAIR_FOCUS_DOJO);
+		gLairState.basePosition = 0; // (ResetSelection)
+		gLairState.selection = 0;
+		lairSetSelection(0);
+		break;
+	case LAIR_POWER_LEVEL:
+		lairRooms(LAIR_POWER_LEVEL);
+		lairSetFocus(LAIR_FOCUS_NONE);
+		gLairState.powerPage = 0;
+		gLairState.arrowUp = false;
+		gLairState.arrowDown = true;
+		lairVisible(gLair.arrowUp, false);
+		lairVisible(gLair.arrowDown, true);
+		break;
+	case LAIR_LIVING_ROOM:
+		lairRooms(LAIR_LIVING_ROOM);
+		gLairState.livingRoom = 1;
+		lairUpdateLivingRoom();
+		break;
+	case LAIR_LIBRARY:
+		lairRooms(LAIR_LIBRARY);
+		lairSetFocus(LAIR_FOCUS_LIBRARY);
+		lairSetSelectedIndex(0);
+		lairUpdateLibrarySelection();
+		break;
+	case LAIR_HIDDEN:
+		gLairState.shown = false;
+		break;
+	}
+}
+
+// StatePowerLevel's Render: the page's power levels (each's number, its points needed, what it unlocks) and the
+// unlocked characters' power levels in a row
+static void lairDrawPowerLevels(void)
+{
+	const GameFont* f = font("NutshellNewsOutline");
+	u32 white = C2D_Color32(255, 255, 255, 255), black = C2D_Color32(0, 0, 0, 255);
+	float ox = (float)(SCREEN_W - HUD_W) / 2, oy = (float)(SCREEN_H - HUD_H) / 2, y = 133;
+	for (int i = 0; f && i < LAIR_POWER_PER_PAGE; i++, y += 14) {
+		int num = i + gLairState.powerPage * LAIR_POWER_PER_PAGE;
+		if (num >= gLair.info.powerLevelCount)
+			continue;
+		char text[16];
+		snprintf(text, sizeof(text), "%d", num + 1);
+		fontDraw(f, text, 26 + kLairColumnDx[0], y + oy, 1, white, black, DEPTH);
+		snprintf(text, sizeof(text), "%d", gLair.info.powerLevels[num].scoreCost);
+		fontDraw(f, text, 26 + 112 + kLairColumnDx[1], y + oy, 1, white, black, DEPTH);
+		fontDraw(f, gLair.info.powerLevels[num].unlocks, 26 + 226 + kLairColumnDx[2], y + oy, 1, white, black, DEPTH);
+	}
+	const SaveGame* s = saveGet();
+	int count = 0;
+	for (int k = 0; k < gCharCount; k++)
+		count += heroLock(&gChars[k]) != HERO_LOCKED;
+	float w = (float)count * 24 + (float)(count - 1) * 2, x = (float)HUD_W * 0.5f - w * 0.5f;
+	for (int k = 0; k < gCharCount; k++) {
+		if (heroLock(&gChars[k]) == HERO_LOCKED)
+			continue;
+		int level = 0;
+		for (int h = 0; h < s->heroCount; h++)
+			if (!strcmp(s->heroes[h].name, gChars[k].internalName))
+				level = s->heroes[h].powerLevel;
+		if (gLair.powerSets[k] >= 0)
+			animDrawFrame(&gSets[gLair.powerSets[k]].view, 0, gSets[gLair.powerSets[k]].data.anims[0].firstFrame,
+			              floorf(x + ox), floorf(79 + oy), DEPTH, false);
+		if (gLair.numbersSet >= 0 && gLair.numbersCount > 0) {
+			level = level < 0 ? 0 : level >= gLair.numbersCount ? gLair.numbersCount - 1 : level;
+			animDrawFrame(&gSets[gLair.numbersSet].view, 0, gLair.numbersFirst + (uint32_t)level, floorf(x + ox),
+			              floorf(79 + oy), DEPTH, false);
+		}
+		x += 26;
+	}
+}
+
+// The controls it draws its own way: the Dojo's list, the Library's carousel, the window nine-patches, the Fitness
+// Journal's window narrowed (its two sides, the strip between left out)
+static bool lairDrawControl(FeMenu* m, int i, float x, float y)
+{
+	const MenuControlData* d = &m->menu.controls[i];
+	if (i == gLair.dojoSelection) {
+		lairDrawList(x, y);
+		return true;
+	}
+	if (i == gLair.carousel) {
+		lairDrawCarousel(x, y);
+		return true;
+	}
+	if (!strcmp(d->type, "NinePatchControl")) {
+		drawNinePatch(&gLair.windowPatch, 8, x + (float)d->box[0], y + (float)d->box[1], (float)d->box[2], (float)d->box[3]);
+		return true;
+	}
+	if (i == gLair.window && m->ctl[i].set >= 0) {
+		const AnimSet* v = &gSets[m->ctl[i].set].view;
+		uint32_t f = animatorFrame(&m->ctl[i].anim);
+		float left = floorf(x), top = floorf(y);
+		animDrawFrameRect(v, f, left, top, DEPTH, -1000, -1000, left + LAIR_WINDOW_CUT, 1000);
+		animDrawFrameRect(v, f, left - LAIR_WINDOW_NARROW, top, DEPTH, left + LAIR_WINDOW_CUT, -1000, 1000, 1000);
+		return true;
+	}
+	return false;
+}
+
+void lairReset(void)
+{
+	memset(&gLairState, 0, sizeof(gLairState));
+	gLairState.state = LAIR_HIDDEN; // (Init's SetState(Dojo), then Reset's SetState(Hidden): the Dojo's focus kept)
+	gLairState.focus = LAIR_FOCUS_DOJO;
+	gLairState.livingRoom = 1;
+}
+
+bool lairOpen(const LairInfo* info, bool lockDojo)
+{
+	lairClose();
+	memset(&gLair, 0, sizeof(gLair));
+	if (info)
+		gLair.info = *info;
+	gLair.lockDojo = lockDojo;
+	FeMenu* m = gLair.m = gMenus[2] = menuOpen("TurtleLair", NULL);
+	if (!m)
+		return false;
+	loadGlyph(&gLair.buttonL, "ButtonLB");
+	loadGlyph(&gLair.buttonR, "ButtonRB");
+	loadGlyph(&gLair.windowPatch, "WindowNinePatch");
+	m->drawControl = lairDrawControl;
+	gLair.dojo = find(m, "Dojo", -1);
+	gLair.power = find(m, "PowerLevelRoom", -1);
+	gLair.living = find(m, "LivingRoom", -1);
+	gLair.library = find(m, "Library", -1);
+	gLair.titles[LAIR_DOJO] = find(m, "DojoTitle", -1);
+	gLair.titles[LAIR_POWER_LEVEL] = find(m, "PowerLevelTitle", -1);
+	gLair.titles[LAIR_LIVING_ROOM] = find(m, "LivingRoomTitle", -1);
+	gLair.titles[LAIR_LIBRARY] = find(m, "LibraryTitle", -1);
+	gLair.dojoSelection = find(m, "DojoSelection", -1);
+	gLair.episodeNumber = find(m, "EpisodeNumberText", -1);
+	gLair.episodeTitle = find(m, "EpisodeTitleText", -1);
+	char name[24];
+	for (int k = 0; k < 3; k++) {
+		snprintf(name, sizeof(name), "ChallengeText%d", k + 1);
+		gLair.challengeText[k] = find(m, name, -1);
+	}
+	for (int k = 0; k < 4; k++) {
+		snprintf(name, sizeof(name), "Tick%d", k + 1);
+		gLair.ticks[k] = find(m, name, -1);
+	}
+	gLair.collectibles = find(m, "Collectibles", -1);
+	gLair.collectibleValue = find(m, "CollectibleValueText", -1);
+	gLair.descBox = find(m, "LibraryDescBox", -1);
+	gLair.description = find(m, "LibraryDescription", -1);
+	gLair.foundIn = find(m, "LibraryFoundIn", -1);
+	gLair.carousel = find(m, "LibraryCarousel", -1);
+	gLair.arrowUp = find(m, "PowerArrowUp", -1);
+	gLair.arrowDown = find(m, "PowerArrowDown", -1);
+	gLair.window = gLair.power >= 0 ? find(m, "AnimatedObjectControl3", gLair.power) : -1;
+	// (the layout above)
+	int don = gLair.library >= 0 ? find(m, "DonShadow", gLair.library) : -1;
+	int splinter = gLair.dojo >= 0 ? find(m, "SplinterShadow", gLair.dojo) : -1;
+	int libraryLeft = gLair.library >= 0 ? find(m, "AnimatedObjectControl", gLair.library) : -1;
+	int libraryRight = gLair.library >= 0 ? find(m, "AnimatedObjectControl1", gLair.library) : -1;
+	for (int i = 0; i < m->count; i++) {
+		const char* n = m->menu.controls[i].name;
+		FeCtl* c = &m->ctl[i];
+		c->dx = (float)(SCREEN_W - HUD_W) / 2;
+		c->dy = (float)(SCREEN_H - HUD_H) / 2;
+		bool title = i == gLair.titles[0] || i == gLair.titles[1] || i == gLair.titles[2] || i == gLair.titles[3];
+		if (!strcmp(n, "Header") || (gLair.power >= 0 && !strcmp(n, "AnimatedObjectControl5"))) { // (the headers)
+			c->dx = c->dy = 0;
+		} else if (gLair.power >= 0 && !strcmp(n, "AnimatedObjectControl4")) { // (the stripe: off the right edge, faded)
+			c->dx = 0;
+		} else if (title) {
+		} else if (gLair.living >= 0 && menuIsInside(&m->menu, i, gLair.living)) {
+			c->dx = LAIR_LIVING_DX;
+		} else if (don >= 0 && (i == don || menuIsInside(&m->menu, i, don))) {
+			c->dx = LAIR_DONATELLO_DX;
+		} else if (gLair.descBox >= 0 && (i == gLair.descBox || menuIsInside(&m->menu, i, gLair.descBox))) {
+			c->dx = LAIR_DESC_DX;
+		} else if (i == libraryLeft) { // (its arrows' outer pixels 2 px in from the screen's edges)
+			c->dx = 2 - 18;
+		} else if (i == libraryRight) {
+			c->dx = (float)SCREEN_W - 2 - 464;
+		} else if (splinter >= 0 && (i == splinter || menuIsInside(&m->menu, i, splinter))) {
+			c->dx = LAIR_SPLINTER_DX;
+		} else if (gLair.dojo >= 0 && menuIsInside(&m->menu, i, gLair.dojo)) {
+			c->dx = LAIR_DOJO_DX;
+		} else if (gLair.window >= 0 && (i == gLair.window || menuIsInside(&m->menu, i, gLair.window))) {
+			c->dx = LAIR_WINDOW_DX;
+			if (!strcmp(n, "MenuTextControl")) // (Points Needed)
+				c->dx = kLairColumnDx[1];
+			else if (!strcmp(n, "MenuTextControl2")) // (Unlocks)
+				c->dx = kLairColumnDx[2];
+		}
+	}
+	// The sets the rooms draw themselves (the achievements' icon, the characters' power levels, the library's boxes and
+	// pictures), the prompts' icons
+	gLair.achievementSet = lairSet("anim/Menu/Achievement/Achievement.anm", 1);
+	if (gLair.achievementSet >= 0) {
+		int a = animFind(&gSets[gLair.achievementSet].data, "Locked");
+		gLair.lockedFrame = a >= 0 ? gSets[gLair.achievementSet].data.anims[a].firstFrame : 0;
+		animLoadAnimSheets(&gSets[gLair.achievementSet].view, a >= 0 ? a : 0);
+	}
+	gLair.numbersSet = lairSet("anim/Menu/Pause/PowerLevel/PowerLevel.anm", 1);
+	if (gLair.numbersSet >= 0) {
+		int a = animFind(&gSets[gLair.numbersSet].data, "Numbers");
+		if (a >= 0) {
+			gLair.numbersFirst = gSets[gLair.numbersSet].data.anims[a].firstFrame;
+			gLair.numbersCount = gSets[gLair.numbersSet].data.anims[a].frameCount;
+			animLoadAnimSheets(&gSets[gLair.numbersSet].view, a);
+		}
+	}
+	for (int k = 0; k < gCharCount; k++) {
+		char path[96];
+		powerLevelPath(gChars[k].internalName, path, sizeof(path));
+		gLair.powerSets[k] = lairSet(path, 1);
+		if (gLair.powerSets[k] >= 0)
+			animLoadAnimSheets(&gSets[gLair.powerSets[k]].view, 0);
+	}
+	gLair.boxSet = lairSet("anim/Menu/TurtleLair/LibraryBox/LibraryBox.anm", 1);
+	gLair.boxSelected = gLair.boxUnselected = -1;
+	if (gLair.boxSet >= 0) {
+		gLair.boxSelected = animFind(&gSets[gLair.boxSet].data, "Selected");
+		gLair.boxUnselected = animFind(&gSets[gLair.boxSet].data, "Unselected");
+		for (int a = 0; a < (int)gSets[gLair.boxSet].data.hdr->animCount; a++)
+			animLoadAnimSheets(&gSets[gLair.boxSet].view, a);
+	}
+	gLair.itemsSet = lairSet("anim/Menu/TurtleLair/LibraryItems/LibraryItems.anm", 1);
+	if (gLair.itemsSet >= 0)
+		for (int a = 0; a < (int)gSets[gLair.itemsSet].data.hdr->animCount; a++)
+			animLoadAnimSheets(&gSets[gLair.itemsSet].view, a);
+	int icons = loadSet("anim/Menu/Common/Icons/Icons.anm", 1);
+	if (icons >= 0) {
+		int a = animFind(&gSets[icons].data, "BackWhite");
+		if (a >= 0)
+			animLoadAnimSheets(&gSets[icons].view, a);
+	}
+	for (int j = 0; j < LAIR_PARTS; j++) {
+		if (gLair.boxSet >= 0)
+			animatorInit(&gLair.partBox[j], &gSets[gLair.boxSet].data);
+		if (gLair.itemsSet >= 0)
+			animatorInit(&gLair.partItem[j], &gSets[gLair.itemsSet].data);
+	}
+	// Init (the first showing on this map): the library's carousel laid out (its parts as wide as their unselected box,
+	// centered on its position), the Dojo's list at its top
+	if (!gLairState.initialized && gLair.boxUnselected >= 0) {
+		gLairState.initialized = true;
+		lairUpdateParts(0);
+		float w = (float)gSets[gLair.boxSet].data.frames[gSets[gLair.boxSet].data.anims[gLair.boxUnselected].firstFrame].rectW;
+		float x0 = (float)(int)(-(w * LAIR_PARTS) * 0.5f);
+		for (int j = 0; j < LAIR_PARTS; j++)
+			gLairState.partX[j] = gLairState.desiredX[j] = x0 + w * (float)j;
+	}
+	for (int j = 0; j < LAIR_PARTS; j++)
+		lairApplyPart(j);
+	// The achievements: their descriptions laid out, their status and icon (UpdateStatus: GetStateString in capitals,
+	// the icon named for an unlocked one: ToCamelCase's title case, found ignoring case)
+	gLair.descriptions = calloc(LAIR_ACHIEVEMENTS, sizeof(Dialog));
+	const GameFont* joe = font("AverageJoe");
+	for (int i = 0; i < LAIR_ACHIEVEMENTS; i++) {
+		bool unlocked = achievementState(i) != ACH_LOCKED;
+		if (!achievementProgress(i, gLair.status[i], sizeof(gLair.status[i])))
+			snprintf(gLair.status[i], sizeof(gLair.status[i]), "%s", unlocked ? str("mnuChallengeCompleted") : "");
+		for (char* c = gLair.status[i]; *c; c++)
+			*c = (char)toupper((unsigned char)*c);
+		gLair.iconFrames[i] = gLair.lockedFrame;
+		int icon = unlocked && gLair.achievementSet >= 0 ? animFind(&gSets[gLair.achievementSet].data, achievementId(i)) : -1;
+		if (icon >= 0) {
+			gLair.iconFrames[i] = gSets[gLair.achievementSet].data.anims[icon].firstFrame;
+			animLoadAnimSheets(&gSets[gLair.achievementSet].view, icon);
+		}
+		Dialog* d = gLair.descriptions ? &gLair.descriptions[i] : NULL;
+		if (!d || lairHidden(i))
+			continue;
+		d->boxW = 244;
+		d->boxH = 26;
+		d->lineOffsetY = 12;
+		d->textSpeed = 0.015f;
+		char id[48];
+		snprintf(id, sizeof(id), "achvDesc%s", achievementId(i));
+		dialogPlay(d, str(id), 0, measure, (void*)joe);
+		dialogGoToEndOfBlock(d);
+	}
+	// PreShow: the Dojo shown, the rest hidden
+	lairRooms(LAIR_DOJO);
+	lairVisible(gLair.arrowUp, gLairState.arrowUp);
+	lairVisible(gLair.arrowDown, gLairState.arrowDown);
+	for (int k = 0; k < 4; k++)
+		lairVisible(gLair.ticks[k], false);
+	// (its pictures' sheets and its fonts in now, behind the black)
+	for (int i = 0; i < m->count; i++) {
+		if (m->ctl[i].set >= 0)
+			animLoadAnimSheets(&gSets[m->ctl[i].set].view, m->ctl[i].anim.anim);
+		font(m->menu.controls[i].font);
+	}
+	font("NutshellNewsEmboss");
+	font("NutshellNewsOutline");
+	font("AverageJoe");
+	return true;
+}
+
+void lairBottomPicture(void) { menuBottomPicture(gLair.m, "Background", false); } // (its room: every room's own)
+
+void lairShow(void)
+{
+	if (!gLair.m)
+		return;
+	gLairState.shown = true; // (ActiveButtons: Cancel, and LB and RB unless it's locked in the Dojo)
+	audioPlayMusic("MISC_Turtle_Lair_Loop", "MISC_Turtle_Lair_Intro", true, true, 1);
+	lairChange(LAIR_DOJO);
+}
+
+// TurtleLair.PressedUp / PressedDown: the Fitness Journal's pages
+static void lairPressedUp(void)
+{
+	if (gLairState.state == LAIR_POWER_LEVEL && gLairState.powerPage > 0) {
+		gLairState.powerPage--;
+		gLairState.arrowUp = gLairState.powerPage != 0;
+		gLairState.arrowDown = true;
+		lairVisible(gLair.arrowUp, gLairState.arrowUp);
+		lairVisible(gLair.arrowDown, true);
+	}
+}
+
+static void lairPressedDown(void)
+{
+	int pages = (gLair.info.powerLevelCount + LAIR_POWER_PER_PAGE - 1) / LAIR_POWER_PER_PAGE;
+	if (gLairState.state == LAIR_POWER_LEVEL && gLairState.powerPage < pages - 1) {
+		gLairState.powerPage++;
+		gLairState.arrowUp = true;
+		gLairState.arrowDown = gLairState.powerPage < pages - 1;
+		lairVisible(gLair.arrowUp, true);
+		lairVisible(gLair.arrowDown, gLairState.arrowDown);
+	}
+}
+
+bool lairTick(float dt, u32 down)
+{
+	if (!gLair.m)
+		return true;
+	FeMenu* m = gLair.m;
+	gLair.inputReset = false;
+	// (MenuMove's direction just pressed: x right, y up)
+	int dx = (down & KEY_RIGHT ? 1 : 0) - (down & KEY_LEFT ? 1 : 0), dy = (down & KEY_UP ? 1 : 0) - (down & KEY_DOWN ? 1 : 0);
+	// FSM.Tick: the Living Room's left and right (its controller's move), the Library's new selection
+	if (gLairState.state == LAIR_LIVING_ROOM && dx != 0) {
+		lairLivingRoomNumber(dx > 0);
+		lairUpdateLivingRoom();
+	} else if (gLairState.state == LAIR_LIBRARY && gLairState.selectionChanged) {
+		lairUpdateLibrarySelection();
+	}
+	// GameMenu.Tick: its shown controls (their animations, the description typing in, the carousel), then the
+	// focus's moves (not with L or R)
+	menuTick(m, dt);
+	if (gLair.description >= 0 && m->ctl[gLair.description].dialog && shown(m, gLair.description))
+		dialogTick(m->ctl[gLair.description].dialog, dt);
+	if (gLair.carousel >= 0 && shown(m, gLair.carousel))
+		lairCarouselTick(dt);
+	if (!(down & (KEY_L | KEY_R))) {
+		if (gLairState.focus == LAIR_FOCUS_DOJO && dy != 0) // (SelectionMenuControl: up and down, wrapping)
+			lairSetSelection(gLairState.selection - dy);
+		else if (gLairState.focus == LAIR_FOCUS_LIBRARY && dx != 0) // (CarouselControl: left and right)
+			lairCarouselMove(-dx);
+	}
+	// MenuBase.Tick's input: the pages, the rooms (LB the one before, RB the next, while it's shown), Cancel
+	if (dy > 0)
+		lairPressedUp();
+	else if (dy < 0)
+		lairPressedDown();
+	if ((down & KEY_L) && gLairState.shown && !gLair.lockDojo && !gLair.inputReset)
+		lairChange(gLairState.state != LAIR_DOJO ? gLairState.state - 1 : LAIR_LIBRARY);
+	if ((down & KEY_R) && gLairState.shown && !gLair.lockDojo && !gLair.inputReset)
+		lairChange(gLairState.state != LAIR_LIBRARY ? gLairState.state + 1 : LAIR_DOJO);
+	if ((down & KEY_B) && !gLair.inputReset) { // (Cancel: the music stopped, hidden)
+		audioStopMusic(0.2f);
+		lairChange(LAIR_HIDDEN);
+	}
+	return gLairState.state == LAIR_HIDDEN;
+}
+
+void lairDraw(void)
+{
+	if (!gLair.m)
+		return;
+	menuDraw(gLair.m, 0, 0);
+	if (gLairState.state == LAIR_POWER_LEVEL)
+		lairDrawPowerLevels();
+	if (!gLairState.shown)
+		return;
+	// (its ButtonDisplay: LB and RB, the rooms before and after this one; Cancel)
+	int state = gLairState.state, before = state != LAIR_DOJO ? state - 1 : LAIR_LIBRARY;
+	int after = state != LAIR_LIBRARY ? state + 1 : LAIR_DOJO;
+	Prompt p[3] = {
+		{ &gLair.buttonL, NULL, gLair.titles[before] >= 0 ? gLair.m->ctl[gLair.titles[before]].text : "" },
+		{ &gLair.buttonR, NULL, gLair.titles[after] >= 0 ? gLair.m->ctl[gLair.titles[after]].text : "" },
+		{ &gButtonB, "BackWhite", NULL },
+	};
+	if (gLair.lockDojo)
+		drawPromptRow(p + 2, 1, "NutshellNewsOutline", C2D_Color32(0, 80, 208, 255));
+	else
+		drawPromptRow(p, 3, "NutshellNewsOutline", C2D_Color32(0, 80, 208, 255));
+}
+
+void lairClose(void)
+{
+	if (!gLair.m)
+		return;
+	gMenus[2] = NULL;
+	menuClose(gLair.m);
+	freeGlyph(&gLair.buttonL);
+	freeGlyph(&gLair.buttonR);
+	freeGlyph(&gLair.windowPatch);
+	free(gLair.descriptions);
+	for (int s = 0; s < MAX_SETS; s++)
+		if (gLair.pinned[s])
+			gSets[s].pinned = false;
+	memset(&gLair, 0, sizeof(gLair));
+	freeUnusedSets(); // (its pictures out)
+}
+
+// ---- The How To Play's HUD (HowToPlay: its menus under and over the game, the controls text and its action
+// flashes, the notes by the panels, hold to skip) ----
+
+#define HTP_MAX_ACTIONS 8
+#define HTP_MAX_GLYPHS  24
+#define HTP_SET         "anim/Menu/HowToPlay/HowToPlay.anm"
+// (HowToControls, its DialogControl: BoxSize 472 x 34, LineOffset 16, its text centered both ways: its one line's
+// middle half the box in, its baseline half the box less half a line down)
+#define HTP_CONTROLS_BOX_W 472
+#define HTP_CONTROLS_BOX_H 34
+#define HTP_CONTROLS_LINE  16
+#define HTP_TOP_DY         ((float)(HUD_H - SCREEN_H) / 2) // (the title and the progress: game y on the 3DS's screen)
+// (the bottom stripe with the controls text on it, and the note under it, a little lower on the 3DS's shorter screen
+// (the user's call))
+#define HTP_STRIPE_DY      8.0f
+#define HTP_CONTROLS_DY    HTP_STRIPE_DY
+#define HTP_NOTE_DY        HTP_STRIPE_DY
+// (the hold to skip prompt, not at the screen's bottom right as in the game, where it would cover the controls text:
+// above the stripe at the screen's right edge (the user's call). Its right end and baseline: it reaches 17 px above
+// the baseline (the button) and 12 below (its gauge), the stripe's top at the 3DS's 187 (179 + HTP_STRIPE_DY))
+#define HTP_SKIP_X         ((float)SCREEN_W - 4)
+#define HTP_SKIP_Y         172.0f
+
+// A How To Play text laid out (RefreshDisplayedActions: each [action=...] code's place from the line's start)
+typedef struct {
+	float x[HTP_MAX_ACTIONS];
+	char  action[HTP_MAX_ACTIONS][32];
+	int   count;
+	float width; // (MeasureString's: no spacing after its last letter)
+} HtpLine;
+
+static struct {
+	FeMenu*    bg; // HowToPlayBG (RenderUnderGame)
+	FeMenu*    fg; // HowToPlayFG
+	int        header, progress, flipLeft, flipRight, controls, extraNote, unlocked;
+	int        set; // (the How To Play's animations: the action flashes' arrow, the notes' arrows)
+	Animator   flashArrow, arrowLeft, arrowUp;
+	bool       arrowLeftVisible, arrowUpVisible;
+	float      headerTimer;
+	HoldToSkip skip;
+	int        sequenceSerial, flashSerial;
+	bool       noteShown;     // (_noteTextDelayFinished, as the HUD last saw it)
+	const LvlHowToPlaySequence* seq; // the current sequence's (its texts and notes)
+	char       controlsText[192]; // its controls text (upper case: the DialogControl's Case)
+	HtpLine    line;
+	char       unlockedText[96]; // the "unlocked at" label with the power level's icon
+	struct { char name[32]; ButtonGlyph g; } glyphs[HTP_MAX_GLYPHS]; // (the buttons, also pressed; the icons)
+	bool       story;
+} gHowTo;
+
+static const ButtonGlyph* htpGlyph(const char* name)
+{
+	for (int k = 0; k < HTP_MAX_GLYPHS; k++) {
+		if (gHowTo.glyphs[k].name[0] && !strcmp(gHowTo.glyphs[k].name, name))
+			return gHowTo.glyphs[k].g.ok ? &gHowTo.glyphs[k].g : NULL;
+		if (!gHowTo.glyphs[k].name[0]) {
+			snprintf(gHowTo.glyphs[k].name, sizeof(gHowTo.glyphs[k].name), "%s", name);
+			loadGlyph(&gHowTo.glyphs[k].g, name);
+			return gHowTo.glyphs[k].g.ok ? &gHowTo.glyphs[k].g : NULL;
+		}
+	}
+	return NULL;
+}
+
+// A code's glyph: an action's button (pressed: its "_Selected" look, ButtonRender's flash) or an icon
+static const ButtonGlyph* htpCodeGlyph(const char* code, size_t n, bool icon, bool pressed)
+{
+	char name[32];
+	if (icon) {
+		iconGlyphName(code, n, name, sizeof(name));
+	} else {
+		const char* button = actionGlyphName(code, n);
+		if (!button)
+			return NULL;
+		snprintf(name, sizeof(name), pressed ? "%s_Selected" : "%s", button);
+	}
+	return htpGlyph(name);
+}
+
+// GameFont.Render of a How To Play text on its baseline at (x, y) (drawn only with `draw`): its letters; an
+// [action=X] code, X's button (its top centered on the 'A's height, as GameFont places it); an [icon=X] code, the icon
+// a pixel higher. Its actions' places and its width (MeasureString's) into line, if given.
+static void htpText(const GameFont* f, const char* text, float x, float y, u32 color, u32 outline, bool draw,
+                    HtpLine* line)
+{
+	int ah = fontGlyphHeight(f, 'A');
+	float x0 = x, width = 0;
+	char run[192];
+	size_t rn = 0;
+	if (line)
+		line->count = 0;
+	for (const char* p = text;; p++) {
+		const char* end = *p == '[' ? strchr(p, ']') : NULL;
+		bool action = end && !strncasecmp(p + 1, "action=", 7), icon = end && !strncasecmp(p + 1, "icon=", 5);
+		if (*p && !action && !icon) {
+			if (rn + 2 < sizeof(run))
+				run[rn++] = *p;
+			continue;
+		}
+		if (rn) { // (the letters so far, then the spacing after the last as the text goes on)
+			run[rn] = 0;
+			if (draw)
+				fontDraw(f, run, x, y, 1, color, outline, DEPTH);
+			width = x - x0 + fontMeasureWidth(f, run);
+			run[rn] = 'X';
+			run[rn + 1] = 0;
+			x += fontMeasureWidth(f, run) - fontMeasureWidth(f, "X");
+			rn = 0;
+		}
+		if (!*p)
+			break;
+		const char* name = p + (icon ? 6 : 8);
+		size_t n = (size_t)(end - name);
+		if (action && line && line->count < HTP_MAX_ACTIONS) {
+			line->x[line->count] = x - x0;
+			snprintf(line->action[line->count], sizeof(line->action[0]), "%.*s", (int)n, name);
+			line->count++;
+		}
+		const ButtonGlyph* g = htpCodeGlyph(name, n, icon, false);
+		if (g) {
+			if (draw)
+				drawGlyph(g, x, y - (float)g->h - (float)(int)((float)(ah - g->h) / 2.0f) - (icon ? 1 : 0));
+			x += (float)g->w;
+		}
+		width = x - x0;
+		p = end;
+	}
+	if (line)
+		line->width = width;
+}
+
+// string.Format with two numbers ({0}, {1})
+static void format2(char* out, size_t max, const char* fmt, int a, int b)
+{
+	char n[16], first[96];
+	snprintf(n, sizeof(n), "%d", a);
+	format1(first, sizeof(first), fmt, n);
+	const char* at = strstr(first, "{1}");
+	if (at)
+		snprintf(out, max, "%.*s%d%s", (int)(at - first), first, b, at + 3);
+	else
+		snprintf(out, max, "%s", first);
+}
+
+void htpHudFree(void)
+{
+	gMenus[0] = gMenus[1] = NULL;
+	menuClose(gHowTo.bg);
+	menuClose(gHowTo.fg);
+	for (int k = 0; k < HTP_MAX_GLYPHS; k++)
+		freeGlyph(&gHowTo.glyphs[k].g);
+	freeAllSets();
+	freeFrontendData();
+	gFontSource = NULL;
+	memset(&gHowTo, 0, sizeof(gHowTo));
+}
+
+bool htpHudLoad(const GameFont* (*fontSource)(const char* name), bool story)
+{
+	htpHudFree();
+	gFontSource = fontSource;
+	if (!loadFrontendData()) {
+		htpHudFree();
+		return false;
+	}
+	gHowTo.bg = gMenus[0] = menuOpen("HowToPlayBG", NULL);
+	gHowTo.fg = gMenus[1] = menuOpen("HowToPlayFG", NULL);
+	if (!gHowTo.bg || !gHowTo.fg) {
+		htpHudFree();
+		return false;
+	}
+	gHowTo.story = story;
+	FeMenu* fg = gHowTo.fg;
+	gHowTo.header = find(fg, "HowToHeader", -1);
+	gHowTo.progress = find(fg, "HowToProgress", -1);
+	gHowTo.flipLeft = find(fg, "ControlsFlipLeft", gHowTo.progress);
+	gHowTo.flipRight = find(fg, "ControlsFlipRight", gHowTo.progress);
+	gHowTo.controls = find(fg, "HowToControls", -1);
+	gHowTo.extraNote = find(fg, "HowToExtraNote", gHowTo.controls);
+	gHowTo.unlocked = find(fg, "UnlockedAtLabel", gHowTo.controls);
+	// (the corner piece at the 3DS screen's top left, as the other menus' are)
+	int bracket = find(gHowTo.bg, "Header", -1);
+	if (bracket >= 0) {
+		gHowTo.bg->ctl[bracket].dx = (float)(HUD_W - SCREEN_W) / 2;
+		gHowTo.bg->ctl[bracket].dy = (float)(HUD_H - SCREEN_H) / 2;
+	}
+	// (the title and the page's progress from the 3DS screen's top, as from the game screen's, as the pause menu's
+	// titles are: the title's bob not cut off by the 3DS's shorter screen; the title's set with its bob as it ticks)
+	for (int i = 0; i < fg->count; i++) {
+		bool inProgress = gHowTo.progress >= 0 && (i == gHowTo.progress || menuIsInside(&fg->menu, i, gHowTo.progress));
+		if (i == gHowTo.header || inProgress)
+			fg->ctl[i].dy = HTP_TOP_DY;
+	}
+	int stripe = find(fg, "AnimatedObjectControl", -1); // (the bottom stripe: its "Stripe" animation)
+	if (stripe >= 0)
+		fg->ctl[stripe].dy = HTP_STRIPE_DY;
+	// (all their pictures loaded now, the arrows' too, and the buttons and icons the texts show)
+	FeMenu* menus[2] = { gHowTo.bg, fg };
+	for (int m = 0; m < 2; m++)
+		for (int i = 0; i < menus[m]->count; i++)
+			if (menus[m]->ctl[i].set >= 0)
+				animLoadAllSheets(&gSets[menus[m]->ctl[i].set].view);
+	gHowTo.set = loadSet(HTP_SET, 1);
+	if (gHowTo.set >= 0) {
+		const AnimSet* d = &gSets[gHowTo.set].data;
+		animLoadAllSheets(&gSets[gHowTo.set].view);
+		animatorInit(&gHowTo.flashArrow, d);
+		animatorSetAnim(&gHowTo.flashArrow, animFind(d, "Buttonarrow"));
+		animatorInit(&gHowTo.arrowLeft, d);
+		animatorSetAnim(&gHowTo.arrowLeft, animFind(d, "Arrowleft"));
+		animatorInit(&gHowTo.arrowUp, d);
+		animatorSetAnim(&gHowTo.arrowUp, animFind(d, "Arrowup"));
+	}
+	static const char* const kGlyphs[] = { "ButtonA", "ButtonB", "ButtonX", "ButtonY", "ButtonLB", "ButtonRB",
+	                                       "ButtonArrowLeft", "ButtonArrowRight", "ButtonArrowUp", "ButtonArrowDown",
+	                                       "PwrLvl3", "PwrLvl6", "PwrLvl8" };
+	for (unsigned k = 0; k < sizeof(kGlyphs) / sizeof(kGlyphs[0]); k++) {
+		htpGlyph(kGlyphs[k]);
+		if (strncmp(kGlyphs[k], "PwrLvl", 6)) {
+			char pressed[32];
+			snprintf(pressed, sizeof(pressed), "%s_Selected", kGlyphs[k]);
+			htpGlyph(pressed);
+		}
+	}
+	return true;
+}
+
+void htpHudBottomPicture(void) { menuBottomPicture(gHowTo.bg, "Background", false); }
+
+static void htpShow(int i, bool visible)
+{
+	if (i >= 0)
+		gHowTo.fg->ctl[i].visible = visible;
+}
+
+void htpHudReset(const HowToPlay* h)
+{
+	if (!gHowTo.fg)
+		return;
+	gHowTo.headerTimer = 0;
+	holdToSkipReset(&gHowTo.skip);
+	if (gHowTo.set >= 0) {
+		animatorReset(&gHowTo.flashArrow);
+		animatorReset(&gHowTo.arrowLeft);
+		animatorReset(&gHowTo.arrowUp);
+	}
+	gHowTo.arrowLeftVisible = gHowTo.arrowUpVisible = false;
+	htpShow(gHowTo.progress, false);
+	htpShow(gHowTo.controls, false);
+	htpShow(gHowTo.extraNote, false);
+	htpShow(gHowTo.unlocked, false);
+	gHowTo.sequenceSerial = h->sequenceSerial;
+	gHowTo.flashSerial = h->flashSerial;
+	gHowTo.noteShown = h->noteTextDelayFinished;
+	gHowTo.seq = NULL;
+	gHowTo.controlsText[0] = gHowTo.unlockedText[0] = 0;
+	gHowTo.line.count = 0;
+}
+
+// StateHowToPlay's setup of a sequence just started: its progress, its controls text (RefreshDisplayedActions), its
+// extra note (shown once the notes' delay is over), the power level it's unlocked at (story mode)
+static void htpSequenceStarted(const HowToPlay* h)
+{
+	const LvlHowToPlaySequence* d = howToPlayCurrent(h);
+	gHowTo.seq = d;
+	if (!d)
+		return;
+	FeCtl* c = gHowTo.fg->ctl;
+	htpShow(gHowTo.progress, true);
+	if (gHowTo.progress >= 0) // (_sequenceIndex + 1 before it goes on)
+		format2(c[gHowTo.progress].text, sizeof(c[0].text), str("mnuHowToProgress"), h->sequenceIndex, h->count);
+	htpShow(gHowTo.controls, true);
+	snprintf(gHowTo.controlsText, sizeof(gHowTo.controlsText), "%s", str(d->controlsText));
+	upper(gHowTo.controlsText);
+	htpShow(gHowTo.extraNote, false);
+	if (gHowTo.extraNote >= 0)
+		snprintf(c[gHowTo.extraNote].text, sizeof(c[0].text), "%s", d->extraNoteText[0] ? str(d->extraNoteText) : "");
+	gHowTo.arrowLeftVisible = gHowTo.arrowUpVisible = false;
+	bool unlocked = d->powerLevelRequirement > 0 && gHowTo.story;
+	htpShow(gHowTo.unlocked, unlocked);
+	if (unlocked)
+		snprintf(gHowTo.unlockedText, sizeof(gHowTo.unlockedText), "%s [icon=Menu/Icons/PwrLvl%d]",
+		         str("mnuHowToUnlockedAtPowerLevel"), (int)d->powerLevelRequirement);
+	const GameFont* f = gHowTo.controls >= 0 ? font(gHowTo.fg->menu.controls[gHowTo.controls].font) : NULL;
+	if (f)
+		htpText(f, gHowTo.controlsText, 0, 0, 0, 0, false, &gHowTo.line);
+	else
+		gHowTo.line.count = 0;
+}
+
+void htpHudTick(HowToPlay* h, u32 held, float dt)
+{
+	if (!gHowTo.fg)
+		return;
+	if (h->sequenceSerial != gHowTo.sequenceSerial) {
+		gHowTo.sequenceSerial = h->sequenceSerial;
+		htpSequenceStarted(h);
+	}
+	// (_menuBG and _menuFG's Tick: their animations, the hold to skip; held long enough, the next HUD tick's Exit)
+	menuTick(gHowTo.bg, dt);
+	menuTick(gHowTo.fg, dt);
+	holdToSkipTick(&gHowTo.skip, held, dt);
+	h->skipTriggered = holdToSkipTriggered(&gHowTo.skip);
+	if (gHowTo.set < 0)
+		return;
+	if (gHowTo.arrowLeftVisible)
+		animatorTick(&gHowTo.arrowLeft, dt);
+	if (gHowTo.arrowUpVisible)
+		animatorTick(&gHowTo.arrowUp, dt);
+	// (the header's bob: 3 px up and down)
+	gHowTo.headerTimer += dt;
+	if (gHowTo.header >= 0)
+		gHowTo.fg->ctl[gHowTo.header].dy = HTP_TOP_DY + (float)sin((double)(gHowTo.headerTimer * 3.0f)) * 3.0f;
+	// (UpdateActionFlashes: the arrow from its start at each flash added, ticked while flashes show)
+	if (h->flashSerial != gHowTo.flashSerial) {
+		gHowTo.flashSerial = h->flashSerial;
+		animatorReplay(&gHowTo.flashArrow);
+	}
+	if (h->flashArrowVisible)
+		animatorTick(&gHowTo.flashArrow, dt);
+	// (the notes' delay over: the extra note shown if there's one, each arrow from its start if it has something to
+	// point at)
+	if (h->noteTextDelayFinished && !gHowTo.noteShown && gHowTo.seq) {
+		const LvlHowToPlaySequence* q = gHowTo.seq;
+		htpShow(gHowTo.extraNote, q->extraNoteText[0] != 0);
+		gHowTo.arrowLeftVisible = q->consumesNinjaPower || q->replenishesNinjaPower || q->requiresFullNinjaPower;
+		if (gHowTo.arrowLeftVisible)
+			animatorReplay(&gHowTo.arrowLeft);
+		gHowTo.arrowUpVisible = q->consumedHP > 0 || q->restoredHPToOtherPlayer > 0;
+		if (gHowTo.arrowUpVisible)
+			animatorReplay(&gHowTo.arrowUp);
+	}
+	gHowTo.noteShown = h->noteTextDelayFinished;
+}
+
+void htpHudDrawUnder(float ox, float oy)
+{
+	if (!gHowTo.bg)
+		return;
+	// (under the game: its depth not written, the game's drawn over it at its own)
+	C2D_Flush();
+	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_COLOR);
+	menuDraw(gHowTo.bg, ox, oy);
+	C2D_Flush();
+	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL); // (citro2d's)
+}
+
+// The controls text's line: its left and its baseline
+static void htpControlsLine(float ox, float oy, float* left, float* baseline)
+{
+	const MenuControlData* d = &gHowTo.fg->menu.controls[gHowTo.controls];
+	*left = ox + d->x + ceilf(HTP_CONTROLS_BOX_W / 2.0f) - floorf(gHowTo.line.width / 2.0f);
+	*baseline = oy + d->y + HTP_CONTROLS_BOX_H / 2.0f - HTP_CONTROLS_LINE / 2.0f + HTP_CONTROLS_DY;
+}
+
+void htpHudDraw(const HowToPlay* h, float ox, float oy)
+{
+	(void)h;
+	if (!gHowTo.fg)
+		return;
+	FeMenu* m = gHowTo.fg;
+	FeCtl* c = m->ctl;
+	// (the menu's controls as it has them, but for those drawn here: the progress's buttons, the controls text and the
+	// notes under it, the hold to skip)
+	bool extraNote = gHowTo.extraNote >= 0 && c[gHowTo.extraNote].visible;
+	bool unlocked = gHowTo.unlocked >= 0 && c[gHowTo.unlocked].visible;
+	htpShow(gHowTo.extraNote, false);
+	htpShow(gHowTo.unlocked, false);
+	menuDraw(m, ox, oy);
+	htpShow(gHowTo.extraNote, extraNote);
+	htpShow(gHowTo.unlocked, unlocked);
+	// ButtonControl: the page's button (its action's: L, R), centered on its place, its top 16 px above it
+	int flips[2] = { gHowTo.flipLeft, gHowTo.flipRight };
+	for (int k = 0; k < 2; k++) {
+		if (flips[k] < 0 || !shown(m, flips[k]))
+			continue;
+		const ButtonGlyph* g = htpGlyph(k ? "ButtonRB" : "ButtonLB");
+		const MenuControlData* d = &m->menu.controls[flips[k]];
+		if (g)
+			drawGlyph(g, ox + d->x - (float)(g->w / 2), oy + d->y + c[flips[k]].dy - (float)(g->h + 1 - g->h / 2));
+	}
+	if (gHowTo.controls >= 0 && shown(m, gHowTo.controls)) {
+		const MenuControlData* d = &m->menu.controls[gHowTo.controls];
+		const GameFont* f = font(d->font);
+		float left, baseline;
+		htpControlsLine(ox, oy, &left, &baseline);
+		if (f)
+			htpText(f, gHowTo.controlsText, left, baseline, c[gHowTo.controls].textColor, c[gHowTo.controls].outlineColor,
+			        true, NULL);
+		const GameFont* small = font("AverageJoe"); // (the notes': a MenuTextControl without a font, the first)
+		if (extraNote && small) {
+			const MenuControlData* n = &m->menu.controls[gHowTo.extraNote];
+			menuDrawTextAligned(small, c[gHowTo.extraNote].text, ox + n->x, oy + n->y + HTP_NOTE_DY, n->alignment, 1,
+			                    c[gHowTo.extraNote].textColor, c[gHowTo.extraNote].outlineColor);
+		}
+		if (unlocked) {
+			const MenuControlData* n = &m->menu.controls[gHowTo.unlocked];
+			const GameFont* uf = font(n->font);
+			if (uf) {
+				HtpLine l;
+				htpText(uf, gHowTo.unlockedText, 0, 0, 0, 0, false, &l);
+				htpText(uf, gHowTo.unlockedText, ox + n->x - ceilf(l.width / 2.0f), oy + n->y + HTP_NOTE_DY,
+				        c[gHowTo.unlocked].textColor, c[gHowTo.unlocked].outlineColor, true, NULL);
+			}
+		}
+	}
+	holdToSkipDrawAt(&gHowTo.skip, str("mnuHoldToSkip"), HTP_SKIP_X, HTP_SKIP_Y);
+}
+
+// HowToPlay.DrawTextCenterClamped: centered on x, kept 8 px in from the screen's sides (the 3DS screen's here)
+static void htpNoteText(const GameFont* f, float x, float y, const char* text)
+{
+	float w = fontMeasureWidth(f, text);
+	x -= ceilf(w * 0.5f);
+	if (x < 8)
+		x = 8;
+	if (x + w > SCREEN_W - 8)
+		x -= x + w - (SCREEN_W - 8);
+	fontDraw(f, text, roundf(x), roundf(y), 1, C2D_Color32(255, 255, 255, 255), C2D_Color32(0, 0, 0, 255), DEPTH);
+}
+
+void htpHudDrawNotes(int playerIndex, float zx, float zy, float zw, float zh, float ox, float oy)
+{
+	const LvlHowToPlaySequence* q = gHowTo.seq;
+	const GameFont* f = font("AverageJoe");
+	if (!gHowTo.fg || !q || !f || !gHowTo.noteShown)
+		return;
+	// (Rectangle's: whole pixels, its middle and bottom too)
+	int x = (int)zx, y = (int)zy, w = (int)zw, hh = (int)zh;
+	float cx = ox + (float)(x + w / 2), bottom = oy + (float)(y + hh);
+	const AnimSet* v = gHowTo.set >= 0 ? &gSets[gHowTo.set].view : NULL;
+	char text[96];
+	if (playerIndex == 0) {
+		if (q->consumesNinjaPower || q->replenishesNinjaPower || q->requiresFullNinjaPower) {
+			if (q->consumesNinjaPower)
+				htpNoteText(f, cx, bottom + 16, str("mnuHowToConsumesNinjaPower"));
+			if (q->replenishesNinjaPower)
+				htpNoteText(f, cx, bottom + 16, str("mnuHowToReplenishesNinjaPower"));
+			if (q->requiresFullNinjaPower) {
+				char n[12];
+				snprintf(n, sizeof(n), "%d", (int)gSettings.maxNinjaPowerStacks);
+				format1(text, sizeof(text), str("mnuHowToRequiresNinjaPower"), n);
+				htpNoteText(f, cx, bottom + 16, text);
+			}
+			if (v && gHowTo.arrowLeftVisible)
+				animDrawFrame(v, 0, animatorFrame(&gHowTo.arrowLeft), ox + (float)(x + w + 2), oy + (float)(y + hh / 2 + 2),
+				              DEPTH, false);
+		}
+		if (q->consumedHP > 0) {
+			char n[12];
+			snprintf(n, sizeof(n), "%d", (int)q->consumedHP);
+			format1(text, sizeof(text), str("mnuHowToCostsHealthPoints"), n);
+			htpNoteText(f, cx, bottom + 30, text);
+			if (v && gHowTo.arrowUpVisible)
+				animDrawFrame(v, 0, animatorFrame(&gHowTo.arrowUp), cx, bottom + 4, DEPTH, false);
+		}
+	} else if (playerIndex == 1 && q->restoredHPToOtherPlayer > 0) {
+		char n[12];
+		snprintf(n, sizeof(n), "%d", (int)q->restoredHPToOtherPlayer);
+		format1(text, sizeof(text), str("mnuHowToReceivesHealthPoints"), n);
+		htpNoteText(f, cx, bottom + 30, text);
+		if (v && gHowTo.arrowUpVisible)
+			animDrawFrame(v, 0, animatorFrame(&gHowTo.arrowUp), cx, bottom + 4, DEPTH, false);
+	}
+}
+
+void htpHudDrawFlashes(const HowToPlay* h, float ox, float oy)
+{
+	if (!gHowTo.fg || gHowTo.controls < 0)
+		return;
+	const GameFont* f = font(gHowTo.fg->menu.controls[gHowTo.controls].font);
+	if (!f)
+		return;
+	int ah = fontGlyphHeight(f, 'A');
+	float left, baseline;
+	htpControlsLine(ox, oy, &left, &baseline);
+	for (int i = 0; i < h->flashCount; i++) {
+		int a = h->flashes[i].action;
+		if (a < 0 || a >= gHowTo.line.count)
+			continue;
+		size_t n = strlen(gHowTo.line.action[a]);
+		const ButtonGlyph* g = htpCodeGlyph(gHowTo.line.action[a], n, false, false);
+		const ButtonGlyph* pressed = htpCodeGlyph(gHowTo.line.action[a], n, false, true);
+		if (!g)
+			continue;
+		// (RenderActionFlashes: the button pressed a pixel above where the text has it, then the arrow over its middle)
+		float x = left + gHowTo.line.x[a];
+		float top = baseline - (float)g->h - (float)(int)((float)(ah - g->h) / 2.0f) - 1;
+		if (pressed)
+			drawGlyph(pressed, x, top);
+		if (gHowTo.set >= 0 && h->flashArrowVisible)
+			animDrawFrame(&gSets[gHowTo.set].view, 0, animatorFrame(&gHowTo.flashArrow), floorf(x + (float)(g->w / 2) - 1),
+			              floorf(top + (float)g->h + 1 - 24), DEPTH, false);
+	}
+}
+
+#include "frontend_survival.inl"
+
+
+===== SOURCE egr-stage/source/frontend.h BYTE 0 =====
+// The game's front end before a stage: the title screen (MainMenu's TitleScreen state: the title art with its press
+// any button prompt) and the character select (CharacterSelect: its intro, then the player's panel: the character
+// up and down, its palette left and right, ready; the game starts on another accept). From menu/MainMenu.mnu,
+// menu/CharacterSelect.mnu and menu/Frontend.txt (tools/pack_menu.py, tools/pack_frontend.py), sounds from
+// sound/Menu.bnk. Drawn on the top screen.
+#pragma once
+#include <citro2d.h>
+#include <stdbool.h>
+
+#include "ending.h"
+#include "font.h"
+#include <tmnx-local-party.h>
+
+typedef struct {
+	char animProject[24]; // the character's anim/Players/<folder> (its characters.bin entry's)
+	int  palette;         // the palette (texture row) picked
+	int  difficulty;      // the difficulty picked: 0 easy, 1 normal, 2 hard
+	bool exitGame;        // the main menu's Exit picked (frontendRun false): the app closes
+	bool story;           // story mode (the main menu's Story): else arcade
+	bool storyNew;        // a new story (its first stage after the story intro), else Continue (the world map)
+	bool howToPlay;       // the How To Play next (the save hadn't had it shown in this mode), then the character select
+	bool howToPlayToMenu; // ...the main menu's How To Play instead (story mode's): then the main menu
+	bool characterSelect; // in: start at the character select (back from the How To Play), the mode and difficulty kept
+	bool mainMenu;        // in: start at the main menu (back from its How To Play)
+	bool survival;        // survival mode (the main menu's Survival, its Start Game)
+	int  skipToLevel;     // ...the dimension skip's level (SurvivalInfo.SkipToLevel; 0 none)
+	TmnxLocalParty localParty; // fixed local seats for this Story/Arcade session
+} FrontendChoice;
+
+// Runs the title screen, the main menu (Story; Arcade: the difficulty select; How To Play; Options; Exit; cancelling it
+// goes back to the title) and then the character select (cancelling it goes back to the difficulty select) until the
+// player picks a character; false if the app is closing or Exit was picked. A difficulty picked for a new game the save
+// hasn't shown this mode's How To Play for returns at once (out->howToPlay, the save's flag set): the caller plays it,
+// then runs this again with out->characterSelect. The main menu's How To Play returns at once too
+// (out->howToPlayToMenu): the caller plays it, then runs this again with out->mainMenu.
+bool frontendRun(C3D_RenderTarget* top, FrontendChoice* out);
+
+// The character select alone (story mode's game over's Select Hero): 1 picked (out's character and palette), 0
+// cancelled, -1 the app is closing
+int frontendSelectHero(C3D_RenderTarget* top, FrontendChoice* out);
+
+// A context switch's last update (SwitchToContext's, faded out: the next context's load) finished once that context
+// has loaded: its AudioManager.Tick, after the music the load asked for. The front end's contexts do it at their start;
+// the game's contexts after a front end's switch call it.
+void frontendFinishSwitch(void);
+// The same the other way: a switch from the game's loop (a stage's) handed over in its last update, before that
+// update's audio tick and frame (frontendGameSwitched); the next context, once it's loaded (its music asked for),
+// finishes it (frontendFinishGameSwitch: the audio tick, a black frame).
+void frontendGameSwitched(void);
+void frontendFinishGameSwitch(C3D_RenderTarget* top);
+// A game-side context's loop (a cutscene, the credits) drew its switch's last update itself, its audio tick left for
+// after the next context's load (frontendFinishSwitch), as the front end's loops leave theirs
+void frontendSwitchDrawn(void);
+// For a context that draws its own first frames (a stage's title card): how the last switch's last update stands, the
+// flag taken: 2 owed (its first frame is that update's), 1 drawn already (a front end's audio tick still to do:
+// frontendFinishSwitch), 0 none (the app's start)
+int frontendTakeSwitch(void);
+
+// The story intro frontendRun loaded with the menus (all its pictures in memory, NULL if there wasn't room for them
+// alongside the menus'): the caller plays and destroys it.
+Ending* frontendTakeIntro(void);
+
+// The game over (GameOverMenu, one player in arcade), the stage gone: Continue? with continues left (using one:
+// *continuesLeft goes down), else Game Over. 1: continue (the stage again), 0: the game's over (to the title), -1: the
+// app is closing. Loads the menus' sound bank (and frees the banks after).
+int frontendGameOver(C3D_RenderTarget* top, int* continuesLeft);
+// The game over in story mode (GameOverMenu's GameOver state with its list): 0 Retry, 1 Go to Map, 2 Select Hero,
+// 3 Quit to Menu, -1 the app is closing. Loads the menus' sound bank (and frees the banks after).
+int frontendStoryGameOver(C3D_RenderTarget* top);
+// SurvivalResultsMenu (Menu/Project/SurvivalResults) after a survival run, the run gone: the hero's crystals counted up
+// from what it had before the run to what it has now (its survival power level going up with them: their unlock
+// banners), the run's score and time, then Try Again or Abandon. 0 Try Again, 1 Abandon, -1 the app is closing. Loads
+// the menus' sound bank and music (and frees the banks after).
+typedef struct {
+	char    character[24];   // CharacterInfo.InternalName
+	char    animProject[24]; // its animation folder
+	int     palette;
+	int     score;           // the player's score
+	float   time;            // GameInfo.SurvivalSessionTime
+	int     level;           // SurvivalInfo.Level reached
+	bool    success;         // SurvivalInfo.IsSuccess (Return Home: Congratulations, else Try Again)
+	uint8_t startingCrystals[6], crystals[6]; // (CrystalTracker.StartingCrystals; HeroInfo.SurvivalCrystals now)
+} SurvivalResults;
+int frontendSurvivalResults(C3D_RenderTarget* top, const SurvivalResults* r);
+
+// After story mode's credits: CharacterManager.CheckNewUnlocks, and with a hero just unlocked (Casey, Stage 16
+// completed) CharacterUnlockMenu (Menu/Project/CharacterUnlocked), its heroes unlocked and saved, A leaving it. 0 when
+// done (or nothing new), -1 if the app is closing. Loads the menus' sound bank (and frees the banks after).
+int frontendCharacterUnlock(C3D_RenderTarget* top);
+
+// The options' settings (the volumes, the shaking) from sdmc:/3ds/TMN3DS/settings.cfg, applied (none: the audio's
+// defaults kept); the pause menu's and the main menu's Options save them there.
+void frontendLoadSettings(void);
+// SettingsSaveGame.StaticShakingEnabled (Scene2d.DisableCameraShake its opposite)
+bool frontendShakingEnabled(void);
+
+// The pause menu (MainHUD's Paused, Options, MovesList and Popup states, one player; story mode's with its challenges
+// and the power level), drawn over the paused game with the game's fonts (fontSource). Plus the port's Debug menu
+// item (make DEBUG_MENU=1 or RECORDER=1 builds only). Its menus and their graphics (the move list's too) are loaded with the stage (pausePreload) and kept until
+// pauseFree, so pausing loads nothing; without the preload, they're loaded as it opens and freed as it closes.
+struct Challenges;
+typedef struct {
+	float time;       // GameInfo.TimeInStage (+ ArcadeSessionTime in arcade)
+	int   difficulty; // 0 easy, 1 normal, 2 hard
+	bool  story;      // story mode (its Return to Map item, the story's layout)
+	// Story mode's: the stage's challenges (ChallengesOverview), its secrets found (the save's cameos and
+	// collectibles for it) of its total (StageData's), the player's character (CharacterInfo.InternalName), palette
+	// and power level (PowerLevelBar)
+	const struct Challenges* challenges;
+	int         secretsFound, secretsTotal;
+	const char* character;
+	int         palette, powerLevel;
+	bool        survival;   // survival mode's (Quit Run, its warning; no difficulty shown)
+} PauseInfo;
+enum { PAUSE_OPEN, PAUSE_RESUME, PAUSE_QUIT, PAUSE_DEBUG, PAUSE_MAP };
+// (info: the mode's layout and the story's power level icon, loaded with it)
+bool pausePreload(const GameFont* (*fontSource)(const char* name), const PauseInfo* info);
+// The preload's sheets that didn't fit then, tried again (how many loaded)
+int  pauseRetrySheets(void);
+// Everything the pause menu holds freed (the stage's end)
+void pauseFree(void);
+// As it opens (from the start each time, as it would be loaded then)
+bool pauseOpen(const GameFont* (*fontSource)(const char* name), const PauseInfo* info);
+// A frame's input: PAUSE_OPEN (still open), PAUSE_RESUME (unpaused), PAUSE_QUIT (the return to the main menu
+// confirmed) or PAUSE_DEBUG (the debug menu picked; the menu stays open). It doesn't close itself.
+int  pauseUpdate(u32 down, const PauseInfo* info);
+// Over the game's frame, before C3D_FrameEnd
+void pauseDraw(void);
+// Open in MainHUD's Paused state (not the options, the move list or the popup)
+bool pauseInPausedState(void);
+// Closed (preloaded: put away, still loaded)
+void pauseClose(void);
+
+// The world map's HUD (WorldMap's menu): the player's panel (its character in its palette, its power level from the
+// save), the episode header and the level or side mission overview over the waypoint the vehicle's at, the camera
+// pan button, the accept button over the vehicle, the side mission reveal and the leave popup. Loads the menus' data
+// (mapHudClose frees it).
+typedef struct {
+	bool  header, overview;  // the episode header, the level overview
+	bool  sideOverview;      // the side mission overview
+	bool  buttons;           // ButtonsGroup (Pan Camera)
+	bool  accept;            // AcceptGroup at (acceptX, acceptY) on the 3DS screen
+	float acceptX, acceptY;
+	bool  reveal;            // SideMissionReveal
+	bool  revealPrompt;      // with its accept prompt (ButtonDisplay's Accept)
+} MapHudView;
+bool mapHudOpen(const char* animProject, int palette);
+// The level overview's stage (1-16) and its values; bestTime NULL: none (hidden)
+void mapHudLevel(int stage, const char* challenges, const char* collectibles, const char* bestTime);
+// WorldMap.UpdateSideMissionOverview: the header's "Special Request", the side mission's (its NPCName's) title and
+// overview
+void mapHudSideMission(const char* npc);
+// The side mission reveal's side mission: unlocked (the reveal's own title, its reveal description) or ready (its
+// title, its ready description); its picture (a cameo's set, romfs path: its Idle from the start)
+void mapHudReveal(const char* npc, bool ready, const char* imageSet);
+void mapHudTick(float dt);
+void mapHudDraw(const MapHudView* v);
+// The leave popup ("Do you want to leave the World Map?", OkBack) shown or not
+void mapHudPopup(bool open);
+void mapHudClose(void);
+
+// SideMissionMenu (Menu/Project/SideMission) over the world map, for the map's character (mapHudOpen's): the side
+// mission's NPC asking for its collectibles, those found counted up, and once they're all there its reward (points to
+// the character's score, the side mission completed: saved). Loads its data (sideMenuClose frees it).
+typedef struct {
+	const char* npc;           // WorldMapSideMissionWaypoint.NPCName
+	const char* collectible;   // CollectibleName (CollectiblesTypeNeeded)
+	int         found, needed; // its collectibles found (GetNumberOfPickupType), all of them (CollectibleList's)
+	int         reward;        // RewardPoints
+	bool        completed;     // IsSideMissionCompleted
+	uint8_t     id[16];        // the side mission's
+} SideMissionInfo;
+// SetSideMissionInfo (the menu loaded); false if it couldn't load
+bool sideMenuOpen(const SideMissionInfo* info);
+// Its tick with the buttons pressed (A accept, B cancel); true once it's hidden (closed by the player)
+bool sideMenuTick(float dt, u32 down);
+void sideMenuDraw(void);
+void sideMenuClose(void);
+
+// TurtleLair (Menu/Project/TurtleLair) over the world map: its rooms, L/R from one to the next, B leaving it. The
+// Dojo (the achievements: all locked, none being tracked), the Fitness Journal (the unlocked characters' power levels),
+// the Living Room (a stage played's challenges done and secrets found) and the Library (the collectibles and cameos
+// found). What it shows comes from the save and the stages' data (worldmap.c's).
+#define LAIR_MAX_STAGES       16
+#define LAIR_MAX_ITEMS        16
+#define LAIR_MAX_POWER_LEVELS 10
+typedef struct {
+	const char* stage;         // StageData.Name ("Stage01")
+	int         index, episode; // StageData.Index, EpisodeNumber
+	int         items;         // its cameos and collectibles
+	int         challengeCount; // its challenges at the story's difficulty (GetChallenges)
+	const uint8_t* challenges[4]; // their ids
+	const char* titles[4];     // GetChallengeTitle
+} LairStage;
+typedef struct {
+	const char* name;           // CollectionInfo.Name (its LibraryItems animation; mnuNPC<name>... its strings)
+	bool        cameo, found;   // a cameo type; any of the type found (else locked: "Notfound")
+	int         foundCount, count; // a collectible type's found (PickedUpSideMissionCollectibles), all of them
+	int         foundIn[LAIR_MAX_STAGES], foundInCount; // FoundInStages: the stages' episode numbers
+} LairItem;
+typedef struct {
+	LairStage stages[LAIR_MAX_STAGES]; // StageList's, in its order
+	int       stageCount;
+	LairItem  items[LAIR_MAX_ITEMS];   // StageList.CollectibleList's, then its CameoList's
+	int       itemCount;
+	struct { int scoreCost; const char* unlocks; } powerLevels[LAIR_MAX_POWER_LEVELS]; // PowerLevelList's
+	int       powerLevelCount;
+} LairInfo;
+// WorldMap.Init / Reset's (TurtleLair.Init then Reset: hidden, the Dojo's list at its top): as the map starts
+void lairReset(void);
+// TurtleLair.PreShow (with its data loaded, behind the fade's black; info's strings kept until lairClose; NULL with
+// lockDojo); lockDojo: LockDojo (the main menu's Achievements: the Dojo only, B leaving it). False if it couldn't load
+bool lairOpen(const LairInfo* info, bool lockDojo);
+// Whether a character of that internal name is there (CharacterManager.GetCharacterIndexByInternalName)
+bool frontendIsCharacter(const char* internalName);
+// CharacterInfo.MenuColor (RGBA) of the character of that internal or animation project name; false if none
+bool frontendCharMenuColor(const char* name, uint8_t rgba[4]);
+// NoMutagenAchievementInfo.UpdateNoMutagenAchievement's count: the heroes at the last power level (`count`), not a
+// DLC's
+int frontendHeroesMaxedOut(int count);
+// Show (its music; the Dojo), as the fade into it is done
+void lairShow(void);
+// Its tick with the buttons pressed; true once it's hidden (left with B)
+bool lairTick(float dt, u32 down);
+void lairDraw(void);
+void lairClose(void);
+// Its picture on the bottom screen (the port's own): the lair's room, grey (bottomPictureShow), the screen black
+void lairBottomPicture(void);
+
+// The How To Play's HUD (HowToPlay: HowToPlayBG under the game; HowToPlayFG over it with the progress, the sequence's
+// controls text and its action flashes, the notes by the panels, the hold to skip), with the game's fonts. Drawn with
+// the game's 480x270 screen's top left at (ox, oy) on the 3DS's. Loads the menus' data (htpHudFree frees it).
+struct HowToPlay;
+bool htpHudLoad(const GameFont* (*fontSource)(const char* name), bool story);
+void htpHudFree(void);
+// HowToPlay.Reset's (the texts hidden, the arrows and the hold to skip from the start)
+void htpHudReset(const struct HowToPlay* h);
+// HowToPlay.Tick's, after the sequences' (howToPlayHudTick): a sequence just started's texts, the menus' animations,
+// the arrows, the header's bob; the hold to skip with the buttons held (its Exit at the next tick: h->skipTriggered)
+void htpHudTick(struct HowToPlay* h, u32 held, float dt);
+// RenderUnderGame (its depth not written: the game's drawn over it)
+void htpHudDrawUnder(float ox, float oy);
+// Render's start: the menu over the game (then the game draws the panels, htpHudDrawNotes, its radical mode HUD and
+// htpHudDrawFlashes)
+void htpHudDraw(const struct HowToPlay* h, float ox, float oy);
+// The notes by a shown panel of a How To Play player (its HowToPlayerIndex: the sequence's first or second), its
+// character panel's zone on the game screen (GetCharacterPanelZone), once the notes' delay is over
+void htpHudDrawNotes(int playerIndex, float zx, float zy, float zw, float zh, float ox, float oy);
+void htpHudDrawFlashes(const struct HowToPlay* h, float ox, float oy);
+// Its picture on the bottom screen (the port's own): HowToPlayBG's background, grey (bottomPictureShow), the screen
+// black; brought in with the context's fade (bottomPictureFade(frontendBottomShown()) after each frame)
+void htpHudBottomPicture(void);
+
+// The bottom screen's picture's part shown at the context's fade (a fade to black's: 1 - its intensity; another
+// colour's: 1)
+float frontendBottomShown(void);
+
+
+===== SOURCE egr-stage/source/fx.c BYTE 0 =====
+#include <stdlib.h>
+#include <stdio.h>
+#include "fx.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "camblock.h"
+#include "enemy.h"
+#include "particles.h"
+#include "player.h"
+#include "survival.h"
+#include <strings.h>
+#include "settings.h"
+
+static int animIndex(const Animator* a, const char* name) { return name && name[0] ? animFind(a->set, name) : -1; }
+
+// FX.ShouldStop
+static bool shouldStop(const FX* fx)
+{
+	if (fx->anim.finished && fx->dieOnAnimationFinish)
+		return true;
+	return fx->timer >= fx->timeLimit && fx->data->dieOnTimeLimit;
+}
+
+// FX.Stop
+static void fxStop(FX* fx)
+{
+	fx->dead = true;
+	if (!fx->data->persistent)
+		fx->obj.active = false; // (HandleLinkedFXParticleCleanup: nothing links to an FX, SpawnLinkFX being unused)
+}
+
+void fxStopFX(FX* fx) { fxStop(fx); }
+
+static void fxReset(SceneObject* o, Scene* s)
+{
+	FX* fx = (FX*)o;
+	fx->flat = false;
+	// GameObject2d.Reset, with FX's Active setter: back to its first frame, playing.
+	o->active = o->startActive;
+	sceneInvalidate(s, o);
+	o->pos = o->initialPos;
+	if (o->active) {
+		animatorSetFrame(&fx->anim, 0);
+		fx->anim.paused = false;
+	}
+	// AnimatedGameObject.Reset
+	animatorReset(&fx->anim);
+	fx->alpha = 1; // (AnimColor back to white)
+	o->flipped = !fx->data->faceRightOnStart;
+	fx->link = NULL; // (GameObject2d.Reset)
+	fx->linkType = 0;
+	fx->linkAttachmentOffset = (Vec3){ 0, 0, 0 };
+	fx->dieOnAnimationFinish = fx->data->dieOnAnimationFinish;
+	// FX.Reset
+	int start = animIndex(&fx->anim, fx->data->startAnimation);
+	animatorSetAnim(&fx->anim, start >= 0 ? start : 0);
+	animatorSetFrame(&fx->anim, 0);
+	fx->anim.paused = false;
+	fx->timer = 0;
+	fx->dead = false;
+	fx->timeLimit = sceneRandomFloat(s, "FX.Reset", fx->data->timeLimitMin, fx->data->timeLimitMax);
+}
+
+// GameObject2d.UpdateScreenVisibility (on spawning, JustSpawned, and after every frame): whether its animation's
+// sounds are heard.
+static void fxVisibility(SceneObject* o, Scene* s) { sceneUpdateAnimVisibility(s, o, &((FX*)o)->anim); }
+
+static void fxTick(SceneObject* o, Scene* s, float dt)
+{
+	FX* fx = (FX*)o;
+	animatorTick(&fx->anim, dt); // (AnimationFinished does nothing for FX)
+	if (!fx->dead) {
+		fx->timer += dt;
+		if (shouldStop(fx))
+			fxStop(fx);
+	}
+}
+
+// GameObject2d.UpdateLink: a linked FX moves as much as its parent did (drawing only).
+static void fxPostTick(SceneObject* o, Scene* s, float dt)
+{
+	(void)s;
+	(void)dt;
+	FX* fx = (FX*)o;
+	if (!fx->link || !fx->link->active)
+		return;
+	Vec3 p = fxChildPosition(fx);
+	o->pos.x += p.x - fx->linkPrevious.x;
+	o->pos.y += p.y - fx->linkPrevious.y;
+	o->pos.z += p.z - fx->linkPrevious.z;
+	fx->linkPrevious = p;
+}
+
+// FX.LoseFocus: stopped, unless it lasts
+static void fxLoseFocus(SceneObject* o, Scene* s)
+{
+	(void)s;
+	FX* fx = (FX*)o;
+	if (!fx->data->persistent)
+		fxStop(fx);
+}
+
+static const ObjectVT fxVT = {
+	.loseFocus = fxLoseFocus,
+	.reset = fxReset,
+	.tick = fxTick,
+	.postTick = fxPostTick,
+	.updateVisibility = fxVisibility,
+};
+
+Vec3 sceneChildAttachmentPoint(const SceneObject* parent, int linkType)
+{
+	if (linkType == 1 && sceneHasBody(parent)) // (Character: VehiclePosition)
+		return (Vec3){ parent->pos.x, parent->pos.y, ((const Character*)parent)->floorHeight };
+	return parent->pos;
+}
+
+Vec3 fxChildPosition(const FX* fx)
+{
+	Vec3 p = sceneChildAttachmentPoint(fx->link, fx->linkType);
+	return (Vec3){ p.x + fx->linkAttachmentOffset.x, p.y + fx->linkAttachmentOffset.y, p.z + fx->linkAttachmentOffset.z };
+}
+
+void fxSetLink(FX* fx, SceneObject* parent)
+{
+	fx->link = parent;
+	if (parent)
+		fx->linkPrevious = fxChildPosition(fx); // ResetLinkPosition
+}
+
+bool fxInitOriginalCarrier(FX* fx, const LvlFX* data, const LvlObject* obj)
+{
+	if (!fx || !data || !obj) return false;
+	memset(fx, 0, sizeof(*fx));
+	fx->alpha = 1;
+	fx->obj.vt = &fxVT;
+	fx->obj.kind = OBJ_FX;
+	fx->obj.name = obj->name;
+	fx->obj.startActive = fx->obj.active = obj->startActive;
+	fx->obj.initialPos = fx->obj.pos = (Vec3){ obj->pos[0], obj->pos[1], obj->pos[2] };
+	fx->obj.pooled = (obj->flags & LVL_OBJ_POOLED) != 0;
+	fx->data = data;
+	return true;
+}
+
+void fxInit(FX* fx, const LvlFX* data, const LvlObject* obj, const AnimSet* set, Scene* s)
+{
+	if (!fxInitOriginalCarrier(fx, data, obj)) return;
+	fx->obj.initialized = true;
+	fx->obj.disposed = fx->obj.pooled;
+	animatorInit(&fx->anim, set);
+	fx->anim.audible = &fx->obj.animAudible;
+	if (!fx->obj.pooled) // (a pooled one joins the scene when it's spawned)
+		sceneAdd(s, &fx->obj);
+}
+
+FX* fxSpawn(Scene* s, const char* path, Vec3 pos)
+{
+	SceneObject* o = sceneSpawnByPath(s, path, pos);
+	return o && o->kind == OBJ_FX ? (FX*)o : NULL;
+}
+
+void fxPlay(FX* fx, const char* anim) { animatorPlay(&fx->anim, anim, false, 1); }
+
+void fxSetAnimation(FX* fx, const char* anim)
+{
+	int i = animIndex(&fx->anim, anim);
+	if (i >= 0)
+		animatorSetAnim(&fx->anim, i);
+}
+
+int scenePoolIndex(const Scene* s, const char* path)
+{
+	for (int i = 0; i < s->poolCount; i++)
+		if (s->pools[i].key && !strcmp(s->pools[i].key, path))
+			return i;
+	return -1;
+}
+
+SceneObject* sceneSpawnByPath(Scene* s, const char* path, Vec3 pos)
+{
+	return sceneSpawnPooled(s, scenePoolIndex(s, path), pos);
+}
+
+// GameInfo._randomizedFXSequences: the game's for the whole session (every stage, room and survival dimension's)
+static RandomizedFX gRandomizedFX[SCENE_MAX_RANDOMIZED_FX];
+static int          gRandomizedFXCount;
+
+const char* sceneSelectRandomizedFX(Scene* s, const LvlPathList* list)
+{
+	if (list->count <= 0)
+		return "";
+	// The list's sequence (by list).
+	RandomizedFX* seq = NULL;
+	for (int i = 0; i < gRandomizedFXCount && !seq; i++)
+		if (gRandomizedFX[i].list == list)
+			seq = &gRandomizedFX[i];
+	if (!seq) {
+		if (gRandomizedFXCount >= SCENE_MAX_RANDOMIZED_FX)
+			return list->paths[0];
+		seq = &gRandomizedFX[gRandomizedFXCount++];
+		seq->list = list;
+		seq->orderCount = 0;
+	}
+	// (LastPath is never set, so a pick is never redrawn: one pass of the loop.)
+	if (seq->orderCount == 0) {
+		for (int i = 0; i < list->count; i++)
+			seq->order[seq->orderCount++] = i;
+		// Helpers.Shuffle
+		for (int n = seq->orderCount - 1; n > 0; n--) {
+			int r = sceneRandomInt(s, "Helpers.Shuffle", 0, n);
+			int t = seq->order[r];
+			seq->order[r] = seq->order[n];
+			seq->order[n] = t;
+		}
+	}
+	return list->paths[seq->order[--seq->orderCount]];
+}
+
+void sceneSetObjectFlipped(SceneObject* o, bool flipped)
+{
+	if (o->kind == OBJ_PARTICLEFX)
+		particleFXSetFlipped((ParticleFX*)o, flipped);
+	else
+		o->flipped = flipped;
+}
+
+// AnimatedObject2d.TryGetAnchorPointByName (local): the current frame's anchor with that name.
+static bool anchorByName(const AnimSet* set, uint32_t frame, const char* name, float* x, float* y)
+{
+	const TanmFrame* f = &set->frames[frame];
+	for (int i = 0; i < f->anchorCount; i++) {
+		const TanmAnchor* a = &set->anchors[f->anchorFirst + i];
+		if (!strcmp(animString(set, a->name), name)) {
+			*x = a->x;
+			*y = a->y;
+			return true;
+		}
+	}
+	return false;
+}
+
+SceneObject* fxSpawnFromMessage(Scene* s, const char* message, Vec3 spawnPos, const Animator* animator, bool animatorFlipped,
+                                bool parentFlipped)
+{
+	bool link = !strncmp(message, "SpawnLinkFX:", 12);
+	if (strncmp(message, "SpawnFX:", 8) != 0 && !link)
+		return NULL;
+	// ParseSpawnFXMessage: SpawnFX:<name>[:<animation>[:<flip>[:<anchor>]]]
+	char parts[5][64] = { { 0 } };
+	int n = 0;
+	for (const char* p = message; n < 5; n++) {
+		const char* colon = strchr(p, ':');
+		size_t len = colon ? (size_t)(colon - p) : strlen(p);
+		if (len >= sizeof(parts[n]))
+			len = sizeof(parts[n]) - 1;
+		memcpy(parts[n], p, len);
+		parts[n][len] = 0;
+		if (!colon) {
+			n++;
+			break;
+		}
+		p = colon + 1;
+	}
+	char path[80];
+	snprintf(path, sizeof(path), "FX\\%s", parts[1]);
+	const char* anim = n >= 3 ? parts[2] : NULL;
+	const char* anchor = n >= 5 ? parts[4] : parts[1];
+	// FlipSettings (an unknown setting keeps Parent)
+	int flip = 0;
+	if (n >= 4) {
+		static const char* const kFlips[] = { "Parent", "InvertParent", "Flip", "NoFlip" };
+		for (int i = 0; i < 4; i++)
+			if (!strcmp(parts[3], kFlips[i]))
+				flip = i;
+	}
+	Vec3 v = { 0, 0, 0 };
+	float ax, ay;
+	if ((anchor[0] && anchorByName(animator->set, animatorFrame(animator), anchor, &ax, &ay)) ||
+	    anchorByName(animator->set, animatorFrame(animator), "FX", &ax, &ay))
+		v = (Vec3){ animatorFlipped ? -ax : ax, 0, -ay }; // To3D().InvertFacing(!flipped)
+	v.y += 0.1f;
+	SceneObject* o = sceneSpawnByPath(s, path, (Vec3){ spawnPos.x + v.x, spawnPos.y + v.y, spawnPos.z + v.z });
+	if (!o)
+		return NULL;
+	if (anim && anim[0] && o->kind == OBJ_FX)
+		fxSetAnimation((FX*)o, anim);
+	// (SpawnLinkFX would attach it to the spawner; no animation of the game's uses it.)
+	bool flipped = flip == 1 ? !parentFlipped : flip == 2 ? true : flip == 3 ? false : parentFlipped;
+	sceneSetObjectFlipped(o, flipped);
+	return o;
+}
+
+// AttackResultEx.SpawnHitFX: a spark where the boxes overlapped (a blocked spark, or hit particles).
+void attackResultSpawnHitFX(Scene* s, const AttackResult* r)
+{
+	if (!r->valid || rectIsEmpty(r->overlap))
+		return;
+	const SceneObject* victim = r->victim;
+	bool sideways = !(r->normal.x == 0 && r->normal.y == 0 && r->normal.z == 0) && fabsf(r->normal.x) > fabsf(r->normal.y);
+	switch (r->result) {
+	case RESULT_BLOCKED:
+		if (victim) {
+			Rect ov = r->overlap;
+			if (sideways && r->normal.x < 0)
+				ov.x = ov.x + ov.w - 1;
+			ov.w = 1;
+			ov.y = (int)victim->pos.y - ov.y - ov.h;
+			int rx = sceneRandomInt(s, "AttackResultEx.SpawnHitFX", ov.x, ov.x + ov.w);
+			int ry = sceneRandomInt(s, "AttackResultEx.SpawnHitFX", ov.y, ov.y + ov.h);
+			FX* fx = fxSpawn(s, gSettings.hitVFXPath, (Vec3){ (float)rx, victim->pos.y + 0.1f, (float)ry - 0.1f });
+			if (fx) {
+				extern bool enemyIsBlockingWithMutagen(const SceneObject* o);
+				fxPlay(fx, enemyIsBlockingWithMutagen(victim) ? "Superblocked" : "Hitblocked"); // (Super Shredder's: mutagen)
+				if (sideways)
+					fx->obj.flipped = r->normal.x > 0;
+			}
+		}
+		return;
+	case RESULT_POKE_TRIGGERED:
+	case RESULT_POKE_HURT:
+		return;
+	}
+	if (!victim)
+		return;
+	Rect ov = r->overlap;
+	ov.y = (int)victim->pos.y - ov.y - ov.h;
+	int rx = sceneRandomInt(s, "AttackResultEx.SpawnHitFX", ov.x, ov.x + ov.w);
+	int ry = sceneRandomInt(s, "AttackResultEx.SpawnHitFX", ov.y, ov.y + ov.h);
+	Vec3 pos = { (float)rx, victim->pos.y + 0.1f, (float)ry - 0.1f };
+	bool heavy = r->damage.valid && r->damage.attack && r->damage.attack->isHeavyHit;
+	extern bool playerIsMutationApplied(const struct Player* p);
+	if (r->damage.valid && victim->kind == OBJ_PLAYER && playerIsMutationApplied((const struct Player*)victim) &&
+	    (r->damage.damageType == DAMAGE_FREEZE || r->damage.damageType == DAMAGE_PARADOX_CRYSTAL_FREEZE)) {
+		FX* ice = fxSpawn(s, gSettings.hitstunFrozenVFXPath, (Vec3){ victim->pos.x, victim->pos.y + 0.1f, victim->pos.z });
+		if (ice) {
+			fxPlay(ice, r->damage.damageType == DAMAGE_PARADOX_CRYSTAL_FREEZE ? "HitstunFrozenCrystalEndVfx" : "HitstunFrozenEndVfx");
+			ice->obj.flipped = victim->flipped;
+		}
+	}
+	// Enemy.CanUseKOHitVFX: not FootMotorcycle.
+	bool koVFX = victim->kind != OBJ_ENEMY || enemyCanUseKO
