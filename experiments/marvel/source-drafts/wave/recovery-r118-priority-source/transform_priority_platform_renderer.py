@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+from pathlib import Path
+import sys,hashlib
+d,out=map(Path,sys.argv[1:3]);assert not out.exists();out.mkdir(parents=True)
+def once(s,a,b): assert s.count(a)==1,(a,s.count(a));return s.replace(a,b)
+hp=once((d/"marvel_product_native_platform_ctor.h").read_text(),"typedef struct {","typedef struct MarvelProductNativePlatformCtor {")
+hp=once(hp,'#include "marvel_product_platform_controllers.h"','#include "marvel_product_platform_controllers.h"\n#ifdef TMNX_MARVEL_PROLOGUE_PRIORITY_SOURCE\n#include "marvel_product_render_priority_source.h"\n#endif')
+hp=once(hp," MarvelProductSettingsDisplay settings;"," MarvelProductSettingsDisplay settings;\n#ifdef TMNX_MARVEL_PROLOGUE_PRIORITY_SOURCE\n MarvelProductPrioritySource priority_source;\n#endif")
+hr=once((d/"marvel_stage01_product_boot_renderer.h").read_text(),"    MarvelProductBootRendererPriority priorities[256];","#ifdef TMNX_MARVEL_PROLOGUE_PRIORITY_SOURCE\n    struct MarvelProductPrioritySource *priority_source;\n#endif\n    MarvelProductBootRendererPriority priorities[256];")
+cp=once((d/"marvel_product_native_platform_ctor.c").read_text(),"  /* Native physical scanout; actual SpriteBatch/effects/targets later. */","#ifdef TMNX_MARVEL_PROLOGUE_PRIORITY_SOURCE\n  if(!marvel_product_priority_source_ctor(&p->priority_source,p))return fail(p);\n#endif\n  /* Native physical scanout; actual SpriteBatch/effects/targets later. */")
+cp=once(cp," if(s==MARVEL_CTOR_RENDERER_CREATE)return id==p->renderer;"," if(s==MARVEL_CTOR_RENDERER_CREATE)return id==p->renderer\n#ifdef TMNX_MARVEL_PROLOGUE_PRIORITY_SOURCE\n &&marvel_product_priority_source_owns_ctor(&p->priority_source,p)\n#endif\n ;")
+cr=once((d/"marvel_stage01_product_boot_renderer.c").read_text(),'#include "marvel_stage01_product_boot_renderer.h"','#include "marvel_stage01_product_boot_renderer.h"\n#ifdef TMNX_MARVEL_PROLOGUE_PRIORITY_SOURCE\n#include "marvel_product_render_priority_source.h"\n#endif')
+cr=once(cr,"static bool priority_read(MarvelProductBootRenderer*r){","static bool priority_read(MarvelProductBootRenderer*r){\n#ifdef TMNX_MARVEL_PROLOGUE_PRIORITY_SOURCE\n    if(!r->priority_source||!marvel_product_priority_source_load_current(r->priority_source))return false;\n#endif")
+cr=once(cr,"    r->priority_count=(size_t)count;r->priorities_source=raw;return true;","    r->priority_count=(size_t)count;r->priorities_source=raw;\n#ifdef TMNX_MARVEL_PROLOGUE_PRIORITY_SOURCE\n    if(!r->priority_source||!marvel_product_priority_source_init(r->priority_source,raw))return false;\n#endif\n    return true;")
+cr=once(cr,"       r->render_target_usage!=1||!r->ops->owns_sampler_and_alpha_test(r->ops->ctx,r->sampler_alpha))return false;","       r->render_target_usage!=1||!r->ops->owns_sampler_and_alpha_test(r->ops->ctx,r->sampler_alpha))return false;\n#ifdef TMNX_MARVEL_PROLOGUE_PRIORITY_SOURCE\n    if(!marvel_product_priority_source_ready(r->priority_source))return false;\n#endif")
+for n,s,e in [('marvel_product_native_platform_ctor.h',hp,'03c92368c8eebbcadb162d60378353d9eda413ac6ef43a7259b4e043be436783'),('marvel_product_native_platform_ctor.c',cp,'85e42bc44e256054d83a852f211c5071d27a040c95cd91d16d457976a1002a0a'),('marvel_stage01_product_boot_renderer.h',hr,'f887ce47d1909db458e52a73ab0007df54794988040d50d5d744fd71510b114a'),('marvel_stage01_product_boot_renderer.c',cr,'99140ca5dade4ea3a04969dc68c0eb6cdc93055ebf7eb4a68ab74af5c589a52a')]:
+ b=s.encode();assert hashlib.sha256(b).hexdigest()==e,(n,hashlib.sha256(b).hexdigest());(out/n).write_bytes(b)
