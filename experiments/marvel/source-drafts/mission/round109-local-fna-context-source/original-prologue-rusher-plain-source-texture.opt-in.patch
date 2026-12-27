@@ -1,0 +1,122 @@
+--- a/experiments/marvel/marvel_prologue_diagnostic_enemy_root.c
++++ b/experiments/marvel/marvel_prologue_diagnostic_enemy_root.c
+@@ -2,6 +2,9 @@
+ #include "marvel_product_attack_load_owner.h"
+ #include "marvel_product_source_singletons.h"
+ #include "marvel_prologue_rusher_content_source.h"
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++#include "marvel_prologue_rusher_plain_texture.h"
++#endif
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ /* Real R57 same original process, same current ContentManager Monitor,
+  * Scene2d source lifetime, and typed reader. No owner claim from row count. */
+@@ -284,7 +287,7 @@
+  o->actor_reader&&d->actor_reader==o->actor_reader&&d->actor_reader_id==o->actor_reader->identity&&
+  marvel_original_binary_readers_owns_registered(o->scene_root->binary_readers,d->actor_reader)&&
+  ((p>=MDRR_BEGIN&&p<=MDRR_START_ACTIVE&&r->phase==RDR_GAMEOBJECT_READ)||(p==MDRR_COLOR&&r->phase==RDR_ANIMATION_COLOR)||
+- (p>=MDRR_ANIMATION_PATH&&p<=MDRR_LOAD_TEXTURES_UNAVAILABLE&&r->phase==RDR_ANIMATION_SET));
++ (p>=MDRR_ANIMATION_PATH&&p<=MDRR_SET_ANIM_DATA_UNAVAILABLE&&r->phase==RDR_ANIMATION_SET));
+ }
+ static bool retain_read(void*u,const MarvelDiagnosticRusher*r,MarvelDiagnosticRusherRead*d,MarvelDiagnosticRusherReadPart k,const void*x,size_t n,uint64_t*id){
+  MarvelPrologueDiagnosticEnemyRoot*o=u;
+@@ -360,6 +363,15 @@
+  o->content_owner=c;o->read_ops.load_reloadable=load_content;o->read_ops.owns_reloadable=owns_content;
+  return true;
+ }
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++static bool load_plain(void*u,const MarvelDiagnosticRusher*r,MarvelDiagnosticRusherRead*d){
++ MarvelPrologueDiagnosticEnemyRoot*o=u;return o&&o->plain_owner&&marvel_prologue_rusher_plain_texture_load(o->plain_owner,r,d);
++}
++bool marvel_prologue_diagnostic_enemy_root_bind_plain(MarvelPrologueDiagnosticEnemyRoot*o,MarvelRusherPlainTextureOwner*p){
++ if(!root(o)||!o->content_owner||o->plain_owner||o->native||o->read_ops.load_plain_textures||!p||!p->prepared||p->failed||p->content!=o->content_owner)return false;
++ o->plain_owner=p;o->read_ops.load_plain_textures=load_plain;return true;
++}
++#endif
+ bool marvel_prologue_diagnostic_enemy_root_bind_messages(MarvelPrologueDiagnosticEnemyRoot*o,MarvelOriginalProductMessageSystem*m){
+  if(!root(o)||o->messages||o->scene_root->reader.entered||!m||!m->prepared||m->failed||
+  m->globals!=o->scene_root->globals||m->generation!=o->scene_root->process->generation)return false;
+--- a/experiments/marvel/marvel_prologue_diagnostic_enemy_root.h
++++ b/experiments/marvel/marvel_prologue_diagnostic_enemy_root.h
+@@ -8,6 +8,7 @@
+  * Bind only actual existing process scene reader after row9 enable,
+  * before actual reader.emit; no read issued by this registration. */
+ struct MarvelPrologueRusherContent;
++struct MarvelRusherPlainTextureOwner;
+ typedef struct MarvelPrologueDiagnosticEnemyRoot {
+  MarvelPrologueProcessSceneRoot*scene_root;
+  const MarvelProductSettingsCtor*settings;
+@@ -16,6 +17,9 @@
+  MarvelDiagnosticEnemyCtorOps enemy_ops;
+  MarvelDiagnosticRusherReadOps read_ops;
+  struct MarvelPrologueRusherContent*content_owner;
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++ struct MarvelRusherPlainTextureOwner*plain_owner;
++#endif
+  const MarvelOriginalBinaryReader *actor_reader,*priority_reader;
+  const void *read_parts[MDRR_PRIORITY_ID+1];
+  size_t read_sizes[MDRR_PRIORITY_ID+1];
+@@ -35,6 +39,9 @@
+ bool marvel_prologue_diagnostic_enemy_root_bind(MarvelPrologueDiagnosticEnemyRoot*,MarvelPrologueProcessSceneRoot*,const MarvelProductSettingsCtor*);
+ /* Bind same actual process MessageSystem before source reader emit. No
+  * new singleton or Unlink call in registration. */
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++bool marvel_prologue_diagnostic_enemy_root_bind_plain(MarvelPrologueDiagnosticEnemyRoot*,struct MarvelRusherPlainTextureOwner*);
++#endif
+ bool marvel_prologue_diagnostic_enemy_root_bind_content(MarvelPrologueDiagnosticEnemyRoot*,struct MarvelPrologueRusherContent*);
+ bool marvel_prologue_diagnostic_enemy_root_bind_messages(MarvelPrologueDiagnosticEnemyRoot*,MarvelOriginalProductMessageSystem*);
+ #endif
+--- a/experiments/marvel/marvel_prologue_diagnostic_rusher_read.c
++++ b/experiments/marvel/marvel_prologue_diagnostic_rusher_read.c
+@@ -194,6 +194,11 @@
+     source Texture2D cache and real physical source view still absent.
+     Do not assign AnimationData, restore audio, or execute any later
+     authored Read until original LoadAnimationData actually returns. */
+- (void)current(r,MDRR_LOAD_TEXTURES_UNAVAILABLE);return stop(r);
++ if(!d->ops->load_plain_textures){(void)current(r,MDRR_LOAD_TEXTURES_UNAVAILABLE);return stop(r);}
++ if(!current(r,MDRR_LOAD_TEXTURES)||!d->ops->load_plain_textures(d->ops->ctx,r,d))return stop(r);
++ d->texture_loaded=true;
++ /* Actual native retained AnimSet/Animator.SetAnimationData still a
++    distinct source provider. No frame dispatch, audio restore, Init. */
++ (void)current(r,MDRR_SET_ANIM_DATA_UNAVAILABLE);return stop(r);
+ }
+ #endif
+--- a/experiments/marvel/marvel_prologue_diagnostic_rusher_read.h
++++ b/experiments/marvel/marvel_prologue_diagnostic_rusher_read.h
+@@ -11,7 +11,7 @@
+ typedef struct MarvelDiagnosticRusherRead MarvelDiagnosticRusherRead;
+ typedef enum MarvelDiagnosticRusherReadPhase {
+  MDRR_BEGIN=1,MDRR_PROPERTIES,MDRR_CHILDREN,MDRR_ID,MDRR_NAME,MDRR_POSITION,MDRR_PRIORITY_READER,MDRR_PRIORITY_CTOR,MDRR_PRIORITY_VALUE,MDRR_START_ACTIVE,
+- MDRR_COLOR,MDRR_ANIMATION_PATH,MDRR_LOAD_RELOADABLE,MDRR_LOAD_SERIALIZING,MDRR_LOAD_TEXTURES_UNAVAILABLE
++ MDRR_COLOR,MDRR_ANIMATION_PATH,MDRR_LOAD_RELOADABLE,MDRR_LOAD_SERIALIZING,MDRR_LOAD_TEXTURES_UNAVAILABLE,MDRR_LOAD_TEXTURES,MDRR_SET_ANIM_DATA_UNAVAILABLE
+ } MarvelDiagnosticRusherReadPhase;
+ typedef enum MarvelDiagnosticRusherReadPart {
+  MDRR_SPLIT_SEPARATOR=1,MDRR_SPLIT_ARRAY,MDRR_PROPERTIES_SET,MDRR_PRIORITY_ID
+@@ -54,6 +54,7 @@
+     callback is a true source dependency, not asset absent/default. */
+  bool(*load_reloadable)(void*,const MarvelDiagnosticRusher*,MarvelDiagnosticRusherRead*,MarvelCookedBytes,bool global,bool force,MarvelDiagnosticRusherAnimatorData*);
+  bool(*owns_reloadable)(void*,const MarvelDiagnosticRusher*,const MarvelDiagnosticRusherRead*,const MarvelDiagnosticRusherAnimatorData*);
++ bool(*load_plain_textures)(void*,const MarvelDiagnosticRusher*,MarvelDiagnosticRusherRead*);
+ } MarvelDiagnosticRusherReadOps;
+ struct MarvelDiagnosticRusherRead {
+  const MarvelDiagnosticRusherReadOps*ops;
+@@ -75,7 +76,7 @@
+  MarvelCookedBytes animation_path;
+  MarvelProductContextSnapshot load_context,serializing_context;
+  MarvelDiagnosticRusherAnimatorData typed_animation;
+- bool initial_audio_enabled,base_done,color_done,load_requested,typed_loaded,failed;
++ bool initial_audio_enabled,base_done,color_done,load_requested,typed_loaded,texture_loaded,failed;
+ };
+ bool marvel_prologue_diagnostic_rusher_read_base(MarvelDiagnosticRusher*);
+ bool marvel_prologue_diagnostic_rusher_read_color(MarvelDiagnosticRusher*,const MarvelCookedRoleField*);
+--- a/experiments/marvel/marvel_prologue_rusher_content_source.h
++++ b/experiments/marvel/marvel_prologue_rusher_content_source.h
+@@ -34,7 +34,8 @@
+  MarvelCookedAnimatorPaletteSource palette;
+  MarvelRusherSourceClip clips[8];
+  MarvelRusherSourceFrame frames[65];
+- MarvelCookedBytes filename;
++ MarvelCookedBytes filename,path;
++ const void*textures[1];unsigned texture_count;
+  unsigned clip_ctor,clip_count,frame_ctor,frame_count,messages;
+  bool shader_palette_enabled,read;
+ } MarvelRusherSourceAnimator;

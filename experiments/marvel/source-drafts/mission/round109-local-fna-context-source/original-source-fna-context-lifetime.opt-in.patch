@@ -1,0 +1,494 @@
+--- a/experiments/marvel/marvel_source_fna_cache.c
++++ b/experiments/marvel/marvel_source_fna_cache.c
+@@ -1,17 +1,22 @@
+ #include "marvel_source_fna_cache.h"
+ #include <stdlib.h>
+ #include <string.h>
+-static bool live(const MarvelSourceFnaCache*c){return c&&c->initialized&&!c->failed&&c->manager&&c->generation&&c->dictionary_identity&&c->disposable_identity&&c->dictionary_identity!=c->disposable_identity&&c->loaded_count==c->disposable_count;}
++static bool live(const MarvelSourceFnaCache*c){return c&&c->initialized&&!c->failed&&!c->disposed&&c->manager&&c->generation&&c->dictionary_identity&&c->disposable_identity&&c->dictionary_identity!=c->disposable_identity&&c->loaded_count==c->disposable_count;}
+ static bool normalize(const char*k,char out[192]){
+  if(!k||!*k||strlen(k)>=192)return false;
+  for(size_t i=0;;i++){unsigned ch=(unsigned char)k[i];if(!ch){out[i]=0;return true;}if(ch<32||ch>=127)return false;out[i]=(char)(ch=='\\'?'/':ch);}
+ }
+ static unsigned fold(unsigned x){return x>='A'&&x<='Z'?x+32:x;}
+ static bool equal(const char*a,const char*b){while(*a&&*b&&fold((unsigned char)*a)==fold((unsigned char)*b)){a++;b++;}return !*a&&!*b;}
++bool marvel_source_fna_construct_ids(MarvelSourceFnaCache*c,uint64_t manager,uint64_t generation,uint64_t dict,uint64_t list){
++ if(!c||c->initialized||c->failed||c->disposed||c->loaded||c->disposable||!manager||!generation||!dict||!list||dict==list||dict==manager||list==manager)return false;
++ *c=(MarvelSourceFnaCache){.manager=manager,.generation=generation,.dictionary_identity=dict,.disposable_identity=list,.initialized=true};return true;
++}
+ bool marvel_source_fna_construct(MarvelSourceFnaCache*c,uint64_t manager,uint64_t generation,uint64_t*serial){
+- if(!c||c->initialized||c->loaded||c->disposable||!manager||!generation||!serial||*serial>UINT64_MAX-2)return false;
+- *c=(MarvelSourceFnaCache){.manager=manager,.generation=generation,.initialized=true};
+- c->dictionary_identity=++*serial;c->disposable_identity=++*serial;return true;
++ if(!serial||*serial>UINT64_MAX-2)return false;
++ uint64_t dict=*serial+1,list=*serial+2;
++ if(!marvel_source_fna_construct_ids(c,manager,generation,dict,list))return false;
++ *serial=list;return true;
+ }
+ bool marvel_source_fna_lookup(const MarvelSourceFnaCache*c,const char*k,const MarvelFnaObjectEntry**out){
+  char key[192];if(!live(c)||!out||*out||!normalize(k,key))return false;
+--- a/experiments/marvel/marvel_source_fna_cache.h
++++ b/experiments/marvel/marvel_source_fna_cache.h
+@@ -13,8 +13,9 @@
+  MarvelFnaObjectEntry*loaded;MarvelFnaDisposable*disposable;
+  size_t loaded_count,loaded_capacity,disposable_count,disposable_capacity;
+  uint64_t manager,generation,dictionary_identity,disposable_identity;
+- bool initialized,failed;
++ bool initialized,failed,disposed;
+ } MarvelSourceFnaCache;
++bool marvel_source_fna_construct_ids(MarvelSourceFnaCache*,uint64_t,uint64_t,uint64_t,uint64_t);
+ bool marvel_source_fna_construct(MarvelSourceFnaCache*,uint64_t,uint64_t,uint64_t*);
+ bool marvel_source_fna_lookup(const MarvelSourceFnaCache*,const char*,const MarvelFnaObjectEntry**);
+ bool marvel_source_fna_publish(MarvelSourceFnaCache*,const char*,const void*,uint64_t,MarvelFnaObjectKind);
+--- a/experiments/marvel/marvel_product_process_ctor.c
++++ b/experiments/marvel/marvel_product_process_ctor.c
+@@ -50,13 +50,40 @@
+   marvel_product_context_state_read(&p->source_context_state,&source)&&!source.context&&!source.worker&&!source.handed_off&&
+   source.loading_state==m->loading_state&&source.loading_state==(p->source_context_state.context_initialized?0u:5u);
+ }
++#if defined(TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT) && defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE)
++static bool fna_identity(void*u,uint64_t*out){
++ MarvelProductProcessCtor*p=u;
++ if(!p||!out||*out||!marvel_product_global_services_identity_begin(p->globals))return false;
++ bool ok=*p->serial<UINT64_MAX;if(ok)*out=++*p->serial;
++ return marvel_product_global_services_identity_end(p->globals)&&ok;
++}
++static bool game_content_ctor(MarvelProductProcessCtor*p){
++ uint64_t manager=0;
++ /* FNA #1581 Services container at IL63 before ordinary Game.Content
++    at IL74, independent of Game.exe Paris private _content at IL59. */
++ return p&&p->paris&&marvel_source_game_services_ctor(&p->game_services,p,p->paris,p,fna_identity)&&
++  marvel_source_fna_managers_cctor(&p->fna_managers,p,p->generation,p,fna_identity)&&fna_identity(p,&manager)&&
++  marvel_source_fna_manager_ctor(&p->game_content_owner,&p->fna_managers,&p->fna_game_content,NULL,&p->game_services,manager,"");
++}
++static bool global_content_ctor(MarvelProductProcessCtor*p){
++ uint64_t manager=0;
++ /* Actual Game.Services getter #1569 -> new ParisContentManager at
++    Game.exe #36 IL59, before new ContextManager at IL65. */
++ return p&&p->paris&&marvel_source_fna_manager_owns(&p->fna_managers,&p->game_content_owner,p->game_content_owner.identity)&&
++  fna_identity(p,&manager)&&marvel_source_fna_manager_ctor(&p->global_content_owner,&p->fna_managers,&p->fna_global,&p->typed_global,&p->game_services,manager,"Content");
++}
++#endif
+ bool marvel_product_process_ctor_visit(void*u,MarvelProductCtorStep s,MarvelCookedBytes b,uint64_t*out){
+  MarvelProductProcessCtor*p=u;
+  if(!live(p)||!p->globals->prepared||p->globals->generation!=p->generation||p->globals->serial!=p->serial||p->globals->content!=p->content||
+  !out||*out||b.data||b.size||*p->serial==UINT64_MAX||!marvel_product_global_services_ctor_current(p->globals,s))return false;
+  if(s==MARVEL_CTOR_PARIS_ENGINE){
+   if(p->paris||p->boot->prepared||!nxIsDriveMounted('D')||!tmnxOriginalPreRendererInputStart())return fail(p);
+-  p->thread=SDL_ThreadID();if(!same_thread(p))return fail(p);*out=p->paris=++*p->serial;return true;
++  p->thread=SDL_ThreadID();if(!same_thread(p))return fail(p);*out=p->paris=++*p->serial;
++#if defined(TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT) && defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE)
++  if(!game_content_ctor(p))return fail(p);
++#endif
++  return true;
+  }
+  if(!same_thread(p)||!p->paris||!tmnxOriginalPreRendererInputReady())return fail(p);
+  if(s==MARVEL_CTOR_PROJECT_CULTURE_EXIT){
+@@ -86,6 +113,9 @@
+      mounted process startup. Logical Content paths map to the actual
+      port's physical D:/Marvel owner, not an original desktop cwd. */
+   p->source_working_directory="D:/";
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++  if(!global_content_ctor(p))return fail(p);
++#endif
+ #endif
+   p->message_lock=SDL_CreateMutex();p->asset_registry_lock=SDL_CreateMutex();
+   if(!p->message_lock||!p->asset_registry_lock||p->message_lock==p->asset_registry_lock)return fail(p);
+@@ -107,6 +137,10 @@
+   /* Original FadeFX constructor sets Black, remaining CLR default. */
+   gContextFade=(ContextFade){.color={0,0,0,255}};
+   *out=p->context=++*p->serial;
++#if defined(TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT) && defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE)
++  /* #19988 _game.Services field capture, same actual GameServices. */
++  p->context_services=&p->game_services;
++#endif
+   if(!marvel_product_context_state_prepare(&p->source_context_state,p->boot,p->globals,p->context,p->generation,p->source->ctx,p->source->owns_actual_use_global_write))return fail(p);
+   p->boot->source_context_state=&p->source_context_state;return context_idle(p);
+  }
+@@ -139,14 +173,29 @@
+ /* Actual global manager activation supplies the authentic #9766 owner.
+     No late initialization or claim of a complete later typed dictionary. */
+ bool marvel_product_process_bind_global_typed_cache(MarvelProductProcessCtor*p,MarvelProductFrontendDiscProvider*d){
+- if(!same_thread(p)||!d||p->typed_disc||p->typed_global.initialized||!d->prepared||!d->global_active||
++ if(!same_thread(p)||!d||p->typed_disc||
++#ifndef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++    p->typed_global.initialized||
++#endif
++    !d->prepared||!d->global_active||
+     d->process!=p||d->boot!=p->boot||d->globals!=p->globals||d->generation!=p->generation||!d->global_manager||
+     d->contexts_used||!p->source->read_actual_engine_object||!p->source->complete_actual_engine_create_or_load||!p->source->owns_actual_early_asset_route||
+     !p->source->read_actual_game_object||!p->source->complete_actual_game_create_or_load||
+     !p->source->owns_actual_priority_list_visit||!p->source->owns_actual_renderer_pixel_visit||!p->source->read_actual_menu_object||!p->source->complete_actual_menu_create_or_load||
+     !marvel_product_global_services_ctor_current(p->globals,MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT))return false;
++ #ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++ /* Actual early constructor already reached. Bind same manager only,
++    no duplicate dictionary, root, weak reference or late adoption. */
++ size_t managers=0;
++ if(p->context_services!=&p->game_services||p->global_content_owner.identity!=d->global_manager||
++   p->global_content_owner.cache!=&p->fna_global||p->global_content_owner.typed!=&p->typed_global||
++   !marvel_source_fna_manager_owns(&p->fna_managers,&p->game_content_owner,p->game_content_owner.identity)||
++   !marvel_source_fna_manager_owns(&p->fna_managers,&p->global_content_owner,d->global_manager)||
++   !marvel_source_fna_manager_count(&p->fna_managers,&managers)||managers!=2)return false;
++#else
+  if(!marvel_source_object_cache_construct(&p->typed_global,d->global_manager,p->generation)||
+     !marvel_source_fna_construct(&p->fna_global,d->global_manager,p->generation,p->serial))return false;
++#endif
+  p->typed_disc=d;return true;
+ }
+ /* Source #18384 CreateOrLoad uses actual ContextManager property
+--- a/experiments/marvel/marvel_product_process_ctor.h
++++ b/experiments/marvel/marvel_product_process_ctor.h
+@@ -8,6 +8,9 @@
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ #include "marvel_source_object_cache.h"
+ #include "marvel_source_fna_cache.h"
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++#include "marvel_source_fna_managers.h"
++#endif
+ #include "marvel_original_effect_parameters.h"
+ #include "marvel_source_graphics_resources.h"
+ #include "marvel_original_manifest_files.h"
+@@ -168,6 +171,13 @@
+  const struct MarvelProductBootRenderer*source_pixel_renderer;
+  struct MarvelProductButtonTextureSource*source_button_owner;
+  MarvelSourceFnaCache fna_global;
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++ MarvelSourceGameServices game_services;
++ const MarvelSourceGameServices*context_services;
++ MarvelSourceFnaManagerRegistry fna_managers;
++ MarvelSourceFnaCache fna_game_content;
++ MarvelSourceFnaManager game_content_owner,global_content_owner;
++#endif
+  MarvelSourceObjectCacheItem *early_menu_item;
+  MarvelCookedBytes early_menu_source;
+  uint64_t early_menu_content;
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.c
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.c
+@@ -75,7 +75,15 @@
+  if(!p||!epoch(p,p->generation)||p->global_active||p->global_manager||!p->globals->prepared||
+     !marvel_product_global_services_ctor_current(p->globals,MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT)||
+     !p->process->context||!p->process->asset_registry_lock||p->process->thread!=SDL_ThreadID()||
+-    p->process->content->count||p->process->content->source_bytes||!source_id(p,&p->global_manager))return false;
++    p->process->content->count||p->process->content->source_bytes)return false;
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++ /* Original Paris #36 global manager already constructed before
++    ContextManager ctor. Bind its same source identity here. */
++ if(!marvel_source_fna_manager_owns(&p->process->fna_managers,&p->process->global_content_owner,p->process->global_content_owner.identity))return false;
++ p->global_manager=p->process->global_content_owner.identity;
++#else
++ if(!source_id(p,&p->global_manager))return false;
++#endif
+  p->global_active=true;return global_active(p);
+ }
+ static bool loader(const MarvelProductFrontendDiscProvider*p){
+@@ -93,7 +101,12 @@
+  return p&&r&&r->allocated&&r->attached&&!r->retired&&c&&
+    marvel_product_context_state_read(&p->process->source_context_state,&s)&&s.context==r->source.context&&s.ticket==r->ticket&&
+    s.actual_source_object==c->actual_source_object&&s.kind==c->kind&&c==p->boot->registry.current&&
+-   c->registered&&!c->retired&&c->id==r->source.context&&c->worker==r->worker&&c->ticket==r->ticket;
++   c->registered&&!c->retired&&c->id==r->source.context&&c->worker==r->worker&&c->ticket==r->ticket
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++   &&c->content_shell&&c->content_assigned&&c->source_content_manager==&r->fna_owner&&c->source_content_manager_identity==r->source.manager&&
++   marvel_source_fna_manager_owns(&p->process->fna_managers,&r->fna_owner,r->source.manager)
++#endif
++   ;
+ }
+ bool marvel_product_frontend_disc_create_context(void*u,const MarvelBootContextRequest*q){
+ #ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+@@ -104,6 +117,32 @@
+  if(!global_active(p)||!q||!q->ticket||!loader(p)||
+     !marvel_stage01_native_boot_load_on_worker(&p->boot->worker,p->boot->worker.worker,q)||
+     p->contexts_used>=sizeof p->contexts/sizeof p->contexts[0])return false;
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++ /* Real worker #20079 already retired old source. Allocate actual
++    source ContextInfo shell before #20060 local ParisContentManager.
++    Do not hold asset_registry over shared durable identity allocation
++    or source static FNA manager-list lock construction. */
++ if(!marvel_product_frontend_disc_lock(p))return false;
++ bool vacant=true;for(size_t i=0;i<p->contexts_used;++i)if(p->contexts[i].allocated&&!p->contexts[i].retired)vacant=false;
++ MarvelProductFrontendDiscContext*r=p->contexts+p->contexts_used;
++ vacant=vacant&&!r->allocated&&!r->source.manager&&!r->fna_owner.constructed&&!r->typed_cache.initialized;
++ if(!marvel_product_frontend_disc_unlock(p)||!vacant)return false;
++ MarvelStage01NativeBootContextInfo*shell=NULL;uint64_t manager=0;
++ MarvelProductProcessCtor*process=p->process;
++ if(process->context_services!=&process->game_services||!marvel_source_fna_manager_owns(&process->fna_managers,&process->global_content_owner,p->global_manager)||
++    !marvel_stage01_native_boot_registry_begin_content(&p->boot->registry,q,p->boot->worker.worker,&shell)||
++    !source_id(p,&manager)||!marvel_source_fna_manager_ctor(&r->fna_owner,&process->fna_managers,&r->fna_cache,&r->typed_cache,
++       process->context_services,manager,"Content"))return false;
++ if(!marvel_product_frontend_disc_lock(p))return false;
++ bool ok=false;
++ if(r==p->contexts+p->contexts_used&&!r->allocated&&!r->source.manager&&
++    marvel_stage01_native_boot_registry_finish_content(&p->boot->registry,q,shell,&r->fna_owner,manager)){
++  r->source.manager=manager;r->source.context=shell->id;r->record=shell;
++  r->capacity=p->master.count;r->files=calloc(r->capacity,sizeof*r->files);
++  if(r->files){r->worker=shell->worker;r->ticket=shell->ticket;r->allocated=true;++p->contexts_used;ok=true;}
++ }
++ return marvel_product_frontend_disc_unlock(p)&&ok;
++#else
+  /* Allocate original ContentManager identity under the actual short global
+   * identity lock BEFORE acquiring asset registry lock. Character preload
+   * holds the shared dictionary/identity lock while resolving source art;
+@@ -125,6 +164,7 @@
+ #endif
+  r->worker=p->boot->worker.worker;r->ticket=q->ticket;r->allocated=true;p->contexts_used++;ok=true;
+ done:return marvel_product_frontend_disc_unlock(p)&&ok;
++#endif
+ }
+ static MarvelProductFrontendDiscContext*attach(MarvelProductFrontendDiscProvider*p){
+  MarvelProductContextSnapshot s={0};
+@@ -135,13 +175,31 @@
+   MarvelProductFrontendDiscContext*r=p->contexts+i;
+   if(!r->allocated||r->retired||r->ticket!=c->ticket||r->worker!=c->worker)continue;
+   if(!r->attached){
+-   if(r->source.context||!marvel_stage01_native_boot_registry_owns_registered(&p->boot->registry,c->kind,c->id,c->ticket))return NULL;
++   if(
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++     r->source.context!=c->id||r->record!=c||c->source_content_manager!=&r->fna_owner||c->source_content_manager_identity!=r->source.manager||
++#else
++     r->source.context||
++#endif
++     !marvel_stage01_native_boot_registry_owns_registered(&p->boot->registry,c->kind,c->id,c->ticket))return NULL;
+    r->record=c;r->source.context=c->id;r->attached=true;
+   }
+   return record_live(p,r)?r:NULL;
+  }
+  return NULL;
+ }
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++bool marvel_product_frontend_disc_local_fna_cache(MarvelProductFrontendDiscProvider*p,MarvelProductContentContext c,MarvelSourceFnaCache**out){
++ if(!global_active(p)||!out||*out||c.global||!c.context||!c.manager||!p->source->owns_actual_local_fna_history)return false;
++ MarvelProductContentContext actual={0};
++ if(!marvel_product_frontend_disc_read_context(p,&actual)||!same(actual,c)||!marvel_product_frontend_disc_lock(p))return false;
++ MarvelProductFrontendDiscContext*r=context(p,&c);
++ bool ok=r&&record_live(p,r)&&r->fna_owner.cache==&r->fna_cache&&r->fna_owner.typed==&r->typed_cache&&
++   p->source->owns_actual_local_fna_history(p->source->ctx,r,&r->fna_owner);
++ if(ok)*out=&r->fna_cache;
++ return marvel_product_frontend_disc_unlock(p)&&ok;
++}
++#endif
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ bool marvel_product_frontend_disc_typed_cache(MarvelProductFrontendDiscProvider*p,MarvelProductContentContext c,MarvelSourceObjectCache**out){
+  if(!global_active(p)||!out||*out||!c.manager)return false;
+@@ -183,7 +241,23 @@
+   * later LoadContent selection rather than this source getter. */
+  MarvelProductContextSnapshot s={0};
+  if(!marvel_product_context_state_read(&p->process->source_context_state,&s))goto done;
+- if(!s.context){*out=global_context(p);ok=true;goto done;}
++ if(!s.context){
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++  const MarvelStage01NativeBootContextInfo*shell=p->boot->registry.current;
++  if(worker&&shell&&shell->content_shell&&!shell->registered&&!shell->actual_source_object){
++   /* #20022 current ContextInfo.Content or exact global fallback
++      when original Content field remains null. */
++   if(shell->content_assigned){
++    for(size_t i=0;i<p->contexts_used;++i){MarvelProductFrontendDiscContext*r=p->contexts+i;
++     if(r->allocated&&!r->retired&&!r->attached&&r->record==shell&&r->worker==shell->worker&&r->ticket==shell->ticket&&
++        r->source.context==shell->id&&shell->source_content_manager==&r->fna_owner&&shell->source_content_manager_identity==r->source.manager){
++       *out=r->source;ok=true;goto done;
++     }}
++    goto done;
++   }
++  }
++#endif
++  *out=global_context(p);ok=true;goto done;}
+  MarvelProductFrontendDiscContext*r=attach(p);
+  if(!r||r->source.context!=s.context||(!worker&&!global_worker&&(!main||s.worker_alive||s.loading_state==0||!r->record->loaded)))goto done;
+  *out=r->source;ok=true;
+@@ -891,10 +965,17 @@
+    /* No source Unload substitution for actual retained typed objects.
+       This future scope has no native typed retirement implementation. */
+    !r->typed_cache.loaded.count&&!r->typed_cache.stack.count&&
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++   p->source->owns_actual_local_fna_history&&p->source->owns_actual_local_fna_history(p->source->ctx,r,&r->fna_owner)&&
++   !r->fna_cache.loaded_count&&!r->fna_cache.disposable_count&&
++#endif
+ #endif
+    (p->video_source.consumer.context!=id||p->video_source.consumer_retired)&&
+    (!current_main||(!p->main_menu.control&&!p->main_menu.notification_item&&!p->main_menu.notification_main&&!p->main_menu.pending[0]&&!p->main_menu.raw_pending[0]))&&
+    completed(p,frame)&&retired(p,&r->source,NULL)&&marvel_product_frontend_retire_context(p->frontend,&r->source,frame);
++ #ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++ if(ok)ok=marvel_source_fna_manager_retire_empty(&p->process->fna_managers,&r->fna_owner);
++#endif
+  if(ok&&current_main)memset(&p->main_menu,0,sizeof p->main_menu);
+  if(ok){for(size_t i=0;i<r->count;i++)free((void*)r->files[i].decoded.data);free(r->files);r->files=NULL;r->count=r->capacity=0;r->retired=true;}
+  return marvel_product_frontend_disc_unlock(p)&&ok;
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.h
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.h
+@@ -11,6 +11,7 @@
+  * reached source ContextManager selection and event/renderer boundaries;
+  * no callback may substitute a synthetic ContextInfo or resource lease. */
+ typedef struct MarvelProductFrontendDiscProvider MarvelProductFrontendDiscProvider;
++struct MarvelProductFrontendDiscContext;
+ typedef struct MarvelProductFrontendLoadRoute {
+  /* Actual original overload arguments, not inferred from key. The
+   * single-arg source overload reads UseGlobalContentManager into
+@@ -39,6 +40,11 @@
+  bool (*owns_actual_completed_frame)(void*,uint64_t);
+  bool (*owns_actual_promotion)(void*,const MarvelProductAnimatorSource*,const MarvelRetainedAnimAsset*);
+  bool (*owns_actual_global_retired)(void*,uint64_t);
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++ /* Actual source local manager complete relevant FNA dictionary and
++    IDisposable history. A raw native file/view cache is not proof. */
++ bool (*owns_actual_local_fna_history)(void*,const struct MarvelProductFrontendDiscContext*,const MarvelSourceFnaManager*);
++#endif
+ } MarvelProductFrontendDiscSourceOps;
+ typedef struct MarvelProductFrontendDiscFile {
+  char key[192];
+@@ -52,6 +58,10 @@
+  size_t count,capacity;
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+  MarvelSourceObjectCache typed_cache;
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++ MarvelSourceFnaCache fna_cache;
++ MarvelSourceFnaManager fna_owner;
++#endif
+  /* Original real #9766 local constructor CLR null. Original #9772
+     ordinary direct caller is global worker only, not local manager. */
+  const void *compressed_json_cache;
+@@ -172,6 +182,11 @@
+ /* Actual current local/global manager identity only, not a cache
+    completeness or load-occurrence proof. Caller must independently
+    own the original source Monitor and exact source load scope. */
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++/* Actual source current local manager, independent complete prior FNA
++   history. Never return global cache for a local context. */
++bool marvel_product_frontend_disc_local_fna_cache(MarvelProductFrontendDiscProvider*,MarvelProductContentContext,MarvelSourceFnaCache**);
++#endif
+ bool marvel_product_frontend_disc_typed_cache(MarvelProductFrontendDiscProvider*,MarvelProductContentContext,MarvelSourceObjectCache**);
+ bool marvel_product_frontend_disc_json_cache_miss(MarvelProductFrontendDiscProvider*,MarvelProductContentContext,MarvelCookedBytes);
+ #endif
+--- a/experiments/marvel/marvel_stage01_native_boot_registry.c
++++ b/experiments/marvel/marvel_stage01_native_boot_registry.c
+@@ -4,6 +4,9 @@
+ #include "marvel_product_boot_shared_identity.h"
+ #include <string.h>
+ #include <SDL_atomic.h>
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++#include "marvel_source_fna_managers.h"
++#endif
+ static bool fail(MarvelStage01NativeBootRegistry*r){if(r)r->failed=true;return false;}
+ static bool live(MarvelStage01NativeBootRegistry*r){
+     return r&&r->prepared&&!r->failed&&r->manager&&r->session&&r->fields&&r->fields->ready&&r->generation&&r->serial&&r->ops&&
+@@ -28,18 +31,56 @@
+     *r=(MarvelStage01NativeBootRegistry){.ops=o,.manager=m,.session=s,.fields=f,.engine=engine,.generation=gen,.serial=serial,.prepared=true};
+     return true;
+ }
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++static bool content_worker(MarvelStage01NativeBootRegistry*r,const MarvelBootContextRequest*q,uint64_t worker,unsigned ordinal){
++ return live(r)&&q&&worker&&ordinal<3&&r->manager->request_pending&&r->manager->worker==worker&&
++ q->ticket&&q->ticket==r->manager->next.ticket&&q->target==r->manager->next.target&&q->target==(MarvelSourceBootKind)ordinal&&
++ equal(q->type,r->manager->next.type)&&r->ops->owns_actual_loader_worker(r->ops->ctx,worker,q);
++}
++bool marvel_stage01_native_boot_registry_begin_content(MarvelStage01NativeBootRegistry*r,const MarvelBootContextRequest*q,uint64_t worker,MarvelStage01NativeBootContextInfo**out){
++ if(!r||!out||*out||r->current||!content_worker(r,q,worker,r->count))return fail(r);
++ if((!r->count&&(!q->initial||q->source_context))||(r->count&&(q->initial||!r->records[r->count-1].retired||
++    r->records[r->count-1].id!=q->source_context||r->records[r->count-1].kind!=q->from)))return fail(r);
++ uint64_t id=0;if(!marvel_product_boot_next_identity(r->ops->source_context_state,r->serial,&id))return fail(r);
++ static const uint8_t empty[]="";
++ MarvelStage01NativeBootContextInfo*c=r->records+r->count++;
++ /* #20099 ctor Path empty, Content and Context null. Actual retained
++    ContextInfo list Add before #20060 StartNewContentManager. */
++ *c=(MarvelStage01NativeBootContextInfo){.kind=q->target,.id=id,.ticket=q->ticket,.worker=worker,.source_content_path={empty,0},.content_shell=true};
++ r->current=c;*out=c;return true;
++}
++bool marvel_stage01_native_boot_registry_finish_content(MarvelStage01NativeBootRegistry*r,const MarvelBootContextRequest*q,const MarvelStage01NativeBootContextInfo*shell,const void*manager,uint64_t id){
++ if(!r||!r->count||!shell||shell!=r->current||shell!=r->records+r->count-1||!manager||!id||
++ !content_worker(r,q,shell->worker,r->count-1)||shell->ticket!=q->ticket||!shell->content_shell||shell->content_assigned||shell->registered||
++ shell->actual_source_object||shell->source_content_manager||shell->source_content_manager_identity||shell->source_content_path.size)return fail(r);
++ /* #20079 0x129 actual Content store, then 0x131 requested Path.
++    No actual subtype allocated or source Load/Init published here. */
++ r->current->source_content_manager=manager;r->current->source_content_manager_identity=id;
++ r->current->source_content_path=q->type;r->current->content_assigned=true;return true;
++}
++#endif
+ bool marvel_stage01_native_boot_registry_register(MarvelStage01NativeBootRegistry*r,const MarvelBootContextRequest*q,
+     uint64_t worker,const void*main,uint64_t*out){
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++    if(!r||!out||*out||!r->count||!r->current||!content_worker(r,q,worker,r->count-1)||
++       r->current!=r->records+r->count-1||!r->current->content_shell||!r->current->content_assigned||
++       r->current->registered||r->current->actual_source_object||r->current->ticket!=q->ticket||
++       r->current->worker!=worker||!r->current->source_content_manager||!r->current->source_content_manager_identity||
++       !span(r->current->source_content_path,q->type))return fail(r);
++    unsigned ordinal=r->count-1;
++#else
+     if(!live(r)||!q||!worker||!out||*out||r->current||r->count>=3||
+        !r->manager->request_pending||r->manager->worker!=worker||q->ticket!=r->manager->next.ticket||
+        q->target!=r->manager->next.target||q->target!=(MarvelSourceBootKind)r->count||
+        !equal(q->type,r->manager->next.type)||!r->ops->owns_actual_loader_worker(r->ops->ctx,worker,q))return fail(r);
++    unsigned ordinal=r->count;
++#endif
+     const void*object=NULL;
+     if(q->target==MARVEL_BOOT_LOGO){
+-        if(r->count||!q->initial||q->source_context||main||!span(q->type,r->fields->entry))return fail(r);
++        if(ordinal||!q->initial||q->source_context||main||!span(q->type,r->fields->entry))return fail(r);
+         object=&r->session->logo;
+     }else{
+-        const MarvelStage01NativeBootContextInfo*old=r->records+r->count-1;
++        const MarvelStage01NativeBootContextInfo*old=r->records+ordinal-1;
+         if(q->initial||!old->retired||old->id!=q->source_context||old->kind!=q->from)return fail(r);
+         if(q->target==MARVEL_BOOT_VIDEO){
+             if(main||!span(q->video_path,r->fields->opening_video)||!span(q->after_video,r->fields->main_menu))return fail(r);
+@@ -49,12 +90,18 @@
+             object=main;
+         }
+     }
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++    /* Reuse same actual ContextInfo shell, not a second row/object. */
++    MarvelStage01NativeBootContextInfo*c=r->current;
++    c->type=q->type;c->actual_source_object=object;c->registered=true;
++#else
+     uint64_t identity=0;
+     if(!marvel_product_boot_next_identity(r->ops->source_context_state,r->serial,&identity))return fail(r);
+     MarvelStage01NativeBootContextInfo*c=r->records+r->count++;
+     *c=(MarvelStage01NativeBootContextInfo){.type=q->type,.actual_source_object=object,.kind=q->target,
+         .id=identity,.ticket=q->ticket,.worker=worker,.registered=true};
+     r->current=c;
++#endif
+     if(r->ops->source_context_state&&!marvel_product_context_state_register(r->ops->source_context_state,c->id,c->ticket,c->worker,c->kind,c->actual_source_object))return fail(r);
+     *out=c->id;return true;
+ }
+@@ -194,6 +241,15 @@
+     if(!c||!c->loaded||c->base_uninit!=1||c->kind==MARVEL_BOOT_MAIN||
+        (c->kind==MARVEL_BOOT_LOGO?!r->session->logo_retired:!r->session->video_retired)||
+        !r->ops->source_context_content_retired(r->ops->ctx,c->kind,id,c->actual_source_object))return fail(r);
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++    const MarvelSourceFnaManager*old=c->source_content_manager;
++    if(!c->content_shell||!c->content_assigned||!old||old->identity!=c->source_content_manager_identity||
++       !old->disposed||!old->cache||!old->cache->disposed||old->weak||old->unload_visits!=2||old->dispose_visits!=1)return fail(r);
++    /* Original #20096 Content=null after actual manager.Dispose, before
++       actual ContextInfo list removal. Keep native actor receipt solely
++       to authenticate old source lifecycle, not a new CurrentContext. */
++    c->source_content_manager=NULL;c->source_content_manager_identity=0;c->content_assigned=false;
++#endif
+     c->registered=false;c->retired=true;r->current=NULL;
+     return !r->ops->source_context_state||marvel_product_context_state_retire(r->ops->source_context_state,id)||fail(r);
+ }
+--- a/experiments/marvel/marvel_stage01_native_boot_registry.h
++++ b/experiments/marvel/marvel_stage01_native_boot_registry.h
+@@ -27,6 +27,15 @@
+     uint64_t id,ticket,worker;
+     unsigned base_init,base_reset,base_uninit,base_tick,source_load,regain_focus,context_fade_in;
+     bool registered,loaded,retired;
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++    /* #20099 actual ContextInfo exists before its ContentManager and
++       subtype. Original Path initially String.Empty. Native source
++       object registration still occurs only after Context field store. */
++    MarvelCookedBytes source_content_path;
++    const void*source_content_manager;
++    uint64_t source_content_manager_identity;
++    bool content_shell,content_assigned;
++#endif
+ } MarvelStage01NativeBootContextInfo;
+ typedef struct MarvelStage01NativeBootRegistry {
+     const MarvelStage01NativeBootRegistryOps *ops;
+@@ -55,6 +64,10 @@
+ /* Source worker allocates/installs exact native ContextInfo BEFORE Init.
+  * For Logo/Video the actual source object is specifically the session's
+  * in-place source owner; for Main require actual external mutable owner. */
++#ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++bool marvel_stage01_native_boot_registry_begin_content(MarvelStage01NativeBootRegistry*,const MarvelBootContextRequest*,uint64_t,MarvelStage01NativeBootContextInfo**);
++bool marvel_stage01_native_boot_registry_finish_content(MarvelStage01NativeBootRegistry*,const MarvelBootContextRequest*,const MarvelStage01NativeBootContextInfo*,const void*,uint64_t);
++#endif
+ bool marvel_stage01_native_boot_registry_register(MarvelStage01NativeBootRegistry *,
+     const MarvelBootContextRequest *,uint64_t worker,const void *actual_main_owner,uint64_t *actual_context);
+ /* Called after real subtype source Init/Reset. Executes original inherited
