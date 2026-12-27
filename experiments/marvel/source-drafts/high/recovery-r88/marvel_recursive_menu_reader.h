@@ -23,9 +23,10 @@ typedef struct MarvelRecursiveMenuRow {
  struct MarvelRecursiveMenuRow **children;
  MarvelRecursiveMenuValue priority,values[9];
  MarvelFrontendField fields[9];
- float position[3],initial[3],anim_position[2],anim_scale;
+ float position[3],initial[3],anim_position[2],anim_scale,blink_time;
  bool active,start_active,visible,focus,dirty,disposed,constructed,base_read,read_complete,end_read;
- bool anim_messages,anim_screen_visible,anim_audible,align_screen,anim_hflip,anim_vflip;
+ bool anim_messages,anim_screen_visible,anim_audible,align_screen,anim_hflip,anim_vflip,anim_data_initialized;
+ unsigned blink_type,blink_texture;
  uint8_t anim_color[4],blink_color[4],box_color[4],outline[4],nine_tint[4];
  int32_t box_dimensions[4];bool stretch_middle;
  const void*scene,*creator,*source_texture,*source_animation;
@@ -48,6 +49,9 @@ typedef struct MarvelRecursiveMenuOps {
  bool(*owns_nine)(void*,const MarvelRecursiveMenuReader*,const MarvelRecursiveMenuRow*,MarvelCookedBytes,const void*,uint64_t,const MarvelNativeControllerTexture*,const MarvelProductMenuTextureContent*);
  bool(*load_anim)(void*,const MarvelRecursiveMenuReader*,MarvelRecursiveMenuRow*,MarvelCookedBytes,const void**,uint64_t*,MarvelFrontendAnimLease*);
  bool(*owns_anim)(void*,const MarvelRecursiveMenuReader*,const MarvelRecursiveMenuRow*,MarvelCookedBytes,const void*,uint64_t,const MarvelFrontendAnimLease*);
+ /* Original #16898 Animator.Init calls actual same source
+    Animator2dData.Init #16988 after SetAnimationData/audio restore. */
+ bool(*init_anim_data)(void*,const MarvelRecursiveMenuReader*,MarvelRecursiveMenuRow*,const void*,uint64_t,const MarvelFrontendAnimLease*);
  /* Actual current source #10504 FindReadWriterForClassType on same
     retained instance, independent of earlier ReadTypeReader. */
  bool(*owns_write_reader)(void*,const MarvelRecursiveMenuReader*,const MarvelRecursiveMenuRow*,const MarvelOriginalBinaryReader*);

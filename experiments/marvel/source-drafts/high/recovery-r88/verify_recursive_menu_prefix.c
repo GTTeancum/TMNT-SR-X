@@ -56,6 +56,8 @@ static bool owns_nine(void*u,const MarvelRecursiveMenuReader*r,const MarvelRecur
  (void)u;(void)r;(void)q;(void)k;(void)x;(void)id;(void)t;(void)c;abort();}
 static bool owns_anim(void*u,const MarvelRecursiveMenuReader*r,const MarvelRecursiveMenuRow*q,MarvelCookedBytes k,const void*x,uint64_t id,const MarvelFrontendAnimLease*l){
  (void)u;(void)r;(void)q;(void)k;(void)x;(void)id;(void)l;abort();}
+static bool init_anim(void*u,const MarvelRecursiveMenuReader*r,MarvelRecursiveMenuRow*q,const void*x,uint64_t id,const MarvelFrontendAnimLease*l){
+ (void)u;(void)r;(void)q;(void)x;(void)id;(void)l;abort();}
 static bool write_reader(void*u,const MarvelRecursiveMenuReader*r,const MarvelRecursiveMenuRow*q,const MarvelOriginalBinaryReader*x){
  (void)u;assert(r==&bridge&&r->visit==MRMV_END_WRITE&&q->reader==x&&q->read_complete);++writes;return true;}
 /* Native presenter storage only; actual art never reached in fixture. */
@@ -79,7 +81,7 @@ static void test(const char*file,const char*name,size_t nr,size_t nd,bool popup)
  tree.id=1;tree.content_owner=2;tree.typed=&typed;tree.count=typed.count;tree.constructing_source=true;
  controls.tree=&tree;controls.presenter=&presenter;controls.prepared=true;controls.capacity=typed.count;controls.row=calloc(typed.count,sizeof*controls.row);
  presenter.tree=&tree;presenter.prepared=true;
- MarvelRecursiveMenuOps ops={.owns_root=owns_root,.new_guid=fixture_guid,.unlink=unlink,.load_nine=load_nine,.owns_nine=owns_nine,.load_anim=load_anim,.owns_anim=owns_anim,.owns_write_reader=write_reader};
+ MarvelRecursiveMenuOps ops={.owns_root=owns_root,.new_guid=fixture_guid,.unlink=unlink,.load_nine=load_nine,.owns_nine=owns_nine,.load_anim=load_anim,.owns_anim=owns_anim,.init_anim_data=init_anim,.owns_write_reader=write_reader};
  assert(marvel_recursive_menu_prepare(&bridge,&ops,&root,&controls,&presenter));
  assert(!marvel_recursive_menu_run(&bridge,&root,&presenter.art)&&bridge.failed&&bridge.constructed==2&&unlinks==2&&!tree.live&&!tree.source_initialized);
  if(popup){

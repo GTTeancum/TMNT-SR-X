@@ -218,14 +218,21 @@ static bool derived_read(MarvelRecursiveMenuReader*r,MarvelRecursiveMenuRow*q,si
       replaces that constructor ID object, not the order reversed. */
    if(f->kind!=MARVEL_FRONTEND_STRING||strcmp(f->name,"AnimationPath")||!f->value.text.size)return false;
    q->animation_path=f->value.text;r->visit=MRMV_ANIMATION_PATH;
+   const bool old_audio_off=p->animator.audioOff;p->animator.audioOff=true;
    if(!r->ops->load_anim(r->ops->ctx,r,q,f->value.text,&q->source_animation,&q->animation_identity,&p->animation)||!q->source_animation||!q->animation_identity||
       !p->animation.view||!r->ops->owns_anim(r->ops->ctx,r,q,f->value.text,q->source_animation,q->animation_identity,&p->animation))return false;
-   p->animated=true;p->source_anim=f->value.text;r->visit=MRMV_ANIMATOR_INIT;
+   p->animated=true;p->source_anim=f->value.text;
    animatorInit(&p->animator,p->animation.view);
    if(!r->presenter->presenter.ops->bind_animator(r->presenter->presenter.ops->ctx,&p->animation,&p->animator)||!animatorRequireMarvelClip(&p->animator,0))return false;
-   p->animator.audioOff=true;animatorSetData(&p->animator,p->animation.view);p->animator.audioOff=false;
+   p->animator.audioOff=true;animatorSetData(&p->animator,p->animation.view);p->animator.audioOff=old_audio_off;
    if(animatorMarvelMessageFault(&p->animator))return false;
-   q->ctor_start_anim.source=&p->animator;
+   /* #16842 setter returns restoring old audio, then #15130 calls
+      #16898 Init (visible, blink defaults, reversed false, audio true)
+      and actual same Animator2dData.Init dictionary #16988. */
+   r->visit=MRMV_ANIMATOR_INIT;p->animator.visible=true;p->animator.reversed=false;p->animator.audioOff=false;
+   q->blink_type=q->blink_texture=0;q->blink_time=.1f;memset(q->blink_color,255,4);
+   if(!r->ops->init_anim_data(r->ops->ctx,r,q,q->source_animation,q->animation_identity,&p->animation))return false;
+   q->anim_data_initialized=true;q->ctor_start_anim.source=&p->animator;
   }else if(q->type==MRM_ANIM&&(j==1||j==5)){
    if(!value(r,n,t->first_field+j,q->values+j,f->source_reader[0],f->value.text,j==1?304:337,j==1?2836:2848))return false;
    if(j==1&&f->value.text.size)return false; /* actual supported default texture */
@@ -272,7 +279,7 @@ static bool read_control(MarvelRecursiveMenuReader*r,size_t n){
 }
 bool marvel_recursive_menu_prepare(MarvelRecursiveMenuReader*r,const MarvelRecursiveMenuOps*o,MarvelOriginalMainGameMenu*m,MarvelProductMenuControlRuntime*c,MarvelProductMenuPresenterOwner*p){
  if(!r||r->prepared||!o||!m||!c||!p||!c->prepared||!p->prepared||c->presenter!=p||c->tree!=m->menu_object||p->tree!=m->menu_object||
-    !o->owns_root||!o->new_guid||!o->unlink||!o->load_nine||!o->owns_nine||!o->load_anim||!o->owns_anim||!o->owns_write_reader)return false;
+    !o->owns_root||!o->new_guid||!o->unlink||!o->load_nine||!o->owns_nine||!o->load_anim||!o->owns_anim||!o->init_anim_data||!o->owns_write_reader)return false;
  *r=(MarvelRecursiveMenuReader){.ops=o,.root=m,.controls=c,.presenter=p,.tree=m->menu_object,.blocked_ordinal=SIZE_MAX,.prepared=true};return live(r);
 }
 bool marvel_recursive_menu_run(MarvelRecursiveMenuReader*r,MarvelOriginalMainGameMenu*m,const MarvelNativeMenuArtOps*a){
@@ -293,7 +300,7 @@ bool marvel_recursive_menu_owns_asset_visit(const MarvelRecursiveMenuReader*r,co
     !q->control||q->control->ordinal>=r->tree->count||q!=r->rows+q->control->ordinal||q->control!=r->tree->node+q->control->ordinal||
     !key.data||!key.size)return false;
  if(v==MRMV_NINE_TEXTURE)return q->type==MRM_NINE&&q->field_count==6&&q->texture_path.data==key.data&&q->texture_path.size==key.size;
- if(v==MRMV_ANIMATION_PATH)return q->type==MRM_ANIM&&q->field_count==0&&q->animation_path.data==key.data&&q->animation_path.size==key.size;
+ if(v==MRMV_ANIMATION_PATH||v==MRMV_ANIMATOR_INIT)return q->type==MRM_ANIM&&q->field_count==0&&q->animation_path.data==key.data&&q->animation_path.size==key.size;
  return false;
 }
 bool marvel_recursive_menu_owns_completed(const MarvelRecursiveMenuReader*r,const MarvelOriginalMainGameMenu*m,const MarvelNativeMenuTree*t){
