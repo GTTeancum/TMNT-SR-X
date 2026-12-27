@@ -1,0 +1,138 @@
+--- a/experiments/marvel/cooked_animation_read.c
++++ b/experiments/marvel/cooked_animation_read.c
+@@ -70,22 +70,22 @@
+     return o->frame(o->ctx,c,f,&a);
+ }
+ 
+-bool marvel_cooked_animator(MarvelCookedBytes bytes,const MarvelCookedAnimatorOps *o,MarvelCookedAnimatorMeta *out)
++bool marvel_cooked_animator_constructed(MarvelCookedBytes bytes,const MarvelCookedAnimatorOps *o,const MarvelCookedAnimatorCtorOps *ctor,MarvelCookedAnimatorMeta *out)
+ {
+     MarvelCookedReader r={.bytes=bytes};
+     MarvelCookedAnimatorMeta a={0};
+     MarvelCookedBytes name;
+-    if (!o||!out||!o->anchor||!o->hitbox||!o->message||!o->frame||!o->clip||
++    if ((ctor&&(!ctor->begin_clip||!ctor->begin_frame))||!o||!out||!o->anchor||!o->hitbox||!o->message||!o->frame||!o->clip||
+         !o->palette||!o->texture||!marvel_cooked_string(&r,&name)||
+         !marvel_cooked_string_equals(name,"ParisSerializer.Animator2dDataReadWriter")||
+         !count_32(&r,&a.clips))
+         return false;
+     for (size_t c=0;c<a.clips;++c) {
+         MarvelCookedClip q={0};
+-        if (!marvel_cooked_flag(&r,&q.cycle_last)||!count_32(&r,&q.frame_count))
++        if ((ctor&&!ctor->begin_clip(ctor->ctx,c))||!marvel_cooked_flag(&r,&q.cycle_last)||!count_32(&r,&q.frame_count))
+             return false;
+         for (size_t f=0;f<q.frame_count;++f)
+-            if (!frame(&r,o,c,f)) return false;
++            if ((ctor&&!ctor->begin_frame(ctor->ctx,c,f))||!frame(&r,o,c,f)) return false;
+         if (!marvel_cooked_flag(&r,&q.freeze_allowed_only)||!marvel_cooked_i32(&r,&q.loop_frame)||
+             !marvel_cooked_string(&r,&q.name)||!o->clip(o->ctx,c,&q))
+             return false;
+@@ -100,3 +100,5 @@
+     *out=a;
+     return true;
+ }
++
++bool marvel_cooked_animator(MarvelCookedBytes bytes,const MarvelCookedAnimatorOps *o,MarvelCookedAnimatorMeta *out){return marvel_cooked_animator_constructed(bytes,o,NULL,out);}
+--- a/experiments/marvel/cooked_animation_read.h
++++ b/experiments/marvel/cooked_animation_read.h
+@@ -45,4 +45,12 @@
+  * preserves the complete reader order and never reads texture pixels. IDs,
+  * names and offsets refer to actual assets without fixture remapping. */
+ bool marvel_cooked_animator(MarvelCookedBytes,const MarvelCookedAnimatorOps *,MarvelCookedAnimatorMeta *);
++/* Optional original clip/frame constructor occurrences before their first
++ * fields. Existing readers retain exactly the original parse API. */
++typedef struct MarvelCookedAnimatorCtorOps {
++ void *ctx;
++ bool (*begin_clip)(void*,size_t);
++ bool (*begin_frame)(void*,size_t,size_t);
++} MarvelCookedAnimatorCtorOps;
++bool marvel_cooked_animator_constructed(MarvelCookedBytes,const MarvelCookedAnimatorOps*,const MarvelCookedAnimatorCtorOps*,MarvelCookedAnimatorMeta*);
+ #endif
+--- a/experiments/marvel/marvel_product_menu_presenter_owner.c
++++ b/experiments/marvel/marvel_product_menu_presenter_owner.c
+@@ -3,10 +3,10 @@
+ static bool fail(MarvelProductMenuPresenterOwner*p){if(p)p->failed=true;return false;}
+ static bool member(const MarvelProductMenuPresenterOwner*p,const MarvelNativeMenuControl*n){return live(p)&&p->tree->live&&!p->tree->failed&&n&&n->live&&n->ordinal<p->tree->count&&n==p->tree->node+n->ordinal;}
+ static bool loaded(void*u,uint64_t id,const MarvelFrontendMenu*m){MarvelProductMenuPresenterOwner*p=u;return live(p)&&p->ops->owns_actual_loaded_menu(p->ops->ctx,id,m);}
+-static bool acquire(void*u,MarvelCookedBytes k,MarvelCookedBytes t,int32_t c,MarvelFrontendAnimLease*l){MarvelProductMenuPresenterOwner*p=u;return live(p)&&marvel_product_frontend_anim_acquire(p->content,k,t,c,l);}
+-static bool owns(void*u,MarvelCookedBytes k,const MarvelFrontendAnimLease*l){MarvelProductMenuPresenterOwner*p=u;return live(p)&&marvel_product_frontend_anim_owns(p->content,k,l);}
+-static bool release(void*u,const MarvelFrontendAnimLease*l){MarvelProductMenuPresenterOwner*p=u;return live(p)&&marvel_product_frontend_anim_release(p->content,l);}
+-static bool clip(void*u,const MarvelFrontendAnimLease*l,unsigned i){MarvelProductMenuPresenterOwner*p=u;return live(p)&&marvel_product_frontend_anim_prepare_clip(p->content,l,i);}
++static bool acquire(void*u,MarvelCookedBytes k,MarvelCookedBytes t,int32_t c,MarvelFrontendAnimLease*l){MarvelProductMenuPresenterOwner*p=u;return live(p)&&(p->saving_route?p->saving_route->acquire(p->saving_route->ctx,k,t,c,l):marvel_product_frontend_anim_acquire(p->content,k,t,c,l));}
++static bool owns(void*u,MarvelCookedBytes k,const MarvelFrontendAnimLease*l){MarvelProductMenuPresenterOwner*p=u;return live(p)&&(p->saving_route?p->saving_route->owns(p->saving_route->ctx,k,l):marvel_product_frontend_anim_owns(p->content,k,l));}
++static bool release(void*u,const MarvelFrontendAnimLease*l){MarvelProductMenuPresenterOwner*p=u;return live(p)&&(p->saving_route?p->saving_route->release(p->saving_route->ctx,l):marvel_product_frontend_anim_release(p->content,l));}
++static bool clip(void*u,const MarvelFrontendAnimLease*l,unsigned i){MarvelProductMenuPresenterOwner*p=u;return live(p)&&(p->saving_route?p->saving_route->clip(p->saving_route->ctx,l,i):marvel_product_frontend_anim_prepare_clip(p->content,l,i));}
+ static bool bind(void*u,const MarvelFrontendAnimLease*l,Animator*a){MarvelProductMenuPresenterOwner*p=u;if(!live(p))return false;const AnimMarvelMessageOps*m=p->ops->actual_animator_messages(p->ops->ctx,l,a);return m&&animatorBindMarvelMessages(a,m);}
+ static bool depth(void*u,MarvelCookedBytes k,float*out){MarvelProductMenuPresenterOwner*p=u;return live(p)&&p->ops->draw->resolve_depth(p->ops->draw->ctx,k,out);}
+ static bool draw_text(void*u,const MarvelNativeMenuControl*n,float x,float y,float z){MarvelProductMenuPresenterOwner*p=u;return member(p,n)&&marvel_native_frontend_text_draw((void*)p->ops->text,n,x,y,z);}
+@@ -60,3 +60,12 @@
+ }
+ bool marvel_product_menu_presenter_draw(MarvelProductMenuPresenterOwner*p,float x,float y){return live(p)&&p->ready&&marvel_frontend_presenter_draw(&p->presenter,x,y);}
+ bool marvel_product_menu_presenter_tick(MarvelProductMenuPresenterOwner*p,float dt){return live(p)&&p->ready&&marvel_frontend_presenter_tick(&p->presenter,dt);}
++
++bool marvel_product_menu_presenter_bind_saving_route(MarvelProductMenuPresenterOwner*p,const MarvelProductSavingAnimRoute*r){
++ if(!live(p)||p->saving_route||p->ready||!r||!r->ctx||!r->acquire||!r->owns||!r->release||!r->clip||
++    !p->tree->constructing_source||!p->tree->typed||p->tree->count!=1||p->tree->typed->count!=1||
++    !(marvel_cooked_string_equals(p->tree->typed->key,"Menu/Project/SavingHUD")||marvel_cooked_string_equals(p->tree->typed->key,"Menu\\Project\\SavingHUD"))||
++    !marvel_cooked_string_equals(p->tree->typed->nodes[0].base.name,"SaveIcon")||
++    !marvel_cooked_string_equals(p->tree->typed->nodes[0].base.reader_name,"ParisSerializer.AnimatedObjectControlReadWriter"))return false;
++ p->saving_route=r;return true;
++}
+--- a/experiments/marvel/marvel_product_menu_presenter_owner.h
++++ b/experiments/marvel/marvel_product_menu_presenter_owner.h
+@@ -24,6 +24,13 @@
+  const MarvelNativeFrontendTextOps *text;
+  bool (*allocate_source_identity)(void*,uint64_t*);
+ } MarvelProductMenuPresenterOps;
++typedef struct MarvelProductSavingAnimRoute {
++ void *ctx;
++ bool(*acquire)(void*,MarvelCookedBytes,MarvelCookedBytes,int32_t,MarvelFrontendAnimLease*);
++ bool(*owns)(void*,MarvelCookedBytes,const MarvelFrontendAnimLease*);
++ bool(*release)(void*,const MarvelFrontendAnimLease*);
++ bool(*clip)(void*,const MarvelFrontendAnimLease*,unsigned);
++} MarvelProductSavingAnimRoute;
+ typedef struct MarvelProductMenuPresenterOwner{
+  const MarvelProductMenuPresenterOps *ops;
+  MarvelProductFrontendContentOwner *content;
+@@ -33,9 +40,11 @@
+  MarvelFrontendPresenter presenter;
+  bool constructed[MARVEL_NATIVE_MENU_NODES],base[MARVEL_NATIVE_MENU_NODES],derived[MARVEL_NATIVE_MENU_NODES];
+  unsigned reset_visits[MARVEL_NATIVE_MENU_NODES],reset_trace,reset_ordinal;
++ const MarvelProductSavingAnimRoute *saving_route;
+  bool prepared,failed,ready;
+ } MarvelProductMenuPresenterOwner;
+ bool marvel_product_menu_presenter_prepare(MarvelProductMenuPresenterOwner*,const MarvelProductMenuPresenterOps*,MarvelProductFrontendContentOwner*,MarvelNativeMenuTree*);
++bool marvel_product_menu_presenter_bind_saving_route(MarvelProductMenuPresenterOwner*,const MarvelProductSavingAnimRoute*);
+ bool marvel_product_menu_presenter_finish(MarvelProductMenuPresenterOwner*);
+ bool marvel_product_menu_presenter_reset_control(MarvelProductMenuPresenterOwner*,const MarvelNativeMenuControl*);
+ bool marvel_product_menu_presenter_draw(MarvelProductMenuPresenterOwner*,float,float);
+--- a/experiments/marvel/marvel_product_native_overlay_boot.c
++++ b/experiments/marvel/marvel_product_native_overlay_boot.c
+@@ -237,7 +237,7 @@
+  MarvelRecursiveMenuRow*q=s->recursive[0]->rows;MarvelFrontendPresentedControl*p=m->presenter.presenter.nodes;
+  if(q->control!=n||!q->end_read||q->type!=MRM_ANIM||!q->anim_data_initialized||!q->source_animation||!q->animation_identity||
+     !p->ready||p->node!=n||!p->animated||!p->animation.view||p->animator.set!=p->animation.view||
+-    !marvel_product_frontend_anim_owns(b->globals->frontend,q->animation_path,&p->animation)||
++    !m->presenter.presenter_ops.owns_animation(m->presenter.presenter_ops.ctx,q->animation_path,&p->animation)||
+     q->values[1].id.size||q->values[5].id.size||!q->values[1].identity||!q->values[5].identity)return false;
+  if(!reset){
+   if(s->saving_anim_inited||m->active_control!=n||m->phase!=DERIVED||!s->ops->owns_saving_anim_init(s->ops->ctx,b,q,p))return false;
+@@ -544,7 +544,17 @@
+   * no-op: if any message path is unexpectedly reached, fail closed. */
+  for(size_t i=0;i<a->set->hdr->frameCount;i++)if(a->set->frames[i].msgCount)return NULL;
+  const char*const fields[]={"AnimationPath","CursorAnim","OffCursorAnim","ScrollArrowAnimationPath"};
+- bool owned=false;for(unsigned i=0;i<4;i++){const MarvelFrontendField*f=field(n,fields[i]);if(f&&f->kind==MARVEL_FRONTEND_STRING&&f->value.text.size&&marvel_product_frontend_anim_owns(b->globals->frontend,f->value.text,l)){owned=true;break;}}
++ bool owned=false;
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++ /* Only actual SaveIcon source presenter owns this distinct scoped view. */
++ if(b->early_source&&b->early_source->recursive[0]&&n==b->early_source->recursive[0]->rows[0].control&&
++    b->row[0].presenter.saving_route&&type(n,T(AnimatedObjectControl))){
++  const MarvelFrontendField*f=field(n,"AnimationPath");
++  owned=f&&f->kind==MARVEL_FRONTEND_STRING&&b->row[0].presenter.presenter_ops.owns_animation(
++   b->row[0].presenter.presenter_ops.ctx,f->value.text,l);
++ }else
++#endif
++ for(unsigned i=0;i<4;i++){const MarvelFrontendField*f=field(n,fields[i]);if(f&&f->kind==MARVEL_FRONTEND_STRING&&f->value.text.size&&marvel_product_frontend_anim_owns(b->globals->frontend,f->value.text,l)){owned=true;break;}}
+  if(!owned&&type(n,T(GameSelectionMenuControl))){MarvelCookedBytes k={0},raw={0};owned=marvel_cooked_boot_engine_cursor(b->globals->engine,&k,&raw)&&marvel_product_frontend_anim_owns(b->globals->frontend,k,l);}
+  if(!owned)return NULL;
+  b->empty_message_ops=(AnimMarvelMessageOps){.ctx=b,.gate=unexpected_gate,.canDeliver=unexpected_message,.deliver=unexpected_message};

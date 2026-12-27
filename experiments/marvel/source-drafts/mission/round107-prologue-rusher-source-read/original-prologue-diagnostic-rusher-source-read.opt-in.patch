@@ -1,0 +1,258 @@
+--- a/experiments/marvel/marvel_prologue_diagnostic_enemy_ctor.c
++++ b/experiments/marvel/marvel_prologue_diagnostic_enemy_ctor.c
+@@ -350,9 +350,11 @@
+ }
+ static bool priority(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e,MarvelDiagnosticEnemyCtorPart k,MarvelDiagnosticCharacterPriority*p){
+  if(!part(r,e,k,p,sizeof*p))return false;
+- /* RenderPriorityID #18607 -> CollectionIDString default Clear
+-    (not indexed) -> generic #9673 stores empty, ID/IsEmpty notices. */
+- p->id=text("");++p->visits.set_id;id_notice(&p->visits,false);id_notice(&p->visits,true);return true;
++ /* #18607 -> CollectionIDString default Clear dispatches virtual
++    #18610 RenderPriorityID.set_ID: cached false, Info null, base
++    #9673 stores empty + ID/IsEmpty notices, extra ID notice. */
++ p->cached=false;p->info=NULL;p->id=text("");++p->visits.set_id;
++ id_notice(&p->visits,false);id_notice(&p->visits,true);id_notice(&p->visits,false);return true;
+ }
+ static bool gameobject(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e){
+  Character*n=&r->native.c;MarvelDiagnosticCharacterCtor*c=&e->character;MarvelDiagnosticCharacterGameObject*g=&c->object;
+@@ -363,13 +365,16 @@
+  if(!part(r,e,MDEC_GAMEOBJECT_HITS,&g->hits,sizeof g->hits)||!e->ops->new_character_guid||
+     !e->ops->new_character_guid(e->ops->ctx,r,e,&g->ctor_guid)||
+     (g->ctor_guid.identity[6]&0xf0)!=0x40||(g->ctor_guid.identity[8]&0xc0)!=0x80)return false;
+- g->filename=text("");
+- if(!marvel_source_local_datetime_ticks(NULL,&g->first_time)||!priority(r,e,MDEC_GAMEOBJECT_PRIORITY,&g->priority)||
+-    !priority(r,e,MDEC_GAMEOBJECT_OVERRIDE_PRIORITY,&g->override_priority))return false;
++ g->source_id=g->ctor_guid;g->filename=text("");
++ if(!marvel_source_local_datetime_ticks(NULL,&g->first_time)||!priority(r,e,MDEC_GAMEOBJECT_PRIORITY,&g->priority))return false;
++ g->stored_priority=&g->priority;
++ if(!priority(r,e,MDEC_GAMEOBJECT_OVERRIDE_PRIORITY,&g->override_priority))return false;
++ g->stored_override_priority=&g->override_priority;
+  /* Actual ParisObject #9685 SavedDataScope3, HasFocus true,
+     independent HashSet instance properties, then Object ctor. */
+  g->saved_scope=3;g->focus=true;
+  if(!part(r,e,MDEC_GAMEOBJECT_PROPERTIES,&g->properties,sizeof g->properties))return false;
++ g->stored_properties=&g->properties;
+  horizontal_false(n,c);
+  if(!part(r,e,MDEC_GAMEOBJECT_CHILDREN,&g->children,sizeof g->children))return false;
+  g->dirty=false;g->object_type=text("");n->obj.name="";++g->name_setters;
+--- a/experiments/marvel/marvel_prologue_diagnostic_enemy_ctor.h
++++ b/experiments/marvel/marvel_prologue_diagnostic_enemy_ctor.h
+@@ -89,6 +89,7 @@
+  int reinforced_max_hp;
+  bool death_uses_body,death_by_melee,death_by_proximity;
+  MarvelDiagnosticEnemySequenceId spawner;
++ const void*resolved_spawner;
+  MarvelDiagnosticEnemyCollection spawn_sequences;
+  MarvelDiagnosticEnemyAnimationId spawn_anim,death_anim,flight_anim[7];
+  MarvelDiagnosticEnemySpawnAttack spawn_attack;
+@@ -124,11 +125,13 @@
+  MarvelDiagnosticEnemyAnimationId blob_id;
+  const MarvelDiagnosticEnemyAnimationId*stored_blob_id;
+ } MarvelDiagnosticCharacterShadow;
+-typedef struct {MarvelCookedBytes id;MarvelDiagnosticEnemyIdVisits visits;} MarvelDiagnosticCharacterPriority;
++typedef struct {MarvelCookedBytes id;const void*info;bool cached;MarvelDiagnosticEnemyIdVisits visits;} MarvelDiagnosticCharacterPriority;
+ typedef struct {
+  MarvelDiagnosticEnemyCollection hits,properties,children;
+  MarvelDiagnosticCharacterPriority priority,override_priority;
+- MarvelCookedGuid ctor_guid;
++ const MarvelDiagnosticCharacterPriority*stored_priority,*stored_override_priority;
++ const void*stored_properties;
++ MarvelCookedGuid ctor_guid,source_id;
+  int64_t first_time,disposed_time;
+  unsigned saved_scope,unlinks,name_setters,horizontal_visits,null_animator_getters,nonnull_animator_getters;
+  MarvelCookedBytes filename,object_type;
+@@ -161,6 +164,7 @@
+  MarvelDiagnosticEnemyStringId sounds[8];
+  MarvelDiagnosticCharacterShadow shadow;
+  const MarvelDiagnosticCharacterShadow*stored_shadow;
++ const void*shadow_equipment,*overlay,*equipment_overlay;
+  MarvelDiagnosticEnemyCollection delays,components,equipment_pairs;
+  MarvelDiagnosticEnemySequenceFsm actor_fsm;
+  const MarvelDiagnosticEnemySequenceFsm*stored_actor_fsm;
+--- a/experiments/marvel/marvel_prologue_diagnostic_enemy_root.c
++++ b/experiments/marvel/marvel_prologue_diagnostic_enemy_root.c
+@@ -45,7 +45,7 @@
+ }
+ static bool rusher_scope(void*u,const MarvelDiagnosticRusher*r,MarvelDiagnosticRusherPhase p){
+  MarvelPrologueDiagnosticEnemyRoot*o=u;
+- return source(o,r)&&r->phase==p&&(p==RDR_ALLOCATE||p==RDR_DERIVED_CTOR||p==RDR_ENEMY_BASE_CTOR||p==RDR_INHERITED_CTOR||p==RDR_GAMEOBJECT_READ)&&
++ return source(o,r)&&r->phase==p&&(p==RDR_ALLOCATE||p==RDR_DERIVED_CTOR||p==RDR_ENEMY_BASE_CTOR||p==RDR_INHERITED_CTOR||p==RDR_GAMEOBJECT_READ||p==RDR_ANIMATION_COLOR||p==RDR_ANIMATION_SET)&&
+  (!o->native||o->native==r);
+ }
+ static bool retain_native(void*u,MarvelDiagnosticRusher*r,uint64_t id){
+@@ -80,7 +80,7 @@
+ static bool owns_enemy(void*u,const MarvelDiagnosticRusher*r,const MarvelDiagnosticEnemyCtor*e,MarvelDiagnosticEnemyCtorPart k,const void*x,size_t n,uint64_t id){
+  MarvelPrologueDiagnosticEnemyRoot*o=u;
+  return source(o,r)&&o->native==r&&e==&r->enemy_ctor&&e->ops==&o->enemy_ops&&!e->failed&&
+- (r->phase==RDR_ENEMY_BASE_CTOR||r->phase==RDR_INHERITED_CTOR||r->phase==RDR_GAMEOBJECT_READ)&&
++ (r->phase==RDR_ENEMY_BASE_CTOR||r->phase==RDR_INHERITED_CTOR||r->phase==RDR_GAMEOBJECT_READ||r->phase==RDR_ANIMATION_COLOR||r->phase==RDR_ANIMATION_SET)&&
+  k>=1&&k<=o->enemy_count&&k<=MDEC_CHAR_STATUS_LIST_ITEMS&&x&&o->enemy[k]==x&&n&&o->enemy_size[k]==n&&id&&o->enemy_id[k]==id;
+ }
+ static bool settings_singleton(void*u,const MarvelDiagnosticRusher*r,const MarvelDiagnosticEnemyCtor*e,MarvelEnemyCtorSettingVisit v,const MarvelProductSettingsCtor**out,const void**obj,uint64_t*id){
+@@ -252,6 +252,79 @@
+  else r->enemy_ctor.character.walk_speed=value;
+  return true;
+ }
++/* #10505/#10508: source existing registered reader, actual row10
++   owner before the new EnemyRusher object, not a late tag admission. */
++#if defined(TMNX_MARVEL_BINARY_READER_SOURCE) && defined(TMNX_MARVEL_MAIN_GAMEMENU_SOURCE)
++static const MarvelOriginalBinaryReader*actual_reader(MarvelPrologueDiagnosticEnemyRoot*o,MarvelCookedBytes tag,unsigned type,unsigned a,unsigned linked){
++ if(!root(o))return NULL;
++ const MarvelPrologueProcessSceneRoot*s=o->scene_root;
++ const MarvelOriginalBinaryReaders*b=s->binary_readers;
++ if(!b||b->process!=s->process||!b->monitor||b->monitor!=s->content->content_lock)return NULL;
++ const MarvelOriginalBinaryReader*r=marvel_original_binary_readers_retained(b,tag);
++ return r&&marvel_original_binary_readers_owns_registered(b,r)&&r->source->type_def==type&&r->linked_assembly==a&&r->linked_type_def==linked?r:NULL;
++}
++static bool select_reader(void*u,const MarvelProductPrologueLayer*l,const MarvelProloguePhysicalData*w,MarvelCookedBytes tag,const MarvelOriginalBinaryReader**out,uint64_t*id){
++ MarvelPrologueDiagnosticEnemyRoot*o=u;if(!root(o)||!out||*out||!id||*id||o->actor_reader||o->native)return false;
++ const MarvelPrologueDiagnosticReader*d=&o->scene_root->reader;const MarvelDiagnosticBlockSource*b=&d->block_005;MarvelPrologueLayerItem prior={0};
++ if(!d->entered||d->rusher_root!=&o->rusher_ops||d->rusher_prefix||l!=&d->layer||l->phase!=MARVEL_PROLOGUE_LAYER_EMIT||l->emitted!=10||
++    l->constructing_row!=d->catalog->objects+10||d->wrapper_count!=11||w!=d->wrappers[10]||w->typed!=l->constructing_row||
++    tag.data!=w->typed->common.reader_name.data||tag.size!=w->typed->common.reader_name.size||
++    !d->ops->owns_gameobjectdata(d->ops->ctx,d,w)||w->game_object||w->character||
++    d->block_count!=5||b->data!=d->wrappers[9]||!b->block||!b->block->appended||
++    !marvel_prologue_scene_read_item(d->scene,&d->layer,9,&prior)||prior.data!=b->data||
++    prior.body!=&b->block->native.obj||prior.typed!=b->block->typed||prior.member!=b->data->member||
++    prior.incarnation!=b->data->incarnation||!marvel_product_prologue_camblock_owns(b->block,&prior))return false;
++ const MarvelOriginalBinaryReader*r=actual_reader(o,tag,56,1,327);if(!r)return false;
++ *out=o->actor_reader=r;*id=r->identity;return true;
++}
++static bool read_phase(void*u,const MarvelDiagnosticRusher*r,const MarvelDiagnosticRusherRead*d,MarvelDiagnosticRusherReadPhase p){
++ MarvelPrologueDiagnosticEnemyRoot*o=u;
++ return rusher_scope(o,r,r->phase)&&o->native==r&&d==&r->read&&d->ops==&o->read_ops&&d->phase==p&&
++ o->actor_reader&&d->actor_reader==o->actor_reader&&d->actor_reader_id==o->actor_reader->identity&&
++ marvel_original_binary_readers_owns_registered(o->scene_root->binary_readers,d->actor_reader)&&
++ ((p>=MDRR_BEGIN&&p<=MDRR_START_ACTIVE&&r->phase==RDR_GAMEOBJECT_READ)||(p==MDRR_COLOR&&r->phase==RDR_ANIMATION_COLOR)||
++ (p>=MDRR_ANIMATION_PATH&&p<=MDRR_LOAD_TEXTURES_UNAVAILABLE&&r->phase==RDR_ANIMATION_SET));
++}
++static bool retain_read(void*u,const MarvelDiagnosticRusher*r,MarvelDiagnosticRusherRead*d,MarvelDiagnosticRusherReadPart k,const void*x,size_t n,uint64_t*id){
++ MarvelPrologueDiagnosticEnemyRoot*o=u;
++ if(!read_phase(o,r,d,d->phase)||k<1||k>MDRR_PRIORITY_ID||k!=o->read_count+1||!x||!n||o->read_parts[k]||!new_id(o,r,id))return false;
++ o->read_parts[k]=x;o->read_sizes[k]=n;o->read_ids[k]=*id;++o->read_count;return true;
++}
++static bool owns_read(void*u,const MarvelDiagnosticRusher*r,const MarvelDiagnosticRusherRead*d,MarvelDiagnosticRusherReadPart k,const void*x,size_t n,uint64_t id){
++ MarvelPrologueDiagnosticEnemyRoot*o=u;
++ return read_phase(o,r,d,d->phase)&&k>=1&&k<=o->read_count&&k<=MDRR_PRIORITY_ID&&x&&o->read_parts[k]==x&&n&&o->read_sizes[k]==n&&id&&o->read_ids[k]==id;
++}
++static bool read_scope(void*u,const MarvelDiagnosticRusher*r,const MarvelDiagnosticRusherRead*d,unsigned*out){
++ MarvelPrologueDiagnosticEnemyRoot*o=u;
++ if(!out||!read_phase(o,r,d,MDRR_BEGIN)||d->begin_reads)return false;
++ *out=o->scene_root->process->paris_object_scope;return *out==3;
++}
++static bool priority_reader(void*u,const MarvelDiagnosticRusher*r,const MarvelDiagnosticRusherRead*d,MarvelCookedBytes tag,const MarvelOriginalBinaryReader**out,uint64_t*id){
++ MarvelPrologueDiagnosticEnemyRoot*o=u;
++ if(!out||*out||!id||*id||!read_phase(o,r,d,MDRR_PRIORITY_READER)||o->priority_reader||tag.data!=d->priority_tag.data||tag.size!=d->priority_tag.size)return false;
++ const MarvelOriginalBinaryReader*x=actual_reader(o,tag,289,2,2955);if(!x)return false;
++ *out=o->priority_reader=x;*id=x->identity;return true;
++}
++static bool read_context(void*u,const MarvelDiagnosticRusher*r,const MarvelDiagnosticRusherRead*d,MarvelDiagnosticRusherReadContextVisit v,MarvelProductContextSnapshot*out){
++ MarvelPrologueDiagnosticEnemyRoot*o=u;
++ if(!out||!read_phase(o,r,d,d->phase)||v!=o->read_context_visits+1||v!=d->context_visits+1||
++ !((v==MDRRC_POSITION&&d->phase==MDRR_POSITION)||(v==MDRRC_LOAD_ANIMATOR&&d->phase==MDRR_LOAD_RELOADABLE)||(v==MDRRC_LOAD_SERIALIZING&&d->phase==MDRR_LOAD_SERIALIZING)))return false;
++ const MarvelProductProcessCtor*p=o->scene_root->process;const MarvelProductSourceSingletons*s=o->scene_root->globals->source_singletons;
++ const MarvelProductContextSnapshot*c=&o->scene_root->content->current;
++ if(!s||!s->prepared||s->failed||s->globals!=p->globals||s->context_manager!=p->context||!s->context_manager||
++ !s->ops||!s->ops->owns_actual_context_manager||!s->ops->owns_actual_context_manager(s->ops->ctx,s->context_manager)||
++ !marvel_product_context_state_read(&p->source_context_state,out)||out->manager!=s->context_manager||out->manager!=c->manager||
++ out->context!=c->context||out->ticket!=c->ticket||out->generation!=c->generation||out->actual_source_object!=c->actual_source_object)return false;
++ ++o->read_context_visits;return true;
++}
++static bool read_editor(void*u,const MarvelDiagnosticRusher*r,const MarvelDiagnosticRusherRead*d,bool*out){
++ MarvelPrologueDiagnosticEnemyRoot*o=u;
++ if(!out||!read_phase(o,r,d,MDRR_POSITION)||o->read_context_visits!=1||d->context_visits!=1||o->read_editor_visits)return false;
++ const MarvelProductSourceSingletons*s=o->scene_root->globals->source_singletons;
++ if(!s||!s->ops||!s->ops->read_actual_editor_mode||!s->ops->read_actual_editor_mode(s->ops->ctx,out))return false;
++ ++o->read_editor_visits;return true;
++}
++#endif
+ static void blocked(void*u,MarvelDiagnosticRusher*r,MarvelDiagnosticRusherPhase p){
+  MarvelPrologueDiagnosticEnemyRoot*o=u;
+  if(o&&o->native==r&&r->failed&&r->blocked_phase==p&&!o->blocked){o->blocked=p;o->failed=true;}
+@@ -263,6 +336,12 @@
+  o->enemy_ops=(MarvelDiagnosticEnemyCtorOps){.ctx=o,.owns=enemy_scope,.retain_part=retain_enemy,.owns_part=owns_enemy,.read_settings_singleton=settings_singleton,.read_engine_singleton=engine_singleton,.read_attack_singleton=attack_singleton,.read_burn_attack=read_burn,.read_burn_attack_id=read_burn_id,.character_ctor_source=true,.new_character_guid=character_guid,.unlink_character=unlink_character,.read_context_singleton=context_singleton,.read_context_editor=context_editor};
+  o->rusher_ops=(MarvelDiagnosticRusherOps){.ctx=o,.owns=rusher_scope,.retain_native=retain_native,.owns_native=owns_native,
+  .retain_part=retain_derived,.owns_part=owns_derived,.blocked=blocked,.enemy_ctor=&o->enemy_ops,.owns_enemy_base=owns_base,.source_animator=source_animator,.inherited_ctor_setter=inherited};
++ #if defined(TMNX_MARVEL_BINARY_READER_SOURCE) && defined(TMNX_MARVEL_MAIN_GAMEMENU_SOURCE)
++ if(!s->binary_readers){o->failed=true;return false;}
++ o->read_ops=(MarvelDiagnosticRusherReadOps){.ctx=o,.select_actor_reader=select_reader,.owns=read_phase,.retain_part=retain_read,.owns_part=owns_read,.read_scope=read_scope,.read_priority_reader=priority_reader,.read_context=read_context,.read_editor=read_editor};
++ /* Actual Animator2dData/Texture2D cache provider remains unbound. */
++ o->rusher_ops.read=&o->read_ops;
++#endif
+  if(!marvel_prologue_diagnostic_reader_bind_rusher_prefix(&s->reader,&o->rusher_ops)){o->failed=true;return false;}
+  return true;
+ }
+--- a/experiments/marvel/marvel_prologue_diagnostic_enemy_root.h
++++ b/experiments/marvel/marvel_prologue_diagnostic_enemy_root.h
+@@ -13,6 +13,12 @@
+  MarvelOriginalProductMessageSystem*messages;
+  MarvelDiagnosticRusherOps rusher_ops;
+  MarvelDiagnosticEnemyCtorOps enemy_ops;
++ MarvelDiagnosticRusherReadOps read_ops;
++ const MarvelOriginalBinaryReader *actor_reader,*priority_reader;
++ const void *read_parts[MDRR_PRIORITY_ID+1];
++ size_t read_sizes[MDRR_PRIORITY_ID+1];
++ uint64_t read_ids[MDRR_PRIORITY_ID+1];
++ unsigned read_count,read_context_visits,read_editor_visits;
+  MarvelDiagnosticRusher*native;
+  uint64_t native_incarnation;
+  const void*derived[RDR_EXPLODE_SOUND+1],*enemy[MDEC_CHAR_STATUS_LIST_ITEMS+1];
+--- a/experiments/marvel/marvel_prologue_diagnostic_rusher.c
++++ b/experiments/marvel/marvel_prologue_diagnostic_rusher.c
+@@ -111,8 +111,11 @@
+ bool marvel_prologue_diagnostic_rusher_prefix(MarvelDiagnosticRusher**out,MarvelProductPrologueLayer*l,MarvelProloguePhysicalData*d,const MarvelDiagnosticRusherOps*o){
+  if(!out||*out||!l||!l->diagnostic||l->phase!=MARVEL_PROLOGUE_LAYER_EMIT||l->emitted!=10||!d||d->typed!=l->constructing_row||
+    !marvel_prologue_diagnostic_rusher_row(l->catalog,d->typed)||!o||!o->owns||!o->retain_native||!o->owns_native||!o->retain_part||!o->owns_part||!o->blocked)return false;
++ const MarvelOriginalBinaryReader*reader=NULL;uint64_t reader_id=0;
++ if(o->read&&(!o->read->select_actor_reader||!o->read->select_actor_reader(o->read->ctx,l,d,d->typed->common.reader_name,&reader,&reader_id)||!reader||!reader_id))return false;
+  MarvelDiagnosticRusher*r=sceneObjectsAlloc(1,sizeof *r);if(!r)return false;*out=r;r->layer=l;r->data=d;r->typed=d->typed;r->ops=o;
+  r->native.c.obj.kind=OBJ_ENEMY;r->native.c.obj.index=-1;
++ r->read.ops=o->read;r->read.actor_reader=reader;r->read.actor_reader_id=reader_id;
+  if(!scope(r,RDR_ALLOCATE)||!o->retain_native(o->ctx,r,d->incarnation)||!o->owns_native(o->ctx,r,d->incarnation))return stop(r);r->allocated=true;
+  if(!derived_ctor(r)||!all_parts(r))return stop(r);
+  /* Actual original #7932 base call; this is intentionally not stock
+@@ -127,16 +130,19 @@
+  for(unsigned i=1;i<=3;++i){
+   if(!o->inherited_ctor_setter(o->ctx,r,i,false,i==3?250.f:0.f))return stop(r);++r->inherited_visits;
+  }
+- if(!scope(r,RDR_GAMEOBJECT_READ)||!o->read_gameobject_base||!o->read_gameobject_base(o->ctx,r)||
++ if(!scope(r,RDR_GAMEOBJECT_READ)||!(o->read?marvel_prologue_diagnostic_rusher_read_base(r):(o->read_gameobject_base&&o->read_gameobject_base(o->ctx,r)))||
+     !o->owns_enemy_base(o->ctx,r)||!r->native.c.obj.name||strcmp(r->native.c.obj.name,"SwarmerBiterRusher")||
+     r->native.c.obj.pos.x!=1790||r->native.c.obj.pos.y!=224||r->native.c.obj.pos.z||
+     r->native.c.obj.initialPos.x!=1790||r->native.c.obj.initialPos.y!=224||r->native.c.obj.initialPos.z||!r->native.c.obj.startActive||
+     !r->native.c.obj.disposed||r->native.c.obj.initialized||r->native.c.scene||r->native.data||!all_parts(r)||!same_animator(r,false))return stop(r);
+  r->base_read_done=true;
+  const MarvelCookedRoleField*f=l->catalog->fields+r->typed->first_field;
+- if(!scope(r,RDR_ANIMATION_COLOR)||!o->animation_color||!o->animation_color(o->ctx,r,f)||!same_animator(r,false))return stop(r);
++ if(!scope(r,RDR_ANIMATION_COLOR)||!(o->read?marvel_prologue_diagnostic_rusher_read_color(r,f):(o->animation_color&&o->animation_color(o->ctx,r,f)))||!same_animator(r,false))return stop(r);
+  ++r->animated_reads;
+  if(!scope(r,RDR_ANIMATION_SET))return stop(r);
++ /* New exact source owner carries #16842/#16843/#16991 actual
++    current cache route. No old broad native lease callback shortcut. */
++ if(o->read){(void)marvel_prologue_diagnostic_rusher_read_animation_prefix(r,f+1);return stop(r);}
+  /* Actual #17740 two separate Animator getters; genuine ctor has
+     already allocated it, do not reconstruct missing Animator here. */
+  for(unsigned i=1;i<=2;++i){
+--- a/experiments/marvel/marvel_prologue_diagnostic_rusher.h
++++ b/experiments/marvel/marvel_prologue_diagnostic_rusher.h
+@@ -2,6 +2,7 @@
+ #define MARVEL_PROLOGUE_DIAGNOSTIC_RUSHER_H
+ #include "marvel_product_prologue_character_factory.h"
+ #include "marvel_prologue_diagnostic_enemy_ctor.h"
++#include "marvel_prologue_diagnostic_rusher_read.h"
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ typedef struct MarvelDiagnosticRusher MarvelDiagnosticRusher;
+ /* Exact reached #7932/#317 nested base source prefix only. This source
+@@ -51,10 +52,12 @@
+  bool(*read_actor_field)(void*,MarvelDiagnosticRusher*,size_t,const MarvelCookedRoleField*);
+  void(*blocked)(void*,MarvelDiagnosticRusher*,MarvelDiagnosticRusherPhase);
+  const MarvelDiagnosticEnemyCtorOps*enemy_ctor;
++ const MarvelDiagnosticRusherReadOps*read;
+ } MarvelDiagnosticRusherOps;
+ struct MarvelDiagnosticRusher {
+  Enemy native; /* same native Enemy/Character first-member carrier, not stock Init */
+  MarvelDiagnosticEnemyCtor enemy_ctor;
++ MarvelDiagnosticRusherRead read;
+  MarvelProductPrologueLayer*layer;MarvelProloguePhysicalData*data;
+  const MarvelStage01TypedActor*typed;const MarvelDiagnosticRusherOps*ops;
+  MarvelDiagnosticRusherPhase phase,blocked_phase;
