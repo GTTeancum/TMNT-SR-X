@@ -1,0 +1,128 @@
+--- a/experiments/marvel/marvel_product_native_overlay_boot.c
++++ b/experiments/marvel/marvel_product_native_overlay_boot.c
+@@ -58,13 +58,40 @@
+     (255/255/255 and distinct dictionary), sounds; #19955 Context
+     ctor ChannelID then actual runtime type Name Popup. Same path
+     uses actual native row/context identity allocated by source caller. */
+- if(!early_id(b,&q->queue)||!early_id(b,&q->font))return false;q->font_index=-1;
++ if(!early_id(b,&q->queue))return false;
++ /* #9808 four Vector2.Zero stores after the queue, before FontID. */
++ memset(b->overlays->selection_bottom_offset,0,sizeof b->overlays->selection_bottom_offset);
++ memset(b->overlays->dialog_offset,0,sizeof b->overlays->dialog_offset);
++ memset(b->overlays->title_offset,0,sizeof b->overlays->title_offset);
++ memset(b->overlays->dialog_box,0,sizeof b->overlays->dialog_box);
++ if(!early_id(b,&q->font))return false;q->font_index=-1;
+  if(!early_id(b,&q->fsm))return false;q->current_state=q->next_state=q->previous_state=255;
+  if(!early_id(b,&q->fsm_states)||!early_id(b,&q->confirm)||!early_id(b,&q->cancel)||!early_id(b,&q->channel))return false;
+  q->channel_name="Popup";q->prefix=true;
+- /* Mandatory real original ContextManager.Singleton source getter
+-    from the same process after base ctor, not a guessed manager. */
+- return s->ops->owns_popup_prefix(s->ops->ctx,b,q);
++ /* At #13895 0x33 actual ContextManager.Singleton, immediately after
++    base Context ctor and BEFORE LoadContent<GameMenu>. Getter result
++    is the same retained process singleton, not Popup's own identity. */
++ q->getter_live=true;
++ if(!marvel_product_native_overlay_boot_owns_popup_getter(b,q,b->process->context)){
++  q->getter_live=false;return false;
++ }
++ q->manager_identity=b->process->context;
++ bool ok=s->ops->owns_popup_prefix(s->ops->ctx,b,q);
++ q->getter_live=false;q->getter_complete=ok;return ok;
++}
++bool marvel_product_native_overlay_boot_owns_popup_getter(const MarvelProductNativeOverlayBoot*b,const MarvelOriginalEarlyPopupCtor*q,uint64_t manager){
++ const MarvelNativeEarlyMenuSource*s=b?b->early_source:NULL;
++ if(!s||q!=&s->popup||!q->prefix||!q->getter_live||q->getter_complete||!manager||
++ manager!=b->process->context||manager!=b->overlays->manager||manager!=b->globals->ctor[MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT]||
++ (q->manager_identity&&q->manager_identity!=manager)||q->context==manager||!step(b,MARVEL_EARLY_MENU_POPUP)||
++ !s->completed[0]||!s->saving_anim_inited||!s->saving_anim_reset||s->active[1]||s->items[1]||
++ !b->empty_loading_created||b->empty_loading_visible||!b->overlays->source_context_state||
++ b->overlays->source_context_state!=&b->process->source_context_state||
++ !marvel_product_process_ctor_owns(b->process,MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT,manager))return false;
++ MarvelProductContextSnapshot state={0};
++ return marvel_product_context_state_owns_boot(&b->process->source_context_state,b->process->boot,b->globals)&&
++ marvel_product_context_state_read(&b->process->source_context_state,&state)&&state.loading_state==0&&
++ !state.context&&!state.worker&&!state.worker_alive&&!state.handed_off&&!state.editor;
+ }
+ static void abort_early(void*u,MarvelBootOverlayKind k){
+  MarvelProductNativeOverlayBoot*b=u;MarvelNativeEarlyMenuSource*s=b?b->early_source:NULL;
+@@ -76,7 +103,7 @@
+ }
+ static bool early_begin(MarvelNativeEarlyMenuSource*s,unsigned k){
+  if(!s||!s->prepared||s->failed||!early_kind(k)||s->items[k]||s->active[k]||s->ended[k]||!step(s->boot,k))return false;
+- if(k==MARVEL_EARLY_MENU_POPUP&&!popup_before_load(s))return false;
++ if(k==MARVEL_EARLY_MENU_POPUP&&(!popup_before_load(s)||!s->popup.getter_complete||s->popup.manager_identity!=s->boot->process->context))return false;
+  if(!s->ops->begin(s->ops->ctx,(MarvelProductEarlyMenuKind)k,s->items+k)||!s->items[k])return false;
+  s->active[k]=true;return true;
+ }
+@@ -226,8 +253,49 @@
+  else n=r->active_control;return msg(r,n,l,a);
+ }
+ static bool construct_control(void*u,MarvelNativeMenuTree*t,const MarvelNativeMenuControl*n){MarvelProductNativeOverlayMenu*r=u;if(r->kind==MAIN&&n)SDL_AtomicSet(&marvel_main_control_diagnostic,(int)(10*(n->ordinal+1)+1));bool ok=r->phase==CONSTRUCT&&r->active_control==n&&marvel_product_menu_controls_construct(&r->controls,t,n);if(ok&&r->kind==MAIN&&n)SDL_AtomicSet(&marvel_main_control_diagnostic,(int)(10*(n->ordinal+1)+2));return ok;}
+-static bool init_base(void*u,const MarvelNativeMenuControl*n){MarvelProductNativeOverlayMenu*r=u;if(r->kind==MAIN&&n)SDL_AtomicSet(&marvel_main_control_diagnostic,(int)(10*(n->ordinal+1)+3));bool ok=marvel_product_menu_controls_init_base(&r->controls,n);if(ok&&r->kind==MAIN&&n)SDL_AtomicSet(&marvel_main_control_diagnostic,(int)(10*(n->ordinal+1)+4));return ok;}
+-static bool owns_base(void*u,const MarvelNativeMenuControl*n){MarvelProductNativeOverlayMenu*r=u;return marvel_product_menu_controls_owns_base(&r->controls,n);}
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++/* The same actual recursive Read row has Disposed=true from ctor #9330.
++ * #9448 first calls ParisObject.Init #9699 (focus/Initialized), then
++ * #9727 literal ret, then virtual Disposed(false) #9358. This false
++ * setter only stores the field: no Unlink/Scene/Creator/time operation. */
++static MarvelRecursiveMenuRow* strict_early_base_row(MarvelProductNativeOverlayMenu*m,const MarvelNativeMenuControl*n){
++ MarvelNativeEarlyMenuSource*s=m&&m->root?m->root->early_source:NULL;
++ if(!s||!early_kind(m->kind)||!s->completed[m->kind]||!s->ended[m->kind]||s->active[m->kind]||!n||!node(m,n))return NULL;
++ MarvelRecursiveMenuReader*r=s->recursive[m->kind];
++ if(!r||r->running||r->failed||r->root!=s->read[m->kind]||r->root->phase!=MMG_RETURN||
++ r->tree!=m->tree||r->controls!=&m->controls||r->presenter!=&m->presenter||
++ !r->tree->live||r->completed!=r->tree->count||n->ordinal>=r->tree->count)return NULL;
++ MarvelRecursiveMenuRow*q=r->rows+n->ordinal;
++ return q->control==n&&q->constructed&&q->base_read&&q->read_complete&&q->end_read?q:NULL;
++}
++#endif
++static bool init_base(void*u,const MarvelNativeMenuControl*n){
++ MarvelProductNativeOverlayMenu*r=u;
++ if(r->kind==MAIN&&n)SDL_AtomicSet(&marvel_main_control_diagnostic,(int)(10*(n->ordinal+1)+3));
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++ MarvelRecursiveMenuRow*q=NULL;
++ if(r->root->early_source&&early_kind(r->kind)){
++  q=strict_early_base_row(r,n);
++  if(!q||r->tree->source_initialized||!q->disposed||q->scene||q->creator)return false;
++ }
++#endif
++ bool ok=marvel_product_menu_controls_init_base(&r->controls,n);
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++ if(ok&&q){q->focus=true;q->disposed=false;}
++#endif
++ if(ok&&r->kind==MAIN&&n)SDL_AtomicSet(&marvel_main_control_diagnostic,(int)(10*(n->ordinal+1)+4));
++ return ok;
++}
++static bool owns_base(void*u,const MarvelNativeMenuControl*n){
++ MarvelProductNativeOverlayMenu*r=u;
++ if(!marvel_product_menu_controls_owns_base(&r->controls,n))return false;
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++ if(r->root->early_source&&early_kind(r->kind)){
++  MarvelRecursiveMenuRow*q=strict_early_base_row(r,n);return q&&!q->disposed&&q->focus&&!q->scene&&!q->creator;
++ }
++#endif
++ return true;
++}
+ #ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+ static bool saving_anim(MarvelProductNativeOverlayMenu*m,const MarvelNativeMenuControl*n,bool reset){
+  MarvelProductNativeOverlayBoot*b=m->root;MarvelNativeEarlyMenuSource*s=b->early_source;
+--- a/experiments/marvel/marvel_product_native_overlay_boot.h
++++ b/experiments/marvel/marvel_product_native_overlay_boot.h
+@@ -63,7 +63,8 @@
+  size_t *queue_count; /* same actual retained Popup backing */
+  const uint64_t *states; /* same actual retained MenuContext FSM backing */
+  MarvelNativeMenuTree *menu;
+- uint64_t menu_identity;
++ uint64_t menu_identity,manager_identity;
++ bool getter_live,getter_complete;
+  bool prefix,tail; /* actual before/after nested original GameMenu load */
+ } MarvelOriginalEarlyPopupCtor;
+ typedef struct MarvelNativeEarlyMenuSourceOps {
+@@ -138,6 +139,7 @@
+ bool marvel_product_native_overlay_boot_prepare(MarvelProductNativeOverlayBoot*,const MarvelProductNativeOverlayBootOps*,MarvelProductGlobalServices*,MarvelProductProcessCtor*,MarvelProductNativeCoreServices*,MarvelProductFrontendDiscProvider*,MarvelProductBootRenderRegistration*,MarvelProductBootOverlays*,MarvelOriginalProductMessageSystem*,MarvelProductMultiDashOwner*,MarvelCookedBytes,const uint8_t sha[32]);
+ #ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+ bool marvel_product_native_overlay_boot_bind_early_game_menus(MarvelProductNativeOverlayBoot*,MarvelNativeEarlyMenuSource*,MarvelOriginalBinaryReaders*,const MarvelNativeEarlyMenuSourceOps*,const MarvelRecursiveMenuOps*);
++bool marvel_product_native_overlay_boot_owns_popup_getter(const MarvelProductNativeOverlayBoot*,const MarvelOriginalEarlyPopupCtor*,uint64_t);
+ bool marvel_product_native_overlay_boot_owns_early_source_visit(const MarvelProductNativeOverlayBoot*,MarvelProductEarlyMenuKind);
+ bool marvel_product_native_overlay_boot_early_source_return(const MarvelProductNativeOverlayBoot*,MarvelProductEarlyMenuKind,const MarvelSourceObjectCacheItem*,MarvelCookedBytes,uint64_t);
+ bool marvel_product_native_overlay_boot_owns_early_recursive(const MarvelProductNativeOverlayBoot*,const MarvelRecursiveMenuReader*);
