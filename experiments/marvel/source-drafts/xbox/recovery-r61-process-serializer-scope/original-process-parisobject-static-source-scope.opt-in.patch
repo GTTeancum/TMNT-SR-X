@@ -1,0 +1,251 @@
+--- a/experiments/marvel/marvel_product_native_context_main.c
++++ b/experiments/marvel/marvel_product_native_context_main.c
+@@ -584,6 +584,11 @@
+  .resolve_template_identity=later_template,.read_source_dlc_unlocked=later_dlc,.owns_stage_selection=later_stage};
+  marvel_smoke_record[3]=4;
+  if(!marvel_product_global_services_prepare(&a->globals,&a->provider.ops,&a->data,&a->data_ops,&a->content,&a->frontend,&a->workers.source,fonts,8,39u<<20,a->generation,a->storage,&a->serial))return false;
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ /* Exact original EngineSettings constructor source scope. No future
++    diagnostic admission: this only binds the existing process backing. */
++ a->globals.binary_process=&a->process;
++#endif
+  a->app_ops=(MarvelStage01ProductApplicationSourceOps){.ctx=a,.owns_actual_application=epoch,.actual_global_provider=&a->provider,.actual_type_registry=&a->types,.actual_message_system=&a->messages,
+  .actual_product_audio=&a->audio,.actual_boot_workers=&a->workers,.actual_preload_leaves=&a->leaves,.actual_audio_app=&a->audio_app,.actual_multidash=&a->dash,
+  .actual_main_flow=&a->main_flow,.actual_multidash=&a->dash,.prepare_global_source_bindings=bind_source,.prepare_boot_after_constructor=prepare_native_boot_after_context,.bind_actual_preloaded_players=source_attach_preloaded};
+--- a/experiments/marvel/marvel_product_process_ctor.c
++++ b/experiments/marvel/marvel_product_process_ctor.c
+@@ -104,6 +104,43 @@
+     !marvel_product_process_ctor_owns((void*)p,MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT,p->context))return false;
+  *out=p->paris_content_monitor;return true;
+ }
++/* Original #9777 enters the process Monitor before the actual file input.
++    This first source constructor is on the original main thread; no worker
++    or nested source lock is live. Contended source waits stay unsupported. */
++bool marvel_product_process_engine_input_begin(MarvelProductProcessCtor*p){
++ SDL_mutex*m=NULL;
++ if(!same_thread(p)||!marvel_product_global_services_ctor_current(p->globals,MARVEL_CTOR_ENGINE_SETTINGS)||
++    !marvel_product_process_content_monitor_read(p,&m)||p->engine_binary_input||p->engine_binary_read||
++    p->engine_binary_complete||p->globals->engine.data||p->globals->engine.size||
++    p->content->count||p->content->source_bytes||p->paris_object_scope_initialized||p->paris_object_scope||
++    SDL_TryLockMutex(m))return false;
++ p->engine_binary_input=true;return true;
++}
++bool marvel_product_process_engine_binary_begin(MarvelProductProcessCtor*p,MarvelCookedBytes b){
++ static const uint8_t k[]="Global/EngineSettings";
++ if(!same_thread(p)||!p->engine_binary_input||p->engine_binary_read||p->engine_binary_complete||
++    !marvel_product_global_services_ctor_current(p->globals,MARVEL_CTOR_ENGINE_SETTINGS)||
++    p->paris_object_scope_initialized||p->paris_object_scope||!b.data||!b.size||
++    b.data!=p->globals->engine.data||b.size!=p->globals->engine.size||
++    !marvel_stage01_product_global_content_owns(p->content,(MarvelCookedBytes){k,sizeof k-1},b,p->generation))return false;
++ /* #9728 .cctor establishes scope3 before the first reached static
++    getter. Reflection-backed generic cache is a separate unsupported owner.
++    #10502 saves the previous scope and writes2 before actual typed Read. */
++ p->paris_object_scope_initialized=true;p->paris_object_scope=3;
++ p->engine_binary_saved_scope=p->paris_object_scope;p->paris_object_scope=2;
++ p->engine_binary_read=true;return true;
++}
++bool marvel_product_process_engine_input_end(MarvelProductProcessCtor*p,bool actual_read_complete){
++ if(!p||!p->engine_binary_input||!p->paris_content_monitor||p->thread!=SDL_ThreadID())return false;
++ bool ok=same_thread(p)&&marvel_product_global_services_ctor_current(p->globals,MARVEL_CTOR_ENGINE_SETTINGS)&&actual_read_complete&&p->engine_binary_read&&p->paris_object_scope_initialized&&
++   p->paris_object_scope==2&&p->engine_binary_saved_scope==3&&p->globals->ctor[MARVEL_CTOR_ENGINE_SETTINGS];
++ if(ok){p->paris_object_scope=p->engine_binary_saved_scope;p->engine_binary_complete=true;}
++ /* #10502 restores only on successful Read; #9777 finally always exits
++    its Monitor. Failed partial scope is retained, not falsely repaired. */
++ p->engine_binary_input=false;p->engine_binary_read=false;
++ if(SDL_UnlockMutex(p->paris_content_monitor))ok=false;
++ return ok||fail(p);
++}
+ #endif
+ bool marvel_product_process_context_read(const MarvelProductProcessCtor*p,uint64_t*out,bool*load,bool*save){
+  if(!p||!out||!load||!save||!marvel_product_process_ctor_owns((void*)p,MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT,p->context))return false;
+--- a/experiments/marvel/marvel_product_process_ctor.h
++++ b/experiments/marvel/marvel_product_process_ctor.h
+@@ -32,6 +32,12 @@
+     from original ContextManager._assetRegistryLock and byte cache lock. */
+  SDL_mutex *paris_content_monitor;
+  bool paris_content_cctor;
++ /* Original ParisObject._serializingScope static, not a field on a
++    diagnostic reader. Access serialized by actual ContentManager monitor.
++    Early EngineSettings bridge covers the first reached #10502 input;
++    it does not qualify later native raw/cache reads as binary source reads. */
++ unsigned paris_object_scope,engine_binary_saved_scope;
++ bool paris_object_scope_initialized,engine_binary_input,engine_binary_read,engine_binary_complete;
+ #endif
+  const char *project_name,*culture,*content_root;
+  Animator loading_animation;
+@@ -50,6 +56,9 @@
+ /* Read the retained real process ContentManager static Monitor receipt.
+    Does not create, enter, or attest all prior content reads used it. */
+ bool marvel_product_process_content_monitor_read(const MarvelProductProcessCtor*,SDL_mutex**);
++bool marvel_product_process_engine_input_begin(MarvelProductProcessCtor*);
++bool marvel_product_process_engine_binary_begin(MarvelProductProcessCtor*,MarvelCookedBytes);
++bool marvel_product_process_engine_input_end(MarvelProductProcessCtor*,bool actual_read_complete);
+ #endif
+ bool marvel_product_process_context_read(const MarvelProductProcessCtor*,uint64_t*,bool*,bool*);
+ bool marvel_product_process_early_filter(MarvelProductProcessCtor*,unsigned);
+--- a/experiments/marvel/marvel_prologue_scene_content_load.c
++++ b/experiments/marvel/marvel_prologue_scene_content_load.c
+@@ -21,7 +21,7 @@
+   p->source->owns_application(p->source->ctx,p->generation,p->boot);
+ }
+ bool marvel_prologue_scene_content_prepare(MarvelPrologueSceneContentLoad*o,const MarvelPrologueSceneContentOps*s,MarvelProductFrontendDiscProvider*d,MarvelProductProcessCtor*p){
+- if(!o||o->prepared||!s||!d||!p||!p->prepared||!p->generation||!s->owns_static_visit||!s->owns_actual_static_backing||
++ if(!o||o->prepared||!s||!d||!p||!p->prepared||!p->generation||!s->owns_actual_static_backing||
+     !s->owns_diagnostic_call||!s->owns_actual_manager||!s->read_actual_scene_cache||!s->owns_original_no_replacement||!s->visit_actual_dlc_lookup_miss||
+     !s->visit_asset_load_notice||!s->begin_actual_cache_item||!s->owns_actual_cache_item||!s->read_actual_scene_reader||
+     !s->owns_actual_scene_reader||!s->construct_scene||!s->owns_actual_scene||!s->read_scene||!s->end_scene_read||!s->publish_scene)return false;
+@@ -43,10 +43,15 @@
+  o->lock_ready=true;return true;
+ }
+ bool marvel_prologue_scene_content_cctor_scope(MarvelPrologueSceneContentLoad*o){
+- if(!process_prepared(o)||o->scope_ready||o->entered||o->serializing_scope||
+-    !o->ops->owns_static_visit(o->ops->ctx,o,MPC_PARIS_OBJECT_SCOPE))return false;
+- /* Exact ParisObject .cctor #9728 first source store. */
+- o->serializing_scope=3;o->scope_ready=true;return true;
++ if(!process_prepared(o)||o->scope_ready||o->entered||!o->lock_ready||
++    o->process->thread!=SDL_ThreadID()||!o->process->paris_object_scope_initialized||
++    !o->process->engine_binary_complete||o->process->engine_binary_input||o->process->engine_binary_read)return false;
++ /* Attach the actual already-reached process static field under the
++    same Monitor, never manufacture a second .cctor after startup. */
++ if(SDL_TryLockMutex(o->content_lock))return false;
++ bool ok=o->process->paris_object_scope==3;
++ if(SDL_UnlockMutex(o->content_lock))ok=false;
++ if(ok)o->scope_ready=true;return ok;
+ }
+ static bool context(const MarvelPrologueSceneContentLoad*o,MarvelProductContextSnapshot*s,MarvelProductContentContext*c){
+  if(!owner(o)||!s||!c||o->process->thread!=SDL_ThreadID()||o->thread!=SDL_ThreadID()||
+@@ -92,19 +97,19 @@
+  return o->ops->owns_actual_manager(o->ops->ctx,c)&&o->ops->read_actual_scene_cache(o->ops->ctx,c,marvel_prologue_scene_content_cache_key(),phase,&found,&object)&&!found&&!object;
+ }
+ bool marvel_prologue_scene_content_owns_constructor(const MarvelPrologueSceneContentLoad*o,MarvelCookedBytes b){
+- return current(o)&&o->phase==MPC_SCENE_CTOR&&o->serializing_scope==2&&o->saved_binary_scope==3&&
++ return current(o)&&o->phase==MPC_SCENE_CTOR&&o->process->paris_object_scope==2&&o->saved_binary_scope==3&&
+    o->reader&&!o->scene&&o->cache_item&&o->ops->owns_actual_cache_item(o->ops->ctx,o,o->cache_item,false)&&
+    o->ops->owns_actual_scene_reader(o->ops->ctx,o,o->reader)&&
+    marvel_prologue_named_content_owns(&o->file,MARVEL_PROLOGUE_NAMED_SCENE,b);
+ }
+ bool marvel_prologue_scene_content_owns_read(const MarvelPrologueSceneContentLoad*o,const void*s,MarvelCookedBytes b){
+- return current(o)&&o->phase==MPC_SCENE_READ&&o->serializing_scope==3&&o->saved_scene_scope==2&&
++ return current(o)&&o->phase==MPC_SCENE_READ&&o->process->paris_object_scope==3&&o->saved_scene_scope==2&&
+    s&&s==o->scene&&o->ops->owns_actual_scene(o->ops->ctx,o,s)&&
+    marvel_prologue_named_content_owns(&o->file,MARVEL_PROLOGUE_NAMED_SCENE,b);
+ }
+ bool marvel_prologue_scene_content_load_diagnostic(MarvelPrologueSceneContentLoad*o,uint64_t v,const void**out){
+  if(!owner(o)||!v||!out||*out||o->entered||o->locked||o->phase!=MPC_IDLE||!o->lock_ready||!o->scope_ready||
+-    !o->content_lock||o->serializing_scope!=3||o->process->thread!=SDL_ThreadID()||
++    !o->content_lock||o->process->thread!=SDL_ThreadID()||
+     !o->ops->owns_actual_static_backing(o->ops->ctx,o))return false;
+  o->thread=SDL_ThreadID();o->visit=v;
+  if(!context(o,&o->current,&o->consumer)||!o->ops->owns_diagnostic_call(o->ops->ctx,o,v,&o->current))return false;
+@@ -126,6 +131,7 @@
+     actually uncontended scope; no fabricated waits/Threading.Run. */
+  if(SDL_TryLockMutex(o->content_lock))goto done;
+  o->locked=true;
++ if(o->process->paris_object_scope!=3)goto done;
+  /* #9777 actual selected manager TryGetValue before AssetPack route. */
+  if(!current(o)||!miss(o,o->manager,MPC_MANAGER_TRY_GET)||!raw_absent(o)||
+     !o->ops->owns_original_no_replacement(o->ops->ctx,o)||!o->ops->visit_asset_load_notice(o->ops->ctx,o,false))goto done;
+@@ -136,7 +142,7 @@
+  o->phase=MPC_FILE;
+  if(!current(o)||!marvel_prologue_named_content_open(&o->file,MARVEL_PROLOGUE_NAMED_SCENE))goto done;
+  /* #10502 original BinaryReader + save/set static ParisObject scope2. */
+- o->saved_binary_scope=o->serializing_scope;o->serializing_scope=2;o->phase=MPC_BINARY_SCOPE;
++ o->saved_binary_scope=o->process->paris_object_scope;o->process->paris_object_scope=2;o->phase=MPC_BINARY_SCOPE;
+  MarvelCookedReader r={.bytes=o->file.decoded};MarvelCookedBytes tag={0};
+  if(!marvel_cooked_string(&r,&tag)||!marvel_cooked_string_equals(tag,"ParisSerializer.Scene2dReadWriter")||
+     !o->ops->read_actual_scene_reader(o->ops->ctx,o,tag,&o->reader)||!o->reader||
+@@ -146,16 +152,16 @@
+     !o->ops->construct_scene(o->ops->ctx,o,&o->scene)||!o->scene||
+     !o->ops->owns_actual_scene(o->ops->ctx,o,o->scene))goto done;
+  /* #2307 base Read invokes virtual BeginRead, #13246 save2, set3. */
+- o->saved_scene_scope=o->serializing_scope;o->serializing_scope=3;o->phase=MPC_SCENE_READ;
++ o->saved_scene_scope=o->process->paris_object_scope;o->process->paris_object_scope=3;o->phase=MPC_SCENE_READ;
+  if(!marvel_prologue_scene_content_owns_read(o,o->scene,o->file.decoded)||
+     !o->ops->read_scene(o->ops->ctx,o,o->scene,o->file.decoded)||!marvel_prologue_scene_content_owns_read(o,o->scene,o->file.decoded))goto done;
+  o->phase=MPC_SCENE_END;
+  if(!current(o)||!o->ops->end_scene_read(o->ops->ctx,o,o->scene))goto done;
+  /* #2311 virtual Scene.EndRead restores preceding value, then #10502
+     restores prior original binary input scope only after successful Read. */
+- o->serializing_scope=o->saved_scene_scope;
+- if(o->serializing_scope!=2||o->saved_binary_scope!=3)goto done;
+- o->serializing_scope=o->saved_binary_scope;
++ o->process->paris_object_scope=o->saved_scene_scope;
++ if(o->process->paris_object_scope!=2||o->saved_binary_scope!=3)goto done;
++ o->process->paris_object_scope=o->saved_binary_scope;
+  o->phase=MPC_PUBLISH;
+  if(!current(o)||!o->ops->owns_actual_scene(o->ops->ctx,o,o->scene)||
+     !o->ops->publish_scene(o->ops->ctx,o,o->scene)||!o->ops->owns_actual_cache_item(o->ops->ctx,o,o->cache_item,true))goto done;
+--- a/experiments/marvel/marvel_prologue_scene_content_load.h
++++ b/experiments/marvel/marvel_prologue_scene_content_load.h
+@@ -11,14 +11,8 @@
+ typedef enum MarvelPrologueCacheVisit {
+  MPC_GLOBAL_IS_LOADED=1,MPC_MANAGER_TRY_GET,MPC_CACHE_RECEIPT
+ } MarvelPrologueCacheVisit;
+-typedef enum MarvelPrologueContentCctor {
+- MPC_PARIS_CONTENT_LOCK=1,MPC_PARIS_OBJECT_SCOPE
+-} MarvelPrologueContentCctor;
+ typedef struct MarvelPrologueSceneContentOps {
+  void*ctx;
+- /* Actual process source static initializer visits .cctor #9797/#9728.
+-    Cannot initialize late merely because a diagnostic wants a Scene. */
+- bool(*owns_static_visit)(void*,const MarvelPrologueSceneContentLoad*,MarvelPrologueContentCctor);
+  /* Must independently prove this is the same process static source lock
+     and scope used by actual existing native ContentManager/ParisObject;
+     all intervening actual source loads ended, not a second shadow lock. */
+@@ -66,13 +60,14 @@
+  MarvelPrologueNamedContentFile file;
+  const void *reader,*scene;
+  MarvelPrologueContentPhase phase;
+- unsigned serializing_scope,saved_binary_scope,saved_scene_scope;
++ unsigned saved_binary_scope,saved_scene_scope;
+  bool prepared,lock_ready,scope_ready,locked,entered,published,failed;
+ };
+ MarvelCookedBytes marvel_prologue_scene_content_cache_key(void);
+ bool marvel_prologue_scene_content_prepare(MarvelPrologueSceneContentLoad*,const MarvelPrologueSceneContentOps*,MarvelProductFrontendDiscProvider*,MarvelProductProcessCtor*);
+ /* Attach only the actual process .cctor Monitor receipt. No new lock. */
+ bool marvel_prologue_scene_content_cctor_lock(MarvelPrologueSceneContentLoad*);
++/* Attach retained process static scope receipt, never initialize late. */
+ bool marvel_prologue_scene_content_cctor_scope(MarvelPrologueSceneContentLoad*);
+ bool marvel_prologue_scene_content_load_diagnostic(MarvelPrologueSceneContentLoad*,uint64_t,const void**);
+ bool marvel_prologue_scene_content_owns_constructor(const MarvelPrologueSceneContentLoad*,MarvelCookedBytes);
+--- a/experiments/marvel/marvel_stage01_product_global_services.c
++++ b/experiments/marvel/marvel_stage01_product_global_services.c
+@@ -8,6 +8,9 @@
+ #include "marvel_product_animation_message_owner.h"
+ #include "marvel_product_achievement_owner.h"
+ #include <string.h>
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++#include "marvel_product_process_ctor.h"
++#endif
+ static MarvelCookedBytes key(const char*s){return (MarvelCookedBytes){(const uint8_t*)s,strlen(s)};}
+ static bool fail(MarvelProductGlobalServices*s){if(s)s->failed=true;return false;}
+ static bool live(const MarvelProductGlobalServices*s){return s&&s->prepared&&!s->failed&&s->ops&&
+@@ -41,6 +44,16 @@
+         MarvelProductCtorStep v=(MarvelProductCtorStep)i;s->ctor_current=v;MarvelCookedBytes source={0};
+         switch(v){
+         case MARVEL_CTOR_ENGINE_SETTINGS:
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++            if(s->binary_process){
++                MarvelProductProcessCtor*p=s->binary_process;
++                if(p->globals!=s||!marvel_product_process_engine_input_begin(p))return fail(s);
++                bool ok=marvel_stage01_product_global_content_read(s->content,key("Global/EngineSettings"),262144,&s->engine)&&
++                    marvel_product_process_engine_binary_begin(p,s->engine)&&ctor_leaf(s,v,s->engine);
++                if(!marvel_product_process_engine_input_end(p,ok))return fail(s);
++                continue;
++            }
++#endif
+             if(!marvel_stage01_product_global_content_read(s->content,key("Global/EngineSettings"),262144,&s->engine))return fail(s);
+             source=s->engine;break;
+         case MARVEL_CTOR_GAME_SETTINGS:
+--- a/experiments/marvel/marvel_stage01_product_global_services.h
++++ b/experiments/marvel/marvel_stage01_product_global_services.h
+@@ -81,6 +81,9 @@
+     struct MarvelProductAchievementOwner *achievements;
+     struct MarvelStage01ProductChallengeOwner *stage_challenges;
+     struct MarvelProductStageDataRuntime *stage_data_runtime;
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++    struct MarvelProductProcessCtor *binary_process;
++#endif
+     struct MarvelProductSourceSingletons *source_singletons;
+     struct MarvelProductAttackLoadOwner *attack_load;
+     struct MarvelProductDebugOwner *debug;
