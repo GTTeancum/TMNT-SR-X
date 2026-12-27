@@ -1,0 +1,727 @@
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.c
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.c
+@@ -10,6 +10,7 @@
+ #include "data.h"
+ #include <xboxkrnl/xboxkrnl.h>
+ #include <stdlib.h>
++#include <limits.h>
+ #include <stdio.h>
+ extern FILE *tmnx_fopen(const char*,const char*);
+ #include <string.h>
+@@ -189,12 +190,26 @@
+  return NULL;
+ }
+ #ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++static bool no_uncovered(const MarvelProductFrontendDiscContext*r){
++ return r&&!r->uncovered_legacy_anim&&!r->uncovered_legacy_texture&&!r->uncovered_legacy_menu;
++}
++bool marvel_product_frontend_disc_no_uncovered_local_route(MarvelProductFrontendDiscProvider*p,MarvelProductContentContext c){
++ if(!global_active(p)||c.global||!c.context||!marvel_product_frontend_disc_lock(p))return false;
++ MarvelProductFrontendDiscContext*r=context(p,&c);
++ bool ok=r&&record_live(p,r)&&no_uncovered(r);
++ return marvel_product_frontend_disc_unlock(p)&&ok;
++}
++#endif
+ bool marvel_product_frontend_disc_local_fna_cache(MarvelProductFrontendDiscProvider*p,MarvelProductContentContext c,MarvelSourceFnaCache**out){
+  if(!global_active(p)||!out||*out||c.global||!c.context||!c.manager||!p->source->owns_actual_local_fna_history)return false;
+  MarvelProductContentContext actual={0};
+  if(!marvel_product_frontend_disc_read_context(p,&actual)||!same(actual,c)||!marvel_product_frontend_disc_lock(p))return false;
+  MarvelProductFrontendDiscContext*r=context(p,&c);
+  bool ok=r&&record_live(p,r)&&r->fna_owner.cache==&r->fna_cache&&r->fna_owner.typed==&r->typed_cache&&
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++   no_uncovered(r)&&
++#endif
+    p->source->owns_actual_local_fna_history(p->source->ctx,r,&r->fna_owner);
+  if(ok)*out=&r->fna_cache;
+  return marvel_product_frontend_disc_unlock(p)&&ok;
+@@ -582,7 +597,17 @@
+   if(!ok||!marvel_stage01_product_global_content_owns(p->process->content,key(n),actual,p->generation)){ok=false;goto done;}
+  }else{
+   MarvelProductFrontendDiscContext*r=context(p,&target);
+-  if(!record_live(p,r)||!local_read(r,n,&actual))goto done;
++  if(!record_live(p,r))goto done;
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++  /* Original GameMenu #9777 excludes this type from _loadedAssets.
++     A real R93 source reader owns its stack entry and physical Read.
++     Legacy raw-only route cannot prove complete typed history. */
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++  if(!p->source_gamemenu)
++#endif
++  {if(r->uncovered_legacy_menu==UINT_MAX)goto done;++r->uncovered_legacy_menu;}
++#endif
++  if(!local_read(r,n,&actual))goto done;
+  }
+  m->source=actual;m->identity=content;*out=content;*b=actual;ok=true;
+ done:if(!ok)memset(m,0,sizeof *m);ok=marvel_product_frontend_disc_unlock(p)&&ok;
+@@ -675,7 +700,14 @@
+  if(s.use_global_content||global_loaded){
+   memcpy(p->main_menu.raw_pending,n,strlen(n)+1);
+   ok=marvel_product_menu_texture_load(global,k,out);p->main_menu.raw_pending[0]=0;
+- }else ok=marvel_product_menu_texture_load(local,k,out);
++ }else {
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++  MarvelProductFrontendDiscContext*r=context(p,&c);
++  if(!record_live(p,r)||r->uncovered_legacy_texture==UINT_MAX)goto done;
++  ++r->uncovered_legacy_texture;
++#endif
++  ok=marvel_product_menu_texture_load(local,k,out);
++ }
+ done:return marvel_product_frontend_disc_unlock(p)&&ok;
+ }
+ static bool completed(void*,uint64_t);
+@@ -746,6 +778,13 @@
+    * global flag (or actual previously retained global static texture).
+    * The original source file is read once by this selected real manager. */
+   z->static_owner=s.use_global_content?global_context(p):c;
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++  if(!z->static_owner.global){
++   MarvelProductFrontendDiscContext*r=context(p,&z->static_owner);
++   if(!record_live(p,r)||r->uncovered_legacy_texture==UINT_MAX)goto done;
++   ++r->uncovered_legacy_texture;
++  }
++#endif
+   FILE*f=tmnx_fopen("D:/Marvel/Global/Logos/fmod-logo.zxnb","rb");if(!f)goto done;
+   if(fseek(f,0,SEEK_END)){fclose(f);goto done;}long n=ftell(f);
+   if(n<=0||n>8*1024*1024||fseek(f,0,SEEK_SET)){fclose(f);goto done;}
+@@ -829,7 +868,15 @@
+   if(!read||!marvel_stage01_product_global_content_owns(p->process->content,key(n),b,p->generation))goto done;
+  }else{
+   MarvelProductFrontendDiscContext*r=context(p,&target);
+-  if(!record_live(p,r)||!local_read(r,n,&b))goto done;
++  if(!record_live(p,r))goto done;
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++  /* Legacy animation-set byte cache/read creates no original typed
++     Animator2dData and no independent FNA Texture2D source row.
++     Never silently infer history from successful native art backing. */
++  if(r->uncovered_legacy_anim==UINT_MAX)goto done;
++  ++r->uncovered_legacy_anim;
++#endif
++  if(!local_read(r,n,&b))goto done;
+  }
+  *out=(MarvelProductAnimatorSource){.key=key(a->source_key),.decoded=b,.owner=target,.source_generation=p->generation};ok=true;
+ done:return marvel_product_frontend_disc_unlock(p)&&ok;
+@@ -966,7 +1013,11 @@
+       This future scope has no native typed retirement implementation. */
+    !r->typed_cache.loaded.count&&!r->typed_cache.stack.count&&
+ #ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
+-   p->source->owns_actual_local_fna_history&&p->source->owns_actual_local_fna_history(p->source->ctx,r,&r->fna_owner)&&
++   p->source->owns_actual_local_fna_history&&
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++   no_uncovered(r)&&
++#endif
++   p->source->owns_actual_local_fna_history(p->source->ctx,r,&r->fna_owner)&&
+    !r->fna_cache.loaded_count&&!r->fna_cache.disposable_count&&
+ #endif
+ #endif
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.h
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.h
+@@ -61,6 +61,11 @@
+ #ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
+  MarvelSourceFnaCache fna_cache;
+  MarvelSourceFnaManager fna_owner;
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++ /* Monotone disqualifiers: actual legacy resource path reached without
++    paired original typed/FNA source load. Zero does NOT prove coverage. */
++ unsigned uncovered_legacy_anim,uncovered_legacy_texture,uncovered_legacy_menu;
++#endif
+ #endif
+  /* Original real #9766 local constructor CLR null. Original #9772
+     ordinary direct caller is global worker only, not local manager. */
+@@ -185,6 +190,11 @@
+ #ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
+ /* Actual source current local manager, independent complete prior FNA
+    history. Never return global cache for a local context. */
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++/* Necessary negative audit only. Actual independent source history
++   callback and original object cache still mandatory. */
++bool marvel_product_frontend_disc_no_uncovered_local_route(MarvelProductFrontendDiscProvider*,MarvelProductContentContext);
++#endif
+ bool marvel_product_frontend_disc_local_fna_cache(MarvelProductFrontendDiscProvider*,MarvelProductContentContext,MarvelSourceFnaCache**);
+ #endif
+ bool marvel_product_frontend_disc_typed_cache(MarvelProductFrontendDiscProvider*,MarvelProductContentContext,MarvelSourceObjectCache**);
+--- a/experiments/marvel/marvel_product_local_services.c
++++ b/experiments/marvel/marvel_product_local_services.c
+@@ -16,7 +16,11 @@
+ bool marvel_product_local_services_prepare(MarvelProductLocalServices*s,const MarvelProductLocalServicesOps*o,MarvelProductLocalNetwork*n,uint64_t epoch){
+  if(!s||s->prepared||s->failed||!epoch||!o||!n||!o->owns_epoch||!o->owns_reached_step||!o->read_steam_initialized||
+     !o->source_asset_pack_folder||!o->source_language||!o->source_debug_pack_count||!o->owns_target||!o->owns_outer_visit||
+-    !o->owns_epoch(o->ctx,epoch))return false;
++    !o->owns_epoch(o->ctx,epoch)
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++    ||!o->asset_pack_collection_ids||!o->owns_late_asset_pack_source||!o->read_actual_asset_loading_debug
++#endif
++    )return false;
+  *s=(MarvelProductLocalServices){.ops=o,.network=n,.epoch=epoch,.prepared=true};return true;
+ }
+ bool marvel_product_local_services_supports(MarvelSourceGlobalBootStep v){
+@@ -58,16 +62,34 @@
+  case MARVEL_GLOBAL_PRIORITY_LIST:
+    /* Original reached literal-ret routines, actual target required. */
+    break;
+- case MARVEL_GLOBAL_ASSET_PACKS_CREATE:
++ case MARVEL_GLOBAL_ASSET_PACKS_CREATE:{
+    /* Source constructor new dictionary and enabled list, initially empty. */
+-   s->asset_packs_created=true;break;
++   #ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++   MarvelSourceAssetPackManager*m=&s->pack_manager;
++   if(m->constructed||m->identity||m->loaded.identity||m->enabled.identity||
++      !s->ops->asset_pack_collection_ids(s->ops->ctx,target,&m->loaded.identity,&m->enabled.identity)||
++      !m->loaded.identity||!m->enabled.identity||m->loaded.identity==m->enabled.identity||
++      m->loaded.identity==target||m->enabled.identity==target)return fail(s);
++   m->identity=target;m->epoch=s->epoch;m->constructor_visits=1;m->constructed=true;
++#endif
++   s->asset_packs_created=true;break;}
+  case MARVEL_GLOBAL_ASSET_PACKS_ENABLE:
+-   if(!s->asset_packs_created)return fail(s);s->asset_packs_enabled=true;break;
++   if(!s->asset_packs_created)return fail(s);
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++   if(!s->pack_manager.constructed||s->pack_manager.identity!=target||s->pack_manager.enabled_static)return fail(s);
++   s->pack_manager.enabled_static=true;
++#endif
++   s->asset_packs_enabled=true;break;
+  case MARVEL_GLOBAL_DEFAULT_ASSET_PACKS:{
+    size_t debug;bool original_exists,native_exists;
+    if(!s->asset_packs_enabled||!s->ops->source_debug_pack_count(s->ops->ctx,&debug)||debug||
+       !s->ops->source_asset_pack_folder(s->ops->ctx,&original_exists,&native_exists)||original_exists||native_exists)return fail(s);
+    /* Actual missing source default folder => no LoadPack calls. */
++   #ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++   if(!s->pack_manager.enabled_static||s->pack_manager.identity!=target||s->pack_manager.loaded.count||
++      s->pack_manager.enabled.count||s->pack_manager.loaded.rows||s->pack_manager.enabled.rows)return fail(s);
++   s->pack_manager.default_checked=true;
++#endif
+    s->packs_checked=true;break;}
+  case MARVEL_GLOBAL_TEXT_LANGUAGE_PACK:
+  case MARVEL_GLOBAL_VO_LANGUAGE_PACK:{
+@@ -76,6 +98,12 @@
+    if(!s->packs_checked||s->loaded_packs||!s->ops->source_language(s->ops->ctx,voice,&language)||(!voice&&!language))return fail(s);
+    /* Original FindPackByLanguage returns null on empty source dictionary;
+     * EnablePack(null, flag) returns without changing ShouldReload. */
++   #ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++   if(!s->pack_manager.default_checked||s->pack_manager.identity!=target||s->pack_manager.enabled.count||
++      s->pack_manager.loaded.count||s->pack_manager.should_reload||
++      (voice?!s->pack_manager.text_checked||s->pack_manager.voice_checked:s->pack_manager.text_checked))return fail(s);
++   if(voice)s->pack_manager.voice_checked=true;else s->pack_manager.text_checked=true;
++#endif
+    if(voice){s->voice_language=language;s->voice_language_visited=true;}else s->text_language=language;break;}
+  case MARVEL_GLOBAL_ADD_GAME_PACKETS:
+    if(!marvel_product_local_network_add_game_packets(s->network))return fail(s);break;
+@@ -97,11 +125,32 @@
+  case MARVEL_GLOBAL_STATS_INIT:return s->stats_initialized&&!s->stats_ready&&steam_absent(s);
+  case MARVEL_GLOBAL_LEADERBOARDS:return s->leaderboards_initialized&&!s->leaderboards;
+  case MARVEL_GLOBAL_ANALYTICS_INIT:return s->analytics_initialized&&s->analytics_gate&&s->analytics_lock&&!s->analytics_stack;
+- case MARVEL_GLOBAL_ASSET_PACKS_CREATE:return s->asset_packs_created;
+- case MARVEL_GLOBAL_ASSET_PACKS_ENABLE:return s->asset_packs_enabled;
+- case MARVEL_GLOBAL_DEFAULT_ASSET_PACKS:return s->packs_checked&&!s->loaded_packs&&!s->enabled_packs&&!s->pack_should_reload;
+- case MARVEL_GLOBAL_TEXT_LANGUAGE_PACK:return s->text_language&&!s->enabled_packs;
+- case MARVEL_GLOBAL_VO_LANGUAGE_PACK:return s->voice_language_visited&&!s->enabled_packs;
++ case MARVEL_GLOBAL_ASSET_PACKS_CREATE:return s->asset_packs_created
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++  &&s->pack_manager.constructed&&s->pack_manager.identity==r&&s->pack_manager.epoch==s->epoch&&s->pack_manager.constructor_visits==1
++  &&s->pack_manager.loaded.identity&&s->pack_manager.enabled.identity&&s->pack_manager.loaded.identity!=s->pack_manager.enabled.identity
++#endif
++  ;
++ case MARVEL_GLOBAL_ASSET_PACKS_ENABLE:return s->asset_packs_enabled
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++  &&s->pack_manager.enabled_static
++#endif
++  ;
++ case MARVEL_GLOBAL_DEFAULT_ASSET_PACKS:return s->packs_checked&&!s->loaded_packs&&!s->enabled_packs&&!s->pack_should_reload
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++  &&s->pack_manager.default_checked&&!s->pack_manager.loaded.count&&!s->pack_manager.enabled.count&&!s->pack_manager.should_reload
++#endif
++  ;
++ case MARVEL_GLOBAL_TEXT_LANGUAGE_PACK:return s->text_language&&!s->enabled_packs
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++  &&s->pack_manager.text_checked
++#endif
++  ;
++ case MARVEL_GLOBAL_VO_LANGUAGE_PACK:return s->voice_language_visited&&!s->enabled_packs
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++  &&s->pack_manager.voice_checked
++#endif
++  ;
+  case MARVEL_GLOBAL_ADD_GAME_PACKETS:return s->network->game_packets_added&&s->network->packet_count==22;
+  case MARVEL_GLOBAL_NETWORK_CHANNELS:return marvel_product_local_network_boot_ready(s->network);
+  case MARVEL_GLOBAL_IAP_INIT:return s->iap_initialized&&s->iap_needs_refresh&&!s->purchases&&steam_absent(s);
+@@ -121,3 +170,27 @@
+  return live(s)&&visit&&s->leaderboards_initialized&&!s->leaderboards&&steam_absent(s)&&
+     s->ops->owns_outer_visit(s->ops->ctx,MARVEL_GLOBAL_LEADERBOARDS,visit);
+ }
++
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++bool marvel_product_local_services_empty_pack_lookup(const MarvelProductLocalServices*s,const char*path,const char**replacement){
++ if(!live(s)||!path||!*path||!replacement||*replacement)return false;
++ const MarvelSourceAssetPackManager*m=&s->pack_manager;
++ /* #9777 actual get_Singleton -> static Enabled -> second Singleton ->
++    #12734 EnabledPacks. No early-null substitution. All four later
++    real occurrences must be retained; actual empty list then returns
++    null/false, not a fake successful replacement. */
++ static const MarvelSourceGlobalBootStep steps[]={MARVEL_GLOBAL_ASSET_PACKS_CREATE,MARVEL_GLOBAL_ASSET_PACKS_ENABLE,
++ MARVEL_GLOBAL_DEFAULT_ASSET_PACKS,MARVEL_GLOBAL_TEXT_LANGUAGE_PACK,MARVEL_GLOBAL_VO_LANGUAGE_PACK};
++ if(!m->identity||m->epoch!=s->epoch||!m->constructed||!m->enabled_static||!m->default_checked||!m->text_checked||!m->voice_checked||
++    m->loaded.count||m->enabled.count||m->loaded.rows||m->enabled.rows||m->should_reload||
++    !m->loaded.identity||!m->enabled.identity||m->loaded.identity==m->enabled.identity||
++    m->identity==m->loaded.identity||m->identity==m->enabled.identity)return false;
++ for(unsigned i=0;i<sizeof steps/sizeof steps[0];++i)
++  if(s->receipt[steps[i]]!=m->identity||!marvel_product_local_services_owns((void*)s,steps[i],m->identity))return false;
++ if(!s->ops->owns_late_asset_pack_source(s->ops->ctx,m))return false;
++ *replacement=NULL;return true;
++}
++bool marvel_product_local_services_asset_debug_read(const MarvelProductLocalServices*s,bool*enabled,bool*asset_loading){
++ return live(s)&&enabled&&asset_loading&&s->ops->read_actual_asset_loading_debug(s->ops->ctx,enabled,asset_loading);
++}
++#endif
+--- a/experiments/marvel/marvel_product_local_services.h
++++ b/experiments/marvel/marvel_product_local_services.h
+@@ -6,6 +6,23 @@
+ /* Native actual original local platform branches only. No Steam/EOS connection,
+  * achievement completion, purchase, analytics post, or online leaderboard. */
+ typedef struct MarvelProductStatInfo {const char *id; uint8_t source_type;} MarvelProductStatInfo;
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++/* Original ParisEngine.AssetPackManager #12711: two distinct source
++   collection objects. This admitted source inventory has no authored packs. */
++typedef struct MarvelSourceAssetPackDictionary {
++ uint64_t identity; const void *rows; size_t count;
++} MarvelSourceAssetPackDictionary;
++typedef struct MarvelSourceEnabledPacks {
++ uint64_t identity; const void *rows; size_t count;
++} MarvelSourceEnabledPacks;
++typedef struct MarvelSourceAssetPackManager {
++ uint64_t identity,epoch;
++ MarvelSourceAssetPackDictionary loaded;
++ MarvelSourceEnabledPacks enabled;
++ unsigned constructor_visits;
++ bool constructed,enabled_static,default_checked,text_checked,voice_checked,should_reload;
++} MarvelSourceAssetPackManager;
++#endif
+ typedef struct MarvelProductLocalServicesOps {
+  void *ctx;
+  bool (*owns_epoch)(void*,uint64_t);
+@@ -21,6 +38,13 @@
+   * target, not merely the boot step number. */
+  bool (*owns_target)(void*,MarvelSourceGlobalBootStep,uint64_t*);
+  bool (*owns_outer_visit)(void*,MarvelSourceGlobalBootStep,uint64_t);
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++ /* Actual process durable identities allocated during original newobj;
++    root independently attests the actual source inventory after default scan. */
++ bool (*asset_pack_collection_ids)(void*,uint64_t,uint64_t*,uint64_t*);
++ bool (*owns_late_asset_pack_source)(void*,const MarvelSourceAssetPackManager*);
++ bool (*read_actual_asset_loading_debug)(void*,bool*,bool*);
++#endif
+ } MarvelProductLocalServicesOps;
+ typedef struct MarvelProductLocalServices {
+  const MarvelProductLocalServicesOps *ops;
+@@ -28,6 +52,9 @@
+  uint64_t epoch,receipt[MARVEL_GLOBAL_BOOT_COUNT];
+  MarvelProductStatInfo stats[19],dummy;
+  size_t stat_count,analytics_stack,purchases,leaderboards,loaded_packs,enabled_packs;
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++ MarvelSourceAssetPackManager pack_manager;
++#endif
+  SDL_sem *analytics_gate;
+  SDL_mutex *analytics_lock;
+  const char *text_language,*voice_language;
+@@ -40,6 +67,12 @@
+ bool marvel_product_local_services_owns(void*,MarvelSourceGlobalBootStep,uint64_t);
+ bool marvel_product_local_services_supports(MarvelSourceGlobalBootStep);
+ bool marvel_product_local_services_read_packs_enabled(void*,bool*);
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++/* Actual #12734 enabled-list enumeration, only exact complete empty source
++   path. Out replacement remains null; unknown/nonempty pack fails closed. */
++bool marvel_product_local_services_empty_pack_lookup(const MarvelProductLocalServices*,const char*,const char**);
++bool marvel_product_local_services_asset_debug_read(const MarvelProductLocalServices*,bool*,bool*);
++#endif
+ bool marvel_product_local_services_iap_tick(MarvelProductLocalServices*,uint64_t);
+ bool marvel_product_local_services_leaderboards_tick(MarvelProductLocalServices*,uint64_t);
+ #endif
+--- a/experiments/marvel/marvel_product_native_local_services.c
++++ b/experiments/marvel/marvel_product_native_local_services.c
+@@ -79,10 +79,38 @@
+  }
+  *out=*s;return *out!=0;
+ }
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++static bool pack_collections(void*u,uint64_t manager,uint64_t*loaded,uint64_t*enabled){
++ MarvelProductNativeLocalServices*p=u;
++ if(!live(p)||!current(p,MARVEL_GLOBAL_ASSET_PACKS_CREATE)||manager!=p->packs||!manager||
++    !loaded||*loaded||!enabled||*enabled||!marvel_product_global_services_identity_begin(p->core->globals))return false;
++ uint64_t*serial=p->core->globals->serial;
++ bool ok=*serial<=UINT64_MAX-2;if(ok){*loaded=++*serial;*enabled=++*serial;}
++ return marvel_product_global_services_identity_end(p->core->globals)&&ok;
++}
++static bool pack_late(void*u,const MarvelSourceAssetPackManager*m){
++ MarvelProductNativeLocalServices*p=u;
++ if(!live(p)||m!=&p->local->pack_manager||m->identity!=p->packs||m->epoch!=p->core->globals->generation||
++    !p->absence_admitted||!source_absence(p)||!p->local->packs_checked||!p->local->voice_language_visited)return false;
++ static const MarvelSourceGlobalBootStep steps[]={MARVEL_GLOBAL_ASSET_PACKS_CREATE,MARVEL_GLOBAL_ASSET_PACKS_ENABLE,
++ MARVEL_GLOBAL_DEFAULT_ASSET_PACKS,MARVEL_GLOBAL_TEXT_LANGUAGE_PACK,MARVEL_GLOBAL_VO_LANGUAGE_PACK};
++ for(unsigned i=0;i<sizeof steps/sizeof steps[0];++i)if(p->core->globals->receipt[steps[i]]!=p->packs)return false;
++ return true;
++}
++static bool asset_debug(void*u,bool*enabled,bool*assets){
++ MarvelProductNativeLocalServices*p=u;
++ return live(p)&&p->core->debug_epic&&p->core->globals->ctor[MARVEL_CTOR_DEBUG_SETTINGS]==p->core->debug_epic->debug&&
++  marvel_product_debug_epic_asset_log_read(p->core->debug_epic,enabled,assets);
++}
++#endif
+ static bool outer(void*u,MarvelSourceGlobalBootStep s,uint64_t v){MarvelProductNativeLocalServices*p=u;return live(p)&&v&&p->source->owns_actual_outer_visit(p->source->ctx,s,v);}
+ bool marvel_product_native_local_prepare(MarvelProductNativeLocalServices*p,const MarvelProductNativeLocalOps*o,MarvelProductNativeCoreServices*c,MarvelProductLocalServices*l){
+  if(!p||p->prepared||!o||!c||!c->prepared||!c->globals||!c->globals->constructed||!l||!c->network||!c->network->prepared||!o->owns_actual_application||!o->owns_actual_outer_visit)return false;
+  *p=(MarvelProductNativeLocalServices){.source=o,.core=c,.local=l,.prepared=true};
+- p->ops=(MarvelProductLocalServicesOps){p,epoch,current,steam,folder,language,debug_packs,target,outer};
++ p->ops=(MarvelProductLocalServicesOps){p,epoch,current,steam,folder,language,debug_packs,target,outer
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++ ,pack_collections,pack_late,asset_debug
++#endif
++ };
+  return live(p)&&marvel_product_local_services_prepare(l,&p->ops,c->network,c->globals->generation);
+ }
+--- a/experiments/marvel/marvel_product_process_ctor.c
++++ b/experiments/marvel/marvel_product_process_ctor.c
+@@ -13,6 +13,11 @@
+ #include <windows.h>
+ #include "marvel_source_sha256.h"
+ #include "marvel_prologue_texture_cache.h"
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++#include "marvel_prologue_rusher_content_source.h"
++#include "marvel_prologue_rusher_plain_texture.h"
++#include "marvel_product_local_services.h"
++#endif
+ #include "marvel_product_preload_assembly.h"
+ #include "marvel_stage01_product_boot_renderer.h"
+ #include "marvel_renderer_pixel_circle_source.h"
+@@ -360,6 +365,33 @@
+    !p->manifest_stream&&!p->manifest_raw.data&&manifest_bg_row(key)>=0&&
+    marvel_prologue_texture_cache_owns_fallback(c,a,manager,key,phase);
+ }
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++static const char route_anim_manifest[]="D:/Content/Animations/Enemies/SwarmerBiter/SwarmerBiter.zpbn";
++static const char route_texture_binary[]="D:/Content/Animations/Enemies/SwarmerBiter/SwarmerBiterTexture.zpbn";
++static const char route_texture_json[]="D:/Content/Animations/Enemies/SwarmerBiter/SwarmerBiterTexture.zjson";
++static bool rusher_route_base(const MarvelProductProcessCtor*p,const MarvelPrologueRusherContent*a,MarvelProductContentContext m){
++ return same_thread(p)&&a&&a->enemy&&a->enemy->scene_root&&a->enemy->scene_root->process==p&&
++    a->enemy->scene_root->content&&a->enemy->scene_root->content->disc==p->typed_disc&&
++    a->enemy->scene_root->content->content_lock==p->paris_content_monitor&&
++    !m.global&&m.manager&&m.context&&manifest_context_same(m,a->enemy->scene_root->content->consumer)&&
++    p->source_manifest.initialized&&!p->source_manifest.failed&&p->engine_manifest_reached&&
++    p->source_manifest.identity==p->manifest_static_identity&&p->source_manifest.ops==&p->manifest_ops&&
++    p->source_manifest.process==p->paris&&p->source_manifest.generation==p->generation&&
++    !p->manifest_stream&&!p->manifest_raw.data&&p->paris_object_scope==3;
++}
++static bool rusher_manifest_source(const MarvelProductProcessCtor*p,uint64_t manager,const char*path){
++ if(!p->manifest_rusher_phase||!p->manifest_rusher_path||strcmp(p->manifest_rusher_path,path))return false;
++ if(p->manifest_rusher_anim){
++  const MarvelPrologueRusherContent*a=p->manifest_rusher_anim;
++  return !p->manifest_rusher_texture&&p->manifest_rusher_phase==1&&!strcmp(path,route_anim_manifest)&&
++    rusher_route_base(p,a,a->manager)&&manager==a->manager.manager&&marvel_prologue_rusher_content_owns_route(a,MRC_BINARY);
++ }
++ const MarvelRusherPlainTextureOwner*t=p->manifest_rusher_texture;
++ if(!t||!rusher_route_base(p,t->content,t->manager)||manager!=t->manager.manager)return false;
++ return (p->manifest_rusher_phase==2&&!strcmp(path,route_texture_binary)&&marvel_prologue_rusher_plain_texture_owns_route(t,MRT_BINARY_MISS))||
++        (p->manifest_rusher_phase==3&&!strcmp(path,route_texture_json)&&marvel_prologue_rusher_plain_texture_owns_route(t,MRT_JSON_MISS));
++}
++#endif
+ static bool saving_source_scope(const MarvelProductProcessCtor*);
+ #ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+ static bool sc_manifest(const MarvelProductProcessCtor*,uint64_t,const char*);
+@@ -369,6 +401,9 @@
+  if(!p||m!=&p->source_manifest||process!=p->paris||gen!=p->generation||!cwd||!p->source_working_directory||strcmp(cwd,p->source_working_directory)||!path)return false;
+  if(first)return manifest_engine_scope(p)&&manager==p->typed_global.manager&&!strcmp(path,"D:/Content/Global/EngineSettings.zpbn")&&
+   !m->initialized&&!p->engine_manifest_reached;
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++ if(p->manifest_rusher_phase)return m->initialized&&rusher_manifest_source(p,manager,path);
++#endif
+ #ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+  if(p->saving_cache.nested_locked)return m->initialized&&sc_manifest(p,manager,path);
+ #endif
+@@ -480,6 +515,94 @@
+  }
+  free(b);return !SDL_UnlockMutex(p->message_lock)&&ok;
+ }
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++static bool rusher_noneditor(const MarvelProductProcessCtor*p){
++ const MarvelProductSourceSingletons*x=p->globals->source_singletons;bool editor=true;
++ return x&&x->prepared&&!x->failed&&x->context_manager==p->context&&x->ops&&x->ops->owns_actual_context_manager&&
++   x->ops->owns_actual_context_manager(x->ops->ctx,x->context_manager)&&x->ops->read_actual_editor_mode&&
++   x->ops->read_actual_editor_mode(x->ops->ctx,&editor)&&!editor;
++}
++static bool rusher_replacement(const MarvelProductProcessCtor*p,const char*name){
++ const char*replacement=NULL;
++ return rusher_noneditor(p)&&p->globals->local&&
++  marvel_product_local_services_empty_pack_lookup(p->globals->local,name,&replacement)&&!replacement;
++}
++static bool rusher_notice(MarvelProductProcessCtor*p,const char*type,const char*name,bool done){
++ if(!done){
++  /* #9777 LogOutput.Enabled false short-circuits second actual
++     DebugSettings getter. No synthetic logging or source cache success. */
++  bool enabled=true,assets=true;
++  if(!p->globals->local||!marvel_product_local_services_asset_debug_read(p->globals->local,&enabled,&assets)||enabled)return false;
++ }
++ /* Existing actual source DisplayMessage owner (same asset.load row).
++    The independent root occurrence callback is still required to prove
++    complete prior display-message history and current source ownership. */
++ return source_asset_notice(p,type,name,done);
++}
++static bool rusher_probe(MarvelProductProcessCtor*p,const MarvelPrologueRusherContent*a,const MarvelRusherPlainTextureOwner*t,unsigned phase,const char*path,bool want){
++ if(p->manifest_rusher_phase||p->manifest_rusher_path||p->manifest_rusher_anim||p->manifest_rusher_texture||
++    p->manifest_texture_phase||!path||(!a&&!t)||(a&&t))return false;
++ uint64_t id=a?a->manager.manager:t->manager.manager;
++ p->manifest_rusher_phase=phase;p->manifest_rusher_path=path;p->manifest_rusher_anim=a;p->manifest_rusher_texture=t;
++ bool exists=!want;
++ bool ok=marvel_original_manifest_file_exists(&p->source_manifest,&p->manifest_ops,p->paris,id,p->generation,p->source_working_directory,path,&exists)&&exists==want;
++ p->manifest_rusher_phase=0;p->manifest_rusher_path=NULL;p->manifest_rusher_anim=NULL;p->manifest_rusher_texture=NULL;
++ return ok;
++}
++static bool rusher_file_exists(const char*physical){
++ /* #9780 physical File.Exists (distinct from #9795 manifest Contains),
++    the approved exact native mapping of this source filename only. */
++ DWORD attrs=GetFileAttributesA(physical);return attrs!=INVALID_FILE_ATTRIBUTES&&!(attrs&FILE_ATTRIBUTE_DIRECTORY);
++}
++bool marvel_product_process_rusher_anim_route(MarvelProductProcessCtor*p,const MarvelPrologueRusherContent*a,unsigned phase){
++ if(!a||!rusher_route_base(p,a,a->manager)||!marvel_prologue_rusher_content_owns_route(a,(MarvelRusherContentVisit)phase))return false;
++ switch(phase){
++ case MRC_REPLACEMENT:return rusher_replacement(p,"Animations\\Enemies\\SwarmerBiter\\SwarmerBiter");
++ case MRC_NOTICE:return rusher_notice(p,"Animator2dData","SwarmerBiter",false);
++ case MRC_DLC:return p->source_static_dlc&&!p->source_static_dlc->count;
++ case MRC_BINARY:
++  if(p->manifest_rusher_bits||p->manifest_rusher_anim_item||p->manifest_rusher_anim_manager||
++     !rusher_probe(p,a,NULL,1,route_anim_manifest,true)||
++     !rusher_file_exists("D:\\Marvel\\Animations\\Enemies\\SwarmerBiter\\SwarmerBiter.zpbn"))return false;
++  p->manifest_rusher_bits=1;p->manifest_rusher_anim_item=a->item;p->manifest_rusher_anim_manager=a->manager.manager;return true;
++ case MRC_DONE:return p->manifest_rusher_bits==1&&p->manifest_rusher_anim_item==a->item&&p->manifest_rusher_anim_manager==a->manager.manager&&
++   rusher_notice(p,"Animator2dData","SwarmerBiter",true);
++ default:return false;
++ }
++}
++bool marvel_product_process_rusher_texture_route(MarvelProductProcessCtor*p,const MarvelRusherPlainTextureOwner*t,unsigned phase){
++ if(!t||!rusher_route_base(p,t->content,t->manager)||!marvel_prologue_rusher_plain_texture_owns_route(t,(MarvelRusherTextureVisit)phase)||
++    p->manifest_rusher_anim_item!=t->content->item||p->manifest_rusher_anim_manager!=t->manager.manager)return false;
++ switch(phase){
++ case MRT_REPLACE:return p->manifest_rusher_bits==1&&rusher_replacement(p,t->source_key);
++ case MRT_NOTICE:return p->manifest_rusher_bits==1&&rusher_notice(p,"Texture2D","SwarmerBiterTexture",false);
++ case MRT_DLC:return p->manifest_rusher_bits==1&&p->source_static_dlc&&!p->source_static_dlc->count;
++ case MRT_BINARY_MISS:
++  if(p->manifest_rusher_bits!=1||p->manifest_rusher_texture_item||p->manifest_rusher_texture_manager||
++     !rusher_probe(p,NULL,t,2,route_texture_binary,false))return false;
++  p->manifest_rusher_bits=3;p->manifest_rusher_texture_item=t->item;p->manifest_rusher_texture_manager=t->manager.manager;return true;
++ case MRT_RAW_MISS:
++  /* #9782 actual generic default value (Texture2D reference null). */
++  if(p->manifest_rusher_bits!=3||p->manifest_rusher_texture_item!=t->item||p->manifest_rusher_texture_manager!=t->manager.manager)return false;
++  p->manifest_rusher_bits=7;return true;
++ case MRT_JSON_MISS:
++  if(p->manifest_rusher_bits!=7||p->manifest_rusher_texture_item!=t->item||p->manifest_rusher_texture_manager!=t->manager.manager||
++     !rusher_probe(p,NULL,t,3,route_texture_json,false))return false;
++  p->manifest_rusher_bits=15;return true;
++ case MRT_XNB:
++  /* FNA #4258 virtual OpenStream #9780 on extensionless key: actual
++     EditorMode read, first compressed extension .zxnb, File.Exists.
++     No extra manifest Contains for FNA's XNB fallback. */
++  if(p->manifest_rusher_bits!=15||p->manifest_rusher_texture_item!=t->item||p->manifest_rusher_texture_manager!=t->manager.manager||
++     !rusher_noneditor(p)||!t->fna->paris||strcmp(t->fna->extensions[0],".zxnb")||
++     !rusher_file_exists("D:\\Marvel\\Animations\\Enemies\\SwarmerBiter\\SwarmerBiterTexture.zxnb"))return false;
++  p->manifest_rusher_bits=31;return true;
++ case MRT_DONE:return p->manifest_rusher_bits==31&&p->manifest_rusher_texture_item==t->item&&
++  p->manifest_rusher_texture_manager==t->manager.manager&&rusher_notice(p,"Texture2D","SwarmerBiterTexture",true);
++ default:return false;
++ }
++}
++#endif
+ /* Actual #20061 first GameMenu SavingHUD through default global manager.
+  * Popup is intentionally not admitted until actual nested Saving source
+  * history and source Init/Reset/loading animator have been retained. */
+--- a/experiments/marvel/marvel_product_process_ctor.h
++++ b/experiments/marvel/marvel_product_process_ctor.h
+@@ -215,6 +215,15 @@
+  const MarvelSourceObjectCacheItem *manifest_bg_item[2];
+  MarvelProductContentContext manifest_bg_manager[2];
+  unsigned manifest_texture_phase,manifest_bg_bits[2];
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++ /* Exact synchronous #9795 source probe, one local typed item/manager. */
++ const struct MarvelPrologueRusherContent*manifest_rusher_anim;
++ const struct MarvelRusherPlainTextureOwner*manifest_rusher_texture;
++ const char*manifest_rusher_path;
++ const struct MarvelSourceObjectCacheItem*manifest_rusher_anim_item,*manifest_rusher_texture_item;
++ uint64_t manifest_rusher_anim_manager,manifest_rusher_texture_manager;
++ unsigned manifest_rusher_phase,manifest_rusher_bits;
++#endif
+  const struct MarvelProductPreloadAssembly *source_json_assembly;
+  const void *source_global_compressed_json_cache;
+  uint64_t source_global_compressed_json_identity;
+@@ -236,6 +245,12 @@
+ /* Read the retained real process ContentManager static Monitor receipt.
+    Does not create, enter, or attest all prior content reads used it. */
+ bool marvel_product_process_content_monitor_read(const MarvelProductProcessCtor*,SDL_mutex**);
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++struct MarvelPrologueRusherContent;
++struct MarvelRusherPlainTextureOwner;
++bool marvel_product_process_rusher_anim_route(MarvelProductProcessCtor*,const struct MarvelPrologueRusherContent*,unsigned);
++bool marvel_product_process_rusher_texture_route(MarvelProductProcessCtor*,const struct MarvelRusherPlainTextureOwner*,unsigned);
++#endif
+ #if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE)
+ bool marvel_product_process_fna_content_device(MarvelProductProcessCtor*,MarvelSourceFnaManager*,const struct MarvelProductBootRenderer*,const void**,uint64_t*);
+ bool marvel_product_process_fna_backbuffer_apply(MarvelProductProcessCtor*,const struct MarvelProductBootRenderer*,unsigned,unsigned,bool);
+--- a/experiments/marvel/marvel_prologue_rusher_content_source.c
++++ b/experiments/marvel/marvel_prologue_rusher_content_source.c
+@@ -14,7 +14,11 @@
+  !marvel_prologue_scene_content_owns_read(c,c->scene,c->file.decoded)||!s->scene_item||s->scene_item->object||s->scene_item->object_identity||
+  strcmp(s->scene_item->key,"level/scene2d/levelprologue/levelprologue")||!s->ops->owns_scene_item(s->ops->ctx,s,s->scene_item,c->cache_item))return false;
+  MarvelSourceObjectCache*cache=NULL;
+- return marvel_product_frontend_disc_typed_cache(c->disc,c->manager,&cache)&&marvel_source_object_cache_owns_item(cache,s->scene_item)&&s->ops->owns_coverage(s->ops->ctx,s,c->manager,cache);
++ return
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++ !c->manager.global&&marvel_product_frontend_disc_no_uncovered_local_route(c->disc,c->manager)&&
++#endif
++ marvel_product_frontend_disc_typed_cache(c->disc,c->manager,&cache)&&marvel_source_object_cache_owns_item(cache,s->scene_item)&&s->ops->owns_coverage(s->ops->ctx,s,c->manager,cache);
+ }
+ static bool actor(const MarvelPrologueRusherContent*s,const MarvelDiagnosticRusher*r,const MarvelDiagnosticRusherRead*d){
+  return live(s)&&r&&d&&s->enemy->native==r&&d==&r->read&&d->ops==&s->enemy->read_ops&&
+@@ -24,7 +28,11 @@
+  d->ops->owns(d->ops->ctx,r,d,MDRR_LOAD_RELOADABLE);
+ }
+ bool marvel_prologue_rusher_content_prepare(MarvelPrologueRusherContent*s,const MarvelRusherContentOps*ops,MarvelPrologueDiagnosticEnemyRoot*o,const MarvelSourceObjectCacheItem*i){
+- if(!s||s->prepared||!ops||!ops->owns_coverage||!ops->owns_scene_item||!ops->visit||!o||!i)return false;
++ if(!s||s->prepared||!ops||!ops->owns_coverage||!ops->owns_scene_item||!ops->visit||!o||!i
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++ ||!ops->owns_direct_source_route
++#endif
++ )return false;
+  *s=(MarvelPrologueRusherContent){.ops=ops,.enemy=o,.scene_item=i,.prepared=true};if(!live(s)){s->failed=true;return false;}return true;
+ }
+ static bool identity(MarvelPrologueRusherContent*s,uint64_t*out){
+@@ -127,8 +135,30 @@
+  !marvel_cooked_animator_palette_source_read(s->file.decoded,&a->palette))return false;
+  a->read=true;return true;
+ }
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++bool marvel_prologue_rusher_content_owns_route(const MarvelPrologueRusherContent*s,MarvelRusherContentVisit phase){
++ if(!actor(s,s->rusher,s->read)||s->visit!=phase||!s->locked||s->complete||
++    phase<MRC_REPLACEMENT||phase>MRC_DONE||phase==MRC_READ)return false;
++ const MarvelPrologueSceneContentLoad*c=s->enemy->scene_root->content;
++ MarvelSourceObjectCache*z=NULL;
++ if(s->manager.global||!same(s->manager,c->consumer)||!marvel_product_frontend_disc_typed_cache(c->disc,s->manager,&z)||z!=s->cache)return false;
++ const MarvelSourceObjectCacheItem*hit=NULL;
++ if(!marvel_source_object_cache_lookup(z,key,&hit))return false;
++ if(phase==MRC_REPLACEMENT||phase==MRC_NOTICE)return !s->item&&!hit;
++ if(!s->item||!marvel_source_object_cache_owns_item(z,s->item)||strcmp(s->item->key,key))return false;
++ return phase==MRC_DONE?(hit==s->item&&hit->object==&s->data&&hit->object_identity==s->data.id):
++   (!hit&&!s->item->object&&!s->item->object_identity&&z->stack.count&&z->stack.rows[z->stack.count-1]==s->item);
++}
++#endif
+ static bool visit(MarvelPrologueRusherContent*s,MarvelRusherContentVisit p){
+- if(!actor(s,s->rusher,s->read))return false;s->visit=p;return s->ops->visit(s->ops->ctx,s,p);
++ if(!actor(s,s->rusher,s->read))return false;s->visit=p;
++ /* Root still independently qualifies actual source occurrence/history;
++    selected late routes now directly perform original source operations. */
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++ if(p==MRC_REPLACEMENT||p==MRC_NOTICE||p==MRC_DLC||p==MRC_BINARY||p==MRC_DONE)
++  return s->ops->owns_direct_source_route(s->ops->ctx,s,p)&&marvel_product_process_rusher_anim_route(s->enemy->scene_root->content->process,s,p);
++#endif
++ return s->ops->visit(s->ops->ctx,s,p);
+ }
+ bool marvel_prologue_rusher_content_load(MarvelPrologueRusherContent*s,const MarvelDiagnosticRusher*r,MarvelDiagnosticRusherRead*d,MarvelCookedBytes path,bool global,bool force,MarvelDiagnosticRusherAnimatorData*out){
+  if(!actor(s,r,d)||s->locked||s->rusher||!out||out->object||force||global!=d->load_context.use_global_content||
+--- a/experiments/marvel/marvel_prologue_rusher_content_source.h
++++ b/experiments/marvel/marvel_prologue_rusher_content_source.h
+@@ -48,6 +48,12 @@
+  /* Exact original source visits: manager/names, AssetPack, notice, DLC,
+     manifest .zpbn, DONE. Root must actually dispatch, not infer. */
+  bool(*visit)(void*,const MarvelPrologueRusherContent*,MarvelRusherContentVisit);
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++ /* Independent pure ownership of the actual source occurrence and
++    complete relevant backing (e.g. display/DLC history). This MUST NOT
++    execute the source operation: direct process owner below does it. */
++ bool(*owns_direct_source_route)(void*,const MarvelPrologueRusherContent*,MarvelRusherContentVisit);
++#endif
+ } MarvelRusherContentOps;
+ struct MarvelPrologueRusherContent {
+  const MarvelRusherContentOps*ops;
+@@ -65,6 +71,10 @@
+  unsigned saved_scope;
+  bool prepared,locked,failed,complete;
+ };
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++/* Current actual source Load scope, not source cache coverage. */
++bool marvel_prologue_rusher_content_owns_route(const MarvelPrologueRusherContent*,MarvelRusherContentVisit);
++#endif
+ bool marvel_prologue_rusher_content_prepare(MarvelPrologueRusherContent*,const MarvelRusherContentOps*,MarvelPrologueDiagnosticEnemyRoot*,const MarvelSourceObjectCacheItem*);
+ bool marvel_prologue_rusher_content_load(MarvelPrologueRusherContent*,const MarvelDiagnosticRusher*,MarvelDiagnosticRusherRead*,MarvelCookedBytes,bool,bool,MarvelDiagnosticRusherAnimatorData*);
+ bool marvel_prologue_rusher_content_owns(const MarvelPrologueRusherContent*,const MarvelDiagnosticRusher*,const MarvelDiagnosticRusherRead*,const MarvelDiagnosticRusherAnimatorData*);
+--- a/experiments/marvel/marvel_prologue_rusher_plain_texture.c
++++ b/experiments/marvel/marvel_prologue_rusher_plain_texture.c
+@@ -6,6 +6,9 @@
+ #include "data.h"
+ #include <SDL_timer.h>
+ #include <stdio.h>
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++#include <windows.h>
++#endif
+ #include <stdlib.h>
+ #include <string.h>
+ static const char authored[]="Animations\\Enemies\\SwarmerBiter\\SwarmerBiterTexture";
+@@ -28,6 +31,9 @@
+ #ifndef TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE
+  !o->read_actual_graphics_device||
+ #endif
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++ !o->owns_direct_source_route||
++#endif
+  !c||!c->prepared||c->failed)return false;
+  *s=(MarvelRusherPlainTextureOwner){.ops=o,.content=c,.prepared=true};return true;
+ }
+@@ -37,8 +43,30 @@
+  bool ok=*g->serial<UINT64_MAX;if(ok)*out=++*g->serial;
+  return marvel_product_global_services_identity_end(g)&&ok;
+ }
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++bool marvel_prologue_rusher_plain_texture_owns_route(const MarvelRusherPlainTextureOwner*s,MarvelRusherTextureVisit phase){
++ if(!live(s,s->rusher,s->read)||s->phase!=phase||!s->locked||s->complete||
++    phase<MRT_REPLACE||phase>MRT_DONE||phase==MRT_DEVICE||phase==MRT_NATIVE)return false;
++ const MarvelPrologueSceneContentLoad*c=s->content->enemy->scene_root->content;
++ MarvelSourceObjectCache*z=NULL;
++ if(s->manager.global||!same(s->manager,c->consumer)||s->typed!=s->content->cache||
++    !marvel_product_frontend_disc_typed_cache(c->disc,s->manager,&z)||z!=s->typed||
++    !s->fna||s->fna->typed!=z||s->fna->cache!=s->fna_cache)return false;
++ const MarvelSourceObjectCacheItem*hit=NULL;
++ if(!marvel_source_object_cache_lookup(z,cache_key,&hit))return false;
++ if(phase==MRT_REPLACE||phase==MRT_NOTICE)return !s->item&&!hit;
++ if(!s->item||!marvel_source_object_cache_owns_item(z,s->item)||strcmp(s->item->key,cache_key)||s->item->parent!=s->content->item)return false;
++ return phase==MRT_DONE?(hit==s->item&&hit->object==&s->texture&&hit->object_identity==s->texture.identity):
++   (!hit&&!s->item->object&&!s->item->object_identity&&z->stack.count&&z->stack.rows[z->stack.count-1]==s->item);
++}
++#endif
+ static bool visit(MarvelRusherPlainTextureOwner*s,MarvelRusherTextureVisit p){
+- if(!live(s,s->rusher,s->read))return false;s->phase=p;return s->ops->visit(s->ops->ctx,s,p);
++ if(!live(s,s->rusher,s->read))return false;s->phase=p;
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++ if(p==MRT_REPLACE||p==MRT_NOTICE||p==MRT_DLC||p==MRT_BINARY_MISS||p==MRT_RAW_MISS||p==MRT_JSON_MISS||p==MRT_XNB||p==MRT_DONE)
++  return s->ops->owns_direct_source_route(s->ops->ctx,s,p)&&marvel_product_process_rusher_texture_route(s->content->enemy->scene_root->process,s,p);
++#endif
++ return s->ops->visit(s->ops->ctx,s,p);
+ }
+ static bool context(MarvelRusherPlainTextureOwner*s,MarvelProductContextSnapshot*out){
+  MarvelProductProcessCtor*p=s->content->enemy->scene_root->process;const MarvelProductSourceSingletons*x=p->globals->source_singletons;
+--- a/experiments/marvel/marvel_prologue_rusher_plain_texture.h
++++ b/experiments/marvel/marvel_prologue_rusher_plain_texture.h
+@@ -16,6 +16,11 @@
+     prove actual source registered service and renderer/device owner.
+     Native C3D device presence alone is NOT this source authority. */
+  bool(*read_actual_graphics_device)(void*,const MarvelRusherPlainTextureOwner*,const MarvelSourceGameServices*,const void**,uint64_t*);
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++ /* Pure independent scope/history proof for direct process operations;
++    never execute original runtime route a second time. */
++ bool(*owns_direct_source_route)(void*,const MarvelRusherPlainTextureOwner*,MarvelRusherTextureVisit);
++#endif
+ } MarvelRusherPlainTextureOps;
+ typedef struct MarvelRusherPlainTexture {
+  uint64_t identity,resource,lease;
+@@ -42,6 +47,9 @@
+  unsigned context_reads;
+  bool prepared,locked,failed,complete;
+ };
++#ifdef TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE
++bool marvel_prologue_rusher_plain_texture_owns_route(const MarvelRusherPlainTextureOwner*,MarvelRusherTextureVisit);
++#endif
+ bool marvel_prologue_rusher_plain_texture_prepare(MarvelRusherPlainTextureOwner*,const MarvelRusherPlainTextureOps*,MarvelPrologueRusherContent*);
+ bool marvel_prologue_rusher_plain_texture_load(MarvelRusherPlainTextureOwner*,const MarvelDiagnosticRusher*,MarvelDiagnosticRusherRead*);
+ #endif
