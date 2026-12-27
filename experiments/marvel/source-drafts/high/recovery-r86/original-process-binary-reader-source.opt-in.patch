@@ -1,0 +1,143 @@
+--- a/experiments/marvel/marvel_stage01_product_global_services.h
++++ b/experiments/marvel/marvel_stage01_product_global_services.h
+@@ -83,6 +83,9 @@
+     struct MarvelProductStageDataRuntime *stage_data_runtime;
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+     struct MarvelProductProcessCtor *binary_process;
++#ifdef TMNX_MARVEL_BINARY_READER_SOURCE
++    struct MarvelOriginalBinaryReaders *binary_readers;
++#endif
+ #endif
+     struct MarvelProductSourceSingletons *source_singletons;
+     struct MarvelProductAttackLoadOwner *attack_load;
+--- a/experiments/marvel/marvel_stage01_product_global_services.c
++++ b/experiments/marvel/marvel_stage01_product_global_services.c
+@@ -10,6 +10,9 @@
+ #include <string.h>
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ #include "marvel_product_process_ctor.h"
++#ifdef TMNX_MARVEL_BINARY_READER_SOURCE
++#include "marvel_original_binary_readers.h"
++#endif
+ #endif
+ static MarvelCookedBytes key(const char*s){return (MarvelCookedBytes){(const uint8_t*)s,strlen(s)};}
+ static bool fail(MarvelProductGlobalServices*s){if(s)s->failed=true;return false;}
+@@ -49,7 +52,13 @@
+                 MarvelProductProcessCtor*p=s->binary_process;
+                 if(p->globals!=s||!marvel_product_process_engine_input_begin(p))return fail(s);
+                 bool ok=marvel_stage01_product_global_content_read(s->content,key("Global/EngineSettings"),262144,&s->engine)&&
++#ifdef TMNX_MARVEL_BINARY_READER_SOURCE
++                    s->binary_readers&&s->binary_readers->process==p&&marvel_original_binary_readers_engine_ctor(s->binary_readers,s->engine)&&
++#endif
+                     marvel_product_process_engine_binary_begin(p,s->engine)&&
++#ifdef TMNX_MARVEL_BINARY_READER_SOURCE
++                    marvel_original_binary_readers_engine_lookup(s->binary_readers,s->engine)&&marvel_original_binary_readers_owns_engine(s->binary_readers)&&
++#endif
+                     s->ops->ctor_visit(s->ops->ctx,v,s->engine,&p->engine_binary_identity)&&p->engine_binary_identity&&
+                     s->ops->owns_ctor(s->ops->ctx,v,p->engine_binary_identity);
+                 if(!marvel_product_process_engine_input_end(p,ok)||!marvel_product_process_engine_create_or_load_finish(p))return fail(s);
+--- a/experiments/marvel/marvel_product_native_context_main.c
++++ b/experiments/marvel/marvel_product_native_context_main.c
+@@ -82,6 +82,9 @@
+ #include "marvel_native_memory_snapshot.h"
+ #include "marvel_port_save_codec.h"
+ #include "marvel_source_identity_time.h"
++#ifdef TMNX_MARVEL_BINARY_READER_SOURCE
++#include "marvel_original_binary_readers.h"
++#endif
+ #ifdef TMNX_MARVEL_PROLOGUE_PROCESS_SCENE_STATIC
+ #include "marvel_prologue_process_scene_root.h"
+ #endif
+@@ -255,6 +258,9 @@
+  MarvelOriginalProductMessageTails tails;
+  MarvelOriginalProductMessageTailOps tails_ops;
+  MarvelProductOriginalTypeRegistry types;
++#ifdef TMNX_MARVEL_BINARY_READER_SOURCE
++ MarvelOriginalBinaryReaders binary_readers;
++#endif
+ #ifdef TMNX_MARVEL_PROLOGUE_PROCESS_SCENE_STATIC
+  MarvelPrologueProcessSceneRoot prologue_scene;
+ #endif
+@@ -558,11 +564,20 @@
+ static bool later_multidash_language(void*u,MarvelProductMultiDashOwner*d){NativeApp*a=u;return root(a)&&marvel_product_native_overlay_boot_multidash_language(&a->overlay_root,d);}
+ static bool bind_source(void*u,MarvelProductGlobalServices*g){NativeApp*a=u;if(!root(a)||g!=&a->globals||!a->app.prepared)return false;
+  marvel_smoke_record[3]=5;
++#ifdef TMNX_MARVEL_BINARY_READER_SOURCE
++ /* Registration only. Original #9792 and #10505 occur inside the first
++    EngineSettings source binary load while actual process Monitor held. */
++ if(g->binary_readers||!marvel_original_binary_readers_prepare(&a->binary_readers,&a->process))return false;
++ g->binary_readers=&a->binary_readers;
++#endif
+ #ifdef TMNX_MARVEL_PROLOGUE_PROCESS_SCENE_STATIC
+  /* Same actual process and existing durable native Character common
+     storage, before Paris constructor's real SceneInfoType setter.
+     Registration only; .cctor occurs at exact static type use. */
+  if(!marvel_prologue_process_scene_root_prepare(&a->prologue_scene,&a->process,&a->types,&a->preload.assembly.characters.common))return false;
++#ifdef TMNX_MARVEL_BINARY_READER_SOURCE
++ if(!marvel_prologue_process_scene_bind_binary_readers(&a->prologue_scene,&a->binary_readers))return false;
++#endif
+ #endif
+  a->messages_ops=(MarvelOriginalProductMessageSystemOps){a,global_epoch,later_message_link,later_message_state,later_message_should,later_message_process,message_context,message_gameinfo};a->messages_ops.owns_actual_player_added3=added3_owns;a->messages_ops.owns_actual_title_player_removed5=title_removed5_owns;a->messages_ops.owns_actual_title_player_added3=title_added3_owns;
+  a->tails_ops=(MarvelOriginalProductMessageTailOps){a,global_epoch,later_current_language,later_multidash_language};
+--- a/experiments/marvel/marvel_prologue_process_scene_root.h
++++ b/experiments/marvel/marvel_prologue_process_scene_root.h
+@@ -3,6 +3,9 @@
+ #include "marvel_prologue_diagnostic_reader.h"
+ #include "marvel_product_original_type_registry.h"
+ #include "marvel_boot_global_texture2d.h"
++#ifdef TMNX_MARVEL_BINARY_READER_SOURCE
++#include "marvel_original_binary_readers.h"
++#endif
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ typedef struct MarvelPrologueProcessSceneRoot MarvelPrologueProcessSceneRoot;
+ /* Actual retained source metadata/collection objects. The logger has a
+@@ -37,6 +40,9 @@
+  /* Native root storage registered only; no source diagnostic admission
+     until real R57 manager/cache and all actual provider callbacks. */
+  MarvelPrologueSceneContentLoad*content;
++#ifdef TMNX_MARVEL_BINARY_READER_SOURCE
++ MarvelOriginalBinaryReaders *binary_readers;
++#endif
+  MarvelPrologueSceneOwner scene;
+  MarvelPrologueDiagnosticReader reader;
+  MarvelPrologueSceneGOFolder folder;
+@@ -56,6 +62,13 @@
+    late after the original MenuContext source occurrence. */
+ bool marvel_prologue_process_scene_bind_empty_pixel(MarvelPrologueProcessSceneRoot*,MarvelBootGlobalTexture2DOwner*);
+ bool marvel_prologue_process_scene_bind_content(MarvelPrologueProcessSceneRoot*,MarvelPrologueSceneContentLoad*);
++#ifdef TMNX_MARVEL_BINARY_READER_SOURCE
++/* Bind before original first EngineSettings read (no late reader adoption).
++   Exact direct callbacks for R57 same process source root, not tag-only. */
++bool marvel_prologue_process_scene_bind_binary_readers(MarvelPrologueProcessSceneRoot*,MarvelOriginalBinaryReaders*);
++bool marvel_prologue_process_scene_read_type(void*,MarvelPrologueSceneContentLoad*,MarvelCookedBytes,const void**);
++bool marvel_prologue_process_scene_owns_type(void*,const MarvelPrologueSceneContentLoad*,const void*);
++#endif
+ /* Populate only currently implemented concrete original R78 leaves.
+    Unbound actual source asset/other lifetime leaves remain NULL.
+    Never pass incomplete ops to actual Scene constructor. Root's later
+--- a/experiments/marvel/marvel_prologue_process_scene_root.c
++++ b/experiments/marvel/marvel_prologue_process_scene_root.c
+@@ -137,6 +137,23 @@
+  !marvel_product_boot_render_registration_owns_menu_shared(o->render,o->render->menu_shared)||o->scene_loads)return false;
+  r->global_pixel=o;return true;
+ }
++#ifdef TMNX_MARVEL_BINARY_READER_SOURCE
++bool marvel_prologue_process_scene_bind_binary_readers(MarvelPrologueProcessSceneRoot*r,MarvelOriginalBinaryReaders*b){
++ if(!root(r)||r->binary_readers||r->static_complete||r->static_running||!b||!b->prepared||b->constructed||b->engine_read||
++    b->process!=r->process||r->globals->binary_readers!=b)return false;
++ r->binary_readers=b;return true;
++}
++bool marvel_prologue_process_scene_read_type(void*u,MarvelPrologueSceneContentLoad*d,MarvelCookedBytes tag,const void**out){
++ MarvelPrologueProcessSceneRoot*r=u;
++ return marvel_prologue_process_scene_static_owns(r)&&r->content==d&&r->binary_readers&&r->globals->binary_readers==r->binary_readers&&
++    marvel_original_binary_readers_scene_lookup(r->binary_readers,d,tag,out);
++}
++bool marvel_prologue_process_scene_owns_type(void*u,const MarvelPrologueSceneContentLoad*d,const void*x){
++ MarvelPrologueProcessSceneRoot*r=u;
++ return marvel_prologue_process_scene_static_owns(r)&&r->content==d&&r->binary_readers&&r->globals->binary_readers==r->binary_readers&&
++    marvel_original_binary_readers_owns_scene(r->binary_readers,d,x);
++}
++#endif
+ bool marvel_prologue_process_scene_bind_content(MarvelPrologueProcessSceneRoot*r,MarvelPrologueSceneContentLoad*d){
+  if(!marvel_prologue_process_scene_static_owns(r)||r->content||r->scene.prepared||r->common->active||r->common->room||!r->common->prepared||!r->common->pre_context||r->common->source_generation!=r->process->generation||
+  !d||!d->prepared||!d->lock_ready||!d->scope_ready||d->entered||d->failed||d->process!=r->process||
