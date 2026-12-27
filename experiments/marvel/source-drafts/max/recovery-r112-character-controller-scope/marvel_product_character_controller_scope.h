@@ -1,0 +1,36 @@
+#ifndef MARVEL_PRODUCT_CHARACTER_CONTROLLER_SCOPE_H
+#define MARVEL_PRODUCT_CHARACTER_CONTROLLER_SCOPE_H
+#include "marvel_product_character_panel_reset.h"
+#include "marvel_product_character_worker_rows_scope.h"
+#include "marvel_product_native_title_input.h"
+#include "marvel_product_paris_runtime_owner.h"
+typedef struct MarvelProductCharacterControllerScope MarvelProductCharacterControllerScope;
+typedef struct MarvelProductCharacterControllerOps {
+ void*ctx;
+ bool(*owns_actual_persisted_player)(void*,const MarvelProductCharacterControllerScope*);
+ bool(*owns_actual_context_phase)(void*,const MarvelProductCharacterControllerScope*);
+ bool(*owns_actual_tail_complete)(void*,const MarvelProductCharacterControllerScope*);
+} MarvelProductCharacterControllerOps;
+struct MarvelProductCharacterControllerScope {
+ const MarvelProductCharacterControllerOps*ops;
+ MarvelProductNativeTitleInput*title;
+ MarvelProductCharacterPanelReset*reset;
+ const MarvelProductParisRuntimeOwner*runtime;
+ const MarvelProductPostbootRootBinding*binding;
+ MarvelSourcePlayerManager*manager;
+ const MarvelSourcePlayer*player;
+ TmnxOriginalPadSample raw;
+ MarvelSourceMenuButtonSample sample;
+ uint64_t context,ticket,outer,visit,scan,last_visit,last_scan;
+ float dt;
+ bool prepared,opening,frame_live,rows_live,rows_done,sample_bound,failed;
+};
+bool marvel_product_character_controller_prepare(MarvelProductCharacterControllerScope*,MarvelProductNativeTitleInput*,MarvelProductCharacterPanelReset*,const MarvelProductParisRuntimeOwner*,const MarvelProductCharacterControllerOps*);
+bool marvel_product_character_controller_begin(MarvelProductCharacterControllerScope*,uint64_t,float);
+bool marvel_product_character_controller_owns_frame(const MarvelProductCharacterControllerScope*,uint64_t,uint64_t);
+bool marvel_product_character_controller_begin_rows(MarvelProductCharacterControllerScope*,uint64_t,uint64_t,float);
+bool marvel_product_character_controller_finish_rows(MarvelProductCharacterControllerScope*);
+bool marvel_product_character_controller_owns_tail(const MarvelProductCharacterControllerScope*,uint64_t,uint64_t,float);
+bool marvel_product_character_controller_set_ready(const MarvelProductCharacterControllerScope*,const MarvelProductBootContextTailOwner*,MarvelSourcePlayer*,uint64_t,MarvelCookedBytes);
+bool marvel_product_character_controller_consume_tail(MarvelProductCharacterControllerScope*,const MarvelProductBootContextTailOwner*);
+#endif
