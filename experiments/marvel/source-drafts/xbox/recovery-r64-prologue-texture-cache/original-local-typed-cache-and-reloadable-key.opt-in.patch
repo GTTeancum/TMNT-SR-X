@@ -1,0 +1,129 @@
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.c
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.c
+@@ -109,6 +109,13 @@
+  r->source.manager=manager;
+  r->capacity=p->master.count;r->files=calloc(r->capacity,sizeof *r->files);
+  if(!r->files){r->source.manager=0;goto done;}
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ /* At the real local ContentManager constructor, not during a future
++    diagnostic's first lookup. No new static Monitor under asset lock. */
++ if(!marvel_source_object_cache_construct(&r->typed_cache,manager,p->generation)){
++  free(r->files);r->files=NULL;r->source.manager=0;goto done;
++ }
++#endif
+  r->worker=p->boot->worker.worker;r->ticket=q->ticket;r->allocated=true;p->contexts_used++;ok=true;
+ done:return marvel_product_frontend_disc_unlock(p)&&ok;
+ }
+@@ -128,6 +135,24 @@
+  }
+  return NULL;
+ }
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++bool marvel_product_frontend_disc_typed_cache(MarvelProductFrontendDiscProvider*p,MarvelProductContentContext c,MarvelSourceObjectCache**out){
++ if(!global_active(p)||!out||*out||!c.manager)return false;
++ MarvelSourceObjectCache*z=NULL;
++ if(c.global){
++  if(c.context||c.manager!=p->global_manager||p->process->typed_disc!=p)return false;
++  z=&p->process->typed_global;
++ }else{
++  MarvelProductContentContext actual={0};
++  if(!marvel_product_frontend_disc_read_context(p,&actual)||!same(c,actual)||!marvel_product_frontend_disc_lock(p))return false;
++  MarvelProductFrontendDiscContext*r=context(p,&c);
++  if(r&&record_live(p,r))z=&r->typed_cache;
++  if(!marvel_product_frontend_disc_unlock(p))return false;
++ }
++ if(!z||!z->initialized||z->failed||z->manager!=c.manager||z->generation!=p->generation)return false;
++ *out=z;return true;
++}
++#endif
+ bool marvel_product_frontend_disc_read_context(void*u,MarvelProductContentContext*out){
+  MarvelProductFrontendDiscProvider*p=u;if(!global_active(p)||!out||!marvel_product_frontend_disc_lock(p))return false;
+  bool worker=loader(p),main=p->process->thread==SDL_ThreadID(),ok=false;
+@@ -810,6 +835,11 @@
+  if(!global_active(p)||!id||!marvel_product_frontend_disc_lock(p))return false;
+  MarvelProductFrontendDiscContext*r=attach(p);bool current_main=p->main_menu.consumer.context==id;
+  bool ok=r&&r->source.context==id&&r->record->base_uninit==1&&
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++   /* No source Unload substitution for actual retained typed objects.
++      This future scope has no native typed retirement implementation. */
++   !r->typed_cache.loaded.count&&!r->typed_cache.stack.count&&
++#endif
+    (p->video_source.consumer.context!=id||p->video_source.consumer_retired)&&
+    (!current_main||(!p->main_menu.control&&!p->main_menu.notification_item&&!p->main_menu.notification_main&&!p->main_menu.pending[0]&&!p->main_menu.raw_pending[0]))&&
+    completed(p,frame)&&retired(p,&r->source,NULL)&&marvel_product_frontend_retire_context(p->frontend,&r->source,frame);
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.h
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.h
+@@ -50,6 +50,9 @@
+  uint64_t worker,ticket;
+  MarvelProductFrontendDiscFile *files;
+  size_t count,capacity;
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ MarvelSourceObjectCache typed_cache;
++#endif
+  bool allocated,attached,retired;
+ } MarvelProductFrontendDiscContext;
+ typedef struct MarvelProductFontReadOccurrence {
+@@ -149,6 +152,12 @@
+  * retired and actual completed frame. Releases only this original cache. */
+ bool marvel_product_frontend_disc_retire_context(MarvelProductFrontendDiscProvider*,uint64_t context,uint64_t completed_frame);
+ bool marvel_product_frontend_disc_read_context(void*,MarvelProductContentContext*);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++/* Actual current local/global manager identity only, not a cache
++   completeness or load-occurrence proof. Caller must independently
++   own the original source Monitor and exact source load scope. */
++bool marvel_product_frontend_disc_typed_cache(MarvelProductFrontendDiscProvider*,MarvelProductContentContext,MarvelSourceObjectCache**);
++#endif
+ bool marvel_product_frontend_disc_lock(void*);
+ bool marvel_product_frontend_disc_unlock(void*);
+ /* Original pre-CurrentContextInfo source GameMenu loads and exact typed
+--- a/experiments/marvel/marvel_source_object_cache.c
++++ b/experiments/marvel/marvel_source_object_cache.c
+@@ -1,11 +1,23 @@
+ #include "marvel_source_object_cache.h"
+ #include <stdlib.h>
+ #include <string.h>
+-static bool key_valid(const char*k){
+- if(!k||!*k||strlen(k)>=192)return false;
+- for(;*k;k++)if((unsigned char)*k<32||(unsigned char)*k>=127||(*k>='A'&&*k<='Z')||*k=='\\')return false;
++static bool plain_key(const char*k,size_t n){
++ if(!k||!n||n>=192)return false;
++ for(size_t i=0;i<n;i++)if((unsigned char)k[i]<32||(unsigned char)k[i]>=127||(k[i]>='A'&&k[i]<='Z')||k[i]=='\\')return false;
+  return true;
+ }
++static const char reloadable_suffix[]="Reloadable";
++static bool key_valid(const char*k){
++ if(!k)return false;
++ size_t n=strlen(k),s=sizeof reloadable_suffix-1;
++ return plain_key(k,n)||(n>s&&n<192&&!memcmp(k+n-s,reloadable_suffix,s)&&plain_key(k,n-s));
++}
++bool marvel_source_object_cache_reloadable_key(const char*k,char out[192]){
++ if(!k||!out)return false;
++ size_t n=strlen(k),s=sizeof reloadable_suffix-1;
++ if(!plain_key(k,n)||n+s>=192)return false;
++ memcpy(out,k,n);memcpy(out+n,reloadable_suffix,s+1);return true;
++}
+ static bool fail(MarvelSourceObjectCache*c){if(c)c->failed=true;return false;}
+ static bool live(const MarvelSourceObjectCache*c){return c&&c->initialized&&!c->failed&&c->manager&&c->generation;}
+ static bool reserve(MarvelSourceObjectCacheList*l){
+@@ -20,6 +32,7 @@
+  unsigned count=0;for(size_t n=0;n<c->stack.count;n++)if(c->stack.rows[n]==i)count++;
+  return count==1;
+ }
++bool marvel_source_object_cache_owns_item(const MarvelSourceObjectCache*c,const MarvelSourceObjectCacheItem*i){return live(c)&&i&&owns(c,i);}
+ bool marvel_source_object_cache_construct(MarvelSourceObjectCache*c,uint64_t m,uint64_t g){
+  if(!c||c->initialized||c->failed||c->manager||c->generation||c->loaded.rows||c->loaded.count||c->stack.rows||c->stack.count||!m||!g)return false;
+  /* Distinct instantiated dictionary and List backing in #9766. The
+--- a/experiments/marvel/marvel_source_object_cache.h
++++ b/experiments/marvel/marvel_source_object_cache.h
+@@ -28,7 +28,11 @@
+  * synthetic empty lookup. Restricted append/publish only; true Unload
+  * and actual weak-reference collection semantics remain separate. */
+ bool marvel_source_object_cache_construct(MarvelSourceObjectCache*,uint64_t,uint64_t);
++/* #9777 lowercase normalized path then literal "Reloadable" suffix
++ * only for ReloadableTexture. Do not normalize the literal suffix. */
++bool marvel_source_object_cache_reloadable_key(const char*,char out[192]);
+ bool marvel_source_object_cache_lookup(const MarvelSourceObjectCache*,const char*,const MarvelSourceObjectCacheItem**);
++bool marvel_source_object_cache_owns_item(const MarvelSourceObjectCache*,const MarvelSourceObjectCacheItem*);
+ bool marvel_source_object_cache_begin(MarvelSourceObjectCache*,const char*,const char*,uint64_t,MarvelSourceObjectCacheItem**);
+ bool marvel_source_object_cache_publish(MarvelSourceObjectCache*,MarvelSourceObjectCacheItem*,const void*,uint64_t,uint64_t);
+ #endif
