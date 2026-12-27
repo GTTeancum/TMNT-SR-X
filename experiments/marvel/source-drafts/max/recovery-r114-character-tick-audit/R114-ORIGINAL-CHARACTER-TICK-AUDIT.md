@@ -1,0 +1,17 @@
+# R114 read-only original CharacterSelect Tick audit
+
+This is a direct original EXE/managed IL audit, not an implemented input path, root activation, or user action. R112 is conservative frame eligibility only: the same current retained postworker Character ContextInfo/ticket, same genuine initial unselected physical Player row, same canonical scan. It does not prove that any Character panel input method has executed.
+
+## Original source chronology
+
+- Game #1650 offsets 0x0e/0x36/0x4f: base MenuContext.Tick first, custom options visibility from actual Network.IsHost && !Container.IsLocalHostReady, then ContextManager.State == 5 permits actual #2124. Paris #20021 is literal loading state. R112's no-pending/no-worker/no-exiting and focused checks are conservative native lifecycle restrictions, not source substitutes.
+- #2124 offsets 0x11, 0x1a, 0x2c: actual PlayerManager.Singleton.Synched (Paris #10291 evaluates actual Network.IsHost or retained synched), actual ValidateSelection, then all four source Panel.Tick calls. #2123 duplicate-pick rule reads actual source Cheat3 or CharacterCount < MaxPlayers*2, with descending seat order. It cannot be assumed true/false merely because one local player is present.
+- #1740 offsets 0x0e, 0x14, 0x3d, 0x49: dirty reset, DisableSelectedHeroes (actual locked Animators and cursor adjustment), nullable JoinButton Controller, actual FSM.Tick. Paris #9750 dispatches actual registered event1 with dt when state != 255. After FSM the source OnlineName visibility 0x58–0xb0, nullable PlayerInfo reacquire 0xb5–0xfb, mode0 TintedFlash.Tick/UpdateCharacterSelectAnimEnd 0x103–0x110 still apply.
+- Game #1753 actual event1 Tick starts 0x21f. Mode0 independent DLC.HasFocus/timer branches 0x227–0x270; ctor #1716 0x29–0x2f initializes timer -1, not a permanent substitute. Next actual PlayerManager.Singleton/GetPlayerByID 0x292–0x2e2; missing player with retained prior row requires source ActiveSet Menu, dirty, null field, FSM0 and return. R112 deliberately does not authorize this disconnect path.
+- Actual ActiveSet Menu setter 0x2f7, readiness and mode0 FSM3 0x302–0x36a. Existing Menu value is not equivalent to a reached setter. R112's initial unselected restriction blocks rather than impersonates selected source behavior.
+- Stage.Active null-or-Paused false, Controller present, GameContextManager.MultiDash.HasFocus false, DisableInput false, DLC.HasFocus false, Popup.Visible false, Panel.Visible true, all independent original short-circuits 0x36b–0x3e1. Positive blocked branches return normally, not a synthesized action or error. Actual frontend focus is not any of these predicates.
+- Original LB/RB ActionID and separate controller-type queries at 0x3e7–0x43f, with source #1750 only on actual qualifying branch. Only after those actual occurrences does the source direction read execute at 0x444–0x466.
+
+## Missing owner boundaries
+
+R112 scope stable12–20/current28–43/phase57–61/begin63–69 and title successor545–580 prove conservative frame eligibility only. The actual callback must independently prove prior source dispatch and per-panel FSM occurrence; loader source_inflight/last_dispatch alone is insufficient. The source process #10335/#10337 may still visit PlayerManager when Popup suppresses the current context or source state blocks the panel. R112's context-required frame is not the separate process-only path. No second scan, fabricated controller action, selection or persistence; no source edits or test execution in R114.
