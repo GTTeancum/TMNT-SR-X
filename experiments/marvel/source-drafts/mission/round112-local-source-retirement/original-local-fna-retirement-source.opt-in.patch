@@ -1,0 +1,403 @@
+--- a/experiments/marvel/marvel_product_context_state.c
++++ b/experiments/marvel/marvel_product_context_state.c
+@@ -115,6 +115,9 @@
+ }
+ bool marvel_product_context_state_register(MarvelProductContextState*s,uint64_t id,uint64_t ticket,uint64_t worker,MarvelSourceBootKind kind,const void*obj){
+  if(!begin(s))return false;bool ok=!s->handed_off&&s->worker_alive&&s->loading_state==0&&worker&&worker==s->worker&&ticket&&ticket==s->pending_ticket&&kind==s->pending_kind&&id&&obj&&!s->context&&!s->actual_source_object;
++ #ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++ if(s->boot_retiring_object||s->boot_retiring_worker)ok=false;
++#endif
+  if(ok){s->context=id;s->ticket=ticket;s->kind=kind;s->actual_source_object=obj;}
+  return end(s,ok);
+ }
+@@ -123,6 +126,32 @@
+  if(ok){s->context=0;s->ticket=0;s->actual_source_object=NULL;}
+  return end(s,ok);
+ }
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++bool marvel_product_context_state_boot_clear_object(MarvelProductContextState*s,uint64_t id,uint64_t worker,const void*obj){
++ if(!begin(s))return false;
++ const MarvelStage01NativeBootContextInfo*c=s->boot->registry.current;
++ bool ok=!s->handed_off&&s->worker_alive&&s->loading_state==0&&s->pending_ticket&&id&&worker&&obj&&
++    worker==s->worker&&id==s->context&&id==s->source_context&&s->actual_source_object==obj&&
++    !s->boot_retiring_object&&!s->boot_retiring_worker&&c&&c->id==id&&c->ticket==s->ticket&&c->registered&&c->loaded&&!c->retired&&
++    c->base_uninit==1&&c->actual_source_object==obj&&c->source_context_disposed==1&&!c->source_retiring_object&&
++    c->source_content_manager&&c->content_assigned&&
++    marvel_stage01_native_boot_load_on_worker((void*)&s->boot->worker,worker,&s->boot->worker.request);
++ if(ok){s->boot_retiring_object=obj;s->boot_retiring_worker=worker;s->actual_source_object=NULL;}
++ return end(s,ok);
++}
++bool marvel_product_context_state_boot_finish_retire(MarvelProductContextState*s,uint64_t id,uint64_t worker,const void*obj){
++ if(!begin(s))return false;
++ const MarvelStage01NativeBootContextInfo*c=s->boot->registry.current;
++ bool ok=!s->handed_off&&s->worker_alive&&s->loading_state==0&&s->pending_ticket&&id&&worker&&obj&&
++    worker==s->worker&&id==s->context&&id==s->source_context&&!s->actual_source_object&&
++    s->boot_retiring_object==obj&&s->boot_retiring_worker==worker&&c&&c->id==id&&c->ticket==s->ticket&&
++    c->registered&&c->loaded&&!c->retired&&c->source_context_disposed==1&&c->source_retiring_object==obj&&
++    !c->actual_source_object&&!c->source_content_manager&&!c->content_assigned&&
++    marvel_stage01_native_boot_load_on_worker((void*)&s->boot->worker,worker,&s->boot->worker.request);
++ if(ok){s->context=0;s->ticket=0;s->boot_retiring_object=NULL;s->boot_retiring_worker=0;}
++ return end(s,ok);
++}
++#endif
+ bool marvel_product_context_state_done(MarvelProductContextState*s,uint64_t worker,uint64_t ticket,uint64_t id){
+  if(!begin(s))return false;bool ok=!s->handed_off&&s->loading_state==0&&!s->worker_alive&&worker&&worker==s->worker&&ticket&&ticket==s->pending_ticket&&id&&id==s->context&&ticket==s->ticket&&s->actual_source_object;
+  if(ok){s->worker=0;s->pending_ticket=0;s->source_context=0;s->just_done=true;s->loading_state=4;}
+--- a/experiments/marvel/marvel_product_context_state.h
++++ b/experiments/marvel/marvel_product_context_state.h
+@@ -30,6 +30,12 @@
+  uint64_t manager,generation,context,ticket,worker,pending_ticket,source_context;
+  MarvelSourceBootKind kind,pending_kind;
+  const void *actual_source_object;
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++ /* Native retained identity solely until actual old ContextInfo list
++    removal. The original Context field is separately actual null. */
++ const void*boot_retiring_object;
++ uint64_t boot_retiring_worker;
++#endif
+  void *source;
+  bool (*owns_actual_use_global_write)(void*,bool);
+  unsigned loading_state;
+@@ -55,6 +61,10 @@
+ bool marvel_product_context_state_worker_end(MarvelProductContextState*,uint64_t);
+ bool marvel_product_context_state_register(MarvelProductContextState*,uint64_t,uint64_t,uint64_t,MarvelSourceBootKind,const void*);
+ bool marvel_product_context_state_retire(MarvelProductContextState*,uint64_t);
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++bool marvel_product_context_state_boot_clear_object(MarvelProductContextState*,uint64_t,uint64_t,const void*);
++bool marvel_product_context_state_boot_finish_retire(MarvelProductContextState*,uint64_t,uint64_t,const void*);
++#endif
+ bool marvel_product_context_state_done(MarvelProductContextState*,uint64_t,uint64_t,uint64_t);
+ bool marvel_product_context_state_clear_done(MarvelProductContextState*);
+ bool marvel_product_context_state_faded(MarvelProductContextState*);
+--- a/experiments/marvel/marvel_source_fna_cache.c
++++ b/experiments/marvel/marvel_source_fna_cache.c
+@@ -1,13 +1,37 @@
+ #include "marvel_source_fna_cache.h"
+ #include <stdlib.h>
+ #include <string.h>
+-static bool live(const MarvelSourceFnaCache*c){return c&&c->initialized&&!c->failed&&!c->disposed&&c->manager&&c->generation&&c->dictionary_identity&&c->disposable_identity&&c->dictionary_identity!=c->disposable_identity&&c->loaded_count==c->disposable_count;}
++static bool live(const MarvelSourceFnaCache*c){return c&&c->initialized&&!c->failed&&!c->disposed&&c->manager&&c->generation&&c->dictionary_identity&&c->disposable_identity&&c->dictionary_identity!=c->disposable_identity&&
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++ c->loaded_count>=c->disposable_count&&c->loaded_count<=c->loaded_capacity&&c->disposable_count<=c->disposable_capacity&&
++ (!c->loaded_count||c->loaded)&&(!c->disposable_count||c->disposable);
++#else
++ c->loaded_count==c->disposable_count;
++#endif
++}
+ static bool normalize(const char*k,char out[192]){
+  if(!k||!*k||strlen(k)>=192)return false;
+  for(size_t i=0;;i++){unsigned ch=(unsigned char)k[i];if(!ch){out[i]=0;return true;}if(ch<32||ch>=127)return false;out[i]=(char)(ch=='\\'?'/':ch);}
+ }
+ static unsigned fold(unsigned x){return x>='A'&&x<='Z'?x+32:x;}
+ static bool equal(const char*a,const char*b){while(*a&&*b&&fold((unsigned char)*a)==fold((unsigned char)*b)){a++;b++;}return !*a&&!*b;}
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++static bool disposable_kind(MarvelFnaObjectKind k){return k==MFNA_TEXTURE2D||k==MFNA_EFFECT;}
++bool marvel_source_fna_cache_owns_collections(const MarvelSourceFnaCache*c){
++ if(!live(c)||c->loaded_count>1024||c->disposable_count>1024)return false;
++ size_t d=0;
++ for(size_t i=0;i<c->loaded_count;++i){
++  const MarvelFnaObjectEntry*e=c->loaded+i;
++  if(!e->key||!*e->key||!e->object||!e->identity)return false;
++  for(size_t j=0;j<i;++j)if(e->object==c->loaded[j].object||e->identity==c->loaded[j].identity||equal(e->key,c->loaded[j].key))return false;
++  if(disposable_kind(e->kind)){
++   if(d>=c->disposable_count||c->disposable[d].object!=e->object||c->disposable[d].identity!=e->identity)return false;
++   ++d;
++  }else if(e->kind!=MFNA_VIDEO)return false;
++ }
++ return d==c->disposable_count;
++}
++#endif
+ bool marvel_source_fna_construct_ids(MarvelSourceFnaCache*c,uint64_t manager,uint64_t generation,uint64_t dict,uint64_t list){
+  if(!c||c->initialized||c->failed||c->disposed||c->loaded||c->disposable||!manager||!generation||!dict||!list||dict==list||dict==manager||list==manager)return false;
+  *c=(MarvelSourceFnaCache){.manager=manager,.generation=generation,.dictionary_identity=dict,.disposable_identity=list,.initialized=true};return true;
+@@ -20,21 +44,37 @@
+ }
+ bool marvel_source_fna_lookup(const MarvelSourceFnaCache*c,const char*k,const MarvelFnaObjectEntry**out){
+  char key[192];if(!live(c)||!out||*out||!normalize(k,key))return false;
++ #ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++ if(!marvel_source_fna_cache_owns_collections(c))return false;
++#endif
+  for(size_t i=0;i<c->loaded_count;i++){const MarvelFnaObjectEntry*e=c->loaded+i;
++#ifndef TMNX_MARVEL_FNA_RETIRE_SOURCE
+   if(!e->key||!e->object||!e->identity||c->disposable[i].object!=e->object||c->disposable[i].identity!=e->identity)return false;
++#endif
+   if(equal(e->key,key)){if(*out)return false;*out=e;}}
+  return true;
+ }
+ bool marvel_source_fna_publish(MarvelSourceFnaCache*c,const char*k,const void*obj,uint64_t id,MarvelFnaObjectKind kind){
+  char key[192];const MarvelFnaObjectEntry*old=NULL;
+- if(!live(c)||!normalize(k,key)||!obj||!id||(kind!=MFNA_TEXTURE2D&&kind!=MFNA_EFFECT)||!marvel_source_fna_lookup(c,k,&old)||old)return false;
++ if(!live(c)||!normalize(k,key)||!obj||!id||(kind!=MFNA_TEXTURE2D&&kind!=MFNA_EFFECT
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++ &&kind!=MFNA_VIDEO
++#endif
++ )||!marvel_source_fna_lookup(c,k,&old)||old)return false;
+  for(size_t i=0;i<c->loaded_count;i++)if(c->loaded[i].object==obj||c->loaded[i].identity==id)return false;
+  if(c->loaded_count>=1024)return false;
+  char*s=malloc(strlen(key)+1);if(!s)return false;strcpy(s,key);
+  if(c->loaded_count==c->loaded_capacity){size_t n=c->loaded_capacity?2*c->loaded_capacity:16;void*q=realloc(c->loaded,n*sizeof*c->loaded);if(!q){free(s);return false;}c->loaded=q;c->loaded_capacity=n;}
+- if(c->disposable_count==c->disposable_capacity){size_t n=c->disposable_capacity?2*c->disposable_capacity:16;void*q=realloc(c->disposable,n*sizeof*c->disposable);if(!q){free(s);return false;}c->disposable=q;c->disposable_capacity=n;}
++ if(
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++ disposable_kind(kind)&&
++#endif
++ c->disposable_count==c->disposable_capacity){size_t n=c->disposable_capacity?2*c->disposable_capacity:16;void*q=realloc(c->disposable,n*sizeof*c->disposable);if(!q){free(s);return false;}c->disposable=q;c->disposable_capacity=n;}
+  /* Source ReadAsset/RecordDisposable Add before base Load dictionary
+     store. Both exact live native source objects are IDisposable. */
++ #ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++ if(disposable_kind(kind))
++#endif
+  c->disposable[c->disposable_count++]=(MarvelFnaDisposable){obj,id};
+  c->loaded[c->loaded_count++]=(MarvelFnaObjectEntry){s,obj,id,kind};return true;
+ }
+--- a/experiments/marvel/marvel_source_fna_cache.h
++++ b/experiments/marvel/marvel_source_fna_cache.h
+@@ -6,7 +6,12 @@
+ /* Actual FNA ContentManager base #4250/4251 distinct dictionary and
+    IDisposable list, before original Paris cache returns underlying
+    Texture2D/Effect. Only reached source IDisposable classes here. */
+-typedef enum {MFNA_TEXTURE2D=1,MFNA_EFFECT=2} MarvelFnaObjectKind;
++typedef enum {MFNA_TEXTURE2D=1,MFNA_EFFECT=2
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++ /* Actual FNA TypeDef66 Video, not IDisposable. */
++ ,MFNA_VIDEO=3
++#endif
++} MarvelFnaObjectKind;
+ typedef struct {char*key;const void*object;uint64_t identity;MarvelFnaObjectKind kind;} MarvelFnaObjectEntry;
+ typedef struct {const void*object;uint64_t identity;} MarvelFnaDisposable;
+ typedef struct MarvelSourceFnaCache {
+@@ -19,5 +24,9 @@
+ bool marvel_source_fna_construct(MarvelSourceFnaCache*,uint64_t,uint64_t,uint64_t*);
+ bool marvel_source_fna_lookup(const MarvelSourceFnaCache*,const char*,const MarvelFnaObjectEntry**);
+ bool marvel_source_fna_publish(MarvelSourceFnaCache*,const char*,const void*,uint64_t,MarvelFnaObjectKind);
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++/* Actual independent dictionary and disposable List, no Video Dispose. */
++bool marvel_source_fna_cache_owns_collections(const MarvelSourceFnaCache*);
++#endif
+ bool marvel_source_fna_owns(const MarvelSourceFnaCache*,const char*,const void*,uint64_t,MarvelFnaObjectKind);
+ #endif
+--- a/experiments/marvel/marvel_source_fna_managers.c
++++ b/experiments/marvel/marvel_source_fna_managers.c
+@@ -31,7 +31,11 @@
+  m->services&&m->services->constructed&&m->services->game==r->process&&m->services->identity&&m->services->dictionary_identity&&
+  m->cache&&m->cache->initialized&&!m->cache->failed&&!m->cache->disposed&&m->cache->manager==m->identity&&m->cache->generation==m->generation&&
+  m->cache->dictionary_identity&&m->cache->disposable_identity&&m->cache->dictionary_identity!=m->cache->disposable_identity&&
++ #ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++ marvel_source_fna_cache_owns_collections(m->cache)&&
++#else
+  m->cache->loaded_count==m->cache->disposable_count&&(!m->cache->loaded_count||(m->cache->loaded&&m->cache->disposable))&&
++#endif
+  m->weak&&m->weak->target==m&&m->weak->target_identity==m->identity&&m->weak->identity&&m->constructor_visits==(m->paris?2u:1u)&&
+  ((!m->paris&&!m->typed&&!m->extensions_identity&&!m->typed_dictionary_identity&&!m->loading_stack_identity&&!strcmp(m->root_directory,""))||
+   (m->paris&&m->typed&&m->typed->initialized&&!m->typed->failed&&m->typed->manager==m->identity&&m->typed->generation==m->generation&&
+@@ -86,6 +90,11 @@
+ failure:m->failed=true;return false;
+ }
+ bool marvel_source_fna_manager_retire_empty(MarvelSourceFnaManagerRegistry*r,MarvelSourceFnaManager*m){
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++ /* New exact source owner must execute the real two virtual Unload
++    occurrences, even for an empty manager. No legacy fast-clear. */
++ (void)r;(void)m;return false;
++#else
+  if(!live(r)||!m||!m->paris||!linked(r,m)||m->unload_visits||m->dispose_visits||
+     m->cache->loaded_count||m->cache->disposable_count||m->typed->loaded.count||m->typed->stack.count||
+     SDL_LockMutex(r->mutex))return false;
+@@ -103,4 +112,25 @@
+   }
+  }
+  return SDL_UnlockMutex(r->mutex)==0&&ok;
++#endif
+ }
++
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++bool marvel_source_fna_manager_finish_dispose(MarvelSourceFnaManagerRegistry*r,MarvelSourceFnaManager*m){
++ if(!live(r)||!m||!m->paris||!linked(r,m)||m->unload_visits!=2||m->dispose_visits||
++    m->cache->loaded_count||m->cache->disposable_count||m->typed->loaded.count||m->typed->stack.count||
++    SDL_LockMutex(r->mutex))return false;
++ bool ok=contains(r,m);
++ if(ok){
++  /* #4254 after actual virtual Unload store disposed=true; #4253
++     SuppressFinalize then static RemoveContentManager #4263. */
++  m->dispose_visits=1;m->cache->disposed=true;m->disposed=true;
++  for(size_t i=r->count;i>0;--i)if(r->rows[i-1]->target==m){
++   MarvelSourceFnaWeakRef*w=r->rows[i-1];
++   memmove(r->rows+i-1,r->rows+i,(r->count-i)*sizeof*r->rows);--r->count;r->rows[r->count]=NULL;
++   m->weak=NULL;free(w);
++  }
++ }
++ return SDL_UnlockMutex(r->mutex)==0&&ok;
++}
++#endif
+--- a/experiments/marvel/marvel_source_fna_managers.h
++++ b/experiments/marvel/marvel_source_fna_managers.h
+@@ -68,4 +68,9 @@
+    Nonempty source resources require actual original Dispose callbacks;
+    no generic clear or fake resource release. */
+ bool marvel_source_fna_manager_retire_empty(MarvelSourceFnaManagerRegistry*,MarvelSourceFnaManager*);
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++/* #4254 actual disposed store then #4253 RemoveContentManager. Only
++   after independently completed original explicit and virtual Unloads. */
++bool marvel_source_fna_manager_finish_dispose(MarvelSourceFnaManagerRegistry*,MarvelSourceFnaManager*);
+ #endif
++#endif
+--- a/experiments/marvel/marvel_source_graphics_resources.c
++++ b/experiments/marvel/marvel_source_graphics_resources.c
+@@ -1,5 +1,6 @@
+ #include "marvel_source_graphics_resources.h"
+ #include <stdlib.h>
++#include <string.h>
+ static bool live(const MarvelSourceGraphicsResources*g){
+  return g&&g->initialized&&!g->failed&&g->actual_device&&g->device_identity&&g->generation&&g->serial&&
+   g->list_identity&&g->lock_identity&&g->lock&&g->owner_thread&&g->owner_thread==SDL_ThreadID();
+@@ -36,3 +37,29 @@
+  if(!live(g)||!out||SDL_LockMutex(g->lock))return false;
+  *out=g->count;return !SDL_UnlockMutex(g->lock);
+ }
++
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++bool marvel_source_graphics_resources_remove_dispose(MarvelSourceGraphicsResources*g,const void*obj,uint64_t id,MarvelSourceGraphicsResourceLink*l,void*u,
++ bool(*owns)(void*,const MarvelSourceGraphicsResources*,const void*,uint64_t,const MarvelSourceGraphicsResourceLink*)){
++ /* Original resourcesLock protects actual context loader removal.
++    Never widen legacy owner-thread add/read checks. Actual source call
++    root must prove reached GraphicsResource.Dispose on its real worker. */
++ if(!g||!g->initialized||g->failed||!g->actual_device||!g->device_identity||!g->generation||!g->lock||!g->lock_identity||
++    !g->list_identity||!g->owner_thread||!obj||!id||!l||l->device!=g||l->graphics_device!=g->actual_device||
++    l->device_identity!=g->device_identity||!l->self_reference||l->self_reference->target!=obj||l->self_reference->source_identity!=id||
++    !l->self_reference->identity||!owns||!owns(u,g,obj,id,l)||SDL_LockMutex(g->lock))return false;
++ size_t ix=g->count;bool ok=g->count<=g->capacity&&(!g->count||g->rows);
++ for(size_t i=0;ok&&i<g->count;i++){
++  if(!g->rows[i])ok=false;
++  else if(g->rows[i]==l->self_reference){if(ix!=g->count)ok=false;else ix=i;}
++ }
++ if(ok&&ix<g->count){
++  MarvelSourceGraphicsWeakReference*w=l->self_reference;
++  memmove(g->rows+ix,g->rows+ix+1,(g->count-ix-1)*sizeof*g->rows);
++  --g->count;g->rows[g->count]=NULL;
++  /* #3407 retains GraphicsDevice; only selfReference becomes null. */
++  l->self_reference=NULL;free(w);
++ }else ok=false;
++ return SDL_UnlockMutex(g->lock)==0&&ok;
++}
++#endif
+--- a/experiments/marvel/marvel_source_graphics_resources.h
++++ b/experiments/marvel/marvel_source_graphics_resources.h
+@@ -31,4 +31,12 @@
+ bool marvel_source_graphics_resources_add(MarvelSourceGraphicsResources*,const void*,uint64_t,MarvelSourceGraphicsResourceLink*);
+ bool marvel_source_graphics_resources_owns(MarvelSourceGraphicsResources*,const void*,uint64_t,const MarvelSourceGraphicsResourceLink*);
+ bool marvel_source_graphics_resources_count(MarvelSourceGraphicsResources*,size_t*);
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++/* Source GraphicsResource.Dispose(bool) #3407 -> #3354 exact same weak
++   selfReference removal. Root independently proves actual virtual
++   Texture/Effect physical release and Disposing event branch and worker
++   source ownership. Caller retains actual GraphicsDevice field and
++   subsequently sets actual source IsDisposed=true (#3395). */
++bool marvel_source_graphics_resources_remove_dispose(MarvelSourceGraphicsResources*,const void*,uint64_t,MarvelSourceGraphicsResourceLink*,void*,bool(*)(void*,const MarvelSourceGraphicsResources*,const void*,uint64_t,const MarvelSourceGraphicsResourceLink*));
+ #endif
++#endif
+--- a/experiments/marvel/marvel_stage01_native_boot_registry.c
++++ b/experiments/marvel/marvel_stage01_native_boot_registry.c
+@@ -6,6 +6,9 @@
+ #include <SDL_atomic.h>
+ #ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
+ #include "marvel_source_fna_managers.h"
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++#include "marvel_source_fna_retirement.h"
++#endif
+ #endif
+ static bool fail(MarvelStage01NativeBootRegistry*r){if(r)r->failed=true;return false;}
+ static bool live(MarvelStage01NativeBootRegistry*r){
+@@ -237,6 +240,11 @@
+     c->context_fade_in=1;return true; /* inherited literal-ret for Logo/Video */
+ }
+ bool marvel_stage01_native_boot_registry_retire(MarvelStage01NativeBootRegistry*r,uint64_t id){
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++ /* Exact source retirement requires the new begin/real Unload/finish
++    root. Legacy path cannot release content before Context=null. */
++ (void)id;return fail(r);
++#else
+     MarvelStage01NativeBootContextInfo*c=current(r,id);
+     if(!c||!c->loaded||c->base_uninit!=1||c->kind==MARVEL_BOOT_MAIN||
+        (c->kind==MARVEL_BOOT_LOGO?!r->session->logo_retired:!r->session->video_retired)||
+@@ -252,7 +260,53 @@
+ #endif
+     c->registered=false;c->retired=true;r->current=NULL;
+     return !r->ops->source_context_state||marvel_product_context_state_retire(r->ops->source_context_state,id)||fail(r);
+-}
++#endif
++}
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++static bool retiring_worker(MarvelStage01NativeBootRegistry*r,const MarvelStage01NativeBootContextInfo*c,uint64_t worker){
++ return live(r)&&c&&worker&&r->manager->request_pending&&r->manager->worker==worker&&
++    r->manager->next.source_context==c->id&&r->manager->next.from==c->kind&&
++    r->ops->owns_actual_loader_worker(r->ops->ctx,worker,&r->manager->next);
++}
++bool marvel_stage01_native_boot_registry_begin_source_retire(MarvelStage01NativeBootRegistry*r,uint64_t id,uint64_t worker,const void*body){
++ MarvelStage01NativeBootContextInfo*c=current(r,id);
++ if(!c||!c->loaded||c->base_uninit!=1||c->kind==MARVEL_BOOT_MAIN||!body||c->actual_source_object!=body||
++    c->source_retiring_object||c->source_context_disposed||!c->source_content_manager||!c->content_assigned||
++    !retiring_worker(r,c,worker)||!r->ops->source_context_state)return false;
++ if(c->kind==MARVEL_BOOT_LOGO){
++  if(body!=&r->session->logo||!r->session->logo_retired||r->session->logo.live||!r->session->logo_visual||
++     r->session->logo_visual->prepared||r->session->logo_visual->animated_owned)return false;
++ }else if(c->kind==MARVEL_BOOT_VIDEO){
++  if(body!=&r->session->opening||!r->session->video_retired||r->session->opening.live||
++     r->session->video.prepared||r->session->video.playing||r->session->video.texture_live)return false;
++ }else return false;
++ /* #19968 Context.Dispose -> inherited #19969 Dispose(bool) literal ret
++    on actual LogoScreen or Video. Source #20096 clears Context field
++    BEFORE source Content.Unload; native old receipt remains separate. */
++ c->source_context_disposed=1;
++ if(!marvel_product_context_state_boot_clear_object(r->ops->source_context_state,id,worker,body))return fail(r);
++ c->source_retiring_object=body;c->actual_source_object=NULL;
++ return marvel_stage01_native_boot_registry_owns_source_retire(r,id,worker,body)||fail(r);
++}
++bool marvel_stage01_native_boot_registry_owns_source_retire(MarvelStage01NativeBootRegistry*r,uint64_t id,uint64_t worker,const void*body){
++ MarvelStage01NativeBootContextInfo*c=current(r,id);MarvelProductContextSnapshot q={0};
++ return c&&c->loaded&&c->base_uninit==1&&c->source_context_disposed==1&&body&&c->source_retiring_object==body&&
++    !c->actual_source_object&&c->source_content_manager&&c->content_assigned&&retiring_worker(r,c,worker)&&
++    r->ops->source_context_state&&marvel_product_context_state_read(r->ops->source_context_state,&q)&&
++    q.context==id&&q.ticket==c->ticket&&q.kind==c->kind&&q.worker==worker&&q.worker_alive&&q.loading_state==0&&!q.actual_source_object;
++}
++bool marvel_stage01_native_boot_registry_finish_source_retire(MarvelStage01NativeBootRegistry*r,uint64_t id,uint64_t worker,const MarvelSourceFnaRetirement*s){
++ MarvelStage01NativeBootContextInfo*c=current(r,id);
++ if(!c||!s||!s->complete||s->failed||s->locked||s->context!=id||s->ticket!=c->ticket||s->worker!=worker||
++    !marvel_stage01_native_boot_registry_owns_source_retire(r,id,worker,s->actual_old_context)||
++    s->manager!=c->source_content_manager||s->manager->identity!=c->source_content_manager_identity||
++    !s->manager->disposed||!s->manager->cache->disposed||s->manager->weak||s->manager->unload_visits!=2||s->manager->dispose_visits!=1)return false;
++ /* Actual ContentInfo.Content=null after real Dispose, then RemoveAt. */
++ c->source_content_manager=NULL;c->source_content_manager_identity=0;c->content_assigned=false;
++ if(!marvel_product_context_state_boot_finish_retire(r->ops->source_context_state,id,worker,s->actual_old_context))return fail(r);
++ c->registered=false;c->retired=true;r->current=NULL;return true;
++}
++#endif
+ bool marvel_stage01_native_boot_registry_draw_base(void*u,uint64_t id,const uint8_t rgba[4]){
+     MarvelStage01NativeBootRegistry*r=u;MarvelStage01NativeBootContextInfo*c=current(r,id);
+     return c&&c->loaded&&!c->base_uninit&&rgba&&r->manager->current==id&&!r->manager->worker&&r->ops->draw_context_clear(r->ops->ctx,id,rgba);
+--- a/experiments/marvel/marvel_stage01_native_boot_registry.h
++++ b/experiments/marvel/marvel_stage01_native_boot_registry.h
+@@ -35,6 +35,10 @@
+     const void*source_content_manager;
+     uint64_t source_content_manager_identity;
+     bool content_shell,content_assigned;
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++ const void*source_retiring_object; /* private native old identity only */
++ unsigned source_context_disposed;
++#endif
+ #endif
+ } MarvelStage01NativeBootContextInfo;
+ typedef struct MarvelStage01NativeBootRegistry {
+@@ -76,6 +80,14 @@
+ bool marvel_stage01_native_boot_registry_finish_load(MarvelStage01NativeBootRegistry *,uint64_t);
+ /* Actual source Uninit and ContentManager retire prior to new source context. */
+ bool marvel_stage01_native_boot_registry_retire(MarvelStage01NativeBootRegistry *,uint64_t);
++#ifdef TMNX_MARVEL_FNA_RETIRE_SOURCE
++struct MarvelSourceFnaRetirement;
++/* Separate original #20096 field boundaries, only actual Logo/Video
++   subtype Uninit and inherited Context.Dispose(bool) literal body. */
++bool marvel_stage01_native_boot_registry_begin_source_retire(MarvelStage01NativeBootRegistry*,uint64_t,uint64_t,const void*);
++bool marvel_stage01_native_boot_registry_owns_source_retire(MarvelStage01NativeBootRegistry*,uint64_t,uint64_t,const void*);
++bool marvel_stage01_native_boot_registry_finish_source_retire(MarvelStage01NativeBootRegistry*,uint64_t,uint64_t,const struct MarvelSourceFnaRetirement*);
++#endif
+ bool marvel_stage01_native_boot_registry_owns_registered(void *,MarvelSourceBootKind,uint64_t,uint64_t);
+ /* Worker completion adapter must use this stronger source lifecycle check,
+  * not merely registration before Init. */
