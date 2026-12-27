@@ -1,0 +1,96 @@
+--- a/experiments/marvel/marvel_product_settings_ctor.h
++++ b/experiments/marvel/marvel_product_settings_ctor.h
+@@ -1,6 +1,7 @@
+ #ifndef MARVEL_PRODUCT_SETTINGS_CTOR_H
+ #define MARVEL_PRODUCT_SETTINGS_CTOR_H
+ #include "marvel_stage01_product_global_services.h"
++#include "marvel_enemy_ctor_settings.h"
+ /* Actual typed global source singleton registrations. CutsceneContext
+  * default reads exact authored GameSettings string; no fabricated context. */
+ typedef struct {
+@@ -13,11 +14,18 @@
+  const char *engine_filename,*game_filename,*menu_filename;
+  const struct MarvelDeathAnimation *game_enemy_death_animation;
+  bool engine_game_loaded,game_game_loaded,menu_game_loaded;
++ MarvelEnemyCtorSettings enemy_ctor;
+ #endif
+ } MarvelProductSettingsCtor;
+ bool marvel_product_settings_ctor_prepare(MarvelProductSettingsCtor*,MarvelProductGlobalServices*);
+ bool marvel_product_settings_ctor_supports(MarvelProductCtorStep);
+ bool marvel_product_settings_ctor_visit(void*,MarvelProductCtorStep,MarvelCookedBytes,uint64_t*);
+ bool marvel_product_settings_ctor_owns(void*,MarvelProductCtorStep,uint64_t);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++/* Actual cached GameSettings singleton, same source object/gen/id and field
++ * retained at original typed load. The caller must independently own the
++ * actual #7465 source getter occurrence. */
++bool marvel_product_settings_ctor_enemy_value(const MarvelProductSettingsCtor*,const void*,uint64_t,MarvelEnemyCtorSettingVisit,MarvelEnemyCtorSettingValue*);
++#endif
+ bool marvel_product_settings_ctor_default_context(const MarvelProductSettingsCtor*,MarvelCookedBytes*);
+ #endif
+--- a/experiments/marvel/marvel_product_settings_ctor.c
++++ b/experiments/marvel/marvel_product_settings_ctor.c
+@@ -44,6 +44,9 @@
+  case MARVEL_CTOR_GAME_SETTINGS:
+   if(!s->engine_id||s->game_id||!d||!d->prepared||d->failed||!same(s->engine_source,d->engine_source)||
+    !same(b,d->game_source)||!same(b,s->globals->game)||!owns(s,"Global/GameSettings",b))return fail(s);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++  if(!marvel_enemy_ctor_settings_read(b,&s->enemy_ctor))return fail(s);
++#endif
+   s->game_source=b;*out=s->game_id=++*s->serial;return true;
+  case MARVEL_CTOR_MENU_SETTINGS:
+   if(!s->game_id||s->menu_id||!d||!same(b,d->menu_source)||!owns(s,"Global/MenuSettings",b))return fail(s);
+@@ -86,3 +89,19 @@
+  if(!s||!out||!marvel_product_settings_ctor_owns((void*)s,MARVEL_CTOR_CUTSCENE_DEFAULT_CONTEXT,s->cutscene_default_id))return false;
+  *out=s->default_context;return true;
+ }
++
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++bool marvel_product_settings_ctor_enemy_value(const MarvelProductSettingsCtor*s,const void*object,uint64_t id,MarvelEnemyCtorSettingVisit v,MarvelEnemyCtorSettingValue*out){
++ if(!s||!s->globals||!s->globals->data||!object||object!=&s->globals->data->game||
++    !out||!id||id!=s->game_id||s->globals->ctor[MARVEL_CTOR_GAME_SETTINGS]!=id||
++    !s->game_game_loaded||!s->enemy_ctor.prepared||
++    !marvel_product_settings_ctor_owns((void*)s,MARVEL_CTOR_GAME_SETTINGS,id))return false;
++ const MarvelProductProcessCtor*p=s->globals->binary_process;
++ const MarvelSourceObjectCacheItem*item=NULL;
++ if(!p||p->globals!=s->globals||p->generation!=s->generation||p->game_binary_identity!=id||
++    !p->game_binary_complete||!p->game_create_or_load_complete||!p->game_cache_item||
++    !marvel_source_object_cache_lookup(&p->typed_global,"global/gamesettings",&item)||item!=p->game_cache_item||
++    item->object!=object||item->object_identity!=id)return false;
++ return marvel_enemy_ctor_settings_value(&s->enemy_ctor,v,out);
++}
++#endif
+--- a/experiments/marvel/marvel_prologue_diagnostic_rusher.h
++++ b/experiments/marvel/marvel_prologue_diagnostic_rusher.h
+@@ -1,6 +1,7 @@
+ #ifndef MARVEL_PROLOGUE_DIAGNOSTIC_RUSHER_H
+ #define MARVEL_PROLOGUE_DIAGNOSTIC_RUSHER_H
+ #include "marvel_product_prologue_character_factory.h"
++#include "marvel_prologue_diagnostic_enemy_ctor.h"
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ typedef struct MarvelDiagnosticRusher MarvelDiagnosticRusher;
+ /* Exact reached #7932/#317 nested base source prefix only. This source
+@@ -49,9 +50,11 @@
+  bool(*read_animated_field)(void*,MarvelDiagnosticRusher*,size_t,const MarvelCookedRoleField*);
+  bool(*read_actor_field)(void*,MarvelDiagnosticRusher*,size_t,const MarvelCookedRoleField*);
+  void(*blocked)(void*,MarvelDiagnosticRusher*,MarvelDiagnosticRusherPhase);
++ const MarvelDiagnosticEnemyCtorOps*enemy_ctor;
+ } MarvelDiagnosticRusherOps;
+ struct MarvelDiagnosticRusher {
+  Enemy native; /* same native Enemy/Character first-member carrier, not stock Init */
++ MarvelDiagnosticEnemyCtor enemy_ctor;
+  MarvelProductPrologueLayer*layer;MarvelProloguePhysicalData*data;
+  const MarvelStage01TypedActor*typed;const MarvelDiagnosticRusherOps*ops;
+  MarvelDiagnosticRusherPhase phase,blocked_phase;
+--- a/experiments/marvel/marvel_prologue_diagnostic_rusher.c
++++ b/experiments/marvel/marvel_prologue_diagnostic_rusher.c
+@@ -109,7 +109,9 @@
+  if(!derived_ctor(r)||!all_parts(r))return stop(r);
+  /* Actual original #7932 base call; this is intentionally not stock
+     EnemyInit or the selected Stage class PreparedShell. */
+- if(!scope(r,RDR_ENEMY_BASE_CTOR)||!o->construct_enemy_base||!o->owns_enemy_base||
++ if(!scope(r,RDR_ENEMY_BASE_CTOR)||!o->enemy_ctor||
++    !marvel_prologue_diagnostic_enemy_ctor_prefix(r,&r->enemy_ctor,o->enemy_ctor)||
++    !o->construct_enemy_base||!o->owns_enemy_base||
+     !o->construct_enemy_base(o->ctx,r)||!o->owns_enemy_base(o->ctx,r)||!r->native.c.obj.disposed||r->native.c.obj.initialized||
+     r->native.data||r->native.c.scene||!all_parts(r)||!same_animator(r,true))return stop(r);
+  r->base_ctor_done=true;
