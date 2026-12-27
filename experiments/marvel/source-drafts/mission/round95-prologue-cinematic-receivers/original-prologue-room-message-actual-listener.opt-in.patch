@@ -1,0 +1,55 @@
+--- a/experiments/marvel/marvel_original_product_message_system.h
++++ b/experiments/marvel/marvel_original_product_message_system.h
+@@ -83,6 +83,7 @@
+  uint64_t energy39_visits;
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+  const MarvelOriginalGlobalMessage *room_cinematic_inflight;
++ const MarvelOriginalGlobalAudioLink *room_cinematic_receiver;
+  uint64_t room_cinematic_visits;
+ #endif
+  bool last_added_initial;
+@@ -135,5 +136,8 @@
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ bool marvel_original_product_messages_room_cinematic(MarvelOriginalProductMessageSystem*,const MarvelPrologueTutorial01*,unsigned,SceneObject*,bool,int32_t);
+ bool marvel_original_product_messages_owns_room_cinematic(const MarvelOriginalProductMessageSystem*,const MarvelOriginalGlobalMessage*);
++/* Current actual reverse-list listener after original focus/disposed and
++   ShouldProcessMessage; this stack borrow is valid only in its callback. */
++bool marvel_original_product_messages_owns_room_delivery(const MarvelOriginalProductMessageSystem*,const MarvelOriginalGlobalMessage*,const MarvelOriginalGlobalAudioLink*);
+ #endif
+ #endif
+--- a/experiments/marvel/marvel_original_product_message_system.c
++++ b/experiments/marvel/marvel_original_product_message_system.c
+@@ -216,7 +216,20 @@
+     if(!m->ops->read_listener_state(m->ops->ctx,&l,&focus,&disposed))goto end;
+     if(!focus||(l.game_object&&disposed))continue;
+     if(!m->ops->should_process_listener(m->ops->ctx,&l,q,&process))goto end;
+-    if(process){if(m->deliveries==UINT64_MAX||!m->ops->process_listener(m->ops->ctx,&l,q))goto end;++m->deliveries;}
++    if(process){
++       if(m->deliveries==UINT64_MAX)goto end;
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++       if(q->origin==MARVEL_SOURCE_MSG_ROOM_CINEMATIC){
++          if(m->room_cinematic_receiver||!marvel_original_product_messages_owns_room_cinematic(m,q))goto end;
++          m->room_cinematic_receiver=&l;
++          const bool delivered=m->ops->process_listener(m->ops->ctx,&l,q);
++          m->room_cinematic_receiver=NULL;
++          if(!delivered)goto end;
++       }else
++#endif
++       if(!m->ops->process_listener(m->ops->ctx,&l,q))goto end;
++       ++m->deliveries;
++    }
+  }
+  bool present=false;
+  if(!m->ops->context_tail(m->ops->ctx,q,&present))goto end;
+@@ -457,6 +470,11 @@
+     m->ops->owns_actual_room_cinematic(m->ops->ctx,t,q->id,q->origin_identity)&&
+     marvel_prologue_tutorial01_owns_message(t,q->id,(SceneObject*)q->room_cinematic_sender,q->room_cinematic_has_int,q->room_cinematic_int,q->origin_identity);
+ }
++bool marvel_original_product_messages_owns_room_delivery(const MarvelOriginalProductMessageSystem*m,const MarvelOriginalGlobalMessage*q,const MarvelOriginalGlobalAudioLink*l)
++{
++ return q&&l&&l->object&&l->identity&&l->id==q->id&&m&&m->room_cinematic_receiver==l&&
++   marvel_original_product_messages_owns_room_cinematic(m,q);
++}
+ bool marvel_original_product_messages_room_cinematic(MarvelOriginalProductMessageSystem*m,const MarvelPrologueTutorial01*t,unsigned id,SceneObject*sender,bool has,int32_t value)
+ {
+  if(!live(m)||!t||!m->ops->owns_actual_room_cinematic||!m->ops->owns_actual_room_cinematic(m->ops->ctx,t,id,t->message_occurrence)||
