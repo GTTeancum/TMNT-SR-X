@@ -1,0 +1,70 @@
+--- a/experiments/marvel/marvel_product_multidash_owner.h
++++ b/experiments/marvel/marvel_product_multidash_owner.h
+@@ -31,7 +31,18 @@
+  bool (*owns_original_dlc_focus)(void*,bool*);
+  bool (*owns_actual_derived_visit)(void*,uint64_t,float);
+ } MarvelProductMultiDashOwnerOps;
++struct MarvelProductMultiDashOwner;
++typedef struct MarvelProductMultiDashClosedSourceOps {
++ void *ctx;
++ bool (*owns_route)(void*,const struct MarvelProductMultiDashOwner*);
++ bool (*tick_actual_base)(void*,struct MarvelProductMultiDashOwner*,uint64_t,float);
++ bool (*read_actual_host_controller)(void*,struct MarvelProductMultiDashOwner*,bool *host_present,uint64_t *controller);
++ bool (*set_actual_controller)(void*,struct MarvelProductMultiDashOwner*,uint64_t);
++ bool (*read_actual_loading)(void*,struct MarvelProductMultiDashOwner*,bool*);
++ bool (*render_actual_base)(void*,struct MarvelProductMultiDashOwner*);
++} MarvelProductMultiDashClosedSourceOps;
+ typedef struct MarvelProductMultiDashOwner {
+  const MarvelProductMultiDashOwnerOps *ops;
++ const MarvelProductMultiDashClosedSourceOps *closed_source;
+  MarvelProductLocalNetwork *network;
+  MarvelNativeMenuTree *tree;
+@@ -51,4 +62,9 @@
+ bool marvel_product_multidash_disable_game_creation(MarvelProductMultiDashOwner*,bool);
+ bool marvel_product_multidash_tick_closed(MarvelProductMultiDashOwner*,uint64_t,float);
+ bool marvel_product_multidash_render_closed(MarvelProductMultiDashOwner*);
++bool marvel_product_multidash_bind_closed_source(MarvelProductMultiDashOwner*,const MarvelProductMultiDashClosedSourceOps*);
++/* Original MultiDash.Visible is independent of FSM Hidden0. Actual
++ * optional closed source route; opening/online remains unsupported. */
++bool marvel_product_multidash_tick_current(MarvelProductMultiDashOwner*,uint64_t,float);
++bool marvel_product_multidash_render_current(MarvelProductMultiDashOwner*);
+ #endif
+--- a/experiments/marvel/marvel_product_multidash_owner.c
++++ b/experiments/marvel/marvel_product_multidash_owner.c
+@@ -96,3 +96,36 @@
+ bool marvel_product_multidash_render_closed(MarvelProductMultiDashOwner*d){
+  bool focus;return marvel_product_multidash_owns(d)&&!d->visible&&d->state==0&&d->ops->owns_original_dlc_focus(d->ops->ctx,&focus);
+ }
++
++bool marvel_product_multidash_bind_closed_source(MarvelProductMultiDashOwner*d,const MarvelProductMultiDashClosedSourceOps*o){
++ if(!marvel_product_multidash_owns(d)||d->closed_source||d->visible||d->state!=0||
++    !o||!o->ctx||!o->owns_route||!o->tick_actual_base||!o->read_actual_host_controller||!o->set_actual_controller||
++    !o->read_actual_loading||!o->render_actual_base||!o->owns_route(o->ctx,d))return false;
++ d->closed_source=o;return true;
++}
++bool marvel_product_multidash_tick_current(MarvelProductMultiDashOwner*d,uint64_t v,float dt){
++ if(!d||!d->closed_source)return marvel_product_multidash_tick_closed(d,v,dt);
++ const MarvelProductMultiDashClosedSourceOps*o=d->closed_source;bool freeze=false,popup=false;
++ if(!marvel_product_multidash_owns(d)||!o->owns_route(o->ctx,d)||!v||v<=d->last_visit||!isfinite(dt)||dt<0||
++    !d->ops->owns_actual_derived_visit(d->ops->ctx,v,dt)||!d->ops->read_freeze_context(d->ops->ctx,&freeze))return fail(d);
++ d->last_visit=v;if(freeze)return true; /* original IL0x18 early return */
++ if(d->state!=0||!o->tick_actual_base(o->ctx,d,v,dt)||d->state!=0)return fail(d);
++ if(d->visible){
++   uint64_t controller=0;bool host_present=false,loading=false;
++   /* #1994 base Tick BEFORE LocalHostPlayer getter/setter. Real source
++    * get_Loading always reached after visible branch (even host null).
++    * State0 avoids original transition to StateHide11. */
++   if(!o->read_actual_host_controller(o->ctx,d,&host_present,&controller)||(!host_present&&controller)||
++      (host_present&&!o->set_actual_controller(o->ctx,d,controller))||
++      !o->read_actual_loading(o->ctx,d,&loading))return fail(d);
++ }
++ if(!status(d)||!d->ops->read_actual_popup_visible(d->ops->ctx,&popup))return fail(d);
++ d->popup_was_visible=popup;return true;
++}
++bool marvel_product_multidash_render_current(MarvelProductMultiDashOwner*d){
++ if(!d||!d->closed_source)return marvel_product_multidash_render_closed(d);
++ const MarvelProductMultiDashClosedSourceOps*o=d->closed_source;bool focus=false;
++ if(!marvel_product_multidash_owns(d)||d->state!=0||!o->owns_route(o->ctx,d))return false;
++ if(!d->visible)return true; /* exact #1995 short circuit before DLC getter */
++ return d->ops->owns_original_dlc_focus(d->ops->ctx,&focus)&&(focus||o->render_actual_base(o->ctx,d));
++}
