@@ -1,0 +1,144 @@
+--- a/experiments/marvel/marvel_product_boot_render_registration.c
++++ b/experiments/marvel/marvel_product_boot_render_registration.c
+@@ -1,4 +1,7 @@
+ #include "marvel_product_boot_render_registration.h"
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++#include "marvel_boot_global_texture2d.h"
++#endif
+ #include "marvel_product_boot_overlays.h"
+ #include "marvel_source_sha256.h"
+ #include "render.h"
+@@ -120,12 +123,23 @@
+  return true;
+ }
+ 
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++bool marvel_product_boot_render_registration_bind_global_texture(MarvelProductBootRenderRegistration*r,MarvelBootGlobalTexture2DOwner*o){
++ if(!live(r)||!o||!o->prepared||o->failed||o->render!=r||o->process->globals!=r->globals||o->generation!=r->globals->generation||
++ r->global_transparent_pixel||r->menu_shared||r->menu_secondary||r->textures.entries[MARVEL_BOOT_TRANSPARENT_PIXEL].live||o->menu_loads||o->source_context)return false;
++ r->global_transparent_pixel=o;return true;
++}
++#endif
+ bool marvel_product_boot_render_registration_owns_menu_shared(const MarvelProductBootRenderRegistration*r,uint64_t id){
+  return live((MarvelProductBootRenderRegistration*)r)&&id&&id==r->menu_shared&&r->menu_first_context&&r->menu_secondary&&
+   r->menu_secondary!=r->renderer.post&&r->menu_secondary!=r->renderer.display&&r->menu_secondary->depth&&r->menu_secondary->frameBuf.colorBuf&&
+   marvel_native_boot_texture_live(&r->textures,MARVEL_BOOT_TRANSPARENT_PIXEL)&&
+   r->textures.entries[MARVEL_BOOT_TRANSPARENT_PIXEL].source==&r->raw.content&&
+-  r->textures.entries[MARVEL_BOOT_TRANSPARENT_PIXEL].generation==r->globals->generation;
++  r->textures.entries[MARVEL_BOOT_TRANSPARENT_PIXEL].generation==r->globals->generation
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++  &&(!r->global_transparent_pixel||marvel_boot_global_texture_owns(r->global_transparent_pixel))
++#endif
++  ;
+ }
+ bool marvel_product_boot_render_registration_menu_shared(MarvelProductBootRenderRegistration*r,uint64_t c,uint64_t*out){
+  if(!live(r)||!c||!out||*out||!r->renderer.original_context_targets||!r->ops->owns_actual_menu_context_ctor(r->ops->ctx,c))return fail(r);
+@@ -135,6 +149,11 @@
+  }
+  /* Actual first original MenuContext constructor loads global source
+   * transparentpixel, then separate static SecondaryTarget; later reuse. */
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ if(r->global_transparent_pixel){
++   if(!marvel_boot_global_texture_menu_load(r->global_transparent_pixel,c))return fail(r);
++ }else
++#endif
+  if(!marvel_native_boot_texture_load(&r->textures,MARVEL_BOOT_TRANSPARENT_PIXEL,&r->raw.content,r->globals->serial))return fail(r);
+  r->menu_secondary=C3D_RenderTargetCreate(480,270,GPU_RB_RGBA8,0);
+  if(!r->menu_secondary||*r->globals->serial==UINT64_MAX)return fail(r);
+--- a/experiments/marvel/marvel_product_boot_render_registration.h
++++ b/experiments/marvel/marvel_product_boot_render_registration.h
+@@ -42,6 +42,9 @@
+  MarvelProductCRTShaderData crt;
+  C3D_RenderTarget *menu_secondary;
+  uint64_t menu_shared,menu_first_context,targets,derived,derived_effect[4];
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ struct MarvelBootGlobalTexture2DOwner *global_transparent_pixel;
++#endif
+  bool prepared,failed;
+ } MarvelProductBootRenderRegistration;
+ bool marvel_product_boot_render_registration_prepare(MarvelProductBootRenderRegistration*,
+@@ -54,6 +57,9 @@
+ bool marvel_product_boot_render_registration_owns_targets(void*,uint64_t);
+ bool marvel_product_boot_render_registration_derived(void*,uint64_t*);
+ bool marvel_product_boot_render_registration_owns_derived(void*,uint64_t audio_class,uint64_t derived);
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++bool marvel_product_boot_render_registration_bind_global_texture(MarvelProductBootRenderRegistration*,struct MarvelBootGlobalTexture2DOwner*);
++#endif
+ bool marvel_product_boot_render_registration_menu_shared(MarvelProductBootRenderRegistration*,uint64_t actual_context,uint64_t *receipt);
+ bool marvel_product_boot_render_registration_owns_menu_shared(const MarvelProductBootRenderRegistration*,uint64_t receipt);
+ const MarvelProductCRTShaderData *marvel_product_boot_render_registration_crt(const MarvelProductBootRenderRegistration*);
+--- a/experiments/marvel/marvel_prologue_process_scene_root.c
++++ b/experiments/marvel/marvel_prologue_process_scene_root.c
+@@ -131,6 +131,12 @@
+  return (root(r)&&marvel_product_scene_open_prepare(&r->open,p,c,&r->open_ops)&&
+  marvel_product_original_types_bind_scene_static(t,&r->type_ops))||fail(r);
+ }
++bool marvel_prologue_process_scene_bind_empty_pixel(MarvelPrologueProcessSceneRoot*r,MarvelBootGlobalTexture2DOwner*o){
++ if(!marvel_prologue_process_scene_static_owns(r)||r->global_pixel||r->empty_pixel||r->empty_pixel_identity||r->scene.prepared||r->common->active||
++ !o||!o->disc||!o->render||o->process!=r->process||o->disc->process!=r->process||o->render->global_transparent_pixel!=o||!marvel_boot_global_texture_owns(o)||
++ !marvel_product_boot_render_registration_owns_menu_shared(o->render,o->render->menu_shared)||o->scene_loads)return false;
++ r->global_pixel=o;return true;
++}
+ bool marvel_prologue_process_scene_bind_content(MarvelPrologueProcessSceneRoot*r,MarvelPrologueSceneContentLoad*d){
+  if(!marvel_prologue_process_scene_static_owns(r)||r->content||r->scene.prepared||r->common->active||r->common->room||!r->common->prepared||!r->common->pre_context||r->common->source_generation!=r->process->generation||
+  !d||!d->prepared||!d->lock_ready||!d->scope_ready||d->entered||d->failed||d->process!=r->process||
+@@ -220,6 +226,20 @@
+  (!!r->empty_pixel!=!!r->empty_pixel_identity))return false;
+  *out=r->empty_pixel;*id=r->empty_pixel_identity;return true;
+ }
++static bool load_empty_pixel(void*u,MarvelCookedBytes key,bool global,bool reload,const void**out,uint64_t*id){
++ MarvelPrologueProcessSceneRoot*r=u;const MarvelBootGlobalTexture2D*t=NULL;
++ if(!scene_visit(u,&r->scene,MPS_CTOR)||r->scene.ctor_step!=7||!out||*out||!id||*id||!r->global_pixel||
++ r->empty_pixel||r->empty_pixel_identity||!marvel_boot_global_texture_scene_hit(r->global_pixel,r->content,key,global,reload,&t,id))return false;
++ /* #13022 actual separate Scene static field store only AFTER original
++    explicit LoadContent returns the same actual global Texture2D. */
++ r->empty_pixel=t;r->empty_pixel_identity=*id;*out=t;return true;
++}
++static bool owns_empty_pixel(void*u,const void*x,uint64_t id){
++ MarvelPrologueProcessSceneRoot*r=u;
++ return content_scope(r)&&r->global_pixel&&x&&id&&x==r->empty_pixel&&id==r->empty_pixel_identity&&
++ x==&r->global_pixel->texture&&id==r->global_pixel->texture.identity&&r->global_pixel->scene_loads==1&&
++ marvel_boot_global_texture_owns(r->global_pixel);
++}
+ bool marvel_prologue_process_scene_camera_active(void*u,const MarvelPrologueDiagnosticReader*d,const MarvelProloguePhysicalCamera*c,MarvelDiagnosticCameraGetter v,const Scene**out){
+  MarvelPrologueProcessSceneRoot*r=u;
+  if(!content_scope(r)||r->content->phase!=MPC_SCENE_READ||d!=&r->reader||d->scene!=&r->scene||
+@@ -250,7 +270,8 @@
+  if(!marvel_prologue_process_scene_static_owns(r)||!r->content||r->content->failed||r->scene.prepared||!out)return false;
+  *out=(MarvelPrologueSceneOwnerOps){.ctx=r,.owns_visit=scene_visit,.retain_scene_allocation=retain_scene,.owns_scene_allocation=owns_scene,
+  .retain_collection=retain_collection,.owns_collection=owns_collection,.construct_go_folder=go_folder,.construct_context_base=context_base,
+- .read_default_hud=default_hud,.read_editor=editor,.read_static_empty_pixel=read_empty_pixel,.read_item_source=item_source,.owns_source_object=owns_object,
++ .read_default_hud=default_hud,.read_editor=editor,.read_static_empty_pixel=read_empty_pixel,
++ .load_static_empty_pixel=r->global_pixel?load_empty_pixel:NULL,.owns_empty_pixel=r->global_pixel?owns_empty_pixel:NULL,.read_item_source=item_source,.owns_source_object=owns_object,
+  .read_source_scene=source_scene,.read_source_id=source_id};
+  /* Remaining actual callbacks (EmptyPixel physical source lease,
+     authored HUD class, actual registry writes, etc.) intentionally
+--- a/experiments/marvel/marvel_prologue_process_scene_root.h
++++ b/experiments/marvel/marvel_prologue_process_scene_root.h
+@@ -2,6 +2,7 @@
+ #define MARVEL_PROLOGUE_PROCESS_SCENE_ROOT_H
+ #include "marvel_prologue_diagnostic_reader.h"
+ #include "marvel_product_original_type_registry.h"
++#include "marvel_boot_global_texture2d.h"
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ typedef struct MarvelPrologueProcessSceneRoot MarvelPrologueProcessSceneRoot;
+ /* Actual retained source metadata/collection objects. The logger has a
+@@ -30,6 +31,7 @@
+  const void*hud_views,*wipe_views,*empty_pixel;
+  uint8_t scene_flash_off[4];
+  uint64_t empty_pixel_identity;
++ MarvelBootGlobalTexture2DOwner*global_pixel;
+  unsigned static_steps;
+  bool prepared,static_running,static_complete,loading_base_scenes,failed;
+  /* Native root storage registered only; no source diagnostic admission
+@@ -49,6 +51,10 @@
+ bool marvel_prologue_process_scene_static_owns(const MarvelPrologueProcessSceneRoot*);
+ /* Registration only; actual ContentManager owner must independently
+    prove all real R57 prerequisites and execute its source occurrence. */
++/* Only the actually retained earlier #13895 global plain Texture2D
++   source cache object can bind here. Never adopt a native-only lease
++   late after the original MenuContext source occurrence. */
++bool marvel_prologue_process_scene_bind_empty_pixel(MarvelPrologueProcessSceneRoot*,MarvelBootGlobalTexture2DOwner*);
+ bool marvel_prologue_process_scene_bind_content(MarvelPrologueProcessSceneRoot*,MarvelPrologueSceneContentLoad*);
+ /* Populate only currently implemented concrete original R78 leaves.
+    Unbound actual source asset/other lifetime leaves remain NULL.
