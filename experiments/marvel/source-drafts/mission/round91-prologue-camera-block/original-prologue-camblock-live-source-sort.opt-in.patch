@@ -1,0 +1,35 @@
+--- a/experiments/marvel/marvel_product_prologue_camera.c
++++ b/experiments/marvel/marvel_product_prologue_camera.c
+@@ -1,4 +1,5 @@
+ #include "marvel_product_prologue_camera.h"
++#include "marvel_prologue_source_block_sort.h"
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ #include <stdlib.h>
+ #include <string.h>
+@@ -123,6 +124,11 @@
+  if(!found)return false;
+  *ratio=along/w->length;return true;
+ }
++static bool compare_live_blocks(void*x,void*a,void*b,int*out){
++ MarvelProloguePhysicalCamera*c=x;float left,right;
++ if(!c||!a||!b||!out||!c->ops->read_block_ratio(c->ops->ctx,c,a,&left)||!c->ops->read_block_ratio(c->ops->ctx,c,b,&right))return false;
++ *out=marvel_prologue_source_float_compare(left,right);return true;
++}
+ static bool rebuild_blocks(MarvelProloguePhysicalCamera*c){
+  size_t n;if(!c->ops->query_count(c->ops->ctx,c,MARVEL_PROLOGUE_QUERY_BLOCK,&n)||n>sizeof c->native.blocks/sizeof c->native.blocks[0]||!replace_list(c,&c->blocks))return false;
+  for(size_t i=0;i<n;++i){SceneObject*o=NULL;if(!c->ops->query_item(c->ops->ctx,c,MARVEL_PROLOGUE_QUERY_BLOCK,i,&o)||!o||o->kind!=OBJ_CAMBLOCK||!push(c->blocks,o))return false;
+@@ -131,11 +137,9 @@
+   if(trigger==2){size_t waves;if(!c->ops->read_block_wave_count(c->ops->ctx,c,b,&waves))return false;
+    if(waves){bool start;if(!c->ops->read_block_wave0_active(c->ops->ctx,c,b,&start)||(start&&!c->ops->setup_starting_cutscene(c->ops->ctx,c,b)))return false;}}
+  }
+- /* Actual #11147 comparison PathPosRatio.CompareTo. For current <=32
+-    list, tie ordering requires original sort provider rather than guess. */
+- float ratios[sizeof c->native.blocks/sizeof c->native.blocks[0]];
+- for(size_t i=0;i<n;++i){if(!c->ops->read_block_ratio(c->ops->ctx,c,c->blocks->items[i],ratios+i)||!isfinite(ratios[i]))return false;for(size_t k=0;k<i;++k)if(ratios[k]==ratios[i])return false;}
+- for(size_t i=1;i<n;++i){void*p=c->blocks->items[i];float r=ratios[i];size_t j=i;while(j&&ratios[j-1]>r){c->blocks->items[j]=c->blocks->items[j-1];ratios[j]=ratios[j-1];--j;}c->blocks->items[j]=p;ratios[j]=r;}
++ /* Actual #11147 comparison invokes both live original ratio getters.
++    The original config uses .NET Framework 4.7 small List.Sort. */
++ if(!marvel_prologue_source_block_sort(c->blocks->items,n,compare_live_blocks,c))return false;
+  c->native.blockCount=(int)n;for(size_t i=0;i<n;++i)c->native.blocks[i]=c->blocks->items[i];return true;
+ }
+ static bool sync_waypoint_motion(MarvelProloguePhysicalCamera*c){

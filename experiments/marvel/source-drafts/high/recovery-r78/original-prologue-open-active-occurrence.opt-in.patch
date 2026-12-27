@@ -1,0 +1,34 @@
+--- a/experiments/marvel/marvel_product_scene_open_owner.c
++++ b/experiments/marvel/marvel_product_scene_open_owner.c
+@@ -64,11 +64,14 @@
+  o->forced_spawn_position=(Vec3){0};o->forced_ready=true;return true;
+ }
+ static bool active_store(MarvelProductSceneOpenOwner*o,MarvelProductSceneActiveOccurrence p,const MarvelProductSceneOpenRef*r){
+- if((!null_ref(r)&&!actual(o,r))||o->active_writes==UINT_MAX||
+-   !o->ops->store_actual_active(o->ops->ctx,o,p,r)||o->common->active!=r->scene)return false;
++ if((!null_ref(r)&&!actual(o,r))||o->active_writes==UINT_MAX||o->active_store_live||!SDL_ThreadID())return false;
++ o->active_store_ref=*r;o->active_store_occurrence=p;o->active_store_thread=SDL_ThreadID();o->active_store_live=true;
++ bool ok=o->ops->store_actual_active(o->ops->ctx,o,p,r)&&o->common->active==r->scene;
++ o->active_store_live=false;o->active_store_thread=0;o->active_store_occurrence=0;
++ o->active_store_ref=(MarvelProductSceneOpenRef){0};
+  /* The callback writes actual common Active, never this list owner.
+     Verify same native backing without inventing an extra source getter. */
+- ++o->active_writes;return true;
++ if(ok)++o->active_writes;return ok;
+ }
+ bool marvel_product_scene_open_ctor(MarvelProductSceneOpenOwner*o,const MarvelProductSceneOpenRef*r){
+  if(!live(o)||!o->forced_ready||!actual(o,r)||o->ctor_visits==UINT_MAX||
+--- a/experiments/marvel/marvel_product_scene_open_owner.h
++++ b/experiments/marvel/marvel_product_scene_open_owner.h
+@@ -59,7 +59,10 @@
+  uint64_t list_identity,generation;
+  Vec3 forced_spawn_position;
+  unsigned ctor_visits,init_visits,uninit_visits,clear_visits,find_visits,active_writes;
+- bool prepared,list_ready,forced_ready,clearing,failed;
++ MarvelProductSceneOpenRef active_store_ref;
++ MarvelProductSceneActiveOccurrence active_store_occurrence;
++ SDL_threadID active_store_thread;
++ bool prepared,list_ready,forced_ready,clearing,active_store_live,failed;
+ } MarvelProductSceneOpenOwner;
+ /* Source storage registration only. List and ForcedSpawnPos initialize
+    separately at their actual original .cctor IL occurrences. */
