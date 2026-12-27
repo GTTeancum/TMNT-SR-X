@@ -1,0 +1,2943 @@
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_product_paris_tick.c BYTE 2506 =====
+ (initializing?o->finish_init(o->ctx):o->start_init(o->ctx))||fail(p);
+    marvel_paris_tick_diagnostic_phase=4;
+    float dt=elapsed<0.05f?elapsed:0.05f,step;
+    if(!o->read_source_frame_step(o->ctx,&step)||step!=0.01666666753590107f)return fail(p);
+    marvel_paris_tick_diagnostic_phase=5;
+    p->frame_accumulator+=dt;
+    if(!isfinite(p->frame_accumulator)||
+       !visit(p,MARVEL_PARIS_RENDERER_TICK,outer,0,dt)||
+       !visit(p,MARVEL_PARIS_SAVE_TICK,outer,0,elapsed)||
+       !visit(p,MARVEL_PARIS_ACHIEVEMENT_TICK,outer,0,elapsed)||
+       (marvel_paris_tick_diagnostic_phase=6,!o->read_game_active(o->ctx,&active))||(marvel_paris_tick_diagnostic_phase=7,!o->read_steam_overlay(o->ctx,&overlay))||
+       (marvel_paris_tick_diagnostic_phase=8,!o->set_input_game_active(o->ctx,active&&!overlay))||(marvel_paris_tick_diagnostic_phase=9,!o->set_context_frame_changed(o->ctx,false)))return fail(p);
+    while(p->frame_accumulator>=step){
+        if(p->next_fixed==UINT64_MAX)return fail(p);
+        uint64_t fixed=++p->next_fixed;
+        marvel_paris_tick_diagnostic_phase=10;
+        if(!o->set_context_frame_changed(o->ctx,true)||
+           !visit(p,MARVEL_PARIS_INPUT_TICK,outer,fixed,step)||
+           !visit(p,MARVEL_PARIS_ACTION_TICK,outer,fixed,step)||
+           !visit(p,MARVEL_PARIS_CONTEXT_TICK,outer,fixed,step))return fail(p);
+        marvel_paris_tick_diagnostic_phase=11;
+        float next=p->frame_accumulator-step;
+        if(next>=p->frame_accumulator)return fail(p);
+        p->frame_accumulator=next;
+        if(!visit(p,MARVEL_PARIS_EPIC_TICK,outer,fixed,step)||
+           !visit(p,MARVEL_PARIS_PLATFORM_TICK,outer,fixed,step)||
+           !visit(p,MARVEL_PARIS_PLAYER_TICK,outer,fixed,step))return fail(p);
+    }
+    /* Actual AudioManager.Tick once per outer frame, even zero fixed steps.
+     * Re-read original Game.IsActive (not Steam-overlay-filtered input),
+     * and actual source ContextManager.FrameChanged AFTER fixed calls. */
+    if(!visit(p,MARVEL_PARIS_IAP_TICK,outer,0,0)||
+       (marvel_paris_tick_diagnostic_phase=12,!o->read_game_active(o->ctx,&active))||(marvel_paris_tick_diagnostic_phase=13,!o->read_context_frame_changed(o->ctx,&changed)))return fail(p);
+    marvel_paris_tick_diagnostic_phase=14;
+    p->audio_visit_live=true;p->audio_dt=dt;p->audio_game_active=active;p->audio_frame_changed=changed;
+    bool audio_ok=o->audio_tick(o->ctx,outer,dt,active,changed);
+    p->audio_visit_live=false;
+    if(!audio_ok||(marvel_paris_tick_diagnostic_phase=15,!o->read_music_debug_trace(o->ctx,&debug)))return fail(p);
+    marvel_paris_tick_diagnostic_phase=16;
+    if(debug&&(!o->read_button_just_pressed(o->ctx,0,11,&pressed)||
+        (pressed&&!o->clear_music_trace_logs(o->ctx))))return fail(p);
+    if(!visit(p,MARVEL_PARIS_NETWORK_TICK,outer,0,dt)||
+       !visit(p,MARVEL_PARIS_GAMEINFO_TICK,outer,0,dt))return fail(p);
+    marvel_paris_tick_diagnostic_phase=17;p->exit_query_live=true;
+    bool exit_ok=o->read_should_exit(o->ctx,&exit);p->exit_query_live=false;
+    if(!exit_ok)return fail(p);
+    marvel_paris_tick_diagnostic_phase=18;
+    if(exit){if(!o->uninit(o->ctx)||!o->exit_game(o->ctx))return fail(p);p->exited=true;}
+    marvel_paris_tick_diagnostic_phase=200;return true;
+}
+
+bool marvel_product_paris_tick_owns_audio_visit(const MarvelProductParisTick*p,uint64_t outer,float dt,bool active,bool changed)
+{return p&&p->prepared&&!p->failed&&!p->exited&&p->audio_visit_live&&outer&&outer==p->last_outer&&dt==p->audio_dt&&active==p->audio_game_active&&changed==p->audio_frame_changed;}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_product_paris_tick.h BYTE 0 =====
+#ifndef MARVEL_STAGE01_PRODUCT_PARIS_TICK_H
+#define MARVEL_STAGE01_PRODUCT_PARIS_TICK_H
+#include <stdbool.h>
+#include <stdint.h>
+/* Actual original Game.exe Paris.Tick #52 source order. The outer host
+ * frame lease is independent of any individual fixed ContextManager visit.
+ * Source globals must be real same-session instances; no stub operations. */
+typedef enum MarvelParisTickVisit {
+    MARVEL_PARIS_RENDERER_TICK, MARVEL_PARIS_SAVE_TICK, MARVEL_PARIS_ACHIEVEMENT_TICK,
+    MARVEL_PARIS_INPUT_TICK, MARVEL_PARIS_ACTION_TICK, MARVEL_PARIS_CONTEXT_TICK,
+    MARVEL_PARIS_EPIC_TICK, MARVEL_PARIS_PLATFORM_TICK, MARVEL_PARIS_PLAYER_TICK,
+    MARVEL_PARIS_IAP_TICK, MARVEL_PARIS_NETWORK_TICK, MARVEL_PARIS_GAMEINFO_TICK
+} MarvelParisTickVisit;
+typedef struct MarvelProductParisTickOps {
+    void *ctx;
+    bool (*owns_outer_frame)(void*,uint64_t,float);
+    bool (*read_init_state)(void*,bool*,bool*);
+    bool (*start_init)(void*);
+    bool (*finish_init)(void*);
+    bool (*read_source_frame_step)(void*,float*);
+    bool (*read_game_active)(void*,bool*);
+    bool (*read_steam_overlay)(void*,bool*);
+    bool (*set_input_game_active)(void*,bool);
+    bool (*set_context_frame_changed)(void*,bool);
+    bool (*read_context_frame_changed)(void*,bool*);
+    /* Fixed-step visits get unique source visit IDs (same ID within one
+     * fixed step); outer visits get the real outer frame ID separately. */
+    bool (*visit)(void*,MarvelParisTickVisit,uint64_t outer,uint64_t fixed,float);
+    bool (*audio_tick)(void*,uint64_t outer,float,bool game_active,bool frame_changed);
+    bool (*read_music_debug_trace)(void*,bool*);
+    bool (*read_button_just_pressed)(void*,unsigned,unsigned,bool*);
+    bool (*clear_music_trace_logs)(void*);
+    bool (*read_should_exit)(void*,bool*);
+    bool (*uninit)(void*);
+    bool (*exit_game)(void*);
+} MarvelProductParisTickOps;
+typedef struct MarvelProductParisTick {
+    const MarvelProductParisTickOps *ops;
+    float frame_accumulator,audio_dt;
+    uint64_t last_outer,next_fixed;
+    bool prepared,failed,exited,audio_visit_live,audio_game_active,audio_frame_changed;
+    bool source_visit_live,exit_query_live;
+    MarvelParisTickVisit source_visit;
+    uint64_t source_outer,source_fixed;
+    float source_dt;
+} MarvelProductParisTick;
+/* Source CLR fresh _frameAccumulator=0, before actual StartInit. */
+bool marvel_product_paris_tick_prepare(MarvelProductParisTick*,const MarvelProductParisTickOps*);
+bool marvel_product_paris_tick(MarvelProductParisTick*,uint64_t,float elapsed);
+/* Actual source native service call currently in original order. */
+bool marvel_product_paris_tick_owns_source_visit(const MarvelProductParisTick*,MarvelParisTickVisit,uint64_t,uint64_t,float);
+/* Genuine synchronous original AudioManager.Tick source occurrence. */
+bool marvel_product_paris_tick_owns_audio_visit(const MarvelProductParisTick*,uint64_t,float,bool,bool);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_product_stage_challenges.c BYTE 0 =====
+#include "marvel_stage01_product_stage_challenges.h"
+#include "marvel_product_source_singletons.h"
+#include <stdlib.h>
+#include <string.h>
+static bool fail(MarvelStage01ProductChallengeOwner*o){if(o)o->failed=true;return false;}
+static bool live(const MarvelStage01ProductChallengeOwner*o)
+{return o&&o->prepared&&!o->failed&&o->source&&o->globals&&o->globals->constructed&&!o->globals->failed&&
+   o->globals->data&&o->generation==o->globals->generation;}
+static bool guid_zero(MarvelCookedGuid g){for(size_t i=0;i<16;++i)if(g.identity[i])return false;return true;}
+static bool guid_same(MarvelCookedGuid a,MarvelCookedGuid b){return !memcmp(a.identity,b.identity,16);}
+static bool same(MarvelCookedBytes a,MarvelCookedBytes b){return a.data==b.data&&a.size==b.size;}
+bool marvel_stage01_product_challenges_prepare(MarvelStage01ProductChallengeOwner*o,MarvelProductGlobalServices*g,const MarvelStage01ProductChallengeOps*h)
+{
+ if(!o||o->prepared||!g||!g->constructed||g->failed||!h||!h->ctx||!h->new_actual_constructor_guid||!h->owns_actual_reset_stage||
+    !h->read_actual_local_host_save||!h->owns_actual_host_save||!h->check_actual_save_completion||!h->unlock_actual_cube_reward||
+    g->data->stage_loaded)return false;
+ *o=(MarvelStage01ProductChallengeOwner){.source=h,.globals=g,.generation=g->generation,.prepared=true};return true;
+}
+typedef struct Capture {MarvelStage01ProductChallengeOwner*o;size_t stage,child,count;} Capture;
+static bool source_child(void*u,size_t stage,size_t ordinal,const MarvelCookedStageChallenge*c)
+{
+ Capture*q=u;MarvelStage01ProductChallengeOwner*o=q->o;const MarvelStageDataObject*d=marvel_stage_data_catalog_at(o->catalog,stage);
+ if(!live(o)||!d||!c||q->stage!=stage||q->child!=ordinal||ordinal>=d->occurrence.row.challenge_count||q->count>=o->capacity||
+    c->kind>MARVEL_STAGE_CHALLENGE_PERFORM_HIT||guid_zero(c->id)||!marvel_product_global_services_step_current(o->globals,MARVEL_GLOBAL_STAGE_LIST))return false;
+ MarvelCookedGuid constructor={0};uint64_t allocation=0;
+ /* ChallengeInfo ctor #535 first generates Guid.NewGuid, constructs its
+    localized ID properties; typed source fields then replace authored id
+    and final source title IDs. Never change an authored challenge GUID. */
+ if(!o->source->new_actual_constructor_guid(o->source->ctx,stage,ordinal,&constructor)||guid_zero(constructor)||
+    (constructor.identity[6]>>4)!=4||(constructor.identity[8]>>6)!=2||
+    !marvel_product_global_services_identity_begin(o->globals))return false;
+ bool have=*o->globals->serial!=UINT64_MAX;if(have)allocation=++*o->globals->serial;
+ if(!marvel_product_global_services_identity_end(o->globals)||!have)return false;
+ for(size_t i=0;i<q->count;++i)if(guid_same(o->rows[i].constructor_guid,constructor))return false;
+ MarvelStage01ProductChallenge*r=o->rows+q->count++;
+ *r=(MarvelStage01ProductChallenge){.stage=d,.source=*c,.constructor_guid=constructor,.allocation=allocation,.ordinal=ordinal,.count=c->count};
+ /* Actual source ctor defaults used by these concrete overrides;
+    tracked native collection counts start empty, never derived from
+    unrelated enemy/pickup state. */
+ if(c->kind==MARVEL_STAGE_CHALLENGE_MULTI_HIT||c->kind==MARVEL_STAGE_CHALLENGE_PERFORM_HIT)r->last_damage=-1;
+ if(c->kind==MARVEL_STAGE_CHALLENGE_SPECIAL_ATTACK)r->last_special=-1;
+ ++q->child;return true;
+}
+static bool source_stage(void*u,size_t ordinal,const MarvelCookedStageRow*r)
+{
+ Capture*q=u;MarvelStage01ProductChallengeOwner*o=q->o;
+ const MarvelStageDataObject*s=marvel_stage_data_catalog_at(o->catalog,ordinal);
+ if(!s||!r||q->stage!=ordinal||s->occurrence.source_ordinal!=ordinal||s->occurrence.row.challenge_count!=r->challenge_count||
+    q->child!=r->challenge_count||!same(s->occurrence.row.name,r->name)||!same(s->occurrence.row.rooms,r->rooms)||
+    s->occurrence.row.index!=r->index)return false;
+ ++q->stage;q->child=0;return true;
+}
+bool marvel_stage01_product_challenges_capture(MarvelStage01ProductChallengeOwner*o)
+{
+ if(!live(o)||o->captured||o->rows||!o->globals->data->stage_loaded||
+    !marvel_product_global_services_step_current(o->globals,MARVEL_GLOBAL_STAGE_LIST))return fail(o);
+ o->catalog=&o->globals->data->stage_catalog;
+ if(!o->catalog->live||!same(o->catalog->source,o->globals->data->stage_source))return fail(o);
+ size_t cap=0;for(size_t i=0;i<o->catalog->count;++i){const MarvelStageDataObject*d=marvel_stage_data_catalog_at(o->catalog,i);
+    if(!d||d->occurrence.row.challenge_count>SIZE_MAX-cap)return fail(o);cap+=d->occurrence.row.challenge_count;}
+ if(!cap||cap>SIZE_MAX/sizeof *o->rows)return fail(o);
+ o->rows=calloc(cap,sizeof *o->rows);if(!o->rows)return fail(o);o->capacity=cap;
+ Capture q={.o=o};MarvelCookedStageListOps ops={.ctx=&q,.challenge=source_child,.stage=source_stage};
+ if(marvel_cooked_stage_list_read(o->catalog->source,&ops,NULL)!=MARVEL_STAGE_LIST_OK||
+    q.count!=cap||q.stage!=o->catalog->count||q.child){free(o->rows);o->rows=NULL;return fail(o);}
+ o->count=q.count;o->stage_generation=o->catalog->generation;o->stage_load_visits=1;o->captured=true;return marvel_stage01_product_challenges_owns(o)||fail(o);
+}
+bool marvel_stage01_product_challenges_owns(const MarvelStage01ProductChallengeOwner*o)
+{
+ if(!live(o)||!o->captured||o->stage_load_visits!=1||o->catalog!=&o->globals->data->stage_catalog||!o->catalog->live||
+    o->catalog->generation!=o->stage_generation||!o->rows||o->count!=o->capacity)return false;
+ size_t at=0;for(size_t i=0;i<o->catalog->count;++i){const MarvelStageDataObject*d=marvel_stage_data_catalog_at(o->catalog,i);
+    if(!d)return false;
+    for(size_t j=0;j<d->occurrence.row.challenge_count;++j){
+       if(at>=o->count||o->rows[at].stage!=d||o->rows[at].ordinal!=j||!o->rows[at].allocation||
+          guid_zero(o->rows[at].constructor_guid)||guid_zero(o->rows[at].source.id))return false;
+       ++at;}
+ }return at==o->count;
+}
+static bool reset(MarvelStage01ProductChallenge*r)
+{
+ if(r->source.kind==MARVEL_STAGE_CHALLENGE_BREAKABLE_DEATH&&r->source.target_count){
+    if(r->source.target_count>INT32_MAX)return false;r->count=(int32_t)r->source.target_count;}
+ /* Original ChallengeInfo.Reset #541 and each actual subclass Reset
+    (MethodDef1284..1380): source count, completed/failed, path and
+    tracked collection clears; damage/special instance IDs reset -1. */
+ r->completed=false;r->remaining=r->count;r->failed=false;
+ switch(r->source.kind){
+ case MARVEL_STAGE_CHALLENGE_BREAKABLE_SPAWNER:case MARVEL_STAGE_CHALLENGE_DRONE_DETECT:break;
+ case MARVEL_STAGE_CHALLENGE_PATH_SELECTION:r->went_desired_path=false;break;
+ case MARVEL_STAGE_CHALLENGE_AVOID_ATTACK:case MARVEL_STAGE_CHALLENGE_BREAKABLE_DEATH:
+ case MARVEL_STAGE_CHALLENGE_DEFEAT_ENEMIES:case MARVEL_STAGE_CHALLENGE_TOSSED_IN_PIT:r->tracked_count=0;break;
+ case MARVEL_STAGE_CHALLENGE_MULTI_HIT:r->last_damage=-1;r->tracked_count=0;break;
+ case MARVEL_STAGE_CHALLENGE_SPECIAL_ATTACK:r->last_special=-1;r->tracked_count=0;break;
+ case MARVEL_STAGE_CHALLENGE_PERFORM_HIT:r->last_damage=-1;break;
+ default:return false;}
+ ++r->reset_visits;return true;
+}
+bool marvel_stage01_product_challenges_reset_stage(MarvelStage01ProductChallengeOwner*o,const MarvelStage01ProductStageContextOwner*s)
+{
+ if(!marvel_stage01_product_challenges_owns(o)||!s||!s->prepared||s->failed||!s->entering||s->global!=o->globals->data||
+    !s->global->story||s->global->story!=s->story||!s->global->current_stage||o->reset_in_progress||o->reset_context||
+    !o->source->owns_actual_reset_stage(o->source->ctx,s))return fail(o);
+ /* Game.exe #184 IL012b..0131 reads GameMode on THIS actual GameInfo,
+    not another Singleton occurrence. Same genuine original Story owner. */
+ const MarvelProductSourceSingletons*g=o->globals->source_singletons;
+ if(!g||!g->stage_reset_running||!g->stage_challenges_reset_running||g->stage_reset_owner!=s||
+    g->game_mode!=0||!marvel_product_source_game_info_owns(g,g->game_info))return fail(o);
+ const MarvelStageDataObject*d=s->global->current_stage;const MarvelSourcePlayerManager*m=&s->global->players;
+ if(m->class_empty_only||!s->context||!s->ticket||
+    !marvel_ny_native_context_loader_current(s->contexts,MARVEL_NY_NATIVE_STAGE,s->ticket,s->context))return fail(o);
+ o->reset_context=s;o->reset_visit=s->context;o->reset_in_progress=true;
+ /* #627 source ResetChallenges forward own list, all before host read. */
+ size_t n=0;bool ok=true;
+ for(size_t i=0;ok&&i<o->count;++i)if(o->rows[i].stage==d){ok=reset(o->rows+i);if(ok)++n;}
+ if(ok)ok=n==d->occurrence.row.challenge_count;
+ const MarvelSourceSaveGame*save=NULL;
+ if(ok){
+    o->reset_getter=1;ok=o->source->read_actual_local_host_save(o->source->ctx,m,&save);o->reset_getter=0;
+ }
+ if(ok&&save){
+    ok=save->stages==o->catalog&&o->source->owns_actual_host_save(o->source->ctx,m,save);
+    for(size_t i=0;ok&&i<o->count;++i){MarvelStage01ProductChallenge*r=o->rows+i;if(r->stage!=d)continue;
+       if(r->save_check_visits){ok=false;break;}
+       o->reset_child=r;
+       /* Actual CheckAlreadyCompleted #543 obtains GameInfo.CurrentStageData
+          and Name per real child before GetOrCreateStageCompletionInfo. */
+       const MarvelStageDataObject*current=NULL;o->reset_getter=2;
+       ok=o->source->read_actual_current_stage_data(o->source->ctx,&current)&&current==d;
+       o->reset_getter=0;
+       if(ok){bool completed=false;o->reset_check_inflight=true;
+          ok=o->source->check_actual_save_completion(o->source->ctx,save,current,r->source.id,&completed);
+          o->reset_check_inflight=false;
+          if(ok){++r->save_check_visits;
+             /* Existing original completion branch remains separately
+                guarded; never fabricate a reward or new completion. */
+             if(completed){r->completed=true;r->remaining=0;
+                ok=o->source->unlock_actual_cube_reward(o->source->ctx,save,r->source.cosmic_cube_reward);}
+          }
+       }
+       o->reset_child=NULL;
+    }
+ }
+ o->reset_getter=0;o->reset_child=NULL;o->reset_context=NULL;o->reset_visit=0;
+ o->reset_check_inflight=false;o->reset_in_progress=false;
+ if(!ok)return fail(o);++o->reset_stage_visits;return true;
+}
+bool marvel_stage01_product_challenges_owns_reset_getter(const MarvelStage01ProductChallengeOwner*o,unsigned getter)
+{
+ const MarvelStage01ProductStageContextOwner*s=o?o->reset_context:NULL;
+ if(!live(o)||!s||!o->reset_in_progress||o->reset_check_inflight||o->reset_visit!=s->context||
+    (getter!=1&&getter!=2)||o->reset_getter!=getter||
+    !o->source->owns_actual_reset_stage(o->source->ctx,s))return false;
+ return getter==1?!o->reset_child:o->reset_child&&o->reset_child->stage==s->global->current_stage;
+}
+
+/* These are required source StageList.Setup and later StageData.Init
+ * lifecycle leaves only. No extra achievement/challenge gameplay. */
+bool marvel_stage01_product_challenges_data_init(MarvelStage01ProductChallengeOwner*o,const MarvelStageDataObject*d,uint64_t visit,bool initial)
+{
+ if(!marvel_stage01_product_challenges_owns(o)||!d||!d->occurrence.row.game_stage||!visit||
+    !o->source->owns_actual_data_init||!o->source->owns_actual_data_init(o->source->ctx,d,visit,initial)||
+    !o->source->read_actual_current_stage_data||!o->source->check_existing_save_completion||
+    (initial?!marvel_product_global_services_step_current(o->globals,MARVEL_GLOBAL_STAGE_LIST):
+      (o->globals->data->current_stage!=d||!o->globals->data->story)))return fail(o);
+ const MarvelSourcePlayerManager*m=&o->globals->data->players;
+ if(!o->globals->data->players_constructed||m->class_empty_only||m->failed)return fail(o);
+ size_t n=0;
+ for(size_t i=0;i<o->count;++i){
+    MarvelStage01ProductChallenge*r=o->rows+i;if(r->stage!=d)continue;
+    if(r->ordinal!=n||n>UINT32_MAX||r->init_visits!=(initial?0u:1u))return fail(o);
+    /* Original ChallengeInfo.Init #539: ChallengeID ordinal, actual
+       LocalHostPlayer?.Save and CurrentStageData; GetStageProgressInfo
+       is a non-creating read. Prior Completed is retained if no match. */
+    r->challenge_id=(uint32_t)n;
+    const MarvelSourceSaveGame*save=NULL;
+    o->data_init_child=r;o->data_init_visit=visit;o->data_init_getter=1;
+    bool actual=o->source->read_actual_local_host_save(o->source->ctx,m,&save);
+    o->data_init_getter=0;
+    if(!actual){o->data_init_child=NULL;o->data_init_visit=0;return fail(o);}
+    if(save){
+       const MarvelStageDataObject*current=NULL;
+       if(!o->source->owns_actual_host_save(o->source->ctx,m,save)){o->data_init_child=NULL;o->data_init_visit=0;return fail(o);}
+       o->data_init_getter=2;actual=o->source->read_actual_current_stage_data(o->source->ctx,&current);o->data_init_getter=0;
+       if(!actual||current!=o->globals->data->current_stage){o->data_init_child=NULL;o->data_init_visit=0;return fail(o);}
+       if(current){
+          /* Original ChallengeInfo.Init #539 IL0032..003c checks actual
+             GameInfo.CurrentStageData != null, THEN IL003f..004e invokes
+             same real singleton and CurrentStageData again for Name.
+             Distinct reached source getter occurrence, not cached result. */
+          const MarvelStageDataObject*name_stage=NULL;
+          o->data_init_getter=2;actual=o->source->read_actual_current_stage_data(o->source->ctx,&name_stage);o->data_init_getter=0;
+          if(!actual||name_stage!=current||name_stage!=o->globals->data->current_stage||save->stages!=o->catalog){
+             o->data_init_child=NULL;o->data_init_visit=0;return fail(o);}
+          bool completed=false;
+          if(!o->source->check_existing_save_completion(o->source->ctx,save,current,visit,r->source.id,&completed))return fail(o);
+          ++r->init_save_check_visits;
+          if(completed){r->completed=true;
+             if(!o->source->unlock_actual_cube_reward(o->source->ctx,save,r->source.cosmic_cube_reward))return fail(o);}
+       }
+    }
+    o->data_init_child=NULL;o->data_init_visit=0;
+    r->failed=false;++r->init_visits;++n;
+ }
+ if(n!=d->occurrence.row.challenge_count||o->data_init_visits==UINT_MAX)return fail(o);
+ ++o->data_init_visits;return true;
+}
+bool marvel_stage01_product_challenges_data_setup(MarvelStage01ProductChallengeOwner*o,const MarvelStageDataObject*d,uint64_t visit)
+{
+ if(!marvel_stage01_product_challenges_owns(o)||!d||!d->occurrence.row.game_stage||!visit||
+    !marvel_product_global_services_step_current(o->globals,MARVEL_GLOBAL_STAGE_LIST)||
+    !o->source->owns_actual_data_setup||!o->source->owns_actual_data_setup(o->source->ctx,d,visit))return fail(o);
+ size_t n=0;
+ for(size_t i=0;i<o->count;++i){MarvelStage01ProductChallenge*r=o->rows+i;
+    if(r->stage!=d)continue;
+    /* Original GameStageData.Setup #624 reaches ResetChallenges only
+       after StageList's complete forward Init pass. */
+    if(r->ordinal!=n||r->init_visits!=1||r->reset_visits||!reset(r))return fail(o);++n;
+ }
+ if(n!=d->occurrence.row.challenge_count||o->data_setup_visits==UINT_MAX)return fail(o);
+ ++o->data_setup_visits;return true;
+}
+
+bool marvel_stage01_product_challenges_owns_data_init_getter(const MarvelStage01ProductChallengeOwner*o,unsigned k)
+{
+ return live(o)&&o->captured&&o->data_init_child&&o->data_init_visit&&
+    (k==1||k==2)&&o->data_init_getter==k&&o->data_init_child>=o->rows&&o->data_init_child<o->rows+o->count;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_product_stage_challenges.h BYTE 0 =====
+#ifndef MARVEL_STAGE01_PRODUCT_STAGE_CHALLENGES_H
+#define MARVEL_STAGE01_PRODUCT_STAGE_CHALLENGES_H
+#include "marvel_stage01_product_stage_context.h"
+#include "marvel_stage01_product_global_services.h"
+/* Retained actual original StageData.Challenges children, constructed at
+ * the real global StageList source Load, then mutable current source
+ * GameInfo.OnBeforeResetStage challenge reset/check. No gameplay
+ * completion may be invented from a native actor/attack fixture. */
+typedef struct MarvelStage01ProductChallenge {
+ const MarvelStageDataObject*stage;
+ MarvelCookedStageChallenge source;
+ MarvelCookedGuid constructor_guid; /* actual Guid.NewGuid before authored id replaces it */
+ uint64_t allocation;
+ size_t ordinal,tracked_count;
+ int32_t count,remaining,last_damage,last_special;
+ unsigned reset_visits,save_check_visits,init_visits,init_save_check_visits,uninit_visits;
+ uint32_t challenge_id; /* original Init writes source ordinal */
+ bool completed,failed,went_desired_path;
+} MarvelStage01ProductChallenge;
+typedef struct MarvelStage01ProductChallengeOps {
+ void*ctx;
+ /* Actual original ChallengeInfo ctor source native Guid.NewGuid. */
+ bool(*new_actual_constructor_guid)(void*,size_t stage,size_t challenge,MarvelCookedGuid*);
+ /* Exact current GameInfo.OnBeforeResetStage after base StartLevel
+    source traversal/actual EnemiesDefeated and LevelCompletionInfo reset. */
+ bool(*owns_actual_reset_stage)(void*,const MarvelStage01ProductStageContextOwner*);
+ /* Actual source PlayerManager.LocalHostPlayer?.Save as SaveGame,
+    not fabricated from first row or a default source player slot. */
+ bool(*read_actual_local_host_save)(void*,const MarvelSourcePlayerManager*,const MarvelSourceSaveGame**);
+ bool(*owns_actual_host_save)(void*,const MarvelSourcePlayerManager*,const MarvelSourceSaveGame*);
+ /* Executes original SaveGame.GetOrCreateStageCompletionInfo(Name)
+    then its actual ChallengesCompleted.Contains(authored GUID). */
+ bool(*check_actual_save_completion)(void*,const MarvelSourceSaveGame*,const MarvelStageDataObject*,MarvelCookedGuid,bool*);
+ /* Reached source ChallengeInfo.UnlockCosmicCube only on actual prior
+    save completion; no new completion flag or save write is synthesized. */
+ bool(*unlock_actual_cube_reward)(void*,const MarvelSourceSaveGame*,MarvelCookedBytes);
+ /* Only original GameStageData.Init/Setup startup dependency, distinct
+    from actual later OnBeforeResetStage. Init checks existing progress
+    (never creates one), ResetChallenges is genuine source Setup. */
+ bool(*owns_actual_data_init)(void*,const MarvelStageDataObject*,uint64_t,bool initial_stage_list);
+ bool(*owns_actual_data_setup)(void*,const MarvelStageDataObject*,uint64_t);
+ bool(*read_actual_current_stage_data)(void*,const MarvelStageDataObject**);
+ bool(*check_existing_save_completion)(void*,const MarvelSourceSaveGame*,const MarvelStageDataObject*,uint64_t,MarvelCookedGuid,bool*);
+} MarvelStage01ProductChallengeOps;
+typedef struct MarvelStage01ProductChallengeOwner {
+ const MarvelStage01ProductChallengeOps *source;
+ MarvelProductGlobalServices *globals;
+ const MarvelStageDataCatalogOwner*catalog;
+ MarvelStage01ProductChallenge*rows;
+ size_t count,capacity;
+ uint64_t generation,stage_generation;
+ unsigned stage_load_visits,reset_stage_visits,data_init_visits,data_setup_visits;
+ const MarvelStage01ProductChallenge*data_init_child;
+ uint64_t data_init_visit;
+ unsigned data_init_getter; /* 1 actual PlayerManager getter,2 actual GameInfo getter */
+ const MarvelStage01ProductStageContextOwner*reset_context;
+ const MarvelStage01ProductChallenge*reset_child;
+ uint64_t reset_visit; /* actual retained Stage context identity */
+ unsigned reset_getter; /* 1 actual host PlayerManager,2 actual per-child GameInfo */
+ bool reset_in_progress,reset_check_inflight;
+ bool prepared,captured,failed;
+} MarvelStage01ProductChallengeOwner;
+bool marvel_stage01_product_challenges_prepare(MarvelStage01ProductChallengeOwner*,MarvelProductGlobalServices*,const MarvelStage01ProductChallengeOps*);
+bool marvel_stage01_product_challenges_capture(MarvelStage01ProductChallengeOwner*);
+bool marvel_stage01_product_challenges_owns(const MarvelStage01ProductChallengeOwner*);
+bool marvel_stage01_product_challenges_reset_stage(MarvelStage01ProductChallengeOwner*,const MarvelStage01ProductStageContextOwner*);
+bool marvel_stage01_product_challenges_data_init(MarvelStage01ProductChallengeOwner*,const MarvelStageDataObject*,uint64_t visit,bool initial_stage_list);
+bool marvel_stage01_product_challenges_data_setup(MarvelStage01ProductChallengeOwner*,const MarvelStageDataObject*,uint64_t visit);
+bool marvel_stage01_product_challenges_owns_data_init_getter(const MarvelStage01ProductChallengeOwner*,unsigned getter);
+bool marvel_stage01_product_challenges_owns_reset_getter(const MarvelStage01ProductChallengeOwner*,unsigned getter);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_source_boot_context_manager.c BYTE 0 =====
+#include "marvel_stage01_source_boot_context_manager.h"
+#include "scene.h"
+#include "marvel_product_context_state.h"
+#include "marvel_product_boot_shared_identity.h"
+#include <math.h>
+#include <string.h>
+static const uint8_t black[4]={0,0,0,255};
+static const char video_type[]="Paris.Engine.Cutscenes.VideoContext, ParisEngine, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null";
+static bool fail(MarvelBootContextManager*m){if(m)m->failed=true;return false;}
+static bool live(MarvelBootContextManager*m){return m&&m->prepared&&!m->failed&&m->ops&&m->fields&&m->fields->ready&&m->serial&&m->ops->owns_global_boot(m->ops->ctx,m->fields);}
+static bool span(MarvelCookedBytes a,MarvelCookedBytes b){return a.data==b.data&&a.size==b.size&&a.data&&a.size;}
+static bool stop_music(MarvelBootContextManager*m,MarvelBootContextRequest q,bool switching){
+    if(!live(m)||m->music_in_flight||!q.fade_music||!isfinite(q.duration)||q.duration<0)return false;
+    m->music_request=q;m->music_in_flight=true;m->music_is_switch=switching;
+    bool ok=m->ops->fade_original_music(m->ops->ctx,q.duration);
+    m->music_in_flight=false;m->music_is_switch=false;
+    memset(&m->music_request,0,sizeof m->music_request);
+    return ok;
+}
+bool marvel_boot_context_manager_owns_music_visit(const MarvelBootContextManager*m,float d,MarvelBootContextRequest*out,bool*switching){
+    if(!m||!out||!switching||!m->prepared||m->failed||!m->music_in_flight||!m->music_request.fade_music||
+       !isfinite(d)||d<0||m->music_request.duration!=d||m->request_pending||m->worker||
+       !m->ops->owns_global_boot(m->ops->ctx,m->fields))return false;
+    const MarvelBootContextRequest*q=&m->music_request;
+    if(m->music_is_switch){
+        if(!q->ticket||!m->ops->owns_switch_occurrence(m->ops->ctx,q))return false;
+        if(q->initial){if(m->current||m->loading_state!=(m->ops->source_context_state?0u:5u)||q->source_context||q->target!=MARVEL_BOOT_LOGO||d!=0)return false;}
+        else if(!m->ticking||q->source_context!=m->current||q->from!=m->current_kind||
+                !marvel_boot_context_manager_owns_context((MarvelBootContextManager*)m,q->from,q->source_context))return false;
+    }else if(q->initial||q->ticket||q->source_context!=m->current||q->from!=m->current_kind||
+             !marvel_boot_context_manager_owns_context((MarvelBootContextManager*)m,q->from,q->source_context))return false;
+    *out=*q;*switching=m->music_is_switch;return true;
+}
+static bool request(MarvelBootContextManager*m,MarvelBootContextRequest q){
+    if(!live(m)||m->request_pending||m->worker||!q.type.data||!q.type.size||!isfinite(q.duration)||q.duration<0)return fail(m);
+    if(!marvel_product_boot_next_identity(m->ops->source_context_state,m->serial,&q.ticket))return fail(m);
+    if(!m->ops->owns_switch_occurrence(m->ops->ctx,&q))return fail(m);
+    /* Source ContextManager.SwitchToContext setter/StopMusic order. */
+    contextFadeOut(q.duration,q.rgba);
+    if(q.fade_music&&!stop_music(m,q,true))return fail(m);
+    gContextFade.requestFadeOut=false;
+    m->loading_state=0;m->next=q;m->request_pending=true;
+    if(m->ops->source_context_state&&!marvel_product_context_state_request(m->ops->source_context_state,q.ticket,q.source_context,q.target))return fail(m);
+    return true;
+}
+bool marvel_boot_context_manager_prepare(MarvelBootContextManager*m,const MarvelBootContextManagerOps*o,
+    const MarvelSourceBootFrontendFields*f,uint64_t*serial){
+    if(!m||m->prepared||m->failed||!o||!f||!f->ready||!serial||
+       !o->owns_global_boot||!o->owns_switch_occurrence||!o->fade_original_music||!o->begin_actual_load||
+       !o->observe_actual_load||!o->owns_actual_registered||!o->source_virtual_context_fade_in||
+       !o->source_loading_animation_visible||!o->source_send_message14||!o->owns_frame_visit||!o->tick_debug_prefix||
+       !o->tick_loading_overlays||!o->tick_popup_and_read_gates||!o->tick_registered_context||!o->source_pause_current_context||
+       !o->tick_dlc_tail||!o->owns_global_boot(o->ctx,f)||(!f->entry.data||!f->logo.data||f->entry.size!=f->logo.size||memcmp(f->entry.data,f->logo.data,f->entry.size)))return false;
+    /* Original GameSettings fields are distinct spans for equal strings.
+     * EntryPoint and Logo context are independently validated by typed
+     * fields reader, so pointer equality isn't required here. */
+    const unsigned initial=o->source_context_state?0u:5u;
+    if(o->source_context_state&&(!o->source_context_state->context_initialized||m->loading_state!=initial||
+       o->source_context_state->loading_state!=initial))return false;
+    *m=(MarvelBootContextManager){.ops=o,.fields=f,.serial=serial,.prepared=true,.loading_state=initial};
+    MarvelBootContextRequest q={.target=MARVEL_BOOT_LOGO,.type=f->entry,.initial=true,.fade_music=true};
+    memcpy(q.rgba,black,4);return request(m,q);
+}
+bool marvel_boot_context_manager_owns_entry(void*u,MarvelSourceBootKind k,uint64_t id,uint64_t ticket){
+    MarvelBootContextManager*m=u;
+    if(!live(m)||!id||!ticket)return false;
+    bool loading=m->request_pending&&m->worker&&m->next.target==k&&m->next.ticket==ticket;
+    bool entered=m->current==id&&m->current_kind==k&&m->entered_ticket==ticket;
+    return (loading||entered)&&m->ops->owns_actual_registered(m->ops->ctx,k,id,ticket);
+}
+bool marvel_boot_context_manager_owns_context(void*u,MarvelSourceBootKind k,uint64_t id){
+    MarvelBootContextManager*m=u;if(!live(m)||!id)return false;
+    if(m->current==id&&m->current_kind==k)return marvel_boot_context_manager_owns_entry(m,k,id,m->entered_ticket);
+    return m->request_pending&&m->worker&&marvel_boot_context_manager_owns_entry(m,k,id,m->next.ticket);
+}
+static bool owns_current(MarvelBootContextManager*m,uint64_t id){
+    if(!live(m)||!id)return false;
+    return (m->current==id&&marvel_boot_context_manager_owns_context(m,m->current_kind,id))||
+        (m->request_pending&&m->worker&&marvel_boot_context_manager_owns_context(m,m->next.target,id));
+}
+bool marvel_boot_context_manager_switch_video(void*u,uint64_t id,MarvelCookedBytes path,MarvelCookedBytes after,float d,const uint8_t rgba[4],bool add,bool music){
+    MarvelBootContextManager*m=u;
+    if(!live(m)||!m->ticking||m->current_kind!=MARVEL_BOOT_LOGO||m->current!=id||!owns_current(m,id)||!span(path,m->fields->opening_video)||
+       !span(after,m->fields->main_menu)||d!=.5f||!rgba||memcmp(rgba,black,4)||add||!music)return false;
+    /* Last authored FMOD logo cannot skip, so the actual source duration
+     * at this reached inter-context request is .5, not .1. */
+    MarvelBootContextRequest q={.from=MARVEL_BOOT_LOGO,.target=MARVEL_BOOT_VIDEO,.source_context=id,.type={(const uint8_t*)video_type,sizeof video_type-1},
+        .video_path=path,.after_video=after,.duration=d,.fade_music=music};memcpy(q.rgba,rgba,4);return request(m,q);
+}
+bool marvel_boot_context_manager_switch_main(void*u,uint64_t id,MarvelCookedBytes type,float d,const uint8_t rgba[4],bool add,bool music){
+    MarvelBootContextManager*m=u;
+    if(!live(m)||!m->ticking||m->current_kind!=MARVEL_BOOT_VIDEO||m->current!=id||!owns_current(m,id)||!span(type,m->fields->main_menu)||
+       d!=0||!rgba||memcmp(rgba,black,4)||add||!music)return false;
+    MarvelBootContextRequest q={.from=MARVEL_BOOT_VIDEO,.target=MARVEL_BOOT_MAIN,.source_context=id,.type=type,.duration=d,.fade_music=music};
+    memcpy(q.rgba,rgba,4);return request(m,q);
+}
+bool marvel_boot_context_manager_fade_in(void*u,uint64_t id,float d){
+    MarvelBootContextManager*m=u;
+    if(!owns_current(m,id)||!isfinite(d)||d<0)return false;
+    contextFadeIn(d);return true;
+}
+bool marvel_boot_context_manager_fade_out(void*u,uint64_t id,float d,const uint8_t rgba[4],bool music){
+    MarvelBootContextManager*m=u;
+    if(!owns_current(m,id)||!isfinite(d)||d<0||!rgba)return false;
+    contextFadeOut(d,rgba);
+    if(music){MarvelBootContextRequest q={.source_context=id,.from=m->current_kind,.duration=d,.fade_music=true};
+        memcpy(q.rgba,rgba,4);if(!stop_music(m,q,false))return fail(m);}
+    return true;
+}
+bool marvel_boot_context_manager_read_fade(void*u,uint64_t id,unsigned*out){
+    MarvelBootContextManager*m=u;if(!owns_current(m,id)||!out)return false;
+    /* Original FadeFX.Fadestate #16086/#16090/#16092 uses Clear=0,
+       Covered=1, Revealing=2, Covering=3. Existing native ContextFade
+       uses a different enum; convert only this virtual source getter.
+       Native renderer snapshot and native timing remain unchanged. */
+    switch(gContextFade.state){
+    case FADER_FADED_IN: *out=0;return true;
+    case FADER_FADED_OUT: *out=1;return true;
+    case FADER_FADING_IN: *out=2;return true;
+    case FADER_FADING_OUT: *out=3;return true;
+    default:return false;
+    }
+}
+static bool done(MarvelBootContextManager*m,const MarvelBootContextLoadObservation*v){
+    if(!m->worker||!m->request_pending||!v->actual_context||v->actual_context==m->current||
+       v->worker!=m->worker||v->alive||!v->stopped||!v->source_tick_cutscene_finished||
+       !m->ops->owns_actual_registered(m->ops->ctx,m->next.target,v->actual_context,m->next.ticket))return false;
+    if(m->ops->source_context_state&&!marvel_product_context_state_done(m->ops->source_context_state,m->worker,m->next.ticket,v->actual_context))return false;
+    m->current=v->actual_context;m->current_kind=m->next.target;m->entered_ticket=m->next.ticket;
+    m->worker=0;m->request_pending=false;m->just_done_loading=true;
+    /* Original no-delayed/no-controller/noneditor branch DoneLoading:
+     * StartContextFadeIn (state4/virtual) then RequestFadeIn(.3), hide
+     * actual loading animator, clear render-loading, send Message14. */
+    m->loading_state=4;
+    if(!m->ops->source_virtual_context_fade_in(m->ops->ctx,m->current))return false;
+    contextFadeIn(.3f);
+    if(!m->ops->source_loading_animation_visible(m->ops->ctx,false))return false;
+    m->should_render_loading=false;return m->ops->source_send_message14(m->ops->ctx);
+}
+volatile unsigned marvel_base_context_diagnostic_phase;
+bool marvel_boot_context_manager_tick(MarvelBootContextManager*m,uint64_t visit,float dt){
+    marvel_base_context_diagnostic_phase=1;
+    if(!live(m)||m->ticking||!visit||visit<=m->last_visit||!isfinite(dt)||dt<0||
+       !m->ops->owns_frame_visit(m->ops->ctx,visit,dt))return fail(m);
+    m->last_visit=visit;m->ticking=true;
+    const MarvelBootContextManagerOps*o=m->ops;bool ok=false;
+    marvel_base_context_diagnostic_phase=2;
+    if(!o->tick_debug_prefix(o->ctx,dt))goto end;
+    marvel_base_context_diagnostic_phase=3;
+    if(m->just_done_loading){
+        if(m->loading_state!=4)goto end;
+        m->just_done_loading=false;ok=!o->source_context_state||marvel_product_context_state_clear_done(o->source_context_state);goto end;
+    }
+    marvel_base_context_diagnostic_phase=4;
+    if(!o->tick_loading_overlays(o->ctx,dt))goto end;
+    if(m->worker){
+        marvel_base_context_diagnostic_phase=5;
+        MarvelBootContextLoadObservation v={0};
+        if(!o->observe_actual_load(o->ctx,m->worker,&v)||v.worker!=m->worker||v.alive==v.stopped)goto end;
+        if(v.stopped&&v.source_tick_cutscene_finished){marvel_base_context_diagnostic_phase=6;ok=done(m,&v);goto end;}
+    }
+    marvel_base_context_diagnostic_phase=7;
+    if(gContextFade.changed){
+        if(gContextFade.state==FADER_FADED_OUT&&!gContextFade.requestFadeOut&&m->loading_state==0){
+            if(!m->request_pending||m->worker||!m->ops->owns_switch_occurrence(m->ops->ctx,&m->next))goto end;
+            m->should_render_loading=true;
+            marvel_base_context_diagnostic_phase=8;
+            if(!o->begin_actual_load(o->ctx,&m->next,&m->worker)||!m->worker)goto end;
+        }else if(gContextFade.state==FADER_FADED_IN){
+            gContextFade.requestFadeOut=false;
+            if(m->loading_state==4){m->loading_state=5;ok=!o->source_context_state||marvel_product_context_state_faded(o->source_context_state);goto end;}
+        }
+    }
+    marvel_base_context_diagnostic_phase=9;
+    contextFadeTick(dt);
+    MarvelBootContextTickGates g={0};
+    marvel_base_context_diagnostic_phase=10;
+    m->popup_gate_live=true;
+    bool gates_ok=o->tick_popup_and_read_gates(o->ctx,dt,&g);
+    m->popup_gate_live=false;
+    if(!gates_ok||g.editor||g.network_connected)goto end;
+    bool tick=(!g.popup_visible||g.popup_tick_base)&&!g.cheat_visible&&!g.debug_level_visible&&!g.debug_save_visible&&
+        !g.debug_multiplayer_paused&&!g.freeze_context&&m->current&&!m->worker&&
+        /* Original ContextManager.Tick #20065 IL 0x29c..0x2ac:
+           brtrue from _loadingState to the render-loading gate; only
+           state 0 falls through to the (then necessarily unequal) 5
+           comparison. Pending source switch state 0 must not Tick its
+           old current subtype. State 4 is not excluded by this gate. */
+        m->loading_state!=0&&!m->should_render_loading;
+    if(tick){
+        marvel_base_context_diagnostic_phase=11;
+        if(!marvel_boot_context_manager_owns_context(m,m->current_kind,m->current)||
+           !o->tick_registered_context(o->ctx,m->current_kind,m->current,visit,dt))goto end;
+        marvel_base_context_diagnostic_phase=12;
+        if(!g.game_active&&g.have_local_host&&!o->source_pause_current_context(o->ctx))goto end;
+    }
+    marvel_base_context_diagnostic_phase=13;
+    ok=o->tick_dlc_tail(o->ctx,dt);
+end:
+    if(ok)marvel_base_context_diagnostic_phase=100;
+    m->ticking=false;return ok||fail(m);
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_source_boot_context_manager.h BYTE 0 =====
+#ifndef MARVEL_STAGE01_SOURCE_BOOT_CONTEXT_MANAGER_H
+#define MARVEL_STAGE01_SOURCE_BOOT_CONTEXT_MANAGER_H
+#include "marvel_stage01_source_boot_frontend.h"
+struct MarvelProductContextState;
+/* Source-only pre-title ContextManager implementation. Own real queued
+ * identity, actual source fade, actual loading worker completion order,
+ * actual source virtual FadeIn and Message14. Native product providers
+ * must own global StartInit, source context allocations/registry and
+ * original thread completion; never infer completed loading from delay. */
+typedef struct MarvelBootContextRequest {
+    MarvelSourceBootKind from,target;
+    uint64_t source_context,ticket;
+    MarvelCookedBytes type,video_path,after_video;
+    float duration;
+    uint8_t rgba[4];
+    bool fade_music,initial;
+} MarvelBootContextRequest;
+typedef struct MarvelBootContextLoadObservation {
+    uint64_t actual_context,worker;
+    bool alive,stopped,source_tick_cutscene_finished;
+} MarvelBootContextLoadObservation;
+typedef struct MarvelBootContextTickGates {
+    bool popup_visible,popup_tick_base;
+    bool cheat_visible,debug_level_visible,debug_save_visible,debug_multiplayer_paused,freeze_context;
+    bool editor,network_connected,game_active,have_local_host;
+} MarvelBootContextTickGates;
+typedef struct MarvelBootContextManagerOps {
+    void *ctx;
+    /* Actual source startup globals, exact original GameSettings and actual
+     * original ContextManager.ThreadedLoad configuration (true in original).
+     * Root native product must prove source load queues, not fixture values. */
+    bool (*owns_global_boot)(void*,const MarvelSourceBootFrontendFields*);
+    bool (*owns_switch_occurrence)(void*,const MarvelBootContextRequest*);
+    bool (*fade_original_music)(void*,float);
+    /* Actual source GameContextManager asset-pack branch, ResetReady, loading
+     * animation request and actual thread/context worker creation. Worker
+     * must uninit old, install actual ContextInfo before source Init/Reset/
+     * Load, then RegainFocus and source LoadContext tail. */
+    bool (*begin_actual_load)(void*,const MarvelBootContextRequest*,uint64_t*actual_worker);
+    bool (*observe_actual_load)(void*,uint64_t,MarvelBootContextLoadObservation*);
+    bool (*owns_actual_registered)(void*,MarvelSourceBootKind,uint64_t actual_context,uint64_t ticket);
+    bool (*source_virtual_context_fade_in)(void*,uint64_t);
+    bool (*source_loading_animation_visible)(void*,bool);
+    bool (*source_send_message14)(void*);
+    bool (*owns_frame_visit)(void*,uint64_t,float);
+    /* Exact original first DebugLevelSelect/DebugSaveGameEditor/
+     * DebugMultiplayerMenu/CheatManager and shader timer prefix. */
+    bool (*tick_debug_prefix)(void*,float);
+    /* Exact original log/save-icon/loading-animation Tick portion. */
+    bool (*tick_loading_overlays)(void*,float);
+    /* Actual source Popup.Tick + source branch gates. */
+    bool (*tick_popup_and_read_gates)(void*,float,MarvelBootContextTickGates*);
+    bool (*tick_registered_context)(void*,MarvelSourceBootKind,uint64_t,uint64_t visit,float);
+    bool (*source_pause_current_context)(void*);
+    bool (*tick_dlc_tail)(void*,float);
+    struct MarvelProductContextState *source_context_state;
+} MarvelBootContextManagerOps;
+typedef struct MarvelBootContextManager {
+    const MarvelBootContextManagerOps *ops;
+    const MarvelSourceBootFrontendFields *fields;
+    uint64_t *serial;
+    MarvelBootContextRequest next;
+    /* Synchronous actual original StopMusic visit, before next publication. */
+    MarvelBootContextRequest music_request;
+    bool music_in_flight, music_is_switch;
+    MarvelSourceBootKind current_kind;
+    uint64_t current,entered_ticket,worker,last_visit;
+    unsigned loading_state; /* original 0 request,4 fade-in,5 normal */
+    bool prepared,failed,request_pending,just_done_loading,should_render_loading,ticking,popup_gate_live;
+} MarvelBootContextManager;
+/* At actual original Paris.StartInit request only, before any active
+ * source context. Start initial Logo switch at original zero fade. */
+bool marvel_boot_context_manager_prepare(MarvelBootContextManager *,const MarvelBootContextManagerOps *,
+    const MarvelSourceBootFrontendFields *,uint64_t *durable_serial);
+bool marvel_boot_context_manager_switch_video(void*,uint64_t,MarvelCookedBytes,MarvelCookedBytes,float,const uint8_t[4],bool,bool);
+bool marvel_boot_context_manager_switch_main(void*,uint64_t,MarvelCookedBytes,float,const uint8_t[4],bool,bool);
+bool marvel_boot_context_manager_fade_in(void*,uint64_t,float);
+bool marvel_boot_context_manager_fade_out(void*,uint64_t,float,const uint8_t[4],bool);
+bool marvel_boot_context_manager_read_fade(void*,uint64_t,unsigned*);
+bool marvel_boot_context_manager_owns_context(void*,MarvelSourceBootKind,uint64_t);
+bool marvel_boot_context_manager_owns_entry(void*,MarvelSourceBootKind,uint64_t,uint64_t);
+/* Tick exact source ContextManager order at actual global frame.
+ * Actual Loading state means source context tick gated, not fake EOF.
+ * MainMenu source continues via real registered provider. */
+bool marvel_boot_context_manager_owns_music_visit(const MarvelBootContextManager*,float,MarvelBootContextRequest*,bool*);
+bool marvel_boot_context_manager_tick(MarvelBootContextManager*,uint64_t visit,float dt);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_source_controller_owner.c BYTE 0 =====
+#include "marvel_stage01_source_controller_owner.h"
+#include <math.h>
+#include <string.h>
+static bool fail(MarvelSourceControllerOwner *o){if(o)o->failed=true;return false;}
+static MarvelSourceControllerAction *runtime(MarvelSourceControllerOwner *o,const MarvelSourceMenuAction *a)
+{
+    if(!o||!o->live||o->failed||!a)return NULL;
+    for(size_t i=0;i<o->catalog->action_count;++i)if(o->actions[i].source==a)return o->actions+i;
+    return NULL;
+}
+static bool read_visit(void *ctx,uint64_t controller,MarvelXboxMenuVisit *v)
+{
+    MarvelSourceControllerOwner *o=ctx;
+    if(!o||!o->live||o->failed||!o->frame_active||controller!=o->id||!o->ops->owns_context_visit(o->ops->ctx,o->context,o->visit))return false;
+    /* Original #12075 family0 Xbox always false, independent of Japanese. */
+    *v=(MarvelXboxMenuVisit){.visit=o->visit,.controller=o->id,.source_context=o->context,
+        .attachment_generation=o->attachment_generation,.native_seat=o->native_seat,.swap_accept_cancel=false};return true;
+}
+static bool owns(void *ctx,const MarvelXboxMenuVisit *v,const MarvelSourceMenuCatalog *c,const MarvelSourceMenuAction *a)
+{
+    MarvelSourceControllerOwner *o=ctx;return v&&v->controller==o->id&&v->visit==o->visit&&
+        c==o->catalog&&runtime(o,a)&&o->ops->owns_menu_catalog(o->ops->ctx,c);
+}
+static bool gate(void *ctx,const MarvelXboxMenuVisit *v,const MarvelSourceMenuAction *a,bool *reset,bool *priority,
+    const MarvelCookedPlayerInputData **inputs,size_t *n)
+{
+    MarvelSourceControllerOwner *o=ctx;MarvelSourceControllerAction *r=runtime(o,a);
+    if(!r||!owns(ctx,v,o->catalog,a)||!reset||!priority||!inputs||!n)return false;
+    *reset=r->just_reset;*priority=false;*inputs=NULL;*n=0;
+    if(*reset)return true;
+    /* Source default authored Menu action registry has no prioritized
+     * action unless explicitly assigned by source owner. Never silently
+     * neglect a nonnull prioritized action. */
+    bool priority_absent=false,override_present=false;
+    if(r->prioritized||!o->ops->read_priority_absent(o->ops->ctx,o->id,a,&priority_absent)||!priority_absent)return false;
+    size_t custom;
+    if(!o->ops->read_custom_input_count(o->ops->ctx,o->id,a,&custom)||custom||
+        !o->ops->read_override_present(o->ops->ctx,o->id,a,&override_present)||override_present)return false;
+    *inputs=o->catalog->inputs+a->base.first_input;*n=a->base.input_count;return true;
+}
+static bool virtual_buttons(void *ctx,const MarvelXboxMenuVisit *v,const TmnxOriginalPadRaw *r,bool connected,uint32_t *mask)
+{MarvelSourceControllerOwner*o=ctx;return o->ops->virtual_buttons(o->ops->ctx,v,r,connected,mask);}
+static bool axis_just(void *ctx,const MarvelXboxMenuVisit *v,const TmnxOriginalPadSample *r,int32_t id,float deadzone,bool *hit)
+{MarvelSourceControllerOwner*o=ctx;return o->ops->axis_just(o->ops->ctx,v,r,id,deadzone,hit);}
+static bool create(MarvelSourceControllerOwner *o,uint64_t *serial,unsigned seat,uint64_t gen,bool keyboard,
+    const MarvelSourceMenuCatalog *c,const MarvelSourceControllerOwnerOps *ops)
+{
+    if(!o||o->id||!serial||(!keyboard&&(!gen||seat>=4))||!c||!c->source.data||!c->action_count||c->action_count>MARVEL_SOURCE_MENU_ACTIONS||
+        *serial>UINT64_MAX-c->action_count-1||!ops||!ops->owns_menu_catalog||!ops->read_custom_input_count||
+        !ops->read_override_present||!ops->read_priority_absent||!ops->owns_context_visit||!ops->virtual_buttons||!ops->axis_just||!ops->held_value||!ops->owns_menu_catalog(ops->ctx,c)||(keyboard&&(!ops->owns_keyboard_without_backend||!ops->owns_keyboard_without_backend(ops->ctx))))return false;
+    *o=(MarvelSourceControllerOwner){.id=++*serial,.attachment_generation=gen,.native_seat=seat,.catalog=c,.ops=ops,.live=true,.logical_keyboard=keyboard};
+    for(size_t i=0;i<c->action_count;++i)o->actions[i]=(MarvelSourceControllerAction){.id=++*serial,.source=c->actions+i};
+    o->source=(MarvelXboxMenuSourceOps){.ctx=o,.read_live_visit=read_visit,.owns_action=owns,.read_gate=gate,
+        .virtual_buttons=virtual_buttons,.axis_just=axis_just};
+    return true;
+}
+bool marvel_source_controller_create(MarvelSourceControllerOwner*o,uint64_t*s,unsigned seat,uint64_t gen,const MarvelSourceMenuCatalog*c,const MarvelSourceControllerOwnerOps*p){return create(o,s,seat,gen,false,c,p);}
+bool marvel_source_controller_create_keyboard(MarvelSourceControllerOwner*o,uint64_t*s,const MarvelSourceMenuCatalog*c,const MarvelSourceControllerOwnerOps*p){return create(o,s,UINT32_MAX,0,true,c,p);}
+bool marvel_source_controller_begin(MarvelSourceControllerOwner *o,uint64_t context,uint64_t visit)
+{
+    if(!o||!o->live||o->failed||o->frame_active||(!context&&!o->logical_keyboard)||!visit||visit<=o->visit||
+        !o->ops->owns_context_visit(o->ops->ctx,context,visit))return fail(o);
+    o->context=context;o->visit=visit;o->frame_active=true;
+    if(o->logical_keyboard)return o->ops->owns_keyboard_without_backend(o->ops->ctx)||fail(o);
+    if(!marvel_stage01_xbox_menu_input_begin(&o->input,&o->source,o->catalog,o->id))return fail(o);
+    return true;
+}
+void marvel_source_controller_end(MarvelSourceControllerOwner *o)
+{if(o){o->frame_active=false;marvel_stage01_xbox_menu_input_retire(&o->input);}}
+bool marvel_source_controller_action_reset(MarvelSourceControllerOwner *o,const MarvelSourceMenuAction *a)
+{
+    MarvelSourceControllerAction *r=runtime(o,a);if(!r)return fail(o);
+    r->just_reset=true;r->repeat=(MarvelSourceMenuRepeat){0};return true;
+}
+bool marvel_source_controller_action_tick(MarvelSourceControllerOwner *o,const MarvelSourceMenuAction *a,float dt)
+{
+    MarvelSourceControllerAction *r=runtime(o,a);if(!r||!o->frame_active||!isfinite(dt)||dt<0)return fail(o);
+    /* InputAction.Tick #11784 clears reset flag; InputActionIDBase.Tick
+     * #11834 existing timer only, held source IsTriggered then subtract
+     * dt; otherwise clear timer. */
+    r->just_reset=false;
+    if(r->repeat.active){
+        float held;
+        if(!o->ops->held_value(o->ops->ctx,&o->input,a,false,&held)||!isfinite(held))return fail(o);
+        if(held!=0)r->repeat.timer-=dt;else r->repeat=(MarvelSourceMenuRepeat){0};
+    }
+    return true;
+}
+static bool direction_component(MarvelSourceControllerOwner *o,const MarvelSourceMenuAction *a,MarvelSourceMenuRepeat *repeat,float *out)
+{
+    MarvelSourceControllerAction *r=runtime(o,a);if(!r)return false;
+    /* Original InputActionIDBase.GetValue #11837 just=true: expired active
+     * timer first adds repeat delay and gets regular held value; otherwise
+     * call source IsJustTriggered (which starts held timer), then GetValue
+     * just=true. Native actual FNA source held_value provider handles exact
+     * GetValue, including source digital or analog and effective bindings. */
+    if(repeat->active&&repeat->timer<=0){
+        if(!a->held)return false;
+        repeat->timer+=a->repeat_delay;
+        return o->ops->held_value(o->ops->ctx,&o->input,a,false,out);
+    }
+    bool just;MarvelSourceMenuButtonSample s;
+    char key[64];
+    if(!a->base.name.size||a->base.name.size>=sizeof key)return false;
+    memcpy(key,a->base.name.data,a->base.name.size);key[a->base.name.size]=0;
+    if(!marvel_source_menu_just_triggered(o->catalog,&o->input.menu,o->id,key,&s,&just)||s.visit!=o->visit)return false;
+    if(just&&a->held){repeat->active=true;repeat->timer=a->initial_delay;}
+    return o->ops->held_value(o->ops->ctx,&o->input,a,true,out);
+}
+bool marvel_source_controller_source_tick(MarvelSourceControllerOwner*o,uint64_t visit,float dt)
+{
+    if(!o||!o->frame_active||o->failed||visit!=o->visit||visit<=o->last_source_tick||!isfinite(dt)||dt<0)return fail(o);
+    const MarvelCookedPlayerInputDirection*d=NULL;
+    for(size_t i=0;i<o->catalog->direction_count;++i)
+        if(marvel_cooked_string_equals(o->catalog->directions[i].name,"MenuMove"))d=o->catalog->directions+i;
+    if(!d||d->type_value!=0)return fail(o);
+    /* InputDirectionAction.Tick Up/Down/Left/Right. Distinct owned ID
+     * timers, never decrement ordinary MenuUp/Down/etc twice. */
+    for(unsigned i=0;i<4;++i){
+        if(d->action[i]>=o->catalog->action_count)return fail(o);
+        const MarvelSourceMenuAction*a=o->catalog->actions+d->action[i];
+        MarvelSourceMenuRepeat*r=o->direction_repeat+i;
+        if(r->active){
+            float held;if(!o->ops->held_value(o->ops->ctx,&o->input,a,false,&held)||!isfinite(held))return fail(o);
+            if(held!=0)r->timer-=dt;else *r=(MarvelSourceMenuRepeat){0};
+        }
+    }
+    /* Original #199xx order. Source MenuController.Reset string
+     * "MenuMOveLeft" is an intentional casing variation; original
+     * InputActionSet.GetAction String.Compare(ignoreCase=true). */
+    static const char*const names[]={"MenuAccept","MenuCancel","MenuMoveUp","MenuMoveDown","MenuMoveLeft",
+      "MenuMoveRight","MenuPause","MenuStart","MenuBack","MenuActionX","MenuActionY","MenuActionLB","MenuActionRB"};
+    for(size_t i=0;i<sizeof names/sizeof*names;++i){
+        const MarvelSourceMenuAction*a=marvel_source_menu_action(o->catalog,names[i]);
+        if(!a||!marvel_source_controller_action_tick(o,a,dt))return fail(o);
+    }
+    o->last_source_tick=visit;return true;
+}
+bool marvel_source_controller_menu_move(MarvelSourceControllerOwner *o,uint64_t visit,float *x,float *y)
+{
+    if(!o||!o->frame_active||o->failed||visit!=o->visit||!x||!y)return fail(o);
+    const MarvelCookedPlayerInputDirection *d=NULL;
+    for(size_t i=0;i<o->catalog->direction_count;++i)
+        if(marvel_cooked_string_equals(o->catalog->directions[i].name,"MenuMove"))d=o->catalog->directions+i;
+    if(!d||d->type_value!=0)return fail(o);
+    const unsigned order[]={3,2,0,1};float v[4];
+    for(unsigned i=0;i<4;++i){unsigned k=order[i];
+        if(d->action[k]>=o->catalog->action_count||!direction_component(o,o->catalog->actions+d->action[k],o->direction_repeat+k,v+k)||!isfinite(v[k]))return fail(o);
+    }
+    const float dx=v[3]-v[2],dy=v[0]-v[1];
+    *x=dx>0?ceilf(dx):dx<0?-ceilf(-dx):0;*y=dy>0?ceilf(dy):dy<0?-ceilf(-dy):0;return true;
+}
+
+bool marvel_source_controller_menu_move_held(MarvelSourceControllerOwner*o,uint64_t visit,float*x,float*y)
+{
+ if(!o||!o->frame_active||o->failed||visit!=o->visit||!x||!y)return fail(o);
+ const MarvelCookedPlayerInputDirection*d=NULL;
+ for(size_t i=0;i<o->catalog->direction_count;i++)
+  if(marvel_cooked_string_equals(o->catalog->directions[i].name,"MenuMove"))d=o->catalog->directions+i;
+ if(!d||d->type_value!=0)return fail(o);
+ const unsigned order[]={3,2,0,1};float v[4];
+ for(unsigned i=0;i<4;i++){unsigned k=order[i];
+  if(d->action[k]>=o->catalog->action_count||!o->ops->held_value(o->ops->ctx,&o->input,o->catalog->actions+d->action[k],false,v+k)||!isfinite(v[k]))return fail(o);
+ }
+ const float dx=v[3]-v[2],dy=v[0]-v[1];
+ *x=dx>0?ceilf(dx):dx<0?-ceilf(-dx):0;*y=dy>0?ceilf(dy):dy<0?-ceilf(-dy):0;return true;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_source_controller_owner.h BYTE 0 =====
+#ifndef MARVEL_STAGE01_SOURCE_CONTROLLER_OWNER_H
+#define MARVEL_STAGE01_SOURCE_CONTROLLER_OWNER_H
+#include "marvel_stage01_xbox_menu_input.h"
+typedef struct MarvelSourceControllerAction {
+    uint64_t id;
+    const MarvelSourceMenuAction *source;
+    const MarvelSourceMenuAction *prioritized;
+    MarvelSourceMenuRepeat repeat;
+    bool just_reset;
+} MarvelSourceControllerAction;
+typedef struct MarvelSourceControllerOwnerOps {
+    void *ctx;
+    /* Exact original input settings/active global action sets owner,
+     * not assumed default remap. Actual Xbox default list requires
+     * source custom binding list empty for actual family0. */
+    bool (*owns_menu_catalog)(void *,const MarvelSourceMenuCatalog *);
+    bool (*read_custom_input_count)(void *,uint64_t controller,const MarvelSourceMenuAction *,size_t *);
+    bool (*read_override_present)(void *,uint64_t controller,const MarvelSourceMenuAction *,bool *);
+    bool (*read_priority_absent)(void *,uint64_t controller,const MarvelSourceMenuAction *,bool *);
+    /* Actual source current ContextManager registry and retained input visit. */
+    bool (*owns_context_visit)(void *,uint64_t context,uint64_t visit);
+    /* Real original FNA conversions over actual SDL sample owner (Xbox lane). */
+    bool (*virtual_buttons)(void *,const MarvelXboxMenuVisit *,const TmnxOriginalPadRaw *,bool,uint32_t *);
+    bool (*axis_just)(void *,const MarvelXboxMenuVisit *,const TmnxOriginalPadSample *,int32_t,float,bool *);
+    /* Actual source InputAction.IsTriggered (held), same accepted source
+     * input store, including original priority/WasJustReset/GetInputs. */
+    bool (*held_value)(void *,const MarvelXboxMenuInputOwner *,const MarvelSourceMenuAction *,bool just,float *);
+    bool (*owns_keyboard_without_backend)(void*);
+} MarvelSourceControllerOwnerOps;
+typedef struct MarvelSourceControllerOwner {
+    uint64_t id,context,visit,attachment_generation;
+    unsigned native_seat;
+    const MarvelSourceMenuCatalog *catalog;
+    const MarvelSourceControllerOwnerOps *ops;
+    MarvelSourceControllerAction actions[MARVEL_SOURCE_MENU_ACTIONS];
+    /* Original InputDirectionAction.MenuMove owns four independent
+     * InputActionID timers, distinct from MenuController.MenuUp/Down/etc.
+     * Underlying InputAction.WasJustReset remains shared. */
+    MarvelSourceMenuRepeat direction_repeat[4];
+    uint64_t last_source_tick;
+    MarvelXboxMenuSourceOps source;
+    MarvelXboxMenuInputOwner input;
+    bool live,failed,frame_active,logical_keyboard;
+} MarvelSourceControllerOwner;
+/* Actual original MenuController.Reset #19937 after source local AddPlayer
+ * accepted device, sets retained MenuActionIDs; no controller guessing. */
+bool marvel_source_controller_create(MarvelSourceControllerOwner *,uint64_t *durable_serial,unsigned native_seat,
+    uint64_t attachment_generation,const MarvelSourceMenuCatalog *,const MarvelSourceControllerOwnerOps *);
+bool marvel_source_controller_create_keyboard(MarvelSourceControllerOwner*,uint64_t*,const MarvelSourceMenuCatalog*,const MarvelSourceControllerOwnerOps*);
+bool marvel_source_controller_begin(MarvelSourceControllerOwner *,uint64_t context,uint64_t visit);
+void marvel_source_controller_end(MarvelSourceControllerOwner *);
+/* Actual source Action.Reset and ActionID.Tick timing; source owner
+ * invokes once per reached actual ActionID tick in original order. */
+bool marvel_source_controller_action_reset(MarvelSourceControllerOwner *,const MarvelSourceMenuAction *);
+bool marvel_source_controller_action_tick(MarvelSourceControllerOwner *,const MarvelSourceMenuAction *,float dt);
+/* Actual MenuController.Tick tail after original BaseController.ActiveSet
+ * and disconnection check, during PlayerManager.UpdatePlayers, not before
+ * current ContextManager.Tick. No Tick of source MenuMoveSecondary here. */
+bool marvel_source_controller_source_tick(MarvelSourceControllerOwner *,uint64_t visit,float dt);
+bool marvel_source_controller_menu_move(MarvelSourceControllerOwner *,uint64_t visit,float *x,float *y);
+/* Original GameMenu.Tick uses MenuMove.GetDirection(false,false) for
+ * SetInputDirection independently of its earlier just-direction visit. */
+bool marvel_source_controller_menu_move_held(MarvelSourceControllerOwner *,uint64_t visit,float *x,float *y);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_source_frontend_flow.c BYTE 0 =====
+#include "marvel_stage01_source_frontend_flow.h"
+#include <math.h>
+#include <string.h>
+static bool fail(MarvelFrontendFlow *f){if(f)f->failed=true;return false;}
+static bool same(MarvelCookedBytes a,MarvelCookedBytes b){return a.size==b.size&&a.data&&b.data&&!memcmp(a.data,b.data,a.size);}
+static MarvelNativeMenuControl *by_name(MarvelNativeMenuTree *t,const char *name)
+{
+    if(!t||!t->live||t->failed)return NULL;
+    MarvelNativeMenuControl *found=NULL;
+    for(size_t i=0;i<t->count;++i)if(marvel_cooked_string_equals(t->node[i].source->base.name,name)){
+        if(found)return NULL;
+        found=t->node+i;
+    }
+    return found;
+}
+static bool visibility(MarvelFrontendFlow *f,const char *name,bool visible)
+{
+    MarvelNativeMenuControl *c=by_name(f->tree,name);
+    if(!c||!f->ops->set_visibility||!f->ops->set_visibility(f->ops->ctx,c,visible))return false;
+    c->visible=visible;return true;
+}
+static bool current(MarvelFrontendFlow *f,MarvelNYNativeContextKind kind)
+{
+    MarvelNYNativeCurrentContext n={0};
+    if(!f||f->failed||f->current.kind!=kind)return false;
+    if(f->boot_main_bound&&!f->boot_main_handed_off)
+        return kind==MARVEL_NY_NATIVE_MAIN_MENU&&f->owns_boot_main&&f->boot_main_owner&&
+            f->owns_boot_main(f->boot_main_owner,f->current.actual_context,f->tree);
+    return f->contexts&&f->contexts->ops&&f->contexts->ops->read_active&&
+        f->contexts->ops->read_active(f->contexts->ops->ctx,&n)&&n.actual_context==f->current.actual_context&&n.kind==kind;
+}
+bool marvel_frontend_flow_bind_boot_main(MarvelFrontendFlow*f,void*owner,bool(*owns)(void*,uint64_t,const MarvelNativeMenuTree*)){
+    if(!f||f->failed||f->boot_main_bound||f->main_items_initialized||!owner||!owns||!f->contexts||f->contexts->live)return false;
+    f->boot_main_owner=owner;f->owns_boot_main=owns;f->boot_main_bound=true;return true;
+}
+bool marvel_frontend_flow_handoff_boot_main(MarvelFrontendFlow*f){
+    MarvelNYNativeCurrentContext n={0};
+    if(!f||f->failed||!f->boot_main_bound||f->boot_main_handed_off||!f->main_items_initialized||
+       !f->contexts||!f->contexts->live||!f->contexts->ops||!f->contexts->ops->read_active||
+       !current(f,MARVEL_NY_NATIVE_MAIN_MENU)||!f->contexts->ops->read_active(f->contexts->ops->ctx,&n)||
+       n.kind!=MARVEL_NY_NATIVE_MAIN_MENU||n.actual_context!=f->current.actual_context)return false;
+    f->boot_main_handed_off=true;return current(f,MARVEL_NY_NATIVE_MAIN_MENU);
+}
+bool marvel_frontend_flow_claim_source_audio(MarvelFrontendFlow*f,const char*setting,bool music,uint64_t*serial)
+{
+    if(!f||!f->audio_source_occurrence_required||!f->audio_pending_setting||!setting||!serial||
+       strcmp(f->audio_pending_setting,setting)||music!=f->audio_pending_music||f->audio_pending_claimed||
+       !f->audio_occurrence_serial||f->audio_pending_context!=f->current.actual_context||f->audio_pending_visit!=f->visit||
+       !current(f,f->current.kind)||!f->tree||!f->tree->live||f->tree->failed)return false;
+    f->audio_pending_claimed=true;*serial=f->audio_occurrence_serial;return true;
+}
+static bool source_audio(MarvelFrontendFlow*f,const char*setting,bool music)
+{
+    if(!f||!setting||!f->ops)return false;
+    bool(*call)(void*,const char*)=music?f->ops->ensure_menu_music:f->ops->play_menu_sound;
+    if(!call)return false;
+    /* Existing non-occurrence display/host fixtures unchanged. Real
+     * product audio owner requires this scoped actual source proof. */
+    if(!f->audio_source_occurrence_required)return call(f->ops->ctx,setting);
+    if(f->audio_pending_setting||f->audio_occurrence_serial==UINT64_MAX||
+       !current(f,f->current.kind)||!f->tree||!f->tree->live||f->tree->failed)return false;
+    f->audio_pending_setting=setting;f->audio_pending_music=music;f->audio_pending_claimed=false;
+    f->audio_pending_context=f->current.actual_context;f->audio_pending_visit=f->visit;++f->audio_occurrence_serial;
+    bool ok=call(f->ops->ctx,setting)&&f->audio_pending_claimed;
+    f->audio_pending_setting=NULL;f->audio_pending_context=f->audio_pending_visit=0;f->audio_pending_claimed=false;
+    return ok;
+}
+static bool new_visit(MarvelFrontendFlow *f,uint64_t visit)
+{if(!f||f->failed||!visit||visit<=f->visit)return false;f->visit=visit;return true;}
+static bool action(MarvelFrontendFlow *f,const char *key,bool *out)
+{
+    MarvelSourceMenuButtonSample sample;
+    return f->input&&marvel_source_menu_just_triggered(f->menu,f->input,f->controller,key,&sample,out)&&sample.visit==f->visit;
+}
+static bool request(MarvelFrontendFlow *f,MarvelNYNativeContextKind target,bool fade_music)
+{
+    if(f->boot_main_bound&&!f->boot_main_handed_off)return fail(f);
+    f->requested=(MarvelNYNativeFrontendSwitch){.target=target,.source_context=f->current.actual_context,.source_visit=f->visit,
+        .duration=1,.rgba={0,0,0,255},.transition_flag=false,.fade_out_music=fade_music};
+    f->request_live=true;
+    if(!marvel_ny_native_context_request_frontend(f->contexts,&f->requested,&f->requested_ticket)||!f->requested_ticket)return fail(f);
+    return true;
+}
+bool marvel_frontend_flow_owns_switch(void *ctx,const MarvelNYNativeCurrentContext *old,const MarvelNYNativeFrontendSwitch *s,MarvelStage01Id ticket)
+{
+    MarvelFrontendFlow *f=ctx;
+    return f&&!f->failed&&f->request_live&&old&&s&&old->actual_context==f->current.actual_context&&old->kind==f->current.kind&&
+        s->source_context==f->requested.source_context&&s->source_visit==f->requested.source_visit&&s->target==f->requested.target&&
+        s->duration==f->requested.duration&&!memcmp(s->rgba,f->requested.rgba,4)&&s->transition_flag==f->requested.transition_flag&&
+        s->fade_out_music==f->requested.fade_out_music&&(!ticket||ticket==f->requested_ticket);
+}
+bool marvel_frontend_flow_main_enter(MarvelFrontendFlow *f,uint64_t context,MarvelNativeMenuTree *tree)
+{
+    if(!f||f->failed||!context||!tree||!tree->live||!f->ops||!f->players||!f->contexts||
+        !f->ops->add_text_selection_item||!f->ops->set_selection||!f->ops->ensure_menu_music||
+        !marvel_cooked_string_equals(tree->typed->key,"Menu\\Project\\MainMenu"))return fail(f);
+    f->current=(MarvelNYNativeCurrentContext){MARVEL_NY_NATIVE_MAIN_MENU,context};f->tree=tree;
+    MarvelNativeMenuControl *m=by_name(tree,"MainMenuSelection"),*s=by_name(tree,"StoryMenuSelection");
+    if(!m||!s)return fail(f);
+    f->main_selection=m->id;f->story_selection=s->id;
+    /* #1838 original enum MainMenuItems and StoryMenuItems, LocID=mnu+enum name. */
+    const char *main[]={"mnuStory","mnuArcade","mnuExtras","mnuOptions","mnuHowToPlay","mnuExit"};
+    const char *story[]={"mnuContinue","mnuNewGame"};
+    for(unsigned i=0;i<6;++i)if(!f->ops->add_text_selection_item(f->ops->ctx,m->id,main[i],i,i==2))return fail(f);
+    for(unsigned i=0;i<2;++i)if(!f->ops->add_text_selection_item(f->ops->ctx,s->id,story[i],i,false))return fail(f);
+    f->main_items_initialized=true;f->main_state=MARVEL_MAIN_TITLE;
+    if(!visibility(f,"TitleScreen",true)||!visibility(f,"MainMenuGroup",false)||!visibility(f,"RightPanel",false)||
+        !visibility(f,"PressAnyButton",true)||!source_audio(f,"PressAnyButtonMusic",true))return fail(f);
+    return true;
+}
+bool marvel_frontend_flow_main_bind_initialized(MarvelFrontendFlow*f,MarvelProductMainMenuInit*m)
+{
+    if(!f||f->failed||f->main_items_initialized||f->original_main||!f->ops||!f->players||!f->contexts||
+       !m||!marvel_product_main_menu_init_owns(m)||!f->ops->ensure_menu_music)return fail(f);
+    f->original_main=m;f->current=(MarvelNYNativeCurrentContext){MARVEL_NY_NATIVE_MAIN_MENU,m->context};f->tree=m->tree;
+    f->main_selection=m->main_selection->id;f->story_selection=m->story_selection->id;f->main_state=MARVEL_MAIN_TITLE;
+    f->main_items_initialized=true;
+    /* Real source MainMenu.StateTitleScreen entry (source Reset already
+     * positioned title and alpha); source provider owns exact CurrentMusicName
+     * comparison. Source occurrence proof mandatory for live product. */
+    return (f->audio_source_occurrence_required&&current(f,MARVEL_NY_NATIVE_MAIN_MENU)&&source_audio(f,"PressAnyButtonMusic",true))||fail(f);
+}
+static bool go_main(MarvelFrontendFlow *f)
+{
+    if(!f->ops->request_main_fade||!f->ops->read_main_fade_state||
+        !f->ops->update_main_notifications(f->ops->ctx,f->current.actual_context)||
+        !f->ops->request_main_fade(f->ops->ctx,true,.5f))return false;
+    f->main_state=MARVEL_MAIN_FADE_TO_SECTION;f->transition_timer=0;f->fade_in_requested=false;return true;
+}
+static bool fade_main(MarvelFrontendFlow *f,float dt)
+{
+    unsigned state;
+    if(!f->ops->read_main_fade_state(f->ops->ctx,&state))return false;
+    if(!f->fade_in_requested){
+        f->transition_timer+=dt;
+        /* Source StateFadeToSection #1868 prompt .048 cadence for .24s. */
+        bool flash=fmodf(f->transition_timer,.048f)<.024f&&f->transition_timer<.24f;
+        if(!visibility(f,"PressAnyButton",flash))return false;
+        if(state!=1)return true; /* actual source opaque fade state */
+        if(!visibility(f,"TitleScreen",false)||!visibility(f,"MainMenuGroup",true)||
+            !f->ops->request_main_fade(f->ops->ctx,false,.5f))return false;
+        f->fade_in_requested=true;return true;
+    }
+    if(state!=0)return true;
+    f->main_state=MARVEL_MAIN_MENU;f->main_index=0;
+    return source_audio(f,"MainMenuMusic",true)&&
+        f->ops->set_focus(f->ops->ctx,f->current.actual_context,f->main_selection)&&
+        f->ops->set_selection(f->ops->ctx,f->main_selection,f->main_index)&&
+        f->ops->update_main_description(f->ops->ctx,f->current.actual_context,f->main_index,false)&&
+        f->ops->update_main_notifications(f->ops->ctx,f->current.actual_context);
+}
+bool marvel_frontend_flow_title_tick(MarvelFrontendFlow *f,uint64_t visit,float dt)
+{
+    if(!current(f,MARVEL_NY_NATIVE_MAIN_MENU)||!new_visit(f,visit)||!isfinite(dt)||dt<0||
+        !f->ops||!f->ops->read_title_press)return fail(f);
+    if(f->main_state==MARVEL_MAIN_WAIT_SAVE){
+        bool loaded=false,eula=false;
+        if(!f->ops->controller_ready||!f->ops->controller_ready(f->ops->ctx,f->controller,f->save,&loaded,&eula))return fail(f);
+        if(!loaded)return true;
+        if(!eula){
+            if(!f->eula_prompt){
+                if(!f->ops->show_eula_prompt||!f->ops->show_eula_prompt(f->ops->ctx,f->current.actual_context,f->controller,
+                    "eulaTitle","eulaMessage","mnuAccept","mnuRefuse",&f->popup)||!f->popup)return fail(f);
+                f->eula_prompt=true;
+            }
+            /* Actual product Popup.Tick owns modal input and original
+             * ConfirmEULA callback; Main.WaitSave cannot drive another
+             * cursor/Accept from the same fixed source visit. */
+            if(f->original_main)return true;
+            /* Actual prompt navigates normal source input. Legal consent
+             * is not inferred from a diagnostic button edge. */
+            bool accepted;
+            float x,y;
+            if(!f->ops->read_menu_direction||!f->ops->read_menu_direction(f->ops->ctx,f->controller,visit,&x,&y)||
+                !isfinite(x)||!isfinite(y)||!f->ops->popup_move||
+                ((x||y)&&!f->ops->popup_move(f->ops->ctx,f->popup,x,y))||!action(f,"MenuAccept",&accepted))return fail(f);
+            if(accepted){
+                unsigned choice;bool consent=false;
+                if(!f->ops->read_popup_cursor||!f->ops->read_popup_cursor(f->ops->ctx,f->popup,&choice)||choice>1)return fail(f);
+                if(choice!=0)return true; /* refusal/exit belongs actual source owner, no synthetic agreement */
+                if(!f->ops->user_eula_consent||!f->ops->user_eula_consent(f->ops->ctx,f->popup,visit,&consent))return fail(f);
+                if(!consent)return true;
+                if(!f->ops->write_eula_accepted||!f->ops->write_eula_accepted(f->ops->ctx,f->save)||
+                    !f->ops->finish_popup_choice||!f->ops->finish_popup_choice(f->ops->ctx,f->popup,choice))return fail(f);
+                f->eula_prompt=false;return go_main(f)||fail(f);
+            }
+            return true;
+        }
+        return go_main(f)||fail(f);
+    }
+    if(f->main_state==MARVEL_MAIN_FADE_TO_SECTION)return fade_main(f,dt)||fail(f);
+    if(f->main_state!=MARVEL_MAIN_TITLE)return fail(f);
+    if(f->original_main){bool allow=false;if(!marvel_product_main_menu_title_visual_tick(f->original_main,dt,&allow))return fail(f);if(!allow)return true;}
+    MarvelFrontendTitlePress r={0};
+    if(!f->ops->read_title_press(f->ops->ctx,f->current.actual_context,visit,&r)||r.visit!=visit)return fail(f);
+    if(!r.pressed)return true;
+    unsigned player_id;uint64_t controller,save;MarvelSourcePlayer *p=NULL;
+    /* Original #1869 RemoveAllPlayers then local AddPlayer from actual
+     * SomeonePressedSomething type; product precursor owns actual reset,
+     * device/controller/save registry. No selected hero on title input. */
+    if(!r.attachment_generation||!f->ops->prepare_title_join||!f->ops->play_menu_sound||!f->ops->prepare_title_join(f->ops->ctx,&r,&player_id,&controller,&save)||
+        !f->ops->add_actual_title_player||!f->ops->set_title_controller||
+        !f->ops->add_actual_title_player(f->ops->ctx,visit,player_id,controller,save,&p)||!p||
+        !f->ops->set_title_controller(f->ops->ctx,f->current.actual_context,p))return fail(f);
+    if(f->original_main&&!marvel_product_main_menu_title_press_visual(f->original_main))return fail(f);
+    f->participant=p->id;f->controller=controller;f->save=save;f->main_state=MARVEL_MAIN_WAIT_SAVE;
+    if(f->original_main&&(!f->ops->commit_actual_title_wait||
+        !f->ops->commit_actual_title_wait(f->ops->ctx,f->current.actual_context,p)))return fail(f);
+    if(!source_audio(f,"PressAnyButtonSound",false))return fail(f);
+    return true;
+}
+static bool main_cursor(MarvelFrontendFlow *f,bool story,float y)
+{
+    if(y==0)return true;
+    bool progress;MarvelCookedBytes last;
+    unsigned *i=story?&f->story_index:&f->main_index,max=story?2:6;
+    if(story&&(!f->ops->read_host_save(f->ops->ctx,f->save,&progress,&last)))return false;
+    unsigned next=y>0?(*i+max-1)%max:(*i+1)%max;
+    if(story&&!progress&&next==0)next=1;
+    if(!story&&f->original_main&&next==4)next=y>0?3:5;
+    if(next==*i)return true;
+    *i=next;
+    return f->ops->set_selection(f->ops->ctx,story?f->story_selection:f->main_selection,next)&&
+        f->ops->update_main_description(f->ops->ctx,f->current.actual_context,next,story)&&
+        source_audio(f,"MenuMoveCursorSound",false);
+}
+bool marvel_frontend_flow_main_tick(MarvelFrontendFlow *f,uint64_t visit,float dt)
+{
+    if(!current(f,MARVEL_NY_NATIVE_MAIN_MENU)||!new_visit(f,visit)||!isfinite(dt)||dt<0||!f->controller||
+        !f->ops->read_context_input_enabled||!f->ops->read_menu_direction||!f->ops->read_host_save||
+        !f->ops->set_story_game_mode||!f->ops->clear_current_stage||!f->ops->show_prologue_prompt||
+        !f->ops->read_popup_cursor||!f->ops->popup_move||!f->ops->finish_popup_choice)return fail(f);
+    if(f->request_live)return true;
+    if(f->main_state==MARVEL_MAIN_SLIDE){
+        f->transition_timer-=dt;if(f->transition_timer>0)return true;
+        f->main_state=MARVEL_MAIN_STORY;bool progress;MarvelCookedBytes last;
+        if(!f->ops->read_host_save(f->ops->ctx,f->save,&progress,&last))return fail(f);
+        f->story_index=progress?0:1;
+        if(!f->ops->set_focus(f->ops->ctx,f->current.actual_context,f->story_selection)||
+            !f->ops->set_selection(f->ops->ctx,f->story_selection,f->story_index)||
+            !f->ops->update_main_description(f->ops->ctx,f->current.actual_context,f->story_index,true))return fail(f);
+        return true;
+    }
+    bool enabled,accepted;
+    if(!f->ops->read_context_input_enabled(f->ops->ctx,f->current.actual_context,&enabled))return fail(f);
+    if(!enabled&&f->main_state!=MARVEL_MAIN_POPUP)return true;
+    float x,y;
+    if(!f->ops->read_menu_direction(f->ops->ctx,f->controller,visit,&x,&y)||!isfinite(x)||!isfinite(y))return fail(f);
+    if(f->main_state==MARVEL_MAIN_POPUP){
+        if((x||y)&&!f->ops->popup_move(f->ops->ctx,f->popup,x,y))return fail(f);
+        if(!action(f,"MenuAccept",&accepted))return fail(f);
+        if(!accepted)return true;
+        unsigned choice;
+        if(!f->ops->read_popup_cursor(f->ops->ctx,f->popup,&choice)||choice>1)return fail(f);
+        /* Legitimate explicit No row1 only for scoped Stage01. Yes source
+         * prologue branch remains unavailable, never redirected to Stage01. */
+        if(choice!=1)return false;
+        if(!f->ops->finish_popup_choice(f->ops->ctx,f->popup,choice)||!f->ops->set_story_game_mode(f->ops->ctx)||
+            !f->ops->clear_current_stage(f->ops->ctx)||!request(f,MARVEL_NY_NATIVE_MISSION_SELECT,true))return fail(f);
+        return true;
+    }
+    if(f->main_state!=MARVEL_MAIN_MENU&&f->main_state!=MARVEL_MAIN_STORY)return fail(f);
+    if(!main_cursor(f,f->main_state==MARVEL_MAIN_STORY,y)||!action(f,"MenuAccept",&accepted))return fail(f);
+    if(!accepted)return true;
+    if(f->main_state==MARVEL_MAIN_MENU){
+        /* #1849 MainMenu Story index0 opens source right panel #1843 state9
+         * for .3s; other original sections outside this Stage01 scope. */
+        if(f->main_index!=0)return false;
+        if(!visibility(f,"RightPanel",true)||!visibility(f,"StoryMenuGroup",true)||!visibility(f,"ExtrasGroup",false)||
+            !visibility(f,"OptionsGroup",false)||!source_audio(f,"MenuConfirmSound",false))return fail(f);
+        f->main_state=MARVEL_MAIN_SLIDE;f->transition_timer=.3f;return true;
+    }
+    bool progress;MarvelCookedBytes last;
+    if(!f->ops->read_host_save(f->ops->ctx,f->save,&progress,&last))return fail(f);
+    if(!progress){
+        if(!f->ops->show_prologue_prompt(f->ops->ctx,f->current.actual_context,f->controller,"mnuDoPrologue","mnuYes","mnuNo",&f->popup)||!f->popup)return fail(f);
+        f->main_state=MARVEL_MAIN_POPUP;return true;
+    }
+    if(f->story_index!=0)return false; /* source NewGame reset-confirm not covered */
+    if(!f->ops->set_story_game_mode(f->ops->ctx)||!request(f,MARVEL_NY_NATIVE_MISSION_SELECT,true)||
+        !source_audio(f,"MenuConfirmSound",false))return fail(f);
+    return true;
+}
+static size_t stage_index(MarvelFrontendFlow *f,MarvelCookedBytes name)
+{
+    for(size_t i=0;i<f->item_count;++i)if(same(name,f->items[i].stage->occurrence.row.name))return i;
+    return SIZE_MAX;
+}
+static bool next_contains(const MarvelFrontendMissionItem *a,const MarvelFrontendMissionItem *b)
+{
+    MarvelCookedBytes list=a->stage->occurrence.row.next_stages,key=b->stage->occurrence.row.name;
+    for(size_t i=0;i<list.size;){
+        size_t start=i;while(i<list.size&&list.data[i]!=',')++i;
+        if(same((MarvelCookedBytes){list.data+start,i-start},key))return true;
+        if(i<list.size)++i;
+    }
+    return false;
+}
+static bool mission_update_info(MarvelFrontendFlow *f)
+{
+    /* #1899 clears selection of every actual dictionary entry first. */
+    for(size_t j=0;j<f->item_count;++j)
+        if(!f->ops->set_mission_item_selected(f->ops->ctx,f->items+j,false))return false;
+    return f->ops->set_mission_item_selected(f->ops->ctx,f->items+f->selected,true)&&
+        f->ops->update_mission_stage_info(f->ops->ctx,f->current.actual_context,f->items+f->selected);
+}
+static size_t mission_direction(const MarvelFrontendFlow *f,float x,float y)
+{
+    const MarvelFrontendMissionItem *from=f->items+f->selected;
+    float n=sqrtf(x*x+y*y);if(!(n>0))return SIZE_MAX;x/=n;y=-y/n;
+    float limit=0;
+    for(size_t i=0;i<f->item_count;++i){
+        const MarvelFrontendMissionItem *to=f->items+i;
+        if(next_contains(from,to)||next_contains(to,from)){
+            float dx=to->x-from->x,dy=to->y-from->y,dz=to->z-from->z;
+            limit=fmaxf(limit,sqrtf(dx*dx+dy*dy+dz*dz));
+        }
+    }
+    limit+=5.f;
+    float best=.5f;size_t found=SIZE_MAX;
+    for(size_t i=0;i<f->item_count;++i){
+        const MarvelFrontendMissionItem *to=f->items+i;
+        if(i==f->selected||to->locked)continue;
+        float dx=to->x-from->x,dy=to->y-from->y,len=sqrtf(dx*dx+dy*dy);
+        if(!(len>0)||len>limit)continue;
+        float dot=dx/len*x+dy/len*y;
+        if(dot>best){best=dot;found=i;}
+    }
+    return found;
+}
+bool marvel_frontend_flow_mission_enter(MarvelFrontendFlow *f,uint64_t context,MarvelNativeMenuTree *tree,MarvelCookedBytes first)
+{
+    if(!f||f->failed||!f->request_live||f->requested.target!=MARVEL_NY_NATIVE_MISSION_SELECT||!context||
+        !tree||!tree->live||!f->stages||!f->stages->live||!f->ops->read_original_stage_lock||
+        !f->ops->construct_mission_item||!f->ops->set_mission_item_selected||!f->ops->update_mission_stage_info||
+        !marvel_cooked_string_equals(tree->typed->key,"Menu\\Project\\MissionSelect"))return fail(f);
+    f->current=(MarvelNYNativeCurrentContext){MARVEL_NY_NATIVE_MISSION_SELECT,context};
+    f->tree=tree;f->request_live=false;f->item_count=0;f->mission_move_remaining=0;
+    MarvelNativeMenuControl *map=by_name(tree,"Stages");if(!map)return fail(f);
+    /* #1882 Reset forwards actual StageList registry order, only real
+     * stage name matching authored AnimatedObjectControl child. */
+    for(size_t i=0;i<f->stages->count;++i){
+        const MarvelStageDataObject *s=marvel_stage_data_catalog_at(f->stages,i);
+        if(!s)return fail(f);
+        MarvelNativeMenuControl *node=NULL;
+        for(size_t k=0;k<tree->count;++k)if(tree->node[k].parent==map->id&&same(tree->node[k].source->base.name,s->occurrence.row.name))node=tree->node+k;
+        if(!node)continue;
+        if(f->item_count>=sizeof f->items/sizeof *f->items||
+            !marvel_cooked_string_equals(node->source->base.reader_name,"ParisSerializer.AnimatedObjectControlReadWriter"))return fail(f);
+        MarvelFrontendMissionItem *it=f->items+f->item_count++;
+        *it=(MarvelFrontendMissionItem){.stage=s,.control=node->id,.x=node->x,.y=node->y,.z=node->z,.live=true};
+        if(!f->ops->construct_mission_item(f->ops->ctx,s,node,&it->item)||!it->item||
+            !f->ops->read_original_stage_lock(f->ops->ctx,f->save,s,&it->locked))return fail(f);
+    }
+    bool progress;MarvelCookedBytes last;
+    if(!f->ops->read_host_save(f->ops->ctx,f->save,&progress,&last))return fail(f);
+    size_t i=stage_index(f,last.size?last:first);
+    /* #1898 takes PreviousStages[0] while locked if available.
+     * Keep exact StageData dictionary insertion order; reject cycles. */
+    if(i==SIZE_MAX)return fail(f);
+    for(size_t hop=0;f->items[i].locked;++hop){
+        size_t prior=SIZE_MAX;
+        for(size_t j=0;j<f->item_count;++j)if(next_contains(f->items+j,f->items+i)){prior=j;break;}
+        if(prior==SIZE_MAX)break;
+        if(hop>=f->item_count)return fail(f);
+        i=prior;
+    }
+    f->selected=i;
+    if(!mission_update_info(f)||!source_audio(f,"HeroAndMapSelectionMusic",true))return fail(f);
+    return true;
+}
+bool marvel_frontend_flow_mission_tick(MarvelFrontendFlow *f,uint64_t visit,float dt)
+{
+    if(!current(f,MARVEL_NY_NATIVE_MISSION_SELECT)||!new_visit(f,visit)||!isfinite(dt)||dt<0||
+        f->selected>=f->item_count||!f->ops->mission_packet14||!f->ops->set_current_stage)return fail(f);
+    if(f->request_live)return true;
+    bool enabled,accepted;
+    if(!f->ops->read_context_input_enabled(f->ops->ctx,f->current.actual_context,&enabled))return fail(f);
+    if(f->mission_move_remaining>0)f->mission_move_remaining=fmaxf(0,f->mission_move_remaining-dt);
+    if(enabled){
+        float x,y;if(!f->ops->read_menu_direction(f->ops->ctx,f->controller,visit,&x,&y)||!isfinite(x)||!isfinite(y))return fail(f);
+        size_t next=mission_direction(f,x,y);
+        if(next!=SIZE_MAX){
+            if(!f->ops->begin_mission_move||!f->ops->mission_set_bg||
+                !f->ops->begin_mission_move(f->ops->ctx,f->items+f->selected,.2f))return fail(f);
+            f->mission_move_remaining=.2f;f->selected=next;
+            if(!mission_update_info(f)||!f->ops->mission_set_bg(f->ops->ctx,f->current.actual_context,true)||
+                !f->ops->mission_packet14(f->ops->ctx,f->current.actual_context,0,f->items[next].stage->occurrence.row.name)||
+                !source_audio(f,"MenuMoveCursorSound",false))return fail(f);
+        }
+    }
+    /* #1906 source cursor/map transforms tick even if source input disabled. */
+    if(!f->ops->tick_mission_view||
+        !f->ops->tick_mission_view(f->ops->ctx,f->items+f->selected,f->mission_move_remaining))return fail(f);
+    if(!enabled)return true;
+    if(!action(f,"MenuAccept",&accepted))return fail(f);
+    if(!accepted)return true;
+    MarvelFrontendMissionItem *it=f->items+f->selected;
+    if(it->locked||!it->stage||f->players->count!=1)return false;
+    /* #1892 MenuConfirmSound, #1891 set actual CurrentStageData, #1894
+     * actual nonprologue story SwitchToContext(CharacterSelect,1,Black,
+     * false,false), Launch source context packet14 message1 stage ID. */
+    if(!marvel_cooked_string_equals(it->stage->occurrence.row.name,"Stage01"))return false; /* scoped port */
+    if(!source_audio(f,"MenuConfirmSound",false)||!f->ops->set_current_stage(f->ops->ctx,it->stage))return fail(f);
+    f->chosen_stage=it->stage;
+    if(!request(f,MARVEL_NY_NATIVE_CHARACTER_SELECT,false)||
+        !f->ops->mission_packet14(f->ops->ctx,f->current.actual_context,1,it->stage->occurrence.row.name))return fail(f);
+    return true;
+}
+bool marvel_frontend_flow_character_enter(MarvelFrontendFlow *f,uint64_t context,MarvelNativeMenuTree *tree)
+{
+    if(!f||f->failed||!f->request_live||f->requested.target!=MARVEL_NY_NATIVE_CHARACTER_SELECT||!context||!tree||!tree->live||
+        !f->chosen_stage||!marvel_cooked_string_equals(tree->typed->key,"Menu\\Project\\CharacterSelect"))return fail(f);
+    f->current=(MarvelNYNativeCurrentContext){MARVEL_NY_NATIVE_CHARACTER_SELECT,context};
+    f->tree=tree;f->request_live=false;
+    return source_audio(f,"HeroAndMapSelectionMusic",true)||fail(f);
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_source_frontend_flow.h BYTE 0 =====
+#ifndef MARVEL_STAGE01_SOURCE_FRONTEND_FLOW_H
+#define MARVEL_STAGE01_SOURCE_FRONTEND_FLOW_H
+#include "marvel_stage01_native_menu_owner.h"
+#include "marvel_product_main_menu_init.h"
+#include "marvel_stage01_source_menu.h"
+#include "marvel_ny_native_context_owner.h"
+#include "marvel_stage_data_catalog_owner.h"
+typedef enum MarvelFrontendMainState {
+    MARVEL_MAIN_FADE_TO_SECTION=0,MARVEL_MAIN_TITLE=1,MARVEL_MAIN_WAIT_SAVE=2,
+    MARVEL_MAIN_MENU=3,MARVEL_MAIN_STORY=4,MARVEL_MAIN_POPUP=8,MARVEL_MAIN_SLIDE=9
+} MarvelFrontendMainState;
+typedef struct MarvelFrontendMissionItem {
+    const MarvelStageDataObject *stage;
+    uint64_t control,item;
+    float x,y,z;
+    bool locked,live;
+} MarvelFrontendMissionItem;
+typedef struct MarvelFrontendTitlePress {
+    uint64_t visit,attachment_generation;
+    unsigned native_seat;
+    int32_t input_type;
+    bool pressed;
+} MarvelFrontendTitlePress;
+typedef struct MarvelFrontendFlowOps {
+    void *ctx;
+    /* Real source MainMenu title SomeonePressedSomething raw device visit,
+     * actual current source context, no preselected controller/participant. */
+    bool (*read_title_press)(void *,uint64_t context,uint64_t visit,MarvelFrontendTitlePress *);
+    /* Exact original PlayerManager.AddPlayer precursor: RemoveAllPlayers,
+     * controller construction+Reset+SetInputType, actual loaded SaveGame
+     * owner, available ID, MarkSaveUsed; concrete records must stay live. */
+    bool (*prepare_title_join)(void *,const MarvelFrontendTitlePress *,unsigned *player_id,uint64_t *controller,uint64_t *save);
+    /* Actual original AddPlayer ordered SetReady/MarkSaveUsed, then
+     * actual MenuContext.set_Controller + PressAnyButton source opacity. */
+    bool (*add_actual_title_player)(void *,uint64_t visit,unsigned player_id,uint64_t controller,uint64_t save,MarvelSourcePlayer **);
+    bool (*set_title_controller)(void *,uint64_t context,const MarvelSourcePlayer *);
+    bool (*controller_ready)(void *,uint64_t controller,uint64_t save,bool *save_loaded,bool *eula_valid);
+    /* Actual source MenuContext control owner and real focus/cursor visual
+     * entry; no automated acceptance. */
+    bool (*set_visibility)(void *,MarvelNativeMenuControl *,bool);
+    bool (*set_focus)(void *,uint64_t context,uint64_t control);
+    bool (*add_text_selection_item)(void *,uint64_t control,const char *loc_id,unsigned source_index,bool notification);
+    bool (*set_selection)(void *,uint64_t control,unsigned source_index);
+    bool (*read_menu_direction)(void *,uint64_t controller,uint64_t visit,float *x,float *y);
+    bool (*update_main_description)(void *,uint64_t context,unsigned index,bool story);
+    bool (*update_main_notifications)(void *,uint64_t context);
+    bool (*read_context_input_enabled)(void *,uint64_t context,bool *);
+    bool (*read_host_save)(void *,uint64_t save,bool *has_story_progression,MarvelCookedBytes *last_story);
+    /* Actual source Popup.Show #1848, not direct script. Popup selection
+     * must live in actual typed source control + real accepted edges. */
+    bool (*show_eula_prompt)(void *,uint64_t context,uint64_t controller,
+        const char *title,const char *message,const char *accept,const char *refuse,uint64_t *popup);
+    /* Actual user's explicit consent, separately authenticated from
+     * diagnostics/automation; never infer legal consent from a test edge. */
+    bool (*user_eula_consent)(void *,uint64_t popup,uint64_t visit,bool *);
+    bool (*write_eula_accepted)(void *,uint64_t save);
+    bool (*request_main_fade)(void *,bool fade_out,float duration);
+    bool (*read_main_fade_state)(void *,unsigned *source_state);
+    bool (*show_prologue_prompt)(void *,uint64_t context,uint64_t controller,const char *message,
+        const char *first_yes,const char *second_no,uint64_t *popup);
+    bool (*read_popup_cursor)(void *,uint64_t popup,unsigned *);
+    bool (*popup_move)(void *,uint64_t popup,float x,float y);
+    bool (*finish_popup_choice)(void *,uint64_t popup,unsigned source_choice);
+    /* Actual source MenuSettings SoundID owner and music source events. */
+    bool (*play_menu_sound)(void *,const char *exact_source_setting);
+    bool (*ensure_menu_music)(void *,const char *exact_source_setting);
+    bool (*set_story_game_mode)(void *);
+    bool (*clear_current_stage)(void *);
+    bool (*set_current_stage)(void *,const MarvelStageDataObject *);
+    bool (*read_original_stage_lock)(void *,uint64_t save,const MarvelStageDataObject *,bool *);
+    bool (*construct_mission_item)(void *,const MarvelStageDataObject *,MarvelNativeMenuControl *,uint64_t *actual_item);
+    bool (*set_mission_item_selected)(void *,const MarvelFrontendMissionItem *,bool selected);
+    bool (*update_mission_stage_info)(void *,uint64_t context,const MarvelFrontendMissionItem *);
+    /* Exact original saved cursor center before selection change and
+     * source #1906 per-tick EaseInOut/map/cursor position update. */
+    bool (*begin_mission_move)(void *,const MarvelFrontendMissionItem *previous,float duration);
+    bool (*tick_mission_view)(void *,const MarvelFrontendMissionItem *current,float source_time_remaining);
+    bool (*mission_set_bg)(void *,uint64_t context,bool animated);
+    bool (*mission_packet14)(void *,uint64_t context,unsigned source_message,MarvelCookedBytes stage_id);
+    /* Real product original MainMenu.StateTitleScreen ChangeState(2)
+     * after actual label writes and before PressAnyButtonSound. */
+    bool (*commit_actual_title_wait)(void*,uint64_t,const MarvelSourcePlayer*);
+} MarvelFrontendFlowOps;
+typedef struct MarvelFrontendFlow {
+    const MarvelFrontendFlowOps *ops;
+    MarvelSourcePlayerManager *players;
+    MarvelNYNativeContextOwner *contexts;
+    MarvelStageDataCatalogOwner *stages;
+    const MarvelSourceMenuCatalog *menu;
+    const MarvelSourceMenuInputOps *input;
+    MarvelNativeMenuTree *tree;
+    MarvelProductMainMenuInit *original_main;
+    MarvelNYNativeCurrentContext current;
+    MarvelFrontendMainState main_state;
+    uint64_t participant,controller,save,visit,popup;
+    uint64_t main_selection,story_selection;
+    unsigned main_index,story_index;
+    float transition_timer,mission_move_remaining;
+    MarvelFrontendMissionItem items[64];
+    size_t item_count,selected;
+    const MarvelStageDataObject *chosen_stage; /* actual MissionSelect.CurrentStageData */
+    MarvelNYNativeFrontendSwitch requested;
+    MarvelStage01Id requested_ticket;
+    bool request_live,failed,main_items_initialized,eula_prompt,fade_in_requested;
+    /* Optional genuine native AudioManager source occurrence requirement.
+     * A title/menu sound request is consumable only during its real
+     * synchronous source call, never simply because state happens to match. */
+    /* Original MainMenu.Reset enters title music inside actual boot
+     * ContextInfo, before paired postboot ContextFade handoff. */
+    void *boot_main_owner;
+    bool (*owns_boot_main)(void*,uint64_t,const MarvelNativeMenuTree*);
+    bool boot_main_bound,boot_main_handed_off;
+    const char *audio_pending_setting;
+    uint64_t audio_occurrence_serial,audio_pending_context,audio_pending_visit;
+    bool audio_source_occurrence_required,audio_pending_music,audio_pending_claimed;
+} MarvelFrontendFlow;
+/* Registers one actual entered source MainMenu tree. The context registry
+ * and source tree lifetimes are owned by product, not fabricated here. */
+bool marvel_frontend_flow_main_enter(MarvelFrontendFlow *,uint64_t context,MarvelNativeMenuTree *);
+/* Production original Init/Reset already created all dynamic items.
+ * Source title entry owns actual music occurrence and no duplicate Add. */
+bool marvel_frontend_flow_bind_boot_main(MarvelFrontendFlow*,void*,bool(*)(void*,uint64_t,const MarvelNativeMenuTree*));
+bool marvel_frontend_flow_handoff_boot_main(MarvelFrontendFlow*);
+bool marvel_frontend_flow_main_bind_initialized(MarvelFrontendFlow*,MarvelProductMainMenuInit*);
+bool marvel_frontend_flow_title_tick(MarvelFrontendFlow *,uint64_t visit,float dt);
+bool marvel_frontend_flow_main_tick(MarvelFrontendFlow *,uint64_t visit,float dt);
+/* Actual native black-frame source MissionSelect Init/Reset + dynamic map
+ * item owner; authentic source stage catalog and host save current selection. */
+bool marvel_frontend_flow_mission_enter(MarvelFrontendFlow *,uint64_t context,MarvelNativeMenuTree *,MarvelCookedBytes first_stage);
+bool marvel_frontend_flow_mission_tick(MarvelFrontendFlow *,uint64_t visit,float dt);
+bool marvel_frontend_flow_owns_switch(void *,const MarvelNYNativeCurrentContext *,const MarvelNYNativeFrontendSwitch *,MarvelStage01Id pending_ticket);
+bool marvel_frontend_flow_character_enter(MarvelFrontendFlow *,uint64_t context,MarvelNativeMenuTree *);
+/* Direct actual audio manager receipt callback. The AudioManager still
+ * validates exact MenuSettings source ID independently and owns native
+ * playback/callbacks. No user consent or controller edge is fabricated. */
+bool marvel_frontend_flow_claim_source_audio(MarvelFrontendFlow*,const char*,bool,uint64_t*);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_source_players.c BYTE 0 =====
+#include "marvel_stage01_source_players.h"
+#include <limits.h>
+#include <string.h>
+
+static bool scalar(const MarvelStage01CharacterInfo *c,const char *key,int32_t *v)
+{
+    const MarvelCookedRoleField *f=marvel_stage01_character_info_field(c,key);
+    if(!f||f->kind!=MARVEL_ROLE_I32||f->width!=1)return false;
+    *v=f->value.intv[0];return true;
+}
+static bool catalog_current(const MarvelSourcePlayerManager *m)
+{return m&&!m->failed&&m->catalog&&m->catalog->sealed&&!m->catalog->failed&&m->ops&&
+    m->ops->owns_catalog&&m->ops->owns_catalog(m->ops->ctx,m->catalog)&&
+    (!m->class_empty_only||(m->class_scope&&m->class_scope_owner&&m->owns_class_scope&&
+       m->owns_class_scope(m->class_scope_owner,m->class_scope)&&!m->count));}
+bool marvel_source_character_catalog_load(MarvelSourceCharacterCatalog *c,uint64_t manager,uint64_t content,
+    const MarvelStage01CharacterInfo *const *rows,size_t n,
+    bool (*owns)(void *,uint64_t,uint64_t,const MarvelStage01CharacterInfo *const *,size_t),void *ctx)
+{
+    if(!c||c->sealed||c->failed||!manager||!content||!rows||!n||n>MARVEL_SOURCE_MAX_CHARACTERS||
+        !owns||!owns(ctx,manager,content,rows,n))return false;
+    MarvelSourceCharacterCatalog s={.manager=manager,.content_owner=content};int32_t priority[MARVEL_SOURCE_MAX_CHARACTERS];
+    for(size_t i=0;i<n;++i){
+        const MarvelStage01CharacterInfo *r=rows[i];int32_t p;
+        if(!r||!r->character_info||r->content_owner!=content||!r->source.data||!r->source.size||
+            !scalar(r,"ListPriority",&p)||p<0||p>255){c->failed=true;return false;}
+        const MarvelCookedRoleField *d=marvel_stage01_character_info_field(r,"Disabled");
+        if(!d||d->kind!=MARVEL_ROLE_BOOL){c->failed=true;return false;}
+        for(size_t j=0;j<i;++j)if(rows[j]->character_info==r->character_info){c->failed=true;return false;}
+        if(d->value.flag)continue;
+        size_t j=s.count;
+        while(j&&p<priority[j-1]){priority[j]=priority[j-1];s.rows[j]=s.rows[j-1];--j;}
+        s.rows[j]=r;priority[j]=p;++s.count;
+    }
+    if(!s.count||s.count>16){c->failed=true;return false;}
+    s.sealed=true;*c=s;return true;
+}
+MarvelSourcePlayer *marvel_source_player(MarvelSourcePlayerManager *m,uint64_t p)
+{
+    if(!catalog_current(m)||!p)return NULL;
+    for(size_t i=0;i<m->count;++i)if(m->rows[i].live&&m->rows[i].id==p)return m->rows+i;
+    return NULL;
+}
+static bool owned_player(MarvelSourcePlayerManager *m,const MarvelSourcePlayer *p)
+{return m&&!m->class_empty_only&&p&&marvel_source_player(m,p->id)==p;}
+const MarvelStage01CharacterInfo *marvel_source_player_character(const MarvelSourcePlayerManager *m,const MarvelSourcePlayer *p,unsigned slot)
+{
+    if(!catalog_current(m)||m->class_empty_only||!p||!p->live||slot>=p->hero_limit)return NULL;
+    int32_t i=p->heroes[slot].character_index;
+    return i>=0&&(size_t)i<m->catalog->count?m->catalog->rows[i]:NULL;
+}
+static bool roster_shape(void *ctx,uint64_t id,MarvelStage01RosterShape *r)
+{
+    MarvelSourcePlayer *p=marvel_source_player(ctx,id);
+    if(!p||!r)return false;
+    *r=(MarvelStage01RosterShape){p->id,p->hero_limit,p->hero_limit};return true;
+}
+static bool retains(void *ctx,const MarvelStage01RosterShape *r)
+{
+    MarvelSourcePlayer *p=r?marvel_source_player(ctx,r->participant):NULL;
+    return p&&r->hero_count==p->hero_limit&&r->hero_limit==p->hero_limit;
+}
+static bool roster_slot(void *ctx,uint64_t id,size_t i,MarvelStage01RosterSlot *r)
+{
+    MarvelSourcePlayerManager *m=ctx;MarvelSourcePlayer *p=marvel_source_player(m,id);
+    if(!p||!r||i>=p->hero_limit)return false;
+    const MarvelSourceHero *h=p->heroes+i;
+    *r=(MarvelStage01RosterSlot){p->id,h->id,h->character_index,h->palette_index,
+        marvel_source_player_character(m,p,(unsigned)i)!=NULL};return true;
+}
+static bool roster_char(void *ctx,const MarvelStage01RosterSlot *slot,MarvelStage01SelectedCharacter *out)
+{
+    MarvelSourcePlayerManager *m=ctx;MarvelSourcePlayer *p=slot?marvel_source_player(m,slot->participant):NULL;
+    if(!p||!out)return false;
+    for(unsigned i=0;i<p->hero_limit;++i)if(p->heroes[i].id==slot->hero_info){
+        const MarvelSourceHero *h=p->heroes+i;const MarvelStage01CharacterInfo *c=marvel_source_player_character(m,p,i);
+        if(h->character_index!=slot->character_index||h->palette_index!=slot->palette_index||slot->slot_used!=(c!=NULL))return false;
+        *out=(MarvelStage01SelectedCharacter){h->id,c?c->character_info:0,h->character_index,c?c->actor_template:(MarvelCookedBytes){0}};return true;
+    }
+    return false;
+}
+static bool spawn_view(void *ctx,uint64_t scene,uint64_t p,MarvelStage01EarlierSpawnView *r)
+{
+    MarvelSourcePlayerManager *m=ctx;MarvelSourcePlayer *row=marvel_source_player(m,p);
+    return row&&m->ops->read_earlier_spawn_view&&m->ops->read_earlier_spawn_view(m->ops->ctx,scene,p,r)&&
+        r->scene==scene&&r->participant==p&&r->local==row->local&&r->hero_limit==row->hero_limit;
+}
+static bool default_template(void *ctx,MarvelCookedBytes *b)
+{
+    MarvelSourcePlayerManager *m=ctx;return catalog_current(m)&&m->ops->read_default_template&&m->ops->read_default_template(m->ops->ctx,b);
+}
+static bool template_identity(void *ctx,uint64_t c,MarvelCookedBytes b,bool beyond,uint64_t *id)
+{
+    MarvelSourcePlayerManager *m=ctx;return catalog_current(m)&&m->ops->resolve_template_identity&&m->ops->resolve_template_identity(m->ops->ctx,c,b,beyond,id);
+}
+static bool loaded(void *ctx,const MarvelStage01CharacterInfo *c)
+{
+    MarvelSourcePlayerManager *m=ctx;if(!catalog_current(m)||!c)return false;
+    for(size_t i=0;i<m->catalog->count;++i)if(m->catalog->rows[i]==c)return true;
+    return false;
+}
+static bool selected(void *ctx,uint64_t participant,uint64_t hero,const MarvelStage01CharacterInfo *c)
+{
+    MarvelSourcePlayerManager *m=ctx;MarvelSourcePlayer *p=marvel_source_player(m,participant);
+    if(!p||!loaded(m,c))return false;
+    for(unsigned i=0;i<p->hero_limit;++i)if(p->heroes[i].id==hero)return marvel_source_player_character(m,p,i)==c;
+    return false;
+}
+bool marvel_source_players_construct_empty(MarvelSourcePlayerManager*m,uint64_t manager,uint64_t*serial,const MarvelSourcePlayerOps*ops)
+{
+    if(!m||m->id||m->failed||!manager||!serial||!ops||!ops->owns_catalog||!ops->owns_join||!ops->player_added_message||
+       !ops->read_settings||!ops->read_game_mode||!ops->read_rank_rewards||!ops->energy_bar_filled||!ops->write_player_packet10)return false;
+    /* Actual ctor: original _playerInfo and _playerNetSync empty; delayRequestSave=3. */
+    *m=(MarvelSourcePlayerManager){.id=manager,.serial=serial,.ops=ops,.class_delay_request_save=3.f};
+    if(!(m->source_player_lock=SDL_CreateMutex()))return false;
+    m->selected=(MarvelStage01SelectedTemplateOwner){m,spawn_view,roster_shape,roster_slot,roster_char,default_template,template_identity,retains};
+    m->characters=(MarvelStage01CharacterInfoOwner){m,loaded,selected};return true;
+}
+bool marvel_source_players_owns_constructor(const MarvelSourcePlayerManager*m,uint64_t identity,bool empty)
+{
+    if(!m||!identity||m->id!=identity||m->failed||m->class_empty_only||!m->serial||!m->ops||
+       (m->catalog&&!catalog_current(m)))return false;
+    if(!empty)return true;
+    if(m->count||m->last_join||m->class_net_sync_count||m->class_delay_request_save!=3.f)return false;
+    for(unsigned i=0;i<MARVEL_SOURCE_MAX_PLAYERS;++i)if(m->rows[i].live||m->rows[i].id||m->rows[i].controller||m->rows[i].save)return false;
+    return true;
+}
+bool marvel_source_players_attach_catalog(MarvelSourcePlayerManager*m,const MarvelSourceCharacterCatalog*c)
+{
+    if(!m||!marvel_source_players_owns_constructor(m,m->id,true)||m->catalog||!c||!c->sealed||c->failed||!m->ops->owns_catalog(m->ops->ctx,c))return false;
+    m->catalog=c;return catalog_current(m);
+}
+bool marvel_source_players_init(MarvelSourcePlayerManager*m,uint64_t manager,uint64_t*serial,const MarvelSourceCharacterCatalog*c,const MarvelSourcePlayerOps*ops)
+{
+    if(!c||!c->sealed||c->failed||!ops||!ops->owns_catalog||!ops->owns_catalog(ops->ctx,c))return false;
+    return marvel_source_players_construct_empty(m,manager,serial,ops)&&marvel_source_players_attach_catalog(m,c);
+}
+bool marvel_source_players_init_class_empty(MarvelSourcePlayerManager*m,uint64_t manager,uint64_t*serial,
+    const MarvelSourceCharacterCatalog*c,const MarvelSourcePlayerOps*ops,uint64_t scope,
+    const void*scope_owner,bool(*owns_scope)(const void*,uint64_t))
+{
+    if(!m||m->id||!manager||!serial||!c||!c->sealed||c->failed||!ops||!ops->owns_catalog||
+       !ops->owns_catalog(ops->ctx,c)||!scope||!scope_owner||!owns_scope||!owns_scope(scope_owner,scope))return false;
+    /* Original PlayerManager ctor #10343: actual empty _playerNetSync
+     * dictionary and _playerInfo list, delayRequestSave=3. Both retained
+     * collections start empty. This restricted source scope cannot join. */
+    *m=(MarvelSourcePlayerManager){.id=manager,.serial=serial,.catalog=c,.ops=ops,.class_empty_only=true,
+        .class_scope=scope,.class_scope_owner=scope_owner,.owns_class_scope=owns_scope,.class_delay_request_save=3.f};
+    m->selected=(MarvelStage01SelectedTemplateOwner){m,spawn_view,roster_shape,roster_slot,roster_char,default_template,template_identity,retains};
+    m->characters=(MarvelStage01CharacterInfoOwner){m,loaded,selected};
+    return marvel_source_players_class_empty(m,scope,scope_owner);
+}
+bool marvel_source_players_class_empty(const MarvelSourcePlayerManager*m,uint64_t scope,const void*scope_owner)
+{
+    if(!catalog_current(m)||!m->class_empty_only||m->class_scope!=scope||m->class_scope_owner!=scope_owner||
+       m->count||m->last_join||m->class_net_sync_count||m->class_delay_request_save!=3.f)return false;
+    for(unsigned i=0;i<MARVEL_SOURCE_MAX_PLAYERS;++i)if(m->rows[i].live||m->rows[i].id||m->rows[i].controller||m->rows[i].save)return false;
+    return true;
+}
+static bool add_local(MarvelSourcePlayerManager *m,uint64_t visit,unsigned player_id,uint64_t controller,
+    uint64_t save,bool (*before_reset)(void *,MarvelSourcePlayer *),void *ctx,bool (*initial_owns)(void*,uint64_t,unsigned,uint64_t,uint64_t),bool (*allocate)(void*,uint64_t*),MarvelSourcePlayer **out)
+{
+    unsigned max_players,limit;int32_t hp,energy;
+    if(!catalog_current(m)||m->class_empty_only||!out||!visit||visit<=m->last_join||!controller||!save||
+        !m->ops->read_settings(m->ops->ctx,&max_players,&limit,&hp,&energy)||max_players>MARVEL_SOURCE_MAX_PLAYERS||
+        !max_players||limit!=MARVEL_SOURCE_HERO_LIMIT||m->count>=max_players||player_id>=max_players||
+        (!allocate&&*m->serial>UINT64_MAX-3)||!(initial_owns?initial_owns(ctx,visit,player_id,controller,save):m->ops->owns_join(m->ops->ctx,visit,player_id,controller,save)))return false;
+    for(size_t i=0;i<m->count;++i)if(m->rows[i].live&&(m->rows[i].player_id==player_id||m->rows[i].controller==controller))return false;
+    MarvelSourcePlayer *p=m->rows+m->count;
+    uint64_t identity=0;if(allocate){if(!allocate(ctx,&identity))return false;}else identity=++*m->serial;
+    *p=(MarvelSourcePlayer){.id=identity,.controller=controller,.save=save,.join_visit=visit,
+        .player_id=player_id,.hero_limit=limit,.local=true,.live=true,.initial_platform_player=initial_owns!=NULL};
+    if(before_reset&&!before_reset(ctx,p)){m->failed=true;return false;}
+    for(unsigned i=0;i<limit;++i){
+        /* ctor #92, then GamePlayerInfo.Reset #608 and Hero.Reset #122 */
+        identity=0;if(allocate){if(!allocate(ctx,&identity))return false;}else identity=++*m->serial;
+        p->heroes[i]=(MarvelSourceHero){.id=identity,.owner=p->id,.character_index=-1,.palette_index=1,
+            .hp=INT32_MAX,.max_hp=INT32_MAX,.energy=1,.max_energy=1,.ammo=1,.max_ammo=1,.energy_cost=1};
+    }
+    if(allocate&&(!m->source_player_lock||SDL_LockMutex(m->source_player_lock)))return false;
+    ++m->count;m->last_join=visit;
+    if(allocate&&SDL_UnlockMutex(m->source_player_lock))return false;
+    if(!m->ops->player_added_message(m->ops->ctx,p)){m->failed=true;return false;}
+    *out=p;return true;
+}
+bool marvel_source_players_add_local(MarvelSourcePlayerManager*m,uint64_t v,unsigned i,uint64_t c,uint64_t s,MarvelSourcePlayer**p)
+{return add_local(m,v,i,c,s,NULL,NULL,NULL,NULL,p);}
+bool marvel_source_players_add_local_ordered(MarvelSourcePlayerManager*m,uint64_t v,unsigned i,uint64_t c,uint64_t s,
+    bool (*before_reset)(void*,MarvelSourcePlayer*),void*ctx,MarvelSourcePlayer**p)
+{return before_reset&&add_local(m,v,i,c,s,before_reset,ctx,NULL,NULL,p);}
+bool marvel_source_players_add_local_initial(MarvelSourcePlayerManager*m,uint64_t v,uint64_t c,uint64_t s,void*ctx,
+ bool(*owns)(void*,uint64_t,unsigned,uint64_t,uint64_t),bool(*before_reset)(void*,MarvelSourcePlayer*),bool(*allocate)(void*,uint64_t*),MarvelSourcePlayer**out){
+ return ctx&&owns&&before_reset&&allocate&&m&&!m->count&&add_local(m,v,0,c,s,before_reset,ctx,owns,allocate,out);
+}
+bool marvel_source_players_add_local_title(MarvelSourcePlayerManager*m,uint64_t v,unsigned i,uint64_t c,uint64_t s,void*ctx,
+ bool(*before_reset)(void*,MarvelSourcePlayer*),bool(*allocate)(void*,uint64_t*),MarvelSourcePlayer**out){
+ return ctx&&before_reset&&allocate&&m&&!m->count&&add_local(m,v,i,c,s,before_reset,ctx,NULL,allocate,out);
+}
+bool marvel_source_players_owns_unselected(const MarvelSourcePlayerManager*m,uint64_t identity){
+ if(!marvel_source_players_owns_constructor(m,identity,false)||m->count>MARVEL_SOURCE_MAX_PLAYERS)return false;
+ for(size_t i=0;i<m->count;i++){
+  const MarvelSourcePlayer*p=m->rows+i;
+  if(!p->live||!p->local||!p->initial_platform_player||p->started||!p->id||!p->controller||!p->save||p->hero_limit!=2||p->current_hero)return false;
+  for(size_t j=0;j<2;j++)if(!p->heroes[j].id||p->heroes[j].owner!=p->id||p->heroes[j].character_index!=-1)return false;
+ }
+ return true;
+}
+static int32_t clamp(int32_t x,int32_t max){return x<0?0:x>max?max:x;}
+bool marvel_source_hero_set_character(MarvelSourcePlayerManager *m,MarvelSourcePlayer *p,unsigned slot,int32_t index)
+{
+    if(!owned_player(m,p)||slot>=p->hero_limit)return false;
+    MarvelSourceHero *h=p->heroes+slot;h->character_index=index;
+    const MarvelStage01CharacterInfo *c=marvel_source_player_character(m,p,slot);
+    if(c){
+        if(!scalar(c,"MaxAmmo",&h->max_ammo)||h->max_ammo<0){m->failed=true;return false;}
+        h->hp=h->max_hp;
+    }
+    return true;
+}
+bool marvel_source_player_start_game(MarvelSourcePlayerManager *m,MarvelSourcePlayer *p)
+{
+    unsigned mode,players,limit;int32_t hp,energy;
+    if(!owned_player(m,p)||p->started||!m->ops->read_settings(m->ops->ctx,&players,&limit,&hp,&energy)||hp<=0||energy<=0||
+        limit!=p->hero_limit||!m->ops->read_game_mode(m->ops->ctx,&mode))return false;
+    p->started=true; /* base StartGame #10268 */
+    for(unsigned i=0;i<p->hero_limit;++i){
+        MarvelSourceHero *h=p->heroes+i;int32_t hp_bonus,energy_bonus;
+        if(!m->ops->read_rank_rewards(m->ops->ctx,p->save,h->character_index,&hp_bonus,&energy_bonus)||
+            hp_bonus<0||energy_bonus<0||hp_bonus>INT32_MAX-hp){m->failed=true;return false;}
+        h->max_hp=hp+hp_bonus;h->energy_cost=1.0f-.25f*(float)energy_bonus;h->max_energy=energy;
+    }
+    p->combo_points=0;p->score=0;
+    /* #614 callvirt PlayerInfo.StartLevel: base MethodDef #10269 is virtual
+     * new-slot; GamePlayerInfo #616 reuses that slot. Invoke the override. */
+    return marvel_source_player_start_level(m,p);
+}
+bool marvel_source_player_start_level(MarvelSourcePlayerManager *m,MarvelSourcePlayer *p)
+{
+    unsigned mode,players,limit;int32_t hp,energy;
+    if(!owned_player(m,p)||!p->started||!m->ops->read_settings(m->ops->ctx,&players,&limit,&hp,&energy)||
+        energy<=0||!m->ops->read_game_mode(m->ops->ctx,&mode))return false;
+    for(unsigned i=0;i<p->hero_limit;++i){
+        MarvelSourceHero *h=p->heroes+i;
+        if(mode!=1||h->hp>h->max_hp)h->hp=h->max_hp;
+        h->hp_to_recover=0;
+        const int32_t before=h->energy/energy;h->energy=clamp(h->max_energy,h->max_energy);
+        if(h->energy/energy>before&&!m->ops->energy_bar_filled(m->ops->ctx,p)){m->failed=true;return false;}
+        h->energy_regen_timer=0;h->ammo=h->max_ammo;
+    }
+    if(mode==0){
+        p->score=p->combo_points=p->longest_streak=p->enemies_defeated=p->jumps=p->dodges=p->blocks=p->parries=0;
+        p->time_sprinting=0;p->damage_taken=p->pickups=p->swaps=p->power_attacks=0;
+    }
+    if(!m->ops->write_player_packet10(m->ops->ctx,p)){m->failed=true;return false;}return true;
+}
+static MarvelSourceHero *find_hero(MarvelSourcePlayerManager *m,uint64_t p,uint64_t h)
+{
+    MarvelSourcePlayer *row=marvel_source_player(m,p);
+    if(row&&h)for(unsigned i=0;i<row->hero_limit;++i)if(row->heroes[i].id==h)return row->heroes+i;
+    return NULL;
+}
+bool marvel_source_hero_health(MarvelSourcePlayerManager *m,uint64_t p,uint64_t h,int32_t *hp,int32_t *recover,int32_t *max)
+{
+    MarvelSourceHero *r=find_hero(m,p,h);
+    if(!r||!hp||!recover||!max)return false;
+    *hp=r->hp;*recover=r->hp_to_recover;*max=r->max_hp;return true;
+}
+bool marvel_source_hero_set_health(MarvelSourcePlayerManager *m,uint64_t p,uint64_t h,int32_t hp,int32_t recover)
+{
+    MarvelSourceHero *r=find_hero(m,p,h);if(!r)return false;
+    r->hp=clamp(hp,r->max_hp);r->hp_to_recover=clamp(recover,r->max_hp);return true;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_source_players.h BYTE 0 =====
+#ifndef MARVEL_STAGE01_SOURCE_PLAYERS_H
+#define MARVEL_STAGE01_SOURCE_PLAYERS_H
+#include "marvel_stage01_character_info.h"
+#include "marvel_stage01_selected_template_provider.h"
+#include <stdint.h>
+#include <SDL_atomic.h>
+#include <SDL_mutex.h>
+
+enum { MARVEL_SOURCE_MAX_CHARACTERS=64, MARVEL_SOURCE_MAX_PLAYERS=4, MARVEL_SOURCE_HERO_LIMIT=2 };
+typedef struct MarvelSourceCharacterCatalog {
+    uint64_t manager,content_owner;
+    const MarvelStage01CharacterInfo *rows[MARVEL_SOURCE_MAX_CHARACTERS];
+    size_t count;
+    bool sealed,failed;
+} MarvelSourceCharacterCatalog;
+/* Original CharacterManager ctor #1099 / recursive AddCharactersInFolder
+ * #1106: only nonnull loaded, !Disabled entries; ascending ListPriority
+ * (#11067). Original Game.exe.config targets .NET4.7; 15 rows fall
+ * within the runtime ArraySortHelper insertion-sort partition (<=16),
+ * so equal keys retain actual DirectoryInfo enumeration order.
+ * Product must provide COMPLETE actual ordered folder inventory, not a
+ * subset, alphabetical guess, or recommendation order. */
+bool marvel_source_character_catalog_load(MarvelSourceCharacterCatalog *,uint64_t manager,uint64_t content,
+    const MarvelStage01CharacterInfo *const *,size_t,
+    bool (*owns_complete_folder)(void *,uint64_t,uint64_t,const MarvelStage01CharacterInfo *const *,size_t),
+    void *);
+typedef struct MarvelSourceHero {
+    uint64_t id,owner;
+    int32_t character_index,palette_index,hp,hp_to_recover,max_hp,energy,max_energy,ammo,max_ammo;
+    float energy_cost,energy_regen_timer,ammo_refill_cooldown;
+    bool disabled;
+} MarvelSourceHero;
+typedef struct MarvelSourcePlayer {
+    uint64_t id,controller,save,join_visit;
+    unsigned player_id,current_hero,hero_limit;
+    bool local,started,live,just_swapped;
+    bool initial_platform_player;
+    MarvelCookedBytes source_ready_context;
+    int32_t score,combo_points,longest_streak,enemies_defeated,jumps,dodges,blocks,parries;
+    float time_sprinting,combo_points_expiration_timer;
+    int32_t damage_taken,pickups,swaps,power_attacks;
+    MarvelSourceHero heroes[MARVEL_SOURCE_HERO_LIMIT];
+} MarvelSourcePlayer;
+typedef struct MarvelSourcePlayerOps {
+    void *ctx;
+    bool (*owns_catalog)(void *,const MarvelSourceCharacterCatalog *);
+    /* Actual source PlayerManager.AddPlayer local normal-device visit,
+     * with actual available PlayerID, reset controller, loaded/marked save,
+     * and actual reached source context. The provider must not reserve IDs
+     * in an unrelated frontend/stock player array. */
+    bool (*owns_join)(void *,uint64_t visit,unsigned player_id,uint64_t controller,uint64_t save);
+    bool (*player_added_message)(void *,const MarvelSourcePlayer *);
+    bool (*read_settings)(void *,unsigned *max_players,unsigned *hero_limit,int32_t *starting_hp,int32_t *energy_per_bar);
+    bool (*read_game_mode)(void *,unsigned *);
+    /* Actual Game Save HeroInfo.GetRankRewardCount (type1/2); true zero
+     * includes genuinely absent/non-GameSave case according to original. */
+    bool (*read_rank_rewards)(void *,uint64_t save,int32_t character_index,int32_t *hp,int32_t *energy);
+    bool (*energy_bar_filled)(void *,const MarvelSourcePlayer *);
+    bool (*write_player_packet10)(void *,const MarvelSourcePlayer *);
+    bool (*read_earlier_spawn_view)(void *,uint64_t scene,uint64_t participant,MarvelStage01EarlierSpawnView *);
+    bool (*read_default_template)(void *,MarvelCookedBytes *);
+    bool (*resolve_template_identity)(void *,uint64_t character,MarvelCookedBytes key,bool beyond,uint64_t *);
+} MarvelSourcePlayerOps;
+typedef struct MarvelSourcePlayerManager {
+    uint64_t id,*serial,last_join;
+    const MarvelSourceCharacterCatalog *catalog;
+    const MarvelSourcePlayerOps *ops;
+    MarvelSourcePlayer rows[MARVEL_SOURCE_MAX_PLAYERS];
+    size_t count;
+    MarvelStage01SelectedTemplateOwner selected;
+    MarvelStage01CharacterInfoOwner characters;
+    bool failed;
+    /* Original PlayerManager.ReadyUp worker -> later main Tick flag.
+     * Actual production owner only; native SDL atomic preserves source
+     * asynchronous loader visibility, never selects a player. */
+    SDL_atomic_t source_do_ready_up;
+    bool source_requested_save;
+    SDL_mutex *source_player_lock;
+    /* Explicit original fresh _playerInfo and _playerNetSync source
+     * constructor retained for actual class-only scope. Never AddPlayer,
+     * never promote this source manager into a live Story context. */
+    bool class_empty_only;
+    uint64_t class_scope;
+    float class_delay_request_save;
+    size_t class_net_sync_count;
+    const void *class_scope_owner;
+    bool (*owns_class_scope)(const void *,uint64_t);
+} MarvelSourcePlayerManager;
+/* Actual MenuContext.ResetController GetSingleton before original
+ * CharacterManager worker. Separate native constructor from catalog join. */
+bool marvel_source_players_construct_empty(MarvelSourcePlayerManager*,uint64_t,uint64_t*,const MarvelSourcePlayerOps*);
+bool marvel_source_players_attach_catalog(MarvelSourcePlayerManager*,const MarvelSourceCharacterCatalog*);
+bool marvel_source_players_owns_constructor(const MarvelSourcePlayerManager*,uint64_t,bool require_empty);
+bool marvel_source_players_owns_unselected(const MarvelSourcePlayerManager*,uint64_t);
+/* Actual original early Paris.InitControllers branch; real native logical
+ * controller and existing SaveGame source ctor, no title input/selection. */
+bool marvel_source_players_add_local_initial(MarvelSourcePlayerManager*,uint64_t,uint64_t,uint64_t,void*,
+    bool(*)(void*,uint64_t,unsigned,uint64_t,uint64_t),bool(*)(void*,MarvelSourcePlayer*),bool(*)(void*,uint64_t*),MarvelSourcePlayer**);
+bool marvel_source_players_init(MarvelSourcePlayerManager *,uint64_t manager,uint64_t *durable_serial,
+    const MarvelSourceCharacterCatalog *,const MarvelSourcePlayerOps *);
+bool marvel_source_players_init_class_empty(MarvelSourcePlayerManager *,uint64_t manager,uint64_t *serial,
+    const MarvelSourceCharacterCatalog *,const MarvelSourcePlayerOps *,uint64_t scope,
+    const void *scope_owner,bool (*owns_class_scope)(const void *,uint64_t));
+bool marvel_source_players_class_empty(const MarvelSourcePlayerManager *,uint64_t scope,const void *scope_owner);
+bool marvel_source_players_add_local(MarvelSourcePlayerManager *,uint64_t join_visit,unsigned player_id,
+    uint64_t controller,uint64_t save,MarvelSourcePlayer **);
+/* Actual source AddPlayer #10310: SetReady then MarkSaveUsed before
+ * virtual Reset, insertion, message3. Older scoped fixture API can
+ * retain its existing checked precondition instead of this live route. */
+bool marvel_source_players_add_local_ordered(MarvelSourcePlayerManager *,uint64_t join_visit,unsigned player_id,
+    uint64_t controller,uint64_t save,bool (*before_reset)(void *,MarvelSourcePlayer *),void *,MarvelSourcePlayer **);
+/* Actual source title AddPlayer normal path: same source join owner,
+ * short durable identity allocator and original append mutex. Unlike
+ * initial platform Add, this requires actual source title occurrence. */
+bool marvel_source_players_add_local_title(MarvelSourcePlayerManager*,uint64_t,unsigned,uint64_t,uint64_t,void*,
+ bool(*before_reset)(void*,MarvelSourcePlayer*),bool(*allocate)(void*,uint64_t*),MarvelSourcePlayer**);
+MarvelSourcePlayer *marvel_source_player(MarvelSourcePlayerManager *,uint64_t participant);
+const MarvelStage01CharacterInfo *marvel_source_player_character(const MarvelSourcePlayerManager *,const MarvelSourcePlayer *,unsigned slot);
+/* Source property, invoked ONLY from reached Panel.SelectCharacter (normal
+ * input), not user auto-selection. Invalid indexes preserve original null
+ * getter behavior but are never admitted by live panel confirm. */
+bool marvel_source_hero_set_character(MarvelSourcePlayerManager *,MarvelSourcePlayer *,unsigned slot,int32_t index);
+bool marvel_source_player_start_game(MarvelSourcePlayerManager *,MarvelSourcePlayer *);
+bool marvel_source_player_start_level(MarvelSourcePlayerManager *,MarvelSourcePlayer *);
+bool marvel_source_hero_health(MarvelSourcePlayerManager *,uint64_t participant,uint64_t hero,int32_t *hp,int32_t *recover,int32_t *max);
+bool marvel_source_hero_set_health(MarvelSourcePlayerManager *,uint64_t participant,uint64_t hero,int32_t hp,int32_t recover);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_source_save_owner.c BYTE 0 =====
+#include "marvel_stage01_source_save_owner.h"
+#include <string.h>
+static const uint8_t player_name[]="KING"; /* original PlayerSave ctor/reset #13347/#13361 */
+static bool same(MarvelCookedBytes a,MarvelCookedBytes b)
+{return a.size==b.size&&(!a.size||(a.data&&b.data&&!memcmp(a.data,b.data,a.size)));}
+static bool rank_field(void *ctx,const MarvelCookedGlobalField *f)
+{
+    MarvelSourceSaveSettings*s=ctx;
+    if(!f->list&&!strcmp(f->owner,"GameSettings")&&!strcmp(f->name,"HeroRanks")){
+        if(f->kind!=MARVEL_GLOBAL_LIST_COUNT||f->u.count>128)return false;
+        s->count=f->u.count;return true;
+    }
+    if(!f->list||strcmp(f->list,"HeroRanks")||strcmp(f->owner,"HeroRank"))return true;
+    if(f->index>=s->count||f->kind!=MARVEL_GLOBAL_I32||f->width!=1)return false;
+    MarvelSourceHeroRank*r=s->ranks+f->index;
+    if(!strcmp(f->name,"Reward")){if(r->fields&1)return false;r->reward=f->u.ints[0];r->fields|=1;}
+    else if(!strcmp(f->name,"XPRequirement")){if(r->fields&2)return false;r->xp_requirement=f->u.ints[0];r->fields|=2;}
+    else return false;
+    return true;
+}
+bool marvel_source_save_settings_read(MarvelCookedBytes b,MarvelSourceSaveSettings *out)
+{
+    if(!out||!b.size||!b.data)return false;
+    MarvelSourceSaveSettings s={.source=b};MarvelCookedStage01Globals g={0};MarvelCookedGameSettingsOps ops={.ctx=&s,.field=rank_field};
+    if(marvel_cooked_game_settings_read(b,&ops,&g,NULL)!=MARVEL_GAME_SETTINGS_OK||!s.count)return false;
+    for(size_t i=0;i<s.count;++i)if(s.ranks[i].fields!=3)return false;
+    s.ready=true;*out=s;return true;
+}
+static bool live(MarvelSourceSaveOwner *o,uint64_t id)
+{return o&&o->live&&!o->failed&&o->save.id==id&&o->ops&&o->ops->owns_catalog(o->ops->ctx,o->save.catalog,o->save.stages,o->save.settings);}
+static bool create(MarvelSourceSaveOwner *o,const MarvelSourceSaveOps *ops,uint64_t *serial,uint64_t storage,
+    uint64_t gen,unsigned player,unsigned slot,const MarvelSourceCharacterCatalog *c,const MarvelStageDataCatalogOwner *stages,
+    const MarvelSourceSaveSettings *settings,bool visual,bool pending)
+{
+    if(!o||o->live||o->failed||!ops||!ops->owns_missing_native_slot||!ops->owns_catalog||(!visual&&!ops->send_original_done_loading9)||
+        !ops->read_cheat_active||!ops->read_original_dlc_unlocked||!serial||!storage||!gen||!c||!c->sealed||c->failed||
+        c->count>MARVEL_SOURCE_MAX_CHARACTERS||!stages||!stages->live||stages->count>64||!settings||!settings->ready||
+        *serial>UINT64_MAX-c->count-1||!ops->owns_catalog(ops->ctx,c,stages,settings)||
+        (!pending&&!ops->owns_missing_native_slot(ops->ctx,storage,gen,player,slot)))return false;
+    *o=(MarvelSourceSaveOwner){.ops=ops,.visual_readonly=visual,.pending_source_load=pending};
+    MarvelSourceSaveGame *s=&o->save;
+    *s=(MarvelSourceSaveGame){.id=++*serial,.generation=gen,.storage=storage,.player_index=player,.save_slot=slot,
+        .catalog=c,.settings=settings,.stages=stages,.hero_count=c->count,.stage_count=stages->count,
+        .player_name={player_name,sizeof player_name-1},.vibration=true,.is_local=true,.save_disabled=true};
+    /* Original SaveGame.Reset #407, ResetHeroProgression #414 and
+     * HeroInfo.Reset #376; genuine source UnlockCondition empty -> state1,
+     * else locked0. Legal acceptance ctor default false, NEVER set here. */
+    for(size_t i=0;i<c->count;++i){
+        const MarvelStage01CharacterInfo *r=c->rows[i];
+        const MarvelCookedRoleField *u=marvel_stage01_character_info_field(r,"UnlockCondition");
+        if(!u||u->kind!=MARVEL_ROLE_STRING||u->width!=1){o->failed=true;return false;}
+        s->heroes[i]=(MarvelSourceSaveHero){.id=++*serial,.character=r->character_info,.lock_state=u->value.text[0].size?0:1};
+    }
+    for(size_t i=0;i<stages->count;++i){
+        s->stage[i].stage=marvel_stage_data_catalog_at(stages,i);
+        if(!s->stage[i].stage){o->failed=true;return false;}
+    }
+    o->live=true;
+    if(pending){s->request_load=true;return true;}
+    s->loaded=true;s->ready=!visual;
+    if(visual)return true; /* scoped source data, no actual global DoneLoading visit */
+    /* Source SaveBase.DoneLoading #13409 global MessageSystem type9. */
+    if(!ops->send_original_done_loading9(ops->ctx,s->id)){o->failed=true;return false;}
+    return true;
+}
+bool marvel_source_save_create_new(MarvelSourceSaveOwner*o,const MarvelSourceSaveOps*ops,uint64_t*serial,uint64_t storage,
+ uint64_t gen,unsigned player,unsigned slot,const MarvelSourceCharacterCatalog*c,const MarvelStageDataCatalogOwner*stages,const MarvelSourceSaveSettings*settings)
+{return create(o,ops,serial,storage,gen,player,slot,c,stages,settings,false,false);}
+bool marvel_source_save_request_new(MarvelSourceSaveOwner*o,const MarvelSourceSaveOps*ops,uint64_t*serial,uint64_t storage,
+ uint64_t gen,unsigned player,unsigned slot,const MarvelSourceCharacterCatalog*c,const MarvelStageDataCatalogOwner*stages,const MarvelSourceSaveSettings*settings)
+{return create(o,ops,serial,storage,gen,player,slot,c,stages,settings,false,true);}
+/* Actual SaveGame(playerIndex) -> PlayerSave(base) -> virtual Reset:
+ * allocation before nested CharacterManager.GetSingleton. Source version7,
+ * source IsLocal=true, source PlayerName KING; no StageList or file read. */
+bool marvel_source_save_product_ctor_begin(MarvelSourceSaveOwner*o,const MarvelSourceSaveOps*ops,uint64_t*serial,
+ uint64_t storage,uint64_t gen,unsigned player,unsigned slot,const MarvelSourceSaveSettings*settings)
+{
+    if(!o||o->live||o->failed||o->save.id||!ops||!ops->owns_missing_native_slot||!ops->owns_catalog||
+       !ops->send_original_done_loading9||!ops->read_cheat_active||!ops->read_original_dlc_unlocked||
+       !serial||*serial==UINT64_MAX||!storage||!gen||player>=MARVEL_SOURCE_MAX_PLAYERS||slot||!settings||!settings->ready)return false;
+    *o=(MarvelSourceSaveOwner){.ops=ops,.source_product_ctor=true,.source_version=7};
+    o->save=(MarvelSourceSaveGame){.id=++*serial,.generation=gen,.storage=storage,.player_index=player,.save_slot=slot,
+       .settings=settings,.player_name={player_name,sizeof player_name-1},.is_local=true};
+    o->save.source_achievement_map=true; /* actual source SaveSlots=1; earlier AchievementManager rows still empty */
+    /* Original #394 allocates _cosmicCubesUnlocked, _cosmicVaultUnlocks,
+     * _seenCorpsFiles and StoryStageProgress before base PlayerSave ctor. */
+    o->save.source_collections_constructed=true;
+    return true;
+}
+bool marvel_source_save_product_ctor_finish(MarvelSourceSaveOwner*o,uint64_t*serial,const MarvelSourceCharacterCatalog*c,
+ void*ctx,bool(*owns)(void*,const MarvelSourceCharacterCatalog*))
+{
+    if(!o||o->failed||o->live||!o->source_product_ctor||o->source_ctor_complete||o->source_version!=7||!o->save.id||
+       !serial||!c||!c->sealed||c->failed||!c->count||c->count>MARVEL_SOURCE_MAX_CHARACTERS||
+       *serial>UINT64_MAX-c->count||!owns||!owns(ctx,c))return false;
+    MarvelSourceSaveGame*s=&o->save;s->catalog=c;s->vibration=true;
+    for(size_t i=0;i<c->count;++i){
+        const MarvelStage01CharacterInfo*r=c->rows[i];const MarvelCookedRoleField*u=marvel_stage01_character_info_field(r,"UnlockCondition");
+        if(!u||u->kind!=MARVEL_ROLE_STRING||u->width!=1){o->failed=true;return false;}
+        s->heroes[i]=(MarvelSourceSaveHero){.id=++*serial,.character=r->character_info,.lock_state=u->value.text[0].size?0:1};
+        ++s->hero_count;
+    }
+    /* Original ResetStory empties StoryStageProgress, SaveDisabled=true.
+     * Native stage projection can be attached only at actual later StageList. */
+    s->save_disabled=true;
+    /* Actual #407 Reset clears each original collection; #408 ResetStory
+     * clears same actual dictionary and LastStoryStagePlayed. */
+    if(!s->source_collections_constructed||s->source_progress)return false;
+    s->source_fresh_story_count=s->source_fresh_cube_count=s->source_vault_count=s->source_corps_count=0;
+    s->source_collections_reset=true;
+    o->live=true;o->source_ctor_complete=true;return true;
+}
+bool marvel_source_save_product_request(MarvelSourceSaveOwner*o,const MarvelStageDataCatalogOwner*stages)
+{
+    if(!o||!o->live||o->failed||!o->source_product_ctor||!o->source_ctor_complete||o->source_load_complete||
+       o->visual_readonly||o->pending_source_load||o->save.stages||o->save.stage_count||!stages||!stages->live||stages->count>64||
+       !o->ops->owns_catalog(o->ops->ctx,o->save.catalog,stages,o->save.settings)||o->save.request_load||
+       o->save.loaded||o->save.accepted_eula)return false;
+    o->save.stages=stages;
+    /* Native read-only projection of actual StageList. Original story
+     * progress remains empty; no completed source row is invented. */
+    for(size_t i=0;i<stages->count;++i){o->save.stage[i].stage=marvel_stage_data_catalog_at(stages,i);if(!o->save.stage[i].stage){o->failed=true;return false;}}
+    o->save.stage_count=stages->count;/* original request does not clear prior MarkSaveUsed */o->save.request_load=true;o->save.ready=false;o->pending_source_load=true;
+    return true;
+}
+bool marvel_source_save_finish_missing(MarvelSourceSaveOwner*o)
+{
+    if(!o||!live(o,o->save.id)||o->visual_readonly||!o->pending_source_load||!o->save.request_load||
+        o->save.loaded||o->save.ready||o->save.accepted_eula||
+        !o->ops->owns_missing_native_slot(o->ops->ctx,o->save.storage,o->save.generation,o->save.player_index,o->save.save_slot))return false;
+    if(o->source_product_ctor){
+        /* Original SaveSystem.Load missing path: success=false -> Loaded
+         * remains false; DoneLoading type9, THEN RequestLoad=false. Source
+         * SaveBase.Ready is request flags only (NOT Loaded). */
+        if(!o->source_ctor_complete||o->source_load_complete||!o->ops->send_original_done_loading9(o->ops->ctx,o->save.id)){o->failed=true;return false;}
+        o->save.request_load=false;o->pending_source_load=false;o->source_load_complete=true;
+        o->save.ready=!o->save.request_save&&!o->save.request_merge&&!o->save.request_delete;return true;
+    }
+    o->save.request_load=false;o->save.loaded=true;o->save.ready=true;o->pending_source_load=false;
+    if(!o->ops->send_original_done_loading9(o->ops->ctx,o->save.id)){o->failed=true;return false;}
+    return true;
+}
+bool marvel_source_save_create_new_visual(MarvelSourceSaveOwner*o,const MarvelSourceSaveOps*ops,uint64_t*serial,uint64_t storage,
+ uint64_t gen,unsigned player,unsigned slot,const MarvelSourceCharacterCatalog*c,const MarvelStageDataCatalogOwner*stages,const MarvelSourceSaveSettings*settings)
+{return create(o,ops,serial,storage,gen,player,slot,c,stages,settings,true,false);}
+bool marvel_source_save_mark_used(MarvelSourceSaveOwner *o,uint64_t id,uint64_t participant)
+{
+    if(!live(o,id)||o->visual_readonly||!participant||o->save.used)return false;
+    o->save.used=true;o->save.owner=participant;o->save.save_disabled=false;return true;
+}
+bool marvel_source_save_mark_initial_used(MarvelSourceSaveOwner*o,uint64_t id,uint64_t participant,void*ctx,bool(*owns)(void*,const MarvelSourceSaveGame*,uint64_t)){
+ if(!o||!o->live||o->failed||!o->source_product_ctor||!o->source_ctor_complete||o->visual_readonly||!participant||!id||o->save.id!=id||o->save.used||!ctx||!owns||!owns(ctx,&o->save,participant))return false;
+ o->save.used=true;o->save.owner=participant;o->save.save_disabled=false;return true;
+}
+bool marvel_source_save_read_ready(MarvelSourceSaveOwner *o,uint64_t id,bool *ready,bool *accepted)
+{
+    if(!live(o,id)||o->visual_readonly||!ready||!accepted)return false;
+    const MarvelSourceSaveGame*s=&o->save;
+    *ready=(o->source_product_ctor||s->loaded)&&!s->request_load&&!s->request_save&&!s->request_merge&&!s->request_delete;
+    *accepted=s->accepted_eula;return true;
+}
+bool marvel_source_save_read_story(MarvelSourceSaveOwner *o,uint64_t id,bool *progress,MarvelCookedBytes *last)
+{
+    if(!live(o,id)||o->visual_readonly||!progress||!last)return false;
+    *last=o->save.last_story_stage;*progress=last->size!=0;return true;
+}
+bool marvel_source_save_hero_locked(MarvelSourceSaveOwner *o,uint64_t id,const MarvelStage01CharacterInfo *c,bool *out)
+{
+    if(!live(o,id)||!c||!out)return false;
+    bool cheat;
+    if(!o->ops->read_cheat_active(o->ops->ctx,52,&cheat))return false;
+    if(cheat){*out=false;return true;}
+    const MarvelCookedRoleField *f=marvel_stage01_character_info_field(c,"DLCRequirement");
+    if(!f||f->kind!=MARVEL_ROLE_STRING||f->width!=1)return false;
+    if(f->value.text[0].size){
+        bool dlc;if(!o->ops->read_original_dlc_unlocked(o->ops->ctx,f->value.text[0],&dlc))return false;
+        *out=!dlc;return true;
+    }
+    for(size_t i=0;i<o->save.hero_count;++i)if(o->save.catalog->rows[i]==c&&o->save.heroes[i].character==c->character_info){
+        *out=o->save.heroes[i].lock_state==0;return true;
+    }
+    return false;
+}
+static size_t stage_index(MarvelSourceSaveGame *s,MarvelCookedBytes id)
+{
+    for(size_t i=0;i<s->stage_count;++i)if(same(id,s->stage[i].stage->occurrence.row.name))return i;
+    return SIZE_MAX;
+}
+static bool unlocked(MarvelSourceSaveGame *s,size_t i,uint64_t visiting,bool *out)
+{
+    if(i>=s->stage_count||i>=64||(visiting&(UINT64_C(1)<<i)))return false;
+    visiting|=UINT64_C(1)<<i;
+    MarvelCookedBytes req=s->stage[i].stage->occurrence.row.prerequisites;
+    size_t start=0;*out=true;
+    /* Source StageData prerequisites ordered comma-separated StageID,
+     * missing source StageID.GetStage genuinely skipped (#420).
+     * Recursively must be unlocked AND completed. */
+    for(size_t k=0;k<=req.size;++k)if(k==req.size||req.data[k]==','){
+        if(k>start){
+            size_t j=stage_index(s,(MarvelCookedBytes){req.data+start,k-start});
+            if(j!=SIZE_MAX){
+                bool u;if(!unlocked(s,j,visiting,&u))return false;
+                if(!u||!s->stage[j].completed){*out=false;return true;}
+            }
+        }
+        start=k+1;
+    }
+    return true;
+}
+bool marvel_source_save_stage_locked(MarvelSourceSaveOwner *o,uint64_t id,const MarvelStageDataObject *stage,bool *out)
+{
+    if(!live(o,id)||!stage||!out)return false;
+    /* MissionSelectItem.Setup #1927 has real index0 special unlocked/
+     * completed presentation. It does not mark SaveGame completion. */
+    if(stage->occurrence.row.index==0){*out=false;return true;}
+    bool cheat;if(!o->ops->read_cheat_active(o->ops->ctx,51,&cheat))return false;
+    if(cheat){*out=false;return true;}
+    size_t i=stage_index(&o->save,stage->occurrence.row.name);bool u;
+    if(i==SIZE_MAX||o->save.stage[i].stage!=stage||!unlocked(&o->save,i,0,&u))return false;
+    *out=!u;return true;
+}
+bool marvel_source_save_rank_rewards(MarvelSourceSaveOwner *o,uint64_t id,int32_t ci,int32_t *hp,int32_t *energy)
+{
+    if(!live(o,id)||o->visual_readonly||!hp||!energy)return false;
+    *hp=*energy=0;
+    if(ci<0||(size_t)ci>=o->save.hero_count)return true; /* original StartGame rank lookup guard */
+    const MarvelSourceSaveSettings*s=o->save.settings;
+    int32_t xp=o->save.heroes[ci].total_xp;
+    size_t rank=0;
+    while(rank<s->count&&xp>=s->ranks[rank].xp_requirement)++rank; /* original ConvertXPToRank #3651 */
+    for(size_t i=0;i<rank&&i<s->count;++i){if(s->ranks[i].reward==1)++*hp;if(s->ranks[i].reward==2)++*energy;}
+    return true;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/marvel_stage01_source_save_owner.h BYTE 0 =====
+#ifndef MARVEL_STAGE01_SOURCE_SAVE_OWNER_H
+#define MARVEL_STAGE01_SOURCE_SAVE_OWNER_H
+#include "marvel_stage01_source_players.h"
+#include "marvel_stage_data_catalog_owner.h"
+#include "cooked_game_settings.h"
+typedef struct MarvelSourceHeroRank {
+    int32_t reward,xp_requirement;
+    unsigned fields;
+} MarvelSourceHeroRank;
+typedef struct MarvelSourceSaveSettings {
+    MarvelCookedBytes source;
+    MarvelSourceHeroRank ranks[128];
+    size_t count;
+    bool ready;
+} MarvelSourceSaveSettings;
+bool marvel_source_save_settings_read(MarvelCookedBytes,MarvelSourceSaveSettings *);
+typedef struct MarvelSourceSaveHero {
+    uint64_t id,character;
+    int32_t total_xp,score;
+    bool complete;
+    unsigned lock_state;
+} MarvelSourceSaveHero;
+typedef struct MarvelSourceSaveStage {
+    const MarvelStageDataObject *stage;
+    bool completed;
+} MarvelSourceSaveStage;
+struct MarvelSourceSaveProgressOwner;
+typedef struct MarvelSourceSaveStat {
+ const char*key;
+ uint8_t type;
+ int32_t int_value,int_increment;
+ float float_value,float_increment;
+} MarvelSourceSaveStat;
+typedef struct MarvelSourceSaveGame {
+    uint64_t id,generation,storage,owner;
+    unsigned player_index,save_slot;
+    const MarvelSourceCharacterCatalog *catalog;
+    const MarvelSourceSaveSettings *settings;
+    const MarvelStageDataCatalogOwner *stages;
+    MarvelSourceSaveHero heroes[MARVEL_SOURCE_MAX_CHARACTERS];
+    MarvelSourceSaveStage stage[64];
+    size_t hero_count,stage_count;
+    MarvelCookedBytes last_story_stage,last_stage,player_name;
+    bool vibration,is_local,save_disabled,used,request_load,request_save,request_merge,request_delete,loaded,ready,accepted_eula;
+    /* Actual source StatsAchievementsSave ctor map and InitAchievements. */
+    const char *source_achievement_key[35];
+    uint8_t source_achievement_state[35];
+    size_t source_achievement_count;
+    bool source_achievement_map;
+    /* Actual StatsAchievementsSave ctor -> StatsManager.GenerateStatList
+     * retains each distinct current source Stat, CLR value/increment zero.
+     * No achievement/stat earning or external provider operation. */
+    MarvelSourceSaveStat source_stats[19];
+    size_t source_stat_count;
+    bool source_stat_list_created;
+    /* Exact SaveGame ctor new collection roots + virtual Reset/ResetStory.
+     * Before later actual source progress sidecar attachment these original
+     * retained empty roots are represented here. Do not duplicate a later
+     * sparse Story/cube dictionary. */
+    struct MarvelSourceSaveProgressOwner *source_progress;
+    size_t source_fresh_story_count,source_fresh_cube_count,source_vault_count,source_corps_count;
+    bool source_collections_constructed,source_collections_reset;
+    int64_t source_timestamp;
+} MarvelSourceSaveGame;
+typedef struct MarvelSourceSaveOps {
+    void *ctx;
+    /* Genuine current native storage slot/source save absence observation.
+     * Never treat read error, unsupported existing source or corrupt save
+     * as fresh default. No original encrypted save/protection inspection. */
+    bool (*owns_missing_native_slot)(void *,uint64_t storage,uint64_t generation,unsigned player_index,unsigned save_slot);
+    bool (*owns_catalog)(void *,const MarvelSourceCharacterCatalog *,const MarvelStageDataCatalogOwner *,const MarvelSourceSaveSettings *);
+    bool (*send_original_done_loading9)(void *,uint64_t actual_save);
+    bool (*read_cheat_active)(void *,unsigned source_cheat,bool *);
+    bool (*read_original_dlc_unlocked)(void *,MarvelCookedBytes dlc_id,bool *);
+} MarvelSourceSaveOps;
+typedef struct MarvelSourceSaveOwner {
+    const MarvelSourceSaveOps *ops;
+    MarvelSourceSaveGame save;
+    bool live,failed,visual_readonly,pending_source_load;
+    /* Actual original SaveGame ctor before StageList.Load, separate
+     * source disk-load completion and source Loaded vs Ready. */
+    bool source_product_ctor,source_ctor_complete,source_load_complete;
+    unsigned source_version;
+} MarvelSourceSaveOwner;
+/* Native absent slot only, actual source constructor/reset/default
+ * progression. Does NOT write legal acceptance or a file. Existing
+ * source saved data must be independently owned/decoded by future owner. */
+bool marvel_source_save_create_new(MarvelSourceSaveOwner *,const MarvelSourceSaveOps *,uint64_t *serial,uint64_t storage,
+    uint64_t generation,unsigned player_index,unsigned save_slot,
+    const MarvelSourceCharacterCatalog *,const MarvelStageDataCatalogOwner *,const MarvelSourceSaveSettings *);
+/* Actual source SaveGame constructor/reset and retained native original
+ * SaveSystem.PlayerSaves request. Do not infer that the load already
+ * completed simply because Paris.FinishInit returned. */
+bool marvel_source_save_product_ctor_begin(MarvelSourceSaveOwner*,const MarvelSourceSaveOps*,uint64_t*,uint64_t,uint64_t,unsigned,unsigned,const MarvelSourceSaveSettings*);
+bool marvel_source_save_product_ctor_finish(MarvelSourceSaveOwner*,uint64_t*,const MarvelSourceCharacterCatalog*,void*,bool(*)(void*,const MarvelSourceCharacterCatalog*));
+bool marvel_source_save_product_request(MarvelSourceSaveOwner*,const MarvelStageDataCatalogOwner*);
+bool marvel_source_save_request_new(MarvelSourceSaveOwner *,const MarvelSourceSaveOps *,uint64_t *serial,uint64_t storage,
+    uint64_t generation,unsigned player_index,unsigned save_slot,
+    const MarvelSourceCharacterCatalog *,const MarvelStageDataCatalogOwner *,const MarvelSourceSaveSettings *);
+bool marvel_source_save_finish_missing(MarvelSourceSaveOwner *);
+/* Actual native diagnostic slot absent, original fresh constructor state
+ * for independent source visual view only. No MessageSystem DoneLoading,
+ * no source gameplay Save.Ready, no MarkUsed, acceptance or save writes. */
+bool marvel_source_save_create_new_visual(MarvelSourceSaveOwner *,const MarvelSourceSaveOps *,uint64_t *serial,uint64_t storage,
+    uint64_t generation,unsigned player_index,unsigned save_slot,
+    const MarvelSourceCharacterCatalog *,const MarvelStageDataCatalogOwner *,const MarvelSourceSaveSettings *);
+bool marvel_source_save_mark_used(MarvelSourceSaveOwner *,uint64_t actual_save,uint64_t participant);
+bool marvel_source_save_mark_initial_used(MarvelSourceSaveOwner*,uint64_t,uint64_t,void*,bool(*)(void*,const MarvelSourceSaveGame*,uint64_t));
+bool marvel_source_save_read_ready(MarvelSourceSaveOwner *,uint64_t actual_save,bool *ready,bool *accepted_eula);
+bool marvel_source_save_read_story(MarvelSourceSaveOwner *,uint64_t actual_save,bool *progress,MarvelCookedBytes *last);
+bool marvel_source_save_hero_locked(MarvelSourceSaveOwner *,uint64_t actual_save,const MarvelStage01CharacterInfo *,bool *);
+bool marvel_source_save_stage_locked(MarvelSourceSaveOwner *,uint64_t actual_save,const MarvelStageDataObject *,bool *);
+bool marvel_source_save_rank_rewards(MarvelSourceSaveOwner *,uint64_t actual_save,int32_t character_index,int32_t *hp,int32_t *energy);
+#endif
+
+
+===== SOURCE egr-stage/experiments/marvel/verify_product_main_menu_init.c BYTE 0 =====
+/* Pure host source contract fixture; actual typed MainMenu, no live native
+ * renderer, user/controller edge, title audio, EULA, Story or selection. */
+#include "marvel_product_main_menu_init.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static bool menu(void*u,uint64_t id,const MarvelFrontendMenu*m){return u&&id&&m&&m->count==38;}
+static bool ctl(void*u,const MarvelNativeMenuControl*c){return u&&c&&c->live;}
+static bool ctx(void*u,uint64_t id,const MarvelNativeMenuTree*t){return u&&id==4&&t&&t->live;}
+static bool dash(void*u,uint64_t id,bool b){return u&&id==4&&b;}
+static bool arrow(void*u,uint64_t id,const char*k,uint64_t*r){assert(u&&id==4);*r=!strcmp(k,"HUD\\ArrowLeft")?5:!strcmp(k,"HUD\\ArrowRight")?6:0;return *r!=0;}
+static bool ownsarrow(void*u,uint64_t id,const char*k,uint64_t r){uint64_t v;return arrow(u,id,k,&v)&&r==v;}
+static bool state(void*u,MarvelProductMainMenuSettings*s){
+ assert(u);*s=(MarvelProductMainMenuSettings){.language=0,.language_count=13,.filter=0,.display_mode=1,.display_width=640,.display_height=480,.game_width=480,.game_height=270,.game_scale=1.33333f,.volume={1,1,1,1},.subtitles=true,.vibration=true,.shaking=true,.damage_numbers=true,.vsync=true};return true;}
+static bool language(void*u,size_t i,const char**n){static const char*names[]={"English","French","Japanese","German","Chinese","Spanish","SpanishLATAM","Italian","PortugueseBR","Korean","ChineseTrad","Russian","Ukranian"};assert(u&&i<13);*n=names[i];return true;}
+static bool style(void*u,const MarvelProductMainMenuStyle*s){return u&&!strcmp(s->font,"Groundhog")&&s->source_case==2&&s->shadow_y==1;}
+static bool button(void*u,uint64_t id,const char*f,uint32_t text,uint32_t line,uint32_t grad,float x,float y,unsigned c){return u&&id==4&&!strcmp(f,"PommeTilt")&&text==0xffffffff&&line==0xff000000&&!grad&&!x&&y==1&&c==2;}
+static bool reset(void*u,uint64_t id,MarvelNativeMenuTree*t){return ctx(u,id,t);}
+static bool save(void*u,unsigned*s){assert(u);*s=255;return true;}
+static bool version(void*u,const char**s){assert(u);*s="1.0.0.12208";return true;}
+static bool ver(void*u,uint64_t id,const char*s){return u&&id&&s&&!strcmp(s,"1.0.0.12208");}
+static bool color(void*u,uint64_t id,uint32_t c){return u&&id&&!c;}
+static bool press(void*u,uint64_t id,float a,float b){return u&&id&&a>=0&&a<=1&&b>=0&&b<=1;}
+int main(int argc,char**argv){
+ assert(argc==2);FILE*f=fopen(argv[1],"rb");assert(f&&!fseek(f,0,SEEK_END));size_t n=ftell(f);rewind(f);uint8_t*b=malloc(n);assert(b&&fread(b,1,n,f)==n);fclose(f);
+ MarvelFrontendNode nodes[128];MarvelFrontendField fields[1024];MarvelFrontendMenu m={.nodes=nodes,.fields=fields,.capacity=128,.field_capacity=1024};
+ const char*k="Menu\\Project\\MainMenu";assert(marvel_cooked_frontend_menu_read((MarvelCookedBytes){(const uint8_t*)k,strlen(k)},(MarvelCookedBytes){b,n},&m));
+ uint64_t seq=10;int fixture=1;MarvelNativeMenuTree t={0};MarvelNativeMenuArtOps a={.ctx=&fixture,.owns_loaded_menu=menu,.init_control_base=ctl,.init_control_derived=ctl,.owns_control=ctl};
+ assert(marvel_native_menu_tree_init(&t,&m,1,&seq,&a));
+ MarvelProductMainMenuInit p={0};MarvelProductMainMenuInitOps o={&fixture,ctx,ctx,dash,arrow,ownsarrow,state,language,style,button,reset,save,version,ver,color,press};
+ assert(marvel_product_main_menu_init(&p,&o,4,&t,&seq)&&p.count==30&&p.items[4].hidden&&p.items[2].type==MARVEL_MAIN_NOTIFICATION_ITEM);
+ assert(p.items[9].type==MARVEL_MAIN_NOTIFICATION_ITEM&&p.items[10].type==MARVEL_MAIN_NOTIFICATION_ITEM);
+ assert(p.items[14].value_count==21&&p.items[14].value==20&&!p.items[14].values_wrap);
+ assert(!strcmp(p.items[24].choices[0].raw,"480x270")&&!p.items[24].enabled);
+ assert(marvel_product_main_menu_reset_title(&p)&&marvel_product_main_menu_init_owns(&p)&&p.title->visible&&!p.main_group->visible);
+ bool input=false;assert(marvel_product_main_menu_title_visual_tick(&p,.016f,&input)&&input);
+ p.delay_tick=true;assert(marvel_product_main_menu_title_enter_again(&p)&&p.delay_tick&&p.title_timer==0);float timer=p.title_timer;assert(marvel_product_main_menu_title_visual_tick(&p,.016f,&input)&&input&&!p.delay_tick&&p.title_timer==timer+.016f);
+ free(b);puts("actual typed MainMenu 38 controls, source dynamic 30 items/17 options, title reset/alpha/delay source contract PASS (host fixtures)");return 0;
+}
+
+
+===== SOURCE egr-stage/experiments/marvel/verify_source_boot_context_manager.c BYTE 0 =====
+/* HOST unit fixture only. Links exact existing native contextFade functions
+ * (extract ContextFade gContextFade through contextFadeIntensity from
+ * source/scene.c for dependency-isolated host test). Mocked worker/current
+ * registry proves sequencing, not actual native context/input/consent. */
+#include "marvel_stage01_source_boot_context_manager.h"
+#include "scene.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+typedef struct Fixture {
+    MarvelBootContextManager m;
+    MarvelSourceBootFrontendFields fields;
+    uint64_t serial,worker,registered,ticket;
+    MarvelSourceBootKind target;
+    unsigned ticks,starts,fadeins,messages,hides,music,debug,overlays,dlc;
+    bool ready,transition;
+} Fixture;
+static MarvelCookedBytes key(const char*s){return (MarvelCookedBytes){(const uint8_t*)s,strlen(s)};}
+static bool globals(void*u,const MarvelSourceBootFrontendFields*f){Fixture*x=u;return f==&x->fields&&f->ready;}
+static bool occurrence(void*u,const MarvelBootContextRequest*q){
+    Fixture*x=u;
+    if(q->initial)return q->target==MARVEL_BOOT_LOGO&&q->source_context==0&&q->duration==0;
+    return x->transition&&q->source_context==x->registered&&q->from==MARVEL_BOOT_LOGO&&q->target==MARVEL_BOOT_VIDEO&&q->duration==.5f;
+}
+static bool music(void*u,float d){Fixture*x=u;assert(d==0||d==.5f);x->music++;return true;}
+static bool start(void*u,const MarvelBootContextRequest*q,uint64_t*w){
+    Fixture*x=u;assert(!x->ready&&w);x->worker=100+x->starts;x->target=q->target;x->ticket=q->ticket;
+    *w=x->worker;x->starts++;return true;
+}
+static bool observe(void*u,uint64_t w,MarvelBootContextLoadObservation*out){
+    Fixture*x=u;assert(w==x->worker);*out=(MarvelBootContextLoadObservation){.worker=w,.alive=!x->ready,
+        .stopped=x->ready,.source_tick_cutscene_finished=x->ready,.actual_context=x->ready?x->registered:0};return true;
+}
+static bool registered(void*u,MarvelSourceBootKind k,uint64_t id,uint64_t t){Fixture*x=u;return x->registered==id&&x->target==k&&x->ticket==t;}
+static bool fin(void*u,uint64_t id){Fixture*x=u;assert(id==x->registered);x->fadeins++;return true;}
+static bool vis(void*u,bool b){Fixture*x=u;assert(!b);x->hides++;return true;}
+static bool msg(void*u){Fixture*x=u;x->messages++;return true;}
+static bool frame(void*u,uint64_t v,float dt){(void)u;return v&&dt>=0;}
+static bool debug(void*u,float dt){Fixture*x=u;(void)dt;x->debug++;return true;}
+static bool overlays(void*u,float dt){Fixture*x=u;(void)dt;x->overlays++;return true;}
+static bool popup(void*u,float dt,MarvelBootContextTickGates*g){(void)u;(void)dt;*g=(MarvelBootContextTickGates){.game_active=true};return true;}
+static bool tick(void*u,MarvelSourceBootKind k,uint64_t id,uint64_t v,float dt){
+    Fixture*x=u;(void)v;(void)dt;assert(id==x->registered&&k==x->target&&x->m.loading_state!=0);x->ticks++;
+    if(x->transition&&k==MARVEL_BOOT_LOGO&&!x->m.request_pending){
+        uint8_t black[4]={0,0,0,255};assert(marvel_boot_context_manager_switch_video(&x->m,id,x->fields.opening_video,x->fields.main_menu,.5f,black,false,true));
+    }
+    return true;
+}
+static bool pause_(void*u){(void)u;assert(0);return false;}
+static bool dlc(void*u,float dt){Fixture*x=u;(void)dt;x->dlc++;return true;}
+int main(void){
+    Fixture x={0};
+    x.fields=(MarvelSourceBootFrontendFields){.entry=key("original fixture Logo"),.logo=key("original fixture Logo"),
+        .main_menu=key("original fixture Main"),.opening_video=key("fixture actual video"),.ready=true};
+    MarvelBootContextManagerOps o={.ctx=&x,.owns_global_boot=globals,.owns_switch_occurrence=occurrence,.fade_original_music=music,
+        .begin_actual_load=start,.observe_actual_load=observe,.owns_actual_registered=registered,.source_virtual_context_fade_in=fin,
+        .source_loading_animation_visible=vis,.source_send_message14=msg,.owns_frame_visit=frame,.tick_debug_prefix=debug,
+        .tick_loading_overlays=overlays,.tick_popup_and_read_gates=popup,.tick_registered_context=tick,.source_pause_current_context=pause_,.tick_dlc_tail=dlc};
+    contextFadeReset();
+    assert(marvel_boot_context_manager_prepare(&x.m,&o,&x.fields,&x.serial));
+    assert(x.music==1&&x.m.loading_state==0&&x.m.request_pending&&!x.m.current);
+    assert(marvel_boot_context_manager_tick(&x.m,1,.1f)&&x.starts==1&&x.ticks==0);
+    assert(marvel_boot_context_manager_tick(&x.m,2,1000.f)&&x.ticks==0&&x.messages==0);
+    x.registered=1;x.ready=true;
+    assert(marvel_boot_context_manager_owns_entry(&x.m,MARVEL_BOOT_LOGO,1,x.ticket));
+    assert(marvel_boot_context_manager_tick(&x.m,3,0.f)&&x.messages==1&&x.fadeins==1&&x.hides==1&&x.ticks==0&&x.m.loading_state==4);
+    assert(marvel_boot_context_manager_tick(&x.m,4,.5f)&&x.m.loading_state==4&&x.ticks==0); /* justDoneLoading */
+    assert(marvel_boot_context_manager_tick(&x.m,5,.3f)&&x.m.loading_state==4&&x.ticks==1); /* actual nonzero gate, even while fade reaches clear */
+    assert(marvel_boot_context_manager_tick(&x.m,6,.1f)&&x.m.loading_state==5&&x.ticks==1); /* clear edge returns */
+    assert(marvel_boot_context_manager_tick(&x.m,7,.1f)&&x.ticks==2);
+    x.transition=true;x.ready=false;
+    assert(marvel_boot_context_manager_tick(&x.m,8,.1f)&&x.m.request_pending&&x.starts==1&&x.music==2&&x.ticks==3);
+    const uint64_t requested=x.m.next.ticket;
+    assert(requested&&x.m.loading_state==0&&x.m.next.target==MARVEL_BOOT_VIDEO);
+    /* Exact source state 0 skips old current subtype before and on the
+       cover edge, while the native FadeFX still advances. Next normal
+       manager visit dispatches the unchanged pending source ticket. */
+    assert(marvel_boot_context_manager_tick(&x.m,9,.25f)&&x.starts==1&&x.ticks==3&&gContextFade.state==FADER_FADING_OUT);
+    assert(marvel_boot_context_manager_tick(&x.m,10,.25f)&&x.starts==1&&x.ticks==3&&gContextFade.state==FADER_FADED_OUT&&gContextFade.changed&&x.m.next.ticket==requested);
+    assert(marvel_boot_context_manager_tick(&x.m,11,0.f)&&x.starts==2&&x.m.worker&&x.ticks==3&&x.ticket==requested&&x.music==2);
+    x.registered=2;x.ready=true;
+    assert(marvel_boot_context_manager_tick(&x.m,12,0.f)&&x.messages==2&&x.m.current==2&&x.m.current_kind==MARVEL_BOOT_VIDEO);
+    assert(!marvel_boot_context_manager_owns_entry(&x.m,MARVEL_BOOT_LOGO,1,1));
+    assert(!marvel_boot_context_manager_switch_main(&x.m,2,x.fields.main_menu,0,(const uint8_t[]){0,0,0,255},false,true));
+    puts("PASS source ContextManager fixture exact load/clear/tick boundaries (not native boot)");
+}
+
+
+===== SOURCE xbox/render/render.c BYTE 0 =====
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "texel.h"
+#include "sample.h"
+#include "rows.h"
+#include "data.h"
+#include "pal.h"
+#include <math.h>
+#include <string.h>
+#include <stdarg.h>
+
+/* Render at the 3DS game's logical resolution, not at dashboard/output
+   resolution. Texture source remains compact and swizzled so a level does not
+   inflate three sheets' worth of memory just to colorize alternate palettes. */
+#define MAX_BATCH 96
+#define MAX_SCREEN_W 400
+#define MAX_SCREEN_H 240
+#define Z_SHIFT 16777215.0f
+typedef struct {
+    C3D_Tex *texture;
+    Tex3DS_SubTexture uv;
+    C2D_ImageTint tint;
+    float left,top,w,h,angle,cx,cy,z;
+    uint32_t color;
+    bool flipX,flipY,sourceCustomVideo;
+} Draw;
+typedef struct {
+    bool depth,alpha;
+    int zFunc,zMask,aFunc,aRef;
+    int srcRgb,dstRgb,srcA,dstA;
+    uint32_t blend;
+    C3D_TexEnv env[6];
+    int tint;
+} State;
+static State s;
+static Draw queue[MAX_BATCH];
+static unsigned queued;
+static C3D_RenderTarget *target,*top,*bottom;
+static uint32_t palette[256];
+static const uint8_t *palKey;
+static unsigned palSize;
+static bool palArmed;
+static const C3D_Tex *palTex;
+static TmnxPresent present;
+static void *presentUser;
+static uint32_t *etc;
+static size_t etcCapacity,framebufferBytes;
+static const C3D_Tex *etcKey;
+static const void *etcBytes;
+static uint32_t etcEpoch;
+#ifdef TMNX_RENDER_TEST_COUNTERS
+static unsigned etcDecodeCount;
+unsigned tmnxTestETCDecodes(void){return etcDecodeCount;}
+#endif
+static bool topDirty,active;
+/* Actual offscreen frame completion proof, independent from normal stock
+ * top buffering. No presentation until an actual completed render. */
+static C3D_RenderTarget *frameTarget,*completedTarget;
+static bool frameOpen;
+static C3D_RenderTarget *customProjectionTarget,*customCompletedTarget;
+static float customProjectionScale;
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+static uint64_t sourceSamplerContext;
+static bool sourceForcedSampler,sourceSamplerFault;
+static const C3D_Tex* sourceCustomVideoTexture;
+static bool sourceCustomVideoSubmitted,sourceCustomVideoPainted;
+static bool (*sourceCustomVideoProducer)(void*);
+static void*sourceCustomVideoProducerContext;
+#endif
+static uint8_t topReadback[MAX_SCREEN_W*MAX_SCREEN_H*3];
+static uint16_t bottomReadback[320*240];
+static uint64_t frameStart,rasterTicks;
+static float processMs,rasterMs;
+extern size_t tmnxTextureAllocated(void);
+extern void __wrap_C3D_FrameEnd(uint8_t);
+
+void tmnxRenderSetPresenter(TmnxPresent fn,void *user){present=fn;presentUser=user;}
+size_t tmnxRenderAllocated(void){
+    return framebufferBytes+sizeof(topReadback)+sizeof(bottomReadback)+etcCapacity*sizeof(*etc)
+        +sizeof(queue)+sizeof(palette)+tmnxTextureAllocated();
+}
+static unsigned stateDefault(void) {
+    return (unsigned)(s.srcRgb==GPU_SRC_ALPHA&&s.dstRgb==GPU_ONE_MINUS_SRC_ALPHA&&s.srcA==GPU_SRC_ALPHA&&s.dstA==GPU_ONE_MINUS_SRC_ALPHA);
+}
+static unsigned factor(int which,unsigned alpha){
+    switch(which){
+        case GPU_ONE:return 255;
+        case GPU_SRC_ALPHA:return alpha;
+        case GPU_ONE_MINUS_SRC_ALPHA:return 255-alpha;
+        case GPU_CONSTANT_ALPHA:return s.blend>>24;
+        case GPU_ONE_MINUS_CONSTANT_ALPHA:return 255-(s.blend>>24);
+        default:return 0;
+    }
+}
+static unsigned mix(unsigned src,unsigned dst,unsigned sf,unsigned df) {
+    unsigned v=src*sf+dst*df+128;
+    v=(v+(v>>8))>>8;return v>255?255:v;
+}
+static uint32_t blendNormal(uint32_t src,uint32_t dst){
+    unsigned a=src>>24;
+    if(!a)return dst;
+    if(a==255)return src;
+    uint32_t lo=(src&0x00ff00ffu)*a+(dst&0x00ff00ffu)*(255-a)+0x00800080u;
+    uint32_t hi=((src>>8)&0x00ff00ffu)*a+((dst>>8)&0x00ff00ffu)*(255-a)+0x00800080u;
+    lo+=(lo>>8)&0x00ff00ffu;
+    hi+=(hi>>8)&0x00ff00ffu;
+    return ((lo>>8)&0x00ff00ffu)|(hi&0xff00ff00u);
+}
+static uint32_t blendAdvanced(uint32_t src,uint32_t dst) {
+    unsigned a=src>>24;
+    unsigned sf=factor(s.srcRgb,a),df=factor(s.dstRgb,a),sa=factor(s.srcA,a),da=factor(s.dstA,a);
+    return rgba(mix(ch(src,0),ch(dst,0),sf,df),mix(ch(src,1),ch(dst,1),sf,df),mix(ch(src,2),ch(dst,2),sf,df),mix(a,dst>>24,sa,da));
+}
+static bool testValue(unsigned a,unsigned b,int fn) {
+    if(fn==GPU_GEQUAL)return a>=b;
+    if(fn==GPU_GREATER)return a>b;
+    return true;
+}
+static uint32_t sampleNearest(const C3D_Tex*t,unsigned x,unsigned y,const uint32_t*pal,const uint32_t*decoded) {
+    if(decoded)return decoded[y*t->width+x];
+    return td_color(t->data,t->fmt,tiledY(y,t->width)+tiledX(x),pal);
+}
+static unsigned clampIndex(int i,unsigned lim){return i<0?0:(unsigned)i>=lim?lim-1:(unsigned)i;}
+static uint32_t interpolate(uint32_t a,uint32_t b,unsigned w) {
+    unsigned p=256-w;
+    uint32_t ag=(a&0x00ff00ffu)*p+(b&0x00ff00ffu)*w+0x00800080u;
+    uint32_t rb=((a>>8)&0x00ff00ffu)*p+((b>>8)&0x00ff00ffu)*w+0x00800080u;
+    return ((ag>>8)&0x00ff00ffu)|(rb&0xff00ff00u);
+}
+static uint32_t sampleLinear(const C3D_Tex*t,int x,int y,const uint32_t*pal,const uint32_t*decoded) {
+    x-=32768;y-=32768;
+    int sx=x>>16,sy=y>>16;
+    unsigned fx=(x>>8)&255,fy=(y>>8)&255;
+    unsigned x0=clampIndex(sx,t->width),x1=clampIndex(sx+1,t->width),y0=clampIndex(sy,t->height),y1=clampIndex(sy+1,t->height);
+    uint32_t a=interpolate(sampleNearest(t,x0,y0,pal,decoded),sampleNearest(t,x1,y0,pal,decoded),fx);
+    uint32_t b=interpolate(sampleNearest(t,x0,y1,pal,decoded),sampleNearest(t,x1,y1,pal,decoded),fx);
+    return interpolate(a,b,fy);
+}
+static unsigned fromEnv(int source,int op,int channel,uint32_t prev,uint32_t texture,uint32_t vertex,uint32_t color) {
+    uint32_t val;
+    switch(source){
+        case GPU_TEXTURE0:val=texture;break;
+        case GPU_PRIMARY_COLOR:val=vertex;break;
+        case GPU_CONSTANT:val=color;break;
+        default:val=prev;break;
+    }
+    return ch(val,op==GPU_TEVOP_RGB_SRC_ALPHA?3:channel);
+}
+static unsigned combine(int func,unsigned a,unsigned b){
+    switch(func){
+        case GPU_MODULATE:return mul8(a,b);
+        case GPU_ADD:return a+b>255?255:a+b;
+        case GPU_SUBTRACT:return a>b?a-b:0;
+        default:return a;
+    }
+}
+static uint32_t shade(uint32_t texture,uint32_t color,int weight){
+    unsigned a=mul8(texture>>24,color>>24);
+    uint32_t prev=(texture&0x00ffffffu)|(a<<24);
+    if(weight){
+        unsigned f[3],luma=(77*ch(texture,0)+150*ch(texture,1)+29*ch(texture,2)+128)>>8;
+        for(int i=0;i<3;i++){
+            unsigned raw=ch(texture,i),tint=ch(color,i),out=tint;
+            switch(s.tint){
+            case C2D_TintMult:out=mul8(raw,tint);break;
+            case C2D_TintLuma:out=s.env[2].rgbFunc==GPU_ADD?combine(GPU_ADD,luma,tint):mul8(luma,tint);break;
+            default:break;
+            }
+            f[i]=mix(out,raw,(unsigned)weight,255u-(unsigned)weight);
+        }
+        prev=rgba(f[0],f[1],f[2],a);
+    }
+    for(int i=4;i<=5;i++){
+        const C3D_TexEnv*e=s.env+i;
+        unsigned o[4];
+        if(!(e->rgbFunc|e->alphaFunc))continue;
+        for(int c=0;c<3;c++)
+            o[c]=combine(e->rgbFunc,fromEnv(e->rgb[0],e->rgbOp[0],c,prev,texture,color,e->color),fromEnv(e->rgb[1],e->rgbOp[1],c,prev,texture,color,e->color));
+        o[3]=combine(e->alphaFunc,fromEnv(e->alpha[0],e->alphaOp[0],3,prev,texture,color,e->color),fromEnv(e->alpha[1],e->alphaOp[1],3,prev,texture,color,e->color));
+        prev=rgba(o[0],o[1],o[2],o[3]);
+    }
+    return prev;
+}
+static uint32_t depthValue(float z) {
+    return z<=0?0u:z>=1?0xffffffu:(unsigned)(z*Z_SHIFT+0.5f);
+}
+static uint32_t lerpTint(const C2D_ImageTint*t,float x,float y,unsigned *weight){
+    unsigned a[4];float b[4];
+    /* citro2d's two quad triangles share the TR/BL diagonal. */
+    if(x+y<=1){b[0]=1-x-y;b[1]=x;b[2]=y;b[3]=0;}
+    else {b[0]=0;b[1]=1-y;b[2]=1-x;b[3]=x+y-1;}
+    for(int k=0;k<4;k++){
+        float v=0;
+        for(int i=0;i<4;i++)v+=b[i]*ch(t->corners[i].color,k);
+        a[k]=sat((int)(v+0.5f));
+    }
+    float w=0;for(int i=0;i<4;i++)w+=b[i]*t->corners[i].blend;
+    *weight=sat((int)(255*w+0.5f));return rgba(a[0],a[1],a[2],a[3]);
+}
+static bool allSolid(const C2D_ImageTint*t){
+    return t->corners[0].color==t->corners[1].color&&t->corners[0].color==t->corners[2].color&&
+        t->corners[0].color==t->corners[3].color&&t->corners[0].blend==t->corners[1].blend&&
+        t->corners[0].blend==t->corners[2].blend&&t->corners[0].blend==t->corners[3].blend;
+}
+static int clipFrom(float p,int end) {
+    if(!(p>0.5f)) return 0;
+    if(p>(float)end+0.5f)return end;
+    return (int)ceilf(p-0.5f);
+}
+static int fixed(float x) {
+    if(x>8192.f)x=8192.f;else if(x<-8192.f)x=-8192.f;
+    return (int)(x*65536.f);
+}
+static void bounds(const Draw*d,float c,float q,float *x0,float*y0,float*x1,float*y1) {
+    if(d->angle==0){
+        *x0=d->left;*x1=d->left+d->w;*y0=d->top;*y1=d->top+d->h;return;
+    }
+    *x0=*y0=1e8f;*x1=*y1=-1e8f;
+    for(int i=0;i<4;i++){
+        float x=(i&1?d->w:0)-d->cx,y=(i&2?d->h:0)-d->cy;
+        float dx=d->left+d->cx+x*c-y*q,dy=d->top+d->cy+x*q+y*c;
+        *x0=fminf(*x0,dx);*x1=fmaxf(*x1,dx);*y0=fminf(*y0,dy);*y1=fmaxf(*y1,dy);
+    }
+}
+/* Region packed at its own pitch, retaining the same texture-generation key. */
+static unsigned etcX,etcY,etcW,etcH;
+/* The decoded scratch has one owner. Delete is reached after the original
+   drawing/decode fence, never to an active in-flight bitmap. */
+void tmnxRenderForgetETC(const C3D_Tex*t){
+    if(t&&t==etcKey){
+        free(etc); etc=NULL; etcCapacity=0; etcKey=NULL; etcBytes=NULL;
+        etcX=etcY=etcW=etcH=0;
+    }
+}
+extern bool tmnxDecodeETCRegion(const C3D_Tex*,unsigned,unsigned,unsigned,unsigned,uint32_t*);
+static bool setupETCWindow(const C3D_Tex*t,unsigned x,unsigned y,unsigned w,unsigned h){
+    uint32_t epoch=tmnxTextureEpoch();
+    if(etcKey==t&&etcBytes==t->data&&etcEpoch==epoch&&etcW&&etcH&&
+       x>=etcX&&y>=etcY&&x+w<=etcX+etcW&&y+h<=etcY+etcH)
+        return true;
+    unsigned need=w*h;
+    if(need>etcCapacity){
+        uint32_t *p=realloc(etc,need*sizeof(*p));
+        if(!p)return false;
+        etc=p;etcCapacity=need;
+    }
+    if(!tmnxDecodeETCRegion(t,x,y,w,h,etc))return false;
+    etcX=x;etcY=y;etcW=w;etcH=h;etcKey=t;etcBytes=t->data;etcEpoch=epoch;
+#ifdef TMNX_RENDER_TEST_COUNTERS
+    etcDecodeCount++;
+#endif
+    return true;
+}
+static bool setupETC(const C3D_Tex*t) {
+    uint32_t epoch=tmnxTextureEpoch();
+    if(etcKey==t && etcBytes==t->data && etcEpoch==epoch && !etcX && !etcY && etcW==t->width && etcH==t->height)return true;
+    unsigned n=t->width*t->height;
+    if(n>etcCapacity){
+        uint32_t *p=realloc(etc,n*sizeof(*p));
+        if(!p)return false;
+        etc=p;etcCapacity=n;
+    }
+    tmnxDecodeETC(t,etc);etcKey=t;etcBytes=t->data;etcEpoch=epoch;
+    etcX=etcY=0;etcW=t->width;etcH=t->height;
+#ifdef TMNX_RENDER_TEST_COUNTERS
+    etcDecodeCount++;
+#endif
+    return true;
+}
+/* Same source main thread, before actual native video raster work and
+ * at bounded row intervals; no device/audio lock held by renderer. */
+static bool serviceCustomVideoProducer(void){
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+    return sourceCustomVideoProducer&&sourceCustomVideoProducerContext&&
+       sourceCustomVideoProducer(sourceCustomVideoProducerContext);
+#else
+    return false;
+#endif
+}
+#include "scanline.inl"
+#include "target-depth.inl"
+static void paint(const Draw*d) {
+    if(!target || d->w<=0 || d->h<=0)return;
+    const C3D_Tex*t=d->texture;td_use(t);
+    if(t&&!t->data)return;
+    bool rotated=d->angle!=0;
+    float c=rotated?cosf(d->angle):1,q=rotated?sinf(d->angle):0;
+    float x0,y0,x1,y1;
+    bounds(d,c,q,&x0,&y0,&x1,&y1);
+    const int stride=target->logicalW,hgt=target->logicalH;
+    const int xl=clipFrom(x0,stride),xr=clipFrom(x1,stride),yt=clipFrom(y0,hgt),yb=clipFrom(y1,hgt);
+    if(xl>=xr||yt>=yb)return;
+    if(target==top)topDirty=true;
+    const uint32_t *decoded=NULL,*pal=NULL;
+    if(t){
+        if(palKey&&(t->fmt==GPU_L4||t->fmt==GPU_L8))pal=palette;
+    }
+    bool normal=stateDefault(),all=allSolid(&d->tint);
+    bool doTest=s.depth&&target->depth&&s.zFunc!=GPU_ALWAYS,writeZ=target->depth&&(s.zMask&GPU_WRITE_DEPTH);
+    bool writeC=(s.zMask&GPU_WRITE_COLOR)!=0;
+    uint32_t vDepth=depthValue(d->z);
+#ifdef TMNX_BOUND_REPORT
+    const bool originalTest=doTest;
+#endif
+    doTest=boundCheck(target,vDepth,writeZ,doTest);
+#ifdef TMNX_BOUND_REPORT
+    if(originalTest&&!doTest)boundObserve(t?(unsigned)t->fmt:14u,(unsigned)((xr-xl)*(yb-yt)));
+#endif
+    const unsigned va=d->tint.corners[0].color>>24;
+    const unsigned weight=sat((int)(255*d->tint.corners[0].blend+0.5f));
+    bool custom=(s.env[4].rgbFunc|s.env[4].alphaFunc|s.env[5].rgbFunc|s.env[5].alphaFunc)!=0;
+    bool basic=normal&&!custom&&(!t||(all&&va==255&&!weight));
+    uint32_t *color=target->frameBuf.colorBuf,*z=(uint32_t*)target->depth;
+    float ax=0,bx=0,ay=0,by=0,originX=0,originY=0;
+    if(t){
+        /* Citro3D stores v=1 at the upper row. A rotated atlas entry is
+           indicated by top<bottom, not by a screen-space mirroring scale. */
+        if(d->uv.top>=d->uv.bottom){
+            ax=(d->uv.right-d->uv.left)*t->width;
+            by=(d->uv.top-d->uv.bottom)*t->height;
+            originX=d->uv.left*t->width; originY=(1-d->uv.top)*t->height;
+        }else {
+            bx=(d->uv.bottom-d->uv.top)*t->width;
+            ay=(d->uv.left-d->uv.right)*t->height;
+            originX=d->uv.top*t->width; originY=(1-d->uv.left)*t->height;
+        }
+    }
+    if(d->flipX){originX+=ax;originY+=ay;ax=-ax;ay=-ay;}
+    if(d->flipY){originX+=bx;originY+=by;bx=-bx;by=-by;}
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+    /* Source VideoContext.RegainFocus sets AnisotropicClamp. Our native
+     * texture backend has a single source mip level; at exact unit
+     * texel-center placement all filtering samples the same source texel.
+     * Refuse other reached texture placements instead of claiming an
+     * unimplemented anisotropic minification or transformed sample. */
+    if(d->sourceCustomVideo){
+        /* Only the actual synchronous source Video full-image operation.
+         * Uniform native magnification of the already source-qualified
+         * 480x270 ETC1 level, not original 1920x1080 anisotropic parity.
+         * Other source forced draws keep the strict unit rule below. */
+        if(!sourceForcedSampler||!t||t!=sourceCustomVideoTexture||t->fmt!=GPU_ETC1||
+           !frameOpen||target!=customProjectionTarget||customProjectionScale<1.f||
+           rotated||d->flipX||d->flipY||originX!=0.f||originY!=0.f||bx!=0.f||ay!=0.f||
+           ax!=480.f||by!=270.f||d->left!=0.f||d->top!=0.f||
+           d->w!=(float)target->logicalW||d->h!=(float)target->logicalH||
+           !(normal&&all&&!custom&&!weight&&va==255&&!doTest&&writeC)){
+            sourceSamplerFault=true;return;
+        }
+    }else if(t&&sourceForcedSampler){
+       float u=originX+d->left,v=originY+d->top;
+       if(rotated||bx!=0.f||ay!=0.f||fabsf(ax)!=d->w||fabsf(by)!=d->h||
+          u!=floorf(u)||v!=floorf(v)){sourceSamplerFault=true;return;}
+    }
+#endif
+    /* Rect/fade hot path avoids transforming or sampling each pixel. */
+    if(!t&&all&&!rotated){
+        unsigned a=d->color>>24;
+        if(s.alpha&&!testValue(a,(unsigned)s.aRef,s.aFunc))return;
+        if(normal&&solidPaint(color,z,stride,xl,xr,yt,yb,vDepth,d->color,doTest,writeZ,writeC))return;
+        if(!doTest&&normal&&writeC&&a==255){
+            for(int y=yt;y<yb;y++){
+                uint32_t *line=color+y*stride;
+                for(int x=xl;x<xr;x++)line[x]=d->color;
+            }
+            if(writeZ)for(int y=yt;y<yb;y++){
+                uint32_t *line=z+y*stride;
+                for(int x=xl;x<xr;x++)line[x]=vDepth;
+            }
+            return;
+        }
+        for(int y=yt;y<yb;y++){
+            unsigned off=(unsigned)(y*stride+xl);
+            for(int x=xl;x<xr;x++,off++){
+                if(doTest&&!testValue(vDepth,z[off],s.zFunc))continue;
+                if(writeZ)z[off]=vDepth;
+                if(writeC)color[off]=normal?blendNormal(d->color,color[off]):blendAdvanced(d->color,color[off]);
+            }
+        }
+        return;
+    }
+    /* The intro video is ETC1 and sets linear filtering, but its normal
+       placement samples texel centers at a 1:1 scale. Exact rows can be
+       copied directly after decoding; overlays still blend over them. */
+    if(t&&t->fmt==GPU_ETC1&&normal&&!custom&&all&&!weight&&va==255&&
+        !rotated&&ax==d->w&&by==d->h&&bx==0&&ay==0&&!doTest&&writeC){
+        float fx=originX+(float)xl-d->left,fy=originY+(float)yt-d->top;
+        if(fx==floorf(fx)&&fy==floorf(fy)&&fx>=0&&fy>=0&&fx+xr-xl<=t->width&&fy+yb-yt<=t->height){
+            unsigned ox=(unsigned)fx&~7u,oy=(unsigned)fy&~7u;
+            unsigned endx=((unsigned)fx+(unsigned)(xr-xl)+7u)&~7u;
+            unsigned endy=((unsigned)fy+(unsigned)(yb-yt)+7u)&~7u;
+            if(setupETCWindow(t,ox,oy,endx-ox,endy-oy)){
+                const uint32_t *row=etc+((unsigned)fy-etcY)*etcW+(unsigned)fx-etcX;
+                for(int y=yt;y<yb;y++,row+=etcW){
+                    memcpy(color+y*stride+xl,row,(unsigned)(xr-xl)*sizeof(*row));
+                    if(writeZ)for(int x=xl;x<xr;x++)z[y*stride+x]=vDepth;
+                }
+                return;
+            }
+            // Unsupported or allocation failure leaves original complete fallback.
+
+        }
+    }
+    if(t&&(t->fmt==GPU_ETC1||t->fmt==GPU_ETC1A4)){
+        if(!setupETC(t))return;
+        decoded=etc;
+    }
+    bool linear=t&&t->filter==GPU_LINEAR;
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+    if(d->sourceCustomVideo){
+        if(!decoded||pal||!serviceCustomVideoProducer()||!alignedPaint(d,t,decoded,NULL,color,z,stride,xl,xr,yt,yb,
+            originX,originY,ax,bx,ay,by,true,normal,custom,weight,vDepth,doTest,writeZ,writeC)){
+            sourceSamplerFault=true;return;
+        }
+        sourceCustomVideoPainted=true;return;
+    }
+    if(t&&sourceForcedSampler)linear=true;
+#endif
+    if(linear&&!rotated&&bx==0&&ay==0&&fabsf(ax)==d->w&&fabsf(by)==d->h) {
+        float u=originX+d->left,v=originY+d->top;
+        if(u==floorf(u)&&v==floorf(v))linear=false;
+    }
+    /* Axis-aligned sprite hot path: fixed point x advance, a Morton row
+       calculated once per scanline, no float work in the pixel loop. */
+    if(t&&normal&&!custom&&all&&!weight&&!rotated&&!linear&&bx==0&&ay==0){
+        if(nearestPaint(d,t,decoded,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,by,0.0f,0.0f,va,vDepth,doTest,writeZ,writeC))return;
+        int step=fixed(ax/d->w),start=fixed(originX+((float)xl+0.5f-d->left)*ax/d->w);
+        for(int y=yt;y<yb;y++){
+            unsigned sy=clampIndex((int)floorf(originY+((float)y+0.5f-d->top)*by/d->h),t->height);
+            unsigned row=tiledY(sy,t->width);
+            int tx=start,off=y*stride+xl;
+            for(int x=xl;x<xr;x++,off++,tx+=step){
+                if(doTest&&!testValue(vDepth,z[off],s.zFunc))continue;
+                unsigned sx=clampIndex(tx>>16,t->width);
+                uint32_t src=decoded?decoded[sy*t->width+sx]:td_color(t->data,t->fmt,row+tiledX(sx),pal);
+                unsigned a=src>>24;
+                if(va!=255){a=mul8(a,va);src=(src&0xffffffu)|(a<<24);}
+                if(s.alpha&&!testValue(a,(unsigned)s.aRef,s.aFunc))continue;
+                if(writeZ)z[off]=vDepth;
+                if(writeC&&a)color[off]=a==255?src:blendNormal(src,color[off]);
+            }
+        }
+        return;
+    }
+    if(t&&!rotated&&all&&!linear&&normal&&!custom&&!weight&&(bx!=0||ay!=0)&&nearestPaint(d,t,decoded,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,by,bx,ay,va,vDepth,doTest,writeZ,writeC))return;
+    if(t&&!rotated&&all&&!linear&&custom&&thresholdPaint(d,t,color,z,stride,xl,xr,yt,yb,originX,originY,ax,bx,ay,by,vDepth,doTest,writeZ,writeC))return;
+#ifdef TMNX_SHADER_TABLE
+    if(t&&!rotated&&all&&!linear&&t->fmt==GPU_L8&&pal&&(custom||weight||!normal)&&
+       indexedShaderPaint(d,t,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,bx,ay,by,weight,vDepth,doTest,writeZ,writeC))return;
+#endif
+    if(t&&!rotated&&all&&alignedPaint(d,t,decoded,pal,color,z,stride,xl,xr,yt,yb,originX,originY,ax,bx,ay,by,linear,normal,custom,weight,vDepth,doTest,writeZ,writeC))return;
+    for(int y=yt;y<yb;y++)for(int x=xl;x<xr;x++){
+        unsigned off=(unsigned)(y*stride+x);
+        if(doTest&&!testValue(vDepth,z[off],s.zFunc))continue;
+        float dx=x+0.5f-(d->left+d->cx),dy=y+0.5f-(d->top+d->cy);
+        float u=(c*dx+q*dy+d->cx)/d->w,v=(-q*dx+c*dy+d->cy)/d->h;
+        if(rotated&&(u<0||u>=1||v<0||v>=1))continue;
+        uint32_t src=d->color;
+        if(t){
+            int tx=fixed(originX+ax*u+bx*v),ty=fixed(originY+ay*u+by*v);
+            src=linear?sampleLinear(t,tx,ty,pal,decoded):
+                sampleNearest(t,clampIndex(tx>>16,t->width),clampIndex(ty>>16,t->height),pal,decoded);
+            if(!basic){
+                unsigned w=weight;
+                uint32_t tint=all?d->tint.corners[0].color:lerpTint(&d->tint,u,v,&w);
+                src=shade(src,tint,(int)w);
+            }
+        }else if(!all) {
+            unsigned ignored;
+            src=lerpTint(&d->tint,u,v,&ignored);
+        }
+        if(s.alpha&&!testValue(src>>24,(unsigned)s.aRef,s.aFunc))continue;
+        if(writeZ)z[off]=vDepth;
+        if(writeC)color[off]=normal?blendNormal(src,color[off]):blendAdvanced(src,color[off]);
+    }
+}
+
+extern void tmnxAudioServiceDuringDraw(void);
+void C2D_Flush(void) {
+    if(!queued)return;
+    /* Upstream may have an asynchronous sheet decode. A CPU draw needs the
+       completed bytes immediately, not only before the PICA frame submits. */
+    dataDecodeFinish();
+    uint64_t begin=svcGetSystemTick();
+    for(unsigned i=0;i<queued;i++){
+        paint(&queue[i]);
+        tmnxAudioServiceDuringDraw();
+    }
+    queued=0;rasterTicks+=svcGetSystemTick()-begin;
+}
+static void submit(Draw *d){
+    if(frameOpen&&target==customProjectionTarget&&customProjectionScale>0.f){
+        d->left*=customProjectionScale;d->top*=customProjectionScale;
+        d->w*=customProjectionScale;d->h*=customProjectionScale;
+        d->cx*=customProjectionScale;d->cy*=customProjectionScale;
+    }
+    if(queued&&(queued==MAX_BATCH||queue[queued-1].texture!=d->texture))C2D_Flush();
+    queue[queued++]=*d;
+}
+static void copyPalette(const uint8_t*src,unsigned n) {
+    palette[0]=0; /* source index 0 is always clear */
+    for(unsigned i=1;i<256;i++)palette[i]=i<n?rgba(src[4*i],src[4*i+1],src[4*i+2],src[4*i+3]):0;
+}
+bool palInit(void) {return true;}
+const char *palSummary(void) {return "Xbox CPU indexed RGBA lookup; exact 8-bit palette and alpha";}
+void palEnd(void){
+    if(palKey){C2D_Flush();palKey=NULL;palSize=0;}
+    palArmed=false;palTex=NULL;
+}
+void palBegin(const uint8_t*pal,int colors,const C3D_Tex*tex) {
+    if(!pal||!tex){palEnd();return;}
+    unsigned n=tex->fmt==GPU_L4?16:(colors>0&&colors<256?(unsigned)colors:256);
+    if(palKey!=pal||palSize<n||(!palArmed&&queued&&queue[queued-1].texture!=tex)){
+        C2D_Flush();copyPalette(pal,n);palKey=pal;palSize=n;
+    }
+    palArmed=true;palTex=tex;
+}
+void palDone(void){palArmed=false;palTex=NULL;}
+void palForget(const uint8_t*pal){if(palKey==pal)palEnd();}
+
+bool C2D_DrawImageAt(C2D_Image im,float x,float y,float z,const C2D_ImageTint*t,float sx,float sy);
+static bool image(C2D_Image im,float left,float topY,float z,float a,const C2D_ImageTint*tint,float sx,float sy) {
+    if(!active||!target||!im.tex||!im.subtex||!sx||!sy||!isfinite(sx)||!isfinite(sy))return false;
+    if(!palArmed||palTex!=im.tex)palEnd();
+    const float w=im.subtex->width*fabsf(sx),h=im.subtex->height*fabsf(sy);
+    Draw d={.texture=im.tex,.uv=*im.subtex,.left=left,.top=topY,.w=w,.h=h,.angle=a,.z=z};
+    if(a){d.cx=sx*im.subtex->width*0.5f;d.cy=sy*im.subtex->height*0.5f;d.left-=d.cx;d.top-=d.cy;}
+    d.flipX=sx<0;d.flipY=sy<0;
+    if(tint)d.tint=*tint;else C2D_PlainImageTint(&d.tint,0xff000000u,0.f);
+    submit(&d);return true;
+}
+bool C2D_DrawImageAt(C2D_Image im,float x,float y,float z,const C2D_ImageTint *t,float sx,float sy){return image(im,x,y,z,0,t,sx,sy);}
+bool C2D_DrawImageAtRotated(C2D_Image im,float x,float y,float z,float a,const C2D_ImageTint *t,float sx,float sy){
+    if(!im.subtex)return false;
+    if(a==0)return image(im,x-im.subtex->width*sx*.5f,y-im.subtex->height*sy*.5f,z,0,t,sx,sy);
+    return image(im,x,y,z,a,t,sx,sy);
+}
+#ifdef TMNX_MARVEL_ORIGINAL_FORCED_SAMPLER
+bool tmnxRenderOriginalCustomProjectionLive(void){
+    return frameOpen&&customProjectionTarget&&target==customProjectionTarget&&frameTarget==target&&customProjectionScale>0.f;
+}
+bool tmnxRenderOriginalCustomVideoDraw(uint6
