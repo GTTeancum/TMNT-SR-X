@@ -1,0 +1,640 @@
+--- a/experiments/marvel/marvel_enemy_ctor_settings.h
++++ b/experiments/marvel/marvel_enemy_ctor_settings.h
+@@ -7,7 +7,7 @@
+  * construction, not a late guessed settings object. */
+ typedef struct MarvelEnemyCtorSettings {
+  uint8_t armor[4],reinforced[4],reinforced_break[4],burn_start[4],burn_end[4];
+- float armor_out,reinforced_out,reinforced_break_out,burn_start_time,burn_blend,burn_hold,burn_end_time;
++ float armor_out,reinforced_out,reinforced_break_out,burn_start_time,burn_blend,burn_hold,burn_end_time,faster_enemies_factor;
+  bool prepared;
+ } MarvelEnemyCtorSettings;
+ typedef enum MarvelEnemyCtorSettingVisit {
+@@ -15,7 +15,7 @@
+  MECS_REINFORCED_COLOR,MECS_REINFORCED_DURATION,
+  MECS_BREAK_COLOR,MECS_BREAK_DURATION,
+  MECS_BURN_START1,MECS_BURN_START2,MECS_BURN_END1,MECS_BURN_END2,
+- MECS_BURN_START_TIME,MECS_BURN_BLEND,MECS_BURN_HOLD,MECS_BURN_END_TIME
++ MECS_BURN_START_TIME,MECS_BURN_BLEND,MECS_BURN_HOLD,MECS_BURN_END_TIME,MECS_FASTER_ENEMIES
+ } MarvelEnemyCtorSettingVisit;
+ typedef struct MarvelEnemyCtorSettingValue {
+  bool color;uint8_t rgba[4];float seconds;
+--- a/experiments/marvel/marvel_enemy_ctor_settings.c
++++ b/experiments/marvel/marvel_enemy_ctor_settings.c
+@@ -12,7 +12,8 @@
+  C(reinforced_break,ReinforcedBreakFlashColor),F(reinforced_break_out,ReinforcedBreakFlashFadeOutDuration),
+  C(burn_start,BurningFlashStartColor),C(burn_end,BurningFlashEndColor),
+  F(burn_start_time,BurningFlashStartDuration),F(burn_blend,BurningFlashBlendDuration),
+- F(burn_hold,BurningFlashHoldDuration),F(burn_end_time,BurningFlashEndDuration)
++ F(burn_hold,BurningFlashHoldDuration),F(burn_end_time,BurningFlashEndDuration),
++ F(faster_enemies_factor,FasterEnemiesDefaultMoveSpeedFactor)
+ };
+ #undef C
+ #undef F
+@@ -32,7 +33,7 @@
+ bool marvel_enemy_ctor_settings_read(MarvelCookedBytes src,MarvelEnemyCtorSettings*out){
+  if(!out||out->prepared||!src.data||!src.size)return false;
+  Read r={0};MarvelCookedGameSettingsOps o={.ctx=&r,.field=project};
+- if(marvel_cooked_game_settings_read(src,&o,NULL,NULL)!=MARVEL_GAME_SETTINGS_OK||r.seen!=0xfffu)return false;
++ if(marvel_cooked_game_settings_read(src,&o,NULL,NULL)!=MARVEL_GAME_SETTINGS_OK||r.seen!=0x1fffu)return false;
+  r.s.prepared=true;*out=r.s;return true;
+ }
+ bool marvel_enemy_ctor_settings_value(const MarvelEnemyCtorSettings*s,MarvelEnemyCtorSettingVisit visit,MarvelEnemyCtorSettingValue*out){
+@@ -48,6 +49,7 @@
+   case MECS_BURN_BLEND:seconds=s->burn_blend;break;
+   case MECS_BURN_HOLD:seconds=s->burn_hold;break;
+   case MECS_BURN_END_TIME:seconds=s->burn_end_time;break;
++  case MECS_FASTER_ENEMIES:seconds=s->faster_enemies_factor;break;
+   default:return false;
+  }
+  if(!c&&!isfinite(seconds))return false;
+--- a/experiments/marvel/marvel_native_attack_owner.h
++++ b/experiments/marvel/marvel_native_attack_owner.h
+@@ -112,6 +112,16 @@
+ bool marvel_native_attack_owner_read_named_reached(const MarvelNativeAttackOwner *,
+     MarvelCookedBytes,const MarvelOriginalAttackGetterOps *,size_t *,const AttackStats **);
+ 
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++/* Original #903 GetAttack(name) Find with the actual reached source
++ * predicate/delegate owner. Exact source row order, each predicate
++ * invoked once; successful first match executes actual row Init once.
++ * Never substitutes a class or skips Init for a diagnostic constructor. */
++typedef bool (*MarvelOriginalAttackNamePredicate)(void*,const MarvelCookedAttackOccurrence*,bool*);
++bool marvel_native_attack_owner_read_named_predicate_reached(const MarvelNativeAttackOwner*,MarvelCookedBytes,
++    const MarvelOriginalAttackGetterOps*,MarvelOriginalAttackNamePredicate,void*,size_t*,const AttackStats**);
++#endif
++
+ /* Getter-specific behaviors, exact source ID/name lookup before cast.
+  * On successful found real native pointer, original Init ran again.
+  * Actual empty/missing return true NULL; unsupported cast/failure false.
+--- a/experiments/marvel/marvel_native_attack_owner.c
++++ b/experiments/marvel/marvel_native_attack_owner.c
+@@ -390,3 +390,23 @@
+     !ops->owns_reached_name(ops->ctx,o,n))return false;
+  *ord=i;*row=p;return true;
+ }
++
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++bool marvel_native_attack_owner_read_named_predicate_reached(const MarvelNativeAttackOwner*o,MarvelCookedBytes n,
++ const MarvelOriginalAttackGetterOps*ops,MarvelOriginalAttackNamePredicate predicate,void*ctx,size_t*ord,const AttackStats**row){
++ if(!ord||!row||!predicate||!marvel_native_attack_owner_published_live(o)||!ops||!ops->owns_reached_name||
++   !ops->owns_reached_name(ops->ctx,o,n))return false;
++ for(size_t i=0;i<o->catalog.count;++i){
++  const MarvelCookedAttackOccurrence*a=o->rows+i;bool match=false;
++  if(!predicate(ctx,a,&match)||match!=bytes_eq(a->row.name,n))return false;
++  if(match){
++   size_t emission;const AttackStats*p=NULL;
++   if(!get_occurrence(o,a,&emission,&p)||!marvel_native_attack_owner_published_live(o)||
++     !ops->owns_reached_name(ops->ctx,o,n))return false;
++   *ord=emission;*row=p;return true;
++  }
++ }
++ if(!marvel_native_attack_owner_published_live(o)||!ops->owns_reached_name(ops->ctx,o,n))return false;
++ *ord=SIZE_MAX;*row=NULL;return true;
++}
++#endif
+--- a/experiments/marvel/marvel_prologue_diagnostic_enemy_ctor.h
++++ b/experiments/marvel/marvel_prologue_diagnostic_enemy_ctor.h
+@@ -3,13 +3,15 @@
+ #include "marvel_product_settings_ctor.h"
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ #include "tintedflash.h"
++#include "marvel_native_attack_owner.h"
+ typedef struct MarvelDiagnosticRusher MarvelDiagnosticRusher;
+ typedef struct MarvelDiagnosticEnemyCtor MarvelDiagnosticEnemyCtor;
+ typedef enum MarvelDiagnosticEnemyCtorPhase {
+  MDEC_PREFIX=1,MDEC_FIRST_SETTINGS,MDEC_ARMOR_ARRAY,MDEC_ARMOR_OBJECT,
+  MDEC_REINFORCED_SETTINGS,MDEC_REINFORCED_ARRAY,MDEC_REINFORCED_OBJECT,
+  MDEC_BREAK_SETTINGS,MDEC_BREAK_ARRAY,MDEC_BREAK_OBJECT,
+- MDEC_BURN_SETTINGS,MDEC_BURN_ARRAY,MDEC_BURN_OBJECT,MDEC_ENEMY_TAIL,MDEC_GRUDGE_INT,MDEC_GRUDGE_FLOAT,MDEC_REMAINDER_UNAVAILABLE
++ MDEC_BURN_SETTINGS,MDEC_BURN_ARRAY,MDEC_BURN_OBJECT,MDEC_ENEMY_TAIL,MDEC_GRUDGE_INT,MDEC_GRUDGE_FLOAT,MDEC_AFTER_GRUDGE,MDEC_FINAL_SETTINGS,MDEC_BURN_ATTACK_ID_CTOR,
++ MDEC_BURN_ATTACK_FIND,MDEC_REPLICATION_CTOR,MDEC_NPC_CTOR,MDEC_CHARACTER_BASE_UNAVAILABLE
+ } MarvelDiagnosticEnemyCtorPhase;
+ typedef enum MarvelDiagnosticEnemyCtorPart {
+  MDEC_SPAWN_SEQUENCE_ID=1,MDEC_SPAWN_SEQUENCE_FSM,MDEC_FSM_STATES,
+@@ -18,7 +20,13 @@
+  MDEC_BREAK_COLORS,MDEC_BREAK_FLASH,MDEC_BURN_COLORS,MDEC_BURN_FLASH,
+  MDEC_MELEE_LIST,MDEC_RANGED_LIST,MDEC_BODY_ATTACK,MDEC_THROW_ATTACK,MDEC_GRAB_ATTACK,
+  MDEC_KO_KNOCKDOWN_ID,MDEC_ATTACK_GROUPS,MDEC_GRUDGE_INT_ARG,MDEC_GRUDGE_INT_OBJECT,MDEC_GRUDGE_INT_VALUES,
+- MDEC_GRUDGE_FLOAT_ARG,MDEC_GRUDGE_FLOAT_OBJECT,MDEC_GRUDGE_FLOAT_VALUES
++ MDEC_GRUDGE_FLOAT_ARG,MDEC_GRUDGE_FLOAT_OBJECT,MDEC_GRUDGE_FLOAT_VALUES,
++ MDEC_SPAWNER_HANDLE,MDEC_SPAWN_SEQUENCES,MDEC_SPAWN_ANIM,MDEC_SPAWN_ATTACK,
++ MDEC_DEATH_ATTACK,MDEC_DEATH_ANIM,MDEC_IDLE_FLY_ANIM,MDEC_RUN_FLY_ANIM,MDEC_HELD_ANIM,
++ MDEC_THROWN_ANIM,MDEC_BLOCK_ANIM,MDEC_BLOCK_FLY_ANIM,MDEC_GRAB_REACTION_ANIM,
++ MDEC_BURN_ATTACK_ID,MDEC_BURN_NAMED_CLOSURE,MDEC_BURN_NAMED_PREDICATE,
++ MDEC_REPLICATION_OBJECT,MDEC_REPLICATION_HOMING,
++ MDEC_NPC_PICKUP_HANDLE,MDEC_NPC_TRIGGER_HANDLE,MDEC_NPC_FALL_SOUND
+ } MarvelDiagnosticEnemyCtorPart;
+ /* CLR-reference-shaped embedded port backing. Each reference is retained
+  * separately by real source allocation owner, not inferred by its address. */
+@@ -44,6 +52,54 @@
+  MarvelDiagnosticEnemyMultiplayer grudge_int,grudge_float;
+  const MarvelDiagnosticEnemyMultiplayer *stored_grudge_int,*stored_grudge_float;
+ } MarvelDiagnosticEnemyCtorTail;
++typedef struct {
++ MarvelCookedBytes id;int index;
++ const void *source,*source_data,*updated_list;
++ unsigned invalidated,update_list_visits;
++ MarvelDiagnosticEnemyIdVisits visits;
++} MarvelDiagnosticEnemyAnimationId;
++typedef struct {MarvelCookedGuid id;int index;bool is_melee;const void*source;MarvelDiagnosticEnemyIdVisits visits;} MarvelDiagnosticEnemySpawnAttack;
++typedef struct {MarvelCookedBytes name;} MarvelDiagnosticEnemyNameClosure;
++typedef struct {const MarvelDiagnosticEnemyNameClosure*target;bool(*invoke)(const MarvelDiagnosticEnemyNameClosure*,const MarvelCookedAttackOccurrence*);} MarvelDiagnosticEnemyNamePredicate;
++typedef struct {
++ bool replicate_current_hit,replicate_instantaneous_hit,replicate_grab_target,replicate_last_attacker;
++ bool replicate_seek,replicate_roam,replicate_strafe,replicate_spawn_values,replicate_spawn_position;
++ bool force_packet,suggest_force_knockdown;
++ const void*force_packet_to;
++ bool*replicate_homing;size_t homing_count;
++} MarvelDiagnosticEnemyReplication;
++typedef struct MarvelDiagnosticEnemyAfterGrudge {
++ float max_block_counter_delay,reaction_cooldown,action_interrupt[3],stagger_duration,stagger_offset[3],minimum_combat_reach;
++ float death_radius,proximity_delay,proximity_radius,always_face_distance,distance_check[2],thrown_displacement[3];
++ float status_offset[3],close_front_distance,roam_idle[2],roam_walk[2],roam_attack[2],faster_enemies_factor;
++ float sprint_horizontal_bounce[2],sprint_vertical_bounce[2],burn_radius,burn_recovery,burn_time,warning_offset[2];
++ int reinforced_max_hp;
++ bool death_uses_body,death_by_melee,death_by_proximity;
++ MarvelDiagnosticEnemySequenceId spawner;
++ MarvelDiagnosticEnemyCollection spawn_sequences;
++ MarvelDiagnosticEnemyAnimationId spawn_anim,death_anim,flight_anim[7];
++ MarvelDiagnosticEnemySpawnAttack spawn_attack;
++ MarvelDiagnosticEnemyMeleeId death_attack,burn_attack;
++ MarvelDiagnosticEnemyNameClosure burn_closure;
++ MarvelDiagnosticEnemyNamePredicate burn_predicate;
++ const MarvelNativeAttackOwner*attack_owner;
++ uint64_t attack_identity;
++ const AttackStats*burn_actual;
++ size_t burn_native_ordinal,burn_source_ordinal;
++ unsigned attack_singletons,burn_find_visits,burn_id_getters;
++ bool attack_absent,burn_find_complete;
++ MarvelDiagnosticEnemyReplication replication;
++ const MarvelDiagnosticEnemyReplication*stored_replication;
++} MarvelDiagnosticEnemyAfterGrudge;
++typedef struct MarvelDiagnosticEnemyNpc {
++ MarvelDiagnosticEnemySequenceId pickup,trigger;
++ int trigger_support;
++ float snap_reward_offset[3];
++ MarvelDiagnosticEnemyStringId fall_sound;
++ const MarvelDiagnosticEnemySequenceId*stored_pickup,*stored_trigger;
++ const MarvelDiagnosticEnemyStringId*stored_fall_sound;
++ bool body_complete;
++} MarvelDiagnosticEnemyNpc;
+ typedef struct MarvelDiagnosticEnemyCtorOps {
+  void*ctx;
+  bool(*owns)(void*,const MarvelDiagnosticRusher*,const MarvelDiagnosticEnemyCtor*,MarvelDiagnosticEnemyCtorPhase);
+@@ -56,12 +112,20 @@
+  /* Actual nested MultiplayerInt/Float ctor #18320/#18330 invokes
+     EngineSettings.Singleton #18582 then actual MaxPlayers #18480. */
+  bool(*read_engine_singleton)(void*,const MarvelDiagnosticRusher*,const MarvelDiagnosticEnemyCtor*,unsigned,const MarvelProductSettingsCtor**,const void**,uint64_t*);
++ /* Actual #867 two AttackList.Singleton #887 source reads only if
++    first nonnull, then exact #903 Find/Init and actual found ID getter.
++    Source absent must be separately proven, never inferred from missing
++    callback; actual source named lookup occurs in ctor, not Enemy.Init. */
++ bool(*read_attack_singleton)(void*,const MarvelDiagnosticRusher*,const MarvelDiagnosticEnemyCtor*,unsigned,bool*,const MarvelNativeAttackOwner**,uint64_t*);
++ bool(*read_burn_attack)(void*,const MarvelDiagnosticRusher*,MarvelDiagnosticEnemyCtor*,const MarvelNativeAttackOwner*,MarvelCookedBytes,size_t*,const AttackStats**,size_t*);
++ bool(*read_burn_attack_id)(void*,const MarvelDiagnosticRusher*,const MarvelDiagnosticEnemyCtor*,const AttackStats*,MarvelCookedGuid*);
++
+ } MarvelDiagnosticEnemyCtorOps;
+ struct MarvelDiagnosticEnemyCtor {
+  const MarvelDiagnosticEnemyCtorOps*ops;
+  MarvelDiagnosticEnemyCtorPhase phase,blocked_phase;
+  MarvelEnemyCtorSettingVisit blocked_getter;
+- uint64_t ids[MDEC_GRUDGE_FLOAT_VALUES+1];const void*parts[MDEC_GRUDGE_FLOAT_VALUES+1];size_t sizes[MDEC_GRUDGE_FLOAT_VALUES+1];
++ uint64_t ids[MDEC_NPC_FALL_SOUND+1];const void*parts[MDEC_NPC_FALL_SOUND+1];size_t sizes[MDEC_NPC_FALL_SOUND+1];
+  unsigned part_count,settings_reads,flash_count,engine_reads;
+  float seek_failure_timeout,range_dir[3],dive_start[3];
+  int hurt_return,move_next;
+@@ -76,12 +140,14 @@
+  MarvelDiagnosticEnemyFlash flash[4];
+  const FlashAnim*stored_flash[4];
+  MarvelDiagnosticEnemyCtorTail tail;
+- bool prefix_complete,tail_before_grudge,failed;
++ MarvelDiagnosticEnemyAfterGrudge after_grudge;
++ MarvelDiagnosticEnemyNpc npc;
++ bool prefix_complete,tail_before_grudge,enemy_fields_complete,failed;
+ };
+-/* Exact reached original Enemy #7465 prefix through four original flash
+- * field stores if all true source owners supplied. Never completes Enemy
+- * constructor or publishes GameObjectData/Animator/Init or native append.
+- * New explicit source remainder provider needed before NPC base call. */
++/* Exact original Enemy #7465 field constructor plus actual NPC #8952
++ * constructor fields if all genuine source owners supplied. Stops before
++ * actual Character #4989 ctor, never reports complete base or publishes
++ * GameObjectData/Animator/Init or native append. */
+ bool marvel_prologue_diagnostic_enemy_ctor_prefix(MarvelDiagnosticRusher*,MarvelDiagnosticEnemyCtor*,const MarvelDiagnosticEnemyCtorOps*);
+ #endif
+ #endif
+--- a/experiments/marvel/marvel_prologue_diagnostic_enemy_ctor.c
++++ b/experiments/marvel/marvel_prologue_diagnostic_enemy_ctor.c
+@@ -17,19 +17,21 @@
+  if(e&&!e->failed){e->blocked_phase=e->phase;e->failed=true;}return false;
+ }
+ static bool held(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e){
+- if(e->part_count>MDEC_GRUDGE_FLOAT_VALUES)return false;
++ if(e->part_count>MDEC_NPC_FALL_SOUND)return false;
+  for(unsigned i=1;i<=e->part_count;++i)
+-  if(!e->ids[i]||!e->parts[i]||!e->sizes[i]||!e->ops->owns_part(e->ops->ctx,r,e,i,e->parts[i],e->sizes[i],e->ids[i]))return false;
++  if(e->after_grudge.attack_absent&&(i==MDEC_BURN_NAMED_CLOSURE||i==MDEC_BURN_NAMED_PREDICATE)){
++   if(e->ids[i]||e->parts[i]||e->sizes[i])return false;
++  }else if(!e->ids[i]||!e->parts[i]||!e->sizes[i]||!e->ops->owns_part(e->ops->ctx,r,e,i,e->parts[i],e->sizes[i],e->ids[i]))return false;
+  return true;
+ }
+ static bool part(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e,MarvelDiagnosticEnemyCtorPart k,const void*p,size_t n){
+- if(!current(r,e,e->phase)||!held(r,e)||k<=0||k>MDEC_GRUDGE_FLOAT_VALUES||k!=(MarvelDiagnosticEnemyCtorPart)(e->part_count+1)||!p||!n||e->ids[k]||
++ if(!current(r,e,e->phase)||!held(r,e)||k<=0||k>MDEC_NPC_FALL_SOUND||k!=(MarvelDiagnosticEnemyCtorPart)(e->after_grudge.attack_absent&&e->part_count==MDEC_BURN_ATTACK_ID?MDEC_REPLICATION_OBJECT:e->part_count+1)||!p||!n||e->ids[k]||
+   !e->ops->retain_part(e->ops->ctx,r,e,k,p,n,&e->ids[k])||!e->ids[k]||e->ids[k]==r->data->incarnation||
+   !e->ops->owns_part(e->ops->ctx,r,e,k,p,n,e->ids[k]))return false;
+  for(unsigned i=1;i<=RDR_EXPLODE_SOUND;++i)if(e->ids[k]==r->part_ids[i]||p==r->part_ptr[i])return false;
+  for(unsigned i=1;i<k;++i)if(e->ids[k]==e->ids[i]||p==e->parts[i])return false;
+  if(e->ids[k]==e->settings_identity)return false;
+- e->parts[k]=p;e->sizes[k]=n;++e->part_count;return true;
++ e->parts[k]=p;e->sizes[k]=n;e->part_count=k;return true;
+ }
+ static bool get(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e,MarvelEnemyCtorSettingVisit v,MarvelEnemyCtorSettingValue*out){
+  const MarvelProductSettingsCtor*s=NULL;const void*obj=NULL;uint64_t id=0;
+@@ -79,8 +81,12 @@
+  if(empty)++v->is_empty_notices;else ++v->id_notices;
+  ++v->literal_tail;
+ }
+-static void indexed_id_set(MarvelDiagnosticEnemyIdVisits*v,int*index){
+- *index=-1;++v->set_id;
++static void indexed_guid_set(MarvelDiagnosticEnemyIdVisits*v,int*index,MarvelCookedGuid*id,MarvelCookedGuid value){
++ *index=-1;++v->set_id;*id=value;
++ id_notice(v,false);id_notice(v,true);id_notice(v,false);
++}
++static void indexed_string_set(MarvelDiagnosticEnemyIdVisits*v,int*index,MarvelCookedBytes*id,MarvelCookedBytes value){
++ *index=-1;++v->set_id;*id=value;
+  id_notice(v,false);id_notice(v,true);id_notice(v,false);
+ }
+ static bool engine_max(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e,unsigned occurrence,size_t*out){
+@@ -103,14 +109,14 @@
+  if(!part(r,e,MDEC_MELEE_LIST,&t->melee,sizeof t->melee)||!part(r,e,MDEC_RANGED_LIST,&t->ranged,sizeof t->ranged))return false;
+  for(unsigned i=0;i<3;++i){
+   t->attack[i].index=-1;if(!part(r,e,MDEC_BODY_ATTACK+i,t->attack+i,sizeof t->attack[i]))return false;
+-  indexed_id_set(&t->attack[i].visits,&t->attack[i].index);t->attack[i].name_cache=NULL;
++  indexed_guid_set(&t->attack[i].visits,&t->attack[i].index,&t->attack[i].id,(MarvelCookedGuid){{0}});t->attack[i].name_cache=NULL;
+  }
+  t->try_melee=.3f;t->min_range=132;
+  static const uint8_t knockdown[]="Horizontal_Near",empty[]="";t->ko.index=-1;
+  if(!part(r,e,MDEC_KO_KNOCKDOWN_ID,&t->ko,sizeof t->ko))return false;
+  /* KnockdownTypeID #1463 constructor calls indexed string base then actual ID setter. */
+- t->ko.id=(MarvelCookedBytes){empty,0};indexed_id_set(&t->ko.visits,&t->ko.index);
+- t->ko.id=(MarvelCookedBytes){knockdown,sizeof knockdown-1};indexed_id_set(&t->ko.visits,&t->ko.index);
++ indexed_string_set(&t->ko.visits,&t->ko.index,&t->ko.id,(MarvelCookedBytes){empty,0});
++ indexed_string_set(&t->ko.visits,&t->ko.index,&t->ko.id,(MarvelCookedBytes){knockdown,sizeof knockdown-1});
+  vec2(t->attack_delay,.5f,1.5f);if(!part(r,e,MDEC_ATTACK_GROUPS,&t->attack_groups,sizeof t->attack_groups))return false;
+  t->weight_attack=t->weight_grab=1;t->grab_duration=2;t->grab_reaction=t->knockdown_bounce=t->knockdown_on_ko=true;
+  t->ko_impulse_z=300;t->score_reward=1;t->getup_delay=.4f;
+@@ -145,6 +151,126 @@
+  for(size_t i=0;i<t->grudge_float.count;++i)((float*)t->grudge_float.values)[i]=t->grudge_float_arg[i<4?i:3];
+  t->stored_grudge_float=&t->grudge_float;return held(r,e);
+ }
++static bool guid_handle(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e,MarvelDiagnosticEnemyCtorPart k,MarvelDiagnosticEnemySequenceId*h){
++ h->index=-1;
++ if(!part(r,e,k,h,sizeof*h))return false;
++ /* #17578 actual indexed Guid default Clear then explicit Empty again. */
++ indexed_guid_set(&h->visits,&h->index,&h->id,(MarvelCookedGuid){{0}});indexed_guid_set(&h->visits,&h->index,&h->id,(MarvelCookedGuid){{0}});
++ return true;
++}
++static bool animation_id(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e,MarvelDiagnosticEnemyCtorPart k,MarvelDiagnosticEnemyAnimationId*a){
++ static const uint8_t empty[]="";
++ a->index=-1;
++ if(!part(r,e,k,a,sizeof*a))return false;
++ /* #17049 -> #16777 -> #9156 -> #9677 default Clear, virtual
++    #16785 invokes #17052 InvalidateCache -> #16786 -> actual
++    UpdatedList getter/possible delegate. CLR default null so return,
++    then _animIndex=-1, base string set, two + one notices. */
++ if(a->updated_list||a->source||a->source_data)return false;
++ ++a->update_list_visits;++a->invalidated;a->index=-1;
++ a->id=(MarvelCookedBytes){empty,0};++a->visits.set_id;
++ id_notice(&a->visits,false);id_notice(&a->visits,true);id_notice(&a->visits,false);
++ return true;
++}
++static bool melee_id(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e,MarvelDiagnosticEnemyCtorPart k,MarvelDiagnosticEnemyMeleeId*a){
++ a->index=-1;
++ if(!part(r,e,k,a,sizeof*a))return false;
++ indexed_guid_set(&a->visits,&a->index,&a->id,(MarvelCookedGuid){{0}});a->name_cache=NULL;return true;
++}
++static bool source_predicate(const MarvelDiagnosticEnemyNameClosure*c,const MarvelCookedAttackOccurrence*x){
++ return c&&x&&c->name.size==x->row.name.size&&(!c->name.size||
++ (c->name.data&&x->row.name.data&&!memcmp(c->name.data,x->row.name.data,c->name.size)));
++}
++static bool named_attack(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e){
++ MarvelDiagnosticEnemyAfterGrudge*a=&e->after_grudge;const MarvelNativeAttackOwner*list=NULL;uint64_t id=0;
++ bool present=false;
++ static const char name[]="BurningEnemyDetonation";
++ MarvelCookedBytes key={(const uint8_t*)name,sizeof name-1};
++ if(!current(r,e,MDEC_BURN_ATTACK_ID_CTOR)||!melee_id(r,e,MDEC_BURN_ATTACK_ID,&a->burn_attack)||
++    !e->ops->read_attack_singleton||!e->ops->read_attack_singleton(e->ops->ctx,r,e,1,&present,&list,&id))return false;
++ ++a->attack_singletons;
++ /* #867: actual null singleton only stores nameCache. Present but
++    named Find returning null leaves nameCache null, not the same branch. */
++ if(!present){
++  if(list||id)return false;a->attack_absent=true;a->burn_attack.name_cache=name;return true;
++ }
++ if(!list||!id||!marvel_native_attack_owner_published_live(list))return false;
++ a->attack_owner=list;a->attack_identity=id;
++ list=NULL;id=0;present=false;
++ if(!current(r,e,MDEC_BURN_ATTACK_ID_CTOR)||!e->ops->read_attack_singleton(e->ops->ctx,r,e,2,&present,&list,&id)||
++    !present||list!=a->attack_owner||id!=a->attack_identity)return false;
++ ++a->attack_singletons;
++ /* #903 actual display-class ctor #11058, name field store, source
++    delegate target and method #11059 then List.Find forward first match.
++    These are different actual source refs, not the BurnAttackID itself. */
++ if(!current(r,e,MDEC_BURN_ATTACK_FIND)||!part(r,e,MDEC_BURN_NAMED_CLOSURE,&a->burn_closure,sizeof a->burn_closure))return false;
++ a->burn_closure.name=key;
++ if(!part(r,e,MDEC_BURN_NAMED_PREDICATE,&a->burn_predicate,sizeof a->burn_predicate))return false;
++ a->burn_predicate.target=&a->burn_closure;a->burn_predicate.invoke=source_predicate;
++ a->burn_native_ordinal=a->burn_source_ordinal=SIZE_MAX;
++ if(!e->ops->read_burn_attack||!e->ops->read_burn_attack(e->ops->ctx,r,e,list,key,&a->burn_native_ordinal,&a->burn_actual,&a->burn_source_ordinal))return false;
++ a->burn_find_complete=true;
++ if(!a->burn_actual)return a->burn_native_ordinal==SIZE_MAX&&a->burn_source_ordinal==SIZE_MAX;
++ MarvelCookedGuid actual={{0}};
++ if(a->burn_native_ordinal==SIZE_MAX||a->burn_source_ordinal==SIZE_MAX||!e->ops->read_burn_attack_id||
++    !e->ops->read_burn_attack_id(e->ops->ctx,r,e,a->burn_actual,&actual))return false;
++ ++a->burn_id_getters;
++ /* Getter produced same actual source row GUID after actual Init;
++    #869/1479 virtual setter resets index, notices and name cache. */
++ indexed_guid_set(&a->burn_attack.visits,&a->burn_attack.index,&a->burn_attack.id,actual);a->burn_attack.name_cache=NULL;return true;
++}
++static bool after_grudge(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e){
++ MarvelDiagnosticEnemyAfterGrudge*a=&e->after_grudge;
++ if(e->engine_reads!=2||e->tail.stored_grudge_int!=&e->tail.grudge_int||e->tail.stored_grudge_float!=&e->tail.grudge_float||
++    !current(r,e,MDEC_AFTER_GRUDGE))return false;
++ /* #7465 IL0377..052e actual source fields and distinct refs. */
++ a->max_block_counter_delay=.3f;a->reaction_cooldown=1.5f;vec3(a->action_interrupt,.5f,.3f,.15f);
++ if(!guid_handle(r,e,MDEC_SPAWNER_HANDLE,&a->spawner)||
++    !part(r,e,MDEC_SPAWN_SEQUENCES,&a->spawn_sequences,sizeof a->spawn_sequences)||
++    !animation_id(r,e,MDEC_SPAWN_ANIM,&a->spawn_anim))return false;
++ a->spawn_attack.index=-1;
++ if(!part(r,e,MDEC_SPAWN_ATTACK,&a->spawn_attack,sizeof a->spawn_attack))return false;
++ indexed_guid_set(&a->spawn_attack.visits,&a->spawn_attack.index,&a->spawn_attack.id,(MarvelCookedGuid){{0}});
++ a->stagger_duration=1;vec3(a->stagger_offset,0,0,85);a->minimum_combat_reach=16;
++ if(!melee_id(r,e,MDEC_DEATH_ATTACK,&a->death_attack))return false;
++ a->death_uses_body=true;a->death_radius=72;a->death_by_melee=a->death_by_proximity=true;
++ if(!animation_id(r,e,MDEC_DEATH_ANIM,&a->death_anim))return false;
++ a->proximity_delay=.5f;a->proximity_radius=80;a->always_face_distance=96;vec2(a->distance_check,.5f,1);
++ vec3(a->thrown_displacement,0,0,0);
++ for(unsigned i=0;i<7;++i)if(!animation_id(r,e,MDEC_IDLE_FLY_ANIM+i,a->flight_anim+i))return false;
++ vec3(a->status_offset,4,0,48);a->reinforced_max_hp=12;a->close_front_distance=64;
++ vec2(a->roam_idle,.3f,.7f);vec2(a->roam_walk,.2f,.5f);vec2(a->roam_attack,5,8);
++ /* Original independent GameSettings.Singleton #3647 at 0534 and
++    actual FasterEnemiesDefaultMoveSpeedFactor #3616. No literal. */
++ if(!current(r,e,MDEC_FINAL_SETTINGS)||!duration(r,e,MECS_FASTER_ENEMIES,&a->faster_enemies_factor))return false;
++ vec2(a->sprint_horizontal_bounce,150,300);vec2(a->sprint_vertical_bounce,50,300);
++ if(!named_attack(r,e))return false;
++ a->burn_radius=44;a->burn_recovery=.6f;a->burn_time=.8f;vec2(a->warning_offset,0,0);
++ /* EnemyReplication #7469 -> NPCReplication #8975 ->
++    CharacterReplication #5580 actual separate bool[2] then Object
++    ctor. No source replication packet or initialized Actor invented. */
++ if(!current(r,e,MDEC_REPLICATION_CTOR)||!part(r,e,MDEC_REPLICATION_OBJECT,&a->replication,sizeof a->replication))return false;
++ a->replication.homing_count=2;a->replication.replicate_homing=calloc(2,sizeof(bool));
++ if(!a->replication.replicate_homing||!part(r,e,MDEC_REPLICATION_HOMING,a->replication.replicate_homing,2*sizeof(bool)))return false;
++ a->stored_replication=&a->replication;e->enemy_fields_complete=true;return held(r,e);
++}
++static bool npc(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e){
++ MarvelDiagnosticEnemyNpc*n=&e->npc;
++ if(!e->enemy_fields_complete||!current(r,e,MDEC_NPC_CTOR))return false;
++ /* Actual Enemy.#7465 base call 05b5 -> NonPlayerCharacter.#8952
++    fields BEFORE its Character base at 0039. */
++ if(!guid_handle(r,e,MDEC_NPC_PICKUP_HANDLE,&n->pickup))return false;
++ n->stored_pickup=&n->pickup;
++ if(!guid_handle(r,e,MDEC_NPC_TRIGGER_HANDLE,&n->trigger))return false;
++ n->stored_trigger=&n->trigger;n->trigger_support=INT32_MAX;vec3(n->snap_reward_offset,0,0,0);
++ static const uint8_t empty[]="";
++ /* SoundID #20431 -> CollectionIDStringIndexed #9166 actual
++    default Clear + source notices. Source ID empty, not missing sound. */
++ n->fall_sound.index=-1;
++ if(!part(r,e,MDEC_NPC_FALL_SOUND,&n->fall_sound,sizeof n->fall_sound))return false;
++ indexed_string_set(&n->fall_sound.visits,&n->fall_sound.index,&n->fall_sound.id,(MarvelCookedBytes){empty,0});
++ n->stored_fall_sound=&n->fall_sound;n->body_complete=true;return held(r,e);
++}
+ bool marvel_prologue_diagnostic_enemy_ctor_prefix(MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e,const MarvelDiagnosticEnemyCtorOps*ops){
+  if(!r||!e||e->ops||e->failed||!ops||!ops->owns||!ops->retain_part||!ops->owns_part)return false;
+  e->ops=ops;
+@@ -155,7 +281,7 @@
+  e->seek_failure_timeout=.2f;
+  e->spawn_id.index=-1;
+  if(!part(r,e,MDEC_SPAWN_SEQUENCE_ID,&e->spawn_id,sizeof e->spawn_id))return stop(e);
+- indexed_id_set(&e->spawn_id.visits,&e->spawn_id.index);e->stored_spawn_id=&e->spawn_id;
++ indexed_guid_set(&e->spawn_id.visits,&e->spawn_id.index,&e->spawn_id.id,(MarvelCookedGuid){{0}});e->stored_spawn_id=&e->spawn_id;
+  if(!part(r,e,MDEC_SPAWN_SEQUENCE_FSM,&e->spawn_fsm,sizeof e->spawn_fsm))return stop(e);
+  e->spawn_fsm.current=e->spawn_fsm.next=e->spawn_fsm.previous=255;
+  if(!part(r,e,MDEC_FSM_STATES,&e->spawn_fsm.states,sizeof e->spawn_fsm.states))return stop(e);
+@@ -186,9 +312,9 @@
+    !duration(r,e,MECS_BURN_START_TIME,&e->flash_inputs.burn_start_time)||!duration(r,e,MECS_BURN_BLEND,&e->flash_inputs.burn_blend)||
+    !duration(r,e,MECS_BURN_HOLD,&e->flash_inputs.burn_hold)||!duration(r,e,MECS_BURN_END_TIME,&e->flash_inputs.burn_end_time)||
+    !flash(r,e,3,MDEC_BURN_ARRAY,MDEC_BURN_OBJECT))return stop(e);
+- if(!tail(r,e))return stop(e);
+- /* Exact remaining #7465 IL0377..05b5 then NPC ctor #8952 not yet
+-    implemented. Never call stock base or fabricate complete ctor. */
+- (void)current(r,e,MDEC_REMAINDER_UNAVAILABLE);return stop(e);
++ if(!tail(r,e)||!after_grudge(r,e)||!npc(r,e))return stop(e);
++ /* Actual #8952 IL0039 Character #4989 base ctor still unavailable.
++    Enemy/NPC constructor returns cannot be fabricated before it. */
++ (void)current(r,e,MDEC_CHARACTER_BASE_UNAVAILABLE);return stop(e);
+ }
+ #endif
+--- a/experiments/marvel/marvel_prologue_diagnostic_enemy_root.h
++++ b/experiments/marvel/marvel_prologue_diagnostic_enemy_root.h
+@@ -13,10 +13,12 @@
+  MarvelDiagnosticEnemyCtorOps enemy_ops;
+  MarvelDiagnosticRusher*native;
+  uint64_t native_incarnation;
+- const void*derived[RDR_EXPLODE_SOUND+1],*enemy[MDEC_GRUDGE_FLOAT_VALUES+1];
+- uint64_t derived_id[RDR_EXPLODE_SOUND+1],enemy_id[MDEC_GRUDGE_FLOAT_VALUES+1];
+- size_t enemy_size[MDEC_GRUDGE_FLOAT_VALUES+1];
+- unsigned derived_count,enemy_count,singleton_visits,engine_visits;
++ const void*derived[RDR_EXPLODE_SOUND+1],*enemy[MDEC_NPC_FALL_SOUND+1];
++ uint64_t derived_id[RDR_EXPLODE_SOUND+1],enemy_id[MDEC_NPC_FALL_SOUND+1];
++ size_t enemy_size[MDEC_NPC_FALL_SOUND+1];
++ unsigned derived_count,enemy_count,singleton_visits,engine_visits,attack_visits;
++ size_t found_source_ordinal;
++ bool named_inflight;
+  MarvelDiagnosticRusherPhase blocked;
+  bool prepared,failed;
+ } MarvelPrologueDiagnosticEnemyRoot;
+--- a/experiments/marvel/marvel_prologue_diagnostic_enemy_root.c
++++ b/experiments/marvel/marvel_prologue_diagnostic_enemy_root.c
+@@ -1,4 +1,5 @@
+ #include "marvel_prologue_diagnostic_enemy_root.h"
++#include "marvel_product_attack_load_owner.h"
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ /* Real R57 same original process, same current ContentManager Monitor,
+  * Scene2d source lifetime, and typed reader. No owner claim from row count. */
+@@ -68,26 +69,27 @@
+ static bool enemy_scope(void*u,const MarvelDiagnosticRusher*r,const MarvelDiagnosticEnemyCtor*e,MarvelDiagnosticEnemyCtorPhase p){
+  MarvelPrologueDiagnosticEnemyRoot*o=u;
+  return rusher_scope(u,r,RDR_ENEMY_BASE_CTOR)&&e==&r->enemy_ctor&&e->ops==&o->enemy_ops&&e->phase==p&&
+- p>=MDEC_PREFIX&&p<=MDEC_REMAINDER_UNAVAILABLE&&o->derived_count==RDR_EXPLODE_SOUND&&o->native==r;
++ p>=MDEC_PREFIX&&p<=MDEC_CHARACTER_BASE_UNAVAILABLE&&o->derived_count==RDR_EXPLODE_SOUND&&o->native==r;
+ }
+ static bool retain_enemy(void*u,const MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e,MarvelDiagnosticEnemyCtorPart k,const void*x,size_t n,uint64_t*out){
+  MarvelPrologueDiagnosticEnemyRoot*o=u;
+- if(!enemy_scope(u,r,e,e->phase)||k<1||k>MDEC_GRUDGE_FLOAT_VALUES||k!=o->enemy_count+1||!x||!n||o->enemy[k]||!new_id(o,r,out))return false;
+- o->enemy[k]=x;o->enemy_size[k]=n;o->enemy_id[k]=*out;++o->enemy_count;return true;
++ if(!enemy_scope(u,r,e,e->phase)||k<1||k>MDEC_NPC_FALL_SOUND||k!=(MarvelDiagnosticEnemyCtorPart)(e->after_grudge.attack_absent&&o->enemy_count==MDEC_BURN_ATTACK_ID?MDEC_REPLICATION_OBJECT:o->enemy_count+1)||!x||!n||o->enemy[k]||!new_id(o,r,out))return false;
++ o->enemy[k]=x;o->enemy_size[k]=n;o->enemy_id[k]=*out;o->enemy_count=k;return true;
+ }
+ static bool owns_enemy(void*u,const MarvelDiagnosticRusher*r,const MarvelDiagnosticEnemyCtor*e,MarvelDiagnosticEnemyCtorPart k,const void*x,size_t n,uint64_t id){
+  MarvelPrologueDiagnosticEnemyRoot*o=u;
+- return enemy_scope(u,r,e,e->phase)&&k>=1&&k<=o->enemy_count&&k<=MDEC_GRUDGE_FLOAT_VALUES&&x&&o->enemy[k]==x&&n&&o->enemy_size[k]==n&&id&&o->enemy_id[k]==id;
++ return enemy_scope(u,r,e,e->phase)&&k>=1&&k<=o->enemy_count&&k<=MDEC_NPC_FALL_SOUND&&x&&o->enemy[k]==x&&n&&o->enemy_size[k]==n&&id&&o->enemy_id[k]==id;
+ }
+ static bool settings_singleton(void*u,const MarvelDiagnosticRusher*r,const MarvelDiagnosticEnemyCtor*e,MarvelEnemyCtorSettingVisit v,const MarvelProductSettingsCtor**out,const void**obj,uint64_t*id){
+  MarvelPrologueDiagnosticEnemyRoot*o=u;
+- if(!enemy_scope(u,r,e,e->phase)||!e->prefix_complete||v<MECS_ARMOR_COLOR||v>MECS_BURN_END_TIME||
++ if(!enemy_scope(u,r,e,e->phase)||!e->prefix_complete||v<MECS_ARMOR_COLOR||v>MECS_FASTER_ENEMIES||
+  v!=e->settings_reads+1||v!=o->singleton_visits+1||e->blocked_getter!=v||!out||*out||!obj||*obj||!id||*id)return false;
+- MarvelDiagnosticEnemyCtorPhase wanted=v<=MECS_ARMOR_DURATION?MDEC_FIRST_SETTINGS:v<=MECS_REINFORCED_DURATION?MDEC_REINFORCED_SETTINGS:v<=MECS_BREAK_DURATION?MDEC_BREAK_SETTINGS:MDEC_BURN_SETTINGS;
+- unsigned prior=v<=MECS_ARMOR_DURATION?0:v<=MECS_REINFORCED_DURATION?1:v<=MECS_BREAK_DURATION?2:3;
++ MarvelDiagnosticEnemyCtorPhase wanted=v<=MECS_ARMOR_DURATION?MDEC_FIRST_SETTINGS:v<=MECS_REINFORCED_DURATION?MDEC_REINFORCED_SETTINGS:v<=MECS_BREAK_DURATION?MDEC_BREAK_SETTINGS:v<=MECS_BURN_END_TIME?MDEC_BURN_SETTINGS:MDEC_FINAL_SETTINGS;
++ unsigned prior=v<=MECS_ARMOR_DURATION?0:v<=MECS_REINFORCED_DURATION?1:v<=MECS_BREAK_DURATION?2:v<=MECS_BURN_END_TIME?3:4;
+  const MarvelProductSettingsCtor*s=o->settings;
+  const MarvelProductProcessCtor*p=o->scene_root->process;
+- if(e->phase!=wanted||e->flash_count!=prior||o->enemy_count!=5+prior*2||
++ if(e->phase!=wanted||e->flash_count!=prior||
++ (prior<4?o->enemy_count!=5+prior*2:(o->enemy_count!=MDEC_GRAB_REACTION_ANIM||e->engine_reads!=2))||
+  !p->game_create_or_load_complete||!p->game_cache_item||!p->game_cache_item->object||
+  p->game_cache_item->object!=&p->globals->data->game||p->game_cache_item->object_identity!=s->game_id)return false;
+  /* #3647 actual backing read. R103 separately calls the property getter
+@@ -114,6 +116,76 @@
+     EngineSettings.MaxPlayers backing through #18480. */
+  *out=s;*obj=p->engine_cache_item->object;*id=s->engine_id;++o->engine_visits;return true;
+ }
++static bool attack_singleton(void*u,const MarvelDiagnosticRusher*r,const MarvelDiagnosticEnemyCtor*e,unsigned occurrence,bool*present,const MarvelNativeAttackOwner**out,uint64_t*id){
++ MarvelPrologueDiagnosticEnemyRoot*o=u;
++ if(!enemy_scope(u,r,e,MDEC_BURN_ATTACK_ID_CTOR)||e->settings_reads!=15||
++ occurrence<1||occurrence>2||occurrence!=e->after_grudge.attack_singletons+1||occurrence!=o->attack_visits+1||
++ e->part_count!=MDEC_BURN_ATTACK_ID||o->enemy_count!=MDEC_BURN_ATTACK_ID||
++ e->after_grudge.burn_attack.visits.set_id!=1||!present||*present||!out||*out||!id||*id)return false;
++ const MarvelProductAttackLoadOwner*a=o->scene_root->globals->attack_load;
++ bool published=false;
++ if(!a||a->globals!=o->scene_root->globals||!marvel_product_attack_load_read_published(a,&published))return false;
++ /* #887 actual static backing. A truly not-yet-published same original
++    AttackList owner has a null singleton. Missing root is not null. */
++ if(!published){
++  if(a->singleton||o->scene_root->globals->receipt[MARVEL_GLOBAL_ATTACK_LIST])return false;
++  ++o->attack_visits;return true;
++ }
++ if(!a->runtime||!a->singleton||!marvel_native_attack_owner_published_live(&a->runtime->attack))return false;
++ *present=true;*out=&a->runtime->attack;*id=a->singleton;++o->attack_visits;return true;
++}
++static bool named_scope(const MarvelPrologueDiagnosticEnemyRoot*o,const MarvelNativeAttackOwner*a,MarvelCookedBytes key){
++ const MarvelDiagnosticRusher*r=o?o->native:NULL;
++ const MarvelDiagnosticEnemyCtor*e=r?&r->enemy_ctor:NULL;
++ if(!e||!enemy_scope((void*)o,r,e,MDEC_BURN_ATTACK_FIND)||!o->named_inflight||o->attack_visits!=2||
++    e->after_grudge.attack_owner!=a||!a||!e->after_grudge.attack_identity||
++    !marvel_cooked_string_equals(key,"BurningEnemyDetonation")||e->after_grudge.burn_closure.name.data!=key.data||
++    e->after_grudge.burn_closure.name.size!=key.size||e->after_grudge.burn_predicate.target!=&e->after_grudge.burn_closure||
++    !e->after_grudge.burn_predicate.invoke||e->after_grudge.burn_find_complete||
++    o->enemy_count!=MDEC_BURN_NAMED_PREDICATE||e->part_count!=MDEC_BURN_NAMED_PREDICATE)return false;
++ const MarvelProductAttackLoadOwner*load=o->scene_root->globals->attack_load;bool pub=false;
++ return load&&load->globals==o->scene_root->globals&&load->runtime&&a==&load->runtime->attack&&
++   e->after_grudge.attack_identity==load->singleton&&marvel_product_attack_load_read_published(load,&pub)&&pub;
++}
++static bool owns_named(void*u,const MarvelNativeAttackOwner*a,MarvelCookedBytes name){return named_scope(u,a,name);}
++static bool predicate(void*u,const MarvelCookedAttackOccurrence*x,bool*out){
++ MarvelPrologueDiagnosticEnemyRoot*o=u;
++ MarvelDiagnosticRusher*r=o?o->native:NULL;MarvelDiagnosticEnemyAfterGrudge*a=r?&r->enemy_ctor.after_grudge:NULL;
++ if(!a||!a->attack_owner||!named_scope(o,a->attack_owner,a->burn_closure.name)||!out||
++    a->burn_find_visits>=a->attack_owner->catalog.count||x!=a->attack_owner->rows+a->burn_find_visits||
++    x->source_ordinal!=a->burn_find_visits||o->found_source_ordinal!=SIZE_MAX)return false;
++ /* Original #11059 actual source Name getter and string equality with
++    actual display class captured name, invoked only once per Find row. */
++ *out=a->burn_predicate.invoke(a->burn_predicate.target,x);
++ if(*out)o->found_source_ordinal=x->source_ordinal;
++ ++a->burn_find_visits;return true;
++}
++static bool read_burn(void*u,const MarvelDiagnosticRusher*r,MarvelDiagnosticEnemyCtor*e,const MarvelNativeAttackOwner*a,MarvelCookedBytes key,size_t*n,const AttackStats**row,size_t*source_ord){
++ MarvelPrologueDiagnosticEnemyRoot*o=u;
++ if(!enemy_scope(u,r,e,MDEC_BURN_ATTACK_FIND)||o->named_inflight||!n||*n!=SIZE_MAX||!row||*row||
++    !source_ord||*source_ord!=SIZE_MAX||e->after_grudge.burn_find_visits)return false;
++ o->found_source_ordinal=SIZE_MAX;o->named_inflight=true;
++ MarvelOriginalAttackGetterOps ops={.ctx=o,.owns_reached_name=owns_named};
++ bool ok=marvel_native_attack_owner_read_named_predicate_reached(a,key,&ops,predicate,o,n,row);
++ o->named_inflight=false;
++ if(!ok)return false;
++ if(!*row)return *n==SIZE_MAX&&o->found_source_ordinal==SIZE_MAX&&e->after_grudge.burn_find_visits==a->catalog.count;
++ if(*n==SIZE_MAX||o->found_source_ordinal==SIZE_MAX||e->after_grudge.burn_find_visits!=o->found_source_ordinal+1)return false;
++ *source_ord=o->found_source_ordinal;return true;
++}
++static bool read_burn_id(void*u,const MarvelDiagnosticRusher*r,const MarvelDiagnosticEnemyCtor*e,const AttackStats*row,MarvelCookedGuid*out){
++ MarvelPrologueDiagnosticEnemyRoot*o=u;
++ const MarvelDiagnosticEnemyAfterGrudge*a=&e->after_grudge;
++ if(!enemy_scope(u,r,e,MDEC_BURN_ATTACK_FIND)||o->named_inflight||!a->burn_find_complete||a->burn_id_getters||
++    !row||row!=a->burn_actual||!out||!a->attack_owner||a->burn_source_ordinal!=o->found_source_ordinal||
++    a->burn_source_ordinal>=a->attack_owner->catalog.count||a->burn_native_ordinal>=(size_t)a->attack_owner->list.count||
++    row!=&a->attack_owner->list.attacks[a->burn_native_ordinal])return false;
++ MarvelAttackEmissionObservation edge;
++ if(marvel_attack_lineage_verify_occurrence(&a->attack_owner->lineage,a->burn_native_ordinal,row,&edge)!=MARVEL_ATTACK_LINEAGE_OK||
++    edge.source_ordinal!=a->burn_source_ordinal)return false;
++ /* Original found AttackStats.ID getter after actual row Init. */
++ *out=a->attack_owner->rows[a->burn_source_ordinal].row.id;return true;
++}
+ static void blocked(void*u,MarvelDiagnosticRusher*r,MarvelDiagnosticRusherPhase p){
+  MarvelPrologueDiagnosticEnemyRoot*o=u;
+  if(o&&o->native==r&&r->failed&&r->blocked_phase==p&&!o->blocked){o->blocked=p;o->failed=true;}
+@@ -122,7 +194,7 @@
+  if(!o||o->prepared||o->scene_root||!s||!settings||s->reader.entered||s->reader.rusher_root)return false;
+  o->scene_root=s;o->settings=settings;o->prepared=true;
+  if(!root(o)){o->failed=true;return false;}
+- o->enemy_ops=(MarvelDiagnosticEnemyCtorOps){.ctx=o,.owns=enemy_scope,.retain_part=retain_enemy,.owns_part=owns_enemy,.read_settings_singleton=settings_singleton,.read_engine_singleton=engine_singleton};
++ o->enemy_ops=(MarvelDiagnosticEnemyCtorOps){.ctx=o,.owns=enemy_scope,.retain_part=retain_enemy,.owns_part=owns_enemy,.read_settings_singleton=settings_singleton,.read_engine_singleton=engine_singleton,.read_attack_singleton=attack_singleton,.read_burn_attack=read_burn,.read_burn_attack_id=read_burn_id};
+  o->rusher_ops=(MarvelDiagnosticRusherOps){.ctx=o,.owns=rusher_scope,.retain_native=retain_native,.owns_native=owns_native,
+  .retain_part=retain_derived,.owns_part=owns_derived,.blocked=blocked,.enemy_ctor=&o->enemy_ops};
+  if(!marvel_prologue_diagnostic_reader_bind_rusher_prefix(&s->reader,&o->rusher_ops)){o->failed=true;return false;}
+--- a/experiments/marvel/marvel_prologue_diagnostic_rusher.h
++++ b/experiments/marvel/marvel_prologue_diagnostic_rusher.h
+@@ -16,8 +16,8 @@
+  RDR_EXPLODE_ID,RDR_COUNTER_ID,RDR_CREATOR_ID,RDR_LOOP_SOUND,RDR_EXPLODE_SOUND
+ } MarvelDiagnosticRusherPart;
+ typedef struct {void*items;size_t count,capacity;} MarvelDiagnosticRusherList;
+-typedef struct {MarvelCookedGuid id[3];const void*resolved;int index;bool melee;} MarvelDiagnosticRusherAttackId;
+-typedef struct {MarvelCookedBytes id;const void*resolved;int index;} MarvelDiagnosticRusherSoundId;
++typedef struct {MarvelCookedGuid id[3];const void*resolved;int index;bool melee;const char*name_cache;MarvelDiagnosticEnemyIdVisits visits;} MarvelDiagnosticRusherAttackId;
++typedef struct {MarvelCookedBytes id;const void*resolved;int index;MarvelDiagnosticEnemyIdVisits visits;} MarvelDiagnosticRusherSoundId;
+ typedef struct MarvelDiagnosticRusherOps {
+  void*ctx;
+  bool(*owns)(void*,const MarvelDiagnosticRusher*,MarvelDiagnosticRusherPhase);
+--- a/experiments/marvel/marvel_prologue_diagnostic_rusher.c
++++ b/experiments/marvel/marvel_prologue_diagnostic_rusher.c
+@@ -60,6 +60,14 @@
+  for(unsigned i=1;i<k;++i)if(r->part_ids[i]==r->part_ids[k]||r->part_ptr[i]==p)return false;
+  r->part_ptr[k]=p;++r->parts;return true;
+ }
++/* Original default DerivedAttackID and SoundID base Clear setter:
++ * source indexed reset, ID + IsEmpty + ID actual literal-no-op
++ * OnPropertyChanged visits, Game AttackID #869 clears nameCache. */
++static void ctor_default_id(int*index,MarvelDiagnosticEnemyIdVisits*v){
++ *index=-1;++v->set_id;++v->id_notices;++v->literal_tail;
++ ++v->is_empty_notices;++v->literal_tail;
++ ++v->id_notices;++v->literal_tail;
++}
+ static bool derived_ctor(MarvelDiagnosticRusher*r){
+  /* #7932 exact actual nonreference defaults and separate ctor
+     reference objects in original order. Range/DifficultyFloat/nullable
+@@ -75,17 +83,17 @@
+  r->bounds_y[0]=r->bounds_y[1]=0;
+  if(!part(r,RDR_LANES_LIST,&r->rush_lanes))return false;
+  r->rush_ignore_token=true;r->close_width=80;r->close_depth[0]=-12;r->close_depth[1]=12;
+- r->close_id.index=-1;if(!part(r,RDR_CLOSE_ID,&r->close_id))return false;
++ r->close_id.index=-1;if(!part(r,RDR_CLOSE_ID,&r->close_id))return false;ctor_default_id(&r->close_id.index,&r->close_id.visits);r->close_id.name_cache=NULL;
+  r->close_cooldown[0]=2;r->close_cooldown[1]=1;r->close_cooldown[2]=.5f;
+  r->counter_cooldown[0]=r->counter_cooldown[1]=r->counter_cooldown[2]=.2f;
+- r->rush_id.index=-1;if(!part(r,RDR_RUSH_ID,&r->rush_id))return false;
+- r->explode_id.index=-1;r->explode_id.melee=true;if(!part(r,RDR_EXPLODE_ID,&r->explode_id))return false;
+- r->counter_id.index=-1;if(!part(r,RDR_COUNTER_ID,&r->counter_id))return false;
+- r->creator_id.index=-1;r->creator_id.melee=true;if(!part(r,RDR_CREATOR_ID,&r->creator_id))return false;
++ r->rush_id.index=-1;if(!part(r,RDR_RUSH_ID,&r->rush_id))return false;ctor_default_id(&r->rush_id.index,&r->rush_id.visits);r->rush_id.name_cache=NULL;
++ r->explode_id.index=-1;r->explode_id.melee=true;if(!part(r,RDR_EXPLODE_ID,&r->explode_id))return false;ctor_default_id(&r->explode_id.index,&r->explode_id.visits);r->explode_id.name_cache=NULL;
++ r->counter_id.index=-1;if(!part(r,RDR_COUNTER_ID,&r->counter_id))return false;ctor_default_id(&r->counter_id.index,&r->counter_id.visits);r->counter_id.name_cache=NULL;
++ r->creator_id.index=-1;r->creator_id.melee=true;if(!part(r,RDR_CREATOR_ID,&r->creator_id))return false;ctor_default_id(&r->creator_id.index,&r->creator_id.visits);r->creator_id.name_cache=NULL;
+  r->loop_sound.id=(MarvelCookedBytes){empty,0};r->loop_sound.index=-1;
+- if(!part(r,RDR_LOOP_SOUND,&r->loop_sound))return false;
++ if(!part(r,RDR_LOOP_SOUND,&r->loop_sound))return false;ctor_default_id(&r->loop_sound.index,&r->loop_sound.visits);
+  r->explode_sound.id=(MarvelCookedBytes){empty,0};r->explode_sound.index=-1;
+- if(!part(r,RDR_EXPLODE_SOUND,&r->explode_sound))return false;
++ if(!part(r,RDR_EXPLODE_SOUND,&r->explode_sound))return false;ctor_default_id(&r->explode_sound.index,&r->explode_sound.visits);
+  r->show_warning=true;r->hidden_warning_delay=1.1f;r->can_get_up=true;r->derived_ctor_done=true;return true;
+ }
+ static bool all_parts(const MarvelDiagnosticRusher*r){
