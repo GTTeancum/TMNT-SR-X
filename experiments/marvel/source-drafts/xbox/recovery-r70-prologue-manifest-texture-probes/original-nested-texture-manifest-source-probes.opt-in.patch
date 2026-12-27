@@ -1,0 +1,288 @@
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.c
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.c
+@@ -152,6 +152,18 @@
+  if(!z||!z->initialized||z->failed||z->manager!=c.manager||z->generation!=p->generation)return false;
+  *out=z;return true;
+ }
++bool marvel_product_frontend_disc_json_cache_miss(MarvelProductFrontendDiscProvider*p,MarvelProductContentContext c,MarvelCookedBytes key){
++ MarvelSourceObjectCache*z=NULL;
++ if(!key.data||!key.size||!marvel_product_frontend_disc_typed_cache(p,c,&z))return false;
++ if(c.global)return marvel_product_process_global_json_cache_empty(p->process);
++ if(!marvel_product_frontend_disc_lock(p))return false;
++ MarvelProductFrontendDiscContext*r=context(p,&c);
++ /* #9766 CLR null on actual local manager, no source local #9772
++    ordinary occurrence; any future populated cache must be queried
++    rather than pretending an empty local dictionary. */
++ bool ok=r&&record_live(p,r)&& &r->typed_cache==z&&!r->compressed_json_cache;
++ return marvel_product_frontend_disc_unlock(p)&&ok;
++}
+ #endif
+ bool marvel_product_frontend_disc_read_context(void*u,MarvelProductContentContext*out){
+  MarvelProductFrontendDiscProvider*p=u;if(!global_active(p)||!out||!marvel_product_frontend_disc_lock(p))return false;
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.h
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.h
+@@ -52,6 +52,9 @@
+  size_t count,capacity;
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+  MarvelSourceObjectCache typed_cache;
++ /* Original real #9766 local constructor CLR null. Original #9772
++    ordinary direct caller is global worker only, not local manager. */
++ const void *compressed_json_cache;
+ #endif
+  bool allocated,attached,retired;
+ } MarvelProductFrontendDiscContext;
+@@ -157,6 +160,7 @@
+    completeness or load-occurrence proof. Caller must independently
+    own the original source Monitor and exact source load scope. */
+ bool marvel_product_frontend_disc_typed_cache(MarvelProductFrontendDiscProvider*,MarvelProductContentContext,MarvelSourceObjectCache**);
++bool marvel_product_frontend_disc_json_cache_miss(MarvelProductFrontendDiscProvider*,MarvelProductContentContext,MarvelCookedBytes);
+ #endif
+ bool marvel_product_frontend_disc_lock(void*);
+ bool marvel_product_frontend_disc_unlock(void*);
+--- a/experiments/marvel/marvel_product_preload_assembly.c
++++ b/experiments/marvel/marvel_product_preload_assembly.c
+@@ -2,6 +2,9 @@
+ #include "marvel_product_source_singletons.h"
+ #include "marvel_stage01_native_boot_runtime.h"
+ #include <string.h>
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++#include "marvel_product_process_ctor.h"
++#endif
+ static MarvelCookedBytes k(const char*s){return(MarvelCookedBytes){(const uint8_t*)s,strlen(s)};}
+ typedef struct MarvelPreloadAssetVisit {MarvelCookedBytes key;bool native,paged;} MarvelPreloadAssetVisit;
+ static bool eq(MarvelCookedBytes a,MarvelCookedBytes b){
+@@ -202,7 +205,11 @@
+ }
+ static bool json_bind(void*u,const void*d,uint64_t*out){
+  MarvelProductPreloadAssembly*p=u;if(!role(p,MARVEL_PRELOAD_JSON)||p->json_dictionary||d!=&p->leaves->json_dictionary||!next(p,&p->json_id))return false;
+- p->json_dictionary=d;*out=p->json_id;return true;
++ p->json_dictionary=d;
++#ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ if(p->globals->binary_process&&!marvel_product_process_bind_global_json_cache(p->globals->binary_process,p,d,p->json_id))return false;
++#endif
++ *out=p->json_id;return true;
+ }
+ static bool json_owns(void*u,const void*d,uint64_t id){MarvelProductPreloadAssembly*p=u;return live(p)&&d==p->json_dictionary&&d==&p->leaves->json_dictionary&&id&&id==p->json_id&&!p->leaves->json_dictionary.count;}
+ static bool names(void*u,uint64_t*out){MarvelProductPreloadAssembly*p=u;return live(p)&&marvel_product_source_preloaded_names_owns(p->globals->source_singletons,out);}
+--- a/experiments/marvel/marvel_product_process_ctor.c
++++ b/experiments/marvel/marvel_product_process_ctor.c
+@@ -7,6 +7,8 @@
+ #include "marvel_product_frontend_disc_provider.h"
+ #include <SDL_timer.h>
+ #include "marvel_source_sha256.h"
++#include "marvel_prologue_texture_cache.h"
++#include "marvel_product_preload_assembly.h"
+ #endif
+ static MarvelProductProcessCtor *exit_owner;
+ static bool fail(MarvelProductProcessCtor*p){if(p)p->failed=true;return false;}
+@@ -152,11 +154,34 @@
+   marvel_product_context_state_read((MarvelProductContextState*)&p->source_context_state,&s)&&
+   s.generation==p->generation&&!s.context&&!s.worker&&s.use_global_content&&!s.serializing&&!s.handed_off;
+ }
++static int manifest_bg_row(MarvelCookedBytes key){
++ static const char*p[2]={"BG\\Prologue\\Main01","BG\\Prologue\\Main00"};
++ for(unsigned i=0;i<2;i++)if(key.data&&key.size==strlen(p[i])&&!memcmp(key.data,p[i],key.size))return (int)i;
++ return -1;
++}
++static const char* manifest_bg_path(unsigned row,bool json){
++ static const char*p[2][2]={{"D:/Content/BG/Prologue/Main01.zpbn","D:/Content/BG/Prologue/Main01.zjson"},
++                           {"D:/Content/BG/Prologue/Main00.zpbn","D:/Content/BG/Prologue/Main00.zjson"}};
++ return row<2?p[row][json?1:0]:NULL;
++}
++static bool manifest_context_same(MarvelProductContentContext a,MarvelProductContentContext b){return a.manager==b.manager&&a.context==b.context&&a.global==b.global;}
++static bool manifest_texture_source(const MarvelProductProcessCtor*p,const MarvelPrologueTextureCache*c,const MarvelProloguePhysicalTexture*a,MarvelProductContentContext manager,MarvelCookedBytes key,MarvelPrologueTextureCacheVisit phase){
++ return same_thread(p)&&c&&c->content&&c->content->process==p&&c->content->disc==p->typed_disc&&
++   p->engine_manifest_reached&&p->source_manifest.initialized&&!p->source_manifest.failed&&
++   p->source_manifest.identity==p->manifest_static_identity&&p->source_manifest.ops==&p->manifest_ops&&
++   p->source_manifest.process==p->paris&&p->source_manifest.generation==p->generation&&
++   !p->manifest_stream&&!p->manifest_raw.data&&manifest_bg_row(key)>=0&&
++   marvel_prologue_texture_cache_owns_fallback(c,a,manager,key,phase);
++}
+ static bool manifest_visit(void*u,const MarvelOriginalManifestFiles*m,uint64_t process,uint64_t manager,uint64_t gen,const char*cwd,const char*path,bool first){
+  MarvelProductProcessCtor*p=u;
+- return manifest_engine_scope(p)&&m==&p->source_manifest&&process==p->paris&&manager==p->typed_global.manager&&gen==p->generation&&
+-  cwd&&p->source_working_directory&&!strcmp(cwd,p->source_working_directory)&&path&&!strcmp(path,"D:/Content/Global/EngineSettings.zpbn")&&
+-  first&&!m->initialized&&!p->engine_manifest_reached;
++ if(!p||m!=&p->source_manifest||process!=p->paris||gen!=p->generation||!cwd||!p->source_working_directory||strcmp(cwd,p->source_working_directory)||!path)return false;
++ if(first)return manifest_engine_scope(p)&&manager==p->typed_global.manager&&!strcmp(path,"D:/Content/Global/EngineSettings.zpbn")&&
++  !m->initialized&&!p->engine_manifest_reached;
++ unsigned phase=p->manifest_texture_phase;int row=manifest_bg_row(p->manifest_texture_path);
++ if(row<0||(phase!=MPT_BINARY_LOOKUP&&phase!=MPT_JSON_LOOKUP)||manager!=p->manifest_texture_manager.manager||
++   strcmp(path,manifest_bg_path((unsigned)row,phase==MPT_JSON_LOOKUP)))return false;
++ return manifest_texture_source(p,p->manifest_texture_cache,p->manifest_texture_actor,p->manifest_texture_manager,p->manifest_texture_path,(MarvelPrologueTextureCacheVisit)phase);
+ }
+ static bool manifest_read(void*u,MarvelOriginalManifestFiles*m,uint64_t manager,const char*key,MarvelCookedBytes*out,uint64_t*id){
+  MarvelProductProcessCtor*p=u;
+@@ -280,6 +305,53 @@
+     !engine_global_set(p,false)||!p->source->complete_actual_engine_create_or_load(p->source->ctx,p,p->engine_binary_identity))return fail(p);
+  p->engine_create_or_load_complete=true;return true;
+ }
++bool marvel_product_process_bind_global_json_cache(MarvelProductProcessCtor*p,const MarvelProductPreloadAssembly*a,const void*d,uint64_t id){
++ if(!live(p)||!a||!a->prepared||a->failed||!a->workers||!a->leaves||!d||!id||p->source_json_assembly||p->source_global_compressed_json_cache||
++    p->source_global_compressed_json_identity||!p->typed_disc||!p->typed_global.initialized||
++    a->globals!=p->globals||a->context!=&p->source_context_state||p->globals->preload!=&a->workers->source||
++    d!=&a->leaves->json_dictionary||a->json_dictionary!=d||a->json_id!=id||a->leaves->json_dictionary.identity||a->leaves->json_dictionary.count||
++    !marvel_product_boot_worker_owner_current_role(a->workers,MARVEL_PRELOAD_JSON))return false;
++ /* #9772 only actual global manager call in #20049 source worker.
++    Existing dictionary is the actual allocated empty object; not a
++    second synthetic cache. Worker completion publishes it before read. */
++ p->source_json_assembly=a;p->source_global_compressed_json_cache=d;p->source_global_compressed_json_identity=id;
++ return true;
++}
++bool marvel_product_process_global_json_cache_empty(const MarvelProductProcessCtor*p){
++ if(!same_thread(p)||!p->globals->preload||!p->typed_disc||!p->typed_global.initialized)return false;
++ const MarvelSourcePreloadWorker*w=p->globals->preload->workers+MARVEL_PRELOAD_JSON;
++ if(!SDL_AtomicGet((SDL_atomic_t*)&w->finished)||SDL_AtomicGet((SDL_atomic_t*)&w->failed)||!w->completion_receipt)return false;
++ const MarvelProductPreloadAssembly*a=p->source_json_assembly;
++ const void*d=p->source_global_compressed_json_cache;
++ uint64_t id=p->source_global_compressed_json_identity;
++ return a&&a->prepared&&!a->failed&&a->globals==p->globals&&a->context==&p->source_context_state&&a->workers&&
++   &a->workers->source==p->globals->preload&&a->leaves&&d==&a->leaves->json_dictionary&&d==a->json_dictionary&&id&&
++   id==a->json_id&&id==a->leaves->json_dictionary.identity&&id==w->completion_receipt&&
++   !a->leaves->json_dictionary.count&&a->leaves->ops->owns_json_cache(a->leaves->ops->ctx,d,id);
++}
++bool marvel_product_process_texture_manifest_probe(MarvelProductProcessCtor*p,const MarvelPrologueTextureCache*c,const MarvelProloguePhysicalTexture*a,MarvelProductContentContext manager,MarvelCookedBytes key,bool json){
++ int row=manifest_bg_row(key);MarvelPrologueTextureCacheVisit phase=json?MPT_JSON_LOOKUP:MPT_BINARY_LOOKUP;
++ if(!p||row<0||p->manifest_texture_phase||p->manifest_texture_cache||
++    !manifest_texture_source(p,c,a,manager,key,phase))return false;
++ unsigned i=(unsigned)row;const MarvelSourceObjectCacheItem*item=c->inflight_item;
++ if(json){
++  if(p->manifest_bg_bits[i]!=1||p->manifest_bg_item[i]!=item||!manifest_context_same(p->manifest_bg_manager[i],manager)||
++     !marvel_product_frontend_disc_json_cache_miss(p->typed_disc,manager,key))return false;
++ }else if(p->manifest_bg_bits[i]||p->manifest_bg_item[i]||p->manifest_bg_manager[i].manager)return false;
++ p->manifest_texture_cache=c;p->manifest_texture_actor=a;p->manifest_texture_manager=manager;p->manifest_texture_path=key;p->manifest_texture_phase=phase;
++ bool exists=true;bool ok=marvel_original_manifest_file_exists(&p->source_manifest,&p->manifest_ops,p->paris,manager.manager,p->generation,
++   p->source_working_directory,manifest_bg_path(i,json),&exists)&&!exists;
++ p->manifest_texture_phase=0;p->manifest_texture_cache=NULL;p->manifest_texture_actor=NULL;p->manifest_texture_manager=(MarvelProductContentContext){0};p->manifest_texture_path=(MarvelCookedBytes){0};
++ if(ok){
++  p->manifest_bg_item[i]=item;p->manifest_bg_manager[i]=manager;p->manifest_bg_bits[i]|=json?2u:1u;
++ }
++ return ok;
++}
++bool marvel_product_process_texture_manifest_owns_probes(const MarvelProductProcessCtor*p,const MarvelPrologueTextureCache*c,const MarvelProloguePhysicalTexture*a,MarvelProductContentContext manager,MarvelCookedBytes key){
++ int row=manifest_bg_row(key);
++ return row>=0&&manifest_texture_source(p,c,a,manager,key,MPT_NATIVE_LOAD)&&!p->manifest_texture_phase&&!p->manifest_texture_cache&&
++   p->manifest_bg_bits[row]==3&&p->manifest_bg_item[row]==c->inflight_item&&manifest_context_same(p->manifest_bg_manager[row],manager);
++}
+ #endif
+ bool marvel_product_process_context_read(const MarvelProductProcessCtor*p,uint64_t*out,bool*load,bool*save){
+  if(!p||!out||!load||!save||!marvel_product_process_ctor_owns((void*)p,MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT,p->context))return false;
+--- a/experiments/marvel/marvel_product_process_ctor.h
++++ b/experiments/marvel/marvel_product_process_ctor.h
+@@ -57,6 +57,16 @@
+  MarvelCookedBytes manifest_raw;
+  uint64_t manifest_stream_identity,manifest_static_identity,engine_binary_identity;
+  bool manifest_clean_eof,engine_manifest_reached,engine_global_write,engine_global_value,engine_create_or_load_complete;
++ const struct MarvelPrologueTextureCache *manifest_texture_cache;
++ const struct MarvelProloguePhysicalTexture *manifest_texture_actor;
++ MarvelProductContentContext manifest_texture_manager;
++ MarvelCookedBytes manifest_texture_path;
++ const MarvelSourceObjectCacheItem *manifest_bg_item[2];
++ MarvelProductContentContext manifest_bg_manager[2];
++ unsigned manifest_texture_phase,manifest_bg_bits[2];
++ const struct MarvelProductPreloadAssembly *source_json_assembly;
++ const void *source_global_compressed_json_cache;
++ uint64_t source_global_compressed_json_identity;
+ #endif
+  const char *project_name,*culture,*content_root;
+  Animator loading_animation;
+@@ -80,6 +90,14 @@
+    original EngineSettings LoadParisBinary occurrence, never late Scene. */
+ bool marvel_product_process_engine_owns_global_write(const MarvelProductProcessCtor*,bool);
+ bool marvel_product_process_engine_create_or_load_finish(MarvelProductProcessCtor*);
++/* Same process source manifest FileExists, real pending nested named
++   Texture2D source #9791 then #9793 (no later lazy initialization). */
++bool marvel_product_process_texture_manifest_probe(MarvelProductProcessCtor*,const struct MarvelPrologueTextureCache*,const struct MarvelProloguePhysicalTexture*,MarvelProductContentContext,MarvelCookedBytes,bool json);
++/* Exact actual global CacheJsonFiles source worker stores the existing
++   empty dictionary object into the real process global manager. */
++bool marvel_product_process_bind_global_json_cache(MarvelProductProcessCtor*,const struct MarvelProductPreloadAssembly*,const void*,uint64_t);
++bool marvel_product_process_global_json_cache_empty(const MarvelProductProcessCtor*);
++bool marvel_product_process_texture_manifest_owns_probes(const MarvelProductProcessCtor*,const struct MarvelPrologueTextureCache*,const struct MarvelProloguePhysicalTexture*,MarvelProductContentContext,MarvelCookedBytes);
+ bool marvel_product_process_engine_input_begin(MarvelProductProcessCtor*);
+ bool marvel_product_process_engine_binary_begin(MarvelProductProcessCtor*,MarvelCookedBytes);
+ bool marvel_product_process_engine_input_end(MarvelProductProcessCtor*,bool actual_read_complete);
+--- a/experiments/marvel/marvel_prologue_raw_texture_source.c
++++ b/experiments/marvel/marvel_prologue_raw_texture_source.c
+@@ -85,7 +85,9 @@
+ bool marvel_prologue_raw_texture_load(void*u,const MarvelPrologueTextureCache*c,const MarvelProloguePhysicalTexture*a,MarvelProductContentContext manager,MarvelCookedBytes key,uint64_t id,MarvelPrologueTextureBacking*out){
+  MarvelPrologueRawTextureSource*o=u;int row=key_row(key);
+  if(!live(o)||c!=o->cache||row<0||!out||out->native_texture||out->lease||
+-    !inflight(o,a,manager,key,id,(unsigned)row)||!o->ops->owns_original_xnb_route(o->ops->ctx,o,a,manager,key,id))return false;
++    !inflight(o,a,manager,key,id,(unsigned)row)||
++    !marvel_product_process_texture_manifest_owns_probes(c->content->process,c,a,manager,key)||
++    !o->ops->owns_original_xnb_route(o->ops->ctx,o,a,manager,key,id))return false;
+  MarvelPrologueRawTextureSlot*s=o->slots+row;MarvelCookedBytes raw={0};
+  unsigned actual=2;
+  if(s->accepted||s->raw.data||!marvel_prologue_raw_file_read((unsigned)row,key,&raw)||
+--- a/experiments/marvel/marvel_prologue_texture_cache.c
++++ b/experiments/marvel/marvel_prologue_texture_cache.c
+@@ -68,6 +68,20 @@
+  else return false;
+  return visit(c,a,path,r,t,MPT_SELECT);
+ }
++bool marvel_prologue_texture_cache_owns_fallback(const MarvelPrologueTextureCache*c,const MarvelProloguePhysicalTexture*a,MarvelProductContentContext manager,MarvelCookedBytes path,MarvelPrologueTextureCacheVisit phase){
++ if(!c||!c->entered||c->count>=2||!c->inflight_item||c->inflight_actor!=a||c->inflight_type!=MPT_TEXTURE2D||
++    c->inflight_visit!=phase||!same_context(c->inflight_manager,manager)||!actor_live(c,a,path,c->count,true))return false;
++ unsigned i=c->count;const MarvelSourceObjectCacheItem*item=c->inflight_item;MarvelSourceObjectCache*z=NULL;
++ if(item->object||item->object_identity||strcmp(item->key,plain[i])||
++    !manager_cache(c,manager,&z)||!marvel_source_object_cache_owns_item(z,item)||
++    !z->stack.count||z->stack.rows[z->stack.count-1]!=item)return false;
++ if(phase==MPT_NATIVE_LOAD){
++  const MarvelPrologueTexture2D*t=c->texture2d[i];
++  return t&&t->identity&&t->identity==c->inflight_identity&&same_context(t->manager,manager)&&
++     c->ops->owns_identity(c->ops->ctx,c,t,t->identity);
++ }
++ return (phase==MPT_BINARY_LOOKUP||phase==MPT_RAWDATA_MISS||phase==MPT_JSON_LOOKUP)&&!c->texture2d[i]&&!c->inflight_identity;
++}
+ static bool owns_underlying(const MarvelPrologueTextureCache*c,const MarvelProloguePhysicalTexture*a,const MarvelPrologueTexture2D*t,unsigned i){
+  if(!t||!t->identity||!c->ops->owns_identity(c->ops->ctx,c,t,t->identity)||!equal(t->source_path,authored[i])||t->backing.generation!=c->content->generation||
+     !t->backing.native_texture||t->backing.native_texture==t||!t->backing.lease||t->backing.width!=width[i]||t->backing.height!=288||
+@@ -92,12 +106,26 @@
+   if(!visit(c,a,path,&r,MPT_TEXTURE2D,MPT_MISS_NOTICE)||
+      !marvel_source_object_cache_begin(r.cache,r.key,filename[i],started,&item)||
+      !visit(c,a,path,&r,MPT_TEXTURE2D,MPT_DLC_MISS))goto done;
++  /* #9777 exact generic fallback order. These are actual prior source
++     cache/route occurrences, not a physical DVD absence assumption.
++     Original binary and JSON probes use same retained #9795 static.
++     Root independently owns RawDataMode false/LoadRawData null and
++     actual compressedJsonCache miss at the corresponding visits. */
++  c->inflight_item=item;c->inflight_identity=0;
++  MarvelProductProcessCtor*p=c->content->process;
++  if(!visit(c,a,path,&r,MPT_TEXTURE2D,MPT_BINARY_LOOKUP)||
++     !marvel_product_process_texture_manifest_probe(p,c,a,r.manager,path,false)||
++     !visit(c,a,path,&r,MPT_TEXTURE2D,MPT_RAWDATA_MISS)||
++     !marvel_prologue_texture_cache_owns_fallback(c,a,r.manager,path,MPT_RAWDATA_MISS)||
++     !visit(c,a,path,&r,MPT_TEXTURE2D,MPT_JSON_LOOKUP)||
++     !marvel_product_process_texture_manifest_probe(p,c,a,r.manager,path,true))goto done;
+   t=calloc(1,sizeof*t);if(!t)goto done;c->texture2d[i]=t;
+   t->manager=r.manager;t->source_path=path;
+   if(!c->ops->next_identity(c->ops->ctx,c,t,&t->identity)||!t->identity||
+      !c->ops->owns_identity(c->ops->ctx,c,t,t->identity))goto done;
+   c->inflight_identity=t->identity;c->inflight_item=item;
+   if(!visit(c,a,path,&r,MPT_TEXTURE2D,MPT_NATIVE_LOAD)||
++     !marvel_product_process_texture_manifest_owns_probes(p,c,a,r.manager,path)||
+      !c->ops->load_native_texture(c->ops->ctx,c,a,t->manager,path,t->identity,&t->backing)||
+      !t->backing.native_texture||!t->backing.lease||t->backing.generation!=c->content->generation||t->backing.width!=width[i]||t->backing.height!=288||
+      !c->ops->owns_native_texture(c->ops->ctx,c,a,t->manager,path,t->identity,&t->backing)||
+--- a/experiments/marvel/marvel_prologue_texture_cache.h
++++ b/experiments/marvel/marvel_prologue_texture_cache.h
+@@ -28,7 +28,7 @@
+  bool has_focus,initialized;
+ } MarvelPrologueReloadableTexture;
+ typedef enum MarvelPrologueTextureCacheType {MPT_RELOADABLE=1,MPT_TEXTURE2D} MarvelPrologueTextureCacheType;
+-typedef enum MarvelPrologueTextureCacheVisit {MPT_SELECT=1,MPT_LOOKUP_HIT,MPT_REPLACEMENT_CHECK,MPT_MISS_NOTICE,MPT_DLC_MISS,MPT_NATIVE_LOAD,MPT_COMPLETE_NOTICE} MarvelPrologueTextureCacheVisit;
++typedef enum MarvelPrologueTextureCacheVisit {MPT_SELECT=1,MPT_LOOKUP_HIT,MPT_REPLACEMENT_CHECK,MPT_MISS_NOTICE,MPT_DLC_MISS,MPT_BINARY_LOOKUP,MPT_RAWDATA_MISS,MPT_JSON_LOOKUP,MPT_NATIVE_LOAD,MPT_COMPLETE_NOTICE} MarvelPrologueTextureCacheVisit;
+ typedef struct MarvelPrologueTextureCacheOps {
+  void *ctx;
+  /* Actual R81 path setter source occurrence, not simply a matching string. */
+@@ -66,6 +66,10 @@
+ /* Actual same R57 diagnostic read/Scene ObjectCacheItem, after real
+    constructor. No partial root substitution or native lease creation. */
+ bool marvel_prologue_texture_cache_prepare(MarvelPrologueTextureCache*,const MarvelPrologueTextureCacheOps*,MarvelPrologueSceneContentLoad*,const MarvelPrologueDiagnosticReader*,const MarvelSourceObjectCacheItem*);
++/* Actual pending inner Texture2D #9791/#9793 source visit BEFORE
++   underlying object allocation, or real same item during native load.
++   Root prior-cache/source ownership remains independently mandatory. */
++bool marvel_prologue_texture_cache_owns_fallback(const MarvelPrologueTextureCache*,const MarvelProloguePhysicalTexture*,MarvelProductContentContext,MarvelCookedBytes,MarvelPrologueTextureCacheVisit);
+ bool marvel_prologue_texture_cache_load(MarvelPrologueTextureCache*,MarvelProloguePhysicalTexture*,MarvelCookedBytes,MarvelPrologueTextureLease*);
+ bool marvel_prologue_texture_cache_owns(const MarvelPrologueTextureCache*,const MarvelProloguePhysicalTexture*,const MarvelPrologueTextureLease*);
+ #endif
