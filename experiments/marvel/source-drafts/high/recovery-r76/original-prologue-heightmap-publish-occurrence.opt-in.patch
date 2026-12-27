@@ -1,0 +1,44 @@
+--- a/experiments/marvel/marvel_prologue_playfield_runtime.c
++++ b/experiments/marvel/marvel_prologue_playfield_runtime.c
+@@ -74,12 +74,20 @@
+  if(!o->set_freeze_tile_animations(u,r,false))return fail(r);
+  for(unsigned i=0;i<r->tile_count;i++)if(!o->tick_original_tileset(u,r,r->tilesets[i],0.f))return fail(r);
+  MarvelPrologueCollisionSourceOps q={r,source};
+- if(!marvel_prologue_collision_heightmap(&q,r->source_key,r->decoded,&r->collision,r->heights,r->count)||
+-    !o->publish_actual_heightmap(u,r,&r->collision,r->heights,r->count)||
+-    !o->read_actual_native_map(u,r,&r->native)||!map_match(r,&r->native)||!o->owns_actual_heightmap(u,r,r->heights,r->count)||
++ if(r->heightmap_generation_visits||r->heightmap_publish_live||
++    !marvel_prologue_collision_heightmap(&q,r->source_key,r->decoded,&r->collision,r->heights,r->count))return fail(r);
++ /* Original #16550 actual generated source rows are now complete. The
++    native backing provider must enter only while this real visit lives. */
++ ++r->heightmap_generation_visits;r->heightmap_publish_live=true;
++ bool published=o->publish_actual_heightmap(u,r,&r->collision,r->heights,r->count);
++ r->heightmap_publish_live=false;
++ if(!published||!o->read_actual_native_map(u,r,&r->native)||!map_match(r,&r->native)||!o->owns_actual_heightmap(u,r,r->heights,r->count)||
+     !o->set_shadows_enabled(u,r,true)||!live(r,MPF_INIT,0))return fail(r);
+  r->initialized=true;return true;
+ }
++bool marvel_prologue_playfield_runtime_owns_heightmap_publish(const MarvelProloguePlayfieldRuntime*r,const MarvelCookedTileLayer*l,const MarvelCookedHeight*h,size_t n){
++ return live(r,MPF_INIT,0)&&!r->initialized&&r->heightmap_publish_live&&r->heightmap_generation_visits==1&&r->layer_inits==3&&r->tile_count==1&&l==&r->collision&&h==r->heights&&n==r->count&&n==357u*36u;
++}
+ bool marvel_prologue_playfield_runtime_reset(MarvelProloguePlayfieldRuntime*r,unsigned round){
+  if(!round||!live(r,MPF_RESET,round)||!retained(r)||r->resets==UINT_MAX||round!=r->resets+1||r->collision_resets!=r->resets)return fail(r);
+  const MarvelProloguePlayfieldRuntimeOps*o=r->ops;void*u=o->ctx;
+--- a/experiments/marvel/marvel_prologue_playfield_runtime.h
++++ b/experiments/marvel/marvel_prologue_playfield_runtime.h
+@@ -55,11 +55,13 @@
+  MarvelCookedTileLayer collision;
+  MarvelCookedHeight*heights;size_t count;
+  MarvelPrologueNativeMapLease native;
+- unsigned tile_count,layer_inits,resets,collision_resets;
+- bool prepared,initialized,failed;
++ unsigned tile_count,layer_inits,resets,collision_resets,heightmap_generation_visits;
++ bool prepared,initialized,failed,heightmap_publish_live;
+ };
+ bool marvel_prologue_playfield_runtime_prepare(MarvelProloguePlayfieldRuntime*,const MarvelProloguePlayfieldRuntimeOps*,const void*,const void*,const void*,Scene*,uint64_t,uint64_t,uint64_t,uint64_t,const void*const[3],MarvelCookedBytes,MarvelCookedBytes,MarvelCookedHeight*,size_t);
+ bool marvel_prologue_playfield_runtime_init(MarvelProloguePlayfieldRuntime*);
++/* Exact original #16550 completed generation, inside actual source publish only. */
++bool marvel_prologue_playfield_runtime_owns_heightmap_publish(const MarvelProloguePlayfieldRuntime*,const MarvelCookedTileLayer*,const MarvelCookedHeight*,size_t);
+ bool marvel_prologue_playfield_runtime_reset(MarvelProloguePlayfieldRuntime*,unsigned);
+ bool marvel_prologue_playfield_runtime_owns_collision_reset(MarvelProloguePlayfieldRuntime*,unsigned);
+ bool marvel_prologue_playfield_runtime_collision_reset(MarvelProloguePlayfieldRuntime*,unsigned);

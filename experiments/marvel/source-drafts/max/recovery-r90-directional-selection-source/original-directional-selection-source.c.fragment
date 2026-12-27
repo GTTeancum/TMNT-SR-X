@@ -1,0 +1,90 @@
+/* Proposed append to R70 marvel_product_main_selection_logic.c.
+ * Inactive source-only proposal; coherent source fields not yet compiled.
+ * Add original_main_focus_position.h and string.h to predecessor includes. */
+static bool move_phase_ok(MarvelMainSelectionLogicVisit d){return d>=MARVEL_MAIN_SELECTION_MOVE_UP&&d<=MARVEL_MAIN_SELECTION_MOVE_RIGHT;}
+static bool move_scope(MarvelProductMainSelectionLogic*p,MarvelNativeMenuControl*c,uint64_t v,float dt,MarvelMainSelectionLogicVisit d,LogicView*out){
+ if(!p||p->move_failed||!move_phase_ok(d)||!p->ops||!p->ops->play_actual_move_sound||!live(p,c,v,dt,out))return false;
+ MarvelProductNativeTitleInput*t=p->story->title;MarvelProductMenuContext*g=&out->m->menu;
+ return out->focus&&c->visible&&g->focus==c->id&&c->ordinal==(out->kind?14u:4u)&&g->state==(out->kind?MARVEL_MAIN_STORY:MARVEL_MAIN_MENU)&&out->m->flow->main_state==g->state&&g->controller&&g->controller==t->controller.id&&g->game_menu_controller==g->controller&&!g->disable_input&&!g->game_menu_disable_input&&g->button.active==33&&t->joined&&!t->failed&&t->frame_live&&!t->ticking&&t->source_frame==v&&t->controller.frame_active&&t->controller.visit==v&&t->controller.input.live&&!t->controller.input.failed&&p->tick_visit[out->kind]==v&&marvel_product_main_story_source_owns_section_fixed(p->story,v,g->state)&&p->ops->owns_occurrence(p->ops->ctx,p,c,d,v,dt,0);
+}
+static const MarvelFrontendField*move_vec(const MarvelNativeMenuControl*c,const char*k){const MarvelFrontendField*f=marvel_cooked_frontend_field(c->typed,c->ordinal,k);return f&&f->kind==MARVEL_FRONTEND_F32&&f->count==2?f:NULL;}
+static bool positions_live(const LogicView*v,const MarvelNativeMenuControl*c){
+ const MarvelFrontendField*o=move_vec(c,"Offset"),*a=move_vec(c,"ArrowOffset"),*u=move_vec(c,"CursorOffset");if(!o||!a||!u)return false;
+ bool hidden[MARVEL_MAIN_SELECTION_PLAN_MAX];for(size_t i=0;i<v->count;i++)hidden[i]=v->items[i]->hidden;
+ MarvelOriginalMainFocusPosition expected={0};float pos[2]={c->x,c->y};
+ if(!marvel_original_main_focus_position(hidden,v->count,v->s->base_position,v->s->selected,v->max,o->value.f,a->value.f,u->value.f,pos,&expected))return false;
+ for(size_t i=0;i<v->count;i++)for(unsigned j=0;j<2;j++)if(!isfinite(v->items[i]->position[j])||v->items[i]->position[j]!=expected.items[i][j])return false;
+ return true;
+}
+static MarvelProductMainMenuItem*selected_move(const LogicView*v){return v->none||!v->count||v->s->selected<0||(size_t)v->s->selected>=v->count?NULL:v->items[v->s->selected];}
+/* #15422 actual GetNextItem: source wrap flag remains true after crossing
+ * edge; no CanSelectionLoop read; hidden/disabled skipped, current
+ * selection sentinel checked BEFORE candidate/body on every iteration. */
+static MarvelProductMainMenuItem*next_move(const LogicView*v,bool previous,bool*wrap){
+ *wrap=false;if(!selected_move(v))return NULL;int32_t start=v->s->selected,idx=start+(previous?-1:1);
+ while(idx!=v->s->selected){
+  if(idx<0){idx=(int32_t)v->count-1;*wrap=true;}else if((size_t)idx>=v->count){idx=0;*wrap=true;}
+  /* Actual IL checks equality before wrap, then candidate may be
+   * original selected after wrap (caller #15421 checks distinct). */
+  MarvelProductMainMenuItem*i=v->items[idx];if(i->enabled&&!i->hidden)return i;
+  idx+=previous?-1:1;
+ }
+ return NULL;
+}
+/* #15421 exact dominant absolute delta, Y on equal magnitude. */
+static bool move_direction(const LogicView*v,bool previous,float out[2]){
+ out[0]=out[1]=0.f;MarvelProductMainMenuItem*cur=selected_move(v);if(!cur||v->count<=1)return true;
+ bool wrap=false;MarvelProductMainMenuItem*next=next_move(v,previous,&wrap);if(!next||next==cur)return true;
+ float x=cur->position[0]-next->position[0],y=cur->position[1]-next->position[1];if(!isfinite(x)||!isfinite(y))return false;
+ if(fabsf(x)>fabsf(y))out[0]=x>0.f?1.f:-1.f;else out[1]=y>0.f?1.f:-1.f;
+ if(wrap){out[0]*=-1.f;out[1]*=-1.f;}return true;
+}
+static bool cursor_reset(LogicView*v){
+ MarvelProductSelectionAnimator*a=v->s->anim;const AnimSet*set=a->lease.view;Animator*z=&a->animator;
+ if(!v->s->source_cursor_color_valid||!a->initialized||!set||!set->hdr||set->hdr->version!=4||set->hdr->variantCount!=1||set->hdr->paletteRows||set->hdr->msgCount||a->lease.texture_variant||a->lease.palette||z->set!=set||!z->visible||z->anim<0||!marvel_cooked_string_equals(a->path,"Animations\\Menu\\Common\\Cursor\\Cursor")||!marvel_cooked_string_equals(a->id,"Cursorarrow")||!marvel_product_frontend_anim_owns(v->m->globals->frontend,a->path,&a->lease)||animFind(set,"Cursorarrow")!=z->anim||!animatorRequireMarvelClip(z,(unsigned)z->anim)||animatorMarvelMessageFault(z))return false;
+ int clip=z->anim;uint32_t first=set->anims[clip].firstFrame;if(first>=set->hdr->frameCount)return false;
+ /* #16900 reset same original current clip, messages suspended/restored;
+  * actual one no-palette texture variant and renderer default-only
+  * scale/rotation/flip/blink state. R79 retained AnimColor is mutable. */
+ animatorReset(z);v->s->source_cursor_color=0xffffffffu;
+ return z->set==set&&z->anim==clip&&z->frame==0&&z->delay==set->frames[first].duration&&z->playSpeed==1.f&&!z->reversed&&!z->marvelLoopedOnce&&z->marvelLoopingSound<0&&!animatorMarvelMessageFault(z);
+}
+bool marvel_product_main_selection_claim_move(MarvelProductMainSelectionLogic*p,const char*k,uint64_t*out){
+ LogicView v={0};if(!p||!out||*out||!k||strcmp(k,"MenuMoveCursorSound")||!p->moving||!p->move_sound_live||p->move_claimed||!p->move_serial||p->move_before==p->move_after||!p->move_control||!move_scope(p,(MarvelNativeMenuControl*)p->move_control,p->current_move_visit,p->move_dt,p->move_phase,&v)||v.s->selected!=p->move_after||!positions_live(&v,p->move_control))return false;
+ const MarvelFrontendField*f=field(p->move_control,"MoveSound",MARVEL_FRONTEND_SOUND);if(!f||f->value.text.size)return false;
+ p->move_claimed=true;*out=p->move_serial;return true;
+}
+bool marvel_product_main_selection_logic_direction(MarvelProductMainSelectionLogic*p,MarvelNativeMenuControl*c,uint64_t visit,float dt,MarvelMainSelectionLogicVisit d){
+ LogicView v={0};if(!p||p->moving||!move_scope(p,c,visit,dt,d,&v)||!positions_live(&v,c))return false;
+ bool horizontal=d==MARVEL_MAIN_SELECTION_MOVE_LEFT||d==MARVEL_MAIN_SELECTION_MOVE_RIGHT;unsigned axis=horizontal?1u:0u;
+ if(visit<=p->move_visit[v.kind][axis]||(!horizontal&&p->move_visit[v.kind][1]==visit))return false;
+ p->moving=true;p->move_control=c;p->current_move_visit=visit;p->move_dt=dt;p->move_phase=d;
+ float q[2];if(!move_direction(&v,true,q))goto fail;
+ unsigned comp=horizontal?0u:1u;bool positive=d==MARVEL_MAIN_SELECTION_MOVE_UP||d==MARVEL_MAIN_SELECTION_MOVE_LEFT;
+ int step=0;if(positive?q[comp]>0.f:q[comp]<0.f)step=-1;
+ else{if(!move_direction(&v,false,q))goto fail;if(positive?q[comp]>0.f:q[comp]<0.f)step=1;}
+ if(step){
+  /* #15419/20 Items.Count, Selection old getter, independent Selection
+   * getter +/-1, real recursive source setter, then read Selection. */
+  p->move_before=v.s->selected;
+  if(!select_internal(&v,c,v.s->selected+step))goto fail;
+  p->move_after=v.s->selected;
+  if(p->move_after!=p->move_before){
+   const MarvelFrontendField*f=field(c,"MoveSound",MARVEL_FRONTEND_SOUND);if(!f||f->value.text.size||p->move_serial==UINT64_MAX)goto fail;
+   /* #15432 actual empty own SoundID -> typed MenuSettings.MenuMoveCursorSound,
+    * source PlaySound(-1) synchronously and separately from Popup/R88. */
+   ++p->move_serial;p->move_sound_live=true;p->move_claimed=false;
+   bool ok=p->ops->play_actual_move_sound(p->ops->ctx,p,"MenuMoveCursorSound");p->move_sound_live=false;
+   if(!ok||!p->move_claimed||!cursor_reset(&v))goto fail;
+   v.s->changed=true;
+  }
+ }
+ if(horizontal){
+  /* #15425/26 after possible Move, independent SelectedItem getter,
+   * if nonnull independent second getter + virtual PressedLeft/Right.
+   * actual TextSelectionItem/NotificationSelectionItem inherit #15312/13 literal ret. */
+  MarvelProductMainMenuItem*i=selected_move(&v);if(i){i=selected_move(&v);if(!i||(i->type!=MARVEL_MAIN_TEXT_ITEM&&i->type!=MARVEL_MAIN_NOTIFICATION_ITEM))goto fail;}
+ }
+ p->move_visit[v.kind][axis]=visit;p->moving=p->move_claimed=false;p->move_control=NULL;p->current_move_visit=0;return true;
+fail:p->moving=p->move_claimed=p->move_sound_live=false;p->move_control=NULL;p->current_move_visit=0;p->move_failed=true;return false;
+}

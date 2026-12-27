@@ -1,0 +1,7 @@
+# Exact R54 original Prologue transport source-only restart delta
+
+Distinct actual R54 compiled source stage 2,284/2,284 exact files and clean selected native i386 COFF 526/526. This source-only delta uses exact verified R47 2,282-row parent, with four changed C/H and two original Packet10 C/H additions; no other parent change. Source original Message39 and Packet10 owner, no activated root callback/guest. Exact new archived staged manifest SHA256 79dc621fbfc3a7a3e904c7fb267c0c92fd93c8492ec182e78b2eb0daf053077d. Exact original R54 source build recipe is sibling source-drafts/xbox/recovery-r54-prologue-transport-source-compile; builder SHA eed25583cfcac925f6cd1a1f1bb6b77e7f04db1c0b9c8bdabcbf65438ecc0cb1. No native artifacts or original/converted user assets included.
+
+First restore exact V17 then exact R47 source anchors as documented, verifying both. Verify this directory SHA256SUMS, then:
+  python3 materialize_transport_delta.py --anchor . --base-anchor ../restart-r47-source-closure --base-stage /path/to/exact-r47-stage --output /path/to/empty-r54-stage
+Actual independent empty-scratch R54 materialization succeeded 2,284/2,284 exact source/mode/hash, 6 changed or new files, missing0/differing0. It verifies entire parent and final staged manifest before source use. Rebuild actual native objects with the independently pinned official NXDK and canonical native build inputs as prior source docs. Source-only compile proof not link, physical scene, guest, user input, consent or gameplay.
