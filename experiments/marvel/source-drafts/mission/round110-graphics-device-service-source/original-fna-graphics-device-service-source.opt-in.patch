@@ -1,0 +1,382 @@
+--- a/experiments/marvel/marvel_source_fna_managers.c
++++ b/experiments/marvel/marvel_source_fna_managers.c
+@@ -3,7 +3,11 @@
+ #include <string.h>
+ static bool next(void*u,bool(*f)(void*,uint64_t*),uint64_t*out){return f&&out&&!*out&&f(u,out)&&*out;}
+ bool marvel_source_game_services_ctor(MarvelSourceGameServices*s,const void*game,uint64_t id,void*u,bool(*f)(void*,uint64_t*)){
+- if(!s||s->constructed||s->game||!game||!id||!next(u,f,&s->identity)||!next(u,f,&s->dictionary_identity)||
++ if(!s||s->constructed||s->game||
++#ifdef TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE
++    s->count||s->get_visits||s->add_visits||s->entries[0].type||s->entries[1].type||
++#endif
++    !game||!id||!next(u,f,&s->identity)||!next(u,f,&s->dictionary_identity)||
+     s->identity==id||s->dictionary_identity==s->identity||s->dictionary_identity==id)return false;
+  s->game=game;s->game_identity=id;s->constructed=true;return true;
+ }
+--- a/experiments/marvel/marvel_source_fna_managers.h
++++ b/experiments/marvel/marvel_source_fna_managers.h
+@@ -8,6 +8,13 @@
+  const MarvelSourceFnaManager *target;
+  uint64_t identity,target_identity;
+ } MarvelSourceFnaWeakRef;
++#ifdef TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE
++struct MarvelSourceFnaServiceType;
++typedef struct MarvelSourceGameServiceEntry {
++ const struct MarvelSourceFnaServiceType*type;
++ const void*provider;uint64_t identity;
++} MarvelSourceGameServiceEntry;
++#endif
+ typedef struct MarvelSourceGameServices {
+  const void*game;
+  uint64_t game_identity,identity,dictionary_identity;
+@@ -15,6 +22,12 @@
+     GraphicsDeviceManager's later real AddService is a separate source
+     occurrence; this owner does not infer it from native renderer. */
+  bool constructed;
++#ifdef TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE
++ /* Actual FNA GameServiceContainer dictionary entries; these source
++    two service keys are the reached early registrations. */
++ MarvelSourceGameServiceEntry entries[2];
++ unsigned count,get_visits,add_visits;
++#endif
+ } MarvelSourceGameServices;
+ typedef struct MarvelSourceFnaManagerRegistry {
+  const void*process;
+--- a/experiments/marvel/marvel_product_process_ctor.c
++++ b/experiments/marvel/marvel_product_process_ctor.c
+@@ -6,6 +6,10 @@
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ #include "marvel_product_frontend_disc_provider.h"
+ #include <SDL_timer.h>
++#ifdef TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE
++#include <SDL.h>
++#include "render.h"
++#endif
+ #include <windows.h>
+ #include "marvel_source_sha256.h"
+ #include "marvel_prologue_texture_cache.h"
+@@ -61,9 +65,17 @@
+  uint64_t manager=0;
+  /* FNA #1581 Services container at IL63 before ordinary Game.Content
+     at IL74, independent of Game.exe Paris private _content at IL59. */
+- return p&&p->paris&&marvel_source_game_services_ctor(&p->game_services,p,p->paris,p,fna_identity)&&
++ bool ok=p&&p->paris&&marvel_source_game_services_ctor(&p->game_services,p,p->paris,p,fna_identity)&&
+   marvel_source_fna_managers_cctor(&p->fna_managers,p,p->generation,p,fna_identity)&&fna_identity(p,&manager)&&
+   marvel_source_fna_manager_ctor(&p->game_content_owner,&p->fna_managers,&p->fna_game_content,NULL,&p->game_services,manager,"");
++#ifdef TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE
++ /* Original base Game.Window source field is created AFTER ordinary
++    Game.Content, before derived Game.exe Paris ctor. Direct Xbox
++    actual early controller/timer backend has no SDL desktop window. */
++ if(ok)ok=tmnxOriginalPreRendererInputReady()&&!(SDL_WasInit(SDL_INIT_VIDEO)&SDL_INIT_VIDEO)&&
++   marvel_source_fna_window_ctor(&p->game_window,p,p->paris,p->generation,SDL_GetPlatform(),true,p,fna_identity);
++#endif
++ return ok;
+ }
+ static bool global_content_ctor(MarvelProductProcessCtor*p){
+  uint64_t manager=0;
+@@ -148,11 +160,20 @@
+ }
+ bool marvel_product_process_ctor_owns(void*u,MarvelProductCtorStep s,uint64_t id){
+  MarvelProductProcessCtor*p=u;if(!live(p)||!id||p->globals->generation!=p->generation||p->globals->serial!=p->serial)return false;
+- if(s==MARVEL_CTOR_PARIS_ENGINE)return id==p->paris&&p->thread&&nxIsDriveMounted('D')&&tmnxOriginalPreRendererInputReady();
++ if(s==MARVEL_CTOR_PARIS_ENGINE)return id==p->paris&&p->thread&&nxIsDriveMounted('D')&&tmnxOriginalPreRendererInputReady()
++#if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE)
++ &&p->game_window.constructed&&p->game_window.game==p&&p->game_window.game_identity==p->paris&&
++ marvel_source_fna_manager_owns(&p->fna_managers,&p->game_content_owner,p->game_content_owner.identity)
++#endif
++ ;
+  if(s==MARVEL_CTOR_PROJECT_CULTURE_EXIT)return id==p->project&&exit_owner==p&&p->exit_registered&&p->project_name&&p->culture&&!strcmp(p->project_name,"Game")&&!strcmp(p->culture,"en-US");
+  if(s==MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT)return id==p->context&&p->message_lock&&p->asset_registry_lock&&p->message_lock!=p->asset_registry_lock&&
+   p->content->prepared&&p->content->ops==&p->content_ops&&p->globals->content==p->content&&p->threaded_load&&p->threaded_save&&
+-  p->boot->source_context_state==&p->source_context_state&&marvel_product_context_state_owns_boot(&p->source_context_state,p->boot,p->globals)&&p->content_root&&!strcmp(p->content_root,"Content")&&(p->boot->prepared||context_idle(p));
++  p->boot->source_context_state==&p->source_context_state&&marvel_product_context_state_owns_boot(&p->source_context_state,p->boot,p->globals)&&p->content_root&&!strcmp(p->content_root,"Content")&&(p->boot->prepared||context_idle(p))
++#if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE)
++ &&p->context_services==&p->game_services&&marvel_source_fna_manager_owns(&p->fna_managers,&p->global_content_owner,p->global_content_owner.identity)
++#endif
++ ;
+  return false;
+ }
+ bool marvel_product_process_ctor_bind_leaves(MarvelProductProcessCtor*p,MarvelProductGlobalProviderOps*o){
+@@ -198,6 +219,26 @@
+ #endif
+  p->typed_disc=d;return true;
+ }
++#if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE)
++static bool fna_renderer_device(const MarvelProductProcessCtor*p,const MarvelProductBootRenderer*r){
++ unsigned w=0,h=0,vw=0,vh=0;
++ return same_thread(p)&&r&&r->services==p->globals&&r->generation==p->generation&&p->graphics_manager&&
++ p->graphics_manager->services==&p->game_services&&p->graphics_manager->window==&p->game_window&&p->context_services==&p->game_services&&
++ r->source_init&&r->source_resources&&r->source_init->bound&&r->source_init->renderer==r&&
++ marvel_source_fna_graphics_owns_device(p->graphics_manager,r->source_init,r->source_resources)&&
++ tmnxOriginalScanoutGeometry(480,270,&w,&h,&vw,&vh)&&w==p->graphics_manager->native_width&&h==p->graphics_manager->native_height&&vw&&vh;
++}
++bool marvel_product_process_fna_content_device(MarvelProductProcessCtor*p,MarvelSourceFnaManager*c,const MarvelProductBootRenderer*r,const void**out,uint64_t*id){
++ return fna_renderer_device(p,r)&&c&&c->process==p&&c->services==&p->game_services&&
++  marvel_source_fna_content_device(&p->fna_managers,c,p->graphics_manager,out,id);
++}
++bool marvel_product_process_fna_backbuffer_apply(MarvelProductProcessCtor*p,const MarvelProductBootRenderer*r,unsigned w,unsigned h,bool full){
++ int x=0,y=0,dw=0,dh=0;
++ return fna_renderer_device(p,r)&&marvel_product_global_services_step_current(p->globals,MARVEL_GLOBAL_RENDERER_INIT)&&
++  !r->source_init->backbuffer&&tmnxOriginalDeviceViewportRead(r->source_init->device_identity,&x,&y,&dw,&dh)&&
++  !x&&!y&&dw==(int)w&&dh==(int)h&&marvel_source_fna_graphics_apply_backbuffer(p->graphics_manager,w,h,full);
++}
++#endif
+ /* Source #18384 CreateOrLoad uses actual ContextManager property
+     true before original default LoadContent, false after return.
+     Only this real reached constructor/main-thread source scope. */
+@@ -691,6 +732,13 @@
+  if(!ok){free(b);free(d);return sc_fail(p);}
+  MarvelCookedBytes r={b,713},x={0};
+  if(!marvel_saving_source_texture_decode(r,d,25790,&x)||!sc_identity(p,&s->texture_content)){free(b);free(d);return sc_fail(p);}
++ #if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE)
++ const void*device=NULL;uint64_t device_id=0;
++ if(!marvel_product_process_fna_content_device(p,&p->global_content_owner,p->source_pixel_renderer,&device,&device_id)||
++   device!=p->source_pixel_renderer->source_resources->actual_device||device_id!=p->source_pixel_renderer->source_resources->device_identity){
++  free(b);free(d);return sc_fail(p);
++ }
++#endif
+  s->texture_raw=r;s->texture_decoded=x;s->phase=8;*raw=r;*decoded=x;*content=s->texture_content;return true;
+ }
+ bool marvel_product_process_saving_texture_register(MarvelProductProcessCtor*p,const MarvelSourceObjectCacheItem*item,const void*object,uint64_t id){
+@@ -1072,6 +1120,13 @@
+  /* FNA #4397 new Texture2D -> #3393 before native physical texture
+     create. Same actual source object later FNA/Paris typed publication. */
+  MarvelProductRendererTexture*v=&p->renderer_pixel[i];size_t resources=0;
++#if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE)
++ const void*device=NULL;uint64_t device_id=0;
++ /* First true global FNA ContentReader.GraphicsDevice source
++    occurrence. Original #4260 lazy service lookup, later cached. */
++ if(!marvel_product_process_fna_content_device(p,&p->global_content_owner,r,&device,&device_id)||
++   device!=r->source_resources->actual_device||device_id!=r->source_resources->device_identity)goto done;
++#endif
+  if(!r->source_resources||!marvel_source_graphics_resources_count(r->source_resources,&resources)||resources!=i||v->identity)goto done;
+  *v=(MarvelProductRendererTexture){.manager=current,.original=raw,.identity=++*p->serial,.generation=gen,.width=x->width,.height=x->height};
+  if(!marvel_source_graphics_resources_add(r->source_resources,v,v->identity,&v->graphics_resource)||
+--- a/experiments/marvel/marvel_product_process_ctor.h
++++ b/experiments/marvel/marvel_product_process_ctor.h
+@@ -10,6 +10,9 @@
+ #include "marvel_source_fna_cache.h"
+ #ifdef TMNX_MARVEL_FNA_CONTEXT_SOURCE
+ #include "marvel_source_fna_managers.h"
++#ifdef TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE
++#include "marvel_source_graphics_device_service.h"
++#endif
+ #endif
+ #include "marvel_original_effect_parameters.h"
+ #include "marvel_source_graphics_resources.h"
+@@ -177,6 +180,10 @@
+  MarvelSourceFnaManagerRegistry fna_managers;
+  MarvelSourceFnaCache fna_game_content;
+  MarvelSourceFnaManager game_content_owner,global_content_owner;
++#ifdef TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE
++ MarvelSourceGameWindow game_window;
++ MarvelSourceGraphicsManager*graphics_manager;
++#endif
+ #endif
+  MarvelSourceObjectCacheItem *early_menu_item;
+  MarvelCookedBytes early_menu_source;
+@@ -229,6 +236,10 @@
+ /* Read the retained real process ContentManager static Monitor receipt.
+    Does not create, enter, or attest all prior content reads used it. */
+ bool marvel_product_process_content_monitor_read(const MarvelProductProcessCtor*,SDL_mutex**);
++#if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE)
++bool marvel_product_process_fna_content_device(MarvelProductProcessCtor*,MarvelSourceFnaManager*,const struct MarvelProductBootRenderer*,const void**,uint64_t*);
++bool marvel_product_process_fna_backbuffer_apply(MarvelProductProcessCtor*,const struct MarvelProductBootRenderer*,unsigned,unsigned,bool);
++#endif
+ bool marvel_product_process_bind_global_typed_cache(MarvelProductProcessCtor*,struct MarvelProductFrontendDiscProvider*);
+ /* Same actual process source static manifest, queried first by real
+    original EngineSettings LoadParisBinary occurrence, never late Scene. */
+--- a/experiments/marvel/marvel_product_native_platform_ctor.c
++++ b/experiments/marvel/marvel_product_native_platform_ctor.c
+@@ -6,6 +6,9 @@
+ #include <string.h>
+ #include <SDL.h>
+ #include "tmnx-original-pad.h"
++#if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE)
++#include "marvel_product_process_ctor.h"
++#endif
+ static bool fail(MarvelProductNativePlatformCtor*p){if(p)p->failed=true;return false;}
+ static bool live(const MarvelProductNativePlatformCtor*p){
+  return p&&p->prepared&&!p->failed&&p->globals&&p->globals->prepared&&!p->globals->failed&&p->generation==p->globals->generation&&
+@@ -32,6 +35,41 @@
+ static bool geometry(MarvelProductNativePlatformCtor*p){
+  unsigned w,h,vw,vh;return live(p)&&tmnxOriginalScanoutGeometry(480,270,&w,&h,&vw,&vh)&&w==p->device_width&&h==p->device_height&&vw&&vh;
+ }
++#if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE)
++static bool manager_id(void*u,uint64_t*out){
++ MarvelProductNativePlatformCtor*p=u;
++ if(!live(p)||!out||*out||!marvel_product_global_services_identity_begin(p->globals))return false;
++ bool ok=*p->serial<UINT64_MAX;if(ok)*out=++*p->serial;
++ return marvel_product_global_services_identity_end(p->globals)&&ok;
++}
++static bool source_manager_ctor(MarvelProductNativePlatformCtor*p){
++ MarvelProductProcessCtor*c=p->globals->binary_process;
++ if(!c||c->globals!=p->globals||c->generation!=p->generation||c->serial!=p->serial||c->graphics_manager||
++ c->context_services!=&c->game_services||!c->game_window.constructed||!manager_id(p,&p->renderer)||
++ !marvel_source_renderer_init_ctor(&p->source_init,p,p->generation,p->serial)||
++ !marvel_source_fna_window_borderless(&c->game_window,p->settings.mode==1)||
++ !marvel_source_fna_graphics_manager_ctor(&p->graphics_manager,&c->game_services,&c->game_window,p,p->generation,p,manager_id)||
++ !marvel_source_fna_graphics_renderer_store(&p->graphics_manager,p->settings.mode,p->renderer))return false;
++ c->graphics_manager=&p->graphics_manager;return true;
++}
++static bool source_manager_owns(MarvelProductNativePlatformCtor*p){
++ MarvelProductProcessCtor*c=p?p->globals->binary_process:NULL;
++ return c&&c->graphics_manager==&p->graphics_manager&&p->source_init.renderer_ctor&&
++  marvel_source_fna_graphics_manager_owns(&p->graphics_manager,&c->game_services,p,p->renderer);
++}
++static bool source_first_apply(MarvelProductNativePlatformCtor*p){
++ if(!source_manager_owns(p)||!marvel_source_fna_graphics_apply_initial(&p->graphics_manager,p->settings.vsync)||
++ !marvel_source_renderer_device_begin(&p->source_init)||
++ !marvel_source_graphics_resources_ctor(&p->source_resources,&p->source_init,p->source_init.device_identity,p->generation,p->serial))return false;
++ /* Real source ApplyChanges/IGraphicsDeviceManager.CreateDevice now
++    reaches actual Xbox direct scanout DEVICE creation. */
++ gfxInitDefault();unsigned vw=0,vh=0;
++ return tmnxOriginalScanoutGeometry(480,270,&p->device_width,&p->device_height,&vw,&vh)&&vw&&vh&&
++   marvel_source_renderer_device_ctor(&p->source_init,p->device_width,p->device_height)&&
++   tmnxOriginalDeviceViewportBind(p->source_init.device_identity,p->device_width,p->device_height)&&
++   marvel_source_fna_graphics_publish_device(&p->graphics_manager,&p->source_init,&p->source_resources,p->device_width,p->device_height);
++}
++#endif
+ bool marvel_product_native_platform_ctor_visit(void*u,MarvelProductCtorStep s,MarvelCookedBytes bytes,uint64_t*out){
+  MarvelProductNativePlatformCtor*p=u;
+  if(!live(p)||!out||*out||bytes.data||bytes.size||!marvel_product_native_platform_ctor_supports(s)||
+@@ -41,6 +79,10 @@
+ #ifdef TMNX_MARVEL_PROLOGUE_PRIORITY_SOURCE
+   if(!marvel_product_priority_source_ctor(&p->priority_source,p))return fail(p);
+ #endif
++#if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE)
++  if(!source_manager_ctor(p))return fail(p);
++  *out=p->renderer;return true;
++#else
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+   if(p->globals->binary_process&&(!marvel_source_renderer_init_ctor(&p->source_init,p,p->generation,p->serial)||
+     !marvel_source_renderer_device_begin(&p->source_init)||
+@@ -54,8 +96,13 @@
+     !tmnxOriginalDeviceViewportBind(p->source_init.device_identity,p->device_width,p->device_height)))return fail(p);
+ #endif
+   *out=p->renderer=++*p->serial;return true;
++#endif
+  }
+- if(!p->renderer||p->flags||!geometry(p)||!marvel_product_settings_display_owns(&p->settings))return fail(p);
++ if(!p->renderer||p->flags||!marvel_product_settings_display_owns(&p->settings))return fail(p);
++#if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE)
++ if(!source_first_apply(p))return fail(p);
++#endif
++ if(!geometry(p))return fail(p);
+  /* Exact ordered original StaticVSync/MenuAllowMouse setter writes, then
+   * original final HasNoMouse=false. No native input or consent generated. */
+  bool a=p->globals->data->engine.menu_allow_mouse;
+@@ -63,7 +110,15 @@
+  *out=p->flags=++*p->serial;return true;
+ }
+ bool marvel_product_native_platform_ctor_owns(void*u,MarvelProductCtorStep s,uint64_t id){
+- MarvelProductNativePlatformCtor*p=u;if(!id||!geometry(p)||!marvel_product_settings_display_owns(&p->settings))return false;
++ MarvelProductNativePlatformCtor*p=u;if(!id||!live(p)||!marvel_product_settings_display_owns(&p->settings))return false;
++#if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE)
++ if(!source_manager_owns(p))return false;
++ if(s==MARVEL_CTOR_RENDERER_CREATE&&!p->flags){
++  if(p->graphics_manager.device_created||p->source_init.device_begin)return false;
++ }else if(!geometry(p)||!marvel_source_fna_graphics_owns_device(&p->graphics_manager,&p->source_init,&p->source_resources))return false;
++#else
++ if(!geometry(p))return false;
++#endif
+  if(s==MARVEL_CTOR_RENDERER_CREATE)return id==p->renderer
+ #ifdef TMNX_MARVEL_PROLOGUE_PRIORITY_SOURCE
+  &&marvel_product_priority_source_owns_ctor(&p->priority_source,p)
+--- a/experiments/marvel/marvel_product_native_platform_ctor.h
++++ b/experiments/marvel/marvel_product_native_platform_ctor.h
+@@ -6,6 +6,9 @@
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ #include "marvel_source_renderer_init_tail.h"
+ #include "marvel_source_graphics_resources.h"
++#if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE)
++#include "marvel_source_graphics_device_service.h"
++#endif
+ #endif
+ #ifdef TMNX_MARVEL_PROLOGUE_PRIORITY_SOURCE
+ #include "marvel_product_render_priority_source.h"
+@@ -18,6 +21,9 @@
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+  MarvelSourceRendererInitTail source_init;
+  MarvelSourceGraphicsResources source_resources;
++#if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE)
++ MarvelSourceGraphicsManager graphics_manager;
++#endif
+ #endif
+ #ifdef TMNX_MARVEL_PROLOGUE_PRIORITY_SOURCE
+  MarvelProductPrioritySource priority_source;
+--- a/experiments/marvel/marvel_product_boot_render_registration.c
++++ b/experiments/marvel/marvel_product_boot_render_registration.c
+@@ -50,9 +50,14 @@
+  MarvelProductBootRenderRegistration*r=u;unsigned dw,dh,vw,vh;
+  /* Native Xbox is physically fullscreen. Source mode0 is not silently
+   * translated into source mode1; a real unsupported windowed mode fails. */
+- return renderer_visit(r,r->globals)&&fullscreen&&r->renderer.display_mode!=0&&
+-  tmnxOriginalScanoutGeometry(480,270,&dw,&dh,&vw,&vh)&&w==dw&&h==dh&&vw&&vh&&
+-  r->ops->owns_actual_native_fullscreen(r->ops->ctx,r->renderer.display_mode,dw,dh);
++ if(!renderer_visit(r,r->globals)||!fullscreen||r->renderer.display_mode==0||
++  !tmnxOriginalScanoutGeometry(480,270,&dw,&dh,&vw,&vh)||w!=dw||h!=dh||!vw||!vh||
++  !r->ops->owns_actual_native_fullscreen(r->ops->ctx,r->renderer.display_mode,dw,dh))return false;
++#if defined(TMNX_MARVEL_FNA_CONTEXT_SOURCE) && defined(TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE)
++ return r->globals->binary_process&&marvel_product_process_fna_backbuffer_apply(r->globals->binary_process,&r->renderer,dw,dh,fullscreen);
++#else
++ return true;
++#endif
+ }
+ static bool effect(void*u,const char*k,uint64_t*out){return marvel_product_effect_disc_install(&((MarvelProductBootRenderRegistration*)u)->effects,k,out);}
+ static bool effect_owns(void*u,const char*k,uint64_t id){return marvel_product_effect_disc_owns(&((MarvelProductBootRenderRegistration*)u)->effects,k,id);}
+--- a/experiments/marvel/marvel_source_renderer_init_tail.h
++++ b/experiments/marvel/marvel_source_renderer_init_tail.h
+@@ -16,10 +16,18 @@
+  int filter,address_u,address_v,address_w,max_anisotropy,max_mip_level;
+  float lod_bias;
+ } MarvelSourceSamplerState;
++#ifdef TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE
++struct MarvelSourceGraphicsDelegate;
++#endif
+ typedef struct MarvelSourceRendererInitTail {
+  const void*platform;
+  const void*renderer;
+  uint64_t generation,*serial,device_identity,renderer_identity;
++#ifdef TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE
++ /* Exact #1755 same source GraphicsDevice event fields, installed
++    only after actual physical/device source constructor. */
++ const struct MarvelSourceGraphicsDelegate*source_event_handlers[3];
++#endif
+  uint64_t sampler_collection_identity,sampler_array_identity,modified_array_identity,modified_vertex_array_identity;
+  MarvelSourceSamplerState static_sampler[6];
+  /* Actual reached SamplerStates slot1 only. Others not claimed. */
+--- a/experiments/marvel/marvel_prologue_rusher_plain_texture.c
++++ b/experiments/marvel/marvel_prologue_rusher_plain_texture.c
+@@ -24,7 +24,11 @@
+  marvel_source_object_cache_lookup(a->cache,a->item->key,&hit)&&hit==a->item&&hit->object==&a->data&&hit->object_identity==a->data.id;
+ }
+ bool marvel_prologue_rusher_plain_texture_prepare(MarvelRusherPlainTextureOwner*s,const MarvelRusherPlainTextureOps*o,MarvelPrologueRusherContent*c){
+- if(!s||s->prepared||!o||!o->visit||!o->read_actual_graphics_device||!c||!c->prepared||c->failed)return false;
++ if(!s||s->prepared||!o||!o->visit||
++#ifndef TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE
++ !o->read_actual_graphics_device||
++#endif
++ !c||!c->prepared||c->failed)return false;
+  *s=(MarvelRusherPlainTextureOwner){.ops=o,.content=c,.prepared=true};return true;
+ }
+ static bool identity(MarvelRusherPlainTextureOwner*s,uint64_t*out){
+@@ -96,12 +100,18 @@
+     service getter; no native device assumption and no global cache. */
+  s->graphics=p->source_pixel_renderer?p->source_pixel_renderer->source_resources:NULL;
+  if(!s->graphics||!visit(s,MRT_DEVICE))goto failed;
++#ifdef TMNX_MARVEL_FNA_DEVICE_SERVICE_SOURCE
++ const void*device=NULL;uint64_t device_id=0;
++ if(!marvel_product_process_fna_content_device(p,s->fna,p->source_pixel_renderer,&device,&device_id)||
++    device!=s->graphics->actual_device||device_id!=s->graphics->device_identity)goto failed;
++#else
+  if(!s->fna->cached_graphics_device){
+   const void*device=NULL;uint64_t id=0;
+   if(!s->ops->read_actual_graphics_device(s->ops->ctx,s,s->fna->services,&device,&id)||!device||!id||
+     device!=s->graphics->actual_device||id!=s->graphics->device_identity)goto failed;
+   s->fna->cached_graphics_device=device;s->fna->cached_graphics_device_identity=id;
+  }
++#endif
+  if(s->fna->cached_graphics_device!=s->graphics->actual_device||s->fna->cached_graphics_device_identity!=s->graphics->device_identity||
+  !identity(s,&s->texture.identity))goto failed;
+  s->texture.width=379;s->texture.height=379;
