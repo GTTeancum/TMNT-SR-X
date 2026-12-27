@@ -1,0 +1,3 @@
+# R99 actual native guard observation
+
+The R99 selected578/578 source COFF/link count is exact, but the new High R104 module macro PROCESS_SCENE_STATIC was main-only in existing build.py. Exact local COFF observation: marvel_popup_warning_prefix_owner.obj 414B, llvm-nm only @feat.00. Thus R99 linked actual process cache and R94 Warning physical source modules, but R104 direct owner selective module was guarded off in this unbound source candidate. High R104 independently compiled its actual guarded code successfully. Do not claim actual R99 R104 codegen or source invocation; next R100 exact module native flag and source root explicitly bind required, no R99 guest. The earlier R99 source-only freeze stays immutable.
