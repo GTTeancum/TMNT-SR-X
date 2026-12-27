@@ -1,0 +1,13 @@
+#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+bool marvel_product_process_saving_anim_begin(MarvelProductProcessCtor*,const struct MarvelRecursiveMenuReader*,const struct MarvelRecursiveMenuRow*,MarvelCookedBytes,MarvelSourceObjectCacheItem**);
+bool marvel_product_process_saving_anim_owns_raw(const MarvelProductProcessCtor*,MarvelCookedBytes);
+bool marvel_product_process_saving_anim_read(MarvelProductProcessCtor*,const MarvelSourceObjectCacheItem*,struct MarvelOriginalBinaryReaders*,MarvelCookedBytes*,uint64_t*);
+bool marvel_product_process_saving_anim_publish(MarvelProductProcessCtor*,const MarvelSourceObjectCacheItem*,const void*,uint64_t);
+bool marvel_product_process_saving_texture_begin(MarvelProductProcessCtor*,const void*,uint64_t,MarvelSourceObjectCacheItem**);
+bool marvel_product_process_saving_texture_read(MarvelProductProcessCtor*,const MarvelSourceObjectCacheItem*,MarvelCookedBytes*,MarvelCookedBytes*,uint64_t*);
+bool marvel_product_process_saving_texture_register(MarvelProductProcessCtor*,const MarvelSourceObjectCacheItem*,const void*,uint64_t);
+bool marvel_product_process_saving_texture_publish(MarvelProductProcessCtor*,const MarvelSourceObjectCacheItem*,const void*,uint64_t);
+bool marvel_product_process_saving_owns_anim(const MarvelProductProcessCtor*,const void*,uint64_t);
+bool marvel_product_process_saving_owns_texture(const MarvelProductProcessCtor*,const void*,uint64_t);
+bool marvel_product_process_saving_abort(MarvelProductProcessCtor*);
+#endif
