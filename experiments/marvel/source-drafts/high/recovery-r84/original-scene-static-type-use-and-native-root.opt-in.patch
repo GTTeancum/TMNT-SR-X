@@ -1,0 +1,132 @@
+--- a/experiments/marvel/marvel_product_native_context_main.c
++++ b/experiments/marvel/marvel_product_native_context_main.c
+@@ -79,6 +79,10 @@
+ #include "marvel_native_memory_snapshot.h"
+ #include "marvel_port_save_codec.h"
+ #include "marvel_source_identity_time.h"
++#ifdef TMNX_MARVEL_PROLOGUE_PROCESS_SCENE_STATIC
++#include "marvel_prologue_process_scene_root.h"
++#endif
++
+ #include "tmnx-original-process.h"
+ #include <nxdk/mount.h>
+ #include <windows.h>
+@@ -241,6 +245,9 @@
+  MarvelOriginalProductMessageTails tails;
+  MarvelOriginalProductMessageTailOps tails_ops;
+  MarvelProductOriginalTypeRegistry types;
++#ifdef TMNX_MARVEL_PROLOGUE_PROCESS_SCENE_STATIC
++ MarvelPrologueProcessSceneRoot prologue_scene;
++#endif
+  MarvelProductInitialSaveOwner initial;
+  MarvelProductNativeCoreServices core;
+  MarvelProductNativeCoreSourceOps core_ops;
+@@ -430,6 +437,12 @@
+ static bool later_multidash_language(void*u,MarvelProductMultiDashOwner*d){NativeApp*a=u;return root(a)&&marvel_product_native_overlay_boot_multidash_language(&a->overlay_root,d);}
+ static bool bind_source(void*u,MarvelProductGlobalServices*g){NativeApp*a=u;if(!root(a)||g!=&a->globals||!a->app.prepared)return false;
+  marvel_smoke_record[3]=5;
++#ifdef TMNX_MARVEL_PROLOGUE_PROCESS_SCENE_STATIC
++ /* Same actual process and existing durable native Character common
++    storage, before Paris constructor's real SceneInfoType setter.
++    Registration only; .cctor occurs at exact static type use. */
++ if(!marvel_prologue_process_scene_root_prepare(&a->prologue_scene,&a->process,&a->types,&a->preload.assembly.characters.common))return false;
++#endif
+  a->messages_ops=(MarvelOriginalProductMessageSystemOps){a,global_epoch,later_message_link,later_message_state,later_message_should,later_message_process,message_context,message_gameinfo};a->messages_ops.owns_actual_player_added3=added3_owns;a->messages_ops.owns_actual_title_player_removed5=title_removed5_owns;a->messages_ops.owns_actual_title_player_added3=title_added3_owns;
+  a->tails_ops=(MarvelOriginalProductMessageTailOps){a,global_epoch,later_current_language,later_multidash_language};
+  if(!marvel_original_product_messages_prepare(&a->messages,g,&a->messages_ops)||
+--- a/experiments/marvel/marvel_product_original_type_registry.c
++++ b/experiments/marvel/marvel_product_original_type_registry.c
+@@ -11,6 +11,9 @@
+  {MARVEL_TYPE_DAMAGE_INFO,0x020000ef,0x0400295d,18743,"Paris.Game.Damage.DamageInfoEx"},
+  {MARVEL_TYPE_ATTACK_RESULT,0x020000f3,0x04002923,18696,"Paris.Game.Combat.AttackResultEx"}
+ };
++/* The token is ParisEngine TypeDef, not Game.exe; it is retained only
++ * at the actual .cctor default store before original game setter. */
++static const MarvelProductOriginalType scene_default={MARVEL_TYPE_SCENE_INFO,0x02000a1c,0x04001f15,13252,"Paris.Engine.Scene.SceneInfo"};
+ static bool live(const MarvelProductOriginalTypeRegistry*r)
+ {return r&&r->prepared&&!r->failed&&r->globals&&r->globals->prepared&&!r->globals->failed&&
+  r->globals->generation==r->generation&&r->globals->serial==r->serial&&r->generation;}
+@@ -21,6 +24,19 @@
+        (g->prepared&&(g->generation!=generation||g->serial!=serial)))return false;
+     *r=(MarvelProductOriginalTypeRegistry){.globals=g,.generation=generation,.serial=serial,.prepared=true};return true;
+ }
++bool marvel_product_original_types_bind_scene_static(MarvelProductOriginalTypeRegistry*r,const MarvelProductSceneTypeStaticOps*o){
++ if(!live(r)||r->stores||r->scene_static||!o||!o->ctx||!o->initialize||!o->owns||r->globals->constructor_live||r->globals->constructed)return false;
++ r->scene_static=o;return true;
++}
++bool marvel_product_original_types_scene_default(MarvelProductOriginalTypeRegistry*r){
++ if(!live(r)||!r->scene_static||!r->scene_static_inflight||r->scene_static_complete||r->stores!=4||r->slots[MARVEL_TYPE_SCENE_INFO]||
++ !marvel_product_global_services_ctor_current(r->globals,MARVEL_CTOR_SCENE_TYPES))return false;
++ r->slots[MARVEL_TYPE_SCENE_INFO]=&scene_default;return true;
++}
++bool marvel_product_original_types_owns_scene_default(const MarvelProductOriginalTypeRegistry*r){
++ return live(r)&&r->scene_static&&r->scene_static_inflight&&!r->scene_static_complete&&r->stores==4&&r->slots[MARVEL_TYPE_SCENE_INFO]==&scene_default&&
++ marvel_product_global_services_ctor_current(r->globals,MARVEL_CTOR_SCENE_TYPES);
++}
+ bool marvel_product_original_types_ctor(void*u,MarvelProductCtorStep s,MarvelCookedBytes bytes,uint64_t*out)
+ {
+     MarvelProductOriginalTypeRegistry*r=u;
+@@ -33,8 +49,15 @@
+     if(r->stores!=first||*visit)return fail(r);
+     for(size_t i=first;i<end;++i){
+        if(r->slots[i]||original[i].slot!=(MarvelProductOriginalTypeSlot)i)return fail(r);
+-       /* Actual original static type setter; retained descriptor represents
+-          the exact Native Type identity. No constructor side effects. */
++       if(i==MARVEL_TYPE_SCENE_INFO&&r->scene_static){
++          if(r->scene_static_inflight||r->scene_static_complete)return fail(r);
++          r->scene_static_inflight=true;
++          if(!r->scene_static->initialize(r->scene_static->ctx,r)||
++             !marvel_product_original_types_owns_scene_default(r))return fail(r);
++          r->scene_static_inflight=false;r->scene_static_complete=true;
++       }
++       /* Original #36 actual static type setter after .cctor, replacing
++          the same source SceneInfoType slot, not a second type backing. */
+        r->slots[i]=original+i;++r->stores;
+     }
+     *visit=++*r->serial;*out=*visit;
+@@ -48,7 +71,8 @@
+     if(s==MARVEL_CTOR_PLAYER_TYPES){end=4;if(id!=r->player_type_visit)return false;}
+     else if(s==MARVEL_CTOR_SCENE_TYPES){end=7;if(id!=r->scene_type_visit||!r->player_type_visit)return false;}
+     else return false;
+-    if(r->stores<end||r->stores>MARVEL_TYPE_SLOT_COUNT)return false;
++    if(r->stores<end||r->stores>MARVEL_TYPE_SLOT_COUNT||
++       (r->scene_static&&r->stores>MARVEL_TYPE_SCENE_INFO&&(!r->scene_static_complete||r->scene_static_inflight||!r->scene_static->owns(r->scene_static->ctx,r))))return false;
+     for(size_t i=0;i<r->stores;++i)if(r->slots[i]!=original+i)return false;
+     for(size_t i=r->stores;i<MARVEL_TYPE_SLOT_COUNT;++i)if(r->slots[i])return false;
+     return true;
+--- a/experiments/marvel/marvel_product_original_type_registry.h
++++ b/experiments/marvel/marvel_product_original_type_registry.h
+@@ -24,16 +24,31 @@
+     bool (*construct)(void*,const MarvelProductOriginalType*,const void*,void**);
+     bool (*owns_instance)(void*,const MarvelProductOriginalType*,const void*);
+ } MarvelProductOriginalTypeFactory;
+-typedef struct MarvelProductOriginalTypeRegistry {
++typedef struct MarvelProductOriginalTypeRegistry MarvelProductOriginalTypeRegistry;
++typedef struct MarvelProductSceneTypeStaticOps {
++    void*ctx;
++    /* Actual original Paris .ctor #36 0x2a1 first direct static write
++       to Scene2d.SceneInfoType. CLR .cctor #13252 must complete first. */
++    bool(*initialize)(void*,MarvelProductOriginalTypeRegistry*);
++    bool(*owns)(void*,const MarvelProductOriginalTypeRegistry*);
++} MarvelProductSceneTypeStaticOps;
++struct MarvelProductOriginalTypeRegistry {
+     MarvelProductGlobalServices*globals;
+     const MarvelProductOriginalType*slots[MARVEL_TYPE_SLOT_COUNT];
+     MarvelProductOriginalTypeFactory factories[MARVEL_TYPE_SLOT_COUNT];
+     uint64_t generation,*serial,player_type_visit,scene_type_visit;
+     size_t stores;
+     bool prepared,failed;
+-} MarvelProductOriginalTypeRegistry;
++    const MarvelProductSceneTypeStaticOps*scene_static;
++    bool scene_static_inflight,scene_static_complete;
++};
+ bool marvel_product_original_types_prepare(MarvelProductOriginalTypeRegistry*,MarvelProductGlobalServices*,uint64_t,uint64_t*);
+ /* Direct MarvelProductCtorLeaf visit/owns for actual PLAYER_TYPES/SCENE_TYPES. */
++bool marvel_product_original_types_bind_scene_static(MarvelProductOriginalTypeRegistry*,const MarvelProductSceneTypeStaticOps*);
++/* Exact original .cctor default TypeDef ParisEngine SceneInfo into the
++   SAME source static slot later replaced by GameSceneInfo setter. */
++bool marvel_product_original_types_scene_default(MarvelProductOriginalTypeRegistry*);
++bool marvel_product_original_types_owns_scene_default(const MarvelProductOriginalTypeRegistry*);
+ bool marvel_product_original_types_ctor(void*,MarvelProductCtorStep,MarvelCookedBytes,uint64_t*);
+ bool marvel_product_original_types_owns(void*,MarvelProductCtorStep,uint64_t);
+ /* Native registry lookup of same actual static type slot. */
