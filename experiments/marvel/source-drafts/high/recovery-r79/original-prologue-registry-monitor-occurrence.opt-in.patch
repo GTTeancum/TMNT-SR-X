@@ -1,0 +1,40 @@
+--- a/experiments/marvel/marvel_product_prologue_layer.c
++++ b/experiments/marvel/marvel_product_prologue_layer.c
+@@ -35,7 +35,7 @@
+  if(!l||!o||!c||!s||!stage||!list||!scene||!context||!ticket||!sid||!c->accepted_scene.data||!c->accepted_scene.size||
+  !c->objects||c->object_count!=s->row_count||c->object_count>c->object_capacity||!c->object_count||c->group_count!=s->group_count||c->staged||
+  !o->owns_visit||!o->owns_concrete_class||!o->owns_item||!o->read_count||!o->read_item||!o->construct_data||!o->read_concrete||!o->read_enemy_grabber||!o->read_breakable_spawner||!o->set_game_object||!o->set_empty_template||!o->append_data||!o->read_actual_scene_tail||
+- !o->clear_registry||!o->set_scene||!o->attach_distinct||!o->owns_registered_item||!o->base_init||!o->virtual_init||!o->base_reset||!o->clear_names_and_collision_bounds||!o->virtual_unspawn||!o->virtual_uninit||!o->remove_at||!o->virtual_reset||!o->virtual_post_reset||!o->read_needs_visibility||!o->update_visibility)return false;
++ (!!o->begin_actual_registry_list!=!!o->end_actual_registry_list)||!o->clear_registry||!o->set_scene||!o->attach_distinct||!o->owns_registered_item||!o->base_init||!o->virtual_init||!o->base_reset||!o->clear_names_and_collision_bounds||!o->virtual_unspawn||!o->virtual_uninit||!o->remove_at||!o->virtual_reset||!o->virtual_post_reset||!o->read_needs_visibility||!o->update_visibility)return false;
+  *l=(MarvelProductPrologueLayer){.ops=o,.catalog=c,.source_scene=s,.stage_owner=stage,.scene_list=list,.scene=scene,.context=context,.stage_ticket=ticket,.scene_id=sid,.prepared=true};
+  return true;
+ }
+@@ -84,9 +84,13 @@
+  if(!active(l,MARVEL_PROLOGUE_LAYER_REGISTER,0)||!l->serialized||!l->gameobject_layer||l->registered||!count(l,&n)||n!=l->emitted)return false;
+  const MarvelProductPrologueLayerOps*o=l->ops;void*x=o->ctx;l->phase=MARVEL_PROLOGUE_LAYER_REGISTER;
+  if(!o->clear_registry(x,l))return fail(l);
++ if(o->begin_actual_registry_list&&!o->begin_actual_registry_list(x,l))return fail(l);
++ bool registered=true;
+  for(size_t k=0;k<n;++k){MarvelPrologueLayerItem i;
+-  if(!item(l,k,&i)||i.typed!=l->catalog->objects+k||!o->set_scene(x,l,&i)||!o->owns_registered_item(x,l,&i))return fail(l);
++  if(!item(l,k,&i)||i.typed!=l->catalog->objects+k||!o->set_scene(x,l,&i)||!o->owns_registered_item(x,l,&i)){registered=false;break;}
+  }
++ if(o->end_actual_registry_list&&!o->end_actual_registry_list(x,l))registered=false;
++ if(!registered)return fail(l);
+  /* Port binding only, after complete source registry pass; no extra source virtual call. */
+  for(size_t k=0;k<n;++k){MarvelPrologueLayerItem i;
+   if(!item(l,k,&i)||!o->owns_registered_item(x,l,&i))return fail(l);
+--- a/experiments/marvel/marvel_product_prologue_layer.h
++++ b/experiments/marvel/marvel_product_prologue_layer.h
+@@ -50,6 +50,11 @@
+  bool (*virtual_post_reset)(void*,MarvelProductPrologueLayer*,const MarvelPrologueLayerItem*);
+  bool (*read_needs_visibility)(void*,MarvelProductPrologueLayer*,const MarvelPrologueLayerItem*,bool*);
+  bool (*update_visibility)(void*,MarvelProductPrologueLayer*,const MarvelPrologueLayerItem*);
++ /* Actual #13169 source _goListMutex Monitor after Registry.ClearAll
++    and before forward set_Scene. Both optional together for old fixtures. */
++ bool (*begin_actual_registry_list)(void*,MarvelProductPrologueLayer*);
++ bool (*end_actual_registry_list)(void*,MarvelProductPrologueLayer*);
++
+ } MarvelProductPrologueLayerOps;
+ struct MarvelProductPrologueLayer {
+  const MarvelProductPrologueLayerOps *ops;
