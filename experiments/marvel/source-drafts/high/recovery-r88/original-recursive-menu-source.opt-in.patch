@@ -1,0 +1,52 @@
+--- a/experiments/marvel/cooked_stage01_frontend_menu.h
++++ b/experiments/marvel/cooked_stage01_frontend_menu.h
+@@ -22,6 +22,11 @@
+     size_t parent,depth,child_count,first_field,field_count;
+ #ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+     MarvelCookedBytes priority_reader;
++    /* Original #9723 dataSize includes its own four bytes. Actual source
++       body retained for strict source ownership, never adopted as the
++       #9724 reserialized live object snapshot. */
++    MarvelCookedBytes source_body;
++    size_t source_data_size;
+ #endif
+ } MarvelFrontendNode;
+ typedef struct MarvelFrontendMenu {
+--- a/experiments/marvel/cooked_stage01_frontend_menu.c
++++ b/experiments/marvel/cooked_stage01_frontend_menu.c
+@@ -112,6 +112,9 @@
+         !marvel_cooked_string(&r,&n.base.instance_properties)||!marvel_cooked_i32(&r,&children)||
+         children<0||(size_t)children>m->capacity-m->count)return false;
+     n.child_count=(size_t)children;
++#ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
++    n.source_body=r.bytes;n.source_data_size=(size_t)len;
++#endif
+     const Field *fields=NULL;
+     for(size_t i=0;i<sizeof types/sizeof *types;++i)if(marvel_cooked_string_equals(n.base.reader_name,types[i].tag)){fields=types[i].f;break;}
+     if(!fields)return false;
+--- a/experiments/marvel/marvel_original_main_gamemenu.c
++++ b/experiments/marvel/marvel_original_main_gamemenu.c
+@@ -54,8 +54,12 @@
+  return pair_end(p,open,MMRC_CONTROL_END);
+ }
+ bool marvel_main_gamemenu_build_read_plan(MarvelMainMenuReadPlan*p,const MarvelFrontendMenu*m){
+- if(!p||p->count||p->typed||!m||!m->source.data||!m->nodes||!m->fields||m->count!=38||m->field_count!=479||
+-    !marvel_cooked_string_equals(m->key,source_key)||!m->roots||m->roots>m->count)return false;
++ if(!p||p->count||p->typed||!m||!m->source.data||!m->nodes||!m->fields||!m->roots||m->roots>m->count)return false;
++ /* Exact additional earlier source profile for same reader ordering
++    (actual Popup loader binding remains independent, not Main). */
++ const bool main=marvel_cooked_string_equals(m->key,source_key)&&m->count==38&&m->field_count==479&&m->roots==7;
++ const bool popup=marvel_cooked_string_equals(m->key,"Menu\\Project\\Popup")&&m->count==7&&m->field_count==114&&m->roots==6;
++ if(!main&&!popup)return false;
+  p->typed=m;p->roots=m->roots;size_t next=0;
+  for(size_t i=0;i<m->roots;i++){
+   size_t n=next;if(n>=m->count||m->nodes[n].parent!=SIZE_MAX||m->nodes[n].depth||
+@@ -218,7 +222,7 @@
+ }
+ bool marvel_original_main_gamemenu_bind_typed(MarvelOriginalMainGameMenu*r,const MarvelFrontendMenu*m){
+  if(!current(r)||r->phase!=MMG_READ||r->disc->process->paris_object_scope!=1||!r->constructed||r->typed_bound||
+-    !m||m!=&r->main->typed||m->source.data!=r->source.data||m->source.size!=r->source.size||m->roots!=r->root_capacity||
++    !m||m!=&r->main->typed||!marvel_cooked_string_equals(m->key,source_key)||m->source.data!=r->source.data||m->source.size!=r->source.size||m->roots!=r->root_capacity||
+     !marvel_main_gamemenu_build_read_plan(&r->plan,m))return false;
+  r->menu_object->typed=m;r->menu_object->count=m->count;
+  r->typed_bound=true;return true; /* plan admission, not actual control Read */
