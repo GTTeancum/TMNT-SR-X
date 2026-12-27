@@ -1,0 +1,8 @@
+# Exact R56 original Prologue Scene-owner source-only restart delta
+
+Actual distinct R56 source composition 2,319/2,319 verified; 2,296 unchanged vs R55, fourteen transformed and nine new original source C/H, clean fresh actual selected native i386 COFF 543/543. Genuine High R78 Scene2d constructor/source registry/type cache/body registration + Mission R91 original CamBlock native source/live comparator, no actual Scene root selected or runtime activated. Full exact staged manifest SHA824fefd1f955ce47b15036cb597cf41508056fc7d153fbd1fc41ed552473c9c6; actual source recipe in sibling recovery-r56-prologue-scene-owners-abi. Native builder SHAba8ef31030379aacaca7b47a018a41f4c2dd842e49896f69da2073a9a3ca5f11. No binary/asset/audio/firmware/private receipt in this anchor.
+
+Restore V17/R47/R54/R55 source-only anchors in order, independently verify each. Verify this folder SHA256SUMS, then:
+  python3 materialize_scene_owner_delta.py --anchor . --base-anchor ../restart-r55-physical-owners --base-stage /path/to/exact-r55-stage --output /path/to/empty-r56-stage
+
+Actual independent empty-scratch verification produced 2,319/2,319 exact staged source hashes and modes, 23 changed/new source files, missing0/differing0. True parent source/mode hash checks and expected archive full readback. Rebuild actual native objects with same independently pinned official NXDK and canonical source closure, actual saved source recipe. No actual complete native link, Prologue physical room, guest, player selection, legal acceptance or input. Current remaining actual original Scene ContentManager/root and EnemyRusher/other original actor providers must be recovered before genuine diagnostic/native gameplay.
