@@ -1,0 +1,132 @@
+--- a/experiments/marvel/marvel_product_context_state.h
++++ b/experiments/marvel/marvel_product_context_state.h
+@@ -40,6 +40,9 @@
+  /* Original ContextManager #20031 independent CLR bool. Not the
+     static ParisObject.SerializingScope read by BinaryContentManager. */
+  bool serializing;
++ /* Actual ContextManager #20027/#20028 EditorMode backing; genuine
++    CLR default at constructor, no later user/editor inference. */
++ bool editor;
+ } MarvelProductContextState;
+ bool marvel_product_context_state_prepare(MarvelProductContextState*,const struct MarvelStage01NativeBootRuntime*,const struct MarvelProductGlobalServices*,uint64_t,uint64_t,void*,bool(*)(void*,bool));
+ bool marvel_product_context_state_owns_boot(const MarvelProductContextState*,const struct MarvelStage01NativeBootRuntime*,const struct MarvelProductGlobalServices*);
+--- a/experiments/marvel/marvel_product_context_state.c
++++ b/experiments/marvel/marvel_product_context_state.c
+@@ -21,7 +21,7 @@
+  /* #19988/#19989 actual CLR default; source #20032 is not called
+     by original runtime/serializer/Game.exe. BinaryContentManager modifies
+     a different ParisObject static scope. */
+- s->serializing=false;SDL_AtomicSet(&s->use_global_content,0);gContextLoading=false;return true;
++ s->serializing=false;s->editor=false;SDL_AtomicSet(&s->use_global_content,0);gContextLoading=false;return true;
+ }
+ bool marvel_product_context_state_owns_boot(const MarvelProductContextState*s,const MarvelStage01NativeBootRuntime*b,const MarvelProductGlobalServices*g){
+  if(!live(s)||s->boot!=b||s->globals!=g||g->generation!=s->generation)return false;
+@@ -32,7 +32,7 @@
+  const bool loading=source_loading(s);
+  /* Direct snapshot cannot lie about source native Animator gate. */
+  bool ok=s->handed_off||gContextLoading==loading;
+- if(ok)*out=(MarvelProductContextSnapshot){.context=s->context,.ticket=s->ticket,.worker=s->worker,.manager=s->manager,.generation=s->generation,.kind=s->kind,.loading_state=s->loading_state,.loading=loading,.use_global_content=SDL_AtomicGet(&s->use_global_content)!=0,.worker_alive=s->worker_alive,.just_done=s->just_done,.handed_off=s->handed_off,.actual_source_object=s->actual_source_object,.postboot_kind=s->postboot_kind,.postboot_type=s->postboot_type,.postboot_bound=s->postboot_bound,.postboot_should_render_loading=s->postboot_should_render_loading,.exiting=s->exiting,.serializing=s->serializing};
++ if(ok)*out=(MarvelProductContextSnapshot){.context=s->context,.ticket=s->ticket,.worker=s->worker,.manager=s->manager,.generation=s->generation,.kind=s->kind,.loading_state=s->loading_state,.loading=loading,.use_global_content=SDL_AtomicGet(&s->use_global_content)!=0,.worker_alive=s->worker_alive,.just_done=s->just_done,.handed_off=s->handed_off,.actual_source_object=s->actual_source_object,.postboot_kind=s->postboot_kind,.postboot_type=s->postboot_type,.postboot_bound=s->postboot_bound,.postboot_should_render_loading=s->postboot_should_render_loading,.exiting=s->exiting,.serializing=s->serializing,.editor=s->editor};
+  return SDL_UnlockMutex(s->mutex)==0&&ok;
+ }
+ bool marvel_product_context_state_mark_exiting(MarvelProductContextState*s,uint64_t context,uint64_t ticket,const void*object)
+--- a/experiments/marvel/marvel_product_process_ctor.h
++++ b/experiments/marvel/marvel_product_process_ctor.h
+@@ -20,6 +20,7 @@
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ struct MarvelProductBootRenderer;
+ struct MarvelNativeBootTexture;
++struct MarvelOriginalBinaryReaders;
+ #ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+ struct MarvelRecursiveMenuReader;
+ struct MarvelRecursiveMenuRow;
+@@ -99,6 +100,10 @@
+  void (*actual_exit)(void*,uint64_t);
+  bool (*owns_actual_use_global_write)(void*,bool);
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
++ /* Actual BinaryContentManager #10497 ctor gets the already-created
++    ContextManager.Singleton/EditorMode before any future Player,
++    Character, or GameInfo singleton table is constructed. */
++ bool (*read_actual_binary_reader_editor)(void*,const MarvelProductProcessCtor*,const struct MarvelOriginalBinaryReaders*,bool*);
+  bool (*read_actual_engine_object)(void*,const MarvelProductProcessCtor*,const void**,uint64_t*);
+  bool (*complete_actual_engine_create_or_load)(void*,const MarvelProductProcessCtor*,uint64_t);
+  /* Actual early DebugSettings/AssetPack/editor state, no generic
+--- a/experiments/marvel/marvel_original_binary_readers.h
++++ b/experiments/marvel/marvel_original_binary_readers.h
+@@ -33,13 +33,14 @@
+  const MarvelOriginalBinaryReader *engine_reader,*scene_reader;
+  const MarvelPrologueSceneContentLoad *scene_load;
+  uint64_t scene_visit;
+- bool prepared,constructed,assembly_loaded,registered,engine_read,failed;
++ bool prepared,constructed,editor_getter_live,editor_getter_complete,assembly_loaded,registered,engine_read,failed;
+ } MarvelOriginalBinaryReaders;
+ const MarvelOriginalBinaryReaderSpec *marvel_original_binary_reader_specs(size_t*);
+ bool marvel_original_binary_reader_assembly_verify(MarvelCookedBytes,uint8_t[32]);
+ /* Storage registration before original process constructor; no source
+    singleton constructed until actual #9792 before #10502 first Load. */
+ bool marvel_original_binary_readers_prepare(MarvelOriginalBinaryReaders*,MarvelProductProcessCtor*);
++bool marvel_original_binary_readers_owns_editor_getter(const MarvelOriginalBinaryReaders*,const MarvelProductProcessCtor*);
+ bool marvel_original_binary_readers_engine_ctor(MarvelOriginalBinaryReaders*,MarvelCookedBytes);
+ bool marvel_original_binary_readers_priority_lookup(MarvelOriginalBinaryReaders*,MarvelCookedBytes,bool,const MarvelOriginalBinaryReader**);
+ bool marvel_original_binary_readers_priority_owns(const MarvelOriginalBinaryReaders*,const MarvelOriginalBinaryReader*,bool);
+--- a/experiments/marvel/marvel_original_binary_readers.c
++++ b/experiments/marvel/marvel_original_binary_readers.c
+@@ -1,7 +1,6 @@
+ #include "marvel_original_binary_readers.h"
+ #ifdef TMNX_MARVEL_PROLOGUE_SOURCE_CONTEXT
+ #include "marvel_source_sha256.h"
+-#include "marvel_product_source_singletons.h"
+ #include <stdlib.h>
+ #include <string.h>
+ #include <stdio.h>
+@@ -51,6 +50,13 @@
+    p->globals->ctor[MARVEL_CTOR_GLOBAL_CONTENT_CONTEXT]==p->context&&
+    !s.context&&!s.ticket&&!s.worker&&!s.worker_alive&&s.use_global_content&&!s.serializing&&!s.editor&&!s.handed_off;
+ }
++bool marvel_original_binary_readers_owns_editor_getter(const MarvelOriginalBinaryReaders*r,const MarvelProductProcessCtor*p){
++ return r&&p&&p==r->process&&r->editor_getter_live&&!r->editor_getter_complete&&!r->constructed&&
++ r->monitor&&r->manager_identity&&r->readwriters_identity&&r->linked_types_identity&&r->readwriters&&r->linked_types&&
++ r->readwriters!=r->linked_types&&r->manager_identity<r->readwriters_identity&&r->readwriters_identity<r->linked_types_identity&&
++ !r->count&&!r->linked_count&&!r->assembly_identity&&!r->assembly_loaded&&!r->registered&&
++ engine_scope(r,p->globals->engine,false);
++}
+ bool marvel_original_binary_readers_engine_ctor(MarvelOriginalBinaryReaders*r,MarvelCookedBytes b){
+  if(!engine_scope(r,b,false)||r->constructed||r->monitor||r->manager_identity||r->readwriters||r->linked_types)return false;
+  if(!marvel_product_process_content_monitor_read(r->process,&r->monitor))return fail(r);
+@@ -62,8 +68,16 @@
+  if(!r->readwriters||!identity(r,&r->readwriters_identity))return fail(r);
+  r->linked_types=calloc(MARVEL_BINARY_READER_COUNT,sizeof *r->linked_types);
+  if(!r->linked_types||!identity(r,&r->linked_types_identity))return fail(r);
+- const MarvelProductSourceSingletons*s=r->process->globals->source_singletons;bool editor=true;
+- if(!s||s->globals!=r->process->globals||!s->ops||!s->ops->read_actual_editor_mode(s->ops->ctx,&editor)||editor)return fail(r);
++ /* #10497 0x28 ContextManager.Singleton then virtual #20027
++    EditorMode at 0x2d. Its existing actual process singleton precedes
++    this ctor; the later Player/GameInfo/Character source table does not.
++    Editor=true goes to original GetAssemblyList (unsupported here). */
++ bool editor=true;MarvelProductProcessCtor*p=r->process;
++ r->editor_getter_live=true;
++ bool ok=marvel_original_binary_readers_owns_editor_getter(r,p)&&p->source->read_actual_binary_reader_editor&&
++  p->source->read_actual_binary_reader_editor(p->source->ctx,p,r,&editor)&&!editor;
++ r->editor_getter_live=false;r->editor_getter_complete=ok;
++ if(!ok)return fail(r);
+  r->constructed=true;return true;
+ }
+ static bool original_assembly_load(MarvelOriginalBinaryReaders*r){
+@@ -71,7 +85,7 @@
+     AppDomain.Load. Native equivalent verifies exact private original
+     assembly first and retains compiled source-derived reader metadata.
+     No CLR assembly execution, no fabricated replacement source file. */
+- if(!live(r)||!r->constructed||r->assembly_loaded||r->count||r->linked_count||
++ if(!live(r)||!r->constructed||!r->editor_getter_complete||r->editor_getter_live||r->assembly_loaded||r->count||r->linked_count||
+     !r->process->source_working_directory||strcmp(r->process->source_working_directory,"D:/"))return false;
+  extern FILE*tmnx_fopen(const char*,const char*);
+  FILE*f=tmnx_fopen("D:/Marvel/ParisSerializers.dll","rb");if(!f)return false;
+@@ -102,7 +116,7 @@
+  r->registered=true;return true;
+ }
+ static bool owns_registered_ref(const MarvelOriginalBinaryReaders*r,const MarvelOriginalBinaryReader*x){
+- if(!process_owner(r)||!r->constructed||!r->assembly_loaded||!r->registered||!r->assembly_identity||!r->manager_identity||!r->readwriters_identity||!r->linked_types_identity||
++ if(!process_owner(r)||!r->constructed||!r->editor_getter_complete||r->editor_getter_live||!r->assembly_loaded||!r->registered||!r->assembly_identity||!r->manager_identity||!r->readwriters_identity||!r->linked_types_identity||
+    !r->readwriters||!r->linked_types||r->readwriters==r->linked_types||r->manager_identity==r->readwriters_identity||
+    r->manager_identity==r->linked_types_identity||r->readwriters_identity==r->linked_types_identity||
+    r->assembly_identity<=r->linked_types_identity||memcmp(r->assembly_sha,assembly_digest,32)||r->count!=MARVEL_BINARY_READER_COUNT||r->linked_count!=r->count||!x||!x->source||!x->identity||!x->constructed||!x->linked_type_cached)return false;
