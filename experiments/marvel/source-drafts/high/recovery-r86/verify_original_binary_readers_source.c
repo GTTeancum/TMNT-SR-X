@@ -26,7 +26,9 @@ int main(int argc,char**argv){
  static MarvelProductProcessCtor p;uint64_t serial=14;
  const MarvelProductProcessCtorOps ops={.ctx=&boot,.owns_application=fixture_application};
  g.generation=11;g.serial=&serial;
- p=(MarvelProductProcessCtor){.source=&ops,.globals=&g,.boot=&boot,.generation=11,.serial=&serial,.thread=SDL_ThreadID(),.prepared=true,.source_working_directory="D:/"};
+ p=(MarvelProductProcessCtor){.source=&ops,.globals=&g,.boot=&boot,.generation=11,.serial=&serial,.prepared=true,.source_working_directory="D:/"};
+ MarvelOriginalBinaryReaders provision={0};assert(marvel_original_binary_readers_prepare(&provision,&p)&&!live(&provision)&&!provision.constructed);
+ p.thread=SDL_ThreadID();assert(live(&provision));
  MarvelOriginalBinaryReaders r={.process=&p,.generation=11,.prepared=true,.constructed=true,.manager_identity=12,.readwriters_identity=13,.linked_types_identity=14};
  r.readwriters=calloc(MARVEL_BINARY_READER_COUNT,sizeof *r.readwriters);
  r.linked_types=calloc(MARVEL_BINARY_READER_COUNT,sizeof *r.linked_types);

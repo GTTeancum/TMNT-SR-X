@@ -16,20 +16,25 @@ bool marvel_original_binary_reader_assembly_verify(MarvelCookedBytes b,uint8_t h
  marvel_source_sha256(b.data,b.size,h);return !memcmp(h,assembly_digest,32);
 }
 static bool fail(MarvelOriginalBinaryReaders*r){if(r)r->failed=true;return false;}
-static bool live(const MarvelOriginalBinaryReaders*r){
+static bool process_owner(const MarvelOriginalBinaryReaders*r){
  const MarvelProductProcessCtor*p=r?r->process:NULL;
  return r&&r->prepared&&!r->failed&&p&&p->prepared&&!p->failed&&p->source&&p->globals&&p->boot&&
    p->generation==r->generation&&p->globals->generation==r->generation&&p->serial==p->globals->serial&&
-   p->source->owns_application(p->source->ctx,p->generation,p->boot)&&p->thread==SDL_ThreadID();
+   p->source->owns_application(p->source->ctx,p->generation,p->boot);
 }
+static bool live(const MarvelOriginalBinaryReaders*r){return process_owner(r)&&r->process->thread&&r->process->thread==SDL_ThreadID();}
 static bool identity(MarvelOriginalBinaryReaders*r,uint64_t*out){
  if(!live(r)||!out||*out||!marvel_product_global_services_identity_begin(r->process->globals))return false;
  bool ok=*r->process->serial<UINT64_MAX;if(ok)*out=++*r->process->serial;
  return marvel_product_global_services_identity_end(r->process->globals)&&ok;
 }
 bool marvel_original_binary_readers_prepare(MarvelOriginalBinaryReaders*r,MarvelProductProcessCtor*p){
- if(!r||r->prepared||!p||!p->prepared||p->failed||!p->globals||p->globals->constructed||p->globals->constructor_live||p->engine_binary_input||p->paris_object_scope_initialized)return false;
- *r=(MarvelOriginalBinaryReaders){.process=p,.generation=p->generation,.prepared=true};return live(r);
+ if(!r||r->prepared||!p||!p->prepared||p->failed||!p->globals||p->globals->constructed||p->globals->constructor_live||p->thread||p->paris||p->engine_binary_input||p->paris_object_scope_initialized)return false;
+ *r=(MarvelOriginalBinaryReaders){.process=p,.generation=p->generation,.prepared=true};
+ /* Original ParisEngine source visit has not created the actual thread
+    receipt yet. Only storage registration here; live() requires it
+    at later actual #9792/#10505/Scene source occurrences. */
+ return process_owner(r);
 }
 static bool engine_scope(const MarvelOriginalBinaryReaders*r,MarvelCookedBytes b,bool read){
  if(!live(r))return false;MarvelProductProcessCtor*p=r->process;SDL_mutex*m=NULL;MarvelProductContextSnapshot s={0};
