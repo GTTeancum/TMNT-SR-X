@@ -1,0 +1,18 @@
+# R141 future original SaveGame HeroInfo continuation
+
+Documentation only. Read-only original IL audit, no implementation or guest, no input/consent, no additional achievement work. This is a later scope after actual complete CharacterManager typed cache/catalog traversal and constructor return, not an active candidate.
+
+## Prior receipt label clarification
+R140's shorthand "content10" is the retained cooked-content cache count, **cooked10**. The separate actual Popup content identity is **2313**. R108 actual record w976+26=10 and w976+28=2313. The same distinction applies to the R109 actual source terminal report; do not reinterpret the prior count as a content identity.
+
+## Original #414 after real public CharacterManager return
+Game.exe SaveGame.ResetHeroProgression #414 first clears its original Heroes list at0x12 and calls real CharacterManager.Singleton #1100 at0x17. After the full constructor and public static store actually return, read get_Characters0x1c, get enumerator0x21, current actual CharacterInfo0x2b. The list is the same earlier constructor-owned CharacterManager list sorted only after complete folder traversal; no authored filename order or presumed selected character.
+
+For each actual returned CharacterInfo, new HeroInfo #384 at0x31. This is a plain per-save source progression row, not an actor or selected participant. Original #384 creates a separate ArcadeScore Dictionary<byte,int> at0x02 and stores0x07, sets initial Lockstate1 at0x0e, then base Object ctor. Actual #376 Reset invoked at#414 0x38 sets GameComplete=false0x03, TotalXP=0 at0x0a, Score=0 at0x11, gets same ArcadeScore dictionary0x17 and clears0x1c. No new dictionary during Reset. Read current actual CharacterInfo.UnlockCondition0x3f then Length0x44; original nonempty string yields Lockstate0, empty yields1, actual setter0x50. Append same actual HeroInfo to own original SaveGame.Heroes List at0x5c. Source enum MoveNext0x63, actual Dispose0x74, return0x7a. Normal authored catalog has 15 rows, but exact live count and sorted order must come from actual owner. Native retained canonical identity association is source list order, not original CharacterIndex/hero selection.
+
+## Original #407/#408 and SaveSystem
+After #414 actually returns to Game.exe #407 at0x40, call ResetStory #408 at0x41. #408 sets LastStoryStagePlayed empty string0x07 then gets existing StoryStageProgress dictionary0x0d and clears it0x12, returns0x17. No replacement dictionary or fabricated completed stage. #407 then SaveDisabled=true0x48, return0x4d; SaveGame #394 constructor returns only after virtual Reset.
+
+Then original ParisEngine #10325 AddSave0x45 on same earlier retained SaveSystem (actual getter0x22 before each reflected constructor0x3b). #13432 AddSave scans existing list by object identity, returns same existing object on equality, otherwise actual List.Add0x3a and returns0x3f. Increment file-independent seat index0x4b–4e, reread actual EngineSettings.MaxPlayers0x55 for every condition (including final false), then same SaveSystem getter and distinct next SaveGame constructor. Four actual rows, not a seat0 surrogate. PlayerManager remains published before virtual Init, but actual getter cannot return until this full Init returns. Each SaveGame has separate original seven retained collections and each HeroInfo has separate ArcadeScore dictionary; each actual source append must retain those identities. No actual LoadAllSaves, persisted write, EULA, selected roster, or gameplay is reached by this constructor sequence.
+
+No executable source changes. Coordinator alone selects future scope and backs up source-only documentation.
