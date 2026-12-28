@@ -1,0 +1,85 @@
+--- a/marvel_original_tile_layer_construction.h
++++ b/marvel_original_tile_layer_construction.h
+@@ -2,6 +2,7 @@
+ #define MARVEL_ORIGINAL_TILE_LAYER_CONSTRUCTION_H
+ #include "marvel_original_layer_init.h"
+ #include "marvel_original_camera_reset_lifecycle.h"
++#include "marvel_original_collection_id.h"
+ typedef struct MarvelOriginalTileCtorOps {
+     void *ctx;
+     bool (*owns_constructor)(void *,MarvelOriginalRepresentativeRef);
+@@ -17,6 +18,17 @@
+     return o->object_ctor&&o->object_ctor(o->ctx,tile)&&motc_owned(tile,o)&&o->write_tile_id&&o->write_tile_id(o->ctx,tile,id)&&motc_owned(tile,o)?
+        MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED:MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
+ }
++typedef struct MarvelOriginalTileLayerPrioritySourceOps {
++    void *ctx;
++    /* Actual source ldstr #16601/#16602 IL0051, typed String value. */
++    bool (*source_literal)(void *,const MarvelOriginalLayerCtorRef*,const char *,MarvelOriginalCollectionValue *);
++    bool (*owns_literal)(void *,const MarvelOriginalLayerCtorRef*,const char *,MarvelOriginalCollectionValue);
++    /* Genuine unconstructed RenderPriorityID newobj receiver. No
++     * constructor invoked in the allocator. */
++    bool (*new_receiver)(void *,const MarvelOriginalLayerCtorRef*,MarvelOriginalRepresentativeRef *);
++    bool (*owns_receiver)(void *,const MarvelOriginalLayerCtorRef*,MarvelOriginalRepresentativeRef);
++    const MarvelOriginalCollectionStringOps *collection;
++} MarvelOriginalTileLayerPrioritySourceOps;
+ typedef struct MarvelOriginalTileLayerCtorOps {
+     void *ctx;
+     bool (*owns_constructor)(void *,const MarvelOriginalLayerCtorRef*);
+@@ -47,11 +59,30 @@
+     bool (*store_row_tile)(void *,MarvelOriginalRepresentativeRef,int32_t,MarvelOriginalRepresentativeRef);
+     bool (*color_white)(void *,MarvelOriginalCameraColor *);
+     bool (*write_color_tint)(void *,MarvelOriginalRepresentativeRef,MarvelOriginalCameraColor);
++    /* Explicit optional direct shared source binding. Absent means the
++     * existing independently qualified constructor callback is used.
++     * Present but invalid never falls back to that callback. */
++    const MarvelOriginalTileLayerPrioritySourceOps *priority_source;
+ } MarvelOriginalTileLayerCtorOps;
+ static inline bool motlc_owned(const MarvelOriginalLayerCtorRef*r,const MarvelOriginalTileLayerCtorOps*o)
+ {return r&&o&&o->owns_constructor&&marvel_original_representative_valid(r->layer)&&marvel_original_representative_valid(r->occurrence)&&o->owns_constructor(o->ctx,r);}
+ #define MOTLC(op,...) (o->op&&o->op(o->ctx,__VA_ARGS__)&&motlc_owned(r,o))
+ #define MOTLC_VALID(v) marvel_original_representative_valid(v)
++static inline bool motlc_render_priority(const MarvelOriginalLayerCtorRef*r,const MarvelOriginalTileLayerCtorOps*o,MarvelOriginalRepresentativeRef*out)
++{
++    const MarvelOriginalTileLayerPrioritySourceOps*p=o->priority_source;
++    if(!p)return MOTLC(new_render_priority_id,"Background",out);
++    if(p->ctx!=o->ctx||!p->collection||p->collection->setter.collection.ctx!=o->ctx||
++       !p->source_literal||!p->owns_literal||!p->new_receiver||!p->owns_receiver||!motlc_owned(r,o))return false;
++    MarvelOriginalCollectionValue value={0};
++    if(!p->source_literal(p->ctx,r,"Background",&value)||!motlc_owned(r,o)||
++       !MOTLC_VALID(value.token)||!p->owns_literal(p->ctx,r,"Background",value)||
++       !motlc_owned(r,o)||!p->new_receiver(p->ctx,r,out)||!motlc_owned(r,o)||
++       !MOTLC_VALID(*out)||!p->owns_receiver(p->ctx,r,*out)||!motlc_owned(r,o))
++        return false;
++    return marvel_original_render_priority_id_ctor(*out,p->collection,true,value)==MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED&&
++       motlc_owned(r,o)&&p->owns_receiver(p->ctx,r,*out);
++}
+ /* Shared actual identical initializers IL0000–0066 in #16601/#16602.
+  * Source lists are empty metadata collections, no texture creation. */
+ static inline MarvelOriginalRepresentativeResult marvel_original_tile_layer_construct_prefix(const MarvelOriginalLayerCtorRef*r,const MarvelOriginalTileLayerCtorOps*o)
+@@ -63,7 +94,7 @@
+        !MOTLC(write_tile_scale,r->layer,8)||!MOTLC(new_index_list,&v)||!MOTLC_VALID(v)||!MOTLC(write_index_list,r->layer,v)||
+        !MOTLC(vector2_zero,&zero)||!MOTLC(write_super_parallax_position,r->layer,zero)||
+        !MOTLC(write_empty_tileset_info_path,r->layer)||!MOTLC(vector2_zero,&zero)||!MOTLC(write_super_parallax_speed,r->layer,zero)||
+-       !MOTLC(new_render_priority_id,"Background",&v)||!MOTLC_VALID(v)||!MOTLC(write_priority,r->layer,v)||
++       !motlc_render_priority(r,o,&v)||!MOTLC_VALID(v)||!MOTLC(write_priority,r->layer,v)||
+        !o->base||o->base->ctx!=o->ctx||marvel_original_layer_construct(r,o->base)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||!motlc_owned(r,o))
+         return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
+     return MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED;
+--- a/verify-original-tile-layer-construction.c
++++ b/verify-original-tile-layer-construction.c
+@@ -38,7 +38,7 @@
+ int main(void){
+  F f;reset(&f);MarvelOriginalLayerCtorRef r={R(0),R(1)};
+  MarvelOriginalLayerCtorOps b={.ctx=&f,.owns_constructor=own,.write_empty_description=desc,.object_ctor=base};
+- MarvelOriginalTileLayerCtorOps o={&f,own,size,filename,textures,wtextures,scale,indexes,windexes,zero,pos,info,speed,priority,wpriority,&b,newmap,wmap,readmap,newrow,storerow,readrow,newtile,storetile,white,tint};
++ MarvelOriginalTileLayerCtorOps o={&f,own,size,filename,textures,wtextures,scale,indexes,windexes,zero,pos,info,speed,priority,wpriority,&b,newmap,wmap,readmap,newrow,storerow,readrow,newtile,storetile,white,tint,NULL};
+  const char*prefix="sftTSnNzpizvrPDB",*full="sftTSnNzpizvrPDBmMgaAgjkOIKwW";
+  T(marvel_original_tile_layer_construct_bool(&r,&o,false)==MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED&&!strcmp(f.log,prefix));
+  reset(&f);T(marvel_original_tile_layer_construct_prefix(&r,&o)==MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED&&!strcmp(f.log,prefix));
+@@ -49,4 +49,5 @@
+  reset(&f);f.tileops.ctx=NULL;T(marvel_original_tile_layer_construct_default(&r,&o)==MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE&&f.log[f.n-1]=='k');
+  reset(&f);r.occurrence.lifetime++;T(marvel_original_tile_layer_construct_default(&r,&o)==MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE&&!f.n);
+  printf("PASS %u original shared TileLayer ctor checks\n",checks);
++ return 0;
+ }
