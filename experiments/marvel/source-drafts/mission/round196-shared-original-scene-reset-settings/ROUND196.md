@@ -1,0 +1,22 @@
+# Shared original Scene.Reset settings/shader/ambient continuation
+
+Source-only coherent original Scene2d.Reset #13172 IL01d1–0258 following R194 room reset and immediately before R193 SceneInfo/GameInfo events. ParisEngine.dll SHA ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805. No actual renderer/shader resource, audio playback/generation, assets, scene, physics, native, guest, root or held work.
+
+## Actual shared original setter dependencies
+- Original #13137 Scene2d.set_DisableCameraShake (69 IL): direct _disableCameraShake field, actual GameCameras list and enumeration, each actual Current camera gets original #12886 camera DisableCameraShake backing field setter. Finally dispose. If requested true, invoke original #13196 ClearGeneralCameraShake (52 IL) as separate fresh original camera-list enumeration, actual Current and #12952 ClearCameraShake (23 IL), finally dispose. Original #12952 uses actual Vector2.Zero -> ShakeOffset setter then _shakeTimer=0, directly reuses R186 qualified camera reset field callbacks. No invented camera movement/renderer behavior. R193 actual GameInfo.SceneReset can reuse this same setter when legitimate provider bound; no R193 patch or new activation here.
+- Original #13127 and #13129 scene ambient setters (13 IL each): actual get_Playfield and actual BackgroundColorOverlay/ForegroundColorOverlay backing getters (#13130/#13131 -> #16514/#16516), actual ColorOverlayGameObject AmbientColor backing setter #17643. Each call independently reads actual Playfield and overlay, never creates a missing overlay. Source color value passed through, no inferred render tint.
+- Direct simple retained source setters #13115 SpeedRatio, #13117 FreezeFrameDuration, #13133 FreezeTileAnimations, #13135 FreezeTileSpeedModifiers, #13140 MainShader, #13142 MainShaderData, each literal field store.
+
+## Original source continuation
+- IL01d1–01fc: SpeedRatio=1, FreezeFrameDuration=0, direct above shared set_DisableCameraShake(false), FreezeTileAnimations=false and FreezeTileSpeedModifiers=false.
+- IL01fc–0233: actual fresh ContextManager.Singleton and EditorMode. Editor true skips shader block. Otherwise actual MainShader getter; if null actual Renderer.Singleton and SimpleShader getter. Always actual MainShader setter with retained current or returned actual nullable shader (no fallback if renderer unavailable). Fresh MainShader getter and actual required nonnull IShader.CreateData callback then actual MainShaderData setter with actual returned value (nullable source return allowed, no invented shader data). No renderer device, resource allocation, shader parsing or draw run; actual source provider required.
+- IL0233–0258: independent actual XNA Color.Transparent getter each time, then original BackgroundAmbientColor and ForegroundAmbientColor setter bodies above. Actual AudioManagerBase.Singleton and original virtual MusicDimVolume=1 scalar setter. Base #20255 is literal ret but actual virtual provider must be qualified; no assumption that concrete audio body is base, no sound generation/playback. Stops before original SceneInfo.Reset getter.
+- Actual source Reset occurrence/Scene owner required and same shared shake/ambient contexts, never force original setting to reach a different scene. Missing actual renderer/shader/overlay owner or failed provider stops normal flow incompletely.
+
+Host GCC C11 Wall Wextra Werror UBSan PASS118. Actual shared source shake setter propagation + separate true/clear iteration through R186 field callbacks, actual source setting field order, existing-vs-null MainShader, returned SimpleShader and fresh reread, nullable data, editor skip, actual distinct fresh ambient overlay reads and logical scalar-only audio callback, every reached callback failure, enumerator finally, missing shader/overlay and stale occurrence cases. No actual renderer/resource/audio/game scene or state operated.
+
+Compile from this directory:
+    m=..
+    cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -I "$m/round160-shared-original-scene-get-player" -I "$m/round172-shared-original-scene-screen-visibility" -I "$m/round186-shared-original-camera-reset-lifecycle" verify-original-scene-reset-settings.c -o /tmp/verify-r196 && /tmp/verify-r196
+
+Uses actual shared base camera field callbacks R186 manifest 25b7104e7265c9802e80a83a5a93d2fa879b12c4b86f7c0a8969a6cd08629c9a and existing reference/vector/color source types, no parallel authored path.
