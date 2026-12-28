@@ -1,0 +1,42 @@
+--- a/experiments/marvel/marvel_stage01_native_first_live.c
++++ b/experiments/marvel/marvel_stage01_native_first_live.c
+@@ -398,9 +398,16 @@
+ }
+ static bool update_motion_anim(MarvelStage01DetachedBody *b,bool sprint)
+ {
++    if (!usable(b)) return false;
++    /* Original #9675/#9677 test Finished before any CharacterInfo clip
++     * getter; the different-name branch reads the exact source clip again. */
++    if (!b->player.c.anim.finished) return true;
++    const char *field=sprint?"RunAnimation":"WalkAnimation";
++    const char *current=animatorName(&b->player.c.anim);
+     char loop[128];
+-    return info_clip(b,sprint?"RunAnimation":"WalkAnimation",loop,sizeof loop) &&
+-        (!b->player.c.anim.finished || name_is(b,loop) || anim_play(b,loop,false));
++    if (!info_clip(b,field,loop,sizeof loop)) return false;
++    if (current && !strcmp(current,loop)) return true;
++    return info_clip(b,field,loop,sizeof loop) && anim_play(b,loop,false);
+ }
+ static bool reverse(MarvelStage01DetachedBody *b)
+ {
+@@ -555,9 +562,17 @@
+     char loop[128],start[128];
+     if (!direction(b,&d)) return false;
+     if (!c->turningAround) {
+-        if (!info_clip(b,"WalkAnimation",loop,sizeof loop) ||
+-            !info_clip(b,"WalkStartAnimation",start,sizeof start)) return false;
+-        if (!name_is(b,loop) && !name_is(b,start) && !anim_play(b,loop,true)) return false;
++        /* Original #9779 at 00c4/00e6: compare actual current clip to the
++         * Walk clip first; only a different name reads WalkStart, and
++         * only a second differing comparison reads Walk for Play. */
++        const char *current=animatorName(&c->anim);
++        if (!info_clip(b,"WalkAnimation",loop,sizeof loop)) return false;
++        if (!current || strcmp(current,loop)) {
++            current=animatorName(&c->anim);
++            if (!info_clip(b,"WalkStartAnimation",start,sizeof start)) return false;
++            if ((!current || strcmp(current,start)) &&
++                (!info_clip(b,"WalkAnimation",loop,sizeof loop) || !anim_play(b,loop,true))) return false;
++        }
+     }
+     if (!predicate(b,MARVEL_PLAYER_KO,&yes)) return false;
+     if (yes) return next(b,30);
