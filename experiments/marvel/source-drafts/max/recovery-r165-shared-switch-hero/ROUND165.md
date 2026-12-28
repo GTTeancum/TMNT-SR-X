@@ -1,0 +1,28 @@
+# R165 — shared original Player.SwitchHero and target validation
+
+Independent reusable original gameplay source C/H and abstract host order fixture. Original Game.exe SHA256 4042e138d6f03a9f3ab27078d630e7136e79a81f096f055aa49d9c0df30b1f58. Original all-level Player method, no authored scene/roster/player/coordinate substitute. No actual actor/selection/roster mutation, audio/HUD, packet transport, input, native compile, active root/guest or held startup work.
+
+## Original complete source order
+
+- Game.exe #9434 Player.get_TeamSwapTarget: actual Character.GrabInstigator getter; nonnull reads the getter **again** and casts to Enemy; otherwise actual retained _teamSwapTarget. Both can yield real null, cast wrong actual type is source failure. Do not assume a single backing target ref or reuse a prior field. #9758 ValidateTeamSwapTarget: actual nullable Enemy argument, actual virtual Position.Z, return null only for less than -10, then actual IsVisibleOnScreen, true returns same target else null. IL bge.un means unordered comparison reaches visibility (normal source finite position expected; fixture also verifies source comparison semantics). No new targeting, coordinates or damage/physics behavior.
+- #9759 SwitchHero starts with actual same outgoing actor get_TeamSwapTarget and ValidateTeamSwapTarget. Then actual PlayerInfo getter, actual property CurrentHeroIndex=index setter (#561), re-read same PlayerInfo, JustSwapped=true setter (#563). Both setters precede actual Active Scene.Singleton, Players, same outgoing PlayerInfo getter, actual Players[PlayerInfo][index] lookup and cast Player. Preserve exact outgoing fixed body's HeroInfo/CharacterInfo even after mutable selected index writes; no new body or selected-index substitute. A genuine source null target Player skips sounds/Activate but still reaches actual HUD/role tail; wrong type/missing access is not genuine null.
+- On nonnull actual target Player, original playExitSounds bool true: AudioManager.Singleton, outgoing body's retained CurrentCharacterInfo, HeroSwapExitSound, PlaySound(value,-1); then second actual AudioManager.Singleton, MenuSettings.Singleton.PlayerHeroSwapSound, PlaySound(value,-1). False skips both. Then target virtual Activate(actual old Player, validated nullable Enemy, original TeamHelp argument). Preserve actual concrete activation method and target allocation/member. Ordinary #9760 invokes true,0, whereas #9754 actual KO reserve path invokes false,7; no flattening of modes, no Activate implementation or fabricated class-state provider here.
+- After that (also when actual target null): actual outgoing Scene getter, nullable Scene.HUD cast MainHUD; nonnull actual MainHUD receives OnPlayerSwitchHero(same PlayerInfo re-read). Then actual virtual RemoteRole; only role4 constructs actual IntNetworkMessageExtraInfo(index) and invokes original Actor.SendMessage(receiver=old actor,sender=old actor,77,extra,true,true). This is source-level original method callback contract only. No packet encoding/transmission, fake network state or message generation by fixture/runtime. Missing actual role4 provider is unavailable, not a silently skipped original branch.
+
+## Implementation
+
+marvel_original_switch_hero.{c,h} exposes shared target getter, target validation and SwitchHero. Reuses R164 shared actual source PlayerInfo/Scene/Players typed lookup/HUD callback contracts and R161 actual source audio/CharacterInfo callbacks; no duplicate independent scene lookup data or energy calculation. Introduces only source-specific getters, actual property setters, target identity qualification, actual resolved Activate, HUD and source-message callback. The same original outgoing fixed actor/hero/player/character/visit lease remains valid through the real PlayerInfo index mutation; callbacks must qualify the original receiver and actual typed target. No direct local assignment to a roster, no arbitrary index, no fallback body/provider. Source nullable refs are distinct from unavailable access, actual source failure returns C false; later failure can leave earlier source setter/audio effects already performed so no automatic retry or rollback.
+
+Future actual R164 switch_hero callback can bind to this shared method with genuine source owners; no integration or proof of those owners here. Actual #9614 Activate/derived SelectActivatedState remains a separate original lifecycle; the method does not force target active/inactive or implement that state. The role4 callbacks are explicit omitted/unavailable unless a real source-level owner exists.
+
+## Host verification
+
+Strict GCC C11 -Wall -Wextra -Werror -pedantic with UBSan PASS 57/57 at -O0 and -O2. Fixture checks exact original double GrabInstigator read/cast and nullable target, Z cutoff/equality/unordered and visibility, setter-before-dictionary lookup, same target identity, ordinary true,0 and alternate false,7, optional audio, nullable target still HUD/role, actual role4 source-message callback arguments, unknown source identities/missing callbacks and every reached callback failure in representative full path. Fixture opaque local tokens and event counters only; no actual player/scene/message/roster/audio/HUD or network transport. C/H uses R161/R164/shared input release public header contracts, not a production link. No native compile or original execution.
+
+Reproduce in this source package:
+
+    E=../recovery-r161-shared-player-energy
+    S=../recovery-r164-shared-hero-swap-request
+    R=../../assets/recovery-shared-input-release-source
+    cc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -I "$E" -I "$S" -I "$R" marvel_original_switch_hero.c test_switch_hero.c -o /tmp/switch-hero-test
+    /tmp/switch-hero-test

@@ -1,0 +1,19 @@
+# Shared original Scene2d.IsReadyForCutsceneLock
+
+Source-only reusable implementation of original ParisEngine.dll MethodDef #13154 (101 IL bytes), inspected from authorized original assembly SHA256 ab7f5e3a2b2526a9508e9c5f31e0c0c488e3fa9d1ea42f91f5229a391d9b1805. This uses R160 shared original Scene2d.GetPlayer #13186, not a duplicate selector. No native compile/link, actual root, selected seat/hero, input, consent, guest, startup/header retry or held CharacterInfo operation.
+
+Original order:
+
+- IL0000: aggregate any=false. IL0002 PlayerManager.Singleton, IL0007 actual Players, IL000c actual enumerator.
+- IL0044 MoveNext before each entry; IL0016 actual Current, then IL001d actual PlayerInfo.IsReadyForStartingCutscene (#10265). If true set aggregate any=true. This base getter returns true in original, but actual virtual property must be used.
+- IL0026 fresh global Scene2d.Active getter for **every** reached roster entry regardless of readiness result. IL002c actual Scene.GetPlayer(current PlayerInfo) #13186; R160 implements the same retained-source dictionary/list selection. If actual representative null, continue.
+- IL0036 actual nonnull returned IPlayer.IsReadyForCutsceneLock virtual property. False immediately leaves enumeration with false, including when an earlier roster entry was ready. True continues. This means a nonready roster entry can still veto the result through an existing real player.
+- IL004f–005a source enumerator finally Dispose for both normal exhaustion and early false. Only after Dispose does method return aggregate any at IL005b or early false IL0062. Empty roster returns false. A true roster entry and no existing body is not by itself a veto; entirely nonready roster with all lock-ready representatives still returns false.
+
+Typed roster refs: actual manager, list and enumerator have lifetimes. owns_roster validates partial acquisition at manager-only, then manager+list, then complete enumerator; it performs authority checks, not extra source getters. The per-entry Scene binding callback only maps the exact current Scene and PlayerInfo to actual R160 retained dictionary and callbacks, verifies matching identity, and does not make a parallel representative selection. Real query occurrence may use a different Active Scene on each entry. Original null Active/invalid Current would fault rather than create a substitute; report incomplete rather than original false. Actual callback failure after a valid enumerator is entered disposes while actual authority remains valid; if authority is lost do not dereference a stale enumerator. Result published only after successful original-style disposal. Incomplete must not be replayed as new original occurrence.
+
+R160 header dependency is unchanged shared source, not copied into this draft: sibling round160-shared-original-scene-get-player/marvel_original_scene_get_player.h; manifest SHA256 9e65a59b7df4e9c171d0449b869e26abe0a82ad870e7e9d2fe06a70b04f79c6b. Compile fixture from this directory:
+  cc -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -I ../round160-shared-original-scene-get-player verify-original-cutscene-lock-readiness.c -o /tmp/verify-original-cutscene-lock-readiness
+  /tmp/verify-original-cutscene-lock-readiness
+
+Host abstract fixture PASS 129 cases: empty roster, all nonready despite existing ready-lock bodies, aggregate ready on later entry, unready first roster existing lock-false veto despite later ready, actual missing body continues, all missing with ready roster returns true, later lock-false veto despite earlier ready, fresh Active Scene identity per seat, failure at every reached callback including disposal, exact earlier cleanup, wrong bound PlayerInfo, unavailable authority. Actual roster/provider not bound and no production source changed. No authored constants.

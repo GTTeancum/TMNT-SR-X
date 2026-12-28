@@ -1,0 +1,3 @@
+# Original shared Player.StateJump Tick prefix
+Original Game.exe MethodDef #9781 IL01b5–023c, shared base state method, with actual same occurrence/typed actor callback qualification. Exact held flag clearing, hero-swap and heavy-attack early returns, super/double jump flags, timer decrement including unordered comparison, fresh action edge and timer, cutscene and actual CharacterInfo CanDoubleJump, and virtual DoDoubleJump. Source ends before IL023d; no complete Tick/gameplay or input claim. Real providers remain unbound; no native run or held verification. 
+Strict C11 warnings-as-errors UBSan isolated callback fixture PASS 56. Reuses original StateJump constructor header.
