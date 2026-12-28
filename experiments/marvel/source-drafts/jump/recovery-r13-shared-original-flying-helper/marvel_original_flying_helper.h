@@ -21,6 +21,8 @@ typedef struct {
  bool (*gravity_max_speed_virtual)(void*,MOFlyingCharacter*,float*);
  bool (*game_settings)(void*,MOJumpSettings**);
  bool (*jump_impulse)(void*,MOJumpSettings*,float*);
+ bool (*owns_stop_horizontal)(void*,MOFlyingCharacter*,const MOFlyingOccurrence*,float);
 } MOOriginalFlyingHelperOps;
 bool marvel_original_flying_helper_setup_speeds(const MOOriginalFlyingHelperOps*,MOFlyingCharacter*,const MOFlyingOccurrence*);
+bool marvel_original_flying_helper_stop_horizontal(const MOOriginalFlyingHelperOps*,MOFlyingCharacter*,const MOFlyingOccurrence*,float);
 #endif

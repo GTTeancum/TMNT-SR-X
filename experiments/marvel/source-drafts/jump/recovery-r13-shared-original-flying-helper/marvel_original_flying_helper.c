@@ -35,4 +35,27 @@ bool marvel_original_flying_helper_setup_speeds(const MOOriginalFlyingHelperOps*
  if(flying)v.z=0.0f;else GET(o,gravity_max_speed_virtual,c,&v.z);
  GET(o,write_max_speed,d,v);return true;
 }
+bool marvel_original_flying_helper_stop_horizontal(const MOOriginalFlyingHelperOps*o,MOFlyingCharacter*c,const MOFlyingOccurrence*q,float acceleration){
+ if(!o||!q)return false;
+ void*ctx=o->ctx;MOFlyingInterface*i;bool flying;
+ GET(o,owns_stop_horizontal,c,q,acceleration);
+ GET(o,try_as_iflying,c,&i);if(!i)return true;
+ if(!c)return false;
+ GET(o,iflying_is_flying_virtual,i,&flying);
+ MOJumpBody*b=0;MOJumpDisplacement*d=0;MOJumpVec3 v;
+ if(!lookup(o,c,&b,&d))return false;
+ if(flying)v=(MOJumpVec3){acceleration,acceleration,0.0f};
+ else{v=(MOJumpVec3){0.0f,0.0f,0.0f};GET(o,gravity_acceleration_virtual,c,&v.z);}
+ GET(o,write_acceleration,d,v);
+ if(!lookup(o,c,&b,&d))return false;
+ if(flying){
+  if(!lookup(o,c,&b,&d))return false;
+  GET(o,read_speed,d,&v);v.z=0.0f;
+ }else v=(MOJumpVec3){0.0f,0.0f,0.0f};
+ GET(o,write_speed,d,v);
+ if(!lookup(o,c,&b,&d))return false;
+ v=(MOJumpVec3){0.0f,0.0f,0.0f};
+ if(!flying)GET(o,gravity_max_speed_virtual,c,&v.z);
+ GET(o,write_max_speed,d,v);return true;
+}
 #undef GET
