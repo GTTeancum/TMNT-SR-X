@@ -1,0 +1,158 @@
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.h
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.h
+@@ -107,6 +107,18 @@
+  uint64_t identity,ticket;
+  char pending[192],raw_pending[192];
+ } MarvelProductRegisteredMainMenu;
++#if defined(TMNX_MARVEL_TRIBUTE_DISC_SOURCE) && defined(TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE)
++typedef struct MarvelProductFirstLogoSourceOps {
++ void*ctx;
++ /* Synchronous genuine R115/R116/R117 source load before the native
++    asset lock. Returns exact published typed source identity and bytes. */
++ bool(*load_first)(void*,MarvelProductFrontendDiscProvider*,uint64_t,uint64_t,const void**,uint64_t*,MarvelCookedBytes*);
++ /* Pure proof of same retained actual typed object and physical plain
++    Texture2D/source history; valid for exact current loader or joined
++    main-thread render. No source route re-read or recursive owns_anim. */
++ bool(*owns_retained)(void*,const MarvelProductFrontendDiscProvider*,const void*,uint64_t,MarvelCookedBytes);
++} MarvelProductFirstLogoSourceOps;
++#endif
+ typedef struct MarvelProductRegisteredLogoContent {
+  MarvelProductContentContext consumer,static_owner;
+  MarvelNativeLogoTextureOwner texture;
+@@ -116,6 +128,13 @@
+  uint64_t ticket,native_static_serial;
+  unsigned next;
+  const MarvelSourceLogoInfo *inflight;
++#if defined(TMNX_MARVEL_TRIBUTE_DISC_SOURCE) && defined(TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE)
++ const MarvelProductFirstLogoSourceOps *first_source;
++ const void *first_object;
++ uint64_t first_identity;
++ MarvelCookedBytes first_decoded;
++ bool first_loading,first_complete,first_failed;
++#endif
+  char global_pending[192];
+  bool prepared;
+ } MarvelProductRegisteredLogoContent;
+@@ -231,6 +250,9 @@
+ /* Actual registered Logo context resource preparation: only private
+  * manifest metadata. Actual first/subsequent source LoadNextLogo visits
+  * acquire shared native master through real ContentManager routing. */
++#if defined(TMNX_MARVEL_TRIBUTE_DISC_SOURCE) && defined(TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE)
++bool marvel_product_frontend_disc_bind_first_logo_source(MarvelProductFrontendDiscProvider*,const MarvelProductFirstLogoSourceOps*,uint64_t,uint64_t);
++#endif
+ bool marvel_product_frontend_disc_prepare_logo_content(MarvelProductFrontendDiscProvider*,MarvelStage01NativeLogoContent*,uint64_t actual_context,uint64_t actual_ticket,const char *animation_manifest,const uint8_t[32],const char *static_manifest,const uint8_t[32]);
+ bool marvel_product_frontend_disc_owns_logo_global_load(MarvelProductFrontendDiscProvider*,uint64_t,MarvelCookedBytes);
+ bool marvel_product_frontend_disc_retire_logo_global(MarvelProductFrontendDiscProvider*,uint64_t completed_frame);
+--- a/experiments/marvel/marvel_product_frontend_disc_provider.c
++++ b/experiments/marvel/marvel_product_frontend_disc_provider.c
+@@ -1,4 +1,7 @@
+ #include "marvel_product_frontend_disc_provider.h"
++#if defined(TMNX_MARVEL_TRIBUTE_DISC_SOURCE) && defined(TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE)
++#include "marvel_first_logo_retained_scope.h"
++#endif
+ #ifdef TMNX_MARVEL_MAIN_GAMEMENU_SOURCE
+ #include "marvel_original_main_gamemenu.h"
+ #endif
+@@ -524,10 +527,18 @@
+  uint8_t*q=realloc(b,v.size);if(q)v.data=q;
+  f=c->files+c->count++;memcpy(f->key,n,strlen(n)+1);f->decoded=v;*out=v;return true;
+ }
++#if defined(TMNX_MARVEL_TRIBUTE_DISC_SOURCE) && defined(TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE)
++static bool first_logo_retained(MarvelProductFrontendDiscProvider*,const MarvelProductContentContext*,MarvelCookedBytes*);
++#endif
+ static bool owns_anim(void*u,const MarvelProductAnimatorSource*s){
+  MarvelProductFrontendDiscProvider*p=u;char n[192];
+  if(!global_active(p)||!s||!normalize(s->key,n)||!asset(p,n)||s->source_generation!=p->generation||!marvel_product_frontend_disc_lock(p))return false;
+  bool ok=false;
++#if defined(TMNX_MARVEL_TRIBUTE_DISC_SOURCE) && defined(TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE)
++ if(p->logo_source.first_source&&!strcmp(n,"animations/global/tribute/tribute")){
++  MarvelCookedBytes source={0};ok=!s->owner.global&&first_logo_retained(p,&s->owner,&source)&&span(source,s->decoded);
++ }else
++#endif
+  if(s->owner.global)ok=same(s->owner,global_context(p))&&marvel_stage01_product_global_content_owns(p->process->content,key(n),s->decoded,s->source_generation);
+  else {MarvelProductFrontendDiscContext*c=context(p,&s->owner);MarvelProductFrontendDiscFile*f=c?file(c,n):NULL;ok=record_live(p,c)&&f&&span(f->decoded,s->decoded);}
+  return marvel_product_frontend_disc_unlock(p)&&ok;
+@@ -721,10 +732,56 @@
+  MarvelProductContentContext c;MarvelProductContextSnapshot s={0};
+  return p&&p->logo_source.prepared&&logo_context(p,p->logo_source.consumer.context,p->logo_source.ticket,&c,&s)&&same(c,p->logo_source.consumer);
+ }
++#if defined(TMNX_MARVEL_TRIBUTE_DISC_SOURCE) && defined(TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE)
++bool marvel_product_frontend_disc_bind_first_logo_source(MarvelProductFrontendDiscProvider*p,const MarvelProductFirstLogoSourceOps*o,uint64_t id,uint64_t ticket){
++ MarvelProductRegisteredLogoContent*z=p?&p->logo_source:NULL;
++ if(!z||!o||!o->load_first||!o->owns_retained||!loader(p)||!logo_live(p)||z->first_source||
++    z->consumer.context!=id||z->ticket!=ticket||z->next||z->inflight||z->first_complete||z->first_failed)return false;
++ z->first_source=o;return true;
++}
++/* Called with existing asset lock held; no original LoadContent, no
++   original Monitor acquisition, no callback to legacy local_read. */
++static bool first_logo_retained(MarvelProductFrontendDiscProvider*p,const MarvelProductContentContext*c,MarvelCookedBytes*out){
++ MarvelProductRegisteredLogoContent*z=&p->logo_source;const MarvelSourceObjectCacheItem*item=NULL;
++ MarvelProductContextSnapshot snap={0};MarvelProductFrontendDiscContext*r=c?context(p,c):NULL;
++ if(!out||!z->first_source||z->first_failed||z->first_loading||!z->first_complete||!z->first_object||!z->first_identity||
++    !z->first_decoded.data||z->first_decoded.size!=1061||!c||c->global||!same(*c,z->consumer)||
++    !logo_live(p)||!record_live(p,r)||!no_uncovered(r)||!marvel_product_context_state_read(&p->process->source_context_state,&snap)||
++    snap.context!=c->context||snap.ticket!=z->ticket||snap.kind!=MARVEL_BOOT_LOGO||snap.serializing)return false;
++ /* The actual first source request within loader, or actual published
++    no-worker Main-thread retained Logo render. No cross-worker cache read. */
++ if(!marvel_first_logo_retained_scope(snap.worker_alive,snap.worker,r->worker,
++    snap.worker_alive&&loader(p),z->inflight==marvel_source_original_logos,z->inflight!=NULL,
++    z->next,SDL_ThreadID()==p->process->thread,r->record->loaded))return false;
++ if(!marvel_source_object_cache_lookup(&r->typed_cache,"animations/global/tribute/tribute",&item)||!item||
++    item->object!=z->first_object||item->object_identity!=z->first_identity||
++    !z->first_source->owns_retained(z->first_source->ctx,p,z->first_object,z->first_identity,z->first_decoded))return false;
++ *out=z->first_decoded;return true;
++}
++#endif
+ static bool logo_begin(void*u,uint64_t id,const MarvelSourceLogoInfo*l,unsigned ordinal){
+  MarvelProductFrontendDiscProvider*p=u;MarvelProductRegisteredLogoContent*z=p?&p->logo_source:NULL;
+- if(!z||!logo_live(p)||z->consumer.context!=id||z->inflight||ordinal!=z->next||ordinal>=3||l!=marvel_source_original_logos+ordinal||
+-    !marvel_product_frontend_disc_lock(p))return false;
++ if(!z||!logo_live(p)||z->consumer.context!=id||z->inflight||ordinal!=z->next||ordinal>=3||l!=marvel_source_original_logos+ordinal)return false;
++#if defined(TMNX_MARVEL_TRIBUTE_DISC_SOURCE) && defined(TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE)
++ if(z->first_source){
++  if(ordinal||z->first_loading||z->first_complete||z->first_failed||!loader(p))return false;
++  /* Source marker BEFORE original Paris Monitor; no outer asset lock.
++     Callback runs actual source R115/116/117, not legacy byte acquire. */
++  z->inflight=l;z->first_loading=true;
++  bool ok=z->first_source->load_first(z->first_source->ctx,p,id,z->ticket,&z->first_object,&z->first_identity,&z->first_decoded);
++  z->first_loading=false;
++  if(!ok||!z->first_object||!z->first_identity||!z->first_decoded.data||z->first_decoded.size!=1061){
++   z->first_failed=true;z->inflight=NULL;return false;
++  }
++  z->first_complete=true;
++  if(!marvel_product_frontend_disc_lock(p)){z->first_failed=true;z->inflight=NULL;return false;}
++  MarvelCookedBytes proof={0};if(!first_logo_retained(p,&z->consumer,&proof)){
++   z->first_failed=true;z->inflight=NULL;(void)marvel_product_frontend_disc_unlock(p);return false;
++  }
++  return true;
++ }
++#endif
++ if(!marvel_product_frontend_disc_lock(p))return false;
+  z->inflight=l;return true;
+ }
+ static bool logo_end(void*u,uint64_t id,const MarvelSourceLogoInfo*l,unsigned ordinal,bool success){
+@@ -732,6 +789,9 @@
+  if(!z||z->inflight!=l)return false;
+  bool ok=logo_live(p)&&z->consumer.context==id&&ordinal==z->next&&!z->global_pending[0];
+  z->inflight=NULL;if(ok&&success)++z->next;
++#if defined(TMNX_MARVEL_TRIBUTE_DISC_SOURCE) && defined(TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE)
++ if(z->first_source&&(!ok||!success))z->first_failed=true;
++#endif
+  return marvel_product_frontend_disc_unlock(p)&&ok;
+ }
+ static bool logo_key(MarvelProductFrontendDiscProvider*p,MarvelCookedBytes k,bool animated){
+@@ -848,6 +908,14 @@
+  bool early=early_anim_route(p,c,key(n),&route);
+  bool registered=!early&&main_anim_route(p,c,key(n),&route);
+  bool logo=!early&&!registered&&logo_route(p,c,key(n),&route);
++#if defined(TMNX_MARVEL_TRIBUTE_DISC_SOURCE) && defined(TMNX_MARVEL_LOCAL_CONTENT_ROUTE_SOURCE)
++ /* Source selection has already occurred exactly once in R115. Borrow
++    exact same retained typed source bytes for the native derived view. */
++ if(p->logo_source.first_source&&!strcmp(n,"animations/global/tribute/tribute")){
++  if(!a||early||registered||!logo||c->global||!first_logo_retained(p,c,&b))goto done;
++  *out=(MarvelProductAnimatorSource){.key=key(a->source_key),.decoded=b,.owner=*c,.source_generation=p->generation};ok=true;goto done;
++ }
++#endif
+  if(!a||(!early&&!registered&&!logo&&!p->source->read_actual_load_route(p->source->ctx,c,key(n),&route))||
+     route.force_reload||(route.uses_default_overload&&route.force_global!=route.use_global)||
+     (!route.preloaded_names_present&&route.named_global))goto done;
