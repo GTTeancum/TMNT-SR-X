@@ -1,0 +1,166 @@
+diff -urN old/experiments/marvel/marvel_source_direction_action_ctor.c new/experiments/marvel/marvel_source_direction_action_ctor.c
+--- old/experiments/marvel/marvel_source_direction_action_ctor.c	2026-12-28 09:04:59.961227174 -0500
++++ new/experiments/marvel/marvel_source_direction_action_ctor.c	2026-12-28 09:06:44.752563705 -0500
+@@ -25,8 +25,8 @@
+  * The original editor-only String[4] is created/stored, each item gets
+  * a distinct actual _directionActions field reread and original empty
+  * String literal; no synthetic array in ordinary noneditor mode. */
+-bool marvel_source_direction_action_ctor(const MarvelSourceDirectionActionCtorOps *ops,
+-                                          const MarvelSourceDirectionAction *action)
++bool marvel_source_direction_action_ctor_with_noarg(const MarvelSourceDirectionActionCtorOps *ops,
++    const MarvelSourceDirectionAction *action,void *ctor_ctx,MarvelSourceConstructNoargAxisId construct)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceDirectionInitOps *init;
+@@ -37,7 +37,7 @@
+     init=ops->direction;
+     for(unsigned i=0;i<sizeof axes/sizeof axes[0];++i){
+         const MarvelSourceDirectionScalarId *id=0;
+-        if(!ops->construct_scalar_id_noarg||!ops->construct_scalar_id_noarg(s->ctx,&id)||!id||
++        if(!construct||!construct(ctor_ctx,&id)||!id||
+             !init->write_axis_id||!init->write_axis_id(s->ctx,action,axes[i],id))return false;
+     }
+     if(!ops->qualify_direction_base||!ops->qualify_direction_base(s->ctx,action,&base)||!base||
+@@ -57,6 +57,12 @@
+     return true;
+ }
+ 
++bool marvel_source_direction_action_ctor(const MarvelSourceDirectionActionCtorOps *ops,const MarvelSourceDirectionAction *action)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_direction_action_ctor_with_noarg(ops,action,s->ctx,ops->construct_scalar_id_noarg);
++}
++
+ /* #11703 is only direct InputDirectionAction .ctor, distinct recorded
+  * data is not created until actual #11708 Init. */
+ bool marvel_source_recordable_direction_action_ctor(const MarvelSourceDirectionActionCtorOps *ops,
+@@ -68,9 +74,8 @@
+ /* #11806 actual Actions field store (including null) BEFORE EditorMode.
+  * If editor and actual action manager Serializing true, direct original
+  * #11821 InitDirectionActions. No init on editor=false or serializing=false. */
+-bool marvel_source_direction_action_set_actions(const MarvelSourceDirectionActionCtorOps *ops,
+-                                                const MarvelSourceDirectionAction *action,
+-                                                const MarvelSourceDirectionActionNameArray *array)
++bool marvel_source_direction_action_set_actions_with_ctor(const MarvelSourceDirectionActionCtorOps *ops,
++    const MarvelSourceDirectionAction *action,const MarvelSourceDirectionActionNameArray *array,void *ctor_ctx,MarvelSourceConstructNamedAxisId construct)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceDirectionInitOps *init;
+@@ -83,5 +88,11 @@
+     if(!init->binding->scalar_binding->get_action_manager_singleton||
+         !init->binding->scalar_binding->get_action_manager_singleton(s->ctx,&manager)||!manager||
+         !init->get_serializing||!init->get_serializing(s->ctx,manager,&serializing))return false;
+-    return !serializing||marvel_source_direction_action_init_actions(init,action);
++    return !serializing||marvel_source_direction_action_init_actions_with_ctor(init,action,ctor_ctx,construct);
++}
++
++bool marvel_source_direction_action_set_actions(const MarvelSourceDirectionActionCtorOps *ops,const MarvelSourceDirectionAction *action,const MarvelSourceDirectionActionNameArray *array)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_direction_action_set_actions_with_ctor(ops,action,array,s->ctx,ops->direction->construct_scalar_id);
+ }
+diff -urN old/experiments/marvel/marvel_source_direction_action_ctor.h new/experiments/marvel/marvel_source_direction_action_ctor.h
+--- old/experiments/marvel/marvel_source_direction_action_ctor.h	2026-12-28 09:04:59.961252471 -0500
++++ new/experiments/marvel/marvel_source_direction_action_ctor.h	2026-12-28 09:04:59.982291324 -0500
+@@ -20,4 +20,7 @@
+ bool marvel_source_direction_action_ctor(const MarvelSourceDirectionActionCtorOps *,const MarvelSourceDirectionAction *);
+ bool marvel_source_recordable_direction_action_ctor(const MarvelSourceDirectionActionCtorOps *,const MarvelSourceDirectionAction *);
+ bool marvel_source_direction_action_set_actions(const MarvelSourceDirectionActionCtorOps *,const MarvelSourceDirectionAction *,const MarvelSourceDirectionActionNameArray *);
++typedef bool (*MarvelSourceConstructNoargAxisId)(void *,const MarvelSourceDirectionScalarId **);
++bool marvel_source_direction_action_ctor_with_noarg(const MarvelSourceDirectionActionCtorOps *,const MarvelSourceDirectionAction *,void *,MarvelSourceConstructNoargAxisId);
++bool marvel_source_direction_action_set_actions_with_ctor(const MarvelSourceDirectionActionCtorOps *,const MarvelSourceDirectionAction *,const MarvelSourceDirectionActionNameArray *,void *,MarvelSourceConstructNamedAxisId);
+ #endif
+diff -urN old/experiments/marvel/marvel_source_direction_init.c new/experiments/marvel/marvel_source_direction_init.c
+--- old/experiments/marvel/marvel_source_direction_init.c	2026-12-28 09:04:59.959636597 -0500
++++ new/experiments/marvel/marvel_source_direction_init.c	2026-12-28 09:04:59.982161953 -0500
+@@ -66,8 +66,8 @@
+  * null skips only that axis; on nonnull, distinct field/item reread,
+  * actual #11586 constructor with exact second name (may genuinely null),
+  * then exact original property setter. No new synthetic IDs or [] defaults. */
+-bool marvel_source_direction_action_init_actions(const MarvelSourceDirectionInitOps *ops,
+-                                                 const MarvelSourceDirectionAction *action)
++bool marvel_source_direction_action_init_actions_with_ctor(const MarvelSourceDirectionInitOps *ops,
++    const MarvelSourceDirectionAction *action,void *ctor_ctx,MarvelSourceConstructNamedAxisId construct)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     if(!s||!action||!ops->read_action_names||!ops->get_action_name_at)return false;
+@@ -81,12 +81,19 @@
+         array=0;name=0;
+         if(!ops->read_action_names(s->ctx,action,&array)||!array||
+             !ops->get_action_name_at(s->ctx,array,(int32_t)i,&name)||
+-            !ops->construct_scalar_id||!ops->construct_scalar_id(s->ctx,name,&id)||!id||
++            !construct||!construct(ctor_ctx,name,&id)||!id||
+             !marvel_source_direction_action_set_axis(ops,action,axes[i],id))return false;
+     }
+     return true;
+ }
+ 
++/* Existing original callback-provider entry uses same source context. */
++bool marvel_source_direction_action_init_actions(const MarvelSourceDirectionInitOps *ops,const MarvelSourceDirectionAction *action)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_direction_action_init_actions_with_ctor(ops,action,s->ctx,ops->construct_scalar_id);
++}
++
+ /* #11818 source direct InitDirectionActions body. */
+ bool marvel_source_direction_action_init_base(const MarvelSourceDirectionInitOps *ops,
+                                               const MarvelSourceDirectionAction *action)
+@@ -96,26 +103,38 @@
+ 
+ /* #11708 source base Init then actual distinct RecordedInputDirectionData
+  * constructor (#11700), exact returned identity to original setter. */
+-bool marvel_source_direction_action_init_recorded(const MarvelSourceDirectionInitOps *ops,
+-                                                  const MarvelSourceDirectionAction *action)
++static bool init_recorded_with_ctor(const MarvelSourceDirectionInitOps *ops,
++    const MarvelSourceDirectionAction *action,void *ctor_ctx,MarvelSourceConstructNamedAxisId construct)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceRecordedDirectionData *data=0;
+-    return s&&marvel_source_direction_action_init_base(ops,action)&&
++    return s&&marvel_source_direction_action_init_actions_with_ctor(ops,action,ctor_ctx,construct)&&
+         ops->construct_recorded_direction&&ops->construct_recorded_direction(s->ctx,action,&data)&&data&&
+         ops->set_recorded_direction&&ops->set_recorded_direction(s->ctx,action,data);
+ }
+ 
++bool marvel_source_direction_action_init_recorded(const MarvelSourceDirectionInitOps *ops,const MarvelSourceDirectionAction *action)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&init_recorded_with_ctor(ops,action,s->ctx,ops->construct_scalar_id);
++}
++
+ /* Qualified actual #11894 child virtual dispatch, not a second init. */
+-bool marvel_source_direction_action_virtual_init(const MarvelSourceDirectionInitOps *ops,
+-                                                 const MarvelSourceDirectionAction *action)
++bool marvel_source_direction_action_virtual_init_with_ctor(const MarvelSourceDirectionInitOps *ops,
++    const MarvelSourceDirectionAction *action,void *ctor_ctx,MarvelSourceConstructNamedAxisId construct)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     MarvelSourceDirectionActionInitBody body;
+     if(!s||!action||!ops->resolve_init_body||!ops->resolve_init_body(s->ctx,action,&body))return false;
+     switch(body){
+-    case MARVEL_SOURCE_DIRECTION_ACTION_INIT_BASE:return marvel_source_direction_action_init_base(ops,action);
+-    case MARVEL_SOURCE_DIRECTION_ACTION_INIT_RECORDED:return marvel_source_direction_action_init_recorded(ops,action);
++    case MARVEL_SOURCE_DIRECTION_ACTION_INIT_BASE:return marvel_source_direction_action_init_actions_with_ctor(ops,action,ctor_ctx,construct);
++    case MARVEL_SOURCE_DIRECTION_ACTION_INIT_RECORDED:return init_recorded_with_ctor(ops,action,ctor_ctx,construct);
+     default:return false;
+     }
+ }
++
++bool marvel_source_direction_action_virtual_init(const MarvelSourceDirectionInitOps *ops,const MarvelSourceDirectionAction *action)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops);
++    return s&&marvel_source_direction_action_virtual_init_with_ctor(ops,action,s->ctx,ops->construct_scalar_id);
++}
+diff -urN old/experiments/marvel/marvel_source_direction_init.h new/experiments/marvel/marvel_source_direction_init.h
+--- old/experiments/marvel/marvel_source_direction_init.h	2026-12-28 09:04:59.959663868 -0500
++++ new/experiments/marvel/marvel_source_direction_init.h	2026-12-28 09:04:59.982208412 -0500
+@@ -42,4 +42,9 @@
+ bool marvel_source_direction_action_init_base(const MarvelSourceDirectionInitOps *,const MarvelSourceDirectionAction *);
+ bool marvel_source_direction_action_init_recorded(const MarvelSourceDirectionInitOps *,const MarvelSourceDirectionAction *);
+ bool marvel_source_direction_action_virtual_init(const MarvelSourceDirectionInitOps *,const MarvelSourceDirectionAction *);
++/* Shared source traversal accepts a qualified constructor adapter without
++ * replacing the actual direction/source owner context. */
++typedef bool (*MarvelSourceConstructNamedAxisId)(void *,const MarvelSourceInputSetName *,const MarvelSourceDirectionScalarId **);
++bool marvel_source_direction_action_init_actions_with_ctor(const MarvelSourceDirectionInitOps *,const MarvelSourceDirectionAction *,void *,MarvelSourceConstructNamedAxisId);
++bool marvel_source_direction_action_virtual_init_with_ctor(const MarvelSourceDirectionInitOps *,const MarvelSourceDirectionAction *,void *,MarvelSourceConstructNamedAxisId);
+ #endif
