@@ -12,4 +12,6 @@ typedef struct {
 } MOOriginalJumpTickSprintOps;
 /* True only reaches IL037a; not a completed Tick. */
 bool marvel_original_player_state_jump_tick_sprint(const MOOriginalJumpTickSprintOps*,MOJumpActor*,const MOJumpTickOccurrence*);
+typedef struct MOUpdateFallOccurrence MOUpdateFallOccurrence;
+bool marvel_original_player_update_fall_air_sprint(const MOOriginalJumpTickSprintOps*,MOJumpActor*,const MOUpdateFallOccurrence*,bool (*owns_movement)(void*,MOJumpActor*,const MOUpdateFallOccurrence*),bool *moved,bool *initial_sprint);
 #endif

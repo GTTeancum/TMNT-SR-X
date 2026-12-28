@@ -1,0 +1,2 @@
+# Shared original CamBlock.CanEnemySwitchToFlying
+Game.exe #727 IL0000–002d, 46B: actual retained allowed-to-fly timer greater than zero OR unordered (NaN) returns false; otherwise actual MaxInFlight getter <=0 true without set access; positive uses actual retained enemies-in-flight set Count then fresh MaxInFlight and signed Count<Max. No derived count, timer write, flying activation or actor state. Root strict C11 UBSan isolated PASS21 abstract branches/failure cases. Actual source providers unbound, no native/root/guest/held work.
