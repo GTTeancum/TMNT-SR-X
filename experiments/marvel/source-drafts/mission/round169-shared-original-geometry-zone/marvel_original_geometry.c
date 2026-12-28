@@ -224,3 +224,10 @@ bool marvel_original_camblock_uninit(const MarvelOriginalCamBlockUninitOps *o,vo
     list=NULL;
     return o->get_post_reset_list&&o->get_post_reset_list(ctx,self,&list)&&list&&o->clear_object_list(ctx,list);
 }
+
+bool marvel_original_camblock_should_log_crash_info(const MarvelOriginalCamBlockDoneOps *o,void *ctx,MarvelOriginalCamBlock *self,bool *out)
+{
+    MarvelOriginalSourceFSM *fsm=NULL;bool idle;
+    if(!o||!self||!out||!o->get_fsm||!o->get_fsm(ctx,self,&fsm)||!fsm||!o->fsm_is_in_state||!o->fsm_is_in_state(ctx,fsm,0,&idle))return false;
+    *out=!idle;return true;
+}

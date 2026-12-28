@@ -1,0 +1,2 @@
+# Shared original Scene2d.GetGroupByName and GroupID.GetGroup
+Original ParisEngine #13220 retained Groups enumerator, nullable exact source String equality, first match and finally Dispose; #12840 actual generic IsEmpty, actual cached group and fresh final read; cache miss actual Scene.Active then original ID and shared group lookup, publish exact nullable group. Reuses R160/R171 source refs and scene ownership; actual provider unbound. No duplicated GUID/type-cache method, no live registry/native/held. Strict host source fixture.

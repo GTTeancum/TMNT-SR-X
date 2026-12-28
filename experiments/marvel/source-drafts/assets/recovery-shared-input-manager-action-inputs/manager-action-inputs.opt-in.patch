@@ -1,0 +1,74 @@
+--- a/experiments/marvel/marvel_source_action_input_bindings.c
++++ b/experiments/marvel/marvel_source_action_input_bindings.c
+@@ -181,3 +181,47 @@
+         return false;
+     return marvel_source_action_clear_custom_inputs(ops->bindings,action,button_type);
+ }
++
++/* #11869 action overload: null original Action invokes actual
++ * Enumerable.Empty<InputData> (MethodSpec 0x2b00039f), writes that interface
++ * and returns false. Nonnull action calls #11775 using actual supplied
++ * controller, writes exact returned list ref and returns true even for null. */
++bool marvel_source_input_manager_get_inputs_for_action(const MarvelSourceInputManagerActionInputsOps *ops,
++                                                      const MarvelSourceInputActionManager *manager,
++                                                      const MarvelSourceScalarController *controller,
++                                                      const MarvelSourceScalarAction *action,
++                                                      const MarvelSourceInputEnumerable **out,bool *found)
++{
++    const MarvelSourceInputScalarOps *scalar=ops?scalar_ops(ops->bindings):0;
++    const MarvelSourceDirectionInputs *list=0;
++    const MarvelSourceInputEnumerable *enumerable=0;
++    if(!scalar||!manager||!out||!found)return false;
++    if(!action) {
++        if(!ops->get_empty_input_enumerable||
++            !ops->get_empty_input_enumerable(scalar->ctx,&enumerable)||!enumerable)
++            return false;
++        *out=enumerable;*found=false;return true;
++    }
++    if(!marvel_source_action_get_inputs_controller(ops->bindings,action,controller,&list))
++        return false;
++    if(list&&(!ops->qualify_list_as_enumerable||
++        !ops->qualify_list_as_enumerable(scalar->ctx,list,&enumerable)||!enumerable))
++        return false;
++    *out=enumerable;*found=true;return true;
++}
++
++/* #11868 actual ID.Action getter once, delegates same manager/controller
++ * to #11869. Null ID is failed callvirt, distinct from null Action. */
++bool marvel_source_input_manager_get_inputs_for_id(const MarvelSourceInputManagerActionInputsOps *ops,
++                                                  const MarvelSourceInputActionManager *manager,
++                                                  const MarvelSourceScalarController *controller,
++                                                  const MarvelSourceScalarId *id,
++                                                  const MarvelSourceInputEnumerable **out,bool *found)
++{
++    const MarvelSourceInputScalarOps *scalar=ops?scalar_ops(ops->bindings):0;
++    const MarvelSourceScalarAction *action=0;
++    if(!scalar||!manager||!id||!out||!found||!scalar->read_id_action||
++        !scalar->read_id_action(scalar->ctx,id,&action))
++        return false;
++    return marvel_source_input_manager_get_inputs_for_action(ops,manager,controller,action,out,found);
++}
+--- a/experiments/marvel/marvel_source_action_input_bindings.h
++++ b/experiments/marvel/marvel_source_action_input_bindings.h
+@@ -50,4 +50,21 @@
+ bool marvel_source_action_get_default_controller(const MarvelSourceActionDefaultControllerOps *,const MarvelSourceScalarController **);
+ bool marvel_source_action_get_inputs_default(const MarvelSourceActionDefaultControllerOps *,const MarvelSourceScalarAction *,const MarvelSourceDirectionInputs **);
+ bool marvel_source_action_clear_custom_inputs_default(const MarvelSourceActionDefaultControllerOps *,const MarvelSourceScalarAction *);
++/* #11868/#11869 return IEnumerable<InputData>, not necessarily List.
++ * Source list reference is projected to its actual interface identity,
++ * never copied, wrapped in a new list, or replaced by Empty for null. */
++typedef struct MarvelSourceInputEnumerable MarvelSourceInputEnumerable;
++typedef struct MarvelSourceInputManagerActionInputsOps {
++    const MarvelSourceActionInputBindingsOps *bindings;
++    bool (*get_empty_input_enumerable)(void *,const MarvelSourceInputEnumerable **);
++    /* Actual List<InputData> reference viewed as IEnumerable<InputData>;
++     * representational qualification only, not an added source call. */
++    bool (*qualify_list_as_enumerable)(void *,const MarvelSourceDirectionInputs *,const MarvelSourceInputEnumerable **);
++} MarvelSourceInputManagerActionInputsOps;
++
++/* True status means source completed; found is exact bool returned by
++ * original method, output enumerable may be genuine null on found=true.
++ * Failure leaves both output parameters unchanged. */
++bool marvel_source_input_manager_get_inputs_for_action(const MarvelSourceInputManagerActionInputsOps *,const MarvelSourceInputActionManager *,const MarvelSourceScalarController *,const MarvelSourceScalarAction *,const MarvelSourceInputEnumerable **,bool *);
++bool marvel_source_input_manager_get_inputs_for_id(const MarvelSourceInputManagerActionInputsOps *,const MarvelSourceInputActionManager *,const MarvelSourceScalarController *,const MarvelSourceScalarId *,const MarvelSourceInputEnumerable **,bool *);
+ #endif

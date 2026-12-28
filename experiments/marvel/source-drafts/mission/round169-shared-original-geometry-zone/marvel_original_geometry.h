@@ -139,4 +139,5 @@ typedef struct MarvelOriginalCamBlockUninitOps {
     bool (*clear_object_list)(void *,MarvelOriginalWaveContent *);
 } MarvelOriginalCamBlockUninitOps;
 bool marvel_original_camblock_uninit(const MarvelOriginalCamBlockUninitOps *,void *,MarvelOriginalCamBlock *);
+bool marvel_original_camblock_should_log_crash_info(const MarvelOriginalCamBlockDoneOps *,void *,MarvelOriginalCamBlock *,bool *);
 #endif
