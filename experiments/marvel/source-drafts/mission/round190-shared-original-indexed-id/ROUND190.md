@@ -1,0 +1,4 @@
+# Original shared StageID/LocID indexed lookups
+Game/Engine source #10747/#10748 and #11574/#11575/#11576. Direct unchanged shared generic IsEmpty and actual inherited getter. Original -1 is sole lazy sentinel, Stage returns actual data through fresh manager/index even if -1, Loc validity reads index first and GetString checks empty first with genuine name/index overload. Actual manager callbacks unbound. No live selection/localization/cache, no assets/native/held. Host abstract fixture.
+
+Composed StageID and LocID entry points invoke actual shared StageList and LocManager source bodies on the same retained original manager identities/context. Typed source String transport must be qualified and unchanged. Actual indexed source body remains one shared implementation; no legacy external lookup callback in composed paths. Add round191/192 includes. All original prior tests and linked host composition complete, no real localization/stage/cache.
