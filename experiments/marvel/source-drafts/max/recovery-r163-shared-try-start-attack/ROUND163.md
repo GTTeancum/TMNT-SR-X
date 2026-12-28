@@ -1,0 +1,32 @@
+# R163 — shared original TryStartAttack and reached CheckIdleInputs standard branch
+
+Independent shared original-method C/H and abstract callback fixture. Original Game.exe SHA256 4042e138d6f03a9f3ab27078d630e7136e79a81f096f055aa49d9c0df30b1f58. No input generation, actual player/roster, projectile/packet work, native compile, active root/guest or held startup change.
+
+## Original source sequence
+
+- Game.exe #9725 Player.TryStartAttack 0000–0015 reads actual same actor HasAuthority; false returns source false. Next reads actual typed PlayerAttackStats argument nullness; null returns source false before the drop-in query. Then reads same actor _spawnDroppingIn; true returns false. Otherwise actual source typed argument EnergyCost getter #1048, original bool argument, direct shared Player.TryConsumeEnergy #9722; return actual source result. This layer does not select attack or consume energy from another source. #9722 independently performs the repeated actual authority/drop-in checks and implements its own old-school/resource/feedback behavior (R161). Both occurrences are preserved, not cached or fused.
+- #9678 CheckIdleInputs 009a calls actual virtual ShouldAttack after all earlier source predicates declined. False branches 00ce to the other original actions (Power/Special/Heavy). Positive reads same _currentAttackStep signed argument, virtual GetStandardAttack (R162 #9660/#9097), direct TryStartAttack(actual returned typed row,false) at 00b2. Source true resets same _currentAttackStep to0 then reads same actual Actor2d._fsm and calls ChangeState(11); return. Source false goes directly to 0104, actual virtual SelectMovementState(dt,original bool), skipping other power/special/heavy tests. This is the original rejected-attack fallback, not a second input read. An unavailable source callback is not a genuine source false and must not take this fallback.
+- Original #9670 Player.SelectMovementState owns HandleMovement(dt,true,true) and actual state6/optional state5 branches. Its call is virtual; original #9117 BetaRayBill uses an inactive-state15/HasHammer gate before base, #9389 CaptainAmerica uses actual inactive-state16/HasShield/_threwShield gates. Keep exact actual virtual owner, not a guessed ground movement or forced idle. State11's constructor is likewise separate source ownership (#9794); invoking its real FSM transition requires an actual source state provider. No new state11 constructor here.
+
+## Shared implementation
+
+marvel_original_try_start_attack.{c,h} uses exact R161 shared energy and R162 shared standard attack interfaces, compiled as dependencies, not duplicate formula, feedback, row, or Count logic. TryStartAttack has explicit source negative outcomes for authority, null row, drop-in, or genuine #9722 refusal, and accepted only for genuine #9722 infinite/energy/HP success; nested R161 result preserved. Unavailable/failed callbacks remain false transport status/UNAVAILABLE and never take a gameplay branch. Real nonnull row requires actual typed row ownership callback and actual EnergyCost getter. Same fixed actor/HeroInfo/PlayerInfo and retained visit across both original calls. The second #9722 qualifier and authority/drop-in calls are genuine separate source visits, not reused from #9725.
+
+The optional CheckIdleInputs subsection owns only the 009a decision, exact positive and false-fallback branches. The caller must prove genuinely reached occurrence after earlier predicates, and actual ShouldAttack callback owns real source predicate/consumption. No manufactured positive source action, no alternative held/button gate. On positive, pass the same actor's real current step and same fixed lease refs into the actual virtual R162 method, followed by shared TryStartAttack. On source genuine false, invoke actual resolved SelectMovementState callback with untouched source args; on source true, reset same current attack step and read actual source FSM then call ChangeState11. No direct state assignment, no constructor implementation or synthetic provider. No request result means actual subsequent branches remain for the caller; unavailable result has no fallback. Real source effects may be partial if a later callback fails; do not re-execute input/energy/feedback automatically.
+
+Requires actual runtime virtual ShouldAttack/selection and actor/typed row/energy/FSM owner callbacks. It does not bind current root actor, create an attack row, replace the source gate, verify that an actual state11 constructor exists, or alter any Stage01 activation. This is shared source method code for future normal gameplay and other real callers.
+
+## Host verification and exact dependencies
+
+Standalone abstract module linked against exact previously frozen R161/R162 source implementation (not mock replacements for those shared methods):
+- R161 marvel_original_player_energy.c SHA256 ba14695aa4d7f9f32d74e74713a030bd06e60dc90755760240a6fa61ef3bdf4e, H 7cdfbb1f5b99558eb2ca8302734f119d1c6ea51310e1a1d00cb3693a9db1a487.
+- R162 marvel_original_standard_attack.c SHA256 8e33471d1dcdac5fbce22804743c4383119b45eaf73269b7baa8b2e61e5e8a6f, H 0698efbb92e587e1332a2a061ae2b77310359de80a768175d94e46b572d79174.
+
+Strict GCC C11 -Wall -Wextra -Werror -pedantic UBSan PASS 81/81 at -O0 and -O2. Fixture checks original short circuits, exact repeated authority/drop-in/cost/energy sequence, true alternate HP parameter forwarded, original insufficient feedback vs unavailable, actual positive branch using retained virtual standard/base and hammer selection, negative/null/drop/second authority/insufficiency routes and exact movement args, original step reset-before-FSM source request, source false/nonrequested distinction, unknown/typed row/callback failure, all callback positions in representative full positive and rejected branches, and no movement/state outcome after failed callback. Fixture only uses opaque identity tokens and callback traces; no actual product actor, actual controller or game state changed, no native compile. Partial energy/step callback effects are not implicitly retried.
+
+Reproduce using sibling independent source draft directories:
+
+    E=../recovery-r161-shared-player-energy
+    S=../recovery-r162-shared-standard-attack-selection
+    cc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -I "$E" -I "$S" marvel_original_try_start_attack.c test_try_start_attack.c "$E/marvel_original_player_energy.c" "$S/marvel_original_standard_attack.c" -lm -o /tmp/try-start-attack-test
+    /tmp/try-start-attack-test

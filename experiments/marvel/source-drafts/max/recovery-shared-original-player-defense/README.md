@@ -1,0 +1,5 @@
+# Shared original Player defense predicates
+
+Independent original Game.exe SHA256 4042e138d6f03a9f3ab27078d630e7136e79a81f096f055aa49d9c0df30b1f58, read-only MethodDef #9635 (base actual state21/25 then13 exclusion), #9367/#9381 (actual Captain inherited null-shield reference then nonvirtual base; no projectile mechanics), #9634 actual authority/KO/RoomExit/HasControl/ground/GrabTarget/virtual original CanDodgeBlockParry then actual slot5 nonconsuming and only subsequent active slot4 clear; #9648 actual ordered positive float read and genuine positive source array write. Actual Player/virtual method ownership callbacks required; no invented state, input, hero or class behavior. Unavailable is distinct from source false, no retry after partial callback, no root or native integration. Original CLR state/slot numbers are source definitions, not authored identities.
+
+Host C11 UBSan/warnings-errors PASS 45/45 abstract branch/order/failure and ordered float boundary cases, no actual player, input, source activation, native guest or held verification.
