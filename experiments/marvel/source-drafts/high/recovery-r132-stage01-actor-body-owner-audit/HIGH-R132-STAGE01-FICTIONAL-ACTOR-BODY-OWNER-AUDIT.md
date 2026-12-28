@@ -1,0 +1,16 @@
+# Future selected Stage01 fictional game actor / collision ownership gap
+
+Source-only audit of current selected Stage01 native C and original managed Game.exe. No actual selected Stage or controllable play is claimed, no new assets, no implementation, no guest. This concerns fictional video-game objects only.
+
+## Existing scope and precise missing interaction
+
+- `marvel_stage01_product_collision_session.c::physical` qualifies the same selected room and actual Scene registry/physical allocation identity. It admits a retained common Player, Enemy or Breakable body, Pickup, the original SoundTrigger body, and specific typed no-body roles. It has no admitted actual spawned Projectile Actor2d body owner. `marvel_stage01_collision_domain.c::marvel_stage01_collision_domain_on_collision` explicitly distinguishes unsupported Projectile body domain from the supported Character/Pickup and SoundTrigger virtual methods.
+- `marvel_source_collision_frame.c` already implements the ordered original cache/body phases (displace, camera, playfield, links, body contacts, second playfield, fall-through, linked owner position, PostTick). It requires actual external object body owner callbacks rather than stock fallback. Existing `marvel_shot_projectile_reset_bounds.h`, `marvel_projectile_common_projection_check.h`, and native projectile lifecycle/policy helpers are separately bounded source projections/leaf helpers; they do not establish actual selected room source registry, same live pool incarnation and native body membership. Prior isolated class/body/terrain fixtures do not establish that selected gameplay interaction.
+
+## Original source methods
+
+- Game.exe Projectile TypeDef409 extends ParisEngine Actor2d. Derived ShotProjectile and BeamProjectile have their own source lifecycles; the latter is not automatically equivalent to the former.
+- Game.exe #10493 Projectile.Reset calls actual Actor2d.Reset, obtains the actual BodyComponent, and for nonnull body writes source collision mask and actual authored collision properties. Its release source order starts mask143, CanCollideWithTiles true writes tile mask129 (false removes playfield mask bit and writes zero tile mask); then actual camera boundary choice (bit1024 plus source top/bottom flags if enabled, otherwise remove bit), boundary X/Y flags, and LinkIgnore true. This records the original fictional game's source behavior, not a generic physics substitute.
+- #10496 Projectile.OnCollision calls GameObject2d.OnCollision (MemberRef3582) and returns the result. Existing source collision-domain admission remains necessary before this virtual method can be reached.
+
+A future concrete source composition must authenticate the actual original instantiated pool member (not a guessed native object pointer), same active selected Scene and source registry, exact source BodyComponent and allocation lifetime, and bind the actual class's original Reset and subsequent body/cache/frame lifecycle. Do not add a default Projectile branch or generic stock actor fallback. This audit establishes a current owner gap, not that any particular projectile or roster has been reached. The first genuine user-selected Stage/actor occurrence must determine the narrow next implementation scope.
