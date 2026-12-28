@@ -1,0 +1,58 @@
+--- a/experiments/marvel/marvel_source_controller_actionset_lifecycle.c
++++ b/experiments/marvel/marvel_source_controller_actionset_lifecycle.c
+@@ -135,7 +135,6 @@
+ /* Reset and Tick have identical original list/collection traversal and
+  * finally bodies. Share those source-owned iterations; only the actual
+  * reached Action virtual method differs. No caller-selected source order. */
+-typedef bool (*SourceActionVisit)(const void *,const MarvelSourceScalarAction *,float);
+ static bool tick_visit(const void *ctx,const MarvelSourceScalarAction *action,float delta_time)
+ {
+     return action_tick(ctx,action,delta_time);
+@@ -154,15 +153,15 @@
+ 
+ /* #11899 Tick and #11895 Reset: actual Actions collection -> enumerator,
+  * actual MoveNext/Current, actual Action virtual visit, finally Dispose. */
+-static bool visit_actions(const MarvelSourceControllerActionSetOps *ops,
++bool marvel_source_input_action_set_visit_actions(const MarvelSourceControllerActionSetOps *ops,
+                           const MarvelSourceInputActionSet *set,float delta_time,
+-                          const void *method_ctx,SourceActionVisit visit)
++                          const void *method_ctx,MarvelSourceInputScalarActionVisit visit)
+ {
+     const MarvelSourceInputScalarOps *s=source_ops(ops);
+     const MarvelSourceInputActionCollection *actions=0;
+     MarvelSourceInputActionEnumerator *enumerator=0;
+     bool completed=false;
+-    if (!s || !set || !ops->get_actions || !ops->get_actions(s->ctx,set,&actions) || !actions ||
++    if (!s || !set || !visit || !ops->get_actions || !ops->get_actions(s->ctx,set,&actions) || !actions ||
+         !ops->begin_actions || !ops->dispose_actions || !ops->begin_actions(s->ctx,actions,&enumerator) || !enumerator)
+         return false;
+     for (;;) {
+@@ -203,7 +202,7 @@
+ bool marvel_source_input_action_set_tick(const MarvelSourceControllerActionSetOps *ops,
+                                         const MarvelSourceInputActionSet *set,float delta_time)
+ {
+-    return visit_actions(ops,set,delta_time,ops,tick_visit);
++    return marvel_source_input_action_set_visit_actions(ops,set,delta_time,ops,tick_visit);
+ }
+ typedef struct SetTickVisit { const MarvelSourceControllerActionSetOps *ops;float delta; } SetTickVisit;
+ static bool tick_set_visit(const void *ctx,const MarvelSourceInputActionSet *set)
+@@ -220,7 +219,7 @@
+ bool marvel_source_input_action_set_reset(const MarvelSourceInputActionSetResetOps *ops,
+                                           const MarvelSourceInputActionSet *set)
+ {
+-    return ops && visit_actions(ops->actionset,set,0.0f,ops,reset_visit);
++    return ops && marvel_source_input_action_set_visit_actions(ops->actionset,set,0.0f,ops,reset_visit);
+ }
+ static bool reset_set_visit(const void *ctx,const MarvelSourceInputActionSet *set)
+ {
+--- a/experiments/marvel/marvel_source_controller_actionset_lifecycle.h
++++ b/experiments/marvel/marvel_source_controller_actionset_lifecycle.h
+@@ -84,4 +84,8 @@
+  * by exact source Tick, Reset and Init; visitor qualified at source call. */
+ typedef bool (*MarvelSourceInputActionSetVisit)(const void *,const MarvelSourceInputActionSet *);
+ bool marvel_source_input_action_manager_visit_sets(const MarvelSourceControllerActionSetOps *,const MarvelSourceInputActionManager *,const void *,MarvelSourceInputActionSetVisit);
++/* Existing original scalar Actions enumeration/finally shared by source
++ * set Tick/Reset/ClearAllCustomizations/OnButtonTypeChanged methods. */
++typedef bool (*MarvelSourceInputScalarActionVisit)(const void *,const MarvelSourceScalarAction *,float);
++bool marvel_source_input_action_set_visit_actions(const MarvelSourceControllerActionSetOps *,const MarvelSourceInputActionSet *,float,const void *,MarvelSourceInputScalarActionVisit);
+ #endif
