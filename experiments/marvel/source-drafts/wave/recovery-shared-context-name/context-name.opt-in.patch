@@ -1,0 +1,58 @@
+--- a/marvel_original_context_stack_queries.h
++++ b/marvel_original_context_stack_queries.h
+@@ -53,4 +53,22 @@
+ static inline MarvelOriginalRepresentativeResult marvel_original_context_manager_get_content(MarvelOriginalRepresentativeRef owner,const MarvelOriginalContextStackOps*o,MarvelOriginalRepresentativeRef*out){return marvel_original_context_manager_get_field(owner,o,MARVEL_ORIGINAL_CONTEXT_INFO_CONTENT,out);}
+ static inline MarvelOriginalRepresentativeResult marvel_original_context_manager_get_current_path(MarvelOriginalRepresentativeRef owner,const MarvelOriginalContextStackOps*o,MarvelOriginalRepresentativeRef*out){return marvel_original_context_manager_get_field(owner,o,MARVEL_ORIGINAL_CONTEXT_INFO_PATH,out);}
+ #undef MCSQ_CALL
++typedef struct MarvelOriginalSimplifyContextNameOps{
++ void *ctx;bool (*string_is_null_or_empty)(void*,MarvelOriginalRepresentativeRef,bool*);
++ bool (*get_comma_literal)(void*,MarvelOriginalRepresentativeRef*);
++ bool (*string_index_of)(void*,MarvelOriginalRepresentativeRef,MarvelOriginalRepresentativeRef,int32_t*);
++ bool (*string_substring)(void*,MarvelOriginalRepresentativeRef,int32_t,int32_t,MarvelOriginalRepresentativeRef*);
++} MarvelOriginalSimplifyContextNameOps;
++static inline MarvelOriginalRepresentativeResult marvel_original_simplify_context_name(MarvelOriginalRepresentativeRef name,const MarvelOriginalSimplifyContextNameOps*o,MarvelOriginalRepresentativeRef*out){
++ if(!o||!out||!marvel_original_representative_nullable(name))return MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
++ bool empty;MarvelOriginalRepresentativeRef comma={0},result=name;int32_t index;
++ if(!o->string_is_null_or_empty||!o->string_is_null_or_empty(o->ctx,name,&empty))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++ if(!empty){if(!marvel_original_representative_valid(name)||!o->get_comma_literal||!o->get_comma_literal(o->ctx,&comma)||!marvel_original_representative_valid(comma)||!o->string_index_of||!o->string_index_of(o->ctx,name,comma,&index))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;if(index>=0&&(!o->string_substring||!o->string_substring(o->ctx,name,0,index,&result)||!marvel_original_representative_valid(result)))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;}
++ *out=result;return MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED;
++}
++static inline MarvelOriginalRepresentativeResult marvel_original_context_manager_get_stripped_name(MarvelOriginalRepresentativeRef owner,const MarvelOriginalContextStackOps*o,const MarvelOriginalSimplifyContextNameOps*s,MarvelOriginalRepresentativeRef*out){
++ if(!out||!marvel_original_context_stack_owned(owner,o)||!s||s->ctx!=o->ctx)return MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;
++ MarvelOriginalRepresentativeRef path={0},result={0};if(marvel_original_context_manager_get_current_path(owner,o,&path)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||marvel_original_simplify_context_name(path,s,&result)!=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED||!marvel_original_context_stack_owned(owner,o))return MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE;
++ *out=result;return MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED;
++}
+ #endif
+--- a/verify-original-context-stack-queries.c
++++ b/verify-original-context-stack-queries.c
+@@ -4,7 +4,7 @@
+ #include <string.h>
+ static const int manager=1,list=2,row=3,ctx_ref=4,content=5,path=6,global=7,empty=8,sentinel=9,services=10;
+ static MarvelOriginalRepresentativeRef R(const void*p){return(MarvelOriginalRepresentativeRef){p,p?1u:0u};}
+-typedef struct F{char t[32];unsigned n,fail,reads,counts;int32_t first,last;bool null_row,null_field,null_global,deny;const void *next,*service;}F;
++typedef struct F{char t[32];unsigned n,fail,reads,counts;int32_t first,last;bool null_row,null_field,null_global,deny;const void *next,*service;char stripped[64];}F;
+ static bool V(F*f,char c){f->t[f->n++]=c;return f->n!=f->fail;}
+ static bool owns(void*v,MarvelOriginalRepresentativeRef x){F*f=v;return !f->deny&&x.object==&manager&&x.lifetime==1;}
+ static bool read_list(void*v,MarvelOriginalRepresentativeRef x,MarvelOriginalRepresentativeRef*out){F*f=v;assert(x.object==&manager);if(!V(f,'L'))return false;++f->reads;*out=R(&list);return true;}
+@@ -19,6 +19,15 @@
+ static MarvelOriginalContextStackOps ops(F*f){return (MarvelOriginalContextStackOps){.ctx=f,.owns_manager=owns,.read_context_info_list=read_list,.list_count=count,.list_item=item,.read_context_info_field=field,.read_global_content=glob,.get_empty_string_literal=emp,.read_next_context=next,.read_services=serv,.source_string_equal=eq};}
+ static unsigned checks;
+ static void check(F f,MarvelOriginalContextInfoField k,const char*t,MarvelOriginalRepresentativeResult status,const void*value){MarvelOriginalContextStackOps o=ops(&f);MarvelOriginalRepresentativeRef out=R(&sentinel);assert(marvel_original_context_manager_get_field(R(&manager),&o,k,&out)==status&&!strcmp(t,f.t)&&out.object==value);++checks;}
++static const char comma[]=",", blank[]="", unchanged[]=" Context.Type ", leading[]=",Assembly", multiple[]=" Context.Type ,Assembly,Version";
++static const char*text_for(MarvelOriginalRepresentativeRef x){if(x.object==&empty)return blank;if(x.object==&path)return multiple;return x.object;}
++static bool name_empty(void*v,MarvelOriginalRepresentativeRef x,bool*out){F*f=v;if(!V(f,'q'))return false;const char*s=text_for(x);*out=!s||!*s;return true;}
++static bool name_comma(void*v,MarvelOriginalRepresentativeRef*out){F*f=v;if(!V(f,'c'))return false;*out=R(comma);return true;}
++static bool name_index(void*v,MarvelOriginalRepresentativeRef x,MarvelOriginalRepresentativeRef needle,int32_t*out){F*f=v;assert(needle.object==comma);if(!V(f,'i'))return false;const char*s=text_for(x),*found=strstr(s,comma);*out=found?(int32_t)(found-s):-1;return true;}
++static bool name_substr(void*v,MarvelOriginalRepresentativeRef x,int32_t begin,int32_t length,MarvelOriginalRepresentativeRef*out){F*f=v;const char*s=text_for(x);assert(begin==0&&length>=0&&(size_t)length<sizeof f->stripped&&(size_t)length<=strlen(s));if(!V(f,'s'))return false;memcpy(f->stripped,s,(size_t)length);f->stripped[length]=0;*out=R(f->stripped);return true;}
++static MarvelOriginalSimplifyContextNameOps name_ops(F*f){return(MarvelOriginalSimplifyContextNameOps){.ctx=f,.string_is_null_or_empty=name_empty,.get_comma_literal=name_comma,.string_index_of=name_index,.string_substring=name_substr};}
++static void names_case(F f,MarvelOriginalRepresentativeRef in,const char*t,MarvelOriginalRepresentativeResult status,const char*expected,bool same_ref){MarvelOriginalSimplifyContextNameOps o=name_ops(&f);MarvelOriginalRepresentativeRef out=R(&sentinel);assert(marvel_original_simplify_context_name(in,&o,&out)==status&&!strcmp(f.t,t));if(status==MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED){if(same_ref)assert(out.object==in.object&&out.lifetime==in.lifetime);else assert(out.object==f.stripped);const char*s=text_for(out);assert((!s&&!expected)||(s&&expected&&!strcmp(s,expected)));}else assert(out.object==&sentinel);++checks;}
++static void name_tests(void){const MarvelOriginalRepresentativeResult yes=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED,no=MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE,unavailable=MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;names_case((F){0},R(NULL),"q",yes,NULL,true);names_case((F){0},R(blank),"q",yes,"",true);names_case((F){0},R(unchanged),"qci",yes,unchanged,true);names_case((F){0},R(leading),"qcis",yes,"",false);names_case((F){0},R(multiple),"qcis",yes," Context.Type ",false);for(unsigned i=1;i<=4;i++){char t[8]={0};memcpy(t,"qcis",i);names_case((F){.fail=i},R(multiple),t,no,NULL,false);}F f={.first=2,.last=1};MarvelOriginalContextStackOps o=ops(&f);MarvelOriginalSimplifyContextNameOps s=name_ops(&f);MarvelOriginalRepresentativeRef out=R(&sentinel);assert(marvel_original_context_manager_get_stripped_name(R(&manager),&o,&s,&out)==yes&&out.object==f.stripped&&!strcmp(f.stripped," Context.Type ")&&!strcmp(f.t,"LNLLNIFqcis"));++checks;f=(F){0};assert(marvel_original_context_manager_get_stripped_name(R(&manager),&o,&s,&out)==yes&&out.object==&empty&&!strcmp(f.t,"LNEq"));++checks;F other={0};s=name_ops(&other);f=(F){0};out=R(&sentinel);assert(marvel_original_context_manager_get_stripped_name(R(&manager),&o,&s,&out)==unavailable&&!f.n&&!other.n&&out.object==&sentinel);++checks;}
+ int main(void){const MarvelOriginalRepresentativeResult yes=MARVEL_ORIGINAL_REPRESENTATIVE_RETURNED,no=MARVEL_ORIGINAL_REPRESENTATIVE_INCOMPLETE,unavail=MARVEL_ORIGINAL_REPRESENTATIVE_UNAVAILABLE;const MarvelOriginalContextInfoField C=MARVEL_ORIGINAL_CONTEXT_INFO_CONTEXT,G=MARVEL_ORIGINAL_CONTEXT_INFO_CONTENT,P=MARVEL_ORIGINAL_CONTEXT_INFO_PATH;F f={.first=3,.last=2};check(f,C,"LNLLNIF",yes,&ctx_ref);check(f,G,"LNLLNIF",yes,&content);check(f,P,"LNLLNIF",yes,&path);check((F){0},C,"LN",yes,NULL);check((F){0},G,"LNG",yes,&global);check((F){0},P,"LNE",yes,&empty);f.null_row=true;check(f,C,"LNLLNI",yes,NULL);check(f,G,"LNLLNIG",yes,&global);f.null_global=true;check(f,G,"LNLLNIG",yes,NULL);check(f,P,"LNLLNIE",yes,&empty);f=(F){.first=1,.last=1,.null_field=true};check(f,C,"LNLLNIF",yes,NULL);check(f,G,"LNLLNIFG",yes,&global);check(f,P,"LNLLNIFE",yes,&empty);check((F){.first=1,.last=0},C,"LNLLNI",no,&sentinel);check((F){.deny=true},C,"",unavail,&sentinel);const char*full="LNLLNIFG";for(unsigned i=1;i<=strlen(full);++i){char t[16]={0};memcpy(t,full,i);f.fail=i;check(f,G,t,no,&sentinel);}
+  MarvelOriginalContextStackOps o=ops(&f);MarvelOriginalRepresentativeRef out=R(&sentinel);bool loaded=false;int32_t n=-1;
+  f=(F){.first=3};assert(marvel_original_context_manager_get_count(R(&manager),&o,&n)==yes&&n==3&&!strcmp(f.t,"LN"));++checks;
+@@ -31,4 +40,5 @@
+  f=(F){0};assert(marvel_original_context_manager_get_services(R(&manager),&o,&out)==yes&&!out.object&&!strcmp(f.t,"S"));++checks;
+  f=(F){.next=&path};assert(marvel_original_context_manager_get_next_context(R(&manager),&o,&out)==yes&&out.object==&path&&!strcmp(f.t,"X"));++checks;
+  f=(F){.null_global=true};assert(marvel_original_context_manager_get_global_content(R(&manager),&o,&out)==yes&&!out.object&&!strcmp(f.t,"G"));++checks;
++ name_tests();
+  printf("PASS %u shared context stack and raw getter checks\n",checks);}
