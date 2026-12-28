@@ -1,0 +1,91 @@
+--- a/experiments/marvel/marvel_source_input_action_manager_load.c
++++ b/experiments/marvel/marvel_source_input_action_manager_load.c
+@@ -57,3 +57,52 @@
+     if(!ops->dispose_paths(s->ctx,en)||!completed)return false;
+     return marvel_source_input_action_manager_set_serializing(ops->manager,manager,false);
+ }
++
++/* #11877 actual cached source lambda body: exact current item.Path getter.
++ * Genuine null Path is source result; null Item is failed callvirt. */
++bool marvel_source_input_action_catalog_select_path(const MarvelSourceInputActionCatalogLoadOps *ops,
++                                                   const MarvelSourceInputActionSetCatalogItem *item,
++                                                   const MarvelSourceInputSetName **out)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops?ops->sets:0);
++    const MarvelSourceInputSetName *path=0;
++    if(!s||!item||!out||!ops->get_item_path||!ops->get_item_path(s->ctx,item,&path))return false;
++    *out=path;return true;
++}
++
++/* #11859 actual catalog load(true,false), Items, retained static cached
++ * selector or actual closure/new Func/cache store, Enumerable.Select,
++ * eager ToList then existing exact #11860. No serializing writes until
++ * original downstream LoadActionSets. No actual asset/format work here. */
++bool marvel_source_input_action_manager_load_catalog(const MarvelSourceInputActionCatalogLoadOps *ops,
++                                                    const MarvelSourceInputActionManager *manager,
++                                                    const MarvelSourceInputSetName *path)
++{
++    const MarvelSourceInputScalarOps *s=source_ops(ops?ops->sets:0);
++    const MarvelSourceDirectionContextManager *context=0;
++    const MarvelSourceInputActionSetCatalog *catalog=0;
++    const MarvelSourceInputActionSetCatalogItems *items=0;
++    const MarvelSourceInputActionCatalogSelector *selector=0;
++    const MarvelSourceInputActionSelectedPaths *selected=0;
++    const MarvelSourceInputActionMaterializedPaths *materialized=0;
++    const MarvelSourceInputActionPathEnumerable *paths=0;
++    if(!s||!manager||!ops->sets->manager->get_context_manager||
++        !ops->sets->manager->get_context_manager(s->ctx,&context)||!context||
++        !ops->load_catalog||!ops->load_catalog(s->ctx,context,path,true,false,&catalog)||!catalog||
++        !ops->get_catalog_items||!ops->get_catalog_items(s->ctx,catalog,&items)||
++        !ops->read_cached_selector||!ops->read_cached_selector(s->ctx,&selector))
++        return false;
++    if(!selector){
++        const MarvelSourceInputActionCatalogClosure *closure=0;
++        if(!ops->read_selector_closure||!ops->read_selector_closure(s->ctx,&closure)||
++            !ops->construct_path_selector||!ops->construct_path_selector(s->ctx,closure,&selector)||!selector||
++            !ops->write_cached_selector||!ops->write_cached_selector(s->ctx,selector))return false;
++    }
++    /* Original Select sees actual Items (including null, which must fail
++     * in qualified Enumerable.Select), after source cache work. */
++    if(!ops->select_paths||!ops->select_paths(s->ctx,items,selector,&selected)||!selected||
++        !ops->to_list||!ops->to_list(s->ctx,selected,&materialized)||!materialized||
++        !ops->qualify_path_list_as_enumerable||
++        !ops->qualify_path_list_as_enumerable(s->ctx,materialized,&paths)||!paths)return false;
++    return marvel_source_input_action_manager_load_sets(ops->sets,manager,paths);
++}
+--- a/experiments/marvel/marvel_source_input_action_manager_load.h
++++ b/experiments/marvel/marvel_source_input_action_manager_load.h
+@@ -29,4 +29,33 @@
+ 
+ bool marvel_source_input_action_remove_extension(const MarvelSourceInputActionManagerLoadOps *,const MarvelSourceInputSetName *,const MarvelSourceInputSetName **);
+ bool marvel_source_input_action_manager_load_sets(const MarvelSourceInputActionManagerLoadOps *,const MarvelSourceInputActionManager *,const MarvelSourceInputActionPathEnumerable *);
++/* Actual authored typed InputActionSetList catalog (not manager registry
++ * List<InputActionSet>), its Items, item, and cached source Path selector. */
++typedef struct MarvelSourceInputActionSetCatalog MarvelSourceInputActionSetCatalog;
++typedef struct MarvelSourceInputActionSetCatalogItems MarvelSourceInputActionSetCatalogItems;
++typedef struct MarvelSourceInputActionSetCatalogItem MarvelSourceInputActionSetCatalogItem;
++typedef struct MarvelSourceInputActionCatalogClosure MarvelSourceInputActionCatalogClosure;
++typedef struct MarvelSourceInputActionCatalogSelector MarvelSourceInputActionCatalogSelector;
++typedef struct MarvelSourceInputActionSelectedPaths MarvelSourceInputActionSelectedPaths;
++typedef struct MarvelSourceInputActionMaterializedPaths MarvelSourceInputActionMaterializedPaths;
++
++typedef struct MarvelSourceInputActionCatalogLoadOps {
++    const MarvelSourceInputActionManagerLoadOps *sets;
++    /* Actual ContextManager.LoadContent<InputActionSetList> #20055; no
++     * catalog/asset fabricated or read by this source-only adapter. */
++    bool (*load_catalog)(void *,const MarvelSourceDirectionContextManager *,const MarvelSourceInputSetName *,bool,bool,const MarvelSourceInputActionSetCatalog **);
++    bool (*get_catalog_items)(void *,const MarvelSourceInputActionSetCatalog *,const MarvelSourceInputActionSetCatalogItems **);
++    bool (*read_cached_selector)(void *,const MarvelSourceInputActionCatalogSelector **);
++    bool (*read_selector_closure)(void *,const MarvelSourceInputActionCatalogClosure **);
++    bool (*construct_path_selector)(void *,const MarvelSourceInputActionCatalogClosure *,const MarvelSourceInputActionCatalogSelector **);
++    bool (*write_cached_selector)(void *,const MarvelSourceInputActionCatalogSelector *);
++    bool (*get_item_path)(void *,const MarvelSourceInputActionSetCatalogItem *,const MarvelSourceInputSetName **);
++    /* Exact generic source Enumerable.Select / ToList and actual List<String>
++     * interface view. Not a guessed list, pre-sort, or duplicate elimination. */
++    bool (*select_paths)(void *,const MarvelSourceInputActionSetCatalogItems *,const MarvelSourceInputActionCatalogSelector *,const MarvelSourceInputActionSelectedPaths **);
++    bool (*to_list)(void *,const MarvelSourceInputActionSelectedPaths *,const MarvelSourceInputActionMaterializedPaths **);
++    bool (*qualify_path_list_as_enumerable)(void *,const MarvelSourceInputActionMaterializedPaths *,const MarvelSourceInputActionPathEnumerable **);
++} MarvelSourceInputActionCatalogLoadOps;
++bool marvel_source_input_action_catalog_select_path(const MarvelSourceInputActionCatalogLoadOps *,const MarvelSourceInputActionSetCatalogItem *,const MarvelSourceInputSetName **);
++bool marvel_source_input_action_manager_load_catalog(const MarvelSourceInputActionCatalogLoadOps *,const MarvelSourceInputActionManager *,const MarvelSourceInputSetName *);
+ #endif
