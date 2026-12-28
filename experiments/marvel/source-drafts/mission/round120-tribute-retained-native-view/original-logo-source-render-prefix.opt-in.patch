@@ -1,0 +1,44 @@
+--- a/experiments/marvel/marvel_stage01_native_boot_session.h
++++ b/experiments/marvel/marvel_stage01_native_boot_session.h
+@@ -31,6 +31,7 @@
+  void*ctx;
+  bool(*load_first)(void*,struct MarvelStage01NativeBootSession*,uint64_t,const MarvelSourceLogoInfo*);
+  bool(*tick_first)(void*,struct MarvelStage01NativeBootSession*,uint64_t,uint64_t,float);
++ bool(*draw_prefix)(void*,struct MarvelStage01NativeBootSession*,uint64_t);
+  bool(*draw_first)(void*,struct MarvelStage01NativeBootSession*,uint64_t);
+ } MarvelStage01NativeBootLogoSourceOps;
+ #endif
+--- a/experiments/marvel/marvel_stage01_native_boot_session.c
++++ b/experiments/marvel/marvel_stage01_native_boot_session.c
+@@ -131,7 +131,7 @@
+ }
+ #ifdef TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE
+ bool marvel_stage01_native_boot_session_bind_logo_source(MarvelStage01NativeBootSession*s,const MarvelStage01NativeBootLogoSourceOps*o){
+- if(!global(s)||s->context||s->logo_source||!o||!o->load_first||!o->tick_first||!o->draw_first)return false;
++ if(!global(s)||s->context||s->logo_source||!o||!o->load_first||!o->tick_first||!o->draw_prefix||!o->draw_first)return false;
+  s->logo_source=o;return true;
+ }
+ #endif
+@@ -155,14 +155,19 @@
+     const uint8_t black[4]={0,0,0,255};
+     if(s->kind==MARVEL_BOOT_LOGO&&!s->logo_retired&&s->logo.logo<3){
+         const MarvelSourceLogoInfo*l=marvel_source_original_logos+s->logo.logo;
+-        if(!s->authority->draw_original_context_base(s->authority->ctx,s->context,l->clear))return fail(s);
+ #ifdef TMNX_MARVEL_TRIBUTE_LOGO_SESSION_SOURCE
+         if(s->logo_source){
+             if(s->source_draw_inflight||s->logo.logo)return fail(s);
+-            s->source_draw_inflight=true;bool ok=s->logo_source->draw_first(s->logo_source->ctx,s,s->context);s->source_draw_inflight=false;return ok||fail(s);
++            /* #1833 Renderer.Singleton and GameScale getter before base Render. */
++            s->source_draw_inflight=true;
++            bool ok=s->logo_source->draw_prefix(s->logo_source->ctx,s,s->context)&&
++                s->authority->draw_original_context_base(s->authority->ctx,s->context,l->clear)&&
++                s->logo_source->draw_first(s->logo_source->ctx,s,s->context);
++            s->source_draw_inflight=false;return ok||fail(s);
+         }
+ #endif
+-        return marvel_stage01_native_logo_visual_draw(s->logo_visual,s->context)||fail(s);
++        return (s->authority->draw_original_context_base(s->authority->ctx,s->context,l->clear)&&
++                marvel_stage01_native_logo_visual_draw(s->logo_visual,s->context))||fail(s);
+     }
+     if(s->kind==MARVEL_BOOT_VIDEO&&!s->video_retired){
+         unsigned state;
