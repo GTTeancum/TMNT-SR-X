@@ -1,0 +1,5 @@
+# Original shared Player.HandleMovement #9630 continuation and complete composition
+
+Original Game.exe source IL00a0–01a3 follows the existing R14 source prefix, preserving retained direction, actual XNA inequality, original horizontal-flip and facing decisions, source CurrentWalkSpeed times retained direction, unchanged MaxSpeed.Z, same BodyComponent/Displacement, then genuine HandleMovementReversal. Neutral source reads IsFlying before optional stop/GravityMaxSpeed write. Source result is separate from callback availability; no actual actor or input created.
+
+The composed entry invokes the original prefix and tail under one claimed actual occurrence, retaining the direction unchanged through IL00a0 and publishing only after the actual finish receipt. Shared ctor, Jump, Fall and flight callbacks retain exact owner; no production root binding, physics, native/guest or held test. Strict C11 UBSan abstract fixtures cover ordered branches, same retained displacement, exact callback failures, no replay.

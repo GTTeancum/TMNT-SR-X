@@ -1,0 +1,97 @@
+--- a/experiments/marvel/marvel_source_input_button_mapping.c
++++ b/experiments/marvel/marvel_source_input_button_mapping.c
+@@ -83,3 +83,70 @@
+         return false;
+     return marvel_source_input_manager_apply_swap(ops,manager,type,id,out);
+ }
++
++/* Exact #11970 ordered tuples, both private static readonly arrays.
++ * The original table search is first matching tuple, not inferred parity or
++ * contiguous enum arithmetic. Paris8/9 appear in both axis and button maps. */
++typedef struct SourceInputTuple { int32_t gamepad,paris; } SourceInputTuple;
++static const SourceInputTuple source_axis_tuple[]={
++    {3,14},{4,15},{5,16},{2,13},{0,8},{7,18},{8,19},{9,20},{6,17},{1,9}
++};
++static const SourceInputTuple source_button_tuple[]={
++    {0,0},{1,1},{5,5},{12,12},{14,22},{15,23},{16,24},{13,21},
++    {6,6},{8,8},{10,10},{7,7},{9,9},{11,11},{4,4},{2,2},{3,3}
++};
++static int32_t tuple_find(const SourceInputTuple *table,unsigned n,bool from_paris,int32_t key,int32_t miss)
++{
++    for(unsigned i=0;i<n;++i) {
++        if((from_paris?table[i].paris:table[i].gamepad)==key)
++            return from_paris?table[i].gamepad:table[i].paris;
++    }
++    return miss;
++}
++int32_t marvel_source_paris_to_gamepad_axis(int32_t b)
++{
++    return tuple_find(source_axis_tuple,sizeof source_axis_tuple/sizeof source_axis_tuple[0],true,b,10);
++}
++int32_t marvel_source_gamepad_axis_to_paris(int32_t a)
++{
++    return tuple_find(source_axis_tuple,sizeof source_axis_tuple/sizeof source_axis_tuple[0],false,a,28);
++}
++int32_t marvel_source_paris_to_gamepad_button(int32_t b)
++{
++    return tuple_find(source_button_tuple,sizeof source_button_tuple/sizeof source_button_tuple[0],true,b,17);
++}
++int32_t marvel_source_gamepad_button_to_paris(int32_t b)
++{
++    return tuple_find(source_button_tuple,sizeof source_button_tuple/sizeof source_button_tuple[0],false,b,28);
++}
++
++/* #11958 actual axis mapping first, button only if Axis.None10. */
++int32_t marvel_source_input_source_from_paris(int32_t b)
++{
++    if(marvel_source_paris_to_gamepad_axis(b)!=10)return 1;
++    return marvel_source_paris_to_gamepad_button(b)!=17?0:4;
++}
++
++/* #11959 original source kinds: keyboard type6 key2 direct true. Other
++ * keyboard source values all read MenuAllowMouse, then mouse3 if enabled.
++ * Nonkeyboard source type range0..5 supports only button0 or axis1. */
++bool marvel_source_input_source_supported(const MarvelSourceInputSourceBindingOps *ops,
++                                          int32_t source,int32_t type,bool *out)
++{
++    const MarvelSourceInputScalarOps *s;
++    const MarvelSourceInputEngineSettings *settings=0;
++    bool mouse;
++    if(!out)return false;
++    if(type!=6) {
++        *out=marvel_source_input_type_is_controller(type)&&(source==0||source==1);
++        return true;
++    }
++    if(source==2) {*out=true;return true;}
++    if(!ops||!ops->bindings||!ops->bindings->owner||!ops->bindings->owner->lifecycle||
++        !(s=ops->bindings->owner->lifecycle->scalar)||!ops->get_engine_settings||
++        !ops->get_engine_settings(s->ctx,&settings)||!settings||
++        !ops->get_menu_allow_mouse||!ops->get_menu_allow_mouse(s->ctx,settings,&mouse))
++        return false;
++    *out=mouse&&source==3;
++    return true;
++}
+--- a/experiments/marvel/marvel_source_input_button_mapping.h
++++ b/experiments/marvel/marvel_source_input_button_mapping.h
+@@ -25,4 +25,21 @@
+ bool marvel_source_input_manager_should_swap(const MarvelSourceInputButtonMappingOps *,const MarvelSourceInputManager *,int32_t,bool *);
+ bool marvel_source_input_manager_apply_swap(const MarvelSourceInputButtonMappingOps *,const MarvelSourceInputManager *,int32_t,int32_t,int32_t *);
+ bool marvel_source_input_data_get_preswapped_id(const MarvelSourceInputButtonMappingOps *,const MarvelSourceDirectionInputData *,int32_t,int32_t *);
++/* #11960..#11963 exact private static readonly enum tuple tables from
++ * #11970; these are distinct from FNA Buttons bitflags above. */
++int32_t marvel_source_paris_to_gamepad_axis(int32_t);
++int32_t marvel_source_gamepad_axis_to_paris(int32_t);
++int32_t marvel_source_paris_to_gamepad_button(int32_t);
++int32_t marvel_source_gamepad_button_to_paris(int32_t);
++int32_t marvel_source_input_source_from_paris(int32_t);
++
++/* #11959 actual current EngineSettings singleton and MenuAllowMouse
++ * getter, never a forced menu setting or device capability query. */
++typedef struct MarvelSourceInputEngineSettings MarvelSourceInputEngineSettings;
++typedef struct MarvelSourceInputSourceBindingOps {
++    const MarvelSourceActionInputBindingsOps *bindings;
++    bool (*get_engine_settings)(void *,const MarvelSourceInputEngineSettings **);
++    bool (*get_menu_allow_mouse)(void *,const MarvelSourceInputEngineSettings *,bool *);
++} MarvelSourceInputSourceBindingOps;
++bool marvel_source_input_source_supported(const MarvelSourceInputSourceBindingOps *,int32_t,int32_t,bool *);
+ #endif

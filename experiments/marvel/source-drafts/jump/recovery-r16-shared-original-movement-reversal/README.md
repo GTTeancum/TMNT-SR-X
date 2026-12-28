@@ -1,0 +1,2 @@
+# Original Player.HandleMovementReversal #9629
+Exact 172-byte managed source method: original MaxSpeed then actual Speed; signed X before Y, sole reversed component with original authored GameSettings.PlayerMoveSpeedFactorWhenReversing, unconditional full Speed setter on same actual body. True source Math.Sign provider required, preserving NaN failure and zero guards. Strict abstract host fixture, no actor movement, native or guest, no active root. 
