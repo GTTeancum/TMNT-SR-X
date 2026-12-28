@@ -1,0 +1,77 @@
+--- a/experiments/marvel/marvel_source_input_id_binding.c
++++ b/experiments/marvel/marvel_source_input_id_binding.c
+@@ -210,8 +210,8 @@
+  * then actual manager singleton and lookup of ORIGINAL incoming String.
+  * The original null repair can change retained ID to empty, but this lookup
+  * still gets the incoming null. Publish only actual returned Action ref. */
+-bool marvel_source_direction_id_base_ctor_string(const MarvelSourceInputDirectionIdBindingOps *ops,
+-                                                 const MarvelSourceDirectionId *id,const MarvelSourceInputSetName *name)
++bool marvel_source_direction_id_base_ctor_string_with_lookup(const MarvelSourceInputDirectionIdBindingOps *ops,
++                                                 const MarvelSourceDirectionId *id,const MarvelSourceInputSetName *name,const void *ctx,MarvelSourceDirectionIdManagerLookup lookup)
+ {
+     const MarvelSourceInputScalarOps *s=direction_source_ops(ops);
+     const MarvelSourceInputActionManager *manager=0;
+@@ -219,6 +219,16 @@
+     return s && id && ops->object_ctor && ops->object_ctor(s->ctx,id) &&
+            marvel_source_direction_id_virtual_set_id(ops,id,name) &&
+            ops->get_action_manager_singleton && ops->get_action_manager_singleton(s->ctx,&manager) && manager &&
+-           marvel_source_input_manager_get_direction_by_name(ops->lookup,manager,name,&action) &&
++           lookup&&lookup(ctx,manager,name,&action) &&
+            ops->write_id_action && ops->write_id_action(s->ctx,id,action);
+ }
++static bool lookup_direction(const void *ctx,const MarvelSourceInputActionManager *manager,const MarvelSourceInputSetName *name,const MarvelSourceDirectionAction **out)
++{
++    const MarvelSourceInputDirectionIdBindingOps *ops=ctx;
++    return marvel_source_input_manager_get_direction_by_name(ops->lookup,manager,name,out);
++}
++bool marvel_source_direction_id_base_ctor_string(const MarvelSourceInputDirectionIdBindingOps *ops,const MarvelSourceDirectionId *id,const MarvelSourceInputSetName *name)
++{
++    /* Receiver/provider data is not altered by this adapter. */
++    return ops&&marvel_source_direction_id_base_ctor_string_with_lookup(ops,id,name,ops,lookup_direction);
++}
+--- a/experiments/marvel/marvel_source_input_id_binding.h
++++ b/experiments/marvel/marvel_source_input_id_binding.h
+@@ -67,4 +67,8 @@
+ bool marvel_source_direction_id_virtual_set_id(const MarvelSourceInputDirectionIdBindingOps *,const MarvelSourceDirectionId *,const MarvelSourceInputSetName *);
+ bool marvel_source_direction_id_base_ctor(const MarvelSourceInputDirectionIdBindingOps *,const MarvelSourceDirectionId *);
+ bool marvel_source_direction_id_base_ctor_string(const MarvelSourceInputDirectionIdBindingOps *,const MarvelSourceDirectionId *,const MarvelSourceInputSetName *);
++/* Qualified source manager lookup, same retained owner; ordinary API uses
++ * the original shared manager source. */
++typedef bool (*MarvelSourceDirectionIdManagerLookup)(const void *,const MarvelSourceInputActionManager *,const MarvelSourceInputSetName *,const MarvelSourceDirectionAction **);
++bool marvel_source_direction_id_base_ctor_string_with_lookup(const MarvelSourceInputDirectionIdBindingOps *,const MarvelSourceDirectionId *,const MarvelSourceInputSetName *,const void *,MarvelSourceDirectionIdManagerLookup);
+ #endif
+--- a/experiments/marvel/marvel_source_direction_id_constructors.c
++++ b/experiments/marvel/marvel_source_direction_id_constructors.c
+@@ -50,13 +50,22 @@
+ {return prefix(o,id)&&marvel_source_direction_id_base_ctor(o->base,id);}
+ /* Named original base #11844, then new logical #11607 with ORIGINAL
+  * incoming name and source literal3, not repaired current ID string. */
+-bool marvel_source_direction_id_ctor_string(const MarvelSourceDirectionIdCtorOps *o,const MarvelSourceDirectionId *id,const MarvelSourceInputSetName *name)
++bool marvel_source_direction_id_ctor_string_with_lookup(const MarvelSourceDirectionIdCtorOps *o,const MarvelSourceDirectionId *id,const MarvelSourceInputSetName *name,const void *ctx,MarvelSourceDirectionIdManagerLookup lookup)
+ {
+     const MarvelSourceInputScalarOps *s=o?scalar(o->base):0;
+     const MarvelSourceLogicalSteamInputHandle *h=0;
+-    return s&&prefix(o,id)&&marvel_source_direction_id_base_ctor_string(o->base,id,name)&&
++    return s&&prefix(o,id)&&marvel_source_direction_id_base_ctor_string_with_lookup(o->base,id,name,ctx,lookup)&&
+         o->logical_handle&&o->base->lookup&&o->logical_handle->owner==o->base->lookup->actionset&&o->reserve_logical_handle&&
+         o->reserve_logical_handle(s->ctx,&h)&&h&&
+         marvel_source_logical_steam_handle_ctor(o->logical_handle,h,name,3)&&
+         o->write_logical_handle&&o->write_logical_handle(s->ctx,id,h);
+ }
++static bool lookup_direction(const void *ctx,const MarvelSourceInputActionManager *m,const MarvelSourceInputSetName *name,const MarvelSourceDirectionAction **out)
++{
++    const MarvelSourceDirectionIdCtorOps *o=ctx;
++    return marvel_source_input_manager_get_direction_by_name(o->base->lookup,m,name,out);
++}
++bool marvel_source_direction_id_ctor_string(const MarvelSourceDirectionIdCtorOps *o,const MarvelSourceDirectionId *id,const MarvelSourceInputSetName *name)
++{
++    return o&&marvel_source_direction_id_ctor_string_with_lookup(o,id,name,o,lookup_direction);
++}
+--- a/experiments/marvel/marvel_source_direction_id_constructors.h
++++ b/experiments/marvel/marvel_source_direction_id_constructors.h
+@@ -30,4 +30,5 @@
+ bool marvel_source_logical_steam_handle_set_source(const MarvelSourceLogicalSteamInputHandleOps *,const MarvelSourceLogicalSteamInputHandle *,int32_t);
+ bool marvel_source_direction_id_ctor(const MarvelSourceDirectionIdCtorOps *,const MarvelSourceDirectionId *);
+ bool marvel_source_direction_id_ctor_string(const MarvelSourceDirectionIdCtorOps *,const MarvelSourceDirectionId *,const MarvelSourceInputSetName *);
++bool marvel_source_direction_id_ctor_string_with_lookup(const MarvelSourceDirectionIdCtorOps *,const MarvelSourceDirectionId *,const MarvelSourceInputSetName *,const void *,MarvelSourceDirectionIdManagerLookup);
+ #endif
